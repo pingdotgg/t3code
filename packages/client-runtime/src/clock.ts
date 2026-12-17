@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off globalDate:off - Render clocks for React hooks, outside an Effect runtime.
+// oxlint-disable effecttsgo/global-timers, effecttsgo/global-date -- Render clocks for React hooks, outside an Effect runtime.
 
 import type { EnvironmentId } from "@t3tools/contracts";
 
@@ -60,11 +60,39 @@ function makeTickStore<A>(read: () => A, periodMs: number): ClockStore<A> {
   };
 }
 
+/** Shared by running timers that display tenths of a second. */
+const tenthSecondTick = makeTickStore(() => Math.floor(Date.now() / 100) * 100, 100);
+
 /** Epoch ms floored to the second, advancing on each wall-clock second. */
 export const secondTick: ClockStore<number> = makeTickStore(
   () => Math.floor(Date.now() / 1000) * 1000,
   1000,
 );
+
+/** Live durations show tenths for the first ten seconds, then share the second tick. */
+export function durationClock(startedAtMs: number): ClockStore<number> {
+  if (!Number.isFinite(startedAtMs)) return secondTick;
+  const switchAt = startedAtMs + 10_000;
+  const getSnapshot = () => {
+    const second = secondTick.getSnapshot();
+    // Between the cutoff and the next whole second, never step back into tenths.
+    return second >= switchAt ? second : Math.min(tenthSecondTick.getSnapshot(), switchAt);
+  };
+  return {
+    getSnapshot,
+    subscribe(listener) {
+      if (getSnapshot() >= switchAt) return secondTick.subscribe(listener);
+      let unsubscribe = tenthSecondTick.subscribe(() => {
+        if (getSnapshot() >= switchAt) {
+          unsubscribe();
+          unsubscribe = secondTick.subscribe(listener);
+        }
+        listener();
+      });
+      return () => unsubscribe();
+    },
+  };
+}
 
 /** ISO timestamp truncated to the minute (`YYYY-MM-DDTHH:mm`). */
 export const minuteTick: ClockStore<string> = makeTickStore(
@@ -104,6 +132,29 @@ export function recordServerClock(
   );
 }
 
+/**
+ * A timestamp stamped by the host is never in its own future, so it gives a
+ * lower bound on the host's clock. Raises a stale negative offset (for example
+ * when a VM or WSL clock catches up after host sleep) without shifting a clock
+ * that already agrees.
+ */
+export function observeServerTime(
+  environmentId: EnvironmentId,
+  serverTimeMs: number,
+  receivedAtMs: number,
+): void {
+  const currentOffset = serverClockOffsets.get(environmentId);
+  if (
+    currentOffset === undefined ||
+    !Number.isFinite(serverTimeMs) ||
+    !Number.isFinite(receivedAtMs)
+  ) {
+    return;
+  }
+  if (receivedAtMs + currentOffset >= serverTimeMs) return;
+  serverClockOffsets.set(environmentId, serverTimeMs - receivedAtMs);
+}
+
 /** Converts client epoch milliseconds to the environment's clock. */
 export function toServerClock(environmentId: EnvironmentId, clientMs: number): number {
   return clientMs + (serverClockOffsets.get(environmentId) ?? 0);
@@ -121,6 +172,12 @@ export interface DeadlineStore extends ClockStore<boolean> {
 const neverPassed: DeadlineStore = {
   subscribe: () => () => {},
   getSnapshot: () => false,
+  refresh: () => {},
+};
+
+const alreadyPassed: DeadlineStore = {
+  subscribe: () => () => {},
+  getSnapshot: () => true,
   refresh: () => {},
 };
 
@@ -164,6 +221,7 @@ export function deadlineAfter(delayMs: number): number {
  */
 export function deadlineStore(deadlineMs: number | null): DeadlineStore {
   if (deadlineMs === null || !Number.isFinite(deadlineMs)) return neverPassed;
+  if (deadlineMs <= Date.now()) return alreadyPassed;
   const existing = deadlines.get(deadlineMs);
   if (existing !== undefined) return existing.store;
 

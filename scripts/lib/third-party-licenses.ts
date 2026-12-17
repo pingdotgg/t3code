@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off - Vite's build plugin runs before an Effect runtime exists.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch -- Vite's build plugin runs before an Effect runtime exists.
 
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -647,12 +647,18 @@ async function addBundledModulePackages(
   moduleIds: ReadonlyArray<string>,
   bundle: string,
 ): Promise<void> {
+  const scanned = new Set<string>();
   for (const moduleId of moduleIds) {
     const filePath = moduleFilePath(moduleId);
     if (!filePath) continue;
     let found: Awaited<ReturnType<typeof findPackageRoot>>;
     try {
-      found = await findPackageRoot(await NodeFSP.realpath(filePath));
+      // Resolve symlinks before grouping: neighbouring links can point into different packages.
+      const resolved = await NodeFSP.realpath(filePath);
+      const directory = NodePath.dirname(resolved);
+      if (scanned.has(directory)) continue;
+      scanned.add(directory);
+      found = await findPackageRoot(resolved);
     } catch (error) {
       const code = isRecord(error) && typeof error.code === "string" ? error.code : null;
       if (code === "ENOENT" || code === "ENOTDIR") continue;
@@ -739,10 +745,16 @@ async function readPackageNoticeText(packageRoot: string): Promise<string | null
     const directoryEntries = await NodeFSP.readdir(NodePath.join(packageRoot, directory), {
       withFileTypes: true,
     });
+    const isLicenseDirectory = NodePath.basename(directory).toLowerCase() === "licenses";
     await Promise.all(
       directoryEntries.map(async (entry) => {
         const relativePath = NodePath.join(directory, entry.name);
-        if (entry.isFile() && isNoticeTextFile(entry.name)) {
+        if (
+          entry.isFile() &&
+          (isNoticeTextFile(entry.name) ||
+            (isLicenseDirectory &&
+              NOTICE_TEXT_EXTENSIONS.has(NodePath.extname(entry.name).toLowerCase())))
+        ) {
           noticeFiles.push(relativePath);
           return;
         }

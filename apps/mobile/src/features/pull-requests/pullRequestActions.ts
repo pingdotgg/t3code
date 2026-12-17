@@ -8,10 +8,10 @@ import type {
   PullRequestMergeMethod,
   SourceControlProviderKind,
 } from "@t3tools/contracts";
-import { msg } from "gt-react-native";
+import { mSource, msg, select } from "gt-react-native";
 
 import type { AppSymbolName } from "../../components/ui/AppSymbol";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { PullRequestGlyph } from "./pullRequestGlyphs";
 
@@ -57,15 +57,20 @@ export function mergeMethodKind(method: PullRequestMergeMethod | undefined) {
 export function pullRequestActionLabel(
   action: PullRequestAction,
   terminology: ChangeRequestTerminology,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   const term = changeRequestTermKind(terminology);
   switch (action) {
     case "merge":
       return resolve(
-        msg("Merge {term, select, mr {merge request} cr {change request} other {pull request}}", {
-          term,
-        }),
+        msg`Merge ${select(
+          { term },
+          {
+            mr: "merge request",
+            cr: "change request",
+            other: "pull request",
+          },
+        )}`,
       );
     case "ready":
       return resolve(msg("Mark ready for review"));
@@ -73,15 +78,25 @@ export function pullRequestActionLabel(
       return resolve(msg("Convert to draft"));
     case "close":
       return resolve(
-        msg("Close {term, select, mr {merge request} cr {change request} other {pull request}}", {
-          term,
-        }),
+        msg`Close ${select(
+          { term },
+          {
+            mr: "merge request",
+            cr: "change request",
+            other: "pull request",
+          },
+        )}`,
       );
     case "reopen":
       return resolve(
-        msg("Reopen {term, select, mr {merge request} cr {change request} other {pull request}}", {
-          term,
-        }),
+        msg`Reopen ${select(
+          { term },
+          {
+            mr: "merge request",
+            cr: "change request",
+            other: "pull request",
+          },
+        )}`,
       );
     case "update-branch":
       return resolve(msg("Update branch"));
@@ -91,10 +106,14 @@ export function pullRequestActionLabel(
       return resolve(msg("Disable auto-merge"));
     case "revert":
       return resolve(
-        msg(
-          "Create revert {term, select, mr {merge request} cr {change request} other {pull request}}",
+        msg`Create revert ${select(
           { term },
-        ),
+          {
+            mr: "merge request",
+            cr: "change request",
+            other: "pull request",
+          },
+        )}`,
       );
     case "delete-branch":
       return resolve(msg("Delete branch"));
@@ -173,32 +192,44 @@ export function mergeUnavailableReason(
   pr: ActionDetail,
   connectionAllowsWrites: boolean,
   terminology: ChangeRequestTerminology,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   const term = changeRequestTermKind(terminology);
   if (pr.state === "merged")
     return resolve(
-      msg(
-        "This {term, select, mr {merge request} cr {change request} other {pull request}} has been merged.",
+      msg`This ${select(
         { term },
-      ),
+        {
+          mr: "merge request",
+          cr: "change request",
+          other: "pull request",
+        },
+      )} has been merged.`,
     );
   if (pr.state === "closed")
     return resolve(
-      msg(
-        "Reopen this {term, select, mr {merge request} cr {change request} other {pull request}} before merging.",
+      msg`Reopen this ${select(
         { term },
-      ),
+        {
+          mr: "merge request",
+          cr: "change request",
+          other: "pull request",
+        },
+      )} before merging.`,
     );
   if (!connectionAllowsWrites) return resolve(msg("This environment connection is read-only."));
   if (!pr.capabilities.actions.includes("merge"))
     return resolve(msg("This provider does not support merging here."));
   if (!pr.viewerPermissions.actions.includes("merge"))
     return resolve(
-      msg(
-        "Your account cannot merge this {term, select, mr {merge request} cr {change request} other {pull request}}.",
+      msg`Your account cannot merge this ${select(
         { term },
-      ),
+        {
+          mr: "merge request",
+          cr: "change request",
+          other: "pull request",
+        },
+      )}.`,
     );
   if (pr.isDraft) return resolve(msg("Mark this draft ready for review before merging."));
   if (pr.mergeability === "conflicting")
@@ -210,5 +241,5 @@ export function mergeUnavailableReason(
 
 export const openOnProviderLabel = (
   provider: SourceControlProviderKind,
-  resolve: MessageResolver = m,
-) => resolve(msg("Open on {provider}", { provider: sourceControlClients.get(provider).label }));
+  resolve: MessageResolver = mSource,
+) => resolve(msg`Open on ${{ provider: sourceControlClients.get(provider).label }}`);

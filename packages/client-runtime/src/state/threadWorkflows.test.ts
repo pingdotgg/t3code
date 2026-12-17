@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
-import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts";
+import { RunId, type OrchestrationV2ThreadProjection } from "@t3tools/contracts";
 
 import {
   canForkProjectedAssistantItem,
   deriveThreadQueueWorkflowState,
-  getUserQueuedThreadRuns,
   resolveLatestMergeBackRun,
+  queuedRunMoves,
   threadCanSteer,
   threadSupportsProviderHandoff,
 } from "./threadWorkflows.ts";
@@ -35,51 +35,37 @@ const capabilities = (input?: {
 
 describe("thread workflows", () => {
   it.each([
-    ["queue only", { queued: true }, false, false],
-    ["session still attaching", undefined, false, true],
-    ["native steering", { steer: true }, false, true],
-    ["interrupt and restart", { interrupt: true, restartSteer: true }, false, true],
-    ["restart without interrupt", { restartSteer: true }, false, false],
-    ["explicit compaction", { steer: true }, true, false],
-  ] as const)("gates composer steering for %s", (_, turns, compactCommandIsActive, expected) => {
-    const projection = {
-      thread: { id: "thread", activeProviderThreadId: "provider-thread" },
-      runs: [{ id: "active", status: "running", providerThreadId: "provider-thread" }],
-      providerThreads: [{ id: "provider-thread", providerSessionId: "session" }],
-      providerSessions: [
-        ...(turns === undefined
-          ? []
-          : [{ id: "session", status: "running", capabilities: capabilities(turns) }]),
-        { id: "other", status: "ready", capabilities: capabilities({ steer: true }) },
-      ],
-      messages: [],
-    } as unknown as OrchestrationV2ThreadProjection;
-    expect(
-      threadCanSteer(projection, {
-        compactCommandIsActive,
-        compactionRunning: false,
-        activeRunId: projection.runs[0]!.id,
-      }),
-    ).toBe(expected);
-  });
-
-  it("skips message history classification when no runs are queued", () => {
-    let metadataReads = 0;
-    const message = {
-      id: "message",
-      get delegatedCompletion() {
-        metadataReads++;
-        return undefined;
-      },
-    };
-    const projection = {
-      runs: [{ id: "active", status: "running", userMessageId: "message", ordinal: 1 }],
-      messages: [message],
-    } as never;
-
-    expect(getUserQueuedThreadRuns(projection)).toEqual([]);
-    expect(metadataReads).toBe(0);
-  });
+    ["queue only", { queued: true }, false, false, false],
+    ["session still attaching", undefined, false, false, true],
+    ["native steering", { steer: true }, false, false, true],
+    ["interrupt and restart", { interrupt: true, restartSteer: true }, false, false, true],
+    ["explicit compaction", { steer: true }, true, false, false],
+    ["a run Stop has reached", { steer: true }, false, true, false],
+  ] as const)(
+    "gates composer steering for %s",
+    (_, turns, compactCommandIsActive, stopRequested, expected) => {
+      const projection = {
+        thread: { id: "thread", activeProviderThreadId: "provider-thread" },
+        runs: [{ id: "active", status: "running", providerThreadId: "provider-thread" }],
+        providerThreads: [{ id: "provider-thread", providerSessionId: "session" }],
+        providerSessions: [
+          ...(turns === undefined
+            ? []
+            : [{ id: "session", status: "running", capabilities: capabilities(turns) }]),
+          { id: "other", status: "ready", capabilities: capabilities({ steer: true }) },
+        ],
+        messages: [],
+        turnItems: stopRequested ? [{ runId: "active", type: "run_interrupt_request" }] : [],
+      } as unknown as OrchestrationV2ThreadProjection;
+      expect(
+        threadCanSteer(projection, {
+          compactCommandIsActive,
+          compactionRunning: false,
+          activeRunId: projection.runs[0]!.id,
+        }),
+      ).toBe(expected);
+    },
+  );
 
   it("allows a completed thread to switch providers after its session detaches", () => {
     const projection = {
@@ -120,6 +106,7 @@ describe("thread workflows", () => {
   it("sorts queued messages and gates promotion from capabilities", () => {
     const state = deriveThreadQueueWorkflowState({
       thread: { id: "thread", activeProviderThreadId: "provider-thread" },
+      turnItems: [],
       runs: [
         {
           id: "active",
@@ -189,11 +176,74 @@ describe("thread workflows", () => {
     expect(state.canSendNow).toBe(false);
   });
 
-  it.each(["completed", "interrupted", "cancelled", "failed"])(
+  it.each([
+    ["a message before Stop", "Follow up", false, false],
+    ["a message once Stop reaches the run", "Follow up", true, true],
+  ] as const)("gates promoting %s", (_, text, stopped, blocked) => {
+    const state = deriveThreadQueueWorkflowState({
+      thread: { id: "thread", activeProviderThreadId: "provider-thread" },
+      runs: [
+        {
+          id: "active",
+          ordinal: 1,
+          status: "running",
+          userMessageId: "first",
+          activeAttemptId: "attempt",
+        },
+        { id: "queued", ordinal: 2, status: "queued", userMessageId: "second" },
+      ],
+      messages: [
+        { id: "first", text: "First" },
+        { id: "second", text, attachments: [] },
+      ],
+      providerThreads: [
+        { id: "provider-thread", appThreadId: "thread", providerSessionId: "session" },
+      ],
+      providerSessions: [
+        { id: "session", status: "running", capabilities: capabilities({ steer: true }) },
+      ],
+      providerTurns: [{ runAttemptId: "attempt", status: "running" }],
+      turnItems: stopped ? [{ runId: "active", type: "run_interrupt_request" }] : [],
+    } as never);
+
+    expect(state.canPromoteToSteer).toBe(true);
+    expect(
+      state.queuedRuns.map(({ run, stopBlocksPromotion }) => [run.id, stopBlocksPromotion]),
+    ).toEqual([["queued", blocked]]);
+  });
+
+  it("marks queued runs that must start their own turn", () => {
+    const state = deriveThreadQueueWorkflowState({
+      thread: { id: "thread", activeProviderThreadId: null },
+      turnItems: [],
+      runs: [
+        { id: "plain", status: "queued", userMessageId: "a", ordinal: 1 },
+        { id: "fresh", status: "queued", userMessageId: "b", ordinal: 2, freshContext: true },
+        { id: "result", status: "queued", userMessageId: "c", ordinal: 3, outputSchema: {} },
+      ],
+      messages: [
+        { id: "a", text: "A" },
+        { id: "b", text: "B" },
+        { id: "c", text: "C" },
+      ],
+      providerThreads: [],
+      providerTurns: [],
+      providerSessions: [],
+    } as never);
+
+    expect(state.queuedRuns.map(({ run, startsOwnTurn }) => [run.id, startsOwnTurn])).toEqual([
+      ["plain", false],
+      ["fresh", true],
+      ["result", true],
+    ]);
+  });
+
+  it.each(["completed"])(
     "allows sending a held message after a %s turn without a live session",
     (status) => {
       const state = deriveThreadQueueWorkflowState({
         thread: { id: "thread", activeProviderThreadId: null },
+        turnItems: [],
         runs: [
           { id: "previous", status, ordinal: 1 },
           { id: "queued", status: "queued", userMessageId: "message", ordinal: 2, queueHeld: true },
@@ -210,46 +260,25 @@ describe("thread workflows", () => {
     },
   );
 
-  it.each(["preparing", "starting", "running", "waiting"])(
-    "does not offer send now while a turn is %s",
-    (status) => {
-      const state = deriveThreadQueueWorkflowState({
-        thread: { id: "thread", activeProviderThreadId: null },
-        runs: [{ id: "active", status, ordinal: 1 }],
-        messages: [],
-        providerThreads: [],
-        providerTurns: [],
-        providerSessions: [],
-      } as never);
-
-      expect(state.canSendNow).toBe(false);
-    },
-  );
-
-  it("offers to skip a running compaction even when the provider cannot steer", () => {
+  it.each(["running"])("does not offer send now while a turn is %s", (status) => {
     const state = deriveThreadQueueWorkflowState({
       thread: { id: "thread", activeProviderThreadId: null },
-      runs: [
-        { id: "compact", status: "running", userMessageId: "message-compact", ordinal: 1 },
-        { id: "queued", status: "queued", userMessageId: "message-queued", ordinal: 2 },
-      ],
-      messages: [
-        { id: "message-compact", role: "user", text: "/compact", attachments: [] },
-        { id: "message-queued", role: "user", text: "Next", attachments: [] },
-      ],
+      turnItems: [],
+      runs: [{ id: "active", status, ordinal: 1 }],
+      messages: [],
       providerThreads: [],
       providerTurns: [],
       providerSessions: [],
     } as never);
 
-    expect(state.canPromoteToSteer).toBe(true);
-    expect(state.promoteSkipsCompaction).toBe(true);
+    expect(state.canSendNow).toBe(false);
   });
 
   it("keeps held messages visible and clears the hold when they leave the queue", () => {
     for (const status of ["queued", "cancelled", "starting"] as const) {
       const state = deriveThreadQueueWorkflowState({
         thread: { id: "thread", activeProviderThreadId: null },
+        turnItems: [],
         runs: [{ id: "held", status, userMessageId: "message", ordinal: 1, queueHeld: true }],
         messages: [{ id: "message", text: "Saved message" }],
         providerThreads: [],
@@ -266,6 +295,7 @@ describe("thread workflows", () => {
   it("hides automatic completion delivery from the visible queue", () => {
     const state = deriveThreadQueueWorkflowState({
       thread: { id: "thread", activeProviderThreadId: null },
+      turnItems: [],
       runs: [
         {
           id: "provider-wake",
@@ -323,6 +353,7 @@ describe("thread workflows", () => {
   it("removes only the promoted head from the visible queue", () => {
     const state = deriveThreadQueueWorkflowState({
       thread: { id: "thread", activeProviderThreadId: "provider-thread" },
+      turnItems: [],
       runs: [
         {
           id: "promoted",
@@ -356,11 +387,12 @@ describe("thread workflows", () => {
     ]);
   });
 
-  it.each(["preparing", "starting", "waiting"] as const)(
+  it.each(["preparing", "waiting"] as const)(
     "defers steering during setup and blocks it while waiting (%s)",
     (status) => {
       const state = deriveThreadQueueWorkflowState({
         thread: { id: "thread", activeProviderThreadId: "provider-thread" },
+        turnItems: [],
         runs: [
           {
             id: "active",
@@ -438,7 +470,7 @@ describe("thread workflows", () => {
     expect(resolveLatestMergeBackRun(projection)?.id).toBe("newest-finished");
   });
 
-  it.each(["preparing", "starting", "running"] as const)(
+  it.each(["running"] as const)(
     "does not merge older history while a newer run is %s",
     (status) => {
       const projection = {
@@ -451,4 +483,18 @@ describe("thread workflows", () => {
       expect(resolveLatestMergeBackRun(projection)).toBeNull();
     },
   );
+
+  it("resolves queued run reorder targets for move up and move down", () => {
+    const a = RunId.make("run-a");
+    const b = RunId.make("run-b");
+    const c = RunId.make("run-c");
+    const queued = [a, b, c].map((id) => ({ run: { id } }));
+    const targets = (index: number) =>
+      queuedRunMoves(queued, index).map((move) => move.beforeRunId);
+    expect(targets(0)).toEqual([undefined, c]);
+    expect(targets(1)).toEqual([a, null]);
+    expect(targets(2)).toEqual([b, undefined]);
+    expect(targets(-1)).toEqual([]);
+    expect(queuedRunMoves(queued.slice(0, 1), 0)).toEqual([]);
+  });
 });

@@ -10,21 +10,31 @@
  * @since 4.0.0
  */
 import type { NonEmptyReadonlyArray } from "../Array.ts"
-import * as Cause from "../Cause.ts"
+import type * as Cause from "../Cause.ts"
+import * as Clock from "../Clock.ts"
 import * as Context from "../Context.ts"
 import * as Effect from "../Effect.ts"
-import * as Effectable from "../Effectable.ts"
+import * as Exit from "../Exit.ts"
 import { dual } from "../Function.ts"
+import * as Hash from "../Hash.ts"
+import { findRecoverableError } from "../internal/effect.ts"
+import { Random } from "../internal/random.ts"
+import { buildFromOptions } from "../internal/schedule.ts"
+import * as Pull from "../Pull.ts"
+import type * as RandomService from "../Random.ts"
+import * as Result from "../Result.ts"
 import * as Schedule from "../Schedule.ts"
 import * as Schema from "../Schema.ts"
 import type { Scope } from "../Scope.ts"
 import type * as Types from "../Types.ts"
+import * as DurableClock from "./DurableClock.ts"
 import * as DurableDeferred from "./DurableDeferred.ts"
+import * as internal from "./internal/activity.ts"
 import { makeHashDigest } from "./internal/crypto.ts"
-import * as Workflow from "./Workflow.ts"
+import { RetryingExecution } from "./internal/retry.ts"
 import type { WorkflowEngine, WorkflowInstance } from "./WorkflowEngine.ts"
 
-const TypeId = "~effect/workflow/Activity"
+const TypeId = internal.TypeId
 
 /**
  * Durable workflow activity that behaves as an `Effect` and records its name,
@@ -132,7 +142,7 @@ export interface AnyWithProps {
  * @category constructors
  * @since 4.0.0
  */
-export const make = <
+export const make: <
   R,
   Success extends Schema.Constraint = Schema.Void,
   Error extends Schema.Constraint = Schema.Never
@@ -143,82 +153,33 @@ export const make = <
   readonly execute: Effect.Effect<Success["Type"], Error["Type"], R>
   readonly interruptRetryPolicy?: Schedule.Schedule<any, Cause.Cause<unknown>> | undefined
   readonly annotations?: Context.Context<never> | undefined
-}): Activity<Success, Error, Exclude<R, WorkflowInstance | WorkflowEngine | Scope>> => {
-  const successSchema = options.success ?? (Schema.Void as any as Success)
-  const errorSchema = options.error ?? (Schema.Never as any as Error)
-  const successSchemaJson = Schema.toCodecJson(successSchema)
-  const errorSchemaJson = Schema.toCodecJson(errorSchema)
-  // oxlint-disable-next-line prefer-const
-  let execute!: Effect.Effect<Success["Type"], Error["Type"], any>
-  const executeWithoutInterrupt = retryOnInterrupt(
-    options.name,
-    options.interruptRetryPolicy
-  )(options.execute)
-  const self: Activity<Success, Error, Exclude<R, WorkflowInstance | WorkflowEngine>> = {
-    ...Effectable.Prototype<Activity<Success, Error, R>>({
-      label: "Activity",
-      evaluate(_) {
-        return execute
-      }
-    }),
-    [TypeId]: TypeId,
-    name: options.name,
-    successSchema,
-    errorSchema,
-    exitSchema: Schema.Exit(successSchemaJson, errorSchemaJson, Schema.Defect()),
-    exitSchemaPartial: Schema.Exit(successSchemaJson, errorSchemaJson, Schema.Unknown),
-    annotations: options.annotations ?? Context.empty(),
-    annotate(tag: Context.Key<any, any>, value: any) {
-      return make({
-        ...options,
-        annotations: Context.add(self.annotations, tag, value)
-      })
-    },
-    annotateMerge(context: Context.Context<any>) {
-      return make({
-        ...options,
-        annotations: Context.merge(self.annotations, context)
-      })
-    },
-    execute: executeWithoutInterrupt,
-    executeEncoded: Effect.matchEffect(executeWithoutInterrupt, {
-      onFailure: (error) => Effect.flatMap(Effect.orDie(Schema.encodeEffect(errorSchemaJson)(error)), Effect.fail),
-      onSuccess: (value) => Effect.orDie(Schema.encodeEffect(successSchemaJson)(value))
-    })
-  } as any
-  execute = makeExecute(self)
-  return self
-}
-
-const interruptRetryPolicy = Schedule.min([
-  Schedule.exponential(400, 1.5),
-  Schedule.spaced("10 seconds")
-]).pipe(
-  Schedule.setInputType<Cause.Cause<unknown>>(),
-  Schedule.while((meta) => meta.attempt <= 10 && Cause.hasInterrupts(meta.input))
-)
-
-const retryOnInterrupt = (
-  name: string,
-  policy: Schedule.Schedule<any, Cause.Cause<unknown>> = interruptRetryPolicy
-) =>
-<A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R | WorkflowInstance> =>
-  Effect.flatMap(InstanceTag, (instance) =>
-    effect.pipe(
-      Effect.sandbox,
-      // A suspension interrupts the activity body on purpose and must surface
-      // as a suspended result instead of being retried.
-      Effect.retry({ schedule: policy, while: () => !instance.suspended }),
-      Effect.catch((cause) =>
-        Cause.hasInterrupts(cause) && !instance.suspended
-          ? Effect.die(`Activity "${name}" interrupted and retry attempts exhausted`)
-          : Effect.failCause(cause)
-      )
-    ))
+}) => Activity<Success, Error, Exclude<R, WorkflowInstance | WorkflowEngine | Scope>> = internal.make
 
 /**
- * Retries an effect with `Effect.retry` while updating `CurrentAttempt` for
- * each attempt.
+ * Retries an effect while updating `CurrentAttempt` for each attempt.
+ *
+ * **Details**
+ *
+ * Without `schedule`, retries run immediately through `Effect.retry`.
+ *
+ * With `schedule`, delays use `DurableClock.sleep`, so long waits suspend the
+ * workflow. `name` must identify the retry uniquely within the workflow and
+ * defaults to a bare activity's name. Wrapped or plain effects must supply it.
+ * Replay steps the schedule with recorded attempt times and seeded randomness.
+ *
+ * Under `Workflow.SuspendOnFailure`, failed attempts reach the retry policy
+ * instead of suspending immediately. If the policy is exhausted and the error
+ * escapes, the workflow suspends and `resume` replays the stored failures.
+ *
+ * **Gotchas**
+ *
+ * - Effects in a schedule (including `while`, `until`, `modifyDelay` and taps)
+ *   rerun on replay. Keep them deterministic; read time from schedule metadata,
+ *   not `Clock`.
+ * - Replay skips random draws inside memoized activities, shifting later draws
+ *   in the same schedule step.
+ * - Changing a running workflow's policy can stop replay early or repeat
+ *   completed waits.
  *
  * @stability unstable
  * @category error handling
@@ -228,18 +189,114 @@ export const retry: {
   <E, O extends Types.NoExcessProperties<Omit<Effect.Retry.Options<E>, "schedule">, O>>(
     options: O
   ): <A, R>(self: Effect.Effect<A, E, R>) => Effect.Retry.Return<R, E, A, O>
+  <
+    E,
+    O extends Types.NoExcessProperties<
+      Effect.Retry.Options<E> & {
+        readonly schedule: Schedule.Schedule<any, E, any, any>
+        readonly name?: string | undefined
+      },
+      O
+    >
+  >(
+    options: O
+  ): <A, R>(
+    self: Effect.Effect<A, E, R> & (O extends { readonly name: string } ? unknown : Any)
+  ) => Effect.Retry.Return<R | WorkflowEngine | WorkflowInstance, E, A, O>
   <A, E, R, O extends Types.NoExcessProperties<Omit<Effect.Retry.Options<E>, "schedule">, O>>(
     self: Effect.Effect<A, E, R>,
     options: O
   ): Effect.Retry.Return<R, E, A, O>
+  <
+    A,
+    E,
+    R,
+    O extends Types.NoExcessProperties<
+      Effect.Retry.Options<E> & {
+        readonly schedule: Schedule.Schedule<any, E, any, any>
+        readonly name?: string | undefined
+      },
+      O
+    >
+  >(
+    self: Effect.Effect<A, E, R> & (O extends { readonly name: string } ? unknown : Any),
+    options: O
+  ): Effect.Retry.Return<R | WorkflowEngine | WorkflowInstance, E, A, O>
 } = dual(
   2,
-  (effect: Effect.Effect<any, any, any>, options: {}) =>
-    Effect.suspend(() => {
-      let attempt = 1
-      return Effect.suspend(() => Effect.provideService(effect, CurrentAttempt, attempt++)).pipe(Effect.retry(options))
-    })
+  (effect: Effect.Effect<any, any, any>, options: Effect.Retry.Options<any> & { readonly name?: string | undefined }) =>
+    options.schedule ?
+      retryDurable(effect, options, options.name ?? (effect as any as Any).name) :
+      Effect.contextWith((context: Context.Context<never>) => {
+        let attempt = 1
+        return Effect.suspend(() => Effect.provideService(effect, CurrentAttempt, attempt++)).pipe(
+          Effect.provideService(RetryingExecution, Context.getOrUndefined(context, internal.InstanceTag)?.executionId),
+          Effect.retry(options)
+        )
+      })
 )
+
+const retryDurable = Effect.fnUntraced(function*(
+  effect: Effect.Effect<any, any, any>,
+  options: Effect.Retry.Options<any>,
+  name: string
+) {
+  const instance = yield* internal.InstanceTag
+  // Separate seeds prevent skipped draws on replay from shifting later steps.
+  const step = yield* Effect.provideService(
+    Schedule.toStep(buildFromOptions(options)),
+    Random,
+    seededRandom(`${instance.executionId}/Activity.retry/${name}`)
+  )
+  let meta = Schedule.CurrentMetadata.defaultValue()
+  for (let attempt = 1;; attempt++) {
+    const exit = yield* effect.pipe(
+      Effect.provideService(CurrentAttempt, attempt),
+      Effect.provideService(Schedule.CurrentMetadata, meta),
+      Effect.provideService(RetryingExecution, instance.executionId),
+      Effect.exit
+    )
+    if (Exit.isSuccess(exit)) return exit.value
+    const error = findRecoverableError(exit.cause)
+    if (Result.isFailure(error)) return yield* Effect.failCause(error.failure)
+    const key = `Activity.retry/${name}/${attempt}`
+    const now = yield* make({ name: key, success: Schema.Number, execute: Clock.currentTimeMillis })
+    const next = yield* step(now, error.success).pipe(
+      Effect.provideService(Random, seededRandom(`${instance.executionId}/${key}`)),
+      Pull.catchDone(() => Effect.succeed(undefined))
+    )
+    if (next === undefined) return yield* exit
+    const start = meta.attempt === 0 ? now : meta.start
+    meta = {
+      input: error.success,
+      output: next[0],
+      duration: next[1],
+      attempt,
+      start,
+      now,
+      elapsed: now - start,
+      elapsedSincePrevious: meta.attempt === 0 ? 0 : now - meta.now
+    }
+    yield* DurableClock.sleep({ name: key, duration: next[1] })
+  }
+})
+
+// Mulberry32 seeded with a hash of `seed`.
+const seededRandom = (seed: string): RandomService.Random => {
+  let state = Hash.string(seed)
+  const nextDoubleUnsafe = () => {
+    state = (state + 0x6D2B79F5) | 0
+    let t = Math.imul(state ^ (state >>> 15), 1 | state)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+  return {
+    nextDoubleUnsafe,
+    nextIntUnsafe: () =>
+      Math.floor(nextDoubleUnsafe() * (Number.MAX_SAFE_INTEGER - Number.MIN_SAFE_INTEGER + 1)) +
+      Number.MIN_SAFE_INTEGER
+  }
+}
 
 /**
  * Context reference containing the current activity retry attempt, defaulting
@@ -249,10 +306,7 @@ export const retry: {
  * @category services
  * @since 4.0.0
  */
-export const CurrentAttempt = Context.Reference<number>(
-  "effect/workflow/Activity/CurrentAttempt",
-  { defaultValue: () => 1 }
-)
+export const CurrentAttempt: Context.Reference<number> = internal.CurrentAttempt
 
 /**
  * Computes a deterministic activity idempotency key from the current workflow
@@ -270,7 +324,7 @@ export const idempotencyKey: (
 ) => Effect.Effect<string, never, WorkflowInstance> = Effect.fnUntraced(function*(name: string, options?: {
   readonly includeAttempt?: boolean | undefined
 }) {
-  const instance = yield* InstanceTag
+  const instance = yield* internal.InstanceTag
   let key = `${instance.executionId}`
   if (options?.includeAttempt) {
     const attempt = yield* CurrentAttempt
@@ -310,37 +364,3 @@ export const raceAll = <const Activities extends NonEmptyReadonlyArray<Any>>(
     ),
     effects: activities.map((activity) => (activity as any)) as any
   }) as any
-
-// -----------------------------------------------------------------------------
-// internal
-// -----------------------------------------------------------------------------
-
-const EngineTag = Context.Service<WorkflowEngine, WorkflowEngine["Service"]>(
-  "effect/workflow/WorkflowEngine" satisfies typeof WorkflowEngine.key
-)
-const InstanceTag = Context.Service<WorkflowInstance, WorkflowInstance["Service"]>(
-  "effect/workflow/WorkflowEngine/WorkflowInstance" satisfies typeof WorkflowInstance.key
-)
-
-const makeExecute = Effect.fnUntraced(function*<
-  R,
-  Success extends Schema.Constraint = typeof Schema.Void,
-  Error extends Schema.Constraint = typeof Schema.Never
->(activity: Activity<Success, Error, R>) {
-  const engine = yield* EngineTag
-  const instance = yield* InstanceTag
-  const attempt = yield* CurrentAttempt
-  yield* Effect.annotateCurrentSpan({ executionId: instance.executionId })
-  const result = yield* Workflow.wrapActivityResult(
-    engine.activityExecute(activity, attempt),
-    (_) => _._tag === "Suspended"
-  )
-  if (result._tag === "Suspended") {
-    if (result.failed) instance.failed = true
-    return yield* Workflow.suspend(instance)
-  }
-  return yield* result.exit
-}, (effect, activity) =>
-  Effect.withSpan(effect, activity.name, {
-    captureStackTrace: false
-  }))

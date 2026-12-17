@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Match, pipe } from "effect"
-import { strictEqual } from "./utils/assert.ts"
+import { Filter, Match, Option, pipe } from "effect"
+import { assertFalse, assertTrue, strictEqual, throws } from "./utils/assert.ts"
 import { withIgnoredProperties } from "./utils/structFields.ts"
 
 describe("Match", () => {
@@ -34,6 +34,44 @@ describe("Match", () => {
     )
 
     strictEqual(formatTodo({ status: "Active", title: "Write tests" }), "Active: Write tests")
+  })
+
+  it("fn passes its arguments to record handlers", () => {
+    const describe = Match.fn((_prefix: string, event: { readonly _tag: "Opened" } | { readonly _tag: "Closed" }) =>
+      event
+    ).pipe(
+      Match.tagsExhaustive({
+        Opened: (_event, prefix) => `${prefix} opened`,
+        Closed: (_event, prefix) => `${prefix} closed`
+      })
+    )
+    strictEqual(describe("door", { _tag: "Closed" }), "door closed")
+
+    const label = Match.fn((_suffix: string, value: "a" | "b") => value).pipe(
+      Match.literalsExhaustive({ a: (value, suffix) => value + suffix, b: (value, suffix) => value + suffix })
+    )
+    strictEqual(label("!", "b"), "b!")
+  })
+
+  it("type passes handlers the input alone", () => {
+    const argCount = (...args: Array<unknown>) => args.length
+
+    const single = Match.type<string | number>().pipe(
+      Match.when(Match.string, parseInt),
+      Match.orElse(argCount)
+    )
+    strictEqual(single("8"), 8)
+    strictEqual(single(1), 1)
+
+    const multi = Match.type<string | number>().pipe(
+      Match.when(Match.string, argCount),
+      Match.when(Match.number, argCount),
+      Match.exhaustive
+    )
+    strictEqual(multi(1), 1)
+
+    const tags = Match.typeTags<{ readonly _tag: "A" }>()({ A: argCount })
+    strictEqual(tags({ _tag: "A" }), 1)
   })
 
   it("tag matches an exact _tag and falls through for null", () => {
@@ -128,5 +166,65 @@ describe("Match", () => {
     strictEqual(match([1]), "miss")
     strictEqual(match([1, 2]), "hit")
     strictEqual(match([1, 2, 3]), "hit")
+  })
+
+  it("whenFilter passes the extracted value and otherwise falls through with the original input", () => {
+    let calls = 0
+    const queryToDomainLabel = Filter.fromPredicateOption((query: string) => {
+      calls++
+      const label = query.trim().toLowerCase()
+      return label.length > 0 ? Option.some(label) : Option.none()
+    })
+    const describeQuery = (query: string) =>
+      Match.value(query).pipe(
+        Match.when("", () => "empty"),
+        Match.whenFilter(queryToDomainLabel, (label) => `search:${label}`),
+        Match.orElse((query) => `invalid:[${query}]`)
+      )
+
+    strictEqual(describeQuery("  ACME  "), "search:acme")
+    strictEqual(calls, 1)
+    strictEqual(describeQuery(""), "empty")
+    strictEqual(calls, 1)
+    strictEqual(describeQuery("   "), "invalid:[   ]")
+    strictEqual(calls, 2)
+
+    const describeType = Match.type<string>().pipe(
+      Match.whenFilter(queryToDomainLabel, (label) => `search:${label}`),
+      Match.orElse((query) => `invalid:[${query}]`)
+    )
+
+    strictEqual(describeType("  ACME  "), "search:acme")
+    strictEqual(describeType("   "), "invalid:[   ]")
+    strictEqual(calls, 4)
+  })
+
+  it("whenFilter cases keep the guard and evaluate contract of Case", () => {
+    let calls = 0
+    let fail = false
+    const matcher = Match.type<string>().pipe(
+      Match.whenFilter(
+        Filter.fromPredicateOption((s: string) => {
+          calls++
+          if (fail) throw new Error("boom")
+          return s === "" ? Option.none() : Option.some(s.length)
+        }),
+        (n) => n * 10
+      )
+    )
+    assertTrue(matcher._tag === "TypeMatcher")
+    const [_case] = matcher.cases
+
+    assertTrue(_case.guard("abc"))
+    strictEqual(_case.evaluate("abc"), 30)
+    assertFalse(_case.guard(""))
+
+    // a throwing guard must not leave an earlier extraction behind
+    assertTrue(_case.guard("abc"))
+    fail = true
+    throws(() => _case.guard("abc"))
+    fail = false
+    strictEqual(_case.evaluate("abc"), 30)
+    strictEqual(calls, 5)
   })
 })

@@ -318,6 +318,39 @@ it.layer(PgContainer.layer, { timeout: "30 seconds" })("PgConnection", (it) => {
       assert.deepStrictEqual(rows, [[BigInt(7), "value"]])
     }))
 
+  it.effect("returns queryTextValues as the server's text beside binary runs of the same statement", () =>
+    Effect.gen(function*() {
+      const sql = "SELECT $1::timestamptz AS at, $2::numeric AS amount, $3::text AS bom, NULL::int4 AS missing"
+      const params = ["2026-01-02 03:04:05.123456+00", "123456789012345678901234567890.5", "\uFEFF"]
+      const expected: PgConnection.TextResult = {
+        command: "SELECT",
+        rowCount: 1,
+        oid: null,
+        fields: [
+          { name: "at", dataTypeId: PgTypes.OID.timestamptz },
+          { name: "amount", dataTypeId: PgTypes.OID.numeric },
+          { name: "bom", dataTypeId: PgTypes.OID.text },
+          { name: "missing", dataTypeId: PgTypes.OID.int4 }
+        ],
+        values: [["2026-01-02 03:04:05.123456+00", "123456789012345678901234567890.5", "\uFEFF", null]]
+      }
+      for (const multiplex of [false, true]) {
+        const connection = yield* makeConnection({ multiplex })
+        yield* connection.query("SET TIME ZONE 'UTC'")
+        // Run twice so the prepared statement is reused in both formats.
+        for (let run = 0; run < 2; run++) {
+          const [binary, text, unprepared] = yield* Effect.all([
+            connection.query(sql, params),
+            connection.queryTextValues(sql, params),
+            connection.queryTextValues(sql, params, false)
+          ], { concurrency: "unbounded" })
+          assert.deepStrictEqual(binary.rows[0].at, new Date("2026-01-02T03:04:05.123Z"))
+          assert.deepStrictEqual(text, expected)
+          assert.deepStrictEqual(unprepared, expected)
+        }
+      }
+    }))
+
   it.effect("drains query errors and keeps the connection usable", () =>
     Effect.gen(function*() {
       const connection = yield* makeConnection()
@@ -360,6 +393,28 @@ it.layer(PgContainer.layer, { timeout: "30 seconds" })("PgConnection", (it) => {
       yield* connection.query("INSERT INTO inference_widening (id) VALUES ($1)", [1755000000000])
       const rows = yield* connection.queryValues("SELECT id FROM inference_widening ORDER BY id")
       assert.deepStrictEqual(rows.map((row) => row[0]), [BigInt(1755000000000), BigInt("12345678901234")])
+    }))
+
+  it.effect("binds a decoded interval back as an interval", () =>
+    Effect.gen(function*() {
+      const connection = yield* makeConnection()
+      const [[interval]] = yield* connection.queryValues("SELECT '1 mon 2 days 3 seconds'::interval")
+      const result = yield* connection.queryValues("SELECT $1, $2", [interval, [interval]])
+      assert.deepStrictEqual(result, [[interval, [interval]]])
+    }))
+
+  it.effect("does not infer an interval for objects with other own fields", () =>
+    Effect.gen(function*() {
+      const connection = yield* makeConnection()
+      const values = [
+        { months: 0, days: 0, microseconds: BigInt(0), extra: 1 },
+        Object.assign(Object.create({ microseconds: BigInt(0) }), { months: 0, days: 0, extra: 1 })
+      ]
+      for (const value of values) {
+        const error = yield* Effect.flip(connection.query("SELECT $1", [value]))
+        assert.instanceOf(error.reason.cause, PgTypes.CodecError)
+        assert.include((error.reason.cause as PgTypes.CodecError).message, "Cannot infer a PostgreSQL type")
+      }
     }))
 
   it.effect("reparses a statement whose first execution failed at bind", () =>
@@ -655,6 +710,79 @@ it.layer(PgContainer.layer, { timeout: "30 seconds" })("PgConnection", (it) => {
       )
       assert.deepStrictEqual(held.rows[0], { n: 1 })
     }))
+  it.effect("returns each statement's result from one batch and ends the context at Sync", () =>
+    Effect.gen(function*() {
+      const connection = yield* makeConnection()
+      const results = yield* connection.batch([
+        { sql: "SELECT set_config('app.org', $1, true)", params: ["acme"] },
+        { sql: "SELECT current_setting('app.org', true) AS org" }
+      ])
+      assert.deepStrictEqual(results[1].rows, [{ org: "acme" }])
+      const after = yield* connection.query("SELECT coalesce(current_setting('app.org', true), '') AS org")
+      assert.deepStrictEqual(after.rows, [{ org: "" }])
+    }))
+
+  it.effect("fails a batch with the failing statement's error, keeps nothing and stays usable", () =>
+    Effect.gen(function*() {
+      const connection = yield* makeConnection()
+      yield* connection.query("CREATE TEMP TABLE batch_rolled_back (a int4)")
+      const error = yield* Effect.flip(connection.batch([
+        { sql: "INSERT INTO batch_rolled_back VALUES (1)" },
+        { sql: "SELECT 1/0" },
+        { sql: "INSERT INTO batch_rolled_back VALUES (2)" }
+      ]))
+      assert.propertyVal(error.reason.cause, "code", "22012")
+      assert.deepStrictEqual((yield* connection.query("SELECT count(*)::int4 AS n FROM batch_rolled_back")).rows, [{
+        n: 0
+      }])
+    }))
+
+  it.effect("runs batch statements unnamed", () =>
+    Effect.gen(function*() {
+      const connection = yield* makeConnection()
+      const batch = [{ sql: "SELECT $1::int4 AS n", params: [1] }]
+      yield* connection.batch(batch)
+      assert.deepStrictEqual((yield* connection.batch(batch))[0].rows, [{ n: 1 }])
+      const held = yield* connection.query("SELECT count(*)::int4 AS n FROM pg_prepared_statements", [], false)
+      assert.deepStrictEqual(held.rows, [{ n: 0 }])
+    }))
+
+  it.effect("leaves a transaction aborted after a failing batch until ROLLBACK", () =>
+    Effect.gen(function*() {
+      const connection = yield* makeConnection()
+      yield* connection.query("BEGIN")
+      const error = yield* Effect.flip(connection.batch([
+        { sql: "SELECT set_config('app.org', $1, true)", params: ["acme"] },
+        { sql: "SELECT 1/0" }
+      ]))
+      assert.propertyVal(error.reason.cause, "code", "22012")
+      const aborted = yield* Effect.flip(connection.query("SELECT 1"))
+      assert.propertyVal(aborted.reason.cause, "code", "25P02")
+      yield* connection.query("ROLLBACK")
+      assert.deepStrictEqual((yield* connection.query("SELECT 1::int4 AS n")).rows, [{ n: 1 }])
+    }))
+
+  it.effect("keeps batch context to its own pipelined cycle", () =>
+    Effect.gen(function*() {
+      const connection = yield* makeConnection({ multiplex: true })
+      const scoped = (org: string) =>
+        Effect.map(
+          connection.batch([
+            { sql: "SELECT set_config('app.org', $1, true)", params: [org] },
+            { sql: "SELECT current_setting('app.org', true) AS org" }
+          ]),
+          (results) => results[1].rows[0].org
+        )
+      const plain = Effect.map(
+        connection.query("SELECT coalesce(current_setting('app.org', true), '') AS org"),
+        (result) => result.rows[0].org
+      )
+      const orgs = yield* Effect.all([scoped("a"), plain, scoped("b"), plain, scoped("c")], {
+        concurrency: "unbounded"
+      })
+      assert.deepStrictEqual(orgs, ["a", "", "b", "", "c"])
+    }))
+
   it.effect("orders ordinary statements against a stream on the same session", () =>
     Effect.gen(function*() {
       const connection = yield* makeConnection()

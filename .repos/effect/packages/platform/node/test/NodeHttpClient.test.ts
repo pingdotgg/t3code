@@ -104,7 +104,11 @@ const LocalServerRoutes = HttpRouter.serve(HttpRouter.addAll([
       return HttpServerResponse.jsonUnsafe({ ...todo, id: 201 })
     })
   ),
-  HttpRouter.route("GET", "/text", Effect.succeed(HttpServerResponse.text("test"))),
+  HttpRouter.route(
+    "GET",
+    "/text",
+    (request) => Effect.succeed(HttpServerResponse.text("test", { headers: { "x-url": request.url } }))
+  ),
   HttpRouter.route(
     "QUERY",
     "/search",
@@ -217,7 +221,14 @@ const LocalServerRoutes = HttpRouter.serve(HttpRouter.addAll([
         assert.strictEqual(url.pathname, "/text")
         assert.strictEqual(url.search, "?existing=1&value=a%23b")
         assert.strictEqual(url.hash, "")
+        assert.strictEqual(response.headers["x-url"], "/text?existing=1&value=a%23b")
         expect(yield* response.text).toBe("test")
+      }).pipe(Effect.provide(localServerTestLayer)))
+
+    it.effect("converts response headers once", () =>
+      Effect.gen(function*() {
+        const response = yield* HttpClient.get("/text")
+        assert.strictEqual(response.headers, response.headers)
       }).pipe(Effect.provide(localServerTestLayer)))
 
     it.effect("accessing text preserves response bytes", () =>
