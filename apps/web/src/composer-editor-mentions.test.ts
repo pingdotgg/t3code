@@ -1,3 +1,4 @@
+import { pastedSecretReference } from "@t3tools/client-runtime/secret-request";
 import { EnvironmentId, MessageId, ThreadId, type AssistantCitation } from "@t3tools/contracts";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import { composerMathRanges } from "@t3tools/shared/composerInlineTokens";
@@ -53,6 +54,18 @@ describe("splitPromptIntoComposerSegments", () => {
       },
       { type: "text", text: " before continuing" },
     ]);
+  });
+
+  it("shows a stored key's file as a file chip without changing the text", () => {
+    const file = "/home/me/.t3/userdata/secrets/files/0439a05833b75335";
+    const prompt = `Use ${pastedSecretReference("OPENROUTER_API_KEY", file)} and \`/etc/hosts\``;
+    const segments = splitPromptIntoComposerSegments(prompt);
+    expect(segments.filter((segment) => segment.type === "mention")).toEqual([
+      { type: "mention", path: file, source: `\`${file}\`` },
+    ]);
+    expect(
+      segments.map((segment) => (segment.type === "text" ? segment.text : segment.source)).join(""),
+    ).toBe(prompt);
   });
 
   it("does not turn normal web links into file mention segments", () => {

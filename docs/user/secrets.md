@@ -28,10 +28,10 @@ When an agent calls `request_secret`, T3 Code displays a private card in the thr
 
 ## When you paste an API key
 
-When you paste something that is clearly an API key (for example an OpenRouter, Anthropic, OpenAI or GitHub key) into the message box on web or desktop, T3 Code asks before it goes into your message.
+When you paste something that is clearly an API key (for example an OpenRouter, Anthropic, OpenAI or GitHub key) into the message box on web or desktop, T3 Code shows the same private card above the message box before the key goes into your message.
 
-- **Save securely** writes the key to a private file that this thread's agent can read for 24 hours. Your message gets the key's name and that file's path instead of the key, so the key never appears in the conversation. Edit the name first if you want a different one.
+- **Save securely** writes the key to a private file that this thread's agent can read for 24 hours. Your message gets the key's name and that file instead of the key, so the key never appears in the conversation. Edit the name first if you want a different one.
 - **Paste as is** inserts the key like any other paste.
-- Closing the dialog inserts nothing; the key is still on your clipboard.
-- To skip the question, paste with **Ctrl+Shift+V** (**Cmd+Shift+V** on macOS).
-- The question appears only when the paste is the key alone and the server is new enough to store it. Otherwise the key goes into your message like any other paste.
+- Pressing **Escape** in the card inserts nothing; the key is still on your clipboard.
+- To skip the card, paste with **Ctrl+Shift+V** (**Cmd+Shift+V** on macOS).
+- The card appears only when the paste is the key alone and the server is new enough to store it. Otherwise the key goes into your message like any other paste.
