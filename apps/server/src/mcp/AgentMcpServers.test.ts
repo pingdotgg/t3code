@@ -21,6 +21,7 @@ it("brings references along and leaves written secrets for the user", () => {
             Authorization: "Bearer sk-live-123",
             "X-Team": "${TEAM_ID}",
             "X-Key": "${KEY:-sk-live-456}",
+            "X-Debug": "",
           },
         },
       },
@@ -33,6 +34,7 @@ it("brings references along and leaves written secrets for the user", () => {
       { name: "Authorization", value: "", sensitive: true },
       { name: "X-Team", value: "${TEAM_ID}", sensitive: false },
       { name: "X-Key", value: "", sensitive: true },
+      { name: "X-Debug", value: "", sensitive: false },
     ],
   });
   assert.deepStrictEqual(server?.valuesToEnter, ["Authorization header", "X-Key header"]);
