@@ -2366,6 +2366,7 @@ export const layerServerConfigWsRpc = (options: {
           cwd: config.cwd,
           hostname: yield* HostProcess.Hostname,
           homeDirectory: yield* HostProcess.HomeDirectory,
+          defaultWorktreesDirectory: config.worktreesDir,
           keybindingsConfigPath: config.keybindingsConfigPath,
           keybindings: keybindingsConfig.keybindings,
           issues: keybindingsConfig.issues,
