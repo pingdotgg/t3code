@@ -17292,7 +17292,9 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
 
         const subagentId = ThreadId.make("thread:active-shell-subagent");
         const sideChatId = ThreadId.make("thread:active-shell-side-chat");
-        for (const [id, lineage] of [
+        const activeOverrideWithTimestampId = ThreadId.make("thread:active-shell-active-override");
+        const settledThreadId = ThreadId.make("thread:active-shell-settled");
+        for (const [id, lineage, settledOverride, settledAt] of [
           [
             subagentId,
             {
@@ -17300,6 +17302,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
               rootThreadId: threadId,
               relationshipToParent: "subagent" as const,
             },
+            null,
+            null,
           ],
           [
             sideChatId,
@@ -17309,6 +17313,28 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
               relationshipToParent: null,
               sideChat: true,
             },
+            null,
+            null,
+          ],
+          [
+            activeOverrideWithTimestampId,
+            {
+              parentThreadId: null,
+              rootThreadId: activeOverrideWithTimestampId,
+              relationshipToParent: null,
+            },
+            "active" as const,
+            now,
+          ],
+          [
+            settledThreadId,
+            {
+              parentThreadId: null,
+              rootThreadId: settledThreadId,
+              relationshipToParent: null,
+            },
+            null,
+            now,
           ],
         ] as const) {
           yield* store.apply({
@@ -17332,8 +17358,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
               lineage,
               forkedFrom: null,
               lastVisitedAt: null,
-              settledOverride: null,
-              settledAt: null,
+              settledOverride,
+              settledAt,
               archivedAt: null,
               createdAt: now,
               updatedAt: now,
@@ -17352,8 +17378,10 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             .pipe(Effect.withTracer(listedTrace.tracer));
           const listedIds = new Set(listedSnapshot.threads.map((thread) => thread.id));
           assert.isTrue(listedIds.has(threadId));
+          assert.isTrue(listedIds.has(activeOverrideWithTimestampId));
           assert.isFalse(listedIds.has(subagentId));
           assert.isFalse(listedIds.has(sideChatId));
+          assert.equal(listedIds.has(settledThreadId), !("unsettledOnly" in snapshotOptions));
 
           const listedQuery = listedTrace.statements.find((statement) =>
             statement.includes("FROM orchestration_v2_projection_threads t"),

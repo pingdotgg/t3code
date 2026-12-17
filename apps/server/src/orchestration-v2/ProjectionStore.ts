@@ -11783,7 +11783,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   : sql``
             }${
               unsettledOnly
-                ? sql` AND ${indexedField("$.settledAt")} IS NULL AND ${indexedField("$.settledOverride")} IS NOT 'settled'`
+                ? sql` AND ${indexedField("$.settledOverride")} IS NOT 'settled' AND (${indexedField("$.settledAt")} IS NULL OR ${indexedField("$.settledOverride")} = 'active')`
                 : sql``
             }${
               familyOf === undefined

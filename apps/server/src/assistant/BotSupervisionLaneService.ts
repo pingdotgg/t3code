@@ -2240,17 +2240,111 @@ const make = Effect.gen(function* () {
     const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
     const now = yield* DateTime.now;
     const nowEpochMs = DateTime.toEpochMillis(now);
-    const snapshot = yield* projections
-      .getShellSnapshot({ location: "active" })
-      .pipe(Effect.orElseSucceed(() => null));
-    const threads = snapshot?.threads ?? [];
-    const byId = new Map(threads.map((shell) => [shell.id, shell]));
     const botThreadId = settings?.botThreadId ?? null;
+    const persisted =
+      Option.isSome(workItems) && settings !== null
+        ? yield* workItems.value.listActiveFull(100).pipe(Effect.orElseSucceed(() => []))
+        : [];
+    const deliveryCandidates: Array<{
+      readonly item: (typeof persisted)[number];
+      readonly attention: NonNullable<ReturnType<typeof deriveDeliveryAttention>>;
+      readonly targetThreadId: ThreadId | null;
+    }> = [];
+    for (const item of persisted) {
+      if (deliveryCandidates.length >= MAX_DELIVERY_BLOCKERS) break;
+      const attention = deriveDeliveryAttention(item);
+      if (attention === null) continue;
+      deliveryCandidates.push({
+        item,
+        attention,
+        targetThreadId: item.sources.at(-1)?.threadId ?? null,
+      });
+    }
+
+    let snapshotLoaded = false;
+    let threads: ReadonlyArray<OrchestrationV2ThreadShell> = [];
+    const byId = new Map<ThreadId, OrchestrationV2ThreadShell>();
+    if (settings !== null) {
+      if (!settings.botGlobalSupervision) {
+        const excludedIds = new Set(settings.botExcludedThreadIds);
+        const candidateIds = new Set<ThreadId>();
+        for (const id of settings.botWatchedThreadIds) {
+          if (id === botThreadId || isBotLaneThreadId(id) || excludedIds.has(id)) continue;
+          candidateIds.add(id);
+          candidateIds.add(botLaneThreadIdFor(id));
+        }
+        if (botThreadId !== null) {
+          for (const entry of inbox) {
+            if (
+              entry.resolvedAtMs === null &&
+              entry.targetThreadId === botThreadId &&
+              usesLiveThreadTitle(entry.kind)
+            ) {
+              candidateIds.add(botThreadId);
+              break;
+            }
+          }
+        }
+        if (candidateIds.size === 0) {
+          snapshotLoaded = true;
+        } else {
+          const snapshot = yield* projections
+            .getShellSnapshot({ location: "active", threadIds: [...candidateIds] })
+            .pipe(Effect.orElseSucceed(() => null));
+          if (snapshot !== null) {
+            snapshotLoaded = true;
+            threads = snapshot.threads;
+            for (const shell of threads) {
+              byId.set(shell.id, shell);
+            }
+          }
+        }
+      } else {
+        const snapshot = yield* projections
+          .getShellSnapshot({ location: "active", listedOnly: true, unsettledOnly: true })
+          .pipe(Effect.orElseSucceed(() => null));
+        if (snapshot !== null) {
+          snapshotLoaded = true;
+          threads = snapshot.threads;
+          for (const shell of threads) {
+            byId.set(shell.id, shell);
+          }
+          const missingLookupIds = new Set<ThreadId>();
+          for (const candidate of deliveryCandidates) {
+            if (candidate.targetThreadId !== null && !byId.has(candidate.targetThreadId)) {
+              missingLookupIds.add(candidate.targetThreadId);
+            }
+          }
+          if (
+            botThreadId !== null &&
+            !byId.has(botThreadId) &&
+            inbox.some(
+              (entry) =>
+                entry.resolvedAtMs === null &&
+                entry.targetThreadId === botThreadId &&
+                usesLiveThreadTitle(entry.kind),
+            )
+          ) {
+            missingLookupIds.add(botThreadId);
+          }
+          if (missingLookupIds.size > 0) {
+            const extraSnapshot = yield* projections
+              .getShellSnapshot({ location: "active", threadIds: [...missingLookupIds] })
+              .pipe(Effect.orElseSucceed(() => null));
+            if (extraSnapshot !== null) {
+              for (const shell of extraSnapshot.threads) {
+                byId.set(shell.id, shell);
+              }
+            }
+          }
+        }
+      }
+    }
 
     // A snapshot is authoritative for active supervision: drop in-memory states recorded at or
     // before the snapshot for threads that were deleted, archived, unwatched, or excluded.
     const activeTargetIds =
-      snapshot !== null && settings !== null
+      snapshotLoaded && settings !== null
         ? new Set(
             threads
               .filter((shell) => isSupervisedTarget(shell, settings) && !isSettledTarget(shell))
@@ -2307,22 +2401,15 @@ const make = Effect.gen(function* () {
     // restart, a confirmation, or a sync never leaves a stale card behind.
     const deliveryItems: Array<BotRouterInboxItem> = [];
     const trackedDeliveryUrls = new Set<string>();
-    if (Option.isSome(workItems) && settings !== null) {
-      const persisted = yield* workItems.value
-        .listActiveFull(100)
-        .pipe(Effect.orElseSucceed(() => []));
+    if (settings !== null) {
       for (const item of persisted) {
         const issueUrl = item.delivery?.issue.url;
         if (issueUrl !== undefined) trackedDeliveryUrls.add(canonicalizeIssueUrl(issueUrl));
       }
-      for (const item of persisted) {
-        if (deliveryItems.length >= MAX_DELIVERY_BLOCKERS) break;
-        const attention = deriveDeliveryAttention(item);
-        if (attention === null) continue;
+      for (const { item, attention, targetThreadId } of deliveryCandidates) {
         const meituanRequirementsEnabled =
           item.delivery!.issue.provider !== "meituan" ||
           isMeituanServiceEnabled(settings, "requirements");
-        const targetThreadId = item.sources.at(-1)?.threadId ?? null;
         deliveryItems.push({
           id: `delivery:${item.id}:v${item.version}:${attention.reason}`,
           kind: "delivery_attention",
