@@ -9547,12 +9547,19 @@
   "6e389393e0a32fda": "Your next message starts a fresh session",
   "e037b5138d879a2a": "The agent won't see earlier messages in this thread.",
   "47d48991411b7be7": "Keep the current session",
-  "414b4abcb9773ad4": "Graph context failed",
-  "2f9b6bce485effd0": "This project has no graphify-out/graph.json.",
-  "dc6508e695ffec69": "graphify is not installed or not on PATH.",
-  "c09e286a8ccf71af": "graphify returned no matches.",
-  "5d4f6184d1a687cc": "Graphing...",
   "f242dfad85671384": "Graph",
+  "f22361d5e1ee0bcd": "Rebuilding",
+  "bd27c1efa7a7e80f": "Graph failed",
+  "5a7ff34a3f13f415": "No graph",
+  "a25426834f161b72": "No graphify",
+  "d4c8faac1f50d5be": "Graph slow",
+  "2dee82ff29311360": "Graph context is added to every turn.",
+  "fa50e9d8aa9a4395": "Rebuilding the graph.",
+  "cd20d1f594bcb8a6": "The last graph build failed. Click to rebuild.",
+  "b180a205c3e4667e": "This project has no graph yet. Click to build one.",
+  "e42af520e3141ef4": "graphify is not installed or not on PATH. Click to check again.",
+  "893393df69153394": "The graph is too slow to answer in 5 seconds, so turns skip it for 10 minutes.",
+  "c0d9456eb5693774": ["+", ["tokens"], " tokens from graph"],
   "fb0ed973eddc882d": "Edit or press Esc to cancel",
   "00a790e096f9fa31": [
     [
@@ -10007,6 +10014,8 @@
   ],
   "9bbecec926c3b695": "Retry",
   "de5331276861cb54": "Copy message",
+  "daacf33fdda124f7": ["from graph · ~", ["tokens"], " tokens"],
+  "2b9fa82095a3bd10": "from graph",
   "4e61e6a74e395adc": [
     [
       "count",

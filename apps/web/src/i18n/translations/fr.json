@@ -9752,12 +9752,19 @@
   "6e389393e0a32fda": "Votre prochain message démarre une nouvelle session",
   "e037b5138d879a2a": "L’agent ne verra pas les messages précédents de ce fil.",
   "47d48991411b7be7": "Garder la session actuelle",
-  "414b4abcb9773ad4": "Échec du contexte du graphe",
-  "2f9b6bce485effd0": "Ce projet n’a pas de graphify-out/graph.json.",
-  "dc6508e695ffec69": "graphify n’est pas installé ou n’est pas dans le PATH.",
-  "c09e286a8ccf71af": "graphify n’a renvoyé aucun résultat.",
-  "5d4f6184d1a687cc": "Génération du graphe...",
   "f242dfad85671384": "Graphe",
+  "f22361d5e1ee0bcd": "Reconstruction",
+  "bd27c1efa7a7e80f": "Échec du graphe",
+  "5a7ff34a3f13f415": "Pas de graphe",
+  "a25426834f161b72": "Pas de graphify",
+  "d4c8faac1f50d5be": "Graphe lent",
+  "2dee82ff29311360": "Le contexte du graphe est ajouté à chaque tour.",
+  "fa50e9d8aa9a4395": "Reconstruction du graphe.",
+  "cd20d1f594bcb8a6": "La dernière construction du graphe a échoué. Cliquez pour reconstruire.",
+  "b180a205c3e4667e": "Ce projet n’a pas encore de graphe. Cliquez pour en créer un.",
+  "e42af520e3141ef4": "graphify n’est pas installé ou absent du PATH. Cliquez pour vérifier à nouveau.",
+  "893393df69153394": "Le graphe met plus de 5 secondes à répondre, les tours l'ignorent donc pendant 10 minutes.",
+  "c0d9456eb5693774": ["+", ["tokens"], " tokens du graphe"],
   "fb0ed973eddc882d": "Modifiez ou appuyez sur Échap pour annuler",
   "00a790e096f9fa31": [
     [
@@ -10231,6 +10238,8 @@
   ],
   "9bbecec926c3b695": "Réessayer",
   "de5331276861cb54": "Copier le message",
+  "daacf33fdda124f7": ["du graphe · ~", ["tokens"], " tokens"],
+  "2b9fa82095a3bd10": "du graphe",
   "4e61e6a74e395adc": [
     [
       "count",

@@ -591,6 +591,22 @@ export const ProjectGraphifyQueryResult = Schema.Struct({
 });
 export type ProjectGraphifyQueryResult = typeof ProjectGraphifyQueryResult.Type;
 
+export const ProjectGraphifyStatusInput = Schema.Struct({
+  projectId: ProjectId,
+  threadId: Schema.optional(ThreadId),
+});
+export type ProjectGraphifyStatusInput = typeof ProjectGraphifyStatusInput.Type;
+
+export const ProjectGraphifyStatusResult = Schema.Struct({
+  state: Schema.Literals(["fresh", "rebuilding", "failed", "missing", "noCli", "slow"]),
+  lastBuiltAt: Schema.NullOr(Schema.String),
+  lastInjection: Schema.NullOr(Schema.Struct({ at: Schema.String, tokens: Schema.Number })),
+});
+export type ProjectGraphifyStatusResult = typeof ProjectGraphifyStatusResult.Type;
+
+export const ProjectGraphifyRebuildInput = Schema.Struct({ projectId: ProjectId });
+export type ProjectGraphifyRebuildInput = typeof ProjectGraphifyRebuildInput.Type;
+
 export const PROJECT_MEMORY_MAX_CONTENT_LENGTH = 256 * 1024;
 
 export const ProjectMemoryTarget = Schema.Struct({

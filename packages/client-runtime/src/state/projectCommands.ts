@@ -235,6 +235,24 @@ export function createProjectEnvironmentAtoms<R, E>(
       scheduler: projectScheduler,
       concurrency: { mode: "serial", key: ({ environmentId }) => `${environmentId}:graphify` },
     }),
+    graphifyStatus: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:projects:graphify-status",
+      tag: WS_METHODS.projectsGraphifyStatus,
+      scheduler: projectScheduler,
+      concurrency: {
+        mode: "serial",
+        key: ({ environmentId }) => `${environmentId}:graphify-status`,
+      },
+    }),
+    graphifyRebuild: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:projects:graphify-rebuild",
+      tag: WS_METHODS.projectsGraphifyRebuild,
+      scheduler: projectScheduler,
+      concurrency: {
+        mode: "serial",
+        key: ({ environmentId }) => `${environmentId}:graphify-rebuild`,
+      },
+    }),
     memoryList,
     claudeMemList: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:projects:claude-mem-list",

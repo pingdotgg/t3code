@@ -323,6 +323,9 @@ import {
   ProjectCreateNewInput,
   ProjectGraphifyQueryInput,
   ProjectGraphifyQueryResult,
+  ProjectGraphifyRebuildInput,
+  ProjectGraphifyStatusInput,
+  ProjectGraphifyStatusResult,
   ProjectClaudeMemResult,
   ProjectMemoryListInput,
   ProjectMemoryListResult,
@@ -551,6 +554,8 @@ export const WS_METHODS = {
   projectsEnsureScratch: "projects.ensureScratch",
   projectsCreateNew: "projects.createNew",
   projectsGraphifyQuery: "projects.graphifyQuery",
+  projectsGraphifyStatus: "projects.graphifyStatus",
+  projectsGraphifyRebuild: "projects.graphifyRebuild",
   projectsMemoryList: "projects.memoryList",
   projectsMemoryRead: "projects.memoryRead",
   projectsMemoryWrite: "projects.memoryWrite",
@@ -1883,6 +1888,18 @@ const WsProjectsGraphifyQueryRpc = Rpc.make(WS_METHODS.projectsGraphifyQuery, {
   error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
 });
 
+const WsProjectsGraphifyStatusRpc = Rpc.make(WS_METHODS.projectsGraphifyStatus, {
+  payload: ProjectGraphifyStatusInput,
+  success: ProjectGraphifyStatusResult,
+  error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectsGraphifyRebuildRpc = Rpc.make(WS_METHODS.projectsGraphifyRebuild, {
+  payload: ProjectGraphifyRebuildInput,
+  success: Schema.Struct({}),
+  error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
+});
+
 const memoryRpcError = Schema.Union([
   OrchestrationDispatchCommandError,
   EnvironmentAuthorizationError,
@@ -2990,6 +3007,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectsSearchEntriesRpc,
   WsProjectsEnsureScratchRpc,
   WsProjectsGraphifyQueryRpc,
+  WsProjectsGraphifyStatusRpc,
+  WsProjectsGraphifyRebuildRpc,
   WsProjectsMemoryListRpc,
   WsProjectsMemoryReadRpc,
   WsProjectsMemoryWriteRpc,

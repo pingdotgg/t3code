@@ -9690,12 +9690,19 @@
   "6e389393e0a32fda": "Tu próximo mensaje inicia una sesión nueva",
   "e037b5138d879a2a": "El agente no verá los mensajes anteriores de este hilo.",
   "47d48991411b7be7": "Mantener la sesión actual",
-  "414b4abcb9773ad4": "Error en el contexto del grafo",
-  "2f9b6bce485effd0": "Este proyecto no tiene graphify-out/graph.json.",
-  "dc6508e695ffec69": "graphify no está instalado o no está en el PATH.",
-  "c09e286a8ccf71af": "graphify no devolvió coincidencias.",
-  "5d4f6184d1a687cc": "Generando grafo...",
   "f242dfad85671384": "Grafo",
+  "f22361d5e1ee0bcd": "Reconstruyendo",
+  "bd27c1efa7a7e80f": "Falló el grafo",
+  "5a7ff34a3f13f415": "Sin grafo",
+  "a25426834f161b72": "Sin graphify",
+  "d4c8faac1f50d5be": "Grafo lento",
+  "2dee82ff29311360": "El contexto del grafo se añade a cada turno.",
+  "fa50e9d8aa9a4395": "Reconstruyendo el grafo.",
+  "cd20d1f594bcb8a6": "La última compilación del grafo falló. Haz clic para reconstruir.",
+  "b180a205c3e4667e": "Este proyecto aún no tiene grafo. Haz clic para crearlo.",
+  "e42af520e3141ef4": "graphify no está instalado o no está en el PATH. Haz clic para volver a comprobar.",
+  "893393df69153394": "El grafo tarda más de 5 segundos en responder, así que los turnos lo omiten durante 10 minutos.",
+  "c0d9456eb5693774": ["+", ["tokens"], " tokens del grafo"],
   "fb0ed973eddc882d": "Edita o pulsa Esc para cancelar",
   "00a790e096f9fa31": [
     [
@@ -10160,6 +10167,8 @@
   ],
   "9bbecec926c3b695": "Reintentar",
   "de5331276861cb54": "Copiar mensaje",
+  "daacf33fdda124f7": ["del grafo · ~", ["tokens"], " tokens"],
+  "2b9fa82095a3bd10": "del grafo",
   "4e61e6a74e395adc": [
     [
       "count",

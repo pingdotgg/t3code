@@ -1,10 +1,13 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, beforeEach, it } from "@effect/vitest";
 import { ProjectId, ThreadId, type Project } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as TestClock from "effect/testing/TestClock";
 import { expect } from "vite-plus/test";
 
@@ -120,6 +123,139 @@ it.effect("turnContext formats graph output, caps it at 4096 chars and records t
       layerFor({ hasGraph: true, run: () => Effect.succeed(runOutput("x".repeat(10_000))) }),
     ),
   ),
+);
+
+const withGraphRoot = <A, E>(
+  run: ProcessRunner.ProcessRunner["Service"]["run"],
+  body: (input: {
+    readonly root: string;
+    readonly out: string;
+    readonly write: (
+      name: string,
+      text: string,
+    ) => Effect.Effect<void, PlatformError.PlatformError>;
+    readonly graphify: GraphifyContext.GraphifyContext["Service"];
+  }) => Effect.Effect<A, E>,
+) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-graphify-status-" });
+    const out = path.join(root, "graphify-out");
+    yield* fs.makeDirectory(out, { recursive: true });
+    const layer = GraphifyContext.layerWithoutRunner.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(ProjectService.ProjectService, {
+            getById: () => Effect.succeedSome({ ...project, workspaceRoot: root }),
+          } as unknown as ProjectService.ProjectService["Service"]),
+          Layer.succeed(ProcessRunner.ProcessRunner, { run }),
+          NodeServices.layer,
+        ),
+      ),
+    );
+    const write = (name: string, text: string) => fs.writeFileString(path.join(out, name), text);
+    return yield* Effect.gen(function* () {
+      const graphify = yield* GraphifyContext.GraphifyContext;
+      return yield* body({ root, out, write, graphify });
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(NodeServices.layer));
+
+const idleRun: ProcessRunner.ProcessRunner["Service"]["run"] = () => Effect.never;
+
+it.effect("status is missing without graph.json", () =>
+  withGraphRoot(idleRun, ({ graphify }) =>
+    Effect.gen(function* () {
+      const status = yield* graphify.status({ projectId });
+      assert.deepStrictEqual(status, { state: "missing", lastBuiltAt: null, lastInjection: null });
+    }),
+  ),
+);
+
+it.effect("status is fresh when the last build log line exits 0", () =>
+  withGraphRoot(idleRun, ({ write, graphify }) =>
+    Effect.gen(function* () {
+      yield* write("graph.json", "{}");
+      yield* write(
+        ".autoupdate.log",
+        "=== 2026-12-17 01:00 exit 1\nnoise\n=== 2026-12-17 02:00 exit 0\n",
+      );
+      const status = yield* graphify.status({ projectId });
+      assert.strictEqual(status.state, "fresh");
+      assert.isString(status.lastBuiltAt);
+    }),
+  ),
+);
+
+it.effect("status is failed when the last build log line exits non-zero", () =>
+  withGraphRoot(idleRun, ({ write, graphify }) =>
+    Effect.gen(function* () {
+      yield* write("graph.json", "{}");
+      yield* write(".autoupdate.log", "=== 2026-12-17 01:00 exit 0\n=== 2026-12-17 02:00 exit 1\n");
+      assert.strictEqual((yield* graphify.status({ projectId })).state, "failed");
+    }),
+  ),
+);
+
+it.effect("status is rebuilding while the autoupdate lock exists", () =>
+  withGraphRoot(idleRun, ({ write, graphify }) =>
+    Effect.gen(function* () {
+      yield* write("graph.json", "{}");
+      yield* write(".autoupdate.lock", "");
+      assert.strictEqual((yield* graphify.status({ projectId })).state, "rebuilding");
+    }),
+  ),
+);
+
+it.effect("status is noCli after a turn found no graphify on PATH", () =>
+  withGraphRoot(
+    () =>
+      Effect.fail(
+        new ProcessRunner.ProcessSpawnError({
+          command: "graphify",
+          argumentCount: 0,
+          cause: new Error("ENOENT"),
+        }),
+      ),
+    ({ write, graphify }) =>
+      Effect.gen(function* () {
+        yield* write("graph.json", "{}");
+        yield* graphify.turnContext({ projectId, threadId, query: "q" });
+        assert.strictEqual((yield* graphify.status({ projectId })).state, "noCli");
+      }),
+  ),
+);
+
+it.effect("status reports the thread's last injection", () =>
+  withGraphRoot(
+    () => Effect.succeed(runOutput("node A -> node B")),
+    ({ write, graphify }) =>
+      Effect.gen(function* () {
+        yield* write("graph.json", "{}");
+        yield* graphify.turnContext({ projectId, threadId, query: "q" });
+        const status = yield* graphify.status({ projectId, threadId });
+        assert.isAbove(status.lastInjection?.tokens ?? 0, 0);
+        assert.strictEqual((yield* graphify.status({ projectId })).lastInjection, null);
+      }),
+  ),
+);
+
+it.effect("rebuild returns at once, runs `graphify update <root>` and reports rebuilding", () =>
+  Effect.gen(function* () {
+    const started = yield* Deferred.make<ReadonlyArray<string>>();
+    yield* withGraphRoot(
+      (input) =>
+        Deferred.succeed(started, [input.command, ...input.args]).pipe(
+          Effect.andThen(Effect.never),
+        ),
+      ({ root, graphify }) =>
+        Effect.gen(function* () {
+          yield* graphify.rebuild({ projectId });
+          assert.deepStrictEqual(yield* Deferred.await(started), ["graphify", "update", root]);
+          assert.strictEqual((yield* graphify.status({ projectId })).state, "rebuilding");
+        }),
+    );
+  }),
 );
 
 it.effect("lastInjection clears when a later turn injects nothing", () =>

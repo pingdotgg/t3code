@@ -32,9 +32,41 @@ import {
   liveAnswerPreview,
   deriveMessagesTimelineRowsWithState,
   type MessagesTimelineRow,
+  isGraphifyWorkEntry,
   workEntryDisplayLabel,
   workEntryIsVisibleInGroup,
 } from "./MessagesTimeline.logic";
+
+describe("graphify tool rows", () => {
+  const entry = (command: string, output?: string) =>
+    ({
+      id: "e",
+      createdAt: "2026-12-17T00:00:00.000Z",
+      label: "Ran command",
+      tone: "tool",
+      itemType: "command_execution",
+      command,
+      rawCommand: command,
+      ...(output === undefined ? {} : { toolData: { output } }),
+    }) as Parameters<typeof workEntryDisplayLabel>[0];
+
+  it("detects graphify commands by word", () => {
+    expect(isGraphifyWorkEntry(entry('graphify query "x" --graph g.json'))).toBe(true);
+    expect(isGraphifyWorkEntry(entry('cd a && graphify update "."'))).toBe(true);
+    expect(isGraphifyWorkEntry(entry("echo graphifyish"))).toBe(false);
+  });
+
+  it("labels graphify rows with the output's token estimate", () => {
+    const label = workEntryDisplayLabel(
+      entry('graphify query "x" --graph g.json', "x".repeat(401)),
+      undefined,
+    );
+    expect(label.endsWith("from graph · ~101 tokens")).toBe(true);
+    expect(workEntryDisplayLabel(entry("echo hi", "x".repeat(40)), undefined)).not.toContain(
+      "from graph",
+    );
+  });
+});
 
 describe("deriveMessagesTimelineRows", () => {
   it.each(["waiting"] as const)(

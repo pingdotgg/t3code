@@ -218,6 +218,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.projectsEnsureScratch]: "orchestration",
   [WS_METHODS.projectsCreateNew]: "orchestration",
   [WS_METHODS.projectsGraphifyQuery]: "workspace",
+  [WS_METHODS.projectsGraphifyStatus]: "workspace",
+  [WS_METHODS.projectsGraphifyRebuild]: "workspace",
   [WS_METHODS.projectsMemoryList]: "workspace",
   [WS_METHODS.projectsMemoryRead]: "workspace",
   [WS_METHODS.projectsMemoryWrite]: "workspace",
