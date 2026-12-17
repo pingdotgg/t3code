@@ -24,6 +24,10 @@ const PRESENTATIONML_NAMESPACES = new Set([
   "http://schemas.openxmlformats.org/presentationml/2006/main",
   "http://purl.oclc.org/ooxml/presentationml/main",
 ]);
+const DRAWINGML_NAMESPACES = new Set([
+  "http://schemas.openxmlformats.org/drawingml/2006/main",
+  "http://purl.oclc.org/ooxml/drawingml/main",
+]);
 const SPREADSHEETML_NAMESPACES = new Set([
   "http://schemas.openxmlformats.org/spreadsheetml/2006/main",
   "http://purl.oclc.org/ooxml/spreadsheetml/main",
@@ -146,6 +150,8 @@ interface XmlNode {
   truncated?: boolean;
   imageDescription?: string;
   pptxHidden?: boolean;
+  pptxRaised?: boolean;
+  pptxRaisedSign?: XmlNode;
   docxHidden?: boolean;
   docxHiddenContent?: boolean;
   wordPictureDescription?: string;
@@ -761,6 +767,33 @@ function xml(
       extension === ".odt" &&
       node.name === "hidden-text" &&
       namespaceOf(tag.name, [...stack, node]) === ODF_TEXT_NS;
+    if (extension === ".pptx" && parent.name === "r") {
+      if (node.name === "rPr" && tag.attributes.baseline) {
+        const baseline = tag.attributes.baseline.trim();
+        // DrawingML stores percentages in thousandths or with an explicit % sign.
+        parent.pptxRaised =
+          /^\+?\d+(?:(?:\.\d+)?%)?$/u.test(baseline) &&
+          Number.parseFloat(baseline) > 0 &&
+          DRAWINGML_NAMESPACES.has(namespaceOf(tag.name, [...stack, node]) ?? "") &&
+          DRAWINGML_NAMESPACES.has(namespaceOf(openTags.at(-1)!.name, stack) ?? "");
+      }
+      if (
+        parent.pptxRaised &&
+        node.name === "t" &&
+        DRAWINGML_NAMESPACES.has(namespaceOf(tag.name, [...stack, node]) ?? "")
+      ) {
+        const value = node.children.join("");
+        if (/^[+−-]$/u.test(value)) parent.pptxRaisedSign = node;
+        else if (/^[+−-]?\d+$/u.test(value)) {
+          // Preserve the printed digits without guessing whether this is a power or a note.
+          node.children = [pptxSuperscript(value)];
+          // A formatting change can split the raised sign and digits into adjacent runs.
+          const previous = stack.at(-2)?.children.at(-2);
+          const sign = typeof previous === "string" ? undefined : previous?.pptxRaisedSign;
+          if (sign && /^\d/u.test(value)) sign.children = [pptxSuperscript(sign.children.join(""))];
+        }
+      }
+    }
     if (extension === ".pptx" && node.name === "cNvPr") {
       const hidden = tag.attributes.hidden?.trim();
       const drawing = stack.at(-2);
@@ -1104,6 +1137,14 @@ function slideRelationshipId(slide: XmlNode, inheritedAttributes: XmlNode["attrs
       return value;
   }
   return slide.attrs["r:id"] ?? slide.attrs.id;
+}
+
+function pptxSuperscript(value: string) {
+  return value
+    .slice(0, MAX_OUTPUT)
+    .replaceAll(/./gu, (c) =>
+      c === "+" ? "⁺" : c === "-" || c === "−" ? "⁻" : "⁰¹²³⁴⁵⁶⁷⁸⁹"[Number(c)]!,
+    );
 }
 
 function pptxFirstSlideNumber(value: string | undefined) {
