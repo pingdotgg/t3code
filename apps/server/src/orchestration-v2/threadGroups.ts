@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/node-builtin-import -- newGroupFor is a pure synchronous helper that mints the group id with randomUUID
+// oxlint-disable effecttsgo/node-builtin-import -- pure synchronous helpers that mint group ids with randomUUID and createHash
 import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
 import * as NodeCrypto from "node:crypto";
 
@@ -6,6 +6,7 @@ import {
   isListedThreadLineage,
   type OrchestrationV2ThreadShell,
   type ThreadGroup,
+  type ThreadId,
 } from "@t3tools/contracts";
 
 const NAME_MAX_LENGTH = 80;
@@ -40,7 +41,7 @@ export const canShareGroup = (
   thread.workflowRun == null;
 
 /**
- * A new group for an ungrouped thread and the thread it just launched or forked, named after it.
+ * A new group for an ungrouped thread and its new fork, named after it.
  * Undefined unless the thread can share a group. The id is new each time, so a thread the user
  * took out of a group never rejoins the threads it left there.
  */
@@ -50,3 +51,20 @@ export const newGroupFor = (
   canShareGroup(thread)
     ? { id: NodeCrypto.randomUUID(), name: groupName(thread.title) }
     : undefined;
+
+/**
+ * The group a thread's launches share, named after it. The id follows from the thread, so a
+ * launcher the user took out of that group can still send its next threads to the ones it left.
+ */
+export const launchGroupFor = (
+  thread: Pick<
+    OrchestrationV2ThreadShell,
+    "id" | "title" | "lineage" | "delegatedFrom" | "workflowRun"
+  >,
+): ThreadGroup | undefined =>
+  canShareGroup(thread)
+    ? { id: launchGroupId(thread.id), name: groupName(thread.title) }
+    : undefined;
+
+export const launchGroupId = (threadId: ThreadId) =>
+  `launch-${NodeCrypto.createHash("sha256").update(threadId).digest("hex").slice(0, 32)}`;
