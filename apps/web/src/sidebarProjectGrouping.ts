@@ -144,11 +144,30 @@ export function resolveSidebarProjectScope(
   return { projectScopeKeys, projectGroups, scopedProjectKeys };
 }
 
+// Browser history, thread menus and pull-request actions can all ask for the same
+// grouping. Keep only the latest settings per immutable project snapshot.
+const projectKeyMaps = new WeakMap<
+  ReadonlyArray<Project>,
+  ProjectGroupingSettings & {
+    readonly primaryEnvironmentId: EnvironmentId | null;
+    readonly mapping: ReadonlyMap<string, string>;
+  }
+>();
+
 export function buildPhysicalToLogicalProjectKeyMap(input: {
   projects: ReadonlyArray<Project>;
   settings: ProjectGroupingSettings;
   primaryEnvironmentId: EnvironmentId | null;
-}): Map<string, string> {
+}): ReadonlyMap<string, string> {
+  const cached = projectKeyMaps.get(input.projects);
+  if (
+    cached &&
+    cached.primaryEnvironmentId === input.primaryEnvironmentId &&
+    cached.sidebarProjectGroupingMode === input.settings.sidebarProjectGroupingMode &&
+    cached.sidebarProjectGroupingOverrides === input.settings.sidebarProjectGroupingOverrides
+  ) {
+    return cached.mapping;
+  }
   const mapping = new Map<string, string>();
   const groups = buildProjectGroups({
     projects: input.projects,
@@ -160,6 +179,12 @@ export function buildPhysicalToLogicalProjectKeyMap(input: {
       mapping.set(member.physicalProjectKey, group.key);
     }
   }
+  projectKeyMaps.set(input.projects, {
+    sidebarProjectGroupingMode: input.settings.sidebarProjectGroupingMode,
+    sidebarProjectGroupingOverrides: input.settings.sidebarProjectGroupingOverrides,
+    primaryEnvironmentId: input.primaryEnvironmentId,
+    mapping,
+  });
   return mapping;
 }
 

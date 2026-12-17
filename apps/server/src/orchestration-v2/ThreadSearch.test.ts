@@ -32,6 +32,7 @@ import { makeMcpTestBaseLayer } from "../../testkit/McpToolkitSupport.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ThreadSearch from "./ThreadSearch.ts";
+import { plainSearchText, readableSearchText } from "./messageSearchIndex.ts";
 import { resolveSearchThreadInput } from "../ws.ts";
 
 const layerTest = Layer.mergeAll(
@@ -1276,3 +1277,10 @@ it.effect(
       }).pipe(Effect.provide(testLayer));
     }).pipe(Effect.scoped),
 );
+
+it("keeps bracketed source text intact and still resolves a trailing inline link", () => {
+  const code = "const rows = [a[0], b[1]]; // [docs] [ref]";
+  assert.equal(plainSearchText(code), code);
+  assert.isNull(readableSearchText(code));
+  assert.equal(plainSearchText(code + " [docs](./guide.md)"), code + " docs");
+});

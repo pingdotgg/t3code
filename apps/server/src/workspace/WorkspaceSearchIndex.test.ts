@@ -53,6 +53,35 @@ it.live("keeps leading file filters in case-insensitive regex searches", () =>
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
+it.live("skips .git segments but keeps .gitignore and .github searchable", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const vcsProcess = yield* VcsProcess.VcsProcess;
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-git-segment-" });
+    yield* vcsProcess.run({ operation: "test.gitInit", command: "git", args: ["init"], cwd });
+    yield* fileSystem.makeDirectory(path.join(cwd, ".github"));
+    yield* fileSystem.makeDirectory(path.join(cwd, "linked"));
+    yield* fileSystem.writeFileString(path.join(cwd, ".github/ci.yml"), "needle\n");
+    yield* fileSystem.writeFileString(path.join(cwd, ".gitignore"), "# needle\n");
+    yield* fileSystem.writeFileString(path.join(cwd, "linked/.git"), "gitdir: needle\n");
+
+    const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
+    const result = yield* searchIndex.searchContents({
+      query: "needle",
+      limit: 10,
+      caseSensitive: false,
+      wholeWord: false,
+      useRegex: false,
+    });
+
+    expect(result.matches.map((match) => match.path).toSorted()).toEqual([
+      ".github/ci.yml",
+      ".gitignore",
+    ]);
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
 it.live("answers content searches with git grep while a slow content index builds", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -763,4 +792,90 @@ it.live(
       yield* runChecks();
       expect(grep).toHaveBeenCalled();
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+it.live("fills missing shared ancestors even when a listed parent follows its children", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-shared-ancestors-" });
+    const items = ["a/b/c/two", "a/b/c/one", "a/b/c/", "a/b/c/two", "a/b/d/one"].map(
+      (relativePath) => ({
+        type: relativePath.endsWith("/") ? "directory" : "file",
+        item: { relativePath },
+      }),
+    );
+    const finder = {
+      destroy: () => undefined,
+      waitForIndexReady: async () => ({ ok: true, value: true }),
+      getScanProgressAsync: async () => ({ ok: true, value: { isScanning: false } }),
+      watchAsync: async () => ({ ok: true, value: () => undefined }),
+      directorySearchAsync: async () => ({ ok: true, value: { items: [] } }),
+      mixedSearchAsync: async () => ({ ok: true, value: { items, totalMatched: items.length } }),
+    } as unknown as FileFinder;
+    const index = yield* WorkspaceSearchIndex.make(cwd).pipe(
+      Effect.provideService(WorkspaceSearchIndex.FileFinderCreate, () => ({
+        ok: true,
+        value: finder,
+      })),
+    );
+    expect(yield* index.list()).toEqual({
+      entries: [
+        { path: "a", kind: "directory" },
+        { path: "a/b", kind: "directory" },
+        { path: "a/b/c", kind: "directory" },
+        { path: "a/b/c/one", kind: "file" },
+        { path: "a/b/c/two", kind: "file" },
+        { path: "a/b/d", kind: "directory" },
+        { path: "a/b/d/one", kind: "file" },
+      ],
+      truncated: false,
+    });
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+it.live("restricts warmup regex ranges to matched literal paths and skips empty results", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const vcs = yield* VcsProcess.VcsProcess;
+    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-regex-ranges-" });
+    yield* vcs.run({ operation: "test.gitInit", command: "git", args: ["init"], cwd });
+    yield* fs.writeFileString(path.join(cwd, "[a].txt"), "needle needle\nneedle\n");
+    yield* fs.writeFileString(path.join(cwd, "a.txt"), "no hit\n");
+    const finder = {
+      destroy: () => undefined,
+      getScanProgressAsync: async () => ({ ok: true, value: { isScanning: true } }),
+      watchAsync: async () => ({ ok: true, value: () => undefined }),
+    } as unknown as FileFinder;
+    const calls: Array<ReadonlyArray<string>> = [];
+    const index = yield* WorkspaceSearchIndex.make(cwd, "content").pipe(
+      Effect.provideService(WorkspaceSearchIndex.FileFinderCreate, () => ({
+        ok: true,
+        value: finder,
+      })),
+      Effect.provideService(
+        VcsProcess.VcsProcess,
+        VcsProcess.VcsProcess.of({
+          run: (input) => {
+            if (input.args.includes("-o")) calls.push(input.args);
+            return vcs.run(input);
+          },
+        }),
+      ),
+    );
+    const search = (query: string) =>
+      index.searchContents({
+        query,
+        caseSensitive: true,
+        useRegex: true,
+        wholeWord: false,
+        limit: 10,
+      });
+    expect(yield* search("abse+nt")).toEqual({ matches: [], truncated: false });
+    expect(calls).toHaveLength(0);
+    const hits = yield* search("ne+dle");
+    expect(hits.matches.map((hit) => hit.matchRanges.length)).toEqual([2, 1]);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.slice(-2)).toEqual(["--", ":(literal)[a].txt"]);
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );

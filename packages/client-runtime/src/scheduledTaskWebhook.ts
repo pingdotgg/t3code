@@ -3,6 +3,7 @@ import {
   MAX_WEBHOOK_FILTERS,
   ScheduledTaskWebhookFilter,
   type ScheduledTaskWebhookFilterOp,
+  type ScheduledTaskSchedule,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -18,6 +19,39 @@ export function parseMaxDeliveryAge(value: string): number | null | undefined {
   return Number.isInteger(minutes) && minutes > 0 && minutes <= MAX_WEBHOOK_DELIVERY_AGE_MINUTES
     ? minutes
     : undefined;
+}
+
+export interface WebhookDedupeDraft {
+  readonly replayKey: string;
+  readonly coalesceKey: string;
+  readonly coalesceWindowSeconds: string;
+  readonly savedReplayKey?: string;
+  readonly savedCoalesceKey?: string;
+  readonly savedCoalesceWindowSeconds?: string;
+}
+
+export function webhookDedupeDraft(
+  dedupe: Extract<ScheduledTaskSchedule, { type: "webhook" }>["dedupe"],
+): WebhookDedupeDraft {
+  const replayKey = dedupe?.replayKey ?? "";
+  const coalesceKey = dedupe?.coalesceKey ?? "";
+  const coalesceWindowSeconds = String(dedupe?.coalesceWindowSeconds ?? "");
+  return {
+    replayKey,
+    coalesceKey,
+    coalesceWindowSeconds,
+    savedReplayKey: replayKey,
+    savedCoalesceKey: coalesceKey,
+    savedCoalesceWindowSeconds: coalesceWindowSeconds,
+  };
+}
+
+export function webhookDedupeDraftChanged(draft: WebhookDedupeDraft): boolean {
+  return (
+    draft.replayKey !== (draft.savedReplayKey ?? "") ||
+    draft.coalesceKey !== (draft.savedCoalesceKey ?? "") ||
+    draft.coalesceWindowSeconds !== (draft.savedCoalesceWindowSeconds ?? "")
+  );
 }
 
 /**

@@ -570,9 +570,19 @@ describe("watchAntigravityPromptOutcome", () => {
           ]),
         );
         let nextIndex = 0;
-        const runRetired = (steps: ReadonlyArray<readonly [number, number, number, Uint8Array]>) =>
+        const runRetired = (
+          steps: ReadonlyArray<readonly [number, number, number, Uint8Array]>,
+          steered = false,
+        ) =>
           Effect.gen(function* () {
-            const check = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
+            const turnStart = steered
+              ? yield* watchAntigravityPromptOutcome(profileDirectory, sessionId)
+              : undefined;
+            const check = yield* watchAntigravityPromptOutcome(
+              profileDirectory,
+              sessionId,
+              turnStart,
+            );
             const database = new NodeSqlite.DatabaseSync(
               path.join(conversations, `${sessionId}.db`),
             );
@@ -609,6 +619,20 @@ describe("watchAntigravityPromptOutcome", () => {
             [USER_INPUT, 3, 0, Buffer.from("Still thinking")],
             [PLANNER_RESPONSE, 2, 0, finalPlannerPayload],
           ]),
+        );
+        assert.isUndefined(
+          yield* runRetired([[PLANNER_RESPONSE, 3, 0, finalPlannerPayload]], true),
+          "a steered prompt's final reply counts only after agy reads the steer",
+        );
+        assert.equal(
+          yield* runRetired(
+            [
+              [USER_INPUT, 3, 0, Buffer.from("Keep it brief")],
+              [PLANNER_RESPONSE, 3, 0, finalPlannerPayload],
+            ],
+            true,
+          ),
+          "completed",
         );
       }).pipe(Effect.provide(NodeServices.layer)),
   );

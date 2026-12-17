@@ -21,8 +21,10 @@ describe("orderDiffFilesForReview", () => {
     const source = ["src/app.ts", "src/dist.ts", "src/testing.ts"];
     const tests = [
       "src/__tests__/app.ts",
+      "src/app_test.go",
       "src/app.spec.tsx",
       "src/app.test.ts",
+      "src/test_app.py",
       "test/app.ts",
       "tests/helpers/app.ts",
     ];
@@ -40,12 +42,12 @@ describe("orderDiffFilesForReview", () => {
       order([...generated, ...tests, ...source].toReversed().map((path) => file(path))),
     ).toEqual([
       ...source,
-      ...tests.slice(0, 3),
+      ...tests.slice(0, 5),
       // Generated files under src/ stay in src/ so the list matches the tree.
       "src/__snapshots__/app.ts",
       "src/api.generated.ts",
       "src/app.test.ts.snap",
-      ...tests.slice(3),
+      ...tests.slice(5),
       ...generated.slice(0, 5),
     ]);
   });
@@ -146,6 +148,18 @@ describe("orderDiffFilesForReview", () => {
       "src/a.test.ts",
       "dist/a.js",
       "pnpm-lock.yaml",
+    ]);
+  });
+
+  it("orders an imported declaration file first unless its real module also changed", () => {
+    const importer = file("src/a.ts", ['import type { Z } from "./z";']);
+    for (const declaration of ["src/z.d.ts", "src/z.d.mts", "src/z.d.cts"]) {
+      expect(order([importer, file(declaration)])).toEqual([declaration, "src/a.ts"]);
+    }
+    expect(order([file("src/z.ts"), file("src/z.d.ts"), importer])).toEqual([
+      "src/z.d.ts",
+      "src/z.ts",
+      "src/a.ts",
     ]);
   });
 });
