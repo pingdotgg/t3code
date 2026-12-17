@@ -6,7 +6,10 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Outline
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.os.Build
@@ -16,6 +19,7 @@ import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.ViewOutlineProvider
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
 import androidx.core.view.ViewCompat
@@ -32,6 +36,7 @@ import com.margelo.nitro.renderer.ViewOperations
 import com.margelo.nitro.renderer.ViewState
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.min
 
 class HybridSwipeActionsView
 private constructor(
@@ -103,8 +108,8 @@ private constructor(
   }
 }
 
-// Android's list swipe, like Gmail: the row follows the finger over a full-bleed color that names
-// the action at the revealed edge. Left runs the first action, right the second. Past the threshold
+// Android's list swipe, like Gmail: the row rounds into a card and follows the finger, and a pill
+// in the action's color stretches into the space it leaves, its icon centered. Left runs the first action, right the second. Past the threshold
 // (or flung) the row flies off and the action runs; short of it, the row springs back. An action
 // with a menu springs back and opens its menu instead, like Gmail's snooze.
 private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
@@ -142,6 +147,14 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
   private var springAnim: SpringAnimation? = null
   private var flyAnim: ValueAnimator? = null
   private var iconScale = 1f
+  private val pillPath = Path()
+  private val pillRect = RectF()
+  private var cornerPx = 0f
+  private val rowOutline = object : ViewOutlineProvider() {
+    override fun getOutline(view: View, outline: Outline) {
+      outline.setRoundRect(0, 0, view.width, view.height, cornerPx)
+    }
+  }
   private var iconAnim: ValueAnimator? = null
 
   private val thresholdPx get() = max(96f * density, width * 0.4f)
@@ -189,7 +202,22 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
   private fun setOffset(next: Float) {
     if (offsetPx == next) return
     offsetPx = next
-    for (i in 0 until childCount) getChildAt(i).translationX = next
+    // The row lifts into a card as it leaves its place, and settles flat again on its way back.
+    val corner = min(abs(next) * 0.5f, CARD_CORNER_DP * density)
+    val cornersChanged = corner != cornerPx
+    cornerPx = corner
+    for (i in 0 until childCount) {
+      val child = getChildAt(i)
+      child.translationX = next
+      if (corner > 0f && child.outlineProvider !== rowOutline) {
+        child.outlineProvider = rowOutline
+        child.clipToOutline = true
+      } else if (corner == 0f && child.outlineProvider === rowOutline) {
+        child.clipToOutline = false
+        child.outlineProvider = ViewOutlineProvider.BACKGROUND
+      }
+      if (cornersChanged && corner > 0f) child.invalidateOutline()
+    }
     invalidate()
   }
 
@@ -241,9 +269,10 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
       },
     )
     iconAnim?.cancel()
-    iconAnim = ValueAnimator.ofFloat(iconScale, if (next) 1.2f else 1f).apply {
-      duration = 160L
-      interpolator = OvershootInterpolator(2.5f)
+    // Like Gmail's icon morph: armed, it settles smaller with a little give.
+    iconAnim = ValueAnimator.ofFloat(iconScale, if (next) 0.8f else 1f).apply {
+      duration = 220L
+      interpolator = OvershootInterpolator(3f)
       addUpdateListener {
         iconScale = it.animatedValue as Float
         invalidate()
@@ -266,20 +295,29 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
   }
 
   private fun drawBackdrop(canvas: Canvas, action: SwipeAction) {
-    val h = height.toFloat()
+    val gap = PILL_GAP_DP * density
+    val edge = PILL_EDGE_DP * density
+    val inset = PILL_INSET_DP * density
+    val reveal = abs(offsetPx) - gap - edge
+    if (reveal <= 0f) return
     val fromRight = offsetPx < 0f
-    val left = if (fromRight) width + offsetPx else 0f
-    val right = if (fromRight) width.toFloat() else offsetPx
+    if (fromRight) {
+      pillRect.set(width - edge - reveal, inset, width - edge, height - inset)
+    } else {
+      pillRect.set(edge, inset, edge + reveal, height - inset)
+    }
+    val radius = pillRect.height() / 2f
+    pillPath.reset()
+    pillPath.addRoundRect(pillRect, radius, radius, Path.Direction.CW)
     bgPaint.color = parseSwipeCssColor(action.fill) ?: 0xFF3F3F46.toInt()
-    canvas.drawRect(left, 0f, right, h, bgPaint)
+    canvas.drawPath(pillPath, bgPaint)
 
     val iconColor = parseSwipeCssColor(action.iconColor) ?: Color.WHITE
     val glyph = (if (compact) 20f else 24f) * density * iconScale
-    val margin = (if (compact) 16f else 24f) * density
-    val cx = if (fromRight) width - margin - glyph / 2f else margin + glyph / 2f
-    val cy = h / 2f
+    val cx = pillRect.centerX()
+    val cy = pillRect.centerY()
     canvas.save()
-    canvas.clipRect(left, 0f, right, h)
+    canvas.clipPath(pillPath)
     val icon = pierreIcon(action.systemImage)
     if (icon != null) {
       // Pierre drawables keep a 3-unit margin around their 24 grid (see T3Menu.iconParams).
@@ -406,6 +444,13 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
         true
       }
     }
+  }
+
+  private companion object {
+    const val CARD_CORNER_DP = 16f
+    const val PILL_GAP_DP = 6f
+    const val PILL_EDGE_DP = 4f
+    const val PILL_INSET_DP = 4f
   }
 
   private fun pierreIcon(systemImage: String): Drawable? {
