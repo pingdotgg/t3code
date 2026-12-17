@@ -128,6 +128,7 @@ function resolveSidebarUpdatePresentation({
   return {
     iconStatus,
     showUpdateDetails,
+    flagsNotAppliedUpdate,
     showUpdateIconState: (showUpdateDetails || flagsNotAppliedUpdate) && !showCheckIcon,
   } as const;
 }
@@ -344,14 +345,15 @@ function SidebarUpdateControl() {
     isChecking: updateStatus === "checking" || isCheckingProviders,
     prefersReducedMotion,
   });
-  const { iconStatus, showUpdateDetails, showUpdateIconState } = resolveSidebarUpdatePresentation({
-    action,
-    showsEverything: runsEverything,
-    run,
-    isDownloading,
-    showCheckIcon,
-    hasNotAppliedUpdate: getDesktopUpdateNotAppliedRetryVersion(state) !== null,
-  });
+  const { iconStatus, showUpdateDetails, flagsNotAppliedUpdate, showUpdateIconState } =
+    resolveSidebarUpdatePresentation({
+      action,
+      showsEverything: runsEverything,
+      run,
+      isDownloading,
+      showCheckIcon,
+      hasNotAppliedUpdate: getDesktopUpdateNotAppliedRetryVersion(state) !== null,
+    });
   const idleTooltip =
     !showUpdateDetails && !showCheckIcon
       ? getDesktopUpdateIdleTooltip(state, updatesDenial, messages)
@@ -524,7 +526,8 @@ function SidebarUpdateControl() {
     getDesktopUpdateDisabledReason(state, updatesDenial, messages) === null;
 
   let control: ReactNode = null;
-  if (canRetryUpdateCheck || showUpdateDetails || showCheckIcon) {
+  // The relaunch after a failed install has no offer to show, so the button stays to retry it.
+  if (canRetryUpdateCheck || flagsNotAppliedUpdate || showUpdateDetails || showCheckIcon) {
     const statusIcon = (
       <DesktopUpdateStatusIcon
         key={showCheckIcon ? checkAnimationKey : iconStatus}

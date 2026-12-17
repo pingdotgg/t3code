@@ -136,6 +136,26 @@ describe("SidebarUpdatePill update everything", () => {
     await expect.element(page.getByRole("button", { name: "Update", exact: true })).toBeDisabled();
   });
 
+  it("keeps the button to retry an install that did not apply before any check offers it", async () => {
+    const notApplied: DesktopUpdateState = {
+      ...nightlyUpdate([]),
+      status: "idle",
+      availableVersion: null,
+      notAppliedVersion: "0.0.50-nightly.2",
+    };
+    const checkForUpdate = vi.fn(async () => ({ checked: true, state: notApplied }));
+    using _bridge = stubGlobal("desktopBridge", { checkForUpdate });
+    setup(notApplied);
+    await using screen = await render(<SidebarUpdatePill />);
+
+    await userEvent.click(
+      screen.getByRole("button", {
+        name: "Update 0.0.50-nightly.2 did not apply. Click to retry.",
+      }),
+    );
+    expect(checkForUpdate).toHaveBeenCalledOnce();
+  });
+
   it("still surfaces the update button for remote or provider updates when desktop updates are disabled", async () => {
     const disabled: DesktopUpdateState = {
       ...nightlyUpdate([]),
