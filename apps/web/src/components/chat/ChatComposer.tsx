@@ -339,7 +339,7 @@ import {
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { Kbd } from "../ui/kbd";
 import { fillPendingSecretRequest } from "./SecretRequestCard";
-import { isPendingKey, usePendingKeys } from "./pendingKeys";
+import { hasPendingKeys, isPendingKey, usePendingKeys } from "./pendingKeys";
 import { PastedSecretChips } from "./PastedSecretChips";
 import { useAtomValue } from "@effect/atom-react";
 import { serverEnvironment } from "../../state/server";
@@ -2893,6 +2893,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         if (
           !capturedDetachedSend ||
           !capturedSendContext ||
+          hasPendingKeys(queuedOwnerKey) ||
           pendingDraftWork.has(queuedOwnerKey) ||
           countPreparingComposerImages(queuedOwnerKey) > 0
         ) {
