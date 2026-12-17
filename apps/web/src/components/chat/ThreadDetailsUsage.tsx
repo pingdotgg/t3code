@@ -16,25 +16,20 @@ import {
   usageLimitDisplayPercent,
 } from "@t3tools/shared/usageLimits";
 import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
-import { minuteTick } from "@t3tools/client-runtime/clock";
-import { refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
 import { Link } from "@tanstack/react-router";
 import { groupBy } from "effect/Array";
 import * as Schema from "effect/Schema";
 import { msg, part, plural, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, TrendingUpIcon } from "lucide-react";
-import { useEffect, useEffectEvent, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
 import { useNowMinute } from "../../hooks/useNowMinute";
-import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
-import { useAtomCommand } from "../../state/use-atom-command";
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
-import { useOwnerWindow } from "../../lib/ownerWindow";
 import { cn } from "../../lib/utils";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { providerClients } from "../settings/providerDriverMeta";
@@ -104,25 +99,6 @@ export function ThreadDetailsUsage({
   const now = Date.parse(`${nowMinute}:00Z`);
   const resolved = resolveThreadDetailsLimits(providerInstanceId, model, providers, sources, now);
   const quotas = resolveThreadHttpQuotas(providerInstanceId, sources);
-  const showsLimits = resolved !== null || quotas.length > 0;
-  const ownerWindow = useOwnerWindow();
-  const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
-    reportFailure: false,
-  });
-  const refreshLimits = useEffectEvent((id: EnvironmentId) => {
-    if (ownerWindow.document.visibilityState === "hidden") return;
-    void refreshUsageLimits(
-      id,
-      () => refreshProviders({ environmentId: id, input: { limitsOnly: true, fresh: false } }),
-      true,
-    );
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- some providers never re-read limits on their own, so the visible card asks each minute; refreshUsageLimits allows one automatic read per 5 minutes per environment
-  useEffect(() => {
-    if (!showsLimits) return;
-    refreshLimits(environmentId);
-    return minuteTick.subscribe(() => refreshLimits(environmentId));
-  }, [environmentId, showsLimits]);
 
   const provider = providers.find((entry) => entry.instanceId === providerInstanceId);
   const limits = resolved?.kind === "instance" ? resolved.limits : undefined;

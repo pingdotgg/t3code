@@ -798,7 +798,7 @@ export const OpenCodeDriver: ProviderDriver<
       haveSettingsChanged: haveProviderSnapshotSettingsChanged,
       checkProviderOnSettingsChange: () => false,
       // A failed or still-loading catalog must recover without a manual
-      // refresh. Healthy instances need no recurring server starts.
+      // refresh. Healthy instances re-read only their usage limits.
       refreshOnInterval: (snapshot) =>
         snapshot.enabled &&
         snapshot.installed &&
@@ -808,7 +808,7 @@ export const OpenCodeDriver: ProviderDriver<
         makePendingOpenCodeProvider(settings.provider).pipe(Effect.map(stampIdentity)),
       checkProvider,
       checkUsageLimits,
-      recoverUsageOnInterval: true,
+      refreshUsageOnInterval: true,
       awaitEnrichmentOnRefresh: true,
       enrichSnapshot: Effect.fn("enrichSnapshot")(function ({
         settings,
