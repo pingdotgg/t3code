@@ -1284,6 +1284,11 @@ const make = Effect.gen(function* () {
             now < previousWarning.at ||
             now - previousWarning.at >= INSPECTION_FAILURE_WARNING_COOLDOWN_MS
           ) {
+            inspectionFailureWarnings.delete(checkout);
+            if (inspectionFailureWarnings.size >= 512) {
+              const oldest = inspectionFailureWarnings.keys().next().value;
+              if (oldest !== undefined) inspectionFailureWarnings.delete(oldest);
+            }
             inspectionFailureWarnings.set(checkout, { at: now, message });
             yield* Effect.logWarning("Worktree inspection failed", {
               checkout,

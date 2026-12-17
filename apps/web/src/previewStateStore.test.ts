@@ -374,12 +374,27 @@ describe("previewStateStore retention", () => {
     }
 
     const retained = appAtomRegistry.get(previewThreadRefsAtom);
-    expect(retained.size).toBe(MAX_INACTIVE_PREVIEW_THREADS);
+    expect(retained.size).toBe(MAX_INACTIVE_PREVIEW_THREADS + 1);
     expect(retained.has(scopedThreadKey(activeRef))).toBe(true);
     expect(readThreadPreviewState(activeRef).sessions.tab_active).toBeDefined();
     expect(retained.has(scopedThreadKey(inactiveRefs[0]!))).toBe(false);
     expect(readThreadPreviewState(inactiveRefs[0]!)).toBe(__testing.EMPTY_THREAD_PREVIEW_STATE);
     expect(retained.has(scopedThreadKey(inactiveRefs.at(-1)!))).toBe(true);
+  });
+
+  it("does not evict a newly written inactive thread when active threads already exceed the inactive cap", () => {
+    for (let index = 0; index < MAX_INACTIVE_PREVIEW_THREADS; index += 1) {
+      const activeThreadId = ThreadId.make(`many-active-${index}`);
+      applyPreviewServerSnapshot(
+        scopeThreadRef(environmentId, activeThreadId),
+        makeSnapshot({ threadId: activeThreadId, tabId: `tab_active_${index}` }),
+      );
+    }
+    const freshInactive = scopeThreadRef(environmentId, ThreadId.make("fresh-inactive"));
+    reconcilePreviewServerSessions(freshInactive, { sessions: [], serverEpoch, revision: 1 });
+
+    const retained = appAtomRegistry.get(previewThreadRefsAtom);
+    expect(retained.has(scopedThreadKey(freshInactive))).toBe(true);
   });
 
   it("keeps a recently touched inactive thread when an older one is evicted", () => {

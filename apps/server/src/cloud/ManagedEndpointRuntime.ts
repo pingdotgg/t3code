@@ -920,6 +920,17 @@ export const make = Effect.gen(function* () {
                   yield* logAggregatedWarning(trackedWarning);
                   return;
                 }
+                if (trackedWarning.backoffMs != null || trackedWarning.recommendation != null) {
+                  return yield* Effect.logWarning("Relay client reported a transport warning", {
+                    ...attributes,
+                    ...(trackedWarning.backoffMs != null
+                      ? { backoffMs: trackedWarning.backoffMs }
+                      : {}),
+                    ...(trackedWarning.recommendation != null
+                      ? { recommendation: trackedWarning.recommendation }
+                      : {}),
+                  });
+                }
               }
               return yield* Effect.logWarning(
                 "Relay client reported a transport warning",

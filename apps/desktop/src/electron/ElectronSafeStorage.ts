@@ -109,6 +109,12 @@ export const make = Effect.gen(function* () {
           catch: (cause) => new ElectronSafeStorageAvailabilityError({ cause }),
         })
   ).pipe(
+    Effect.tapError((error) =>
+      Effect.logWarning("Electron safe storage availability probe failed", {
+        platform,
+        cause: error.cause,
+      }),
+    ),
     Effect.timeoutOption(AVAILABILITY_PROBE_TIMEOUT),
     Effect.flatMap(
       Option.match({
@@ -122,12 +128,6 @@ export const make = Effect.gen(function* () {
           });
         }),
         onSome: Effect.succeed,
-      }),
-    ),
-    Effect.tapError((error) =>
-      Effect.logWarning("Electron safe storage availability probe failed", {
-        platform,
-        cause: error.cause,
       }),
     ),
     Effect.withSpan("ElectronSafeStorage.isEncryptionAvailable"),

@@ -140,17 +140,25 @@ const previewThreadIsActive = (threadKey: string): boolean => {
   );
 };
 
-/** Evicts the least recently written inactive thread states once the retained set exceeds its cap. */
-function pruneInactivePreviewThreads(): void {
+/** Evicts the least recently written inactive thread states once inactive count exceeds its cap. */
+function pruneInactivePreviewThreads(protectedThreadKey?: string): void {
   const refs = appAtomRegistry.get(previewThreadRefsAtom);
   if (refs.size <= MAX_INACTIVE_PREVIEW_THREADS) return;
   const inactive = [...refs.keys()]
-    .filter((threadKey) => !previewThreadIsActive(threadKey))
+    .filter((threadKey) => threadKey !== protectedThreadKey && !previewThreadIsActive(threadKey))
     .toSorted(
       (left, right) =>
         (previewThreadRecency.get(left) ?? 0) - (previewThreadRecency.get(right) ?? 0),
     );
-  const evicted = new Set(inactive.slice(0, refs.size - MAX_INACTIVE_PREVIEW_THREADS));
+  const protectedInactiveCount =
+    protectedThreadKey !== undefined &&
+    refs.has(protectedThreadKey) &&
+    !previewThreadIsActive(protectedThreadKey)
+      ? 1
+      : 0;
+  const excess = inactive.length + protectedInactiveCount - MAX_INACTIVE_PREVIEW_THREADS;
+  if (excess <= 0) return;
+  const evicted = new Set(inactive.slice(0, excess));
   if (evicted.size === 0) return;
   const nextRefs = new Map(refs);
   const nextStates = new Map(appAtomRegistry.get(previewStatesAtom));
@@ -189,7 +197,7 @@ function updateThreadPreviewState(
     syncActivePreviewThread(threadKey, next);
   }
   touchPreviewThread(threadKey);
-  pruneInactivePreviewThreads();
+  pruneInactivePreviewThreads(threadKey);
 }
 
 const latestSnapshot = (

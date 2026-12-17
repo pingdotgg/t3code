@@ -222,4 +222,25 @@ describe("createManagedRelayQueryManager", () => {
       expect(secondRead).toHaveBeenCalledTimes(1);
     }),
   );
+
+  it.effect("refreshes synchronously when a cached Clerk token is within 5 seconds of expiry", () =>
+    Effect.gen(function* () {
+      const firstToken = clerkToken(100);
+      const secondToken = clerkToken(200);
+      const readClerkToken = vi
+        .fn<() => Promise<string | null>>()
+        .mockResolvedValueOnce(firstToken)
+        .mockResolvedValueOnce(secondToken);
+      const session = createManagedRelaySession({ accountId: "account-1", readClerkToken });
+
+      yield* TestClock.setTime(50_000);
+      expect(yield* session.readClerkToken()).toBe(firstToken);
+      expect(readClerkToken).toHaveBeenCalledTimes(1);
+
+      // With only 4 seconds left, do not return the nearly-expired token; wait for a fresh one.
+      yield* TestClock.setTime(96_000);
+      expect(yield* session.readClerkToken()).toBe(secondToken);
+      expect(readClerkToken).toHaveBeenCalledTimes(2);
+    }),
+  );
 });

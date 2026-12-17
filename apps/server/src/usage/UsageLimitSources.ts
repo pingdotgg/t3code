@@ -178,17 +178,11 @@ interface OpenAiCostsCacheEntry {
   readonly config: UsageLimitSourceConfig;
   readonly sourceKey: string;
   readonly monthKey: string;
-  readonly completedUtcDay: string;
   readonly frozenThroughMs: number;
   readonly frozenTotalNano: bigint;
-  readonly updatedAtMs: number;
 }
 
 type OpenAiCostsCache = Map<string, OpenAiCostsCacheEntry>;
-
-function utcDayKey(ms: number): string {
-  return DateTime.formatIso(DateTime.makeUnsafe(ms)).slice(0, 10);
-}
 
 function parseOpenAiBucketTimeMs(raw: string | number | undefined): number | null {
   if (raw === undefined) return null;
@@ -272,7 +266,12 @@ const fetchOpenAiCostsPage = Effect.fn("UsageLimitSources.fetchOpenAiCostsPage")
               const startMs = parseOpenAiBucketTimeMs(bucket.start_time);
               const endMs = parseOpenAiBucketTimeMs(bucket.end_time);
               let frozen: boolean | null = null;
-              if (startMs !== null) {
+              if (startMs !== null && endMs !== null) {
+                // Reject buckets straddling frozenBoundaryMs so they are never double-counted on incremental polls.
+                if (endMs <= input.frozenBoundaryMs) frozen = true;
+                else if (startMs >= input.frozenBoundaryMs) frozen = false;
+                else frozen = null;
+              } else if (startMs !== null) {
                 frozen = startMs < input.frozenBoundaryMs;
               } else if (endMs !== null) {
                 frozen = endMs <= input.frozenBoundaryMs;
@@ -419,10 +418,8 @@ const readOpenAiCosts = Effect.fn("UsageLimitSources.readOpenAiCosts")(function*
         config: input.config,
         sourceKey,
         monthKey,
-        completedUtcDay: utcDayKey(nextFrozenThroughMs),
         frozenThroughMs: nextFrozenThroughMs,
         frozenTotalNano: nextFrozenTotalNano,
-        updatedAtMs: nowMs,
       });
       return { _tag: "ok" as const, usedNano: totalNano, resetsAt: nextMonthStartIso };
     }

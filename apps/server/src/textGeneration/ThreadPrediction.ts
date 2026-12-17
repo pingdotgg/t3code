@@ -1,6 +1,7 @@
 import {
   isDelegatedAppThread,
   MAX_THREAD_PREDICTION_LENGTH,
+  ModelSelection,
   nativePromptSuggestionsEnabled,
   resolvePromptSuggestionPreference,
   ThreadPredictionError,
@@ -18,6 +19,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -58,7 +60,11 @@ class PredictionCacheKey extends Data.Class<{
   readonly threadId: ThreadPredictionInput["threadId"];
   readonly sourceRunId: ThreadPredictionInput["sourceRunId"];
   readonly fallbackMode: PredictionFallbackMode;
+  readonly preferenceSource: string;
+  readonly modelKey: string;
 }> {}
+
+const encodeModel = Schema.encodeEffect(Schema.fromJsonString(ModelSelection));
 
 const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -204,12 +210,32 @@ const make = Effect.gen(function* () {
   const predict = Effect.fn("ThreadPrediction.predict")(
     function* (input: ThreadPredictionInput) {
       const empty: ThreadPredictionResult = { sourceRunId: input.sourceRunId, text: null };
-      const key = new PredictionCacheKey({
-        threadId: input.threadId,
-        sourceRunId: input.sourceRunId,
-        fallbackMode: predictionFallbackMode(input),
-      });
       const computed = yield* Effect.gen(function* () {
+        const shell = yield* projections.getThreadShell(input.threadId);
+        if (threadPredictionSourceRun(shell) !== input.sourceRunId || !shell) return empty;
+        const server = yield* settings.getSettings;
+        const fallback = input.suggestionFallback;
+        const preference = fallback
+          ? resolvePromptSuggestionPreference(server, fallback.legacyModelEnabled)
+          : server.promptSuggestionPreference;
+        if (
+          preference &&
+          (!preference.enabled || (!fallback && preference.source !== "text-generation"))
+        ) {
+          return empty;
+        }
+        const scoped = resolveProjectSettings(server, shell.projectId).settings;
+        const target = resolveVirtualModelTarget(scoped, scoped.textGenerationModelSelection);
+        const modelKey = target.fallbackBinding
+          ? `${yield* encodeModel(target.selection)}|${yield* encodeModel(target.fallbackBinding)}`
+          : yield* encodeModel(target.selection);
+        const key = new PredictionCacheKey({
+          threadId: input.threadId,
+          sourceRunId: input.sourceRunId,
+          fallbackMode: predictionFallbackMode(input),
+          preferenceSource: preference?.source ?? "default",
+          modelKey,
+        });
         const result = yield* Cache.get(cache, key);
         // A newer run may have started while the cached or generated prediction was in flight.
         const current = yield* projections.getThreadShell(input.threadId);

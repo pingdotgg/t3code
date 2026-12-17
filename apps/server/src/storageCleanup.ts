@@ -4040,8 +4040,6 @@ const make = Effect.gen(function* () {
     const inspectRepository = Effect.fn("StorageCleanup.inspectRepository")(function* (
       cwd: string,
     ) {
-      const present = yield* fs.exists(cwd).pipe(Effect.orElseSucceed(() => false));
-      if (!present) return null;
       const info = yield* fs
         .stat(cwd)
         .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)));

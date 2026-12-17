@@ -345,9 +345,6 @@ export class RelayClientTransportWarningTracker {
         );
         recommendation = `Cloudflare edge TLS handshakes keep failing with EOF; back off reconnects for ${backoffMs}ms and keep the HTTP/2 protocol fallback ready.`;
       }
-    } else {
-      this.tlsEofStreak = 0;
-      this.lastTlsEofAtMs = null;
     }
 
     const warning = this.warnings.get(kind);

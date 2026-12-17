@@ -1032,7 +1032,7 @@ describe("RelayClient", () => {
       expect(escalated?.recommendation).toContain("10000ms");
     });
 
-    it("starts a new TLS EOF streak after the window or another transport warning", () => {
+    it("preserves TLS EOF streak across interleaved warnings and resets after the window", () => {
       const tracker = new RelayClient.RelayClientTransportWarningTracker({
         tlsEofThreshold: 2,
         tlsEofWindowMs: 10_000,
@@ -1045,8 +1045,9 @@ describe("RelayClient", () => {
       expect(tracker.record(tlsEof, 0)).toMatchObject({ tlsEofStreak: 1 });
       expect(tracker.record(edgeDisconnect, 1_000)).toMatchObject({ tlsEofStreak: 0 });
       expect(tracker.record(tlsEof, 2_000)).toMatchObject({
-        tlsEofStreak: 1,
-        backoffMs: null,
+        action: "aggregate",
+        tlsEofStreak: 2,
+        backoffMs: 5_000,
       });
       expect(tracker.record(tlsEof, 20_000)).toMatchObject({
         tlsEofStreak: 1,
@@ -1054,7 +1055,7 @@ describe("RelayClient", () => {
       });
       expect(tracker.record(tlsEof, 21_000)).toMatchObject({
         tlsEofStreak: 2,
-        backoffMs: 5_000,
+        backoffMs: 10_000,
       });
     });
   });
