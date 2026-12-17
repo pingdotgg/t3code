@@ -508,6 +508,15 @@ it.effect("cancels an in-flight download and cleans the staging directory", () =
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
+it.effect("cancels a download before the forked install fiber starts", () =>
+  Effect.gen(function* () {
+    const { installation } = yield* makeHarness({ body: Stream.fromEffect(Effect.never) });
+    const started = yield* installation.start;
+    expect((yield* installation.cancel(started.operationId!)).phase).toBe("cancelled");
+    yield* installation.remove();
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
 it.effect("protects active process leases and removes the runtime after release", () =>
   Effect.gen(function* () {
     const { installation, fs } = yield* makeHarness();
