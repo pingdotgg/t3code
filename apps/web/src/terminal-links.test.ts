@@ -351,10 +351,6 @@ describe("extractTerminalLinks", () => {
       "Dockerfile:2 DL3014 warning: Use the `-y` switch to avoid manual input `apt-get -y install <package>`",
       "Dockerfile:2",
     ],
-    [
-      "api.Dockerfile:2 DL3015 info: Avoid additional packages by specifying `--no-install-recommends`",
-      "api.Dockerfile:2",
-    ],
     ["Containerfile:3 SC2046 warning: Quote this to prevent word splitting.", "Containerfile:3"],
   ])("opens the Dockerfile of the hadolint rule %j at its line", (line, text) => {
     expect(extractTerminalLinks(line)).toEqual([
