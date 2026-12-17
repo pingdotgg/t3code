@@ -17,6 +17,7 @@ import {
   isOrchestrationV2WorkActive,
   defaultInstanceIdForDriver,
   type ChatAttachment,
+  type DelegateRoleDescriptor,
   type ModelSelection,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ExecutionNode,
@@ -225,6 +226,17 @@ function nativeThreadId(providerThread: OrchestrationV2ProviderThread): string {
   }
   return id;
 }
+
+const delegationSnapshot = (
+  session: Pick<
+    McpProviderSession.McpProviderSessionConfig,
+    "configuredDelegationTarget" | "delegateRoles"
+  >,
+) =>
+  JSON.stringify({
+    target: session.configuredDelegationTarget === true,
+    roles: session.delegateRoles?.map((role) => [role.id, role.description ?? null]) ?? null,
+  });
 
 /** The SDK loads no CLI settings unless `settingSources` is supplied. */
 const CURSOR_AGENT_SETTING_SOURCES = [
@@ -939,6 +951,7 @@ interface ActiveCursorTurn {
   readonly prompt: string | undefined;
   readonly message: string | SDKUserMessage;
   readonly runtimeInstructions: string | undefined;
+  readonly sentOrchestration: boolean;
   compacted: boolean;
   interrupted: boolean;
   finalized: boolean;
@@ -1015,6 +1028,8 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const adapterOptions = options;
+  // A native Cursor conversation outlives T3's session; remember the guidance it last received.
+  const deliveredDelegationSnapshots = new Map<string, string>();
   const apiKey = adapterOptions.environment.CURSOR_API_KEY?.trim() || undefined;
 
   return ProviderAdapter.ProviderAdapter.of({
@@ -2485,6 +2500,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             case "summary-completed":
               if (update.failed !== true) {
                 context.compacted = true;
+                deliveredDelegationSnapshots.delete(context.run.agentId);
                 yield* Ref.set(told, {
                   agent: context.run.agentId,
                   orchestration: false,
@@ -2695,6 +2711,21 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                   ...(promptDropped ? { promptDropped: true as const } : {}),
                 },
           );
+          if (promptDropped && input.context.sentOrchestration) {
+            deliveredDelegationSnapshots.delete(input.context.run.agentId);
+            yield* Ref.update(told, (current) =>
+              current?.agent === input.context.run.agentId
+                ? { ...current, orchestration: false }
+                : {
+                    agent: input.context.run.agentId,
+                    orchestration: false,
+                    device: false,
+                    browser: false,
+                    backgroundWait: false,
+                    runtime: undefined,
+                  },
+            );
+          }
           if (input.context.runtimeInstructions !== undefined) {
             const deliveredRuntime =
               input.status === "completed" && !input.context.compacted
@@ -2901,6 +2932,8 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             readonly runtime: string | undefined;
           },
           interrupted: string | undefined,
+          configuredDelegationTarget: boolean | undefined,
+          delegateRoles: ReadonlyArray<DelegateRoleDescriptor> | undefined,
         ) {
           const rawText = turnInput.message.text;
           if (rawText.trim() === "/compress" && turnInput.message.attachments.length === 0) {
@@ -2919,6 +2952,8 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             hasT3Mcp: mcpServers !== undefined,
             hasDeviceTools,
             hasBrowserTools,
+            configuredDelegationTarget,
+            delegateRoles,
             orchestrationDelivered: delivered.orchestration,
             deviceInstructionsDelivered: delivered.device,
             browserInstructionsDelivered: delivered.browser,
@@ -3017,6 +3052,16 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                     backgroundWait: false,
                     runtime: undefined,
                   };
+            // A reopened session has no `told` state even though its native conversation survives.
+            // Conversations without a recorded snapshot predate this tracking and keep their cache.
+            const currentDelegationSnapshot = delegationSnapshot(mcpSession ?? {});
+            const promptDelivered = {
+              ...delivered,
+              orchestration:
+                delivered.orchestration &&
+                (deliveredDelegationSnapshots.get(agent.nativeThreadId) ??
+                  currentDelegationSnapshot) === currentDelegationSnapshot,
+            };
             const interrupted = yield* Ref.get(interruptedPrompt);
             const runCheckpointed = (runId?: string) =>
               agent.session.runCheckpointed?.(runId) ?? Effect.succeed(false);
@@ -3077,8 +3122,10 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                         mcpServers,
                         hasDeviceTools,
                         hasBrowserTools,
-                        delivered,
+                        promptDelivered,
                         dropped?.text,
+                        mcpSession?.configuredDelegationTarget,
+                        mcpSession?.delegateRoles,
                       );
               const compacted = resume === undefined && prompt === undefined;
               // Every inline server goes only here, read again each turn: Cursor checks an agent's own
@@ -3170,6 +3217,9 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             );
             // A resume sends no new instructions, and a native one still continues the stopped request.
             if (resume === undefined) {
+              if (!compacted && mcpServers !== undefined) {
+                deliveredDelegationSnapshots.set(agent.nativeThreadId, currentDelegationSnapshot);
+              }
               yield* Ref.set(told, {
                 agent: agent.nativeThreadId,
                 orchestration: !compacted && (delivered.orchestration || mcpServers !== undefined),
@@ -3213,6 +3263,11 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               prompt,
               message,
               runtimeInstructions,
+              sentOrchestration:
+                resume === undefined &&
+                !compacted &&
+                mcpServers !== undefined &&
+                !promptDelivered.orchestration,
               compacted,
               interrupted: false,
               finalized: false,
@@ -3727,6 +3782,9 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               // The kept turns may predate a compaction, so the instructions are sent again.
               const forgetConversation = (agent: string) =>
                 Effect.all([
+                  Effect.sync(() => {
+                    deliveredDelegationSnapshots.delete(agent);
+                  }),
                   Ref.set(told, {
                     agent,
                     orchestration: false,

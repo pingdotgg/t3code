@@ -323,7 +323,8 @@ it("rebuilds the template from this checkout and sends a child T3's task prompt"
 
   const prompt = buildMessages(makeSample(childCase, base)).at(-1)?.content.at(-1);
   assert.equal(prompt?.text, taskPrompt({ task: childCase.prompt, role: "implementation" }));
-  assert.notEqual(prompt?.text, childCase.prompt);
+  // Role guidance now comes from configured role prompts, not from the role slug itself.
+  assert.equal(prompt?.text, childCase.prompt);
 });
 
 it("answers simple mocked commands itself and gives the simulator the sample's history", () => {

@@ -117,6 +117,7 @@ const seedMcpSession = Effect.fn("CursorTest.seedMcpSession")(function* (
   options: {
     readonly browserToolsAvailable?: boolean;
     readonly capabilities?: ReadonlyArray<string>;
+    readonly configuredDelegationTarget?: boolean;
   } = {},
 ) {
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
@@ -128,6 +129,7 @@ const seedMcpSession = Effect.fn("CursorTest.seedMcpSession")(function* (
     endpoint: "http://127.0.0.1:43123/mcp",
     authorizationHeader: "Bearer synthetic-cursor-token",
     browserToolsAvailable: options.browserToolsAvailable ?? true,
+    configuredDelegationTarget: options.configuredDelegationTarget ?? false,
     ...(options.capabilities === undefined
       ? {}
       : { capabilities: new Set(options.capabilities as ReadonlyArray<"device" | "preview">) }),
@@ -487,7 +489,10 @@ describe("CursorAdapter", () => {
       let outage = false;
 
       const setDeviceAccess = (device: boolean) =>
-        seedMcpSession(threadId, { capabilities: device ? ["device", "preview"] : [] });
+        seedMcpSession(threadId, {
+          capabilities: device ? ["device", "preview"] : [],
+          configuredDelegationTarget: true,
+        });
 
       const { harness, thread } = yield* openCursorHarness({
         threadId,
@@ -614,7 +619,12 @@ describe("CursorAdapter", () => {
       assert.deepEqual(yield* send(), told(false, true, true));
       assert.deepEqual(yield* send(), told(false, false, false));
       yield* send(true);
-      assert.deepEqual(yield* send(), told(true, true, true), "compaction drops instructions");
+      assert.deepEqual(
+        yield* send(),
+        told(true, true, true),
+        "compaction drops what the conversation was told",
+      );
+      assert.include(sentMessages.at(-1)!, "Prefer `role` over an explicit `target`");
       yield* setDeviceAccess(false);
       assert.deepEqual(yield* send(), told(false, false, false));
       yield* setDeviceAccess(true);

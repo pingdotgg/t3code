@@ -1,4 +1,5 @@
 import * as Layer from "effect/Layer";
+import type { DelegateRoleDescriptor } from "@t3tools/contracts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import {
   compactDynamicToolOutput,
@@ -2726,6 +2727,8 @@ export function makeClaudeQueryOptions(input: {
   /** The thread's T3 MCP session holds the `device` capability. */
   readonly deviceToolsAvailable?: boolean;
   readonly homeWidgetsAvailable?: boolean;
+  readonly configuredDelegationTarget?: boolean;
+  readonly delegateRoles?: ReadonlyArray<DelegateRoleDescriptor>;
   readonly tools?: ClaudeAgentSdkQueryTools;
   readonly allowedTools?: ReadonlyArray<string>;
   readonly disallowedTools?: ReadonlyArray<string>;
@@ -2901,9 +2904,11 @@ export function makeClaudeQueryOptions(input: {
         }) +
           (input.mcpServers?.[CLAUDE_T3_MCP_SERVER] === undefined
             ? ""
-            : t3CodeOrchestrationInstructions({
-                widgetRouting: input.homeWidgetsAvailable === true,
-              }) +
+            : t3CodeOrchestrationInstructions(
+                input.configuredDelegationTarget,
+                input.delegateRoles,
+                { widgetRouting: input.homeWidgetsAvailable === true },
+              ) +
               CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS +
               CLAUDE_SEND_TO_USER_INSTRUCTIONS +
               (browserInstructions ? `\n${CLAUDE_BROWSER_INSTRUCTIONS}\n` : "") +
@@ -15540,6 +15545,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               yield* Effect.serviceOption(FeatureFlags.FeatureFlags),
               (flags) => flags.homeWidgets,
             ),
+            ...(mcpSession?.configuredDelegationTarget === undefined
+              ? {}
+              : { configuredDelegationTarget: mcpSession.configuredDelegationTarget }),
+            ...(mcpSession?.delegateRoles === undefined
+              ? {}
+              : { delegateRoles: mcpSession.delegateRoles }),
             permissionMode: queryPolicy.permissionMode,
             ...(queryPolicy.allowDangerouslySkipPermissions === undefined
               ? {}

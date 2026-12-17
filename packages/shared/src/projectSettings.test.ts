@@ -3,11 +3,14 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ServerSettings,
 } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 import { createModelSelection } from "./model.ts";
 import {
   clearProjectSettingsOverrides,
+  hasConfiguredDelegateModelSelection,
   hasProjectSettingsOverrides,
   resolveNewThreadEnvMode,
   resolveProjectSettings,
@@ -16,8 +19,47 @@ import {
 } from "./projectSettings.ts";
 import { applyServerSettingsPatch } from "./serverSettings.ts";
 
+const encodeServerSettings = Schema.encodeSync(ServerSettings);
 const projectId = ProjectId.make("project-a");
 const otherProjectId = ProjectId.make("project-b");
+
+describe("hasConfiguredDelegateModelSelection", () => {
+  const selection = createModelSelection(ProviderInstanceId.make("codex"), "gpt-5.4");
+
+  it("is false with no targets configured", () => {
+    expect(hasConfiguredDelegateModelSelection(DEFAULT_SERVER_SETTINGS, null)).toBe(false);
+    expect(hasConfiguredDelegateModelSelection(DEFAULT_SERVER_SETTINGS, projectId)).toBe(false);
+  });
+
+  it("is true for a global default or any per-role target", () => {
+    expect(
+      hasConfiguredDelegateModelSelection(
+        { ...DEFAULT_SERVER_SETTINGS, defaultDelegateModelSelection: selection },
+        null,
+      ),
+    ).toBe(true);
+    expect(
+      hasConfiguredDelegateModelSelection(
+        { ...DEFAULT_SERVER_SETTINGS, delegateRoles: { reviewer: { modelSelection: selection } } },
+        null,
+      ),
+    ).toBe(true);
+  });
+
+  it("sees project-scoped role targets", () => {
+    expect(
+      hasConfiguredDelegateModelSelection(
+        {
+          ...DEFAULT_SERVER_SETTINGS,
+          projectSettingsOverrides: {
+            [projectId]: { delegateRoles: { implementer: { modelSelection: selection } } },
+          },
+        },
+        projectId,
+      ),
+    ).toBe(true);
+  });
+});
 
 describe("resolveSendEnvMode", () => {
   // regression: #21404 non-git projects send from the current checkout, git repos keep their mode
@@ -363,5 +405,126 @@ describe("resolveWorktreeCleanup", () => {
       resolveWorktreeCleanup(applyServerSettingsPatch(edited, { worktreeCleanup: null }), null)
         .worktreeAfterDays,
     ).toBe(8);
+  });
+});
+
+describe("resolveProjectSettings delegateRoles", () => {
+  const codexSelection = createModelSelection(ProviderInstanceId.make("codex"), "gpt-5.4", [
+    { id: "reasoningEffort", value: "high" },
+  ]);
+  const claudeSelection = createModelSelection(
+    ProviderInstanceId.make("claudeAgent"),
+    "claude-sonnet-4-6",
+  );
+
+  it("sparsely merges role overrides field-by-field, drops null roles, and preserves global roles", () => {
+    const settings = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      delegateRoles: {
+        reviewer: {
+          modelSelection: codexSelection,
+          prompt: "Environment review prompt.",
+          description: "Environment review description",
+        },
+        implementer: {
+          modelSelection: codexSelection,
+          prompt: "Environment implementation prompt.",
+        },
+      },
+      projectSettingsOverrides: {
+        [projectId]: {
+          delegateRoles: {
+            reviewer: null,
+            research: {
+              modelSelection: claudeSelection,
+              prompt: "Project research prompt.",
+              description: "Project research description",
+            },
+          },
+        },
+      },
+    });
+
+    const resolved = resolveProjectSettings(settings, projectId);
+    expect(resolved.settings.delegateRoles).toEqual({
+      implementer: {
+        modelSelection: codexSelection,
+        prompt: "Environment implementation prompt.",
+      },
+      research: {
+        modelSelection: claudeSelection,
+        prompt: "Project research prompt.",
+        description: "Project research description",
+      },
+    });
+    expect("reviewer" in resolved.settings.delegateRoles).toBe(false);
+    expect(resolved.sources.delegateRoles).toBe("project");
+    expect(encodeServerSettings(resolved.settings).delegateRoles).toEqual({
+      implementer: {
+        modelSelection: codexSelection,
+        prompt: "Environment implementation prompt.",
+      },
+      research: {
+        modelSelection: claudeSelection,
+        prompt: "Project research prompt.",
+        description: "Project research description",
+      },
+    });
+    expect(hasConfiguredDelegateModelSelection(settings, projectId)).toBe(true);
+
+    const onlyReviewerCleared = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      delegateRoles: {
+        reviewer: { modelSelection: codexSelection },
+      },
+      projectSettingsOverrides: {
+        [projectId]: {
+          delegateRoles: {
+            reviewer: { modelSelection: null },
+          },
+        },
+      },
+    });
+    expect(hasConfiguredDelegateModelSelection(onlyReviewerCleared, projectId)).toBe(false);
+    expect(
+      resolveProjectSettings(onlyReviewerCleared, otherProjectId).settings.delegateRoles,
+    ).toEqual({
+      reviewer: { modelSelection: codexSelection },
+    });
+  });
+
+  it("does not mutate the merged prototype when project overrides contain a __proto__ key", () => {
+    const projectRoles = JSON.parse('{"__proto__":{"prompt":"Custom proto prompt."}}') as Record<
+      string,
+      { prompt?: string } | null
+    >;
+    const settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      delegateRoles: { reviewer: { prompt: "Environment review prompt." } },
+      projectSettingsOverrides: {
+        [projectId]: { delegateRoles: projectRoles },
+      },
+    };
+
+    const resolved = resolveProjectSettings(settings, projectId);
+    expect(Object.getPrototypeOf(resolved.settings.delegateRoles)).toBe(Object.prototype);
+    expect(Object.hasOwn(resolved.settings.delegateRoles, "__proto__")).toBe(true);
+    expect(resolved.settings.delegateRoles.reviewer?.prompt).toBe("Environment review prompt.");
+  });
+
+  it("ignores disabled roles in hasConfiguredDelegateModelSelection", () => {
+    const selection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+    const settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      delegateRoles: { reviewer: { modelSelection: selection, enabled: false } },
+    };
+    expect(hasConfiguredDelegateModelSelection(settings, null)).toBe(false);
+    expect(
+      hasConfiguredDelegateModelSelection(
+        {
+          ...settings,
+          delegateRoles: { reviewer: { modelSelection: selection, enabled: true } },
+        },
+        null,
+      ),
+    ).toBe(true);
   });
 });

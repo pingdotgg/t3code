@@ -5,6 +5,7 @@ import {
   T3_MCP_BEARER_ENV,
   T3_MCP_BROWSER_TOOLS_ENV,
   T3_MCP_URL_ENV,
+  T3_PI_ORCHESTRATION_INSTRUCTIONS_ENV,
   T3_PI_RUNTIME_MODE_ENV,
   T3_PI_MCP_EXTENSION_PATH_ENV,
 } from "./mcpExtensionSource.ts";
@@ -205,4 +206,39 @@ describe("materializePiT3McpExtension", () => {
       expect(anomalies).toEqual([]);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  it("passes dynamic delegation target and role orchestration instructions via env", () => {
+    const launch = buildPiRpcLaunch({
+      launchArgs: [],
+      environment: {
+        PATH: "/usr/bin",
+        [T3_PI_ORCHESTRATION_INSTRUCTIONS_ENV]: "stale-parent-instructions",
+      },
+      mcpSession: {
+        ...mcpSession,
+        configuredDelegationTarget: true,
+        delegateRoles: [
+          { id: "implementer", description: "writing code" },
+          { id: "security-audit", description: "auditing auth boundaries" },
+        ],
+      },
+      extensionPath: "/tmp/cache/pi-t3-mcp-extension.ts",
+    });
+    const instructions = launch.env[T3_PI_ORCHESTRATION_INSTRUCTIONS_ENV] ?? "";
+    assert.include(instructions, "Prefer `role` over an explicit `target`");
+    assert.include(instructions, "  - `implementer`: writing code");
+    assert.include(instructions, "  - `security-audit`: auditing auth boundaries");
+    assert.notInclude(instructions, "stale-parent-instructions");
+
+    const withoutMcp = buildPiRpcLaunch({
+      launchArgs: [],
+      environment: {
+        PATH: "/usr/bin",
+        [T3_PI_ORCHESTRATION_INSTRUCTIONS_ENV]: "stale-parent-instructions",
+      },
+      mcpSession: undefined,
+      extensionPath: "/tmp/cache/pi-t3-mcp-extension.ts",
+    });
+    assert.isUndefined(withoutMcp.env[T3_PI_ORCHESTRATION_INSTRUCTIONS_ENV]);
+  });
 });

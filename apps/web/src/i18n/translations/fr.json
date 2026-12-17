@@ -8447,7 +8447,11 @@
           [
             "term",
             "select",
-            { "cr": "demande de modification", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "demande de modification",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8456,7 +8460,11 @@
           [
             "term",
             "select",
-            { "cr": "demandes de modification", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "demandes de modification",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -13702,7 +13710,17 @@
   "ec4bf0bce12d6b9c": "Association...",
   "3e42814d5a07cf27": "Associer",
   "2fa87a620c5db1e0": "Associer une pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " veut fusionner dans ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " veut fusionner dans ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Impossible d’enregistrer l’accès des mainteneurs",
   "0132728080519974": [
     "Impossible de copier le lien de la ",
@@ -15361,7 +15379,14 @@
   "90084d8fffa782d8": "Associée par vous",
   "d7ed527e069220cf": "Créée depuis ce fil",
   "8f6d43742110dd63": "Associée par l’agent",
-  "a3d03da7c8b9912e": ["associée", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "associée",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Trouvée dans la pile",
   "edd5611a96a67013": "Écartée",
   "3d6039f3e56f6448": "En attente de l’état de l’hôte",
@@ -15394,10 +15419,24 @@
   "5f029a6440de2840": "Éléments associés indisponibles",
   "f4c3f09d10b451b3": "L’environnement du fil n’est pas disponible.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " associée"], "other": [["count"], " associées"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " associée"],
+        "other": [["count"], " associées"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " ouverte"], "other": [["count"], " ouvertes"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ouverte"],
+        "other": [["count"], " ouvertes"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Surveillance : l’agent se réveille quand les checks se terminent, que quelqu’un commente ou que la branche entre en conflit",
   "15a560968264b0ed": "Ouvrir",
@@ -16090,7 +16129,16 @@
   "e05df18a60c4310e": "Politique partagée",
   "1a242d5421628927": "Détermine si le travail en arrière-plan peut s’exécuter après le déclenchement d’un intervalle abonné.",
   "77fdf9a4e5c0285d": "Actualiser l’état des branches distantes en arrière-plan.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "seconde", "other": "secondes" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "seconde",
+        "other": "secondes"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervalle de santé des fournisseurs",
   "bae66b38e31db722": "Actualise la disponibilité, les versions et l’état d’authentification des fournisseurs. Les mises à jour du catalogue de modèles suivent les vérifications de mise à jour des fournisseurs.",
   "4105164e21ea3baf": "Moniteur d’alimentation de l’hôte",
@@ -23809,11 +23857,83 @@
   "a0a40e4f3b7652dd": ["Entrées du ", ["label"]],
   "6bfbb7478e35f0f6": "dictionnaire",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" via ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " via ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Impossible d'insérer les instructions de la compétence. Choisissez un fichier de compétence local complet et lisible.",
   "c626556267b04869": "La dictée n’a pas été envoyée. Sécurisez ou retirez les clés du brouillon d’origine, puis renvoyez-le.",
   "215ec8bfe5df602c": "Insertion des instructions de la compétence dans ce message en cours.",
-  "3f03e263cdc77407": "Renvoyez quand elles apparaissent dans le brouillon."
+  "3f03e263cdc77407": "Renvoyez quand elles apparaissent dans le brouillon.",
+  "7d9dcb1a9ba3c611": "Explorer",
+  "88ee050e7e709103": "Implementer",
+  "c1fb7371a12d6774": "Verifier",
+  "638f736034fd91fa": "Reviewer",
+  "24910dc71769381f": "Advisor",
+  "4768e5bdec6a3be5": "Configurez la description, le fournisseur, le modèle et les instructions facultatives pour les tâches déléguées à ce rôle.",
+  "dbef98e3411ff0dd": "ex. security, docs, qa",
+  "d83393ebc4d983ef": ["Un rôle nommé « ", ["name"], " » existe déjà."],
+  "7e47b16b7bf3a8de": "Utilisez des lettres minuscules, chiffres, tirets ou tirets bas, en commençant par une lettre ou un chiffre.",
+  "24c5a5c9dbfd40e6": ["Sera enregistré sous « ", ["name"], " »."],
+  "6fd077884cbcd0d8": "Identifiant transmis à delegate_task({ role }). Lettres minuscules, chiffres, tirets ou tirets bas.",
+  "2eb18dd9c28b517b": "Fournisseur et modèle du rôle",
+  "6778a5861f0956d6": "Hériter par défaut",
+  "685e383838896b4e": "Modèle non sélectionné",
+  "e7775181307a1cba": "Instructions facultatives ajoutées avant les tâches déléguées à ce rôle.",
+  "2c25987abeb73306": "Ajouter un rôle de délégation",
+  "baa858a46f8b06c6": "Nom du rôle",
+  "1d3d007b27158adb": "Quand l’utiliser (facultatif)",
+  "fd7336d8846ffa7c": "Brève description affichée à l’orchestrateur lors du choix d’un rôle.",
+  "61935307ef253604": "Fournisseur et modèle",
+  "ba0e36b14053ebad": "Hériter par défaut",
+  "d79db2a249411ee9": "Fournisseur et modèle utilisés pour ce rôle. Laissez sur hériter pour utiliser le modèle de délégation par défaut.",
+  "c6fae24574046be4": "Prompt (facultatif)",
+  "d6e0c6ca2f51fecc": "Effacer le prompt",
+  "c35be9787c63cf5f": "Laissez vide pour transmettre la tâche déléguée sans instructions de rôle supplémentaires.",
+  "f662b51044e2821a": "Impossible d’enregistrer le rôle. Veuillez réessayer.",
+  "dcbc3335a0af62ca": "Ajouter un rôle",
+  "51e62fe4c9610eed": ["Description de ", ["role"]],
+  "185a87da20764d14": ["Prompt de ", ["role"]],
+  "58163ea7b5b2f605": "Fournisseur et modèle utilisés pour les tâches déléguées lorsqu’un rôle ne définit pas les siens.",
+  "5e62a2307e1a185c": "Fournisseur et modèle utilisés pour les tâches déléguées lorsqu’un rôle ne définit pas les siens. Les projets peuvent les remplacer.",
+  "1f12a3e327e16571": "Réinitialiser le modèle de délégation par défaut pour hériter du fil parent",
+  "e6dbc01450f3e3f1": "Modèle de délégation par défaut",
+  "e734cd5e4b25e8cc": "Hériter du fil parent",
+  "183d57f21cacf900": "Modèle de délégation par défaut non enregistré",
+  "5fe9c8f3a4175a57": "Rôles",
+  "51d5f60e95646cb4": "Configurez la description, le fournisseur, le modèle, le niveau de réflexion ou le prompt facultatif de chaque rôle.",
+  "350ad06f932b8042": ["Activer le rôle ", ["role"]],
+  "65c7c3691beddab9": "Ce rôle est activé sur certaines cibles et désactivé sur d’autres. Basculez pour l’activer sur toutes les cibles.",
+  "a10297055b784e64": ["Réinitialiser le modèle de ", ["role"], " pour hériter par défaut"],
+  "9b5aaf076dc5f160": ["Modèle de ", ["role"]],
+  "4787ac087908ba5a": "Ajouter un rôle",
+  "8763de0df305b09c": "Supprimer le rôle sélectionné",
+  "db117beae9a6aaa0": ["Supprimer le rôle ", ["role"]],
+  "e838eecf5df441a9": "Les rôles intégrés ne peuvent pas être supprimés ; désactivez-les avec l’interrupteur.",
+  "417c50d8c0b4f61d": "Sélectionnez un rôle personnalisé à supprimer",
+  "eda4ab4359ef9e54": "Impossible d’enregistrer les modifications. Veuillez réessayer.",
+  "085ecb66069196e4": "Quand l’utiliser",
+  "4f113bb0bc732b3d": "Effacer",
+  "6e69a38a27428f21": "Laissez le prompt vide pour transmettre la tâche déléguée sans instructions de rôle supplémentaires.",
+  "2a6ae7de6916cfa0": "Mixte",
+  "c33f5468b2171dbe": "Connectez les environnements sélectionnés pour modifier ces paramètres.",
+  "aefbf114a9f399ce": "Délégation",
+  "b71c91a458973ad2": "sous-agent déléguer délégation rôle prompt fournisseur modèle personnalisé subagent delegate role provider model custom",
+  "91ab6b1e4c443a50": ["Nom du rôle ", ["role"]],
+  "cdbf872460f56f53": ["Modifier le rôle ", ["role"]],
+  "f9df3e966e1ff319": "Sélectionnez une seule cible pour renommer ce rôle.",
+  "84ec475cc2f531a5": "Quand l’orchestrateur doit-il utiliser ce rôle ?",
+  "ac2b82e968bbf0e9": "Les modifications s’appliquent aux nouveaux fils."
 }

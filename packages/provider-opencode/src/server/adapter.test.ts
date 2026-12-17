@@ -2530,10 +2530,23 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       assert.equal(snap.providerThread.nativeConversationHeadRef?.nativeId, "user-kept");
 
       const promptInputs: Array<{ agent?: string; variant?: string; system?: string }> = [];
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      yield* mcpSessions.set({
+        environmentId: EnvironmentId.make("environment-opencode-steer"),
+        threadId: ThreadId.make("thread-opencode-steer-agent"),
+        providerSessionId: "session-opencode-steer-agent",
+        providerInstanceId: ProviderInstanceId.make("opencode-steer-agent"),
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: "Bearer test-opencode-token",
+        browserToolsAvailable: false,
+        configuredDelegationTarget: true,
+      });
       const b = yield* openHarness({
         suffix: "steer-agent",
         options: [{ id: "variant", value: "high" }],
         interactionMode: "plan",
+        exitCode: Effect.never,
+        sdk: { mcp: { add: async () => ({ data: {} }) } },
         session: {
           promptAsync: async (i: { agent?: string; variant?: string; system?: string }) => (
             promptInputs.push(i),
@@ -2545,6 +2558,7 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       const [start, steer] = promptInputs;
       assert.deepInclude(start, { agent: "plan", variant: "high" });
       assert.include(start?.system ?? "", "OpenCode");
+      assert.include(start?.system ?? "", "Prefer `role` over an explicit `target`");
       assert.deepEqual(
         { agent: steer?.agent, variant: steer?.variant, system: steer?.system },
         { agent: start?.agent, variant: start?.variant, system: start?.system },

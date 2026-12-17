@@ -134,12 +134,51 @@ describe("Pi orchestration prompt section", () => {
         { ui: { notify: assert.fail } },
       );
     assert.isUndefined(await start());
-    assert.include(sections.t3_code_orchestration, t3CodeOrchestrationSections(false)[0]!);
+    assert.include(
+      sections.t3_code_orchestration,
+      t3CodeOrchestrationSections(false, undefined, { nativeSubagents: false })[0]!,
+    );
     assert.include(sections.t3_code_orchestration, PULL_REQUEST_LINKING_INSTRUCTIONS);
 
     bridge.restoreActiveTools([...bridge.getActiveTools(), "subagent"]);
     await start();
-    assert.include(sections.t3_code_orchestration, t3CodeOrchestrationSections(true)[0]!);
+    assert.include(
+      sections.t3_code_orchestration,
+      t3CodeOrchestrationSections(false, undefined, { nativeSubagents: true })[0]!,
+    );
+  });
+
+  it("uses dynamic orchestration instructions from env and falls back when blank", async () => {
+    const dynamic = "DYNAMIC_ORCHESTRATION_BODY_WITH_CUSTOM_ROLE";
+    const dynamicBridge = await loadMcpBridge({ orchestrationInstructions: dynamic });
+    const hook = dynamicBridge.handlers.get("before_agent_start")!;
+
+    const sections: Record<string, string> = {};
+    const sectionResult = await hook(
+      { systemPrompt: "base", systemPromptOptions: { sections } },
+      { ui: { notify: assert.fail } },
+    );
+    assert.isUndefined(sectionResult);
+    assert.equal(
+      sections.t3_code_orchestration,
+      `${dynamic}\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}`,
+    );
+
+    const legacyResult = await hook({ systemPrompt: "base" }, { ui: { notify: assert.fail } });
+    assert.equal(
+      legacyResult?.systemPrompt,
+      `base\n\n${dynamic}\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}`,
+    );
+
+    for (const blank of ["", "   "]) {
+      const blankBridge = await loadMcpBridge({ orchestrationInstructions: blank });
+      const blankSections: Record<string, string> = {};
+      await blankBridge.handlers.get("before_agent_start")!(
+        { systemPrompt: "base", systemPromptOptions: { sections: blankSections } },
+        { ui: { notify: assert.fail } },
+      );
+      assert.include(blankSections.t3_code_orchestration, "orchestrator_capabilities");
+    }
   });
 });
 

@@ -910,7 +910,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     };
     assert.equal(systemPrompt.type, "preset");
     assert.equal(systemPrompt.preset, "claude_code");
-    assert.include(systemPrompt.append ?? "", "Use `delegate_task`");
+    assert.include(systemPrompt.append ?? "", "delegate_task({ task, role })");
     assert.include(systemPrompt.append ?? "", "call `t3_background_wait`");
     assert.notInclude(systemPrompt.append ?? "", "## T3 Code devices");
 
@@ -919,6 +919,23 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     assert.deepEqual(logged.settingKeys, ["env", "showThinkingSummaries"]);
     assert.notInclude(encodeJsonString(logged), "secret-claude-token");
     assert.notInclude(encodeJsonString(logged), "secret-settings-key");
+  });
+
+  it("includes configuredDelegationTarget guidance in makeClaudeQueryOptions when true", () => {
+    const makeAppend = (configuredDelegationTarget?: boolean) =>
+      (
+        ClaudeAdapter.makeClaudeQueryOptions({
+          modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+          nativeThreadId: "native-thread-claude-delegation",
+          resume: false,
+          cwd: "/workspace",
+          mcpServers: { "t3-code": { type: "http", url: "http://127.0.0.1/mcp" } },
+          ...(configuredDelegationTarget === undefined ? {} : { configuredDelegationTarget }),
+          environment: {},
+        }).systemPrompt as { readonly append?: string }
+      ).append ?? "";
+    assert.include(makeAppend(true), "Prefer `role` over an explicit `target`");
+    assert.notInclude(makeAppend(), "Prefer `role` over an explicit `target`");
   });
 
   it("gives native subagents browser and device blocks only with the corresponding access", async () => {
@@ -1044,6 +1061,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
                       disabledSkills: ["grill-me"],
                       fingerprint: "a",
                     },
+                    configuredDelegationTarget: true,
                   }),
                 );
               }
@@ -1076,6 +1094,10 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
           docs: { type: "stdio", command: "npx", args: ["docs-mcp"], env: {} },
         });
         assert.isUndefined(merged.extraArgs?.["settings"]);
+        assert.include(
+          (merged.systemPrompt as { readonly append?: string } | undefined)?.append ?? "",
+          "Prefer `role` over an explicit `target`",
+        );
 
         // regression: #26631 `~/` launch argument paths resolve under HomeDirectory, not cwd
         const fromHome = yield* openWith("--settings ~/.claude/settings.json").pipe(
