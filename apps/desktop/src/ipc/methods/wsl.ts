@@ -22,8 +22,8 @@ const readWslState: Effect.Effect<
   const wslBackend = yield* DesktopWslBackend.DesktopWslBackend;
   const settings = yield* appSettings.get;
   const available = settings.localEnvironmentEnabled && (yield* wslEnvironment.isAvailable);
-  // Listing distros on non-WSL hosts spawns wsl.exe only to time out.
-  const distros = available ? yield* wslEnvironment.listDistros : [];
+  // Windows' System32 wsl.exe stub opens an install prompt when run, so only list for an enabled backend.
+  const distros = available && settings.wslBackendEnabled ? yield* wslEnvironment.listDistros : [];
   const preflightError = yield* wslBackend.lastPreflightError;
   return {
     enabled: settings.wslBackendEnabled,
