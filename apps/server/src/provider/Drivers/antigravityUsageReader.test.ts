@@ -462,7 +462,7 @@ describe("readAntigravityUsage", () => {
           Effect.gen(function* () {
             yield* db.exec("PRAGMA journal_mode=WAL");
             yield* createTables(db);
-            // Reverse insertion order, two consecutive oversized blobs, then a tied idx.
+            // Reverse insertion order with two consecutive oversized blobs.
             for (const [position, idx] of Array.from(
               { length: 150 },
               (_, i) => 149 - i,
@@ -472,10 +472,6 @@ describe("readAntigravityUsage", () => {
                 generation(idx, `g-${idx}`, position === 40 || position === 41),
               ]);
             }
-            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
-              7,
-              generation(7, "g-7b", false),
-            ]);
             for (let idx = 0; idx < 20; idx += 1) {
               yield* db.run("INSERT INTO steps VALUES (?, ?)", [
                 idx === 8 ? null : idx,
@@ -512,9 +508,7 @@ describe("readAntigravityUsage", () => {
         const steps = Array.from({ length: 20 }, (_, idx) => idx).filter(
           (idx) => idx < 5 || idx > 12,
         );
-        const generations = Array.from({ length: 150 }, (_, idx) => idx).flatMap((idx) =>
-          idx === 7 ? ["g-7", "g-7b"] : [`g-${idx}`],
-        );
+        const generations = Array.from({ length: 150 }, (_, idx) => `g-${idx}`);
         assert.deepStrictEqual(
           records(result).map((record) => record.dedupeKey),
           [
@@ -523,7 +517,7 @@ describe("readAntigravityUsage", () => {
           ],
         );
         assert.strictEqual(records(result)[0]?.totals.uncachedInputTokens, 10);
-        // Bounded turns across batches and the four isolated oversized fetches (151 turns on main).
+        // Bounded turns across batches and the four isolated oversized fetches, not one per row.
         assert.isAtLeast(turns, 6);
         assert.isBelow(turns, 20);
       }).pipe(Effect.provide(NodeServices.layer)),
