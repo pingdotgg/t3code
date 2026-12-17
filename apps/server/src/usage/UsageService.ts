@@ -197,6 +197,14 @@ function grokInstanceEnabled(
   );
 }
 
+function usageInstanceEnabled(
+  instance: Pick<ProviderInstanceConfig, "driver" | "enabled" | "config">,
+): boolean {
+  return instance.driver === "grok"
+    ? grokInstanceEnabled(instance)
+    : resolveProviderInstanceEnabled(instance);
+}
+
 function isLaterRead(a: CachedFile, b: CachedFile): boolean {
   return a.mtimeMs > b.mtimeMs || (a.mtimeMs === b.mtimeMs && a.size > b.size);
 }
@@ -724,7 +732,7 @@ export const make = Effect.gen(function* () {
     return yield* Effect.forEach(
       entries.filter(
         ([, instance]) =>
-          resolveProviderInstanceEnabled(instance) &&
+          usageInstanceEnabled(instance) &&
           (access === "allowed"
             ? instance.usageAccess === "allowed"
             : instance.usageAccess === undefined),
@@ -811,7 +819,7 @@ export const make = Effect.gen(function* () {
         (instance) =>
           instance.driver === "grok" &&
           instance.usageAccess === "allowed" &&
-          grokInstanceEnabled(instance),
+          usageInstanceEnabled(instance),
       ),
       (instance) =>
         Effect.gen(function* () {
@@ -1113,9 +1121,7 @@ export const make = Effect.gen(function* () {
         return [
           id,
           instance.driver,
-          instance.driver === "grok"
-            ? grokInstanceEnabled(instance)
-            : resolveProviderInstanceEnabled(instance),
+          usageInstanceEnabled(instance),
           instance.usageAccess ?? null,
           typeof instanceConfig?.["setupMode"] === "string" ? instanceConfig["setupMode"] : null,
           typeof instanceConfig?.["homePath"] === "string" ? instanceConfig["homePath"] : null,
@@ -1896,9 +1902,25 @@ export const make = Effect.gen(function* () {
         resolved.dirs.every(
           (source) => (coveredSince.get(coverageKey(source)) ?? Infinity) <= windowStartMs,
         );
+      // With no enabled usage grant, no reader can return history, so a cold provisional answer
+      // skips the remote pricing fetch while still loading saved rates and their background refresh.
+      const hasAllowedUsageInstance = Object.values(settings.providerInstances).some(
+        (instance) => instance.usageAccess === "allowed" && usageInstanceEnabled(instance),
+      );
+      const skipsPricing = provisional && !fromMemory && !hasAllowedUsageInstance;
       const [, collected] = yield* Effect.all(
         [
-          fromMemory ? loadSavedRates : provisional ? ensureRates(false) : Effect.void,
+          fromMemory
+            ? loadSavedRates
+            : skipsPricing
+              ? loadSavedRates.pipe(
+                  Effect.andThen(
+                    Effect.suspend(() => (rates.size > 0 ? ensureRates(false) : Effect.void)),
+                  ),
+                )
+              : provisional
+                ? ensureRates(false)
+                : Effect.void,
           collectDirs(
             resolved,
             windowStartMs,
@@ -1917,9 +1939,10 @@ export const make = Effect.gen(function* () {
         scannedDirs: collected.scanned,
         effectiveScannedAtMs: collected.effectiveScannedAtMs,
         fromMemory,
+        skipsPricing,
       };
     });
-    const [{ scannedDirs, effectiveScannedAtMs, fromMemory }] = yield* Effect.all(
+    const [{ scannedDirs, effectiveScannedAtMs, fromMemory, skipsPricing }] = yield* Effect.all(
       [collect, provisional ? Effect.void : ensureRates(false)],
       { concurrency: 2 },
     );
@@ -2081,6 +2104,14 @@ export const make = Effect.gen(function* () {
     // Capture fileCacheVersion before refreshForUnlistedModels or resolveServiceTiers can yield
     // to concurrent scans that replace collected file snapshots.
     let scanFileCacheVersion = fileCacheVersion;
+    let pricingSkipped = skipsPricing;
+    if (
+      pricingSkipped &&
+      filesByDir.some((files) => files.some((file) => file.records.length > 0))
+    ) {
+      yield* ensureRates(false);
+      pricingSkipped = false;
+    }
     // A saved answer prices with saved rates and the full scan after it refetches.
     if (!fromMemory) yield* refreshForUnlistedModels(rateModels);
 
@@ -2441,6 +2472,7 @@ export const make = Effect.gen(function* () {
 
     const isSettledSummary =
       !fromMemory &&
+      !pricingSkipped &&
       !staleFileSnapshot &&
       scanFileCacheVersion === fileCacheVersion &&
       pendingAccessRequests.length === 0 &&
