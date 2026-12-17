@@ -67,6 +67,22 @@ describe("pull request body segmentation", () => {
     ]);
   });
 
+  it.each([
+    ["<details><summary>Videos</summary>", "Videos"],
+    ["<details>\n<summary>Before & after</summary>", "Before & after"],
+    ["<details>\n<summary>Before &amp; after</summary>", "Before & after"],
+  ])("keeps media inside details opened as %j", (opening, summary) => {
+    const segments = split(`${opening}\n\nCaption\n\nhttps://example.com/a.mp4\n\n</details>`);
+    expect(segments).toMatchObject([
+      {
+        kind: "details",
+        summary,
+        open: false,
+        segments: [{ kind: "markdown" }, { kind: "attachment" }],
+      },
+    ]);
+  });
+
   it("preserves nested details and source offsets with CRLF and shared references", () => {
     const body = [
       "<details>",
@@ -518,6 +534,13 @@ describe("media tables", () => {
       ],
       [[`attachment:${before}`], [`attachment:${after}`]],
     ]);
+    const folded = split(
+      `<table>\n<tr><td>Before</td><td>After</td></tr>\n<tr><td>\n<details>\n<summary>Demo</summary>\n\n${before}\n\n</details>\n</td><td>Pending</td></tr>\n</table>`,
+    );
+    expect(folded.map((segment) => segment.kind)).toEqual(["table"]);
+    const foldedTable = folded[0]!;
+    if (foldedTable.kind !== "table") throw new Error("expected a table segment");
+    expect(foldedTable.rows[1]![0]!.segments.map((segment) => segment.kind)).toEqual(["details"]);
   });
 });
 

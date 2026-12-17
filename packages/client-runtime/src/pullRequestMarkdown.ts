@@ -69,9 +69,9 @@ const HTML_COMMENT_START_PATTERN = /^ {0,3}<!--/u;
 const HTML_PRE_START_PATTERN = /^ {0,3}<pre(?=[ \t>]|\r?$)/iu;
 const HTML_PRE_END_PATTERN = /<\/pre>/iu;
 const DETAILS_START_PATTERN =
-  /^ {0,3}<details(?:[ \t]+open(?:[ \t]*=[ \t]*(?:"[^"]*"|'[^']*'|[^\s>]+))?)?[ \t]*>[ \t]*\r?$/iu;
+  /^ {0,3}<details(?:[ \t]+open(?:[ \t]*=[ \t]*(?:"[^"]*"|'[^']*'|[^\s>]+))?)?[ \t]*>(?:[ \t]*<summary>([^<>\r\n]*)<\/summary>)?[ \t]*\r?$/iu;
 const DETAILS_END_PATTERN = /^ {0,3}<\/details>[ \t]*\r?$/iu;
-const DETAILS_SUMMARY_PATTERN = /^ {0,3}<summary>([^<>&\r\n]*)<\/summary>[ \t]*\r?$/iu;
+const DETAILS_SUMMARY_PATTERN = /^ {0,3}<summary>([^<>\r\n]*)<\/summary>[ \t]*\r?$/iu;
 const BARE_URL_PATTERN = /^<?(https?:\/\/\S+?)>?$/u;
 const IMAGE_EXTENSION_PATTERN = /\.(?:png|jpe?g|gif|webp|avif|heic|heif|svg)$/iu;
 // A destination unescapes backslashed ASCII punctuation and decodes character references
@@ -252,8 +252,8 @@ function attachmentFromLine(
 
 /** Find a complete, standalone details block, leaving fenced examples untouched. */
 function detailsAt(lines: ReadonlyArray<string>, start: number) {
-  const opening = lines[start]!;
-  if (!DETAILS_START_PATTERN.test(opening)) return null;
+  const opening = DETAILS_START_PATTERN.exec(lines[start]!);
+  if (opening === null) return null;
   let depth = 1;
   let fence: { readonly marker: string; readonly itemIndent: number } | undefined;
   let comment = false;
@@ -309,12 +309,24 @@ function detailsAt(lines: ReadonlyArray<string>, start: number) {
       if (++depth > 32) return null;
     } else if (DETAILS_END_PATTERN.test(line) && --depth === 0) {
       let contentStart = start + 1;
-      while (contentStart < end && BLANK_LINE_PATTERN.test(lines[contentStart]!)) contentStart += 1;
-      const summary = DETAILS_SUMMARY_PATTERN.exec(lines[contentStart] ?? "")?.[1];
-      const supported =
-        summary !== undefined || !/^ {0,3}<summary\b/iu.test(lines[contentStart] ?? "");
-      if (summary !== undefined) contentStart += 1;
-      return { end, contentStart, summary, supported, open: /\sopen(?:\s|=|>)/iu.test(opening) };
+      let summary = opening[1];
+      let supported = true;
+      if (summary === undefined) {
+        while (contentStart < end && BLANK_LINE_PATTERN.test(lines[contentStart]!))
+          contentStart += 1;
+        summary = DETAILS_SUMMARY_PATTERN.exec(lines[contentStart] ?? "")?.[1];
+        supported = summary !== undefined || !/^ {0,3}<summary\b/iu.test(lines[contentStart] ?? "");
+        if (summary !== undefined) contentStart += 1;
+      }
+      const tag = opening[0].slice(0, opening[0].indexOf(">") + 1);
+      return {
+        end,
+        contentStart,
+        // Shown as text, so decode the one reference a plain-text summary needs.
+        summary: summary?.replace(HTML_AMPERSAND_REFERENCE_PATTERN, "&"),
+        supported,
+        open: /\sopen(?:\s|=|>)/iu.test(tag),
+      };
     }
   }
   return null;
@@ -430,9 +442,7 @@ function mediaTableAt(
   if (depth !== 0 || !TABLE_END_PATTERN.test(lines[end]!)) return { end, rows: null };
   // Lifting attachment links out of a table's cells would tear the table apart.
   const rows = tableRows(lines.slice(start, end + 1).join("\n"), startOffset);
-  const hasMedia = rows?.some((cells) =>
-    cells.some((cell) => cell.segments.some((segment) => segment.kind === "attachment")),
-  );
+  const hasMedia = rows?.some((cells) => cells.some((cell) => containsAttachment(cell.segments)));
   return { end, rows: hasMedia ? rows : null };
 }
 
