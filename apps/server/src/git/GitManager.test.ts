@@ -755,6 +755,7 @@ function makeManager(input?: {
     readonly release: Deferred.Deferred<void>;
     readonly beforeSpawn?: boolean;
   };
+  truncateGitStdout?: (args: ReadonlyArray<string>) => boolean;
   meituanCache?: boolean;
   seed?: Effect.Effect<
     void,
@@ -811,7 +812,8 @@ function makeManager(input?: {
   const defaultBranchRead = input?.defaultBranchRead
     ? Deferred.succeed(input.defaultBranchRead, undefined)
     : Effect.void;
-  const watchGitReads = input?.gitConfigReads || input?.defaultBranchRead;
+  const watchGitReads =
+    input?.gitConfigReads || input?.defaultBranchRead || input?.truncateGitStdout;
   const gitVcsDriver = watchGitReads
     ? Layer.effect(
         GitVcsDriver.GitVcsDriver,
@@ -819,6 +821,16 @@ function makeManager(input?: {
           Effect.map((service) =>
             GitVcsDriver.GitVcsDriver.of({
               ...service,
+              execute: (executeInput) =>
+                service
+                  .execute(executeInput)
+                  .pipe(
+                    Effect.map((result) =>
+                      input.truncateGitStdout?.(executeInput.args)
+                        ? { ...result, stdout: "", stdoutTruncated: true }
+                        : result,
+                    ),
+                  ),
               resolveDefaultBranchName: (cwd, remote) =>
                 service.resolveDefaultBranchName(cwd, remote).pipe(Effect.tap(defaultBranchRead)),
               readConfigValue: (cwd, key) =>
@@ -1437,7 +1449,8 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       ];
       const gate = {
         matches: (args: ReadonlyArray<string>) =>
-          args[0] === "for-each-ref" && args.at(-1) === "refs/heads/feature/racing-upstream",
+          args[0] === "for-each-ref" &&
+          (args.at(-1) === "refs/heads" || args.at(-1) === "refs/heads/feature/racing-upstream"),
         reached: yield* Deferred.make<void>(),
         release: yield* Deferred.make<void>(),
       };
@@ -3422,34 +3435,69 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           yield* runGit(repoDir, ["branch", branch]);
         }
 
-        const { manager, providerCalls } = yield* makeManager();
+        const { manager, providerCalls } = yield* makeManager({
+          providerScenario: {
+            prListByHeadSelector: {
+              "feature/unpublished-4": [
+                {
+                  number: 404,
+                  title: "Published after warm cache",
+                  url: "https://github.com/pingdotgg/codething-mvp/pull/404",
+                  baseRefName: "main",
+                  headRefName: "feature/unpublished-4",
+                  state: "open",
+                  updatedAt: "2026-04-08T15:00:00Z",
+                },
+              ],
+            },
+          },
+        });
         const { tracer, spanCount } = makeRoutineSpanRecorder();
 
         expect(
           yield* manager
-            .branchPullRequest({ cwd: repoDir, branch: "feature/unpublished-1" })
+            .branchPullRequest(
+              { cwd: repoDir, branch: "feature/unpublished-1" },
+              { confirmTerminal: false },
+            )
             .pipe(Effect.withTracer(tracer)),
         ).toBeNull();
         expect(
           yield* manager
-            .branchPullRequest({ cwd: repoDir, branch: "feature/unpublished-2" })
+            .branchPullRequest(
+              { cwd: repoDir, branch: "feature/unpublished-2" },
+              { confirmTerminal: false },
+            )
             .pipe(Effect.withTracer(tracer)),
         ).toBeNull();
 
+        expect(spanCount("GitManager.branchPullRequest.localBranchRefs")).toBe(1);
+        expect(spanCount("GitManager.branchPullRequest.remoteTrackingRefs")).toBe(1);
+        expect(spanCount("GitManager.branchPullRequest.remotes")).toBe(1);
+        expect(spanCount("GitManager.branchPullRequest.branchRef")).toBe(0);
+        expect(spanCount("GitManager.findPublishedBranchRemote")).toBe(0);
+        expect(spanCount("GitManager.findPublishedBranchRemote.remotes")).toBe(0);
         expect(spanCount("GitManager.isUnpublishedBranch")).toBe(1);
         expect(spanCount("GitManager.findRemoteTrackingRemote.refs")).toBe(0);
-        expect(spanCount("GitManager.findPublishedBranchRemote")).toBe(2);
         expect(providerCalls).toEqual([]);
 
         yield* manager.invalidateStatus(repoDir);
         expect(
           yield* manager
-            .branchPullRequest({ cwd: repoDir, branch: "feature/unpublished-3" })
+            .branchPullRequest(
+              { cwd: repoDir, branch: "feature/unpublished-3" },
+              { confirmTerminal: false },
+            )
             .pipe(Effect.withTracer(tracer)),
         ).toBeNull();
+        expect(spanCount("GitManager.branchPullRequest.localBranchRefs")).toBe(2);
+        expect(spanCount("GitManager.branchPullRequest.remoteTrackingRefs")).toBe(2);
+        expect(spanCount("GitManager.branchPullRequest.remotes")).toBe(2);
+        expect(spanCount("GitManager.findPublishedBranchRemote")).toBe(0);
         expect(spanCount("GitManager.isUnpublishedBranch")).toBe(2);
         expect(spanCount("GitManager.findRemoteTrackingRemote.refs")).toBe(0);
 
+        yield* runGit(repoDir, ["push", "origin", "feature/unpublished-4"]);
         expect(
           yield* manager
             .branchPullRequest(
@@ -3457,10 +3505,162 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
               { freshGitState: true },
             )
             .pipe(Effect.withTracer(tracer)),
-        ).toBeNull();
+        ).toMatchObject({ number: 404, state: "open" });
+        expect(spanCount("GitManager.branchPullRequest.localBranchRefs")).toBe(2);
+        expect(spanCount("GitManager.branchPullRequest.remoteTrackingRefs")).toBe(2);
+        expect(spanCount("GitManager.branchPullRequest.remotes")).toBe(3);
+        expect(spanCount("GitManager.branchPullRequest.branchRef")).toBe(1);
+        expect(spanCount("GitManager.findPublishedBranchRemote")).toBe(1);
         expect(spanCount("GitManager.isUnpublishedBranch")).toBe(3);
         expect(spanCount("GitManager.findRemoteTrackingRemote.refs")).toBe(0);
-        expect(providerCalls).toEqual([]);
+        expect(listedSelectors(providerCalls)).toEqual(["feature/unpublished-4"]);
+
+        // After a fresh read observes an externally pushed branch, subsequent non-fresh lookups
+        // must not regress back to the stale 5-minute batch snapshot once prLookupCache expires.
+        yield* TestClock.adjust("61 seconds");
+        expect(
+          yield* manager
+            .branchPullRequest(
+              { cwd: repoDir, branch: "feature/unpublished-4" },
+              { confirmTerminal: false },
+            )
+            .pipe(Effect.withTracer(tracer)),
+        ).toMatchObject({ number: 404, state: "open" });
+        expect(spanCount("GitManager.branchPullRequest.remoteTrackingRefs")).toBe(3);
+        expect(spanCount("GitManager.findPublishedBranchRemote")).toBe(1);
+
+        // External `git push -u` updates the branch's upstream; a fresh read invalidates the
+        // stale localBranchRefs batch so a subsequent non-fresh lookup sees the new upstream.
+        yield* runGit(repoDir, ["checkout", "feature/unpublished-3"]);
+        yield* runGit(repoDir, [
+          "push",
+          "-u",
+          "origin",
+          "feature/unpublished-3:feature/unpublished-4",
+        ]);
+        yield* runGit(repoDir, ["checkout", "main"]);
+        expect(
+          yield* manager
+            .branchPullRequest(
+              { cwd: repoDir, branch: "feature/unpublished-3" },
+              { freshGitState: true },
+            )
+            .pipe(Effect.withTracer(tracer)),
+        ).toMatchObject({ number: 404, state: "open" });
+        expect(
+          yield* manager
+            .branchPullRequest(
+              { cwd: repoDir, branch: "feature/unpublished-3" },
+              { confirmTerminal: false },
+            )
+            .pipe(Effect.withTracer(tracer)),
+        ).toMatchObject({ number: 404, state: "open" });
+        expect(spanCount("GitManager.branchPullRequest.localBranchRefs")).toBe(2);
+      }),
+  );
+
+  it.effect.each(["heads", "remotes"] as const)(
+    "branchPullRequest falls back to single-branch git queries when batch %s output is truncated",
+    (truncatedScope) =>
+      Effect.gen(function* () {
+        const repoDir = yield* makeTempDir("t3code-git-manager-");
+        yield* initRepo(repoDir);
+        const remoteDir = yield* createBareRemote();
+        yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+        yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+        yield* runGit(repoDir, ["checkout", "-b", "feature/with-upstream"]);
+        yield* runGit(repoDir, ["push", "-u", "origin", "feature/with-upstream"]);
+        yield* runGit(repoDir, ["checkout", "-b", "feature/pushed-plain", "main"]);
+        yield* runGit(repoDir, ["push", "origin", "feature/pushed-plain"]);
+        yield* runGit(repoDir, ["checkout", "-b", "feature/deleted-local", "main"]);
+        yield* runGit(repoDir, ["push", "origin", "feature/deleted-local"]);
+        yield* runGit(repoDir, ["checkout", "main"]);
+        yield* runGit(repoDir, ["branch", "-D", "feature/deleted-local"]);
+
+        const { manager } = yield* makeManager({
+          truncateGitStdout: (args) =>
+            args[0] === "for-each-ref" &&
+            args.at(-1) === (truncatedScope === "heads" ? "refs/heads" : "refs/remotes"),
+          providerScenario: {
+            prListByHeadSelector: {
+              "feature/with-upstream": [
+                {
+                  number: 501,
+                  title: "Upstream PR",
+                  url: "https://github.com/pingdotgg/codething-mvp/pull/501",
+                  baseRefName: "main",
+                  headRefName: "feature/with-upstream",
+                  state: "open",
+                  updatedAt: "2026-04-08T15:00:00Z",
+                },
+              ],
+              "feature/pushed-plain": [
+                {
+                  number: 502,
+                  title: "Plain push PR",
+                  url: "https://github.com/pingdotgg/codething-mvp/pull/502",
+                  baseRefName: "main",
+                  headRefName: "feature/pushed-plain",
+                  state: "open",
+                  updatedAt: "2026-04-08T15:00:00Z",
+                },
+              ],
+              "feature/deleted-local": [
+                {
+                  number: 503,
+                  title: "Deleted local PR",
+                  url: "https://github.com/pingdotgg/codething-mvp/pull/503",
+                  baseRefName: "main",
+                  headRefName: "feature/deleted-local",
+                  state: "open",
+                  updatedAt: "2026-04-08T15:00:00Z",
+                },
+              ],
+            },
+          },
+        });
+        const { tracer, spanCount } = makeRoutineSpanRecorder();
+
+        if (truncatedScope === "heads") {
+          expect(
+            yield* manager
+              .branchPullRequest(
+                { cwd: repoDir, branch: "feature/with-upstream" },
+                { confirmTerminal: false },
+              )
+              .pipe(Effect.withTracer(tracer)),
+          ).toMatchObject({ number: 501, state: "open" });
+          expect(
+            yield* manager
+              .branchPullRequest(
+                { cwd: repoDir, branch: "feature/pushed-plain" },
+                { confirmTerminal: false },
+              )
+              .pipe(Effect.withTracer(tracer)),
+          ).toMatchObject({ number: 502, state: "open" });
+          expect(spanCount("GitManager.branchPullRequest.localBranchRefs")).toBe(1);
+          expect(spanCount("GitManager.branchPullRequest.branchRef")).toBe(2);
+          expect(spanCount("GitManager.findPublishedBranchRemote")).toBe(1);
+        } else {
+          expect(
+            yield* manager
+              .branchPullRequest(
+                { cwd: repoDir, branch: "feature/deleted-local" },
+                { confirmTerminal: false },
+              )
+              .pipe(Effect.withTracer(tracer)),
+          ).toMatchObject({ number: 503, state: "open" });
+          expect(
+            yield* manager
+              .branchPullRequest(
+                { cwd: repoDir, branch: "feature/pushed-plain" },
+                { confirmTerminal: false },
+              )
+              .pipe(Effect.withTracer(tracer)),
+          ).toMatchObject({ number: 502, state: "open" });
+          expect(spanCount("GitManager.branchPullRequest.remoteTrackingRefs")).toBe(2);
+          expect(spanCount("GitManager.findPublishedBranchRemote")).toBe(1);
+        }
       }),
   );
 

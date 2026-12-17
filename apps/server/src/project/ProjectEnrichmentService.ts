@@ -50,6 +50,7 @@ class RepositoryInspectionError extends Schema.TaggedError<
 >()("RepositoryInspectionError", {
   workspaceRoot: Schema.String,
   remote: Schema.NullOr(RepositoryIdentity),
+  missingWorkspaceRoot: Schema.optional(Schema.Boolean),
 }) {
   override get message() {
     return "Could not inspect the project repository.";
@@ -101,6 +102,15 @@ function displayIdentity(result: Exit.Exit<RepositoryIdentity | null, Repository
   return Option.getOrUndefined(Exit.findErrorOption(result))?.remote ?? undefined;
 }
 
+function isMissingWorkspaceRootResult(
+  result: Exit.Exit<RepositoryIdentity | null, RepositoryInspectionError>,
+) {
+  return Option.exists(
+    Exit.findErrorOption(result),
+    (error) => error.missingWorkspaceRoot === true,
+  );
+}
+
 interface EnrichmentWorkLane {
   readonly pendingRoots: Ref.Ref<ReadonlySet<string>>;
   readonly queue: Queue.Queue<string>;
@@ -122,8 +132,14 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
   const inspectRepository = (workspaceRoot: string, refresh = false) =>
     repositoryIdentityResolver.resolve(workspaceRoot, {
       refresh,
-      onUnavailable: (remote) =>
-        Effect.fail(new RepositoryInspectionError({ workspaceRoot, remote })),
+      onUnavailable: (remote, reason) =>
+        Effect.fail(
+          new RepositoryInspectionError({
+            workspaceRoot,
+            remote,
+            ...(reason === "missing-directory" ? { missingWorkspaceRoot: true } : {}),
+          }),
+        ),
     });
   const rememberRepositoryIdentity = (
     workspaceRoot: string,
@@ -164,7 +180,10 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
       capacity: cacheCapacity,
       timeToLive: Exit.match({
         onFailure: () => DEFAULT_FAILURE_TTL,
-        onSuccess: (result) => (Exit.isSuccess(result) ? DEFAULT_SUCCESS_TTL : DEFAULT_FAILURE_TTL),
+        onSuccess: (result) =>
+          Exit.isSuccess(result) || isMissingWorkspaceRootResult(result)
+            ? DEFAULT_SUCCESS_TTL
+            : DEFAULT_FAILURE_TTL,
       }),
     },
   );
@@ -230,7 +249,9 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
     },
   )(function* (workspaceRoot: string) {
     const repositoryIdentity = yield* Cache.get(repositoryIdentityCache, workspaceRoot);
-    yield* logFailure(workspaceRoot, "repositoryIdentity", repositoryIdentity);
+    if (!isMissingWorkspaceRootResult(repositoryIdentity)) {
+      yield* logFailure(workspaceRoot, "repositoryIdentity", repositoryIdentity);
+    }
     const faviconPath = yield* Cache.getSuccess(faviconCache, workspaceRoot);
     const identity = displayIdentity(repositoryIdentity);
     const repositoryIdentityResolved = identity !== undefined;

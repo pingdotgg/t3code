@@ -613,6 +613,13 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
           runs.filter((args) => args.some((arg) => arg.startsWith("--git-dir=")));
 
         expect(yield* resolver.resolve(path.join(nonGitDir, "deleted"))).toBeNull();
+        expect(
+          yield* resolver
+            .resolve(path.join(nonGitDir, "deleted"), {
+              onUnavailable: (remote, reason) => Effect.fail({ remote, reason }),
+            })
+            .pipe(Effect.flip),
+        ).toEqual({ remote: null, reason: "missing-directory" });
         expect(runs).toEqual([]);
 
         yield* fileSystem.writeFileString(
@@ -642,6 +649,14 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
         const below = path.join(plain, "nested");
         yield* fileSystem.makeDirectory(below);
         expect(yield* resolver.resolve(below, strict).pipe(Effect.flip)).toBe("unavailable");
+        expect(
+          yield* resolver
+            .resolve(below, {
+              refresh: true,
+              onUnavailable: (remote, reason) => Effect.fail({ remote, reason }),
+            })
+            .pipe(Effect.flip),
+        ).toEqual({ remote: null, reason: "unavailable" });
       }).pipe(Effect.provide(ProcessRunner.layer)),
   );
 

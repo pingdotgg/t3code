@@ -431,6 +431,7 @@ interface SharedPrLookupGitReads {
   open: boolean;
   queriedProvider: boolean;
   readonly freshGitState: boolean;
+  readonly useRememberedGitState: boolean;
   readonly cwd: string;
   readonly epoch: number;
   remotes: ReadonlyArray<string> | undefined;
@@ -454,6 +455,28 @@ function parseRemoteNames(stdout: string): ReadonlyArray<string> {
     .split("\n")
     .map(trimAsciiWhitespace)
     .filter((name) => name.length > 0);
+}
+
+function findRefLine(raw: string, refName: string): string | null {
+  if (raw.length === 0) return null;
+  const prefix = `${refName}\u0000`;
+  let lineStart: number;
+  if (raw.startsWith(prefix)) {
+    lineStart = 0;
+  } else {
+    const start = raw.indexOf(`\n${prefix}`);
+    if (start === -1) return null;
+    lineStart = start + 1;
+  }
+  const lineEnd = raw.indexOf("\n", lineStart);
+  return lineEnd === -1 ? raw.slice(lineStart) : raw.slice(lineStart, lineEnd);
+}
+
+function findRefOid(raw: string, refName: string): string | undefined {
+  const line = findRefLine(raw, refName);
+  if (line === null) return undefined;
+  const oid = line.slice(refName.length + 1);
+  return oid.length > 0 ? oid : undefined;
 }
 
 // Git fetches from the first configured URL; from Git 2.46 an empty value clears the ones before it.
@@ -2098,12 +2121,14 @@ export const make = Effect.gen(function* () {
     cwd: string,
     handoff: Pick<SharedPrLookupGitReads, "configValues" | "remoteUrls"> | undefined,
     freshGitState = false,
+    useRememberedGitState = false,
   ) =>
     Effect.suspend(() => {
       const shared: SharedPrLookupGitReads = {
         open: true,
         queriedProvider: false,
         freshGitState,
+        useRememberedGitState,
         cwd,
         epoch: prLookupEpoch(cwd),
         remotes: undefined,
@@ -2130,9 +2155,13 @@ export const make = Effect.gen(function* () {
     cwd: string,
     freshGitState = false,
   ) => openPrLookupGitReads(effect, cwd, undefined, freshGitState);
-  const withRecentLocalStatusGitReads = <A, E, R>(effect: Effect.Effect<A, E, R>, cwd: string) =>
+  const withRecentLocalStatusGitReads = <A, E, R>(
+    effect: Effect.Effect<A, E, R>,
+    cwd: string,
+    useRememberedGitState = false,
+  ) =>
     Effect.flatMap(recentLocalStatusGitReads(cwd), (handoff) =>
-      openPrLookupGitReads(effect, cwd, handoff),
+      openPrLookupGitReads(effect, cwd, handoff, false, useRememberedGitState),
     );
   const withActivePrLookupGitReads = <A, E, R>(cwd: string, effect: Effect.Effect<A, E, R>) =>
     Effect.flatMap(prLookupGitReads, (shared) =>
@@ -2254,6 +2283,48 @@ export const make = Effect.gen(function* () {
       return value;
     }
   });
+  const readAllLocalBranchRefs = (cwd: string) =>
+    rememberPrLookupGitState(
+      cwd,
+      "localBranchRefs",
+      false,
+      gitCore
+        .execute({
+          operation: "GitManager.branchPullRequest.localBranchRefs",
+          cwd,
+          args: [
+            "for-each-ref",
+            "--format=%(refname)%00%(upstream:short)%00%(upstream:remotename)%00%(upstream:remoteref)%00%(objectname)",
+            "refs/heads",
+          ],
+          routine: true,
+        })
+        .pipe(Effect.map((result) => (result.stdoutTruncated ? null : result.stdout))),
+    );
+  const readAllRemoteTrackingRefOids = (cwd: string, fresh: boolean) =>
+    rememberPrLookupGitState(
+      cwd,
+      "remoteTrackingRefOids",
+      fresh,
+      gitCore
+        .execute({
+          operation: "GitManager.branchPullRequest.remoteTrackingRefs",
+          cwd,
+          args: ["for-each-ref", "--format=%(refname)%00%(objectname)", "refs/remotes"],
+          routine: true,
+        })
+        .pipe(
+          Effect.map((result) =>
+            result.stdoutTruncated
+              ? null
+              : result.stdout
+                  .split("\n")
+                  .map(trimAsciiWhitespace)
+                  .filter((line) => line.length > 0)
+                  .join("\n"),
+          ),
+        ),
+    );
   const prLookupCacheKey = (
     cwd: string,
     details: {
@@ -2754,6 +2825,7 @@ export const make = Effect.gen(function* () {
         open: true,
         queriedProvider: false,
         freshGitState: false,
+        useRememberedGitState: false,
         cwd,
         epoch: prLookupEpoch(cwd),
         remotes: undefined,
@@ -3005,34 +3077,100 @@ export const make = Effect.gen(function* () {
     attributes: routineSpan,
   })(function* (cwd: string, branch: string) {
     const localRef = `refs/heads/${branch}`;
-    const remoteNames = yield* readLookupRemotes(
-      cwd,
-      "GitManager.findPublishedBranchRemote.remotes",
-    );
+    const shared = yield* prLookupGitReads;
+    const canReuseRemembered =
+      isActivePrLookupGitReads(shared, cwd) &&
+      shared.useRememberedGitState &&
+      !shared.freshGitState &&
+      !shared.queriedProvider;
+    const remoteNames = canReuseRemembered
+      ? parseRemoteNames(
+          (yield* rememberPrLookupGitState(
+            cwd,
+            "remotes",
+            false,
+            readLookupRemotes(cwd, "GitManager.findPublishedBranchRemote.remotes").pipe(
+              Effect.map((names) => names.join("\n")),
+            ),
+          )) ?? "",
+        )
+      : yield* readLookupRemotes(cwd, "GitManager.findPublishedBranchRemote.remotes");
     if (remoteNames.length === 0) return null;
 
-    const refs = yield* gitCore.execute({
-      operation: "GitManager.findPublishedBranchRemote",
-      cwd,
-      args: [
-        "for-each-ref",
-        "--format=%(refname)%00%(objectname)",
-        localRef,
-        ...remoteNames.map((name) => `refs/remotes/${name}/${branch}`),
-      ],
-      timeoutMs: 5_000,
-      routine: true,
-    });
-    const oidByRef = new Map(
-      refs.stdout
-        .split("\n")
-        .map((line) => trimAsciiWhitespace(line).split("\u0000"))
-        .filter((entry): entry is [string, string] => entry.length === 2),
-    );
+    let oidByRef: Map<string, string> | undefined;
+    if (canReuseRemembered) {
+      const [localBranchRefs, remoteTrackingRefOids] = yield* Effect.all(
+        [readAllLocalBranchRefs(cwd), readAllRemoteTrackingRefOids(cwd, false)],
+        { concurrency: "unbounded" },
+      );
+      if (localBranchRefs !== null && remoteTrackingRefOids !== null) {
+        oidByRef = new Map<string, string>();
+        const localLine = findRefLine(localBranchRefs, localRef);
+        const localOid =
+          localLine === null ? "" : trimAsciiWhitespace(localLine.split("\u0000")[4] ?? "");
+        if (localOid.length > 0) {
+          oidByRef.set(localRef, localOid);
+        }
+        for (const name of remoteNames) {
+          const remoteRef = `refs/remotes/${name}/${branch}`;
+          const remoteOid = findRefOid(remoteTrackingRefOids, remoteRef);
+          if (remoteOid !== undefined) {
+            oidByRef.set(remoteRef, remoteOid);
+          }
+        }
+      }
+    }
+    if (oidByRef === undefined) {
+      const refs = yield* gitCore.execute({
+        operation: "GitManager.findPublishedBranchRemote",
+        cwd,
+        args: [
+          "for-each-ref",
+          "--format=%(refname)%00%(objectname)",
+          localRef,
+          ...remoteNames.map((name) => `refs/remotes/${name}/${branch}`),
+        ],
+        timeoutMs: 5_000,
+        routine: true,
+      });
+      const freshOidByRef = new Map(
+        refs.stdout
+          .split("\n")
+          .map((line) => trimAsciiWhitespace(line).split("\u0000"))
+          .filter((entry): entry is [string, string] => entry.length === 2),
+      );
+      oidByRef = freshOidByRef;
+      if (!canReuseRemembered) {
+        const cachedLocalKey = `${cwd}\u0000localBranchRefs`;
+        const cachedLocal = prLookupGitStateByKey.get(cachedLocalKey);
+        if (cachedLocal !== undefined && cachedLocal.value !== null) {
+          const cachedLine = findRefLine(cachedLocal.value, localRef);
+          const cachedLocalOid =
+            cachedLine === null
+              ? undefined
+              : trimAsciiWhitespace(cachedLine.split("\u0000")[4] ?? "") || undefined;
+          if (cachedLocalOid !== freshOidByRef.get(localRef)) {
+            prLookupGitStateByKey.delete(cachedLocalKey);
+          }
+        }
+        const cachedRemotesKey = `${cwd}\u0000remoteTrackingRefOids`;
+        const cachedRemotes = prLookupGitStateByKey.get(cachedRemotesKey);
+        if (cachedRemotes !== undefined && cachedRemotes.value !== null) {
+          const cachedRemoteOids = cachedRemotes.value;
+          if (
+            remoteNames.some((name) => {
+              const remoteRef = `refs/remotes/${name}/${branch}`;
+              return findRefOid(cachedRemoteOids, remoteRef) !== freshOidByRef.get(remoteRef);
+            })
+          ) {
+            prLookupGitStateByKey.delete(cachedRemotesKey);
+          }
+        }
+      }
+    }
     const matchingRemoteNames = remoteNames.filter((name) =>
       oidByRef.has(`refs/remotes/${name}/${branch}`),
     );
-    const shared = yield* prLookupGitReads;
     if (isActivePrLookupGitReads(shared, cwd) && !shared.queriedProvider) {
       shared.remoteTrackingRemotesByBranch.set(branch, matchingRemoteNames);
     }
@@ -4661,24 +4799,60 @@ export const make = Effect.gen(function* () {
       targetRemoteUrlKey,
     };
   }); // objectname lets a settled PR result notice new commits on its branch.
-  const readPrLookupBranchRef = (cacheCwd: string, branch: string, fresh: boolean) =>
-    rememberPrLookupGitState(
-      cacheCwd,
-      `branchRef\u0000${branch}`,
-      fresh,
-      gitCore
-        .execute({
-          operation: "GitManager.branchPullRequest.branchRef",
-          cwd: cacheCwd,
-          args: [
-            "for-each-ref",
-            "--format=%(refname)%00%(upstream:short)%00%(upstream:remotename)%00%(upstream:remoteref)%00%(objectname)",
-            `refs/heads/${branch}`,
-          ],
-          routine: true,
-        })
-        .pipe(Effect.map((result) => result.stdout)),
-    );
+  // Shares the enclosing lookupBranchPullRequest / fingerprint span.
+  const readPrLookupBranchRef = Effect.fnUntraced(function* (
+    cacheCwd: string,
+    branch: string,
+    fresh: boolean,
+  ) {
+    const refName = `refs/heads/${branch}`;
+    const singleKey = `${cacheCwd}\u0000branchRef\u0000${branch}`;
+    const batchKey = `${cacheCwd}\u0000localBranchRefs`;
+    const readSingle = () =>
+      rememberPrLookupGitState(
+        cacheCwd,
+        `branchRef\u0000${branch}`,
+        fresh,
+        gitCore
+          .execute({
+            operation: "GitManager.branchPullRequest.branchRef",
+            cwd: cacheCwd,
+            args: [
+              "for-each-ref",
+              "--format=%(refname)%00%(upstream:short)%00%(upstream:remotename)%00%(upstream:remoteref)%00%(objectname)",
+              refName,
+            ],
+            routine: true,
+          })
+          .pipe(Effect.map((result) => result.stdout)),
+      );
+    if (fresh) {
+      const freshStdout = yield* readSingle();
+      const cachedBatch = prLookupGitStateByKey.get(batchKey);
+      if (
+        cachedBatch !== undefined &&
+        cachedBatch.value !== null &&
+        findRefLine(cachedBatch.value, refName) !== findRefLine(freshStdout ?? "", refName)
+      ) {
+        prLookupGitStateByKey.delete(batchKey);
+      }
+      return freshStdout;
+    }
+    const now = yield* Clock.currentTimeMillis;
+    const cachedSingle = prLookupGitStateByKey.get(singleKey);
+    const cachedBatch = prLookupGitStateByKey.get(batchKey);
+    if (
+      cachedSingle !== undefined &&
+      now - cachedSingle.readAtMs < Duration.toMillis(PR_LOOKUP_GIT_STATE_TTL) &&
+      (cachedBatch === undefined || cachedSingle.readAtMs >= cachedBatch.readAtMs)
+    ) {
+      return cachedSingle.value;
+    }
+    const allLocalBranchRefs = yield* readAllLocalBranchRefs(cacheCwd);
+    if (allLocalBranchRefs === null) return yield* readSingle();
+    const line = findRefLine(allLocalBranchRefs, refName);
+    return line === null ? "" : `${line}\n`;
+  });
   const readSettledPrLookupFingerprint = (cacheCwd: string, branch: string) =>
     Effect.all(
       [
@@ -4708,7 +4882,7 @@ export const make = Effect.gen(function* () {
         : inner;
     return options.freshGitState
       ? withPrLookupGitReads(withBypass(effect), cacheCwd, true)
-      : withRecentLocalStatusGitReads(withBypass(effect), cacheCwd);
+      : withRecentLocalStatusGitReads(withBypass(effect), cacheCwd, true);
   };
   const lookupBranchPullRequest = Effect.fn("lookupBranchPullRequest", {
     attributes: routineSpan,
@@ -4758,35 +4932,19 @@ export const make = Effect.gen(function* () {
         upstreamRef = `${remoteName}/${upstreamBranch}`;
       }
     } else if (!localBranchExists) {
-      const allRemoteTrackingRefs = yield* remember(
-        "remoteTrackingRefs",
-        gitCore
-          .execute({
-            operation: "GitManager.branchPullRequest.remoteTrackingRefs",
-            cwd: cacheCwd,
-            args: ["for-each-ref", "--format=%(refname)", "refs/remotes"],
-            routine: true,
-          })
-          .pipe(
-            Effect.map((trackingRefs) =>
-              trackingRefs.stdoutTruncated
-                ? null
-                : trackingRefs.stdout
-                    .split("\n")
-                    .map(trimAsciiWhitespace)
-                    .filter((remoteRef) => remoteRef.length > 0)
-                    .join("\n"),
-            ),
-          ),
+      const allRemoteTrackingRefOids = yield* readAllRemoteTrackingRefOids(
+        cacheCwd,
+        options.freshGitState,
       );
       let matchingRemoteNames: ReadonlyArray<string>;
-      if (allRemoteTrackingRefs !== null) {
-        const wrappedTrackingRefs = `\n${allRemoteTrackingRefs}\n`;
+      if (allRemoteTrackingRefOids !== null) {
         matchingRemoteNames =
-          allRemoteTrackingRefs.length === 0
+          allRemoteTrackingRefOids.length === 0
             ? []
-            : remoteNames.filter((candidate) =>
-                wrappedTrackingRefs.includes(`\nrefs/remotes/${candidate}/${branch}\n`),
+            : remoteNames.filter(
+                (candidate) =>
+                  findRefOid(allRemoteTrackingRefOids, `refs/remotes/${candidate}/${branch}`) !==
+                  undefined,
               );
       } else {
         const trackingRemotes = yield* remember(

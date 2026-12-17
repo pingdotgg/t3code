@@ -3978,6 +3978,10 @@ const make = Effect.gen(function* () {
           files: null,
         };
         return Effect.gen(function* () {
+          const info = yield* fs
+            .stat(cwd)
+            .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)));
+          if (info === null || info.type !== "Directory") return { _tag: "skip" as const };
           const repository = yield* git.execute({
             operation: "StorageCleanup.inspectRepository",
             cwd,

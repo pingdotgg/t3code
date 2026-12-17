@@ -2889,6 +2889,8 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const parent = yield* makeTmpDir();
         const pathService = yield* Path.Path;
         const cwd = pathService.join(parent, "missing");
+        const fileCwd = pathService.join(parent, "not-a-directory");
+        yield* writeTextFile(parent, "not-a-directory", "");
         const driver = yield* GitVcsDriver.GitVcsDriver;
 
         const [localStatus, remoteStatus, refs] = yield* Effect.all([
@@ -2901,6 +2903,69 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.equal(remoteStatus.isRepo, false);
         assert.equal(refs.isRepo, false);
         assert.deepStrictEqual(refs.refs, []);
+
+        let spawns = 0;
+        const delegateSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const countingSpawner = ChildProcessSpawner.make((command) =>
+          Effect.suspend(() => {
+            spawns++;
+            return delegateSpawner.spawn(command);
+          }),
+        );
+        const delegateFileSystem = yield* FileSystem.FileSystem;
+        const unspawningDriver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, countingSpawner),
+        );
+
+        for (const target of [cwd, fileCwd]) {
+          const [combined, local, remote] = yield* Effect.all([
+            unspawningDriver.statusDetails(target),
+            unspawningDriver.statusDetailsLocal(target),
+            unspawningDriver.statusDetailsRemote(target),
+          ]);
+          assert.equal(combined.isRepo, false);
+          assert.equal(local.isRepo, false);
+          assert.equal(remote.isRepo, false);
+        }
+        assert.equal(spawns, 0);
+
+        const deniedCwd = pathService.join(parent, "permission-denied");
+        const deniedFileSystem: FileSystem.FileSystem = {
+          ...delegateFileSystem,
+          stat: (target) =>
+            target === deniedCwd
+              ? Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "PermissionDenied",
+                    module: "FileSystem",
+                    method: "stat",
+                    pathOrDescriptor: deniedCwd,
+                  }),
+                )
+              : delegateFileSystem.stat(target),
+        };
+        const deniedSpawner = ChildProcessSpawner.make(() =>
+          Effect.suspend(() => {
+            spawns++;
+            return Effect.fail(
+              PlatformError.systemError({
+                _tag: "PermissionDenied",
+                module: "ChildProcess",
+                method: "spawn",
+                pathOrDescriptor: deniedCwd,
+              }),
+            );
+          }),
+        );
+        const failingDriver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, deniedSpawner),
+          Effect.provideService(FileSystem.FileSystem, deniedFileSystem),
+        );
+        const deniedError = yield* failingDriver
+          .statusDetailsRemote(deniedCwd, { refreshUpstream: false })
+          .pipe(Effect.flip);
+        assert.equal(deniedError._tag, "GitCommandError");
+        assert.equal(spawns, 1);
       }),
     );
   });
