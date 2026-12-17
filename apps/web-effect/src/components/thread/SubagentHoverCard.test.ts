@@ -5,8 +5,9 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
+import { mSource } from "gt-i18n";
 
-import { subagentBrand } from "./SubagentHoverCard.ts";
+import { subagentBrand, subagentRelationshipStatus } from "./SubagentHoverCard.ts";
 
 const codex = ProviderDriverKind.make("codex");
 const provider = (instanceId: string, extra: { displayName?: string; accentColor?: string }) => ({
@@ -38,5 +39,16 @@ describe("subagentBrand", () => {
       remote: { environmentId: EnvironmentId.make("studio"), threadId: ThreadId.make("t") },
     });
     assert.deepStrictEqual([brand.driver, brand.showBadge], [null, false]);
+  });
+});
+
+describe("subagentRelationshipStatus", () => {
+  it("names a rolled-back child thread as apps/web does, not Unknown", () => {
+    assert.deepStrictEqual(
+      ["rolled_back", "completed", null].map((status) =>
+        subagentRelationshipStatus(status, mSource),
+      ),
+      ["Reverted", "Done", "Unknown"],
+    );
   });
 });

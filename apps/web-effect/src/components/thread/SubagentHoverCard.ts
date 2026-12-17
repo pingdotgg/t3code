@@ -287,6 +287,16 @@ export function subagentRelationshipStatus(status: string | null, m: M) {
     case "cancelled":
     case "interrupted":
       return m(msg({ context: "agent status" })`Stopped`);
+    case "rolled_back":
+      return m(msg({ context: "agent status" })`Reverted`);
+    case "resolved_native":
+      return m(msg({ context: "agent status" })`Resolved (native)`);
+    case "resolved_portable":
+      return m(msg({ context: "agent status" })`Resolved (portable)`);
+    case "consumed":
+      return m(msg({ context: "agent status" })`Consumed`);
+    case "superseded":
+      return m(msg({ context: "agent status" })`Superseded`);
     case "idle":
       return m(msg({ context: "agent status" })`Idle`);
     default:
