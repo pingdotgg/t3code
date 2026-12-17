@@ -12,13 +12,11 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -494,14 +492,8 @@ describe("AcpRegistrySupport", () => {
     );
   });
 
-  it.effect("prunes superseded npm installs except versions a session is still running", () => {
+  it.effect("prunes superseded npm installs on the next start, not during an upgrade", () => {
     let current = makeAgent({ npx: { package: "@example/acp@1.0.0" } });
-    const useVersion = (version: string) => {
-      current = {
-        ...makeAgent({ npx: { package: `@example/acp@${version}` } }),
-        version,
-      };
-    };
     return Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
@@ -509,7 +501,7 @@ describe("AcpRegistrySupport", () => {
       });
       const toolchain = yield* makeFakeNpmToolchain(cacheDir);
       yield* fileSystem.remove(`${cacheDir}/tools/example-agent`, { recursive: true });
-      const catalog = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
+      const makeCatalog = AcpRegistrySupport.makeAcpRegistryCatalog({
         cacheDir,
         toolsDir: `${cacheDir}/tools`,
         registryUrl,
@@ -517,29 +509,31 @@ describe("AcpRegistrySupport", () => {
       const installedVersions = fileSystem
         .readDirectory(`${cacheDir}/tools/example-agent`)
         .pipe(Effect.map((entries) => entries.toSorted()));
-      const resolveVersion = Effect.fn("resolveVersion")(function* (version: string) {
-        useVersion(version);
+      const resolveVersion = Effect.fn("resolveVersion")(function* (
+        catalog: AcpRegistrySupport.AcpRegistryCatalog["Service"],
+        version: string,
+      ) {
+        current = { ...makeAgent({ npx: { package: `@example/acp@${version}` } }), version };
         yield* catalog.refreshIndex({ maxAgeMs: 0 });
-        yield* catalog.resolve(settings(), "/workspace", {
-          ...toolchain.environment,
-          FAKE_NPM_MANIFEST: encodeUnknownJson({
-            name: "@example/acp",
-            version,
-            bin: { "example-agent": "dist/cli.js" },
-          }),
-        });
+        yield* catalog
+          .resolve(settings(), "/workspace", {
+            ...toolchain.environment,
+            FAKE_NPM_MANIFEST: encodeUnknownJson({
+              name: "@example/acp",
+              version,
+              bin: { "example-agent": "dist/cli.js" },
+            }),
+          })
+          .pipe(Effect.scoped);
       });
 
-      const firstSession = yield* Scope.make();
-      yield* resolveVersion("1.0.0").pipe(Scope.provide(firstSession));
-      expect(yield* installedVersions).toEqual(["1.0.0"]);
-
-      yield* resolveVersion("2.0.0").pipe(Effect.scoped);
+      const running = yield* makeCatalog;
+      yield* resolveVersion(running, "1.0.0");
+      yield* resolveVersion(running, "2.0.0");
       expect(yield* installedVersions).toEqual(["1.0.0", "2.0.0"]);
 
-      yield* Scope.close(firstSession, Exit.void);
-      yield* resolveVersion("3.0.0").pipe(Effect.scoped);
-      expect(yield* installedVersions).toEqual(["3.0.0"]);
+      yield* resolveVersion(yield* makeCatalog, "2.0.0");
+      expect(yield* installedVersions).toEqual(["2.0.0"]);
     }).pipe(
       Effect.scoped,
       Effect.provide(

@@ -782,11 +782,12 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
   const registrySemaphore = yield* Semaphore.make(1);
   // Long installs must only block operations on the same agent.
   const installPermits = new Map<string, Semaphore.Semaphore>();
-  const withInstallPermit = (agentId: string) => {
+  const installPermit = (agentId: string) => {
     const permit = installPermits.get(agentId) ?? Semaphore.makeUnsafe(1);
     installPermits.set(agentId, permit);
-    return permit.withPermits(1);
+    return permit;
   };
+  const withInstallPermit = (agentId: string) => installPermit(agentId).withPermits(1);
   const preparedBinaryReservations = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
 
   const runtimeTempDir = input.runtimeTempDir;
@@ -1534,49 +1535,33 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
   );
 
   // Every registry version installs into its own directory, so upgrades leave the old ones behind.
-  const npmLeases = new Map<string, number>();
-  const leaseNpmInstall = (agent: AcpRegistryAgent) => {
-    const root = packageInstallRoot(agent, "npx");
-    return Effect.acquireRelease(
-      Effect.sync(() => {
-        npmLeases.set(root, (npmLeases.get(root) ?? 0) + 1);
-      }),
-      () =>
-        Effect.sync(() => {
-          const remaining = (npmLeases.get(root) ?? 1) - 1;
-          if (remaining > 0) npmLeases.set(root, remaining);
-          else npmLeases.delete(root);
-        }),
-    );
-  };
-
-  // Best effort, with the agent's install permit held: a leased or unremovable install stays for the next prune.
+  // They are pruned only at startup: an open terminal keeps its old bin directory on PATH.
   const pruneNpmInstalls = Effect.fn("AcpRegistryCatalog.pruneNpmInstalls")(function* (
     agentId: string,
-    keptVersions: ReadonlySet<string> | undefined,
+    keptVersions: ReadonlySet<string>,
   ) {
-    if (keptVersions === undefined) return;
     const agentRoot = path.join(installsDirectory, agentId);
     const versions = yield* fileSystem
       .readDirectory(agentRoot)
       .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
     for (const version of versions) {
+      if (keptVersions.has(version)) continue;
       const versionRoot = path.join(agentRoot, version);
-      const npmRoot = path.join(versionRoot, "npm");
-      if (keptVersions.has(version) || npmLeases.has(npmRoot)) continue;
-      yield* fileSystem.remove(npmRoot, { recursive: true, force: true }).pipe(
-        Effect.andThen(fileSystem.readDirectory(versionRoot)),
-        Effect.flatMap((remaining) =>
-          remaining.length === 0
-            ? fileSystem.remove(versionRoot, { recursive: true })
-            : Effect.void,
-        ),
-        Effect.ignore,
-      );
+      yield* fileSystem
+        .remove(path.join(versionRoot, "npm"), { recursive: true, force: true })
+        .pipe(
+          Effect.andThen(fileSystem.readDirectory(versionRoot)),
+          Effect.flatMap((remaining) =>
+            remaining.length === 0
+              ? fileSystem.remove(versionRoot, { recursive: true })
+              : Effect.void,
+          ),
+          Effect.ignore,
+        );
     }
   });
 
-  const readNpmReceiptVersions = Effect.gen(function* () {
+  const npmReceiptVersions = yield* Effect.gen(function* () {
     const versions = new Map<string, Set<string>>();
     for (const receiptFile of yield* fileSystem.readDirectory(packageReceiptsDirectory)) {
       const receipt = yield* fileSystem
@@ -1590,18 +1575,19 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       );
     }
     return versions;
-  });
-
-  // A previous server may have been stopped before it pruned; receipts name the versions in use.
-  yield* Effect.gen(function* () {
-    for (const agentId of (yield* readNpmReceiptVersions).keys()) {
-      yield* withInstallPermit(agentId)(
-        readNpmReceiptVersions.pipe(
-          Effect.flatMap((versions) => pruneNpmInstalls(agentId, versions.get(agentId))),
+  }).pipe(Effect.orElseSucceed(() => new Map<string, Set<string>>()));
+  // Holding each agent's install permit before forking keeps sessions off the installs being pruned.
+  for (const agentId of npmReceiptVersions.keys()) yield* installPermit(agentId).take(1);
+  yield* Effect.forkDetach(
+    Effect.forEach(
+      npmReceiptVersions,
+      ([agentId, keptVersions]) =>
+        pruneNpmInstalls(agentId, keptVersions).pipe(
+          Effect.ensuring(installPermit(agentId).release(1)),
         ),
-      );
-    }
-  }).pipe(Effect.ignore, Effect.forkDetach);
+      { discard: true },
+    ),
+  );
 
   const ensureGlobalPackage = Effect.fn("AcpRegistryCatalog.ensureGlobalPackage")(function* (
     agent: AcpRegistryAgent,
@@ -1701,7 +1687,6 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         });
       }
       yield* writePackageReceipt(installed.value);
-      yield* pruneNpmInstalls(agent.id, new Set([encodeURIComponent(agent.version)]));
       return installed.value;
     }
 
@@ -2296,15 +2281,12 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       command = resolvedOverride;
       args = distribution.args;
     } else if (distribution.kind === "npx" || distribution.kind === "uvx") {
-      // The lease is taken under the install permit so a concurrent upgrade cannot prune this version first.
       const installed = yield* withInstallPermit(agent.id)(
         ensureGlobalPackage(
           agent,
           distribution.kind,
           distribution.packageName!,
           effectiveEnvironment,
-        ).pipe(
-          Effect.tap(() => (distribution.kind === "npx" ? leaseNpmInstall(agent) : Effect.void)),
         ),
       );
       command = installed.executablePath;
