@@ -279,6 +279,7 @@ const rowMenuItems = (
         : m(msg("Reveal in Files"));
   const isFile = target.kind === "file";
   return [
+    ...(isFile ? [{ value: "open-in-new-tab", label: m(msg("Open in new tab")) }] : []),
     ...(canOpenPreview && isFile && isMarkdownPath(target.path)
       ? [{ value: "open-preview", label: m(msg("Open preview")) }]
       : []),
@@ -779,6 +780,8 @@ export const FileBrowserNoDeps = Html.component({
       if (value === "reveal-in-folder") return open("file-manager", true);
       if (value === "add-to-chat")
         return step.emit(FileBrowserEvents.RequestedMention({ path: menu.path }));
+      if (value === "open-in-new-tab")
+        return step.emit(FileBrowserEvents.RequestedOpenFile({ path: menu.path, preview: false }));
       if (value === "open-preview")
         return step.emit(FileBrowserEvents.RequestedOpenPreview({ path: menu.path }));
       if (value === "download") {
