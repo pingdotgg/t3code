@@ -1364,7 +1364,7 @@ type PromotionShell = NonNullable<
   Parameters<typeof resolveDraftPromotionNavigationTarget>[0]["serverThread"]
 >;
 
-function draftPromotionHarness() {
+function draftPromotionHarness(initialRefs: ReadonlyArray<ScopedThreadRef> = []) {
   const tasks: Array<() => void> = [];
   const registry = AtomRegistry.make({
     scheduleTask: (task) => {
@@ -1376,7 +1376,7 @@ function draftPromotionHarness() {
   const flush = () => {
     for (let task = tasks.shift(); task !== undefined; task = tasks.shift()) task();
   };
-  const threadRefsAtom = Atom.make<ReadonlyArray<ScopedThreadRef>>([]);
+  const threadRefsAtom = Atom.make(initialRefs);
   const shellAtoms = new Map<string, Atom.Writable<PromotionShell | null>>();
   const shellAtom = (ref: ScopedThreadRef) => {
     const key = scopedThreadKey(ref);
@@ -1451,6 +1451,24 @@ describe("composerDraftStore draft promotion", () => {
         backgroundSubmissionPending: true,
       }),
     ).toBeNull();
+  });
+
+  it("builds the initial thread index only after a draft needs it", () => {
+    let reads = 0;
+    const h = draftPromotionHarness([
+      {
+        get environmentId() {
+          reads++;
+          return threadRef.environmentId;
+        },
+        threadId: threadRef.threadId,
+      },
+    ]);
+    expect(reads).toBe(0);
+    const store = useComposerDraftStore.getState();
+    store.setProjectDraftThreadId(projectRef, draftId, { threadId });
+    h.flush();
+    expect(store.getDraftSession(draftId)?.promotedTo).toEqual(threadRef);
   });
 
   it("marks a draft promoting when its reserved thread arrives, then finalizes into it", async () => {
