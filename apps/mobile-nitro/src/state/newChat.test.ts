@@ -33,6 +33,9 @@ vi.mock("./threads.ts", () => ({
 import {
   beginNewChatFromPullRequest,
   newChatDraftAtom,
+  newChatSent,
+  resetNewChat,
+  sendNewChat,
   startNewChat,
   updateNewChat,
 } from "./newChat.ts";
@@ -106,4 +109,22 @@ it("keeps the pull request chip for retry when the outbox could not be read", as
   expect((await send()).failure).toEqual(expect.any(String));
   expect((await send()).failure).toBeNull();
   expect(enqueueNewChat.mock.calls[1]?.[0].context?.records).toEqual([chip]);
+});
+
+it("holds an incoming share until the sent draft is reset, and releases it when the send throws", async () => {
+  const sent = appAtomRegistry.get(newChatDraftAtom)!;
+  const outbox = Promise.withResolvers<{ readonly queued: boolean }>();
+  enqueueNewChat.mockReturnValueOnce(outbox.promise);
+  const sending = sendNewChat(sent.threadId, async () => {
+    await send();
+    resetNewChat(sent);
+  });
+  const shareTarget = newChatSent(sent.threadId).then(() => appAtomRegistry.get(newChatDraftAtom));
+  outbox.resolve({ queued: true });
+  expect(await shareTarget).not.toBe(sent);
+  await sending;
+
+  const failing = sendNewChat(sent.threadId, () => Promise.reject(new Error("disk full")));
+  await newChatSent(sent.threadId);
+  await expect(failing).rejects.toThrow("disk full");
 });
