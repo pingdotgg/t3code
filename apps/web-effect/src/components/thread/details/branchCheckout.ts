@@ -45,14 +45,21 @@ export function resolveBranchSelectionTarget(input: {
 
 /**
  * apps/web `resolveConfirmedSelectedRef`: a ref list can predate a checkout an agent ran itself,
- * so only the claimed worktree's live HEAD confirms the claim.
+ * so only a read in the claimed worktree that still finds it held there (checked out, or being
+ * rebased or bisected) confirms the claim.
  */
 export function resolveConfirmedSelectedRef<R extends Pick<VcsRef, "name" | "worktreePath">>(
   listedRef: R,
-  freshRead: { readonly refs: ReadonlyArray<Pick<VcsRef, "name" | "isRemote" | "current">> } | null,
+  freshRead: {
+    readonly refs: ReadonlyArray<Pick<VcsRef, "name" | "isRemote" | "current" | "worktreePath">>;
+  } | null,
 ): R {
   const checkedOut =
-    freshRead?.refs.some((ref) => ref.name === listedRef.name && !ref.isRemote && ref.current) ??
-    false;
+    freshRead?.refs.some(
+      (ref) =>
+        ref.name === listedRef.name &&
+        !ref.isRemote &&
+        (ref.current || ref.worktreePath === listedRef.worktreePath),
+    ) ?? false;
   return checkedOut ? listedRef : { ...listedRef, worktreePath: null };
 }
