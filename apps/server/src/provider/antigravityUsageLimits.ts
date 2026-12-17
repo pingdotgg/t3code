@@ -31,6 +31,7 @@ import {
   resolveAntigravityCaBundle,
 } from "./antigravityAuthSupport.ts";
 import type { AntigravityInstallationError } from "./AntigravityInstallation.ts";
+import { resolveAntigravityUserHome } from "./Drivers/AntigravitySkills.ts";
 
 /** The first release with `agy usage`. */
 const ANTIGRAVITY_USAGE_MIN_VERSION = "1.5.22";
@@ -148,6 +149,11 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const platform = yield* HostProcess.Platform;
   const caBundlePath = yield* resolveAntigravityCaBundle(platform, input.environment);
+  const userLibexec = path.join(
+    resolveAntigravityUserHome(platform, input.environment, yield* HostProcess.HomeDirectory),
+    ".local",
+    "libexec",
+  );
   const profile = path.join(input.profileDirectory, "antigravity-acp");
   const legacy = "antigravity-oauth-token";
   const unified = `${legacy}-unified`;
@@ -222,6 +228,11 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     yield* fs.copyFile(path.join(profile, token), copy);
     yield* fs.chmod(copy, 0o600);
     if (token === unified) yield* fs.writeFileString(path.join(dir, marker), "");
+    // The installer's ~/.local/bin/agy launcher runs $HOME/.local/libexec/agy.
+    if (platform !== "win32" && (yield* fs.exists(userLibexec))) {
+      yield* fs.makeDirectory(path.join(usageHome, ".local"));
+      yield* fs.symlink(userLibexec, path.join(usageHome, ".local", "libexec"));
+    }
     const stored = yield* tokenIdentity(copy);
     const env = antigravityUsageEnvironment(platform, input.environment, usageHome, caBundlePath);
     const args = ["--log-file", logFile, "usage", "--json"];
