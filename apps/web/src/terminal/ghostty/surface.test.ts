@@ -408,21 +408,41 @@ describe("GhosttyTerminalSurface visibility", () => {
     );
   }
 
-  it.each(["native", "clipboard"])("pastes once when %s arrives first", async (first) => {
+  it.each([
+    { first: "native", platform: "MacIntel", chord: { metaKey: true } },
+    { first: "clipboard", platform: "MacIntel", chord: { metaKey: true } },
+    { first: "native", platform: "Win32", chord: { ctrlKey: true } },
+  ])("pastes once when $first arrives first on $platform", async ({ first, platform, chord }) => {
     const harness = createHarness();
     const read = Promise.resolve("echo hi");
     vi.stubGlobal("navigator", {
-      platform: "MacIntel",
+      platform,
       clipboard: { readText: () => read },
     });
     const surface = await harness.create({ beforeKey: () => true });
 
-    key(surface, "v", "KeyV", { metaKey: true });
+    key(surface, "v", "KeyV", chord);
     if (first === "native") paste(surface, "echo hi");
     await read;
     if (first === "clipboard") paste(surface, "echo hi");
 
     expect(harness.onData.mock.calls).toEqual([["echo hi"]]);
+  });
+
+  it("leaves Ctrl+Alt+V on Windows and Ctrl+V on Linux to the terminal program", async () => {
+    const harness = createHarness();
+    const readText = vi.fn(() => Promise.resolve("echo hi"));
+    vi.stubGlobal("navigator", { platform: "Win32", clipboard: { readText } });
+    const windows = await harness.create({ beforeKey: () => true });
+    // Agent CLIs such as Codex paste clipboard images on Ctrl+Alt+V on Windows.
+    key(windows, "v", "KeyV", { ctrlKey: true, altKey: true });
+
+    vi.stubGlobal("navigator", { platform: "Linux x86_64", clipboard: { readText } });
+    const linux = await harness.create({ beforeKey: () => true });
+    key(linux, "v", "KeyV", { ctrlKey: true });
+
+    expect(harness.onData.mock.calls).toEqual([["\x1b\x16"], ["\x16"]]);
+    expect(readText).not.toHaveBeenCalled();
   });
 
   it.each(["V keyup", "Meta keyup without V keyup"])(
@@ -493,6 +513,24 @@ describe("GhosttyTerminalSurface visibility", () => {
     redraw("\r\x1b[2K* Working /");
     expect(surface.getSelection()).toBe("");
     expect(surface.getSelectionPosition()).toBeNull();
+  });
+
+  it("reuses terminal search across selections but refreshes it after output and reflow", async () => {
+    const harness = createHarness();
+    const surface = await harness.create();
+    const scan = vi.spyOn(GhosttyTerminalCore.prototype, "selectAll");
+    surface.write("build error\r\nerror");
+    const matches = surface.findMatches("error");
+    expect(matches).toHaveLength(2);
+    surface.revealMatch(matches[0]!, "error");
+    expect(surface.findMatches("error")).toEqual(matches);
+    expect(scan).toHaveBeenCalledTimes(1);
+    surface.write("\r\nerror");
+    expect(surface.findMatches("error")).toHaveLength(3);
+    surface.resetAndWrite("12345678error");
+    expect(surface.findMatches("error")).toHaveLength(1);
+    surface.setSharedGrid({ cols: 10, rows: 4 });
+    expect(surface.findMatches("error")).toHaveLength(0);
   });
 
   it("keeps a drag anchored to its text when output scrolls it mid-drag", async () => {
@@ -619,6 +657,7 @@ describe("terminalLinkAtPositionWithRange", () => {
       row("PS C:\\repo\\dir 1", false, true),
       row("\\test> ", true),
       row("'Q&A no/f.md'", false),
+      row("./a.log: 3: x: not found", false, true),
     ];
 
     expect(terminalLinkAtPositionWithRange(rows, 0, 8)?.text).toBe("https://example.com/reference");
@@ -637,6 +676,10 @@ describe("terminalLinkAtPositionWithRange", () => {
       fallback: { text: "no/f.md", range: { start: { x: 5, y: 6 }, end: { x: 11, y: 6 } } },
     });
     expect(terminalLinkAtPositionWithRange(rows, 6, 2)?.fallback).toBeUndefined();
+    // The rest of the last row is below the viewport, so it cannot be told from a dash error yet.
+    expect(terminalLinkAtPositionWithRange(rows, 7, 2)?.text).toBe("./a.log");
+    const scrolled = [...rows, row(" in cache", true)];
+    expect(terminalLinkAtPositionWithRange(scrolled, 7, 2)?.text).toBe("./a.log");
     expect(terminalLinkAtPositionWithRange(rows, 1, 4)).toEqual({
       text: "https://example.com/reference",
       range: {

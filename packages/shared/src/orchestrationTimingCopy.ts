@@ -1,8 +1,14 @@
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
+export function formatLiveDuration(elapsedMs: number, resolve: M = mSource): string {
+  if (elapsedMs >= 10_000) return formatDuration(elapsedMs, resolve);
+  const tenths = Number.isFinite(elapsedMs) ? Math.max(0, Math.floor(elapsedMs / 100)) : 0;
+  return resolve(msg`${{ seconds: (tenths / 10).toFixed(1) }}s`);
+}
+
 /** @public */
-export function formatDuration(durationMs: number, resolve: M = mFallback): string {
+export function formatDuration(durationMs: number, resolve: M = mSource): string {
   if (!Number.isFinite(durationMs) || durationMs < 0) return resolve(msg`${{ ms: 0 }}ms`);
   if (durationMs < 1_000) {
     return resolve(msg`${{ ms: Math.max(1, Math.round(durationMs)) }}ms`);

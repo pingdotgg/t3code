@@ -15,6 +15,8 @@ import {
   createThreadEnvironmentAtoms,
   createThreadFamilyAtoms,
 } from "@t3tools/client-runtime/state/threads";
+import { isBranchPullRequestLinkedElsewhere } from "@t3tools/client-runtime/thread-pull-requests";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -37,7 +39,6 @@ export const olderSettledThreads = createOlderSettledThreadAtoms(
 export const threadEnvironment = createThreadEnvironmentAtoms(
   connectionAtomRuntime,
   threadFamilies.snapshotAtom,
-  environmentShell.statusAtom,
   environmentShell.commandHistoryAtom,
 );
 const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime);
@@ -74,6 +75,22 @@ export function useEnvironmentThread(
   );
   const state = AsyncResult.getOrElse(result, () => EMPTY_ENVIRONMENT_THREAD_STATE);
   return state;
+}
+
+/** Whether another thread on this thread's shared checkout linked the branch pull request. */
+export function useBranchPullRequestLinkedElsewhere(
+  environmentId: EnvironmentId,
+  thread: Pick<EnvironmentThreadShell, "projectId" | "worktreePath" | "pullRequests"> | null,
+  pr: { readonly url: string; readonly number: number } | null | undefined,
+): boolean {
+  return useAtomValue(
+    threadEnvironment.snapshotAtom(environmentId),
+    (snapshot) =>
+      snapshot !== null &&
+      thread !== null &&
+      pr != null &&
+      isBranchPullRequestLinkedElsewhere(snapshot.threads, thread, pr),
+  );
 }
 
 const isRunning = (status: string) =>

@@ -1,14 +1,14 @@
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 import { EraserIcon } from "lucide-react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 
 /** Shown while `/clear` is armed; dismissing it keeps the current conversation. */
 export function freshSessionBannerItem(
   onUndo: () => void,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ComposerBannerStackItem {
   return {
     id: "fresh-session",

@@ -28,7 +28,7 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
 
-import { makeMuseAdapterV2 } from "./adapter.ts";
+import { makeMuseAdapter } from "./adapter.ts";
 import {
   ENABLED_MUSE_SETTINGS,
   MUSE_DRIVER,
@@ -104,16 +104,15 @@ const assertFails = Effect.fn("MuseTest.assertFails")(function* <A, E, R>(
   assert.strictEqual((yield* Effect.exit(effect))._tag, "Failure");
 });
 
-const awaitNext = <T extends ProviderAdapter.ProviderAdapterV2Event["type"]>(
+const awaitNext = <T extends ProviderAdapter.ProviderAdapterEvent["type"]>(
   harness: AdapterHarness.AdapterHarness,
   type: T,
   seen: ReadonlySet<unknown>,
-  predicate: (
-    event: Extract<ProviderAdapter.ProviderAdapterV2Event, { type: T }>,
-  ) => boolean = () => true,
+  predicate: (event: Extract<ProviderAdapter.ProviderAdapterEvent, { type: T }>) => boolean = () =>
+    true,
 ) => harness.awaitEventOf(type, (event) => !seen.has(event) && predicate(event));
 
-describe("MuseAdapterV2", () => {
+describe("MuseAdapter", () => {
   it.effect("connects the thread's MCP credential on native start and resume", () =>
     Effect.gen(function* () {
       const sessions = yield* McpProviderSessions.McpProviderSessions;
@@ -219,7 +218,7 @@ describe("MuseAdapterV2", () => {
       };
       for (const kind of ["sessionNotFound", "notFound"] as const) {
         const fake = yield* makeMuse();
-        const adapter = yield* makeMuseAdapterV2({
+        const adapter = yield* makeMuseAdapter({
           instanceId: INSTANCE_ID,
           settings: ENABLED_MUSE_SETTINGS,
           environment: { PATH: "/fake/bin" },
@@ -966,6 +965,39 @@ describe("MuseAdapterV2", () => {
           assert.include(terminal.failure?.message, expectedMessage);
         yield* startTurn(thread, fake);
       }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect("keeps the command and description when Muse only sends the result", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeMuse();
+      const { harness, thread } = yield* openMuse(fake);
+      const { nativeId: turnId } = yield* startTurn(thread, fake);
+      const item = { itemId: "shell", turnId, kind: "toolCall" };
+      yield* fake.emit("item/started", {
+        turnId,
+        item: {
+          ...item,
+          revision: 1,
+          status: "inProgress",
+          tool: "bash",
+          args: JSON.stringify({ command: "pwd", description: "Show working directory" }),
+        },
+      });
+      yield* fake.emit("item/completed", {
+        turnId,
+        item: { ...item, revision: 2, status: "completed", visibleOutput: "/workspace" },
+      });
+      const { turnItem } = yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (event) => event.turnItem.status === "completed",
+      );
+      assert.include(turnItem, {
+        type: "command_execution",
+        input: "pwd",
+        description: "Show working directory",
+        output: "/workspace",
+      });
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
   it.effect("projects native todos with stable identity and removes cancelled steps", () =>
