@@ -4,6 +4,7 @@ import { assert, it, vi } from "@effect/vitest";
 import {
   EnvironmentId,
   EventId,
+  GuestShareId,
   CommandId,
   CheckpointId,
   ContextTransferId,
@@ -426,6 +427,68 @@ it.effect.each([
       );
       assert.isAtMost(withHistory, steps() * 1.1);
     }).pipe(Effect.provide(layerTest)),
+);
+
+// Items of excluded runs between the cursor and the next visible row are rejected on the index.
+// Only rows that qualify read the table, and then only for their payload.
+it.effect("rejects side chat digest rows of excluded runs without reading the table", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = yield* addRolledBackRecoveryCandidate("side-gap");
+    const runId = RunId.make("run:side-gap:visible");
+    const source = yield* addSideChatCommands(
+      threadId,
+      Array.from({ length: 4 }, (_, i) => ({
+        id: `item:side-gap:${i}`,
+        runId,
+        ordinal: 100 + Math.floor(i / 2),
+        input: `command-${i}`,
+      })),
+    );
+    yield* sql`
+      WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200)
+      INSERT INTO orchestration_v2_projection_turn_items (
+        turn_item_id, thread_id, run_id, node_id, provider_thread_id, provider_turn_id,
+        parent_item_id, ordinal, type, status, updated_at, payload_json
+      )
+      SELECT 'item:side-gap:rolled:' || i, ${threadId}, 'run:side-gap:rolled', NULL, NULL, NULL,
+        NULL, 102 + i, 'command_execution', 'completed', updated_at, '{}'
+      FROM n, orchestration_v2_projection_turn_items WHERE turn_item_id = 'item:side-gap:0'`;
+    const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+    const digest = yield* ContextHandoffService.readSideChatDigest(store, source, [runId]).pipe(
+      Effect.provideService(Statement.CurrentTransformer, (statement) => {
+        statements.push(statement.compile());
+        return Effect.succeed(statement);
+      }),
+    );
+    assert.deepEqual(
+      digest.map(({ line }) => line),
+      [0, 1, 2, 3].map((i) => `- Command: command-${i}`),
+    );
+    const [table] = yield* sql<{ readonly rootpage: number }>`
+      SELECT rootpage FROM sqlite_schema WHERE name = 'orchestration_v2_projection_turn_items'`;
+    const columns = yield* sql<{ readonly cid: number; readonly name: string }>`
+      SELECT cid, name FROM pragma_table_info('orchestration_v2_projection_turn_items')`;
+    for (const [query, params] of statements) {
+      const program = yield* sql.unsafe<{
+        readonly opcode: string;
+        readonly p1: number;
+        readonly p2: number;
+      }>(`EXPLAIN ${query}`, params);
+      const cursors = new Set(
+        program
+          .filter((op) => op.opcode === "OpenRead" && op.p2 === table!.rootpage)
+          .map((op) => op.p1),
+      );
+      const tableReads = new Set(
+        program
+          .filter((op) => op.opcode === "Column" && cursors.has(op.p1))
+          .map((op) => columns.find((column) => column.cid === op.p2)?.name),
+      );
+      assert.deepEqual([...tableReads], ["payload_json"]);
+    }
+  }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("loads a shell snapshot while the writer connection is occupied", () =>
@@ -1877,6 +1940,76 @@ it.effect("reads a delegated child's recent, unfinished and task runs without it
   }).pipe(Effect.provide(layerTest)),
 );
 
+// A removed queue entry is hidden once an earlier run outlives it. The running run right before
+// it proves that, so 5,000 older completed runs must not add to the shell's cost.
+it.effect("shows the running run past removed queue entries without walking older runs", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = yield* addRolledBackRecoveryCandidate("removed-queue");
+    const first = (yield* store.getThreadRecords(threadId, ["runs"])).runs[0]!;
+    const at = (minutes: number) => DateTime.add(first.requestedAt, { minutes });
+    const id = (ordinal: number) => RunId.make(`run:removed-queue:${ordinal}`);
+    const history = 5_000;
+    const running = history + 2;
+    for (const [ordinal, patch] of [
+      [2, { status: "completed", startedAt: at(1), completedAt: at(1) }],
+      [running, { status: "running", startedAt: at(2), completedAt: null }],
+      ...Array.from(
+        { length: 8 },
+        (_, i) =>
+          [
+            running + 1 + i,
+            { status: "cancelled", startedAt: null, completedAt: at(10 + i) },
+          ] as const,
+      ),
+    ] as const) {
+      yield* store.apply({
+        id: EventId.make(`event:removed-queue:${ordinal}`),
+        type: "run.created",
+        threadId,
+        runId: id(ordinal),
+        occurredAt: first.requestedAt,
+        payload: { ...first, id: id(ordinal), ordinal, ...patch },
+      });
+    }
+    yield* sql`
+      WITH RECURSIVE n(i) AS (SELECT 3 UNION ALL SELECT i + 1 FROM n WHERE i < ${history + 1})
+      INSERT INTO orchestration_v2_projection_runs (
+        run_id, thread_id, ordinal, provider, provider_thread_id, status,
+        requested_at, completed_at, payload_json
+      )
+      SELECT 'run:removed-queue:' || i, thread_id, i, provider, provider_thread_id, status,
+        requested_at, completed_at,
+        json_set(payload_json, '$.id', 'run:removed-queue:' || i, '$.ordinal', i)
+      FROM n, orchestration_v2_projection_runs WHERE run_id = ${id(2)}`;
+
+    const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+    const shell = yield* store.getThreadShell(threadId).pipe(
+      Effect.provideService(Statement.CurrentTransformer, (statement) => {
+        statements.push(statement.compile());
+        return Effect.succeed(statement);
+      }),
+    );
+    assert.equal(shell?.latestRunId, id(running));
+    const path = "file:/removed-queue-steps?vfs=memdb";
+    using copy = new NodeSqlite.DatabaseSync(path);
+    yield* sql`VACUUM INTO ${path}`;
+    const steps = () =>
+      statements.reduce((total, [query, params]) => {
+        const statement = copy.prepare(query);
+        statement.all(...(params as ReadonlyArray<NodeSqlite.SQLInputValue>));
+        return total + statement.stat("vmStep");
+      }, 0);
+    const withHistory = steps();
+    copy.exec(
+      `DELETE FROM orchestration_v2_projection_runs
+       WHERE run_id LIKE 'run:removed-queue:%' AND ordinal BETWEEN 3 AND ${history + 1}`,
+    );
+    assert.isAtMost(withHistory, steps() * 1.1);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("SQL queue readiness skips held runs without bypassing active work", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
@@ -2156,6 +2289,75 @@ const addOrphanedRecoveryCandidate = Effect.fn("addOrphanedRecoveryCandidate")(f
   });
 
   return threadId;
+});
+
+const guestShareLookupUsesAnIndex = Effect.gen(function* () {
+  const store = yield* ProjectionStore.ProjectionStoreV2;
+  const sql = yield* SqlClient.SqlClient;
+  const now = yield* DateTime.now;
+  const create = (id: string, shareId: string | null) => {
+    const threadId = ThreadId.make(id);
+    return store.apply({
+      id: EventId.make(`event:${id}:created`),
+      type: "thread.created",
+      threadId,
+      occurredAt: now,
+      payload: {
+        createdBy: "user" as const,
+        creationSource: "web" as const,
+        id: threadId,
+        projectId: ProjectId.make("project:guest-share-lookup"),
+        title: `Title for ${id}`,
+        providerInstanceId,
+        modelSelection,
+        runtimeMode: "full-access" as const,
+        interactionMode: "default" as const,
+        branch: null,
+        worktreePath: null,
+        activeProviderThreadId: null,
+        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+        forkedFrom: null,
+        createdAt: now,
+        updatedAt: now,
+        archivedAt: null,
+        settledOverride: null,
+        settledAt: null,
+        lastVisitedAt: null,
+        deletedAt: null,
+        guestShare:
+          shareId === null
+            ? null
+            : {
+                id: GuestShareId.make(shareId),
+                host: "guest.example.test",
+                createdAt: DateTime.formatIso(now),
+                expiresAt: DateTime.formatIso(now),
+                guestName: null,
+                messages: [],
+              },
+      },
+    });
+  };
+  yield* create("thread:unshared", null);
+  yield* create("thread:shared", "share-1");
+
+  const traced = traceSqlStatements();
+  assert.strictEqual(
+    yield* store
+      .findGuestShareThreadId(GuestShareId.make("share-1"))
+      .pipe(Effect.withTracer(traced.tracer)),
+    ThreadId.make("thread:shared"),
+  );
+  const queries = traced.statements.filter((statement) =>
+    statement.includes("FROM orchestration_v2_projection_threads"),
+  );
+  assert.lengthOf(queries, 1);
+  const query = queries[0]!.replace("?", "'share-1'");
+  const plan = (yield* sql.unsafe<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${query}`))
+    .map((row) => row.detail)
+    .join("\n");
+  assert.notInclude(plan, "SCAN orchestration_v2_projection_threads");
+  assert.include(plan, "USING INDEX");
 });
 
 const threadWorktreePathsIncludeArchivedOnRequest = Effect.gen(function* () {
@@ -4980,6 +5182,10 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     "worktree path and title lookups skip deleted threads, and can include archived ones",
     () => threadWorktreePathsIncludeArchivedOnRequest,
   );
+  it.effect(
+    "resolves a guest share id through an index instead of scanning every thread",
+    () => guestShareLookupUsesAnIndex,
+  );
   it.effect("keeps a run's explicit queue marker through a run.updated that omits it", () =>
     Effect.gen(function* () {
       const store = yield* ProjectionStore.ProjectionStoreV2;
@@ -7266,7 +7472,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       const nowIso = DateTime.formatIso(now);
       const threadId = ThreadId.make("thread:paged-scrollback");
       const runId = RunId.make("run:paged-scrollback");
-      const itemCount = 1_200;
+      const itemCount = 2_100;
       yield* projectionStore.apply({
         id: EventId.make("event:paged-scrollback:thread"),
         type: "thread.created",
@@ -7389,6 +7595,16 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       }
       assert.deepEqual(timelineIds, itemIds);
       assert.isAtLeast(timelinePages, 4);
+
+      // Exercise both the recent-suffix calculation and its deeper prefix fallback.
+      for (const position of [0, 1, itemCount - 2, itemCount - 1]) {
+        const page = yield* projectionStore.getTimelinePage(threadId, {
+          view: "activity",
+          itemId: TurnItemId.make(itemIds[position]!),
+          limit: 1,
+        });
+        assert.equal(page.items[0]?.position, position);
+      }
 
       const snapshot = yield* projectionStore.getThreadSnapshot(threadId);
 
@@ -13065,6 +13281,30 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       }),
   );
 
+  it.effect("getNodeErrorItems seeks the run instead of walking the whole thread", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const traced = traceSqlStatements();
+      yield* store
+        .getNodeErrorItems(
+          ThreadId.make("thread:node-error-items"),
+          RunId.make("run:node-error-items"),
+          null,
+        )
+        .pipe(Effect.withTracer(traced.tracer));
+      const query = traced.statements.find((statement) =>
+        statement.includes("FROM orchestration_v2_projection_turn_items"),
+      );
+      assert.isDefined(query);
+      // No ANALYZE: startup deletes sqlite_stat1, so this is the plan a real server runs.
+      const plan = (yield* sql.unsafe<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${query}`))
+        .map((row) => row.detail)
+        .join("\n");
+      assert.include(plan, "run_id=?", plan);
+    }),
+  );
+
   it.effect(
     "getAgentAwarenessSnapshot filters catch-up candidates by live work and completedAfter cutoff",
     () =>
@@ -16324,6 +16564,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             yield* addAssistant(budgetThread, runBudget, nodeBudget, ord++, `${i}:${largeBody}`),
           );
         }
+        // Two commands keep all four large replies in the fold before the short sign-off.
+        yield* addWork(budgetThread, runBudget, nodeBudget, ord++);
         yield* addWork(budgetThread, runBudget, nodeBudget, ord++);
         yield* addAssistant(budgetThread, runBudget, nodeBudget, ord++, "Budget run finished.");
         const budgetSnap = yield* store.getThreadSnapshotWindow(budgetThread, {

@@ -2548,11 +2548,11 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
-  it.effect.each(["html_preview", "mcp__acme__edit_document"])(
+  it.effect.each(["html_preview", "mcp__acme__edit_document", "t3u-1a2b3c4d-github_search_issues"])(
     "keeps MCP %s as a dynamic tool through its lifecycle",
     (toolName) =>
       Effect.gen(function* () {
-        const name = toolName.startsWith("mcp__") ? toolName : `t3-code-web_${toolName}`;
+        const name = toolName === "html_preview" ? `t3-code-web_${toolName}` : toolName;
         const input = { html: "<p>Preview</p>" };
         const { harness, thread } = yield* openResumed([
           ...promptSeq(),

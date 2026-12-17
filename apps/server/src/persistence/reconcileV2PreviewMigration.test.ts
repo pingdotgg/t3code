@@ -129,6 +129,11 @@ describe("V2 preview upgrade", () => {
         [148, "HomeWidgets"],
         [149, "HomeWidgetInlineWorkOutput"],
         [150, "ActiveThreadGroupIndex"],
+        [151, "WebhookTaskDueIndex"],
+        [152, "GuestShareLookupIndex"],
+        [153, "RunUpdatedEventIndex"],
+        [154, "WorkflowRunsByWorkflowIndex"],
+        [155, "WorkflowExpiryIndexes"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
