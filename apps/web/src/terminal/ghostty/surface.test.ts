@@ -481,6 +481,36 @@ describe("GhosttyTerminalSurface visibility", () => {
     },
   );
 
+  it.each(["hidden", "blurred"])(
+    "drops an unfinished paste shortcut when the terminal is %s",
+    async (leave) => {
+      const harness = createHarness();
+      let resolve!: (text: string) => void;
+      const clipboard = new Promise<string>((done) => {
+        resolve = done;
+      });
+      vi.stubGlobal("navigator", {
+        platform: "MacIntel",
+        clipboard: { readText: () => clipboard },
+      });
+      const surface = await harness.create({ beforeKey: () => true });
+      key(surface, "v", "KeyV", { metaKey: true });
+
+      if (leave === "hidden") {
+        surface.setVisible(false);
+        surface.setVisible(true);
+      } else {
+        surface.input.dispatchEvent(new Event("blur"));
+      }
+      resolve("old clipboard");
+      await clipboard;
+      expect(harness.onData).not.toHaveBeenCalled();
+
+      paste(surface, "new clipboard");
+      expect(harness.onData.mock.calls).toEqual([["new clipboard"]]);
+    },
+  );
+
   it("keeps a selection through redraws until the selected text changes", async () => {
     const harness = createHarness();
     const surface = await harness.create();
