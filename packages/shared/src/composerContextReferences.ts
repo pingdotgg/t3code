@@ -173,7 +173,10 @@ export interface ComposerContextReferenceOccurrence {
   end: number;
 }
 
-const markdownParser = unified().use(remarkParse);
+function createMarkdownParser() {
+  return unified().use(remarkParse);
+}
+let markdownParser: ReturnType<typeof createMarkdownParser> | undefined;
 const FENCE_OPENER = /^(?:`{3,}|~{3,})/;
 const FENCE_CLOSER = /^[ \t>]*(`{3,}|~{3,})[ \t]*$/;
 
@@ -201,7 +204,9 @@ function codeRanges(markdown: string, inline = false, unclosed = false) {
       const lastLineStart = Math.max(source.lastIndexOf("\n"), source.lastIndexOf("\r")) + 1;
       const closer = FENCE_CLOSER.exec(source.slice(lastLineStart))?.[1];
       const sourceLines = position.end.line - position.start.line + 1;
-      const valueLines = node.value.length === 0 ? 0 : node.value.split(/\r\n|\r|\n/).length;
+      let valueLines = node.value.length === 0 ? 0 : 1;
+      const breaks = /\r\n?|\n/g;
+      while (breaks.test(node.value)) valueLines++;
       if (
         opener !== undefined &&
         lastLineStart > 0 &&
@@ -219,7 +224,7 @@ function codeRanges(markdown: string, inline = false, unclosed = false) {
       for (const child of node.children) visit(child);
     }
   };
-  visit(markdownParser.parse(markdown));
+  visit((markdownParser ??= createMarkdownParser()).parse(markdown));
   return ranges;
 }
 
@@ -233,13 +238,20 @@ export function collectComposerContextReferences(
 ): ComposerContextReferenceOccurrence[] {
   const occurrences: ComposerContextReferenceOccurrence[] = [];
   if (!text.includes("](t3-context:")) return occurrences;
-  const fences = codeRanges(text);
+  const firstTicks = text.indexOf("```");
+  const firstTildes = text.indexOf("~~~");
+  let fences: ReturnType<typeof codeRanges> | undefined;
   let fenceIndex = 0;
   for (const match of text.matchAll(CONTEXT_LINK)) {
     const start = match.index;
     const end = start + match[0].length;
-    while (fenceIndex < fences.length && fences[fenceIndex]!.end <= start) fenceIndex += 1;
-    if (fences[fenceIndex] !== undefined && end > fences[fenceIndex]!.start) continue;
+    // A closed fence must open before the link ends and close after it starts.
+    // Links are ordered, so a missing closer rules out every later link too.
+    if ((firstTicks >= 0 && firstTicks < end) || (firstTildes >= 0 && firstTildes < end)) {
+      fences ??= text.includes("```", start) || text.includes("~~~", start) ? codeRanges(text) : [];
+      while (fenceIndex < fences.length && fences[fenceIndex]!.end <= start) fenceIndex += 1;
+      if (fences[fenceIndex] !== undefined && end > fences[fenceIndex]!.start) continue;
+    }
     const parsed = parseComposerContextHref(match[3]!);
     if (!parsed) continue;
     occurrences.push({

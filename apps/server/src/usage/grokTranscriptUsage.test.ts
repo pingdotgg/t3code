@@ -115,6 +115,26 @@ describe("parseGrokLine", () => {
     ).toBeUndefined();
   });
 
+  it("splits a turn's cost once when a model reports a negative cost", () => {
+    const tokens = (outputTokens: number) => ({ inputTokens: 0, outputTokens });
+    const records = parseGrokLine(
+      turnCompleted({
+        usage: { costUsdTicks: GROK_COST_USD_TICKS_PER_DOLLAR },
+        modelUsage: {
+          negative: { ...tokens(100), costUsdTicks: -1 },
+          missing: tokens(300),
+          free: { ...tokens(50), costUsdTicks: 0 },
+        },
+      }),
+    );
+
+    expect(records.map((record) => [record.model, record.reportedCostUsd])).toEqual([
+      ["negative", 0.25],
+      ["missing", 0.75],
+      ["free", 0],
+    ]);
+  });
+
   it("keeps later turns that reuse a prompt id after the session resumes in a new process", () => {
     const first = parseGrokLine(turnCompleted({ promptId: "t3-xai-prompt-1" }))[0];
     const resumed = parseGrokLine(

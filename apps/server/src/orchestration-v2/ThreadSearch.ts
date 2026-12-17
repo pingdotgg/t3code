@@ -1,3 +1,5 @@
+import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
+
 import {
   IsoDateTime,
   MessageId,
@@ -89,7 +91,7 @@ const SearchRequest = Schema.Struct({
       Schema.Struct({
         token: Schema.String,
         accentInsensitive: Schema.String,
-        accented: Schema.Boolean,
+        needsGlob: Schema.Boolean,
       }),
     ),
   ),
@@ -107,6 +109,7 @@ const SearchRow = Schema.Struct({
   projectId: ProjectId,
   source: OrchestrationThreadSearchSource,
   text: Schema.String,
+  hasSearchText: Schema.Number,
   messageCreatedAt: Schema.NullOr(IsoDateTime),
 });
 
@@ -170,8 +173,8 @@ const accentedForms = Map.groupBy(
 const ACCENTED_LATIN = new Set([...accentedForms.values()].flat());
 const isLatinSubstringToken = (token: string) =>
   Array.from(token).every((char) => !NON_ASCII.test(char) || ACCENTED_LATIN.has(char));
-// Only an accented token, or text that may hold one of those letters (by UTF-8
-// lead byte), needs the GLOB: lower() already folds ASCII case.
+// For ASCII tokens, only text that may hold an accented letter (by UTF-8
+// lead byte) needs the GLOB: lower() already folds ASCII case.
 const MESSAGE_HOLDS_ACCENTED_LATIN = [
   ...new Set(Array.from(ACCENTED_LATIN, (char) => Buffer.from(char).toString("hex", 0, 1))),
 ]
@@ -185,6 +188,9 @@ function accentInsensitiveGlob(token: string): string {
     if (/^[a-z]$/.test(letter)) {
       return `[${letter}${letter.toUpperCase()}${accentedForms.get(letter)?.join("") ?? ""}]`;
     }
+    if (char === "σ" || char === "ς") return "[σςΣ]";
+    const upper = char.toUpperCase();
+    if (upper !== char && upper.length === char.length) return `[${char}${upper}]`;
     return /[*?[]/.test(char) ? `[${char}]` : char;
   });
   return `*${pattern.join("")}*`;
@@ -220,7 +226,9 @@ function buildMessageSearch(
     substrings: (indexed ? narrowing : [...long, ...narrowing]).map((token) => ({
       token,
       accentInsensitive: accentInsensitiveGlob(token),
-      accented: Array.from(token).some((char) => ACCENTED_LATIN.has(char)),
+      needsGlob: Array.from(token).some(
+        (char) => ACCENTED_LATIN.has(char) || (NON_ASCII.test(char) && char.toUpperCase() !== char),
+      ),
     })),
     shortSpellings: short.filter((token) => !isLatinSubstringToken(token)).map(shortTokenSpellings),
   };
@@ -229,7 +237,6 @@ function buildMessageSearch(
 // Result rows show one line, so the match must sit near the start to be seen.
 const SNIPPET_LEAD = 24;
 const SNIPPET_MARKS = /`+|\*\*|\n[^\S\n]*\n/g;
-const snippetGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
 // Marks, joiners, presentation selectors and skin tones draw on the character before them.
@@ -326,7 +333,7 @@ export function buildSearchSnippet(text: string, matchStart: number): string {
       segmentStart--;
     }
     const segmentEnd = Math.min(text.length, start + SNIPPET_LENGTH * 2);
-    const grapheme = snippetGraphemes
+    const grapheme = graphemeSegmenter()
       .segment(text.slice(segmentStart, segmentEnd))
       .containing(start - segmentStart);
     if (grapheme && grapheme.index < start - segmentStart) {
@@ -345,7 +352,7 @@ export function buildSearchSnippet(text: string, matchStart: number): string {
     if (text[rawEnd - 1] === "\r" && text[rawEnd] === "\n") {
       rawEnd++;
     } else if (!hasSimpleGraphemesAround(text, rawEnd)) {
-      const lastRaw = snippetGraphemes
+      const lastRaw = graphemeSegmenter()
         .segment(text.slice(start, rawEnd + SNIPPET_LENGTH))
         .containing(rawEnd - start - 1);
       if (lastRaw) rawEnd = start + lastRaw.index + lastRaw.segment.length;
@@ -355,11 +362,40 @@ export function buildSearchSnippet(text: string, matchStart: number): string {
   // Stop between grapheme clusters: half a flag or a joined emoji draws as another character.
   let end = Math.min(shown.length, SNIPPET_LENGTH - 2);
   if (end < shown.length && !hasSimpleGraphemesAround(shown, end)) {
-    end = snippetGraphemes.segment(shown).containing(end)?.index ?? end;
+    end = graphemeSegmenter().segment(shown).containing(end)?.index ?? end;
   }
   const cut = end < shown.length || rawEnd < text.length;
   return `${start > 0 ? "…" : ""}${shown.slice(0, end)}${cut ? "…" : ""}`;
 }
+
+// Settled predicates repeat the active shell index expressions so SQLite filters on the index
+// before it reads and parses payload_json.
+export const olderSettledTitleCandidatesQuery = (
+  sql: SqlClient.SqlClient,
+  { before, projectIds }: { readonly before: string; readonly projectIds: string | null },
+) => sql`
+  SELECT
+    threads.thread_id AS id,
+    json_extract(threads.payload_json, '$.title') AS title,
+    json_extract(threads.payload_json, '$.branch') AS branch,
+    json_extract(threads.payload_json, '$.pullRequests') AS "pullRequests",
+    json_extract(threads.payload_json, '$.linkedPullRequest') AS "linkedPullRequest",
+    json_extract(threads.payload_json, '$.branchPullRequest') AS "branchPullRequest",
+    json_extract(threads.payload_json, '$.issues') AS issues,
+    json_extract(threads.payload_json, '$.opens') AS opens,
+    json_extract(threads.payload_json, '$.createdAt') AS "createdAt",
+    json_extract(threads.payload_json, '$.createdBy') AS "createdBy",
+    json_extract(threads.payload_json, '$.pinnedAt') AS "pinnedAt",
+    projects.title AS "projectTitle"
+  FROM orchestration_v2_projection_threads AS threads
+  INNER JOIN projection_projects AS projects
+    ON projects.project_id = threads.project_id
+  WHERE (CASE WHEN json_valid(threads.payload_json) THEN json_extract(threads.payload_json, '$.settledOverride') END) = 'settled'
+    AND (CASE WHEN json_valid(threads.payload_json) THEN json_extract(threads.payload_json, '$.settledAt') END) < ${before}
+    AND ${searchableThreadCondition(sql, "threads")}
+    AND projects.deleted_at IS NULL
+    ${projectIds === null ? sql`` : sql`AND threads.project_id IN (SELECT value FROM json_each(${projectIds}))`}
+`;
 
 // Filter hidden subagents and side chats before the hit limit; JS checks word starts and ranking.
 // Both paths narrow Latin tokens with Latin-1 and Extended-A/B/Additional accent variants.
@@ -383,11 +419,9 @@ export const messageHitsQuery = (
         ON projects.project_id = threads.project_id
       WHERE ${searchableThreadCondition(sql, "threads")}
         AND projects.deleted_at IS NULL
-        AND (${projectIds} IS NULL
-          OR threads.project_id IN (SELECT value FROM json_each(${projectIds})))
+        ${projectIds === null ? sql`` : sql`AND threads.project_id IN (SELECT value FROM json_each(${projectIds}))`}
         AND threads.thread_id NOT IN (SELECT value FROM json_each(${excludedThreadIds}))
-    )
-    ${
+    )${
       match === null
         ? sql`
           SELECT
@@ -395,7 +429,8 @@ export const messageHitsQuery = (
             messages.thread_id AS "threadId",
             eligible.project_id AS "projectId",
             messages.role AS source,
-            json_extract(messages.payload_json, '$.text') AS text,
+            COALESCE(messages.search_text, json_extract(messages.payload_json, '$.text')) AS text,
+            messages.search_text IS NOT NULL AS "hasSearchText",
             messages.created_at AS "messageCreatedAt"
           FROM orchestration_v2_projection_messages AS messages
           INNER JOIN eligible ON eligible.thread_id = messages.thread_id
@@ -405,26 +440,27 @@ export const messageHitsQuery = (
               SELECT coalesce(max(rowid), 0) FROM orchestration_v2_projection_messages
             ) - ${MESSAGE_SCAN_LIMIT}
         `
-        : sql`
+        : sql`,
+          fts_hits AS (
+            SELECT orchestration_v2_message_search.rowid AS rowid
+            FROM orchestration_v2_message_search
+            WHERE orchestration_v2_message_search MATCH ${match}
+            ORDER BY orchestration_v2_message_search.rowid DESC
+            LIMIT ${MESSAGE_CANDIDATE_LIMIT}
+          )
           SELECT
             messages.message_id AS "messageId",
             messages.thread_id AS "threadId",
             eligible.project_id AS "projectId",
             messages.role AS source,
-            json_extract(messages.payload_json, '$.text') AS text,
+            COALESCE(messages.search_text, json_extract(messages.payload_json, '$.text')) AS text,
+            messages.search_text IS NOT NULL AS "hasSearchText",
             messages.created_at AS "messageCreatedAt"
-          FROM orchestration_v2_message_search
-          INNER JOIN orchestration_v2_projection_messages AS messages
-            ON messages.rowid = orchestration_v2_message_search.rowid
+          FROM fts_hits
+          CROSS JOIN orchestration_v2_projection_messages AS messages
+            ON messages.rowid = fts_hits.rowid
           INNER JOIN eligible ON eligible.thread_id = messages.thread_id
-          WHERE orchestration_v2_message_search MATCH ${match}
-            AND orchestration_v2_message_search.rowid >= coalesce((
-              SELECT orchestration_v2_message_search.rowid FROM orchestration_v2_message_search
-              WHERE orchestration_v2_message_search MATCH ${match}
-              ORDER BY orchestration_v2_message_search.rowid DESC
-              LIMIT 1 OFFSET ${MESSAGE_CANDIDATE_LIMIT - 1}
-            ), 0)
-            AND ${nonPlaceholderMessageCondition(sql)}
+          WHERE ${nonPlaceholderMessageCondition(sql)}
         `
     }
       -- Answers to an agent's question show inside its question card, where
@@ -466,7 +502,7 @@ export const messageHitsQuery = (
                 json_each(${substrings}) AS substring
               WHERE instr(lower(message.text), json_extract(substring.value, '$.token')) = 0
                 AND NOT (
-                  (json_extract(substring.value, '$.accented') OR ${sql.literal(MESSAGE_HOLDS_ACCENTED_LATIN)})
+                  (json_extract(substring.value, '$.needsGlob') OR ${sql.literal(MESSAGE_HOLDS_ACCENTED_LATIN)})
                   AND message.text GLOB json_extract(substring.value, '$.accentInsensitive')
                 )
             )
@@ -488,7 +524,7 @@ export const messageHitsQuery = (
       }
     -- The index's own rowid, so FTS5 returns hits newest first and stops at
     -- the limit; ordering by the messages table's rowid sorts every hit.
-    ORDER BY ${match === null ? sql`messages.rowid` : sql`orchestration_v2_message_search.rowid`} DESC
+    ORDER BY ${match === null ? sql`messages.rowid` : sql`fts_hits.rowid`} DESC
     LIMIT ${hitLimit}
   `;
 
@@ -627,7 +663,7 @@ export const make = Effect.gen(function* () {
         ON projects.project_id = threads.project_id
       WHERE ${searchableThreadCondition(sql, "threads")}
         AND projects.deleted_at IS NULL
-        AND (${projectId} IS NULL OR threads.project_id = ${projectId})
+        ${projectId === null ? sql`` : sql`AND threads.project_id = ${projectId}`}
     `,
   });
 
@@ -637,30 +673,7 @@ export const make = Effect.gen(function* () {
       projectIds: Schema.NullOr(TokenList),
     }),
     Result: OlderSettledTitleRow,
-    execute: ({ before, projectIds }) => sql`
-      SELECT
-        threads.thread_id AS id,
-        json_extract(threads.payload_json, '$.title') AS title,
-        json_extract(threads.payload_json, '$.branch') AS branch,
-        json_extract(threads.payload_json, '$.pullRequests') AS "pullRequests",
-        json_extract(threads.payload_json, '$.linkedPullRequest') AS "linkedPullRequest",
-        json_extract(threads.payload_json, '$.branchPullRequest') AS "branchPullRequest",
-        json_extract(threads.payload_json, '$.issues') AS issues,
-        json_extract(threads.payload_json, '$.opens') AS opens,
-        json_extract(threads.payload_json, '$.createdAt') AS "createdAt",
-        json_extract(threads.payload_json, '$.createdBy') AS "createdBy",
-        json_extract(threads.payload_json, '$.pinnedAt') AS "pinnedAt",
-        projects.title AS "projectTitle"
-      FROM orchestration_v2_projection_threads AS threads
-      INNER JOIN projection_projects AS projects
-        ON projects.project_id = threads.project_id
-      WHERE ${searchableThreadCondition(sql, "threads")}
-        AND projects.deleted_at IS NULL
-        AND json_extract(threads.payload_json, '$.settledOverride') = 'settled'
-        AND json_extract(threads.payload_json, '$.settledAt') < ${before}
-        AND (${projectIds} IS NULL
-          OR threads.project_id IN (SELECT value FROM json_each(${projectIds})))
-    `,
+    execute: (request) => olderSettledTitleCandidatesQuery(sql, request),
   });
 
   const olderSettledIds = SqlSchema.findAll({
@@ -674,9 +687,9 @@ export const make = Effect.gen(function* () {
       SELECT threads.thread_id AS id
       FROM orchestration_v2_projection_threads AS threads
       WHERE threads.thread_id IN (SELECT value FROM json_each(${threadIds}))
+        AND (CASE WHEN json_valid(threads.payload_json) THEN json_extract(threads.payload_json, '$.settledOverride') END) = 'settled'
+        AND (CASE WHEN json_valid(threads.payload_json) THEN json_extract(threads.payload_json, '$.settledAt') END) < ${before}
         AND ${searchableThreadCondition(sql, "threads")}
-        AND json_extract(threads.payload_json, '$.settledOverride') = 'settled'
-        AND json_extract(threads.payload_json, '$.settledAt') < ${before}
         AND (${projectIds} IS NULL
           OR threads.project_id IN (SELECT value FROM json_each(${projectIds})))
     `,
@@ -715,12 +728,6 @@ export const make = Effect.gen(function* () {
       readonly quality: number;
       readonly offset: number;
     };
-    const newer = (left: Hit, right: Hit) =>
-      (right.row.messageCreatedAt ?? "").localeCompare(left.row.messageCreatedAt ?? "");
-    const compareHits = (left: Hit, right: Hit) =>
-      right.quality - left.quality ||
-      Number(left.row.source !== "user") - Number(right.row.source !== "user") ||
-      newer(left, right);
     const limit = input.limit ?? 50;
     const rows = yield* read(
       Effect.gen(function* () {
@@ -746,17 +753,27 @@ export const make = Effect.gen(function* () {
     for (const row of rows) {
       // A thread shows a link as its text, so messages are matched as they read. Webhook URL
       // tokens are withheld before matching, so a snippet cut inside the URL has none.
-      const text = withoutWebhookUrlToken(plainSearchText(row.text));
+      // search_text is already the readable text; streaming rows have none yet.
+      const readable = row.hasSearchText === 1 ? row.text : plainSearchText(row.text);
+      const text = readable.includes("/hooks/") ? withoutWebhookUrlToken(readable) : readable;
       const match = matchMessage(text);
       if (match === null) continue;
-      const hit = { row, text, quality: match.quality, offset: match.offset };
       const current = best.get(row.threadId);
-      if (current === undefined || hit.quality > current.quality) {
+      if (current === undefined || match.quality > current.quality) {
         hitCounts.set(row.threadId, 1);
-      } else if (hit.quality === current.quality) {
+        best.set(row.threadId, { row, text, quality: match.quality, offset: match.offset });
+      } else if (match.quality === current.quality) {
         hitCounts.set(row.threadId, hitCount(row.threadId) + 1);
+        const hitIsUser = row.source === "user";
+        const currentIsUser = current.row.source === "user";
+        if (
+          (hitIsUser && !currentIsUser) ||
+          (hitIsUser === currentIsUser &&
+            (current.row.messageCreatedAt ?? "").localeCompare(row.messageCreatedAt ?? "") < 0)
+        ) {
+          best.set(row.threadId, { row, text, quality: match.quality, offset: match.offset });
+        }
       }
-      if (current === undefined || compareHits(hit, current) < 0) best.set(row.threadId, hit);
     }
     // Ranked as clients rank them, with picks and use, before the limit cuts:
     // a thread picked for this query must come back even when it only
@@ -829,26 +846,51 @@ export const make = Effect.gen(function* () {
     readonly picks: boolean;
   }) {
     // Filter matches first so latestUserMessageAt only scans matched threads, not all history.
+    const baseSubjects = new Map<Row, ThreadSearchSubject>();
+    const baseSubjectOf = (row: Row) => {
+      let subject = baseSubjects.get(row);
+      if (subject === undefined) {
+        subject = input.subjectOf(row, emptyLatest);
+        baseSubjects.set(row, subject);
+      }
+      return subject;
+    };
+    const noTypoOptions = { typos: false, picks: input.picks } as const;
+    const typoOptions = { typos: true, picks: input.picks } as const;
     const matched = rankSearchItems(input.candidates, (row, options) =>
-      scoreThreadSearch(input.normalizedQuery, input.subjectOf(row, emptyLatest), input.now, {
-        ...options,
-        picks: input.picks,
-      }),
+      scoreThreadSearch(
+        input.normalizedQuery,
+        baseSubjectOf(row),
+        input.now,
+        options.typos ? typoOptions : noTypoOptions,
+      ),
     );
     if (matched.length <= 1) return matched;
     const latestRows = yield* read(
       latestUserMessagesByThread({ threadIds: matched.map(({ item }) => input.idOf(item)) }),
     );
+    if (
+      latestRows.every((row) => row.latestUserMessageAt === null && row.hasAnyUserRoleMessage === 0)
+    ) {
+      return matched;
+    }
     const latestById = new Map(latestRows.map((row) => [row.threadId, row] as const));
     return rankSearchItems(
       matched.map(({ item }) => item),
-      (row, options) =>
-        scoreThreadSearch(
+      (row, options) => {
+        const latest = latestById.get(input.idOf(row));
+        const subject =
+          latest === undefined ||
+          (latest.latestUserMessageAt === null && latest.hasAnyUserRoleMessage === 0)
+            ? baseSubjectOf(row)
+            : input.subjectOf(row, latest);
+        return scoreThreadSearch(
           input.normalizedQuery,
-          input.subjectOf(row, latestById.get(input.idOf(row)) ?? emptyLatest),
+          subject,
           input.now,
-          { ...options, picks: input.picks },
-        ),
+          options.typos ? typoOptions : noTypoOptions,
+        );
+      },
     );
   });
 

@@ -26,6 +26,7 @@ import {
   type NewChatDraft,
   newChatDraftAtom,
   resetNewChat,
+  sendNewChat,
   startNewChat,
   updateNewChat,
 } from "../../state/newChat.ts";
@@ -248,33 +249,36 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     if (ready && branchesResult._tag === "Initial" && project !== null && !isScratchDraft)
       return m(msg("Still reading the project's branches."));
     setSubmitting(true);
-    const result = await startNewChat({
-      draft: effective,
-      text,
-      attachments,
-      mentions,
-      currentBranch,
-      isGitRepo: isScratchDraft ? false : branchList === null && !ready ? null : isGitRepo,
-      tracksGitRepositories: context.tracksGitRepositories,
-    });
-    if (result.failure !== null) {
-      setSubmitting(false);
-      return result.failure;
-    }
-    if (result.queued || environmentId === null) {
-      navigation.goBack();
-    } else {
-      // The stack holds the replace while the draft's editor keeps the keyboard up.
-      dismissKeyboard();
-      navigation.replace("Thread", {
-        environmentId,
-        threadId: draft.threadId,
-        title: text.split("\n")[0]!.slice(0, 60) || mNow(msg("New thread")),
-        subtitle: isScratchDraft ? mNow(msg("No project")) : (project?.title ?? ""),
+    // An incoming share waits for this, so it never lands on the thread being sent.
+    return sendNewChat(draft.threadId, async () => {
+      const result = await startNewChat({
+        draft: effective,
+        text,
+        attachments,
+        mentions,
+        currentBranch,
+        isGitRepo: isScratchDraft ? false : branchList === null && !ready ? null : isGitRepo,
+        tracksGitRepositories: context.tracksGitRepositories,
       });
-    }
-    resetNewChat(draft);
-    return null;
+      if (result.failure !== null) {
+        setSubmitting(false);
+        return result.failure;
+      }
+      if (result.queued || environmentId === null) {
+        navigation.goBack();
+      } else {
+        // The stack holds the replace while the draft's editor keeps the keyboard up.
+        dismissKeyboard();
+        navigation.replace("Thread", {
+          environmentId,
+          threadId: draft.threadId,
+          title: text.split("\n")[0]!.slice(0, 60) || mNow(msg("New thread")),
+          subtitle: isScratchDraft ? mNow(msg("No project")) : (project?.title ?? ""),
+        });
+      }
+      resetNewChat(draft);
+      return null;
+    });
   };
 
   const [headingBefore = "", headingAfter = ""] = m(
