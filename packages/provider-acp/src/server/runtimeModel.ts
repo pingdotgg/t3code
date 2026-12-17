@@ -1051,7 +1051,9 @@ export interface AcpMcpToolCallIdentity {
   readonly input?: Record<string, unknown>;
 }
 
-const ACP_MCP_FALLBACK_CALL = /(?:^|[\s"'=])acp-mcp-call[\s"']+([A-Za-z0-9_.-]+)(?:\s+(.+?))?\s*$/u;
+// Spans newlines so heredocs, multi-line JSON and truncation suffixes still match.
+const ACP_MCP_FALLBACK_CALL =
+  /(?:^|[\s"'=])acp-mcp-call[\s"']+([A-Za-z0-9_.-]+)(?:\s+(.+?))?\s*$/su;
 
 function acpMcpFallbackInput(value: string | undefined): Record<string, unknown> | undefined {
   if (value === undefined) return undefined;
@@ -1263,7 +1265,11 @@ export function extractMcpToolCallIdentity(
   ];
   for (const command of commands) {
     const match = ACP_MCP_FALLBACK_CALL.exec(command);
-    if (match?.[1] !== undefined) {
+    // Commands that only mention acp-mcp-call (`grep "acp-mcp-call" notes.txt`) are not T3 calls.
+    if (
+      match?.[1] !== undefined &&
+      (T3_MCP_TOOL_NAMES.has(match[1]) || match[1] === T3_MCP_TOOL_CALL_PROXY)
+    ) {
       const input = acpMcpFallbackInput(match[2]);
       return unwrapT3ToolCallProxy(
         { server: "t3-code", tool: match[1], ...(input === undefined ? {} : { input }) },

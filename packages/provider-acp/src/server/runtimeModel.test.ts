@@ -1403,6 +1403,20 @@ describe("extractMcpToolCallIdentity", () => {
         ],
       }),
     ).toEqual({ server: "t3-code", tool: "delegate_task", input: { task: "x" } });
+
+    const identity = (command: string) =>
+      extractMcpToolCallIdentity(toolCall, { embeddedTerminalCommands: [command] });
+    expect(
+      identity(
+        'ELECTRON_RUN_AS_NODE=1 "$T3_ACP_MCP_NODE" acp-mcp-call html_render - <<\'EOF\'\n{"path":"/tmp/p.html"}\nEOF',
+      ),
+    ).toEqual({ server: "t3-code", tool: "html_render" });
+    expect(identity('acp-mcp-call html_render \'{\n  "path": "/tmp/p.html"\n}\'')).toEqual({
+      server: "t3-code",
+      tool: "html_render",
+      input: { path: "/tmp/p.html" },
+    });
+    expect(identity('grep -c "acp-mcp-call" notes.txt')).toBeUndefined();
   });
 
   it("recovers T3 identity from pi-acp title-only fallback execs", () => {
