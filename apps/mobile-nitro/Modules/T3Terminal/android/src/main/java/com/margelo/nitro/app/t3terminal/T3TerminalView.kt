@@ -20,6 +20,7 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.view.ViewCompat
@@ -508,29 +509,40 @@ class T3TerminalView(context: Context) : LinearLayout(context) {
       if (key.isEmpty()) continue
       val active = obj.optBoolean("active", false)
       val trailing = obj.optBoolean("trailing", false)
-      val label = obj.optString("label").ifEmpty {
-        symbolLabel(obj.optString("systemImage"), key)
-      }
+      val systemImage = obj.optString("systemImage")
+      val label = obj.optString("label").ifEmpty { symbolLabel(systemImage, key) }
       val accessibility = obj.optString("accessibilityLabel").ifEmpty { label }
-      val button = TextView(context).apply {
-        text = label
-        contentDescription = accessibility
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-        setTextColor(if (active) activeText else keyText)
-        typeface = Typeface.MONOSPACE
-        gravity = Gravity.CENTER
-        val hPad = (10 * density).toInt()
-        val vPad = (5 * density).toInt()
-        setPadding(hPad, vPad, hPad, vPad)
-        minWidth = (34 * density).toInt()
-        background = GradientDrawable().apply {
-          setColor(if (active) activeBg else keyBg)
-          cornerRadius = 6f * density
+      val iconId = keyIcon(systemImage, key)?.let { context.resources.getIdentifier(it, "drawable", context.packageName) } ?: 0
+      val tint = if (active) activeText else keyText
+      val button: View = if (iconId != 0) {
+        ImageView(context).apply {
+          setImageDrawable(context.getDrawable(iconId)?.mutate()?.apply { setTint(tint) })
+          scaleType = ImageView.ScaleType.CENTER_INSIDE
+          val pad = (5 * density).toInt()
+          setPadding(pad, pad, pad, pad)
+          minimumWidth = (34 * density).toInt()
         }
-        setOnClickListener {
-          performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-          onAccessoryAction?.invoke(key)
+      } else {
+        TextView(context).apply {
+          text = label
+          setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+          setTextColor(tint)
+          typeface = Typeface.MONOSPACE
+          gravity = Gravity.CENTER
+          val hPad = (10 * density).toInt()
+          val vPad = (5 * density).toInt()
+          setPadding(hPad, vPad, hPad, vPad)
+          minWidth = (34 * density).toInt()
         }
+      }
+      button.contentDescription = accessibility
+      button.background = GradientDrawable().apply {
+        setColor(if (active) activeBg else keyBg)
+        cornerRadius = 6f * density
+      }
+      button.setOnClickListener {
+        it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        onAccessoryAction?.invoke(key)
       }
       val lp = LayoutParams(
         ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -552,15 +564,20 @@ class T3TerminalView(context: Context) : LinearLayout(context) {
     accessoryBar.visibility = if (hasItems && !readOnly) View.VISIBLE else View.GONE
   }
 
+  // Arrow keys and the keyboard key draw the app's Pierre glyphs; other keys are words.
+  private fun keyIcon(systemImage: String, key: String): String? = when {
+    key == "up" || systemImage == "arrow.up" || systemImage == "chevron.up" -> "ic_pierre_arrow_up"
+    key == "down" || systemImage == "arrow.down" || systemImage == "chevron.down" -> "ic_pierre_arrow_down"
+    key == "left" || systemImage == "arrow.left" || systemImage == "chevron.left" -> "ic_pierre_arrow_left"
+    key == "right" || systemImage == "arrow.right" || systemImage == "chevron.right" -> "ic_pierre_arrow_right"
+    systemImage == "keyboard.chevron.compact.down" -> "ic_pierre_keyboard_dismiss"
+    else -> null
+  }
+
   private fun symbolLabel(systemImage: String, key: String): String = when (systemImage) {
-    "arrow.up", "chevron.up" -> "↑"
-    "arrow.down", "chevron.down" -> "↓"
-    "arrow.left", "chevron.left" -> "←"
-    "arrow.right", "chevron.right" -> "→"
-    "arrow.right.to.line" -> "⇥"
-    "keyboard.chevron.compact.down" -> "⌄"
+    "arrow.right.to.line" -> "Tab"
     "doc.on.clipboard", "clipboard" -> "Paste"
-    "return" -> "↵"
+    "return" -> "Enter"
     "escape" -> "Esc"
     else -> key.uppercase()
   }

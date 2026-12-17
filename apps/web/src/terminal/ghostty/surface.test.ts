@@ -423,22 +423,33 @@ describe("GhosttyTerminalSurface visibility", () => {
   it.each([
     { first: "native", platform: "MacIntel", chord: { metaKey: true } },
     { first: "clipboard", platform: "MacIntel", chord: { metaKey: true } },
+    { first: "unsupported permission", platform: "MacIntel", chord: { metaKey: true } },
     { first: "native", platform: "Win32", chord: { ctrlKey: true } },
   ])("pastes once when $first arrives first on $platform", async ({ first, platform, chord }) => {
     const harness = createHarness();
     const read = Promise.resolve("echo hi");
+    const readText = vi.fn(() => read);
     vi.stubGlobal("navigator", {
       platform,
-      clipboard: { readText: () => read },
+      clipboard: { readText },
+      permissions: {
+        query: () =>
+          first === "unsupported permission"
+            ? Promise.reject(new TypeError("Unsupported permission"))
+            : Promise.resolve({ state: "granted" }),
+      },
     });
     const surface = await harness.create({ beforeKey: () => true });
 
     key(surface, "v", "KeyV", chord);
     if (first === "native") paste(surface, "echo hi");
+    await vi.advanceTimersByTimeAsync(0);
     await read;
-    if (first === "clipboard") paste(surface, "echo hi");
+    if (first !== "native") paste(surface, "echo hi");
 
     expect(harness.onData.mock.calls).toEqual([["echo hi"]]);
+    // Firefox and Safari answer a read with a focus-stealing Paste prompt.
+    expect(readText).toHaveBeenCalledTimes(first === "clipboard" ? 1 : 0);
   });
 
   it("leaves Ctrl+Alt+V on Windows and Ctrl+V on Linux to the terminal program", async () => {
@@ -465,10 +476,12 @@ describe("GhosttyTerminalSurface visibility", () => {
       vi.stubGlobal("navigator", {
         platform: "MacIntel",
         clipboard: { readText: () => read },
+        permissions: { query: () => Promise.resolve({ state: "granted" }) },
       });
       const surface = await harness.create({ beforeKey: () => true });
 
       key(surface, "v", "KeyV", { metaKey: true });
+      await vi.advanceTimersByTimeAsync(0);
       await read;
       expect(harness.onData.mock.calls).toEqual([["echo hi"]]);
       if (end === "blur") surface.input.dispatchEvent(new Event("blur"));
@@ -566,7 +579,13 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(matches).toHaveLength(2);
     surface.revealMatch(matches[0]!, "error");
     expect(surface.findMatches("error")).toEqual(matches);
+    expect(surface.findMatches("build error")).toEqual([{ row: 0, index: 0 }]);
+    expect(surface.getSelection()).toBe("error");
+    expect(surface.findMatches("not present")).toHaveLength(0);
     expect(scan).toHaveBeenCalledTimes(1);
+    surface.clearFindCache();
+    expect(surface.findMatches("build")).toHaveLength(1);
+    expect(scan).toHaveBeenCalledTimes(2);
     surface.write("\r\nerror");
     expect(surface.findMatches("error")).toHaveLength(3);
     surface.resetAndWrite("12345678error");
@@ -591,6 +610,33 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(surface.getSelection()).toBe("row 6\nrow 7\nrow 8");
   });
 
+  it("reuses an OSC 8 hover range until output changes the viewport", async () => {
+    const harness = createHarness();
+    const surface = await harness.create();
+    const link = (label: string) => `\x1b]8;;https://t3.codes\x1b\\${label}\x1b]8;;\x1b\\`;
+    surface.write(link("terminal link"));
+    harness.flushFrame();
+    const lookup = vi.spyOn(GhosttyTerminalCore.prototype, "hyperlinkAt");
+    harness.pointer("pointermove", 5, 0);
+    lookup.mockClear();
+    harness.pointer("pointermove", 21, 0);
+    expect(lookup).toHaveBeenCalledTimes(1);
+
+    // Still the same URI and pointer cell, but the output shortened its range.
+    surface.write("\r\x1b[2K" + link("short"));
+    lookup.mockClear();
+    harness.pointer("pointermove", 21, 0);
+    expect(lookup.mock.calls.length).toBeGreaterThan(1);
+    harness.flushFrame();
+    harness.pointer("pointermove", 85, 0);
+    expect(harness.canvas.style.cursor).toBe("");
+
+    harness.pointer("pointermove", 5, 0);
+    lookup.mockClear();
+    harness.pointer("pointermove", 21, 0);
+    expect(lookup).toHaveBeenCalledTimes(1);
+  });
+
   it("scrolls when the wheel turns over the scrollbar", async () => {
     const harness = createHarness();
     const surface = await harness.create();
@@ -605,6 +651,23 @@ describe("GhosttyTerminalSurface visibility", () => {
     surface.scrollbar.dispatchEvent(wheel);
     expect(wheel.defaultPrevented).toBe(true);
     expect(harness.onData).toHaveBeenCalledWith(expect.stringContaining("\x1b[B"));
+  });
+
+  it("reports browser Back and Forward as side buttons rather than scrolls", async () => {
+    const harness = createHarness();
+    const surface = await harness.create();
+    surface.write("\x1b[?1000h\x1b[?1006h");
+    harness.flushFrame();
+    harness.pointer("pointerdown", 5, 8, {}, 3);
+    harness.pointer("pointerup", 5, 0, {}, 3);
+    harness.pointer("pointerdown", 5, 16, {}, 4);
+    harness.pointer("pointerup", 5, 0, {}, 4);
+    expect(harness.onData.mock.calls).toEqual([
+      ["\x1b[<128;1;1M"],
+      ["\x1b[<128;1;1m"],
+      ["\x1b[<129;1;1M"],
+      ["\x1b[<129;1;1m"],
+    ]);
   });
 
   it.each([

@@ -151,6 +151,14 @@ describe("orderDiffFilesForReview", () => {
     ]);
   });
 
+  it("recognizes an apostrophe inside a double-quoted module path", () => {
+    const importer = file("src/a.ts", [`import "./user's theme.css";`]);
+    expect(order([importer, file("src/user's theme.css")])).toEqual([
+      "src/user's theme.css",
+      "src/a.ts",
+    ]);
+  });
+
   it("orders an imported declaration file first unless its real module also changed", () => {
     const importer = file("src/a.ts", ['import type { Z } from "./z";']);
     for (const declaration of ["src/z.d.ts", "src/z.d.mts", "src/z.d.cts"]) {
