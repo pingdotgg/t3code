@@ -1,5 +1,6 @@
 import { type SwipeAction, SwipeActionsView } from "app-t3uikit";
 import { type ReactNode, useCallback, useLayoutEffect, useRef } from "react";
+import { Platform } from "nitro-ui-core";
 import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
 
 import { flattenMenu, type MenuEntry } from "./ContextMenu.tsx";
@@ -66,6 +67,10 @@ function flattenedSwipeMenu(menu: SwipeActionSpec["menu"]) {
 }
 
 function toneColors(theme: Theme, tone: SwipeActionSpec["tone"]) {
+  // Android's color fills the whole swiped row, so its quieter tones are solid too.
+  if (Platform.OS === "android" && tone !== "primary") {
+    return { fill: tone === "danger" ? theme.danger : theme.muted, iconColor: theme.screen };
+  }
   switch (tone) {
     case "primary":
       return { fill: theme.primary, iconColor: theme.primaryForeground };
