@@ -503,6 +503,18 @@ describe("Spec: Server Config Cache and Provider Catalog Digests", () => {
     () => {
       const slashCommands = [{ name: "compact" }];
       const newerCommands = [{ name: "new" }];
+      const personalSkill = {
+        name: "land",
+        path: "/home/.claude/skills/land/SKILL.md",
+        enabled: true,
+        scope: "user",
+      };
+      const projectSkill = {
+        name: "deploy",
+        path: "/repo/.claude/skills/deploy/SKILL.md",
+        enabled: true,
+        scope: "project",
+      };
       const host = Server.host("env-provider-digests", {
         label: "Catalog Digest Host",
         httpBaseUrl: "https://provider-digests.example.test",
@@ -523,7 +535,18 @@ describe("Spec: Server Config Cache and Provider Catalog Digests", () => {
         ...refreshProviderSteps(
           host,
           { instanceId: "claudeAgent", cwd: "/repo" },
-          Server.provider("claudeAgent", "claudeAgent", { catalogDigest: "d1", slashCommands }),
+          Server.provider("claudeAgent", "claudeAgent", {
+            catalogDigest: "d1",
+            slashCommands,
+            workspaceSnapshots: [
+              {
+                cwd: "/repo",
+                checkedAt: "2026-01-01T00:00:00.000Z",
+                slashCommands,
+                skills: [personalSkill, projectSkill],
+              },
+            ],
+          }),
         ),
         Server.expectConfig(
           host,
@@ -536,8 +559,10 @@ describe("Spec: Server Config Cache and Provider Catalog Digests", () => {
         Story.advance("10 seconds"),
         Server.expectConfigCache(host, {
           check: (cached) => {
+            // Claude's machine catalog has no skills; the scanned folder's personal ones fill in.
             expect(cached?.providers[0]).toMatchObject({
               slashCommands,
+              skills: [personalSkill],
               loadedCatalogDigest: "d1",
             });
           },
@@ -556,6 +581,7 @@ describe("Spec: Server Config Cache and Provider Catalog Digests", () => {
           (cfg) => {
             expect(cfg.providers[0]).toMatchObject({
               slashCommands,
+              skills: [personalSkill],
               loadedCatalogDigest: "d1",
             });
           },
