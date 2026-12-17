@@ -371,8 +371,6 @@ export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.
       }
       const envelope = asEnvelope(parsed.value);
       if (envelope === null) return;
-      // Later messages without `_meta`, such as `notifications/cancelled`, keep the claimed version.
-      protocolVersion = protocolVersionClaimOf(envelope) ?? protocolVersion;
       const isResponse = envelope.id !== undefined && ("result" in envelope || "error" in envelope);
       const isSessionHandshake =
         envelope.method === "initialize" || envelope.method === "notifications/initialized";
