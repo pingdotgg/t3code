@@ -1,4 +1,4 @@
-import { assert, it } from "@effect/vitest";
+import { assert, beforeEach, it } from "@effect/vitest";
 import { ProjectId, ThreadId, type Project } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -25,6 +25,14 @@ const runOutput = (stdout: string, stdoutTruncated = false): ProcessRunner.Proce
   stderrTruncated: false,
   stdoutInvalidUtf8: false,
   stderrInvalidUtf8: false,
+});
+
+const runs = { count: 0 };
+const queries: string[] = [];
+
+beforeEach(() => {
+  runs.count = 0;
+  queries.length = 0;
 });
 
 const layerFor = (input: {
@@ -96,7 +104,7 @@ it.effect("turnContext returns null after the 5 s timeout", () =>
   }).pipe(Effect.provide(layerFor({ hasGraph: true, run: () => Effect.never }))),
 );
 
-it.effect("turnContext formats graph output, caps it at 4 KB and records the injection", () =>
+it.effect("turnContext formats graph output, caps it at 4096 chars and records the injection", () =>
   Effect.gen(function* () {
     const graphify = yield* GraphifyContext.GraphifyContext;
     assert.strictEqual(yield* graphify.lastInjection(threadId), null);
@@ -127,6 +135,59 @@ it.effect("lastInjection clears when a later turn injects nothing", () =>
         hasGraph: true,
         run: (input) =>
           Effect.succeed(runOutput(input.args[1]?.trim() === "" ? "" : "node A -> node B")),
+      }),
+    ),
+  ),
+);
+
+it.effect("turnContext skips graphify for 10 minutes after a timeout", () =>
+  Effect.gen(function* () {
+    const graphify = yield* GraphifyContext.GraphifyContext;
+    const fiber = yield* Effect.forkChild(turnContext());
+    yield* TestClock.adjust("5 seconds");
+    assert.strictEqual(yield* Fiber.join(fiber), null);
+    assert.strictEqual(runs.count, 1);
+    assert.isTrue(yield* graphify.isSlow(projectId));
+
+    yield* TestClock.adjust("9 minutes");
+    assert.strictEqual(yield* turnContext(), null);
+    assert.strictEqual(runs.count, 1);
+
+    yield* TestClock.adjust("1 minute");
+    assert.isFalse(yield* graphify.isSlow(projectId));
+    const retry = yield* Effect.forkChild(turnContext());
+    yield* TestClock.adjust("5 seconds");
+    assert.strictEqual(yield* Fiber.join(retry), null);
+    assert.strictEqual(runs.count, 2);
+  }).pipe(
+    Effect.provide(
+      layerFor({
+        hasGraph: true,
+        run: () => {
+          runs.count += 1;
+          return Effect.never;
+        },
+      }),
+    ),
+  ),
+);
+
+it.effect("turnContext sends a single-line query of at most 1500 chars", () =>
+  Effect.gen(function* () {
+    yield* turnContext(`first line\r\nsecond line\n${"x".repeat(3000)}`);
+    const sent = queries[0];
+    assert.isString(sent);
+    assert.lengthOf(sent!, 1500);
+    assert.isFalse(/[\r\n]/.test(sent!));
+    assert.isTrue(sent!.startsWith("first line second line "));
+  }).pipe(
+    Effect.provide(
+      layerFor({
+        hasGraph: true,
+        run: (input) => {
+          queries.push(input.args[1] ?? "");
+          return Effect.succeed(runOutput("node A"));
+        },
       }),
     ),
   ),
