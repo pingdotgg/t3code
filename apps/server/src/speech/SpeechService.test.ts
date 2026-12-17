@@ -612,6 +612,13 @@ it.effect.each([
   {
     cue: undefined,
     remove: true,
+    language: "auto",
+    text: "Hey um this setting seems broken.",
+    expected: "Hey this setting seems broken.",
+  },
+  {
+    cue: undefined,
+    remove: true,
     text: "Uh, Make it red, um, blue.",
     expected: "Make it red, blue.",
   },
