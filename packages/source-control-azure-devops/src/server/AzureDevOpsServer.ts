@@ -166,9 +166,9 @@ function rewriteCheckUrl(server: Server, rawUrl: string | null): string | null {
   if (parsed === null || parsed.origin !== server.apiOrigin) return rawUrl;
   const apiPrefix = server.apiBasePath;
   const pathMatchesBase =
-    apiPrefix.length > 0 &&
-    (parsed.pathname.toLowerCase() === apiPrefix.toLowerCase() ||
-      parsed.pathname.toLowerCase().startsWith(`${apiPrefix.toLowerCase()}/`));
+    apiPrefix.length === 0 ||
+    parsed.pathname.toLowerCase() === apiPrefix.toLowerCase() ||
+    parsed.pathname.toLowerCase().startsWith(`${apiPrefix.toLowerCase()}/`);
   const nextPath = pathMatchesBase
     ? `${server.webBasePath}${parsed.pathname.slice(apiPrefix.length)}`
     : parsed.pathname;
