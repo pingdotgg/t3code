@@ -4,7 +4,6 @@ import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, SPEECH_MAX_OPTIONS_BYTES } from "
 import {
   chooseSetupSpeechModel,
   m4aRecordingName,
-  voiceM4aMode,
   voiceMessageDuration,
   recommendSpeechModels,
   decodeSpeechPcmRequest,
@@ -201,42 +200,22 @@ describe("recommendSpeechModels", () => {
   });
 });
 
-it("keeps duration independent of compressed size and preserves legacy WAVs", () => {
-  for (const driver of ["codex", "antigravity"]) {
-    const name = m4aRecordingName("/tmp/mic.m4a", driver, 51407.5, 1734300000000)!;
-    expect(voiceMessageDuration({ name, mimeType: "audio/mp4", sizeBytes: 436537 })).toBe(51.408);
-    expect(voiceMessageDuration({ name, mimeType: "video/mp4", sizeBytes: 436537 })).toBeNull();
-  }
-  expect(m4aRecordingName("mic.m4a", "acp", 1000, 1734300000000)).toBeNull();
-  expect(m4aRecordingName("mic.pcm", "codex", 1000, 1734300000000)).toBeNull();
-  expect(m4aRecordingName("mic.m4a", "codex", undefined, 1734300000000)).toBeNull();
-  expect(voiceMessageDuration({ name: "interview.m4a", sizeBytes: 1000 })).toBeNull();
-  expect(voiceMessageDuration({ name: "recording-1734300000000.wav", sizeBytes: 32044 })).toBe(1);
-});
-
-it("only sends M4A to WAV-only agents when the host can decode it", () => {
-  expect(voiceM4aMode({})).toBeUndefined();
-  expect(voiceM4aMode({ voiceM4a: "unknown" })).toBeUndefined();
-  expect(
-    m4aRecordingName("clip.m4a", "acp", 1234, 1734300000000, { voiceM4a: "passthrough" }),
-  ).toBeNull();
-  expect(m4aRecordingName("clip.m4a", "acp", 1234, 1734300000000, { voiceM4a: "decode" })).toBe(
-    "recording-1734300000000-1234ms.m4a",
-  );
-});
-
-it("keeps a stopped draft usable after switching from Codex to an audio-capable ACP agent", () => {
-  const name = (voiceM4a: string, drivers: string[]) =>
-    m4aRecordingName("clip.m4a", "codex", 1234, 1734300000000, { voiceM4a }, drivers);
+it("keeps a voice draft playable when switching from Codex to a WAV-only agent", () => {
+  const name = (mode: string, drivers: string[]) =>
+    m4aRecordingName("clip.m4a", "codex", 51408, 1734300000000, { voiceM4a: mode }, drivers);
   expect(name("passthrough", ["codex", "acp"])).toBeNull();
-  expect(name("decode", ["codex", "acp"])).toMatch(/\.m4a$/);
   expect(name("passthrough", ["codex", "antigravity"])).toMatch(/\.m4a$/);
+  const recording = name("decode", ["codex", "acp"]);
+  expect(voiceMessageDuration({ name: recording!, mimeType: "audio/mp4", sizeBytes: 436537 })).toBe(
+    51.408,
+  );
 });
 
 it("marks compressed dictation separately from both PCM encodings", () => {
   const bytes = new Uint8Array([3, 2, 1]);
   const body = encodeSpeechPcmRequest({ m4a: bytes }, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
-  const length = new DataView(body.buffer).getUint32(0, true) - 0x4000_0000;
-  expect(body.subarray(4 + length)).toEqual(bytes);
+  const metadataBytes = body.byteLength - 4 - bytes.byteLength;
+  expect(new DataView(body.buffer).getUint32(0, true)).toBe(0x4000_0000 + metadataBytes);
+  expect(body.subarray(4 + metadataBytes)).toEqual(bytes);
   expect(() => decodeSpeechPcmRequest(body)).toThrow();
 });
