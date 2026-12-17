@@ -129,6 +129,7 @@ export function LinkSeveralEnvironmentsDialog({
   const canLinkBack = (machine: { readonly environmentId: EnvironmentId }) =>
     linkBack.offerFor(machine.environmentId).kind === "offered";
   const backSource = selectable.some(canLinkBack) ? linkBack.automaticSource : null;
+  const returnLinkUnavailable = alsoLinkBack && backSource === null;
   const oneWayOnly = chosen.filter((machine) => !canLinkBack(machine)).length;
   const busy = linking.size > 0;
   const summary = linkBatchSummary(outcomes);
@@ -157,7 +158,7 @@ export function LinkSeveralEnvironmentsDialog({
       return next;
     });
   const submit = async () => {
-    if (inFlight.current || chosen.length === 0) return;
+    if (inFlight.current || chosen.length === 0 || returnLinkUnavailable) return;
     inFlight.current = true;
     setLinking(new Set(chosen.map((machine) => machine.environmentId)));
     const results = await runLinkBatch({
@@ -391,7 +392,7 @@ export function LinkSeveralEnvironmentsDialog({
               </p>
             ) : null}
             <LinkAccessPicker value={access} onChange={setAccess} disabled={busy} />
-            {backSource !== null && sourceLabel !== undefined ? (
+            {alsoLinkBack || (backSource !== null && sourceLabel !== undefined) ? (
               <label className="flex cursor-pointer items-start gap-2.5 text-sm has-data-disabled:cursor-default">
                 <Checkbox
                   checked={alsoLinkBack}
@@ -400,10 +401,14 @@ export function LinkSeveralEnvironmentsDialog({
                 />
                 <span className="min-w-0 space-y-0.5">
                   <span className="block font-medium text-foreground">
-                    {gt`Also link each machine back to ${{ source: sourceLabel }}`}
+                    {sourceLabel === undefined
+                      ? gt`Also link back`
+                      : gt`Also link each machine back to ${{ source: sourceLabel }}`}
                   </span>
                   <span className="block text-xs text-muted-foreground">
-                    {gt`Agents there can then work on ${{ source: sourceLabel }} too.`}
+                    {sourceLabel === undefined
+                      ? null
+                      : gt`Agents there can then work on ${{ source: sourceLabel }} too.`}
                     {alsoLinkBack && oneWayOnly > 0
                       ? ` ${gt`${plural(
                           { count: oneWayOnly },
@@ -417,6 +422,11 @@ export function LinkSeveralEnvironmentsDialog({
                 </span>
               </label>
             ) : null}
+            {returnLinkUnavailable ? (
+              <p role="status" className="text-xs text-muted-foreground">
+                {gt`The return address is unavailable. Wait for it or turn off Link back to continue.`}
+              </p>
+            ) : null}
           </form>
         </DialogPanel>
         <DialogFooter variant="bare">
@@ -424,7 +434,11 @@ export function LinkSeveralEnvironmentsDialog({
             {outcomes.size > 0 ? gt`Done` : gt`Cancel`}
           </DialogClose>
           {outcomes.size > 0 && !busy && chosen.length === 0 ? null : (
-            <Button form={formId} type="submit" disabled={busy || chosen.length === 0}>
+            <Button
+              form={formId}
+              type="submit"
+              disabled={busy || chosen.length === 0 || returnLinkUnavailable}
+            >
               {busy
                 ? gt`Linking…`
                 : gt`${plural(
