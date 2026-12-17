@@ -1521,9 +1521,19 @@ function ThreadRouteContent(
     contentPresentation.kind === "ready" &&
     !syncError;
   // The cached run may have ended since this host last answered, so it must not read as live.
+  // One delay over the whole condition, so it holds from reconnecting through syncing.
   const runUnconfirmed =
-    creationState === null &&
-    (threadStatusLabel !== null || (routeConnectionState !== "connected" && !connectionRetrying));
+    useDelayedStatus(
+      statusKey,
+      creationState === null &&
+        (routeConnectionState !== "connected" ||
+          props.detailStatus !== "live" ||
+          environmentUnconfirmed ||
+          syncError)
+        ? true
+        : null,
+      SYNCING_SHOW_DELAY_MS,
+    ) !== null;
   const sideChats = useSideChats(selectedThreadDetailRef);
   const pendingSideChats = sideChats.filter(resolveThreadRequest);
   const tasks = selectedThread?.pendingBackgroundTasks ?? [];

@@ -9,6 +9,7 @@ import {
   threadCanStartHandoff,
   threadHandoffClosesComposer,
 } from "@t3tools/client-runtime/state/peerLinks";
+import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { iosThreadMenuTitle } from "@t3tools/client-runtime/mobile-thread-title";
@@ -415,12 +416,13 @@ function useShownAfterDelay(active: boolean) {
 }
 
 /**
- * apps/mobile's thread sync status, each part shown once it lasts `SYNCING_SHOW_DELAY_MS`.
- * `syncingMessages`: cached messages are checking in on a connected host. `runUnconfirmed`: the
- * host has not confirmed the cached thread, connected or not, so its working run may have ended.
+ * apps/mobile's thread status. `runUnconfirmed`: the host has not confirmed the cached thread
+ * for `SYNCING_SHOW_DELAY_MS`, connected or not, so its working run may have ended. The other
+ * two say why, under that one delay: the connection is retrying, or cached messages are syncing.
  */
 function useThreadSyncStatus(threadRef: ScopedThreadRef, hasDetail: boolean) {
   const { environmentId, threadId } = threadRef;
+  const m = useMessages();
   // A stream error keeps `cached` but shows as an error, so it never reads as syncing.
   const status = useAtomValue(threadStateAtom(environmentId, threadId), (result) => {
     const state = AsyncResult.getOrElse(result, () => EMPTY_ENVIRONMENT_THREAD_STATE);
@@ -429,15 +431,25 @@ function useThreadSyncStatus(threadRef: ScopedThreadRef, hasDetail: boolean) {
   const unconfirmed = useAtomValue(unconfirmedEnvironmentAtom(environmentId));
   const connected =
     useAtomValue(environmentPresentations.connectionPhaseAtom(environmentId)) === "connected";
-  const syncingMessages = useShownAfterDelay(
-    hasDetail &&
-      connected &&
-      (status === "cached" || status === "synchronizing" || (unconfirmed && status === "live")),
+  const retryingLabel = useAtomValue(
+    environmentPresentations.presentationAtom(environmentId),
+    (presentation) =>
+      presentation?.connection.phase === "connecting" ||
+      presentation?.connection.phase === "reconnecting"
+        ? connectionStatusTitle(presentation.connection, m)
+        : null,
   );
   const runUnconfirmed = useShownAfterDelay(
     hasDetail && (!connected || status !== "live" || unconfirmed),
   );
-  return { syncingMessages, runUnconfirmed };
+  return {
+    runUnconfirmed,
+    connectionLabel: runUnconfirmed ? retryingLabel : null,
+    syncingMessages:
+      runUnconfirmed &&
+      connected &&
+      (status === "cached" || status === "synchronizing" || (unconfirmed && status === "live")),
+  };
 }
 
 export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspectorPreviewProps }) {
@@ -464,7 +476,10 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   useAtomMount(threadStreamHaptics(threadRef));
 
   const thread = useAtomValue(environmentThreadDetails.quietThreadAtom(threadRef));
-  const { syncingMessages, runUnconfirmed } = useThreadSyncStatus(threadRef, thread !== null);
+  const { syncingMessages, connectionLabel, runUnconfirmed } = useThreadSyncStatus(
+    threadRef,
+    thread !== null,
+  );
   const shell = useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef));
   const titleMenu = useThreadTitleMenu(environmentId, inspectorPreview ? null : shell);
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
@@ -1185,6 +1200,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   // A running git action shows here, like apps/mobile's progress toast.
   const subtitle =
     gitMenu.busy ??
+    connectionLabel ??
     (syncingMessages
       ? m(msg("Syncing messages…"))
       : environmentLabel !== undefined
