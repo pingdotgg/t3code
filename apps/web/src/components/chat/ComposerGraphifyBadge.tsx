@@ -6,7 +6,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { getDocumentActivity, subscribeDocumentActivity } from "~/lib/documentActivity";
@@ -18,6 +18,8 @@ import type { SonderMarkState } from "../sonder/sonderMark.logic";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
 const POLL_INTERVAL_MS = 30_000;
+
+type PollTarget = { environmentId: EnvironmentId; projectId: ProjectId; threadId?: ThreadId };
 
 type GraphifyState = ProjectGraphifyStatusResult["state"];
 
@@ -45,39 +47,48 @@ export function ComposerGraphifyBadge({
   const fetchStatus = useAtomCommand(projectEnvironment.graphifyStatus, { reportFailure: false });
   const rebuild = useAtomCommand(projectEnvironment.graphifyRebuild, { reportFailure: false });
   const canRebuild = useAtomValue(projectEnvironment.graphifyRebuild.permissionAtom(environmentId));
-  const fetchStable = useStableCallback(
-    (target: { environmentId: EnvironmentId; projectId: ProjectId; threadId?: ThreadId }) =>
-      fetchStatus({
-        environmentId: target.environmentId,
-        input: {
-          projectId: target.projectId,
-          ...(target.threadId ? { threadId: target.threadId } : {}),
-        },
-      }),
-  );
   const [status, setStatus] = useState<ProjectGraphifyStatusResult | null>(null);
+  const generation = useRef(0);
+  const inFlight = useRef(false);
+  const fetchStable = useStableCallback((target: PollTarget) =>
+    fetchStatus({
+      environmentId: target.environmentId,
+      input: {
+        projectId: target.projectId,
+        ...(target.threadId ? { threadId: target.threadId } : {}),
+      },
+    }),
+  );
+  const pollStatus = useStableCallback(async (force: boolean, target: PollTarget) => {
+    if (!force && (inFlight.current || !getDocumentActivity().visible)) return;
+    const mine = ++generation.current;
+    inFlight.current = true;
+    const result = await fetchStable(target);
+    if (mine !== generation.current) return;
+    inFlight.current = false;
+    if (result._tag === "Success") setStatus(result.value);
+  });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the server's graph health while the composer is mounted and the window is visible
   useEffect(() => {
-    let live = true;
-    const poll = async () => {
-      if (!getDocumentActivity().visible) return;
-      const result = await fetchStable({
-        environmentId,
-        projectId,
-        ...(threadId ? { threadId } : {}),
-      });
-      if (live && result._tag === "Success") setStatus(result.value);
-    };
-    void poll();
-    const timer = setInterval(() => void poll(), POLL_INTERVAL_MS);
-    const unsubscribe = subscribeDocumentActivity(() => void poll());
+    const target = { environmentId, projectId, ...(threadId ? { threadId } : {}) };
+    void pollStatus(false, target);
+    const timer = setInterval(() => void pollStatus(false, target), POLL_INTERVAL_MS);
+    const unsubscribe = subscribeDocumentActivity(() => void pollStatus(false, target));
     return () => {
-      live = false;
+      generation.current += 1;
+      inFlight.current = false;
       clearInterval(timer);
       unsubscribe();
     };
-  }, [fetchStable, environmentId, projectId, threadId]);
+  }, [pollStatus, environmentId, projectId, threadId]);
+
+  const startRebuild = async (current: ProjectGraphifyStatusResult) => {
+    setStatus({ ...current, state: "rebuilding" });
+    const result = await rebuild({ environmentId, input: { projectId } });
+    if (result._tag !== "Success") setStatus(current);
+    void pollStatus(true, { environmentId, projectId, ...(threadId ? { threadId } : {}) });
+  };
 
   if (status === null) return null;
   const { state, lastInjection } = status;
@@ -108,10 +119,7 @@ export function ComposerGraphifyBadge({
             data-composer-graphify-badge
             data-graphify-state={state}
             disabled={!clickable}
-            onClick={() => {
-              setStatus({ ...status, state: "rebuilding" });
-              void rebuild({ environmentId, input: { projectId } });
-            }}
+            onClick={() => void startRebuild(status)}
             className={cn(
               "inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-muted-foreground",
               clickable && "cursor-pointer hover:bg-accent hover:text-foreground",

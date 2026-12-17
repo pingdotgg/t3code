@@ -27,6 +27,8 @@ const GRAPHIFY_TURN_MAX_QUERY_CHARS = 1500;
 const GRAPHIFY_MAX_OUTPUT_BYTES = 16 * 1024;
 const GRAPHIFY_TURN_MAX_CHARS = 4 * 1024;
 const GRAPHIFY_REBUILD_TIMEOUT = "60 seconds";
+const BUILD_LOG_TAIL_BYTES = 4096;
+const STALE_LOCK_MS = 3 * 60 * 60 * 1000;
 const BUILD_LOG_EXIT = /^=== .* exit (-?\d+)\s*$/;
 
 export interface GraphifyInjection {
@@ -91,14 +93,38 @@ const make = Effect.gen(function* () {
   );
   // The CLI is only known to be missing once something tried to spawn it.
   const cliMissing = yield* Ref.make(false);
-  const rebuilds = yield* Ref.make(new Map<ProjectId, "rebuilding" | "failed">());
-  const setRebuild = (projectId: ProjectId, state: "rebuilding" | "failed" | null) =>
+  type RebuildState =
+    | { readonly state: "rebuilding" }
+    | { readonly state: "failed"; readonly at: number };
+  const rebuilds = yield* Ref.make(new Map<ProjectId, RebuildState>());
+  const setRebuild = (projectId: ProjectId, state: RebuildState | null) =>
     Ref.update(rebuilds, (map) => {
       const next = new Map(map);
       if (state === null) next.delete(projectId);
       else next.set(projectId, state);
       return next;
     });
+  const acquireRebuild = (projectId: ProjectId) =>
+    Ref.modify(rebuilds, (map): readonly [boolean, Map<ProjectId, RebuildState>] =>
+      map.get(projectId)?.state === "rebuilding"
+        ? [false, map]
+        : [true, new Map(map).set(projectId, { state: "rebuilding" })],
+    );
+  const readLogTail = (file: string) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const handle = yield* fs.open(file);
+        const info = yield* handle.stat;
+        const size = Number(info.size);
+        const bytes = yield* handle.readAlloc(Math.min(size, BUILD_LOG_TAIL_BYTES), {
+          position: BigInt(Math.max(0, size - BUILD_LOG_TAIL_BYTES)),
+        });
+        return Option.match(bytes, {
+          onNone: () => "",
+          onSome: (chunk) => new TextDecoder().decode(chunk),
+        });
+      }),
+    ).pipe(Effect.orElseSucceed(() => ""));
 
   const query: GraphifyContext["Service"]["query"] = Effect.fn("GraphifyContext.query")(
     function* (input) {
@@ -202,21 +228,38 @@ const make = Effect.gen(function* () {
       const rebuild = (yield* Ref.get(rebuilds)).get(input.projectId);
       const noCli = yield* Ref.get(cliMissing);
       const stat = yield* fs.stat(graphPath).pipe(Effect.option);
-      const lastBuiltAt = Option.flatMap(stat, (info) => info.mtime).pipe(
+      const graphMtime = Option.flatMap(stat, (info) => info.mtime);
+      const lastBuiltAt = graphMtime.pipe(
         Option.map((date) => date.toISOString()),
         Option.getOrNull,
       );
-      const log = yield* fs
-        .readFileString(path.join(out, ".autoupdate.log"))
-        .pipe(Effect.orElseSucceed(() => ""));
+      const logPath = path.join(out, ".autoupdate.log");
+      const log = yield* readLogTail(logPath);
       const lastExit = log
         .split(/\r?\n/)
-        .reduce<string | null>((last, line) => BUILD_LOG_EXIT.exec(line)?.[1] ?? last, null);
-      const locked = yield* fs
-        .exists(path.join(out, ".autoupdate.lock"))
-        .pipe(Effect.orElseSucceed(() => false));
+        .reduceRight<string | null>(
+          (last, line) => last ?? BUILD_LOG_EXIT.exec(line)?.[1] ?? null,
+          null,
+        );
+      const now = yield* nowMillis;
+      const lockStat = yield* fs.stat(path.join(out, ".autoupdate.lock")).pipe(Effect.option);
+      const locked =
+        Option.isSome(lockStat) &&
+        Option.match(lockStat.value.mtime, {
+          onNone: () => true,
+          onSome: (date) => now - date.getTime() < STALE_LOCK_MS,
+        });
+      const failedAt = rebuild?.state === "failed" ? rebuild.at : null;
+      const logMtime =
+        lastExit === "0" ? yield* fs.stat(logPath).pipe(Effect.option) : Option.none();
+      const newerThanFailure = (date: Option.Option<Date>) =>
+        failedAt !== null && Option.exists(date, (value) => value.getTime() > failedAt);
+      const rebuildFailed =
+        failedAt !== null &&
+        !newerThanFailure(graphMtime) &&
+        !newerThanFailure(Option.flatMap(logMtime, (info) => info.mtime));
       const state: ProjectGraphifyStatusResult["state"] =
-        rebuild === "rebuilding"
+        rebuild?.state === "rebuilding"
           ? "rebuilding"
           : noCli
             ? "noCli"
@@ -224,7 +267,7 @@ const make = Effect.gen(function* () {
               ? "missing"
               : locked
                 ? "rebuilding"
-                : (lastExit !== null && lastExit !== "0") || rebuild === "failed"
+                : (lastExit !== null && lastExit !== "0") || rebuildFailed
                   ? "failed"
                   : (yield* isSlow(input.projectId))
                     ? "slow"
@@ -236,8 +279,7 @@ const make = Effect.gen(function* () {
   const rebuild: GraphifyContext["Service"]["rebuild"] = Effect.fn("GraphifyContext.rebuild")(
     function* (input) {
       const cwd = yield* workspaceRoot(input.projectId);
-      if ((yield* Ref.get(rebuilds)).get(input.projectId) === "rebuilding") return;
-      yield* setRebuild(input.projectId, "rebuilding");
+      if (!(yield* acquireRebuild(input.projectId))) return;
       yield* runner
         .run({
           command: "graphify",
@@ -248,15 +290,21 @@ const make = Effect.gen(function* () {
           outputMode: "truncate",
         })
         .pipe(
-          Effect.map((result) => ({ missing: false, ok: result.code === 0 })),
+          Effect.map((result) => ({ missing: false, ok: result.code === 0, code: result.code })),
           Effect.catchTags({
-            ProcessSpawnError: () => Effect.succeed({ missing: true, ok: false }),
+            ProcessSpawnError: () => Effect.succeed({ missing: true, ok: false, code: null }),
           }),
-          Effect.catchCause(() => Effect.succeed({ missing: false, ok: false })),
+          Effect.catchCause(() => Effect.succeed({ missing: false, ok: false, code: null })),
           Effect.flatMap((outcome) =>
-            Ref.set(cliMissing, outcome.missing).pipe(
-              Effect.andThen(setRebuild(input.projectId, outcome.ok ? null : "failed")),
-            ),
+            Effect.gen(function* () {
+              yield* Ref.set(cliMissing, outcome.missing);
+              if (outcome.ok) return yield* setRebuild(input.projectId, null);
+              yield* Effect.logWarning("graphify rebuild failed", {
+                projectId: input.projectId,
+                exitCode: outcome.code,
+              });
+              yield* setRebuild(input.projectId, { state: "failed", at: yield* nowMillis });
+            }),
           ),
           Effect.forkIn(scope),
         );
