@@ -1852,6 +1852,17 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       // The prompt is still open and the command belongs to the process a release would end.
       assert.lengthOf(agy.prompts, 1);
       assert.isTrue(yield* besidesOpenTurn);
+      // Not waiting for the command does not stop it from running in that process.
+      const taskIds = [`${SESSION_ID}/task-2`];
+      assert.deepEqual(
+        (yield* agy.harness.session.awaitBackgroundTasks!({
+          providerThread: agy.thread.currentProviderThread(),
+          taskIds,
+          awaited: false,
+        })).matched,
+        taskIds,
+      );
+      assert.isTrue(yield* besidesOpenTurn);
       yield* agy.send(u.cmdDone(agy.command));
       assert.isFalse(yield* besidesOpenTurn);
     }).pipe(Effect.provide(layerSession)),

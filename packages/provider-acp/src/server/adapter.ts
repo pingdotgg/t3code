@@ -13586,6 +13586,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             caller !== null &&
             ((yield* Ref.get(pendingRuntimeRequests)).size > 0 ||
               hasDeferredBackgroundWork(caller) ||
+              // A tool the agent stopped waiting for is listed as detached only once the turn ends.
+              [...caller.unawaitedToolCallIds].some((toolCallId) => {
+                const tool = caller.tools.get(toolCallId);
+                const status = tool === undefined ? undefined : toolStatus(tool.status);
+                return status === "pending" || status === "running";
+              }) ||
               [...caller.subagents.values()].some(acpSubagentHasPendingBackgroundWork))
           )
             return true;
