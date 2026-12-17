@@ -23,6 +23,15 @@ const citation: AssistantCitation = {
 };
 
 describe("splitPromptIntoComposerSegments", () => {
+  it("leaves ordinary text intact and recognizes a model without other chip markers", () => {
+    expect(splitPromptIntoComposerSegments("Quick note: 日本語")).toEqual([
+      { type: "text", text: "Quick note: 日本語" },
+    ]);
+    expect(splitPromptIntoComposerSegments("Use model:codex/gpt-5 now")).toContainEqual(
+      expect.objectContaining({ type: "model", model: "gpt-5" }),
+    );
+  });
+
   it("splits mention tokens followed by whitespace into mention segments", () => {
     expect(splitPromptIntoComposerSegments("Inspect @AGENTS.md please")).toEqual([
       { type: "text", text: "Inspect " },

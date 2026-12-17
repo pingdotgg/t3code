@@ -99,6 +99,14 @@ function collectModelTokens(text: string, inlineTokens: ReadonlyArray<ComposerIn
 }
 
 export function collectComposerPromptInlineTokens(text: string) {
+  // File, citation and context links all contain ](. Skills can start with any currency symbol.
+  if (
+    !text.includes("](") &&
+    !text.includes("@") &&
+    !text.includes("model:") &&
+    !/\p{Sc}/u.test(text)
+  )
+    return [];
   const inlineTokens = collectComposerInlineTokens(text, { findMath: markdownMathRanges });
   const models = collectModelTokens(text, inlineTokens);
   const tokens =
