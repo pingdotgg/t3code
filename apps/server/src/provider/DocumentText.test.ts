@@ -599,6 +599,8 @@ describe("DocumentText", () => {
               '<p>Use <math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mfrac><mn>1</mn><mn>2</mn></mfrac><annotation encoding="application/x-tex">\\frac{1}{2}</annotation></semantics></math> cup per batch.</p>' +
               '<p>Add <m:math xmlns:m="http://www.w3.org/1998/Math/MathML"><m:mn>2</m:mn><m:mfrac><m:mrow><m:mn>1</m:mn></m:mrow><m:mrow><m:mi>x</m:mi><m:mo>+</m:mo><m:mn>4</m:mn></m:mrow></m:mfrac><m:mtext>kg</m:mtext></m:math>.</p>' +
               '<p>Choose <math xmlns="http://www.w3.org/1998/Math/MathML"><mo>(</mo><mfrac linethickness="0"><mi>n</mi><mi>k</mi></mfrac><mo>)</mo></math> ways.</p>' +
+              '<p>Capacity: <math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mn>2</mn><mn>10</mn></msup></math> values.</p>' +
+              '<p>Scale: <math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mn>2</mn><mfrac><mn>1</mn><mn>2</mn></mfrac></msup><mi>x</mi></math>.</p>' +
               "</body></html>",
             "OEBPS/a.xhtml":
               '<html><body><p>Last chapter</p><pre><code>payload = """A\n<span></span>\n\nB"""</code></pre><p>One\n\n\nTwo</p></body></html>',
@@ -612,6 +614,8 @@ describe("DocumentText", () => {
             "Use 1/2 cup per batch.",
             "Add 2 1/(x+4) kg.",
             "Choose (n, k) ways.",
+            "Capacity: 2^10 values.",
+            "Scale: 2^(1/2) x.",
             "## Chapter 2",
             'Last chapter\npayload = """A\n\n\nB"""\nOne\n\nTwo',
           ],
@@ -656,8 +660,9 @@ describe("DocumentText", () => {
           if (item.ext === "epub") {
             NodeFS.writeFileSync(path + ".txt", 'payload = """A\n\nB"""');
             NodeFS.writeFileSync(path + "-v2.txt", "Use 12 cup per batch.");
+            NodeFS.writeFileSync(path + "-v3.txt", "Capacity: 210 values.");
           }
-          const sidecar = item.ext === "epub" ? path + "-v3.txt" : extractedTextPath(path);
+          const sidecar = item.ext === "epub" ? path + "-v4.txt" : extractedTextPath(path);
           expect(yield* documents.ensure(path)).toBe(sidecar);
           expect(NodeFS.readFileSync(sidecar, "utf8")).toBe(extracted);
         }

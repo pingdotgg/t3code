@@ -17,7 +17,7 @@ const LINE_START = Symbol("line-start");
 const PRE_START = Symbol("pre-start");
 const PRE_END = Symbol("pre-end");
 const THEMATIC_BREAK = Symbol("thematic-break");
-const MATH_FRACTION_BOUNDARY = Symbol("math-fraction-boundary");
+const MATH_EXPRESSION_BOUNDARY = Symbol("math-expression-boundary");
 const RTF_NOTE_START = Symbol("rtf-note-start");
 const RTF_NOTE_END = Symbol("rtf-note-end");
 const PRESENTATIONML_NAMESPACES = new Set([
@@ -92,7 +92,7 @@ type TextPart =
   | typeof PRE_START
   | typeof PRE_END
   | typeof THEMATIC_BREAK
-  | typeof MATH_FRACTION_BOUNDARY
+  | typeof MATH_EXPRESSION_BOUNDARY
   | typeof RTF_NOTE_START
   | typeof RTF_NOTE_END
   | ColumnGap
@@ -158,7 +158,7 @@ interface XmlNode {
   hasTextChoice?: boolean;
   markupCompatibility?: boolean;
   officeMath?: "element" | "noBar";
-  mathFraction?: boolean;
+  mathExpression?: boolean;
   xlsxNamespace?: string | null;
   xlsxColumnAlternateContent?: { branch?: XmlNode };
   hasSelectedChoice?: boolean;
@@ -252,7 +252,7 @@ function omitRepeatedWordDescription(figure: XmlNode | string | undefined, capti
   const parts = [...text(figure)].filter((part) => typeof part !== "string" || part.trim());
   if (
     parts.length === 1 &&
-    picture.imageDescription === [...separateMathFractions(text(caption))].join("").trim()
+    picture.imageDescription === [...separateMathExpressions(text(caption))].join("").trim()
   )
     delete picture.imageDescription;
 }
@@ -288,7 +288,7 @@ function formatOfficeMathFraction(node: XmlNode) {
   if (children(properties).some((child) => child.officeMath === "noBar")) {
     node.children = ["(", numerator, ", ", denominator, ")"];
   } else {
-    node.mathFraction = true;
+    node.mathExpression = true;
     node.children = [
       ...groupOfficeMathOperand(numerator),
       "/",
@@ -297,31 +297,37 @@ function formatOfficeMathFraction(node: XmlNode) {
   }
 }
 
-function formatMathmlFraction(node: XmlNode, thickness: string | undefined) {
-  const [numerator, denominator, extra] = children(node);
+function formatMathmlExpression(node: XmlNode, thickness: string | undefined) {
+  const [left, right, extra] = children(node);
   if (
-    !numerator ||
-    !denominator ||
+    !left ||
+    !right ||
     extra ||
     node.children.some((child) => typeof child === "string" && child.trim()) ||
-    !hasVisibleText(numerator) ||
-    !hasVisibleText(denominator)
+    !hasVisibleText(left) ||
+    !hasVisibleText(right)
   )
     return;
 
-  node.mathFraction = true;
-  if (/^[+-]?(?:0+(?:\.0+)?|\.0+)(?:[a-z]+|%)?$/i.test(thickness?.trim() ?? "")) {
-    node.children = [numerator, ", ", denominator];
+  const power = node.name === "msup";
+  // A derivative's primes already read correctly inline. KaTeX can split them across tokens.
+  if (power && text(right).every((part) => typeof part === "string" && /^[\s′″‴⁗']*$/u.test(part)))
+    return;
+  node.mathExpression = true;
+  if (!power && /^[+-]?(?:0+(?:\.0+)?|\.0+)(?:[a-z]+|%)?$/i.test(thickness?.trim() ?? "")) {
+    node.children = [left, ", ", right];
   } else {
     const group = (operand: XmlNode) => {
       let token: XmlNode | undefined = operand;
       while (token?.name === "mrow" && token.children.length === 1) token = children(token)[0];
+      // In (x+1)^2 the base can be just the closing parenthesis.
+      if (power && token?.name === "mo") return [operand];
       return groupMathOperand(
         operand,
         token && ["mi", "mn", "mtext"].includes(token.name) ? token : undefined,
       );
     };
-    node.children = [...group(numerator), "/", ...group(denominator)];
+    node.children = [...group(left), power ? "^" : "/", ...group(right)];
   }
 }
 
@@ -930,10 +936,10 @@ function xml(
       separateRubyReadings(node);
     if (
       extension === ".epub" &&
-      node.name === "mfrac" &&
+      (node.name === "mfrac" || node.name === "msup") &&
       namespaceOf(tag.name, [...stack, node]) === MATHML_NS
     )
-      formatMathmlFraction(node, tag.attributes.linethickness);
+      formatMathmlExpression(node, tag.attributes.linethickness);
     if (office && OFFICE_MATH_FRACTION_ELEMENTS.has(node.name)) {
       const scope = [...stack, node];
       if (OFFICE_MATH_NAMESPACES.has(namespaceOf(tag.name, scope) ?? "")) {
@@ -1146,7 +1152,7 @@ function omitWordFieldCodes(story: XmlNode) {
 }
 function* text(node: XmlNode): Generator<TextPart, void> {
   if (HIDDEN.has(node.name)) return;
-  if (node.mathFraction) yield MATH_FRACTION_BOUNDARY;
+  if (node.mathExpression) yield MATH_EXPRESSION_BOUNDARY;
   if (node.imageDescription !== undefined) {
     yield { imageDescription: node.imageDescription };
     return;
@@ -1178,14 +1184,14 @@ function* text(node: XmlNode): Generator<TextPart, void> {
       if (typeof child === "string") yield child;
       else yield* text(child);
     }
-  if (node.mathFraction) yield MATH_FRACTION_BOUNDARY;
+  if (node.mathExpression) yield MATH_EXPRESSION_BOUNDARY;
 }
 
-function* separateMathFractions(parts: Iterable<TextPart>): Generator<TextPart> {
+function* separateMathExpressions(parts: Iterable<TextPart>): Generator<TextPart> {
   let previous = "";
   let boundary = false;
   for (const part of parts) {
-    if (part === MATH_FRACTION_BOUNDARY) {
+    if (part === MATH_EXPRESSION_BOUNDARY) {
       boundary = true;
       continue;
     }
@@ -1356,7 +1362,7 @@ function hasVisibleText(node: XmlNode): boolean {
 
 function* paragraphs(node: XmlNode): Generator<TextPart, void> {
   if (HIDDEN.has(node.name)) return;
-  if (node.imageDescription !== undefined || node.mathFraction) {
+  if (node.imageDescription !== undefined || node.mathExpression) {
     yield* text(node);
     return;
   }
@@ -2264,7 +2270,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         for (const note of all(notes, kind)) {
           omitWordFieldCodes(note);
           const body = Array.from(wordNoteParagraphs(note), (paragraph) =>
-            [...separateMathFractions(text(paragraph))]
+            [...separateMathExpressions(text(paragraph))]
               .filter((part) => typeof part === "string")
               .join(""),
           )
@@ -2304,7 +2310,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
             }
           }
       }
-      yield* separateMathFractions(paragraphs(doc));
+      yield* separateMathExpressions(paragraphs(doc));
       endIfCut(doc);
       if (notesCut) throw new Truncation("XML node limit");
     } else if ([".odt", ".ods", ".odp"].includes(extension)) {
@@ -2517,7 +2523,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
             for (const run of children(field))
               if (run.name === "t" && run.children.join("") === "<number>")
                 run.children = [String(index + slideNumberOffset)];
-        yield* separateMathFractions(paragraphs(slidePart));
+        yield* separateMathExpressions(paragraphs(slidePart));
         endIfCut(slidePart);
         const slideRels = partRels(name);
         if (!has(slideRels)) continue;
@@ -2534,7 +2540,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           );
           if (!hasCellText(notesPage)) continue;
           yield "Notes:\n";
-          yield* separateMathFractions(paragraphs(notesPage));
+          yield* separateMathExpressions(paragraphs(notesPage));
         }
       }
     } else if (extension === ".epub") {
@@ -2595,7 +2601,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         );
         if (isTextDocument) await loadEpubTextPart(name);
         const chapter = readText(name);
-        yield* separateMathFractions(paragraphs(chapter));
+        yield* separateMathExpressions(paragraphs(chapter));
         endIfCut(chapter);
       }
     } else throw new Error("Unsupported document");
@@ -2660,7 +2666,7 @@ export async function extractDocumentText(path: string, extension: string): Prom
   try {
     // Charge raw text before normalization so repeated whitespace also exhausts the budget.
     for await (let part of document(path, extension)) {
-      if (part === MATH_FRACTION_BOUNDARY) continue;
+      if (part === MATH_EXPRESSION_BOUNDARY) continue;
       if (part === RTF_NOTE_START) {
         rtfNote = "";
         continue;
