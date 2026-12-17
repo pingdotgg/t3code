@@ -176,7 +176,7 @@ export function ThreadDetailsMachineLoad({
   const storage = summarizeHostStorage(snapshot);
   const cpuTone = toneOf(pressure?.cpu);
   const ioTone = toneOf(pressure?.io);
-  const ioDetail = gt`Agents are waiting for disk reads and writes.`;
+  const ioDetail = gt`Some tasks are waiting for disk reads or writes.`;
   return (
     <ThreadDetailsSection
       headingId="thread-details-machine-load-heading"
@@ -205,7 +205,7 @@ export function ThreadDetailsMachineLoad({
                       other: part`${{ count: snapshot.cpuCount }} CPUs`,
                     },
                   )}`
-                : gt`Agents are waiting for a free CPU.`}
+                : gt`Some tasks are waiting for a free CPU.`}
             </span>
           }
         />
@@ -249,8 +249,8 @@ export function ThreadDetailsMachineLoad({
             tone={ioTone}
             value={
               ioTone === "error"
-                ? gt({ context: "disk I/O speed" })`Very slow`
-                : gt({ context: "disk I/O speed" })`Slow`
+                ? gt({ context: "disk I/O wait time" })`High wait time`
+                : gt({ context: "disk I/O wait time" })`Elevated wait time`
             }
             description={[ioDetail]}
             tooltip={ioDetail}
