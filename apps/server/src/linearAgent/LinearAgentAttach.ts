@@ -107,9 +107,12 @@ const make = Effect.gen(function* () {
     readonly key: string;
     readonly url: string;
   }) {
-    const connected = (yield* store.listInstalls).filter((i) => i.status === "connected");
+    const installs = yield* store.listInstalls;
+    const connected = installs.filter((i) => i.status === "connected");
     if (connected.length === 0) {
-      return yield* fail("not-configured", "No Linear workspace is connected.");
+      return yield* installs.some((i) => i.status === "needs-reconnect")
+        ? fail("needs-reconnect", "Reconnect the Linear workspace in Settings.")
+        : fail("not-configured", "No Linear workspace is connected.");
     }
     const urlKey = urlKeyOf(link.url);
     // Identifiers like ENG-12 repeat across workspaces: a link that names its workspace never
@@ -124,6 +127,13 @@ const make = Effect.gen(function* () {
         : urlKey === undefined
           ? connected
           : connected.filter((install) => install.urlKey === null);
+    if (candidates.length === 0) {
+      // The URL key is read when a workspace connects; a renamed one is fixed by reconnecting.
+      return yield* fail(
+        "needs-reconnect",
+        `No connected Linear workspace has the URL linear.app/${urlKey}. If the workspace URL changed, reconnect it in Settings.`,
+      );
+    }
     let firstError: LinearAgentError | null = null;
     let notEnabled: LinearAgentError | null = null;
     for (const install of candidates) {
@@ -146,9 +156,10 @@ const make = Effect.gen(function* () {
       }
       return { install, issue, route } satisfies Resolved;
     }
+    // A failed lookup may hold the issue: it wins over another workspace's disabled team.
     return yield* (
-      notEnabled ??
       firstError ??
+      notEnabled ??
       fail("not-found", `Linear has no issue ${link.key} in a connected workspace.`)
     );
   });
@@ -187,16 +198,22 @@ const make = Effect.gen(function* () {
             api.createSessionOnIssue(token, issue.id),
           )
           .pipe(Effect.mapError(apiFailure));
-        // From here the row answers the webhook; a session the issue update below causes must
-        // not find the intent.
-        yield* store.takeAttachIntent(install.organizationId, issue.id, now);
-        const session = yield* sessions.adoptThread({
+        // Under the session's lock, which the webhook handler holds too: it either adopted the
+        // thread already or meets the row. A session the issue update causes finds no intent.
+        const session = yield* sessions.withSessionLock(
           sessionId,
-          intent,
-          teamId: issue.team.id,
-          issueUrl: issue.url,
-          issue,
-        });
+          store.takeAttachIntent(install.organizationId, issue.id, now).pipe(
+            Effect.andThen(
+              sessions.adoptThread({
+                sessionId,
+                intent,
+                teamId: issue.team.id,
+                issueUrl: issue.url,
+                issue,
+              }),
+            ),
+          ),
+        );
         if (session === null) {
           return yield* fail("linear-failed", "Linear returned a session that is already in use.");
         }
@@ -244,6 +261,35 @@ const make = Effect.gen(function* () {
     return { session: toLink(attached.session), alreadyMirrored: attached.alreadyMirrored };
   });
 
+  /** Attaches one new link, or records that settings declined it. */
+  const decideLink = Effect.fn("LinearAgentAttach.decideLink")(function* (
+    threadId: string,
+    link: LinearAgentHost.HostIssueLink,
+  ) {
+    if (yield* store.isLinkAttached(threadId, link.key, link.linkedAt)) return;
+    const attached = yield* attachLink(threadId, link, true).pipe(
+      Effect.map((result) => result !== null),
+      Effect.catch((error) =>
+        DECLINING_CODES.has(error.code)
+          ? Effect.succeed(false)
+          : Effect.logWarning("Could not mirror the linked thread to Linear", {
+              threadId,
+              issue: link.key,
+              cause: error.message,
+            }).pipe(Effect.as(true)),
+      ),
+    );
+    // Settings said no when the link was made: switching them on later does not reach back.
+    if (!attached) {
+      yield* store.claimAttachedLink({
+        threadId,
+        issueIdentifier: link.key,
+        linkedAt: link.linkedAt,
+        sessionId: null,
+      });
+    }
+  });
+
   const autoAttach = Effect.fn("LinearAgentAttach.autoAttach")(function* (event: {
     readonly threadId: string;
     readonly links: ReadonlyArray<LinearAgentHost.HostIssueLink>;
@@ -255,28 +301,11 @@ const make = Effect.gen(function* () {
       // is newer than the cut-off and has no session yet is news.
       if (link.tracker !== "linear" || link.source === "linear-agent") continue;
       if (Date.parse(link.linkedAt) < since) continue;
-      if (yield* store.isLinkAttached(event.threadId, link.key, link.linkedAt)) continue;
-      const attached = yield* attachLink(event.threadId, link, true).pipe(
-        Effect.map((result) => result !== null),
-        Effect.catch((error) =>
-          DECLINING_CODES.has(error.code)
-            ? Effect.succeed(false)
-            : Effect.logWarning("Could not mirror the linked thread to Linear", {
-                threadId: event.threadId,
-                issue: link.key,
-                cause: error.message,
-              }).pipe(Effect.as(true)),
+      yield* decideLink(event.threadId, link).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Linear agent auto-attach failed", { issue: link.key, cause }),
         ),
       );
-      // Settings said no when the link was made: switching them on later does not reach back.
-      if (!attached) {
-        yield* store.claimAttachedLink({
-          threadId: event.threadId,
-          issueIdentifier: link.key,
-          linkedAt: link.linkedAt,
-          sessionId: null,
-        });
-      }
     }
   });
 

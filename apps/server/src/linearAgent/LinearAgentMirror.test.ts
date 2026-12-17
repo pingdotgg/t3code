@@ -350,9 +350,9 @@ describe("a new run in a finished chat session", () => {
   const newRun = { kind: "run-created", threadId: "thread-1", runId: "r2", ordinal: 2 } as const;
   const bodies = (state: FakeState) => activities(state).map((a) => a.content["body"]);
 
-  const finishFirstRun = (state: FakeState) =>
+  const finishFirstRun = (state: FakeState, over: Parameters<typeof seedSession>[0] = {}) =>
     Effect.gen(function* () {
-      const store = yield* seedSession();
+      const store = yield* seedSession(over);
       yield* store.markMirrored("s1", "linked");
       yield* store.markMirrored("s1", "created:thought");
       state.threads.set("thread-1", firstRun);
@@ -398,10 +398,10 @@ describe("a new run in a finished chat session", () => {
     }).pipe(Effect.provide(inEnvironment(state)));
   });
 
-  it.effect("ends a pruned idle session on unlink, and a new run does not reopen it", () => {
+  it.effect("ends a pruned attached session on unlink, and a new run does not reopen it", () => {
     const state = makeState();
     return Effect.gen(function* () {
-      const store = yield* finishFirstRun(state);
+      const store = yield* finishFirstRun(state, { origin: "attached" });
       yield* store.pruneFinished({ outboxBefore: 0, sessionsBefore: "9999-01-01T00:00:00.000Z" });
       state.threads.set("thread-1", { ...secondRun, issueLinked: false });
       yield* withMirror((mirror) =>

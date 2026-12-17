@@ -197,17 +197,18 @@ const make = Effect.gen(function* () {
 
   /** Unlinking the issue in J4 ends the session: one final response, then no more mirroring. */
   const endIfUnlinked = Effect.fn("LinearAgentMirror.endIfUnlinked")(function* (
-    sessionId: string,
+    session: SessionRow,
     issueLinked: boolean,
   ) {
     if (issueLinked) return false;
-    // Pruned keys took the marker along; such a session was linked when it ran.
+    // Pruned keys took the marker along; an attached session was linked from its start.
     const wasLinked =
-      (yield* store.isMirrored(sessionId, "linked")) ||
-      !(yield* store.isMirrored(sessionId, LinearAgentSessions.OPENING_KEY));
+      (yield* store.isMirrored(session.sessionId, "linked")) ||
+      (session.origin === "attached" &&
+        !(yield* store.isMirrored(session.sessionId, LinearAgentSessions.OPENING_KEY)));
     if (!wasLinked) return false;
-    yield* outbox.activity(sessionId, response("Unlinked in J4 Code"), "unlinked");
-    yield* patch(sessionId, { state: "ended", pending: [] });
+    yield* outbox.activity(session.sessionId, response("Unlinked in J4 Code"), "unlinked");
+    yield* patch(session.sessionId, { state: "ended", pending: [] });
     return true;
   });
 
@@ -218,7 +219,7 @@ const make = Effect.gen(function* () {
       runNeedsItems(run, (key) => keys.has(key)),
     );
     if (snapshot === null) return;
-    if (yield* endIfUnlinked(session.sessionId, snapshot.issueLinked)) return;
+    if (yield* endIfUnlinked(session, snapshot.issueLinked)) return;
     const mirror = computeThreadMirror(
       {
         threadId: session.threadId,
@@ -247,7 +248,7 @@ const make = Effect.gen(function* () {
       session.threadId === null
         ? null
         : yield* host.readThread(session.threadId, session.issueIdentifier, () => false);
-    if (parent !== null && (yield* endIfUnlinked(sessionId, parent.issueLinked))) return;
+    if (parent !== null && (yield* endIfUnlinked(session, parent.issueLinked))) return;
     const keys = yield* keysOf(sessionId);
     const total = run.steps.length;
     const fingerprint = run.steps.map((step) => step.status).join(",");
@@ -532,7 +533,12 @@ const make = Effect.gen(function* () {
                 () => false,
               );
               if (snapshot === null) return;
-              if (yield* endIfUnlinked(session.sessionId, snapshot.issueLinked)) return;
+              // Unlinked meanwhile: an attached session ends; any other stays as it is rather
+              // than post into an issue the thread may no longer belong to.
+              if (!snapshot.issueLinked) {
+                yield* endIfUnlinked(session, false);
+                return;
+              }
               for (const run of snapshot.runs) {
                 if (run.ordinal >= ordinal) continue;
                 for (const key of finishedRunKeys(run.id)) {
@@ -574,7 +580,7 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const session = yield* store.getSession(candidate.sessionId);
           if (session === null || !isFinished(session)) return;
-          yield* endIfUnlinked(session.sessionId, false);
+          yield* endIfUnlinked(session, false);
         }),
       );
     }

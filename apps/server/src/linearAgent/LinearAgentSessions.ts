@@ -514,6 +514,14 @@ const make = Effect.gen(function* () {
       thought(`Mirroring the J4 Code thread on ${intent.issueIdentifier}…`),
       OPENING_KEY,
     );
+    if (session.state === "done") {
+      // Nothing to post yet: Linear shows the session as finished until the first run.
+      yield* outbox.activity(
+        session.sessionId,
+        response("The thread has no messages yet. New activity will show up here."),
+        "attached:idle",
+      );
+    }
     yield* store.markMirrored(session.sessionId, "linked");
     yield* store.claimAttachedLink({
       threadId: intent.threadId,
