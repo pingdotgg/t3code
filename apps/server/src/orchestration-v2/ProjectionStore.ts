@@ -7165,6 +7165,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       function* (threadId, runId, nodeId) {
         const rows = yield* sql<PayloadRow>`
           SELECT payload_json FROM orchestration_v2_projection_turn_items
+            INDEXED BY orchestration_v2_projection_turn_items_thread_run_idx
           WHERE thread_id = ${threadId} AND type = 'error'
             AND run_id = ${runId} AND node_id IS ${nodeId}
           ORDER BY ordinal ASC, turn_item_id ASC
