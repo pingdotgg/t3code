@@ -4140,11 +4140,13 @@ export const layerWithOptions = (
                   ),
                 );
                 if (yield* isAdapterStale) {
-                  yield* releaseEntry({
-                    providerSessionId: input.providerSessionId,
-                    reason: "manual_shutdown",
-                    detail: "The provider configuration changed.",
-                  });
+                  yield* Effect.uninterruptible(
+                    releaseEntry({
+                      providerSessionId: input.providerSessionId,
+                      reason: "manual_shutdown",
+                      detail: "The provider configuration changed.",
+                    }),
+                  );
                   if (attempt === 0) continue;
                   return yield* new ProviderSessionOpenError({
                     instanceId: input.modelSelection.instanceId,

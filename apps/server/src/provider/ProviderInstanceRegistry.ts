@@ -574,21 +574,6 @@ const makeReconcile = <R>(input: {
         nextRaw.map(([raw]) => ProviderInstanceId.make(raw)),
       );
 
-      // A failed replacement has no current entry. Compare each lease against its own config.
-      yield* Effect.gen(function* () {
-        const retiredDraining: Array<LiveEntry> = [];
-        for (const live of draining) {
-          const id = live.instance.instanceId;
-          const next = configMap[id];
-          if (next && !rebuild.has(id) && catalogOnly(live.entry, next)) continue;
-          draining.delete(live);
-          live.markRetired();
-          retiredDraining.push(live);
-        }
-        for (const live of retiredDraining) yield* live.notifyRetired;
-        yield* closeScopes(retiredDraining.map((live) => live.scope));
-      }).pipe(Effect.uninterruptible);
-
       // New sessions see the replacement while open sessions finish on the old catalog.
       const removedIds: Array<ProviderInstanceId> = [];
       const replacedIds = new Set<ProviderInstanceId>();
@@ -611,12 +596,13 @@ const makeReconcile = <R>(input: {
       }
       // Keep the published catalog available until its replacement is ready.
       const retiredIds = [...removedIds, ...replacedIds].filter((id) => !catalogChanges.has(id));
-      if (retiredIds.length > 0) {
-        yield* Effect.gen(function* () {
-          // Commit entries and retired flags before notifying waiters, so waiters observe the new map.
-          const retiredEntries = yield* Ref.modify(state.entries, (current) => {
+      yield* Effect.gen(function* () {
+        // Retire current entries and invalidated draining leases together before notifying waiters.
+        const retiredEntries = yield* Ref.modify(state.entries, (current) => {
+          const removed: Array<LiveEntry> = [];
+          let nextEntries = current;
+          if (retiredIds.length > 0) {
             const remaining = new Map(current);
-            const removed: Array<LiveEntry> = [];
             for (const id of retiredIds) {
               const live = remaining.get(id);
               if (live !== undefined) {
@@ -625,12 +611,22 @@ const makeReconcile = <R>(input: {
                 remaining.delete(id);
               }
             }
-            return [removed, remaining] as const;
-          });
-          for (const live of retiredEntries) yield* live.notifyRetired;
-          yield* closeScopes(retiredEntries.map((live) => live.scope));
-        }).pipe(Effect.uninterruptible);
-      }
+            nextEntries = remaining;
+          }
+          // A failed replacement has no current entry. Compare each lease against its own config.
+          for (const live of draining) {
+            const id = live.instance.instanceId;
+            const next = configMap[id];
+            if (next && !rebuild.has(id) && catalogOnly(live.entry, next)) continue;
+            draining.delete(live);
+            live.markRetired();
+            removed.push(live);
+          }
+          return [removed, nextEntries] as const;
+        });
+        for (const live of retiredEntries) yield* live.notifyRetired;
+        yield* closeScopes(retiredEntries.map((live) => live.scope));
+      }).pipe(Effect.uninterruptible);
 
       const parkedSnapshot = (instanceId: ProviderInstanceId, entry: ProviderInstanceConfig) => {
         const parked = previousSecretsUnreadable.get(instanceId);
@@ -746,44 +742,45 @@ const makeReconcile = <R>(input: {
         [...previousUnavailable].some(([id]) => !builtUnavailable.has(id));
 
       yield* Effect.gen(function* () {
-        // Commit entries and synchronous flags first; notify waiters only after state.entries points at builtEntries.
+        // Commit entries, unavailable snapshots, and flags before notifying waiters or closing scopes.
         const { supersededEntries, retiredEntries } = yield* Ref.modify(state.entries, () => {
-          const supersededSet = new Set<LiveEntry>();
+          const supersededList: Array<LiveEntry> = [];
           const retiredList: Array<LiveEntry> = [];
+          const secretsRotated = (live: LiveEntry) => {
+            const id = live.instance.instanceId;
+            const secrets = builtEntries.get(id)?.secrets ?? failedSecrets.get(id);
+            return secrets !== undefined && !Equal.equals(live.secrets, secrets);
+          };
           for (const live of catalogChanges.values()) {
-            if (live.beginDrain(() => draining.delete(live))) {
+            // A secret can rotate behind the same reference even if driver creation fails.
+            if (!secretsRotated(live) && live.beginDrain(() => draining.delete(live))) {
               draining.add(live);
-              supersededSet.add(live);
+              supersededList.push(live);
             } else {
               live.markRetired();
               retiredList.push(live);
             }
           }
-          // A secret can rotate behind the same reference even if driver creation fails.
           for (const live of draining) {
-            const id = live.instance.instanceId;
-            const secrets = builtEntries.get(id)?.secrets ?? failedSecrets.get(id);
-            if (!secrets || Equal.equals(live.secrets, secrets)) continue;
+            if (!secretsRotated(live)) continue;
             draining.delete(live);
-            supersededSet.delete(live);
             live.markRetired();
             retiredList.push(live);
           }
           return [
-            { supersededEntries: [...supersededSet], retiredEntries: retiredList },
+            { supersededEntries: supersededList, retiredEntries: retiredList },
             builtEntries,
           ] as const;
         });
+        yield* Ref.set(state.unavailable, builtUnavailable);
+        yield* Ref.set(state.secretsUnreadable, builtSecretsUnreadable);
         for (const live of retiredEntries) yield* live.notifyRetired;
         for (const live of supersededEntries) yield* live.notifySuperseded;
         yield* closeScopes(retiredEntries.map((live) => live.scope));
+        if (entriesChanged || unavailableChanged) {
+          yield* PubSub.publish(state.changes, undefined);
+        }
       }).pipe(Effect.uninterruptible);
-      yield* Ref.set(state.unavailable, builtUnavailable);
-      yield* Ref.set(state.secretsUnreadable, builtSecretsUnreadable);
-
-      if (entriesChanged || unavailableChanged) {
-        yield* PubSub.publish(state.changes, undefined);
-      }
     });
 };
 

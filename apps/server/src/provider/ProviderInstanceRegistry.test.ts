@@ -415,6 +415,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
           const retiredState = yield* Fiber.join(ended);
           expect(retiredState.current).toBeUndefined();
           expect(retiredState.isRetired).toBe(true);
+          expect(yield* first.isSuperseded!).toBe(false);
           expect(supersededSeen.pollUnsafe()).toBeUndefined();
           return;
         }
@@ -437,7 +438,8 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         yield* mutator.reconcile({ [instanceId]: { ...next, usageAccess: "allowed" } });
       } else yield* Fiber.interrupt(b);
       const retiredState = yield* Fiber.join(ended);
-      expect(retiredState.current?.orchestrationAdapter).not.toBe(first);
+      if (reason === "removal") expect(retiredState.current).toBeUndefined();
+      else expect(retiredState.current?.orchestrationAdapter).not.toBe(first);
       expect(retiredState.isRetired).toBe(true);
     }).pipe(Effect.provide(layerTest)),
   );
@@ -548,12 +550,72 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         expect(yield* second.isRetired!).toBe(true);
         expect(secondClosed).toBe(true);
         const stateAtRetire = yield* Fiber.join(retiredSecond);
+        expect(stateAtRetire.current).toBeUndefined();
         expect(stateAtRetire.firstRetired).toBe(true);
         expect(stateAtRetire.secondRetired).toBe(true);
         expect(yield* registry.getInstance(instanceId)).toBeUndefined();
         yield* PubSub.take(changes);
         yield* Fiber.interrupt(holdFirst);
         yield* Fiber.interrupt(holdSecond);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "commits unavailable snapshots and publishes changes when reconcile is interrupted during scope close",
+    () =>
+      Effect.gen(function* () {
+        const instanceId = ProviderInstanceId.make("codex-interrupt-close");
+        const closeStarted = yield* Deferred.make<void>();
+        const releaseClose = yield* Deferred.make<void>();
+        let failCreate = false;
+        const driver: AnyProviderDriver<CodexDriverEnv> = {
+          ...CodexDriver,
+          create: (input) =>
+            failCreate
+              ? Effect.fail(
+                  new ProviderDriverError({
+                    driver: CodexDriver.driverKind,
+                    instanceId,
+                    detail: "replacement failed",
+                  }),
+                )
+              : Effect.gen(function* () {
+                  yield* Effect.addFinalizer(() =>
+                    Deferred.succeed(closeStarted, undefined).pipe(
+                      Effect.andThen(Deferred.await(releaseClose)),
+                    ),
+                  );
+                  return yield* CodexDriver.create(input);
+                }),
+        };
+        const base = {
+          driver: driver.driverKind,
+          enabled: false,
+          config: makeCodexConfig({ customModels: ["v1"] }),
+        };
+        const { registry, mutator } = yield* makeProviderInstanceRegistry({
+          drivers: [driver],
+          configMap: { [instanceId]: base },
+        });
+        const changes = yield* registry.subscribeChanges;
+        failCreate = true;
+        const reconcileFiber = yield* mutator
+          .reconcile({
+            [instanceId]: { ...base, config: makeCodexConfig({ customModels: ["v2"] }) },
+          })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.await(closeStarted);
+        // Unavailable snapshots are already committed while scope finalizers are still closing.
+        expect(yield* registry.getInstance(instanceId)).toBeUndefined();
+        expect((yield* registry.listUnavailable).map((item) => item.instanceId)).toEqual([
+          instanceId,
+        ]);
+        const interruptFiber = yield* Fiber.interrupt(reconcileFiber).pipe(
+          Effect.forkChild({ startImmediately: true }),
+        );
+        yield* Deferred.succeed(releaseClose, undefined);
+        yield* Fiber.join(interruptFiber);
+        yield* PubSub.take(changes);
       }).pipe(Effect.provide(layerTest)),
   );
 

@@ -1243,19 +1243,17 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
               continue;
             }
 
-            const nextClaimableAt = yield* worker
-              .nextClaimableAt({
-                lane,
-                delegateFilter: yield* delegateFilter(config.hardCap - inFlight),
-              })
-              .pipe(
-                Effect.catchCause((cause) =>
-                  Effect.logWarning(
-                    "Failed to read the next orchestration effect deadline",
-                    cause,
-                  ).pipe(Effect.as(Option.none<DateTime.Utc>())),
-                ),
-              );
+            const nextClaimableAt = yield* Effect.gen(function* () {
+              const filter = yield* delegateFilter(config.hardCap - inFlight);
+              return yield* worker.nextClaimableAt({ lane, delegateFilter: filter });
+            }).pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning(
+                  "Failed to read the next orchestration effect deadline",
+                  cause,
+                ).pipe(Effect.as(Option.none<DateTime.Utc>())),
+              ),
+            );
             const now = DateTime.toEpochMillis(yield* DateTime.now);
             const sleepMs = Option.match(nextClaimableAt, {
               onNone: () => livenessPollIntervalMs,
