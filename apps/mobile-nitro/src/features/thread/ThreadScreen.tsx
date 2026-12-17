@@ -403,12 +403,23 @@ export type ThreadInspectorPreviewProps = DetailRoutes["Thread"] & {
   readonly onBackToAgents?: () => void;
 };
 
+function useShownAfterDelay(active: boolean) {
+  const [shown, setShown] = useState(false);
+  if (!active && shown) setShown(false);
+  useEffect(() => {
+    if (!active) return;
+    const timer = setTimeout(() => setShown(true), SYNCING_SHOW_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [active]);
+  return active && shown;
+}
+
 /**
- * apps/mobile's thread sync status: cached messages are checking in while the environment is
- * connected, shown once that has lasted `SYNCING_SHOW_DELAY_MS`. A thread that reads live can
- * still be behind while its socket has not answered since the app came back.
+ * apps/mobile's thread sync status, each part shown once it lasts `SYNCING_SHOW_DELAY_MS`.
+ * `syncingMessages`: cached messages are checking in on a connected host. `runUnconfirmed`: the
+ * host has not confirmed the cached thread, connected or not, so its working run may have ended.
  */
-function useSyncingMessages(threadRef: ScopedThreadRef, hasDetail: boolean) {
+function useThreadSyncStatus(threadRef: ScopedThreadRef, hasDetail: boolean) {
   const { environmentId, threadId } = threadRef;
   // A stream error keeps `cached` but shows as an error, so it never reads as syncing.
   const status = useAtomValue(threadStateAtom(environmentId, threadId), (result) => {
@@ -418,18 +429,15 @@ function useSyncingMessages(threadRef: ScopedThreadRef, hasDetail: boolean) {
   const unconfirmed = useAtomValue(unconfirmedEnvironmentAtom(environmentId));
   const connected =
     useAtomValue(environmentPresentations.connectionPhaseAtom(environmentId)) === "connected";
-  const checkingIn =
+  const syncingMessages = useShownAfterDelay(
     hasDetail &&
-    connected &&
-    (status === "cached" || status === "synchronizing" || (unconfirmed && status === "live"));
-  const [shown, setShown] = useState(false);
-  if (!checkingIn && shown) setShown(false);
-  useEffect(() => {
-    if (!checkingIn) return;
-    const timer = setTimeout(() => setShown(true), SYNCING_SHOW_DELAY_MS);
-    return () => clearTimeout(timer);
-  }, [checkingIn]);
-  return checkingIn && shown;
+      connected &&
+      (status === "cached" || status === "synchronizing" || (unconfirmed && status === "live")),
+  );
+  const runUnconfirmed = useShownAfterDelay(
+    hasDetail && (!connected || status !== "live" || unconfirmed),
+  );
+  return { syncingMessages, runUnconfirmed };
 }
 
 export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspectorPreviewProps }) {
@@ -456,7 +464,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   useAtomMount(threadStreamHaptics(threadRef));
 
   const thread = useAtomValue(environmentThreadDetails.quietThreadAtom(threadRef));
-  const syncingMessages = useSyncingMessages(threadRef, thread !== null);
+  const { syncingMessages, runUnconfirmed } = useThreadSyncStatus(threadRef, thread !== null);
   const shell = useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef));
   const titleMenu = useThreadTitleMenu(environmentId, inspectorPreview ? null : shell);
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
@@ -1214,7 +1222,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     userInput === null ? (requests?.approvals ?? NO_APPROVALS) : NO_APPROVALS;
   const composerRun = useMemo(
     () => ({
-      controls: runControls,
+      controls: runUnconfirmed ? { ...runControls, interruptibleRunId: null } : runControls,
       userInput: approval === null ? userInput : null,
       approvals: composerApprovals,
       promptSuggestion: approval === null && userInput === null ? promptSuggestion : null,
@@ -1226,6 +1234,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       composerApprovals,
       promptSuggestion,
       runControls,
+      runUnconfirmed,
       stableResume,
       stableStop,
       userInput,
@@ -1376,7 +1385,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           syncingMessages={syncingMessages}
           latestRun={latestRun}
           runlessWorkStartedAt={runlessWorkStartedAt}
-          activeWorkStartedAt={activeWorkStartedAt}
+          activeWorkStartedAt={runUnconfirmed ? null : activeWorkStartedAt}
           hasSubagents={hasSubagents}
           cwd={cwd}
           canQuoteBase={hasComposer && canOperate}

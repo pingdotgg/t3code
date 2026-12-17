@@ -1520,6 +1520,10 @@ function ThreadRouteContent(
     delayedSyncLabel !== null &&
     contentPresentation.kind === "ready" &&
     !syncError;
+  // The cached run may have ended since this host last answered, so it must not read as live.
+  const runUnconfirmed =
+    creationState === null &&
+    (threadStatusLabel !== null || (routeConnectionState !== "connected" && !connectionRetrying));
   const sideChats = useSideChats(selectedThreadDetailRef);
   const pendingSideChats = sideChats.filter(resolveThreadRequest);
   const tasks = selectedThread?.pendingBackgroundTasks ?? [];
@@ -1663,7 +1667,8 @@ function ThreadRouteContent(
         activityRun={composer.selectedThreadActivityRun}
         activeWorkStartedAt={
           creationState?.kind === "preparing" ||
-          (worktreeSetup !== null && setupTurnStartedAt === null)
+          (worktreeSetup !== null && setupTurnStartedAt === null) ||
+          runUnconfirmed
             ? null
             : composer.activeWorkStartedAt
         }
@@ -1693,7 +1698,7 @@ function ThreadRouteContent(
         connectionStateLabel={routeConnectionState}
         historyControls={historyControls}
         activeThreadBusy={composer.activeThreadBusy}
-        canStopThread={stopTarget !== null}
+        canStopThread={stopTarget !== null && !runUnconfirmed}
         queuedRunEdit={composer.queuedRunEdit}
         composerDraftKey={composer.composerDraftKey}
         followUpBehavior={composer.followUpBehavior}
