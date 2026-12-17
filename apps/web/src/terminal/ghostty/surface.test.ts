@@ -566,7 +566,13 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(matches).toHaveLength(2);
     surface.revealMatch(matches[0]!, "error");
     expect(surface.findMatches("error")).toEqual(matches);
+    expect(surface.findMatches("build error")).toEqual([{ row: 0, index: 0 }]);
+    expect(surface.getSelection()).toBe("error");
+    expect(surface.findMatches("not present")).toHaveLength(0);
     expect(scan).toHaveBeenCalledTimes(1);
+    surface.clearFindCache();
+    expect(surface.findMatches("build")).toHaveLength(1);
+    expect(scan).toHaveBeenCalledTimes(2);
     surface.write("\r\nerror");
     expect(surface.findMatches("error")).toHaveLength(3);
     surface.resetAndWrite("12345678error");
