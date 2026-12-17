@@ -5,6 +5,10 @@
   "exports": {
     "./directoryEntries": "./src/directoryEntries.ts",
     "./read-aloud": "./src/readAloud.ts",
+    "./graphifyContext": {
+      "types": "./src/graphifyContext.ts",
+      "import": "./src/graphifyContext.ts"
+    },
     "./formatBytes": {
       "types": "./src/formatBytes.ts",
       "import": "./src/formatBytes.ts"

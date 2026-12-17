@@ -4,6 +4,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { formatGraphContext } from "@t3tools/shared/graphifyContext";
 import { useGT } from "gt-react";
 import { useState } from "react";
 
@@ -11,7 +12,6 @@ import { projectEnvironment } from "~/state/projects";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { cn } from "~/lib/utils";
 import { toastManager } from "../ui/toast";
-import { formatGraphContext } from "./graphifyContext";
 
 export function ComposerGraphifyButton({
   environmentId,
