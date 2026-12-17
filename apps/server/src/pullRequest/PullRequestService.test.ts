@@ -7346,6 +7346,114 @@ it.effect(
     }),
 );
 
+it.effect(
+  "reuses resolved cross-project routes across operations in withSharedProjectReads and re-routes after invalidation or topology change",
+  () =>
+    Effect.gen(function* () {
+      const workspaceProjects: Array<OrchestrationProjectShell> = [
+        project({ id: "p1", title: "notes", workspaceRoot: "/a" }),
+        project({ id: "p2", title: "web", workspaceRoot: "/b", repository: "acme/web" }),
+        project({ id: "p3", title: "other", workspaceRoot: "/c", repository: "acme/other" }),
+      ];
+      let projectReads = 0;
+      let listShellsCalls = 0;
+      const summaryCwds: Array<string> = [];
+      const githubProvider = fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+        getChangeRequest: ({ cwd }) =>
+          Effect.sync(() => {
+            summaryCwds.push(cwd);
+            return hostedChangeRequest("Body");
+          }),
+      });
+      const { service, setProjectIdentity, bumpProjectTopology } =
+        yield* makePullRequestServiceHarness({
+          projects: workspaceProjects,
+          providers: [{ ...githubProvider, batchesReads: true }],
+          onProjectRead: () => {
+            projectReads += 1;
+          },
+          onListShells: () => {
+            listShellsCalls += 1;
+          },
+        });
+
+      const ref = {
+        projectId: "p1" as ProjectId,
+        host: "github.com",
+        repository: "acme/web",
+        number: 1,
+      };
+
+      // Cold scan and 15-minute expiry re-scan each resolve p2 once (getShell(p1) + listShells)
+      // and reuse the resolved route for summary without a redundant getShell(p2).
+      yield* service.withSharedProjectReads(
+        Effect.gen(function* () {
+          assert.isTrue(yield* service.batchesReads(ref));
+          assert.strictEqual(projectReads, 2);
+          assert.strictEqual(listShellsCalls, 1);
+
+          const summary = yield* service.summary(ref, { bypassCache: true });
+          assert.strictEqual(summary.number, 1);
+          assert.strictEqual(projectReads, 2);
+          assert.strictEqual(listShellsCalls, 1);
+          assert.deepStrictEqual(summaryCwds, ["/b"]);
+        }),
+      );
+
+      yield* TestClock.adjust("16 minutes");
+      yield* service.withSharedProjectReads(
+        Effect.gen(function* () {
+          assert.isTrue(yield* service.batchesReads(ref));
+          assert.strictEqual(projectReads, 4);
+          assert.strictEqual(listShellsCalls, 2);
+
+          const summary = yield* service.summary(ref, { bypassCache: true });
+          assert.strictEqual(summary.number, 1);
+          assert.strictEqual(projectReads, 4);
+          assert.strictEqual(listShellsCalls, 2);
+          assert.deepStrictEqual(summaryCwds, ["/b", "/b"]);
+        }),
+      );
+
+      // Invalidation inside the same shared-reads scope after a cold workspace scan must invalidate
+      // both shared.projects and shared.reads rather than replaying the pre-invalidation scan.
+      yield* TestClock.adjust("16 minutes");
+      yield* service.withSharedProjectReads(
+        Effect.gen(function* () {
+          assert.isTrue(yield* service.batchesReads(ref));
+          assert.strictEqual(listShellsCalls, 3);
+          const readsAfterBatches = projectReads;
+          yield* setProjectIdentity("/b", null);
+          yield* service.invalidate({});
+          const summary = yield* service.summary(ref, { bypassCache: true });
+          assert.strictEqual(summary.number, 1);
+          assert.isAbove(projectReads, readsAfterBatches);
+          assert.strictEqual(listShellsCalls, 4);
+          assert.deepStrictEqual(summaryCwds, ["/b", "/b", "/c"]);
+        }),
+      );
+
+      // A topology bump inside the same shared-reads scope after a cold workspace scan also
+      // invalidates both shared.projects and shared.reads.
+      yield* TestClock.adjust("16 minutes");
+      yield* service.withSharedProjectReads(
+        Effect.gen(function* () {
+          assert.isTrue(yield* service.batchesReads(ref));
+          assert.strictEqual(listShellsCalls, 5);
+          const readsAfterBatches = projectReads;
+          yield* bumpProjectTopology(
+            project({ id: "p4", title: "web-new", workspaceRoot: "/d", repository: "acme/web" }),
+          );
+          const summary = yield* service.summary(ref, { bypassCache: true });
+          assert.strictEqual(summary.number, 1);
+          assert.isAbove(projectReads, readsAfterBatches);
+          assert.strictEqual(listShellsCalls, 6);
+          assert.deepStrictEqual(summaryCwds, ["/b", "/b", "/c", "/d"]);
+        }),
+      );
+    }),
+);
+
 it.effect.each(["github", "meituan"] as const)(
   "caches a cold fallback route for 15 minutes on %s hosts without extending it on hits",
   (providerName) =>

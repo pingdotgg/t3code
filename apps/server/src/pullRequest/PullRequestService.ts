@@ -465,6 +465,7 @@ interface WorkspaceProjects {
 const sharedProjectReads = Context.Reference<{
   open: boolean;
   readonly reads: Map<string, Effect.Effect<WorkspaceProjects, PullRequestError>>;
+  readonly projects: Map<string, Effect.Effect<SupportedProject, PullRequestError>>;
 } | null>("t3/PullRequestService/sharedProjectReads", { defaultValue: () => null });
 
 interface RepositoryBatch {
@@ -1201,36 +1202,80 @@ const make = Effect.gen(function* () {
     ).pipe(Effect.map((resolved) => new Map(resolved)));
   });
 
+  const sharedReadKey = (
+    topology: number,
+    generation: number,
+    filter: Pick<PullRequestListInput, "projectId" | "projectIds" | "host">,
+    workspaceRoot?: string,
+  ) =>
+    JSON.stringify([
+      topology,
+      generation,
+      filter.projectId,
+      filter.projectIds,
+      filter.host,
+      workspaceRoot,
+    ]);
+
   const listWorkspaceProjects = (
     filter: Pick<PullRequestListInput, "projectId" | "projectIds" | "host">,
     workspaceRoot?: string,
   ): Effect.Effect<WorkspaceProjects, PullRequestError> =>
     Effect.flatMap(sharedProjectReads, (shared) => {
       if (shared === null || !shared.open) return readWorkspaceProjects(filter, workspaceRoot);
-      const key = JSON.stringify([filter.projectId, filter.projectIds, filter.host, workspaceRoot]);
-      const existing = shared.reads.get(key);
-      if (existing !== undefined) return existing;
-      return Effect.cached(
-        readWorkspaceProjects(filter, workspaceRoot, { peekEnrichment: true }),
-      ).pipe(
-        Effect.flatMap((read) => {
-          const cached = shared.reads.get(key);
-          if (cached !== undefined) return cached;
-          shared.reads.set(key, read);
-          return read;
-        }),
-      );
+      return Effect.gen(function* () {
+        const topologyBefore = yield* projects.topologyRevision;
+        syncTopologyRevision(topologyBefore);
+        const generationBefore = fallbackRouteGeneration;
+        const key = sharedReadKey(topologyBefore, generationBefore, filter, workspaceRoot);
+        const existing = shared.reads.get(key);
+        if (existing !== undefined) return yield* existing;
+        let cachedRead: Effect.Effect<WorkspaceProjects, PullRequestError> | undefined;
+        const next = yield* Effect.cached(
+          readWorkspaceProjects(filter, workspaceRoot, { peekEnrichment: true }).pipe(
+            Effect.tapCause(() =>
+              Effect.sync(() => {
+                if (cachedRead !== undefined && shared.reads.get(key) === cachedRead) {
+                  shared.reads.delete(key);
+                }
+              }),
+            ),
+            Effect.tap(() =>
+              Effect.flatMap(projects.topologyRevision, (topologyAfter) =>
+                Effect.sync(() => {
+                  syncTopologyRevision(topologyAfter);
+                  if (
+                    !shared.open ||
+                    topologyAfter !== topologyBefore ||
+                    fallbackRouteGeneration !== generationBefore
+                  ) {
+                    if (cachedRead !== undefined && shared.reads.get(key) === cachedRead) {
+                      shared.reads.delete(key);
+                    }
+                  }
+                }),
+              ),
+            ),
+          ),
+        );
+        const concurrent = shared.reads.get(key);
+        if (concurrent !== undefined) return yield* concurrent;
+        cachedRead = next;
+        shared.reads.set(key, next);
+        return yield* next;
+      });
     });
 
   const withSharedProjectReads = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     Effect.suspend(() => {
-      const shared = { open: true, reads: new Map() };
+      const shared = { open: true, reads: new Map(), projects: new Map() };
       return effect.pipe(
         Effect.provideService(sharedProjectReads, shared),
         Effect.ensuring(
           Effect.sync(() => {
             shared.open = false;
             shared.reads.clear();
+            shared.projects.clear();
           }),
         ),
       );
@@ -1581,7 +1626,9 @@ const make = Effect.gen(function* () {
   });
 
   // Azure derives organization from the checkout; require the matching repository.
-  const requireProject = (ref: CheckoutRef): Effect.Effect<SupportedProject, PullRequestError> =>
+  const resolveRequiredProject = (
+    ref: CheckoutRef,
+  ): Effect.Effect<SupportedProject, PullRequestError> =>
     Effect.flatMap(projects.topologyRevision, (topologyAtStart) => {
       syncTopologyRevision(topologyAtStart);
       return listWorkspaceProjects({ projectId: ref.projectId }, ref[checkoutRoot]).pipe(
@@ -1811,15 +1858,15 @@ const make = Effect.gen(function* () {
                     ? projects.getShell(ref.projectId, ref[checkoutRoot], "peek")
                     : projects.getShell(ref.projectId, ref[checkoutRoot])
                 ).pipe(
-                    Effect.mapError(
-                      (cause) =>
-                        new PullRequestOperationError({
-                          operation: "resolveRepository",
-                          detail: "The selected project could not be read.",
-                          cause,
-                        }),
-                    ),
-                  );
+                  Effect.mapError(
+                    (cause) =>
+                      new PullRequestOperationError({
+                        operation: "resolveRepository",
+                        detail: "The selected project could not be read.",
+                        cause,
+                      }),
+                  ),
+                );
                 if (Option.isSome(selectedProject)) {
                   return {
                     cursorKey: listCursorKey(publicHost.kind, `https://${host}`, repository),
@@ -1875,22 +1922,90 @@ const make = Effect.gen(function* () {
       );
     });
 
+  const sharedProjectKey = (targetRef: CheckoutRef, topology: number, generation: number) =>
+    JSON.stringify([
+      topology,
+      generation,
+      targetRef.projectId,
+      targetRef.host?.trim().toLowerCase() ?? null,
+      targetRef.repository.trim(),
+      targetRef.target?.provider ?? null,
+      targetRef.target?.origin ?? null,
+      targetRef[checkoutRoot] ?? null,
+    ]);
+
+  const toCanonicalCheckoutRef = <I extends CheckoutRef>(
+    input: I,
+    project: SupportedProject,
+  ): I => ({
+    ...input,
+    projectId: project.project.id,
+    host: project.host,
+    target: project.inferredOrigin ? undefined : { provider: project.kind, origin: project.origin },
+    repository: project.repository,
+    ...(input[checkoutRoot] === undefined ? {} : { [checkoutRoot]: project.project.workspaceRoot }),
+  });
+
+  const requireProject = (ref: CheckoutRef): Effect.Effect<SupportedProject, PullRequestError> =>
+    Effect.flatMap(sharedProjectReads, (shared) => {
+      if (shared === null || !shared.open) return resolveRequiredProject(ref);
+      return Effect.gen(function* () {
+        const topologyBefore = yield* projects.topologyRevision;
+        syncTopologyRevision(topologyBefore);
+        const generationBefore = fallbackRouteGeneration;
+        const key = sharedProjectKey(ref, topologyBefore, generationBefore);
+        const existing = shared.projects.get(key);
+        if (existing !== undefined) return yield* existing;
+        let cachedEffect: Effect.Effect<SupportedProject, PullRequestError> | undefined;
+        const next = yield* Effect.cached(
+          resolveRequiredProject(ref).pipe(
+            Effect.tapCause(() =>
+              Effect.sync(() => {
+                if (cachedEffect !== undefined && shared.projects.get(key) === cachedEffect) {
+                  shared.projects.delete(key);
+                }
+              }),
+            ),
+            Effect.tap((resolved) =>
+              Effect.flatMap(projects.topologyRevision, (topologyAfter) =>
+                Effect.sync(() => {
+                  syncTopologyRevision(topologyAfter);
+                  if (
+                    !shared.open ||
+                    topologyAfter !== topologyBefore ||
+                    fallbackRouteGeneration !== generationBefore
+                  ) {
+                    if (cachedEffect !== undefined && shared.projects.get(key) === cachedEffect) {
+                      shared.projects.delete(key);
+                    }
+                    return;
+                  }
+                  const canonicalKey = sharedProjectKey(
+                    toCanonicalCheckoutRef(ref, resolved),
+                    topologyAfter,
+                    generationBefore,
+                  );
+                  if (canonicalKey !== key && !shared.projects.has(canonicalKey)) {
+                    shared.projects.set(canonicalKey, Effect.succeed(resolved));
+                  }
+                }),
+              ),
+            ),
+          ),
+        );
+        const concurrent = shared.projects.get(key);
+        if (concurrent !== undefined) return yield* concurrent;
+        cachedEffect = next;
+        shared.projects.set(key, next);
+        return yield* next;
+      });
+    });
+
   const resolveCanonicalRef = Effect.fn("PullRequestService.canonicalRef", {
     attributes: routineSpan,
   })(function* <I extends CheckoutRef>(input: I) {
     const project = yield* requireProject(input);
-    const ref = {
-      ...input,
-      projectId: project.project.id,
-      host: project.host,
-      target: project.inferredOrigin
-        ? undefined
-        : { provider: project.kind, origin: project.origin },
-      repository: project.repository,
-      ...(input[checkoutRoot] === undefined
-        ? {}
-        : { [checkoutRoot]: project.project.workspaceRoot }),
-    };
+    const ref = toCanonicalCheckoutRef(input, project);
     return { project, ref };
   });
 
