@@ -137,6 +137,9 @@ export const loopbackUrlHostForAddress = (address: NetAddress.InetAddress): stri
 const normalizeHost = (host: string): string =>
   host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
 
+const isLinkLocalAddress = (address: string): boolean =>
+  address.startsWith("169.254.") || /^fe[89ab][\da-f]:/iu.test(address);
+
 const isIpv4Family = (family: string | number): boolean => family === "IPv4" || family === 4;
 
 const isIpv6Family = (family: string | number): boolean => family === "IPv6" || family === 6;
@@ -172,7 +175,13 @@ const resolveHeadlessConnectionHost = (
     .flatMap(([name, entries]) =>
       privateNetworkOnly && isVirtualInterface(name, platform) ? [] : (entries ?? []),
     );
-  const eligibleIpv4Entries = interfaceEntries.filter(
+  // Link-local addresses do not route off the link, and a browser cannot open an fe80 URL without
+  // its zone; use one only when nothing else is external.
+  const routableEntries = interfaceEntries.filter(
+    (entry) => !entry.internal && !isLinkLocalAddress(entry.address),
+  );
+  const candidateEntries = routableEntries.length > 0 ? routableEntries : interfaceEntries;
+  const eligibleIpv4Entries = candidateEntries.filter(
     (entry) =>
       !entry.internal &&
       isIpv4Family(entry.family) &&
@@ -199,7 +208,7 @@ const resolveHeadlessConnectionHost = (
     return loopbackAddressFor(host);
   }
 
-  const externalIpv6 = interfaceEntries.find(
+  const externalIpv6 = candidateEntries.find(
     (entry) => !entry.internal && isIpv6Family(entry.family),
   );
   return externalIpv6 ? normalizeHost(externalIpv6.address) : loopbackAddressFor(host);
