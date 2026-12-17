@@ -87,7 +87,7 @@ export function ConnectDeviceApprovalSettings({
                     </span>
                   </T>
                 </p>
-                <p className="text-xs text-muted-foreground">
+                <p className="text-xs text-muted-foreground wrap-anywhere">
                   <T>
                     <Var>{describeConnectDeviceClient(connectRequest, resolve)}</Var>. Approve only
                     if the device in front of you shows this code.
@@ -137,10 +137,10 @@ export function ConnectDeviceApprovalSettings({
           <div key={device.proofKeyThumbprint} className={ITEM_ROW_CLASSNAME}>
             <div className={ITEM_ROW_INNER_CLASSNAME}>
               <div className="min-w-0 flex-1 space-y-1">
-                <p className="text-sm font-medium text-foreground">
+                <p className="text-sm font-medium text-foreground wrap-anywhere">
                   {describeConnectDeviceClient(device, resolve)}
                 </p>
-                <p className="text-xs text-muted-foreground">
+                <p className="text-xs text-muted-foreground wrap-anywhere">
                   <span className="font-mono tabular-nums">{device.verificationCode}</span>
                   <span aria-hidden> · </span>
                   <T>
