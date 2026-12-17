@@ -539,6 +539,25 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
     }),
   );
 
+  it.effect("reports a tracked folder replaced by a regular file as missing", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tmp = yield* makeTempDir;
+      const workspaceRoot = path.join(tmp, "app");
+      const manuals = { name: "manuals", path: path.join(tmp, "manuals") };
+      yield* fileSystem.makeDirectory(workspaceRoot, { recursive: true });
+      yield* fileSystem.writeFileString(manuals.path, "User manual");
+
+      yield* Effect.gen(function* () {
+        const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
+        assert.deepEqual(yield* workspaceFolders.list({ projectId }), {
+          folders: [{ ...manuals, state: "missing" }],
+        });
+      }).pipe(Effect.provide(layerFor({ workspaceRoot, trackedFolders: [manuals] })));
+    }),
+  );
+
   it.effect("gives a task folder thread its worktrees, never the checkouts they came from", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
