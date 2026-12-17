@@ -4412,18 +4412,35 @@ function jsonStringifyForTool(value: unknown): string {
 }
 
 const CLAUDE_STREAMED_TOOL_FIELD_PATTERN =
-  /(?:[{,]\s*)"(file_path|notebook_path|path|filename|fileName|command|cmd|script|pattern|glob|query|url)"\s*:\s*"((?:[^"\\]|\\.)*)"/u;
+  /(?:[{,]\s*)"(file_path|notebook_path|path|filename|fileName|command|cmd|script|pattern|glob|query|url)"\s*:\s*"((?:[^"\\]|\\.)*)"/gu;
 const CLAUDE_STREAMED_TOOL_JSON_SCAN_LIMIT = 2048;
 
-function extractStreamedClaudeToolField(partialJson: string): Record<string, string> | null {
-  const match = CLAUDE_STREAMED_TOOL_FIELD_PATTERN.exec(partialJson);
-  if (match === null) return null;
-  try {
-    const value = JSON.parse(`"${match[2]}"`);
-    return typeof value === "string" && value.trim().length > 0 ? { [match[1]!]: value } : null;
-  } catch {
-    return null;
+function isTopLevelJsonOffset(source: string, offset: number): boolean {
+  let depth = 0;
+  let inString = false;
+  for (let i = 0; i <= offset; i += 1) {
+    const ch = source[i];
+    if (inString) {
+      if (ch === "\\") i += 1;
+      else if (ch === '"') inString = false;
+    } else if (ch === '"') inString = true;
+    else if (ch === "{" || ch === "[") depth += 1;
+    else if (ch === "}" || ch === "]") depth -= 1;
   }
+  return !inString && depth === 1;
+}
+
+function extractStreamedClaudeToolField(partialJson: string): Record<string, string> | null {
+  for (const match of partialJson.matchAll(CLAUDE_STREAMED_TOOL_FIELD_PATTERN)) {
+    if (!isTopLevelJsonOffset(partialJson, match.index)) continue;
+    try {
+      const value = JSON.parse(`"${match[2]}"`);
+      if (typeof value === "string" && value.trim().length > 0) return { [match[1]!]: value };
+    } catch {
+      // Incomplete escape; wait for the full assistant frame.
+    }
+  }
+  return null;
 }
 
 function commandInputFromClaudeTool(

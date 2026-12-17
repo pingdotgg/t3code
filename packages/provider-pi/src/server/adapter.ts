@@ -1464,20 +1464,35 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         });
 
       const PI_STREAMED_TOOL_FIELD_PATTERN =
-        /(?:[{,]\s*)"(path|file_path|command|pattern|query|url)"\s*:\s*"((?:[^"\\]|\\.)*)"/u;
+        /(?:[{,]\s*)"(path|file_path|command|pattern|query|url)"\s*:\s*"((?:[^"\\]|\\.)*)"/gu;
       const PI_STREAMED_TOOL_JSON_SCAN_LIMIT = 2048;
 
-      const extractPiStreamedToolField = (partialJson: string): Record<string, string> | null => {
-        const match = PI_STREAMED_TOOL_FIELD_PATTERN.exec(partialJson);
-        if (match === null) return null;
-        try {
-          const value = JSON.parse(`"${match[2]}"`);
-          return typeof value === "string" && value.trim().length > 0
-            ? { [match[1]!]: value }
-            : null;
-        } catch {
-          return null;
+      const isTopLevelJsonOffset = (source: string, offset: number): boolean => {
+        let depth = 0;
+        let inString = false;
+        for (let i = 0; i <= offset; i += 1) {
+          const ch = source[i];
+          if (inString) {
+            if (ch === "\\") i += 1;
+            else if (ch === '"') inString = false;
+          } else if (ch === '"') inString = true;
+          else if (ch === "{" || ch === "[") depth += 1;
+          else if (ch === "}" || ch === "]") depth -= 1;
         }
+        return !inString && depth === 1;
+      };
+
+      const extractPiStreamedToolField = (partialJson: string): Record<string, string> | null => {
+        for (const match of partialJson.matchAll(PI_STREAMED_TOOL_FIELD_PATTERN)) {
+          if (!isTopLevelJsonOffset(partialJson, match.index)) continue;
+          try {
+            const value = JSON.parse(`"${match[2]}"`);
+            if (typeof value === "string" && value.trim().length > 0) return { [match[1]!]: value };
+          } catch {
+            // Incomplete escape; wait for tool_execution_start.
+          }
+        }
+        return null;
       };
 
       const emitToolItem = Effect.fnUntraced(function* (
@@ -1558,10 +1573,18 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         if (toolName === "edit" || toolName === "write") {
           // Pi strips one leading @ before opening the file but echoes it in both patch headers.
           const rawPath = recordString(args, "path") ?? recordString(args, "file_path");
-          const fileName = rawPath?.replace(/^@/, "");
-          if (fileName?.trim()) {
+          const strippedPath = rawPath?.replace(/^@/, "");
+          const fileName = strippedPath?.trim()
+            ? strippedPath
+            : phase === "stream"
+              ? "file"
+              : undefined;
+          if (fileName) {
             const patch = recordString(recordField(resultRecord, "details"), "patch");
-            const header = rawPath !== fileName ? `--- ${rawPath}\n+++ ${rawPath}\n` : undefined;
+            const header =
+              rawPath !== undefined && rawPath !== fileName
+                ? `--- ${rawPath}\n+++ ${rawPath}\n`
+                : undefined;
             const diffStr =
               header && patch?.startsWith(header)
                 ? `--- ${fileName}\n+++ ${fileName}\n${patch.slice(header.length)}`

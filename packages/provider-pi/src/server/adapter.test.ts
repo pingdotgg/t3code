@@ -3573,8 +3573,9 @@ describe("PiAdapter", () => {
       yield* fake.emit(
         update({ type: "toolcall_start", contentIndex: 0, id: "pi-edit-1", toolName: "edit" }),
       );
-      const started = yield* awaitItem(harness, "dynamic_tool");
+      const started = yield* awaitItem(harness, "file_change");
       assert.equal(started.status, "running");
+      assert.equal(started.fileName, "file");
 
       const afterStart = afterEvents(harness);
       yield* fake.emitAll(
