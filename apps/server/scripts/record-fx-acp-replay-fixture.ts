@@ -1,5 +1,5 @@
 /**
- * Records an fx ACP replay transcript through the real orchestrator and FxAdapterV2.
+ * Records an fx ACP replay transcript through the real orchestrator and FxAdapter.
  * Run from apps/server with fx on PATH (or T3_FX_BIN), signed in under HOME:
  *   node scripts/record-fx-acp-replay-fixture.ts --scenario simple
  * fx 0.0.14+ saves each recorded mode as the default in ~/.fx/settings.json; restore it after.
@@ -8,7 +8,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ProviderInstanceId, type ProviderReplayEntry } from "@t3tools/contracts";
 import { FxSettings } from "@t3tools/provider-fx/settings";
-import { FX_DRIVER_KIND, makeFxAcpRuntime, makeFxAdapterV2 } from "@t3tools/provider-fx/testing";
+import { FX_DRIVER_KIND, makeFxAcpRuntime, makeFxAdapter } from "@t3tools/provider-fx/testing";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
 import * as Clock from "effect/Clock";
@@ -379,7 +379,7 @@ const recordScenario = Effect.fn("recordFxScenario")(function* (fixtureName: str
   const layerRegistry = ProviderAdapterRegistry.layerFromAdaptersEffect(
     Effect.gen(function* () {
       const environment = yield* HostProcess.Environment;
-      const adapter = yield* makeFxAdapterV2({
+      const adapter = yield* makeFxAdapter({
         instanceId: FX_INSTANCE_ID,
         settings,
         environment,
@@ -399,7 +399,7 @@ const recordScenario = Effect.fn("recordFxScenario")(function* (fixtureName: str
           ...adapter,
           openSession: (input) =>
             adapter.openSession(input).pipe(
-              Effect.map((session): ProviderAdapter.ProviderAdapterV2SessionRuntime => ({
+              Effect.map((session): ProviderAdapter.ProviderAdapterSessionRuntime => ({
                 ...session,
                 startTurn: (turnInput) => onWallClock(session.startTurn(turnInput)),
                 steerTurn: (turnInput) => onWallClock(session.steerTurn(turnInput)),

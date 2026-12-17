@@ -106,6 +106,8 @@ export async function addThreadToNewGroup(input: Thread) {
   if (!canChange([thread])) return;
   const entered = await prompt({
     title: m(msg("New group")),
+    message: m(msg("Threads in a group list together, also across projects and machines.")),
+    placeholder: m(msg("Group name")),
     initialValue: "",
     confirmText: m(msg({ context: "verb, creates a thread group" })`Create`),
   });
@@ -132,12 +134,17 @@ export async function renameThreadGroup(group: ThreadGroup) {
   if (entered === undefined) return;
   const name = threadGroupName(entered);
   if (name === null) return;
-  const targets = threadGroupEditTargets(liveThreads(), group.id).filter(
-    (thread) => thread.group?.name !== name,
-  );
+  const members = threadGroupEditTargets(liveThreads(), group.id);
+  const icon = members.find((thread) => thread.group?.icon)?.group?.icon;
+  const targets = members.filter((thread) => thread.group?.name !== name);
   if (targets.length === 0 || !canChange(targets)) return;
   impactHaptic();
-  await setThreadGroups(targets.map((thread) => ({ thread, group: { id: group.id, name } })));
+  await setThreadGroups(
+    targets.map((thread) => ({
+      thread,
+      group: { id: group.id, name, ...(icon ? { icon } : {}) },
+    })),
+  );
 }
 
 export async function ungroupThreadGroup(group: ThreadGroup) {
