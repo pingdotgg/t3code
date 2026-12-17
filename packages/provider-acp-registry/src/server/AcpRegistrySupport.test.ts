@@ -247,7 +247,10 @@ describe("AcpRegistrySupport", () => {
         cacheDir,
         toolsDir: `${cacheDir}/tools`,
         registryUrl,
-      }).pipe(Effect.provideService(HostProcess.Environment, hostEnvironment));
+      }).pipe(
+        Effect.provideService(HostProcess.Environment, hostEnvironment),
+        Effect.provideService(HostProcess.HomeDirectory, cacheDir),
+      );
       const localSettings = decodeAcpRegistrySettings({
         source: "local",
         commandPath: "dsh",
@@ -272,6 +275,8 @@ describe("AcpRegistrySupport", () => {
           shell: false,
         },
       });
+      const homeSettings = decodeAcpRegistrySettings({ source: "local", commandPath: "~/dsh" });
+      expect((yield* resolver.resolve(homeSettings, "/workspace")).spawn.command).toBe(commandPath);
       expect(requests).toEqual([]);
       expect(yield* fileSystem.exists(`${cacheDir}/tools`)).toBe(false);
     }).pipe(
