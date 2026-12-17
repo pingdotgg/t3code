@@ -1,5 +1,6 @@
 import {
   AuthAccessWriteScope,
+  AuthGrantScope,
   type AuthMcpApprovalDecision,
   type AuthMcpAuthorizationRequest,
   type AuthMcpAuthorizationServerMetadata,
@@ -15,12 +16,13 @@ import {
   AuthOrchestrationReadScope,
   managedCapabilityDenial,
   MCP_PEER_LINK_SOFTWARE_ID,
+  mcpClientGrantedScopes,
   mcpClientScopes,
   parseMcpApprovalCode,
   type RuntimeMode,
 } from "@t3tools/contracts";
 import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
-import { encodeOAuthScope } from "@t3tools/shared/oauthScope";
+import { encodeOAuthScope, parseOAuthScope } from "@t3tools/shared/oauthScope";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -175,7 +177,12 @@ export class McpOAuthPageError extends Schema.TaggedError<McpOAuthPageError>()(
 export class McpOAuthRedirectError extends Schema.TaggedError<McpOAuthRedirectError>()(
   "McpOAuthRedirectError",
   {
-    error: Schema.Literals(["invalid_request", "unsupported_response_type", "invalid_target"]),
+    error: Schema.Literals([
+      "invalid_request",
+      "invalid_scope",
+      "unsupported_response_type",
+      "invalid_target",
+    ]),
     description: Schema.String,
     redirectUri: Schema.String,
     state: Schema.optional(Schema.RedactedFromValue(Schema.String)),
@@ -189,6 +196,8 @@ export interface AuthorizationRequest {
   readonly state: Redacted.Redacted<string> | undefined;
   readonly resource: string;
   readonly issuer: string;
+  /** Scopes the client asked for, or undefined when it sent no `scope`. */
+  readonly requestedScopes: ReadonlyArray<AuthGrantScope> | undefined;
 }
 
 interface PendingCode {
@@ -199,6 +208,7 @@ interface PendingCode {
   readonly codeChallenge: string;
   readonly resource: string;
   readonly access: AuthMcpClientAccess;
+  readonly scopes: ReadonlyArray<AuthGrantScope>;
   readonly approvedAtRevocationCount: number;
   readonly expiresAtMs: number;
 }
@@ -322,6 +332,7 @@ const make = Effect.gen(function* () {
         authorization.client.clientId,
         authorization.redirectUri,
         authorization.codeChallenge,
+        authorization.requestedScopes ?? null,
       ]),
     );
 
@@ -419,6 +430,16 @@ const make = Effect.gen(function* () {
     if (!sameResource(urls, request.resource)) {
       return yield* fail("invalid_target", `This server only issues tokens for ${urls.resource}.`);
     }
+    // Only scopes some access level can grant are recognized; anything else is refused rather
+    // than silently dropped, so a client never believes it holds a scope it was not issued.
+    const grantable = new Set<string>(mcpClientScopes("full-access"));
+    const requested = request.scope === undefined ? undefined : parseOAuthScope(request.scope);
+    if (
+      requested !== undefined &&
+      (requested === null || !requested.every((scope) => grantable.has(scope)))
+    ) {
+      return yield* fail("invalid_scope", `This server only issues ${[...grantable].join(", ")}.`);
+    }
     return {
       client,
       redirectUri,
@@ -426,6 +447,7 @@ const make = Effect.gen(function* () {
       state,
       resource: urls.resource,
       issuer: urls.issuer,
+      requestedScopes: requested?.filter(Schema.is(AuthGrantScope)),
     } satisfies AuthorizationRequest;
   });
 
@@ -450,6 +472,7 @@ const make = Effect.gen(function* () {
   const mintCode = Effect.fn("McpOAuth.mintCode")(function* (
     authorization: AuthorizationRequest,
     access: AuthMcpClientAccess,
+    scopes: ReadonlyArray<AuthGrantScope>,
     approvedAtRevocationCount: number,
   ) {
     const now = yield* Clock.currentTimeMillis;
@@ -464,6 +487,7 @@ const make = Effect.gen(function* () {
         codeChallenge: authorization.codeChallenge,
         resource: authorization.resource,
         access,
+        scopes,
         approvedAtRevocationCount,
         expiresAtMs: now + AUTHORIZATION_CODE_TTL_MS,
       });
@@ -508,14 +532,22 @@ const make = Effect.gen(function* () {
       if (
         session === undefined ||
         !timingSafeEqualBase64Url(decision.csrfToken, session.csrfToken) ||
-        !mcpClientScopes(decision.access).every((scope) => session.scopes.includes(scope))
+        !mcpClientGrantedScopes(decision.access, input.authorization.requestedScopes).every(
+          (scope) => session.scopes.includes(scope),
+        )
       ) {
         return yield* new McpOAuthPageError({
           description: "Your session cannot approve this request. Enter a pairing code instead.",
         });
       }
     }
-    const code = yield* mintCode(input.authorization, access, approvedAtRevocationCount);
+    const scopes = mcpClientGrantedScopes(access, input.authorization.requestedScopes);
+    if (scopes.length === 0) {
+      return yield* new McpOAuthPageError({
+        description: "This access level grants none of the scopes the app asked for.",
+      });
+    }
+    const code = yield* mintCode(input.authorization, access, scopes, approvedAtRevocationCount);
     yield* Effect.logInfo("Approved an MCP client sign-in.", {
       client: input.authorization.client.name,
       access,
@@ -579,6 +611,7 @@ const make = Effect.gen(function* () {
         .issueMcpClientSession({
           label: pending.clientName,
           access: pending.access,
+          scopes: pending.scopes,
           peerLink: pending.peerLink,
           client: deriveAuthClientMetadata({ request }),
           approvedAtRevocationCount: pending.approvedAtRevocationCount,
@@ -598,7 +631,7 @@ const make = Effect.gen(function* () {
         access_token: issued.token,
         token_type: "Bearer",
         expires_in: Math.max(0, Math.floor((issued.expiresAt.epochMilliseconds - now) / 1000)),
-        scope: encodeOAuthScope(mcpClientScopes(pending.access)),
+        scope: encodeOAuthScope(pending.scopes),
       };
     },
   );

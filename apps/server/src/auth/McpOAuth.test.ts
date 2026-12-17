@@ -762,6 +762,65 @@ it.effect(
     }),
 );
 
+it.effect("grants only the requested scopes the approved access level allows", () =>
+  withRoutes((handler, auth) =>
+    Effect.gen(function* () {
+      const clientId = yield* registeredClientId(handler);
+      const signIn = (scope: string, access: string) =>
+        Effect.gen(function* () {
+          const params = { ...authorizeParams(clientId), scope };
+          const approved = yield* decide(handler, params, {
+            _tag: "pairing-code",
+            access,
+            code: (yield* auth.issuePairingCredential()).credential,
+          });
+          expect(approved.status).toBe(200);
+          const token = yield* handler(
+            at(
+              "/oauth/mcp/token",
+              form({
+                grant_type: "authorization_code",
+                code: new URL(approved.redirectTo!).searchParams.get("code")!,
+                redirect_uri: params.redirect_uri,
+                client_id: clientId,
+                code_verifier: verifier,
+              }),
+            ),
+          ).pipe(Effect.flatMap(json<{ access_token: string; scope: string }>));
+          const client = yield* auth.authenticateMcpClient(
+            HttpServerRequest.fromWeb(
+              at("/mcp", { headers: { authorization: `Bearer ${token.access_token}` } }),
+            ),
+          );
+          return { scope: token.scope, access: client.access };
+        });
+
+      // Full access sets the runtime-mode ceiling; it must not add unrequested scopes.
+      expect(yield* signIn("orchestration:read orchestration:operate", "full-access")).toEqual({
+        scope: "orchestration:read orchestration:operate",
+        access: "full-access",
+      });
+      // Scopes asked for explicitly are still granted when the level allows them.
+      expect(
+        yield* signIn(
+          "orchestration:read orchestration:operate settings:write source-control:write",
+          "full-access",
+        ),
+      ).toEqual({
+        scope: "orchestration:read orchestration:operate settings:write source-control:write",
+        access: "full-access",
+      });
+      // A lower level drops requested scopes it does not allow.
+      expect(
+        yield* signIn(
+          "orchestration:read orchestration:operate settings:write source-control:write",
+          "auto",
+        ),
+      ).toEqual({ scope: "orchestration:read orchestration:operate", access: "auto" });
+    }),
+  ),
+);
+
 it.effect("one-click approves only access the browser session holds the scopes for", () =>
   withRoutes((handler, auth) =>
     Effect.gen(function* () {
@@ -831,6 +890,22 @@ it.effect("one-click approves only access the browser session holds the scopes f
         reader,
       );
       expect(new URL(readOnly.redirectTo!).searchParams.get("code")).toEqual(expect.any(String));
+
+      // A level that grants none of the requested scopes is not one-click approvable:
+      // only Full access can grant settings:write, so lower levels must not be offered.
+      const settingsOnly = { ...params, scope: "settings:write" };
+      const settingsDetails = yield* handler(
+        postJson("/oauth/mcp/approval", settingsOnly, admin),
+      ).pipe(Effect.flatMap(json<{ csrfToken?: string; oneClickAccess?: ReadonlyArray<string> }>));
+      expect(settingsDetails.oneClickAccess).toEqual(["full-access"]);
+      const emptyGrant = yield* decide(
+        handler,
+        settingsOnly,
+        { _tag: "browser-session", access: "read-only", csrfToken: settingsDetails.csrfToken! },
+        admin,
+      );
+      expect(emptyGrant.status).toBe(400);
+      expect(emptyGrant.message).toContain("grants none of the scopes");
 
       // The hosted app approves with the owner's T3 Connect session, which sends no cookie.
       const connect = `Bearer ${(yield* auth.issueSession({ scopes: [...AuthStandardClientScopes] })).token}`;

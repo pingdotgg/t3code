@@ -289,6 +289,19 @@ export const mcpClientScopes = (access: AuthMcpClientAccess): ReadonlyArray<Auth
         ]
       : [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
 
+/**
+ * The scopes a sign-in grants: what the client asked for, capped at what the approved level
+ * allows. The level sets the runtime-mode ceiling; it never adds unrequested scopes. A request
+ * with no `scope` (a peer link, an older client) keeps the level's scopes.
+ */
+export const mcpClientGrantedScopes = (
+  access: AuthMcpClientAccess,
+  requestedScopes: ReadonlyArray<AuthGrantScope> | undefined,
+): ReadonlyArray<AuthGrantScope> =>
+  requestedScopes === undefined
+    ? mcpClientScopes(access)
+    : mcpClientScopes(access).filter((scope) => requestedScopes.includes(scope));
+
 /** The random part of a one-time pairing code: this many characters from this alphabet. */
 export const PAIRING_CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 export const PAIRING_CODE_LENGTH = 12;
@@ -618,6 +631,7 @@ export const AuthMcpAuthorizationRequest = Schema.Struct({
   redirect_uri: Schema.optionalKey(Schema.String),
   code_challenge: Schema.optionalKey(Schema.String),
   code_challenge_method: Schema.optionalKey(Schema.String),
+  scope: Schema.optionalKey(Schema.String),
   state: Schema.optionalKey(Schema.RedactedFromValue(Schema.String)),
   resource: Schema.optionalKey(Schema.String),
 });
