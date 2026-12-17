@@ -835,6 +835,36 @@ describe("Regressions: Steering & Stop Safety", () => {
           "sender thread got no notice that its steer was dropped",
         );
       }),
+      // The notice wakes the sending agent so it can resend.
+      Story.turnStarts(sender, /was not delivered/),
+    );
+  });
+
+  it.effect("tells the sending thread when the provider drops its unread MCP steer at Stop", () => {
+    const sender = Thread.ref("adapter-steer-sender");
+    const target = Thread.ref("adapter-steer-target");
+    return story(
+      Story.when(Thread.create(sender)),
+      Story.runningTurn(target, "busy work"),
+      Story.when(
+        Thread.steer(target, "Review the README", {
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: sender,
+        }),
+      ),
+      Story.call(Provider.steerTurn, { threadId: target }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.steerUpdated(target, { status: "pending" })),
+
+      Story.when(Thread.stop(target)),
+      Story.call(Provider.interruptTurn, { threadId: target }),
+      Story.succeed(Provider.interruptTurn),
+      // Like Pi clearing its queue, the adapter itself reports the steer dropped.
+      Story.emit(Provider.steerUpdated(target, { status: "cancelled" })),
+      Story.emit(Provider.turnCompleted(target)),
+
+      Story.turnStarts(sender, /Review the README/),
     );
   });
 
