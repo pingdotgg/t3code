@@ -264,6 +264,12 @@ describe("pull request body segmentation", () => {
         { ...live, url: "https://example.org/new.mp4" },
       ]);
     }
+    // A comment that ends with its list item, without a closer, hides nothing after the item.
+    const item = "- <!--\n  <video controls></video>";
+    expect(split(`${item}\n\n${old}`)).toEqual([
+      { id: "markdown:0", kind: "markdown", text: item, sourceOffset: 0 },
+      live,
+    ]);
     // A code span, an escape, a closed comment or a heading that ends the paragraph: no comment.
     for (const [prose, after] of [
       ["Preview `<!--`", "-->"],

@@ -632,7 +632,6 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
       (commentParseBounded ??= declarationScanFits(body)) &&
       (commentLine ??= markdownFlowLineLookup(body))(index + 1) === "comment"
     ) {
-      openComment = !line.includes("-->");
       markdown.push(line);
       continue;
     }
