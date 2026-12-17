@@ -2157,6 +2157,44 @@ describe("MessagesTimeline thread find", () => {
     });
     expect(scroller.scrollTop).toBeGreaterThan(0);
   });
+  it("clears minimap strips that scroll out of view", async () => {
+    setup();
+    const replies = Array.from({ length: 16 }, (_, index) =>
+      message(
+        `Turn ${index + 1}\n\n${"body line\n\n".repeat(4)}`,
+        { role: index % 2 === 0 ? "user" : "assistant" },
+        `strip-scroll-${index}`,
+      ),
+    );
+    await using screen = await renderElement(
+      <div style={{ height: 480, width: 720 }}>
+        <MessagesTimeline
+          {...baseProps()}
+          routeThreadKey="environment-local:thread-strip-scroll"
+          timelineEntries={replies}
+        />
+      </div>,
+    );
+    const strips = () =>
+      Array.from(screen.container.querySelectorAll<HTMLElement>("[data-minimap-strip]"));
+    const scroller = await vi.waitFor(() => {
+      const node = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll");
+      expect(node).not.toBeNull();
+      expect(node!.scrollTop).toBeGreaterThan(200);
+      expect(strips().at(-1)?.dataset.inView).toBe("true");
+      expect(strips()[0]?.dataset.inView).toBe("false");
+      return node!;
+    });
+
+    await act(() => {
+      scroller.scrollTop = 0;
+      scroller.dispatchEvent(new Event("scroll"));
+    });
+    await vi.waitFor(() => {
+      expect(strips()[0]?.dataset.inView).toBe("true");
+      expect(strips().at(-1)?.dataset.inView).toBe("false");
+    });
+  });
   it("prefetches a detached history gap when scrolling down toward it", async () => {
     setup();
     const entries = Array.from({ length: 16 }, (_, index) =>

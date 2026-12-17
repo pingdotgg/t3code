@@ -1711,8 +1711,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
       viewport?.dispose();
       if (viewportRef.current === viewport) viewportRef.current = null;
       setAttachedViewport((current) => (current === viewport ? null : current));
-      for (const strip of visibleMinimapStrips.current) strip.dataset.inView = "false";
-      visibleMinimapStrips.current.clear();
       if (minimapRefreshFrameRef.current !== null) {
         cancelAnimationFrame(minimapRefreshFrameRef.current);
         minimapRefreshFrameRef.current = null;
