@@ -184,7 +184,7 @@ it("keeps XLSX number formats from splitting rows and columns", async () => {
       path,
       storedZip({
         "xl/workbook.xml":
-          '<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Flags" sheetId="1" r:id="b"/></sheets></workbook>',
+          '<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Inventory_x000A_West&#x9;9" sheetId="1" r:id="b"/></sheets></workbook>',
         "xl/_rels/workbook.xml.rels":
           '<Relationships><Relationship Id="b" Target="worksheets/b.xml"/></Relationships>',
         "xl/styles.xml":
@@ -194,8 +194,25 @@ it("keeps XLSX number formats from splitting rows and columns", async () => {
           '<row><c s="1"><v>46023.5</v></c><c><v>3</v></c></row></worksheet>',
       }),
     );
-    expect(await extractDocumentText(path, ".xlsx")).toContain(
+    const extracted = await extractDocumentText(path, ".xlsx");
+    expect(extracted).toContain("## Sheet: Inventory West 9\ntrue\tfalse");
+    expect(extracted).toContain(
       "46023.5 [Excel numFmtId=164; format=yyyy-mm-dd hh:mm; date system 1900]\t3",
+    );
+
+    const odsPath = NodePath.join(folder, "workbook.ods");
+    await NodeFSP.writeFile(
+      odsPath,
+      storedZip({
+        "content.xml":
+          '<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">' +
+          '<table:table table:name="Cargo&#xD;&#xA;East"><table:table-row><table:table-cell><text:p>Violet</text:p></table:table-cell><table:table-cell office:value="19"/></table:table-row></table:table>' +
+          '<table:table table:name="Second"><table:table-row><table:table-cell><text:p>South</text:p></table:table-cell></table:table-row></table:table>' +
+          "</office:document>",
+      }),
+    );
+    expect(await extractDocumentText(odsPath, ".ods")).toContain(
+      "## Sheet: Cargo East\nViolet\t19",
     );
   } finally {
     await NodeFSP.rm(folder, { recursive: true, force: true });

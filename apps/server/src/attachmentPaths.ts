@@ -7,6 +7,7 @@ export function hasVersionedText(extension: string) {
     extension === ".pptx" ||
     extension === ".odp" ||
     extension === ".odt" ||
+    extension === ".ods" ||
     extension === ".ipynb" ||
     extension === ".xlsx" ||
     extension === ".docx" ||
@@ -24,7 +25,12 @@ function textSidecars(path: string): [string, ...string[]] {
   const v2 = `${base}-v2.txt`;
   if (extension === ".epub")
     return [`${base}-v5.txt`, `${base}-v4.txt`, `${base}-v3.txt`, v2, legacy];
-  if (extension === ".docx" || extension === ".ipynb" || extension === ".pptx")
+  if (
+    extension === ".docx" ||
+    extension === ".ipynb" ||
+    extension === ".pptx" ||
+    extension === ".xlsx"
+  )
     return [`${base}-v3.txt`, v2, legacy];
   return extension === ".rtf"
     ? [
