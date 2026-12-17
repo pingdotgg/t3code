@@ -67,8 +67,8 @@ InaccessiblePaths=-/run/tailscale
 LogFilterPatterns=~^(Token:|Pairing URL:|App link:)
 LogFilterPatterns=~^[ █▀▄]+$
 # What a zone's server and its agents never need (systemd-analyze security: 8.1 before these, 2.4 with them). No
-# capabilities; no kernel tunables, modules, logs, clock or hostname; no devices but /dev's basics and PTYs; no realtime,
-# SUID or foreign ABI. The syscall filter is systemd's service set plus @mount: bubblewrap, the sandbox Claude Code (and
+# capabilities; no kernel tunables, modules, logs, clock or hostname; no devices but /dev's basics and PTYs; no realtime
+# or foreign ABI. The syscall filter is systemd's service set plus @mount: bubblewrap, the sandbox Claude Code (and
 # fork/ultra/tests.sh) use, mounts inside a user namespace of its own. A call outside it fails with EPERM, so a tool can say
 # what it was refused instead of being killed.
 CapabilityBoundingSet=
@@ -80,7 +80,8 @@ ProtectControlGroups=yes
 ProtectClock=yes
 ProtectHostname=yes
 PrivateDevices=yes
-RestrictSUIDSGID=yes
+# No RestrictSUIDSGID: its filter makes openat2 fail, and GNU tar 1.35 then extracts nothing below a folder
+# (breaking Codex and managed-runtime tarball installs).
 LockPersonality=yes
 RestrictRealtime=yes
 RemoveIPC=yes

@@ -33,7 +33,6 @@ for (const [key, value] of [
   ["ProtectControlGroups", "yes"],
   ["ProtectClock", "yes"],
   ["ProtectHostname", "yes"],
-  ["RestrictSUIDSGID", "yes"],
   ["LockPersonality", "yes"],
   ["RestrictRealtime", "yes"],
   ["RemoveIPC", "yes"],
@@ -45,6 +44,13 @@ for (const [key, value] of [
   NodeTest.test(`a zone's unit says ${key}=${value}`, () => {
     NodeAssert.equal(settings.get(key), value);
   });
+
+NodeTest.test(
+  "a zone's unit omits RestrictSUIDSGID so GNU tar 1.35 can extract Codex and runtime archives",
+  () => {
+    NodeAssert.equal(settings.get("RestrictSUIDSGID"), undefined);
+  },
+);
 
 // Secret providers (1Password, Bitwarden) sit behind upstream's flag, off by default; a zone's server starts with it on.
 // The built server reads upstream's variable by the name fork/rebrand.ts gives it.
