@@ -178,7 +178,7 @@ async function odfHtml(
   imageAlt = "",
   inRepeatedRow = false,
   list: [string, number] = ["", 0],
-  inOrderedList = false,
+  orderedLevel?: XmlNode,
   listEnds = new Map<string, number>(),
   hidden = false,
   // Wraps text rather than the span, so an explicit baseline inside raised text can reset it.
@@ -346,16 +346,12 @@ async function odfHtml(
       )
     : inherited;
   const inline = paragraph || node.name === "text:span";
-  // Impress counts a shape's or table cell's numbered lists as one run until a paragraph, a bullet list or
-  // another number format or start value breaks it.
+  // Impress counts a shape's or table cell's numbered lists as one run, over plain paragraphs, until a bullet
+  // list or another number format or start value breaks it.
   const odpRun = "\nodp";
   const endOdpRun = () =>
     listEnds.forEach((_, key) => key.startsWith(odpRun) && listEnds.delete(key));
-  if (
-    odfSlide &&
-    (node.name.startsWith("draw:") || node.name === "table:table-cell" || (paragraph && !list[1]))
-  )
-    endOdpRun();
+  if (odfSlide && (node.name.startsWith("draw:") || node.name === "table:table-cell")) endOdpRun();
   // Links render as their contents, so a frame inside one is still split out of these marks.
   for (const child of inline
     ? node.children.flatMap((item) => (item.name === "text:a" ? item.children : [item]))
@@ -367,7 +363,7 @@ async function odfHtml(
       childImageAlt,
       repeatedRow,
       nextList,
-      numberingLevel !== undefined,
+      numberingLevel,
       listEnds,
       childHidden,
       childScript,
@@ -404,7 +400,7 @@ async function odfHtml(
   const level = node.name === "text:h" ? Number(node.attrs["text:outline-level"]) : NaN;
   const tag =
     Number.isSafeInteger(level) && level >= 1 ? `h${Math.min(level, 6)}` : tags[node.name];
-  if (tag === "span" && childHidden) return children;
+  if (tag === "span" && (childHidden || !children)) return children;
   const { marks, normalWeight, normalStyle } = style ?? {
     marks: [],
     normalWeight: false,
@@ -443,7 +439,7 @@ async function odfHtml(
   const continuedFrom = numberingLevel && continueKey ? listEnds.get(continueKey) : undefined;
   let start =
     continuedFrom === undefined
-      ? odfListStart(tag === "li" && inOrderedList ? node : numberingLevel)
+      ? odfListStart(tag === "li" && orderedLevel ? node : numberingLevel)
       : continuedFrom + 1;
   if (numberingLevel) {
     let seen = continuedFrom !== undefined;
@@ -468,6 +464,12 @@ async function odfHtml(
   if (numberStyle?.attrs["style:num-format"] === "") attributes += " data-odf-unmarked";
   const format = numberingLevel?.attrs["style:num-format"] ?? "";
   if (/^[aAiI]$/.test(format)) attributes += ` type="${format}"`;
+  // Writer draws a level's own prefix and suffix around each number, as in "(i)" or "1)".
+  const [prefix = "", suffix] = ["style:num-prefix", "style:num-suffix"].map(
+    (name) => orderedLevel?.attrs[name],
+  );
+  if (tag === "li" && orderedLevel && (prefix || (suffix ?? ".") !== "."))
+    attributes += ` data-odf-prefix="${escape(prefix)}" data-odf-suffix="${escape(suffix ?? "")}" data-odf-format="${escape(orderedLevel.attrs["style:num-format"] ?? "")}"`;
   // Spans on repeated cells or rows would multiply past the preview's table limits.
   if (tag === "td" && count === 1)
     for (const [name, attr, max] of [
@@ -478,7 +480,10 @@ async function odfHtml(
       if (max > 1 && Number.isSafeInteger(span) && span > 1)
         attributes += ` ${name}="${Math.min(span, max)}"`;
     }
-  const markup = `<${tag}${attributes}>${content}</${tag}>`;
+  // Writer shows a paragraph with no text as a blank line, but hides one whose text is all hidden;
+  // an empty <p> collapses into the margins around it.
+  const blank = paragraph && !children && !text(node);
+  const markup = `<${tag}${attributes}>${blank ? "<br>" : content}</${tag}>`;
   reserveMarkup(count * markup.length - children.length);
   return markup.repeat(count);
 }
@@ -1001,6 +1006,9 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   // \upr pairs an ANSI group with a {\*\ud} Unicode group; find where the Unicode text starts.
   const rtfToken = /[{}]|\\(?:bin(\d+) ?|[^])/g;
   const unicodeHeader = /[\r\n]*\{[\r\n]*\\\*[\r\n]*\\ud(?![A-Za-z]|-?\d) ?/y;
+  // A MACROBUTTON field's text follows this header; (?![ \r\n]) keeps a failed match linear.
+  const macroButtonHeader =
+    /^ *MACROBUTTON +[^\s\\{}]+ [ \r\n]*(?![ \r\n])(?=(?:[^\\{}]|\\[^])*\}\})/;
   const unicodeBody = (start: number) => {
     let depth = 0;
     rtfToken.lastIndex = start;
@@ -1146,14 +1154,13 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       } else if (word === "fldinst") {
         state.skip = true;
         // LibreOffice saves a placeholder as a MACROBUTTON field with no result; Word and LibreOffice show its text.
-        // One separator space: a second space quantifier would backtrack quadratically over the label.
-        const button = /^ *MACROBUTTON +[^\s\\{}]+ ([^\\{}]*)\}\}/.exec(source.slice(i, i + 4096));
+        const button = macroButtonHeader.exec(source.slice(i, i + 4096));
         const field = stack.at(-1);
         if (button && field && !field.skip && !field.deleted && !field.hiddenText) {
           startParagraph();
           decodeBytes();
-          for (const byte of button[1]!.replace(/[\r\n]/g, "").replace(/^ +/, ""))
-            encoded[encodedLength++] = byte.charCodeAt(0);
+          state.skip = false;
+          i += button[0].length;
         }
       } else if (
         [

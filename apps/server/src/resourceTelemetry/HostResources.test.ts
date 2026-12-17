@@ -832,6 +832,35 @@ describe("HostResources pressure on Linux", () => {
     ),
   );
 
+  // systemd's hybrid layout mounts cgroup v2, and so the slice's PSI, beside the v1 controllers.
+  it.effect("grades the agents' memory pressure, not the host's, on a hybrid cgroup host", () =>
+    Effect.gen(function* () {
+      expect((yield* readPressure).memory).toBe("none");
+    }).pipe(
+      Effect.provide(
+        linuxHost({
+          "/proc/self/mountinfo": [
+            [
+              "30 29 0:26 / /sys/fs/cgroup/memory rw,relatime - cgroup cgroup rw,memory",
+              "31 29 0:27 / /sys/fs/cgroup/unified rw,relatime - cgroup2 cgroup2 rw,nsdelegate",
+            ].join("\n"),
+          ],
+          "/proc/meminfo": ["MemTotal: 130000000 kB\nMemAvailable: 88000000 kB\n"],
+          "/proc/pressure/memory": ["some avg10=42.13 avg60=30.03\nfull avg10=5.69 avg60=5.97\n"],
+          "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+          "/sys/fs/cgroup/unified/agents/memory.pressure": ["some avg10=0.00\nfull avg10=0.00\n"],
+        }).pipe(
+          Layer.provide(
+            Layer.succeed(AgentScope.AgentScope, {
+              ...AgentScope.AgentScope.defaultValue(),
+              controlGroups: Effect.succeed({ slice: "/agents", scopes: [] }),
+            }),
+          ),
+        ),
+      ),
+    ),
+  );
+
   it.effect("reports a nearly full disk with its free space", () =>
     Effect.gen(function* () {
       const pressure = yield* (yield* HostResources.HostResources).readPressure;
