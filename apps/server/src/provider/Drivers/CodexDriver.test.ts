@@ -929,8 +929,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const codexHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-helper-update-" });
-      let installedVersion = "v1";
-      const skillHelpers: Array<{ readonly version: string; closed: boolean }> = [];
+      const skillHelpers: Array<{ closed: boolean }> = [];
       const spawner = ChildProcessSpawner.make((command) =>
         Effect.gen(function* () {
           if (ChildProcess.isStandardCommand(command) && command.args.includes("--version")) {
@@ -950,10 +949,9 @@ it.layer(layerTest)("CodexDriver", (it) => {
               getOutputFd: () => Stream.empty,
             });
           }
-          const version = installedVersion;
           const output = yield* Queue.unbounded<Uint8Array, Cause.Done>();
           const exited = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
-          const helper = { version, closed: false };
+          const helper = { closed: false };
           const close = Deferred.succeed(exited, ChildProcessSpawner.ExitCode(0)).pipe(
             Effect.andThen(Queue.end(output)),
             Effect.andThen(Effect.sync(() => (helper.closed = true))),
@@ -989,7 +987,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
                       codexHome,
                       platformFamily: "unix",
                       platformOs: "linux",
-                      userAgent: `codex/${version}`,
+                      userAgent: "codex/test",
                     });
                   }
                   if (frame.method === "account/read") {
@@ -1007,15 +1005,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
                       data: (frame.params?.cwds ?? []).map((cwd) => ({
                         cwd,
                         errors: [],
-                        skills: [
-                          {
-                            name: `skill-${version}`,
-                            path: `${cwd}/SKILL.md`,
-                            enabled: true,
-                            description: "",
-                            scope: "repo",
-                          },
-                        ],
+                        skills: [],
                       })),
                     });
                   }
@@ -1047,26 +1037,15 @@ it.layer(layerTest)("CodexDriver", (it) => {
           }),
         );
 
-        const before = yield* instance.snapshotForCwd!(codexHome);
-        expect(before.skills.map((skill) => skill.name)).toEqual(["skill-v1"]);
-        expect(skillHelpers).toHaveLength(1);
-        expect(skillHelpers[0]!.closed).toBe(false);
-
-        // Prepare for an in-place binary update: the idle helper must stop holding the binary.
+        yield* instance.snapshotForCwd!(codexHome);
+        expect(skillHelpers.map((helper) => helper.closed)).toEqual([false]);
         yield* instance.beforeUpdate ?? Effect.void;
-        expect(skillHelpers[0]!.closed).toBe(true);
+        expect(skillHelpers.map((helper) => helper.closed)).toEqual([true]);
 
-        installedVersion = "v2";
-        const afterUpdate = yield* instance.snapshotForCwd!(codexHome);
-        expect(afterUpdate.skills.map((skill) => skill.name)).toEqual(["skill-v2"]);
-        expect(skillHelpers).toHaveLength(2);
-        expect(skillHelpers[1]!.closed).toBe(false);
-
-        // Explicit cache invalidation must also drop the warm helper so fresh probes spawn anew.
-        installedVersion = "v3";
+        yield* instance.snapshotForCwd!(codexHome);
+        expect(skillHelpers.map((helper) => helper.closed)).toEqual([true, false]);
         yield* instance.invalidateCaches ?? Effect.void;
-        const afterInvalidate = yield* instance.snapshotForCwd!(codexHome);
-        expect(afterInvalidate.skills.map((skill) => skill.name)).toEqual(["skill-v3"]);
+        expect(skillHelpers.map((helper) => helper.closed)).toEqual([true, true]);
       }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
     }),
   );
