@@ -8,7 +8,7 @@ import {
   clearComposerDraftHistoryWhere,
   forgetComposerDraftEditorState,
 } from "./components/chat/composerDraftHistoryCache";
-import { clearPendingKeysWhere } from "./components/chat/pendingKeys";
+import { clearPendingKeysWhere, hasPendingKeys } from "./components/chat/pendingKeys";
 import { base64Bytes } from "./lib/base64";
 import { elementContextToPreviewAnnotation } from "./lib/elementContext";
 import {
@@ -3202,6 +3202,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 previousThreadKeyForLogicalProject,
               ) &&
               !isDraftThreadPromoting(previousDraftThread) &&
+              !hasPendingKeys(previousThreadKeyForLogicalProject) &&
               !composerDraftHasUserContent(
                 state.draftsByThreadKey[previousThreadKeyForLogicalProject],
               ) &&

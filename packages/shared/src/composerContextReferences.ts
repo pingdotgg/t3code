@@ -195,12 +195,20 @@ function codeRanges(
   // Remark omits the leading BOM from its offsets.
   const sourceOffset = markdown.startsWith("\uFEFF") ? 1 : 0;
   const visit = (node: Nodes) => {
-    if (node.type === "code" || (inline && node.type === "inlineCode")) {
+    if (
+      node.type === "code" ||
+      (inline && node.type === "inlineCode") ||
+      (mode === "display" &&
+        (node.type === "link" ||
+          node.type === "linkReference" ||
+          node.type === "image" ||
+          node.type === "imageReference"))
+    ) {
       const position = node.position;
       if (position?.start.offset === undefined || position.end.offset === undefined) return;
       const start = position.start.offset + sourceOffset;
       const end = position.end.offset + sourceOffset;
-      if (node.type === "inlineCode" || mode === "display") {
+      if (node.type !== "code" || mode === "display") {
         ranges.push({ start, end });
         return;
       }
@@ -233,7 +241,7 @@ function codeRanges(
   return ranges;
 }
 
-export function markdownCodeRanges(markdown: string) {
+export function markdownLinkExclusionRanges(markdown: string) {
   return codeRanges(markdown, "display");
 }
 

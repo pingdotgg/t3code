@@ -1,10 +1,15 @@
 import { create } from "zustand";
+import { useShallow } from "zustand/react/shallow";
 import type { PastedKey } from "./PastedSecretChips";
 
 type Keys = readonly PastedKey[];
 const empty: Keys = [];
 // Pending values must survive composer remounts but never enter persisted drafts or undo history.
 const useKeys = create<ReadonlyMap<string, { draft: string; keys: Keys }>>(() => new Map());
+
+export function usePendingKeyOwners() {
+  return useKeys(useShallow((state) => new Set(state.keys())));
+}
 
 export function pendingKeyOwners() {
   return useKeys.getState().keys();
