@@ -888,7 +888,7 @@
   "2c48d0c6ee3cc9ec": "teraz",
   "be0b1613de92e6ea": [["count"], " min"],
   "2623428ac6566efa": [["count"], " godz."],
-  "0494da6b334ce1dc": [["count"], " dni"],
+  "0494da6b334ce1dc": [["count"], " d."],
   "740d0e527a516259": [["count"], "w"],
   "b4ccae094c938f64": "Wątek dokończony",
   "a8fc51f0b2663813": "Wątek uśpiony",
@@ -3864,8 +3864,6 @@
   "82da957e7e4f0b27": "Nie udało się zatrzymać workflow",
   "00dc6c25d399e444": "Nie udało się zatrzymać agenta",
   "c0ba1ec68e4e3faf": "Polecenie",
-  "56a4f42d7088ad75": "Monitor",
-  "51501c6c2d5a471e": "Zadanie w tle",
   "d5fc26bc0e251a53": "Nic nie działa w tle.",
   "52dc93a40982a2a0": "Nie udało się zaktualizować wątku",
   "2ac326714c36ea39": "Zatrzymaj",
@@ -7906,7 +7904,18 @@
   "fa8574804caba656": ["Śpi na ", ["step"]],
   "2f83677044ff3a39": ["W kolejce dla ", ["pool"]],
   "9857884318f5d36c": ["Uruchamia ", ["run"]],
-  "b587ba15d20394a8": ["Trwa ", ["count"], " uruchomień"],
+  "9be4e622660e62f6": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Trwają ", ["count"], " uruchomienia"],
+        "many": ["Trwa ", ["count"], " uruchomień"],
+        "one": ["Trwa ", ["count"], " uruchomienie"],
+        "other": ["Trwa ", ["count"], " uruchomienia"]
+      }
+    ]
+  ],
   "6826ad7049c1da32": "Czeka",
   "3f4c4394275ba960": ["Czeka na ", ["step"]],
   "96e261ec462ae465": "Zakończone",
@@ -8947,7 +8956,7 @@
   "2f6c81d757321d23": "teraz",
   "8d962e28492f3fd6": [["minutes"], " min"],
   "410d2dafa1c24692": [["hours"], " godz."],
-  "82e06f1c9780e8ed": [["days"], " dni"],
+  "82e06f1c9780e8ed": [["days"], " d."],
   "758efd84eae21704": [
     [
       "kind",
@@ -9130,11 +9139,22 @@
   "e6f8df86f9a695b1": "Kompaktowanie kontekstu zatrzymane",
   "652d49a870f94e28": ["Kontekst skompaktowany ", ["before"], " → ", ["after"], " tokenów"],
   "16c02d4e869171fd": "Kontekst skompaktowany",
+  "5ef0f0c490befdec": ["Odrzucono · ", ["label"]],
+  "dd7a0e610bf902ea": ["Zatrzymano · ", ["label"]],
+  "9853fc48123a72bc": ["Niepowodzenie · ", ["label"]],
   "72161971be7a78f6": "Wykonywanie polecenia",
   "0ab0a23e9ef2d537": "Nieudane polecenie",
   "f1a5c9265c6696b0": "Odrzucone polecenie",
   "0e2fac3a29f00795": "Zatrzymane polecenie",
   "88a050751d858e0e": "Wykonano polecenie",
+  "07376fb60aafbb40": ["Odrzucono · ", ["path"]],
+  "fab434b13ad60559": ["Zatrzymano · ", ["path"]],
+  "ab679a5ba95bf9b2": ["Nie udało się utworzyć ", ["label"]],
+  "ff98175d9ea0ed3b": ["Nie udało się edytować ", ["label"]],
+  "2c35be7a859941f0": ["Tworzenie ", ["label"]],
+  "be81ceabbb653b72": ["Edytowanie ", ["label"]],
+  "0f8f5455c3cd666f": ["Utworzono ", ["label"]],
+  "e33b2780c2056117": ["Edytowano ", ["label"]],
   "c86bded629290a45": [
     [
       "count",
@@ -9231,7 +9251,6 @@
     ]
   ],
   "55be5bf2ac6ed38e": [["first"], " i ", ["second"]],
-  "b3b574a4fc90cc14": [["items"], " i ", ["last"]],
   "645318050ff9cf71": "Myśl",
   "fa44b4c161a9e427": ["Myśl (×", ["count"], ")"],
   "db156f54150910d9": [
@@ -11165,7 +11184,7 @@
     "."
   ],
   "ae26cde57e70ff51": [["source"], ": Brak zgłoszonych kont."],
-  "b8b564f4038a8c82": [["days"], " dni ", ["hours"], " godz."],
+  "b8b564f4038a8c82": [["days"], " d. ", ["hours"], " godz."],
   "f721d8b0131c9d36": [["label"], " · pozostało ", ["count"], " · wygasa za ", ["expires"]],
   "14ee7ef93475b6cf": [["label"], " · pozostało ", ["count"]],
   "f9caec72d5132aad": "Użyj",
@@ -15523,5 +15542,10 @@
     "”."
   ],
   "1d39176684bf17b3": "Nie udało się wstawić instrukcji umiejętności. Wybierz kompletny, czytelny lokalny plik umiejętności.",
-  "184a922d82984a2b": "Te instrukcje umiejętności sprawiłyby, że wiadomość byłaby zbyt długa do wysłania. Skróć wersję roboczą lub wybierz krótszą umiejętność."
+  "184a922d82984a2b": "Te instrukcje umiejętności sprawiłyby, że wiadomość byłaby zbyt długa do wysłania. Skróć wersję roboczą lub wybierz krótszą umiejętność.",
+  "0a0aefcbfebac904": [["hop"], " · Niepowodzenie"],
+  "1200e62a6d540c14": [["hop"], " · Nie sprawdzono"],
+  "35191466396e93e0": ["+", ["percent"], "% teraz"],
+  "eb1790e015a8b351": ["+", ["percent"], "% resetuje się za chwilę"],
+  "8e371011c030c973": ["+", ["percent"], "% za ", ["duration"]]
 }
