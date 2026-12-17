@@ -729,6 +729,51 @@ it.effect(
         for (const scope of subScopes) {
           assert.isTrue((yield* Ref.get(refs)).has(yield* refOf(scope)));
         }
+
+        // 4. An unrelated lock holder running between two queued cohort members invalidates the handoff.
+        yield* resetGates;
+        yield* Ref.set(copies, []);
+        yield* Ref.set(refuseCopy, false);
+        yield* Ref.set(version, "v3");
+        const invBlocker = scopeFor("inv-blocker", cwd);
+        const invBlockerFiber = yield* checkpoints
+          .captureBaseline({ scope: invBlocker, ordinalWithinScope: 0 })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.await(yield* Ref.get(captureStarted));
+
+        const invFirst = scopeFor("inv-first", cwd);
+        const invSecond = scopeFor("inv-second", cwd);
+        const invFirstFiber = yield* checkpoints
+          .captureBaseline({ scope: invFirst, ordinalWithinScope: 0 })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        const interveningLockFiber = yield* checkpoints
+          .deleteStaleRefs({ scope: invBlocker, checkpoints: [] })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        const invSecondFiber = yield* checkpoints
+          .captureBaseline({ scope: invSecond, ordinalWithinScope: 0 })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+
+        const releaseInvBlocker = yield* Ref.get(releaseCapture);
+        yield* resetGates;
+        yield* Deferred.succeed(releaseInvBlocker, undefined);
+        yield* Fiber.join(invBlockerFiber);
+
+        yield* Deferred.await(yield* Ref.get(captureStarted));
+        const releaseInvFirst = yield* Ref.get(releaseCapture);
+        yield* resetGates;
+        yield* Ref.set(version, "v4");
+        yield* Deferred.succeed(releaseInvFirst, undefined);
+        yield* Fiber.join(invFirstFiber);
+        yield* Fiber.join(interveningLockFiber);
+
+        yield* Deferred.await(yield* Ref.get(captureStarted));
+        yield* Deferred.succeed(yield* Ref.get(releaseCapture), undefined);
+        yield* Fiber.join(invSecondFiber);
+
+        const afterIntervening = yield* Ref.get(refs);
+        assert.strictEqual(afterIntervening.get(yield* refOf(invFirst)), "v3");
+        assert.strictEqual(afterIntervening.get(yield* refOf(invSecond)), "v4");
+        assert.deepEqual(yield* Ref.get(copies), []);
       }).pipe(Effect.provide(layerTest));
     }),
 );

@@ -398,22 +398,25 @@ export const layer: Layer.Layer<
       checkpointRefForScopeOrdinal(input).pipe(Effect.provideService(Digest.Digest, crypto));
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
     const workspaceLocks = yield* KeyedLock.make<string>();
-    const workspaceEpochs = new Map<string, number>();
-    const withWorkspaceLock = <A, E, R>(cwd: string, effect: Effect.Effect<A, E, R>) =>
-      workspaceLocks.withLock(
-        cwd,
-        Effect.sync(() => {
-          workspaceEpochs.set(cwd, (workspaceEpochs.get(cwd) ?? 0) + 1);
-        }).pipe(Effect.andThen(effect)),
-      );
     // Ephemeral handoff for equal initial baselines already queued on the workspace lock.
     interface QueuedInitialBaseline {
       sourceRef: CheckpointRef | null;
-      epoch: number;
       waiters: number;
       copyRefused: boolean;
     }
     const queuedInitialBaselines = new Map<string, QueuedInitialBaseline>();
+    const activeInitialBaselinesByCwd = new Map<string, Set<QueuedInitialBaseline>>();
+    const withWorkspaceLock = <A, E, R>(cwd: string, effect: Effect.Effect<A, E, R>) =>
+      workspaceLocks.withLock(
+        cwd,
+        Effect.sync(() => {
+          const activeCohorts = activeInitialBaselinesByCwd.get(cwd);
+          if (activeCohorts === undefined) return;
+          for (const cohort of activeCohorts) {
+            cohort.sourceRef = null;
+          }
+        }).pipe(Effect.andThen(effect)),
+      );
     const initialBaselineKey = (cwd: string, excludePaths: ReadonlyArray<string> | undefined) =>
       JSON.stringify([
         cwd,
@@ -580,8 +583,14 @@ export const layer: Layer.Layer<
           if (cohortKey === undefined) return undefined;
           let cohort = queuedInitialBaselines.get(cohortKey);
           if (cohort === undefined) {
-            cohort = { sourceRef: null, epoch: -1, waiters: 0, copyRefused: false };
+            cohort = { sourceRef: null, waiters: 0, copyRefused: false };
             queuedInitialBaselines.set(cohortKey, cohort);
+            let activeCohorts = activeInitialBaselinesByCwd.get(input.scope.cwd);
+            if (activeCohorts === undefined) {
+              activeCohorts = new Set();
+              activeInitialBaselinesByCwd.set(input.scope.cwd, activeCohorts);
+            }
+            activeCohorts.add(cohort);
           }
           cohort.waiters += 1;
           return cohort;
@@ -609,12 +618,8 @@ export const layer: Layer.Layer<
             if (exists) {
               return;
             }
-            const currentEpoch = workspaceEpochs.get(input.scope.cwd) ?? 0;
             const sharedSourceRef =
-              cohort !== undefined &&
-              !cohort.copyRefused &&
-              cohort.sourceRef !== null &&
-              cohort.epoch === currentEpoch
+              cohort !== undefined && !cohort.copyRefused && cohort.sourceRef !== null
                 ? cohort.sourceRef
                 : undefined;
             const fromCheckpointRef =
@@ -669,7 +674,6 @@ export const layer: Layer.Layer<
             );
             if (!unsupported && cohort !== undefined && !cohort.copyRefused) {
               cohort.sourceRef = checkpointRef;
-              cohort.epoch = currentEpoch;
             }
           });
           return shareable
@@ -680,8 +684,16 @@ export const layer: Layer.Layer<
           Effect.sync(() => {
             if (cohort === undefined || cohortKey === undefined) return;
             cohort.waiters -= 1;
-            if (cohort.waiters <= 0 && queuedInitialBaselines.get(cohortKey) === cohort) {
+            if (cohort.waiters > 0) return;
+            if (queuedInitialBaselines.get(cohortKey) === cohort) {
               queuedInitialBaselines.delete(cohortKey);
+            }
+            const activeCohorts = activeInitialBaselinesByCwd.get(input.scope.cwd);
+            if (activeCohorts !== undefined) {
+              activeCohorts.delete(cohort);
+              if (activeCohorts.size === 0) {
+                activeInitialBaselinesByCwd.delete(input.scope.cwd);
+              }
             }
           }),
       ).pipe(
