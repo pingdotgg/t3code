@@ -91,9 +91,9 @@ const readableText = (row: string) =>
 const decodeLinkLabel = (label: string) =>
   label.replace(
     // A drive path like `C:\me\.t3` keeps its escapes, as the thread shows it (remarkKeepWindowsPaths).
-    /(?<!\w)[A-Za-z]:(?=[\\/])\S*|\\([!-/:-@[-`{-~])|&#9(1|3);/g,
-    (match, escaped?: string, code?: string) =>
-      escaped ?? (code === undefined ? match : code === "1" ? "[" : "]"),
+    /(?<!\w)[A-Za-z]:(?=[\\/])\S*|\\([!-/:-@[-`{-~])|&#9[13];/g,
+    (match, escaped?: string) =>
+      escaped ?? match.replace(/&#9(1|3);/g, (_ref, code: string) => (code === "1" ? "[" : "]")),
   );
 
 const indexLineBackticks = (text: string, start: number, limit: number) => {
