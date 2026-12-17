@@ -453,8 +453,13 @@ const migrationEntries = [
   [157, "FreshContextRunIndex", () => import("./Migrations/157_FreshContextRunIndex.ts")],
   [
     158,
+    "WorkflowRunsParentWaitIndex",
+    () => import("./Migrations/158_WorkflowRunsParentWaitIndex.ts"),
+  ],
+  [
+    159,
     "ProjectSettledThreadsIndex",
-    () => import("./Migrations/158_ProjectSettledThreadsIndex.ts"),
+    () => import("./Migrations/159_ProjectSettledThreadsIndex.ts"),
   ],
 ] as const;
 
