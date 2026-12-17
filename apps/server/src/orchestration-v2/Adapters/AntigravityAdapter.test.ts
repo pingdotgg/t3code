@@ -4075,4 +4075,46 @@ describe("AntigravityAdapter leaked system messages", () => {
       );
     }).pipe(Effect.provide(layerSession)),
   );
+
+  it.effect("turns a child span left open when agy exits into a notice", () =>
+    Effect.gen(function* () {
+      const agy = yield* openAgyHarness({
+        runtime: {
+          onPrompt: Effect.fn("leakOnExit.onPrompt")(function* (_p, _o, ctrl) {
+            yield* ctrl.emitSessionUpdate(
+              u.tc(
+                "call_swarm_author",
+                "Run swarm",
+                "other",
+                "in_progress",
+                { action: "add", name: "author", brief: "Fix bug 1" },
+                { conversation_id: "worker-1", name: "author" },
+              ),
+            );
+            yield* ctrl.emitSessionUpdate(
+              u.msg(
+                "Working.\nuser\nThe following is a <SYSTEM_MESSAGE> note\n<SYSTEM_MESSAGE>\n[Message] sender=session-1/task-9 content=Cut by exit",
+              ),
+              "worker-1",
+            );
+            yield* ctrl.terminate(acpTransportError("agent exited"));
+            return END_TURN;
+          }),
+        },
+      });
+      yield* agy.thread.turn("delegate");
+      const childThreadId = agy.harness.eventsOf("app_thread.created")[0]?.appThread.id;
+      assert.isDefined(childThreadId);
+      assert.deepEqual(
+        agy.harness
+          .events()
+          .flatMap((event) =>
+            event.type === "turn_item.updated" && event.turnItem.type === "system_notice"
+              ? [[event.turnItem.threadId, event.turnItem.message]]
+              : [],
+          ),
+        [[childThreadId, "Antigravity system message from task-9\n\nCut by exit"]],
+      );
+    }).pipe(Effect.provide(layerSession)),
+  );
 });

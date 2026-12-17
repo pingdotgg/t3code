@@ -8357,11 +8357,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               yield* projectSubagentSessionUpdate(subagent, notification, context);
               return;
             }
-            const isDisplayableAssistantUpdate =
+            const isDisplayableChildUpdate =
               (update.sessionUpdate === "agent_message_chunk" &&
                 acpContentBlockDisplayText(update.content) !== undefined) ||
-              (update.sessionUpdate === "agent_message" && update.content !== undefined);
-            if (!isDisplayableAssistantUpdate) {
+              (update.sessionUpdate === "agent_message" && update.content !== undefined) ||
+              update.sessionUpdate === "notice";
+            if (!isDisplayableChildUpdate) {
               return;
             }
             const buffered = context.pendingSubagentNotifications.get(notification.sessionId) ?? [];
