@@ -8,7 +8,7 @@ import { useWorkspaceConnectionState } from "../../../state/workspace";
 import { useHardwareKeyboardCommand } from "../../keyboard/hardwareKeyboardCommands";
 import { WorkspaceBrandTitle } from "./WorkspaceBrandTitle";
 import { useWorkspaceTabControls, useWorkspaceTabsSelector } from "./WorkspaceTabsContext";
-import { useThreadSearchHistory } from "../../home/useThreadSearchHistory";
+import { useRememberThreadSearch } from "../../home/useThreadSearchHistory";
 import {
   workspaceListFilterIcon,
   type WorkspaceListHeaderProps,
@@ -26,7 +26,7 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
   const { search, sidebar } = props;
   const onSearchQueryChange = search.onChangeText;
   const searchInputRef = useRef<TextInputInstance>(null);
-  const searchHistory = useThreadSearchHistory();
+  const rememberSearch = useRememberThreadSearch();
   const [searchOpen, setSearchOpen] = useState(false);
   const searching = searchOpen || search.value.length > 0;
   const openSearch = () => {
@@ -38,7 +38,7 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
   useHardwareKeyboardCommand("focusSearch", openSearch);
 
   const closeSearch = () => {
-    searchHistory.remember(search.value);
+    rememberSearch(search.value);
     onSearchQueryChange("");
     setSearchOpen(false);
     search.onActiveChange?.(false);
@@ -82,8 +82,8 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
         active: searching,
         onOpen: openSearch,
         onClose: closeSearch,
-        onSubmit: () => searchHistory.remember(search.value),
-        onClear: () => searchHistory.remember(search.value),
+        onSubmit: () => rememberSearch(search.value),
+        onClear: () => rememberSearch(search.value),
       }}
       menus={
         connectionState.hasConnections

@@ -5,7 +5,6 @@ import { useContentTopInset } from "../../components/ui/useBarInset";
 import { usePaneRole } from "../../components/ui/Pane";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { RecentSearchList } from "./RecentSearchList";
-import { useThreadSearchHistory } from "./useThreadSearchHistory";
 import { useActiveNewTask } from "../../state/active-new-task";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import type { ThreadMoveDestination } from "../threads/threadOrder";
@@ -367,9 +366,6 @@ export function HomeScreen(props: HomeScreenProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the row activation timer on unmount
   useEffect(() => () => clearTimeout(activationTimerRef.current), []);
   const hasSearchQuery = props.searchQuery.trim().length > 0;
-  const searchHistory = useThreadSearchHistory();
-  const showRecentSearches =
-    Boolean(props.searchActive) && !hasSearchQuery && searchHistory.queries.length > 0;
   const handleListScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     onFabScroll?.(event);
     // A shrinking result list clamps the offset; keep the pre-search position for the list's remount.
@@ -1054,13 +1050,11 @@ export function HomeScreen(props: HomeScreenProps) {
       />
     );
 
-  const recentSearchesOverlay = showRecentSearches ? (
+  const recentSearchesOverlay = (
     <RecentSearchList
-      queries={searchHistory.queries}
+      active={Boolean(props.searchActive) && !hasSearchQuery}
       onSelect={props.onSearchQueryChange}
-      onClear={searchHistory.clear}
       surface={sidebarSurface ? "drawer" : "screen"}
-      automaticallyAdjustsScrollIndicatorInsets={Platform.OS === "ios"}
       contentInsetAdjustmentBehavior="never"
       contentInset={Platform.OS === "ios" ? { top: contentTopInset } : undefined}
       contentContainerStyle={{
@@ -1070,7 +1064,7 @@ export function HomeScreen(props: HomeScreenProps) {
         paddingRight: contentSideInsets?.right ?? 0,
       }}
     />
-  ) : null;
+  );
 
   if (Platform.OS === "android" && threadListItems.length === 0) {
     return (

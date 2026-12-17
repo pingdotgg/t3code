@@ -40,25 +40,22 @@ export function ThreadSearchRecents(props: {
               >
                 {query}
               </Text>
-              <Icon
-                name={Platform.OS === "ios" ? "arrow.up.left" : "arrow.turn.left.up"}
-                size={15}
-                color={theme.secondary}
-                opacity={0.6}
-              />
+              {Platform.OS === "ios" ? (
+                <Icon name="arrow.up.left" size={14} color={theme.secondary} opacity={0.6} />
+              ) : null}
             </View>
           </Pressable>
         ))}
         <View
           layout={{
-            marginTop: 8,
+            marginTop: 16,
             paddingLeft: horizontalPadding,
             paddingRight: horizontalPadding,
             alignItems: "flex-start",
           }}
         >
-          <Pressable onPress={props.onClear} layout={{ paddingTop: 8, paddingBottom: 8 }}>
-            <Text fontSize={15} color={theme.secondary} style={{ opacity: 0.75 }}>
+          <Pressable onPress={props.onClear} layout={{ minHeight: 44, justifyContent: "center" }}>
+            <Text fontSize={15} color={theme.secondary}>
               {m(msg("Clear search history"))}
             </Text>
           </Pressable>

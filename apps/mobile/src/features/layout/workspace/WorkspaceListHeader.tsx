@@ -6,7 +6,7 @@ import { NativeStackScreenOptions } from "../../../native/StackHeader";
 import { useHardwareKeyboardCommand } from "../../keyboard/hardwareKeyboardCommands";
 import { getConnectionAwareBrandHeaderOptions } from "./brand-header-options";
 import { createWorkspaceListHeaderItems } from "./workspace-list-header-items";
-import { useThreadSearchHistory } from "../../home/useThreadSearchHistory";
+import { useRememberThreadSearch } from "../../home/useThreadSearchHistory";
 import {
   workspaceListFilterIcon,
   type WorkspaceListHeaderProps,
@@ -26,7 +26,7 @@ function SidebarColumnHeader(
   const { search, sidebar } = props;
   const searchBarRef = useRef<SearchBarCommands>(null);
   const lastNativeQueryRef = useRef(search.value);
-  const searchHistory = useThreadSearchHistory();
+  const rememberSearch = useRememberThreadSearch();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes externally selected recent searches into the native UISearchBar
   useEffect(() => {
     if (search.value === lastNativeQueryRef.current) return;
@@ -75,8 +75,11 @@ function SidebarColumnHeader(
           placeholder: search.placeholder,
           placement: "stacked",
           onFocus: () => search.onActiveChange?.(true),
+          onBlur: () => {
+            if (lastNativeQueryRef.current.trim().length === 0) search.onActiveChange?.(false);
+          },
           onCancelButtonPress: () => {
-            searchHistory.remember(search.value);
+            rememberSearch(search.value);
             lastNativeQueryRef.current = "";
             search.onChangeText("");
             search.onActiveChange?.(false);
@@ -85,7 +88,7 @@ function SidebarColumnHeader(
             lastNativeQueryRef.current = event.nativeEvent.text;
             search.onChangeText(event.nativeEvent.text);
           },
-          onSearchButtonPress: () => searchHistory.remember(search.value),
+          onSearchButtonPress: () => rememberSearch(search.value),
         },
         unstable_headerRightItems: () => items,
       }}

@@ -13,24 +13,25 @@ import {
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
+import { useThreadSearchHistory } from "./useThreadSearchHistory";
 
 export function RecentSearchList(props: {
-  readonly queries: ReadonlyArray<string>;
+  readonly active: boolean;
   readonly onSelect: (query: string) => void;
-  readonly onClear: () => void;
   readonly surface?: "screen" | "drawer";
   readonly contentInset?: Insets;
-  readonly automaticallyAdjustsScrollIndicatorInsets?: boolean;
   readonly contentInsetAdjustmentBehavior?: "automatic" | "never";
   readonly contentContainerStyle?: StyleProp<ViewStyle>;
-  readonly horizontalPadding?: number;
 }) {
   const gt = useGT();
-  const horizontalPadding =
-    props.horizontalPadding ?? (Platform.OS === "ios" && props.surface !== "drawer" ? 30 : 20);
+  const { queries, clear } = useThreadSearchHistory();
+  if (!props.active || queries.length === 0) return null;
+
+  const horizontalPadding = Platform.OS === "ios" && props.surface !== "drawer" ? 30 : 20;
 
   return (
     <View
+      accessibilityViewIsModal
       className={cn(
         "absolute inset-0 z-10",
         props.surface === "drawer" ? "bg-drawer" : "bg-screen",
@@ -42,12 +43,11 @@ export function RecentSearchList(props: {
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         showsVerticalScrollIndicator={false}
-        automaticallyAdjustsScrollIndicatorInsets={props.automaticallyAdjustsScrollIndicatorInsets}
         contentInsetAdjustmentBehavior={props.contentInsetAdjustmentBehavior}
         contentInset={props.contentInset}
         contentContainerStyle={props.contentContainerStyle}
       >
-        {props.queries.map((query) => (
+        {queries.map((query) => (
           <Pressable
             key={query}
             accessibilityRole="button"
@@ -85,11 +85,12 @@ export function RecentSearchList(props: {
             </View>
           </Pressable>
         ))}
-        <View style={{ marginTop: 8, paddingHorizontal: horizontalPadding }}>
+        <View style={{ marginTop: 16, paddingHorizontal: horizontalPadding }}>
           <Pressable
             accessibilityRole="button"
-            onPress={props.onClear}
-            className="self-start py-2 active:opacity-60"
+            onPress={clear}
+            className="self-start active:opacity-60"
+            style={{ minHeight: 44, justifyContent: "center" }}
           >
             <AppText
               className={cn(
@@ -97,7 +98,7 @@ export function RecentSearchList(props: {
                   ? "text-drawer-foreground-muted"
                   : "text-foreground-muted",
               )}
-              style={{ fontSize: 15, lineHeight: 20, opacity: 0.75 }}
+              style={{ fontSize: 15, lineHeight: 20 }}
             >
               {gt`Clear search history`}
             </AppText>

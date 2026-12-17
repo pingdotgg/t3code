@@ -5,13 +5,9 @@ import { AsyncResult } from "effect/reactivity";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 
-export function useThreadSearchHistory() {
-  const preferences = useAtomValue(mobilePreferencesAtom);
-  const queries = AsyncResult.isSuccess(preferences)
-    ? (preferences.value.threadSearchHistory ?? [])
-    : [];
+export function useRememberThreadSearch() {
   const save = useAtomCommand(saveMobilePreferences);
-  const remember = (query: string) => {
+  return (query: string) => {
     if (query.trim().length === 0) return;
     void save({
       transform: (current) => ({
@@ -19,8 +15,16 @@ export function useThreadSearchHistory() {
       }),
     });
   };
+}
+
+export function useThreadSearchHistory() {
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  const queries = AsyncResult.isSuccess(preferences)
+    ? (preferences.value.threadSearchHistory ?? [])
+    : [];
+  const save = useAtomCommand(saveMobilePreferences);
   const clear = () => {
     void save({ threadSearchHistory: [] });
   };
-  return { queries, remember, clear };
+  return { queries, clear };
 }
