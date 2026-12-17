@@ -1756,17 +1756,15 @@ function CheckoutGitActionsControl({
             </SharedTooltipTrigger>
           )}
           {gitActionProgress && vcsActionState.cancel ? (
-            <div className="flex h-8 shrink-0 items-center self-start pe-2">
-              <ThreadDetailsControl
-                part="meta"
-                tone="destructive"
+            <div className="flex h-8 shrink-0 items-center self-start overflow-clip pe-2">
+              <Button
                 size="xs"
-                variant="ghost"
+                variant="ghost-destructive"
                 aria-describedby={progressLabelId}
                 onClick={vcsActionState.cancel}
               >
                 <T>Cancel</T>
-              </ThreadDetailsControl>
+              </Button>
             </div>
           ) : null}
           {!gitActionProgress ? (
@@ -2197,12 +2195,9 @@ export default function ThreadGitActionsControl({
   // Subscribed so a granted or revoked scope re-renders the control that reads it on demand.
   useEnvironmentScope(activeEnvironmentId, AuthOrchestrationOperateScope);
   const activeServerThreadShell = useQuietThreadShell(activeThreadRef);
+  const draftTarget = draftId ?? activeThreadRef;
   const activeDraftThread = useComposerDraftStore((store) =>
-    draftId
-      ? store.getDraftSession(draftId)
-      : activeThreadRef
-        ? store.getDraftThreadByRef(activeThreadRef)
-        : null,
+    draftTarget ? store.getDraftThread(draftTarget) : null,
   );
   const activeServerThreadProjection = useQuietThreadProjection(
     activeServerThreadShell !== null || activeDraftThread !== null ? null : activeThreadRef,
@@ -2249,13 +2244,12 @@ export default function ThreadGitActionsControl({
       return;
     }
 
-    if (!activeDraftThread || activeDraftThread.branch === branch) {
+    if (!draftTarget || !activeDraftThread || activeDraftThread.branch === branch) {
       return;
     }
 
-    const target = draftId ?? activeThreadRef;
     const drafts = useComposerDraftStore.getState();
-    const draft = drafts.getDraftThread(target);
+    const draft = drafts.getDraftThread(draftTarget);
     if (
       !draft ||
       draft.promotedTo ||
@@ -2268,7 +2262,7 @@ export default function ThreadGitActionsControl({
       return;
     }
 
-    drafts.setDraftThreadContext(target, {
+    drafts.setDraftThreadContext(draftTarget, {
       branch,
       environmentSelection: manualSelection
         ? "manual"
