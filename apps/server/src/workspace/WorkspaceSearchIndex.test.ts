@@ -1419,6 +1419,67 @@ it.live("maps fff content match ranges on non-UTF-8 lines", () =>
     expect(yield* search({ wholeWord: true, useRegex: true })).toEqual(expected);
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
+it.live("stop partial matches from hiding whole-word search results in both backends", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const vcsProcess = yield* VcsProcess.VcsProcess;
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-whole-word-cap-" });
+    yield* vcsProcess.run({ operation: "test.gitInit", command: "git", args: ["init"], cwd });
+    yield* fileSystem.writeFileString(
+      path.join(cwd, "fields.ts"),
+      `${"user.identity, user.name字段\n".repeat(110)}userXid, user.id, user.name\n`,
+    );
+    yield* fileSystem.writeFileString(path.join(cwd, "dashes.ts"), "xa-a-a\n");
+
+    const create = vi.spyOn(FileFinder, "create");
+    const scanProgress = vi.spyOn(FileFinder.prototype, "getScanProgressAsync").mockResolvedValue({
+      ok: true,
+      value: {
+        scannedFilesCount: 0,
+        isScanning: true,
+        isWatcherReady: false,
+        isWarmupComplete: false,
+      },
+    });
+    const grep = vi.spyOn(FileFinder.prototype, "grepAsync");
+    const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
+    const search = (query: string, { wholeWord = false, useRegex = false } = {}) =>
+      searchIndex.searchContents({
+        query,
+        limit: 500,
+        caseSensitive: true,
+        wholeWord,
+        useRegex,
+      });
+    const runChecks = Effect.fn(function* () {
+      expect(yield* search("user.id", { wholeWord: true })).toMatchObject({
+        matches: [{ lineNumber: 111, matchRanges: [{ start: 9, end: 16 }] }],
+        truncated: false,
+      });
+
+      expect(yield* search("a-a", { wholeWord: true })).toMatchObject({
+        matches: [{ path: "dashes.ts", matchRanges: [{ start: 3, end: 6 }] }],
+      });
+    });
+
+    yield* runChecks();
+    expect(grep).not.toHaveBeenCalled();
+    scanProgress.mockRestore();
+    const finder = create.mock.results[0]?.value;
+    if (!finder?.ok) return yield* Effect.die("Could not get the native content index");
+    expect(yield* Effect.promise(() => finder.value.waitForIndexReady(15_000))).toEqual({
+      ok: true,
+      value: true,
+    });
+    yield* runChecks();
+    expect(grep).toHaveBeenCalled();
+    expect(yield* search("user.name", { wholeWord: true })).toMatchObject({
+      matches: [{ lineNumber: 111, matchRanges: [{ start: 18, end: 27 }] }],
+      truncated: false,
+    });
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
 it.live("fills missing shared ancestors even when a listed parent follows its children", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
