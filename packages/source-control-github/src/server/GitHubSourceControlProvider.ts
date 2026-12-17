@@ -21,6 +21,8 @@ import * as RequestResolver from "effect/RequestResolver";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import {
+  GitRefName,
+  PositiveInt,
   SourceControlProviderError,
   sourceControlTokenForHost,
   TrimmedNonEmptyString,
@@ -498,6 +500,17 @@ function repositoryCloneUrls(
 const decodeViewerLogin = decodeJsonResult(Schema.Struct({ login: TrimmedNonEmptyString }));
 
 const decodeRestPullRequests = decodeJsonResult(Schema.Array(Schema.Unknown));
+const decodeCreatedPullRequest = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      number: PositiveInt,
+      html_url: TrimmedNonEmptyString,
+      title: TrimmedNonEmptyString,
+      base: Schema.Struct({ ref: GitRefName }),
+      head: Schema.Struct({ ref: GitRefName }),
+    }),
+  ),
+);
 const decodeRestPullRequest = Schema.decodeUnknownOption(
   Schema.Struct({
     number: Schema.Number,
@@ -1295,7 +1308,7 @@ export const make = Effect.gen(function* () {
               failure("The pull request description could not be read.", cause),
             ),
           );
-        yield* rest(
+        const response = yield* rest(
           {
             host: locator.host,
             operation: "createPullRequest",
@@ -1314,6 +1327,16 @@ export const make = Effect.gen(function* () {
           },
           repositoryUnreadable(locator),
         );
+        return Option.match(decodeCreatedPullRequest(response.body), {
+          onNone: () => undefined,
+          onSome: (created) => ({
+            number: created.number,
+            title: created.title,
+            url: created.html_url,
+            baseRefName: created.base.ref,
+            headRefName: created.head.ref,
+          }),
+        });
       },
       (effect, input) =>
         effect.pipe(

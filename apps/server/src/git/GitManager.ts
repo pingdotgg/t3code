@@ -3955,7 +3955,7 @@ export const make = Effect.gen(function* () {
       label: `Creating ${terms.singular}...`,
     });
     const openedAsDraft = draft && provider.createsDraftChangeRequests === true;
-    yield* provider
+    const createdDirectly = yield* provider
       .createChangeRequest({
         cwd,
         baseRefName: baseBranch,
@@ -3977,14 +3977,16 @@ export const make = Effect.gen(function* () {
       .pipe(Effect.ensuring(fileSystem.remove(bodyFile).pipe(Effect.ignore)));
 
     // The PR already exists at this point, so a failed lookup only loses its metadata.
-    const created = yield* findOpenPr(cwd, headContext, undefined, provider, baseBranch).pipe(
-      Effect.catch((error) =>
-        Effect.logWarning("GitManager.runPrStep lookup after create failed", {
-          provider: provider.kind,
-          errorTag: error._tag,
-        }).pipe(Effect.as(null)),
-      ),
-    );
+    const created =
+      createdDirectly ??
+      (yield* findOpenPr(cwd, headContext, undefined, provider, baseBranch).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("GitManager.runPrStep lookup after create failed", {
+            provider: provider.kind,
+            errorTag: error._tag,
+          }).pipe(Effect.as(null)),
+        ),
+      ));
     if (!created) {
       return {
         status: "created" as const,
@@ -4224,7 +4226,7 @@ export const make = Effect.gen(function* () {
       ),
       afterPush,
     );
-    yield* provider
+    const createdDirectly = yield* provider
       .createChangeRequest({
         cwd,
         baseRefName: baseBranch,
@@ -4240,7 +4242,7 @@ export const make = Effect.gen(function* () {
         afterPush,
       );
     // The PR already exists at this point, so a failed lookup only loses its metadata.
-    const created = yield* findOpen.pipe(Effect.orElseSucceed(() => null));
+    const created = createdDirectly ?? (yield* findOpen.pipe(Effect.orElseSucceed(() => null)));
     return {
       openedAsDraft: input.draft === true && provider.createsDraftChangeRequests === true,
       result: {

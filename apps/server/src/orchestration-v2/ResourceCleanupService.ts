@@ -78,7 +78,9 @@ export const layer = Layer.effect(
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const readThread = Effect.fn("ResourceCleanupService.readThread")(function* (
       threadId: ThreadId,
+      routine = false,
     ) {
+      if (routine) yield* Effect.annotateCurrentSpan(routineSpan);
       return yield* projections
         .getThread(threadId)
         .pipe(
@@ -101,9 +103,35 @@ export const layer = Layer.effect(
     };
     const service: typeof ResourceCleanupService.Service = {
       runtimeThreadIds: Effect.gen(function* () {
-        const servers = yield* ports.scan([], { refreshAgents: "backoff" });
+        const registrations = yield* ports.terminalRegistrations;
+        const terminalThreads = new Map<ThreadId, boolean>();
+        for (const registration of registrations) {
+          if (!registration.hasProcesses) continue;
+          terminalThreads.set(
+            registration.threadId,
+            (terminalThreads.get(registration.threadId) ?? false) || !registration.keepOnSettle,
+          );
+        }
+        let scanTerminals = false;
+        for (const [threadId, hasNonKept] of terminalThreads) {
+          const thread = yield* readThread(threadId, true);
+          const removed =
+            thread === null || thread.deletedAt !== null || thread.archivedAt !== null;
+          const settled =
+            thread !== null && thread.deletedAt === null && thread.settledOverride === "settled";
+          if (removed || (settled && hasNonKept)) {
+            scanTerminals = true;
+            break;
+          }
+        }
+        const servers = yield* ports.scan([], {
+          refreshAgents: "backoff",
+          ...(scanTerminals ? {} : { includeTerminals: false }),
+        });
         const ids = servers.flatMap((server) => {
-          const id = server.terminal?.threadId ?? server.agent?.threadId;
+          const id = scanTerminals
+            ? (server.terminal?.threadId ?? server.agent?.threadId)
+            : server.agent?.threadId;
           return id === undefined ? [] : [id];
         });
         return [
