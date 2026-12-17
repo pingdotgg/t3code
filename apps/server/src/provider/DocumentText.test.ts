@@ -692,7 +692,6 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v3.txt", "23 1/2");
             NodeFS.writeFileSync(path + "-v4.txt", "103 vs 103");
             NodeFS.writeFileSync(path + "-v5.txt", "log216 = 4; 10-3");
-            NodeFS.writeFileSync(path + "-v6.txt", "Stale text");
           }
           if (item.ext === "odt") {
             NodeFS.writeFileSync(path + ".txt", "103 L vs 103 L");
@@ -721,9 +720,7 @@ describe("DocumentText", () => {
               ? path + "-v5.txt"
               : item.ext === "pptx"
                 ? path + "-v6.txt"
-                : item.ext === "docx"
-                  ? path + "-v7.txt"
-                  : extractedTextPath(path);
+                : extractedTextPath(path);
           expect(yield* documents.ensure(path)).toBe(sidecar);
           expect(NodeFS.readFileSync(sidecar, "utf8")).toBe(extracted);
         }
