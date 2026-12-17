@@ -1,3 +1,4 @@
+import { useGT } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import {
   isAtomCommandInterrupted,
@@ -22,14 +23,9 @@ import {
 
 export type ScheduledTaskAction = "run" | "toggle" | "delete";
 
-const FAILURE_TITLES = {
-  run: "Could not run task",
-  toggle: "Could not update task",
-  delete: "Could not delete task",
-} as const satisfies Record<ScheduledTaskAction, string>;
-
 /** Run, pause or resume, and delete for one environment's tasks, one action at a time. */
 export function useScheduledTaskActions(environmentId: EnvironmentId) {
+  const gt = useGT();
   const permitted = useAtomValue(
     serverEnvironment.runScheduledTaskNow.permissionAtom(environmentId),
   );
@@ -74,7 +70,14 @@ export function useScheduledTaskActions(environmentId: EnvironmentId) {
       });
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
-      Dialog.alert(FAILURE_TITLES[action], error instanceof Error ? error.message : "Try again.");
+      Dialog.alert(
+        action === "run"
+          ? gt`Could not run task`
+          : action === "toggle"
+            ? gt`Could not update task`
+            : gt`Could not delete task`,
+        String(error),
+      );
     }
   };
   return { canOperate: permitted && busyTaskId === null, isEnabled, act };

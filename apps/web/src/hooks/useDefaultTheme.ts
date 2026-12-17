@@ -1,7 +1,13 @@
+import {
+  newestAgentSidebarRowLayout,
+  sidebarRowLayoutEditedAt,
+} from "@t3tools/client-runtime/thread-row-layout";
+
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { themeEnvironmentIdAtom } from "../state/primaryEnvironment";
-import { themeServerSettingsAtom } from "../state/server";
+import { localEnvironmentIdAtom } from "../state/primaryEnvironment";
+import { environmentServerConfigsAtom, themeServerSettingsAtom } from "../state/server";
 import { getThemeDefinition, singleAppearanceOf, subscribeToCustomThemes } from "../themePalette";
+import { getClientSettings, persistClientSettingsUpdate } from "./useSettings";
 import { getThemeSnapshot, setAppearanceMode, setTheme } from "./useTheme";
 
 const APPLIED_DEFAULT_THEME_STORAGE_PREFIX = "t3code:default-theme-applied:v2:";
@@ -32,7 +38,7 @@ export function defaultThemeToApply(input: {
 }
 
 /** A single-appearance theme sets its own mode unless a mode was set with it or after it. */
-export function themeSetsOwnMode(input: {
+function themeSetsOwnMode(input: {
   readonly defaultThemeSetAt: string;
   readonly defaultAppearance: string;
   readonly defaultAppearanceSetAt: string;
@@ -50,15 +56,18 @@ function readAppliedGeneration(storageKey: string): string | null {
   }
 }
 
-function writeAppliedGeneration(storageKey: string, generation: string): void {
+function writeAppliedGeneration(storageKey: string, generation: string): boolean {
   try {
     window.localStorage.setItem(storageKey, generation);
-  } catch {}
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function adoptDefaultTheme(): void {
   if (typeof window === "undefined") return;
-  const environmentId = appAtomRegistry.get(themeEnvironmentIdAtom);
+  const environmentId = appAtomRegistry.get(localEnvironmentIdAtom);
   if (environmentId === null) return;
   const settings = appAtomRegistry.get(themeServerSettingsAtom);
   const { defaultTheme, defaultThemeSetAt } = settings;
@@ -87,9 +96,9 @@ function adoptDefaultTheme(): void {
 }
 
 /** Like the theme, the environment's mode applies once per set, then local choices win. */
-function adoptDefaultAppearance(): void {
-  if (typeof window === "undefined") return;
-  const environmentId = appAtomRegistry.get(themeEnvironmentIdAtom);
+function adoptDefaultAppearance(): boolean {
+  if (typeof window === "undefined") return true;
+  const environmentId = appAtomRegistry.get(localEnvironmentIdAtom);
   const { defaultAppearance, defaultAppearanceSetAt } =
     appAtomRegistry.get(themeServerSettingsAtom);
   const storageKey = `${APPLIED_DEFAULT_APPEARANCE_STORAGE_PREFIX}${environmentId}`;
@@ -100,13 +109,48 @@ function adoptDefaultAppearance(): void {
     appliedGeneration: readAppliedGeneration(storageKey),
     resolves: true,
   });
-  if (generation === null || defaultAppearance === "") return;
-  if (setAppearanceMode(defaultAppearance)) writeAppliedGeneration(storageKey, generation);
+  if (generation === null || defaultAppearance === "") return true;
+  return setAppearanceMode(defaultAppearance) && writeAppliedGeneration(storageKey, generation);
+}
+
+// The newest set queued, so repeated config pushes do not queue it again while it saves.
+let pendingSidebarRowLayoutSetAt = "";
+
+/**
+ * Like the theme, an agent's sidebar row layout applies once per set, then local edits win. Read
+ * from every connected server, so hosted web, which has no local environment, adopts it too.
+ */
+function adoptAgentSidebarRowLayout(): void {
+  const newest = newestAgentSidebarRowLayout(
+    appAtomRegistry.get(environmentServerConfigsAtom).values(),
+    getClientSettings().sidebarRowLayoutSetAt,
+  );
+  if (newest === null || newest.setAt <= pendingSidebarRowLayoutSetAt) return;
+  pendingSidebarRowLayoutSetAt = newest.setAt;
+  // Compared again once queued, so a local edit saved meanwhile still wins.
+  void persistClientSettingsUpdate((settings) =>
+    settings.sidebarRowLayoutSetAt >= newest.setAt
+      ? settings
+      : { ...settings, sidebarRowLayout: newest.layout, sidebarRowLayoutSetAt: newest.setAt },
+  ).catch(() => {
+    // Retried on the next config change or launch.
+    if (pendingSidebarRowLayoutSetAt === newest.setAt) pendingSidebarRowLayoutSetAt = "";
+  });
+}
+
+/** The time to store with a layout edited or reset in this client's Settings. */
+export function localSidebarRowLayoutSetAt(): string {
+  return sidebarRowLayoutEditedAt(
+    getClientSettings().sidebarRowLayoutSetAt,
+    new Date().toISOString(),
+  );
 }
 
 function adoptDefaults(): void {
+  // Mode first, so a newer single-appearance theme can still set its own mode
+  // and the stock theme keeps the adopted mode rather than the one before it.
+  if (!adoptDefaultAppearance()) return;
   adoptDefaultTheme();
-  adoptDefaultAppearance();
 }
 
 /**
@@ -117,11 +161,13 @@ function adoptDefaults(): void {
  */
 export function startDefaultThemeAdoption(): () => void {
   const unsubscribes = [
-    appAtomRegistry.subscribe(themeEnvironmentIdAtom, adoptDefaults),
+    appAtomRegistry.subscribe(localEnvironmentIdAtom, adoptDefaults),
     appAtomRegistry.subscribe(themeServerSettingsAtom, adoptDefaults),
     subscribeToCustomThemes(adoptDefaults),
+    appAtomRegistry.subscribe(environmentServerConfigsAtom, adoptAgentSidebarRowLayout),
   ];
   adoptDefaults();
+  adoptAgentSidebarRowLayout();
   return () => {
     for (const unsubscribe of unsubscribes) unsubscribe();
   };

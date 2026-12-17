@@ -1,3 +1,4 @@
+import { loadProviderModule } from "@t3tools/provider-core/server/lazyAdapter";
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import {
   type ModelCapabilities,
@@ -18,11 +19,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { ChildProcess, type ChildProcessSpawner } from "effect/process";
 
-import {
-  KIRO_AGENT_CONFIG_ID,
-  KIRO_SUPPORTED_RUNTIME_MODES,
-  makeKiroAcpRuntime,
-} from "./acpSupport.ts";
+import { KIRO_AGENT_CONFIG_ID, KIRO_SUPPORTED_RUNTIME_MODES } from "./constants.ts";
 import {
   AUTH_PROBE_TIMEOUT_MS,
   buildServerProvider,
@@ -303,7 +300,7 @@ const decodeKiroConfigTemplate = Schema.decodeUnknownOption(KiroConfigTemplate);
  * opening a session. The template reads no workspace, so a project's
  * `.kiro/agents` are not offered.
  */
-export function kiroAgentDescriptor(template: unknown): ProviderOptionDescriptor | undefined {
+function kiroAgentDescriptor(template: unknown): ProviderOptionDescriptor | undefined {
   const decoded = Option.getOrUndefined(decodeKiroConfigTemplate(template));
   const mode = decoded?.configOptions.find(
     (option) => option.id === KIRO_AGENT_CONFIG_ID && option.type === "select",
@@ -346,6 +343,7 @@ const probeKiroAgents = Effect.fn("KiroProvider.probeKiroAgents")(function* (
   settings: KiroSettings,
   environment: NodeJS.ProcessEnv,
 ) {
+  const { makeKiroAcpRuntime } = yield* loadProviderModule(() => import("./acpSupport.ts"));
   const runtime = yield* makeKiroAcpRuntime({
     settings,
     environment,

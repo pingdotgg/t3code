@@ -3,7 +3,9 @@ import type {
   ProjectId,
   PullRequestRef,
   RepositoryIdentity,
+  SourceControlProviderKind,
 } from "@t3tools/contracts";
+import { canonicalRepositoryPath } from "@t3tools/shared/git";
 import type { ChangeRequestLink } from "@t3tools/source-control-core/shared/definition";
 
 import { sourceControlClients } from "./sourceControlClients.ts";
@@ -89,7 +91,12 @@ export function resolveChangeRequestLinkTarget<Project extends ChangeRequestProj
   );
   const project =
     findProjectForChangeRequest(candidates, link) ??
-    (lendHostProject ? findProjectOnChangeRequestHost(candidates, link) : undefined);
+    (lendHostProject
+      ? (findProjectOnChangeRequestHost(candidates, link) ??
+        // A folder of several repositories has no remote of its own; the server reads its
+        // pull requests through its tracked folders.
+        candidates.find((candidate) => candidate.id === projectId && !candidate.repositoryIdentity))
+      : undefined);
   if (project === undefined || !configLoaded(project.environmentId)) return null;
   return {
     project,
@@ -104,19 +111,21 @@ export function resolvePullRequestPreviewTarget({
   projects,
   pullRequestsEnabled,
   url,
+  projectId,
 }: {
   environmentId: EnvironmentId | null;
   projects: ReadonlyArray<ChangeRequestProject>;
   pullRequestsEnabled: boolean;
   url: string;
+  projectId?: ProjectId | undefined;
 }): { environmentId: EnvironmentId; input: PullRequestRef } | null {
   if (!pullRequestsEnabled || environmentId === null) return null;
   const parsed = sourceControlClients.parseChangeRequestUrl(url)?.link;
   if (parsed === undefined) return null;
-  const project = findProjectForChangeRequest(
-    projects.filter((candidate) => candidate.environmentId === environmentId),
-    parsed,
-  );
+  const candidates = projects.filter((candidate) => candidate.environmentId === environmentId);
+  const project =
+    findProjectForChangeRequest(candidates, parsed) ??
+    candidates.find((candidate) => candidate.id === projectId && !candidate.repositoryIdentity);
   if (project === undefined) return null;
   return {
     environmentId,
@@ -130,6 +139,20 @@ export function resolvePullRequestPreviewTarget({
   };
 }
 
+function trimmedRepositoryPath(path: string): string {
+  return canonicalRepositoryPath(path.replace(/^\/+|\/+$/g, ""));
+}
+
+function webUrlRepositoryPath(webUrl: string | undefined): string | null {
+  if (webUrl === undefined) return null;
+  try {
+    const path = trimmedRepositoryPath(new URL(webUrl).pathname);
+    return path === "" ? null : path;
+  } catch {
+    return null;
+  }
+}
+
 /** The project host's browser URL for one of its change requests, before its detail loads. */
 export function projectChangeRequestUrl(
   identity: RepositoryIdentity | null | undefined,
@@ -140,8 +163,11 @@ export function projectChangeRequestUrl(
   const [host, ...path] = identity.canonicalKey.split("/");
   if (!host) return null;
   // The RPC selector can be shorter than the browser path (Azure's `web` for
-  // `org/project/_git/web`), so the project's own repository uses its full key.
-  const ownRepository = sourceControlClients.repositorySelector(identity) === repository;
+  // `org/project/_git/web`), so the project's own repository uses its full key. A host
+  // mounted under a path prefix names it with that prefix, which only its webUrl carries.
+  const ownRepository =
+    sourceControlClients.repositorySelector(identity) === repository ||
+    webUrlRepositoryPath(identity.webUrl) === trimmedRepositoryPath(repository);
   return sourceControlClients.get(identity.provider).changeRequestUrl({
     host,
     repository: ownRepository ? path.join("/") : repository,
@@ -149,6 +175,36 @@ export function projectChangeRequestUrl(
     remoteUrl: identity.locator.remoteUrl.trim(),
     ...(ownRepository && identity.webUrl !== undefined ? { webUrl: identity.webUrl } : {}),
   });
+}
+
+/**
+ * The provider that serves a reference and its page there. A reference naming another host than
+ * the project's (a TanStack Source PR in a GitHub checkout) belongs to that host, not the project.
+ */
+export function pullRequestReferenceHostTarget(
+  reference: Pick<PullRequestRef, "host" | "repository" | "number">,
+  identity: RepositoryIdentity | null | undefined,
+): { readonly provider: SourceControlProviderKind | undefined; readonly url: string | null } {
+  // Only another forge's own public host is foreign: a self-hosted project host has no public
+  // definition, and stays the project's.
+  const definition =
+    reference.host === undefined
+      ? undefined
+      : sourceControlClients.findByPublicHost(reference.host);
+  if (reference.host === undefined || !definition || definition.kind === identity?.provider) {
+    return {
+      provider: identity?.provider,
+      url: projectChangeRequestUrl(identity, reference.repository, reference.number),
+    };
+  }
+  return {
+    provider: definition.kind,
+    url: definition.changeRequestUrl({
+      host: reference.host,
+      repository: reference.repository,
+      number: reference.number,
+    }),
+  };
 }
 
 export function projectCommitUrl(

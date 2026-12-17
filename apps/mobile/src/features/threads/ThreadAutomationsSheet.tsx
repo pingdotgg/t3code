@@ -1,4 +1,11 @@
-import { type EnvironmentId, type ScheduledTask, type ThreadId } from "@t3tools/contracts";
+import { useGT, useMessages, useLocale, T, Var } from "gt-react-native";
+import { describeSchedule } from "../settings/SettingsScheduledTasksRouteScreen";
+import {
+  scheduledTaskThreadMode,
+  type EnvironmentId,
+  type ScheduledTask,
+  type ThreadId,
+} from "@t3tools/contracts";
 import {
   StackActions,
   useFocusEffect,
@@ -21,10 +28,7 @@ import { ScheduledTaskStatusDot } from "../settings/components/ScheduledTaskStat
 import { useScheduledTaskActions } from "../settings/scheduled-task-actions";
 import { startScheduledTaskEditor } from "../settings/scheduled-task-editor-state";
 import { editDraft } from "../settings/scheduledTaskDraft";
-import {
-  describeScheduledTaskSchedule,
-  formatNextScheduledTaskRun,
-} from "../settings/scheduledTaskPresentation";
+import { formatNextScheduledTaskRun } from "../settings/scheduledTaskPresentation";
 import { openSettings } from "../settings/settings-navigation";
 
 type AutomationsTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
@@ -37,7 +41,11 @@ export function useThreadAutomations(target: AutomationsTarget | null) {
       : serverEnvironment.scheduledTasksLive({ environmentId: target.environmentId, input: {} }),
   );
   return {
-    tasks: tasks.data?.tasks.filter((task) => task.threadId === target?.threadId) ?? [],
+    tasks:
+      tasks.data?.tasks.filter(
+        (task) =>
+          task.threadId === target?.threadId && scheduledTaskThreadMode(task) !== "new_thread",
+      ) ?? [],
     loaded: tasks.data !== null,
     timeZone: tasks.data?.timeZone,
     error: tasks.error,
@@ -45,6 +53,7 @@ export function useThreadAutomations(target: AutomationsTarget | null) {
 }
 
 export function ThreadAutomationsSheet({ route }: StaticScreenProps<AutomationsTarget>) {
+  const gt = useGT();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const target = route.params;
@@ -77,14 +86,12 @@ export function ThreadAutomationsSheet({ route }: StaticScreenProps<AutomationsT
       contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 8 }}
     >
       {automations.error ? (
-        <Text className="pt-6 text-center text-sm text-danger-foreground">
-          Could not load automations: {automations.error}
-        </Text>
+        <Text className="pt-6 text-center text-sm text-danger-foreground">{automations.error}</Text>
       ) : !automations.loaded ? (
-        <Text className="pt-6 text-center text-sm text-foreground-muted">Loading automations…</Text>
+        <Text className="pt-6 text-center text-sm text-foreground-muted">{gt`Loading tasks…`}</Text>
       ) : automations.tasks.length === 0 ? (
         <Text className="pt-6 text-center text-sm text-foreground-muted">
-          No automations run in this thread.
+          {gt`No scheduled tasks yet.`}
         </Text>
       ) : (
         automations.tasks.map((task) => (
@@ -106,14 +113,14 @@ export function ThreadAutomationsSheet({ route }: StaticScreenProps<AutomationsT
         className="items-center py-4 active:opacity-70"
       >
         <Text className="font-t3-medium text-sm text-foreground-secondary">
-          Manage scheduled tasks
+          {gt`Scheduled tasks`}
         </Text>
       </Pressable>
     </ScrollView>
   );
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
-      <SheetHeader title="Automations" onClose={() => navigation.goBack()} />
+      <SheetHeader title={gt`Scheduled tasks`} onClose={() => navigation.goBack()} />
       <ScreenContent>{content}</ScreenContent>
     </View>
   );
@@ -128,6 +135,9 @@ function AutomationRow(props: {
   readonly onEdit: (task: ScheduledTask) => void;
   readonly onAction: (action: "run" | "toggle") => void;
 }) {
+  const gt = useGT();
+  const m = useMessages();
+  const locale = useLocale();
   const { task } = props;
   const running = task.lastRunStatus === "running";
   return (
@@ -143,7 +153,7 @@ function AutomationRow(props: {
       </View>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`Edit ${task.title}`}
+        accessibilityLabel={gt`Edit ${{ title: task.title }}`}
         onPress={() => props.onEdit(task)}
         className="min-w-0 flex-1 gap-0.5 active:opacity-70"
       >
@@ -151,14 +161,11 @@ function AutomationRow(props: {
           {task.title}
         </Text>
         <Text className="text-xs text-foreground-muted" numberOfLines={2}>
-          {describeScheduledTaskSchedule(task, props.timeZone)}
-          {running
-            ? " · Running"
-            : !props.enabled
-              ? " · Paused"
-              : task.nextRunAt
-                ? ` · ${formatNextScheduledTaskRun(task.nextRunAt, props.now)}`
-                : ""}
+          {!props.enabled
+            ? gt`${{ schedule: describeSchedule(task, props.timeZone, m, locale) }} · Paused`
+            : task.nextRunAt
+              ? gt`${{ schedule: describeSchedule(task, props.timeZone, m, locale) }} · ${{ nextRun: formatNextScheduledTaskRun(task.nextRunAt, props.now, m) }}`
+              : describeSchedule(task, props.timeZone, m, locale)}
         </Text>
         {task.blockedByPolicy ? (
           <Text className="text-xs text-foreground-muted" numberOfLines={2}>
@@ -167,7 +174,9 @@ function AutomationRow(props: {
         ) : null}
         {task.lastRunError ? (
           <Text className="text-xs text-danger-foreground" numberOfLines={2}>
-            Last run failed: {task.lastRunError}
+            <T>
+              Last run failed: <Var>{task.lastRunError}</Var>
+            </T>
           </Text>
         ) : null}
       </Pressable>
@@ -175,7 +184,7 @@ function AutomationRow(props: {
       {task.schedule.type === "webhook" ? null : (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`Run ${task.title} now`}
+          accessibilityLabel={gt`Run now`}
           accessibilityState={{ disabled: !props.canOperate || running }}
           disabled={!props.canOperate || running}
           onPress={() => props.onAction("run")}
@@ -186,7 +195,7 @@ function AutomationRow(props: {
       )}
       <View className="self-stretch justify-center">
         <ThemedSwitch
-          accessibilityLabel={props.enabled ? `Pause ${task.title}` : `Resume ${task.title}`}
+          accessibilityLabel={props.enabled ? gt`Pause` : gt`Resume`}
           disabled={!props.canOperate}
           value={props.enabled}
           onValueChange={() => props.onAction("toggle")}

@@ -9,6 +9,7 @@ import {
   preferredMicrophoneId,
   rememberMicrophones,
 } from "./microphoneOrder";
+import { getMessages, msg } from "gt-react";
 
 export type BrowserMicrophone = Pick<MediaDeviceInfo, "deviceId" | "label">;
 
@@ -21,9 +22,10 @@ export async function listAudioInputs(): Promise<BrowserMicrophone[]> {
 }
 
 export async function listBrowserMicrophones(): Promise<BrowserMicrophone[]> {
+  const m = await getMessages();
   return (await listAudioInputs()).map(({ deviceId, label }, index) => ({
     deviceId,
-    label: label || `Microphone ${index + 1}`,
+    label: label || m(msg`Microphone ${{ number: index + 1 }}`),
   }));
 }
 

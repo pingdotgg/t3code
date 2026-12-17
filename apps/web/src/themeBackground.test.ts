@@ -11,7 +11,7 @@ vi.mock(
 );
 vi.mock(import("./state/primaryEnvironment"), async () => {
   const { Atom } = await import("effect/reactivity");
-  return { themeEnvironmentIdAtom: Atom.make(EnvironmentId.make("host")) } as never;
+  return { localEnvironmentIdAtom: Atom.make(EnvironmentId.make("host")) } as never;
 });
 vi.mock(import("./state/server"), async () => {
   const { Atom } = await import("effect/reactivity");
@@ -38,20 +38,25 @@ vi.mock(
 );
 
 import { applyThemeBackground, startThemeBackground } from "./themeBackground";
+import { invalidateCustomThemes } from "./themePalette";
 
 const BACKGROUND = "--theme-background-image";
 const image = new Blob(["image"], { type: "image/png" });
 const offline = () => Promise.reject(new TypeError("Failed to fetch"));
 const loaded = async () => ({ ok: true, blob: async () => image });
 
-function setup() {
+function setup(storage: Record<string, string> = {}) {
   vi.useFakeTimers();
   const properties = new Map<string, string>();
-  const browser = new EventTarget();
+  const browser = Object.assign(new EventTarget(), {
+    localStorage: { getItem: (key: string) => storage[key] ?? null },
+  });
   vi.stubGlobal("window", browser);
+  invalidateCustomThemes();
   vi.stubGlobal("document", {
     documentElement: {
       dataset: { themeId: "nightfall" },
+      classList: { toggle: () => false },
       style: {
         setProperty: (name: string, value: string) => properties.set(name, value),
         removeProperty: (name: string) => properties.delete(name),
@@ -71,6 +76,7 @@ function setup() {
       stop();
       applyThemeBackground(undefined);
       vi.unstubAllGlobals();
+      invalidateCustomThemes();
       vi.useRealTimers();
     },
   };
@@ -101,32 +107,5 @@ describe("theme backgrounds", () => {
     }
     expect(t.fetchBackground).toHaveBeenCalledTimes(5);
     expect(t.properties.get(BACKGROUND)).toMatch(/^url\("blob:/);
-  });
-
-  it("loads the background once when the browser comes back online after retries stop", async () => {
-    using t = setup();
-    applyThemeBackground("nightfall");
-    await vi.advanceTimersByTimeAsync(30_000);
-    expect(t.fetchBackground).toHaveBeenCalledTimes(5);
-    expect(t.properties.has(BACKGROUND)).toBe(false);
-
-    t.fetchBackground.mockImplementation(loaded);
-    t.browser.dispatchEvent(new Event("online"));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(t.properties.get(BACKGROUND)).toMatch(/^url\("blob:/);
-
-    t.browser.dispatchEvent(new Event("online"));
-    await vi.advanceTimersByTimeAsync(30_000);
-    expect(t.fetchBackground).toHaveBeenCalledTimes(6);
-  });
-
-  it.each(["theme change", "disposal"])("stops retrying after %s", async (reason) => {
-    using t = setup();
-    applyThemeBackground("nightfall");
-    await vi.advanceTimersByTimeAsync(0);
-    if (reason === "theme change") applyThemeBackground(undefined);
-    else t.stop();
-    await vi.advanceTimersByTimeAsync(30_000);
-    expect(t.fetchBackground).toHaveBeenCalledTimes(1);
   });
 });

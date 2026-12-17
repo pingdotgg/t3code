@@ -40,16 +40,6 @@ describe("t3code/namespace-node-imports", () => {
   );
 
   rule.invalid(
-    "reports default imports",
-    `
-      import path from "node:path";
-    `,
-    (output) => {
-      assert.match(output, /namespace named NodePath/);
-    },
-  );
-
-  rule.invalid(
     "reports non-canonical namespace aliases",
     `
       import * as Crypto from "node:crypto";

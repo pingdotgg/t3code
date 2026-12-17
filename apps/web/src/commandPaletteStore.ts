@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect } from "react";
 import { create } from "zustand";
 
 import {
@@ -46,6 +46,31 @@ export function getCommandPaletteReturnFocus(): HTMLElement | boolean {
     return false;
   const { element } = returnFocus;
   return element?.isConnected && !element.matches(":disabled") ? element : true;
+}
+
+/** The element the palette opened from, while focus is still inside the palette. */
+export function getCommandPaletteOpener(): HTMLElement | null {
+  const active = document.activeElement;
+  if (!returnFocus || !active?.closest("[data-command-palette]")) return null;
+  return returnFocus.element;
+}
+
+let mountedPopups = 0;
+
+/** True while the palette popup is on screen, including its closing animation. */
+export function isCommandPalettePopupMounted(): boolean {
+  return mountedPopups > 0;
+}
+
+/** Called from inside the popup, so it counts exactly while the popup element is in the DOM. */
+export function useCommandPalettePopupMount(): void {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Every keydown listener asks whether the popup is on screen; a counter kept at commit time spares them a document query per keystroke.
+  useLayoutEffect(() => {
+    mountedPopups += 1;
+    return () => {
+      mountedPopups -= 1;
+    };
+  }, []);
 }
 
 // The palette is only mounted on app-shell routes (not /pair, sign-in or

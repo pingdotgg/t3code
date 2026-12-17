@@ -60,7 +60,7 @@ export type TypeId = "~@effect/sql-d1/D1Client"
  * @category services
  * @since 4.0.0
  */
-export interface D1Client extends Client.SqlClient {
+export interface D1Client extends Client.Base {
   readonly [TypeId]: TypeId
   readonly config: D1ClientConfig
 
@@ -105,7 +105,7 @@ export interface D1Client extends Client.SqlClient {
  * @category services
  * @since 4.0.0
  */
-export const D1Client = Context.Service<D1Client>("@effect/sql-d1/D1Client")
+export const D1Client = Context.Service<D1Client, D1Client & Client.SqlClient>("@effect/sql-d1/D1Client")
 
 /**
  * Configuration for a Cloudflare D1 client, including the `D1Database`, prepared statement cache settings, span attributes, and query/result name transforms.
@@ -152,11 +152,13 @@ const makeBatch = (options: {
     return Effect.succeed([] as unknown as BatchResults<Statements>)
   }
   const isBatch = statements.length > 1
-  return Effect.useSpan(
-    isBatch ? batchSpanName(options.spanAttributes) : Statement.spanName(options.spanAttributes),
-    { kind: "client" },
-    (span) =>
-      Effect.withFiber(Effect.fnUntraced(function*(fiber) {
+  return Effect.withFiber((fiber) =>
+    Effect.useSpan(
+      isBatch
+        ? batchSpanName(options.spanAttributes)
+        : fiber.getRef(Statement.SpanNameGenerator)(options.spanAttributes),
+      { kind: "client" },
+      Effect.fnUntraced(function*(span) {
         const transformer = fiber.getRef(Statement.CurrentTransformer)
         const prepared: Array<D1PreparedStatement> = []
         const transforms: Array<TransformRows | undefined> = []
@@ -201,7 +203,8 @@ const makeBatch = (options: {
           return transformRows ? transformRows(rows) : rows
         })
         return results as BatchResults<Statements>
-      }))
+      })
+    )
   )
 }
 
@@ -214,28 +217,30 @@ const makeBatch = (options: {
  */
 export const make = (
   options: D1ClientConfig
-): Effect.Effect<D1Client, never, Scope.Scope | Reactivity.Reactivity> =>
+): Effect.Effect<D1Client & Client.SqlClient, never, Scope.Scope | Reactivity.Reactivity> =>
   Effect.gen(function*() {
     const compiler = Statement.makeCompilerSqlite(options.transformQueryNames)
     const transformRows = options.transformResultNames ?
       Statement.defaultTransforms(options.transformResultNames).array :
       undefined
-    const spanAttributes: Array<readonly [string, unknown]> = [
-      ...(options.spanAttributes ? Object.entries(options.spanAttributes) : []),
-      [ATTR_DB_SYSTEM_NAME, "sqlite"]
-    ]
+    const spanAttributes = Object.entries({
+      [ATTR_DB_SYSTEM_NAME]: "sqlite",
+      ...options.spanAttributes
+    })
 
     const makeConnection = Effect.gen(function*() {
       const db = options.db
 
+      const prepare = (sql: string) =>
+        Effect.try({
+          try: () => db.prepare(sql),
+          catch: (cause) => new SqlError({ reason: classifyError(cause, "Failed to prepare statement", "prepare") })
+        })
+
       const prepareCache = yield* Cache.make({
         capacity: options.prepareCacheSize ?? 200,
         timeToLive: options.prepareCacheTTL ?? Duration.minutes(10),
-        lookup: (sql: string) =>
-          Effect.try({
-            try: () => db.prepare(sql),
-            catch: (cause) => new SqlError({ reason: classifyError(cause, "Failed to prepare statement", "prepare") })
-          })
+        lookup: prepare
       })
 
       const runStatementRaw = (
@@ -262,7 +267,7 @@ export const make = (
       const runRaw = (
         sql: string,
         params: ReadonlyArray<unknown> = []
-      ) => runStatementRaw(db.prepare(sql), params)
+      ) => Effect.flatMap(prepare(sql), (s) => runStatementRaw(s, params))
 
       const runCached = (
         sql: string,
@@ -272,7 +277,7 @@ export const make = (
       const runUncached = (
         sql: string,
         params: ReadonlyArray<unknown> = []
-      ) => runStatement(db.prepare(sql), params)
+      ) => Effect.flatMap(prepare(sql), (s) => runStatement(s, params))
 
       const runValues = (
         sql: string,
@@ -339,7 +344,7 @@ export const make = (
     const acquirer = Effect.succeed(connection)
     const transactionAcquirer = Effect.die("transactions are not supported in D1")
 
-    let client!: D1Client
+    let client!: D1Client & Client.SqlClient
     client = Object.assign(
       (yield* Client.make({
         driver: "d1",
@@ -348,7 +353,7 @@ export const make = (
         transactionAcquirer,
         spanAttributes,
         transformRows
-      })) as D1Client,
+      })) as D1Client & Client.SqlClient,
       {
         [TypeId]: TypeId as TypeId,
         config: options,
@@ -370,8 +375,8 @@ export const make = (
         spanAttributes,
         transformRows: undefined
       })
-      let clientWithoutTransforms!: D1Client
-      clientWithoutTransforms = Object.assign(clientWithoutTransformsBase as D1Client, {
+      let clientWithoutTransforms!: D1Client & Client.SqlClient
+      clientWithoutTransforms = Object.assign(clientWithoutTransformsBase as D1Client & Client.SqlClient, {
         [TypeId]: TypeId as TypeId,
         config: options,
         batch: makeBatch({

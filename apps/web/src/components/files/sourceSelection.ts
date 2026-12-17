@@ -1,3 +1,5 @@
+import { isElementOfAnyWindow } from "~/lib/ownerWindow";
+
 interface Point {
   readonly node: Node;
   readonly offset: number;
@@ -34,7 +36,7 @@ function sameRange(a: StaticRange | undefined, b: StaticRange | undefined) {
 }
 
 function rowOf(node: Node) {
-  const element = node instanceof Element ? node : node.parentElement;
+  const element = isElementOfAnyWindow(node) ? node : node.parentElement;
   return element?.closest<HTMLElement>("[data-line]") ?? null;
 }
 
@@ -51,8 +53,13 @@ export class SourceSelection {
   #pressed = false;
   /** A press that places a caret, where a collapsed selection is the click's and never a kept one. */
   #clicking = false;
-  /** The browser's selection as a render left it during a press, when nothing was drawn over it. */
-  #parked: { readonly range: StaticRange | undefined } | undefined;
+  /**
+   * The browser's selection as last left: by a render during a press when nothing was drawn over it,
+   * or (`clippedByRender`) as drawn clipped to the mounted rows, which must not be read back as the ends.
+   */
+  #parked:
+    | { readonly range: StaticRange | undefined; readonly clippedByRender: boolean }
+    | undefined;
 
   #use(text: string) {
     if (text === this.#text) return;
@@ -147,7 +154,7 @@ export class SourceSelection {
    * (`afterRender`) keeps every end its unmounted row left between rows.
    */
   #read(root: ShadowRoot, afterRender: boolean) {
-    const selection = document.getSelection();
+    const selection = root.ownerDocument.getSelection();
     let range: StaticRange | undefined;
     try {
       range = selection?.getComposedRanges({ shadowRoots: [root] })[0];
@@ -156,6 +163,14 @@ export class SourceSelection {
       this.#ends = undefined;
       return undefined;
     }
+    const parked = this.#parked;
+    if (
+      parked?.clippedByRender &&
+      (sameRange(range, parked.range) || (afterRender && !this.#pressed))
+    ) {
+      return this.#mounted(root);
+    }
+    if (parked?.clippedByRender) this.#parked = undefined;
     if (range && !(root.contains(range.startContainer) && root.contains(range.endContainer))) {
       this.#ends = undefined;
       return undefined;
@@ -220,12 +235,16 @@ export class SourceSelection {
     if (!mounted || !this.#ends) return;
     const anchor = this.#pointAt(this.#ends.anchor, mounted);
     const focus = this.#pointAt(this.#ends.focus, mounted);
-    const selection = document.getSelection();
+    const selection = root.ownerDocument.getSelection();
     const range = selection?.getComposedRanges({ shadowRoots: [root] })[0];
+    const { anchor: anchorOffset, focus: focusOffset } = this.#ends;
+    const clipped =
+      Math.min(anchorOffset, focusOffset) < mounted.start ||
+      Math.max(anchorOffset, focusOffset) > mounted.end;
     if (this.#pressed && anchor.node === focus.node && anchor.offset === focus.offset) {
       // Chromium stops extending a drag once a script collapses its selection, so a drag whose
       // ends are both unmounted keeps what the browser has left of it.
-      this.#parked = { range };
+      this.#parked = { range, clippedByRender: false };
       return;
     }
     const [start, end] = selection?.direction === "backward" ? [focus, anchor] : [anchor, focus];
@@ -235,9 +254,17 @@ export class SourceSelection {
       range.endContainer === end.node &&
       range.endOffset === end.offset
     ) {
+      if (clipped) this.#parked = { range, clippedByRender: true };
       return;
     }
     selection?.setBaseAndExtent(anchor.node, anchor.offset, focus.node, focus.offset);
+    if (clipped) {
+      // A projected endpoint can become an interior point when its DOM row survives the next render.
+      this.#parked = {
+        range: selection?.getComposedRanges({ shadowRoots: [root] })[0],
+        clippedByRender: true,
+      };
+    }
   }
 
   /** Call after rows mount or unmount, to draw the selection onto the rows now there. */
@@ -249,6 +276,7 @@ export class SourceSelection {
   press(extending: boolean) {
     this.#pressed = true;
     this.#clicking = !extending;
+    if (!extending) this.#parked = undefined;
   }
 
   release(root: ShadowRoot, text: string) {
@@ -257,7 +285,44 @@ export class SourceSelection {
     const mounted = this.#read(root, false);
     this.#pressed = false;
     this.#clicking = false;
+    if (this.#ends?.anchor === 0 && this.#ends.focus === text.length) {
+      const selection = root.ownerDocument.getSelection();
+      const range = selection?.getComposedRanges({ shadowRoots: [root] })[0];
+      // Redrawing Select All's range here would cancel the click that clears it.
+      if (range && !rowOf(range.startContainer) && !rowOf(range.endContainer)) return;
+    }
     this.#draw(root, mounted);
+  }
+
+  /** The 1-based inclusive line range of the current non-collapsed selection, or `null`. */
+  selectedLineRange(
+    root: ShadowRoot,
+    text: string,
+  ): { readonly startLine: number; readonly endLine: number } | null {
+    this.#use(text);
+    this.#read(root, false);
+    if (!this.#ends) return null;
+    const start = Math.min(this.#ends.anchor, this.#ends.focus);
+    const end = Math.max(this.#ends.anchor, this.#ends.focus);
+    if (start === end) return null;
+    const startLineIndex = this.#lineAt(start);
+    let endLineIndex = this.#lineAt(end);
+    // Ending right at column 0 of a later line covers up through the previous line's break.
+    if (endLineIndex > startLineIndex && end === this.#starts[endLineIndex]) {
+      endLineIndex -= 1;
+    }
+    return {
+      startLine: startLineIndex + 1,
+      endLine: Math.max(startLineIndex, endLineIndex) + 1,
+    };
+  }
+
+  /** Clears the tracked selection offsets without touching the document text cache. */
+  clear() {
+    this.#ends = undefined;
+    this.#parked = undefined;
+    this.#pressed = false;
+    this.#clicking = false;
   }
 
   /** The text to copy when the browser's own copy would miss part of it, else `undefined`. */

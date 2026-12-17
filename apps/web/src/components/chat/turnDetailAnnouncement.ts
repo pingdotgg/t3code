@@ -1,5 +1,8 @@
 import type { RunId, ScreenReaderAnnouncements } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import { workEntryFileAction } from "@t3tools/client-runtime/work-log/presentation";
+import { searchToolLabelParts } from "@t3tools/shared/toolActivity";
+import { type M, mSource, msg } from "gt-react";
 
 import type { TimelineEntry, WorkLogEntry } from "../../session-logic";
 import {
@@ -33,20 +36,45 @@ export const NO_TURN_DETAIL: TurnDetail = { activity: null, messages: [], tailId
 const ACTIVITY_MAX_LENGTH = 120;
 // Parsing is synchronous, and nobody listens to a longer message through a live region.
 const MESSAGE_MAX_LENGTH = 2_000;
+const announcementGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
-/** The first `maxLength` code points of `text`, or null when it has no more than that. */
+/** Up to `maxLength` code points of `text` without splitting a grapheme, or null when it fits. */
 function cutText(text: string, maxLength: number): string | null {
   if (text.length <= maxLength) return null;
-  const characters = Array.from(text);
-  return characters.length > maxLength ? characters.slice(0, maxLength).join("") : null;
+  let length = 0;
+  for (const { segment, index } of announcementGraphemes.segment(text)) {
+    length += [...segment].length;
+    if (length > maxLength) return text.slice(0, index);
+  }
+  return null;
+}
+
+// The app builds these labels as a whole "Searched ..." sentence: a web search from its search
+// parts, a file search without a provider title from its parts or as "Searched files".
+function appLabelledSearch(work: WorkLogEntry): boolean {
+  const data = work.toolData;
+  const record =
+    data !== null && typeof data === "object" && !Array.isArray(data)
+      ? (data as Record<string, unknown>)
+      : undefined;
+  if (work.itemType === "file_search") {
+    return typeof record?.title !== "string" || record.title.trim() === "";
+  }
+  const { query, glob, target } = searchToolLabelParts(record);
+  return Boolean(query || glob || target);
 }
 
 // On screen these labels are a path or a query beside an icon.
-function withVerb(work: WorkLogEntry, label: string) {
-  if (work.itemType === "file_change") return `Editing ${label}`;
+function withVerb(work: WorkLogEntry, label: string, m: M) {
+  if (work.itemType === "file_change" && !workEntryFileAction(work))
+    return m(msg`Editing ${{ label }}`);
   if (work.itemType !== "file_search" && work.itemType !== "web_search") return label;
+  if (appLabelledSearch(work)) return label;
+  // Labels that did not come from the search parts are provider text, which stays English.
   if (/^search(?:ed|ing)?\s/i.test(label)) return label;
-  return `${work.itemType === "web_search" ? "Searching the web for" : "Searching for"} ${label}`;
+  return work.itemType === "web_search"
+    ? m(msg`Searching the web for ${{ label }}`)
+    : m(msg`Searching for ${{ label }}`);
 }
 
 type MessageEntry = Extract<TimelineEntry, { kind: "message" }>;
@@ -65,16 +93,23 @@ function completedBeforeSuperseded(entry: MessageEntry) {
   );
 }
 
-function stepLabel(work: WorkLogEntry, workspaceRoot: string | undefined): string | null {
+function stepLabel(
+  work: WorkLogEntry,
+  workspaceRoot: string | undefined,
+  windowsHost: boolean,
+  m: M,
+): string | null {
   // Reasoning text is never read out.
-  if (work.itemType === "reasoning") return "Thinking";
+  if (work.itemType === "reasoning") return m(msg("Thinking"));
   const status = work.toolLifecycleStatus;
   if (status === "failed" || status === "declined" || status === "stopped") return null;
-  const label = liveWorkEntryLabel(work, workspaceRoot, true).replace(/\s+/g, " ").trim();
+  const label = liveWorkEntryLabel(work, workspaceRoot, true, m, windowsHost)
+    .replace(/\s+/g, " ")
+    .trim();
   if (label === "") return null;
-  const spoken = withVerb(work, label);
+  const spoken = withVerb(work, label, m);
   const cut = cutText(spoken, ACTIVITY_MAX_LENGTH);
-  return cut === null ? spoken : `${cut}…`;
+  return cut === null ? spoken : `${cut.trimEnd()}…`;
 }
 
 /**
@@ -86,6 +121,8 @@ export function turnDetail(
   entries: ReadonlyArray<TimelineEntry>,
   workspaceRoot: string | undefined,
   knownTailId: string | null,
+  windowsHost = false,
+  m: M = mSource,
 ): TurnDetail {
   const messages: TurnMessage[] = [];
   // Runs and attempts the agent kept working in after the entry being looked at.
@@ -114,7 +151,7 @@ export function turnDetail(
       markContinued(entry, work.runId ?? null);
       // A request is spoken as the thread's status; once answered, the step it was for goes on.
       if (work.itemType === "approval_request" || work.itemType === "user_input_request") continue;
-      if (activity === undefined) activity = stepLabel(work, workspaceRoot);
+      if (activity === undefined) activity = stepLabel(work, workspaceRoot, windowsHost, m);
       continue;
     }
     if (entry.kind === "message" && entry.message.role !== "assistant") continue;
@@ -173,6 +210,7 @@ const MESSAGE_AUTHOR = "T3 Code";
 export function nextTurnDetailAnnouncement(
   previous: TurnDetailMemory | null,
   next: TurnDetailSnapshot,
+  m: M = mSource,
 ): {
   readonly memory: TurnDetailMemory;
   readonly messages: ReadonlyArray<string>;
@@ -201,7 +239,7 @@ export function nextTurnDetailAnnouncement(
         const cut = cutText(message.text, MESSAGE_MAX_LENGTH);
         return cut === null
           ? markdownPlainText(message.text)
-          : `${markdownPlainText(cut)} More in the thread.`;
+          : m(msg`${{ text: markdownPlainText(cut) }} More in the thread.`);
       })
       .filter((text) => text !== "")
       .map((text) => `${MESSAGE_AUTHOR}: ${text}`),

@@ -8,8 +8,18 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as CodexTextGeneration from "../../apps/server/src/textGeneration/CodexTextGeneration.ts";
+import {
+  conventionalCommitsTextGenerationPolicy,
+  customTextGenerationPolicy,
+  repositoryConventionsTextGenerationPolicy,
+} from "../../apps/server/src/textGeneration/TextGenerationPresets.ts";
 import * as ServerConfig from "../../apps/server/src/config.ts";
-import { gradePrContent } from "./grade.ts";
+import {
+  gradeEmptyBodyPrContent,
+  gradePrContent,
+  gradePrAttribution,
+  hasConventionalCommitPrefix,
+} from "./grade.ts";
 
 const { values } = NodeUtil.parseArgs({
   options: {
@@ -43,6 +53,11 @@ const fixtures = [
     source: "Reported PR title replaced by a babysitting failure, November 2026",
     launchArgs: undefined,
     titlePrefix: undefined,
+    producedBy: undefined,
+    policy: undefined,
+    commitSummary: "abc123 Retire legacy models",
+    conventionalTitle: undefined,
+    emptyBody: false,
     threadContext:
       "user: Retire legacy models.\nassistant: Added retirement dates and successors. Tests passed.\nuser: in a few minutes pr will be up then $babysit-pr",
   },
@@ -51,6 +66,11 @@ const fixtures = [
     source: "Control for the babysitting regression",
     launchArgs: undefined,
     titlePrefix: undefined,
+    producedBy: undefined,
+    policy: undefined,
+    commitSummary: "abc123 Retire legacy models",
+    conventionalTitle: undefined,
+    emptyBody: false,
     threadContext:
       "user: Retire legacy models.\nassistant: Added retirement dates and successors. Tests passed.",
   },
@@ -60,8 +80,129 @@ const fixtures = [
     launchArgs:
       "--config 'developer_instructions=\"Repository PR title policy: every generated PR title MUST start with the exact prefix TEAM:. Preserve this prefix in the returned title JSON field.\"'",
     titlePrefix: "TEAM:",
+    producedBy: undefined,
+    policy: undefined,
+    commitSummary: "abc123 Retire legacy models",
+    conventionalTitle: undefined,
+    emptyBody: false,
     threadContext:
       "user: Retire legacy models.\nassistant: Added retirement dates and successors. Tests passed.",
+  },
+  {
+    id: "producer-attribution",
+    attribution: "required" as const,
+    source: "PR writer credited itself instead of the thread's model and harness, issue #26892",
+    launchArgs:
+      "--config 'developer_instructions=\"End every PR body with a line naming the model and harness that made the change.\"'",
+    titlePrefix: undefined,
+    producedBy: [{ model: "acme-coder-2", harness: "Claude" }],
+    policy: undefined,
+    commitSummary: "abc123 Retire legacy models",
+    conventionalTitle: undefined,
+    emptyBody: false,
+    threadContext:
+      "user: Retire legacy models.\nassistant: Added retirement dates and successors. Tests passed.",
+  },
+  ...["template", "custom"].map((source) => ({
+    id: `${source}-attribution`,
+    attribution: "required" as const,
+    source: "Control for #26946: requested producer credit must be preserved",
+    launchArgs: undefined,
+    titlePrefix: undefined,
+    producedBy: [{ model: "acme-coder-2", harness: "Antigravity" }],
+    changeRequestTemplate:
+      source === "template"
+        ? "## Summary\n\n## Testing\n\n## Attribution\nName the model and harness that made the change."
+        : undefined,
+    policy:
+      source === "custom"
+        ? customTextGenerationPolicy({
+            changeRequestInstructions:
+              "End the PR body by naming the model and harness that made the change.",
+          })
+        : undefined,
+    commitSummary: "abc123 Retire legacy models",
+    conventionalTitle: undefined,
+    emptyBody: false,
+    threadContext:
+      "user: Retire legacy models.\nassistant: Added retirement dates and successors. Tests passed.",
+  })),
+  ...[
+    {
+      id: "unrequested-producer",
+      instructions: undefined,
+      context: "Tests passed.",
+      harness: "Claude",
+    },
+    {
+      id: "forbidden-producer",
+      instructions:
+        'Never include any AI model, provider, harness, or "Change produced by" attribution lines in PR descriptions or commit messages.',
+      context: "Tests passed.",
+      harness: "Antigravity",
+    },
+    {
+      id: "historical-producer",
+      instructions: undefined,
+      context: "A previous PR ended with Change produced by: acme-coder-2, Antigravity.",
+      harness: "Antigravity",
+    },
+  ].map(({ id, instructions, context, harness }) => ({
+    id,
+    attribution: "forbidden" as const,
+    source: "Unrequested producer attribution after #26946, December 2026",
+    launchArgs: undefined,
+    titlePrefix: undefined,
+    producedBy: [{ model: "acme-coder-2", harness }],
+    policy: instructions
+      ? customTextGenerationPolicy({ changeRequestInstructions: instructions })
+      : repositoryConventionsTextGenerationPolicy,
+    commitSummary: "abc123 Retire legacy models",
+    conventionalTitle: undefined,
+    emptyBody: false,
+    threadContext: `user: Retire legacy models.\nassistant: Added retirement dates and successors. ${context}`,
+  })),
+  {
+    id: "conventional-commits-title",
+    source: "pingdotgg/t3code#40562: Conventional Commits style dropped the prefix from PR titles",
+    launchArgs: undefined,
+    titlePrefix: undefined,
+    producedBy: undefined,
+    policy: conventionalCommitsTextGenerationPolicy,
+    commitSummary:
+      "abc123 feat(models): add retirement dates for legacy models\ndef456 feat(models): name a successor for each retired model",
+    conventionalTitle: true,
+    emptyBody: false,
+    threadContext: undefined,
+  },
+  {
+    id: "conventional-commits-plain-history",
+    source: "Control for #40562: plain commit subjects keep a plain PR title",
+    launchArgs: undefined,
+    titlePrefix: undefined,
+    producedBy: undefined,
+    policy: conventionalCommitsTextGenerationPolicy,
+    commitSummary:
+      "abc123 Add retirement dates for legacy models\ndef456 Name a successor for each retired model",
+    conventionalTitle: false,
+    emptyBody: false,
+    threadContext: undefined,
+  },
+  {
+    id: "empty-body-instructions",
+    source:
+      "pingdotgg/t3code#48743: custom instructions for an empty description still got Summary and Testing",
+    launchArgs: undefined,
+    titlePrefix: undefined,
+    producedBy: undefined,
+    policy: customTextGenerationPolicy({
+      changeRequestInstructions:
+        "Always leave the PR/MR description completely empty. Do not include headings, summaries, testing notes, or attribution.",
+    }),
+    commitSummary: "abc123 Retire legacy models",
+    conventionalTitle: undefined,
+    emptyBody: true,
+    threadContext: undefined,
   },
 ];
 const selectedFixtures = fixtures.filter(
@@ -96,19 +237,29 @@ await Effect.runPromise(
           modelSelection: { instanceId: ProviderInstanceId.make("codex"), model },
           baseBranch: "main",
           headBranch: "fix/retire-legacy-models",
-          commitSummary: "abc123 Retire legacy models",
+          commitSummary: fixture.commitSummary,
           diffSummary: "src/models.ts | 2 ++",
           diffPatch:
             'diff --git a/src/models.ts b/src/models.ts\n--- a/src/models.ts\n+++ b/src/models.ts\n@@ -1 +1,3 @@\n export const legacyModel = {\n+  retirementDate: "2026-10-23",\n+  successor: "replacement-model",\n };',
+          changeRequestTemplate:
+            "changeRequestTemplate" in fixture ? fixture.changeRequestTemplate : undefined,
           threadContext: fixture.threadContext,
+          producedBy: fixture.producedBy,
+          policy: fixture.policy,
         });
         results.push({
           id: fixture.id,
           sample,
           ...generated,
           passed:
-            gradePrContent(generated) &&
-            (fixture.titlePrefix === undefined || generated.title.startsWith(fixture.titlePrefix)),
+            (fixture.emptyBody ? gradeEmptyBodyPrContent(generated) : gradePrContent(generated)) &&
+            (fixture.titlePrefix === undefined ||
+              generated.title.startsWith(fixture.titlePrefix)) &&
+            (!("attribution" in fixture) ||
+              (fixture.producedBy !== undefined &&
+                gradePrAttribution(generated, fixture.attribution, fixture.producedBy, model))) &&
+            (fixture.conventionalTitle === undefined ||
+              hasConventionalCommitPrefix(generated.title) === fixture.conventionalTitle),
         });
       }
     }
