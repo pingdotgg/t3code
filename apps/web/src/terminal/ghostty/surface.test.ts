@@ -323,7 +323,7 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(harness.onData.mock.calls.map(([data]) => data)).toEqual(["日本"]);
   });
 
-  it("does not clear a new drag selection when an earlier Ctrl+C completes", async () => {
+  it("clears only the copied selection when Ctrl+C completes", async () => {
     const writeText = vi.fn(() => Promise.resolve());
     vi.stubGlobal("navigator", { platform: "Linux x86_64", clipboard: { writeText } });
     const harness = createHarness();
@@ -335,6 +335,13 @@ describe("GhosttyTerminalSurface visibility", () => {
     key(surface, "c", "KeyC", { ctrlKey: true });
     await Promise.resolve();
     expect(writeText).toHaveBeenCalledWith("hello world");
+    key(surface, "Shift", "ShiftLeft", { shiftKey: true });
+    await Promise.resolve();
+    expect(surface.getSelection()).toBe("");
+
+    surface.selectAll();
+    key(surface, "c", "KeyC", { ctrlKey: true });
+    await Promise.resolve();
     harness.pointer("pointerdown", 5, 1);
     harness.pointer("pointermove", 37, 1);
     harness.pointer("pointerup", 37, 0);

@@ -1121,7 +1121,7 @@ export class GhosttyTerminalSurface {
 
   selectAll(): void {
     this.linkActivationRequestId += 1;
-    this.clearPrimedCopy();
+    this.resetCopyForSelectionChange();
     const range = this.core.selectAll();
     this.selectionAnchorScreen = range?.start ?? null;
     this.selectionEnd = range ? this.core.screenPointToViewport(range.end.x, range.end.y) : null;
@@ -1145,7 +1145,7 @@ export class GhosttyTerminalSurface {
 
   clearSelection({ source = "user" }: { source?: "user" | "output" } = {}): void {
     if (source === "user") this.linkActivationRequestId += 1;
-    this.clearPrimedCopy();
+    this.resetCopyForSelectionChange();
     this.core.clearSelection();
     this.selectionEnd = null;
     this.selectionAnchorScreen = null;
@@ -1214,7 +1214,7 @@ export class GhosttyTerminalSurface {
         ? lastColumn + 1
         : lastColumn;
     this.linkActivationRequestId += 1;
-    this.clearPrimedCopy();
+    this.resetCopyForSelectionChange();
     this.core.setSelection({ x: start, y: point.y }, { x: end, y: point.y });
     this.selectionAnchorScreen = { x: start, y: match.row };
     this.selectionEnd = { x: end, y: point.y };
@@ -1470,9 +1470,13 @@ export class GhosttyTerminalSurface {
     primeTerminalCopyInput(this.input, selection);
   }
 
+  private resetCopyForSelectionChange(): void {
+    this.clearSelectionAfterCopy = false;
+    this.clearPrimedCopy();
+  }
+
   private clearPrimedCopy(): void {
     clearPrimedTerminalCopyInput(this.input, this.primedCopySelection);
-    this.clearSelectionAfterCopy = false;
     this.primedCopySelection = "";
   }
 
@@ -1652,7 +1656,7 @@ export class GhosttyTerminalSurface {
 
   private beginSelection(event: { clientX: number; clientY: number }, clickCount: number): void {
     const cell = this.cellAt(event.clientX, event.clientY);
-    this.clearPrimedCopy();
+    this.resetCopyForSelectionChange();
     this.selectionMoved = false;
     this.selectionMode = clickCount >= 3 ? "line" : clickCount === 2 ? "word" : "cell";
     const range =
