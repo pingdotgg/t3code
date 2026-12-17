@@ -115,6 +115,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-status";
 import {
   animateSidebarLayoutChanges,
+  isSidebarCardSection,
   resolveSidebarRowAccessibility,
   type SidebarDropVerb,
   type SidebarSection,
@@ -1851,6 +1852,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
 
   if (variant !== "card") {
     const outline = variant === "outline";
+    const cardGroup = props.dragInGroup || (outline && isSidebarCardSection(props.section));
+    const titleGap = cardGroup ? "gap-1.5" : "gap-2.5";
     const multiline = variant === "folder-multiline" || outline;
     const inFolder = variant === "folder" || multiline;
     // content-visibility clips a box's contents to that box, and an outline row's connector crosses
@@ -1886,7 +1889,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           sortable?.isDragging && "relative z-20",
           props.followsGroupDrag && "z-20 bg-sidebar",
           // A dragged row sits at the depth the drop gives it.
-          (props.dragInGroup ?? outline) && "ps-6.5",
+          (props.dragInGroup ?? outline) && (cardGroup ? "ps-5.5" : "ps-6.5"),
           outline && "relative",
           // A thread dragged on its own can land in another group, so it drops its tint.
           outline &&
@@ -1905,7 +1908,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           <span
             aria-hidden
             className={cn(
-              "pointer-events-none absolute start-4.5 -top-px bottom-0 w-2",
+              "pointer-events-none absolute start-4.5 -top-px bottom-0",
+              cardGroup ? "w-1" : "w-2",
               "text-sidebar-foreground",
               props.activeGroup ? "opacity-40" : "opacity-20",
             )}
@@ -1942,7 +1946,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 outline && skipOffscreenClassName,
                 multiline
                   ? "flex flex-col justify-center px-2.5 py-1.5"
-                  : "flex h-9 items-center gap-2.5 px-2.5",
+                  : "flex h-9 items-center px-2.5",
+                !multiline && titleGap,
                 // Lines titles up with the folder name, past its chevron and icon.
                 !outline && inFolder && "ps-9",
               )}
@@ -1957,7 +1962,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           }
         >
           {/* `contents` keeps one-line rows a single flex row. */}
-          <div className={multiline ? "flex h-6 min-w-0 items-center gap-2.5" : "contents"}>
+          <div className={multiline ? cn("flex h-6 min-w-0 items-center", titleGap) : "contents"}>
             {inFolder ? null : (
               <span
                 className={cn(
@@ -2154,7 +2159,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       className={cn(
         "list-none py-0.5 [content-visibility:auto]",
         sortable?.isDragging && "relative z-20",
-        props.dragInGroup && "ps-6.5",
+        props.dragInGroup && "ps-5.5",
       )}
       style={{ ...sortableRootProps.style, containIntrinsicSize: `auto ${cardHeight}` }}
     >

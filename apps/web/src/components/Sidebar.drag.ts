@@ -1,6 +1,7 @@
 import { closestCenter, type CollisionDetection, type Modifier } from "@dnd-kit/core";
 import type { SortingStrategy } from "@dnd-kit/sortable";
 import {
+  isSidebarCardSection,
   resolveSidebarDropTarget,
   sidebarListItemId,
   sidebarMarkerId,
@@ -229,8 +230,7 @@ export function createSidebarSortingStrategy(input: {
       if (item.kind === "thread" && item.hidden) continue;
       // Rows under a group heading have their own height.
       if (item.kind === "thread" && item.group === undefined) {
-        if (item.section === "pinned" || item.section === "active" || item.section === "working")
-          cardHeight ??= rects[index]?.height;
+        if (isSidebarCardSection(item.section)) cardHeight ??= rects[index]?.height;
         else slimHeight ??= rects[index]?.height;
       }
       // A heading whose last listed member is leaving has no row after the drop.
@@ -314,9 +314,7 @@ export function createSidebarSortingStrategy(input: {
       const index = indices.get(sidebarListItemId(item));
       const rect = index === undefined ? undefined : rects[index];
       const fallback =
-        item.kind === "thread" &&
-        item.group === undefined &&
-        (item.section === "pinned" || item.section === "active" || item.section === "working")
+        item.kind === "thread" && item.group === undefined && isSidebarCardSection(item.section)
           ? cardHeight
           : slimHeight;
       const moved =

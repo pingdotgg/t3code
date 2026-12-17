@@ -46,6 +46,7 @@ import { ThreadGroupIcon } from "../ProjectFavicon";
 import { projectIconTintClassName } from "../../projectIconColors";
 import {
   animateSidebarLayoutChanges,
+  isSidebarCardSection,
   resolveThreadLastVisitedAt,
   type SidebarSection,
   type ThreadGroupDestination,
@@ -392,7 +393,7 @@ export function SidebarThreadGroup(props: {
         className={cn(
           // The count ends where the rows' status icons end. A touch screen shows the menu button beside it.
           "flex h-full min-w-0 flex-1 cursor-pointer items-center rounded-md px-2.5 any-pointer-coarse:pe-9 text-left text-sm font-medium outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-          settled || snoozed ? "gap-2.5" : "gap-1.5",
+          isSidebarCardSection(section) ? "gap-1.5" : "gap-2.5",
           active
             ? "text-sidebar-foreground"
             : "text-sidebar-foreground/75 hover:text-sidebar-foreground",
