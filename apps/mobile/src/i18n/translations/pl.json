@@ -2944,7 +2944,7 @@
   "f10b70ce3d236ea6": "Pozwalaj agentom używać przeglądarki podglądu w aplikacji.",
   "f5293dc1049d47c1": "Composer",
   "ab8c13ed56c1c28b": "Proponuj następny prompt",
-  "f3a1280224216908": "Pokazuj przewidywaną następną wiadomość w pustym composerze po turze, u dostawców, którzy to obsługują. Każda to dodatkowe zapisane żądanie w ramach Twojego planu. Otwarte wątki mogą wymagać restartu, by uwzględnić zmianę.",
+  "f3a1280224216908": "Pokazuj przewidywaną następną wiadomość w pustym composerze po turze, u dostawców, którzy to obsługują. Każda to dodatkowe żądanie korzystające z pamięci podręcznej w ramach Twojego planu. Otwarte wątki mogą wymagać restartu, by uwzględnić zmianę.",
   "df8a013dbb54d56e": "proponuj następny prompt",
   "4f6f5a9b79499760": "propozycje promptów",
   "053874d81eaeaa89": "Limity użycia",
