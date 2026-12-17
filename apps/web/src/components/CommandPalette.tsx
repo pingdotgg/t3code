@@ -3139,8 +3139,12 @@ function OpenCommandPaletteDialog(props: {
       return undefined;
     }
 
+    // The server already resolved this directory; trimming it could name a sibling.
+    if (hasTrailingPathSeparator(query) && browseResult?.parentPath) {
+      return browseResult.parentPath;
+    }
     const initialPath = hasTrailingPathSeparator(query)
-      ? (browseResult?.parentPath ?? trimmedQuery)
+      ? trimmedQuery
       : browseDirectoryPath || trimmedQuery;
 
     const resolvedPath = resolveProjectPathForDispatch(

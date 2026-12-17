@@ -239,6 +239,25 @@ it("rejects a picked POSIX folder whose name ends in a space instead of adding i
   expect(scopes.openDraft).not.toHaveBeenCalled();
 });
 
+it("opens the file manager in the browsed folder whose name ends in a space", async () => {
+  setup(undefined, { parentPath: "/workspace/demo ", entries: [] });
+  const pickFolder = vi.fn(async () => null);
+  using _bridge = stubGlobal("desktopBridge", { getWslState: async () => null, pickFolder });
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "add-project" }));
+  await page.getByText("Local folder", { exact: true }).click();
+  await page.getByRole("combobox").fill("/workspace/demo /");
+  await act(() =>
+    (page.getByRole("button", { name: /Open in/ }).element() as HTMLButtonElement).click(),
+  );
+
+  await vi.waitFor(() =>
+    expect(pickFolder).toHaveBeenCalledWith(
+      expect.objectContaining({ initialPath: "/workspace/demo " }),
+    ),
+  );
+});
+
 it.each([
   {
     submits: ["next", "right"],
