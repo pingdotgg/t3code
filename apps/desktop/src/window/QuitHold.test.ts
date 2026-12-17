@@ -15,6 +15,7 @@ function makeInput(overrides: Partial<QuitHoldKeyInput>): QuitHoldKeyInput {
   return {
     type: "keyDown",
     key: "q",
+    code: "KeyQ",
     meta: true,
     control: false,
     alt: false,
@@ -160,6 +161,22 @@ describe("makeQuitShortcutHandler", () => {
     expect(harness.quit).not.toHaveBeenCalled();
     expect(harness.notifications).toEqual([DOUBLE_CLICK_DOWN, UP, DOUBLE_CLICK_DOWN]);
   });
+
+  it.each([
+    ["й", "KeyQ", true],
+    ["q", "KeyA", true],
+    ["a", "KeyQ", false],
+    ["'", "KeyQ", false],
+  ] as const)(
+    "holds Ctrl+%s (%s) by its layout letter, then its physical key",
+    async (key, code, holds) => {
+      const harness = makeHarness({ platform: "linux" });
+      await harness.send(makeInput({ key, code, meta: false, control: true }));
+
+      expect(harness.preventDefault).toHaveBeenCalledTimes(holds ? 1 : 0);
+      expect(harness.notifications).toEqual(holds ? [{ state: "down", mode: "hold" }] : []);
+    },
+  );
 
   it.each(["darwin", "linux"] as const)(
     "ignores %s quit chords when the other primary modifier is held",
