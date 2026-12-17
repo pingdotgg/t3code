@@ -38,6 +38,17 @@ const LONG_ASCII_RUN = 16;
 // ignores pongs, so each held-back part reads to it as one.
 const PART_RECEIVED_FRAME = '{"_tag":"Pong"}';
 
+// Hand-scans a little further first, so a run that ends soon after the
+// threshold never pays for a regex call that would skip nothing.
+function asciiRunEnd(frame: string, index: number, nonAscii: RegExp): number {
+  const scanEnd = Math.min(frame.length, index + LONG_ASCII_RUN);
+  let end = index + 1;
+  while (end < scanEnd && frame.charCodeAt(end) < 0x80) end++;
+  if (end < scanEnd || end === frame.length) return end;
+  nonAscii.lastIndex = end;
+  return nonAscii.test(frame) ? nonAscii.lastIndex - 1 : frame.length;
+}
+
 /** Splits on the UTF-8 size the frame has on the wire, never inside a surrogate pair. */
 export function splitSocketFrame(
   frame: string,
@@ -76,8 +87,7 @@ export function splitSocketFrame(
     }
     if (nonAscii === null || index >= frame.length) break;
     const runStart = index;
-    nonAscii.lastIndex = index + 1;
-    index = nonAscii.test(frame) ? nonAscii.lastIndex - 1 : frame.length;
+    index = asciiRunEnd(frame, index, nonAscii);
     const splitAt = runStart + Math.max(0, partBytes - bytes);
     if (splitAt >= index) {
       bytes += index - runStart;
