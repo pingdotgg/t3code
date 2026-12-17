@@ -1,26 +1,39 @@
 import type { SettingSource } from "@anthropic-ai/claude-agent-sdk";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 // Reading a cloud-evicted or blocking file holds one of libuv's four default pool threads until
-// the OS answers; no timeout or interruption frees it. One lane each for reads a launch or policy
-// needs and for optional discovery: a stalled skill cannot starve a launch, and two threads stay free.
+// the OS answers; no timeout or interruption frees it. Each path has at most one read in flight,
+// and permits bound distinct stalled paths: two for launches and policy, one for optional
+// discovery, so a stalled file elsewhere cannot starve a launch and a pool thread stays free.
 const CLAUDE_SETTINGS_READ_TIMEOUT = "5 seconds";
 
-const ClaudeRequiredReadLane = Context.Reference<Semaphore.Semaphore>(
+interface ClaudeReadLane {
+  readonly permits: Semaphore.Semaphore;
+  readonly inFlight: Map<string, Deferred.Deferred<Exit.Exit<string, PlatformError.PlatformError>>>;
+}
+
+const makeReadLane = (permits: number): ClaudeReadLane => ({
+  permits: Semaphore.makeUnsafe(permits),
+  inFlight: new Map(),
+});
+
+const ClaudeRequiredReadLane = Context.Reference<ClaudeReadLane>(
   "t3/provider/ClaudeRequiredReadLane",
-  { defaultValue: () => Semaphore.makeUnsafe(1) },
+  { defaultValue: () => makeReadLane(2) },
 );
-const ClaudeOptionalReadLane = Context.Reference<Semaphore.Semaphore>(
+const ClaudeOptionalReadLane = Context.Reference<ClaudeReadLane>(
   "t3/provider/ClaudeOptionalReadLane",
-  { defaultValue: () => Semaphore.makeUnsafe(1) },
+  { defaultValue: () => makeReadLane(1) },
 );
 
 export class ClaudeSettingsFileUnreadableError extends Schema.TaggedError<ClaudeSettingsFileUnreadableError>()(
@@ -52,23 +65,32 @@ function isCloudPlaceholder(
   return platform === "darwin" && size > 0n && blocks === 0n;
 }
 
-// The read runs detached, so one the caller stopped waiting for keeps its lane until the OS call returns.
+// The read runs detached, so one the caller stopped waiting for keeps its permit until the OS call
+// returns; later callers for the same path wait on that read instead of starting another.
 // Untraced: called inside already-traced settings and skill discovery operations.
-const inClaudeReadLane = Effect.fnUntraced(function* <A, E, R>(
-  readLanes: Semaphore.Semaphore,
-  read: Effect.Effect<A, E, R>,
+const inClaudeReadLane = Effect.fnUntraced(function* (
+  lane: ClaudeReadLane,
+  filePath: string,
+  read: Effect.Effect<string, PlatformError.PlatformError>,
 ) {
-  return yield* Effect.uninterruptibleMask((restore) =>
-    restore(readLanes.take(1)).pipe(
-      Effect.andThen(Effect.forkDetach(Effect.ensuring(Effect.exit(read), readLanes.release(1)))),
-      Effect.flatMap((fiber) => restore(Fiber.join(fiber))),
-    ),
-  ).pipe(
+  const created = yield* Deferred.make<Exit.Exit<string, PlatformError.PlatformError>>();
+  let result = lane.inFlight.get(filePath);
+  if (result === undefined) {
+    result = created;
+    lane.inFlight.set(filePath, created);
+    yield* lane.permits
+      .withPermits(1)(Effect.exit(read))
+      .pipe(
+        Effect.flatMap((exit) => Deferred.succeed(created, exit)),
+        Effect.ensuring(Effect.sync(() => lane.inFlight.delete(filePath))),
+        Effect.forkDetach,
+      );
+  }
+  const exit = yield* Deferred.await(result).pipe(
     Effect.timeoutOption(CLAUDE_SETTINGS_READ_TIMEOUT),
-    Effect.flatMap((exit) =>
-      Option.isNone(exit) ? Effect.succeed(Option.none<A>()) : Effect.asSome(exit.value),
-    ),
   );
+  if (Option.isNone(exit)) return Option.none<string>();
+  return Option.some(yield* exit.value);
 });
 
 // Untraced: called inside already-traced settings and skill discovery operations.
@@ -101,7 +123,11 @@ const readThroughLane = Effect.fnUntraced(function* (
       reason: "cloud-placeholder",
     });
   }
-  const contents = yield* inClaudeReadLane(yield* lane, fileSystem.readFileString(filePath));
+  const contents = yield* inClaudeReadLane(
+    yield* lane,
+    filePath,
+    fileSystem.readFileString(filePath),
+  );
   if (Option.isNone(contents)) {
     return yield* new ClaudeSettingsFileUnreadableError({
       path: filePath,

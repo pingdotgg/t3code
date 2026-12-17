@@ -879,6 +879,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       yield* fs.writeFileString(launchSettingsPath, "{}");
 
       const allStatted = yield* Deferred.make<void>();
+      const heldAgainStatted = yield* Deferred.make<void>();
       const readStarted = yield* Queue.unbounded<void>();
       const releaseRead = yield* Deferred.make<void>();
       yield* Effect.addFinalizer(() => Deferred.succeed(releaseRead, undefined));
@@ -895,7 +896,8 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
           return fs.stat(target).pipe(
             Effect.tap(() => {
               statCount += 1;
-              return statCount === 4 ? Deferred.succeed(allStatted, undefined) : Effect.void;
+              if (statCount === 4) return Deferred.succeed(allStatted, undefined);
+              return statCount === 6 ? Deferred.succeed(heldAgainStatted, undefined) : Effect.void;
             }),
           );
         },
@@ -948,6 +950,16 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       const sdkSources = yield* Fiber.join(sdkSourcesFiber);
       assert.deepEqual(sdkSources.readable, ["project"]);
       assert.deepEqual(sdkSources.blockedFile, { path: localSettingsPath, reason: "timeout" });
+      // With that required read still held, another required path reads and the held path is not
+      // read a second time.
+      assert.equal(yield* withStallingFs(readClaudeFileString(launchSettingsPath)), "{}");
+      const heldAgain = yield* Effect.forkChild(
+        withStallingFs(readClaudeFileString(localSettingsPath).pipe(Effect.flip)),
+      );
+      yield* Deferred.await(heldAgainStatted);
+      yield* TestClock.adjust("5 seconds");
+      assert.equal((yield* Fiber.join(heldAgain)).reason, "timeout");
+      assert.equal(stalledReads, 2);
       assert.equal(maxActiveReads, 2);
 
       shouldStall = false;
