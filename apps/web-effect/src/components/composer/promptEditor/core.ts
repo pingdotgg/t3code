@@ -97,6 +97,7 @@ import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { restorePastedMarkdownLinks } from "@t3tools/shared/markdownClipboard";
 
 import { DESKTOP_PASTE_AS_TEXT_EVENT } from "../../../lib/pasteAsText.ts";
+import { richTextFormattingChord, type RichTextFormattingChord } from "../../../lib/keybindings.ts";
 import { clipboardImageNotReady, pasteDecision } from "../attachmentFiles.ts";
 import { copiedContextFragment, type CopyContext, planComposerPaste } from "../contextPaste.ts";
 import { citationBeforeCaret, citationCommentAnchorId } from "./citationAnchor.ts";
@@ -135,6 +136,8 @@ export interface PromptEditorState {
   readonly pasteAttachLimit: number | null;
   /** The draft's records, which a copy of their chips carries. */
   readonly copyContext: CopyContext;
+  /** Mark chords the user's keymap gives an app command here; the editor lets those through. */
+  readonly appFormattingChords: ReadonlyArray<RichTextFormattingChord>;
 }
 
 export type PromptEditorEvent =
@@ -1050,6 +1053,17 @@ export function createPromptEditor(
             pasteAsTextUntil = Date.now() + 1_000;
           }
           if (event.defaultPrevented) return true;
+          // An app command bound to a mark chord wins: true skips the editor's keymaps without
+          // preventDefault, so the page's keydown listener still runs it.
+          const chord = richTextFormattingChord({
+            key: event.key,
+            code: event.code,
+            meta: event.metaKey,
+            ctrl: event.ctrlKey,
+            alt: event.altKey,
+            shift: event.shiftKey,
+          });
+          if (chord !== null && state.appFormattingChords.includes(chord)) return true;
           // ProseMirror claims every Escape, which hid it from app commands such as stopping a turn.
           if (event.key === "Escape" && !event.isComposing && event.keyCode !== 229) {
             if (view.someProp("handleKeyDown", (handler) => handler(view, event))) {

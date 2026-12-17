@@ -142,6 +142,7 @@ import {
   DEFAULT_RESOLVED_KEYBINDINGS,
   type KeyPressLike,
   resolveShortcutCommand,
+  RICH_TEXT_FORMATTING_CHORDS,
   shortcutLabelForCommand,
 } from "../lib/keybindings.ts";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
@@ -2663,8 +2664,28 @@ const promptEditorArgs = (
     threadId: props.threadId ?? null,
     records: draftContextRecords(model, props.environmentId, reviewComments),
   },
+  appFormattingChords: appFormattingChords(model, props),
   submitRequest: model.pendingSend?.seq ?? 0,
 });
+
+/** apps/web's hasCommandForKeyDown, for the mark chords: those the keymap binds to a command here. */
+const appFormattingChords = (model: ComposerView, props: ComposerProps) => {
+  const mac = isMacPlatform(currentPlatform());
+  return RICH_TEXT_FORMATTING_CHORDS.filter((chord) => {
+    const shift = chord.startsWith("shift+");
+    const key = chord.slice(chord.length - 1);
+    const press = {
+      key: shift ? key.toUpperCase() : key,
+      code: `Key${key.toUpperCase()}`,
+      meta: mac,
+      ctrl: !mac,
+      alt: false,
+      shift,
+      editable: true,
+    };
+    return resolveComposerCommand(press, model, props, true) !== null;
+  });
+};
 
 const activeElementMatches = (selector: string) =>
   typeof document !== "undefined" && focusedActiveElement()?.closest(selector) != null;

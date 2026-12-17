@@ -4,6 +4,7 @@ import {
   EnvironmentMachineKind,
   ThreadId,
 } from "@t3tools/contracts";
+import { RICH_TEXT_FORMATTING_CHORDS } from "../../../lib/keybindings.ts";
 import { Mount } from "effect/ui";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
@@ -79,6 +80,7 @@ const PromptEditorArgs = {
     threadId: Schema.NullOr(ThreadId),
     records: Schema.Array(ComposerContextRecord),
   }),
+  appFormattingChords: Schema.Array(Schema.Literals(RICH_TEXT_FORMATTING_CHORDS)),
   /**
    * Raised to ask for the text to send. Edits reach the composer through this mount's events, so
    * under load a key press can arrive before the last edits do; the answer follows them all.
@@ -102,6 +104,7 @@ const stateOf = (args: Args): PromptEditorState => ({
   attributes: args.attributes,
   pasteAttachLimit: args.pasteAttachLimit,
   copyContext: args.copyContext,
+  appFormattingChords: args.appFormattingChords,
 });
 
 /**

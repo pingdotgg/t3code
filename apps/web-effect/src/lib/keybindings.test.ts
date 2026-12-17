@@ -8,6 +8,7 @@ import {
   DEFAULT_RESOLVED_KEYBINDINGS,
   keybindingsOf,
   resolveHandledCommand,
+  richTextFormattingChord,
   shortcutContextForCommand,
   shortcutLabelForCommand,
 } from "./keybindings.ts";
@@ -173,4 +174,24 @@ it("labels a context-only binding in the context its own rule requires, as apps/
   assert.strictEqual(label("composer.sendAlternate", "Linux", true), "Ctrl+Shift+↵");
   // Platform identifiers keep their real values: web never gets the desktop-only jumps.
   assert.isNull(label("thread.jump.1", "Linux"));
+});
+
+it("names the composer's mark chords, including Tiptap's uppercase Mod-B and Mod-I, as apps/web (#57880)", () => {
+  const press = (key: string, extra: { shift?: boolean; alt?: boolean; code?: string } = {}) =>
+    richTextFormattingChord({
+      key,
+      code: extra.code,
+      meta: false,
+      ctrl: true,
+      alt: extra.alt === true,
+      shift: extra.shift === true,
+    });
+  assert.strictEqual(press("e"), "e");
+  assert.strictEqual(press("S", { shift: true }), "shift+s");
+  assert.strictEqual(press("B", { shift: true }), "shift+b");
+  assert.strictEqual(press("I", { shift: true }), "shift+i");
+  assert.strictEqual(press("E", { shift: true }), null);
+  assert.strictEqual(press("b", { alt: true }), null);
+  // A non-Latin layout still names the key by its physical code.
+  assert.strictEqual(press("и", { code: "KeyB" }), "b");
 });

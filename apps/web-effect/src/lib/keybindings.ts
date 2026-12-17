@@ -182,6 +182,33 @@ function matchesPress(
   return unshifted !== undefined && matches(unshifted);
 }
 
+/**
+ * The rich-text composer's mark chords: Mod+B, Mod+I, Mod+E and Mod+Shift+S, plus Mod+Shift+B and
+ * Mod+Shift+I, which Tiptap's uppercase Mod-B and Mod-I bindings also claim (apps/web's
+ * isRichTextFormattingShortcut). Named as "b" or "shift+s"; null for any other key.
+ */
+export function richTextFormattingChord(
+  press: Pick<KeyPressLike, "key" | "code" | "meta" | "ctrl" | "alt" | "shift">,
+): RichTextFormattingChord | null {
+  if (!(press.meta || press.ctrl) || press.alt) return null;
+  const codeKey = /^Key([A-Z])$/.exec(press.code ?? "")?.[1]?.toLowerCase();
+  const has = (key: string) => press.key.toLowerCase() === key || codeKey === key;
+  if (press.shift) {
+    return has("s") ? "shift+s" : has("b") ? "shift+b" : has("i") ? "shift+i" : null;
+  }
+  return has("b") ? "b" : has("i") ? "i" : has("e") ? "e" : null;
+}
+
+export const RICH_TEXT_FORMATTING_CHORDS = [
+  "b",
+  "i",
+  "e",
+  "shift+s",
+  "shift+b",
+  "shift+i",
+] as const;
+export type RichTextFormattingChord = (typeof RICH_TEXT_FORMATTING_CHORDS)[number];
+
 /** The command a key press runs: the last matching rule wins, as on the server. */
 export function resolveShortcutCommand(
   press: KeyPressLike,

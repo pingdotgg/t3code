@@ -17,6 +17,7 @@ const stateFor = (value: string): PromptEditorState => ({
   attributes: { "aria-label": "Message" },
   pasteAttachLimit: null,
   copyContext: { environmentId: EnvironmentId.make("env"), threadId: null, records: [] },
+  appFormattingChords: [],
 });
 
 const pasteAt = (value: string, cursor: number, pasted: string) => {
