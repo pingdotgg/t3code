@@ -259,6 +259,47 @@ const expectHelperPid = (stdout: string) => {
 };
 
 describe("ProcessRunner.layer", () => {
+  it.live("fetches without starting Git maintenance or the repository's fsmonitor", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* fs.makeTempDirectoryScoped();
+      const runner = yield* ProcessRunner.ProcessRunner;
+      const git = Effect.fnUntraced(function* (...args: string[]) {
+        const result = yield* runner.run({
+          command: "git",
+          args,
+          cwd,
+          env: {
+            GIT_CONFIG_NOSYSTEM: "1",
+            GIT_CONFIG_GLOBAL: `${cwd}/empty.gitconfig`,
+            GIT_CONFIG_PARAMETERS: "'user.name=T3' 'user.email=t3@example.com'",
+            GIT_CONFIG_COUNT: "1",
+            GIT_CONFIG_KEY_0: "remote.origin.url",
+            GIT_CONFIG_VALUE_0: ".",
+            GIT_TRACE2_EVENT: "1",
+          },
+        });
+        expect(result.code, args.join(" ")).toBe(0);
+        return result;
+      });
+      yield* git("init", "-q", "-b", "main");
+      yield* git("commit", "--allow-empty", "-qm", "base");
+      yield* git("config", "maintenance.auto", "true");
+      yield* git("config", "core.fsmonitor", "echo ran >> fsmonitor-runs; false");
+
+      const fetch = yield* git("fetch", "-q", "origin", "main");
+      const commands = Array.from(
+        fetch.stderr.matchAll(/"name":"(fetch|maintenance|gc)"/g),
+        (m) => m[1],
+      );
+      yield* git("status", "--porcelain");
+      expect({ commands, fsmonitor: yield* fs.exists(`${cwd}/fsmonitor-runs`) }).toEqual({
+        commands: ["fetch"],
+        fsmonitor: false,
+      });
+    }).pipe(Effect.provide(layerLaunched.pipe(Layer.provideMerge(NodeServices.layer)))),
+  );
+
   // Forking the server for every git call stalls its event loop in proportion to its RSS.
   it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
     "launches commands from a helper process instead of forking the server",
