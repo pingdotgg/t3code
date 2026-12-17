@@ -3840,7 +3840,16 @@ const main = Effect.gen(function* () {
 });
 
 if (import.meta.main) {
-  main.pipe(
+  const command = Effect.gen(function* () {
+    if (process.argv[2] === "--acp-background-wait") {
+      const { runAcpBackgroundWait } = yield* Effect.promise(
+        () => import("./acp-background-wait.ts"),
+      );
+      return yield* runAcpBackgroundWait(process.argv.slice(3));
+    }
+    return yield* main;
+  });
+  command.pipe(
     Effect.provide(
       Layer.mergeAll(NodeServices.layer, PlatformNodeCrypto.layer, FetchHttpClient.layer),
     ),

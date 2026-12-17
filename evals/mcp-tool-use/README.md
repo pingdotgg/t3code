@@ -2,7 +2,20 @@
 
 Replays small fake threads on Claude and Codex models and checks how they use T3's MCP tools: delegation, PR linking, previews, scheduling, and more. Each case reproduces a real mistake an agent made in T3 Code.
 
-The model sees what it sees in T3 Code. A trimmed capture of a real harness turn supplies the harness prompt and native tools. T3's instructions, tool descriptions, and schemas come from this checkout. A cheap model plays the shell, so nothing runs on your machine.
+The model sees what it sees in T3 Code. A trimmed capture of a real harness turn supplies the harness prompt and native tools. T3's instructions, tool descriptions, and schemas come from this checkout. A cheap model plays the shell in the Claude and Codex suites.
+
+## Antigravity background wait
+
+The ACP eval runs real Antigravity with T3's current ACP prompt and deferred tool catalog. A local fixture starts a simulated validation task. The awaited case must mark that task through the proxy before ending the turn. The leave-running control must start it without calling the wait tool. The eval exercises discovery and registration. It simulates task execution and wakeup.
+
+Use an installed `agy` with a signed-in personal OAuth profile. Pass its token file path to copy it into a temporary profile for each sample. The original profile stays untouched. Run from `evals/`:
+
+```sh
+pnpm mcp-tool-use --acp-background-wait --token-file ~/.gemini/antigravity-cli/antigravity-oauth-token --out runs/acp-wait
+pnpm mcp-tool-use --acp-background-wait --token-file ~/.gemini/antigravity-cli/antigravity-oauth-token --out runs/acp-wait-baseline --baseline
+```
+
+`--baseline` omits the ACP wait guidance while keeping the tool available. Defaults are three samples per case and `gemini-4-neon`. Pass `--samples 1` for a quick run or `--model <id>` to choose another Antigravity model. API usage counts against the configured Antigravity subscription.
 
 ## Run
 
