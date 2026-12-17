@@ -60,7 +60,7 @@ export function countProjectMonogramGraphemes(text: string, segmenter?: Intl.Seg
     .replace(/(?<=[\u0E4D\u0ECD])[\u0E32\u0EB2]/gu, "");
   return segmenter
     ? Array.from(segmenter.segment(normalized)).length
-    : splitGlyphs(normalized).length;
+    : splitGlyphs(normalized).filter((glyph) => !/^[\u200C\u200D]/u.test(glyph)).length;
 }
 
 function splitGlyphs(value: string) {
