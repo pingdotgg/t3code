@@ -177,9 +177,11 @@ const buildWebCss = async (extensionDir: string): Promise<Uint8Array> => {
   )) as TailwindOxide;
   const webSrc = NodePath.join(HOST_APP_DIRS.web, "src");
   // The app's theme and variants by reference only: the app already ships its base and theme.
+  // A sublayer, because this sheet loads after the app's: in `utilities` itself its `.hidden`
+  // would beat the app's `md:block` and hide the sidebar.
   const input = [
     `@reference ${JSON.stringify(NodePath.join(webSrc, "index.css"))};`,
-    '@import "tailwindcss/utilities.css" layer(utilities) source(none);',
+    '@import "tailwindcss/utilities.css" layer(utilities.addon) source(none);',
     `@source ${JSON.stringify(extensionDir)};`,
   ].join("\n");
   const compiler = await tailwindNode.compile(input, { base: webSrc, onDependency: () => {} });
