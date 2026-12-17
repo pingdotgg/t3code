@@ -154,6 +154,50 @@ it.effect("picks chat or pipeline by label, then text, then the team default", (
   );
 });
 
+it.effect(
+  "starts the default pipeline of the issue's Linear project, below a label and a command",
+  () => {
+    const state = makeState();
+    state.pipelines = [
+      { id: "pipe-review", name: "Review" },
+      { id: "pipe-ship", name: "Ship feature" },
+    ];
+    state.issue = { ...state.issue, project: { id: "lp-pay", name: "Payments" } };
+    return run(state, (sink) =>
+      Effect.gen(function* () {
+        const store = yield* LinearAgentStore;
+        yield* seedOrganization("org-1", { defaultPipelineId: "pipe-review" as never });
+        yield* store.upsertProjectDefault({
+          organizationId: "org-1",
+          linearProjectId: "lp-pay",
+          linearProjectName: "Payments",
+          defaultPipelineId: "pipe-ship" as never,
+        } as never);
+        const started = () =>
+          calls(state, "host.startPipeline").map((request) => request["pipelineId"]);
+
+        yield* sink.handle(createdEvent({ sessionId: "s-project", comment: "@J4 take it" }));
+        state.issue = { ...state.issue, labels: ["j4:chat"] };
+        yield* sink.handle(createdEvent({ sessionId: "s-chat" }));
+        state.issue = { ...state.issue, labels: [] };
+        yield* sink.handle(
+          createdEvent({ sessionId: "s-command", comment: "run pipeline Review" }),
+        );
+        assert.deepStrictEqual(started(), ["pipe-ship", "pipe-review"]);
+        assert.strictEqual(calls(state, "host.launchChat").length, 1);
+
+        // An issue outside the project, and one after the default was removed, use the team default.
+        state.issue = { ...state.issue, project: null };
+        yield* sink.handle(createdEvent({ sessionId: "s-none" }));
+        state.issue = { ...state.issue, project: { id: "lp-pay", name: "Payments" } };
+        yield* store.deleteProjectDefault("org-1", "lp-pay");
+        yield* sink.handle(createdEvent({ sessionId: "s-removed" }));
+        assert.deepStrictEqual(started().slice(2), ["pipe-review", "pipe-review"]);
+      }),
+    );
+  },
+);
+
 it.effect("asks which pipeline when the named one is unknown, and repeats on a stray reply", () => {
   const state = makeState();
   state.issue = { ...state.issue, labels: ["j4:pipeline/Nope"] };

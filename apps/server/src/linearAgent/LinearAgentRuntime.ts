@@ -11,6 +11,7 @@ import * as Stream from "effect/Stream";
 
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as LinearAgentAttach from "./LinearAgentAttach.ts";
 import * as LinearAgentHost from "./LinearAgentHost.ts";
 import * as LinearAgentIngress from "./LinearAgentIngress.ts";
 import * as LinearAgentMirror from "./LinearAgentMirror.ts";
@@ -25,6 +26,7 @@ const startReactors = Effect.gen(function* () {
   const store = yield* LinearAgentStore.LinearAgentStore;
   const outbox = yield* LinearAgentOutbox.LinearAgentOutbox;
   const mirror = yield* LinearAgentMirror.LinearAgentMirror;
+  const attach = yield* LinearAgentAttach.LinearAgentAttach;
   const ingress = yield* LinearAgentIngress.LinearAgentIngress;
   const scope = yield* Effect.scope;
   let started = false;
@@ -40,6 +42,7 @@ const startReactors = Effect.gen(function* () {
     started = true;
     yield* outbox.start;
     yield* mirror.start.pipe(Scope.provide(scope));
+    yield* attach.start.pipe(Scope.provide(scope));
     yield* ingress.resume;
     return true;
   });
@@ -61,6 +64,7 @@ const startReactors = Effect.gen(function* () {
 
 export const layer = Layer.effectDiscard(startReactors).pipe(
   Layer.provideMerge(LinearAgentService.layer),
+  Layer.provideMerge(LinearAgentAttach.layer),
   Layer.provideMerge(LinearAgentMirror.layer),
   Layer.provideMerge(LinearAgentIngress.layer.pipe(Layer.provideMerge(LinearAgentSessions.layer))),
   Layer.provideMerge(LinearAgentHost.layer),

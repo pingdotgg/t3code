@@ -10,6 +10,7 @@ import * as ServerConfig from "../config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as LinearAgentOutbox from "./LinearAgentOutbox.ts";
 import * as LinearAgentService from "./LinearAgentService.ts";
+import { LinearAgentStore } from "./LinearAgentStore.ts";
 import { fakeApi, fakeHttp, fakeOAuth, memoryStore, fakePublicAccess } from "./testKit.ts";
 
 const harness = (
@@ -64,6 +65,8 @@ describe("LinearAgentService policy", () => {
         service.setEnabled(true),
         service.listTeams("org-1"),
         service.saveRoute({} as never),
+        service.listProjects({ organizationId: "org-1" }),
+        service.saveProjectDefault({} as never),
         service.startTest({ organizationId: "org-1" }),
       ];
       for (const attempt of attempts) {
@@ -170,4 +173,77 @@ describe("LinearAgentService policy", () => {
       );
     }).pipe(Effect.provide(harness(undefined, undefined, undefined, { pathToken })));
   });
+});
+
+describe("LinearAgentService routes and project defaults", () => {
+  const install = {
+    organizationId: "org-1",
+    organizationName: "Acme",
+    urlKey: "acme",
+    appUserId: "app-1",
+    appUserName: "J4 Code",
+    scopes: [],
+    status: "connected",
+    installedAt: "1970-01-01T00:00:00.000Z",
+    updatedAt: "1970-01-01T00:00:00.000Z",
+  } as const;
+  const route = {
+    organizationId: "org-1",
+    teamId: "team-1",
+    teamKey: "ENG",
+    teamName: "Engineering",
+    enabled: true,
+    projectId: null,
+    defaultPipelineId: null,
+    runtimeMode: null,
+    allowedUserIds: null,
+  } as never;
+
+  it.effect("keeps the stored mirror switch when a save leaves it out", () =>
+    Effect.gen(function* () {
+      const service = yield* LinearAgentService.LinearAgentService;
+      const store = yield* LinearAgentStore;
+      yield* store.upsertInstall(install as never);
+      const first = yield* service.saveRoute({ route });
+      assert.isTrue(first.routes[0]?.mirrorLinkedThreads);
+      const off = yield* service.saveRoute({
+        route: { ...(route as object), mirrorLinkedThreads: false } as never,
+      });
+      assert.isFalse(off.routes[0]?.mirrorLinkedThreads);
+      // An older client saves the route without the field.
+      const kept = yield* service.saveRoute({
+        route: { ...(route as object), enabled: false } as never,
+      });
+      assert.isFalse(kept.routes[0]?.mirrorLinkedThreads);
+      assert.isFalse(kept.routes[0]?.enabled);
+    }).pipe(Effect.provide(harness())),
+  );
+
+  it.effect(
+    "sets, changes and removes a Linear project's default, and drops them with the workspace",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* LinearAgentService.LinearAgentService;
+        const store = yield* LinearAgentStore;
+        yield* store.upsertInstall(install as never);
+        const input = {
+          organizationId: "org-1",
+          linearProjectId: "lp-1",
+          linearProjectName: "Payments",
+          defaultPipelineId: "pipe-a" as never,
+        };
+        assert.deepStrictEqual((yield* service.saveProjectDefault(input)).projectDefaults, [input]);
+        const changed = { ...input, defaultPipelineId: "pipe-b" as never };
+        assert.deepStrictEqual((yield* service.saveProjectDefault(changed)).projectDefaults, [
+          changed,
+        ]);
+        assert.deepStrictEqual(
+          (yield* service.saveProjectDefault({ ...input, defaultPipelineId: null }))
+            .projectDefaults,
+          [],
+        );
+        yield* service.saveProjectDefault(input);
+        assert.strictEqual((yield* service.disconnectWorkspace("org-1")).projectDefaults.length, 0);
+      }).pipe(Effect.provide(harness())),
+  );
 });

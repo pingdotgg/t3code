@@ -32,7 +32,12 @@ import * as LinearAgentHost from "./LinearAgentHost.ts";
 import * as LinearAgentIngress from "./LinearAgentIngress.ts";
 import * as LinearAgentOAuth from "./LinearAgentOAuth.ts";
 import * as LinearAgentOutbox from "./LinearAgentOutbox.ts";
-import { LinearAgentStore, type PendingElicitation, type SessionRow } from "./LinearAgentStore.ts";
+import {
+  LinearAgentStore,
+  type AttachIntent,
+  type PendingElicitation,
+  type SessionRow,
+} from "./LinearAgentStore.ts";
 import { patchTestProgress, readTestProgress } from "./testProgress.ts";
 import type { LinearWebhookPayload } from "./webhookEvent.ts";
 
@@ -57,6 +62,22 @@ export class LinearAgentSessions extends Context.Service<
     ) => Effect.Effect<A, E, R>;
     /** Moves on whenever work starts, so the mirror knows a new thread is worth watching. */
     readonly revision: Effect.Effect<number>;
+    /**
+     * Makes a session that J4 created for an existing thread: the row, the opening thought, the
+     * link marker and the issue update. Safe to run twice for one session, whichever of the
+     * `createSessionOnIssue` answer and the `created` webhook comes first. Null when the session
+     * id already belongs to other work.
+     */
+    readonly adoptThread: (input: {
+      readonly sessionId: string;
+      readonly intent: AttachIntent;
+      readonly teamId: string | null;
+      readonly issueUrl: string;
+      /** Known when the caller has just read the issue; otherwise it is read for the update. */
+      readonly issue?: LinearAgentIssue | undefined;
+    }) => Effect.Effect<SessionRow | null>;
+    /** A finished session whose thread started another run is active again, and watched again. */
+    readonly activate: (sessionId: string) => Effect.Effect<void>;
   }
 >()("t3/linearAgent/LinearAgentSessions") {}
 
@@ -258,7 +279,7 @@ const make = Effect.gen(function* () {
   const markStarted = Effect.fn("LinearAgentSessions.markStarted")(function* (
     session: SessionRow,
     issue: LinearAgentIssue,
-    context: LaunchContext,
+    context: Pick<LaunchContext, "creatorId">,
   ) {
     // An automation delegated the issue: it owns triage, state and assignment.
     if (context.creatorId === null) return;
@@ -326,10 +347,15 @@ const make = Effect.gen(function* () {
     let mode = override.mode;
     if (mode === undefined) {
       const pipelines = yield* host.listPipelines;
+      const projectDefault =
+        issue.project === null
+          ? null
+          : yield* store.getProjectDefault(session.organizationId, issue.project.id);
       mode = chooseMode({
         labels: issue.labels,
         text: context.comment,
         pipelines,
+        projectPipelineId: projectDefault?.defaultPipelineId ?? null,
         defaultPipelineId: route?.defaultPipelineId ?? null,
       });
       if (mode.kind === "unknown") {
@@ -418,6 +444,60 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const activate = Effect.fn("LinearAgentSessions.activate")(function* (sessionId: string) {
+    yield* setSession(sessionId, { state: "working" });
+  });
+
+  const adoptThread: LinearAgentSessions["Service"]["adoptThread"] = Effect.fn(
+    "LinearAgentSessions.adoptThread",
+  )(function* (input) {
+    const { intent } = input;
+    const stamp = yield* now;
+    yield* store.insertSession({
+      sessionId: input.sessionId,
+      organizationId: intent.organizationId,
+      issueId: intent.issueId,
+      issueIdentifier: intent.issueIdentifier,
+      issueUrl: input.issueUrl,
+      teamId: input.teamId,
+      kind: "thread",
+      threadId: intent.threadId,
+      pipelineRunId: null,
+      // The mirror posts the history, then ends the session if the thread is idle.
+      state: "working",
+      origin: "attached",
+      pending: [],
+      prUrls: [],
+      lastActivityAt: stamp,
+      createdAt: stamp,
+      updatedAt: stamp,
+    });
+    const session = yield* store.getSession(input.sessionId);
+    if (session === null || session.threadId !== intent.threadId) return null;
+    yield* outbox.activity(
+      session.sessionId,
+      thought(`Mirroring the J4 Code thread on ${intent.issueIdentifier}…`),
+      "created:thought",
+    );
+    yield* store.markMirrored(session.sessionId, "linked");
+    yield* store.claimAttachedLink({
+      threadId: intent.threadId,
+      issueIdentifier: intent.issueIdentifier,
+      linkedAt: intent.linkedAt,
+      sessionId: session.sessionId,
+    });
+    revision += 1;
+    if (yield* store.markMirrored(session.sessionId, "started")) {
+      const issue =
+        input.issue ??
+        (yield* oauth
+          .withAccessToken(intent.organizationId, (token) => api.issue(token, intent.issueId))
+          .pipe(Effect.orElseSucceed(() => null)));
+      if (issue !== null) yield* markStarted(session, issue, { creatorId: "j4-code" });
+    }
+    return session;
+  });
+
   /** `prompter` is set when a prompt arrives for a session this host never saw created. */
   const created = Effect.fn("LinearAgentSessions.created")(function* (
     payload: LinearWebhookPayload,
@@ -428,6 +508,22 @@ const make = Effect.gen(function* () {
     const organizationId = payload.organizationId;
     const issue = linear?.issue;
     if (!linear || !organizationId || !issue) return;
+    // A session J4 made for an existing thread: the thread is the work, nothing is launched, and
+    // whichever of this webhook and the creating call ran first has already made the row.
+    if ((yield* store.getSession(linear.id))?.origin === "attached") return;
+    const intent =
+      prompter === undefined
+        ? yield* store.takeAttachIntent(organizationId, issue.id, yield* Clock.currentTimeMillis)
+        : null;
+    if (intent !== null) {
+      yield* adoptThread({
+        sessionId: linear.id,
+        intent,
+        teamId: issue.team?.id ?? issue.teamId ?? null,
+        issueUrl: issue.url ?? "",
+      });
+      return;
+    }
     const stamp = yield* now;
     const progress = yield* readTestProgress(store);
     const armed =
@@ -694,6 +790,7 @@ const make = Effect.gen(function* () {
           runtimeMode: null,
           allowedUserIds: null,
           accessRemoved: false,
+          mirrorLinkedThreads: true,
         } as LinearAgentTeamRoute);
       } else if (route.accessRemoved && !removed.has(team.id)) {
         yield* store.upsertRoute({ ...route, accessRemoved: false });
@@ -741,6 +838,8 @@ const make = Effect.gen(function* () {
     sessions: LinearAgentSessions.of({
       withSessionLock: locks.withLock,
       revision: Effect.sync(() => revision),
+      adoptThread,
+      activate,
     }),
   };
 });

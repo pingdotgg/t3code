@@ -129,4 +129,46 @@ export const ensureLinearAgentSchema = Effect.gen(function* () {
       expires_at INTEGER NOT NULL
     )
   `;
+
+  // Added after the table shipped: SQLite has no ADD COLUMN IF NOT EXISTS.
+  const routeColumns = yield* sql<{
+    readonly name: string;
+  }>`PRAGMA table_info(linear_agent_team_routes)`;
+  if (!routeColumns.some((column) => column.name === "mirror_linked_threads")) {
+    yield* sql`ALTER TABLE linear_agent_team_routes ADD COLUMN mirror_linked_threads INTEGER NOT NULL DEFAULT 1`;
+  }
+
+  // One row per issue while J4 creates a session there for a thread: the `created` webhook of that
+  // session adopts the thread instead of launching work.
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS linear_agent_attach_intents (
+      organization_id TEXT NOT NULL,
+      issue_id TEXT NOT NULL,
+      issue_identifier TEXT NOT NULL,
+      thread_id TEXT NOT NULL,
+      linked_at TEXT NOT NULL,
+      expires_at INTEGER NOT NULL,
+      PRIMARY KEY (organization_id, issue_id)
+    )
+  `;
+  // Which links already got a session, so a link is attached once whatever replays the event.
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS linear_agent_attached_links (
+      thread_id TEXT NOT NULL,
+      issue_identifier TEXT NOT NULL,
+      linked_at TEXT NOT NULL,
+      session_id TEXT NOT NULL,
+      PRIMARY KEY (thread_id, issue_identifier, linked_at)
+    )
+  `;
+  // The Linear project an issue belongs to, not a J4 project.
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS linear_agent_project_defaults (
+      organization_id TEXT NOT NULL,
+      linear_project_id TEXT NOT NULL,
+      linear_project_name TEXT NOT NULL,
+      default_pipeline_id TEXT NOT NULL,
+      PRIMARY KEY (organization_id, linear_project_id)
+    )
+  `;
 });

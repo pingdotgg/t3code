@@ -66,6 +66,7 @@ export const MIRRORED_ITEM_TYPES = [
   "user_input_request",
   "error",
   "assistant_message",
+  "user_message",
 ] as const satisfies ReadonlyArray<OrchestrationV2TurnItem["type"]>;
 
 /**
@@ -74,9 +75,30 @@ export const MIRRORED_ITEM_TYPES = [
  */
 const runMirroredKey = (runId: string) => `items:${runId}`;
 
+/**
+ * Every key a finished run leaves behind. Marking them stands for having mirrored the run, when
+ * the keys themselves were pruned and the run must not be posted again.
+ */
+export const finishedRunKeys = (runId: string) => [
+  runMirroredKey(runId),
+  `settle:${runId}`,
+  `runfail:${runId}`,
+  `stopped:${runId}`,
+  `end:${runId}`,
+  `queued:${runId}`,
+];
+
 /** Whether the host must load a run's items: it may still owe Linear something. */
 export const runNeedsItems = (run: OrchestrationV2Run, mirrored: (key: string) => boolean) =>
   ACTIVE.has(run.status) || !mirrored(runMirroredKey(run.id));
+
+/**
+ * A message typed in J4, shown in Linear with its source; `thought` clips a long one with a note.
+ * Text that came from Linear (the launch prompt, "Follow-up from Linear") is created by `system`
+ * and never reaches this.
+ */
+export const userMessageActivity = (text: string): MappedActivity =>
+  thought(`**From J4 Code:**\n\n${text.trim()}`);
 
 function questionBody(item: Extract<OrchestrationV2TurnItem, { type: "user_input_request" }>) {
   return item.questions
@@ -99,7 +121,90 @@ export function computeThreadMirror(
     snapshot.requests.map((request) => [request.id, request]),
   );
 
+  const runs = [...snapshot.runs].toSorted((a, b) => a.ordinal - b.ordinal);
+  const activeRun = runs.some((run) => ACTIVE.has(run.status));
+
+  // Answered in J4 first: its state change must not land after a later ending.
+  const answered = new Set<string>();
+  for (const pending of snapshot.pending) {
+    if (pending.requestId === undefined || pending.threadId !== snapshot.threadId) continue;
+    const request = runRequests.get(pending.requestId);
+    if (request !== undefined && request.status !== "pending" && !answered.has(pending.requestId)) {
+      answered.add(pending.requestId);
+      emit({
+        key: `answered:${pending.requestId}`,
+        activity: thought("Answered in J4 Code"),
+        clearPending: pending.requestId,
+        state: "working",
+      });
+    }
+  }
+
+  // Each run's last non-empty final answer, in one pass over the items.
+  const finals = new Map<string, string>();
   for (const item of snapshot.items) {
+    if (item.type !== "assistant_message" || item.streaming || item.runId == null) continue;
+    const text = item.text.trim();
+    if (text !== "") finals.set(item.runId, text);
+  }
+
+  // A run withdrawn before it started, or rolled back, did no work to report or to end on.
+  const counted = new Set(
+    runs.filter(
+      (run) =>
+        run.status !== "rolled_back" &&
+        !((run.status === "cancelled" || run.status === "interrupted") && run.startedAt === null),
+    ),
+  );
+  // The newest run ends the session once nothing is running or queued. Its own key, so the
+  // ending never depends on whether a response was newly written.
+  const latest = runs.findLast((run) => counted.has(run));
+  const ending =
+    activeRun || latest === undefined
+      ? undefined
+      : latest.status === "completed"
+        ? ("done" as const)
+        : latest.status === "failed"
+          ? ("error" as const)
+          : latest.status === "interrupted" || latest.status === "cancelled"
+            ? ("stopped" as const)
+            : undefined;
+
+  /** What a run that is no longer active owes: its ending, then the key that marks it read. */
+  const endRun = (run: OrchestrationV2Run) => {
+    if (ACTIVE.has(run.status)) return;
+    if (snapshot.mode === "chat" && counted.has(run)) {
+      if (run.status === "completed") {
+        emit({ key: `settle:${run.id}`, activity: response(finals.get(run.id) ?? "Done.") });
+      } else if (run.status === "failed") {
+        emit({
+          key: `runfail:${run.id}`,
+          activity: errorActivity("The run failed. See the thread in J4 Code for details."),
+        });
+      } else if (run.status === "interrupted" || run.status === "cancelled") {
+        emit({ key: `stopped:${run.id}`, activity: response("Stopped from J4 Code") });
+      }
+      if (run === latest && ending !== undefined) emit({ key: `end:${run.id}`, state: ending });
+    }
+    emit({ key: runMirroredKey(run.id) });
+  };
+
+  // A run ends right after its own last item, so a backfill of several runs reads in order. A run
+  // without items ends where the run before it did.
+  const lastItemOf = new Map<string | null, number>();
+  for (const [index, item] of snapshot.items.entries()) lastItemOf.set(item.runId ?? null, index);
+  const endsAfter = new Map<number, OrchestrationV2Run[]>();
+  let anchor = -1;
+  for (const run of runs) {
+    anchor = Math.max(anchor, lastItemOf.get(run.id) ?? -1);
+    endsAfter.set(anchor, [...(endsAfter.get(anchor) ?? []), run]);
+  }
+  const flushAfter = (index: number) => {
+    for (const run of endsAfter.get(index) ?? []) endRun(run);
+  };
+
+  flushAfter(-1);
+  for (const [index, item] of snapshot.items.entries()) {
     switch (item.type) {
       case "reasoning": {
         const activity = thoughtFromReasoning(item);
@@ -182,6 +287,13 @@ export function computeThreadMirror(
         });
         break;
       }
+      case "user_message": {
+        if (snapshot.mode === "step" || item.createdBy === "system") break;
+        if (item.text.trim() !== "") {
+          emit({ key: `item:${item.id}`, activity: userMessageActivity(item.text) });
+        }
+        break;
+      }
       case "error": {
         // The run's status decides the session's state; a retried error is only progress.
         const message = item.failure.message ?? "The run hit an error.";
@@ -197,79 +309,13 @@ export function computeThreadMirror(
       default:
         break;
     }
+    flushAfter(index);
   }
 
-  const answered = new Set<string>();
-  for (const pending of snapshot.pending) {
-    if (pending.requestId === undefined || pending.threadId !== snapshot.threadId) continue;
-    const request = runRequests.get(pending.requestId);
-    if (request !== undefined && request.status !== "pending" && !answered.has(pending.requestId)) {
-      answered.add(pending.requestId);
-      emit({
-        key: `answered:${pending.requestId}`,
-        activity: thought("Answered in J4 Code"),
-        clearPending: pending.requestId,
-        state: "working",
-      });
-    }
-  }
-
-  const runs = [...snapshot.runs].toSorted((a, b) => a.ordinal - b.ordinal);
-  const activeRun = runs.some((run) => ACTIVE.has(run.status));
   for (const run of runs) {
     if (run.status === "queued" && run.admissionWait !== undefined) {
       emit({ key: `queued:${run.id}`, activity: thought("Queued: host is busy") });
     }
   }
-  const finish = (): ThreadMirror => {
-    for (const run of runs) {
-      if (!ACTIVE.has(run.status)) emit({ key: runMirroredKey(run.id) });
-    }
-    return { ops, activeRun, currentWork };
-  };
-  if (snapshot.mode === "step") return finish();
-
-  // Each run's last non-empty final answer, in one pass over the items.
-  const finals = new Map<string, string>();
-  for (const item of snapshot.items) {
-    if (item.type !== "assistant_message" || item.streaming || item.runId === null) continue;
-    const text = item.text.trim();
-    if (text !== "") finals.set(item.runId, text);
-  }
-
-  // A run withdrawn before it started, or rolled back, did no work to report or to end on.
-  const counted = runs.filter(
-    (run) =>
-      run.status !== "rolled_back" &&
-      !((run.status === "cancelled" || run.status === "interrupted") && run.startedAt === null),
-  );
-  for (const run of counted) {
-    if (run.status === "completed") {
-      emit({ key: `settle:${run.id}`, activity: response(finals.get(run.id) ?? "Done.") });
-    } else if (run.status === "failed") {
-      emit({
-        key: `runfail:${run.id}`,
-        activity: errorActivity("The run failed. See the thread in J4 Code for details."),
-      });
-    } else if (run.status === "interrupted" || run.status === "cancelled") {
-      emit({ key: `stopped:${run.id}`, activity: response("Stopped from J4 Code") });
-    }
-  }
-  // The newest run ends the session once nothing is running or queued. Its own key, so the
-  // ending never depends on whether a response was newly written.
-  const latest = counted.at(-1);
-  const ending =
-    activeRun || latest === undefined
-      ? undefined
-      : latest.status === "completed"
-        ? ("done" as const)
-        : latest.status === "failed"
-          ? ("error" as const)
-          : latest.status === "interrupted" || latest.status === "cancelled"
-            ? ("stopped" as const)
-            : undefined;
-  if (latest !== undefined && ending !== undefined) {
-    emit({ key: `end:${latest.id}`, state: ending });
-  }
-  return finish();
+  return { ops, activeRun, currentWork };
 }

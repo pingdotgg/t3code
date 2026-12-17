@@ -1,6 +1,7 @@
 /** The Linear agent fork tables from `persistence/LinearAgentSchema.ts`. */
 import type {
   LinearAgentInstall,
+  LinearAgentProjectDefault,
   LinearAgentInstallStatus,
   LinearAgentSessionState,
   LinearAgentTeamRoute,
@@ -41,7 +42,7 @@ export interface SessionRow {
   readonly threadId: string | null;
   readonly pipelineRunId: string | null;
   readonly state: LinearAgentSessionState;
-  readonly origin: "mention" | "test";
+  readonly origin: "mention" | "test" | "attached";
   readonly pending: ReadonlyArray<PendingElicitation>;
   readonly prUrls: ReadonlyArray<string>;
   readonly lastActivityAt: string;
@@ -127,13 +128,28 @@ const toSession = (row: SessionSqlRow): SessionRow => ({
   threadId: row.thread_id,
   pipelineRunId: row.pipeline_run_id,
   state: row.state as LinearAgentSessionState,
-  origin: row.origin === "test" ? "test" : "mention",
+  origin: row.origin === "test" ? "test" : row.origin === "attached" ? "attached" : "mention",
   pending: parseJson<ReadonlyArray<PendingElicitation>>(row.pending_elicitation_json, []),
   prUrls: parseJson<ReadonlyArray<string>>(row.pr_urls_json, []),
   lastActivityAt: row.last_activity_at,
   createdAt: row.created_at,
   updatedAt: row.updated_at,
 });
+
+interface ProjectDefaultSqlRow {
+  readonly organization_id: string;
+  readonly linear_project_id: string;
+  readonly linear_project_name: string;
+  readonly default_pipeline_id: string;
+}
+
+const toProjectDefault = (row: ProjectDefaultSqlRow): LinearAgentProjectDefault =>
+  ({
+    organizationId: row.organization_id,
+    linearProjectId: row.linear_project_id,
+    linearProjectName: row.linear_project_name,
+    defaultPipelineId: row.default_pipeline_id,
+  }) as LinearAgentProjectDefault;
 
 interface InstallSqlRow {
   readonly organization_id: string;
@@ -170,6 +186,7 @@ interface RouteSqlRow {
   readonly runtime_mode: string | null;
   readonly allowed_user_ids_json: string | null;
   readonly access_removed: number;
+  readonly mirror_linked_threads: number;
 }
 
 const toRoute = (row: RouteSqlRow): LinearAgentTeamRoute =>
@@ -187,7 +204,17 @@ const toRoute = (row: RouteSqlRow): LinearAgentTeamRoute =>
         ? null
         : parseJson<ReadonlyArray<string>>(row.allowed_user_ids_json, []),
     accessRemoved: row.access_removed === 1,
+    mirrorLinkedThreads: row.mirror_linked_threads !== 0,
   }) as LinearAgentTeamRoute;
+
+/** J4 is creating a session on `issueId` for `threadId`: its `created` webhook adopts the thread. */
+export interface AttachIntent {
+  readonly organizationId: string;
+  readonly issueId: string;
+  readonly issueIdentifier: string;
+  readonly threadId: string;
+  readonly linkedAt: string;
+}
 
 export class LinearAgentStore extends Context.Service<
   LinearAgentStore,
@@ -221,6 +248,46 @@ export class LinearAgentStore extends Context.Service<
     ) => Effect.Effect<LinearAgentTeamRoute | null>;
     readonly upsertRoute: (route: LinearAgentTeamRoute) => Effect.Effect<void>;
     readonly deleteRoutes: (organizationId: string) => Effect.Effect<void>;
+
+    readonly listProjectDefaults: Effect.Effect<ReadonlyArray<LinearAgentProjectDefault>>;
+    readonly getProjectDefault: (
+      organizationId: string,
+      linearProjectId: string,
+    ) => Effect.Effect<LinearAgentProjectDefault | null>;
+    readonly upsertProjectDefault: (value: LinearAgentProjectDefault) => Effect.Effect<void>;
+    readonly deleteProjectDefault: (
+      organizationId: string,
+      linearProjectId: string,
+    ) => Effect.Effect<void>;
+    readonly deleteProjectDefaults: (organizationId: string) => Effect.Effect<void>;
+
+    /** Replaces the issue's intent. */
+    readonly putAttachIntent: (intent: AttachIntent, expiresAt: number) => Effect.Effect<void>;
+    /** Single use: deleted as it is read. Null when there is none or it has expired. */
+    readonly takeAttachIntent: (
+      organizationId: string,
+      issueId: string,
+      now: number,
+    ) => Effect.Effect<AttachIntent | null>;
+    /** True when the link had no session yet, which it now has. */
+    readonly claimAttachedLink: (input: {
+      readonly threadId: string;
+      readonly issueIdentifier: string;
+      readonly linkedAt: string;
+      readonly sessionId: string;
+    }) => Effect.Effect<boolean>;
+    readonly isLinkAttached: (
+      threadId: string,
+      issueIdentifier: string,
+      linkedAt: string,
+    ) => Effect.Effect<boolean>;
+    /** The thread's session on that issue, unless it has ended. */
+    readonly findLiveByThreadIssue: (
+      threadId: string,
+      issueIdentifier: string,
+    ) => Effect.Effect<SessionRow | null>;
+    /** The thread's chat sessions that are done, failed or stopped: a new run reopens them. */
+    readonly listReopenable: (threadId: string) => Effect.Effect<ReadonlyArray<SessionRow>>;
 
     readonly insertSession: (session: SessionRow) => Effect.Effect<boolean>;
     readonly getSession: (sessionId: string) => Effect.Effect<SessionRow | null>;
@@ -420,18 +487,20 @@ const make = Effect.gen(function* () {
   )(function* (route) {
     yield* run(sql`
       INSERT INTO linear_agent_team_routes (organization_id, team_id, team_key, team_name, enabled,
-        project_id, default_pipeline_id, runtime_mode, allowed_user_ids_json, access_removed)
+        project_id, default_pipeline_id, runtime_mode, allowed_user_ids_json, access_removed,
+        mirror_linked_threads)
       VALUES (${route.organizationId}, ${route.teamId}, ${route.teamKey}, ${route.teamName},
         ${route.enabled ? 1 : 0}, ${route.projectId}, ${route.defaultPipelineId},
         ${route.runtimeMode},
         ${route.allowedUserIds === null ? null : stringify(route.allowedUserIds)},
-        ${route.accessRemoved ? 1 : 0})
+        ${route.accessRemoved ? 1 : 0}, ${route.mirrorLinkedThreads ? 1 : 0})
       ON CONFLICT(organization_id, team_id) DO UPDATE SET team_key = excluded.team_key,
         team_name = excluded.team_name, enabled = excluded.enabled,
         project_id = excluded.project_id, default_pipeline_id = excluded.default_pipeline_id,
         runtime_mode = excluded.runtime_mode,
         allowed_user_ids_json = excluded.allowed_user_ids_json,
-        access_removed = excluded.access_removed
+        access_removed = excluded.access_removed,
+        mirror_linked_threads = excluded.mirror_linked_threads
     `);
     yield* notifyChanged;
   });
@@ -440,6 +509,124 @@ const make = Effect.gen(function* () {
   )(function* (organizationId) {
     yield* run(sql`DELETE FROM linear_agent_team_routes WHERE organization_id = ${organizationId}`);
     yield* notifyChanged;
+  });
+
+  const listProjectDefaults = run(
+    sql<ProjectDefaultSqlRow>`SELECT * FROM linear_agent_project_defaults
+      ORDER BY organization_id, linear_project_name`,
+  ).pipe(Effect.map((rows) => rows.map(toProjectDefault)));
+  const getProjectDefault: LinearAgentStore["Service"]["getProjectDefault"] = Effect.fn(
+    "LinearAgentStore.getProjectDefault",
+  )(function* (organizationId, linearProjectId) {
+    const rows = yield* run(
+      sql<ProjectDefaultSqlRow>`SELECT * FROM linear_agent_project_defaults
+        WHERE organization_id = ${organizationId} AND linear_project_id = ${linearProjectId}`,
+    );
+    return rows[0] === undefined ? null : toProjectDefault(rows[0]);
+  });
+  const upsertProjectDefault: LinearAgentStore["Service"]["upsertProjectDefault"] = Effect.fn(
+    "LinearAgentStore.upsertProjectDefault",
+  )(function* (value) {
+    yield* run(sql`
+      INSERT INTO linear_agent_project_defaults (organization_id, linear_project_id,
+        linear_project_name, default_pipeline_id)
+      VALUES (${value.organizationId}, ${value.linearProjectId}, ${value.linearProjectName},
+        ${value.defaultPipelineId})
+      ON CONFLICT(organization_id, linear_project_id) DO UPDATE SET
+        linear_project_name = excluded.linear_project_name,
+        default_pipeline_id = excluded.default_pipeline_id
+    `);
+    yield* notifyChanged;
+  });
+  const deleteProjectDefault: LinearAgentStore["Service"]["deleteProjectDefault"] = Effect.fn(
+    "LinearAgentStore.deleteProjectDefault",
+  )(function* (organizationId, linearProjectId) {
+    yield* run(
+      sql`DELETE FROM linear_agent_project_defaults
+        WHERE organization_id = ${organizationId} AND linear_project_id = ${linearProjectId}`,
+    );
+    yield* notifyChanged;
+  });
+  const deleteProjectDefaults: LinearAgentStore["Service"]["deleteProjectDefaults"] = Effect.fn(
+    "LinearAgentStore.deleteProjectDefaults",
+  )(function* (organizationId) {
+    yield* run(
+      sql`DELETE FROM linear_agent_project_defaults WHERE organization_id = ${organizationId}`,
+    );
+    yield* notifyChanged;
+  });
+
+  const putAttachIntent: LinearAgentStore["Service"]["putAttachIntent"] = Effect.fn(
+    "LinearAgentStore.putAttachIntent",
+  )(function* (intent, expiresAt) {
+    yield* run(sql`
+      INSERT INTO linear_agent_attach_intents (organization_id, issue_id, issue_identifier,
+        thread_id, linked_at, expires_at)
+      VALUES (${intent.organizationId}, ${intent.issueId}, ${intent.issueIdentifier},
+        ${intent.threadId}, ${intent.linkedAt}, ${expiresAt})
+      ON CONFLICT(organization_id, issue_id) DO UPDATE SET
+        issue_identifier = excluded.issue_identifier, thread_id = excluded.thread_id,
+        linked_at = excluded.linked_at, expires_at = excluded.expires_at
+    `);
+  });
+  const takeAttachIntent: LinearAgentStore["Service"]["takeAttachIntent"] = Effect.fn(
+    "LinearAgentStore.takeAttachIntent",
+  )(function* (organizationId, issueId, now) {
+    const rows = yield* run(sql<{
+      readonly issue_identifier: string;
+      readonly thread_id: string;
+      readonly linked_at: string;
+      readonly expires_at: number;
+    }>`DELETE FROM linear_agent_attach_intents
+      WHERE organization_id = ${organizationId} AND issue_id = ${issueId}
+      RETURNING issue_identifier, thread_id, linked_at, expires_at`);
+    const row = rows[0];
+    if (row === undefined || row.expires_at < now) return null;
+    return {
+      organizationId,
+      issueId,
+      issueIdentifier: row.issue_identifier,
+      threadId: row.thread_id,
+      linkedAt: row.linked_at,
+    };
+  });
+  const claimAttachedLink: LinearAgentStore["Service"]["claimAttachedLink"] = Effect.fn(
+    "LinearAgentStore.claimAttachedLink",
+  )(function* (input) {
+    const rows = yield* run(sql<{ readonly thread_id: string }>`
+      INSERT INTO linear_agent_attached_links (thread_id, issue_identifier, linked_at, session_id)
+      VALUES (${input.threadId}, ${input.issueIdentifier}, ${input.linkedAt}, ${input.sessionId})
+      ON CONFLICT DO NOTHING RETURNING thread_id
+    `);
+    return rows.length > 0;
+  });
+  const isLinkAttached: LinearAgentStore["Service"]["isLinkAttached"] = Effect.fn(
+    "LinearAgentStore.isLinkAttached",
+  )(function* (threadId, issueIdentifier, linkedAt) {
+    const rows = yield* run(
+      sql`SELECT 1 FROM linear_agent_attached_links WHERE thread_id = ${threadId}
+        AND issue_identifier = ${issueIdentifier} AND linked_at = ${linkedAt}`,
+    );
+    return rows.length > 0;
+  });
+  const findLiveByThreadIssue: LinearAgentStore["Service"]["findLiveByThreadIssue"] = Effect.fn(
+    "LinearAgentStore.findLiveByThreadIssue",
+  )(function* (threadId, issueIdentifier) {
+    const rows = yield* run(
+      sql<SessionSqlRow>`SELECT * FROM linear_agent_sessions WHERE thread_id = ${threadId}
+        AND issue_identifier = ${issueIdentifier} COLLATE NOCASE AND state != 'ended'
+        ORDER BY created_at DESC LIMIT 1`,
+    );
+    return rows[0] === undefined ? null : toSession(rows[0]);
+  });
+  const listReopenable: LinearAgentStore["Service"]["listReopenable"] = Effect.fn(
+    "LinearAgentStore.listReopenable",
+  )(function* (threadId) {
+    const rows = yield* run(
+      sql<SessionSqlRow>`SELECT * FROM linear_agent_sessions WHERE thread_id = ${threadId}
+        AND kind = 'thread' AND state IN ('done', 'error', 'stopped')`,
+    );
+    return rows.map(toSession);
   });
 
   const insertSession: LinearAgentStore["Service"]["insertSession"] = Effect.fn(
@@ -781,6 +968,17 @@ const make = Effect.gen(function* () {
     getRoute,
     upsertRoute,
     deleteRoutes,
+    listProjectDefaults,
+    getProjectDefault,
+    upsertProjectDefault,
+    deleteProjectDefault,
+    deleteProjectDefaults,
+    putAttachIntent,
+    takeAttachIntent,
+    claimAttachedLink,
+    isLinkAttached,
+    findLiveByThreadIssue,
+    listReopenable,
     insertSession,
     getSession,
     findByThread,

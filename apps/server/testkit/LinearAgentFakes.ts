@@ -37,6 +37,12 @@ export interface FakeState {
   launchError: string | null;
   /** The public address "Open in J4 Code" links use; null when there is none. */
   publicUrl: string | null;
+  /** Runs while `createSessionOnIssue` is answering, such as the webhook that beats the answer. */
+  duringCreateSession: ((sessionId: string) => Effect.Effect<void>) | null;
+  /** The session id Linear gives the next `createSessionOnIssue`. */
+  createdSessionId: string;
+  /** Issue links per thread, as `threadLinks` reads them. */
+  links: Map<string, ReadonlyArray<LinearAgentHost.HostIssueLink>>;
 }
 
 const defaultIssue: LinearAgentIssue = {
@@ -49,6 +55,7 @@ const defaultIssue: LinearAgentIssue = {
   delegateId: null,
   team: { id: "team-1", key: "ENG", name: "Engineering" },
   labels: [],
+  project: null,
   startedStates: [
     { id: "state-review", position: 5 },
     { id: "state-doing", position: 1 },
@@ -68,6 +75,9 @@ export const makeState = (): FakeState => ({
   threads: new Map(),
   launchError: null,
   publicUrl: "https://j4.example.com",
+  duringCreateSession: null,
+  createdSessionId: "session-attached",
+  links: new Map(),
 });
 
 export const activities = (state: FakeState) =>
@@ -128,6 +138,12 @@ export const makeLayers = (state: FakeState) => {
       record("api.updateIssue", { token, id, input });
       return Effect.void;
     },
+    createSessionOnIssue: (token: string, issueId: string) =>
+      Effect.gen(function* () {
+        record("api.createSessionOnIssue", { token, issueId });
+        yield* state.duringCreateSession?.(state.createdSessionId) ?? Effect.void;
+        return state.createdSessionId;
+      }),
     repositorySuggestions: () => Effect.succeed([]),
     teams: unused("teams"),
   } as unknown as LinearAgentApi["Service"]);
@@ -187,6 +203,8 @@ export const makeLayers = (state: FakeState) => {
         ? Effect.fail(new LinearAgentHost.LinearAgentHostError({ message: "no such run" }))
         : Effect.succeed(run);
     },
+    threadLinks: (threadId) => Effect.sync(() => state.links.get(threadId) ?? null),
+    linkEvents: Stream.empty,
     events: Stream.empty,
     runChanges: () => Stream.empty,
   });
@@ -212,6 +230,7 @@ const route = (over: Partial<LinearAgentTeamRoute> = {}): LinearAgentTeamRoute =
     runtimeMode: null,
     allowedUserIds: null,
     accessRemoved: false,
+    mirrorLinkedThreads: true,
     ...over,
   }) as LinearAgentTeamRoute;
 

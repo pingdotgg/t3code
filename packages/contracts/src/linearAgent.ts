@@ -4,6 +4,7 @@
  *
  * @module linearAgent
  */
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import {
@@ -74,8 +75,25 @@ export const LinearAgentTeamRoute = Schema.Struct({
   allowedUserIds: Schema.NullOr(Schema.Array(Schema.String)),
   /** Linear took the app's access to this team away; the route is disabled. */
   accessRemoved: Schema.Boolean,
+  /**
+   * Linking a J4 thread to an issue of this team starts an agent session there that mirrors the
+   * thread. On unless switched off; a host that predates it reads it as on.
+   */
+  mirrorLinkedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
 });
 export type LinearAgentTeamRoute = typeof LinearAgentTeamRoute.Type;
+
+/**
+ * The pipeline sessions on issues of one Linear project (not a J4 project) start by default. A
+ * label or a command in the mention still wins; see `chooseMode`.
+ */
+export const LinearAgentProjectDefault = Schema.Struct({
+  organizationId: TrimmedNonEmptyString,
+  linearProjectId: TrimmedNonEmptyString,
+  linearProjectName: Schema.String,
+  defaultPipelineId: PipelineId,
+});
+export type LinearAgentProjectDefault = typeof LinearAgentProjectDefault.Type;
 
 export const LinearAgentWizardStep = Schema.Literals([
   "public-url",
@@ -179,6 +197,10 @@ export const LinearAgentStatus = Schema.Struct({
   callbackUrls: Schema.Array(Schema.String),
   installs: Schema.Array(LinearAgentInstall),
   routes: Schema.Array(LinearAgentTeamRoute),
+  /** Default pipelines per Linear project; a host that predates them sends none. */
+  projectDefaults: Schema.Array(LinearAgentProjectDefault).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
   resumeStep: LinearAgentWizardStep,
   lastDeliveryAt: Schema.NullOr(IsoDateTime),
   /** No delivery arrived after a test; Linear may have disabled the webhook. */
@@ -245,11 +267,54 @@ export type LinearAgentListTeamsResult = typeof LinearAgentListTeamsResult.Type;
 
 export const LinearAgentSaveRouteInput = Schema.Struct({
   route: LinearAgentTeamRoute.mapFields((fields) => {
-    const { accessRemoved: _accessRemoved, ...rest } = fields;
-    return rest;
+    const { accessRemoved: _accessRemoved, mirrorLinkedThreads: _mirror, ...rest } = fields;
+    // Left out by a client that predates it: the stored value stays.
+    return { ...rest, mirrorLinkedThreads: Schema.optional(Schema.Boolean) };
   }),
 });
 export type LinearAgentSaveRouteInput = typeof LinearAgentSaveRouteInput.Type;
+
+export const LinearAgentProjectOption = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  name: Schema.String,
+  teamKeys: Schema.Array(Schema.String),
+});
+export type LinearAgentProjectOption = typeof LinearAgentProjectOption.Type;
+
+export const LinearAgentListProjectsInput = Schema.Struct({
+  organizationId: TrimmedNonEmptyString,
+  /** Matches project names, ignoring case. Without it the workspace's first projects. */
+  search: Schema.optional(Schema.String),
+});
+export type LinearAgentListProjectsInput = typeof LinearAgentListProjectsInput.Type;
+
+export const LinearAgentListProjectsResult = Schema.Struct({
+  projects: Schema.Array(LinearAgentProjectOption),
+});
+export type LinearAgentListProjectsResult = typeof LinearAgentListProjectsResult.Type;
+
+export const LinearAgentSaveProjectDefaultInput = Schema.Struct({
+  organizationId: TrimmedNonEmptyString,
+  linearProjectId: TrimmedNonEmptyString,
+  linearProjectName: Schema.String,
+  /** Null removes the default. */
+  defaultPipelineId: Schema.NullOr(PipelineId),
+});
+export type LinearAgentSaveProjectDefaultInput = typeof LinearAgentSaveProjectDefaultInput.Type;
+
+export const LinearAgentMirrorThreadInput = Schema.Struct({
+  threadId: ThreadId,
+  /** Which linked Linear issue, such as `ENG-12`. Required when the thread links several. */
+  issueIdentifier: Schema.optional(Schema.String),
+});
+export type LinearAgentMirrorThreadInput = typeof LinearAgentMirrorThreadInput.Type;
+
+export const LinearAgentMirrorThreadResult = Schema.Struct({
+  session: LinearAgentSessionLink,
+  /** The thread already had a live session on that issue; nothing was created. */
+  alreadyMirrored: Schema.Boolean,
+});
+export type LinearAgentMirrorThreadResult = typeof LinearAgentMirrorThreadResult.Type;
 
 export const LinearAgentStartTestInput = Schema.Struct({
   organizationId: TrimmedNonEmptyString,

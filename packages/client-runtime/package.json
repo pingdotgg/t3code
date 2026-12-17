@@ -19,6 +19,10 @@
       "types": "./src/linearAgent/atoms.ts",
       "default": "./src/linearAgent/atoms.ts"
     },
+    "./linear-agent/mirror": {
+      "types": "./src/linearAgent/mirror.ts",
+      "default": "./src/linearAgent/mirror.ts"
+    },
     "./linear-agent/presentation": {
       "types": "./src/linearAgent/presentation.ts",
       "default": "./src/linearAgent/presentation.ts"

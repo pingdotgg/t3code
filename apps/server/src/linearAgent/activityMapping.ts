@@ -326,13 +326,16 @@ export type ModeChoice =
   | { readonly kind: "unknown"; readonly name: string };
 
 /**
- * Label, then "run <name>" text, then the team default, then chat. Names match ignoring case:
+ * `j4:chat` label, then a `j4:pipeline/<name>` label, then "run <name>" text, then the default of
+ * the issue's Linear project, then the team default, then chat. Names match ignoring case:
  * exactly, except that "run pipeline <name>" takes the longest name the rest of its line starts with.
  */
 export function chooseMode(input: {
   readonly labels: ReadonlyArray<string>;
   readonly text: string;
   readonly pipelines: ReadonlyArray<{ readonly id: string; readonly name: string }>;
+  /** The default of the Linear project the issue belongs to, if it has one. */
+  readonly projectPipelineId?: string | null | undefined;
   readonly defaultPipelineId: string | null;
 }): ModeChoice {
   const byName = (name: string) =>
@@ -368,8 +371,7 @@ export function chooseMode(input: {
     const found = byName(requested);
     if (found !== undefined) return { kind: "pipeline", pipelineId: found.id };
   }
-  if (input.defaultPipelineId !== null) {
-    return { kind: "pipeline", pipelineId: input.defaultPipelineId };
-  }
+  const fallback = input.projectPipelineId ?? input.defaultPipelineId;
+  if (fallback !== null) return { kind: "pipeline", pipelineId: fallback };
   return { kind: "chat" };
 }
