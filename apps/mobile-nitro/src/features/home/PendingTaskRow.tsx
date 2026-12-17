@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentMachineKind } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
+import { useContext } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
@@ -20,9 +21,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { alert, confirmAlert, showAlert } from "../../ui/uikit.ts";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { ENVIRONMENT_MACHINE_SYMBOLS, themeRowStyles } from "./ThreadListRow.tsx";
-
-const TITLE_LINE_HEIGHT = 23;
-const PROJECT_ICON_SIZE = 20;
+import { ThreadRowMetricsContext } from "./threadRowMetrics.ts";
 
 /** apps/mobile's confirmation before a pending task leaves the outbox; delivery waits meanwhile. */
 async function confirmDelete(task: PendingTask): Promise<boolean> {
@@ -78,6 +77,7 @@ async function openTask(task: PendingTask, environmentLabel: string | null) {
 /** apps/mobile's "Unsent" divider above the first pending task. */
 function UnsentDivider(props: { readonly sidebarPane: boolean }) {
   const theme = useTheme();
+  const metrics = useContext(ThreadRowMetricsContext);
   const m = useMessages();
   return (
     <View
@@ -92,7 +92,7 @@ function UnsentDivider(props: { readonly sidebarPane: boolean }) {
       }}
     >
       <Text
-        fontSize={13}
+        {...metrics.label}
         fontWeight="medium"
         color={props.sidebarPane ? theme.drawerForegroundMuted : theme.tertiary}
       >
@@ -121,6 +121,7 @@ export function PendingTaskRow(props: {
   readonly sidebarPane?: boolean;
 }) {
   const theme = useTheme();
+  const metrics = useContext(ThreadRowMetricsContext);
   const m = useMessages();
   const { task } = props;
   const sidebarPane = props.sidebarPane === true;
@@ -145,7 +146,7 @@ export function PendingTaskRow(props: {
   const handleAction = (id: string): Promise<boolean> =>
     id === "retry" ? retryQueuedChat(task.messageId).then(() => true) : confirmDelete(task);
 
-  const titleInset = project === null ? 0 : PROJECT_ICON_SIZE + 8;
+  const titleInset = project === null ? 0 : metrics.titleInset;
   const row = (
     <Pressable
       onPress={() => void openTask(task, props.environmentLabel)}
@@ -161,14 +162,14 @@ export function PendingTaskRow(props: {
       >
         <View layout={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
           {project === null ? null : (
-            <View layout={{ height: TITLE_LINE_HEIGHT, justifyContent: "center" }}>
+            <View layout={metrics.titleLine}>
               <ProjectFavicon
                 environmentId={task.environmentId}
                 projectTitle={project.title}
                 workspaceRoot={project.workspaceRoot}
                 faviconPath={project.faviconPath}
                 projectIcon={project.projectIcon}
-                size={PROJECT_ICON_SIZE}
+                size={metrics.projectIconSize}
                 {...(props.projectIconFallbacks === undefined
                   ? {}
                   : { fallbackProjects: props.projectIconFallbacks })}
@@ -176,8 +177,7 @@ export function PendingTaskRow(props: {
             </View>
           )}
           <Text
-            fontSize={16}
-            lineHeight={TITLE_LINE_HEIGHT}
+            {...metrics.body}
             fontWeight="medium"
             color={tone.foreground}
             numberOfLines={2}
@@ -191,18 +191,26 @@ export function PendingTaskRow(props: {
                 flexDirection: "row",
                 alignItems: "center",
                 gap: 4,
-                minHeight: TITLE_LINE_HEIGHT,
+                minHeight: metrics.titleLine.minHeight,
+                flexShrink: 1,
               }}
             >
               <Icon name="exclamationmark.circle.fill" size={13} color={theme.danger} />
-              <Text fontSize={13} fontWeight="bold" color={theme.danger}>
+              <Text
+                {...metrics.label}
+                numberOfLines={1}
+                iosRenderer="core-text"
+                layout={{ flexShrink: 1 }}
+                fontWeight="bold"
+                color={theme.danger}
+              >
                 {m(msg({ context: "thread status" })`Failed`)}
               </Text>
             </View>
           ) : null}
         </View>
         <Text
-          fontSize={13}
+          {...metrics.label}
           color={failed ? theme.danger : tone.tertiary}
           numberOfLines={failed ? 2 : 1}
           layout={{ marginTop: 4, marginLeft: titleInset }}
@@ -222,12 +230,12 @@ export function PendingTaskRow(props: {
             {props.environmentLabel !== null && props.machine !== undefined ? (
               <Icon
                 name={ENVIRONMENT_MACHINE_SYMBOLS[props.machine]}
-                size={13}
+                size={metrics.machineIconSize}
                 color={tone.tertiary}
               />
             ) : null}
             <Text
-              fontSize={13}
+              {...metrics.label}
               color={tone.muted}
               numberOfLines={1}
               iosRenderer="label"
