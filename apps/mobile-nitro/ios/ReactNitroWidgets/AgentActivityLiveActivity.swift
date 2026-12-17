@@ -5,7 +5,12 @@ import WidgetKit
 struct AgentActivityLiveActivity: Widget {
   var body: some WidgetConfiguration {
     ActivityConfiguration(for: LiveActivityAttributes.self) { context in
-      AgentActivityBannerContainer(context: context)
+      let banner = AgentActivityBannerContainer(context: context)
+      if #available(iOS 26.0, iOSApplicationExtension 26.0, *) {
+        banner.activityBackgroundTint(.clear)
+      } else {
+        banner
+      }
     } dynamicIsland: { context in
       let model = AgentActivityLiveModel(context: context)
       return DynamicIsland {
