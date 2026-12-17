@@ -331,15 +331,13 @@ const findLocalImages = (html: string) => {
   });
 };
 
-const stripLocalFileScheme = (reference: string) => {
-  if (/^file:\/\/\/[a-z]:[\\/]/i.test(reference)) return reference.slice("file:///".length);
-  if (/^file:\/\/\/(?![\\/])/i.test(reference)) return reference.slice("file://".length);
-  return reference;
-};
-
 // Inside a JS string literal a Windows path's backslashes are escaped.
 const filePathFor = (reference: string) => {
-  const local = stripLocalFileScheme(reference);
+  const local = /^file:\/\/\/[a-z]:[\\/]/i.test(reference)
+    ? reference.slice("file:///".length)
+    : /^file:\/\/\/(?![\\/])/i.test(reference)
+      ? reference.slice("file://".length)
+      : reference;
   return /^[a-z]:/i.test(local) ? local.replaceAll("\\\\", "\\") : local;
 };
 
@@ -347,17 +345,11 @@ const filePathFor = (reference: string) => {
 const filePathCandidatesFor = (reference: string) => {
   const literal = filePathFor(reference);
   if (/^file:/i.test(literal)) return [];
-  const candidates: Array<string> = [];
-  if (!literal.includes("\0") && !isNetworkPath(literal)) candidates.push(literal);
   const decoded = safeDecodeURIComponent(literal);
-  if (decoded !== literal && !decoded.includes("\0") && !isNetworkPath(decoded)) {
-    candidates.push(decoded);
-  }
-  return candidates;
+  return [literal, ...(decoded !== literal ? [decoded] : [])].filter(
+    (candidate) => !candidate.includes("\0") && !isNetworkPath(candidate),
+  );
 };
-
-const isNameTooLong = (cause: unknown): boolean =>
-  Predicate.hasProperty(cause, "code") && cause.code === "ENAMETOOLONG";
 
 const dataUriPrefix = (path: string) =>
   `data:${IMAGE_MIME_TYPES[path.slice(path.lastIndexOf(".") + 1).toLowerCase()] ?? "application/octet-stream"};base64,`;
@@ -604,34 +596,27 @@ const make = Effect.gen(function* () {
 
   const readPageFile = Effect.fn("HtmlRender.readPageFile")(function* (filePath: string) {
     const unreadable = new HtmlRenderFileError({ path: filePath });
-    const candidates = filePathCandidatesFor(filePath).filter(
-      (candidate) => path.isAbsolute(candidate) && !isNetworkPath(candidate),
+    const [primary, fallback] = filePathCandidatesFor(filePath).filter((candidate) =>
+      path.isAbsolute(candidate),
     );
-    if (candidates.length === 0) return yield* unreadable;
+    if (primary === undefined) return yield* unreadable;
     // Check the resolved file, so a symlink named .html cannot reach another file.
-    let realPath: string | undefined;
-    let notFoundCause: unknown;
-    for (let index = 0; index < candidates.length; index += 1) {
-      const candidate = candidates[index]!;
-      const hasFallback = index + 1 < candidates.length;
-      const resolved = yield* fileSystem.realPath(candidate).pipe(
-        Effect.map((value) => ({ ok: true as const, value })),
-        Effect.catch((cause) =>
-          cause.reason._tag === "NotFound" ||
-          (hasFallback && cause.reason._tag === "Unknown" && isNameTooLong(cause.reason.cause))
-            ? Effect.succeed({ ok: false as const, cause })
-            : Effect.fail(new HtmlRenderFileError({ path: filePath, cause })),
-        ),
-      );
-      if (resolved.ok) {
-        realPath = resolved.value;
-        break;
-      }
-      notFoundCause = resolved.cause;
-    }
-    if (realPath === undefined) {
-      return yield* new HtmlRenderFileNotFoundError({ path: filePath, cause: notFoundCause });
-    }
+    const realPath = yield* fileSystem.realPath(primary).pipe(
+      Effect.catchIf(
+        (cause) =>
+          fallback !== undefined &&
+          (cause.reason._tag === "NotFound" ||
+            (cause.reason._tag === "Unknown" &&
+              Predicate.hasProperty(cause.reason.cause, "code") &&
+              cause.reason.cause.code === "ENAMETOOLONG")),
+        () => fileSystem.realPath(fallback!),
+      ),
+      Effect.mapError((cause) =>
+        cause.reason._tag === "NotFound"
+          ? new HtmlRenderFileNotFoundError({ path: filePath, cause })
+          : new HtmlRenderFileError({ path: filePath, cause }),
+      ),
+    );
     if (!HTML_FILE_EXTENSION.test(realPath) || (yield* isServerInternalPath(realPath))) {
       return yield* unreadable;
     }
