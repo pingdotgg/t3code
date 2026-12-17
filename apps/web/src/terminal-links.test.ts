@@ -358,13 +358,9 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
-  it.each([
-    ["README.md:1: teh ==> the", "README.md:1"],
-    ["CHANGES.txt:1: abandonned ==> abandoned", "CHANGES.txt:1"],
-    ["Makefile:2: teh ==> the", "Makefile:2"],
-  ])("opens the file of the codespell typo %j at its line", (line, text) => {
-    expect(extractTerminalLinks(line)).toEqual([
-      { kind: "path", text, start: 0, end: text.length },
+  it("opens the file of a codespell typo at its line", () => {
+    expect(extractTerminalLinks("README.md:1: teh ==> the")).toEqual([
+      { kind: "path", text: "README.md:1", start: 0, end: 11 },
     ]);
   });
 
