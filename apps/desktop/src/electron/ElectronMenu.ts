@@ -127,6 +127,72 @@ function menuIconImage(dataUrl: string): Option.Option<Electron.NativeImage> {
   }
 }
 
+export function buildContextMenuTemplate(
+  entries: readonly ContextMenuItem[],
+  complete: (selectedItemId: Option.Option<string>) => void,
+  options?: {
+    readonly menuIconImage?: (dataUrl: string) => Option.Option<Electron.NativeImage>;
+    readonly getDestructiveMenuIcon?: () => Option.Option<Electron.NativeImage>;
+  },
+): Electron.MenuItemConstructorOptions[] {
+  const resolveIconImage = options?.menuIconImage ?? menuIconImage;
+  const resolveDestructiveIcon = options?.getDestructiveMenuIcon ?? (() => Option.none());
+  const template: Electron.MenuItemConstructorOptions[] = [];
+  let hasInsertedDestructiveSeparator = false;
+  let sectionStartedByExplicitSeparator = false;
+  const appendSeparator = () => {
+    if (template.length === 0 || template.at(-1)?.type === "separator") return;
+    template.push({ type: "separator" });
+  };
+
+  for (const item of entries) {
+    if (item.separatorBefore) {
+      appendSeparator();
+      sectionStartedByExplicitSeparator = true;
+    }
+    if (
+      item.destructive &&
+      !hasInsertedDestructiveSeparator &&
+      !sectionStartedByExplicitSeparator &&
+      template.length > 0
+    ) {
+      appendSeparator();
+      hasInsertedDestructiveSeparator = true;
+    }
+    if (!item.destructive) {
+      sectionStartedByExplicitSeparator = false;
+    }
+
+    const itemOption: Electron.MenuItemConstructorOptions = {
+      // Electron reads a single & as a mnemonic marker and drops it.
+      label: item.label.replaceAll("&", "&&"),
+      enabled: !item.disabled,
+      ...(typeof item.checked === "boolean" ? { type: "checkbox", checked: item.checked } : {}),
+    };
+    if (item.children && item.children.length > 0) {
+      itemOption.submenu = buildContextMenuTemplate(item.children, complete, options);
+    } else {
+      itemOption.click = () => complete(Option.some(item.id));
+    }
+    if (item.iconImage !== undefined) {
+      const image = resolveIconImage(item.iconImage);
+      if (Option.isSome(image)) {
+        itemOption.icon = image.value;
+      }
+    }
+    if (item.destructive && (!item.children || item.children.length === 0)) {
+      const destructiveIcon = resolveDestructiveIcon();
+      if (Option.isSome(destructiveIcon)) {
+        itemOption.icon = destructiveIcon.value;
+      }
+    }
+
+    template.push(itemOption);
+  }
+
+  return template;
+}
+
 /** @public */
 export const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
@@ -157,59 +223,11 @@ export const make = Effect.gen(function* () {
   const buildTemplate = (
     entries: readonly ContextMenuItem[],
     complete: (selectedItemId: Option.Option<string>) => void,
-  ): Electron.MenuItemConstructorOptions[] => {
-    const template: Electron.MenuItemConstructorOptions[] = [];
-    let hasInsertedDestructiveSeparator = false;
-    let sectionStartedByExplicitSeparator = false;
-    const appendSeparator = () => {
-      if (template.length === 0 || template.at(-1)?.type === "separator") return;
-      template.push({ type: "separator" });
-    };
-
-    for (const item of entries) {
-      if (item.separatorBefore) {
-        appendSeparator();
-        sectionStartedByExplicitSeparator = true;
-      }
-      if (
-        item.destructive &&
-        !hasInsertedDestructiveSeparator &&
-        !sectionStartedByExplicitSeparator &&
-        template.length > 0
-      ) {
-        appendSeparator();
-        hasInsertedDestructiveSeparator = true;
-      }
-
-      const itemOption: Electron.MenuItemConstructorOptions = {
-        // Electron reads a single & as a mnemonic marker and drops it.
-        label: item.label.replaceAll("&", "&&"),
-        enabled: !item.disabled,
-        ...(typeof item.checked === "boolean" ? { type: "checkbox", checked: item.checked } : {}),
-      };
-      if (item.children && item.children.length > 0) {
-        itemOption.submenu = buildTemplate(item.children, complete);
-      } else {
-        itemOption.click = () => complete(Option.some(item.id));
-      }
-      if (item.iconImage !== undefined) {
-        const image = menuIconImage(item.iconImage);
-        if (Option.isSome(image)) {
-          itemOption.icon = image.value;
-        }
-      }
-      if (item.destructive && (!item.children || item.children.length === 0)) {
-        const destructiveIcon = getDestructiveMenuIcon();
-        if (Option.isSome(destructiveIcon)) {
-          itemOption.icon = destructiveIcon.value;
-        }
-      }
-
-      template.push(itemOption);
-    }
-
-    return template;
-  };
+  ): Electron.MenuItemConstructorOptions[] =>
+    buildContextMenuTemplate(entries, complete, {
+      menuIconImage,
+      getDestructiveMenuIcon,
+    });
 
   return ElectronMenu.of({
     pasteAndMatchStyle: Effect.sync(() => {
