@@ -27,6 +27,7 @@ import { restoreSubagentBodies } from "@t3tools/shared/orchestrationV2DedupedBod
 import { coalesceLiveUpdatedEvents } from "./ThreadLiveEventCoalescer.ts";
 import {
   compactHistoryPageForWire,
+  capProjectionCheckpointFilesForWire,
   compactThreadStreamItemForWire,
   makeLiveBodyDeduper,
   projectTurnItemForWire,
@@ -772,6 +773,28 @@ describe("compactItemBodies wire projection", () => {
         streamedRecord.event.type === "subagent.updated" &&
         streamedRecord.event.payload.resultOmitted,
     ).toBeUndefined();
+  });
+
+  it("still caps a visible checkpoint with no corresponding local record", () => {
+    const original = makeCheckpointItem();
+    const item = {
+      ...original,
+      files: Array.from({ length: 205 }, (_, index) => ({
+        path: "src/" + index,
+        additions: 1,
+        deletions: 0,
+      })),
+    };
+    const projection = {
+      checkpoints: [],
+      turnItems: [],
+      visibleTurnItems: [{ item }],
+    } as unknown as OrchestrationV2ThreadProjection;
+    const capped = capProjectionCheckpointFilesForWire(projection);
+    expect(capped.visibleTurnItems[0]?.item).toMatchObject({
+      filesTotal: { count: 205, additions: 205, deletions: 0 },
+    });
+    expect(item.files).toHaveLength(205);
   });
 
   it("empties checkpoint turn item files with exact totals while leaving projection.checkpoints untouched", () => {

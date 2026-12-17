@@ -51,7 +51,7 @@ import { projectThreadAwarenessV2 } from "@t3tools/shared/agentAwareness";
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import {
@@ -1425,6 +1425,19 @@ it.effect("command reads narrow records and prompts without compaction", () =>
     assert.include(
       providerTurnsPlan.join("\n"),
       "orchestration_v2_projection_provider_turns_attempt_idx",
+    );
+
+    const promptPlan = yield* queryPlan(
+      trace.statements.find(
+        (query) =>
+          query.includes("SELECT payload_json") &&
+          query.includes("FROM orchestration_v2_projection_turn_items") &&
+          query.includes("type = 'user_message'"),
+      ),
+    );
+    assert.include(
+      promptPlan.join("\n"),
+      "USING INDEX orchestration_v2_projection_turn_items_fold_run_idx (run_id=?)",
     );
 
     // Compaction items do not widen the working set back to every run since compaction.
@@ -3456,6 +3469,28 @@ it.effect("SQL shells read a subagent family and a worktree's threads", () =>
         threadPlan.join("\n"),
       );
     }
+    yield* sql`UPDATE orchestration_v2_projection_threads
+      SET payload_json = json_set(payload_json, '$.group', json_object('id', 'review', 'name', 'Review'))
+      WHERE thread_id IN (${id("root")}, ${id("archived-child")})`;
+    const group = traceSqlStatements();
+    const grouped = yield* store
+      .getShellSnapshot({ location: "active", unsettledOnly: true, groupId: "review" })
+      .pipe(Effect.withTracer(group.tracer));
+    assert.deepEqual(
+      grouped.threads.map((thread) => thread.id),
+      [id("root")],
+    );
+    const plan = yield* queryPlan(
+      group.statements.find((query) => query.includes("AS latest_run_stop_requested")),
+    );
+    assert.isTrue(
+      plan.some(
+        (detail) =>
+          detail.includes("orchestration_v2_projection_threads_active_group_idx") &&
+          detail.includes("<expr>=?"),
+      ),
+      plan.join("\n"),
+    );
     // A fork keeps its deleted source's root, so the deleted root still names the live tree.
     yield* store.apply({
       id: EventId.make("event:family:root-deleted"),
@@ -7231,7 +7266,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       const nowIso = DateTime.formatIso(now);
       const threadId = ThreadId.make("thread:paged-scrollback");
       const runId = RunId.make("run:paged-scrollback");
-      const itemCount = 1_200;
+      const itemCount = 2_100;
       yield* projectionStore.apply({
         id: EventId.make("event:paged-scrollback:thread"),
         type: "thread.created",
@@ -7354,6 +7389,16 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       }
       assert.deepEqual(timelineIds, itemIds);
       assert.isAtLeast(timelinePages, 4);
+
+      // Exercise both the recent-suffix calculation and its deeper prefix fallback.
+      for (const position of [0, 1, itemCount - 2, itemCount - 1]) {
+        const page = yield* projectionStore.getTimelinePage(threadId, {
+          view: "activity",
+          itemId: TurnItemId.make(itemIds[position]!),
+          limit: 1,
+        });
+        assert.equal(page.items[0]?.position, position);
+      }
 
       const snapshot = yield* projectionStore.getThreadSnapshot(threadId);
 
@@ -9954,10 +9999,12 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         if (lastErrorClass === "usage_limit") {
           assert.deepEqual(candidate, {
             id: sqlShell.id,
+            providerInstanceId: sqlShell.providerInstanceId,
             status: sqlShell.status,
             lastErrorClass: sqlShell.lastErrorClass,
             usageLimitResetAt: sqlShell.usageLimitResetAt,
             latestRunId: sqlShell.latestRunId,
+            latestRunModel: original.modelSelection.model,
             latestRunCompletedAt: sqlShell.latestRunCompletedAt,
             updatedAt: sqlShell.updatedAt,
             archivedAt: sqlShell.archivedAt,
@@ -10095,6 +10142,21 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         payload_json: string;
       }>`SELECT payload_json FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}`;
       const limitThread = (yield* store.getThreadProjection(threadId)).thread;
+      const activeLimits = { now, autoResume: false, snooze: false, activeLimitsOnly: true };
+      yield* sql`UPDATE orchestration_v2_projection_turn_items
+        SET payload_json = json_set(payload_json, '$.failure.resetAt', NULL)
+        WHERE turn_item_id = ${limitItem.id}`;
+      assert.isTrue(
+        (yield* store.getLimitRecoveryCandidates(activeLimits)).some((row) => row.id === threadId),
+      );
+      assert.isFalse(
+        (yield* store.getLimitRecoveryCandidates({ now, autoResume: true, snooze: false })).some(
+          (row) => row.id === threadId,
+        ),
+      );
+      yield* sql`UPDATE orchestration_v2_projection_turn_items
+        SET payload_json = json_set(payload_json, '$.failure.resetAt', ${limitItem.failure.resetAt})
+        WHERE turn_item_id = ${limitItem.id}`;
       for (const archivedAt of [now, null]) {
         yield* store.apply({
           id: EventId.make(`event:limit-shell:archived:${archivedAt !== null}`),
@@ -10109,6 +10171,11 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           ),
           archivedAt === null,
         );
+        assert.isTrue(
+          (yield* store.getLimitRecoveryCandidates(activeLimits)).some(
+            (row) => row.id === threadId,
+          ),
+        );
       }
       yield* sql`UPDATE orchestration_v2_projection_threads
         SET payload_json = json_set(payload_json, '$.settledOverride', 'settled')
@@ -10117,6 +10184,11 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         (yield* store.getLimitRecoveryCandidates({ now, autoResume: true, snooze: false })).find(
           (row) => row.id === threadId,
         ),
+      );
+      assert.equal(
+        (yield* store.getLimitRecoveryCandidates(activeLimits)).find((row) => row.id === threadId)
+          ?.usageLimitResetAt,
+        limitItem.failure.resetAt,
       );
       yield* sql`UPDATE orchestration_v2_projection_threads
         SET payload_json = ${originalRow!.payload_json} WHERE thread_id = ${threadId}`;
@@ -16262,6 +16334,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             yield* addAssistant(budgetThread, runBudget, nodeBudget, ord++, `${i}:${largeBody}`),
           );
         }
+        // Two commands keep all four large replies in the fold before the short sign-off.
+        yield* addWork(budgetThread, runBudget, nodeBudget, ord++);
         yield* addWork(budgetThread, runBudget, nodeBudget, ord++);
         yield* addAssistant(budgetThread, runBudget, nodeBudget, ord++, "Budget run finished.");
         const budgetSnap = yield* store.getThreadSnapshotWindow(budgetThread, {

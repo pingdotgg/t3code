@@ -3,6 +3,7 @@ import { sourceControlInstallHintText } from "@t3tools/client-runtime/contract-l
 import { mSource, msg, T, useGT, useMessages, Var, select } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
 import { changeRequestTermKind } from "./pullRequest/changeRequestTerm";
+import { useDiffTotalFormat } from "./chat/DiffStatLabel";
 import { ThreadDetailsControl } from "./chat/ThreadDetailsControl";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
@@ -1034,6 +1035,7 @@ function CheckoutGitActionsControl({
 }: GitActionsControlProps) {
   const gt = useGT();
   const formatDiffCount = new Intl.NumberFormat(useFormattingLocale()).format;
+  const formatDiffTotal = useDiffTotalFormat();
   const messages = useMessages();
   const progressLabelId = useId();
   const gitCwd = target?.cwd ?? null;
@@ -1827,7 +1829,7 @@ function CheckoutGitActionsControl({
                       : "text-muted-foreground"
                   }
                 >
-                  +{formatDiffCount(changesTotals.insertions)}
+                  +{formatDiffTotal(changesTotals.insertions)}
                 </span>
                 <span
                   aria-hidden="true"
@@ -1837,7 +1839,7 @@ function CheckoutGitActionsControl({
                       : "text-muted-foreground"
                   }
                 >
-                  -{formatDiffCount(changesTotals.deletions)}
+                  -{formatDiffTotal(changesTotals.deletions)}
                 </span>
               </span>
             </span>
@@ -2174,7 +2176,7 @@ export default function ThreadGitActionsControl({
         : null,
   );
   const activeServerThreadProjection = useQuietThreadProjection(
-    activeDraftThread !== null && activeServerThreadShell === null ? null : activeThreadRef,
+    activeServerThreadShell !== null || activeDraftThread !== null ? null : activeThreadRef,
   );
   const activeServerThread =
     activeServerThreadShell ?? activeServerThreadProjection?.projection.thread ?? null;
