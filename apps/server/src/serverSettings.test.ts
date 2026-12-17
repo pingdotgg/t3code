@@ -1,5 +1,15 @@
 import * as Fiber from "effect/Fiber";
 import { competingCliEnvironment } from "./provider/cliProxyEnvironment.ts";
+import {
+  BUILT_IN_PROVIDER_PLUGIN_ID,
+  type ProviderPluginRelease,
+  type ProviderPluginSelection,
+} from "@t3tools/plugin-api/release";
+import { providerHostCompatibility } from "@t3tools/plugin-api/sharing";
+import { ProviderDriverCatalog } from "./provider/ProviderDriverCatalog.ts";
+import { loadProviderPlugins } from "./plugins/providerPlugins.ts";
+import { reserveProviderOwnership } from "./plugins/providerOwnership.ts";
+import { restoreProviderSecretFields } from "./settingsSecrets.ts";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -16,7 +26,9 @@ import {
   ServerSettingsPatch,
   UsageLimitSourceConfig,
   UsageLimitSourceId,
-  type SettingsSecretValue,
+  makeProviderSettingsSchema,
+  secretSetting,
+  SettingsSecretValue,
   type SimlockDeviceHostConfig,
 } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
@@ -112,6 +124,56 @@ function strictSecretReferencePaths(
   }
   if (SchemaAST.isSuspend(ast)) return strictSecretReferencePaths(ast.thunk(), path, seen);
   return [];
+}
+
+const ContributedSettings = makeProviderSettingsSchema({
+  apiKey: SettingsSecretValue.pipe(
+    secretSetting,
+    Schema.withDecodingDefault(Effect.succeed("")),
+    Schema.annotateKey({ title: "API key" }),
+  ),
+});
+
+function contributedProviderFixture(kind: "cursor" | "contributedProvider") {
+  const driverKind = ProviderDriverKind.make(kind);
+  const pluginId = kind === "cursor" ? BUILT_IN_PROVIDER_PLUGIN_ID : "example/contributed";
+  const release: ProviderPluginRelease = {
+    format: 1,
+    pluginId,
+    releaseId: "contributed-v1",
+    ...providerHostCompatibility,
+    providers: [{ localId: kind, driverKind, driverOrder: 3 }],
+    artifacts: {
+      node: {
+        entry: "https://plugins.example.test/contributed/v1/mf-manifest.json",
+        expose: "./provider",
+      },
+      web: { entry: "/federation/contributed/v1/mf-manifest.json", expose: "./provider" },
+    },
+  };
+  const selection: ProviderPluginSelection = { format: 1, plugins: [{ enabled: true, release }] };
+  const remote = {
+    providerPlugin: {
+      pluginId,
+      releaseId: release.releaseId,
+      hostApiVersion: release.hostApiVersion,
+      target: "node",
+      providers: [
+        {
+          localId: kind,
+          driverKind,
+          driver: {
+            driverKind,
+            metadata: { displayName: "Contributed" },
+            configSchema: ContributedSettings,
+            defaultConfig: () => ({ apiKey: "" }),
+            create: () => Effect.die("A settings test never launches this driver."),
+          },
+        },
+      ],
+    },
+  };
+  return { driverKind, selection, remote };
 }
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings", (it) => {
@@ -1259,6 +1321,137 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         serverPassword: "legacy-password",
       });
     }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect.each([
+    { kind: "contributedProvider", available: true },
+    { kind: "contributedProvider", available: false },
+    { kind: "cursor", available: true },
+    { kind: "cursor", available: false },
+  ] as const)(
+    "retains a contributed credential on the server while redacting it (%j)",
+    ({ kind, available }) =>
+      Effect.gen(function* () {
+        const { driverKind, selection, remote } = contributedProviderFixture(kind);
+        const loaded = yield* loadProviderPlugins(selection, () => Promise.resolve(remote));
+        assert.isTrue(loaded.providerPlugins[0]?.available);
+
+        const catalog = available
+          ? loaded
+          : yield* loadProviderPlugins(selection, () =>
+              Promise.reject(new Error("artifact unavailable")),
+            );
+
+        yield* Effect.gen(function* () {
+          const service = yield* ServerSettingsModule.ServerSettingsService;
+          const { settingsPath } = yield* ServerConfig.ServerConfig;
+          const fs = yield* FileSystem.FileSystem;
+          const instance = ProviderInstanceId.make("contributed");
+          yield* fs.writeFileString(
+            settingsPath,
+            JSON.stringify({
+              providerInstances: {
+                [instance]: {
+                  driver: driverKind,
+                  config: { apiKey: "contributed-key" },
+                },
+              },
+            }),
+          );
+
+          const saved = yield* service.getSettings;
+          assert.propertyVal(
+            saved.providerInstances[instance]?.config,
+            "apiKey",
+            "contributed-key",
+          );
+          const client = ServerSettingsModule.redactServerSettingsForClient(saved, {
+            secretReferences: true,
+          });
+          assert.deepInclude(client.providerInstances[instance]?.config, {
+            apiKey: SECRET_REDACTED,
+          });
+          assert.notInclude(JSON.stringify(client), "contributed-key");
+          assert.notInclude(yield* fs.readFileString(settingsPath), "contributed-key");
+
+          const reloaded = yield* Effect.gen(function* () {
+            const fresh = yield* ServerSettingsModule.ServerSettingsService;
+            return yield* fresh.getSettings;
+          }).pipe(
+            Effect.provide(
+              Layer.fresh(ServerSettingsModule.layer).pipe(
+                Layer.provide(ManagedPolicy.layerTest()),
+              ),
+            ),
+          );
+          assert.propertyVal(
+            reloaded.providerInstances[instance]?.config,
+            "apiKey",
+            "contributed-key",
+          );
+        }).pipe(
+          Effect.provide(layerServerSettingsWithSecrets()),
+          Effect.provideService(ProviderDriverCatalog, catalog),
+        );
+      }),
+  );
+
+  it.effect(
+    "keeps a contributed driver's secret fields classified after a cold start without its artifact",
+    () => {
+      const config = ServerConfig.layerTest(process.cwd(), {
+        prefix: "t3code-cold-start-secrets-test-",
+      });
+      return Effect.gen(function* () {
+        const { driverKind, selection, remote } = contributedProviderFixture("contributedProvider");
+        // A previous run loaded the plugin and recorded what it owns, and which of its config
+        // fields are secrets, in the ledger.
+        const previous = yield* loadProviderPlugins(selection, () => Promise.resolve(remote));
+        yield* reserveProviderOwnership(selection, previous.owners);
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const ledger = yield* fs.readFileString(`${stateDir}/provider-plugin-owners.json`);
+        assert.deepInclude(JSON.parse(ledger), {
+          pluginId: "example/contributed",
+          localId: "contributedProvider",
+          driverKind,
+          secretFields: ["apiKey"],
+        });
+
+        // This run starts with the artifact unavailable; only the ledger survives. The catalog
+        // layer restores the ledger's classification before any settings are read or written.
+        const owners = yield* reserveProviderOwnership(selection);
+        restoreProviderSecretFields(owners);
+        const catalog = yield* loadProviderPlugins(selection, () =>
+          Promise.reject(new Error("artifact unavailable")),
+        );
+        assert.isFalse(catalog.providerPlugins[0]?.available);
+
+        yield* Effect.gen(function* () {
+          const service = yield* ServerSettingsModule.ServerSettingsService;
+          const { settingsPath } = yield* ServerConfig.ServerConfig;
+          const fs = yield* FileSystem.FileSystem;
+          const instance = ProviderInstanceId.make("cold-start");
+          const saved = yield* service.updateSettings({
+            providerInstances: {
+              [instance]: { driver: driverKind, config: { apiKey: "cold-start-key" } },
+            },
+          });
+          assert.propertyVal(saved.providerInstances[instance]?.config, "apiKey", "cold-start-key");
+          const stored = yield* fs.readFileString(settingsPath);
+          assert.notInclude(stored, "cold-start-key");
+          const client = ServerSettingsModule.redactServerSettingsForClient(saved, {
+            secretReferences: true,
+          });
+          assert.deepInclude(client.providerInstances[instance]?.config, {
+            apiKey: SECRET_REDACTED,
+          });
+        }).pipe(
+          Effect.provide(layerServerSettingsWithSecrets()),
+          Effect.provideService(ProviderDriverCatalog, catalog),
+        );
+      }).pipe(Effect.provide(config));
+    },
   );
 
   it.effect(
@@ -2970,8 +3163,13 @@ it.effect("publishes edits made before the restored settings watch is registered
       );
       yield* TestClock.adjust("1 second");
 
-      const published = yield* changes.pipe(Stream.runHead);
-      assert.equal(Option.getOrThrow(published).responseStreamingMode, "paragraph");
+      // Switching to the replaced directory revalidates once before the edit lands; the edit is
+      // what must be published, so wait for that value rather than the first change.
+      const published = yield* changes.pipe(
+        Stream.filter((settings) => settings.responseStreamingMode === "paragraph"),
+        Stream.runHead,
+      );
+      assert.isTrue(Option.isSome(published));
     }).pipe(Effect.provide(settingsLayer));
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

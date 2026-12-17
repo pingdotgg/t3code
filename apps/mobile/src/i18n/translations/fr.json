@@ -14181,6 +14181,9 @@
     },
     " % utilisé à ce stade"
   ],
+  "e3f2a0550b89ab3c": "Le module de ce fournisseur n’est pas disponible dans ce client.",
+  "ad9e3bd5b3efb69d": "Le module de ce fournisseur n’est pas disponible sur cet appareil.",
+  "ed67973ad0c472b0": "Le client et l’appareil doivent utiliser la même version du module du fournisseur.",
   "675ace56292fd9f2": "Filtrer par projet",
   "291741e84bb0c0fd": "Redimensionner les images jointes",
   "602d54948e55dfc7": "Redimensionne les images jointes à 2000px maximum sur le côté le plus long. Désactivez pour conserver les dimensions d’origine jusqu’à 10 Mo ; certains fournisseurs refusent les images trop grandes dans les longs fils.",

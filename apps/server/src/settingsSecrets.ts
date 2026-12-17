@@ -14,9 +14,12 @@ import {
   UsageLimitSourceConfig,
   type UsageLimitSourceId,
   isSecretReference,
+  isSecretSetting,
   secretSettingsFields,
 } from "@t3tools/contracts";
 import * as Predicate from "effect/Predicate";
+import * as Schema from "effect/Schema";
+import * as SchemaAST from "effect/SchemaAST";
 import { acpRegistryClient } from "@t3tools/provider-acp-registry/client";
 import { cursorClient } from "@t3tools/provider-cursor/client";
 import { kiroClient } from "@t3tools/provider-kiro/client";
@@ -43,6 +46,50 @@ const providerSecretFields = new Map([
 ]);
 export const CLI_PROXY_SECRET_NAME = "cli-proxy-client-api-key";
 const cliProxySecretFields = secretSettingsFields(CliProxyConnection);
+/**
+ * Secret fields of drivers a provider plugin contributes. The catalog registers them once its
+ * artifact loads, and the ownership ledger restores them on a later start, so a stored secret is
+ * never handed back as plain text while the plugin cannot be loaded.
+ */
+const rememberedProviderSecretFields = new Map<string, ReadonlyArray<string>>();
+
+/** The config fields a driver's schema marks as secrets. */
+export function providerSecretFieldsOf(configSchema: Schema.Top): ReadonlyArray<string> {
+  const ast = configSchema.ast;
+  return SchemaAST.isObjects(ast)
+    ? ast.propertySignatures.flatMap((property) =>
+        typeof property.name === "string" && isSecretSetting(Schema.make(property.type))
+          ? [property.name]
+          : [],
+      )
+    : [];
+}
+
+/** Owners a previous start recorded; their secret fields apply before any artifact loads. */
+export function restoreProviderSecretFields(
+  owners: ReadonlyArray<{
+    readonly driverKind: string;
+    readonly secretFields?: ReadonlyArray<string>;
+  }>,
+): void {
+  for (const { driverKind, secretFields } of owners) {
+    if (secretFields !== undefined) rememberProviderSecretFields(driverKind, secretFields);
+  }
+}
+
+export function rememberProviderSecretFields(
+  driverKind: string,
+  fields: ReadonlyArray<string>,
+): void {
+  const known = providerSecretFieldsFor(driverKind);
+  if (fields.some((field) => !known.includes(field))) {
+    rememberedProviderSecretFields.set(driverKind, [...new Set([...known, ...fields])]);
+  }
+}
+
+const providerSecretFieldsFor = (driver: string): ReadonlyArray<string> =>
+  rememberedProviderSecretFields.get(driver) ?? providerSecretFields.get(driver) ?? [];
+
 const usageLimitSecretFields = secretSettingsFields(UsageLimitSourceConfig);
 const textGeneratorSecretFields = secretSettingsFields(TextGeneratorConfig);
 const voiceSecretFields = secretSettingsFields(CloudSpeechCredentials);
@@ -169,7 +216,7 @@ function mapSecretFieldGroups(
             ? {
                 config: mapFields(
                   config as Record<string, unknown>,
-                  providerSecretFields.get(instance.driver) ?? [],
+                  providerSecretFieldsFor(instance.driver),
                   (field, serverHost) =>
                     `provider-config-${encode(instanceId)}-${encode(instance.driver)}-${encode(field)}` +
                     (serverHost === null ? "" : `-${encode(serverHost)}`),

@@ -23,6 +23,7 @@ import { museClient } from "@t3tools/provider-muse/client";
 import { openCodeClient } from "@t3tools/provider-opencode/client";
 import { piClient } from "@t3tools/provider-pi/client";
 import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
+import * as Context from "effect/Context";
 
 interface KnownDriver {
   readonly label: string;
@@ -75,10 +76,6 @@ const KNOWN_DRIVERS: ReadonlyMap<ProviderDriverKind, KnownDriver> = new Map([
   ),
 ]);
 
-/** Each driver a policy may name, with the label users see. */
-export const knownDriverLabels = () =>
-  Array.from(KNOWN_DRIVERS, ([driver, { label }]) => ({ driver, label }));
-
 const PINNED_CONFIG_FIELDS = ["binaryPath", "launchArgs"] as const;
 type PinnedConfigField = (typeof PINNED_CONFIG_FIELDS)[number];
 
@@ -96,6 +93,35 @@ const LAUNCH_CONFIG_FIELDS = [
   "commandArgs",
   "serverUrl",
 ] as const;
+
+/**
+ * Driver kinds a provider plugin contributes this run. A contributed driver has no settings schema
+ * until its artifact loads, so the policy knows it only by the launch fields every driver shares.
+ */
+export class ContributedDrivers extends Context.Reference<ReadonlyArray<ProviderDriverKind>>(
+  "t3/policy/ContributedDrivers",
+  { defaultValue: () => [] },
+) {}
+
+const CONTRIBUTED_LAUNCH_FIELDS: ReadonlySet<string> = new Set(LAUNCH_CONFIG_FIELDS);
+
+const knownDrivers = (contributed: ReadonlyArray<ProviderDriverKind>) => {
+  const drivers = new Map(KNOWN_DRIVERS);
+  for (const driver of contributed) {
+    if (!drivers.has(driver)) {
+      drivers.set(driver, {
+        label: driver,
+        configFields: CONTRIBUTED_LAUNCH_FIELDS,
+        hasDefaultInstance: false,
+      });
+    }
+  }
+  return drivers;
+};
+
+/** Each driver a policy may name, with the label users see. */
+export const knownDriverLabels = (contributed: ReadonlyArray<ProviderDriverKind> = []) =>
+  Array.from(knownDrivers(contributed), ([driver, { label }]) => ({ driver, label }));
 
 export type ProviderWriteVerdict =
   | { readonly _tag: "Allowed"; readonly settings: ServerSettings }
@@ -304,9 +330,11 @@ export function makeManagedProviders(
   limits: ManagedProviderLimits,
   maxRuntimeMode: RuntimeMode | undefined,
   platform: NodeJS.Platform,
+  contributed: ReadonlyArray<ProviderDriverKind> = [],
 ):
   | { readonly _tag: "Valid"; readonly providers: ManagedProviders }
   | { readonly _tag: "Invalid"; readonly reason: string } {
+  const KNOWN_DRIVERS = knownDrivers(contributed);
   // Windows reads a variable name without regard to case, so there a lock covers every spelling.
   const variableKey = (name: string) => (platform === "win32" ? name.toUpperCase() : name);
   for (const driver of limits.allowedDrivers ?? []) {

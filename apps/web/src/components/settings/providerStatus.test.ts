@@ -1,7 +1,11 @@
 import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { getProviderSummary, getProviderVersionAdvisoryPresentation } from "./providerStatus";
+import {
+  getProviderStatusKey,
+  getProviderSummary,
+  getProviderVersionAdvisoryPresentation,
+} from "./providerStatus";
 
 const provider: ServerProvider = {
   instanceId: ProviderInstanceId.make("codex"),
@@ -18,6 +22,24 @@ const provider: ServerProvider = {
 };
 
 describe("getProviderSummary", () => {
+  it.each([false, true])("prioritizes plugin unavailability with enabled=%s", (enabled) => {
+    const unavailable: ServerProvider = {
+      ...provider,
+      enabled,
+      installed: false,
+      status: "disabled",
+      availability: "unavailable",
+      unavailableReason: "This provider's plugin is unavailable on this device.",
+      message: "A previous provider status.",
+    };
+
+    expect(getProviderStatusKey(unavailable)).toBe("warning");
+    expect(getProviderSummary(unavailable)).toEqual({
+      headline: "Unavailable",
+      detail: unavailable.unavailableReason,
+    });
+  });
+
   it("does not hide a provider error behind a previous authenticated state", () => {
     expect(
       getProviderSummary({

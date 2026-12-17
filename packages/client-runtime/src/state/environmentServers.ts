@@ -30,6 +30,7 @@ import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
+import { applyProviderPluginCompatibility } from "../providerPlugins.ts";
 import { subscribe, subscribeDynamicWithSession } from "../rpc/client.ts";
 import { type RpcSession, ServerConfigSubscription } from "../rpc/session.ts";
 import { runCachePersistence } from "./cachePersistence.ts";
@@ -164,11 +165,10 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
       ),
     );
     const state = yield* SubscriptionRef.make<Option.Option<ServerConfigProjection>>(
-      Option.map(cachedConfig, (cached) => ({
-        config: withoutEnvironmentThemes(cached),
-        latestEvent: cachedConfigSnapshotEvent(withoutEnvironmentThemes(cached)),
-        source: "cache" as const,
-      })),
+      Option.map(cachedConfig, (cached) => {
+        const config = applyProviderPluginCompatibility(withoutEnvironmentThemes(cached));
+        return { config, latestEvent: cachedConfigSnapshotEvent(config), source: "cache" as const };
+      }),
     );
     const persistence = yield* Queue.sliding<ServerConfig>(1);
     const pendingPersistence = yield* Ref.make<Option.Option<ServerConfig>>(Option.none());

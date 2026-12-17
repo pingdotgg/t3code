@@ -3,6 +3,7 @@ import * as NodePath from "node:path";
 import * as NodeZlib from "node:zlib";
 
 import type { RequestHandler, RsbuildConfig } from "@rsbuild/core";
+import { decodeProviderPluginSelection } from "@t3tools/plugin-api/release";
 import { DEV_PROXIED_PATH_PREFIXES } from "@t3tools/shared/devProxy";
 import compression from "compression";
 
@@ -37,6 +38,16 @@ function devProxyTarget(): string | undefined {
 
 export function devServerConfig(root: string): Pick<RsbuildConfig, "dev" | "server"> {
   const target = devProxyTarget();
+  // A previous opt-in build may have left staged remotes in public/.
+  const selection = process.env.T3CODE_PROVIDER_PLUGINS?.trim();
+  const plugins = selection ? decodeProviderPluginSelection(JSON.parse(selection)).plugins : [];
+  const unselected = ["federation/grok", "federation/fixture"].filter(
+    (directory) =>
+      !plugins.some(
+        ({ enabled, release }) =>
+          enabled && release.artifacts.web.entry.startsWith(`/${directory}/`),
+      ),
+  );
   // Allow Tailnet hosts for sharing; Tailscale-controlled DNS prevents attacker rebinding.
   const allowedHosts = [
     ".ts.net",
@@ -55,6 +66,7 @@ export function devServerConfig(root: string): Pick<RsbuildConfig, "dev" | "serv
         : {},
     },
     server: {
+      publicDir: { ignore: unselected },
       // The dev runner names the address its announced URL uses; a HOST from .env must not move
       // the bind elsewhere, where another account could serve that URL. Numeric, so the dev
       // server and the announced URL name the same socket.

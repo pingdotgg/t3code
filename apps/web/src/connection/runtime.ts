@@ -2,6 +2,7 @@ import * as ClientState from "@t3tools/client-runtime/state/client-state";
 import { Connection, type ConnectionTarget } from "@t3tools/client-runtime/connection";
 import { ClientCapabilities } from "@t3tools/client-runtime/platform";
 import type { ServerConfigSubscriptionOptions } from "@t3tools/client-runtime/state/server";
+import { getProviderPluginClients } from "@t3tools/client-runtime/provider-plugins";
 import { ShellSnapshotLoader } from "@t3tools/client-runtime/state/shell";
 import {
   BoundedThreadSnapshotLoader,
@@ -62,6 +63,7 @@ const layerProvidedClientConnection = layerClientState.pipe(
   Layer.provideMerge(layerSnapshotLoader),
   Layer.provideMerge(
     Connection.layerWithOptions({
+      providerPlugins: getProviderPluginClients(),
       ...WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS,
       pingInterval: "10 seconds",
     }),

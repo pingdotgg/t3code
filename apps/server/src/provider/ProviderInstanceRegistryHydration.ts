@@ -24,6 +24,8 @@ import * as ManagedProviders from "../policy/managedProviders.ts";
 import * as Settings from "../serverSettings.ts";
 import * as SecretResolver from "../secrets/SecretResolver.ts";
 import { BUILT_IN_DRIVERS, type BuiltInDriversEnv } from "./builtInDrivers.ts";
+import type { AnyProviderDriver } from "@t3tools/provider-core/server/driver";
+import * as ProviderDriverCatalog from "./ProviderDriverCatalog.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderInstanceRegistryMutator from "./ProviderInstanceRegistryMutator.ts";
 import * as ProviderOrchestrationAdapterInfrastructure from "./ProviderOrchestrationAdapterInfrastructure.ts";
@@ -56,10 +58,11 @@ type ProviderInstanceRegistryHydrationEnv =
 
 export const deriveProviderInstanceConfigMap = (
   settings: ServerSettings,
+  drivers: ReadonlyArray<AnyProviderDriver<BuiltInDriversEnv>> = BUILT_IN_DRIVERS,
 ): ProviderInstanceConfigMap => {
   const merged: Record<string, ProviderInstanceConfig> = { ...settings.providerInstances };
 
-  for (const driver of BUILT_IN_DRIVERS) {
+  for (const driver of drivers) {
     if (driver.metadata.hasDefaultInstance === false) continue;
     const instanceId = defaultInstanceIdForDriver(driver.driverKind);
     if (instanceId in merged) continue;
@@ -139,9 +142,10 @@ const providerHostLayer = Layer.fresh(ProviderHostLive.layer);
 const deriveRuntimeConfigMap = (
   settings: ServerSettings,
   service: Settings.ServerSettingsService["Service"],
+  drivers: ReadonlyArray<AnyProviderDriver<BuiltInDriversEnv>>,
 ) =>
   resolveCliProxyConfigMap(
-    deriveProviderInstanceConfigMap(settings),
+    deriveProviderInstanceConfigMap(settings, drivers),
     settings.cliProxy,
     (entry) =>
       ManagedProviders.disallowedDriverReason(service.managedPolicy, entry.driver) !== undefined,
@@ -192,6 +196,7 @@ export const layer: Layer.Layer<
 > = Layer.unwrap(
   Effect.gen(function* () {
     const serverSettings = yield* Settings.ServerSettingsService;
+    const { drivers } = yield* ProviderDriverCatalog.ProviderDriverCatalog;
     yield* seedDevReplayInstance().pipe(
       Effect.catchCause((cause) => Effect.logWarning("Dev replay agent unavailable", cause)),
     );
@@ -210,7 +215,7 @@ export const layer: Layer.Layer<
     const layerMutable = Layer.unwrap(
       Effect.gen(function* () {
         const resolve = (settings: ServerSettings) =>
-          deriveRuntimeConfigMap(settings, serverSettings);
+          deriveRuntimeConfigMap(settings, serverSettings, drivers);
         const resolver = yield* SecretResolverCore.SecretResolver;
         const refreshRuntimeConfigs = serverSettings.getSettings.pipe(
           Effect.flatMap(resolve),
@@ -218,7 +223,7 @@ export const layer: Layer.Layer<
           Effect.option,
         );
         return ProviderInstanceRegistry.layer({
-          drivers: BUILT_IN_DRIVERS,
+          drivers,
           configMap:
             initialSettings === undefined
               ? {}

@@ -1,6 +1,38 @@
 {
   "customNotices": [
     {
+      "bundles": ["server"],
+      "license": "Apache-2.0",
+      "name": "Agent Client Protocol schemas (effect-acp)",
+      "sourceUrl": "https://github.com/agentclientprotocol/agent-client-protocol/tree/schema-v2.0.0-alpha.3",
+      "version": "schema-v2.0.0-alpha.3 + schema-v1.21.0",
+      "generatedNotices": [
+        {
+          "licenseId": "Apache-2.0",
+          "copyrights": ["Copyright 2025 Zed Industries, Inc. and contributors"],
+          "preamble": [
+            "The effect-acp schemas are generated and adapted from Agent Client Protocol releases schema-v2.0.0-alpha.3 and schema-v1.21.0:\nhttps://github.com/agentclientprotocol/agent-client-protocol/releases/tag/schema-v2.0.0-alpha.3\nhttps://github.com/agentclientprotocol/agent-client-protocol/releases/tag/schema-v1.21.0"
+          ]
+        }
+      ]
+    },
+    {
+      "bundles": ["server"],
+      "license": "Apache-2.0",
+      "name": "Codex app-server protocol schemas (effect-codex-app-server)",
+      "sourceUrl": "https://github.com/openai/codex/tree/687a119f0fcaace47e1f1abcc77cec6c813fd6da/codex-rs/app-server-protocol",
+      "version": "687a119f0fcaace47e1f1abcc77cec6c813fd6da",
+      "generatedNotices": [
+        {
+          "licenseId": "Apache-2.0",
+          "preamble": [
+            "The effect-codex-app-server schemas are generated and adapted from the Codex app-server protocol at commit 687a119f0fcaace47e1f1abcc77cec6c813fd6da. The upstream distribution's NOTICE follows:\nhttps://github.com/openai/codex/blob/687a119f0fcaace47e1f1abcc77cec6c813fd6da/NOTICE",
+            "OpenAI Codex\nCopyright 2025 OpenAI\n\nThis project includes code derived from [Ratatui](https://github.com/ratatui/ratatui), licensed under the MIT license.\nCopyright (c) 2016-2022 Florian Dehau\nCopyright (c) 2023-2025 The Ratatui Developers"
+          ]
+        }
+      ]
+    },
+    {
       "bundles": ["desktop", "mobile"],
       "license": "MIT",
       "name": "Apple Speech engine (adapted from @react-native-ai/apple)",

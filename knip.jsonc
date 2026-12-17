@@ -114,6 +114,7 @@
         "rsbuild/hmrSocketUrl.ts!",
         "test/fixtures/**/*.mjs",
         "test/*.renders.tsx",
+        "test/federation.vite.config.ts",
       ],
       // UI component modules are copied and adapted as cohesive sets. Keep their
       // named subcomponents even before they have callers; the file audit still
@@ -184,6 +185,18 @@
     "packages/pstack": {
       "includeEntryExports": true,
       "ignore": ["content/**"],
+    },
+    "packages/provider-cursor": {
+      "includeEntryExports": true,
+      // Rslib's MF plugin loads exposes by path; Knip only discovers source.entry.
+      "entry": ["src/federation/{client,server}.ts!"],
+      "ignoreIssues": { "src/federation/{client,server}.ts": ["exports"] },
+    },
+    "examples/provider-fixture": {
+      "includeEntryExports": true,
+      // These module envelopes are consumed from independently built federation artifacts.
+      "entry": ["src/{client,server,server-v2}.ts!"],
+      "ignoreIssues": { "src/{client,server,server-v2}.ts": ["exports"] },
     },
     "packages/shared": {
       "includeEntryExports": true,

@@ -3,7 +3,7 @@ import { pluginModuleFederation } from "@module-federation/rsbuild-plugin";
 import { pluginReact } from "@rsbuild/plugin-react";
 import { pluginTailwindcss } from "@rsbuild/plugin-tailwindcss";
 import { tanstackRouter } from "@tanstack/router-plugin/rspack";
-import effect from "effect/package.json" with { type: "json" };
+import { providerClientShareKeys, providerShareConfig } from "@t3tools/plugin-api/sharing";
 import react from "react/package.json" with { type: "json" };
 import reactDom from "react-dom/package.json" with { type: "json" };
 
@@ -41,8 +41,12 @@ const hostShared = {
   "react/jsx-runtime": singleton(react.version),
   "react/jsx-dev-runtime": singleton(react.version),
   "react-dom": singleton(reactDom.version),
-  "effect/Effect": singleton(effect.version),
-  "effect/Schema": singleton(effect.version),
+  ...Object.fromEntries(
+    providerClientShareKeys.map((key) => {
+      const config = providerShareConfig(key);
+      return [key, { ...config, version: config.requiredVersion || "0.0.0" }];
+    }),
+  ),
 };
 
 export default defineConfig(async ({ command }) => {
@@ -167,6 +171,11 @@ export default defineConfig(async ({ command }) => {
     // adds a dozen requests before the app can mount.
     splitChunks: {
       cacheGroups: {
+        contracts: {
+          test: /[\\/]packages[\\/]contracts[\\/]src[\\/]/,
+          name: "contracts",
+          priority: 20,
+        },
         effect: { test: /[\\/]node_modules[\\/]effect[\\/]/, name: "effect", priority: 20 },
       },
     },

@@ -1,5 +1,9 @@
 import { EnvironmentId, ProviderDriverKind, type AcpRegistrySearchAgent } from "@t3tools/contracts";
-import { userEvent } from "vite-plus/test/browser";
+import {
+  getProviderPluginClients,
+  initializeProviderPluginClients,
+} from "@t3tools/client-runtime/provider-plugins";
+import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
@@ -27,6 +31,29 @@ const preparedAgent = vi.hoisted((): AcpRegistrySearchAgent => ({
   distribution: "binary",
   integrity: "sha256",
 }));
+
+// The Add dialog captures its options at import time, as it does after plugin bootstrap.
+vi.mock(import("./providerDriverMeta"), async (original) => {
+  const actual = await original();
+  const { ProviderDriverKind } = await import("@t3tools/contracts");
+  const { makeProviderClientRegistry } = await import("@t3tools/provider-core/client");
+  const Schema = await import("effect/Schema");
+  return {
+    ...actual,
+    providerClients: makeProviderClientRegistry([
+      ...actual.providerClients.definitions,
+      {
+        driverKind: ProviderDriverKind.make("federationFixture"),
+        label: "Federation fixture",
+        settingsSchema: Schema.Struct({
+          endpoint: Schema.String.pipe(Schema.annotateKey({ title: "Endpoint" })),
+        }),
+        hasDefaultInstance: false,
+        featured: false,
+      },
+    ]),
+  };
+});
 
 vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => ({
   ...(await original()),
@@ -135,6 +162,65 @@ function setup() {
 }
 
 describe("AddProviderInstanceDialog environment routing", () => {
+  it("creates an unknown provider using the settings in its contributed form", async () => {
+    setup();
+    await using _screen = await render(dialog());
+    await click("Show more");
+    const option = page.getByRole("radio", { name: "Federation fixture", exact: true });
+    await expect.element(option).toBeVisible();
+    await userEvent.click(option);
+    await click("Next");
+    await click("Next");
+    const endpoint = page.getByRole("textbox", { name: "Endpoint", exact: true });
+    await expect.element(endpoint).toBeVisible();
+    await userEvent.fill(endpoint, "fixture://account");
+    const submit = page.getByRole("button", { name: "Add instance", exact: true });
+    await expect.element(submit).toBeEnabled();
+    (submit.element() as HTMLButtonElement).focus();
+    await userEvent.keyboard("{Enter}");
+    expect(settingsHooks.mutate).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        operation: "create",
+        instance: expect.objectContaining({
+          driver: "federationFixture",
+          config: expect.objectContaining({ endpoint: "fixture://account" }),
+        }),
+      }),
+    );
+  });
+
+  it("keeps other drivers available while a selected plugin awaits a compatible device", async () => {
+    setup();
+    const original = getProviderPluginClients();
+    initializeProviderPluginClients([
+      {
+        pluginId: "t3/builtin",
+        releaseId: "grok-build-v1",
+        hostApiVersion: "1",
+        driverKinds: [ProviderDriverKind.make("cursor")],
+        available: true,
+      },
+    ]);
+    try {
+      await using _screen = await render(dialog());
+      await expect
+        .element(page.getByRole("radio", { name: "Grok Build", exact: true }))
+        .not.toBeInTheDocument();
+      await expect.element(page.getByRole("radio", { name: "Codex", exact: true })).toBeVisible();
+      await click("Configure manually");
+      await click("Next");
+      await click("Add instance");
+      expect(settingsHooks.mutate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          operation: "create",
+          instance: expect.objectContaining({ driver: "codex" }),
+        }),
+      );
+    } finally {
+      initializeProviderPluginClients(original);
+    }
+  });
+
   it("chooses an unused identity for another account without replacing configured instances", async () => {
     setup();
     settingsHooks.read.mockReturnValue({

@@ -122,6 +122,17 @@ const NOTICE_TEXT_EXTENSIONS = new Set([
   ".unlicense",
 ]);
 const FIRST_PARTY_PACKAGE_PREFIX = "@t3tools/";
+// These implementations are repository-owned; their generated upstream schemas
+// retain separate notices in third-party-licenses.config.json.
+const FIRST_PARTY_WORKSPACE_PACKAGES = new Set(["effect-acp", "effect-codex-app-server"]);
+
+function isFirstPartyPackage(name: string, packageRoot: string, workspaceRoot: string): boolean {
+  return (
+    name.startsWith(FIRST_PARTY_PACKAGE_PREFIX) ||
+    (FIRST_PARTY_WORKSPACE_PACKAGES.has(name) &&
+      packageRoot === NodePath.join(workspaceRoot, "packages", name))
+  );
+}
 
 function isNoticeTextFile(fileName: string): boolean {
   return (
@@ -572,6 +583,7 @@ async function isTypeOnlyPackage(packageJson: PackageJson, packageRoot: string):
 
 async function collectProductionDependencyPackages(
   packageManifests: ReadonlyArray<ThirdPartyLicensePackageManifest>,
+  workspaceRoot: string,
 ): Promise<PackageCollection> {
   const collection: PackageCollection = {
     byIdentity: new Map(),
@@ -592,7 +604,7 @@ async function collectProductionDependencyPackages(
         typeof resolved.packageJson.name === "string" ? resolved.packageJson.name : dependencyName;
       // Type-only packages ship nothing, but what they depend on may, so the walk goes on below.
       if (
-        !name.startsWith(FIRST_PARTY_PACKAGE_PREFIX) &&
+        !isFirstPartyPackage(name, resolved.packageRoot, workspaceRoot) &&
         !(await isTypeOnlyPackage(resolved.packageJson, resolved.packageRoot))
       ) {
         const identity = packageIdentity(resolved.packageJson, resolved.packageRoot);
@@ -637,6 +649,7 @@ async function addBundledModulePackages(
   collection: PackageCollection,
   moduleIds: ReadonlyArray<string>,
   bundle: string,
+  workspaceRoot: string,
 ): Promise<void> {
   for (const moduleId of moduleIds) {
     const filePath = moduleFilePath(moduleId);
@@ -650,7 +663,7 @@ async function addBundledModulePackages(
       throw error;
     }
     if (!found || typeof found.packageJson.name !== "string") continue;
-    if (found.packageJson.name.startsWith(FIRST_PARTY_PACKAGE_PREFIX)) continue;
+    if (isFirstPartyPackage(found.packageJson.name, found.packageRoot, workspaceRoot)) continue;
     const identity = packageIdentity(found.packageJson, found.packageRoot);
     const existing = collection.byIdentity.get(identity);
     if (existing) {
@@ -967,12 +980,19 @@ export async function generateThirdPartyLicenseManifest(input: {
   readonly bundledModuleIds?: ReadonlyArray<string>;
   readonly bundleName?: string;
 }): Promise<ThirdPartyLicenseManifest> {
-  const [{ config, directory }, collection] = await Promise.all([
-    readConfig(input.configFile),
-    collectProductionDependencyPackages(input.packageManifests),
-  ]);
+  const { config, directory } = await readConfig(input.configFile);
+  const workspaceRoot = await NodeFSP.realpath(directory);
+  const collection = await collectProductionDependencyPackages(
+    input.packageManifests,
+    workspaceRoot,
+  );
   if (input.bundledModuleIds && input.bundleName) {
-    await addBundledModulePackages(collection, input.bundledModuleIds, input.bundleName);
+    await addBundledModulePackages(
+      collection,
+      input.bundledModuleIds,
+      input.bundleName,
+      workspaceRoot,
+    );
   }
 
   const packageNotices = new Map<string, Promise<string | null>>();

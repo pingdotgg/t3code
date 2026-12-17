@@ -14124,6 +14124,9 @@
     },
     "% usado até agora"
   ],
+  "e3f2a0550b89ab3c": "O plugin deste provedor não está disponível neste cliente.",
+  "ad9e3bd5b3efb69d": "O plugin deste provedor não está disponível neste dispositivo.",
+  "ed67973ad0c472b0": "O cliente e o dispositivo precisam da mesma versão do plugin do provedor.",
   "675ace56292fd9f2": "Filtrar por projeto",
   "291741e84bb0c0fd": "Redimensionar imagens anexadas",
   "602d54948e55dfc7": "Redimensiona imagens anexadas para no máximo 2000px no lado maior. Desative para manter as dimensões originais até 10 MB; alguns provedores rejeitam imagens grandes em threads longas.",

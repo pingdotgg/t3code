@@ -872,21 +872,23 @@ export function ProviderInstanceCard({
   const gt = useGT();
   const m = useMessages();
   const enabled = projectOverride?.effectiveEnabled ?? resolveProviderInstanceEnabled(instance);
+  const unavailable = liveProvider?.availability === "unavailable";
   const effectiveProvider = liveProvider && { ...liveProvider, enabled };
-  const compatibility = enabled ? liveProvider?.compatibilityAdvisory : undefined;
-  const statusKey = enabled ? getProviderStatusKey(effectiveProvider) : "disabled";
+  const compatibility = enabled && !unavailable ? liveProvider?.compatibilityAdvisory : undefined;
+  const statusKey = enabled || unavailable ? getProviderStatusKey(effectiveProvider) : "disabled";
   const statusStyle = PROVIDER_STATUS_STYLES[statusKey];
   const useCliProxy = usesCliProxy(instance.driver, instance.config);
-  const providerSummary = enabled
-    ? getProviderSummary(effectiveProvider, m)
-    : {
-        headline: gt({
-          context: "provider status",
-        })`Disabled`,
-        detail: null,
-      };
+  const providerSummary =
+    enabled || unavailable
+      ? getProviderSummary(effectiveProvider, m)
+      : {
+          headline: gt({
+            context: "provider status",
+          })`Disabled`,
+          detail: null,
+        };
   const summary =
-    !useCliProxy || !enabled
+    !useCliProxy || !enabled || !driverOption
       ? providerSummary
       : {
           headline:
@@ -898,9 +900,10 @@ export function ProviderInstanceCard({
           detail: providerSummary.detail,
         };
   const authEmail = liveProvider?.auth.email?.trim();
-  const isAuthenticated = !useCliProxy && enabled && liveProvider?.auth.status === "authenticated";
+  const isAuthenticated =
+    !useCliProxy && !unavailable && enabled && liveProvider?.auth.status === "authenticated";
   const authLabel =
-    enabled && liveProvider?.auth.status === "authenticated"
+    enabled && !unavailable && liveProvider?.auth.status === "authenticated"
       ? (providerAuthLabel(liveProvider.auth, m) ?? null)
       : null;
   const versionLabel = getProviderVersionLabel(liveProvider?.version);
@@ -926,11 +929,12 @@ export function ProviderInstanceCard({
       : null);
   const updateCommand = versionAdvisory?.updateCommand ?? null;
   const updateState = liveProvider?.updateState;
-  const updateProgress = isUpdating
-    ? ((updateState?.status === "queued" || updateState?.status === "running"
-        ? updateState.message
-        : null) ?? gt`Starting update`)
-    : null;
+  const updateProgress =
+    isUpdating && !unavailable
+      ? ((updateState?.status === "queued" || updateState?.status === "running"
+          ? updateState.message
+          : null) ?? gt`Starting update`)
+      : null;
   const updateProblem =
     !isUpdating && (updateState?.status === "failed" || updateState?.status === "unchanged")
       ? updateState.message
@@ -948,7 +952,7 @@ export function ProviderInstanceCard({
     : versionAdvisory?.targetVersion
       ? onInstallRecommended
       : onRunUpdate;
-  const urlAuthAction = useCliProxy ? undefined : liveProvider?.auth.action;
+  const urlAuthAction = useCliProxy || unavailable ? undefined : liveProvider?.auth.action;
   const displayName =
     instance.displayName?.trim() || driverOption?.label || String(instance.driver);
   const accentColor = normalizeProviderAccentColor(instance.accentColor);

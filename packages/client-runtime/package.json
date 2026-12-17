@@ -842,6 +842,10 @@
     "./composerModelMentions": {
       "types": "./src/composerModelMentions.ts",
       "default": "./src/composerModelMentions.ts"
+    },
+    "./provider-plugins": {
+      "types": "./src/providerPlugins.ts",
+      "import": "./src/providerPlugins.ts"
     }
   },
   "scripts": {

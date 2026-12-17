@@ -15236,6 +15236,9 @@
     },
     "% wykorzystano do tej pory"
   ],
+  "e3f2a0550b89ab3c": "Wtyczka tego dostawcy jest niedostępna w tym kliencie.",
+  "ad9e3bd5b3efb69d": "Wtyczka tego dostawcy jest niedostępna na tym urządzeniu.",
+  "ed67973ad0c472b0": "Klient i urządzenie muszą używać tej samej wersji wtyczki dostawcy.",
   "675ace56292fd9f2": "Filtruj według projektu",
   "291741e84bb0c0fd": "Zmieniaj rozmiar załączonych obrazów",
   "602d54948e55dfc7": "Skaluj załączone obrazy do maksymalnie 2000px na dłuższym boku. Wyłącz, aby zachować oryginalne wymiary do 10 MB; niektórzy dostawcy odrzucają zbyt duże obrazy w długich wątkach.",

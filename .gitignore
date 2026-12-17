@@ -9,6 +9,7 @@ apps/*/dist-exe
 infra/*/dist
 .astro
 packages/*/dist
+examples/*/dist
 .env
 .env.local
 build/
@@ -58,3 +59,8 @@ __pycache__/
 /t3code-upstream-merge/
 
 /packages/ssh/.ssh-launcher-test-*/
+
+/apps/web/public/federation/grok/
+/apps/web/public/federation/.grok-stage-*/
+/apps/web/public/federation/fixture/
+/apps/web/public/federation/.fixture-stage-*/

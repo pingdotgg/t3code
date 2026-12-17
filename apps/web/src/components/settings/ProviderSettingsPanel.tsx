@@ -8,6 +8,8 @@ import {
 import { useEnvironmentScope, readEnvironmentScope } from "../../state/session";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { connectionErrorText, connectionStatusTitle } from "@t3tools/client-runtime/connection";
+import { providerPluginUnavailableReason } from "@t3tools/client-runtime/provider-plugins";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import {
   errorDisplayMessage,
   safeErrorLogAttributes,
@@ -1326,7 +1328,7 @@ function ProviderInstanceRow({
   isDirty,
   mode,
   selected,
-  readOnly,
+  readOnly: inheritedReadOnly,
   canWriteSettings,
   liveProvider,
   isUpdateDispatching,
@@ -1360,6 +1362,15 @@ function ProviderInstanceRow({
   readonly actions: ProviderInstanceRowActions;
 }) {
   const gt = useGT();
+  const m = useMessages();
+  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const pluginUnavailable = providerPluginUnavailableReason(
+    driver,
+    serverConfig?.providerPlugins,
+    undefined,
+    m,
+  );
+  const readOnly = inheritedReadOnly || pluginUnavailable !== undefined;
   const allProjects = useProjects();
   const secretSources = useSecretSources(environmentId);
   const acpProjects =
@@ -1367,7 +1378,7 @@ function ProviderInstanceRow({
       ? allProjects.filter((project) => project.environmentId === environmentId)
       : undefined;
   const instance = explicitInstance ?? { driver };
-  const driverOption = providerClients.get(driver);
+  const driverOption = pluginUnavailable === undefined ? providerClients.get(driver) : undefined;
   const updateCandidate =
     liveProvider !== undefined &&
     (isProviderSettingsUpdateCandidate(liveProvider) ||
@@ -1417,7 +1428,7 @@ function ProviderInstanceRow({
       onSelect={mode === "list" ? () => actions.selectInstance(instanceId) : undefined}
       readOnly={readOnly}
       runtime={
-        mode === "editor" && codexSetupMode === "managed" ? (
+        mode === "editor" && pluginUnavailable === undefined && codexSetupMode === "managed" ? (
           <CodexManagedRuntimeFields
             environmentId={environmentId}
             instanceId={instanceId}
@@ -1427,7 +1438,7 @@ function ProviderInstanceRow({
       }
       canWriteSettings={canWriteSettings}
       setup={
-        mode === "editor" && driver === "antigravity" ? (
+        pluginUnavailable !== undefined ? null : mode === "editor" && driver === "antigravity" ? (
           <ProviderSetupSection
             environmentId={environmentId}
             environmentLabel={environmentLabel}
@@ -1499,14 +1510,24 @@ function ProviderInstanceRow({
           />
         ) : null
       }
-      onUpdate={(next) => actions.updateInstance(instanceId, instance, next)}
+      onUpdate={(next) => {
+        if (
+          readOnly ||
+          providerPluginUnavailableReason(
+            driver,
+            appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId))?.providerPlugins,
+          ) !== undefined
+        )
+          return Promise.resolve(false);
+        return actions.updateInstance(instanceId, instance, next);
+      }}
       onDelete={
-        mode === "editor" && !isDefault
+        mode === "editor" && !readOnly && !isDefault
           ? () => actions.deleteInstance(instanceId, instance)
           : undefined
       }
       headerAction={
-        mode === "editor" && isDefault && isDirty ? (
+        mode === "editor" && !readOnly && isDefault && isDirty ? (
           <SettingResetButton
             ariaLabel={gt`Reset ${{ provider: resetLabel }} provider settings to default`}
             onClick={() => actions.resetDefaultInstance(driver)}

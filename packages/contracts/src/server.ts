@@ -1133,6 +1133,15 @@ export const ServerFeatureFlags = Schema.Struct({
 });
 export type ServerFeatureFlags = typeof ServerFeatureFlags.Type;
 
+export const ServerProviderPlugin = Schema.Struct({
+  pluginId: TrimmedNonEmptyString,
+  releaseId: TrimmedNonEmptyString,
+  hostApiVersion: TrimmedNonEmptyString,
+  driverKinds: Schema.Array(ProviderDriverKind),
+  available: Schema.Boolean,
+});
+export type ServerProviderPlugin = typeof ServerProviderPlugin.Type;
+
 export const ServerConfig = Schema.Struct({
   environment: ExecutionEnvironmentDescriptor,
   auth: ServerAuthDescriptor,
@@ -1145,6 +1154,7 @@ export const ServerConfig = Schema.Struct({
   keybindings: ResolvedKeybindingsConfig,
   issues: ServerConfigIssues,
   providers: ServerProviders,
+  providerPlugins: Schema.optionalKey(Schema.Array(ServerProviderPlugin)),
   availableEditors: ForwardCompatibleArray(EditorId),
   remoteOpenTargets: Schema.optionalKey(ForwardCompatibleArray(RemoteOpenTarget)),
   /** Hints only; verify each address answers as this environment. */

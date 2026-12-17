@@ -39,6 +39,7 @@ import { formatMalformedUsageWarning } from "@t3tools/shared/usageFormat";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { BUILT_IN_USAGE_DRIVERS, type BuiltInUsageReadersEnv } from "../provider/builtInDrivers.ts";
+import * as ProviderDriverCatalog from "../provider/ProviderDriverCatalog.ts";
 import type { ProviderDriver } from "@t3tools/provider-core/server/driver";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
@@ -107,25 +108,6 @@ const PERSISTED_SUMMARY_LIMIT = 6;
 const SUMMARY_DISK_CACHE_FILE_NAME = "usage-summary-cache-v1.json";
 const FILE_ROLLUP_CONTEXT_LIMIT = 2;
 
-const transcriptReaders = BUILT_IN_USAGE_DRIVERS.flatMap((driver) =>
-  driver.usage?.kind === "transcripts" ? [{ driver, reader: driver.usage }] : [],
-);
-
-const scanReaders = BUILT_IN_USAGE_DRIVERS.flatMap((driver) =>
-  driver.usage?.kind === "scan" ? [{ driver, reader: driver.usage }] : [],
-);
-
-const providerRateModels = new Map(
-  BUILT_IN_USAGE_DRIVERS.flatMap(({ usage }) =>
-    usage?.rateModel === undefined ? [] : [[usage.provider, usage.rateModel] as const],
-  ),
-);
-
-const transcriptFormats = new Map(
-  transcriptReaders.map(({ reader }) => [reader.provider, reader.format] as const),
-);
-transcriptFormats.set("grok", grokUsageFormat);
-
 interface TranscriptSource {
   readonly provider: UsageProviderKind;
   readonly format: TranscriptUsageFormat<unknown>;
@@ -164,19 +146,6 @@ const encodePersistedSummaryCache = Schema.encodeEffect(
 const ScanCacheJson = Schema.fromJsonString(Schema.Unknown);
 const decodeScanCacheFile = Schema.decodeUnknownEffect(ScanCacheJson);
 
-function decodeSnapshot(document: unknown) {
-  const files = decodeScanCache(document, transcriptFormats);
-  const saved = document as { readonly baseId?: unknown; readonly files?: unknown } | null;
-  return {
-    files,
-    id: typeof saved?.baseId === "string" ? saved.baseId : undefined,
-    complete:
-      typeof saved?.files === "object" &&
-      saved.files !== null &&
-      Object.keys(saved.files).length === files.size,
-  };
-}
-
 const encodeUsageRecordKey = Schema.encodeSync(ScanCacheJson);
 const CachedSource = Schema.Struct({
   dir: Schema.String,
@@ -200,12 +169,6 @@ function grokInstanceEnabled(
 function isLaterRead(a: CachedFile, b: CachedFile): boolean {
   return a.mtimeMs > b.mtimeMs || (a.mtimeMs === b.mtimeMs && a.size > b.size);
 }
-
-const sharedSessionProviders: ReadonlySet<UsageProviderKind> = new Set(
-  transcriptReaders.flatMap(({ reader }) =>
-    reader.format.sharedSessionsAcrossFiles ? [reader.provider] : [],
-  ),
-);
 
 interface FileMeta {
   readonly minTimestampMs: number;
@@ -285,6 +248,7 @@ function sharedSessions(
     readonly records: readonly UsageRecord[];
     readonly cached?: CachedFile;
   }[],
+  sharedSessionProviders: ReadonlySet<UsageProviderKind>,
 ): ReadonlySet<string> {
   const firstFile = new Map<string, number>();
   const shared = new Set<string>();
@@ -327,6 +291,47 @@ export class UsageService extends Context.Service<
 
 export const make = Effect.gen(function* () {
   const serviceScope = yield* Effect.scope;
+  const { usageDrivers } = yield* ProviderDriverCatalog.ProviderDriverCatalog;
+  const transcriptReaders = usageDrivers.flatMap((driver) =>
+    driver.usage?.kind === "transcripts" ? [{ driver, reader: driver.usage }] : [],
+  );
+  const scanReaders = usageDrivers.flatMap((driver) =>
+    driver.usage?.kind === "scan" ? [{ driver, reader: driver.usage }] : [],
+  );
+  const providerRateModels = new Map(
+    usageDrivers.flatMap(({ usage }) =>
+      usage?.rateModel === undefined ? [] : [[usage.provider, usage.rateModel] as const],
+    ),
+  );
+  const activeTranscriptProviders = new Set<UsageProviderKind>([
+    "grok",
+    ...transcriptReaders.map(({ reader }) => reader.provider),
+  ]);
+  // Unavailable remotes stop scans, but retained usage must survive other providers' cache writes.
+  const transcriptFormats = new Map<UsageProviderKind, TranscriptUsageFormat<unknown>>([
+    ...BUILT_IN_USAGE_DRIVERS.flatMap(({ usage }) =>
+      usage?.kind === "transcripts" ? [[usage.provider, usage.format] as const] : [],
+    ),
+    ["grok", grokUsageFormat],
+    ...transcriptReaders.map(({ reader }) => [reader.provider, reader.format] as const),
+  ]);
+  function decodeSnapshot(document: unknown) {
+    const files = decodeScanCache(document, transcriptFormats);
+    const saved = document as { readonly baseId?: unknown; readonly files?: unknown } | null;
+    return {
+      files,
+      id: typeof saved?.baseId === "string" ? saved.baseId : undefined,
+      complete:
+        typeof saved?.files === "object" &&
+        saved.files !== null &&
+        Object.keys(saved.files).length === files.size,
+    };
+  }
+  const sharedSessionProviders: ReadonlySet<UsageProviderKind> = new Set(
+    transcriptReaders.flatMap(({ reader }) =>
+      reader.format.sharedSessionsAcrossFiles ? [reader.provider] : [],
+    ),
+  );
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const config = yield* ServerConfig.ServerConfig;
@@ -749,7 +754,7 @@ export const make = Effect.gen(function* () {
     settings: ServerSettingsValue,
   ) {
     const requests: Array<UsageAccessRequest> = [];
-    for (const driver of BUILT_IN_USAGE_DRIVERS) {
+    for (const driver of usageDrivers) {
       const reader = driver.usage;
       if (reader === undefined) continue;
       for (const instance of yield* usageInstances(driver, settings, "unasked")) {
@@ -2193,7 +2198,7 @@ export const make = Effect.gen(function* () {
         }
       }
     }
-    const crossFileSessions = sharedSessions(allFiles);
+    const crossFileSessions = sharedSessions(allFiles, sharedSessionProviders);
 
     const rollupContextKey = isDaily
       ? encodeUsageRecordKey([
@@ -2369,7 +2374,7 @@ export const make = Effect.gen(function* () {
             : sourceMessage,
         // A saved answer misses what changed since its scan, so the client must ask again. An
         // empty source stays unmarked: it would only flash a loading row.
-        ...(refreshing || (fromMemory && counted && transcriptFormats.has(provider))
+        ...(refreshing || (fromMemory && counted && activeTranscriptProviders.has(provider))
           ? { refreshing: true }
           : {}),
       });

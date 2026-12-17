@@ -7,6 +7,7 @@
 import * as NodeModule from "node:module";
 
 import { ManagedPolicyDocument, type ManagedPolicySummary } from "@t3tools/contracts";
+import { contributedDriverKinds, ProviderPluginSelection } from "@t3tools/plugin-api/release";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -29,6 +30,7 @@ import { telemetryChannel } from "../config.ts";
 import * as ManagedLimits from "./managedLimits.ts";
 import * as ManagedProviders from "./managedProviders.ts";
 import * as ManagedSettings from "./managedSettings.ts";
+import { ProviderPluginError } from "../plugins/ProviderPluginError.ts";
 
 export class ManagedPolicy extends Context.Service<
   ManagedPolicy,
@@ -118,6 +120,7 @@ export const fromDocument = Effect.fn("ManagedPolicy.fromDocument")(function* (
           providerLimits ?? {},
           maxRuntimeMode,
           yield* HostProcess.Platform,
+          yield* ManagedProviders.ContributedDrivers,
         );
   if (providers?._tag === "Invalid") {
     return yield* new ManagedPolicyFileError({ path, reason: providers.reason });
@@ -203,18 +206,38 @@ const make = Effect.gen(function* () {
         )
       : Option.none<string>();
   const platform = yield* HostProcess.Platform;
-  const policy = yield* Option.match(devPath, {
-    onSome: load,
-    onNone: () =>
-      readManagedPolicy(platform, [
-        ...ManagedProviders.knownDriverLabels().map(({ driver }) => driver),
-        "grok",
-      ]).pipe(
-        Effect.flatMap((found) =>
-          fromDocument(found?.source ?? managedPolicyPath(platform), found?.document),
-        ),
-      ),
-  });
+  // The policy is read before any provider artifact loads, so it learns contributed drivers from
+  // the selection alone. A selection the catalog will refuse is refused here too, with its error.
+  const environment = yield* HostProcess.Environment;
+  const configured = environment.T3CODE_PROVIDER_PLUGINS?.trim();
+  const decodeSelection = Schema.decodeUnknownEffect(
+    Schema.fromJsonString(ProviderPluginSelection),
+  );
+  const contributed = configured
+    ? decodeSelection(configured).pipe(
+        Effect.map(contributedDriverKinds),
+        Effect.mapError((cause) => new ProviderPluginError({ stage: "selection", cause })),
+      )
+    : Effect.succeed([]);
+  const policy = yield* contributed.pipe(
+    Effect.flatMap((kinds) =>
+      Option.match(devPath, {
+        onSome: (path) =>
+          load(path).pipe(Effect.provideService(ManagedProviders.ContributedDrivers, kinds)),
+        onNone: () =>
+          readManagedPolicy(platform, [
+            ...ManagedProviders.knownDriverLabels(kinds).map(({ driver }) => driver),
+            "grok",
+          ]).pipe(
+            Effect.flatMap((found) =>
+              fromDocument(found?.source ?? managedPolicyPath(platform), found?.document).pipe(
+                Effect.provideService(ManagedProviders.ContributedDrivers, kinds),
+              ),
+            ),
+          ),
+      }),
+    ),
+  );
   const path = policy.path;
   if (policy.summary !== undefined) {
     yield* Effect.logInfo("Managed policy applies.", {

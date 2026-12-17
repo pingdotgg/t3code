@@ -9,6 +9,7 @@ import {
   type ServerConfigStreamEvent,
   type ServerProvider,
   type UsageLimitSourceSnapshot,
+  type ServerProviderPlugin,
   WsSubscribeServerConfigRpc,
   WS_METHODS,
 } from "@t3tools/contracts";
@@ -64,6 +65,11 @@ import {
 } from "../state/serverConfigProjection.ts";
 import { environmentMismatchError } from "../connection/errors.ts";
 import { recordServerClock } from "../clock.ts";
+import {
+  adaptProviderPluginConfigEvent,
+  applyProviderPluginCompatibility,
+  getProviderPluginClients,
+} from "../providerPlugins.ts";
 
 const SOCKET_OPEN_TIMEOUT = "15 seconds";
 const DEFAULT_PING_INTERVAL = Duration.seconds(5);
@@ -262,6 +268,7 @@ export interface RpcSession {
 }
 
 export interface RpcSessionOptions {
+  readonly providerPlugins?: ReadonlyArray<ServerProviderPlugin>;
   readonly omitKeybindings?: boolean;
   readonly keybindingsOverridesOnly?: boolean;
   readonly sparseSettings?: boolean;
@@ -403,6 +410,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
   options: RpcSessionOptions = {},
 ) {
   const webSocketConstructor = yield* Socket.WebSocketConstructor;
+  const providerPlugins = options.providerPlugins ?? getProviderPluginClients();
   const keybindingsOverridesOnly =
     options.omitKeybindings !== true && options.keybindingsOverridesOnly === true;
   const serverConfigInputFor = (target: ConnectionTarget): ServerConfigSubscriptionInput => {
@@ -911,6 +919,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
             actual: config.environment.environmentId,
           }),
       ),
+      Effect.map((config) => applyProviderPluginCompatibility(config, providerPlugins)),
       Effect.withSpan("environment.initialSync"),
     );
     const serverConfigEvents = Stream.unwrap(
@@ -977,6 +986,18 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
               ? serverConfigEvents
               : openResolvedServerConfigStream(input),
           ),
+        ),
+      ).pipe(
+        Stream.mapAccum(
+          (): ReadonlyArray<ServerProviderPlugin> | undefined => undefined,
+          (plugins, event) => {
+            const [nextPlugins, adapted] = adaptProviderPluginConfigEvent(
+              plugins,
+              event,
+              providerPlugins,
+            );
+            return [nextPlugins, [adapted]];
+          },
         ),
       );
     };

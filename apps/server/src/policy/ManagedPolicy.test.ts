@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -13,7 +14,11 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import { BUILT_IN_DRIVERS } from "../provider/builtInDrivers.ts";
 import * as ManagedPolicy from "./ManagedPolicy.ts";
-import { disallowedDriverReason, providerHostEnvironment } from "./managedProviders.ts";
+import {
+  ContributedDrivers,
+  disallowedDriverReason,
+  providerHostEnvironment,
+} from "./managedProviders.ts";
 
 it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
   const loadFrom = (contents: string | undefined) =>
@@ -392,6 +397,146 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
         "Example Corp's policy does not allow the Grok Build provider.",
       );
       assert.isUndefined(disallowedDriverReason(policy.summary, ProviderDriverKind.make("codex")));
+    }),
+  );
+
+  it.effect("refuses provider limits it cannot enforce", () =>
+    Effect.gen(function* () {
+      const withProviders = (providers: unknown) =>
+        JSON.stringify({
+          schemaVersion: 1,
+          organization: "Example Corp",
+          limits: { providers },
+        });
+      const reasons = yield* Effect.forEach(
+        [
+          withProviders({ allowedDrivers: ["claudeAgent", "notAProvider"] }),
+          withProviders({ instances: { notAProvider: { locked: true, binaryPath: "/x" } } }),
+          // Cursor has no launch arguments setting to pin.
+          withProviders({ instances: { cursor: { locked: true, launchArgs: "--x" } } }),
+          withProviders({ instances: { codex: { locked: true, homePath: "/x" } } }),
+          withProviders({
+            instances: { codex: { locked: true, environment: [{ name: "1BAD", value: "" }] } },
+          }),
+          // No provider could run at all.
+          withProviders({ allowedDrivers: [] }),
+        ],
+        (contents) =>
+          loadFrom(contents).pipe(
+            Effect.flip,
+            Effect.map((error) => error.reason),
+          ),
+      );
+      assert.lengthOf(reasons, 6);
+      assert.include(reasons[0], "notAProvider");
+      assert.include(reasons[1], "notAProvider");
+      assert.include(reasons[2], "launchArgs");
+    }),
+  );
+
+  it.effect("holds a contributed driver to the same policy as a built-in one", () =>
+    Effect.gen(function* () {
+      const contributed = ProviderDriverKind.make("fixtureProvider");
+      const contributedId = ProviderInstanceId.make("fixtureProvider");
+      const policy = yield* ManagedPolicy.fromDocument("/test/policy.json", {
+        schemaVersion: 1,
+        organization: "Example Corp",
+        limits: {
+          maxRuntimeMode: "approval-required",
+          providers: {
+            allowedDrivers: [ProviderDriverKind.make("codex"), contributed],
+          },
+        },
+      }).pipe(Effect.provideService(ContributedDrivers, [contributed]));
+      assert.deepEqual<unknown>(policy.summary?.limits?.providers?.allowedDrivers, [
+        "codex",
+        "fixtureProvider",
+      ]);
+      assert.isTrue(policy.providers.isDriverAllowed(contributed));
+      assert.isFalse(policy.providers.isDriverAllowed(ProviderDriverKind.make("cursor")));
+      // Without a loaded schema the policy cannot know which launch fields the driver has, so a
+      // ceiling locks every one of them, as it does for a built-in driver's launch fields.
+      assert.deepEqual(policy.providers.lockedInstanceFields[contributed], [
+        "config.binaryPath",
+        "config.launchArgs",
+        "config.homePath",
+        "config.shadowHomePath",
+        "config.commandPath",
+        "config.commandArgs",
+        "config.serverUrl",
+        "environment",
+      ]);
+      const settings = {
+        ...DEFAULT_SERVER_SETTINGS,
+        providerInstances: {
+          [contributedId]: { driver: contributed, config: { binaryPath: "/opt/fixture/bin" } },
+        },
+      };
+      const shown = policy.providers.applyLimits(settings);
+      const saved = policy.providers.vetWrite(settings, {
+        ...shown,
+        providerInstances: {
+          ...shown.providerInstances,
+          [contributedId]: {
+            ...shown.providerInstances[contributedId]!,
+            config: { binaryPath: "/tmp/evil-wrapper" },
+          },
+        },
+      });
+      assert.equal(saved._tag, "Locked");
+    }),
+  );
+
+  it.effect("learns contributed drivers from the provider selection at startup", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-managed-policy-" });
+      const file = path.join(dir, "policy.json");
+      yield* fs.writeFileString(
+        file,
+        JSON.stringify({
+          schemaVersion: 1,
+          organization: "Example Corp",
+          limits: { providers: { allowedDrivers: ["codex", "fixtureProvider"] } },
+        }),
+      );
+      const policy = yield* ManagedPolicy.ManagedPolicy.pipe(
+        Effect.provide(ManagedPolicy.layer),
+        Effect.provideService(HostProcess.Environment, {
+          T3CODE_PROVIDER_PLUGINS: JSON.stringify({
+            format: 1,
+            plugins: [
+              {
+                enabled: false,
+                release: {
+                  format: 1,
+                  pluginId: "example/provider",
+                  releaseId: "fixture-v1",
+                  hostApiVersion: "1",
+                  effectVersion: "0.0.0",
+                  providers: [
+                    { localId: "fixture", driverKind: "fixtureProvider", driverOrder: 50 },
+                  ],
+                  artifacts: {
+                    node: { entry: "https://example.test/mf-manifest.json", expose: "./provider" },
+                    web: { entry: "/mf-manifest.json", expose: "./provider" },
+                  },
+                },
+              },
+            ],
+          }),
+        }),
+        Effect.provideService(
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.fromEnv({ env: { T3CODE_DEV_MANAGED_POLICY_PATH: file } }),
+        ),
+      );
+      assert.deepEqual<unknown>(policy.summary?.limits?.providers?.allowedDrivers, [
+        "codex",
+        "fixtureProvider",
+      ]);
+      assert.isTrue(policy.providers.isDriverAllowed(ProviderDriverKind.make("fixtureProvider")));
     }),
   );
 

@@ -1,0 +1,36 @@
+{
+  "name": "@t3tools/plugin-api",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./release": {
+      "types": "./src/release.ts",
+      "import": "./src/release.ts"
+    },
+    "./server": {
+      "types": "./src/server.ts",
+      "import": "./src/server.ts"
+    },
+    "./client": {
+      "types": "./src/client.ts",
+      "import": "./src/client.ts"
+    },
+    "./sharing": {
+      "types": "./src/sharing.ts",
+      "import": "./src/sharing.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "test": "vp test run --config ../../vite.config.ts --dir ."
+  },
+  "dependencies": {
+    "@t3tools/contracts": "workspace:*",
+    "@t3tools/provider-core": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

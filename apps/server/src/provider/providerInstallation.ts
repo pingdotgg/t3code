@@ -25,6 +25,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as AntigravityInstallation from "./AntigravityInstallation.ts";
 import { deriveProviderInstanceConfigMap } from "./ProviderInstanceRegistryHydration.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
+import * as ProviderDriverCatalog from "./ProviderDriverCatalog.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
 import * as VendorCliInstallation from "./VendorCliInstallation.ts";
 import {
@@ -83,6 +84,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
   const codexInstallation = yield* CodexInstallation.CodexInstallation;
   const vendorInstallation = yield* VendorCliInstallation.VendorCliInstallation;
   const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+  const { drivers } = yield* ProviderDriverCatalog.ProviderDriverCatalog;
   const providers = yield* ProviderRegistry.ProviderRegistry;
   const settings = yield* ServerSettings.ServerSettingsService;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -104,7 +106,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
           }),
       ),
     );
-    return deriveProviderInstanceConfigMap(current);
+    return deriveProviderInstanceConfigMap(current, drivers);
   });
 
   const managedRoute = <E extends InstallationError>(installation: {

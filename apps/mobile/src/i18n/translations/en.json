@@ -4725,6 +4725,9 @@
   "c3ebf54d06929c29": [["label"], " Off"],
   "b1b6544a2908aef6": "Issues",
   "883cb1fd1467ce6f": "Usage",
+  "e3f2a0550b89ab3c": "This provider's plugin is unavailable in this client.",
+  "ad9e3bd5b3efb69d": "This provider's plugin is unavailable on this device.",
+  "ed67973ad0c472b0": "The client and device need the same provider plugin release.",
   "a4656c0da1840e7b": [
     "Using ",
     ["names"],

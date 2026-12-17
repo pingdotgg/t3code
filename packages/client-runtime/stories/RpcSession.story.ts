@@ -104,6 +104,77 @@ const terminalOutput = (data: string) => ({
 });
 
 describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
+  it.effect.each([false, true])(
+    "parks only mismatched plugin providers through config updates and replay (dedicated=%s)",
+    (dedicated) => {
+      const host = Rpc.box("rpc-provider-plugins");
+      const fixture = {
+        ...TEST_PROVIDER,
+        driver: ProviderDriverKind.make("federationFixture"),
+        instanceId: ProviderInstanceId.make("fixture_work"),
+      };
+      const selected = {
+        pluginId: "test/provider",
+        releaseId: "client-release",
+        hostApiVersion: "1",
+        driverKinds: [fixture.driver],
+        available: true,
+      };
+      const providers = [TEST_PROVIDER, fixture];
+      const expected = [
+        TEST_PROVIDER,
+        {
+          instanceId: fixture.instanceId,
+          availability: "unavailable",
+          enabled: false,
+          installed: false,
+          status: "disabled",
+        },
+      ];
+      const snapshot = { type: "snapshot", config: { providers: expected } };
+      const update = { type: "providerStatuses", payload: { providers: expected } };
+
+      return Story.make({ name: "rpc-provider-plugins", hosts: [host] })(
+        Rpc.serveConfig(host, ({ config }) =>
+          Rpc.snapshot({
+            ...config,
+            providers,
+            providerPlugins: [{ ...selected, releaseId: "server-release" }],
+          }),
+        ),
+        Rpc.openDirect(host, { sessionOptions: { providerPlugins: [selected] } }),
+        Rpc.expectSession(host, "checks compatibility before readiness", ({ initialConfig }) => {
+          expect(initialConfig.providers).toMatchObject(expected);
+        }),
+        Rpc.startConfigSub(host, {
+          count: 3,
+          subscribeOptions: dedicated ? { environmentThemes: true } : {},
+        }),
+        Rpc.sendConfig(
+          host,
+          {
+            chunks: [
+              { version: 1, type: "providerStatuses", payload: { providers } },
+              { version: 1, type: "providerStatusDeltas", payload: { providers } },
+            ],
+          },
+          dedicated ? 1 : 0,
+        ),
+        Rpc.expectConfigSub(
+          host,
+          "keeps the fixture disabled on full and delta updates",
+          (events) => {
+            expect(events).toMatchObject([snapshot, update, update]);
+          },
+        ),
+        Rpc.expectConfigReplay(host, { count: 1 }, "replays compatible providers", (events) => {
+          expect(events).toMatchObject([snapshot]);
+        }),
+        Rpc.closeDirect(host),
+      );
+    },
+  );
+
   it.effect(
     "reassembles a slow 4000 B/s split-frame handshake without sending initial config Acks",
     () => {

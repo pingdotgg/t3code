@@ -14001,6 +14001,9 @@
     },
     " % använt vid det här laget"
   ],
+  "e3f2a0550b89ab3c": "Leverantörens insticksprogram är inte tillgängligt i den här klienten.",
+  "ad9e3bd5b3efb69d": "Leverantörens insticksprogram är inte tillgängligt på den här enheten.",
+  "ed67973ad0c472b0": "Klienten och enheten måste använda samma version av leverantörens insticksprogram.",
   "675ace56292fd9f2": "Filtrera efter projekt",
   "291741e84bb0c0fd": "Ändra storlek på bifogade bilder",
   "602d54948e55dfc7": "Skala bifogade bilder till högst 2000px på den längsta sidan. Stäng av för att behålla originalmåtten upp till 10 MB; vissa leverantörer avvisar för stora bilder i långa trådar.",

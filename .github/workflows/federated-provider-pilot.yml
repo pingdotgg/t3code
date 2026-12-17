@@ -1,0 +1,352 @@
+name: Federated Provider Pilot
+
+on:
+  pull_request:
+    branches: [main, original-base, codex/federated-provider-pilot]
+    paths:
+      - .github/workflows/federated-provider-pilot.yml
+      - .github/actions/drop-checkout-credentials/**
+      - .github/actions/setup-ci-deps/**
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - third-party-licenses.config.json
+      - tsconfig*.json
+      - vite.config.ts
+      - patches/**
+      - apps/server/package.json
+      - apps/server/tsconfig.json
+      - apps/server/vite.config.ts
+      - apps/server/scripts/check-grok-federation.ts
+      - apps/server/scripts/check-provider-federation.ts
+      - apps/server/src/plugins/**
+      - apps/server/src/provider/**
+      - apps/server/src/usage/**
+      - apps/server/src/server.ts
+      - apps/server/src/ws.ts
+      - apps/server/src/policy/**
+      - apps/server/src/settingsSecrets.ts
+      - apps/server/src/serverSettings.ts
+      - apps/server/src/terminal/Manager.ts
+      - apps/web/package.json
+      - apps/web/tsconfig.json
+      - apps/web/vite.config.ts
+      - apps/web/rsbuild.config.ts
+      - apps/web/rsbuild/**
+      - apps/web/src/bootstrap*
+      - apps/web/src/main*
+      - apps/web/src/federation/**
+      - apps/web/src/components/chat/ProviderInstanceIcon*
+      - apps/web/src/components/settings/ProviderSettingsPanel*
+      - apps/web/src/components/settings/AddProviderInstanceDialog*
+      - apps/web/src/components/settings/ProviderInstanceCard*
+      - apps/web/src/components/settings/providerStatus*
+      - apps/web/src/connection/runtime.ts
+      - apps/web/src/vite-env.d.ts
+      - apps/web/test/federation.*
+      - apps/web/test/provider-plugin*
+      - apps/desktop/**
+      - packages/client-runtime/package.json
+      - packages/client-runtime/vite.config.ts
+      - packages/client-runtime/src/providerClients*
+      - packages/client-runtime/src/providerPlugins*
+      - packages/client-runtime/src/registry/**
+      - packages/client-runtime/src/state/server.ts
+      - packages/client-runtime/src/rpc/session*
+      - packages/client-runtime/src/state/environmentServers.ts
+      - packages/client-runtime/stories/RpcSession.story.ts
+      - packages/provider-cursor/**
+      - examples/provider-fixture/**
+      - packages/plugin-api/**
+      - packages/provider-core/**
+      - packages/provider-acp/**
+      - packages/provider-testing/**
+      - packages/effect-acp/**
+      - packages/contracts/**
+      - packages/shared/src/HostProcess.ts
+      - scripts/tsconfig.json
+      - scripts/package.json
+      - scripts/lib/**
+      - scripts/build-desktop-artifact.ts
+      - scripts/smoke-desktop-app.ts
+      - scripts/provider-plugin-smoke-selection.ts
+      - native/resource-monitor/**
+      - native/kde-snap-shot/**
+      - native/hyprland-snap-shot/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: federated-provider-pilot-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Build and verify provider contributions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      T3CODE_PROVIDER_PLUGINS: ""
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      # checkout's immediate cleanup fails on vendored gitlinks; remove credentials before scripts.
+      - name: Drop checkout credentials
+        uses: ./.github/actions/drop-checkout-credentials
+
+      # Uses the repository's Node, pnpm, and Vite+ pins without changing install policy.
+      - name: Set up the pinned toolchain and dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-cursor... --filter=@t3tools/provider-fixture... --filter=@t3tools/scripts... --filter=@t3tools/oxlint-plugin-t3code...
+
+      - name: Check the affected packages
+        run: >-
+          vp exec effect-tsgo vp check --no-fmt
+          apps/server apps/web packages/client-runtime packages/provider-cursor examples/provider-fixture packages/plugin-api
+
+      - name: Build the Node and browser remotes
+        run: vp run --concurrency-limit 1 --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture build:federation
+
+      - name: Stage the complete browser artifact subtree
+        run: vp run --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture stage:federation
+
+      - name: Test provider release compatibility and ownership
+        run: vp run --filter @t3tools/plugin-api test
+
+      - name: Test server catalog, hydration, installation, and usage
+        working-directory: apps/server
+        run: >-
+          vp test run --maxWorkers=2
+          src/provider/ProviderDriverCatalog.test.ts
+          src/plugins/providerPlugins.test.ts
+          src/plugins/providerOwnership.test.ts
+          src/provider/ProviderInstanceRegistryHydration.test.ts
+          src/provider/providerInstallation.test.ts
+          src/usage/UsageService.test.ts
+
+      - name: Test the shared client catalog
+        working-directory: packages/client-runtime
+        run: >-
+          vp test run --maxWorkers=2
+          src/providerClients.test.ts
+          src/providerPlugins.test.ts
+          stories/RpcSession.story.ts
+
+      - name: Test workspace ownership and third-party notices
+        working-directory: scripts
+        run: vp test run --config ../vite.config.ts lib/third-party-licenses.test.ts --maxWorkers=1
+
+      - name: Test browser bootstrap and unavailable remotes
+        working-directory: apps/web
+        run: >-
+          vp test run --project unit --maxWorkers=2
+          src/federation/providerClients.test.ts
+          src/components/settings/providerStatus.test.ts
+          src/bootstrap.test.ts
+          src/main.test.ts
+
+      - name: Install Chromium for the real browser artifact check
+        run: node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
+
+      - name: Verify provider settings and discovery against connected environments
+        working-directory: apps/web
+        timeout-minutes: 5
+        run: >-
+          vp test run --project browser --maxWorkers=1
+          src/components/settings/AddProviderInstanceDialog.environment.browser.test.tsx
+          src/components/settings/ProviderSettingsPanel.environment.browser.test.tsx
+
+      - name: Load the real browser artifact in Chromium
+        working-directory: apps/web
+        timeout-minutes: 3
+        run: vp test run --config test/federation.vite.config.ts
+
+      - name: Register an independent provider and retain its account across restarts
+        timeout-minutes: 3
+        run: node apps/server/scripts/check-provider-federation.ts
+
+      - name: Load the selected Grok Node release and verify host service identity
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          set -euo pipefail
+          artifact_tmp="$(mktemp -d)"
+          artifact_fifo="$artifact_tmp/output"
+          mkfifo "$artifact_fifo"
+          exec 3<>"$artifact_fifo"
+          artifact_pid=""
+          drain_pid=""
+          cleanup() {
+            if [[ -n "$artifact_pid" ]]; then
+              kill "$artifact_pid" 2>/dev/null || true
+              wait "$artifact_pid" 2>/dev/null || true
+            fi
+            if [[ -n "$drain_pid" ]]; then
+              kill "$drain_pid" 2>/dev/null || true
+              wait "$drain_pid" 2>/dev/null || true
+            fi
+            exec 3>&-
+            rm -f "$artifact_fifo"
+            rmdir "$artifact_tmp"
+          }
+          trap cleanup EXIT
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
+
+          node packages/provider-cursor/scripts/serve-federation.ts 3101 >"$artifact_fifo" 2>&1 &
+          artifact_pid=$!
+          artifact_ready=false
+          while IFS= read -r -t 30 artifact_line <&3; do
+            printf '%s\n' "$artifact_line"
+            if [[ "$artifact_line" == 'Grok Node artifact: http://127.0.0.1:3101/mf-manifest.json' ]]; then
+              artifact_ready=true
+              break
+            fi
+          done
+          if [[ "$artifact_ready" != true ]]; then
+            printf '%s\n' 'The Grok artifact server did not become ready.' >&2
+            exit 1
+          fi
+
+          # Keep diagnostics drained until cleanup closes the owned server and reader.
+          cat <&3 &
+          drain_pid=$!
+          node apps/server/scripts/check-grok-federation.ts \
+            --entry http://127.0.0.1:3101/mf-manifest.json
+
+  packaged:
+    name: Verify federation in packaged Linux desktop
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_BUILD_JOBS: "2"
+      NODE_OPTIONS: --max-old-space-size=4096
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Drop checkout credentials
+        uses: ./.github/actions/drop-checkout-credentials
+
+      - name: Set up the pinned toolchain and dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-cursor... --filter=@t3tools/provider-fixture... --filter=@t3tools/desktop... --filter=@t3tools/scripts... --filter=@t3tools/oxlint-plugin-t3code...
+
+      - name: Set up Rust for packaged native helpers
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+          targets: x86_64-unknown-linux-gnu
+
+      - name: Install Linux build and desktop libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential python3 binutils libsecret-1-dev pkg-config \
+            libgtk-3-0t64 libnss3 libasound2t64 libgbm1 imagemagick xvfb xauth
+
+      - name: Ensure Electron runtime is installed
+        run: vp run --filter @t3tools/desktop ensure:electron
+
+      - name: Build and stage the federation artifacts
+        run: |
+          vp run --concurrency-limit 1 --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture build:federation
+          vp run --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture stage:federation
+
+      - name: Select matching browser and Node plugin releases
+        shell: bash
+        run: |
+          provider_selection="$(node scripts/provider-plugin-smoke-selection.ts)"
+          printf 'T3CODE_PROVIDER_PLUGINS=%s\n' "$provider_selection" >> "$GITHUB_ENV"
+
+      - name: Build the actual Linux application package
+        run: >-
+          node scripts/build-desktop-artifact.ts --platform linux --target dir --arch x64
+          --output-dir "$RUNNER_TEMP/federation-desktop"
+
+      - name: Verify packaged providers, missing artifacts, and release mismatch
+        timeout-minutes: 12
+        env:
+          NODE_OPTIONS: ""
+        shell: bash
+        run: |
+          set -euo pipefail
+          artifact_tmp="$(mktemp -d)"
+          artifact_fifo="$artifact_tmp/output"
+          mkfifo "$artifact_fifo"
+          exec 3<>"$artifact_fifo"
+          artifact_pid=""
+          drain_pid=""
+          cleanup() {
+            if [[ -n "$artifact_pid" ]]; then
+              kill "$artifact_pid" 2>/dev/null || true
+              wait "$artifact_pid" 2>/dev/null || true
+            fi
+            if [[ -n "$drain_pid" ]]; then
+              kill "$drain_pid" 2>/dev/null || true
+              wait "$drain_pid" 2>/dev/null || true
+            fi
+            exec 3>&-
+            rm -f "$artifact_fifo"
+            rmdir "$artifact_tmp"
+          }
+          trap cleanup EXIT
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
+
+          node packages/provider-cursor/scripts/serve-federation.ts 3101 >"$artifact_fifo" 2>&1 &
+          artifact_pid=$!
+          artifact_ready=false
+          while IFS= read -r -t 30 artifact_line <&3; do
+            printf '%s\n' "$artifact_line"
+            if [[ "$artifact_line" == 'Grok Node artifact: http://127.0.0.1:3101/mf-manifest.json' ]]; then
+              artifact_ready=true
+              break
+            fi
+          done
+          if [[ "$artifact_ready" != true ]]; then
+            printf '%s\n' 'The Grok artifact server did not become ready.' >&2
+            exit 1
+          fi
+
+          cat <&3 &
+          drain_pid=$!
+          xvfb-run -a node scripts/smoke-desktop-app.ts \
+              --executable "$RUNNER_TEMP/federation-desktop/linux-unpacked/t3code" \
+              --federated-grok --artifacts-dir "$RUNNER_TEMP/federation-desktop-check/available"
+          xvfb-run -a node scripts/smoke-desktop-app.ts \
+              --executable "$RUNNER_TEMP/federation-desktop/linux-unpacked/t3code" \
+              --federated-grok --grok-server-unavailable \
+              --artifacts-dir "$RUNNER_TEMP/federation-desktop-check/unavailable"
+          xvfb-run -a node scripts/smoke-desktop-app.ts \
+              --executable "$RUNNER_TEMP/federation-desktop/linux-unpacked/t3code" \
+              --federated-provider-fixture \
+              --artifacts-dir "$RUNNER_TEMP/federation-desktop-check/fixture-available"
+          xvfb-run -a node scripts/smoke-desktop-app.ts \
+              --executable "$RUNNER_TEMP/federation-desktop/linux-unpacked/t3code" \
+              --federated-provider-fixture --provider-release-mismatch \
+              --artifacts-dir "$RUNNER_TEMP/federation-desktop-check/fixture-mismatch"
+
+      - name: Upload packaged federation evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: federated-provider-packaged-linux
+          path: ${{ runner.temp }}/federation-desktop-check
+          if-no-files-found: ignore

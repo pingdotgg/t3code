@@ -43,6 +43,7 @@ export function publicEnvDefine(productionBuild: boolean): Record<string, string
     VITE_RELAY_OTLP_TRACES_TOKEN: repoEnv.VITE_RELAY_OTLP_TRACES_TOKEN?.trim() || "",
     VITE_HOSTED_APP_URL: hostedAppUrl(),
     VITE_HOSTED_APP_CHANNEL: hostedAppChannel,
+    VITE_T3CODE_PROVIDER_PLUGINS: process.env.T3CODE_PROVIDER_PLUGINS?.trim() || "",
     T3CODE_DESKTOP_UPDATE_REPOSITORY:
       process.env.T3CODE_DESKTOP_UPDATE_REPOSITORY?.trim() ||
       process.env.GITHUB_REPOSITORY?.trim() ||
