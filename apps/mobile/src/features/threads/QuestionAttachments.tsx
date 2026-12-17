@@ -14,6 +14,7 @@ import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, type UserInputQuestion } from "@t3t
 import { useAtomValue } from "@effect/atom-react";
 import { View, type TextInputInstance } from "react-native";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useQuestionAnswerReset } from "./useQuestionAnswerReset";
 import { ComposerAttachmentButton } from "./ComposerAttachmentButton";
 import { ComposerAttachmentStrip } from "../../components/ComposerAttachmentStrip";
 import { useThreadSelection } from "../../state/use-thread-selection";
@@ -77,13 +78,7 @@ export function QuestionAttachments(props: {
   // selection clearing the draft.
   const inputRef = useRef<TextInputInstance>(null);
   const [initialText] = useState(props.value);
-  const outsideChange = useRef(props.outsideChange);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes an option selection's cleared draft into the uncontrolled native input
-  useEffect(() => {
-    if (props.outsideChange === outsideChange.current) return;
-    outsideChange.current = props.outsideChange;
-    inputRef.current?.clear();
-  }, [props.outsideChange]);
+  useQuestionAnswerReset(inputRef, props.outsideChange);
   const append = (
     key: string,
     attachments: Parameters<typeof appendComposerDraftAttachments>[1],
