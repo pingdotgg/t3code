@@ -1224,6 +1224,35 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("tells an ACP session holding background-wait to call t3_background_wait", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("acp-background-wait");
+      const threadId = ThreadId.make("thread-acp-background-wait");
+      yield* setMcpSession({
+        id: "background-wait",
+        threadId,
+        instanceId,
+        capabilities: new Set(["background-wait"]),
+      });
+      const acp = yield* openAcpHarness({
+        instanceId,
+        threadId,
+        flavor: { deferMcpTools: "proxy" },
+        runtime: { onPrompt: () => Effect.succeed(END_TURN) },
+      });
+      assert.equal(
+        (yield* acp.thread.turn("Run the tests in the background.")).terminal.status,
+        "completed",
+      );
+      const text = promptTextBlocks(acp.controller().prompts().at(-1))
+        .map((block) => block.text)
+        .join("\n");
+      assert.include(text, "<t3_code_instructions>");
+      // regression: #58023 only Claude, Cursor and OpenCode were told to call it.
+      assert.include(text, "t3_background_wait");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect(
     "reinjects ACP instructions after successful native compact, but not failed compact",
     () =>
