@@ -12,13 +12,17 @@ import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ProcessLifecycleOwner
 import com.google.firebase.messaging.RemoteMessage
 import expo.modules.notifications.service.ExpoFirebaseMessagingService
 import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicBoolean
 
 class AgentMessagingService : ExpoFirebaseMessagingService() {
   override fun onMessageReceived(remoteMessage: RemoteMessage) {
@@ -86,6 +90,7 @@ object AgentNotifications {
       .putBoolean("enabled", true).putBoolean("ongoing", ongoingEnabled).apply()
     if (ongoingEnabled && !wasEnabled) prefs.edit().putBoolean("dismissed", false).apply()
     if (!ongoingEnabled) cancelActivity(context)
+    ensureResumeObserver(context)
     channels(context)
   }
 
@@ -103,13 +108,46 @@ object AgentNotifications {
   }
 
   @Volatile private var threadOnScreen: String? = null
+  @Volatile private var appContext: Context? = null
+  private val resumeObserverInstalled = AtomicBoolean(false)
+
+  private fun ensureResumeObserver(context: Context) {
+    appContext = context.applicationContext
+    if (!resumeObserverInstalled.compareAndSet(false, true)) return
+    val attach = {
+      runCatching {
+        ProcessLifecycleOwner.get().lifecycle.addObserver(
+          LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+              onAppResumed()
+            }
+          }
+        )
+      }
+    }
+    if (Looper.myLooper() == Looper.getMainLooper()) {
+      attach()
+    } else {
+      Handler(Looper.getMainLooper()).post { attach() }
+    }
+  }
+
+  @Synchronized
+  private fun onAppResumed() {
+    val context = appContext ?: return
+    val path = threadOnScreen ?: return
+    cancelAlertsForPath(context, path)
+  }
 
   @Synchronized
   @JvmOverloads
   fun setThreadOnScreen(path: String?, context: Context? = null) {
     threadOnScreen = path
-    if (context != null && path != null) {
-      cancelAlertsForPath(context, path)
+    if (context != null) {
+      ensureResumeObserver(context)
+      if (path != null) {
+        cancelAlertsForPath(context, path)
+      }
     }
   }
 
@@ -179,13 +217,14 @@ object AgentNotifications {
       )
       val visibleThread = threadOnScreen
       val onScreen = resumed && visibleThread != null && data["alert_path"] == visibleThread
-      val current = advanceThreadAlert(prefs, data)
+      val preHandledMembers = acceptAlert(prefs, data)
+      val current = preHandledMembers != null
       if (onScreen) {
         if (data["retract_handled"] == "true") {
           data["alert_path"]?.takeIf { it.isNotBlank() }?.let { cancelAlertsForPath(context, it) }
         }
-      } else if (current) {
-        postAlert(context, prefs, scheme, data, alertId)
+      } else if (preHandledMembers != null) {
+        postAlert(context, prefs, scheme, data, alertId, preHandledMembers)
       }
       prefs.edit().remove("seenAlerts").putString(
         "seenAlertsOrdered",
@@ -206,7 +245,8 @@ object AgentNotifications {
     prefs: SharedPreferences,
     scheme: String,
     data: Map<String, String>,
-    alertId: String
+    alertId: String,
+    preHandledMembers: Set<String> = emptySet()
   ) {
     val title = data["alert_title"].orEmpty().take(120)
     // Grouped alerts list up to five 120-character thread titles.
@@ -237,7 +277,11 @@ object AgentNotifications {
         contentIntent(context, scheme, data["alert_path"], (collapseKey ?: alertId).hashCode()),
       )
       .build()
-    prefs.edit().remove("$DISMISSED_MEMBERS_PREFIX$tag:$id").apply()
+    if (preHandledMembers.isEmpty()) {
+      prefs.edit().remove("$DISMISSED_MEMBERS_PREFIX$tag:$id").apply()
+    } else {
+      prefs.edit().putStringSet("$DISMISSED_MEMBERS_PREFIX$tag:$id", preHandledMembers).apply()
+    }
     manager(context).notify(tag, id, notification)
     if (workspaceGroup != null && threadGroup != null && workspaceGroup != threadGroup) {
       manager(context).cancel("$ALERT_THREAD_TAG$threadGroup", 0)
@@ -260,28 +304,39 @@ object AgentNotifications {
 
   // updated_at is when the relay read the thread's current state, so unlike the turn's own
   // time it never moves backward: a push stamped earlier than the thread's or workspace's last
-  // alert/dismissal is late.
-  private fun advanceThreadAlert(prefs: SharedPreferences, data: Map<String, String>): Boolean {
+  // alert/dismissal is late. Returns already-handled member thread groups when accepted, or null
+  // when the alert is completely stale.
+  private fun acceptAlert(prefs: SharedPreferences, data: Map<String, String>): Set<String>? {
     val group = data["alert_group"]?.takeIf { it.isNotBlank() }
+    val members = data["alert_thread_groups"]?.lines()?.filter { it.isNotBlank() }.orEmpty()
     val workspaceKey = data["alert_workspace_group"]?.takeIf { it.isNotBlank() }
       ?.let { "$WORKSPACE_TIME_PREFIX$it" }
     val at = data["updated_at"]?.toLongOrNull()
-    if ((group == null && workspaceKey == null) || at == null) return true
+    if ((group == null && members.isEmpty() && workspaceKey == null) || at == null) {
+      return emptySet()
+    }
     val times = readAlertTimes(prefs)
     val lateThread = group != null && at < (times[group] ?: Long.MIN_VALUE)
     val lateWorkspace = workspaceKey != null && at < (times[workspaceKey] ?: Long.MIN_VALUE)
-    if (lateThread || lateWorkspace) return false
+    if (lateThread || lateWorkspace) return null
+    val staleMembers = members.filter { at < (times[it] ?: Long.MIN_VALUE) }.toSet()
+    val freshMembers = members.filter { it !in staleMembers }
+    if (members.isNotEmpty() && freshMembers.isEmpty()) return null
     val next = times.toMutableMap()
     if (group != null) {
       next.remove(group)
       next[group] = at
+    }
+    for (member in freshMembers) {
+      next.remove(member)
+      next[member] = at
     }
     if (workspaceKey != null) {
       next.remove(workspaceKey)
       next[workspaceKey] = at
     }
     writeAlertTimes(prefs, next)
-    return true
+    return staleMembers
   }
 
   private fun advanceDismissal(

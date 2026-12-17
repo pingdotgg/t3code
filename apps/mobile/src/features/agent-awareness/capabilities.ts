@@ -7,3 +7,7 @@ export function supportsAgentAwarenessPush() {
     ? supportsAndroidAgentNotifications()
     : Platform.OS === "ios" && Constants.expoConfig?.extra?.iosPersonalTeamBuild !== true;
 }
+
+export function supportsAgentNotificationRetraction() {
+  return Platform.OS === "android" && supportsAndroidAgentNotifications();
+}

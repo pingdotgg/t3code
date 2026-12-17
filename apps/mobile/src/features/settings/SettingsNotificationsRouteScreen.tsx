@@ -32,7 +32,10 @@ import {
   settlePromise,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { supportsAgentAwarenessPush } from "../agent-awareness/capabilities";
+import {
+  supportsAgentAwarenessPush,
+  supportsAgentNotificationRetraction,
+} from "../agent-awareness/capabilities";
 import {
   openAndroidLiveUpdateSettings,
   supportsAndroidLiveUpdateSettings,
@@ -634,7 +637,7 @@ function ConfiguredSettingsNotificationsRouteScreen() {
               void handleNotificationPreferenceChange({ collapseNotificationsByWorkspace: value })
             }
           />
-          {Platform.OS === "android" ? (
+          {supportsAgentNotificationRetraction() ? (
             <SettingsSwitchRow
               icon="checkmark.circle"
               label={gt`Dismiss handled notifications`}

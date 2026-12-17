@@ -256,6 +256,51 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
     assertEquals(1, manager.activeNotifications.size)
     AgentNotifications.setThreadOnScreen("/threads/env/thread-1", context)
     assertTrue(manager.activeNotifications.isEmpty())
+
+    // Resuming the app retracts an alert posted while backgrounded on the open thread.
+    AgentNotifications.receive(
+      context,
+      first + mapOf("alert_id" to "ws-1-bg", "updated_at" to (now + 300).toString()),
+    )
+    assertEquals(1, manager.activeNotifications.size)
+    lifecycle.currentState = Lifecycle.State.RESUMED
+    assertTrue(manager.activeNotifications.isEmpty())
+    lifecycle.currentState = Lifecycle.State.CREATED
+
+    // Out-of-order: dismissal A -> older aggregate {A, B} -> dismissal B cancels the aggregate.
+    val threadA = """["env","agg-a"]"""
+    val threadB = """["env","agg-b"]"""
+    AgentNotifications.receive(
+      context,
+      mapOf(
+        "device_id" to "device",
+        "user_hash" to userHash,
+        "updated_at" to (now + 500).toString(),
+        "dismiss_thread_group" to threadA,
+      ),
+    )
+    AgentNotifications.receive(
+      context,
+      update("agg-ab", false) - "alert_group" + mapOf(
+        "updated_at" to (now + 400).toString(),
+        "alert_thread_groups" to "$threadA\n$threadB",
+        "alert_paths" to "/threads/env/agg-a\n/threads/env/agg-b",
+        "alert_title" to "2 agents finished",
+        "alert_path" to "/",
+        "retract_handled" to "true",
+      ),
+    )
+    assertEquals(1, manager.activeNotifications.size)
+    AgentNotifications.receive(
+      context,
+      mapOf(
+        "device_id" to "device",
+        "user_hash" to userHash,
+        "updated_at" to (now + 600).toString(),
+        "dismiss_thread_group" to threadB,
+      ),
+    )
+    assertTrue(manager.activeNotifications.isEmpty())
   }
 
   @Test
