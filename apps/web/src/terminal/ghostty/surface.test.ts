@@ -391,6 +391,17 @@ describe("GhosttyTerminalSurface visibility", () => {
     ]);
   });
 
+  it("keeps mouse clicks in the shared grid when the local pane is wider", async () => {
+    const harness = createHarness();
+    const surface = await harness.create();
+    surface.setSharedGrid({ cols: 10, rows: 4 });
+    surface.write("\x1b[?1000h\x1b[?1006h");
+    harness.flushFrame();
+    harness.pointer("pointerdown", 125, 1);
+    harness.pointer("pointerup", 125, 0);
+    expect(harness.onData.mock.calls).toEqual([["\x1b[<0;10;1M"], ["\x1b[<0;10;1m"]]);
+  });
+
   it("reports focus transitions only while DEC 1004 is enabled", async () => {
     vi.stubGlobal("navigator", { platform: "Linux x86_64" });
     const harness = createHarness();
