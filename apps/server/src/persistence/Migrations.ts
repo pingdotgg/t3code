@@ -367,12 +367,35 @@ export function checkMigrationHistory(
   return { history, latest, preview: history !== recorded };
 }
 
+const hasPendingCoreFeatureMigrations = Effect.fn("hasPendingCoreFeatureMigrations")(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const expected = CORE_FEATURE_MIGRATIONS.migrations.map((migration) => migration.version);
+  if (expected.length === 0) return false;
+  const tables = yield* sql`
+      SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'feature_migration_history'
+    `;
+  if (tables.length === 0) return true;
+  const applied = yield* sql<{ readonly version: number }>`
+      SELECT version
+      FROM feature_migration_history
+      WHERE namespace = ${CORE_FEATURE_MIGRATIONS.namespace}
+    `;
+  const appliedSet = new Set(applied.map((row) => row.version));
+  return expected.some((version) => !appliedSet.has(version));
+});
+
 export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId?: number) {
   const sql = yield* SqlClient.SqlClient;
   const tables = yield* sql`
     SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'
   `;
-  if (tables.length === 0) return { latest: 0, preview: false };
+  if (tables.length === 0) {
+    return {
+      latest: 0,
+      preview: false,
+      coreFeaturePending: CORE_FEATURE_MIGRATIONS.migrations.length > 0,
+    };
+  }
   const recorded = yield* sql<MigrationRow>`
     SELECT migration_id AS id, name FROM effect_sql_migrations ORDER BY migration_id
   `;
@@ -389,7 +412,9 @@ export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId
       "Database migration history diverges from this build; recorded migration ids are skipped, not reconciled by name.",
     ).pipe(Effect.annotateLogs({ divergent }));
   }
-  return { latest: result.latest, preview: result.preview };
+  const coreFeaturePending =
+    throughId === undefined ? yield* hasPendingCoreFeatureMigrations() : false;
+  return { latest: result.latest, preview: result.preview, coreFeaturePending };
 });
 
 export const isDatabaseBusy = (cause: unknown) =>
@@ -415,9 +440,16 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   toMigrationInclusive,
 }: RunMigrationsOptions = {}) {
   const progress = yield* Effect.serviceOption(DatabaseMigrationProgress.DatabaseMigrationProgress);
-  const { latest: latestRecordedId, preview } = yield* checkMigrations(toMigrationInclusive);
+  const {
+    latest: latestRecordedId,
+    preview,
+    coreFeaturePending,
+  } = yield* checkMigrations(toMigrationInclusive);
   // The desktop waits past its readiness budget until the finished line follows this one.
-  const hasPending = preview || latestRecordedId < (toMigrationInclusive ?? BUILD_MIGRATION_HEAD);
+  const hasPending =
+    preview ||
+    latestRecordedId < (toMigrationInclusive ?? BUILD_MIGRATION_HEAD) ||
+    coreFeaturePending;
   if (hasPending) yield* Effect.log(DATABASE_MIGRATIONS_STARTED_MESSAGE);
   // A V1 ledger stops at 37, so it always has pending migrations; the reconcile takes the write lock.
   // It keeps 37 as the highest id, so `latestRecordedId` still holds afterwards.
@@ -456,13 +488,19 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   }).pipe(
     Effect.ensuring(Option.isSome(progress) ? Ref.set(progress.value.current, null) : Effect.void),
   );
-  if (toMigrationInclusive === undefined) {
-    // A ledger this build does not recognize cannot be repaired here; stop startup.
-    yield* runExperimentalFeatureMigrations([CORE_FEATURE_MIGRATIONS]).pipe(
-      Effect.catchTags({ FeatureMigrationError: Effect.die }),
-    );
-  }
-  const migrations = executedMigrations.map(([id, name]) => `${id}_${name}`);
+  const executedFeatureMigrations =
+    toMigrationInclusive === undefined
+      ? // A ledger this build does not recognize cannot be repaired here; stop startup.
+        yield* runExperimentalFeatureMigrations([CORE_FEATURE_MIGRATIONS]).pipe(
+          Effect.catchTags({ FeatureMigrationError: Effect.die }),
+        )
+      : [];
+  const migrations = [
+    ...executedMigrations.map(([id, name]) => `${id}_${name}`),
+    ...executedFeatureMigrations.map(
+      (migration) => `${migration.namespace}:${migration.version}_${migration.name}`,
+    ),
+  ];
   yield* migrations.length === 0
     ? Effect.logDebug("Database schema is current")
     : Effect.log(DATABASE_MIGRATIONS_FINISHED_MESSAGE).pipe(Effect.annotateLogs({ migrations }));
