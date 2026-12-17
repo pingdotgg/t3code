@@ -15,7 +15,7 @@ import {
   waitForComposerDraftsLoaded,
 } from "../../state/composerDrafts.ts";
 import { environmentCatalog } from "../../state/environments.ts";
-import { beginNewChat, newChatDraftAtom } from "../../state/newChat.ts";
+import { beginNewChat, newChatDraftAtom, newChatSent, updateNewChat } from "../../state/newChat.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { chooseOption, showAlert } from "../../ui/uikit.ts";
@@ -90,20 +90,27 @@ async function cleanupShareFiles(uris: ReadonlyArray<string>): Promise<void> {
 async function presentShare(share: ParsedIncomingShare, reselect: boolean): Promise<ShareResult> {
   const activeRoute = appAtomRegistry.get(activeNavigationRouteAtom);
   const thread = activeRoute.name === "Thread" ? activeRoute.threadRef : null;
-  let draft = appAtomRegistry.get(newChatDraftAtom);
+  const sending = activeRoute.name === "NewChat" ? appAtomRegistry.get(newChatDraftAtom) : null;
   if (thread !== null || reselect) {
     const options = [{ title: m(msg("New chat")), selected: false }];
     if (thread !== null) options.unshift({ title: m(msg("Current thread")), selected: false });
     const choice = await chooseOption(m(msg("Add shared content")), options);
     if (choice < 0) return "done";
     if (choice === 0 && thread !== null) return applyShareToTarget(share, thread);
-    if (activeRoute.name === "NewChat" && appAtomRegistry.get(newChatDraftAtom) !== draft) {
+    if (activeRoute.name === "NewChat" && appAtomRegistry.get(newChatDraftAtom) !== sending) {
       return "reselect";
     }
   }
 
-  if (activeRoute.name !== "NewChat" || draft === null) {
+  // A share that arrives mid-send goes to the next draft, not the thread being sent.
+  if (sending !== null) await newChatSent(sending.threadId);
+  let draft = appAtomRegistry.get(newChatDraftAtom);
+  if (appAtomRegistry.get(activeNavigationRouteAtom).name !== "NewChat" || draft === null) {
     beginNewChat();
+    // Keep the environment the sent draft was on, which the share would have used before.
+    if (sending?.environmentId && appAtomRegistry.get(newChatDraftAtom)?.environmentId === null) {
+      updateNewChat({ environmentId: sending.environmentId });
+    }
     draft = appAtomRegistry.get(newChatDraftAtom);
   }
   const environmentId = resolveNewChatEnvironmentId();

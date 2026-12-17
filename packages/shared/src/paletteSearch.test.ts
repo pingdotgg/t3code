@@ -10,6 +10,7 @@ import {
   recordThreadOpen,
   messageMatcher,
   scoreSearchTerms,
+  splitSearchText,
   scoreThreadSearch,
   SEARCH_RECENCY_HALF_LIFE_MS,
   type ThreadSearchSubject,
@@ -471,6 +472,16 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     });
     expect(typo("edietur", "e\u0301diteur")?.ranges).toEqual([{ start: 0, end: 8 }]);
   });
+
+  it("matches a one-character typo in a decomposed kana title", () => {
+    const title = "パッケージ".normalize("NFD");
+    expect(
+      scoreThreadSearch(foldSearchQuery("パッケジ"), thread(title), NOW, { typos: true }),
+    ).toMatchObject({
+      quality: 0.45,
+      ranges: [{ start: 0, end: title.length }],
+    });
+  });
 });
 
 describe("scoreThreadSearch with heavy use and loose input", () => {
@@ -796,6 +807,14 @@ describe("findSearchTokenRanges", () => {
 
   it("keeps a word's trailing decomposed accent inside its highlight", () => {
     expect(findSearchTokenRanges("Le Cafe\u0301 ouvert", "cafe")).toEqual([{ start: 3, end: 8 }]);
+  });
+
+  it("widens a highlight that ends inside a grapheme to the whole grapheme", () => {
+    const text = "किताबें पढ़ो 👍🏽";
+    const highlighted = (ranges: ReadonlyArray<{ start: number; end: number }>) =>
+      splitSearchText(text, ranges).flatMap((part) => (part.highlighted ? [part.text] : []));
+    expect(highlighted(findSearchTokenRanges(text, "किताबे"))).toEqual(["किताबें"]);
+    expect(highlighted([{ start: 13, end: 15 }])).toEqual(["👍🏽"]);
   });
 });
 
