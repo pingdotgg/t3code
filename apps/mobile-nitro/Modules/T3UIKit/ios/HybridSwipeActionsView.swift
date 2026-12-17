@@ -651,7 +651,7 @@ private final class SwipeGapClose: NSObject {
 
   @objc private func step() {
     let t = min(1, (CACurrentMediaTime() - startedAt) / Self.duration)
-    progress = from + (to - from) * Self.emphasizedDecelerate(CGFloat(t))
+    progress = from + (to - from) * Self.standard(CGFloat(t))
     rows.removeAll { row in
       guard let cell = row.cell, cell.superview === list else { return true }
       return false
@@ -682,9 +682,9 @@ private final class SwipeGapClose: NSObject {
     rows.removeAll()
   }
 
-  /// Material's emphasized decelerate curve, cubic-bezier(0.05, 0.7, 0.1, 1).
-  private static func emphasizedDecelerate(_ x: CGFloat) -> CGFloat {
-    let (x1, y1, x2, y2): (CGFloat, CGFloat, CGFloat, CGFloat) = (0.05, 0.7, 0.1, 1)
+  /// Material's standard curve, cubic-bezier(0.2, 0, 0, 1): it eases in, so the rows don't leap on the first frame.
+  private static func standard(_ x: CGFloat) -> CGFloat {
+    let (x1, y1, x2, y2): (CGFloat, CGFloat, CGFloat, CGFloat) = (0.2, 0, 0, 1)
     func bezier(_ t: CGFloat, _ a: CGFloat, _ b: CGFloat) -> CGFloat {
       3 * (1 - t) * (1 - t) * t * a + 3 * (1 - t) * t * t * b + t * t * t
     }

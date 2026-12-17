@@ -242,7 +242,7 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
     private fun animateProgress(to: Float, onEnd: () -> Unit): ValueAnimator =
       ValueAnimator.ofFloat(progress, to).apply {
         duration = GAP_CLOSE_MS
-        interpolator = EMPHASIZED_DECELERATE
+        interpolator = STANDARD_EASING
         addUpdateListener {
           progress = it.animatedValue as Float
           place()
@@ -285,7 +285,7 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
         val tracked = ArrayList(rows)
         ValueAnimator.ofFloat(progress, 0f).apply {
           duration = GAP_CLOSE_MS
-          interpolator = EMPHASIZED_DECELERATE
+          interpolator = STANDARD_EASING
           addUpdateListener { anim ->
             val p = anim.animatedValue as Float
             for ((row, top) in tracked) if (row.parent === list) row.translationY = top - height * p - row.top
@@ -573,7 +573,8 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
     const val PILL_INSET_DP = 4f
     const val GAP_CLOSE_MS = 300L
     const val GAP_GIVE_UP_MS = 4000L
-    val EMPHASIZED_DECELERATE = PathInterpolator(0.05f, 0.7f, 0.1f, 1f)
+    // Material's standard curve: it eases in, so the rows don't leap on the first frame.
+    val STANDARD_EASING = PathInterpolator(0.2f, 0f, 0f, 1f)
   }
 
   private fun pierreIcon(systemImage: String): Drawable? {
