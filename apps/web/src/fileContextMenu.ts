@@ -159,10 +159,7 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
   const capabilitiesFor = async (
     target: FileContextMenuTarget,
     absolutePath: string,
-    lookup: Promise<ReadonlyArray<EditorId>> = lookupWorkspaceEditors(
-      capabilities.editorIds,
-      target.workspaceRoot,
-    ),
+    lookup: Promise<ReadonlyArray<EditorId>>,
   ): Promise<FileContextMenuCapabilities> => ({
     ...capabilities,
     editorIds: editorsForTarget(
@@ -196,7 +193,13 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
     if (reveal && capabilities.revealLabel === undefined) return;
     // Only workspace editors depend on markers, so others skip the lookup.
     const allowedEditors = isWorkspaceEditor(editor)
-      ? (await capabilitiesFor(target, absolutePath)).editorIds
+      ? (
+          await capabilitiesFor(
+            target,
+            absolutePath,
+            lookupWorkspaceEditors(capabilities.editorIds, target.workspaceRoot),
+          )
+        ).editorIds
       : capabilities.editorIds;
     if (action !== "open" && !reveal && !allowedEditors.includes(editor)) return;
 
