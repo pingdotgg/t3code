@@ -60,4 +60,4 @@ runs:
         # git from fetching file contents to score renames.
         git diff --name-only --no-renames -z "$base" HEAD > "$RUNNER_TEMP/changed-paths" \
           || fail_open "Could not diff against ${base}."
-        decide --paths0 "$RUNNER_TEMP/changed-paths" "${mode[@]}"
+        decide --paths "$RUNNER_TEMP/changed-paths" "${mode[@]}"
