@@ -2045,8 +2045,11 @@ const make = Effect.gen(function* () {
       // delegate_task cannot name repositories, so the agent cannot choose them for its child.
       const plan = yield* taskFolders.plan({ projectId: input.projectId, uncapped: true });
       yield* TaskFolders.requireSomeRepository(plan);
-      // Past the cap, the launch's own default selection would take none of them.
-      return plan !== null && plan.repositories.length > TASK_FOLDER_DEFAULT_REPOSITORIES_MAX
+      // Past the cap, the launch's own default selection would take none of them. A layout
+      // command picks its own checkouts from an empty selection, so it keeps that.
+      return plan !== null &&
+        !plan.laysOutFolder &&
+        plan.repositories.length > TASK_FOLDER_DEFAULT_REPOSITORIES_MAX
         ? plan.repositories.map((repository) => ({ path: repository.path }))
         : undefined;
     });
