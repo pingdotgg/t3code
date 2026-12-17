@@ -45,6 +45,8 @@ import {
   threadDragAction,
   type ThreadMoveDestination,
 } from "./threadOrder";
+import { adjacentGroupMembers } from "@t3tools/client-runtime/state/thread-groups";
+import { partitionThreadList } from "@t3tools/client-runtime/state/thread-list";
 import {
   getThreadListOrderedSection,
   THREAD_LIST_SETTLED_INITIAL_COUNT,
@@ -221,12 +223,17 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
     };
     const pinned = getThreadListOrderedSection({ ...shared, section: "pinned" });
     const active = getThreadListOrderedSection({ ...shared, section: "active" });
-    const visible = new Set([...pinned, ...active].map(keyOf));
+    // Unpinned members of a pinned group list under it, as in the thread list, with no place to arrange.
+    const followers = partitionThreadList({ threads, now, queuedThreadKeys }).pinnedThreads.filter(
+      (thread) => thread.pinnedAt == null,
+    );
+    const visible = new Set([...pinned, ...active, ...followers].map(keyOf));
     const parked = threads.filter(
       (thread) => thread.archivedAt === null && !visible.has(keyOf(thread)),
     );
     return {
-      pinned,
+      pinned: adjacentGroupMembers([...pinned, ...followers]),
+      arrangeablePinned: pinned,
       active: boringSidebarEnabled
         ? sortWorkingThreadsBySend(active)
         : workingShelfEnabled
@@ -244,7 +251,7 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
   const planners = useMemo(() => {
     const planner = (section: "pinned" | "active") =>
       createThreadMovePlanner({
-        ordered: sections[section],
+        ordered: section === "pinned" ? sections.arrangeablePinned : sections.active,
         allThreads: threads,
         section,
         reorderableEnvironmentIds:
@@ -521,6 +528,7 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
                                 dropBusy ||
                                 pendingOrder !== null ||
                                 holdingRows ||
+                                (item.section === "pinned" && thread.pinnedAt == null) ||
                                 (!listEnvironments.pinReorderEnvironmentIds.has(
                                   thread.environmentId,
                                 ) &&
