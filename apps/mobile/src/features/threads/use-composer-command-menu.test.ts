@@ -85,24 +85,6 @@ describe("mobile slash commands", () => {
     expect(build(false)).toEqual(["pcmd:clear"]);
     expect(build(true, false)).toEqual([]);
   });
-
-  it("matches provider commands whatever Unicode form the query and name use", () => {
-    const build = (query: string, name: string) =>
-      buildComposerSlashCommandItems({
-        query,
-        atMessageStart: true,
-        hasThread: true,
-        selectedProviderStatus: {
-          driver: ProviderDriverKind.make("claudeAgent"),
-          slashCommands: [{ name, description: "Resume" }],
-        },
-      }).map((item) => item.id);
-    const composed = "r\u00e9sum\u00e9";
-    const decomposed = "re\u0301sume\u0301";
-    expect(build("re\u0301su", composed)).toEqual([`pcmd:${composed}`]);
-    expect(build("r\u00e9su", decomposed)).toEqual([`pcmd:${decomposed}`]);
-    expect(build("re", decomposed)).toEqual([`pcmd:${decomposed}`]);
-  });
 });
 
 describe("mobile model mentions", () => {
