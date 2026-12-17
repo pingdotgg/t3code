@@ -31,13 +31,7 @@ export function ThreadSearchRecents(props: {
                 paddingRight: horizontalPadding,
               }}
             >
-              <Text
-                fontSize={16}
-                fontWeight="medium"
-                color={theme.foreground}
-                numberOfLines={1}
-                layout={{ flex: 1 }}
-              >
+              <Text fontSize={16} color={theme.secondary} numberOfLines={1} layout={{ flex: 1 }}>
                 {query}
               </Text>
               {Platform.OS === "ios" ? (
@@ -55,7 +49,7 @@ export function ThreadSearchRecents(props: {
           }}
         >
           <Pressable onPress={props.onClear} layout={{ minHeight: 44, justifyContent: "center" }}>
-            <Text fontSize={15} color={theme.secondary}>
+            <Text fontSize={15} color={theme.secondary} style={{ opacity: 0.75 }}>
               {m(msg("Clear search history"))}
             </Text>
           </Pressable>

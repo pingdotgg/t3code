@@ -65,8 +65,10 @@ export function RecentSearchList(props: {
             <AppText
               numberOfLines={1}
               className={cn(
-                "flex-1 text-base font-t3-medium",
-                props.surface === "drawer" ? "text-drawer-foreground" : "text-foreground",
+                "flex-1 text-base",
+                props.surface === "drawer"
+                  ? "text-drawer-foreground-muted"
+                  : "text-foreground-muted",
               )}
             >
               {query}
@@ -98,7 +100,7 @@ export function RecentSearchList(props: {
                   ? "text-drawer-foreground-muted"
                   : "text-foreground-muted",
               )}
-              style={{ fontSize: 15, lineHeight: 20 }}
+              style={{ fontSize: 15, lineHeight: 20, opacity: 0.75 }}
             >
               {gt`Clear search history`}
             </AppText>
