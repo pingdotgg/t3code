@@ -269,7 +269,9 @@ export function SnapShotSettings() {
   });
 
   const shortcutStatus = recording
-    ? gt`Press your shortcut. Esc cancels.`
+    ? shortcutCheck.availability?.available === false
+      ? shortcutCheck.availability.message
+      : gt`Press your shortcut. Esc cancels.`
     : candidateConflict
       ? gt`T3 Code already uses this for "${{ command: commandLabel(candidateConflict, messages) }}".`
       : shortcutCheck.status === "checking"
