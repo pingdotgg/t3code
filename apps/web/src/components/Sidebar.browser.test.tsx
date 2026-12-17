@@ -1456,6 +1456,77 @@ describe("sidebar thread card layout", () => {
     expect(badge?.textContent).toBe("4");
     expect(withoutBadgeRow.querySelector('[role="img"][aria-label*="subagent"]')).toBeNull();
   });
+
+  it("draws a Sonder mark on every row, lit by plan progress and filled by context", async () => {
+    await using _viewport = await useDesktopViewport();
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    const proj = project("t3code");
+    const needsYou = makeThreadFixture({
+      environmentId: proj.environmentId,
+      id: ThreadId.make("thread-mark-needs-you"),
+      projectId: proj.id,
+      title: "Mark needs you",
+      planProgress: { done: 4, total: 8 },
+      hasPendingApprovals: true,
+    });
+    const filling = makeThreadFixture({
+      environmentId: proj.environmentId,
+      id: ThreadId.make("thread-mark-filling"),
+      projectId: proj.id,
+      title: "Mark filling",
+      contextPercent: 90,
+    });
+    const fresh = makeThreadFixture({
+      environmentId: proj.environmentId,
+      id: ThreadId.make("thread-mark-fresh"),
+      projectId: proj.id,
+      title: "Mark fresh",
+    });
+
+    vi.mocked(useProjects).mockReturnValue([proj]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([needsYou, filling, fresh]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: proj.environmentId, projectId: proj.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <div className="flex w-64 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>,
+    );
+
+    await expect.element(screen.getByText(needsYou.title)).toBeVisible();
+    await expect.element(screen.getByText(filling.title)).toBeVisible();
+    await expect.element(screen.getByText(fresh.title)).toBeVisible();
+
+    const markOf = (id: string) =>
+      screen.container.querySelector<SVGElement>(`[data-thread-item$="${id}"] [data-sonder-mark]`)!;
+    const litCount = (mark: SVGElement) => mark.querySelectorAll('[data-lit="true"]').length;
+
+    const needsYouMark = markOf("thread-mark-needs-you");
+    expect(needsYouMark.getAttribute("data-diamond")).toBe("on");
+    expect(litCount(needsYouMark)).toBe(4);
+
+    const fillingMark = markOf("thread-mark-filling");
+    expect(fillingMark.getAttribute("data-diamond")).toBe("warn");
+    expect(litCount(fillingMark)).toBe(0);
+
+    const freshMark = markOf("thread-mark-fresh");
+    expect(freshMark.getAttribute("data-diamond")).toBe("off");
+    expect(litCount(freshMark)).toBe(0);
+  });
 });
 
 describe("sidebar thread group collapse", () => {
