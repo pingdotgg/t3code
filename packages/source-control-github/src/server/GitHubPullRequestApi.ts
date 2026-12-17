@@ -1533,11 +1533,16 @@ export const make = Effect.gen(function* () {
       Effect.succeed(Option.none<{ readonly etag: string; readonly body: string }>()),
   });
   const revalidatedRestRead = Effect.fn("GitHubPullRequestApi.revalidatedRestRead")(function* <A>(
-    input: RestReadInput<A>,
+    input: RestReadInput<A> & { readonly repository: string },
   ) {
     const host = normalizeHost(input.host);
-    const { token, fingerprint } = yield* api.credential(host);
-    const key = `${fingerprint}\0${host}\0${input.path}`;
+    const existingPin = yield* GitHubRequestPolicy.PinnedGitHubCredential;
+    // A pinned credential is never handed on, so pick one that reaches the repository.
+    const held =
+      existingPin === null
+        ? yield* appAccess.credentialFor(host, input.repository)
+        : yield* api.credential(host);
+    const key = `${held.fingerprint}\0${host}\0${input.path}`;
     const previous = yield* Cache.get(validators, key);
     const response = yield* api
       .rest({
@@ -1547,11 +1552,16 @@ export const make = Effect.gen(function* () {
         ...(Option.isSome(previous) ? { ifNoneMatch: previous.value.etag } : {}),
       })
       .pipe(
-        Effect.provideService(GitHubRequestPolicy.PinnedGitHubCredential, {
-          host,
-          token,
-          credentialFingerprint: fingerprint,
-        }),
+        Effect.provideService(
+          GitHubRequestPolicy.PinnedGitHubCredential,
+          existingPin ?? {
+            host,
+            token: held.token,
+            credentialFingerprint: held.fingerprint,
+            ...(held.source === undefined ? {} : { source: held.source }),
+            ...(held.account === undefined ? {} : { account: held.account }),
+          },
+        ),
       );
     if (response.status === 304 && Option.isSome(previous)) {
       yield* Cache.set(validators, key, previous);
@@ -1973,9 +1983,10 @@ export const make = Effect.gen(function* () {
       const { owner, name } = parseRepositorySelector(input.repository);
       const runs: GitHubWorkflowRunApproval[] = [];
       for (let page = 1; runs.length <= workflowApprovalLimit; page++) {
-        const read: GitHubWorkflowRunPage = yield* restRead({
+        const read: GitHubWorkflowRunPage = yield* revalidatedRestRead({
           cwd: input.cwd,
           host: input.host,
+          repository: input.repository,
           operation: "listWorkflowRunsRequiringApproval",
           path: `repos/${owner}/${name}/actions/runs?head_sha=${encodeURIComponent(input.headSha)}&branch=${encodeURIComponent(input.headBranch)}&event=pull_request&status=action_required&per_page=100&page=${page}`,
           decode: decodeWorkflowRunsJson,
@@ -2466,6 +2477,7 @@ export const make = Effect.gen(function* () {
         return revalidatedRestRead({
           cwd: input.cwd,
           host: input.host,
+          repository: input.repository,
           operation: "listUnfinishedWorkflowRuns",
           path: `repos/${owner}/${name}/actions/runs?head_sha=${encodeURIComponent(input.headSha)}&per_page=100`,
           decode: decodeUnfinishedWorkflowRunsJson,
@@ -2479,6 +2491,7 @@ export const make = Effect.gen(function* () {
       return revalidatedRestRead({
         cwd: input.cwd,
         host: input.host,
+        repository: input.repository,
         operation: "getPullRequestStack",
         path: `repos/${owner}/${name}/stacks?pull_request=${input.number}`,
         decode: decodePullRequestStacksJson,

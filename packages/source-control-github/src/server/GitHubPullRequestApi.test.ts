@@ -141,6 +141,7 @@ const mockedCredential =
   vi.fn<
     (
       host: string,
+      options?: { readonly personal?: boolean },
     ) => Effect.Effect<GitHubRequestPolicy.GitHubHeldCredential, GitHubRequestPolicy.GitHubApiError>
   >(defaultCredential);
 const mockedStackMemberships = vi.fn<(call: ApiCall) => ApiAnswer>(() =>
@@ -151,7 +152,7 @@ const mockApi = Layer.succeed(
   GitHubRest.GitHubRest,
   GitHubRest.GitHubRest.of({
     rest: (input) => mockedExecute({ kind: "rest", ...input }),
-    credential: (host) => mockedCredential(host),
+    credential: (host, options) => mockedCredential(host, options),
     appCredential: () => Effect.succeedNone,
   }),
 );
@@ -931,6 +932,136 @@ it.effect(
           .filter((req) => req.path === "/repos/pingdotgg/t3code/pulls/7")
           .map((req) => req.ifNoneMatch),
       ).toEqual([undefined, 'W/"checks-v1"']);
+    }),
+);
+
+it.effect(
+  "selects repository-covered credentials for revalidated REST reads without double 404 probes",
+  () =>
+    Effect.gen(function* () {
+      const requests: Array<{
+        readonly path: string;
+        readonly authorization: string | undefined;
+        readonly ifNoneMatch: string | undefined;
+      }> = [];
+      const credentials = Layer.succeed(
+        GitHubCredentials.GitHubCredentials,
+        GitHubCredentials.GitHubCredentials.of({
+          get: (host) =>
+            Effect.succeed({
+              host,
+              token: Redacted.make("gh-personal-token"),
+              source: "gh" as const,
+              fingerprint: `${host}:gh-personal-token`,
+            }),
+          saved: () => Effect.succeedNone,
+          fingerprint: (host, token) => Effect.succeed(`${host}:${token}`),
+          invalidate: () => Effect.void,
+        }),
+      );
+      const appSignedIn = Layer.mock(GitHubAppSignIn.GitHubAppSignIn)({
+        enabled: true,
+        token: () => Effect.succeedSome("ghu-app-token"),
+        invalidate: () => Effect.void,
+      });
+      const http = Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make((request) =>
+          Effect.sync(() => {
+            const url = new URL(request.url);
+            const path = url.pathname + url.search;
+            const ifNoneMatch = request.headers["if-none-match"];
+            requests.push({
+              path,
+              authorization: request.headers["authorization"],
+              ifNoneMatch,
+            });
+            if (url.pathname === "/user/installations") {
+              return HttpClientResponse.fromWeb(
+                request,
+                new Response(
+                  encodeJson({
+                    installations: [
+                      {
+                        id: 1,
+                        repository_selection: "all",
+                        account: { login: "pingdotgg" },
+                      },
+                    ],
+                  }),
+                  { status: 200, headers: { "content-type": "application/json" } },
+                ),
+              );
+            }
+            if (url.pathname === "/graphql") {
+              return HttpClientResponse.fromWeb(
+                request,
+                new Response(encodeJson(heads([7])), {
+                  status: 200,
+                  headers: { "content-type": "application/json" },
+                }),
+              );
+            }
+            if (url.pathname === "/repos/pingdotgg/t3code/stacks") {
+              return HttpClientResponse.fromWeb(
+                request,
+                new Response(encodeJson({ message: "Not Found" }), {
+                  status: 404,
+                  headers: { "content-type": "application/json" },
+                }),
+              );
+            }
+            if (ifNoneMatch === 'W/"gh-runs-v1"') {
+              return HttpClientResponse.fromWeb(request, new Response(null, { status: 304 }));
+            }
+            return HttpClientResponse.fromWeb(
+              request,
+              new Response(encodeJson(workflowRuns([13])), {
+                status: 200,
+                headers: { "content-type": "application/json", etag: 'W/"gh-runs-v1"' },
+              }),
+            );
+          }),
+        ),
+      );
+      const cli = yield* GitHubPullRequestApi.make.pipe(
+        Effect.provide(
+          GitHubAppAccess.layer.pipe(
+            Layer.provideMerge(GitHubRest.layer),
+            Layer.provideMerge(Layer.mergeAll(credentials, http, appSignedIn)),
+            Layer.provideMerge(GitHubQuota.layer),
+            Layer.provideMerge(SourceControlRateLimit.layer),
+            Layer.merge(TestSourceControlHost.layer()),
+            Layer.provideMerge(NodeServices.layer),
+          ),
+        ),
+      );
+
+      const first = yield* cli.listWorkflowRunsRequiringApproval(workflowApprovalInput);
+      const second = yield* cli.listWorkflowRunsRequiringApproval(workflowApprovalInput);
+      expect(first.map((run) => run.id)).toEqual([13]);
+      expect(second.map((run) => run.id)).toEqual([13]);
+
+      const runsRequests = requests.filter((req) =>
+        req.path.startsWith("/repos/acme/web/actions/runs?"),
+      );
+      expect(runsRequests).toHaveLength(2);
+      expect(runsRequests.map((req) => req.authorization)).toEqual([
+        "Bearer gh-personal-token",
+        "Bearer gh-personal-token",
+      ]);
+      expect(runsRequests.map((req) => req.ifNoneMatch)).toEqual([undefined, 'W/"gh-runs-v1"']);
+
+      const stack = yield* cli.getPullRequestStack({
+        ...pullRequestInput,
+        repository: "pingdotgg/t3code",
+      });
+      expect(stack).toBeNull();
+      const stackRequests = requests.filter((req) =>
+        req.path.startsWith("/repos/pingdotgg/t3code/stacks?"),
+      );
+      expect(stackRequests).toHaveLength(1);
+      expect(stackRequests[0]?.authorization).toBe("Bearer ghu-app-token");
     }),
 );
 
@@ -2838,6 +2969,46 @@ layer("GitHubPullRequestApi.layer", (it) => {
       expect(restCallsTo("actions/runs?")).toHaveLength(1);
       expect(variablesOf("PullRequestHeads")).toEqual([]);
     }),
+  );
+
+  it.effect(
+    "revalidates action-required workflow runs with If-None-Match and isolates validators by credential",
+    () =>
+      Effect.gen(function* () {
+        let restAttempt = 0;
+        mockedExecute.mockImplementation((call) => {
+          if (call.kind !== "rest") {
+            return Effect.succeed(output(encodeJson(heads([7]))));
+          }
+          restAttempt++;
+          if (restAttempt === 1) {
+            return Effect.succeed(
+              output(encodeJson(workflowRuns([10])), false, false, { etag: 'W/"runs-v1"' }),
+            );
+          }
+          if (restAttempt === 2) {
+            return Effect.succeed(output("", false, false, {}, 304));
+          }
+          return Effect.succeed(output(encodeJson(workflowRuns([11]))));
+        });
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+        const first = yield* cli.listWorkflowRunsRequiringApproval(workflowApprovalInput);
+        const second = yield* cli.listWorkflowRunsRequiringApproval(workflowApprovalInput);
+        mockedCredential.mockImplementationOnce(() =>
+          Effect.succeed({ token: Redacted.make("other"), fingerprint: "github.com:other" }),
+        );
+        const third = yield* cli.listWorkflowRunsRequiringApproval(workflowApprovalInput);
+
+        assert.deepStrictEqual(second, first);
+        expect(first.map((run) => run.id)).toEqual([10]);
+        expect(third.map((run) => run.id)).toEqual([11]);
+        const runsCalls = restCallsTo("actions/runs?");
+        expect(runsCalls).toHaveLength(3);
+        expect(runsCalls[0]).not.toHaveProperty("ifNoneMatch");
+        expect(runsCalls[1]).toMatchObject({ ifNoneMatch: 'W/"runs-v1"' });
+        expect(runsCalls[2]).not.toHaveProperty("ifNoneMatch");
+      }),
   );
 
   it.effect(
