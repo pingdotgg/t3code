@@ -1,3 +1,4 @@
+import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -285,7 +286,10 @@ const layerVcsStatusAndTasks = Layer.mergeAll(
   TaskFolders.layer,
 ).pipe(Layer.provideMerge(layerGitWorkflow));
 
-const layerRuntime = RuntimeLayer.layerProduction.pipe(Layer.provideMerge(layerVcsStatusAndTasks));
+const layerRuntime = RuntimeLayer.layerProduction.pipe(
+  Layer.provide(AcpRegistryRuntimeCoordinator.layer),
+  Layer.provideMerge(layerVcsStatusAndTasks),
+);
 
 const layerPeerCore = Layer.mergeAll(PeerLinks.layer, HandoffGit.layer).pipe(
   Layer.provideMerge(layerRuntime),

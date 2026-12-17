@@ -1,3 +1,4 @@
+import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import { FetchHttpClient } from "effect/http";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -523,6 +524,7 @@ const layerProjectDeletionTest = Layer.mergeAll(
 ).pipe(
   Layer.provideMerge(
     ResourceCleanupService.layer.pipe(
+      Layer.provide(AcpRegistryRuntimeCoordinator.layer),
       Layer.provide(layerScheduledTasksForCleanup),
       Layer.provide(PreviewManager.layer),
       Layer.provide(layerTerminalManagerTest),

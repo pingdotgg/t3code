@@ -1,4 +1,5 @@
 import { ThreadId, type ProjectId, type ProviderInstanceId } from "@t3tools/contracts";
+import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -74,6 +75,7 @@ export const layer = Layer.effect(
     const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     const projects = yield* ProjectService.ProjectService;
     const sql = yield* SqlClient.SqlClient;
+    const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
 
     // An imported or other live thread may still point at the same native session.
     const nativeSessionInUse = (
@@ -98,13 +100,19 @@ export const layer = Layer.effect(
         if (instance === undefined || manager === undefined) return;
         const snapshot = yield* instance.snapshot.getSnapshot;
         if (snapshot.nativeSessions?.canDelete !== true) return;
-        if (yield* nativeSessionInUse(input.threadId, session)) return;
-        const project = yield* projects.getById(input.projectId, { includeDeleted: true });
-        if (Option.isNone(project)) return;
-        yield* manager.deleteSession({
-          cwd: project.value.workspaceRoot,
-          sessionId: session.nativeThreadId,
-        });
+        // Same permit as Native sessions import and delete, so an import cannot claim the session
+        // between the ownership check and session/delete.
+        yield* coordinator.withSessionMutation(
+          Effect.gen(function* () {
+            if (yield* nativeSessionInUse(input.threadId, session)) return;
+            const project = yield* projects.getById(input.projectId, { includeDeleted: true });
+            if (Option.isNone(project)) return;
+            yield* manager.deleteSession({
+              cwd: project.value.workspaceRoot,
+              sessionId: session.nativeThreadId,
+            });
+          }),
+        );
       },
       (effect, input, session) =>
         effect.pipe(

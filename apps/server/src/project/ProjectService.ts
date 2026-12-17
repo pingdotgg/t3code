@@ -836,7 +836,6 @@ export const make = Effect.gen(function* () {
         "runtimeRequests",
         "subagents",
         "providerSessions",
-        "providerThreads",
       ],
       // The plan cancels only active runs' work, so finished runs' history stays unread.
       { recentCommandRuns: { keepRunIds: [] }, runtimeRequestStatuses: ["pending"] },
@@ -852,7 +851,8 @@ export const make = Effect.gen(function* () {
     const now = yield* DateTime.now;
     const plan = yield* planThreadDeletion({
       command,
-      projection,
+      // Project removal promises "Provider sessions are kept", so plan no native session deletes.
+      projection: { ...projection, providerThreads: [] },
       attachmentIds: yield* threadProjections.getThreadAttachmentIds(threadId),
       now,
       idAllocator,
