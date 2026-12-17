@@ -100,7 +100,13 @@ it.effect("lists a server several agents share once, with each file", () =>
     const notes = { command: "notes-mcp", args: [] };
     yield* fs.writeFileString(
       path.join(home, ".claude.json"),
-      JSON.stringify({ mcpServers: { notes, old: { type: "sse", url: "https://old.example" } } }),
+      JSON.stringify({
+        mcpServers: {
+          notes,
+          old: { type: "sse", url: "https://old.example" },
+          live: { type: "ws", url: "wss://live.example" },
+        },
+      }),
     );
     yield* fs.makeDirectory(path.join(home, ".cursor"));
     // Cursor allows comments.
