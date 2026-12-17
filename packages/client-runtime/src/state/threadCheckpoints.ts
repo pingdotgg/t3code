@@ -182,7 +182,7 @@ export function deriveRevertTargets(input: {
 }
 
 export function supportsThreadRollback(
-  projection: OrchestrationV2ThreadProjection,
+  projection: ThreadStructure,
   provider: { readonly supportsConversationRollback?: boolean } | undefined,
 ): boolean {
   if (!provider || provider.supportsConversationRollback === false) return false;
@@ -296,7 +296,7 @@ export async function waitForThreadRollback({
 }
 
 export function deriveMessageRevertTargets(
-  projection: OrchestrationV2ThreadProjection,
+  projection: ThreadStructure,
   { historyComplete = false }: { readonly historyComplete?: boolean } = {},
 ): Map<MessageId, OrchestrationV2Checkpoint> {
   const messagesByRunId = new Map<RunId, Array<{ id: MessageId; inputIntent: string }>>();

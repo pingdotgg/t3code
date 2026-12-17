@@ -50,7 +50,7 @@ import { cn } from "../../lib/cn";
 import { useQuietThreadShell } from "../../state/entities";
 import {
   useAssistantMessageText,
-  useTimelineVisibleTurnItems,
+  useTimelineVisibleTurnItemsWithLiveReasoning,
 } from "../../state/use-thread-detail";
 import { useThreadQueuedCount } from "../threads/ThreadQueueControl";
 import { threadRowStatusLabel } from "../threads/thread-list-items";
@@ -268,7 +268,7 @@ function WorkingBotFab(props: {
   readonly onPress: () => void;
 }) {
   const gt = useGT();
-  const turnItems = useTimelineVisibleTurnItems(props.threadRef);
+  const turnItems = useTimelineVisibleTurnItemsWithLiveReasoning(props.threadRef);
   const tail = turnItems.slice(-BOT_ACTIVITY_TURN_ITEM_TAIL);
   const latestAssistantItemId = findLatestActiveBotAssistantItemId(tail);
   const liveAssistantText = useAssistantMessageText(props.threadRef, latestAssistantItemId);
