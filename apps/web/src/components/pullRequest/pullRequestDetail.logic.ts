@@ -1029,8 +1029,8 @@ const FINDING_BODY_MAX_LENGTH = 1_000;
 function bounded(value: string): string {
   const trimmed = value.trim();
   if (trimmed.length <= FINDING_BODY_MAX_LENGTH) return trimmed;
-  // Cut on a whole grapheme, so a flag or joined emoji at the cut is not left in half.
-  // The cut needs its first excluded code point to avoid splitting a grapheme, not the rest of the body.
+  // Cut on a whole grapheme, so a flag or joined emoji at the cut is not left in half. The check
+  // reads only up to the first excluded code point, so the rest of the body is never expanded.
   const characters: string[] = [];
   let units = 0;
   for (const character of trimmed) {
@@ -1038,8 +1038,7 @@ function bounded(value: string): string {
     units += character.length;
     if (units > FINDING_BODY_MAX_LENGTH - 3) break;
   }
-  let end = characters.length - 1;
-  end = graphemeCutIndex(characters, end);
+  const end = graphemeCutIndex(characters, characters.length - 1);
   return `${trimCutPrefix(characters.slice(0, end).join(""), characters[end] ?? "")}...`;
 }
 
