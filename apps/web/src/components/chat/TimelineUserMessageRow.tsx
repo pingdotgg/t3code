@@ -160,6 +160,8 @@ function LoneMessageImage({
 
 // A scroller's own border-radius does not clip its classic scrollbar; an ancestor's clip does.
 const FOLDED_BODY_CLIP_CLASS_NAME = "overflow-hidden rounded-b-2xl";
+// Half the inset is margin so the scrollbar sits inside the bubble, clear of its rounded corner.
+export const FOLDED_BODY_INSET_CLASS_NAME = "me-1.5 mb-1.5 ps-3 pe-1.5 pb-1.5";
 
 const selectShellTitle = (shell: { readonly title: string } | null) =>
   shell === null ? null : shell.title.trim();
@@ -516,7 +518,10 @@ function AutomationMessageRow({
             <div
               ref={revealRef}
               hidden={!expanded}
-              className={cn("px-3 pb-3", !ctx.findActive && "max-h-96 overflow-auto")}
+              className={cn(
+                FOLDED_BODY_INSET_CLASS_NAME,
+                !ctx.findActive && "max-h-96 overflow-auto",
+              )}
               data-thread-find-text="true"
             >
               <UserMessageBody text={text} skills={ctx.skills} markdownCwd={ctx.markdownCwd} />
@@ -1219,7 +1224,7 @@ function UserTimelineRow({
               hidden={folded && !expanded}
               dir={markdownProseDirection(resolvedContext.text)}
               className={cn(
-                folded && "px-3 pb-3",
+                folded && FOLDED_BODY_INSET_CLASS_NAME,
                 folded && !ctx.findActive && "max-h-96 overflow-auto",
               )}
             >

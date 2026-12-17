@@ -63,7 +63,11 @@ import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { AssistantCitationChip } from "./AssistantCitationChip";
 import { GuestMessageName } from "./guestMessageStyle";
 import { TimelineRowTimestamp } from "./TimelineRowParts";
-import { FoldedMessageHeader, useScheduledTaskTitle } from "./TimelineUserMessageRow";
+import {
+  FOLDED_BODY_INSET_CLASS_NAME,
+  FoldedMessageHeader,
+  useScheduledTaskTitle,
+} from "./TimelineUserMessageRow";
 import { buildExpandedImagePreview, type ExpandedImagePreview } from "./ExpandedImagePreview";
 
 export interface EditQueuedRunRequest {
@@ -673,7 +677,7 @@ function QueuedMessage(props: {
           <div
             className={cn(
               "flex flex-col gap-2",
-              fold !== null && "max-h-96 overflow-auto px-3 pb-2",
+              fold !== null && cn("max-h-96 overflow-auto", FOLDED_BODY_INSET_CLASS_NAME),
             )}
           >
             {props.thumbnails.length > 0 ? (
