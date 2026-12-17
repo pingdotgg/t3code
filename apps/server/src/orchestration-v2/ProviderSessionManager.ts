@@ -385,6 +385,8 @@ interface LiveSessionEntry {
   readonly mcpCredentialIdByThread: ReadonlyMap<ThreadId, string>;
   readonly supportsMultipleProviderThreads: boolean;
   readonly isCurrent: Effect.Effect<boolean>;
+  readonly isRetired: Effect.Effect<boolean>;
+  readonly isSuperseded: Effect.Effect<boolean>;
   readonly viewedIdlePolicy: ProviderAdapter.ViewedIdlePolicy | undefined;
   readonly runtime: ProviderAdapter.ProviderAdapterSessionRuntime;
   readonly exposedRuntime: ProviderAdapter.ProviderAdapterSessionRuntime;
@@ -396,7 +398,6 @@ interface LiveSessionEntry {
   readonly requestIdleRelease: Deferred.Deferred<void> | undefined;
   /** The MCP tools this process was opened with, so a deferred reopen is retried on the next idle open. */
   readonly openedToolsKey: string;
-  readonly superseded: Deferred.Deferred<void> | undefined;
   readonly busyTurns: ReadonlyMap<string, ThreadId | undefined>;
   readonly idleFiber: Fiber.Fiber<unknown, unknown> | null;
   readonly pinnedSinceMs: number | null;
@@ -3693,6 +3694,7 @@ export const layerWithOptions = (
         entry: LiveSessionEntry,
         retired: Effect.Effect<void>,
         sessionClosed: Deferred.Deferred<void>,
+        retiredSignal?: Deferred.Deferred<void>,
       ) {
         const providerSessionId = entry.runtime.providerSessionId;
         const key = sessionKey(providerSessionId);
@@ -3703,15 +3705,20 @@ export const layerWithOptions = (
           Effect.flatMap((isRetired) =>
             !isRetired || shutdownSignal.received
               ? Effect.void
-              : releaseEntry({
-                  providerSessionId,
-                  reason: "manual_shutdown",
-                  detail: `Provider instance ${entry.runtime.instanceId} was reconfigured.`,
-                  // A replacement opened under the same id belongs to the new instance.
-                  keepIf: Ref.get(sessions).pipe(
-                    Effect.map((current) => current.get(key)?.runtime !== entry.runtime),
+              : (retiredSignal ? Deferred.succeed(retiredSignal, undefined) : Effect.void).pipe(
+                  Effect.andThen(
+                    releaseEntry({
+                      providerSessionId,
+                      reason: "manual_shutdown",
+                      detail: `Provider instance ${entry.runtime.instanceId} was reconfigured.`,
+                      // A replacement opened under the same id belongs to the new instance.
+                      keepIf: Ref.get(sessions).pipe(
+                        Effect.map((current) => current.get(key)?.runtime !== entry.runtime),
+                      ),
+                    }),
                   ),
-                }).pipe(logReleaseFailure(providerSessionId)),
+                  logReleaseFailure(providerSessionId),
+                ),
           ),
           Effect.forkIn(layerScope),
         );
@@ -3834,22 +3841,28 @@ export const layerWithOptions = (
               }
               const key = sessionKey(input.providerSessionId);
               let existing = (yield* Ref.get(sessions)).get(key);
-              if (existing?.superseded && (yield* Deferred.isDone(existing.superseded))) {
-                // Pins such as a listening dev server must not keep a new turn on a stale catalog.
-                yield* releaseEntry({
-                  providerSessionId: input.providerSessionId,
-                  reason: "manual_shutdown",
-                  detail: `Provider instance ${existing.runtime.instanceId} was reconfigured.`,
-                  keepIfBusyOtherThan: { providerThreadIds: [], throughRunOrdinal: 0 },
-                });
-                existing = (yield* Ref.get(sessions)).get(key);
-              } else if (existing !== undefined && !(yield* existing.isCurrent)) {
-                yield* releaseEntry({
-                  providerSessionId: input.providerSessionId,
-                  reason: "manual_shutdown",
-                  detail: "The provider configuration changed.",
-                });
-                existing = (yield* Ref.get(sessions)).get(key);
+              if (existing !== undefined) {
+                // Read in monotonic order (current -> superseded -> retired) so a concurrent swap cannot misfire.
+                const current = yield* existing.isCurrent;
+                const superseded = yield* existing.isSuperseded;
+                const retired = yield* existing.isRetired;
+                if (retired || (!superseded && !current)) {
+                  yield* releaseEntry({
+                    providerSessionId: input.providerSessionId,
+                    reason: "manual_shutdown",
+                    detail: "The provider configuration changed.",
+                  });
+                  existing = (yield* Ref.get(sessions)).get(key);
+                } else if (superseded) {
+                  // Pins such as a listening dev server must not keep a new turn on a stale catalog.
+                  yield* releaseEntry({
+                    providerSessionId: input.providerSessionId,
+                    reason: "manual_shutdown",
+                    detail: `Provider instance ${existing.runtime.instanceId} was reconfigured.`,
+                    keepIfBusyOtherThan: { providerThreadIds: [], throughRunOrdinal: 0 },
+                  });
+                  existing = (yield* Ref.get(sessions)).get(key);
+                }
               }
               const target = {
                 providerSessionId: input.providerSessionId,
@@ -3932,12 +3945,20 @@ export const layerWithOptions = (
                 adapter.requiresInstallationWhileRunning || adapter.superseded !== undefined
                   ? yield* Deferred.make<void>()
                   : undefined;
-              const superseded =
-                adapter.superseded === undefined ? undefined : yield* Deferred.make<void>();
-              if (requestIdleRelease && adapter.superseded && superseded) {
+              const supersededSignal =
+                adapter.superseded === undefined || adapter.isSuperseded !== undefined
+                  ? undefined
+                  : yield* Deferred.make<void>();
+              const retiredSignal =
+                adapter.retired === undefined || adapter.isRetired !== undefined
+                  ? undefined
+                  : yield* Deferred.make<void>();
+              if (requestIdleRelease && adapter.superseded) {
                 // A model-list edit lets the running turn finish, then reopens on the new catalog.
                 yield* adapter.superseded.pipe(
-                  Effect.andThen(Deferred.succeed(superseded, undefined)),
+                  Effect.andThen(
+                    supersededSignal ? Deferred.succeed(supersededSignal, undefined) : Effect.void,
+                  ),
                   Effect.andThen(Deferred.succeed(requestIdleRelease, undefined)),
                   Effect.forkIn(sessionScope),
                 );
@@ -4017,6 +4038,16 @@ export const layerWithOptions = (
                     : new Map([[input.threadId, mcpCredentialId]]),
                 supportsMultipleProviderThreads: shared,
                 isCurrent: adapter.isCurrent ?? Effect.succeed(true),
+                isRetired:
+                  adapter.isRetired ??
+                  (retiredSignal === undefined
+                    ? Effect.succeed(false)
+                    : Deferred.isDone(retiredSignal)),
+                isSuperseded:
+                  adapter.isSuperseded ??
+                  (supersededSignal === undefined
+                    ? Effect.succeed(false)
+                    : Deferred.isDone(supersededSignal)),
                 viewedIdlePolicy: shared ? viewedIdlePolicy : undefined,
                 runtime,
                 exposedRuntime,
@@ -4026,7 +4057,6 @@ export const layerWithOptions = (
                 openGeneration: yield* Ref.updateAndGet(openGenerations, (last) => last + 1),
                 requestIdleRelease,
                 openedToolsKey: sessionToolsKey(openedMcpSession),
-                superseded,
                 busyTurns: new Map(),
                 idleFiber: null,
                 pinnedSinceMs: null,
@@ -4084,7 +4114,7 @@ export const layerWithOptions = (
               );
               yield* startEventPump(entry, sessionClosed);
               if (adapter.retired !== undefined) {
-                yield* releaseWhenRetired(entry, adapter.retired, sessionClosed);
+                yield* releaseWhenRetired(entry, adapter.retired, sessionClosed, retiredSignal);
               }
               yield* scheduleIdleRelease(input.providerSessionId);
               return exposedRuntime;

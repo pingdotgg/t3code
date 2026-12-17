@@ -33,6 +33,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 import { HttpServer } from "effect/http";
@@ -63,6 +64,13 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
+import * as ModelManifest from "../provider/ModelManifest.ts";
+import {
+  defaultProviderContinuationIdentity,
+  type AnyProviderDriver,
+  type ProviderInstance,
+} from "@t3tools/provider-core/server/driver";
+import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import { layerRealGit } from "../../testkit/ProviderTurnStartFixtures.ts";
@@ -1298,6 +1306,258 @@ it.effect.each([false, true])(
         ),
       );
     }),
+);
+
+it.effect(
+  "open honors synchronous superseded and retired state before async listener fibers run",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const isSuperseded = yield* Ref.make(false);
+      const isRetired = yield* Ref.make(false);
+      const supersededSignal = yield* Deferred.make<void>();
+      const retiredSignal = yield* Deferred.make<void>();
+      const current = yield* Ref.make<ProviderAdapter.ProviderAdapter["Service"] | undefined>(
+        undefined,
+      );
+      const replacement = yield* makeProviderAdapter(state).pipe(
+        Effect.provide(McpProviderSessions.layer),
+      );
+      const registryLayer = Layer.effect(
+        ProviderAdapterRegistry.ProviderAdapterRegistryV2,
+        Effect.gen(function* () {
+          const base = yield* makeProviderAdapter(state);
+          const first: ProviderAdapter.ProviderAdapter["Service"] = {
+            ...base,
+            superseded: Deferred.await(supersededSignal),
+            isSuperseded: Ref.get(isSuperseded),
+            retired: Deferred.await(retiredSignal),
+            isRetired: Ref.get(isRetired),
+          };
+          yield* Ref.set(current, first);
+          return ProviderAdapterRegistry.ProviderAdapterRegistryV2.of({
+            get: (instanceId) =>
+              Ref.get(current).pipe(
+                Effect.flatMap((adapter) =>
+                  adapter === undefined
+                    ? Effect.fail(
+                        new ProviderAdapterRegistry.ProviderAdapterRegistryLookupError({
+                          instanceId,
+                        }),
+                      )
+                    : Effect.succeed({
+                        ...adapter,
+                        isCurrent: Ref.get(current).pipe(
+                          Effect.map((latest) => latest === adapter),
+                        ),
+                      }),
+                ),
+              ),
+            list: () => Effect.succeed([modelSelection.instanceId]),
+          });
+        }),
+      ).pipe(Layer.provide(McpProviderSessions.layer));
+
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadA = ThreadId.make("thread-shared-race-a");
+        const threadB = ThreadId.make("thread-shared-race-b");
+        const providerSessionId = idAllocator.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        });
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: threadA, now }),
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: threadB, now }),
+          ],
+        });
+        const inputA = { threadId: threadA, providerSessionId, modelSelection, runtimePolicy };
+        const inputB = { threadId: threadB, providerSessionId, modelSelection, runtimePolicy };
+        const runtime = yield* manager.open(inputA);
+        const providerThreadA = makeProviderThread({
+          idAllocator,
+          threadId: threadA,
+          providerSessionId,
+          now,
+        });
+        yield* runtime.resumeThread({ providerThread: providerThreadA });
+
+        yield* manager.holdForTurnStart(
+          { providerSessionId, providerThreadId: providerThreadA.id, runOrdinal: 1 },
+          Effect.gen(function* () {
+            // Catalog-only swap: registry swapped and marked superseded, but the background
+            // superseded listener fiber has not run yet.
+            yield* Ref.set(isSuperseded, true);
+            yield* Ref.set(current, replacement);
+            const duringCatalogDrain = yield* manager.open(inputB);
+            assert.strictEqual(duringCatalogDrain, runtime);
+            assert.equal((yield* Ref.get(state)).closeCount, 0);
+
+            // Background superseded listener finishes, then a non-catalog change retires the
+            // draining adapter before releaseWhenRetired runs.
+            yield* Deferred.succeed(supersededSignal, undefined);
+            yield* Effect.yieldNow;
+            yield* Ref.set(isRetired, true);
+            const afterRetire = yield* manager.open(inputB);
+            assert.notStrictEqual(afterRetire, runtime);
+            assert.equal((yield* Ref.get(state)).closeCount, 1);
+          }),
+        );
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 60_000,
+            registryLayer,
+          }),
+        ),
+      );
+    }),
+);
+
+it.effect("shared busy session survives catalog edit and drops immediately once retired", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const testSnapshot: ProviderInstance["snapshot"] = {
+      resolveMaintenance: () => Effect.die("unused"),
+      getSnapshot: Effect.succeed({
+        provider: CODEX_DRIVER,
+        driver: CODEX_DRIVER,
+        instanceId: modelSelection.instanceId,
+        enabled: true,
+        installed: true,
+        version: null,
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt: "2026-12-17T00:00:00.000Z",
+        models: [],
+        slashCommands: [],
+        skills: [],
+      }),
+      refresh: Effect.die("unused"),
+      streamChanges: Stream.empty,
+      applyUsageLimits: () => Effect.void,
+    };
+    const driver: AnyProviderDriver<McpProviderSessions.McpProviderSessions> = {
+      driverKind: CODEX_DRIVER,
+      metadata: { displayName: "Codex" },
+      configSchema: Schema.Unknown,
+      defaultConfig: () => ({}),
+      create: (createInput) =>
+        Effect.gen(function* () {
+          const adapter = yield* makeProviderAdapter(state);
+          return {
+            instanceId: createInput.instanceId,
+            driverKind: CODEX_DRIVER,
+            continuationIdentity: defaultProviderContinuationIdentity({
+              driverKind: CODEX_DRIVER,
+              instanceId: createInput.instanceId,
+            }),
+            displayName: createInput.displayName,
+            enabled: createInput.enabled,
+            snapshot: testSnapshot,
+            orchestrationAdapter: { ...adapter, checksVersionAtHandshake: true },
+            textGeneration: {} as ProviderInstance["textGeneration"],
+          };
+        }),
+    };
+    const baseEntry = {
+      driver: CODEX_DRIVER,
+      enabled: true,
+      config: { customModels: ["old"] },
+    };
+    const mcpSessions = yield* McpProviderSessions.McpProviderSessions.pipe(
+      Effect.provide(McpProviderSessions.layer),
+    );
+    const secretResolver = SecretResolver.SecretResolver.of({
+      label: (provider) => Effect.succeed(provider),
+      read: () => Effect.succeed([]),
+      invalidate: () => Effect.void,
+    });
+    const withDriverEnv = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      effect.pipe(
+        Effect.provideService(McpProviderSessions.McpProviderSessions, mcpSessions),
+        Effect.provideService(SecretResolver.SecretResolver, secretResolver),
+      );
+    const { registry, mutator } = yield* ProviderInstanceRegistry.makeProviderInstanceRegistry({
+      drivers: [driver],
+      configMap: { [modelSelection.instanceId]: baseEntry },
+    }).pipe(withDriverEnv);
+    const registryLayer = ProviderAdapterRegistry.layerFromProviderInstanceRegistry.pipe(
+      Layer.provide(Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, registry)),
+      Layer.provide(ModelManifest.layerTest),
+    );
+
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const now = yield* DateTime.now;
+      const threadA = ThreadId.make("thread-shared-superseded-a");
+      const threadB = ThreadId.make("thread-shared-superseded-b");
+      const providerSessionId = idAllocator.derive.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+      });
+      yield* eventSink.write({
+        events: [
+          yield* makeThreadCreatedEvent({ idAllocator, threadId: threadA, now }),
+          yield* makeThreadCreatedEvent({ idAllocator, threadId: threadB, now }),
+        ],
+      });
+      const inputA = { threadId: threadA, providerSessionId, modelSelection, runtimePolicy };
+      const inputB = { threadId: threadB, providerSessionId, modelSelection, runtimePolicy };
+      const runtime = yield* manager.open(inputA);
+      const providerThreadA = makeProviderThread({
+        idAllocator,
+        threadId: threadA,
+        providerSessionId,
+        now,
+      });
+      yield* runtime.resumeThread({ providerThread: providerThreadA });
+
+      yield* manager.holdForTurnStart(
+        { providerSessionId, providerThreadId: providerThreadA.id, runOrdinal: 1 },
+        Effect.gen(function* () {
+          // Scenario A: catalog-only edit must not let an immediate open kill the busy session
+          // before background superseded listeners run.
+          yield* mutator
+            .reconcile({
+              [modelSelection.instanceId]: { ...baseEntry, config: { customModels: ["new"] } },
+            })
+            .pipe(withDriverEnv);
+          const duringCatalogDrain = yield* manager.open(inputB);
+          assert.strictEqual(duringCatalogDrain, runtime);
+          assert.equal((yield* Ref.get(state)).closeCount, 0);
+
+          // Let background superseded listener settle, then retire via runtime config change
+          // and immediately open before releaseWhenRetired runs.
+          yield* Effect.yieldNow;
+          yield* mutator
+            .reconcile({
+              [modelSelection.instanceId]: {
+                ...baseEntry,
+                config: { customModels: ["new"], binaryPath: "/custom/codex" },
+              },
+            })
+            .pipe(withDriverEnv);
+          const afterRetire = yield* manager.open(inputB);
+          assert.notStrictEqual(afterRetire, runtime);
+          assert.equal((yield* Ref.get(state)).closeCount, 1);
+        }),
+      );
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          idleTimeoutMs: 60_000,
+          registryLayer,
+        }),
+      ),
+    );
+  }),
 );
 
 it.effect("ProviderSessionManagerV2 opens a duplicate session only once", () =>

@@ -60,7 +60,8 @@ interface LiveEntry {
   readonly scope: Scope.Closeable;
   readonly entry: ProviderInstanceConfig;
   readonly secrets: InstanceSecrets;
-  readonly drain: (onClosed: () => void) => Effect.Effect<boolean>;
+  readonly drainUnsafe: (onClosed: () => void) => boolean;
+  readonly retireUnsafe: () => void;
   readonly setPresentation: (entry: ProviderInstanceConfig) => void;
 }
 
@@ -444,6 +445,9 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
   yield* Scope.addFinalizer(childScope, Deferred.done(retired, Exit.void));
   const created = createResult.success;
   const superseded = yield* Deferred.make<void>();
+  const retireUnsafe = () => {
+    Deferred.doneUnsafe(retired, Exit.void);
+  };
   let sessions = 0;
   let onDrained: (() => void) | undefined;
   const lease = Effect.acquireRelease(
@@ -458,6 +462,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
         sessions--;
         if (sessions !== 0 || !onDrained) return Effect.void;
         onDrained();
+        retireUnsafe();
         return Scope.close(childScope, Exit.void);
       }),
   );
@@ -467,7 +472,9 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
       orchestrationAdapter: {
         ...created.orchestrationAdapter,
         retired: Deferred.await(retired),
+        isRetired: Deferred.isDone(retired),
         superseded: Deferred.await(superseded),
+        isSuperseded: Deferred.isDone(superseded),
         openSession: Effect.fn("ProviderInstanceRegistry.openSession")(function* (
           input: Parameters<typeof created.orchestrationAdapter.openSession>[0],
         ) {
@@ -497,11 +504,12 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
       entry,
       secrets,
       setPresentation: setLiveEntry,
-      drain: (onClosed) =>
-        Effect.suspend(() => {
-          onDrained = onClosed;
-          return Deferred.succeed(superseded, undefined).pipe(Effect.as(sessions !== 0));
-        }),
+      drainUnsafe: (onClosed) => {
+        onDrained = onClosed;
+        Deferred.doneUnsafe(superseded, Exit.void);
+        return sessions !== 0;
+      },
+      retireUnsafe,
     },
   };
 });
@@ -530,12 +538,17 @@ const makeReconcile = <R>(input: {
       );
 
       // A failed replacement has no current entry. Compare each lease against its own config.
+      const closingDraining: Array<Scope.Closeable> = [];
       for (const live of draining) {
         const id = live.instance.instanceId;
         const next = configMap[id];
         if (next && !rebuild.has(id) && catalogOnly(live.entry, next)) continue;
         draining.delete(live);
-        yield* Scope.close(live.scope, Exit.void);
+        live.retireUnsafe();
+        closingDraining.push(live.scope);
+      }
+      for (const scope of closingDraining) {
+        yield* Scope.close(scope, Exit.void);
       }
 
       // New sessions see the replacement while open sessions finish on the old catalog.
@@ -561,9 +574,14 @@ const makeReconcile = <R>(input: {
       // Keep the published catalog available until its replacement is ready.
       const retiredIds = [...removedIds, ...replacedIds].filter((id) => !catalogChanges.has(id));
       if (retiredIds.length > 0) {
-        const remaining = new Map(previousEntries);
-        for (const id of retiredIds) remaining.delete(id);
-        yield* Ref.set(state.entries, remaining);
+        yield* Ref.update(state.entries, (current) => {
+          const remaining = new Map(current);
+          for (const id of retiredIds) {
+            remaining.get(id)?.retireUnsafe();
+            remaining.delete(id);
+          }
+          return remaining;
+        });
       }
       for (const id of retiredIds) {
         const live = previousEntries.get(id);
@@ -686,21 +704,27 @@ const makeReconcile = <R>(input: {
         [...previousUnavailable].some(([id]) => !builtUnavailable.has(id));
 
       yield* Effect.gen(function* () {
-        yield* Ref.set(state.entries, builtEntries);
-        // Stop admission on every old adapter before waiting for any driver's finalizers.
-        const closing: Array<Scope.Closeable> = [];
-        for (const live of catalogChanges.values()) {
-          if (yield* live.drain(() => draining.delete(live))) draining.add(live);
-          else closing.push(live.scope);
-        }
-        // A secret can rotate behind the same reference even if driver creation fails.
-        for (const live of draining) {
-          const id = live.instance.instanceId;
-          const secrets = builtEntries.get(id)?.secrets ?? failedSecrets.get(id);
-          if (!secrets || Equal.equals(live.secrets, secrets)) continue;
-          draining.delete(live);
-          closing.push(live.scope);
-        }
+        // Publish entries and adapter drain/retire flags atomically so open() sees a consistent state.
+        const closing = yield* Ref.modify(state.entries, () => {
+          const toClose: Array<Scope.Closeable> = [];
+          for (const live of catalogChanges.values()) {
+            if (live.drainUnsafe(() => draining.delete(live))) draining.add(live);
+            else {
+              live.retireUnsafe();
+              toClose.push(live.scope);
+            }
+          }
+          // A secret can rotate behind the same reference even if driver creation fails.
+          for (const live of draining) {
+            const id = live.instance.instanceId;
+            const secrets = builtEntries.get(id)?.secrets ?? failedSecrets.get(id);
+            if (!secrets || Equal.equals(live.secrets, secrets)) continue;
+            draining.delete(live);
+            live.retireUnsafe();
+            toClose.push(live.scope);
+          }
+          return [toClose, builtEntries] as const;
+        });
         for (const scope of closing) yield* Scope.close(scope, Exit.void);
       }).pipe(Effect.uninterruptible);
       yield* Ref.set(state.unavailable, builtUnavailable);

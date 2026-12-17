@@ -393,11 +393,16 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         failCreate = true;
         yield* mutator.reconcile({ [instanceId]: next });
         expect(yield* registry.getInstance(instanceId)).toBeUndefined();
-        if (rotate) return yield* Fiber.join(ended);
+        if (rotate) {
+          expect(yield* first.isRetired!).toBe(true);
+          return yield* Fiber.join(ended);
+        }
         failCreate = false;
       }
       yield* mutator.reconcile({ [instanceId]: next });
       expect((yield* registry.getInstance(instanceId))!.orchestrationAdapter).not.toBe(first);
+      expect(yield* first.isSuperseded!).toBe(true);
+      expect(yield* first.isRetired!).toBe(false);
       yield* first.superseded!;
       yield* Fiber.interrupt(a);
       expect(ended.pollUnsafe()).toBeUndefined();
@@ -409,6 +414,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       else if (reason === "access change") {
         yield* mutator.reconcile({ [instanceId]: { ...next, usageAccess: "allowed" } });
       } else yield* Fiber.interrupt(b);
+      expect(yield* first.isRetired!).toBe(true);
       yield* Fiber.join(ended);
     }).pipe(Effect.provide(layerTest)),
   );
