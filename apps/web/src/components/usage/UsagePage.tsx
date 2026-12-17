@@ -381,7 +381,8 @@ export function UsagePage() {
       nextWindow.sinceDay !== window.sinceDay ||
       nextWindow.untilDay !== window.untilDay ||
       nextWindow.sinceTime !== window.sinceTime ||
-      nextWindow.untilTime !== window.untilTime
+      nextWindow.untilTime !== window.untilTime ||
+      nextWindow.timeZone !== window.timeZone
     ) {
       setWindowSelection({
         days: windowDays,
