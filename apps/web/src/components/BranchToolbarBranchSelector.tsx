@@ -805,7 +805,10 @@ export function BranchToolbarBranchSelector({
   });
   const branchPr = useBranchPullRequestLinkedElsewhere(
     environmentId,
-    serverThread ?? null,
+    serverThread ??
+      (draftThread
+        ? { projectId: draftThread.projectId, worktreePath: activeWorktreePath, pullRequests: [] }
+        : null),
     detectedBranchPr,
   )
     ? null
