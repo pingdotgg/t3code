@@ -17,6 +17,7 @@ const graphifyReturning = (context: string | null) => {
   const service: GraphifyContext.GraphifyContext["Service"] = {
     query: () => Effect.die("unused"),
     lastInjection: () => Effect.succeed(null),
+    isSlow: () => Effect.succeed(false),
     turnContext: ({ query }) => {
       queries.push(query);
       return Effect.succeed(context);

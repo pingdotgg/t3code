@@ -16,6 +16,9 @@ import * as ProjectService from "./ProjectService.ts";
 
 const GRAPHIFY_TIMEOUT = "30 seconds";
 const GRAPHIFY_TURN_TIMEOUT = "5 seconds";
+const GRAPHIFY_TURN_RUNNER_TIMEOUT = "10 seconds";
+const GRAPHIFY_SLOW_BACKOFF_MS = 10 * 60 * 1000;
+const GRAPHIFY_TURN_MAX_QUERY_CHARS = 1500;
 const GRAPHIFY_MAX_OUTPUT_BYTES = 16 * 1024;
 const GRAPHIFY_TURN_MAX_CHARS = 4 * 1024;
 
@@ -45,6 +48,7 @@ export class GraphifyContext extends Context.Service<
       readonly query: string;
     }) => Effect.Effect<string | null>;
     readonly lastInjection: (threadId: ThreadId) => Effect.Effect<GraphifyInjection | null>;
+    readonly isSlow: (projectId: ProjectId) => Effect.Effect<boolean>;
   }
 >()("t3/project/GraphifyContext") {}
 
@@ -61,6 +65,15 @@ const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const injections = yield* Ref.make(new Map<ThreadId, GraphifyInjection | null>());
+  const slowUntil = yield* Ref.make(new Map<ProjectId, number>());
+  const nowMillis = Effect.map(DateTime.now, DateTime.toEpochMillis);
+
+  const isSlow: GraphifyContext["Service"]["isSlow"] = Effect.fn("GraphifyContext.isSlow")(
+    function* (projectId) {
+      const until = (yield* Ref.get(slowUntil)).get(projectId);
+      return until !== undefined && (yield* nowMillis) < until;
+    },
+  );
 
   const query: GraphifyContext["Service"]["query"] = Effect.fn("GraphifyContext.query")(
     function* (input) {
@@ -101,10 +114,21 @@ const make = Effect.gen(function* () {
   const lookup = (input: Parameters<GraphifyContext["Service"]["turnContext"]>[0]) =>
     query({
       projectId: input.projectId,
-      query: input.query,
-      timeout: GRAPHIFY_TURN_TIMEOUT,
+      query: input.query.replace(/[\r\n]+/g, " ").slice(0, GRAPHIFY_TURN_MAX_QUERY_CHARS),
+      timeout: GRAPHIFY_TURN_RUNNER_TIMEOUT,
     }).pipe(
       Effect.timeoutOption(GRAPHIFY_TURN_TIMEOUT),
+      Effect.tap((result) =>
+        Option.isNone(result)
+          ? nowMillis.pipe(
+              Effect.flatMap((now) =>
+                Ref.update(slowUntil, (map) =>
+                  new Map(map).set(input.projectId, now + GRAPHIFY_SLOW_BACKOFF_MS),
+                ),
+              ),
+            )
+          : Effect.void,
+      ),
       Effect.map((result) =>
         Option.isSome(result) && result.value.status === "ok" && result.value.output !== ""
           ? formatGraphContext(
@@ -119,7 +143,7 @@ const make = Effect.gen(function* () {
   const turnContext: GraphifyContext["Service"]["turnContext"] = Effect.fn(
     "GraphifyContext.turnContext",
   )(function* (input) {
-    const context = yield* lookup(input);
+    const context = (yield* isSlow(input.projectId)) ? null : yield* lookup(input);
     const at = DateTime.formatIso(yield* DateTime.now);
     yield* Ref.update(injections, (map) =>
       new Map(map).set(
@@ -133,7 +157,7 @@ const make = Effect.gen(function* () {
   const lastInjection: GraphifyContext["Service"]["lastInjection"] = (threadId) =>
     Ref.get(injections).pipe(Effect.map((map) => map.get(threadId) ?? null));
 
-  return GraphifyContext.of({ query, turnContext, lastInjection });
+  return GraphifyContext.of({ query, turnContext, lastInjection, isSlow });
 });
 
 export const layerWithoutRunner = Layer.effect(GraphifyContext, make);
