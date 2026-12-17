@@ -104,13 +104,14 @@ export function isWslSettingsRowVisible(input: {
 
 /**
  * Once client/server versions match, this passive Version label follows the sidebar update action,
- * including retryable failures. Rechecks retain downloaded-update labels; `state` is null outside desktop.
+ * including retryable failures. Rechecks retain downloaded-update labels. `state` is null outside
+ * desktop, where no update check runs, so there is no status to show.
  */
 export function resolveLocalVersionStatusLabel(
   state: DesktopUpdateState | null,
   resolve: MessageResolver = mSource,
-): string {
-  if (!state) return resolve(msg("Up to date"));
+): string | null {
+  if (!state) return null;
   if (state.status === "downloading") {
     return state.availableVersion
       ? resolve(msg`Downloading update ${{ version: state.availableVersion }}`)
