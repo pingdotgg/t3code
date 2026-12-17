@@ -284,6 +284,8 @@ export function useThreadActionMenu(input: {
           return;
         }
         case "new-session-here": {
+          // A pop-out window opens it as another pane of its own.
+          if (splitPane?.onAddPane) return splitPane.onAddPane();
           const result = await settlePromise(() =>
             handleNewThread(scopeProjectRef(threadRef.environmentId, thread.projectId)),
           );

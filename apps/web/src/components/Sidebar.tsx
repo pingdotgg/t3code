@@ -219,7 +219,12 @@ import {
   isThreadTriageAction,
   threadActionRequiresOperate,
 } from "./threadActionMenu.logic";
-import { closeThreadPopout, isThreadPoppedOut, threadPopoutsSupported } from "../threadPopoutStore";
+import {
+  closeThreadPopout,
+  isThreadPoppedOut,
+  type ScreenPoint,
+  threadPopoutsSupported,
+} from "../threadPopoutStore";
 import { popOutThread } from "../threadPopoutActions";
 import {
   applySidebarThreadDrop,
@@ -3793,13 +3798,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
 
   const splitDropWorktree = useClientSettings((s) => s.splitDropWorktree);
-  const createSplitNewThread = async (template?: SessionTemplate) => {
-    let created: { draftId: DraftId } | null = null;
+  const createSplitNewThread = async (
+    template?: SessionTemplate,
+    keepRoute = false,
+  ): Promise<{ draftId: DraftId; threadId: ThreadId } | null> => {
+    let created: { draftId: DraftId; threadId: ThreadId } | null = null;
     const startTemplate = withSessionTemplate(handleNewThread, template);
     const record: typeof handleNewThread = async (projectRef, options) => {
       const result = await startTemplate(projectRef, {
         ...options,
         fresh: true,
+        keepRoute,
         ...(splitDropWorktree && !template ? { envMode: "worktree" as const } : {}),
       });
       created = result;
@@ -3833,6 +3842,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const newSessionSplitDrag = useSplitNewDrag({
     onNew: () => createSplitNewThread(),
     navigate: navigateSplitTarget,
+    ...(threadPopoutsSupported
+      ? {
+          onNewWindow: (at: ScreenPoint) =>
+            void createSplitNewThread(undefined, true).then((created) => {
+              const session = created
+                ? useComposerDraftStore.getState().getDraftSession(created.draftId)
+                : null;
+              if (!created || !session) {
+                toastManager.add({
+                  type: "error",
+                  title: messages(msg("Could not open the new session in a window")),
+                });
+                return;
+              }
+              popOutThread(scopeThreadRef(session.environmentId, created.threadId), messages, at);
+            }),
+        }
+      : {}),
   });
 
   const newThreadShortcutLabel =
