@@ -1,13 +1,18 @@
 import { useGT } from "gt-react-native";
+import { useWindowDimensions } from "react-native";
 
-import { AppBar, type AppBarMenu } from "../../components/ui/AppBar";
-import { SheetHeader } from "../../components/ui/SheetHeader";
-import type { SideChatsControl } from "./sideChatsControl";
+import { AppBar, type AppBarMenu, type AppBarMenuItem } from "../../components/ui/AppBar";
+import {
+  useAdaptiveWorkspaceLayout,
+  useWorkspacePaneState,
+} from "../layout/AdaptiveWorkspaceLayout";
+import {
+  buildThreadInspectorAppBarProps,
+  type SideChatsControl,
+  type ThreadInspectorPresentation,
+} from "./sideChatsControl";
 
-/** A thread shown outside its route: in the inspector pane, or presented full screen with a close. */
-export type ThreadInspectorPresentation =
-  | { readonly onMaximize: () => void; readonly onBack?: () => void }
-  | { readonly onClose: () => void };
+export type { ThreadInspectorPresentation };
 
 export function ThreadInspectorHeader(
   props: ThreadInspectorPresentation & {
@@ -15,41 +20,36 @@ export function ThreadInspectorHeader(
     readonly subtitle?: string;
     readonly activityMenu?: AppBarMenu | null;
     readonly sideChatsControl?: SideChatsControl | null;
+    readonly titleMenuItems?: ReadonlyArray<AppBarMenuItem>;
   },
 ) {
   const gt = useGT();
-  const sideChatsActions =
-    props.sideChatsControl?.kind === "action" ? [props.sideChatsControl.action] : [];
-  const menus = [
-    ...(props.sideChatsControl?.kind === "menu" ? [props.sideChatsControl.menu] : []),
-    ...(props.activityMenu ? [props.activityMenu] : []),
-  ];
-  if ("onMaximize" in props) {
-    return (
-      <AppBar
-        title={props.title}
-        subtitle={props.subtitle}
-        onBack={props.onBack}
-        menus={menus}
-        actions={[
-          ...sideChatsActions,
-          {
-            accessibilityLabel: gt`Maximize thread`,
-            icon: "arrow.up.left.and.arrow.down.right",
-            onPress: props.onMaximize,
-          },
-        ]}
-      />
-    );
-  }
+  const { width: windowWidth } = useWindowDimensions();
+  const { nativeInspectorWidth } = useAdaptiveWorkspaceLayout();
+  const { panes } = useWorkspacePaneState();
+  const presentation: ThreadInspectorPresentation =
+    "onMaximize" in props
+      ? { onMaximize: props.onMaximize, onBack: props.onBack }
+      : { onClose: props.onClose };
+  const paneWidth =
+    "onMaximize" in presentation
+      ? (panes.auxiliaryPaneWidth ??
+        (nativeInspectorWidth > 0 ? nativeInspectorWidth : windowWidth))
+      : windowWidth;
+
   return (
-    <SheetHeader
-      title={props.title}
-      subtitle={props.subtitle}
-      onClose={props.onClose}
-      actions={sideChatsActions}
-      menus={menus}
-      accessibilityLabel={gt`Close thread`}
+    <AppBar
+      {...buildThreadInspectorAppBarProps({
+        presentation,
+        title: props.title,
+        subtitle: props.subtitle,
+        activityMenu: props.activityMenu,
+        sideChatsControl: props.sideChatsControl,
+        titleMenuItems: props.titleMenuItems,
+        paneWidth,
+        maximizeLabel: gt`Maximize thread`,
+        closeLabel: gt`Close thread`,
+      })}
     />
   );
 }

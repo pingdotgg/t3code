@@ -39,7 +39,11 @@ import {
   useThreadGitMenuDefinition,
   type ThreadGitControlsProps,
 } from "./ThreadGitControls";
-import type { SideChatsControl } from "./sideChatsControl";
+import {
+  buildSideChatTitleMenuItems,
+  shouldShowListedThreadTitleMenu,
+  type SideChatsControl,
+} from "./sideChatsControl";
 
 export function ThreadHeader(props: {
   readonly thread?: EnvironmentThreadShell;
@@ -65,8 +69,16 @@ export function ThreadHeader(props: {
   const terminalMenu = threadTerminalMenu(props.gitControls, m);
   const environmentId = EnvironmentId.make(String(props.gitControls.environmentId));
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const denied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
-  const thread = !denied && serverConfig ? props.thread : undefined;
+  const sideChat = props.thread?.lineage.sideChat === true ? props.thread : undefined;
+  const thread = shouldShowListedThreadTitleMenu({
+    thread: props.thread,
+    denied,
+    hasServerConfig: serverConfig !== null,
+  })
+    ? props.thread
+    : undefined;
   const triage = useThreadListActions();
   const [customFor, setCustomFor] = useState<string | null>(null);
   const listNow = useThreadListNow(thread ? [thread] : []);
@@ -75,7 +87,16 @@ export function ThreadHeader(props: {
   const menu = thread && threadTitleActions(thread, now);
   const snoozeKey = thread && menu?.snooze ? `${environmentId}:${thread.id}` : null;
   if (customFor !== null && customFor !== snoozeKey) setCustomFor(null);
-  const titleMenu: AppBarMenuItem[] = [];
+  const titleMenu: AppBarMenuItem[] = sideChat
+    ? [
+        ...buildSideChatTitleMenuItems({
+          thread: sideChat,
+          canOperate,
+          onDelete: () => triage.confirmDeleteThread(sideChat),
+          resolve: m,
+        }),
+      ]
+    : [];
   if (thread && menu && serverConfig) {
     const pin = menu.pin;
     titleMenu.push({
@@ -125,7 +146,6 @@ export function ThreadHeader(props: {
           : { title: gt({ context: "verb, thread action" })`Settle`, icon: "checkmark" };
     titleMenu.push({ id, ...action, onPress: () => void triage[id](thread) });
   }
-  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
   const actions: AppBarAction[] = [];

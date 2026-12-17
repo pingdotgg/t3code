@@ -1,6 +1,12 @@
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { reopenedThreadOutcome, threadRouteIsHydrating } from "./thread-route-hydration";
+import {
+  deletedSideChatRouteOutcome,
+  reopenedThreadOutcome,
+  shouldClearPreviewedSideChat,
+  threadRouteIsHydrating,
+} from "./thread-route-hydration";
 
 const settled = {
   isLoadingConnections: false,
@@ -129,5 +135,256 @@ describe("reopenedThreadOutcome", () => {
     }
     expect(reopenedThreadOutcome({ ...cached, detailHasError: true })).toBe("close");
     expect(reopenedThreadOutcome({ ...cached, environmentRegistered: false })).toBe("close");
+  });
+});
+
+describe("deletedSideChatRouteOutcome", () => {
+  const envId = EnvironmentId.make("env-1");
+  const parentId = ThreadId.make("parent-1");
+  const sideChatId = ThreadId.make("side-chat-1");
+
+  it("pops a pushed side chat when its parent thread is directly below, else replaces with parent", () => {
+    const parentRoute = {
+      name: "Thread",
+      params: { environmentId: String(envId), threadId: String(parentId) },
+    };
+    const sideChatRoute = {
+      name: "Thread",
+      params: { environmentId: String(envId), threadId: String(sideChatId) },
+    };
+
+    expect(
+      deletedSideChatRouteOutcome({
+        isSideChat: true,
+        detailStatus: "deleted",
+        presentation: "pushed",
+        environmentId: envId,
+        parentThreadId: parentId,
+        canGoBack: true,
+        routes: [{ name: "Home" }, parentRoute, sideChatRoute],
+        index: 2,
+      }),
+    ).toEqual({ kind: "pop" });
+
+    // Even when a file screen is above the side chat, resolving against the side chat's own stack index still detects the parent below it.
+    expect(
+      deletedSideChatRouteOutcome({
+        isSideChat: true,
+        detailStatus: "deleted",
+        presentation: "pushed",
+        environmentId: envId,
+        parentThreadId: parentId,
+        canGoBack: true,
+        routes: [{ name: "Home" }, parentRoute, sideChatRoute, { name: "ThreadFile" }],
+        index: 2,
+      }),
+    ).toEqual({ kind: "pop" });
+
+    // Cold deep-link with no parent below replaces with the captured parent thread.
+    expect(
+      deletedSideChatRouteOutcome({
+        isSideChat: true,
+        detailStatus: "deleted",
+        presentation: "pushed",
+        environmentId: envId,
+        parentThreadId: parentId,
+        canGoBack: false,
+        routes: [sideChatRoute],
+        index: 0,
+      }),
+    ).toEqual({
+      kind: "replace-parent",
+      parent: { environmentId: envId, threadId: parentId },
+    });
+
+    // Deep-link stacked over Home or a draft route still returns to the captured parent thread.
+    expect(
+      deletedSideChatRouteOutcome({
+        isSideChat: true,
+        detailStatus: "deleted",
+        presentation: "pushed",
+        environmentId: envId,
+        parentThreadId: parentId,
+        canGoBack: true,
+        routes: [{ name: "Home" }, sideChatRoute],
+        index: 1,
+      }),
+    ).toEqual({
+      kind: "replace-parent",
+      parent: { environmentId: envId, threadId: parentId },
+    });
+    expect(
+      deletedSideChatRouteOutcome({
+        isSideChat: true,
+        detailStatus: "deleted",
+        presentation: "pushed",
+        environmentId: envId,
+        parentThreadId: parentId,
+        canGoBack: true,
+        routes: [
+          { name: "Home" },
+          {
+            name: "Thread",
+            params: {
+              environmentId: String(envId),
+              threadId: String(parentId),
+              draft: { requestId: "draft-1" },
+            },
+          },
+          sideChatRoute,
+        ],
+        index: 2,
+      }),
+    ).toEqual({
+      kind: "replace-parent",
+      parent: { environmentId: envId, threadId: parentId },
+    });
+  });
+
+  it("hides a docked inspector side chat and dismisses a maximized side chat on deletion", () => {
+    expect(
+      deletedSideChatRouteOutcome({
+        isSideChat: true,
+        detailStatus: "deleted",
+        presentation: "docked",
+        environmentId: envId,
+        parentThreadId: parentId,
+        canGoBack: false,
+      }),
+    ).toEqual({ kind: "hide-docked" });
+
+    expect(
+      deletedSideChatRouteOutcome({
+        isSideChat: true,
+        detailStatus: "deleted",
+        presentation: "maximized",
+        environmentId: envId,
+        parentThreadId: parentId,
+        canGoBack: true,
+      }),
+    ).toEqual({ kind: "dismiss" });
+  });
+
+  it("leaves the side chat open when not deleted and leaves regular threads untouched", () => {
+    for (const presentation of ["pushed", "docked", "maximized"] as const) {
+      for (const detailStatus of ["live", "cached", "synchronizing", "empty"] as const) {
+        expect(
+          deletedSideChatRouteOutcome({
+            isSideChat: true,
+            detailStatus,
+            presentation,
+            environmentId: envId,
+            parentThreadId: parentId,
+            canGoBack: true,
+          }),
+        ).toEqual({ kind: "none" });
+      }
+      expect(
+        deletedSideChatRouteOutcome({
+          isSideChat: false,
+          detailStatus: "deleted",
+          presentation,
+          environmentId: envId,
+          parentThreadId: parentId,
+          canGoBack: true,
+        }),
+      ).toEqual({ kind: "none" });
+    }
+  });
+});
+
+describe("shouldClearPreviewedSideChat", () => {
+  it("clears a previewed side chat when deleted, removed by shell, or dropped from shell while parent stays live", () => {
+    expect(
+      shouldClearPreviewedSideChat({
+        previewTargetType: "thread",
+        previewedSideChat: true,
+        hadSideChatShell: true,
+        previewedShellPresent: true,
+        previewedDetailStatus: "deleted",
+        removedByShell: false,
+        parentShellPresent: true,
+      }),
+    ).toBe(true);
+
+    expect(
+      shouldClearPreviewedSideChat({
+        previewTargetType: "thread",
+        previewedSideChat: false,
+        hadSideChatShell: true,
+        previewedShellPresent: false,
+        previewedDetailStatus: "empty",
+        removedByShell: true,
+        parentShellPresent: true,
+      }),
+    ).toBe(true);
+
+    expect(
+      shouldClearPreviewedSideChat({
+        previewTargetType: "thread",
+        previewedSideChat: false,
+        hadSideChatShell: true,
+        previewedShellPresent: false,
+        previewedDetailStatus: "cached",
+        removedByShell: false,
+        parentShellPresent: true,
+      }),
+    ).toBe(true);
+  });
+
+  it("keeps live side chats, subagents, non-thread previews, and disconnected shells open", () => {
+    // Live side chat (for example after canceling delete confirmation or RPC failure).
+    expect(
+      shouldClearPreviewedSideChat({
+        previewTargetType: "thread",
+        previewedSideChat: true,
+        hadSideChatShell: true,
+        previewedShellPresent: true,
+        previewedDetailStatus: "live",
+        removedByShell: false,
+        parentShellPresent: true,
+      }),
+    ).toBe(false);
+
+    // Subagent thread preview is not a side chat.
+    expect(
+      shouldClearPreviewedSideChat({
+        previewTargetType: "thread",
+        previewedSideChat: false,
+        hadSideChatShell: false,
+        previewedShellPresent: false,
+        previewedDetailStatus: "deleted",
+        removedByShell: true,
+        parentShellPresent: true,
+      }),
+    ).toBe(false);
+
+    // Non-thread inspector targets are untouched.
+    for (const previewTargetType of ["linkedThread", "device", "localPreview", null] as const) {
+      expect(
+        shouldClearPreviewedSideChat({
+          previewTargetType,
+          previewedSideChat: true,
+          hadSideChatShell: true,
+          previewedShellPresent: false,
+          previewedDetailStatus: "deleted",
+          removedByShell: true,
+          parentShellPresent: true,
+        }),
+      ).toBe(false);
+    }
+
+    // Whole-environment shell clear (parent also absent) does not falsely dismiss.
+    expect(
+      shouldClearPreviewedSideChat({
+        previewTargetType: "thread",
+        previewedSideChat: false,
+        hadSideChatShell: true,
+        previewedShellPresent: false,
+        previewedDetailStatus: "cached",
+        removedByShell: false,
+        parentShellPresent: false,
+      }),
+    ).toBe(false);
   });
 });

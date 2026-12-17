@@ -33,12 +33,19 @@ import {
   useOpenThreadInspector,
   useReturnToThread,
 } from "./thread-inspector-navigation";
+import {
+  deletedSideChatRouteOutcome,
+  shouldClearPreviewedSideChat,
+} from "./thread-route-hydration";
 import { useOpenLinkedThread, useOpenLinkedThreadRead } from "./useOpenLinkedThread";
 
 const requireNavigation = NodeModule.createRequire(
   NodeModule.createRequire(import.meta.url).resolve("@react-navigation/native/package.json"),
 );
-const { StackRouter, StackActions } = requireNavigation("@react-navigation/routers") as {
+const { CommonActions, StackRouter, StackActions } = requireNavigation(
+  "@react-navigation/routers",
+) as {
+  CommonActions: typeof import("@react-navigation/native").CommonActions;
   StackRouter: typeof import("@react-navigation/native").StackRouter;
   StackActions: typeof import("@react-navigation/native").StackActions;
 };
@@ -250,3 +257,128 @@ it.each([{ confirmFrom: "parent", routes: ["Home", "Thread"] }])(
     expect(screen.state.routes.at(-1)?.params).toMatchObject(thread);
   },
 );
+
+it("returns a deleted pushed side chat to its parent thread by popping or replacing", () => {
+  using screen = setup(false, false, false);
+  const envId = EnvironmentId.make(screen.source.environmentId);
+  const parentId = ThreadId.make(screen.source.threadId);
+  const sideChatId = ThreadId.make("side-chat");
+
+  // Pushed from parent: popping lands back on the original parent route.
+  screen.openLinked(String(sideChatId));
+  expect(screen.state.routes.map((route) => route.name)).toEqual(["Home", "Thread", "Thread"]);
+  const pushedOutcome = deletedSideChatRouteOutcome({
+    isSideChat: true,
+    detailStatus: "deleted",
+    presentation: "pushed",
+    environmentId: envId,
+    parentThreadId: parentId,
+    canGoBack: screen.state.index > 0,
+    routes: screen.state.routes,
+    index: screen.state.index,
+  });
+  expect(pushedOutcome).toEqual({ kind: "pop" });
+  screen.dispatch(StackActions.pop());
+  expect(screen.state.routes.map((route) => route.name)).toEqual(["Home", "Thread"]);
+  expect(screen.state.routes.at(-1)).toMatchObject({
+    key: screen.parentKey,
+    params: { ...screen.source, prompt: "retained prompt" },
+  });
+
+  // Cold deep-link with no parent below replaces the deleted side chat with its captured parent.
+  screen.dispatch(
+    StackActions.replace("Thread", {
+      environmentId: String(envId),
+      threadId: String(sideChatId),
+    }),
+  );
+  expect(screen.state.routes.map((route) => route.name)).toEqual(["Home", "Thread"]);
+  const deepLinkedOutcome = deletedSideChatRouteOutcome({
+    isSideChat: true,
+    detailStatus: "deleted",
+    presentation: "pushed",
+    environmentId: envId,
+    parentThreadId: parentId,
+    canGoBack: screen.state.index > 0,
+    routes: screen.state.routes,
+    index: screen.state.index,
+  });
+  expect(deepLinkedOutcome).toEqual({
+    kind: "replace-parent",
+    parent: { environmentId: envId, threadId: parentId },
+  });
+  if (deepLinkedOutcome.kind === "replace-parent") {
+    screen.dispatch(
+      StackActions.replace("Thread", {
+        environmentId: String(deepLinkedOutcome.parent.environmentId),
+        threadId: String(deepLinkedOutcome.parent.threadId),
+      }),
+    );
+  }
+  expect(screen.state.routes.map((route) => route.name)).toEqual(["Home", "Thread"]);
+  expect(screen.state.routes.at(-1)?.params).toEqual({
+    environmentId: String(envId),
+    threadId: String(parentId),
+  });
+});
+
+it("dismisses a deleted maximized side chat and clears stale inspector params on the parent", () => {
+  using screen = setup(false, false, true);
+  const envId = EnvironmentId.make(screen.source.environmentId);
+  const parentId = ThreadId.make(screen.source.threadId);
+  const sideChatId = ThreadId.make("side-chat");
+  const inspector = {
+    type: "thread" as const,
+    environmentId: String(envId),
+    threadId: String(sideChatId),
+  };
+
+  expect(screen.open(inspector)).toBe(true);
+  screen.dispatch(
+    StackActions.push("ThreadInspectorFullscreen", {
+      environmentId: String(envId),
+      threadId: String(sideChatId),
+    }),
+  );
+  expect(screen.state.routes.map((route) => route.name)).toEqual([
+    "Home",
+    "Thread",
+    "ThreadInspectorFullscreen",
+  ]);
+
+  const maximizedOutcome = deletedSideChatRouteOutcome({
+    isSideChat: true,
+    detailStatus: "deleted",
+    presentation: "maximized",
+    environmentId: envId,
+    parentThreadId: parentId,
+    canGoBack: true,
+  });
+  expect(maximizedOutcome).toEqual({ kind: "dismiss" });
+  screen.dispatch(StackActions.pop());
+
+  // Parent is back on top with the stale inspector pointer, which deletion observation clears.
+  const parentParams = screen.state.routes.at(-1)?.params as {
+    readonly inspector?: { readonly type: "thread" | "linkedThread" | "device" | "localPreview" };
+  };
+  expect(parentParams.inspector).toEqual(inspector);
+  expect(
+    shouldClearPreviewedSideChat({
+      previewTargetType: parentParams.inspector?.type ?? null,
+      previewedSideChat: false,
+      hadSideChatShell: true,
+      previewedShellPresent: false,
+      previewedDetailStatus: "deleted",
+      removedByShell: true,
+      parentShellPresent: true,
+    }),
+  ).toBe(true);
+  screen.dispatch({
+    ...CommonActions.setParams({ inspector: undefined }),
+    source: screen.parentKey,
+  });
+  expect(screen.state.routes.at(-1)).toMatchObject({
+    key: screen.parentKey,
+    params: { ...screen.source, prompt: "retained prompt", inspector: undefined },
+  });
+});

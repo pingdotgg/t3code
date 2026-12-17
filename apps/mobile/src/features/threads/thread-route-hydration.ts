@@ -1,6 +1,7 @@
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import type { EnvironmentShellStatus } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentThreadStatus } from "@t3tools/client-runtime/state/threads";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 
 export function threadRouteIsHydrating(input: {
@@ -143,4 +144,106 @@ export function reopenedThreadOutcome(input: {
       (input.environmentRegistered &&
         (input.connectionState === "connecting" || input.connectionState === "connected")));
   return !synced && syncComing ? "wait" : "close";
+}
+
+export type DeletedSideChatPresentation = "pushed" | "docked" | "maximized";
+
+export interface ThreadRouteStackEntry {
+  readonly name: string;
+  readonly params?: object | undefined;
+}
+
+export type DeletedSideChatOutcome =
+  | { readonly kind: "none" }
+  | { readonly kind: "dismiss" }
+  | { readonly kind: "hide-docked" }
+  | { readonly kind: "pop" }
+  | {
+      readonly kind: "replace-parent";
+      readonly parent: {
+        readonly environmentId: EnvironmentId;
+        readonly threadId: ThreadId;
+      };
+    };
+
+function firstParamValue(value: unknown): string | null {
+  const first = Array.isArray(value) ? value[0] : value;
+  return typeof first === "string" && first.trim().length > 0 ? first : null;
+}
+
+function isParentThreadRoute(
+  route: ThreadRouteStackEntry | undefined,
+  parent: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId },
+): boolean {
+  if (route?.name !== "Thread") return false;
+  const params = (route.params ?? {}) as {
+    readonly environmentId?: unknown;
+    readonly threadId?: unknown;
+    readonly draft?: unknown;
+  };
+  if (params.draft !== undefined) return false;
+  return (
+    firstParamValue(params.environmentId) === String(parent.environmentId) &&
+    firstParamValue(params.threadId) === String(parent.threadId)
+  );
+}
+
+/**
+ * Decides how an open side chat leaves the screen once its environment reports it deleted.
+ * Non-deleted statuses keep the side chat open so canceled confirmations and failed RPCs never
+ * navigate away.
+ */
+export function deletedSideChatRouteOutcome(input: {
+  readonly isSideChat: boolean;
+  readonly detailStatus: EnvironmentThreadStatus;
+  readonly presentation: DeletedSideChatPresentation;
+  readonly environmentId: EnvironmentId;
+  readonly parentThreadId: ThreadId | null;
+  readonly canGoBack: boolean;
+  readonly routes?: ReadonlyArray<ThreadRouteStackEntry>;
+  readonly index?: number;
+}): DeletedSideChatOutcome {
+  if (!input.isSideChat || input.detailStatus !== "deleted") {
+    return { kind: "none" };
+  }
+  if (input.presentation === "maximized") {
+    return { kind: "dismiss" };
+  }
+  if (input.presentation === "docked") {
+    return { kind: "hide-docked" };
+  }
+  if (input.parentThreadId !== null) {
+    const parent = {
+      environmentId: input.environmentId,
+      threadId: input.parentThreadId,
+    };
+    if (input.routes !== undefined && input.index !== undefined) {
+      return isParentThreadRoute(input.routes[input.index - 1], parent)
+        ? { kind: "pop" }
+        : { kind: "replace-parent", parent };
+    }
+    return input.canGoBack ? { kind: "pop" } : { kind: "replace-parent", parent };
+  }
+  return input.canGoBack ? { kind: "pop" } : { kind: "none" };
+}
+
+/**
+ * Decides whether a parent thread's active inspector preview targets a deleted side chat whose
+ * route pointer should be cleared while closing the inspector pane.
+ */
+export function shouldClearPreviewedSideChat(input: {
+  readonly previewTargetType: "thread" | "linkedThread" | "device" | "localPreview" | null;
+  readonly previewedSideChat: boolean;
+  readonly hadSideChatShell: boolean;
+  readonly previewedShellPresent: boolean;
+  readonly previewedDetailStatus: EnvironmentThreadStatus;
+  readonly removedByShell?: boolean;
+  readonly parentShellPresent: boolean;
+}): boolean {
+  if (input.previewTargetType !== "thread") return false;
+  const isKnownSideChat = input.hadSideChatShell || input.previewedSideChat;
+  if (!isKnownSideChat) return false;
+  if (input.previewedDetailStatus === "deleted") return true;
+  if (input.removedByShell === true) return true;
+  return input.hadSideChatShell && !input.previewedShellPresent && input.parentShellPresent;
 }

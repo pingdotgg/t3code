@@ -10,11 +10,23 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { mSource, msg } from "gt-react-native";
 import type { ColorValue } from "react-native";
 
-import type { AppBarAction, AppBarMenu } from "../../components/ui/AppBar.types";
+import type {
+  AppBarAction,
+  AppBarMenu,
+  AppBarMenuItem,
+  AppBarProps,
+} from "../../components/ui/AppBar.types";
 import type { MessageResolver } from "../../i18n/messages";
 
 const SIDE_CHATS_CONTROL_ID = "thread-side-chats";
 const SIDE_CHATS_LABEL = msg("Side chats");
+export const DELETE_SIDE_CHAT_TITLE_MENU_ID = "delete-side-chat";
+const DELETE_SIDE_CHAT_LABEL = msg("Delete side chat");
+
+/** A thread shown outside its route: in the inspector pane, or presented full screen with a close. */
+export type ThreadInspectorPresentation =
+  | { readonly onMaximize: () => void; readonly onBack?: () => void }
+  | { readonly onClose: () => void };
 
 export type SideChatControlItem = Pick<EnvironmentThreadShell, "id" | "environmentId" | "title"> &
   ThreadListStatusInput;
@@ -119,5 +131,90 @@ export function buildSideChatsControl(input: BuildSideChatsControlInput): SideCh
         };
       }),
     },
+  };
+}
+
+export function shouldShowListedThreadTitleMenu(input: {
+  readonly thread: Pick<EnvironmentThreadShell, "lineage"> | null | undefined;
+  readonly denied: boolean;
+  readonly hasServerConfig: boolean;
+}): boolean {
+  return (
+    input.thread != null &&
+    !input.denied &&
+    input.hasServerConfig &&
+    input.thread.lineage.sideChat !== true
+  );
+}
+
+export function buildSideChatTitleMenuItems(input: {
+  readonly thread: Pick<EnvironmentThreadShell, "lineage"> | null | undefined;
+  readonly canOperate: boolean;
+  readonly onDelete: () => void;
+  readonly resolve?: MessageResolver;
+}): ReadonlyArray<AppBarMenuItem> {
+  if (input.thread?.lineage.sideChat !== true || !input.canOperate) {
+    return [];
+  }
+  const resolve = input.resolve ?? mSource;
+  return [
+    {
+      id: DELETE_SIDE_CHAT_TITLE_MENU_ID,
+      title: resolve(DELETE_SIDE_CHAT_LABEL),
+      icon: "trash",
+      destructive: true,
+      onPress: input.onDelete,
+    },
+  ];
+}
+
+export function buildThreadInspectorAppBarProps(input: {
+  readonly presentation: ThreadInspectorPresentation;
+  readonly title: string;
+  readonly subtitle?: string;
+  readonly activityMenu?: AppBarMenu | null;
+  readonly sideChatsControl?: SideChatsControl | null;
+  readonly titleMenuItems?: ReadonlyArray<AppBarMenuItem>;
+  readonly paneWidth: number;
+  readonly maximizeLabel: string;
+  readonly closeLabel: string;
+}): AppBarProps {
+  const sideChatsActions =
+    input.sideChatsControl?.kind === "action" ? [input.sideChatsControl.action] : [];
+  const menus = [
+    ...(input.sideChatsControl?.kind === "menu" ? [input.sideChatsControl.menu] : []),
+    ...(input.activityMenu ? [input.activityMenu] : []),
+  ];
+  const titleMenu =
+    input.titleMenuItems && input.titleMenuItems.length > 0
+      ? { items: input.titleMenuItems, paneWidth: input.paneWidth }
+      : undefined;
+
+  if ("onMaximize" in input.presentation) {
+    return {
+      title: input.title,
+      ...(titleMenu ? { titleMenu } : {}),
+      subtitle: input.subtitle,
+      onBack: input.presentation.onBack,
+      menus,
+      actions: [
+        ...sideChatsActions,
+        {
+          accessibilityLabel: input.maximizeLabel,
+          icon: "arrow.up.left.and.arrow.down.right",
+          onPress: input.presentation.onMaximize,
+        },
+      ],
+    };
+  }
+  return {
+    title: input.title,
+    ...(titleMenu ? { titleMenu } : {}),
+    subtitle: input.subtitle,
+    onClose: input.presentation.onClose,
+    closeAccessibilityLabel: input.closeLabel,
+    actions: sideChatsActions,
+    menus,
+    hideBottomBorder: true,
   };
 }

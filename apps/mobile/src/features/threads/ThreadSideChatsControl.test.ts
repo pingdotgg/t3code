@@ -11,6 +11,10 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildSideChatsControl,
+  buildSideChatTitleMenuItems,
+  buildThreadInspectorAppBarProps,
+  DELETE_SIDE_CHAT_TITLE_MENU_ID,
+  shouldShowListedThreadTitleMenu,
   type SideChatControlItem,
   type SideChatsControlColors,
 } from "./sideChatsControl";
@@ -327,5 +331,212 @@ describe("buildSideChatsControl", () => {
     expect(control.menu.accessibilityLabel).toBe("Chats paralelos, 2, Requiere aprobación");
     expect(control.menu.items[0]).toMatchObject({ subtitle: "Requiere aprobación" });
     expect(control.menu.items[1]).toMatchObject({ subtitle: "Trabajando" });
+  });
+});
+
+describe("side chat title menu and inspector header bar props", () => {
+  const rootLineage = {
+    rootThreadId: ThreadId.make("parent-1"),
+    parentThreadId: null,
+    relationshipToParent: null,
+  } as const;
+  const sideChatLineage = {
+    rootThreadId: ThreadId.make("parent-1"),
+    parentThreadId: ThreadId.make("parent-1"),
+    relationshipToParent: "fork" as const,
+    sideChat: true,
+  } as const;
+  const subagentLineage = {
+    rootThreadId: ThreadId.make("parent-1"),
+    parentThreadId: ThreadId.make("parent-1"),
+    relationshipToParent: "subagent" as const,
+  } as const;
+
+  it("exposes destructive Delete side chat only for side chats when operate scope is granted", () => {
+    let deleteCount = 0;
+    const items = buildSideChatTitleMenuItems({
+      thread: { lineage: sideChatLineage },
+      canOperate: true,
+      onDelete: () => {
+        deleteCount += 1;
+      },
+    });
+
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      id: DELETE_SIDE_CHAT_TITLE_MENU_ID,
+      title: "Delete side chat",
+      icon: "trash",
+      destructive: true,
+    });
+    const first = items[0];
+    if (first && "onPress" in first) first.onPress();
+    expect(deleteCount).toBe(1);
+
+    // Read-only or unknown operate scope must omit the destructive menu item.
+    expect(
+      buildSideChatTitleMenuItems({
+        thread: { lineage: sideChatLineage },
+        canOperate: false,
+        onDelete: () => {
+          deleteCount += 1;
+        },
+      }),
+    ).toEqual([]);
+
+    // Non-side-chat threads and missing threads never get Delete side chat.
+    expect(
+      buildSideChatTitleMenuItems({
+        thread: { lineage: rootLineage },
+        canOperate: true,
+        onDelete: () => {},
+      }),
+    ).toEqual([]);
+    expect(
+      buildSideChatTitleMenuItems({
+        thread: { lineage: subagentLineage },
+        canOperate: true,
+        onDelete: () => {},
+      }),
+    ).toEqual([]);
+    expect(
+      buildSideChatTitleMenuItems({
+        thread: null,
+        canOperate: true,
+        onDelete: () => {},
+      }),
+    ).toEqual([]);
+  });
+
+  it("omits listed-thread title actions for side chats while keeping them for listed threads", () => {
+    expect(
+      shouldShowListedThreadTitleMenu({
+        thread: { lineage: sideChatLineage },
+        denied: false,
+        hasServerConfig: true,
+      }),
+    ).toBe(false);
+    expect(
+      shouldShowListedThreadTitleMenu({
+        thread: { lineage: rootLineage },
+        denied: false,
+        hasServerConfig: true,
+      }),
+    ).toBe(true);
+    expect(
+      shouldShowListedThreadTitleMenu({
+        thread: { lineage: rootLineage },
+        denied: true,
+        hasServerConfig: true,
+      }),
+    ).toBe(false);
+    expect(
+      shouldShowListedThreadTitleMenu({
+        thread: { lineage: rootLineage },
+        denied: false,
+        hasServerConfig: false,
+      }),
+    ).toBe(false);
+  });
+
+  it("wires side chat titleMenu into both docked Inspector and maximized AppBar props", () => {
+    let deleteCount = 0;
+    const onMaximize = () => {};
+    const onBack = () => {};
+    const onClose = () => {};
+    const activityMenu = {
+      title: "More actions",
+      icon: "ellipsis" as const,
+      items: [],
+    };
+    const deleteItems = buildSideChatTitleMenuItems({
+      thread: { lineage: sideChatLineage },
+      canOperate: true,
+      onDelete: () => {
+        deleteCount += 1;
+      },
+    });
+
+    const docked = buildThreadInspectorAppBarProps({
+      presentation: { onMaximize, onBack },
+      title: "Quick check",
+      subtitle: "Syncing…",
+      activityMenu,
+      sideChatsControl: null,
+      titleMenuItems: deleteItems,
+      paneWidth: 420,
+      maximizeLabel: "Maximize thread",
+      closeLabel: "Close thread",
+    });
+    expect(docked.title).toBe("Quick check");
+    expect(docked.subtitle).toBe("Syncing…");
+    expect(docked.onBack).toBe(onBack);
+    expect(docked.onClose).toBeUndefined();
+    expect(docked.titleMenu).toEqual({ items: deleteItems, paneWidth: 420 });
+    expect(docked.actions).toEqual([
+      {
+        accessibilityLabel: "Maximize thread",
+        icon: "arrow.up.left.and.arrow.down.right",
+        onPress: onMaximize,
+      },
+    ]);
+    expect(docked.menus).toEqual([activityMenu]);
+
+    const maximized = buildThreadInspectorAppBarProps({
+      presentation: { onClose },
+      title: "Quick check",
+      subtitle: "Syncing…",
+      activityMenu,
+      sideChatsControl: null,
+      titleMenuItems: deleteItems,
+      paneWidth: 900,
+      maximizeLabel: "Maximize thread",
+      closeLabel: "Close thread",
+    });
+    expect(maximized.title).toBe("Quick check");
+    expect(maximized.subtitle).toBe("Syncing…");
+    expect(maximized.onClose).toBe(onClose);
+    expect(maximized.closeAccessibilityLabel).toBe("Close thread");
+    expect(maximized.hideBottomBorder).toBe(true);
+    expect(maximized.titleMenu).toEqual({ items: deleteItems, paneWidth: 900 });
+    expect(maximized.actions).toEqual([]);
+    expect(maximized.menus).toEqual([activityMenu]);
+
+    const readOnlyMaximized = buildThreadInspectorAppBarProps({
+      presentation: { onClose },
+      title: "Quick check",
+      titleMenuItems: buildSideChatTitleMenuItems({
+        thread: { lineage: sideChatLineage },
+        canOperate: false,
+        onDelete: () => {},
+      }),
+      paneWidth: 900,
+      maximizeLabel: "Maximize thread",
+      closeLabel: "Close thread",
+    });
+    expect(readOnlyMaximized.titleMenu).toBeUndefined();
+
+    const first = maximized.titleMenu?.items[0];
+    if (first && "onPress" in first) first.onPress();
+    expect(deleteCount).toBe(1);
+  });
+
+  it("localizes Delete side chat via the supplied message resolver", () => {
+    const resolve = ((message: unknown) => {
+      if (message === "Delete side chat") return "Eliminar chat paralelo";
+      if (typeof message === "object" && message !== null && "id" in message) {
+        const text = String((message as { readonly id: unknown }).id);
+        return text === "Delete side chat" ? "Eliminar chat paralelo" : text;
+      }
+      return String(message);
+    }) as Parameters<typeof buildSideChatTitleMenuItems>[0]["resolve"];
+
+    const items = buildSideChatTitleMenuItems({
+      thread: { lineage: sideChatLineage },
+      canOperate: true,
+      onDelete: () => {},
+      resolve,
+    });
+    expect(items[0]).toMatchObject({ title: "Eliminar chat paralelo", destructive: true });
   });
 });
