@@ -775,6 +775,29 @@ export const layer = Layer.effectContext(
       yieldToHost: yieldToBrowserTask,
     });
     const threadWriteOrder = makeThreadCacheWriteOrder();
+    // A save opens a readwrite transaction that blocks reads behind its fsync, so saves wait for open loads.
+    let activeThreadLoads = 0;
+    const idleWaiters: Array<() => void> = [];
+    const waitForThreadLoads = Effect.callback<void>((resume) => {
+      if (activeThreadLoads === 0) return resume(Effect.void);
+      const wake = () => resume(Effect.void);
+      idleWaiters.push(wake);
+      return Effect.sync(() => {
+        const index = idleWaiters.indexOf(wake);
+        if (index !== -1) idleWaiters.splice(index, 1);
+      });
+    });
+    const trackThreadLoad = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      Effect.acquireUseRelease(
+        Effect.sync(() => void (activeThreadLoads += 1)),
+        () => effect,
+        () =>
+          Effect.sync(() => {
+            activeThreadLoads -= 1;
+            if (activeThreadLoads > 0) return;
+            for (const wake of idleWaiters.splice(0)) wake();
+          }),
+      );
 
     const targetStore = Persistence.ConnectionTargetStore.of({
       list: catalog.read.pipe(
@@ -1029,6 +1052,7 @@ export const layer = Layer.effectContext(
               );
             }),
             Effect.mapError((cause) => persistenceError("load-thread", cause)),
+            trackThreadLoad,
           );
         },
       ),
@@ -1043,6 +1067,9 @@ export const layer = Layer.effectContext(
                 threadId,
                 snapshot,
               }).pipe(Effect.mapError((cause) => persistenceError("save-thread", cause)));
+              // The incoming load of the same switch registers during this turn.
+              yield* yieldToBrowserTask;
+              yield* waitForThreadLoads;
               if (!isLatest()) return;
               // An older copy of a thread now too large to keep would paint stale on reopen.
               yield* Option.match(encoded, {
