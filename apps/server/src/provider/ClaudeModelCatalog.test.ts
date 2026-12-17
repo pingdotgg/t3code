@@ -15,6 +15,7 @@ import {
   resolveClaudeModelCatalog,
   resolveClaudeModelsForVersion,
   resolveClaudeModelSlug,
+  resolveClaudeReportedModelSlug,
   resolveClaudeUpdateRequiredModels,
   scopeClaudeModelCatalog,
   scopeClaudeUpgradeMessageToChannel,
@@ -205,6 +206,19 @@ describe("Claude model catalog", () => {
       }),
       "claude-synthetic-next[large]",
     );
+  });
+
+  it("resolves the catalog model a cloud backend reports under its own id", () => {
+    for (const reported of [
+      "us.anthropic.claude-opus-4-8-v1:0",
+      "anthropic.claude-opus-4-8-20260101-v1",
+      "claude-opus-4-8@20260101",
+    ]) {
+      assert.strictEqual(
+        resolveClaudeReportedModelSlug(BUNDLED_CLAUDE_MODEL_CATALOG, reported),
+        "claude-opus-4-8",
+      );
+    }
   });
 
   it("counts a configured gateway alias as reported even when it resolves to a catalog model", () => {
