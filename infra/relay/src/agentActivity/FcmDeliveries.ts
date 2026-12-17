@@ -90,18 +90,14 @@ export function androidAlertForState(
   };
 }
 
-export function androidAlertForAggregate(input: {
-  readonly previousAggregate: Pick<RelayAgentActivityAggregateState, "activities">;
-  readonly nextAggregate: RelayAgentActivityAggregateState;
-  readonly preferences: RelayAgentAwarenessPreferences;
-  readonly nowMs: number;
-}) {
-  if (!input.preferences.notificationsEnabled) return null;
-  const attention = attentionTransitionRows(input);
-  const activities =
-    attention.length > 0
-      ? attention
-      : terminalTransitionRows({ ...input, includeUnobserved: true });
+type AndroidAlertPayload = NonNullable<
+  ReturnType<typeof androidAlertForState> | ReturnType<typeof androidAlertForAggregate>
+>;
+
+function buildAggregateAlert(
+  activities: ReadonlyArray<RelayAgentActivityAggregateState["activities"][number]>,
+  collapseByWorkspace: boolean,
+) {
   const first = activities[0];
   const alert = alertForActivityRows(activities);
   if (!first || !alert) return null;
@@ -110,7 +106,7 @@ export function androidAlertForAggregate(input: {
     return {
       alert_id: JSON.stringify([first.environmentId, first.threadId, first.phase, first.updatedAt]),
       alert_group: threadGroupForIds(first.environmentId, first.threadId),
-      ...(input.preferences.collapseNotificationsByWorkspace === true && first.projectId
+      ...(collapseByWorkspace && first.projectId
         ? { alert_workspace_group: workspaceGroupForActivity(first) }
         : {}),
       alert_title: notification.title,
@@ -118,7 +114,6 @@ export function androidAlertForAggregate(input: {
       alert_path: notification.deepLink,
     };
   }
-  const collapseByWorkspace = input.preferences.collapseNotificationsByWorkspace === true;
   const allHaveProjectId = activities.every((row) => row.projectId !== undefined);
   const workspaceGroups = new Set(activities.map(workspaceGroupForActivity));
   const sharedWorkspaceGroup =
@@ -132,20 +127,81 @@ export function androidAlertForAggregate(input: {
         .map((row) => [row.environmentId, row.threadId, row.phase, row.updatedAt])
         .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
     ),
-    ...(sharedWorkspaceGroup
-      ? {
-          alert_workspace_group: sharedWorkspaceGroup,
-          alert_thread_groups: activities
-            .map((row) => threadGroupForIds(row.environmentId, row.threadId))
-            .join("\n"),
-          alert_paths: activities.map((row) => row.deepLink).join("\n"),
-        }
-      : {}),
+    ...(sharedWorkspaceGroup ? { alert_workspace_group: sharedWorkspaceGroup } : {}),
+    alert_thread_groups: activities
+      .map((row) => threadGroupForIds(row.environmentId, row.threadId))
+      .join("\n"),
+    alert_paths: activities.map((row) => row.deepLink).join("\n"),
     alert_title: alert.title,
     alert_body: alert.body,
     // Target the overview so one visible thread cannot suppress other threads' alerts.
     alert_path: "/",
   };
+}
+
+export function androidAlertForAggregate(input: {
+  readonly previousAggregate: Pick<RelayAgentActivityAggregateState, "activities">;
+  readonly nextAggregate: RelayAgentActivityAggregateState;
+  readonly preferences: RelayAgentAwarenessPreferences;
+  readonly nowMs: number;
+}) {
+  if (!input.preferences.notificationsEnabled) return null;
+  const attention = attentionTransitionRows(input);
+  const activities =
+    attention.length > 0
+      ? attention
+      : terminalTransitionRows({ ...input, includeUnobserved: true });
+  return buildAggregateAlert(
+    activities,
+    input.preferences.collapseNotificationsByWorkspace === true,
+  );
+}
+
+export function androidAlertsForAggregate(input: {
+  readonly previousAggregate: Pick<RelayAgentActivityAggregateState, "activities">;
+  readonly nextAggregate: RelayAgentActivityAggregateState;
+  readonly preferences: RelayAgentAwarenessPreferences;
+  readonly nowMs: number;
+}): ReadonlyArray<AndroidAlertPayload> {
+  if (!input.preferences.notificationsEnabled) return [];
+  const attention = attentionTransitionRows(input);
+  const activities =
+    attention.length > 0
+      ? attention
+      : terminalTransitionRows({ ...input, includeUnobserved: true });
+  if (activities.length === 0) return [];
+  const collapseByWorkspace = input.preferences.collapseNotificationsByWorkspace === true;
+  if (!collapseByWorkspace || activities.length === 1) {
+    const single = buildAggregateAlert(activities, collapseByWorkspace);
+    return single ? [single] : [];
+  }
+  // When collapsing by workspace, split mixed-workspace batches into one delivery per workspace
+  // so each workspace's existing alert is replaced instead of posting a generic fallback alert.
+  const byWorkspace = new Map<
+    string,
+    Array<RelayAgentActivityAggregateState["activities"][number]>
+  >();
+  const ungrouped: Array<RelayAgentActivityAggregateState["activities"][number]> = [];
+  for (const row of activities) {
+    if (!row.projectId) {
+      ungrouped.push(row);
+      continue;
+    }
+    const key = workspaceGroupForActivity(row);
+    const bucket = byWorkspace.get(key) ?? [];
+    bucket.push(row);
+    byWorkspace.set(key, bucket);
+  }
+  const results: Array<AndroidAlertPayload> = [];
+  for (const bucket of byWorkspace.values()) {
+    const built = buildAggregateAlert(bucket, true);
+    if (built) results.push(built);
+  }
+  if (ungrouped.length > 0) {
+    const built = buildAggregateAlert(ungrouped, false);
+    if (built) results.push(built);
+  }
+  return results;
 }
 
 // Most Android devices have both alerts and the ongoing card turned off. Processing such a job
@@ -272,7 +328,7 @@ const make = Effect.gen(function* () {
         : target.last_live_activity_delivery_at && aggregate
           ? { activities: [] }
           : null;
-      let alert: ReturnType<typeof androidAlertForState | typeof androidAlertForAggregate> = null;
+      let alerts: ReadonlyArray<AndroidAlertPayload> = [];
       let currentThreadState: RelayAgentActivityState | null | undefined;
       // Deletions update the card but must not consume another thread's pending completion alert.
       let acknowledgeAggregate = job.state !== null || job.replay === true || aggregate === null;
@@ -324,7 +380,7 @@ const make = Effect.gen(function* () {
               allowedEnvironments.add(environmentId);
             }
           }
-          alert = androidAlertForAggregate({
+          alerts = androidAlertsForAggregate({
             previousAggregate,
             nextAggregate: {
               ...aggregate,
@@ -341,7 +397,8 @@ const make = Effect.gen(function* () {
           state.updatedAt === job.state.updatedAt &&
           !isExpiredAgentActivityState(state, now.epochMilliseconds)
         ) {
-          alert = androidAlertForState(state, preferences.value, now.epochMilliseconds);
+          const single = androidAlertForState(state, preferences.value, now.epochMilliseconds);
+          alerts = single ? [single] : [];
         }
       }
       const displayedAggregate = preferences.value.liveActivitiesEnabled ? aggregate : null;
@@ -359,12 +416,14 @@ const make = Effect.gen(function* () {
         (job.state === null || job.state.phase === "running" || job.state.phase === "starting")
       ) {
         const candidateGroup = threadGroupForIds(dismissEnvironmentId, dismissThreadId);
-        const alertedGroups = new Set<string>([
-          ...(alert && "alert_group" in alert && alert.alert_group ? [alert.alert_group] : []),
-          ...(alert && "alert_thread_groups" in alert && alert.alert_thread_groups
-            ? alert.alert_thread_groups.split("\n")
-            : []),
-        ]);
+        const alertedGroups = new Set<string>(
+          alerts.flatMap((entry) => [
+            ...("alert_group" in entry && entry.alert_group ? [entry.alert_group] : []),
+            ...("alert_thread_groups" in entry && entry.alert_thread_groups
+              ? entry.alert_thread_groups.split("\n")
+              : []),
+          ]),
+        );
         if (!alertedGroups.has(candidateGroup)) {
           // Revalidate current state so a delayed running/clear job cannot cancel a newer alert.
           const latestState =
@@ -386,37 +445,49 @@ const make = Effect.gen(function* () {
       }
       if (
         !displayedAggregate &&
-        !alert &&
+        alerts.length === 0 &&
         !dismissThreadGroup &&
         !previousAggregate &&
         job.state !== null
       )
         return;
-      const data: Record<string, string> = {
-        t3_kind: "agent_activity",
-        ...androidRecipientData(job.userId, job.deviceId, target.app_version),
-        updated_at: String(now.epochMilliseconds),
-        ...androidActivityData(displayedAggregate),
-        ...alert,
-        ...(retractHandled ? { retract_handled: "true" } : {}),
-        ...(dismissThreadGroup ? { dismiss_thread_group: dismissThreadGroup } : {}),
-      };
-      if (alert) {
-        // Hash the full stable group identity to stay within the payload budget.
-        const digest = yield* crypto.digest(
-          Digest.sha256,
-          new TextEncoder().encode(alert.alert_id),
-        );
-        data.alert_id = Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
+      const deliveries: ReadonlyArray<AndroidAlertPayload | null> =
+        alerts.length > 0 ? alerts : [null];
+      let unregistered = false;
+      for (let index = 0; index < deliveries.length; index += 1) {
+        const alert = deliveries[index] ?? null;
+        const data: Record<string, string> = {
+          t3_kind: "agent_activity",
+          ...androidRecipientData(job.userId, job.deviceId, target.app_version),
+          updated_at: String(now.epochMilliseconds),
+          ...androidActivityData(displayedAggregate),
+          ...alert,
+          ...(retractHandled ? { retract_handled: "true" } : {}),
+          ...(index === 0 && dismissThreadGroup
+            ? { dismiss_thread_group: dismissThreadGroup }
+            : {}),
+        };
+        if (alert) {
+          // Hash the full stable group identity to stay within the payload budget.
+          const digest = yield* crypto.digest(
+            Digest.sha256,
+            new TextEncoder().encode(alert.alert_id),
+          );
+          data.alert_id = Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
+        }
+        const result = yield* client.send({
+          token: job.token,
+          packageName: target.bundle_id,
+          alert: alert !== null,
+          collapse: alert === null && !(index === 0 && dismissThreadGroup !== undefined),
+          data: fitFcmData(data),
+        });
+        if (result.unregistered) {
+          unregistered = true;
+          break;
+        }
       }
-      const result = yield* client.send({
-        token: job.token,
-        packageName: target.bundle_id,
-        alert: alert !== null,
-        collapse: alert === null && dismissThreadGroup === undefined,
-        data: fitFcmData(data),
-      });
-      if (result.unregistered) {
+      if (unregistered) {
         yield* db
           .update(relayMobileDevices)
           .set({ pushToken: null })

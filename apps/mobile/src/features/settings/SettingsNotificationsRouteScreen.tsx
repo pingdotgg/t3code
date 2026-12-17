@@ -634,21 +634,23 @@ function ConfiguredSettingsNotificationsRouteScreen() {
               void handleNotificationPreferenceChange({ collapseNotificationsByWorkspace: value })
             }
           />
-          <SettingsSwitchRow
-            icon="checkmark.circle"
-            label={gt`Dismiss handled notifications`}
-            subtitle={gt`Automatically clear alerts when you reply to, settle, or open a thread.`}
-            disabled={
-              !agentAwarenessPlatform.supported ||
-              !agentAwarenessPushAvailable ||
-              !preferencesReady ||
-              savingOnlyWhenNeeded
-            }
-            value={retractHandledNotifications}
-            onValueChange={(value) =>
-              void handleNotificationPreferenceChange({ retractHandledNotifications: value })
-            }
-          />
+          {Platform.OS === "android" ? (
+            <SettingsSwitchRow
+              icon="checkmark.circle"
+              label={gt`Dismiss handled notifications`}
+              subtitle={gt`Automatically clear alerts when you reply to, settle, or open a thread.`}
+              disabled={
+                !agentAwarenessPlatform.supported ||
+                !agentAwarenessPushAvailable ||
+                !preferencesReady ||
+                savingOnlyWhenNeeded
+              }
+              value={retractHandledNotifications}
+              onValueChange={(value) =>
+                void handleNotificationPreferenceChange({ retractHandledNotifications: value })
+              }
+            />
+          ) : null}
           <SettingsSwitchRow
             disabled={
               !agentAwarenessPlatform.supported ||

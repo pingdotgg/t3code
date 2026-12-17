@@ -13983,6 +13983,7 @@
   "71af150a19b2f81b": "Replace earlier alerts from the same workspace with the latest one.",
   "54b116695c4a5b36": "Dismiss handled notifications",
   "79e36ac92b1fe353": "Automatically clear alerts when you reply to, settle, or open a thread.",
+  "dd7a73bf4d231565": "Automatically clear delivered alerts when you open or return to a thread.",
   "733b1f24386eec96": "Couldn't update notifications",
   "4c4d9a8e710982ea": [
     "Your choice is saved, but this device could not reach ",

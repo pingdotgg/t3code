@@ -327,9 +327,11 @@ export function NotificationsScreen() {
         />
         <ToggleRow
           title={m(msg("Dismiss handled notifications"))}
-          description={m(
-            msg("Automatically clear alerts when you reply to, settle, or open a thread."),
-          )}
+          description={
+            isAndroid
+              ? m(msg("Automatically clear alerts when you reply to, settle, or open a thread."))
+              : m(msg("Automatically clear delivered alerts when you open or return to a thread."))
+          }
           value={preferencesLoaded ? preferences.retractHandledNotifications : null}
           disabled={savingOnlyWhenNeeded}
           onChange={(value) =>

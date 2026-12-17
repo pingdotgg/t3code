@@ -93,6 +93,7 @@ object T3AgentNotifications {
 
   @Volatile private var threadOnScreen: String? = null
 
+  @Synchronized
   @JvmOverloads
   fun setThreadOnScreen(path: String?, context: Context? = null) {
     threadOnScreen = path
@@ -234,7 +235,7 @@ object T3AgentNotifications {
         contentIntent(context, scheme, data["alert_path"], (collapseKey ?: alertId).hashCode()),
       )
       .build()
-    prefs.edit().remove("$DISMISSED_MEMBERS_PREFIX$tag").apply()
+    prefs.edit().remove("$DISMISSED_MEMBERS_PREFIX$tag:$id").apply()
     manager(context).notify(tag, id, notification)
     if (workspaceGroup != null && threadGroup != null && workspaceGroup != threadGroup) {
       manager(context).cancel("$ALERT_THREAD_TAG$threadGroup", 0)
@@ -437,7 +438,7 @@ object T3AgentNotifications {
   ) {
     val manager = manager(context)
     manager.activeNotifications
-      .filter { it.tag?.startsWith(ALERT_THREAD_TAG) == true }
+      .filter { it.tag == ALERT_TAG || it.tag?.startsWith(ALERT_THREAD_TAG) == true }
       .forEach { sbn ->
         val extras = sbn.notification.extras
         val singleMatch =
@@ -450,7 +451,7 @@ object T3AgentNotifications {
         val members = extras.getString(EXTRA_THREAD_GROUPS)?.lines()?.filter { it.isNotBlank() }
           ?: return@forEach
         if (threadGroup in members) {
-          val key = "$DISMISSED_MEMBERS_PREFIX${sbn.tag}"
+          val key = "$DISMISSED_MEMBERS_PREFIX${sbn.tag}:${sbn.id}"
           val handled = prefs.getStringSet(key, emptySet()).orEmpty() + threadGroup
           if (members.all { it in handled }) {
             prefs.edit().remove(key).apply()
@@ -467,7 +468,7 @@ object T3AgentNotifications {
     val prefs = context.getSharedPreferences(STORE, Context.MODE_PRIVATE)
     manager.activeNotifications
       .filter {
-        it.tag?.startsWith(ALERT_THREAD_TAG) == true &&
+        (it.tag == ALERT_TAG || it.tag?.startsWith(ALERT_THREAD_TAG) == true) &&
           it.notification.extras.getBoolean(EXTRA_RETRACT_HANDLED, false)
       }
       .forEach { sbn ->
@@ -483,7 +484,7 @@ object T3AgentNotifications {
         val index = paths.indexOf(path)
         if (index in members.indices) {
           val member = members[index]
-          val key = "$DISMISSED_MEMBERS_PREFIX${sbn.tag}"
+          val key = "$DISMISSED_MEMBERS_PREFIX${sbn.tag}:${sbn.id}"
           val handled = prefs.getStringSet(key, emptySet()).orEmpty() + member
           if (members.all { it in handled }) {
             prefs.edit().remove(key).apply()
