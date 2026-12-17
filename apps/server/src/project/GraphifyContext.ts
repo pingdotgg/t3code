@@ -1,17 +1,28 @@
-import type { ProjectGraphifyQueryResult, ProjectId } from "@t3tools/contracts";
+import type { ProjectGraphifyQueryResult, ProjectId, ThreadId } from "@t3tools/contracts";
+import { formatGraphContext } from "@t3tools/shared/graphifyContext";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectService from "./ProjectService.ts";
 
 const GRAPHIFY_TIMEOUT = "30 seconds";
+const GRAPHIFY_TURN_TIMEOUT = "5 seconds";
 const GRAPHIFY_MAX_OUTPUT_BYTES = 16 * 1024;
+const GRAPHIFY_TURN_MAX_CHARS = 4 * 1024;
+
+export interface GraphifyInjection {
+  readonly at: string;
+  readonly tokens: number;
+}
 
 export const graphifyQueryArgs = (query: string, graphPath: string) => [
   "query",
@@ -26,7 +37,14 @@ export class GraphifyContext extends Context.Service<
     readonly query: (input: {
       readonly projectId: ProjectId;
       readonly query: string;
+      readonly timeout?: Duration.Input;
     }) => Effect.Effect<ProjectGraphifyQueryResult, GraphifyContextError>;
+    readonly turnContext: (input: {
+      readonly projectId: ProjectId;
+      readonly threadId: ThreadId;
+      readonly query: string;
+    }) => Effect.Effect<string | null>;
+    readonly lastInjection: (threadId: ThreadId) => Effect.Effect<GraphifyInjection | null>;
   }
 >()("t3/project/GraphifyContext") {}
 
@@ -42,6 +60,7 @@ const make = Effect.gen(function* () {
   const runner = yield* ProcessRunner.ProcessRunner;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const injections = yield* Ref.make(new Map<ThreadId, GraphifyInjection | null>());
 
   const query: GraphifyContext["Service"]["query"] = Effect.fn("GraphifyContext.query")(
     function* (input) {
@@ -58,7 +77,7 @@ const make = Effect.gen(function* () {
           command: "graphify",
           args: graphifyQueryArgs(input.query, graphPath),
           cwd,
-          timeout: GRAPHIFY_TIMEOUT,
+          timeout: input.timeout ?? GRAPHIFY_TIMEOUT,
           maxOutputBytes: GRAPHIFY_MAX_OUTPUT_BYTES,
           outputMode: "truncate",
         })
@@ -79,7 +98,44 @@ const make = Effect.gen(function* () {
     },
   );
 
-  return GraphifyContext.of({ query });
+  const lookup = (input: Parameters<GraphifyContext["Service"]["turnContext"]>[0]) =>
+    query({
+      projectId: input.projectId,
+      query: input.query,
+      timeout: GRAPHIFY_TURN_TIMEOUT,
+    }).pipe(
+      Effect.timeoutOption(GRAPHIFY_TURN_TIMEOUT),
+      Effect.map((result) =>
+        Option.isSome(result) && result.value.status === "ok" && result.value.output !== ""
+          ? formatGraphContext(
+              result.value.output.slice(0, GRAPHIFY_TURN_MAX_CHARS),
+              result.value.truncated || result.value.output.length > GRAPHIFY_TURN_MAX_CHARS,
+            )
+          : null,
+      ),
+      Effect.catchCause(() => Effect.succeed(null)),
+    );
+
+  const turnContext: GraphifyContext["Service"]["turnContext"] = Effect.fn(
+    "GraphifyContext.turnContext",
+  )(function* (input) {
+    const context = yield* lookup(input);
+    const at = DateTime.formatIso(yield* DateTime.now);
+    yield* Ref.update(injections, (map) =>
+      new Map(map).set(
+        input.threadId,
+        context === null ? null : { at, tokens: Math.ceil(context.length / 4) },
+      ),
+    );
+    return context;
+  });
+
+  const lastInjection: GraphifyContext["Service"]["lastInjection"] = (threadId) =>
+    Ref.get(injections).pipe(Effect.map((map) => map.get(threadId) ?? null));
+
+  return GraphifyContext.of({ query, turnContext, lastInjection });
 });
 
-export const layer = Layer.effect(GraphifyContext, make).pipe(Layer.provide(ProcessRunner.layer));
+export const layerWithoutRunner = Layer.effect(GraphifyContext, make);
+
+export const layer = layerWithoutRunner.pipe(Layer.provide(ProcessRunner.layer));

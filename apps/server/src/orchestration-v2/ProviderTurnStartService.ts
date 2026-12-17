@@ -28,6 +28,7 @@ import {
   RunId,
   RunAttemptId,
   NodeId,
+  ProjectId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -51,6 +52,7 @@ import {
 } from "./Adapters/ClaudeAdapterSupport.ts";
 import { withTurnStartLease, withTurnStartReservation } from "../workspace/workspaceLease.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
+import * as GraphifyContext from "../project/GraphifyContext.ts";
 import type * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
@@ -209,6 +211,25 @@ function nextProviderTurnOrdinal(
  * The run whose ready end checkpoint is still the baseline before `run`: the last run, when every
  * run since is a queued message steered into it while it ran, after anything that message did.
  */
+export const graphifyTurnContext = (
+  graphify: GraphifyContext.GraphifyContext["Service"],
+  input: {
+    readonly projectId: ProjectId;
+    readonly threadId: ThreadId;
+    readonly userText: string;
+    readonly skip: boolean;
+  },
+) =>
+  input.skip || input.userText.trim() === ""
+    ? Effect.succeed("")
+    : graphify
+        .turnContext({
+          projectId: input.projectId,
+          threadId: input.threadId,
+          query: input.userText,
+        })
+        .pipe(Effect.map((context) => context ?? ""));
+
 export const findBaselineSourceOrdinal = Effect.fn("findBaselineSourceOrdinal")(function* (
   runs: ReadonlyArray<OrchestrationV2Run>,
   run: Pick<OrchestrationV2Run, "ordinal">,
@@ -460,6 +481,7 @@ export const layer: Layer.Layer<
   | ServerConfig.ServerConfig
   | ServerSettings.ServerSettingsService
   | GitWorkflowService.GitWorkflowService
+  | GraphifyContext.GraphifyContext
   | ProjectService.ProjectService
   | ProjectStore.ProjectStoreV2
   | ProjectSetupScriptRunner.ProjectSetupScriptRunner
@@ -495,6 +517,7 @@ export const layer: Layer.Layer<
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const backgroundCompactions = yield* BackgroundCompactionService.BackgroundCompactions;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
+    const graphify = yield* GraphifyContext.GraphifyContext;
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -1891,6 +1914,12 @@ export const layer: Layer.Layer<
             pullRequests: projection.thread.pullRequests,
             compactionMessageIds: compactionMessageIds(),
           });
+      const graphContext = yield* graphifyTurnContext(graphify, {
+        projectId: projection.thread.projectId,
+        threadId: projection.thread.id,
+        userText,
+        skip: slashCommand || compactionMessageIds().has(run.userMessageId),
+      });
       const turnContext = [
         !compactionMessageIds().has(run.userMessageId) &&
         previousTurnInterruptedOnFailure({ run, runs: projection.runs, providerTurns })
@@ -1904,6 +1933,7 @@ export const layer: Layer.Layer<
           ? ""
           : stoppedPullRequestWatchesNote(stoppedPullRequestWatches),
         scheduledContext,
+        graphContext,
       ]
         .filter((part) => part !== "")
         .join("\n\n");
