@@ -67,7 +67,7 @@ it("counts fixes and performance changes once, outside the selected highlights",
     "feat: schedule a task once",
     "fix: use the selected time",
     "perf(server): read less history",
-    "fix(mobile): restore the chat position",
+    "fix(web,mobile): restore the chat position",
     "docs: update instructions",
   ].map((subject) => ({ subject, authorName: "" }));
   const selected = [
@@ -104,4 +104,23 @@ it("counts fixes beyond the seven displayed highlights in the footer", () => {
   const summary = Option.getOrThrow(formatReleaseSummary(commits, highlights));
   assert.lengthOf(summary.match(/^- /gm) ?? [], 7);
   assert.include(summary, "Plus 1 more bug fix.");
+});
+
+it("leaves mobile-only fixes out of the remaining count", () => {
+  const commit = (subject: string) => ({ subject, authorName: "Ada" });
+  const summary = formatReleaseSummary(
+    [
+      commit("feat(web): add thing (#1)"),
+      commit("fix(mobile): mobile only (#2)"),
+      commit("perf(ios,android): mobile only (#3)"),
+      commit("fix(web,mobile): shared (#4)"),
+      commit("fix: unscoped (#5)"),
+    ],
+    [{ label: "Thing", detail: "Users can do the thing.", commits: [1] }],
+  );
+
+  assert.deepStrictEqual(
+    summary,
+    Option.some("- **Thing.** Users can do the thing.\n\n### Plus 2 more bug fixes."),
+  );
 });
