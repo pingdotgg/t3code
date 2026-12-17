@@ -341,6 +341,14 @@ function scheduledTaskSummary(task: ScheduledTask, mayRun: boolean): Orchestrato
     freshSession: scheduledTaskThreadMode(task) === "fresh_session",
     // A fresh-session or new-thread task always queues; the stored mode returns with `continue`.
     sendMode: scheduledTaskEffectiveSendMode(task),
+    // A bound run follows its thread's current model, not the stored selection.
+    ...(task.threadId !== null
+      ? {}
+      : {
+          providerInstanceId: task.modelSelection.instanceId,
+          model: task.modelSelection.model,
+          options: task.modelSelection.options ?? [],
+        }),
     schedule: task.schedule,
     nextRunAt: task.nextRunAt,
     lastRunStatus:
@@ -1974,7 +1982,12 @@ const make = Effect.gen(function* () {
   });
 
   const resolveTarget = Effect.fn("OrchestratorMcpService.resolveTarget")(function* (input: {
-    readonly parent: Pick<OrchestrationV2ThreadProjection, "thread">;
+    readonly parent: {
+      readonly thread: Pick<
+        OrchestrationV2ThreadProjection["thread"],
+        "modelSelection" | "projectId" | "runtimeMode"
+      >;
+    };
     readonly target: OrchestratorMcpTarget | undefined;
     readonly providers: ReadonlyArray<ServerProvider>;
     /** Receipt replays bypass current settings because they start no work. Dispatch must reuse the checked command ID. */
@@ -2136,6 +2149,37 @@ const make = Effect.gen(function* () {
       supportedRuntimeModes: provider.supportedRuntimeModes,
     };
   });
+
+  /** Only a task that starts a new thread runs on its stored model; a bound run uses its thread's. */
+  const resolveScheduledTaskTarget = Effect.fn("OrchestratorMcpService.resolveScheduledTaskTarget")(
+    function* (
+      project: Effect.Success<ReturnType<typeof requireProject>>,
+      bound: boolean,
+      inherited: ModelSelection | null,
+      target: NonNullable<OrchestratorMcpScheduleTaskInput["target"]>,
+      runtimeMode: RuntimeMode,
+    ) {
+      if (bound) {
+        return yield* failure(
+          "invalid_request",
+          "`target` sets the model for runs that start a new thread. This task's runs post in its bound thread, which uses that thread's model. Set bindToCurrentThread: false to choose one.",
+        );
+      }
+      const { providerInstanceId, model } = target;
+      const modelSelection =
+        inherited ??
+        (providerInstanceId !== undefined && model !== undefined
+          ? { instanceId: providerInstanceId, model }
+          : yield* projectDefaultModelSelection(project));
+      const resolved = yield* resolveTargetRechecking({
+        parent: { thread: { modelSelection, projectId: project.id, runtimeMode } },
+        target,
+        providers: yield* loadProviders,
+        cwd: project.workspaceRoot,
+      });
+      return resolved.modelSelection;
+    },
+  );
 
   const requestKey = (clientRequestId: string | undefined): Effect.Effect<string> =>
     clientRequestId === undefined ? random.uuidV4() : Effect.succeed(clientRequestId);
@@ -2776,7 +2820,15 @@ const make = Effect.gen(function* () {
         );
       }
       const modelSelection =
-        parent?.thread.modelSelection ?? (yield* projectDefaultModelSelection(project));
+        input.target === undefined
+          ? (parent?.thread.modelSelection ?? (yield* projectDefaultModelSelection(project)))
+          : yield* resolveScheduledTaskTarget(
+              project,
+              bindToCurrentThread,
+              parent?.thread.modelSelection ?? null,
+              input.target,
+              limits.runtimeMode,
+            );
       const derivedTitle = promptTitle(input.prompt);
       const title =
         firstLineTitle(input.title) ?? (derivedTitle.length > 0 ? derivedTitle : "Scheduled task");
@@ -2895,6 +2947,16 @@ const make = Effect.gen(function* () {
             : input.bindToCurrentThread && parent !== undefined
               ? parent.thread.id
               : null;
+        const modelSelection =
+          input.target === undefined
+            ? existing.modelSelection
+            : yield* resolveScheduledTaskTarget(
+                yield* requireProject(existing.projectId),
+                threadId !== null,
+                existing.modelSelection,
+                input.target,
+                existing.runtimeMode,
+              );
         // Reset the workspace only when the binding flips, so unbinding cannot leave runs in the shared checkout.
         const workspaceStrategy =
           (threadId === null) === (existing.threadId === null)
@@ -2924,7 +2986,7 @@ const make = Effect.gen(function* () {
           workspaceStrategy,
           // Omitted keeps the stored mode, which may be one only Settings offers.
           ...(input.sendMode === undefined ? {} : { sendMode: input.sendMode }),
-          modelSelection: existing.modelSelection,
+          modelSelection,
           runtimeMode: existing.runtimeMode,
           interactionMode: existing.interactionMode,
           createdBy: existing.createdBy,

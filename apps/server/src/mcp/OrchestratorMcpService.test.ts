@@ -3955,6 +3955,12 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       capabilities: new Set(["orchestration"]),
       issuedAt: 1,
     };
+    // A second instance, so a pick that ignored `providerInstanceId` would keep the stored one.
+    const workCodex = providerSnapshot({
+      instanceId: ProviderInstanceId.make("codex-work"),
+      driver: ProviderDriverKind.make("codex"),
+      model: "gpt-6",
+    });
     const service = (
       git: Partial<GitVcsDriver.GitVcsDriver["Service"]>,
       saved: Ref.Ref<ReadonlyArray<ScheduledTask["workspaceStrategy"]>>,
@@ -3963,8 +3969,11 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         readonly project: ScheduledTask["modelSelection"] | null;
         readonly environment?: ScheduledTask["modelSelection"];
       } = { project: existing.modelSelection },
+      task: ScheduledTask = existing,
     ) =>
       layerOrchestratorMcp({
+        providers: [workCodex],
+        adapterInstanceIds: [workCodex.instanceId],
         settings:
           defaults.environment === undefined ? {} : { defaultModelSelection: defaults.environment },
         wrapGit: (real) => GitVcsDriver.GitVcsDriver.of({ ...real, ...git }),
@@ -3972,6 +3981,17 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           ThreadManagementService.ThreadManagementService.of({
             ...real,
             getThreadShell: () => Effect.succeed(null),
+            getThreadRecords: (threadId) =>
+              Effect.succeed(
+                makeThreadProjection(threadId, {
+                  thread: {
+                    projectId,
+                    modelSelection: existing.modelSelection,
+                    runtimeMode: existing.runtimeMode,
+                    interactionMode: existing.interactionMode,
+                  },
+                }),
+              ),
           }),
         wrapProjects: (real) =>
           ProjectService.ProjectService.of({
@@ -3988,13 +4008,13 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         wrapScheduledTasks: (real) =>
           ScheduledTaskService.ScheduledTaskService.of({
             ...real,
-            list: () => Effect.succeed({ tasks: [existing] }),
+            list: () => Effect.succeed({ tasks: [task] }),
             upsert: (input) =>
               Ref.update(saved, (strategies) => [...strategies, input.workspaceStrategy]).pipe(
                 Effect.andThen(
                   inputs === undefined ? Effect.void : Ref.update(inputs, (all) => [...all, input]),
                 ),
-                Effect.as({ task: existing }),
+                Effect.as({ task: { ...task, modelSelection: input.modelSelection } }),
               ),
           }),
       });
@@ -4016,6 +4036,68 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         assert.deepEqual(yield* Ref.get(saved), [
           { type: "worktree", baseRef: "origin/master", startFromOrigin: true },
         ]);
+      }),
+    );
+
+    it.effect("saves and reports the model an agent picks for a task that starts new threads", () =>
+      Effect.gen(function* () {
+        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+          Effect.provide(
+            service(
+              masterRepository,
+              yield* Ref.make<ReadonlyArray<ScheduledTask["workspaceStrategy"]>>([]),
+            ),
+          ),
+        );
+        const target = {
+          providerInstanceId: workCodex.instanceId,
+          model: "gpt-6",
+          options: [{ id: "reasoningEffort", value: "xhigh" }],
+        };
+        const created = yield* mcp.scheduleTask(client, {
+          projectId,
+          prompt: "Check the build",
+          schedule,
+          target,
+        });
+        const updated = yield* mcp.updateScheduledTask(client, {
+          scheduledTaskId: existing.id,
+          target,
+        });
+        for (const summary of [created, updated]) {
+          assert.deepInclude(summary as Record<string, unknown>, target);
+        }
+      }),
+    );
+
+    it.effect("refuses a model for a task whose runs post in a thread, and lists none", () =>
+      Effect.gen(function* () {
+        const bound = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+          Effect.provide(
+            service(
+              masterRepository,
+              yield* Ref.make<ReadonlyArray<ScheduledTask["workspaceStrategy"]>>([]),
+              undefined,
+              undefined,
+              { ...existing, threadId: ThreadId.make("thread:bound") },
+            ),
+          ),
+        );
+        const target = { model: "gpt-6" };
+        // A thread caller in its own project binds by default; a target must not unbind it.
+        const created = yield* bound
+          .scheduleTask(scope, { prompt: "Check the build", schedule, target })
+          .pipe(Effect.flip);
+        const updated = yield* bound
+          .updateScheduledTask(client, { scheduledTaskId: existing.id, target })
+          .pipe(Effect.flip);
+        for (const error of [created, updated]) {
+          assert.equal(error.code, "invalid_request");
+          assert.include(error.message, "bindToCurrentThread: false");
+        }
+        // A bound run follows its thread's current model, so the stored one would mislead.
+        const { tasks } = yield* bound.listScheduledTasks(client, { projectId });
+        assert.notProperty(tasks[0], "model");
       }),
     );
 
