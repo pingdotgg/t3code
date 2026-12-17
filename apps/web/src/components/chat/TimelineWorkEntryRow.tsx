@@ -26,9 +26,18 @@ import {
   turnItemDetailRevision,
   turnItemNeedsDetailFetch,
 } from "@t3tools/client-runtime/work-log/item-detail";
+import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
 import { claudeSkillInvocation, commandNotificationLabel } from "@t3tools/shared/toolActivity";
 import { msg, T, useGT, useMessages, Var, select, part } from "gt-react";
-import { memo, use, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import {
+  memo,
+  use,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import {
   workEntryDisplayIndicatesToolFailure,
   workEntrySignalsSevereFailure,
@@ -943,7 +952,9 @@ function QuestionAnswerHistory({
   questions: ReturnType<typeof userInputRequestQuestions>;
 }) {
   const { activeThreadEnvironmentId } = use(TimelineRowCtx);
-  const { entries } = getQuestionAnswerHistory(answer, questions, useMessages());
+  const { entries } = getQuestionAnswerHistory(answer, questions, useMessages(), {
+    preserveCitations: true,
+  });
   const attachments = Object.values(answer.attachmentsByQuestionId).flat();
   const resources = attachments.map((attachment) => ({
     _tag: "attachment" as const,
@@ -960,9 +971,7 @@ function QuestionAnswerHistory({
                 {answer.questionTextById[entry.id]}
               </p>
             ) : null}
-            {entry.text ? (
-              <p className="ms-3 whitespace-pre-wrap text-sm text-muted-foreground">{entry.text}</p>
-            ) : null}
+            {entry.text ? <QuestionAnswerBody text={entry.text} /> : null}
             <div className="flex flex-wrap gap-2">
               {entry.attachments.map((attachment) => {
                 const url = urls[attachments.indexOf(attachment)];
@@ -991,6 +1000,31 @@ function QuestionAnswerHistory({
         );
       })}
     </div>
+  );
+}
+
+function QuestionAnswerBody({ text }: { readonly text: string }) {
+  const parts: ReactNode[] = [];
+  let cursor = 0;
+  for (const { citation, start, end } of collectAssistantCitations(text)) {
+    const comment = citation.comment?.trim();
+    parts.push(
+      text.slice(cursor, start).trim(),
+      <span key={start} className="my-1 line-clamp-2 border-s-2 border-border ps-2 italic">
+        {citation.text.trim()}
+      </span>,
+      comment ? (
+        <span key={`${start}-comment`} className="block">
+          {comment}
+        </span>
+      ) : null,
+    );
+    cursor = end;
+  }
+  return (
+    <p className="ms-3 whitespace-pre-wrap text-sm text-muted-foreground">
+      {cursor === 0 ? text : [...parts, text.slice(cursor).trim()]}
+    </p>
   );
 }
 
