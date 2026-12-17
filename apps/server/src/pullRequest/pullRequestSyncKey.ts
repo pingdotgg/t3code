@@ -9,6 +9,9 @@ import { normalizeThreadPullRequestKey } from "../sourceControl/threadPullReques
 
 const canonicalKey = (key: string) =>
   sourceControlDefinitions.canonicalRepositoryKey(key.toLowerCase());
+
+// Azure serves one organization as `dev.azure.com/{org}/...` and `{org}.visualstudio.com/...`; a
+// host is the project's when either path under it canonicalizes to the project's own key.
 function isProjectHost(refHost: string, host: string | undefined, key: string): boolean {
   const candidate = refHost.toLowerCase();
   if (candidate === host) return true;
