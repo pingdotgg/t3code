@@ -3,6 +3,7 @@ import {
   type OrchestrationV2UserInputQuestion,
   type UserInputAttachmentAnswerPayload,
 } from "@t3tools/contracts";
+import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
 import { composerContextProviderTextForDisplay } from "@t3tools/shared/composerContextReferences";
 import { mSource, msg, type M } from "gt-i18n";
 
@@ -38,6 +39,31 @@ export function getQuestionAnswerText(
   return nested ? getQuestionAnswerText(nested.answers, question) : "";
 }
 
+export type QuestionAnswerPart = {
+  readonly key: string;
+  readonly type: "text" | "quote" | "comment";
+  readonly text: string;
+};
+
+function questionAnswerParts(text: string): QuestionAnswerPart[] {
+  const citations = collectAssistantCitations(text);
+  if (citations.length === 0) return text ? [{ key: "text-0", type: "text", text }] : [];
+  const parts: QuestionAnswerPart[] = [];
+  const push = (type: QuestionAnswerPart["type"], value: string | undefined, offset: number) => {
+    const trimmed = value?.trim();
+    if (trimmed) parts.push({ key: `${type}-${offset}`, type, text: trimmed });
+  };
+  let cursor = 0;
+  for (const { citation, start, end } of citations) {
+    push("text", text.slice(cursor, start), cursor);
+    push("quote", citation.text, start);
+    push("comment", citation.comment, start);
+    cursor = end;
+  }
+  push("text", text.slice(cursor), cursor);
+  return parts;
+}
+
 export function getQuestionAnswerHistory(
   answer: UserInputAttachmentAnswerPayload,
   questions: ReturnType<typeof userInputRequestQuestions>,
@@ -51,13 +77,16 @@ export function getQuestionAnswerHistory(
   const entries = Array.from(ids, (id) => {
     const question = questions?.find((candidate) => candidate.id === id);
     const value = answer.answers[id];
+    const parts = questionAnswerParts(
+      question?.multiSelect && !question.required && Array.isArray(value) && value.length === 0
+        ? resolve(msg("None selected"))
+        : getQuestionAnswerText(value, question),
+    );
     return {
       id,
       question: answer.questionTextById?.[id] || question?.question,
-      text:
-        question?.multiSelect && !question.required && Array.isArray(value) && value.length === 0
-          ? resolve(msg("None selected"))
-          : getQuestionAnswerText(value, question),
+      text: parts.map((part) => (part.type === "quote" ? `“${part.text}”` : part.text)).join("\n"),
+      parts,
       attachments: answer.attachmentsByQuestionId[id] ?? [],
     };
   });

@@ -3,6 +3,7 @@ import { WorkLogDetails, WorkLogRow } from "./WorkLog";
 import {
   getQuestionAnswerHistory,
   getQuestionTextPreview,
+  type QuestionAnswerPart,
   userInputRequestQuestions,
 } from "@t3tools/client-runtime/work-log/user-input";
 import {
@@ -960,9 +961,7 @@ function QuestionAnswerHistory({
                 {answer.questionTextById[entry.id]}
               </p>
             ) : null}
-            {entry.text ? (
-              <p className="ms-3 whitespace-pre-wrap text-sm text-muted-foreground">{entry.text}</p>
-            ) : null}
+            {entry.parts.length > 0 ? <QuestionAnswerBody parts={entry.parts} /> : null}
             <div className="flex flex-wrap gap-2">
               {entry.attachments.map((attachment) => {
                 const url = urls[attachments.indexOf(attachment)];
@@ -990,6 +989,23 @@ function QuestionAnswerHistory({
           </div>
         );
       })}
+    </div>
+  );
+}
+
+function QuestionAnswerBody({ parts }: { readonly parts: ReadonlyArray<QuestionAnswerPart> }) {
+  return (
+    <div className="ms-3 whitespace-pre-wrap text-sm text-muted-foreground">
+      {parts.map((part) => (
+        <p
+          key={part.key}
+          className={
+            part.type === "quote" ? "my-1 line-clamp-2 border-s-2 border-border ps-2 italic" : ""
+          }
+        >
+          {part.text}
+        </p>
+      ))}
     </div>
   );
 }
