@@ -6,6 +6,7 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   CheckpointId,
   EnvironmentId,
+  McpServerName,
   type ModelSelection,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2TurnItem,
@@ -59,6 +60,7 @@ import type * as ProviderContinuationRequests from "@t3tools/provider-core/serve
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
+import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -5136,6 +5138,286 @@ describe("AcpAdapter", () => {
 
         yield* acp.thread.turn("Start native turn 4", { appContext: ctx("Note D") });
         assert.notInclude(prompts.at(-1) ?? "", "external_mcp_app_item-1");
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.each([
+    { label: "without clientTerminals", withClientTerminals: false },
+    { label: "with clientTerminals", withClientTerminals: true },
+  ])(
+    "resolves stdio MCP commands only for runtime/session activation ($label)",
+    ({ withClientTerminals }) =>
+      Effect.gen(function* () {
+        const suffix = withClientTerminals ? "terms" : "noterms";
+        const instanceId = ProviderInstanceId.make(`acp-mcp-paths-${suffix}`);
+        const threadId = ThreadId.make(`thread-acp-mcp-paths-${suffix}`);
+        const forkTargetThreadId = ThreadId.make(`thread-acp-mcp-paths-fork-${suffix}`);
+        const rollbackTargetThreadId = ThreadId.make(`thread-acp-mcp-paths-rollback-${suffix}`);
+        const fallbackThreadId = ThreadId.make(`thread-acp-mcp-paths-fallback-${suffix}`);
+        const tools = {
+          servers: [
+            {
+              name: McpServerName.make("srv-1"),
+              transport: { type: "stdio" as const, command: "srv1-bin", args: ["--one"], env: [] },
+            },
+            {
+              name: McpServerName.make("srv-2"),
+              transport: {
+                type: "stdio" as const,
+                command: "srv2-bin",
+                args: [],
+                env: [{ name: "PATH", value: "/custom/override/bin", sensitive: false }],
+              },
+            },
+            {
+              name: McpServerName.make("srv-3"),
+              transport: { type: "stdio" as const, command: "srv3-bin", args: [], env: [] },
+            },
+            {
+              name: McpServerName.make("srv-missing"),
+              transport: { type: "stdio" as const, command: "missing-bin", args: [], env: [] },
+            },
+          ],
+          disabledSkills: [] as ReadonlyArray<string>,
+          fingerprint: "four-stdio-servers",
+        };
+        const baseMcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const setSession = (id: string, targetThreadId: ThreadId, token: string) =>
+          baseMcpSessions.set({
+            environmentId: EnvironmentId.make(`env-${id}`),
+            threadId: targetThreadId,
+            providerSessionId: `mcp-session-${id}`,
+            providerInstanceId: instanceId,
+            endpoint: "http://127.0.0.1:43123/mcp",
+            authorizationHeader: token,
+            browserToolsAvailable: true,
+            tools,
+          });
+        yield* setSession("paths-initial", threadId, "Bearer initial-token");
+        yield* setSession("paths-fork", forkTargetThreadId, "Bearer fork-token");
+        yield* setSession("paths-rollback", rollbackTargetThreadId, "Bearer rollback-token");
+        yield* setSession("paths-fallback", fallbackThreadId, "Bearer fallback-initial-token");
+
+        let lookups = 0;
+        let mcpReads = 0;
+        const resolveSpy = (
+          command: string,
+          _platform: NodeJS.Platform,
+          env: NodeJS.ProcessEnv,
+        ) => {
+          lookups += 1;
+          if (command === "missing-bin") return undefined;
+          return command === "srv2-bin" && env.PATH === "/custom/override/bin"
+            ? "/custom/override/bin/srv2-bin"
+            : `/resolved/${command}`;
+        };
+        const countedMcp: McpProviderSessions.McpProviderSessions["Service"] = {
+          ...baseMcpSessions,
+          read: (id) =>
+            Effect.sync(() => void (mcpReads += 1)).pipe(Effect.andThen(baseMcpSessions.read(id))),
+        };
+        const withCounted = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+          effect.pipe(
+            Effect.provideService(McpProviderSessions.McpProviderSessions, countedMcp),
+            Effect.provideService(SpawnExecutableResolution, resolveSpy),
+          );
+        const assertTerminalEnv = Effect.fn("assertTerminalEnv")(function* (
+          ctrl: FakeAcpRuntimeController,
+          sessionId: string,
+          expected: string,
+        ) {
+          if (!withClientTerminals) return;
+          const term = yield* ctrl.createTerminal({
+            sessionId,
+            command: process.execPath,
+            args: [
+              "-e",
+              "process.stdout.write(`${process.env.T3CODE_THREAD_ID ?? ''}|${process.env.T3_ACP_MCP_AUTHORIZATION ?? ''}`)",
+            ],
+          });
+          yield* ctrl.terminalWaitForExit({ sessionId, terminalId: term.terminalId });
+          assert.equal(
+            (yield* ctrl.terminalOutput({ sessionId, terminalId: term.terminalId })).output,
+            expected,
+          );
+        });
+
+        // Fresh openSession: 4 lookups (not 12), exact paths/overrides, startup + refreshed env.
+        const fresh = yield* withCounted(
+          openAcpHarness({
+            instanceId,
+            threadId,
+            ...(withClientTerminals ? { clientTerminals: {} } : {}),
+            runtime: (index) => ({
+              onStart: Effect.fn("pathsFresh.onStart")(function* (ctrl) {
+                if (index !== 0) return acpStartResult(`${SESSION_ID}-replaced-${index}`);
+                yield* assertTerminalEnv(ctrl, SESSION_ID, `${threadId}|Bearer initial-token`);
+                yield* assertTerminalEnv(ctrl, "unowned-startup-session", "|");
+                yield* setSession("paths-post-open", threadId, "Bearer post-open-token");
+                return acpStartResult(SESSION_ID);
+              }),
+              onLoadSession: Effect.fn("pathsFresh.onLoad")(function* (id) {
+                yield* setSession("paths-post-resume", threadId, "Bearer post-resume-token");
+                return acpStartResult(id);
+              }),
+              onForkSession: Effect.fn("pathsFresh.onFork")(function* (id) {
+                yield* setSession("paths-post-fork", forkTargetThreadId, "Bearer fork-refreshed");
+                return acpStartResult(`${id}-fork`);
+              }),
+            }),
+          }),
+        );
+        assert.deepEqual([lookups, mcpReads], [4, withClientTerminals ? 3 : 1]);
+        assert.deepEqual(
+          fresh.runtimeInputs[0]?.mcpServers
+            ?.filter((server) => server.name !== "t3-code")
+            .map((server) => [server.name, "command" in server ? server.command : ""]),
+          [
+            ["srv-1", "/resolved/srv1-bin"],
+            ["srv-2", "/custom/override/bin/srv2-bin"],
+            ["srv-3", "/resolved/srv3-bin"],
+            ["srv-missing", "missing-bin"],
+          ],
+        );
+        yield* assertTerminalEnv(
+          fresh.controller(),
+          SESSION_ID,
+          `${threadId}|Bearer post-open-token`,
+        );
+        yield* assertTerminalEnv(fresh.controller(), "unknown-session", "|");
+
+        // Resume switching sessions (activateSession): 4 lookups (not 8).
+        lookups = 0;
+        mcpReads = 0;
+        yield* withCounted(
+          fresh.harness.session.resumeThread({
+            providerThread: {
+              ...fresh.thread.currentProviderThread(),
+              nativeThreadRef: {
+                driver: ACP_TEST_DRIVER,
+                nativeId: `${SESSION_ID}-resumed`,
+                strength: "strong",
+              },
+            },
+          }),
+        );
+        assert.deepEqual([lookups, mcpReads], [4, withClientTerminals ? 2 : 1]);
+        yield* assertTerminalEnv(
+          fresh.controller(),
+          `${SESSION_ID}-resumed`,
+          `${threadId}|Bearer post-resume-token`,
+        );
+
+        // Fork: 4 lookups (not 8) + target-thread credentials isolated from unknown children.
+        lookups = 0;
+        mcpReads = 0;
+        const forked = yield* withCounted(
+          fresh.harness.session.forkThread({
+            sourceProviderThread: fresh.thread.currentProviderThread(),
+            targetThreadId: forkTargetThreadId,
+          }),
+        );
+        assert.deepEqual([lookups, mcpReads], [4, withClientTerminals ? 2 : 1]);
+        yield* assertTerminalEnv(
+          fresh.controller(),
+          forked.nativeThreadRef?.nativeId ?? "",
+          `${forkTargetThreadId}|Bearer fork-refreshed`,
+        );
+        yield* assertTerminalEnv(fresh.controller(), "unknown-fork-child", "|");
+
+        // Same-thread rollback (4 vs 12) and cross-thread replacement rollback (4 vs 16).
+        lookups = 0;
+        mcpReads = 0;
+        const sameRollback = yield* withCounted(
+          fresh.harness.session.rollbackThread({
+            providerThread: fresh.thread.currentProviderThread(),
+            providerThreadTurns: [],
+            target: {
+              type: "thread_start",
+              checkpointId: CheckpointId.make("cp-paths-same-rollback"),
+              appRunOrdinal: 0,
+            },
+          }),
+        );
+        assert.deepEqual([lookups, mcpReads], [4, withClientTerminals ? 3 : 1]);
+        yield* assertTerminalEnv(
+          fresh.controller(),
+          sameRollback.providerThread.nativeThreadRef?.nativeId ?? "",
+          `${threadId}|Bearer post-resume-token`,
+        );
+
+        lookups = 0;
+        mcpReads = 0;
+        const replacedRollback = yield* withCounted(
+          fresh.harness.session.rollbackThread({
+            providerThread: {
+              ...fresh.thread.currentProviderThread(),
+              appThreadId: rollbackTargetThreadId,
+            },
+            providerThreadTurns: [],
+            target: {
+              type: "thread_start",
+              checkpointId: CheckpointId.make("cp-paths-replaced-rollback"),
+              appRunOrdinal: 0,
+            },
+          }),
+        );
+        assert.deepEqual([lookups, mcpReads], [4, withClientTerminals ? 4 : 1]);
+        assert.equal(
+          fresh.runtimeInputs[1]?.processEnvironment?.T3_ACP_MCP_AUTHORIZATION,
+          "Bearer rollback-token",
+        );
+        yield* assertTerminalEnv(
+          fresh.controller(),
+          replacedRollback.providerThread.nativeThreadRef?.nativeId ?? "",
+          `${rollbackTargetThreadId}|Bearer rollback-token`,
+        );
+
+        // Resume failing session/load and falling back to fresh session: 8 lookups (not 20).
+        lookups = 0;
+        mcpReads = 0;
+        const fallback = yield* withCounted(
+          openAcpHarness({
+            instanceId,
+            threadId: fallbackThreadId,
+            initialNativeThreadId: "missing-persisted-session",
+            ...(withClientTerminals ? { clientTerminals: {} } : {}),
+            runtime: (index) => ({
+              sessionId: index === 0 ? "missing-persisted-session" : "fallback-fresh-session",
+              onStart: Effect.fn("pathsFallback.onStart")(function* (ctrl) {
+                if (index === 0) {
+                  yield* setSession(
+                    "paths-fallback-rotated",
+                    fallbackThreadId,
+                    "Bearer fallback-rotated-token",
+                  );
+                  return yield* acpRequestError({
+                    code: -32000,
+                    message: "not found",
+                    method: "session/load",
+                  });
+                }
+                yield* assertTerminalEnv(
+                  ctrl,
+                  "fallback-fresh-session",
+                  `${fallbackThreadId}|Bearer fallback-rotated-token`,
+                );
+                yield* assertTerminalEnv(ctrl, "unowned-fallback-child", "|");
+                return acpStartResult("fallback-fresh-session");
+              }),
+            }),
+          }),
+        );
+        assert.deepEqual([lookups, mcpReads], [8, withClientTerminals ? 5 : 2]);
+        assert.equal(
+          fallback.thread.currentProviderThread().nativeThreadRef?.nativeId,
+          "fallback-fresh-session",
+        );
+        yield* assertTerminalEnv(
+          fallback.controller(),
+          "fallback-fresh-session",
+          `${fallbackThreadId}|Bearer fallback-rotated-token`,
+        );
       }).pipe(Effect.provide(layerTest)),
   );
 });

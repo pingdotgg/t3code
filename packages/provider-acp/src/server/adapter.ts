@@ -1238,38 +1238,57 @@ const writeAcpMcpCallLauncher = Effect.fn("AcpAdapter.writeAcpMcpCallLauncher")(
   );
 });
 /**
- * The user's MCP servers as ACP entries. ACP wants an absolute command, so a bare name
+ * A user MCP server as an ACP entry. ACP wants an absolute command, so a bare name
  * like `npx` is looked up on the agent's PATH (sent as typed if not found). Http entries
  * are dropped later for agents that don't advertise http.
  */
-function acpUserMcpServers(
-  servers: ReadonlyArray<ResolvedMcpServer>,
+function acpUserMcpServer(
+  server: ResolvedMcpServer,
   resolveCommand: (server: string, command: string) => string,
-): ReadonlyArray<EffectAcpSchema.McpServer> {
-  return servers.map((server) =>
-    server.transport.type === "stdio"
-      ? {
-          // Untyped like T3's own entry: the shape every ACP version accepts.
-          name: server.name,
-          command: resolveCommand(server.name, server.transport.command),
-          args: [...server.transport.args],
-          env: Object.entries(mcpServerVariableRecord(server.transport.env)).map(
-            ([name, value]) => ({ name, value }),
-          ),
-        }
-      : {
-          type: "http" as const,
-          name: server.name,
-          url: server.transport.url,
-          headers: Object.entries(mcpServerVariableRecord(server.transport.headers)).map(
-            ([name, value]) => ({ name, value }),
-          ),
-        },
-  );
+): EffectAcpSchema.McpServer {
+  return server.transport.type === "stdio"
+    ? {
+        // Untyped like T3's own entry: the shape every ACP version accepts.
+        name: server.name,
+        command: resolveCommand(server.name, server.transport.command),
+        args: [...server.transport.args],
+        env: Object.entries(mcpServerVariableRecord(server.transport.env)).map(([name, value]) => ({
+          name,
+          value,
+        })),
+      }
+    : {
+        type: "http" as const,
+        name: server.name,
+        url: server.transport.url,
+        headers: Object.entries(mcpServerVariableRecord(server.transport.headers)).map(
+          ([name, value]) => ({ name, value }),
+        ),
+      };
 }
 
 function isGatewayRoutedHttpMcpServer(server: ResolvedMcpServer, endpoint: string): boolean {
   return server.transport.type === "http" && server.transport.url.startsWith(`${endpoint}/up/`);
+}
+
+function acpMcpProcessEnvironment(
+  session: McpProviderSession.McpProviderSessionConfig | undefined,
+  self: SelfInvocation,
+  callLauncher: string | undefined,
+): NodeJS.ProcessEnv | undefined {
+  if (session === undefined) return undefined;
+  return {
+    // The thread id every process the agent starts inherits, so a tool run
+    // from its shell can find its T3 thread. Claude and Codex sessions set
+    // the same variable (PortScanner.AGENT_THREAD_ENV; a string literal here
+    // because this package cannot reach apps/server).
+    T3CODE_THREAD_ID: session.threadId,
+    T3_ACP_MCP_ENDPOINT: session.endpoint,
+    T3_ACP_MCP_AUTHORIZATION: session.authorizationHeader,
+    T3_ACP_MCP_NODE: self.command,
+    ...(self.entrypoint === undefined ? {} : { T3_ACP_MCP_ENTRYPOINT: self.entrypoint }),
+    ...(callLauncher === undefined ? {} : { T3_ACP_MCP_CALL: callLauncher }),
+  };
 }
 
 export function acpMcpContext(
@@ -1285,33 +1304,46 @@ export function acpMcpContext(
   }
   const exposure = mcpToolExposureMode(deferMcpTools);
   const bridgeToolExposure = exposure === "deferred-proxy" ? exposure : undefined;
-  // Both lists carry them: an agent that takes T3's server over ACP or HTTP
-  // gets only that list, so the user's servers would otherwise be lost.
-  const userServers = acpUserMcpServers(session.tools?.servers ?? [], resolveCommand);
   // The MCP gateway serves servers T3 signed in to at `<endpoint>/up/<name>`, with the session's
   // own bearer. Agents without HTTP MCP drop those, so they reach them through the stdio bridge.
   const sourceServers = session.tools?.servers ?? [];
-  const isRouted = (server: ResolvedMcpServer) =>
-    isGatewayRoutedHttpMcpServer(server, session.endpoint);
+  const nonRoutedUserServers: Array<EffectAcpSchema.McpServer> = [];
+  const routedBridgedServers: Array<EffectAcpSchema.McpServer> = [];
+  // Both lists carry them: an agent that takes T3's server over ACP or HTTP
+  // gets only that list, so the user's servers would otherwise be lost.
+  const httpUserServers: Array<EffectAcpSchema.McpServer> | undefined =
+    mcpOverHttp === true ? [] : undefined;
+  for (const server of sourceServers) {
+    if (isGatewayRoutedHttpMcpServer(server, session.endpoint)) {
+      if (httpUserServers !== undefined) {
+        httpUserServers.push(acpUserMcpServer(server, resolveCommand));
+      }
+      routedBridgedServers.push({
+        name: server.name,
+        command: self.command,
+        args: [...selfInvocationArgs(self, ["acp-mcp-bridge"])],
+        env: [
+          { name: "ELECTRON_RUN_AS_NODE", value: "1" },
+          {
+            name: "T3_ACP_MCP_ENDPOINT",
+            value: server.transport.type === "http" ? server.transport.url : "",
+          },
+          { name: "T3_ACP_MCP_AUTHORIZATION", value: session.authorizationHeader },
+        ],
+      });
+    } else {
+      const entry = acpUserMcpServer(server, resolveCommand);
+      nonRoutedUserServers.push(entry);
+      if (httpUserServers !== undefined) {
+        httpUserServers.push(entry);
+      }
+    }
+  }
   const bridgedUserServers: ReadonlyArray<EffectAcpSchema.McpServer> = [
-    ...acpUserMcpServers(
-      sourceServers.filter((server) => !isRouted(server)),
-      resolveCommand,
-    ),
-    ...sourceServers.filter(isRouted).map((server) => ({
-      name: server.name,
-      command: self.command,
-      args: [...selfInvocationArgs(self, ["acp-mcp-bridge"])],
-      env: [
-        { name: "ELECTRON_RUN_AS_NODE", value: "1" },
-        {
-          name: "T3_ACP_MCP_ENDPOINT",
-          value: server.transport.type === "http" ? server.transport.url : "",
-        },
-        { name: "T3_ACP_MCP_AUTHORIZATION", value: session.authorizationHeader },
-      ],
-    })),
+    ...nonRoutedUserServers,
+    ...routedBridgedServers,
   ];
+  const processEnvironment = acpMcpProcessEnvironment(session, self, callLauncher);
   // codex-acp 1.2.0 and pi-acp drop injected HTTP servers, so HTTP is opt-in per flavor.
   return {
     servers: [
@@ -1332,8 +1364,9 @@ export function acpMcpContext(
     ],
     acpServers: [{ type: "acp", name: "t3-code", serverId: "t3-code" }, ...bridgedUserServers],
     httpServers:
-      mcpOverHttp === true
-        ? [
+      httpUserServers === undefined
+        ? []
+        : [
             {
               type: "http",
               name: "t3-code",
@@ -1345,24 +1378,12 @@ export function acpMcpContext(
                   : [{ name: McpProviderSession.MCP_TOOL_EXPOSURE_HEADER, value: exposure }]),
               ],
             },
-            ...userServers,
-          ]
-        : [],
+            ...httpUserServers,
+          ],
     endpoint: session.endpoint,
     authorization: session.authorizationHeader,
     ...(bridgeToolExposure === undefined ? {} : { bridgeToolExposure }),
-    processEnvironment: {
-      // The thread id every process the agent starts inherits, so a tool run
-      // from its shell can find its T3 thread. Claude and Codex sessions set
-      // the same variable (PortScanner.AGENT_THREAD_ENV; a string literal here
-      // because this package cannot reach apps/server).
-      T3CODE_THREAD_ID: session.threadId,
-      T3_ACP_MCP_ENDPOINT: session.endpoint,
-      T3_ACP_MCP_AUTHORIZATION: session.authorizationHeader,
-      T3_ACP_MCP_NODE: self.command,
-      ...(self.entrypoint === undefined ? {} : { T3_ACP_MCP_ENTRYPOINT: self.entrypoint }),
-      ...(callLauncher === undefined ? {} : { T3_ACP_MCP_CALL: callLauncher }),
-    },
+    ...(processEnvironment === undefined ? {} : { processEnvironment }),
   };
 }
 
@@ -2759,24 +2780,33 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
   const hostEnvironment = yield* HostProcess.Environment;
   // Absolute paths for the user's stdio servers; one not found is sent as typed.
   // Each server's own env (a PATH of its own, say) applies to finding its command.
-  const resolveCommands = (session: McpProviderSession.McpProviderSessionConfig | undefined) =>
-    Effect.forEach(
-      (session?.tools?.servers ?? []).flatMap((server) =>
-        server.transport.type === "stdio" ? [{ name: server.name, ...server.transport }] : [],
-      ),
-      ({ name, command, env }) =>
-        Effect.promise(async () => {
-          try {
-            const environment = { ...hostEnvironment, ...mcpServerVariableRecord(env) };
-            return [
-              name,
-              (await resolveExecutable(command, hostPlatform, environment)) ?? command,
-            ] as const;
-          } catch {
-            return [name, command] as const;
-          }
-        }),
+  const resolveCommands = (session: McpProviderSession.McpProviderSessionConfig | undefined) => {
+    const stdioServers = (session?.tools?.servers ?? []).flatMap((server) =>
+      server.transport.type === "stdio" ? [{ name: server.name, ...server.transport }] : [],
+    );
+    if (stdioServers.length === 0) {
+      return Effect.succeed(new Map<string, string>());
+    }
+    return Effect.forEach(stdioServers, ({ name, command, env }) =>
+      Effect.promise(async () => {
+        try {
+          const environment = { ...hostEnvironment, ...mcpServerVariableRecord(env) };
+          return [
+            name,
+            (await resolveExecutable(command, hostPlatform, environment)) ?? command,
+          ] as const;
+        } catch {
+          return [name, command] as const;
+        }
+      }),
     ).pipe(Effect.map((pairs) => new Map(pairs)));
+  };
+  const readTerminalEnvironment = (threadId: ThreadId | null) =>
+    threadId === null
+      ? Effect.undefined
+      : mcpSessions
+          .read(threadId)
+          .pipe(Effect.map((session) => acpMcpProcessEnvironment(session, self, callLauncher)));
   const readMcpContext = (threadId: ThreadId | null) =>
     threadId === null
       ? Effect.succeed(
@@ -2784,6 +2814,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         )
       : Effect.gen(function* () {
           const session = yield* mcpSessions.read(threadId);
+          if (session === undefined) {
+            return acpMcpContext(
+              undefined,
+              self,
+              flavor.mcpOverHttp,
+              flavor.deferMcpTools,
+              callLauncher,
+            );
+          }
           const commands = yield* resolveCommands(session);
           return acpMcpContext(
             session,
@@ -2853,48 +2892,84 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const useProviderThreadIdentity = (thread: OrchestrationV2ProviderThread): void => {
           itemIdentityVersion = thread.nativeMetadata?.itemIdentityVersion;
         };
-        const terminalEnvironmentBySessionId = new Map<string, NodeJS.ProcessEnv>();
+        const terminalEnvironmentBySessionId =
+          options.clientTerminals === undefined ? undefined : new Map<string, NodeJS.ProcessEnv>();
         interface PendingTerminalEnvironment {
           readonly environment: NodeJS.ProcessEnv | undefined;
           readonly claimUnknownSession: boolean;
           readonly sessionId: string | null;
         }
-        let pendingTerminalEnvironment: PendingTerminalEnvironment | null = {
-          environment: (yield* readMcpContext(input.threadId)).processEnvironment,
-          claimUnknownSession: input.initialNativeThreadId === undefined,
-          sessionId: input.initialNativeThreadId ?? null,
-        };
+        let pendingTerminalEnvironment: PendingTerminalEnvironment | null =
+          terminalEnvironmentBySessionId === undefined
+            ? null
+            : {
+                environment: yield* readTerminalEnvironment(input.threadId),
+                claimUnknownSession: input.initialNativeThreadId === undefined,
+                sessionId: input.initialNativeThreadId ?? null,
+              };
         const prepareTerminalEnvironment = (
-          mcpContext: AcpMcpContext,
+          environment: NodeJS.ProcessEnv | undefined,
           sessionId?: string,
         ): void => {
+          if (terminalEnvironmentBySessionId === undefined) return;
           pendingTerminalEnvironment = {
-            environment: mcpContext.processEnvironment,
+            environment,
             claimUnknownSession: false,
             sessionId: sessionId ?? null,
           };
         };
-        const prepareClaimableTerminalEnvironment = (mcpContext: AcpMcpContext): void => {
-          pendingTerminalEnvironment = {
-            environment: mcpContext.processEnvironment,
-            claimUnknownSession: true,
-            sessionId: null,
-          };
-        };
-        const rememberTerminalEnvironment = (
+        const prepareTerminalEnvironmentForThread = (
+          threadId: ThreadId | null,
+          sessionId?: string,
+        ): Effect.Effect<void> =>
+          terminalEnvironmentBySessionId === undefined
+            ? Effect.void
+            : readTerminalEnvironment(threadId).pipe(
+                Effect.tap((environment) =>
+                  Effect.sync(() => {
+                    prepareTerminalEnvironment(environment, sessionId);
+                  }),
+                ),
+                Effect.asVoid,
+              );
+        const prepareClaimableTerminalEnvironmentForThread = (
+          threadId: ThreadId | null,
+        ): Effect.Effect<void> =>
+          terminalEnvironmentBySessionId === undefined
+            ? Effect.void
+            : readTerminalEnvironment(threadId).pipe(
+                Effect.tap((environment) =>
+                  Effect.sync(() => {
+                    pendingTerminalEnvironment = {
+                      environment,
+                      claimUnknownSession: true,
+                      sessionId: null,
+                    };
+                  }),
+                ),
+                Effect.asVoid,
+              );
+        const rememberTerminalEnvironmentForThread = (
           sessionId: string,
-          mcpContext: AcpMcpContext,
-        ): void => {
-          const environment = mcpContext.processEnvironment;
-          pendingTerminalEnvironment = null;
-          if (environment === undefined) {
-            terminalEnvironmentBySessionId.delete(sessionId);
-          } else {
-            terminalEnvironmentBySessionId.set(sessionId, environment);
-          }
-        };
+          threadId: ThreadId | null,
+        ): Effect.Effect<void> =>
+          terminalEnvironmentBySessionId === undefined
+            ? Effect.void
+            : readTerminalEnvironment(threadId).pipe(
+                Effect.tap((environment) =>
+                  Effect.sync(() => {
+                    pendingTerminalEnvironment = null;
+                    if (environment === undefined) {
+                      terminalEnvironmentBySessionId.delete(sessionId);
+                    } else {
+                      terminalEnvironmentBySessionId.set(sessionId, environment);
+                    }
+                  }),
+                ),
+                Effect.asVoid,
+              );
         const clientTerminals: AcpClientTerminals | undefined =
-          options.clientTerminals === undefined
+          options.clientTerminals === undefined || terminalEnvironmentBySessionId === undefined
             ? undefined
             : yield* makeAcpClientTerminals({
                 defaultCwd: input.runtimePolicy.cwd ?? process.cwd(),
@@ -10506,8 +10581,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   runtimeMcpBridge = replacementMcpBridge;
                   openAgentRequests = replacementAgentRequests;
                   yield* Ref.set(runtimeCallbackGeneration, replacementGeneration);
-                  prepareTerminalEnvironment(
-                    yield* readMcpContext(threadId),
+                  yield* prepareTerminalEnvironmentForThread(
+                    threadId,
                     replacementExit.value.started.sessionId,
                   );
                   yield* wireAcpRuntimeTerminalHandlers(replacementExit.value.replacementRuntime);
@@ -10566,7 +10641,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             threadId: ThreadId | null,
             candidate: AcpSessionRuntime.AcpSessionRuntimeStartResult,
           ) {
-            rememberTerminalEnvironment(candidate.sessionId, yield* readMcpContext(threadId));
+            yield* rememberTerminalEnvironmentForThread(candidate.sessionId, threadId);
             yield* Ref.set(runtimeRestartRequired, false);
             yield* reportStartupPhase(undefined);
             yield* Ref.set(activeSessionId, candidate.sessionId);
@@ -10649,7 +10724,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           });
           itemIdentityVersion = 2;
           yield* Ref.set(runtimeRestartRequired, false);
-          prepareClaimableTerminalEnvironment(yield* readMcpContext(input.threadId));
+          yield* prepareClaimableTerminalEnvironmentForThread(input.threadId);
           started = yield* startAcpRuntime(input.threadId);
         }
         yield* Ref.set(activeSessionId, started.sessionId);
@@ -10666,7 +10741,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         );
         yield* Ref.set(loadingSessionId, null);
         yield* setActiveSessionSetup(started);
-        rememberTerminalEnvironment(started.sessionId, yield* readMcpContext(input.threadId));
+        yield* rememberTerminalEnvironmentForThread(started.sessionId, input.threadId);
         yield* runtime.drainEvents;
         const steersWithPrompt = flavor.steersWithPrompt?.(started.initializeResult) === true;
         const capabilities = negotiatedCapabilities(
@@ -10697,7 +10772,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
           const mcpContext = yield* readMcpContext(threadId);
           const activationOptions = acpMcpActivation(mcpContext);
-          prepareTerminalEnvironment(mcpContext, sessionId);
+          prepareTerminalEnvironment(mcpContext.processEnvironment, sessionId);
           yield* Ref.set(loadingSessionId, sessionId);
           const activated = yield* Effect.gen(function* () {
             if (!canLoadSession && !canResumeSession) {
@@ -10721,7 +10796,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             Effect.onError(() => Ref.set(loadingSessionId, null)),
             Effect.ensuring(Effect.suspend(() => reportStartupPhase(undefined))),
           );
-          rememberTerminalEnvironment(activated.sessionId, yield* readMcpContext(threadId));
+          yield* rememberTerminalEnvironmentForThread(activated.sessionId, threadId);
           return activated;
         });
 
@@ -13630,7 +13705,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     yield* awaitRuntimeTeardown();
                     const previousItemIdentityVersion = itemIdentityVersion;
                     itemIdentityVersion = 2;
-                    prepareTerminalEnvironment(yield* readMcpContext(threadInput.threadId));
+                    yield* prepareTerminalEnvironmentForThread(threadInput.threadId);
                     yield* startFreshSession(threadInput.threadId).pipe(
                       Effect.tapError(() =>
                         Effect.sync(() => {
@@ -14355,14 +14430,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     const mcpContext = yield* readMcpContext(
                       snapshotInput.providerThread.appThreadId,
                     );
-                    prepareTerminalEnvironment(mcpContext, sessionId);
+                    prepareTerminalEnvironment(mcpContext.processEnvironment, sessionId);
                     yield* Ref.set(loadingSessionId, sessionId);
                     const activated = yield* runtime
                       .loadSession(sessionId, acpMcpActivation(mcpContext))
                       .pipe(Effect.onError(() => Ref.set(loadingSessionId, null)));
-                    rememberTerminalEnvironment(
+                    yield* rememberTerminalEnvironmentForThread(
                       activated.sessionId,
-                      yield* readMcpContext(snapshotInput.providerThread.appThreadId),
+                      snapshotInput.providerThread.appThreadId,
                     );
                     yield* Ref.set(activeSessionId, activated.sessionId);
                     yield* Ref.set(loadingSessionId, null);
@@ -14420,8 +14495,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   }
                   yield* awaitRuntimeTeardown();
                   itemIdentityVersion = 2;
-                  prepareTerminalEnvironment(
-                    yield* readMcpContext(rollbackInput.providerThread.appThreadId),
+                  yield* prepareTerminalEnvironmentForThread(
+                    rollbackInput.providerThread.appThreadId,
                   );
                   const replacement = yield* startFreshSession(
                     rollbackInput.providerThread.appThreadId,
@@ -14491,15 +14566,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     forkInput.sourceProviderThread,
                   );
                   const mcpContext = yield* readMcpContext(forkInput.targetThreadId);
-                  prepareTerminalEnvironment(mcpContext);
+                  prepareTerminalEnvironment(mcpContext.processEnvironment);
                   const forked = yield* runtime.forkSession(
                     sourceSessionId,
                     acpMcpActivation(mcpContext),
                     forkMeta,
                   );
-                  rememberTerminalEnvironment(
+                  yield* rememberTerminalEnvironmentForThread(
                     forked.sessionId,
-                    yield* readMcpContext(forkInput.targetThreadId),
+                    forkInput.targetThreadId,
                   );
                   yield* Ref.set(activeSessionId, forked.sessionId);
                   yield* setActiveSessionSetup(forked);
