@@ -21,12 +21,14 @@ const decodeSettingsExit = Schema.decodeUnknownExit(ServerSettings);
 const PROJECT_OVERRIDE_KEYS: ReadonlySet<string> = new Set(
   Object.keys(ProjectSettingsOverrides.fields),
 );
-/** Per-project stores; admins lock the top-level key and the lock reaches every project. */
+/** Per-project stores and internal sync metadata that admins do not manage directly. */
 const UNMANAGEABLE_KEYS: ReadonlySet<string> = new Set([
   "projectSettingsOverrides",
   "projectAgentBrowserAccessOverrides",
   "projectAutoPullOverrides",
   "projectScriptOverrides",
+  "syncedSettings",
+  "deferredSyncedKeys",
 ]);
 
 /**

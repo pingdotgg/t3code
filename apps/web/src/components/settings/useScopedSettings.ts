@@ -150,15 +150,70 @@ function useRunScopedPlan() {
 
 export function useUpdateScopedSettings() {
   const m = useMessages();
-  const { scope, environments, deviceOnly } = useSettingsScope();
+  const { scope, environments, allEnvironments, deviceOnly, singleEnvironment } =
+    useSettingsScope();
   const run = useRunScopedPlan();
   /** `onFailed` runs when any target rejects or drops the patch, so a draft can fall back. */
   return (patch: ScopedSettingsPatch, options?: { readonly onFailed?: () => void }) =>
     run(
       environments,
-      (current) => planScopedSettingsPatch(scope, current, patch, { deviceOnly }, m),
+      (current) =>
+        planScopedSettingsPatch(
+          scope,
+          current,
+          patch,
+          {
+            deviceOnly,
+            singleEnvironment,
+            hasMultipleEnvironments: (allEnvironments ?? environments).length > 1,
+          },
+          m,
+        ),
       options?.onFailed,
     );
+}
+
+export function useSetSettingsSyncLocalOverride() {
+  const m = useMessages();
+  const persistServer = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
+  return (
+    environmentIds: readonly EnvironmentId[],
+    keys: readonly (keyof ServerSettings)[],
+    keepLocal: boolean,
+  ) => {
+    const settingsSyncLocalOverrides = Object.fromEntries(keys.map((key) => [key, keepLocal]));
+    void Promise.all(
+      environmentIds.map(async (environmentId) => {
+        const label = readEnvironment(environmentId)?.label ?? environmentId;
+        if (!readEnvironmentScope(environmentId, AuthSettingsWriteScope)) {
+          return {
+            label,
+            message: m(msg("This connection lacks permission to change these settings.")),
+          };
+        }
+        const result = await persistServer({
+          environmentId,
+          input: { patch: { settingsSyncLocalOverrides } },
+        });
+        if (result._tag === "Success") return null;
+        const failure = Cause.squash(result.cause);
+        return {
+          label,
+          message: failure instanceof Error ? failure.message : String(failure),
+        };
+      }),
+    ).then((outcomes) => {
+      const failed = outcomes.filter((entry) => entry !== null);
+      if (failed.length === 0) return;
+      toastManager.add({
+        type: "error",
+        title: m(msg("Setting not saved")),
+        description: failed
+          .map(({ label, message }) => m(msg`Could not save on ${{ label }}: ${{ message }}`))
+          .join("\n"),
+      });
+    });
+  };
 }
 
 export function useClearScopedSettings() {

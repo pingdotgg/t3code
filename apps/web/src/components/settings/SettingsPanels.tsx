@@ -2488,6 +2488,34 @@ export function MaintenanceSettingsPanel() {
       <SettingsSection id="updates" title={gt`Updates`}>
         <SettingsRow
           serverScoped
+          settingKeys={["syncSettingsEnabled"]}
+          {...setting("sync-settings-across-environments")}
+          description={gt`Sync user preferences such as snooze presets, Labs toggles, and default models across your connected environments. Turn off to keep this machine isolated from fleet sync.`}
+          resetAction={
+            settings.syncSettingsEnabled !== DEFAULT_UNIFIED_SETTINGS.syncSettingsEnabled ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset settings sync to default`}
+                onClick={() =>
+                  updateSettings({
+                    syncSettingsEnabled: DEFAULT_UNIFIED_SETTINGS.syncSettingsEnabled,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <ScopedSwitch
+              settingKeys={["syncSettingsEnabled"]}
+              checked={settings.syncSettingsEnabled}
+              onCheckedChange={(checked) =>
+                updateSettings({ syncSettingsEnabled: Boolean(checked) })
+              }
+              aria-label={gt`Sync settings across environments`}
+            />
+          }
+        />
+        <SettingsRow
+          serverScoped
           settingKeys={["enableProviderUpdateChecks"]}
           {...setting("provider-update-checks")}
           description={gt`Check installed provider CLIs for newer available versions and fetch model catalog updates. When off, new models may not appear.`}

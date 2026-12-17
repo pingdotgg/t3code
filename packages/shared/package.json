@@ -246,6 +246,10 @@
       "types": "./src/serverSettings.ts",
       "import": "./src/serverSettings.ts"
     },
+    "./settingsSync": {
+      "types": "./src/settingsSync.ts",
+      "import": "./src/settingsSync.ts"
+    },
     "./agentTools": {
       "types": "./src/agentTools.ts",
       "import": "./src/agentTools.ts"

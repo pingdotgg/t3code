@@ -928,3 +928,74 @@ describe("model selection patches at project scope", () => {
     });
   });
 });
+
+describe("synced settings local override planning", () => {
+  const syncedEnv = (id: string, pinned = false) => {
+    const base = environment(id);
+    const syncedSettings = pinned
+      ? {
+          [`host:${encodeURIComponent(base.environmentId)}:threadGroupsEnabled`]: {
+            value: false,
+            stamp: { ms: 1000, counter: 0, envId: base.environmentId },
+          },
+        }
+      : {};
+    return {
+      ...base,
+      serverConfig: {
+        settings: { ...DEFAULT_SERVER_SETTINGS, syncedSettings },
+        environment: { serverVersion: "0.0.0", capabilities: { settingsSync: true } },
+      },
+    };
+  };
+
+  it("pins in multi-env machine scope, preserves existing pins in single-env mode, and sends plain writes in all scope", () => {
+    const [a, b, pinnedA] = [syncedEnv("Laptop"), syncedEnv("Server"), syncedEnv("Laptop", true)];
+    const cases = [
+      [
+        resolveSettingsScope({ machine: a.environmentId }, [], [a, b]),
+        [a, b],
+        undefined,
+        [
+          {
+            environmentId: a.environmentId,
+            patch: {
+              threadGroupsEnabled: true,
+              settingsSyncLocalOverrides: { threadGroupsEnabled: true },
+            },
+          },
+        ],
+      ],
+      [
+        resolveSettingsScope({}, [], [pinnedA]),
+        [pinnedA],
+        { singleEnvironment: true, hasMultipleEnvironments: false },
+        [
+          {
+            environmentId: pinnedA.environmentId,
+            patch: {
+              threadGroupsEnabled: true,
+              settingsSyncLocalOverrides: { threadGroupsEnabled: true },
+            },
+          },
+        ],
+      ],
+      [
+        resolveSettingsScope({}, [], [a, b]),
+        [a, b],
+        undefined,
+        [
+          { environmentId: a.environmentId, patch: { threadGroupsEnabled: true } },
+          { environmentId: b.environmentId, patch: { threadGroupsEnabled: true } },
+        ],
+      ],
+    ] as const;
+
+    for (const [scope, envs, options, expected] of cases) {
+      const plan = planScopedSettingsPatch(scope, envs, { threadGroupsEnabled: true }, options);
+      expect(
+        plan.serverWrites.map(({ environmentId, patch }) => ({ environmentId, patch })),
+      ).toEqual(expected);
+    }
+  });
+});
