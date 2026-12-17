@@ -578,7 +578,7 @@ func cssColor(_ value: String) -> UIColor? {
  * list's update round-trips. Each row is drawn where it is on its way to, whatever the list lays
  * it out at: when the update moves it up, its offset takes the move back in the same frame, so the
  * slide carries on however soon or late the update lands. The collection view owns each cell's
- * transform, so the rows move by their content view.
+ * transform and lays out its content view, so the rows move by the cell layer's sublayer transform.
  */
 private final class SwipeGapClose: NSObject {
   private static let duration: CFTimeInterval = 0.3
@@ -661,13 +661,13 @@ private final class SwipeGapClose: NSObject {
       giveUpTimer?.invalidate()
       rows.removeAll { row in
         guard let cell = row.cell, cell.frame.minY == row.top else { return false }
-        cell.contentView.transform = .identity
+        cell.layer.sublayerTransform = CATransform3DIdentity
         return true
       }
     }
     for row in rows {
       guard let cell = row.cell else { continue }
-      cell.contentView.transform = CGAffineTransform(translationX: 0, y: row.top - height * progress - cell.frame.minY)
+      cell.layer.sublayerTransform = CATransform3DMakeTranslation(0, row.top - height * progress - cell.frame.minY, 0)
     }
     guard t >= 1 else { return }
     // Done once the rows are back where they were, or the list has moved them all into place.
@@ -678,7 +678,7 @@ private final class SwipeGapClose: NSObject {
     giveUpTimer?.invalidate()
     link?.invalidate()
     link = nil
-    for row in rows { row.cell?.contentView.transform = .identity }
+    for row in rows { row.cell?.layer.sublayerTransform = CATransform3DIdentity }
     rows.removeAll()
   }
 
