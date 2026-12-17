@@ -421,6 +421,7 @@ const cleanupFixture = (
     let gitInspections = 0;
     let remoteListCalls = 0;
     let primaryRemoteCalls = 0;
+    const resolveCommitCalls: Array<{ readonly cwd: string; readonly revision: string }> = [];
     let integratedBranchChecks = 0;
     let branchChangedChecks = 0;
     let localChangesChecks = 0;
@@ -530,6 +531,10 @@ const cleanupFixture = (
           Effect.sync(() => {
             primaryRemoteCalls++;
           }).pipe(Effect.andThen(git.resolvePrimaryRemoteName(cwd))),
+        resolveCommit: (input) => {
+          resolveCommitCalls.push(input);
+          return git.resolveCommit(input);
+        },
         execute: (input) =>
           Effect.gen(function* () {
             backgroundGitWorkFlags.push(yield* GitVcsDriver.BackgroundGitWork);
@@ -948,6 +953,7 @@ const cleanupFixture = (
       gitInspections: () => gitInspections,
       remoteListCalls: () => remoteListCalls,
       primaryRemoteCalls: () => primaryRemoteCalls,
+      resolveCommitCalls: () => [...resolveCommitCalls],
       integratedBranchChecks: () => integratedBranchChecks,
       branchChangedChecks: () => branchChangedChecks,
       localChangesChecks: () => localChangesChecks,
@@ -2981,6 +2987,70 @@ describe("merged local branch cleanup", () => {
         );
       }),
     ),
+  );
+
+  it.effect(
+    "combines repository inspection, skips non-git and bare roots, and reuses local main SHA",
+    () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(NOW_MS);
+          const fixture = yield* cleanupFixture();
+          fixture.disable();
+          fixture.setSettings({ autoDeleteMergedBranches: true });
+          const tempParent = yield* fixture.fs.makeTempDirectoryScoped({
+            prefix: "cleanup-branch-probe-",
+          });
+          const nonGitDir = `${tempParent}/non-git`;
+          const bareRepo = `${tempParent}/bare.git`;
+          yield* fixture.fs.makeDirectory(nonGitDir, { recursive: true });
+          yield* fixture.fs.makeDirectory(bareRepo, { recursive: true });
+          yield* fixture.command(bareRepo, ["init", "--bare", "-b", "main"]);
+          yield* fixture.command(fixture.repo, ["branch", "merged-local"]);
+          fixture.setProjectRoots([nonGitDir, bareRepo, fixture.repo]);
+          const gitOperations: Array<{ readonly operation: string; readonly cwd: string }> = [];
+          fixture.setBeforeGitExecute((input) =>
+            Effect.sync(() => {
+              gitOperations.push({ operation: input.operation, cwd: input.cwd });
+            }),
+          );
+
+          const report = yield* fixture.service.runNow;
+
+          expect(report.counts.failed).toBe(0);
+          expect(
+            gitOperations.some((entry) => entry.operation === "StorageCleanup.repository"),
+          ).toBe(false);
+          const inspectedRoots = gitOperations
+            .filter((entry) => entry.operation === "StorageCleanup.inspectRepository")
+            .map((entry) => entry.cwd);
+          expect(inspectedRoots).toHaveLength(3);
+          expect(inspectedRoots).toEqual(
+            expect.arrayContaining([nonGitDir, bareRepo, fixture.repo]),
+          );
+          expect(
+            fixture
+              .resolveCommitCalls()
+              .some((call) => call.cwd === fixture.repo && call.revision === "refs/heads/main"),
+          ).toBe(false);
+          expect(
+            (yield* fixture.command(fixture.repo, ["branch", "--list", "merged-local"])).stdout,
+          ).toBe("");
+          expect(report.entries).toContainEqual(
+            expect.objectContaining({
+              kind: "branch",
+              outcome: "removed",
+              path: "merged-local",
+              projectPath: fixture.repo,
+            }),
+          );
+          expect(
+            report.entries.some(
+              (entry) => entry.projectPath === nonGitDir || entry.projectPath === bareRepo,
+            ),
+          ).toBe(false);
+        }),
+      ),
   );
 
   it.effect(

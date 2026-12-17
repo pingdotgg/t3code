@@ -4039,16 +4039,35 @@ const make = Effect.gen(function* () {
           const repository = yield* git.execute({
             operation: "StorageCleanup.inspectRepository",
             cwd,
-            args: ["rev-parse", "--is-inside-work-tree"],
+            args: [
+              "rev-parse",
+              "--is-inside-work-tree",
+              "--path-format=absolute",
+              "--git-common-dir",
+            ],
             allowNonZeroExit: true,
           });
-          if (repository.exitCode !== 0 || repository.stdout.trim() !== "true")
-            return { _tag: "skip" as const };
-          const common = (yield* git.execute({
-            operation: "StorageCleanup.repository",
-            cwd,
-            args: ["rev-parse", "--path-format=absolute", "--git-common-dir"],
-          })).stdout.trim();
+          const firstNewline = /\r?\n/.exec(repository.stdout);
+          const insideWorkTree = (
+            firstNewline === null
+              ? repository.stdout
+              : repository.stdout.slice(0, firstNewline.index)
+          ).trim();
+          if (insideWorkTree !== "true") return { _tag: "skip" as const };
+          const inspectedCommon =
+            firstNewline === null
+              ? ""
+              : repository.stdout
+                  .slice(firstNewline.index + firstNewline[0].length)
+                  .replace(/\r?\n$/, "");
+          const common =
+            repository.exitCode === 0 && !repository.stdoutTruncated && inspectedCommon.length > 0
+              ? inspectedCommon
+              : (yield* git.execute({
+                  operation: "StorageCleanup.repository",
+                  cwd,
+                  args: ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+                })).stdout.trim();
           return { _tag: "repo" as const, project, cwd, common, projectEntry };
         }).pipe(
           Effect.catch((error) =>
@@ -4165,9 +4184,12 @@ const make = Effect.gen(function* () {
             }
           });
           const baseSet = new Set<string>();
-          const baseRefs = branches
-            .filter((branch) => branch.name === "main" || branch.name === "master")
-            .map((branch) => `refs/heads/${branch.name}`);
+          for (const branch of branches) {
+            if ((branch.name === "main" || branch.name === "master") && branch.sha) {
+              baseSet.add(branch.sha);
+            }
+          }
+          const baseRefs: string[] = [];
           if (remote !== null) {
             const heads = yield* git.execute({
               operation: "StorageCleanup.mainBranches",
