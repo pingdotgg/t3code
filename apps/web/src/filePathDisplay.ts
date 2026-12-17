@@ -30,7 +30,9 @@ export function formatWorkspaceRelativePath(
   let displayPath = normalizedPath;
   if (workspaceRoot) {
     const normalizedWorkspaceRoot = normalize(workspaceRoot).replace(/\/+$/, "");
-    const workspaceLabel = normalizedWorkspaceRoot.split("/").pop() ?? "";
+    const workspaceLabel = normalizedWorkspaceRoot.slice(
+      normalizedWorkspaceRoot.lastIndexOf("/") + 1,
+    );
     const pathForCompare = windows ? normalizedPath.toLowerCase() : normalizedPath;
     const workspaceForCompare = windows
       ? normalizedWorkspaceRoot.toLowerCase()
