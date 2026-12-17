@@ -24,6 +24,7 @@ import {
   type ThreadRelationshipEdge,
   type ThreadRelationshipWalkRow,
 } from "@t3tools/client-runtime/state/thread-relationships";
+import { isPreferredRemoteSubagent } from "@t3tools/client-runtime/state/thread-subagents";
 import {
   canDetachThreadProviderSession,
   resolveLatestMergeBackRun,
@@ -693,10 +694,21 @@ export function ThreadRelationshipsPanel(props: {
     if (edge.kind !== "subagent" || isParent) return "related";
     return isFinishedAgentStatus(edge.status) ? "previous" : "active";
   });
+  // Each follow-up sent to a linked thread is its own task; the thread gets one row, like local ones.
+  const remoteByChild = new Map<string, RemoteSubagent>();
+  for (const remote of (projection?.subagents ?? []).filter(
+    (agent): agent is RemoteSubagent => agent.remoteChild !== undefined,
+  )) {
+    const key = scopedThreadKey(
+      scopeThreadRef(remote.remoteChild.environmentId, remote.remoteChild.threadId),
+    );
+    const current = remoteByChild.get(key);
+    if (current === undefined || isPreferredRemoteSubagent(remote, current)) {
+      remoteByChild.set(key, remote);
+    }
+  }
   const { remoteActive = [], remotePrevious = [] } = groupBy(
-    (projection?.subagents ?? [])
-      .filter((agent): agent is RemoteSubagent => agent.remoteChild !== undefined)
-      .map((remote) => ({ remote })),
+    [...remoteByChild.values()].map((remote) => ({ remote })),
     ({ remote }) => (isFinishedAgentStatus(remote.status) ? "remotePrevious" : "remoteActive"),
   );
   const groups: ReadonlyArray<{
@@ -716,8 +728,13 @@ export function ThreadRelationshipsPanel(props: {
   ];
   const runningCount =
     (projection?.subagents.filter(
-      (agent) => agent.childThreadId === null && agent.status === "running",
-    ).length ?? 0) + active.filter(({ edge }) => edge.status === "running").length;
+      (agent) =>
+        agent.childThreadId === null &&
+        agent.remoteChild === undefined &&
+        agent.status === "running",
+    ).length ?? 0) +
+    active.filter(({ edge }) => edge.status === "running").length +
+    remoteActive.filter(({ remote }) => remote.status === "running").length;
 
   // A linked environment's agent may have delegated this thread from there.
   const delegatedFrom = currentThread?.delegatedFrom;

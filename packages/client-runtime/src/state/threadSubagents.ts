@@ -130,3 +130,22 @@ export function resolveSubagentPillSegment(
     ),
   };
 }
+
+function remoteSubagentRank(status: Subagent["status"]): number {
+  if (!isActiveSubagentStatus(status)) return 0;
+  return status === "pending" ? 1 : 2;
+}
+
+/** Which of two tasks sent to the same linked-environment thread shows that thread's live state. */
+export function isPreferredRemoteSubagent(candidate: Subagent, current: Subagent): boolean {
+  const currentRank = remoteSubagentRank(current.status);
+  const candidateRank = remoteSubagentRank(candidate.status);
+  if (currentRank !== candidateRank) return candidateRank > currentRank;
+  const candidateMs = orderKey(candidate);
+  const currentMs = orderKey(current);
+  if (candidateMs !== currentMs) return candidateMs > currentMs;
+  const candidateUpdated = DateTime.toEpochMillis(candidate.updatedAt);
+  const currentUpdated = DateTime.toEpochMillis(current.updatedAt);
+  if (candidateUpdated !== currentUpdated) return candidateUpdated > currentUpdated;
+  return candidate.id >= current.id;
+}

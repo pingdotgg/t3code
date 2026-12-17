@@ -544,5 +544,26 @@ describe("derivePendingBackgroundWork kinds", () => {
         }),
       ).toEqual([]);
     });
+
+    it("counts follow-ups queued to one linked-environment thread as one subagent", () => {
+      const remoteChild = { environmentId: "linked", threadId: "remote-thread" };
+      const followUp = (id: string, status: "running" | "pending") => ({
+        id,
+        type: "subagent" as const,
+        status,
+        title: "Remote work",
+        childThreadId: null,
+        remoteChild,
+      });
+      const input = {
+        latestRun: { id: "run-1" as never, ordinal: 1, status: "completed" as const },
+        providerThreads: [],
+        turnItems: [followUp("follow-up-1", "running"), followUp("follow-up-2", "pending")],
+      };
+
+      expect(derivePendingBackgroundWork(input)).toMatchObject([
+        { taskId: "follow-up-1", kind: "subagent" },
+      ]);
+    });
   });
 });
