@@ -831,7 +831,7 @@ const RootStackConfig = createWorkspaceStackNavigator({
     }),
     ThreadGroupEdit: createNativeStackScreen({
       screen: ThreadGroupEditSheet,
-      options: sheetRoute({ detent: 0.75, itemStyle: "editor" }),
+      options: sheetRoute({ detent: 0.82, itemStyle: "editor" }),
     }),
     ThreadAgents: createNativeStackScreen({
       screen: ThreadAgentsSheet,

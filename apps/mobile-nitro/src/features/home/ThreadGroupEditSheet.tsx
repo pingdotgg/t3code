@@ -24,13 +24,27 @@ import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { editThreadGroup, threadGroupDraft } from "./threadGroupActions.ts";
 
-export function ThreadGroupTint({ color }: { color: ProjectIconColor }) {
+export function ThreadGroupTint(props: {
+  readonly color: ProjectIconColor;
+  readonly heading?: boolean;
+  readonly end: boolean;
+  readonly inset?: number;
+}) {
   const enabled = useAtomValue(preferencesAtom, (prefs) => prefs.sidebarThreadGroupTint);
+  const theme = useTheme();
+  const inset = props.inset ?? 8;
   return enabled ? (
     <View
       isUserInteractionEnabled={false}
-      layout={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0 }}
-      style={{ background: PROJECT_ICON_COLORS[color] + "1a" }}
+      layout={{ position: "absolute", left: inset, right: inset, top: 0, bottom: 0 }}
+      style={{
+        background: PROJECT_ICON_COLORS[props.color] + (theme.appearance === "dark" ? "1a" : "14"),
+        cornerRadius: props.heading || props.end ? 10 : 0,
+        maskedCorners: [
+          ...(props.heading ? (["topLeft", "topRight"] as const) : []),
+          ...(props.end ? (["bottomLeft", "bottomRight"] as const) : []),
+        ],
+      }}
     />
   ) : null;
 }
@@ -151,6 +165,7 @@ export function ThreadGroupEditSheet() {
       ) : null}
       {draft.mode !== "lucide" || draft.iconName ? (
         <Button
+          fullWidth
           tone="text"
           label={m(msg("Remove icon"))}
           onPress={() => setDraft({ ...draft, mode: "lucide", iconName: undefined })}

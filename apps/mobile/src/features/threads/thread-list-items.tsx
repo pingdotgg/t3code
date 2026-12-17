@@ -812,7 +812,11 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
       }}
     >
       {heading.group.icon && heading.group.icon.kind !== "emoji" ? (
-        <ThreadGroupTint color={heading.group.icon.color} />
+        <ThreadGroupTint
+          color={heading.group.icon.color}
+          heading
+          end={heading.collapsed && !heading.active}
+        />
       ) : null}
       <Menu
         accessibilityLabel={accessibilityLabel}
@@ -2453,7 +2457,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         {...rowPress(close)}
         style={cardStyle}
       >
-        {props.outline?.color ? <ThreadGroupTint color={props.outline.color} /> : null}
+        {props.outline?.color ? (
+          <ThreadGroupTint color={props.outline.color} end={props.groupEnd === true} />
+        ) : null}
         {grouped ? (
           <ThreadGroupRail
             end={props.groupEnd === true}
