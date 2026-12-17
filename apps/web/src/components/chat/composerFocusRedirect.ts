@@ -137,7 +137,6 @@ export function shouldPasteToFocusComposer(event: ClipboardEvent): boolean {
   if (!clipboardData) return false;
   if (!shouldRedirectInputToComposer(event)) return false;
   if (clipboardData.getData("text/plain").length > 0) return true;
-  if (clipboardData.files.length > 0) return true;
   const { files, folders, unreadyImages } = splitTransferredFiles(clipboardData);
   return files.length > 0 || folders.length > 0 || unreadyImages > 0;
 }
