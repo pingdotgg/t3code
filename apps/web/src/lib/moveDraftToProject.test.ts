@@ -3,6 +3,7 @@ import {
   scopeProjectRef,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
+import { pastedSecretReference } from "@t3tools/client-runtime/secret-request";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { EnvironmentId, ProjectId, ProviderInstanceId } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
@@ -68,6 +69,18 @@ describe("moveDraftToProject", () => {
     expect(store.getDraftSessionByProjectRef(addedRef)?.draftId).toBe(draftId);
     expect(store.getDraftSessionByProjectRef(currentRef)).toBeNull();
     expect(store.getComposerDraft(draftId)?.prompt).toBe("Plan the next project");
+  });
+
+  it("keeps a saved key on its machine while allowing another local project", () => {
+    const store = useComposerDraftStore.getState();
+    const prompt = pastedSecretReference("API_KEY", `/state/secrets/files/${"a".repeat(32)}`);
+    store.setPrompt(draftId, prompt);
+    const remote = { ...added, environmentId: EnvironmentId.make("environment-remote") };
+
+    expect(moveDraftToProject(draftId, remote)).toBe(false);
+    expect(store.getDraftSessionByProjectRef(currentRef)?.draftId).toBe(draftId);
+    expect(moveDraftToProject(draftId, added)).toBe(true);
+    expect(store.getComposerDraft(draftId)?.prompt).toBe(prompt);
   });
 
   it("keeps the draft's multiple-model selections when the project is on another machine", () => {
