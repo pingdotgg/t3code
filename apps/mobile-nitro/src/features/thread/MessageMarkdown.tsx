@@ -108,6 +108,8 @@ type Navigation = StackNavigationProp<DetailRoutes>;
 const WEB_URL = /^(?:https?:)?\/\//i;
 const HOME_PATH = /^~[\\/]/;
 const PARENT_SEGMENT = /(?:^|[\\/])\.\.(?:[\\/]|$)/;
+// On POSIX `\` is a file name character, so only `/` separates segments there.
+const POSIX_PARENT_SEGMENT = /(?:^|\/)\.\.(?:\/|$)/;
 const IMAGE_BLOCK_LAYOUT = { gap: 6, alignItems: "flex-start" } as const;
 const CAPTION_LAYOUT = { flexShrink: 1 } as const;
 
@@ -121,17 +123,18 @@ function threadFilePaths(
   homeDirectory: string | undefined,
 ) {
   const home = HOME_PATH.test(path);
+  const parent = workspaceRoot?.startsWith("/") ? POSIX_PARENT_SEGMENT : PARENT_SEGMENT;
   const resolved =
     workspaceRoot === null
       ? path
       : home
         ? resolvePathLinkTarget(path, workspaceRoot, homeDirectory)
-        : PARENT_SEGMENT.test(path) && !isAbsolutePath(path)
+        : parent.test(path) && !isAbsolutePath(path)
           ? resolveMarkdownLinkPath(path, workspaceRoot)
           : path;
   if (HOME_PATH.test(resolved)) return null;
   // Above `/` there is nothing to collapse, so the result keeps its `..`.
-  if (!home && resolved !== path && PARENT_SEGMENT.test(resolved)) return null;
+  if (!home && resolved !== path && parent.test(resolved)) return null;
   const inside = workspaceRelativeFilePath(resolved, workspaceRoot);
   const absolute = isAbsolutePath(resolved);
   const relativePath = inside !== null && inside !== "." ? inside : absolute ? null : resolved;
