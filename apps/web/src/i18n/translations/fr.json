@@ -8468,6 +8468,7 @@
   "c84cb9c747bf311d": "Tout sélectionner",
   "69ac8e85cf38f12f": "Aller au plus récent",
   "c1bec3cff3496f24": "Terminal fermé",
+  "c1e76c1a9b0ff380": ["Processus terminé (", ["exitCode"], ")"],
   "c6ceeb7c952fb716": "Processus terminé",
   "187e78d55e31df98": "Échec de l’écriture dans le terminal",
   "843cddde704c0c07": "L’API Presse-papiers n’est pas disponible pour copier la sélection du terminal.",

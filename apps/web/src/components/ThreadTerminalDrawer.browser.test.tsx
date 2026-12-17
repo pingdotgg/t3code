@@ -446,6 +446,13 @@ it("keeps a failed terminal open so its output can be inspected", async () => {
   });
   expect(fixture.messages).toContain("\r\n[terminal] Process exited (17)\r\n");
   expect(onCloseTerminal).not.toHaveBeenCalled();
+
+  fixture.messages.length = 0;
+  await act(async () => {
+    fixture.setSession(threadRef, "exited", 3, 1, null, 17);
+  });
+  expect(fixture.resets).toHaveLength(1);
+  expect(fixture.messages).toEqual(["\r\n[terminal] Process exited (17)\r\n"]);
 });
 
 it("closes an exited terminal on its own thread after navigating to one reusing its ID", async () => {

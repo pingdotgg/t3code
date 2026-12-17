@@ -8453,6 +8453,7 @@
   "c84cb9c747bf311d": "Selecionar tudo",
   "69ac8e85cf38f12f": "Ir para o mais recente",
   "c1bec3cff3496f24": "Terminal fechado",
+  "c1e76c1a9b0ff380": ["O processo foi encerrado (", ["exitCode"], ")"],
   "c6ceeb7c952fb716": "O processo foi encerrado",
   "187e78d55e31df98": "Falha ao gravar no terminal",
   "843cddde704c0c07": "A API da área de transferência não está disponível ao copiar a seleção do terminal.",

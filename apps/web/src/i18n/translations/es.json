@@ -8421,6 +8421,7 @@
   "c84cb9c747bf311d": "Seleccionar todo",
   "69ac8e85cf38f12f": "Ir a lo más reciente",
   "c1bec3cff3496f24": "Terminal cerrada",
+  "c1e76c1a9b0ff380": ["El proceso terminó (", ["exitCode"], ")"],
   "c6ceeb7c952fb716": "El proceso terminó",
   "187e78d55e31df98": "Falló la escritura en la terminal",
   "843cddde704c0c07": "La API del portapapeles no está disponible al copiar la selección de la terminal.",

@@ -8359,6 +8359,7 @@
   "c84cb9c747bf311d": "Markera allt",
   "69ac8e85cf38f12f": "Hoppa till senaste",
   "c1bec3cff3496f24": "Terminalen stängdes",
+  "c1e76c1a9b0ff380": ["Processen avslutades (", ["exitCode"], ")"],
   "c6ceeb7c952fb716": "Processen avslutades",
   "187e78d55e31df98": "Det gick inte att skriva till terminalen",
   "843cddde704c0c07": "Urklipps-API:t är inte tillgängligt vid kopiering av terminalmarkeringen.",

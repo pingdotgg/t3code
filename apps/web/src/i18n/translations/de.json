@@ -8469,6 +8469,7 @@
   "c84cb9c747bf311d": "Alles auswählen",
   "69ac8e85cf38f12f": "Zum Neuesten springen",
   "c1bec3cff3496f24": "Terminal geschlossen",
+  "c1e76c1a9b0ff380": ["Prozess beendet (", ["exitCode"], ")"],
   "c6ceeb7c952fb716": "Prozess beendet",
   "187e78d55e31df98": "Schreiben ins Terminal fehlgeschlagen",
   "843cddde704c0c07": "Die Zwischenablage-API ist beim Kopieren der Terminalauswahl nicht verfügbar.",

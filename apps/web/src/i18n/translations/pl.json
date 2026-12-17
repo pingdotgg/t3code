@@ -9337,6 +9337,7 @@
   "c84cb9c747bf311d": "Wybierz wszystko",
   "69ac8e85cf38f12f": "Przejdź do najnowszych",
   "c1bec3cff3496f24": "Terminal zamknięty",
+  "c1e76c1a9b0ff380": ["Proces zakończony (", ["exitCode"], ")"],
   "c6ceeb7c952fb716": "Proces zakończony",
   "187e78d55e31df98": "Zapis do terminala nie powiódł się",
   "843cddde704c0c07": "Clipboard API jest niedostępne podczas kopiowania zaznaczenia z terminala.",

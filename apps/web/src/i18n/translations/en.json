@@ -8282,6 +8282,7 @@
   "c84cb9c747bf311d": "Select all",
   "69ac8e85cf38f12f": "Jump to latest",
   "c1bec3cff3496f24": "Terminal closed",
+  "c1e76c1a9b0ff380": ["Process exited (", ["exitCode"], ")"],
   "c6ceeb7c952fb716": "Process exited",
   "187e78d55e31df98": "Terminal write failed",
   "843cddde704c0c07": "Clipboard API is unavailable while copying terminal selection.",
