@@ -353,9 +353,10 @@ export function resolveBranchTriggerLabel(
     if (reuseSelectedBranch && !startFromOrigin) {
       return resolvedActiveBranch;
     }
-    const baseRef = startFromOrigin && resolvedActiveBranchIsRemote === false
-      ? resolve(msg`${{ branch: resolvedActiveBranch }} (remote)`)
-      : resolvedActiveBranch;
+    const baseRef =
+      startFromOrigin && resolvedActiveBranchIsRemote === false
+        ? resolve(msg`${{ branch: resolvedActiveBranch }} (remote)`)
+        : resolvedActiveBranch;
     return worktreeBranch
       ? resolve(msg`${{ branch: worktreeBranch }} from ${{ baseRef }}`)
       : resolve(msg`From ${{ branch: baseRef }}`);

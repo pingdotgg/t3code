@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 import { msg, useMessages } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import type {
@@ -117,15 +118,15 @@ function useAction<
       >;
     return input.managedExternally === true
       ? execute()
-      : vcsActionManager.track(
+      : Effect.runPromiseExit(vcsActionManager.track(
           appAtomRegistry,
           input.scope,
           {
             operation,
             label: m(input.label),
           },
-          execute,
-        );
+          () => Effect.promise(execute).pipe(Effect.flatMap((result) => result._tag === "Success" ? Effect.succeed(result.value) : Effect.failCause(result.cause))),
+        )).then(AsyncResult.fromExit);
   };
 
   return {

@@ -37,7 +37,8 @@ function layer(input: {
     readonly worktreePath: string | null;
   };
 }) {
-  const projectRoots = input.projectRoots ?? (input.threadWorkspace ? [input.threadWorkspace.workspaceRoot] : []);
+  const projectRoots =
+    input.projectRoots ?? (input.threadWorkspace ? [input.threadWorkspace.workspaceRoot] : []);
   const sqlite = SqlitePersistence.layerMemory;
   const projectStore =
     projectRoots === "unavailable"

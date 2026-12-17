@@ -34,7 +34,6 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 
 import type { MessageResolver } from "../../i18n/messages";
-import { useThreadShell } from "../../state/entities";
 import { useReconciledThreadPullRequests } from "../../state/pull-request-observations";
 import { useEnvironmentScope } from "../../state/session";
 import { useRemoteEnvironmentRuntime } from "../../state/use-remote-environment-registry";
@@ -114,9 +113,6 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
   const openPullRequest = useOpenPullRequest({ context: thread ?? undefined });
   const { gitStatus, gitOperationLabel, onPull, onRunAction } = props;
 
-  const thread = useThreadShell(
-    scopeThreadRef(EnvironmentId.make(String(environmentId)), ThreadId.make(String(threadId))),
-  );
   const project = useProjects().find(
     (candidate) => candidate.environmentId === environmentId && candidate.id === thread?.projectId,
   );

@@ -215,7 +215,9 @@ describe("main-ref branching default", () => {
   it("defaults off and preserves stored choices", () => {
     expect(decodeServerSettings({}).createFeatureBranchOnMain).toBe(false);
     for (const enabled of [true, false]) {
-      expect(decodeServerSettings({ createFeatureBranchOnMain: enabled }).createFeatureBranchOnMain).toBe(enabled);
+      expect(
+        decodeServerSettings({ createFeatureBranchOnMain: enabled }).createFeatureBranchOnMain,
+      ).toBe(enabled);
     }
   });
 });

@@ -42,7 +42,12 @@ import {
   allEnvironmentProjectSnapshotsReadyAtom,
   allEnvironmentShellsBootstrappedAtom,
 } from "./shell";
-import { threadEnvironment, environmentThreadDetails, environmentThreadShells, threadFamilies } from "./threads";
+import {
+  threadEnvironment,
+  environmentThreadDetails,
+  environmentThreadShells,
+  threadFamilies,
+} from "./threads";
 import { waitForAtomValue } from "./waitForAtomValue";
 import { translatableError } from "@t3tools/client-runtime/errors";
 import { hasAnyThreadSubagents } from "@t3tools/client-runtime/state/thread-subagents";

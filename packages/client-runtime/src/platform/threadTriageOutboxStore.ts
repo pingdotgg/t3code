@@ -12,6 +12,12 @@ export const PendingThreadTriage = Schema.Struct({
   commandId: CommandId,
   action: Schema.Union([
     Schema.Struct({ type: Schema.Literal("settle") }),
+    Schema.Struct({ type: Schema.Literal("unsettle"), reason: Schema.Literal("user"), restoreUnsettledAt: Schema.optionalKey(Schema.NullOr(Schema.String)) }),
+    Schema.Struct({ type: Schema.Literal("unsnooze"), reason: Schema.Literal("user") }),
+    Schema.Struct({ type: Schema.Literal("pin"), orderKey: Schema.optionalKey(Schema.String) }),
+    Schema.Struct({ type: Schema.Literal("unpin") }),
+    Schema.Struct({ type: Schema.Literal("reorderPin"), orderKey: Schema.String }),
+    Schema.Struct({ type: Schema.Literal("reorderActive"), orderKey: Schema.String }),
     Schema.Struct({ type: Schema.Literal("snooze"), snoozedUntil: Schema.String }),
   ]),
   queuedAt: Schema.DateTimeUtcFromString,

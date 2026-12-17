@@ -14,11 +14,11 @@ Usage aggregates history across Codex, Claude Code, Grok Build, OpenCode, Antigr
 - **Legacy Grok Build ACP**: Usage history stays visible for instances previously granted usage access.
 - **Custom data directories**: Honors `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `GROK_HOME`, `PI_CODING_AGENT_DIR` / `PI_CODING_AGENT_SESSION_DIR`, `OPENCODE_DATA_DIR`, `ANTIGRAVITY_DATA_DIR`, and `XDG_DATA_HOME` (Muse). Use absolute or `~/` paths. Set `T3CODE_HOST_ID` to pin a container's host identity.
 - **Exclusions**: Codex and Claude Code 2.0.63+ text-generation runs (titles, commits, PR text, review guides) are not included.
-**Tokens → Generation speed** shows estimated output tokens per second for new Codex and Claude
-responses, including thinking. It excludes tool execution, approvals, and waiting for generation
-to start. Each environment shows when tracking began; earlier turns have no speed measurement.
-Completed chat responses also show their generation speed. Expand the speed history to compare
-days, or hours in the past 24 hours.
+  **Tokens → Generation speed** shows estimated output tokens per second for new Codex and Claude
+  responses, including thinking. It excludes tool execution, approvals, and waiting for generation
+  to start. Each environment shows when tracking began; earlier turns have no speed measurement.
+  Completed chat responses also show their generation speed. Expand the speed history to compare
+  days, or hours in the past 24 hours.
 
 Totals depend on the history available on each server. Grok turns without a saved completed-turn
 record are missing from the totals.

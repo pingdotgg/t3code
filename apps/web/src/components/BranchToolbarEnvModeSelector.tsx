@@ -149,7 +149,9 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
         className="w-[min(21rem,calc(100vw-2rem))]"
       >
         <SelectGroup>
-          <SelectGroupLabel><T>Workspace</T></SelectGroupLabel>
+          <SelectGroupLabel>
+            <T>Workspace</T>
+          </SelectGroupLabel>
           {workspaceItems.map((item) => (
             <SelectItem key={item.value} value={item.value}>
               {item.path ? (

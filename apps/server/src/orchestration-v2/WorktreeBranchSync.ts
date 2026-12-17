@@ -52,7 +52,7 @@ const makeReconcileWith = Effect.fn("WorktreeBranchSync.makeReconcileWith")(func
         .map((thread) => [thread.threadId, thread.worktreePath]),
     );
     if (matchingThreads.size === 0) return;
-    const rows = yield* Effect.forEach(matchingThreads.keys(), projections.findThread, opts);
+    const rows = yield* Effect.forEach(matchingThreads.keys(), projections.getThreadShell, opts);
     const live = rows.flatMap((t) => (t !== null && t.deletedAt === null ? [t] : []));
     const sharing = live.filter(
       (thread) =>
@@ -100,13 +100,19 @@ const makeReconcileWith = Effect.fn("WorktreeBranchSync.makeReconcileWith")(func
 });
 
 export const makeReconcile = Effect.flatMap(GitWorkflowService.GitWorkflowService, (git) =>
-  makeReconcileWith((cwd) => git.currentBranch(cwd), (cwd) => git.listLocalBranchNames(cwd)),
+  makeReconcileWith(
+    (cwd) => git.currentBranch(cwd),
+    (cwd) => git.listLocalBranchNames(cwd),
+  ),
 );
 
 export const layerWith = (dependencies: WorktreeBranchSyncDependencies) =>
   Layer.effectDiscard(
     Effect.gen(function* () {
-      const reconcile = yield* makeReconcileWith(dependencies.currentBranch, dependencies.listLocalBranchNames);
+      const reconcile = yield* makeReconcileWith(
+        dependencies.currentBranch,
+        dependencies.listLocalBranchNames,
+      );
       // Each update waits on its thread's lock, so a busy thread delays only its own worktree.
       const worktrees = yield* KeyedLock.makeRunner<string>();
       yield* forkParked(

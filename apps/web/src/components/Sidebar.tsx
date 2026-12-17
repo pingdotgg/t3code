@@ -650,7 +650,9 @@ function useSidebarThreads(input: {
     visibleSnoozedThreads,
     visibleWorkingThreads,
   } = shelves;
-  const visibleWatchingThreads = watchingShelfExpanded ? watchingThreads : watchingThreads.filter((thread) => threadShellKey(thread) === routeRowThreadKey);
+  const visibleWatchingThreads = watchingShelfExpanded
+    ? watchingThreads
+    : watchingThreads.filter((thread) => threadShellKey(thread) === routeRowThreadKey);
   const projectFolders =
     folderGroups === null
       ? null
@@ -765,7 +767,6 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     serverConfigs,
     optimisticDrop,
     workingShelfEnabled,
-    watchingShelfEnabled: true,
     sortActiveBySend,
   } = input;
   const preciseNow = new Date().toISOString();
@@ -1231,9 +1232,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     projectGroups: chosenProjectGroups,
     scopedProjectKeys: chosenScopeProjectKeys,
   } = resolveSidebarProjectScope({
-    environmentIds: environments.map((environment) => environment.environmentId),
-    groups: projectGroups,
     environmentIds: [...environmentLabelById.keys()],
+    groups: projectGroups,
     keys: persistedProjectScopeKeys,
     settings: projectGroupingSettings,
     canClearMissingScope: allProjectSnapshotsReady && allProjectConfigsReady,
@@ -1286,10 +1286,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   });
   const projectScopeKeys = revealWidensScope ? [] : chosenProjectScopeKeys;
   const projectScopeKey = projectScopeKeys.length === 0 ? null : projectScopeKeys.join("\n");
-  const selectProjectScopeKey = useStableCallback((key: string, multiple = false) => {
-    setProjectScopeKeys(selectSidebarScopeKeys({ groups: projectGroups, keys: projectScopeKeys, key, multiple }));
+  const selectProjectScopeKey = useStableCallback((key: string, multiple: boolean = false) => {
+    setProjectScopeKeys(
+      selectSidebarScopeKeys({ groups: projectGroups, keys: projectScopeKeys, key, multiple }),
+    );
   });
-  const toggleProjectScopeKey = useStableCallback((key: string) => selectProjectScopeKey(key, true));
+  const toggleProjectScopeKey = useStableCallback((key: string) =>
+    selectProjectScopeKey(key, true),
+  );
   // The widened scope outlives the reveal, so it is written back to the persisted
   // scope. Route changes arrive from history, links and the palette, and only this
   // component holds the project groups that decide a widening, so no single
@@ -1312,6 +1316,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const rowLayout = resolveSidebarRowLayout(storedRowLayout);
   const scopedProjectGroups = revealWidensScope ? [] : chosenProjectGroups;
   const scopedProjectKeys = revealWidensScope ? null : chosenScopeProjectKeys;
+  const scopedProjectRefs = projectGroups.flatMap((group) => group.memberProjectRefs).filter((ref) => scopedProjectKeys === null || scopedProjectKeys.has(`${ref.environmentId}:${ref.projectId}`));
   const searchEnvironmentLabels =
     environmentLabelById.size > 1
       ? Object.fromEntries(
@@ -1322,7 +1327,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         )
       : undefined;
   const threadSearch = useThreadSearch(connectedEnvironmentIds, threadSearchQuery, {
-    ...(scopedProjectGroups.length === 0
+    ...(scopedProjectKeys === null
       ? {}
       : { projectIdsByEnvironment: groupProjectIdsByEnvironment(scopedProjectRefs) }),
     ...(searchEnvironmentLabels === undefined
@@ -3424,15 +3429,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           return;
         }
         switch (clicked.value) {
-          case "filter-by-project":
-            if (threadProjectGroup) {
-              selectProjectScopeKey(
-                projectScopeKeys.includes(threadProjectGroup.projectKey)
-                  ? "all-projects"
-                  : threadProjectGroup.projectKey,
-              );
-            }
-            break;
           case "group":
             openThreadGroupDialog({ kind: "add", threads: [thread] });
             return;
@@ -3735,10 +3731,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             <SidebarThreadHeader
               hasProjects={projectGroups.length > 0}
               projectScope={
-  const selectProjectScopeKey = useStableCallback((key: string, multiple = false) => {
-    setProjectScopeKeys(selectSidebarScopeKeys({ groups: projectGroups, keys: projectScopeKeys, key, multiple }));
-  });
-  const toggleProjectScopeKey = useStableCallback((key: string) => selectProjectScopeKey(key, true));
+                <SidebarProjectScopeMenu
+                  environments={[...environmentLabelById].map(([environmentId, label]) => ({ environmentId, label }))}
+                  scopeGroups={scopeGroups}
+                  scopedProjectGroups={scopedProjectGroups}
+                  projectScopeKeys={projectScopeKeys}
+                  showProjectEnvironments={showProjectEnvironments}
+                  primaryEnvironmentId={primaryEnvironmentId}
+                  environmentMachineById={environmentMachineById}
+                  keybindings={keybindings}
+                  onSetProjectScopeKeys={setProjectScopeKeys}
+                  onToggleProjectScopeKey={toggleProjectScopeKey}
+                  onOpenProjectSettings={openProjectSettings}
+                  onOpenAddProject={openAddProjectCommandPalette}
+                />
               }
               onNewThread={handleNewThreadClick}
               newThreadDisabled={projects.length === 0}
@@ -4296,21 +4302,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             />,
                           );
                           break;
-                          case "watching-header":
-                            items.push(
-                              <SidebarSectionHeader
-                                key="watching-shelf-header"
-                                marker="watching-header"
-                                className={cn(workingThreads.length === 0 && "mt-auto")}
-                                label="Watching"
-                                count={watchingThreads.length}
-                                toggle={{
-                                  expanded: watchingShelfExpanded,
-                                  onToggle: toggleWatchingShelf,
-                                }}
-                              />,
-                            );
-                            break;
+                        case "watching-header":
+                          items.push(
+                            <SidebarSectionHeader
+                              key="watching-shelf-header"
+                              marker="watching-header"
+                              className={cn(workingThreads.length === 0 && "mt-auto")}
+                              label="Watching"
+                              count={watchingThreads.length}
+                              toggle={{
+                                expanded: watchingShelfExpanded,
+                                onToggle: toggleWatchingShelf,
+                              }}
+                            />,
+                          );
+                          break;
                         case "snoozed-header":
                           items.push(
                             <SidebarSectionHeader

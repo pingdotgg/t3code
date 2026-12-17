@@ -706,7 +706,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     .join(": ");
   const accessibleDisplayText = showFailedIndicator
     ? gt`${{ label: accessiblePreview }}, tool call failed`
-    : showRunningIndicator ? gt`${{ label: accessiblePreview }}, tool call running` : accessiblePreview;
+    : showRunningIndicator
+      ? gt`${{ label: accessiblePreview }}, tool call running`
+      : accessiblePreview;
   const rowToggleProps = canExpandProjectedItem
     ? {
         role: "button" as const,

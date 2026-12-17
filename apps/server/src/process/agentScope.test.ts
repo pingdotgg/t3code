@@ -136,7 +136,16 @@ const withFakeSystemd = <A, E>(
           fileSystem.writeFileString(path.replace("/sys/fs/cgroup", cgroupRoot), data, options),
       }),
     );
-    return yield* body({ scope, units, calls, failingVerbs, stateDir, cgroupRoot, memoryProperties, memory }).pipe(
+    return yield* body({
+      scope,
+      units,
+      calls,
+      failingVerbs,
+      stateDir,
+      cgroupRoot,
+      memoryProperties,
+      memory,
+    }).pipe(
       Effect.ensuring(Effect.sync(() => NodeFS.rmSync(bin, { recursive: true, force: true }))),
     );
   }).pipe(

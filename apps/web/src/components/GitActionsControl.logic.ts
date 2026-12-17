@@ -257,7 +257,14 @@ export function buildMenuItems(
 
   const pushItem: GitActionMenuItem = {
     id: "push",
-      label: getStackPushLabel(gitStatus, stack, "commit_push", hasChanges ? resolve(msg("Commit & push")) : resolve(msg({ context: "verb, git action" })`Push`)),
+    label: getStackPushLabel(
+      gitStatus,
+      stack,
+      "commit_push",
+      hasChanges
+        ? resolve(msg("Commit & push"))
+        : resolve(msg({ context: "verb, git action" })`Push`),
+    ),
     action: "commit_push",
     featureBranch: branchBeforeCommitOrPush,
     disabled: !canPush,
@@ -276,11 +283,19 @@ export function buildMenuItems(
     pushItem,
     {
       id: "pr",
-      label: getStackPushLabel(gitStatus, stack, "commit_push_pr", hasChanges
-        ? resolve(msg`Commit, push & create ${{ shortLabel: terminology.shortLabel }}`)
-        : missingReviews || needsFeatureBranch || !gitStatus.hasUpstream || gitStatus.aheadCount > 0
-          ? resolve(msg`Push & create ${{ shortLabel: terminology.shortLabel }}`)
-          : resolve(msg`Create ${{ shortLabel: terminology.shortLabel }}`)),
+      label: getStackPushLabel(
+        gitStatus,
+        stack,
+        "commit_push_pr",
+        hasChanges
+          ? resolve(msg`Commit, push & create ${{ shortLabel: terminology.shortLabel }}`)
+          : missingReviews ||
+              needsFeatureBranch ||
+              !gitStatus.hasUpstream ||
+              gitStatus.aheadCount > 0
+            ? resolve(msg`Push & create ${{ shortLabel: terminology.shortLabel }}`)
+            : resolve(msg`Create ${{ shortLabel: terminology.shortLabel }}`),
+      ),
       action: "commit_push_pr",
       ...(needsFeatureBranch ? { featureBranch: true } : {}),
       disabled: !canCreatePr,
@@ -486,9 +501,18 @@ export function resolveQuickAction(
 
   if (hasChanges) {
     if (isDefaultRef) {
-      return { label: resolve(msg({ context: "verb, git action" })`Commit`), disabled: false, kind: "open_commit_dialog" };
+      return {
+        label: resolve(msg({ context: "verb, git action" })`Commit`),
+        disabled: false,
+        kind: "open_commit_dialog",
+      };
     }
-    return { label: resolve(msg({ context: "verb, git action" })`Commit`), disabled: false, kind: "run_action", action: "commit" };
+    return {
+      label: resolve(msg({ context: "verb, git action" })`Commit`),
+      disabled: false,
+      kind: "run_action",
+      action: "commit",
+    };
   }
 
   if (!gitStatus.hasUpstream) {
@@ -575,16 +599,21 @@ export function resolveQuickAction(
 
   if (hasDefaultBranchDelta && !isDefaultRef) {
     return {
-      label: getStackPushLabel(gitStatus, stack, "create_pr", resolve(
-        msg`Create ${select(
-          { term: changeRequestTermKind(terminology) },
-          {
-            mr: "MR",
-            cr: "change request",
-            other: "PR",
-          },
-        )}`,
-      )),
+      label: getStackPushLabel(
+        gitStatus,
+        stack,
+        "create_pr",
+        resolve(
+          msg`Create ${select(
+            { term: changeRequestTermKind(terminology) },
+            {
+              mr: "MR",
+              cr: "change request",
+              other: "PR",
+            },
+          )}`,
+        ),
+      ),
       disabled: false,
       kind: "run_action",
       action: "create_pr",

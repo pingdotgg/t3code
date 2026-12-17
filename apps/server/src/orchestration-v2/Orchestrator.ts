@@ -149,7 +149,6 @@ import * as Stream from "effect/Stream";
 
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
-import { rewriteSewobePullRequestLinks } from "./sewobePullRequestLinks.ts";
 import {
   isCheckpointRestoreIsolated,
   SHARED_WORKSPACE_RESTORE_MESSAGE,
@@ -4978,7 +4977,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         entries.some(
           ({ entry, link }) =>
             link?.watch?.startedAt !== entry.startedAt ||
-            (entry.watch !== null && entry.pushedAtBefore !== link.watch.pushedAt) || (link.watch.revision ?? 0) !== (entry.revision ?? 0),
+            (entry.watch !== null && entry.pushedAtBefore !== link.watch.pushedAt) ||
+            (link.watch.revision ?? 0) !== (entry.revision ?? 0),
         ) ||
         (wake && (inactive || raced)) ||
         // One wake cannot drop the news of just some of its pull requests; the sender splits it.
@@ -15195,12 +15195,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (Option.isNone(session) || session.value.hasPendingBackgroundWorkForThread === undefined) {
         return false;
       }
-      return yield* (
-        session.value
-          .hasPendingBackgroundWorkForThread(providerThread)
-          // A failed probe cannot confirm that the work ended.
-          .pipe(Effect.catchCause(() => Effect.succeed(true)))
-      );
+      return yield* session.value
+        .hasPendingBackgroundWorkForThread(providerThread)
+        // A failed probe cannot confirm that the work ended.
+        .pipe(Effect.catchCause(() => Effect.succeed(true)));
     });
     for (const item of pendingBackgroundTurnItems({
       turnItems: input.projection.turnItems,

@@ -75,7 +75,9 @@ const threadTitleAtom = Atom.family((key: string) => {
     );
     return AsyncResult.isSuccess(titles)
       ? (titles.value[ref.threadId]?.title ?? (titles.waiting ? FALLBACK_THREAD_TITLE : null))
-      : AsyncResult.isFailure(titles) ? THREAD_LINK_ERROR : FALLBACK_THREAD_TITLE;
+      : AsyncResult.isFailure(titles)
+        ? THREAD_LINK_ERROR
+        : FALLBACK_THREAD_TITLE;
   }).pipe(Atom.withLabel(`mobile-thread-title:${key}`));
 });
 
@@ -88,7 +90,6 @@ const threadLinkTitlesAtom = Atom.family((key: string) => {
     for (const refKey of refKeys) {
       const title = get(threadTitleAtom(refKey));
       if (title !== null) titles.set(refKey, title);
-
     }
     return titles;
   }).pipe(Atom.withLabel(`mobile-thread-link-titles:${key}`));
@@ -232,7 +233,11 @@ export function useLiveThreadLinkLabels(
       if (machine !== undefined) {
         return label?.trim() || gt`Thread on ${{ label: machine }}`;
       }
-      return title === THREAD_LINK_ERROR ? gt`Could not load thread` : title === FALLBACK_THREAD_TITLE ? gt`Loading thread…` : undefined;
+      return title === THREAD_LINK_ERROR
+        ? gt`Could not load thread`
+        : title === FALLBACK_THREAD_TITLE
+          ? gt`Loading thread…`
+          : undefined;
     },
     resolve,
   );

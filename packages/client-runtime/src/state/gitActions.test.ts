@@ -1,10 +1,11 @@
+import { sourceControlClients } from "../sourceControlClients.ts";
 import {
   SourceControlProviderKind,
   type GitStackStatusResult,
   type VcsStatusResult,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
-import { buildMenuItems, requiresForcePushConfirmation, resolveQuickAction } from "./gitActions.ts";
+import { getGitActionDisabledReason, resolveDefaultBranchActionDialogCopy, buildMenuItems, requiresForcePushConfirmation, resolveQuickAction } from "./gitActions.ts";
 
 function status(overrides: Partial<VcsStatusResult> = {}): VcsStatusResult {
   return {
@@ -21,6 +22,9 @@ function status(overrides: Partial<VcsStatusResult> = {}): VcsStatusResult {
     ...overrides,
   };
 }
+
+const gitLab = { sourceControlProvider: { kind: SourceControlProviderKind.make("gitlab"), name: "GitLab", baseUrl: "https://gitlab.com" } };
+const openPr = { number: 1, title: "Change", url: "https://github.com/acme/app/pull/1", baseRef: "main", headRef: "feature/test", state: "open" as const };
 
 describe("git action copy", () => {
   it.each([false, true])(

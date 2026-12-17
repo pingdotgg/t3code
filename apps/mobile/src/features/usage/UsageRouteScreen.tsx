@@ -460,7 +460,12 @@ function UsageScreen(props: {
                             </View>
                           </SettingsSection>
                         ) : null}
-                        {metric === "tokens" ? <GenerationSpeedStats environments={selectedEnvironments} timeZone={window.timeZone} /> : null}
+                        {metric === "tokens" ? (
+                          <GenerationSpeedStats
+                            environments={selectedEnvironments}
+                            timeZone={window.timeZone}
+                          />
+                        ) : null}
                       </UsageUpdating>
                     </>
                   )}

@@ -284,12 +284,23 @@ const makeRegistry = Effect.fn("makeSourceControlProviderRegistry")(function* (i
     input.get(kind).pipe(Effect.map((provider) => provider ?? unsupportedProvider(kind)));
 
   const availabilityCache = yield* Cache.makeWith(
-    (kind: SourceControlProviderKind) => input.discoverySpecs(kind).pipe(
-      Effect.flatMap((specs) => specs[0] === undefined ? Effect.succeed(false) : probeSourceControlProviderAvailability({ spec: specs[0], process, cwd: config.cwd })),
-    ),
+    (kind: SourceControlProviderKind) =>
+      input.discoverySpecs(kind).pipe(
+        Effect.flatMap((specs) =>
+          specs[0] === undefined
+            ? Effect.succeed(false)
+            : probeSourceControlProviderAvailability({
+                spec: specs[0],
+                process,
+                cwd: config.cwd,
+              }),
+        ),
+      ),
     { capacity: 128, timeToLive: () => PROVIDER_AVAILABILITY_CACHE_TTL },
   );
-  const isAvailable = Effect.fn("SourceControlProviderRegistry.isAvailable")((kind: SourceControlProviderKind) => Cache.get(availabilityCache, kind));
+  const isAvailable = Effect.fn("SourceControlProviderRegistry.isAvailable")(
+    (kind: SourceControlProviderKind) => Cache.get(availabilityCache, kind),
+  );
   const unknownRemoteCache = yield* Cache.makeWith(
     (request: UnknownRemoteLookup) => request.lookup,
     {

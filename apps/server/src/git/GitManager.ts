@@ -104,7 +104,6 @@ import { createdPullRequestKey } from "./linkCreatedPullRequest.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import {
   extractBranchNameFromRemoteRef,
-  parseRemoteNames,
   parseRemoteRefWithRemoteNames,
 } from "./remoteRefs.ts";
 import * as StackReviewDependencies from "./StackReviewDependencies.ts";
@@ -1201,7 +1200,7 @@ export const make = Effect.gen(function* () {
   const pushCurrentBranch = Effect.fn("GitManager.pushCurrentBranch")(function* (
     cwd: string,
     branch: string | null,
-    options?: { readonly forceWithLease?: boolean; readonly expectedBranch?: string },
+    options?: { readonly forceWithLease?: boolean; readonly expectedBranch?: string | undefined },
   ) {
     return yield* gitCore.pushCurrentBranch(cwd, branch, options);
   });
@@ -2893,7 +2892,10 @@ export const make = Effect.gen(function* () {
     defaultBranch: string | null,
   ) {
     const provider = yield* branchChangeRequestProvider(cwd, headContext.remoteName);
-    if (provider.kind === "unknown" || !(yield* sourceControlProviders.isAvailable(provider.kind))) {
+    if (
+      provider.kind === "unknown" ||
+      !(yield* sourceControlProviders.isAvailable(provider.kind))
+    ) {
       return null;
     }
     const parsedByNumber = new Map<number, PullRequestInfo>();
@@ -3093,6 +3095,7 @@ export const make = Effect.gen(function* () {
       if (match && candidate.distance > match.distance) break;
       for (const candidateBranch of candidate.branches) {
         const pullRequest = yield* findOpenPr(cwd, {
+          remoteName,
           headBranch: candidateBranch,
           headSelectors: [candidateBranch],
           headRepositoryNameWithOwner: repository.repositoryNameWithOwner,
@@ -3371,10 +3374,14 @@ export const make = Effect.gen(function* () {
     const committed = yield* gitCore
       .commit(cwd, suggestion.subject, suggestion.body, {
         ...(expectedBranch !== undefined ? { expectedBranch } : {}),
-        ...(stageChanges ? { stage: {
-          ...(filePaths ? { filePaths } : {}),
-          ...(!preResolvedSuggestion && customCommit ? { unverified: true } : {}),
-        } } : {}),
+        ...(stageChanges
+          ? {
+              stage: {
+                ...(filePaths ? { filePaths } : {}),
+                ...(!preResolvedSuggestion && customCommit ? { unverified: true } : {}),
+              },
+            }
+          : {}),
         ...(commitProgress ? { progress: commitProgress } : {}),
       })
       .pipe(Effect.catchTags({ GitNothingToCommitError: () => Effect.succeed(null) }));
@@ -3845,7 +3852,14 @@ export const make = Effect.gen(function* () {
       readonly headBranch: string;
       readonly branch: string;
       readonly refs: { readonly base: string; readonly head: string };
-    }) => Effect.Effect<{ readonly title: string; readonly body: string; readonly creationRules?: VcsProjectConfig.MergeRequestCreationRules | null }, E>,
+    }) => Effect.Effect<
+      {
+        readonly title: string;
+        readonly body: string;
+        readonly creationRules?: VcsProjectConfig.MergeRequestCreationRules | null;
+      },
+      E
+    >,
     expectedBranch?: string,
     stackParent?: string,
     onCreate?: () => Effect.Effect<void>,
@@ -3910,11 +3924,14 @@ export const make = Effect.gen(function* () {
       });
     }
     if (onCreate) yield* onCreate();
-    const resolved = stackParent ? {
-      baseBranch: stackParent,
-      baseRef: (yield* gitCore.resolveBranchName(cwd, `refs/heads/${stackParent}`))
-        ? `refs/heads/${stackParent}` : yield* resolveBaseRangeRef(cwd, stackParent),
-    } : yield* resolvePrBase(cwd, branch, details.upstreamRef, headContext);
+    const resolved = stackParent
+      ? {
+          baseBranch: stackParent,
+          baseRef: (yield* gitCore.resolveBranchName(cwd, `refs/heads/${stackParent}`))
+            ? `refs/heads/${stackParent}`
+            : yield* resolveBaseRangeRef(cwd, stackParent),
+        }
+      : yield* resolvePrBase(cwd, branch, details.upstreamRef, headContext);
     const baseBranch = requestedBase ?? resolved.baseBranch;
     const baseRef = requestedBase ?? resolved.baseRef;
     const remotes = yield* gitCore.execute({
@@ -3960,7 +3977,14 @@ export const make = Effect.gen(function* () {
         headContext.headBranch,
       ),
     };
-    const generated = yield* content({ branch, provider, baseBranch, baseRef, headBranch: headContext.headBranch, refs });
+    const generated = yield* content({
+      branch,
+      provider,
+      baseBranch,
+      baseRef,
+      headBranch: headContext.headBranch,
+      refs,
+    });
     let body = generated.body;
     if (generated.creationRules) {
       let subjects: string[] = [];
@@ -4292,7 +4316,7 @@ export const make = Effect.gen(function* () {
       yield* requireApprovedPushHooks(input.cwd, status.branch);
     }
     const push = needsPush
-      ? yield* pushCurrentBranch(input.cwd, status.branch, input.headBranch).pipe(
+      ? yield* pushCurrentBranch(input.cwd, status.branch, input.headBranch === undefined ? undefined : { expectedBranch: input.headBranch }).pipe(
           Effect.mapError(
             (cause) =>
               pushHooksUnapproved(status.branch ?? "HEAD", cause) ??
@@ -5556,7 +5580,10 @@ export const make = Effect.gen(function* () {
     if (branchName !== undefined) {
       yield* beforeCheckout;
       const currentStatus = yield* gitCore.statusDetailsLocal(cwd);
-      if (currentStatus.branch !== branch || (yield* readStartPoint(currentStatus.branch)) !== startPoint) {
+      if (
+        currentStatus.branch !== branch ||
+        (yield* readStartPoint(currentStatus.branch)) !== startPoint
+      ) {
         return yield* new GitManagerError({
           operation: "runFeatureBranchStep",
           cwd,
@@ -5564,11 +5591,23 @@ export const make = Effect.gen(function* () {
             "The branch changed while preparing the feature branch. Reopen the commit dialog and try again.",
         });
       }
-      yield* Effect.scoped(gitCore.createRef({ cwd, refName: branchName, switchRef: true, ...(startPoint !== null ? { startPoint } : {}) })).pipe(
+      yield* Effect.scoped(
+        gitCore.createRef({
+          cwd,
+          refName: branchName,
+          switchRef: true,
+          ...(startPoint !== null ? { startPoint } : {}),
+        }),
+      ).pipe(
         Effect.tap(() => recordCheckout(branchName)),
-        Effect.tapError(() => gitCore.readCurrentBranch(cwd).pipe(
-          Effect.flatMap((current) => current === branchName ? recordCheckout(branchName) : Effect.void), Effect.ignore,
-        )),
+        Effect.tapError(() =>
+          gitCore.readCurrentBranch(cwd).pipe(
+            Effect.flatMap((current) =>
+              current === branchName ? recordCheckout(branchName) : Effect.void,
+            ),
+            Effect.ignore,
+          ),
+        ),
       );
       return {
         branchStep: { status: "created" as const, name: branchName },
@@ -5632,12 +5671,14 @@ export const make = Effect.gen(function* () {
         detail: `${branch ?? "The starting commit"} is no longer checked out at ${cwd}. Nothing was changed.`,
       });
     }
-    yield* Effect.scoped(gitCore.createRef({
-      cwd,
-      refName: resolvedBranch,
-      switchRef: true,
-      ...(startPoint !== null ? { startPoint } : {}),
-    })).pipe(
+    yield* Effect.scoped(
+      gitCore.createRef({
+        cwd,
+        refName: resolvedBranch,
+        switchRef: true,
+        ...(startPoint !== null ? { startPoint } : {}),
+      }),
+    ).pipe(
       Effect.tap(() => recordCheckout(resolvedBranch)),
       // A failing post-checkout hook can leave HEAD on the new branch.
       Effect.tapError(() =>
@@ -6492,7 +6533,9 @@ export const make = Effect.gen(function* () {
       const wantsPr = input.action === "create_pr" || input.action === "commit_push_pr";
 
       const prepare = Effect.fn("runStackedAction.prepare")(function* () {
-        const initialStatus = yield* gitCore.statusDetailsLocal(input.cwd, { includeNumstat: false });
+        const initialStatus = yield* gitCore.statusDetailsLocal(input.cwd, {
+          includeNumstat: false,
+        });
         if (input.expectedBranch !== undefined && initialStatus.branch !== input.expectedBranch)
           return yield* new GitManagerError({
             operation: "runStackedAction",
@@ -6773,7 +6816,7 @@ export const make = Effect.gen(function* () {
                     input.cwd,
                     currentBranch,
                     input.filePaths ?? initialStatus.workingTree.files.map((file) => file.path),
-                    stepBranch,
+                    stepBranch ?? undefined,
                   ),
                 ),
               )
@@ -6790,7 +6833,7 @@ export const make = Effect.gen(function* () {
                     input.filePaths,
                     options?.progressReporter,
                     progress.actionId,
-                    stepBranch,
+                    stepBranch ?? undefined,
                   ),
                 ),
               )
@@ -6925,6 +6968,7 @@ export const make = Effect.gen(function* () {
                     textGenerationSettings,
                     input.cwd,
                     layer.branch,
+                    input.threadId,
                     progress.emit,
                     undefined,
                     layer.branch,
@@ -7010,11 +7054,11 @@ export const make = Effect.gen(function* () {
                       ? workflowProgress.run(input.cwd, "stack", "Preparing stack...", publishStack)
                       : localStack.managed && currentBranch
                         ? branchStacks.pushCurrent(input.cwd, currentBranch, input.forceWithLease)
-                        : pushCurrentBranch(
-                            input.cwd,
-                            currentBranch,
-                            { expectedBranch: stepBranch ?? (wantsPr ? (currentBranch ?? undefined) : undefined), ...(input.forceWithLease ? { forceWithLease: true } : {}) },
-                          ),
+                        : pushCurrentBranch(input.cwd, currentBranch, {
+                            expectedBranch:
+                              stepBranch ?? (wantsPr ? (currentBranch ?? undefined) : undefined),
+                            ...(input.forceWithLease ? { forceWithLease: true } : {}),
+                          }),
                 ),
               )
           : { status: "skipped_not_requested" as const };
@@ -7033,19 +7077,22 @@ export const make = Effect.gen(function* () {
                     phase: "pr",
                     label: `Preparing ${changeRequestTerms?.shortLabel ?? "PR"}...`,
                   })
-                .pipe(
-                  Effect.tap(() => Ref.set(currentPhase, Option.some("pr"))),
-                  Effect.flatMap(() =>
-                    runPrStep(
-                      textGenerationSettings,
-                      input.cwd,
-                      currentBranch,
-                      input.threadId,
-                      progress.emit,
-                      "pushRemote" in push && typeof push.pushRemote === "string" && push.upstreamBranch
-                        ? { remoteName: push.pushRemote, upstreamRef: push.upstreamBranch }
-                        : undefined,
-                      currentBranch ?? undefined,
+                  .pipe(
+                    Effect.tap(() => Ref.set(currentPhase, Option.some("pr"))),
+                    Effect.flatMap(() =>
+                      runPrStep(
+                        textGenerationSettings,
+                        input.cwd,
+                        currentBranch,
+                        input.threadId,
+                        progress.emit,
+                        "pushRemote" in push &&
+                          typeof push.pushRemote === "string" &&
+                          push.upstreamBranch
+                          ? { remoteName: push.pushRemote, upstreamRef: push.upstreamBranch }
+                          : undefined,
+                        currentBranch ?? undefined,
+                      ),
                     ),
                   )
               : Effect.succeed({ status: "skipped_not_requested" as const });
@@ -7145,4 +7192,4 @@ export const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(GitManager, make);
+export const layer = Layer.effect(GitManager, make).pipe(Layer.provide(VcsProjectConfig.layer));

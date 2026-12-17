@@ -19,7 +19,12 @@ import {
 import { useOrderWhileOpen } from "~/hooks/useOrderWhileOpen";
 import { useProjectPin } from "~/hooks/useProjectGroupUpdate";
 import { shortcutLabelForCommand } from "~/keybindings";
-import { selectSidebarScopeKeys, sidebarProjectMatchesEnvironments, sidebarEnvironmentScopeKey, type SidebarProjectSnapshot } from "~/sidebarProjectGrouping";
+import {
+  selectSidebarScopeKeys,
+  sidebarProjectMatchesEnvironments,
+  sidebarEnvironmentScopeKey,
+  type SidebarProjectSnapshot,
+} from "~/sidebarProjectGrouping";
 import { textDirection } from "~/textDirection";
 import { ProjectRowActions } from "../ProjectComboboxRow";
 import { ProjectEnvironmentBadge } from "../ProjectEnvironmentBadge";
@@ -66,7 +71,10 @@ function ProjectScopeRowIcon(props: {
 }
 
 export interface SidebarProjectScopeMenuProps {
-  readonly environments?: readonly { readonly environmentId: EnvironmentId; readonly label: string }[];
+  readonly environments?: readonly {
+    readonly environmentId: EnvironmentId;
+    readonly label: string;
+  }[];
   readonly scopeGroups: readonly SidebarProjectSnapshot[];
   readonly scopedProjectGroups: readonly SidebarProjectSnapshot[];
   readonly projectScopeKeys: readonly string[];
@@ -113,13 +121,20 @@ export function SidebarProjectScopeMenu({
 
   // Keeping string keys available while closed lets Base UI track selectedIndex before open
   // without allocating row maps or search sets.
-  const environmentByScopeKey = new Map(environments.map((environment) => [sidebarEnvironmentScopeKey(environment.environmentId), environment]));
+  const environmentByScopeKey = new Map(
+    environments.map((environment) => [
+      sidebarEnvironmentScopeKey(environment.environmentId),
+      environment,
+    ]),
+  );
   const baseKeys: readonly string[] = [
     ADD_PROJECT_SCOPE_ITEM_VALUE,
     ALL_ENVIRONMENTS_SCOPE_VALUE,
     ...environmentByScopeKey.keys(),
     ALL_PROJECTS_SCOPE_VALUE,
-    ...scopeGroups.filter((project) => sidebarProjectMatchesEnvironments(project, projectScopeKeys)).map((project) => project.projectKey),
+    ...scopeGroups
+      .filter((project) => sidebarProjectMatchesEnvironments(project, projectScopeKeys))
+      .map((project) => project.projectKey),
   ];
   const projectGroupByScopeKey: ReadonlyMap<string, SidebarProjectSnapshot> = hasPopupContent
     ? new Map(scopeGroups.map((project) => [project.projectKey, project] as const))
@@ -150,7 +165,8 @@ export function SidebarProjectScopeMenu({
             return false;
           }
           const environment = environmentByScopeKey.get(key);
-          if (environment) return baseFilter.contains(environment.label.normalize("NFC"), normalizedQuery);
+          if (environment)
+            return baseFilter.contains(environment.label.normalize("NFC"), normalizedQuery);
           const project = projectGroupByScopeKey.get(key);
           return (
             project !== undefined &&
@@ -189,8 +205,11 @@ export function SidebarProjectScopeMenu({
       onOpenAddProject();
       return;
     }
-    onSetProjectScopeKeys(selectSidebarScopeKeys({ groups: scopeGroups, keys: projectScopeKeys, key }));
-    if (environmentByScopeKey.has(key) || key === ALL_ENVIRONMENTS_SCOPE_VALUE) dispatchMenu({ type: "query-changed", query: "" });
+    onSetProjectScopeKeys(
+      selectSidebarScopeKeys({ groups: scopeGroups, keys: projectScopeKeys, key }),
+    );
+    if (environmentByScopeKey.has(key) || key === ALL_ENVIRONMENTS_SCOPE_VALUE)
+      dispatchMenu({ type: "query-changed", query: "" });
   };
 
   const listExtraData = {
@@ -234,7 +253,8 @@ export function SidebarProjectScopeMenu({
         if (!key) return;
         if (
           key !== ADD_PROJECT_SCOPE_ITEM_VALUE &&
-          key !== ALL_PROJECTS_SCOPE_VALUE && key !== ALL_ENVIRONMENTS_SCOPE_VALUE &&
+          key !== ALL_PROJECTS_SCOPE_VALUE &&
+          key !== ALL_ENVIRONMENTS_SCOPE_VALUE &&
           eventDetails.event instanceof MouseEvent &&
           eventDetails.event.shiftKey
         ) {
@@ -253,15 +273,19 @@ export function SidebarProjectScopeMenu({
               projectScopeKeys.some((key) => environmentByScopeKey.has(key))
                 ? gt`Filter threads: ${{ filters: projectScopeKeys.map((key) => environmentByScopeKey.get(key)?.label ?? scopeGroups.find((group) => group.projectKey === key)?.displayName ?? key).join(", ") }}`
                 : scopedProjectGroups.length > 0
-                ? gt`Projects: ${{
-                    projects: scopedProjectGroups.map((project) => project.displayName).join(", "),
-                  }}`
-                : gt`Projects`
+                  ? gt`Projects: ${{
+                      projects: scopedProjectGroups
+                        .map((project) => project.displayName)
+                        .join(", "),
+                    }}`
+                  : gt`Projects`
             }
           />
         }
       >
-        {projectScopeKeys.some((key) => environmentByScopeKey.has(key)) ? <ServerIcon className="size-4" /> : scopedProjectGroups.length > 1 ? (
+        {projectScopeKeys.some((key) => environmentByScopeKey.has(key)) ? (
+          <ServerIcon className="size-4" />
+        ) : scopedProjectGroups.length > 1 ? (
           <span className="flex shrink-0">
             {scopedProjectGroups.slice(0, 2).map((project, index) => (
               <span
@@ -325,7 +349,13 @@ export function SidebarProjectScopeMenu({
             }
             if (event.ctrlKey || event.altKey || event.metaKey) return;
             if (event.shiftKey && event.key === "Enter") {
-              if (!scopeKey || scopeKey === ALL_PROJECTS_SCOPE_VALUE || scopeKey === ALL_ENVIRONMENTS_SCOPE_VALUE || scopeKey === ADD_PROJECT_SCOPE_ITEM_VALUE) return;
+              if (
+                !scopeKey ||
+                scopeKey === ALL_PROJECTS_SCOPE_VALUE ||
+                scopeKey === ALL_ENVIRONMENTS_SCOPE_VALUE ||
+                scopeKey === ADD_PROJECT_SCOPE_ITEM_VALUE
+              )
+                return;
               event.preventDefault();
               onToggleProjectScopeKey(scopeKey);
               return;
@@ -374,9 +404,8 @@ export function SidebarProjectScopeMenu({
             }
             const project = projectGroupByScopeKey.get(key) ?? null;
             const environment = environmentByScopeKey.get(key);
-            const isSelected = project || environment
-              ? projectScopeKeySet.has(key)
-              : projectScopeKeys.length === 0;
+            const isSelected =
+              project || environment ? projectScopeKeySet.has(key) : projectScopeKeys.length === 0;
             return (
               <ComboboxItem
                 key={key}
@@ -400,7 +429,9 @@ export function SidebarProjectScopeMenu({
                       className="size-4 shrink-0"
                       defer
                     />
-                  ) : environment ? <ServerIcon className="size-4 shrink-0" /> : (
+                  ) : environment ? (
+                    <ServerIcon className="size-4 shrink-0" />
+                  ) : (
                     <FolderIcon className="size-4 shrink-0" />
                   )}
                 </ProjectScopeRowIcon>

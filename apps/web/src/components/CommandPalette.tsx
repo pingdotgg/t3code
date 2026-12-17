@@ -303,7 +303,13 @@ import {
   isPickableProjectMember,
   pickableProjectGroups,
 } from "@t3tools/client-runtime/state/project-grouping";
-import { resolveSidebarProjectScopeKeys, resolveSidebarScopeProjectKeys, buildSidebarProjectSnapshots, sidebarEnvironmentScopeKey, buildSidebarProjectPickerEntries } from "../sidebarProjectGrouping";
+import {
+  resolveSidebarProjectScopeKeys,
+  resolveSidebarScopeProjectKeys,
+  buildSidebarProjectSnapshots,
+  sidebarEnvironmentScopeKey,
+  buildSidebarProjectPickerEntries,
+} from "../sidebarProjectGrouping";
 import { useUiStateStore } from "../uiStateStore";
 import { useSidebarProjectScope } from "../hooks/useSidebarProjectScope";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
@@ -1079,8 +1085,11 @@ function OpenCommandPaletteDialog(props: {
     const now = new Date().toISOString();
     // Exclude subagents, delegated tasks, side chats, workflow steps, and departed copies so opening a project lands on a top-level thread.
     const openableThreads = filterSearchableThreads(readVisibleThreadShells()).filter(
-      (thread) => thread.settledOverride !== "settled" && !effectiveSnoozed(thread, { now }) &&
-        (scopedProjectKeys === null || scopedProjectKeys.has(`${thread.environmentId}:${thread.projectId}`)),
+      (thread) =>
+        thread.settledOverride !== "settled" &&
+        !effectiveSnoozed(thread, { now }) &&
+        (scopedProjectKeys === null ||
+          scopedProjectKeys.has(`${thread.environmentId}:${thread.projectId}`)),
     );
     const latestThread = groupedProjectKeys
       ? (sortThreads(

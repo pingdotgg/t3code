@@ -209,9 +209,17 @@ export function workEntryDisplayLabel(
       : null;
   if (title) return title;
   const compactDetail = entry.detail?.trim();
-  const [firstPath] = resolveChangedFilePaths(entry.changedFiles ?? [], workspaceRoot).map(({ fullPath }) => fullPath);
+  const [firstPath] = resolveChangedFilePaths(entry.changedFiles ?? [], workspaceRoot).map(
+    ({ fullPath }) => fullPath,
+  );
   const detailIsSearchOutput = isSearch && /[\r\n]/.test(compactDetail ?? "");
-  if (compactDetail && !providerRetry && action !== "read" && action !== "edit" && !detailIsSearchOutput) {
+  if (
+    compactDetail &&
+    !providerRetry &&
+    action !== "read" &&
+    action !== "edit" &&
+    !detailIsSearchOutput
+  ) {
     return compactDetail;
   }
   if (firstPath) {

@@ -54,7 +54,6 @@ collapse into an expandable history entry and do not create completion alerts.
 The exact final response controls this, even if earlier tool calls failed or files
 changed. This also works for ordinary turns. Active turns stay visible.
 
-
 ## Keep the default branch current
 
 Enable **Settings → Source control & issues → Automatically pull** to fast-forward clean default-branch checkouts from their configured upstream. Skips checkouts with local changes, untracked files, local commits, other branches, or no upstream.

@@ -188,6 +188,7 @@ export type EffectLane = (typeof EFFECT_LANES)[number];
 // Each lane has its own worker pool, so a wedged provider turn cannot starve a Stop or a cleanup.
 const EFFECT_LANE_BY_TYPE: Record<OrchestrationEffectRequestV2["type"], EffectLane> = {
   "provider-turn.interrupt": "control",
+  "provider-command.stop": "control",
   "runtime-request.respond": "control",
   "provider-session.detach": "control",
   "provider-session.apply-model-selection": "control",

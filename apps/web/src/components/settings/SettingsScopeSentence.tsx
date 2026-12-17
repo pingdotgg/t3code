@@ -4,7 +4,6 @@ import { fileDisplayName, foldSearchText } from "@t3tools/shared/path";
 import { CheckIcon, ChevronDownIcon, FolderIcon, LayersIcon } from "lucide-react";
 import { Fragment, useState, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { EnvironmentId } from "@t3tools/contracts";
 import { serverEnvironment } from "../../state/server";
@@ -173,7 +172,9 @@ export function SettingsScopeSentence() {
       )}
       {queued > 0 ? (
         <span className="basis-full text-xs">
-          <T>Changes waiting to sync on <Var>{queued}</Var> environments.</T>
+          <T>
+            Changes waiting to sync on <Var>{queued}</Var> environments.
+          </T>
         </span>
       ) : null}
     </p>

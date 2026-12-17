@@ -510,7 +510,10 @@ export const make = Effect.gen(function* () {
         : bounded;
     const keyed =
       input.concurrency === undefined ? execution : keyedPermit(input.concurrency)(execution);
-    const background = input.command === "git" ? ((yield* BackgroundGitWork) || (yield* BackgroundWork)) : ((yield* Background) || (yield* BackgroundWork));
+    const background =
+      input.command === "git"
+        ? (yield* BackgroundGitWork) || (yield* BackgroundWork)
+        : (yield* Background) || (yield* BackgroundWork);
     const foreground = (yield* SourceControlRateLimit.Interactive) || !background;
     return yield* foreground
       ? keyed

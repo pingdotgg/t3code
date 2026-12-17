@@ -6,7 +6,11 @@ import {
 } from "@t3tools/client-runtime/work-log/presentation";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { isJavaScriptReplTool } from "@t3tools/shared/toolActivity";
-import { formatWorkspaceRelativePath, formatWorkspaceAbsolutePath, resolveChangedFilePaths } from "../../filePathDisplay";
+import {
+  formatWorkspaceRelativePath,
+  formatWorkspaceAbsolutePath,
+  resolveChangedFilePaths,
+} from "../../filePathDisplay";
 import type { MessageResolver } from "../../i18n/messages";
 import { type TimelineWorkEntry, type TimelineRow } from "./timelineRowContext";
 import { type WorkEntryIconName } from "./TimelineToolActivityIcon";

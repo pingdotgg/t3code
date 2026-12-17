@@ -65,16 +65,19 @@ const sameEntries = (a: PendingThreadTriages, b: PendingThreadTriages) =>
   a.length === b.length && a.every((entry, index) => entry.commandId === b[index]!.commandId);
 
 /** The queued action as seen before the server took it; the thread itself when it cannot apply. */
-const applyQueuedTriage = (
-  thread: OrchestrationV2ThreadShell,
-  action: PendingThreadTriage["action"],
-  queuedAt: DateTime.Utc,
-) =>
-  (action.type === "settle" ? ThreadShellUpdates.settle : ThreadShellUpdates.snooze(action))(
-    thread,
-    queuedAt,
-    false,
-  );
+export function queuedTriageUpdate(action: PendingThreadTriage["action"]) {
+  switch (action.type) {
+    case "settle": return ThreadShellUpdates.settle;
+    case "snooze": return ThreadShellUpdates.snooze(action);
+    case "unsettle": return ThreadShellUpdates.unsettle(action);
+    case "unsnooze": return ThreadShellUpdates.unsnooze;
+    case "pin": return ThreadShellUpdates.pin(action);
+    case "unpin": return ThreadShellUpdates.unpin;
+    case "reorderPin": return ThreadShellUpdates.reorderPin(action);
+    case "reorderActive": return ThreadShellUpdates.reorderActive(action);
+  }
+}
+const applyQueuedTriage = (thread: OrchestrationV2ThreadShell, action: PendingThreadTriage["action"], queuedAt: DateTime.Utc) => queuedTriageUpdate(action)(thread, queuedAt, false);
 
 /** The snapshot with the environment's queued changes; the snapshot itself when there are none. */
 export function applyQueuedTriages(
@@ -82,12 +85,17 @@ export function applyQueuedTriages(
   entries: PendingThreadTriages,
 ): OrchestrationV2ShellSnapshot {
   if (entries.length === 0) return snapshot;
-  const byThread = new Map(entries.map((entry) => [entry.threadId, entry]));
+  const byThread = new Map<ThreadId, PendingThreadTriage[]>();
+  for (const entry of entries) {
+    const queued = byThread.get(entry.threadId) ?? [];
+    queued.push(entry);
+    byThread.set(entry.threadId, queued);
+  }
   return {
     ...snapshot,
     threads: snapshot.threads.map((thread) => {
       const entry = byThread.get(thread.id);
-      return entry === undefined ? thread : applyQueuedTriage(thread, entry.action, entry.queuedAt);
+      return entry === undefined ? thread : entry.reduce((row, change) => applyQueuedTriage(row, change.action, change.queuedAt), thread);
     }),
   };
 }
@@ -109,7 +117,7 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
     effect: Effect.Effect<A, E, R>,
   ) => Effect.Effect<A, E, R>;
   /** Sends the action under its command id, which the server answers only once. */
-  readonly send: (entry: PendingThreadTriage) => Effect.Effect<unknown, SendError>;
+  readonly send: (entry: PendingThreadTriage) => Effect.Effect<{ readonly sequence: number }, SendError>;
   /** The host's rows for the thread's family, for a thread the shell left out as older settled. */
   readonly readFamily: (
     thread: ScopedThreadRef,
@@ -162,7 +170,8 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
   const replayOnce = Effect.fnUntraced(function* (environmentId: EnvironmentId) {
     const pending = yield* read;
     replayed.set(environmentId, new Set(pending.map((entry) => entry.commandId)));
-    for (const entry of pending) {
+    const advancedThreads = new Set<ThreadId>();
+    for (let entry of pending) {
       if (entry.environmentId !== environmentId) continue;
       const find = (rows: OrchestrationV2ThreadFamily | null | undefined) =>
         rows?.threads.find((candidate) => candidate.id === entry.threadId);
@@ -170,7 +179,7 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
         shellState(environmentId).pipe(Effect.map((state) => Option.getOrNull(state.snapshot)));
       const before = yield* shell();
       const family =
-        find(before) === undefined && before?.olderSettled !== undefined
+        advancedThreads.has(entry.threadId) || (find(before) === undefined && before?.olderSettled !== undefined)
           ? yield* Effect.exit(input.readFamily({ environmentId, threadId: entry.threadId }))
           : undefined;
       if (family?._tag === "Failure") continue;
@@ -179,9 +188,9 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
         Effect.gen(function* () {
           // Read again inside the lane: undo or another tab may have cancelled or replaced it.
           const stored = yield* read;
-          if (!stored.some((current) => current.commandId === entry.commandId)) {
-            return "skip" as const;
-          }
+          const saved = stored.find((current) => current.commandId === entry.commandId);
+          if (saved === undefined) return "skip" as const;
+          entry = saved;
           const current = yield* shell();
           // A shell past the host's read may have changed or removed the row: replay with a new read.
           if (family && (current?.snapshotSequence ?? 0) > family.value.snapshotSequence) {
@@ -200,6 +209,15 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
           ) {
             const sent = yield* Effect.exit(input.send(entry));
             if (Exit.isFailure(sent) && isTransient(sent.cause)) return "skip" as const;
+            if (Exit.isSuccess(sent) && stored.some((other) => other.threadId === entry.threadId && other.environmentId === environmentId && other.commandId !== entry.commandId)) {
+              const confirmed = yield* Effect.exit(input.readFamily({ environmentId, threadId: entry.threadId }));
+              // Only this command's exact revision can advance the remaining actions' baseline.
+              if (Exit.isSuccess(confirmed) && confirmed.value.snapshotSequence === sent.value.sequence) {
+                const accepted = find(confirmed.value);
+                if (accepted !== undefined) advancedThreads.add(entry.threadId);
+                if (accepted !== undefined) yield* update((current) => current.map((other) => other.environmentId === environmentId && other.threadId === entry.threadId && other.seen === entry.seen && other.commandId !== entry.commandId ? { ...other, seen: seenState(accepted) } : other));
+              }
+            }
           }
           yield* forget(entry.commandId);
           return "done" as const;
@@ -286,11 +304,10 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
     const stored = yield* update((current) => {
       const sameThread = (entry: PendingThreadTriage) =>
         entry.environmentId === environmentId && entry.threadId === thread.id;
-      // One change per thread. A snooze cannot replace a settle, which online it keeps.
-      return action.type === "snooze" && current.find(sameThread)?.action.type === "settle"
+      return action.type === "snooze" && current.some((entry) => sameThread(entry) && entry.action.type === "settle")
         ? current
         : [
-            ...current.filter((entry) => !sameThread(entry)),
+            ...current.filter((entry) => !sameThread(entry) || entry.action.type !== action.type),
             {
               environmentId,
               threadId: thread.id,

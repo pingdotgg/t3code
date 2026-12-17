@@ -554,13 +554,21 @@ describe("settle and snooze while the environment is offline", () => {
   it.effect.each([
     ["settle", { settledOverride: "settled" }],
     ["snooze", { snoozedUntil: FUTURE }],
+    ["pin", { pinOrderKey: "a" }],
+    ["unpin", { pinnedAt: null, pinOrderKey: null }],
+    ["unsettle", { settledOverride: "active" }],
+    ["unsnooze", { snoozedUntil: null }],
   ] as const)("shows a %s at once and sends it once the shell is live", ([action, shown]) =>
     Effect.gen(function* () {
       const h = yield* makeHarness({ connected: false });
-      const run =
-        action === "settle"
-          ? h.commands.settle.run(h.registry, target)
-          : h.commands.snooze.run(h.registry, snooze);
+      const run = {
+        settle: () => h.commands.settle.run(h.registry, target),
+        snooze: () => h.commands.snooze.run(h.registry, snooze),
+        pin: () => h.commands.pin.run(h.registry, { ...target, input: { ...target.input, orderKey: "a" } }),
+        unpin: () => h.commands.unpin.run(h.registry, target),
+        unsettle: () => h.commands.unsettle.run(h.registry, undo),
+        unsnooze: () => h.commands.unsnooze.run(h.registry, undo),
+      }[action]();
       expect(Exit.isSuccess(yield* Effect.exit(run))).toBe(true);
       expect(h.registry.get(h.visibleAtom)?.threads[0]).toMatchObject(shown);
       expect([...h.registry.get(h.pendingSyncAtom)]).toEqual([THREAD_ID]);
@@ -575,6 +583,22 @@ describe("settle and snooze while the environment is offline", () => {
         commandId: entries[0]!.commandId,
       });
       yield* Deferred.succeed(request.reply, { sequence: 2 });
+      yield* nothingPending(h);
+      expect(yield* queued(h)).toEqual([]);
+      yield* expectNothingSent(h);
+    }),
+  );
+
+  it.effect("keeps a queued pin and reorder and drops both after server work changes", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({ connected: false });
+      yield* h.commands.pin.run(h.registry, { ...target, input: { ...target.input, orderKey: "a" } });
+      yield* h.commands.reorderPin.run(h.registry, { ...target, input: { ...target.input, orderKey: "b" } });
+      expect((yield* queued(h)).map((entry) => entry.action.type)).toEqual(["pin", "reorderPin"]);
+      expect(h.registry.get(h.visibleAtom)?.threads[0]?.pinOrderKey).toBe("b");
+      yield* h.reconnect("synchronizing");
+      h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), { ...SNAPSHOT, snapshotSequence: 5, threads: [{ ...SNAPSHOT.threads[0]!, itemCount: 3 }] });
+      h.registry.set(h.statusAtom(ENVIRONMENT_ID), "live");
       yield* nothingPending(h);
       expect(yield* queued(h)).toEqual([]);
       yield* expectNothingSent(h);

@@ -1257,7 +1257,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 {showStopAction && !dictationOwnsSend ? (
                   <ComposerActionButton
                     size={usesLargeControls ? "large" : "regular"}
-                    accessibilityLabel={props.isInterruptPending ? gt`Stop requested` : gt`Stop agent`}
+                    accessibilityLabel={
+                      props.isInterruptPending ? gt`Stop requested` : gt`Stop agent`
+                    }
                     icon="stop.fill"
                     variant="danger"
                     disabled={!props.canOperateThread || props.isInterruptPending}

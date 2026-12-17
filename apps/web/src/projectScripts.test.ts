@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   commandForProjectScript,
   nextProjectScriptId,
+  primaryProjectScript,
   releaseClaimedRoles,
 } from "./projectScripts";
 
@@ -54,8 +55,6 @@ describe("projectScripts helpers", () => {
     ];
 
     expect(primaryProjectScript(scripts)?.id).toBe("test");
-    expect(setupProjectScript(scripts)?.id).toBe("setup");
-    expect(settleProjectScript(scripts)?.id).toBe("clean");
     expect(primaryProjectScript(scripts.filter((script) => script.id === "clean"))).toBeNull();
     expect(primaryProjectScript(scripts.filter((script) => script.id !== "test"))).toBeNull();
     expect(primaryProjectScript(scripts, "setup")?.id).toBe("test");

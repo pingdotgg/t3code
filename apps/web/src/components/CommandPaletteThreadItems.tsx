@@ -234,7 +234,12 @@ export function useCommandPaletteThreadItems(input: {
   readonly scopedProjectRefs: ReadonlyArray<ScopedProjectRef> | null;
   readonly hasInteractedWithResults?: boolean;
 }) {
-  const { activeThread, threadSearchQuery, scopedProjectRefs, hasInteractedWithResults = false } = input;
+  const {
+    activeThread,
+    threadSearchQuery,
+    scopedProjectRefs,
+    hasInteractedWithResults = false,
+  } = input;
   const messages = useMessages();
   const navigate = useNavigate();
   const messageSearch = useConnectedThreadSearch(threadSearchQuery, scopedProjectRefs);

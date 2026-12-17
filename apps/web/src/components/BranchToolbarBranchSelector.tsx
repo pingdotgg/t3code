@@ -396,7 +396,7 @@ export function BranchToolbarBranchSelector({
   const newRefBase =
     selectedNewRefBase ??
     (newRefDefaultsQuery.data
-      ? resolveNewRefBase(newRefDefaultsQuery.data.refs, currentGitBranch)
+      ? resolveNewRefBase(newRefDefaultsQuery.data.refs, currentGitBranch ?? null)
       : null);
   const sourceControlPresentation = getSourceControlPresentation(
     branchStatusQuery.data?.sourceControlProvider,
@@ -842,12 +842,12 @@ export function BranchToolbarBranchSelector({
       resolvedActiveBranchIsRemote,
       startFromOrigin,
       worktreeBranch,
-    reuseSelectedBranch:
-      isSelectingWorktreeBase &&
-      !startFromOrigin &&
-      !worktreeBranch &&
-      resolvedActiveBranchRef?.isRemote === false &&
-      resolvedActiveBranchRef.worktreePath === null,
+      reuseSelectedBranch:
+        isSelectingWorktreeBase &&
+        !startFromOrigin &&
+        !worktreeBranch &&
+        resolvedActiveBranchRef?.isRemote === false &&
+        resolvedActiveBranchRef.worktreePath === null,
     },
     messages,
   );
@@ -946,11 +946,13 @@ export function BranchToolbarBranchSelector({
         >
           <span className="block min-w-0 truncate">
             {isSelectingWorktreeBase ? (
-              <T>Create worktree branch &quot;<Var>{newRefName}</Var>&quot;</T>
+              <T>
+                Create worktree branch &quot;<Var>{newRefName}</Var>&quot;
+              </T>
             ) : (
-            <T>
-              Create new ref &quot;<Var>{newRefName}</Var>&quot;
-            </T>
+              <T>
+                Create new ref &quot;<Var>{newRefName}</Var>&quot;
+              </T>
             )}
           </span>
         </ComboboxItem>

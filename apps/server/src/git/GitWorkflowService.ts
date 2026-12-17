@@ -1,3 +1,4 @@
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as CiMonitor from "../ci/CiMonitor.ts";
@@ -263,16 +264,22 @@ type GitWorkflowManager = Pick<
   | "listRewriteableCommits"
   | "rewriteCommitMessages"
   | "generatePullRequestDescription"
+  | "withActionProgress"
+  | "subscribeWorkflowProgress"
+  | "stackStatus"
+  | "manageStack"
 >;
 
 const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(function* (
   gitManager: GitWorkflowManager,
   pullRequests?: PullRequestService.PullRequestService["Service"],
+  ciMonitor?: CiMonitor.CiMonitor["Service"],
 ) {
   const registry = yield* VcsDriverRegistry.VcsDriverRegistry;
   const git = yield* GitVcsDriver.GitVcsDriver;
   const fileSystem = yield* FileSystem.FileSystem;
-  const ciMonitor = yield* CiMonitor.CiMonitor;
+  const withPublication: CiMonitor.CiMonitor["Service"]["withPublication"] = ciMonitor?.withPublication ?? ((_cwd, effect) => effect);
+  const recordPush: CiMonitor.CiMonitor["Service"]["recordPush"] = ciMonitor?.recordPush ?? (() => Effect.void);
 
   const asUserAction = Effect.provideService(SourceControlRateLimit.Interactive, true);
 
@@ -512,7 +519,9 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
       return withPullCheckoutLease(
         "GitWorkflowService.pullCurrentBranch",
         cwd,
-        git.pullCurrentBranch(cwd).pipe(Effect.provideService(SourceControlRateLimit.Interactive, !options?.background)),
+        git
+          .pullCurrentBranch(cwd)
+          .pipe(Effect.provideService(SourceControlRateLimit.Interactive, !options?.background)),
       );
     }),
     autoPullDefaultBranch: Effect.fn("GitWorkflowService.autoPullDefaultBranch")(
@@ -538,16 +547,30 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
       },
     ),
     runStackedAction: Effect.fn("GitWorkflowService.runStackedAction")(function (input, options) {
-      return ciMonitor.withPublication(input.cwd,
+      return withPublication(
+        input.cwd,
         ensureGit("GitWorkflowService.runStackedAction", input.cwd).pipe(
           Effect.flatMap((handle) => checkoutRoot(handle.repository.rootPath)),
-          Effect.flatMap((cwd) => withGitActionLease(cwd, (withLocalChanges) =>
-            gitManager.runStackedAction(input, { ...options, withLocalChanges,
-              onPush: (cwd, branch, remoteName) => ciMonitor.recordPush({
-                cwd, branch, ...(remoteName ? { remoteName } : {}), threadId: input.threadId ?? null,
-              }).pipe(Effect.andThen(options?.onPush ? options.onPush(cwd, branch, remoteName) : Effect.void)),
-            }),
-          )),
+          Effect.flatMap((cwd) =>
+            withGitActionLease(cwd, (withLocalChanges) =>
+              gitManager.runStackedAction(input, {
+                ...options,
+                withLocalChanges,
+                onPush: (cwd, branch, remoteName) =>
+                  recordPush({
+                      cwd,
+                      branch,
+                      ...(remoteName ? { remoteName } : {}),
+                      threadId: input.threadId ?? null,
+                    })
+                    .pipe(
+                      Effect.andThen(
+                        options?.onPush ? options.onPush(cwd, branch, remoteName) : Effect.void,
+                      ),
+                    ),
+              }),
+            ),
+          ),
         ),
       );
     }, asUserAction),
@@ -592,7 +615,8 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
           detail: "Cannot resolve the change request to update.",
         });
       }
-      if (pullRequests === undefined) return yield* Effect.die("Pull request operations require the full Git workflow service.");
+      if (pullRequests === undefined)
+        return yield* Effect.die("Pull request operations require the full Git workflow service.");
       yield* pullRequests
         .update({
           projectId: input.projectId,
@@ -761,7 +785,7 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
 /** @public */
 export const make = Effect.gen(function* () {
   const gitManager = yield* GitManager.GitManager;
-  return yield* makeWithGitManager(gitManager, yield* PullRequestService.PullRequestService);
+  return yield* makeWithGitManager(gitManager, yield* PullRequestService.PullRequestService, Option.getOrUndefined(yield* Effect.serviceOption(CiMonitor.CiMonitor)));
 });
 
 export const layer = Layer.effect(GitWorkflowService, make);
@@ -776,6 +800,10 @@ export const layerGitOnly = Layer.effect(
     const git = yield* GitVcsDriver.GitVcsDriver;
     const unsupported = (op: string) => Effect.die(`GitWorkflowService.layerGitOnly: ${op}`);
     return yield* makeWithGitManager({
+      withActionProgress: (_cwd, _label, action) => action(() => Effect.void),
+      subscribeWorkflowProgress: () => Stream.empty,
+      stackStatus: () => unsupported("stackStatus"),
+      manageStack: () => unsupported("manageStack"),
       listRewriteableCommits: () => unsupported("listRewriteableCommits"),
       rewriteCommitMessages: () => unsupported("rewriteCommitMessages"),
       generatePullRequestDescription: () => unsupported("generatePullRequestDescription"),

@@ -1,3 +1,4 @@
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import {
   CommandId,
   OrchestratorMcpFailure,
@@ -79,6 +80,7 @@ export const make = Effect.gen(function* () {
   const commits = yield* CommitWorkflow.CommitWorkflowService;
   const threads = yield* Threads.ThreadManagementService;
   const projects = yield* Projects.ProjectService;
+  const identities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const engine = yield* Orchestrator.OrchestratorV2;
   const projectStore = yield* ProjectStore.ProjectStoreV2;
   const pullRequests = yield* PullRequests.PullRequestService;
@@ -216,6 +218,7 @@ export const make = Effect.gen(function* () {
               {
                 onPullRequest: (pr, source) =>
                   linkCreatedPullRequest({
+                    cwd,
                     threadId: thread.id,
                     result: { pr },
                     source,
@@ -223,6 +226,7 @@ export const make = Effect.gen(function* () {
                   }).pipe(
                     Effect.provideService(Orchestrator.OrchestratorV2, engine),
                     Effect.provideService(Projects.ProjectService, projects),
+                    Effect.provideService(RepositoryIdentityResolver.RepositoryIdentityResolver, identities),
                   ),
                 progressReporter: {
                   publish: (event) =>
@@ -230,9 +234,10 @@ export const make = Effect.gen(function* () {
                 },
               },
             );
-            yield* linkCreatedPullRequest({ threadId: thread.id, result, commandId }).pipe(
+            yield* linkCreatedPullRequest({ cwd, threadId: thread.id, result, commandId }).pipe(
               Effect.provideService(Orchestrator.OrchestratorV2, engine),
               Effect.provideService(Projects.ProjectService, projects),
+                    Effect.provideService(RepositoryIdentityResolver.RepositoryIdentityResolver, identities),
             );
             yield* refreshPushedPullRequests({ cwd, threadId: thread.id }, result).pipe(
               Effect.provideService(Orchestrator.OrchestratorV2, engine),

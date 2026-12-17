@@ -22,7 +22,14 @@ import {
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import { T, useGT, useMessages } from "gt-react";
-import { ArrowLeftIcon, ArrowUpRightIcon, EllipsisIcon, SquareIcon, Trash2Icon, XIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  ArrowUpRightIcon,
+  EllipsisIcon,
+  SquareIcon,
+  Trash2Icon,
+  XIcon,
+} from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { useClosedViewStore } from "../../closedViewStore";
@@ -373,9 +380,28 @@ export default function SideThreadPane(props: {
             side="bottom"
           />
           <Menu>
-            <MenuTrigger render={<Button variant="ghost" size="icon-xs" aria-label={gt`Side chat actions`} disabled={shell === null} />}><EllipsisIcon /></MenuTrigger>
+            <MenuTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label={gt`Side chat actions`}
+                  disabled={shell === null}
+                />
+              }
+            >
+              <EllipsisIcon />
+            </MenuTrigger>
             <MenuPopup align="end" width="content">
-              {props.actions.items(shell).map((item) => <MenuItem key={item.id} disabled={item.disabled} onClick={() => void props.actions.run(item.id, threadId)}>{item.label}</MenuItem>)}
+              {props.actions.items(shell).map((item) => (
+                <MenuItem
+                  key={item.id}
+                  disabled={item.disabled}
+                  onClick={() => void props.actions.run(item.id, threadId)}
+                >
+                  {item.label}
+                </MenuItem>
+              ))}
             </MenuPopup>
           </Menu>
           <Button

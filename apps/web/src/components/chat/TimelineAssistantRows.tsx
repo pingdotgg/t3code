@@ -1,3 +1,4 @@
+import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 import { ReadAloudButton, toastReadAloudError } from "./ReadAloudButton";
 import {
   clearReadAloudHover,
@@ -6,7 +7,6 @@ import {
   readAloudHighlightRoot,
 } from "../../speech/readAloudHighlight";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
-import { MessageId, type TurnItemId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { environmentThreadDetails } from "../../state/threads";
@@ -63,8 +63,22 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
 
   return (
     <>
-      <div className={cn("relative min-w-0", isCommentary ? "border-s-2 border-border/70 py-0.5 ps-3 pe-1" : "mt-2 border-t border-border px-1 pt-3 pb-0.5")}>
-        {row.assistantLabel === "Incomplete response" ? <h3 className="mb-2 select-none text-xs font-medium text-foreground" aria-label={gt`T3 Code: Incomplete response`}>{gt`Incomplete response`}</h3> : <MessageAuthorHeading>T3 Code</MessageAuthorHeading>}
+      <div
+        className={cn(
+          "relative min-w-0",
+          isCommentary
+            ? "border-s-2 border-border/70 py-0.5 ps-3 pe-1"
+            : "mt-2 border-t border-border px-1 pt-3 pb-0.5",
+        )}
+      >
+        {row.assistantLabel === "Incomplete response" ? (
+          <h3
+            className="mb-2 select-none text-xs font-medium text-foreground"
+            aria-label={gt`T3 Code: Incomplete response`}
+          >{gt`Incomplete response`}</h3>
+        ) : (
+          <MessageAuthorHeading>T3 Code</MessageAuthorHeading>
+        )}
         <div
           data-thread-find-text="true"
           ref={readAloudHighlightRoot(readAloudId)}

@@ -21,7 +21,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import * as EnvironmentRegistry from "../connection/registry.ts";
-import { settleThread, snoozeThread, withCommandDispatch } from "../operations/commands.ts";
+import { pinThread, unpinThread, unsettleThread, unsnoozeThread, reorderPinnedThread, reorderActiveThread, settleThread, snoozeThread, withCommandDispatch } from "../operations/commands.ts";
 import type {
   PendingThreadTriage,
   PendingThreadTriages,
@@ -32,6 +32,7 @@ import * as EnvironmentShells from "./environmentShells.ts";
 import { type ShellCommandDispatch, shellCommandHistoryInvalidated } from "./environmentShells.ts";
 import {
   applyQueuedTriages,
+  queuedTriageUpdate,
   type CANCELLED_ON_DEVICE,
   makeThreadTriageOutbox,
 } from "./threadTriageOutbox.ts";
@@ -266,13 +267,19 @@ const make = Effect.gen(function* () {
     runInLane: serial,
     send: ({ environmentId, threadId, commandId, action }) => {
       const thread = { environmentId, threadId };
-      const [update, operation] =
-        action.type === "settle"
-          ? [ThreadShellUpdates.settle, settleThread({ threadId, commandId })]
-          : [
-              ThreadShellUpdates.snooze(action),
-              snoozeThread({ threadId, commandId, snoozedUntil: action.snoozedUntil }),
-            ];
+      const update = queuedTriageUpdate(action);
+      const operation = (() => {
+        switch (action.type) {
+          case "settle": return settleThread({ threadId, commandId });
+          case "snooze": return snoozeThread({ threadId, commandId, ...action });
+          case "unsettle": return unsettleThread({ threadId, commandId, ...action });
+          case "unsnooze": return unsnoozeThread({ threadId, commandId, reason: "user" });
+          case "pin": return pinThread({ threadId, commandId, ...action });
+          case "unpin": return unpinThread({ threadId, commandId });
+          case "reorderPin": return reorderPinnedThread({ threadId, commandId, orderKey: action.orderKey });
+          case "reorderActive": return reorderActiveThread({ threadId, commandId, orderKey: action.orderKey });
+        }
+      })();
       return optimistic(
         thread,
         update,

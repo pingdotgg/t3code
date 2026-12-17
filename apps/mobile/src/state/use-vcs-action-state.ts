@@ -128,6 +128,7 @@ export function useGitActionProgress(
   target: VcsActionTarget,
   threadRef: ScopedThreadRef | null,
 ): GitActionProgress {
+  const m = useMessages();
   const threadFolderState = useVcsActionState(target);
   const repositoryCwd = useAtomValue(repositoryGitActionAtom, (action) =>
     action !== null &&
@@ -142,7 +143,9 @@ export function useGitActionProgress(
     cwd: repositoryCwd,
   });
   const actionState = repositoryState.isRunning ? repositoryState : threadFolderState;
-  const actionTarget = repositoryState.isRunning ? { environmentId: threadRef?.environmentId ?? null, cwd: repositoryCwd } : target;
+  const actionTarget = repositoryState.isRunning
+    ? { environmentId: threadRef?.environmentId ?? null, cwd: repositoryCwd }
+    : target;
   const resultKey = threadRef === null ? null : gitActionResultKey(threadRef);
   const result = useAtomValue(gitActionResultsAtom, (results) =>
     resultKey === null ? undefined : results.get(resultKey)?.notification,
@@ -163,6 +166,7 @@ export function useGitActionProgress(
   const nowMs = useSyncExternalStore(
     running ? secondTick.subscribe : subscribeNever,
     secondTick.getSnapshot,
+    secondTick.getSnapshot,
   );
 
   if (running) {
@@ -173,6 +177,7 @@ export function useGitActionProgress(
           actionState.hookStartedAtMs ??
           actionState.phaseStartedAtMs,
         nowMs,
+        m,
       );
     return {
       phase: "running",

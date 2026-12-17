@@ -864,17 +864,19 @@ export const make = Effect.gen(function* () {
     }),
     createMergeRequest: Effect.fn("GitLabCli.createMergeRequest")(function* (input) {
       // A confined glab (Snap) has a private /tmp, so it cannot open the server's body file.
-      const description = input.body ?? (yield* fileSystem.readFileString(input.bodyFile).pipe(
-        Effect.mapError(
-          (cause) =>
-            new GitLabMergeRequestBodyReadError({
-              operation: "createMergeRequest",
-              command: "glab",
-              cwd: input.cwd,
-              cause,
-            }),
-        ),
-      ));
+      const description =
+        input.body ??
+        (yield* fileSystem.readFileString(input.bodyFile).pipe(
+          Effect.mapError(
+            (cause) =>
+              new GitLabMergeRequestBodyReadError({
+                operation: "createMergeRequest",
+                command: "glab",
+                cwd: input.cwd,
+                cause,
+              }),
+          ),
+        ));
       const projectResult = yield* execute({ cwd: input.cwd, args: ["api", "projects/:fullpath"] });
       const projectSettings = yield* decodeGitLabRemoveSourceBranchSetting(
         projectResult.stdout,

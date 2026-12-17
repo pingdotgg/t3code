@@ -205,6 +205,7 @@ export function canMarkLatestRunUnread(
 
 export function isThreadTriageAction(action: string): boolean {
   return (
+    action === "pin" || action === "unpin" ||
     action === "settle" ||
     action === "unsettle" ||
     action === "snooze" ||

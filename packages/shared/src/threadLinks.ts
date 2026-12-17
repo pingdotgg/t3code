@@ -706,7 +706,7 @@ export function relabelThreadLinks(
         label?.trim() ||
         unresolvedLabel?.({ environmentId, threadId }) ||
         (decoded === null ? undefined : unresolvedLabel?.({ environmentId, threadId: decoded })) ||
-        unknownThreadLinkLabel(written, messageEnvironmentId)
+        formatThreadLink(written, threadId)
       );
     }
     return formatThreadLink(

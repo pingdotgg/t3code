@@ -58,7 +58,6 @@ import {
   createEnvironmentRpcSubscriptionAtomFamily,
   createEnvironmentSubscriptionAtomFamily,
   createRuntimeCommand,
-  scheduleAtomCommandEffect,
   environmentConnectionAtom,
 } from "./runtime.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
@@ -1269,18 +1268,19 @@ export function createServerEnvironmentAtoms<R, E>(
           settings === null
             ? null
             : Object.fromEntries(
-                Object.entries(settings.projectSettingsOverrides).flatMap(([projectId, override]) =>
-                  override.mcpServers === undefined && override.disabledSkills === undefined
-                    ? []
-                    : [
-                        [
-                          projectId,
-                          {
-                            mcpServers: override.mcpServers,
-                            disabledSkills: override.disabledSkills,
-                          },
+                Object.entries(settings.projectSettingsOverrides).flatMap(
+                  ([projectId, override]) =>
+                    override.mcpServers === undefined && override.disabledSkills === undefined
+                      ? []
+                      : [
+                          [
+                            projectId,
+                            {
+                              mcpServers: override.mcpServers,
+                              disabledSkills: override.disabledSkills,
+                            },
+                          ],
                         ],
-                      ],
                 ),
               ),
         providers:
@@ -1496,27 +1496,20 @@ export function createServerEnvironmentAtoms<R, E>(
   const updateSettings = {
     ...sendSettings,
     offlinePermissionAtom: canUpdateSettingsAtom,
-    run: async (
+    run: (
       registry: AtomRegistry.AtomRegistry,
       target: Parameters<typeof sendSettings.run>[1],
-    ) => {
+    ) => Effect.suspend(() => {
       if (settingsQueue && !registry.get(settingsReadyAtom(target.environmentId))) {
         const session = registry.get(sessions.sessionStateAtom(target.environmentId));
         const denied = sendSettings
           .requiredScopes(target.input)
           .find((scope) => sessionDeniesScope(session, scope));
         if (denied)
-          return AsyncResult.failure<ServerSettings, EnvironmentAuthorizationError>(
-            Cause.fail(
-              new EnvironmentAuthorizationError({
-                requiredScope: denied,
-                message: "This connection lacks permission to change these settings.",
-              }),
-            ),
-          );
+          return Effect.fail(new EnvironmentAuthorizationError({ requiredScope: denied, message: "This connection lacks permission to change these settings." }));
       }
       return (settingsQueue?.command ?? sendSettings).run(registry, target);
-    },
+    }),
   };
 
   // Read when an item's view opens: the live list holds only the newest runs of every subject.

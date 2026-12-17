@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 import { useAtomMount } from "@effect/atom-react";
 import { errorDisplayMessage, gitCommandErrorDetail } from "@t3tools/client-runtime/errors";
 
@@ -171,15 +172,15 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
       });
     const result = options?.quiet
       ? await execute()
-      : await vcsActionManager.track(
+      : await Effect.runPromiseExit(vcsActionManager.track(
           appAtomRegistry,
           target,
           {
             operation: "refresh_status",
             label: m(msg("Refreshing source control status")),
           },
-          execute,
-        );
+          () => Effect.promise(execute).pipe(Effect.flatMap((result) => result._tag === "Success" ? Effect.succeed(result.value) : Effect.failCause(result.cause))),
+        )).then(AsyncResult.fromExit);
     if (AsyncResult.isFailure(result)) {
       setPendingConnectionError(refreshFailureMessage(result.cause, m));
       return null;
@@ -238,7 +239,7 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
     const result =
       options?.managedExternally === true
         ? await run()
-        : await vcsActionManager.track(appAtomRegistry, target, { operation, label }, run);
+        : await Effect.runPromiseExit(vcsActionManager.track(appAtomRegistry, target, { operation, label }, () => Effect.promise(run).pipe(Effect.flatMap((result) => result._tag === "Success" ? Effect.succeed(result.value) : Effect.failCause(result.cause))))).then(AsyncResult.fromExit);
     if (AsyncResult.isFailure(result)) {
       const error = Cause.squash(result.cause);
       const message =
@@ -419,7 +420,7 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
   };
 
   const onRunSelectedThreadGitAction = async (
-    input: GitActionRequestInput & Pick<RunVcsStackedActionInput, "onProgress">,
+    input: GitActionRequestInput & Pick<RunVcsStackedActionInput, "onProgress" | "expectedBranch">,
   ): Promise<GitRunStackedActionResult | null> => {
     const actionId = uuidv4();
     return await runSelectedThreadGitMutation(

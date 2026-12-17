@@ -7242,6 +7242,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         { baseRefName: "main", headSelector: "octocat:topic" },
       ]);
     }),
+  );
   it.effect(
     "applies native creation rules to each layer without replaying them on existing MRs",
     () =>

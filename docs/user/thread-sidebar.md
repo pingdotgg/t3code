@@ -36,7 +36,6 @@ Stop the current turn and cancel queued turns before switching. The conversation
 stays in the same thread, and the next turn runs in the selected workspace.
 Changing projects starts from that project's checkout. Files stay where they are.
 
-
 ## Move a thread on the same machine
 
 Choose **Move to project…** from an idle thread's menu or the command palette. The thread keeps its conversation and link. The next message runs in the destination project folder. Files stay in the folder where you left them.

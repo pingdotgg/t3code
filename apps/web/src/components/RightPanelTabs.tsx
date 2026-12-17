@@ -1525,7 +1525,13 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     if (isPreviewFileSurface(surface) && props.onKeepFile) {
       items.push({ id: "keep-open", label: gt`Keep open` });
     }
-    if (surface.kind === "thread" && readThreadShell(scopeThreadRef(props.environmentId!, surface.threadId))?.lineage.sideChat === true && props.sideChatActions && props.environmentId) {
+    if (
+      surface.kind === "thread" &&
+      readThreadShell(scopeThreadRef(props.environmentId!, surface.threadId))?.lineage.sideChat ===
+        true &&
+      props.sideChatActions &&
+      props.environmentId
+    ) {
       items.push(
         ...props.sideChatActions.items(
           readThreadShell(scopeThreadRef(props.environmentId, surface.threadId)),

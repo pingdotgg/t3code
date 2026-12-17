@@ -509,7 +509,7 @@ it.each([false, true])(
     await using screen = await render(
       <RegistryContext.Provider value={context.registry}>
         <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-          <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
+          <DiffPanel threadRef={context.threadRef} composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
         </div>
       </RegistryContext.Provider>,
     );

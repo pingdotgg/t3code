@@ -3,7 +3,8 @@ import { Button } from "../../components/ui/Button";
 import { CommandId, type OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts";
 import { turnItemCanStopCommand } from "@t3tools/client-runtime/work-log/item-detail";
 import { uuidv4 } from "../../lib/uuid";
-import { ThreadSubagentGroup } from "./thread-subagent-group";import { ProposedPlanCard } from "./ProposedPlanCard";
+import { ThreadSubagentGroup } from "./thread-subagent-group";
+import { ProposedPlanCard } from "./ProposedPlanCard";
 import {
   WorkLogLabel,
   WorkLogBlock,

@@ -196,6 +196,7 @@ const LOCAL_FAILURE_CODES = {
   branch_already_exists: "PullRequestGitBranchAlreadyExists",
   branch_checked_out_in_worktree: "PullRequestGitBranchCheckedOutInWorktree",
   config_locked: "PullRequestGitConfigLocked",
+  index_locked: "PullRequestGitIndexLocked",
   host_key_unverified: "PullRequestGitHostKeyUnverified",
   not_a_repository: "PullRequestGitNotARepository",
   path_already_exists: "PullRequestGitPathAlreadyExists",

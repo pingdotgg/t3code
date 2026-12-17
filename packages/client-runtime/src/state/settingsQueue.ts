@@ -5,6 +5,7 @@ import {
   type ServerSettings,
 } from "@t3tools/contracts";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
+import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
@@ -12,7 +13,7 @@ import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
 import type { EnvironmentRpcInput } from "../rpc/client.ts";
 import type { WS_METHODS } from "@t3tools/contracts";
-import type { AtomCommand, AtomCommandResult } from "./runtime.ts";
+import { runAtomCommand, type AtomCommand, type AtomCommandResult } from "./runtime.ts";
 
 type Input = EnvironmentRpcInput<typeof WS_METHODS.serverUpdateSettings>;
 type Target = { readonly environmentId: EnvironmentId; readonly input: Input };
@@ -115,7 +116,7 @@ export function createSettingsQueue<E>(options: {
         if (!entry) return;
         const before = registry.get(options.configValueAtom(environmentId))?.settings;
         interrupted.delete(entry);
-        let result: Result = await options.command.run(registry, {
+        let result: Result = await runAtomCommand(registry, options.command, {
           environmentId,
           input: { patch: entry.patch },
         });
@@ -231,7 +232,7 @@ export function createSettingsQueue<E>(options: {
   );
   const command = {
     ...options.command,
-    run: async (registry: AtomRegistry.AtomRegistry, target: Target) => {
+    run: (registry: AtomRegistry.AtomRegistry, target: Target) => Effect.suspend(() => {
       // Provider creation/removal is an action with its own validation, rather than a settings patch.
       if (
         target.input.providerInstanceMutation !== undefined ||
@@ -251,8 +252,8 @@ export function createSettingsQueue<E>(options: {
         entry,
       ]);
       flush(registry, target.environmentId);
-      return reply ?? AsyncResult.success(applyServerSettingsPatch(config.settings, entry.patch));
-    },
+      return reply === undefined ? Effect.succeed(applyServerSettingsPatch(config.settings, entry.patch)) : Effect.promise(() => reply).pipe(Effect.flatMap((result) => result._tag === "Success" ? Effect.succeed(result.value) : Effect.failCause(result.cause)));
+    }),
   };
   const queuedCountAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make(

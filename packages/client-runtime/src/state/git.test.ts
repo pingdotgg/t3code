@@ -5,10 +5,11 @@ import {
   ThreadId,
   type GitStartCommitWorkflowResult,
 } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
 import * as Cause from "effect/Cause";
 import * as Layer from "effect/Layer";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import type { AtomCommandResult } from "./runtime.ts";
+import { runAtomCommand, type AtomCommandResult } from "./runtime.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import type { EnvironmentCacheStore } from "../platform/persistence.ts";
 import { createVcsActionManager, EMPTY_VCS_ACTION_STATE } from "./vcsAction.ts";
@@ -24,7 +25,7 @@ vi.mock("./runtime.ts", async (importOriginal) => ({
   createEnvironmentRpcCommand: (_runtime: unknown, options: { label: string }) => ({
     label: options.label,
     permissionAtom: () => Atom.make(true),
-    run: () => rpc.execute!(),
+    run: () => Effect.promise(() => rpc.execute!()).pipe(Effect.flatMap((result) => result._tag === "Success" ? Effect.succeed(result.value) : Effect.failCause(result.cause))),
   }),
 }));
 
@@ -48,7 +49,7 @@ describe("commit splitting progress", () => {
           complete = resolve;
         });
       const commandId = CommandId.make("split-action");
-      const running = commands.startCommitWorkflow.run(registry, {
+      const running = runAtomCommand(registry, commands.startCommitWorkflow, {
         environmentId,
         input: {
           commandId,

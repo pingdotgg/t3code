@@ -239,8 +239,17 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
           ) : null,
           workspace: show.workspace ? (
             <>
-              {!props.draftId ? <ThreadWorkspaceControl environmentId={props.environmentId} threadId={props.threadId} /> : null}
-              <BranchToolbar {...runContextProps} panelSection="workspace" machineRowHidden={!show.environment} />
+              {!props.draftId ? (
+                <ThreadWorkspaceControl
+                  environmentId={props.environmentId}
+                  threadId={props.threadId}
+                />
+              ) : null}
+              <BranchToolbar
+                {...runContextProps}
+                panelSection="workspace"
+                machineRowHidden={!show.environment}
+              />
             </>
           ) : null,
           openIn: show.openIn ? (
@@ -367,8 +376,6 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                 />
               ) : null}
               <CiActivities environmentId={props.environmentId} />
-
-
 
               {/* Shown only when no section above has content, so an emptied card can be refilled. */}
               <div className="p-2 group-has-[[data-thread-details-block]:not(:empty)]/details-items:hidden">

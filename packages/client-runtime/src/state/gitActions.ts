@@ -231,8 +231,14 @@ export function buildMenuItems(
     },
     {
       id: "push",
-      label: getStackPushLabel(gitStatus, stack, "commit_push", hasChanges ? resolve(msg("Commit & push")) : resolve(msg({ context: "verb, git action" })`Push`),
-    action: "commit_push"),
+      label: getStackPushLabel(
+        gitStatus,
+        stack,
+        "commit_push",
+        hasChanges
+          ? resolve(msg("Commit & push"))
+          : resolve(msg({ context: "verb, git action" })`Push`),
+      ),
       action: "commit_push",
       featureBranch: branchBeforeCommitOrPush,
       disabled: !canPush,
@@ -250,11 +256,19 @@ export function buildMenuItems(
         }
       : {
           id: "pr",
-      label: getStackPushLabel(gitStatus, stack, "commit_push_pr", hasChanges
-            ? resolve(msg`Commit, push & create ${{ shortLabel: terminology.shortLabel }}`)
-            : missingReviews || needsFeatureBranch || !gitStatus.hasUpstream || gitStatus.aheadCount > 0
-              ? resolve(msg`Push & create ${{ shortLabel: terminology.shortLabel }}`)
-              : resolve(msg`Create ${{ shortLabel: terminology.shortLabel }}`)),
+          label: getStackPushLabel(
+            gitStatus,
+            stack,
+            "commit_push_pr",
+            hasChanges
+              ? resolve(msg`Commit, push & create ${{ shortLabel: terminology.shortLabel }}`)
+              : missingReviews ||
+                  needsFeatureBranch ||
+                  !gitStatus.hasUpstream ||
+                  gitStatus.aheadCount > 0
+                ? resolve(msg`Push & create ${{ shortLabel: terminology.shortLabel }}`)
+                : resolve(msg`Create ${{ shortLabel: terminology.shortLabel }}`),
+          ),
           action: "commit_push_pr",
           ...(needsFeatureBranch ? { featureBranch: true } : {}),
           disabled: !canCreatePr,
@@ -359,14 +373,19 @@ export function resolveQuickAction(
     }
     if (hasOpenPr || isDefaultBranch) {
       return {
-      label: getStackPushLabel(gitStatus, stack, "commit_push", resolve(msg("Commit & push"))),
+        label: getStackPushLabel(gitStatus, stack, "commit_push", resolve(msg("Commit & push"))),
         disabled: false,
         kind: "run_action",
         action: "commit_push",
       };
     }
     return {
-      label: getStackPushLabel(gitStatus, stack, "commit_push_pr", resolve(msg`Commit, push & ${{ shortLabel: terminology.shortLabel }}`)),
+      label: getStackPushLabel(
+        gitStatus,
+        stack,
+        "commit_push_pr",
+        resolve(msg`Commit, push & ${{ shortLabel: terminology.shortLabel }}`),
+      ),
       disabled: false,
       kind: "run_action",
       action: "commit_push_pr",

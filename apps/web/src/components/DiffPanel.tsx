@@ -878,7 +878,7 @@ export default function DiffPanel({
     isGitSelection && activeThread && preview && selectedGitSource && canReadFiles
       ? createGitDiffFileContentsLoader(getDiffFileContents, {
           environmentId: activeThread.environmentId,
-          threadId: activeThread.id,
+          ...(threadRef ? { threadId: threadRef.threadId } : {}),
           cwd: preview.cwd,
           sourceKind: selectedGitSource.kind,
           baseRef: selectedGitSource.baseRef,

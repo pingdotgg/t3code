@@ -306,19 +306,19 @@ describe("vcsActionState", () => {
       failSecond = (error) => resolve(AsyncResult.failure(Cause.fail(error)));
     });
 
-    const first = manager.track(
+    const first = Effect.runPromise(manager.track(
       registry,
       target,
       { operation: "pull", label: "Pulling latest changes" },
-      () => firstAction,
-    );
+      () => Effect.promise(() => firstAction).pipe(Effect.flatMap((result) => result._tag === "Success" ? Effect.succeed(result.value) : Effect.failCause(result.cause))),
+    ));
     const firstActionId = registry.get(manager.stateAtom(target)).actionId;
-    const second = manager.track(
+    const second = Effect.runPromiseExit(manager.track(
       registry,
       target,
       { operation: "switch_ref", label: "Switching branch" },
-      () => secondAction,
-    );
+      () => Effect.promise(() => secondAction).pipe(Effect.flatMap((result) => result._tag === "Success" ? Effect.succeed(result.value) : Effect.failCause(result.cause))),
+    ));
     const secondActionId = registry.get(manager.stateAtom(target)).actionId;
 
     finishFirst();
@@ -332,7 +332,7 @@ describe("vcsActionState", () => {
 
     failSecond(new Error("switch failed"));
     const secondFailure = await second;
-    expect(AsyncResult.isFailure(secondFailure)).toBe(true);
+    expect(secondFailure._tag).toBe("Failure");
     expect(registry.get(manager.stateAtom(target))).toMatchObject({
       actionId: secondActionId,
       error: "switch failed",

@@ -6,6 +6,7 @@ import {
   ServerSettingsPatch,
 } from "@t3tools/contracts";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
+import * as Effect from "effect/Effect";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import * as Duration from "effect/Duration";
@@ -13,7 +14,7 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it } from "vite-plus/test";
 
 import { createSettingsQueue } from "./settingsQueue.ts";
-import type { AtomCommandResult } from "./runtime.ts";
+import { runAtomCommand, type AtomCommandResult } from "./runtime.ts";
 
 const ID = EnvironmentId.make("offline-settings");
 const OTHER = EnvironmentId.make("other-settings");
@@ -49,12 +50,12 @@ function harness(stored = new Map<EnvironmentId, string>()) {
     onFailure: (error) => failures.push(error),
     command: {
       label: "settings-test",
-      run: async (_registry, { environmentId, input }) => {
+      run: (_registry, { environmentId, input }) => Effect.promise(async () => {
         if (!isSettingsPatch(input.patch)) throw new Error("Invalid settings patch");
         const reply = Promise.withResolvers<Reply>();
         slot(sent++).resolve({ environmentId, patch: input.patch, reply: reply.resolve });
         return reply.promise;
-      },
+      }).pipe(Effect.flatMap((result) => result._tag === "Success" ? Effect.succeed(result.value) : Effect.failCause(result.cause))),
     },
   });
   const registry = AtomRegistry.make();
@@ -75,7 +76,7 @@ function harness(stored = new Map<EnvironmentId, string>()) {
     disconnect: () => registry.set(readyAtom(ID), false),
     settings: () => registry.get(queue.configValueAtom(ID))!.settings,
     save: (patch: ServerSettingsPatch, environmentId = ID) =>
-      queue.command.run(registry, { environmentId, input: { patch } }),
+      runAtomCommand(registry, queue.command, { environmentId, input: { patch } }),
     count: () => sent,
   };
 }

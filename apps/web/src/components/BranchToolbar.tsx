@@ -381,7 +381,13 @@ const RunContextSelector = memo(function RunContextSelector({
   }
 
   return (
-    <Menu open={menuOpen} onOpenChange={(open) => { setMenuOpen(open); onWorkspacePickerOpenChange?.(open); }}>
+    <Menu
+      open={menuOpen}
+      onOpenChange={(open) => {
+        setMenuOpen(open);
+        onWorkspacePickerOpenChange?.(open);
+      }}
+    >
       <MenuTrigger
         render={isPanel ? <ThreadDetailsControl part="select" /> : <ComposerControl size="xs" />}
         className={isPanel ? undefined : "min-w-0 max-w-[48%] flex-initial justify-start"}
@@ -405,11 +411,7 @@ const RunContextSelector = memo(function RunContextSelector({
       <MenuPopup
         align="start"
         side={isPanel ? "bottom" : "top"}
-        className={
-          isPanel
-            ? "w-(--anchor-width)"
-            : "w-[min(21rem,calc(100vw-2rem))]"
-        }
+        className={isPanel ? "w-(--anchor-width)" : "w-[min(21rem,calc(100vw-2rem))]"}
         onKeyDown={(event) =>
           handleHighlightedPinKeyDown(
             event,
@@ -518,40 +520,42 @@ const RunContextSelector = memo(function RunContextSelector({
           </>
         ) : null}
         {showWorkspaceMenu ? (
-        <MenuGroup>
-          <MenuGroupLabel><T>Workspace</T></MenuGroupLabel>
-          <MenuRadioGroup
-            value={workspaceItems[0]?.value}
-            onValueChange={(value) => {
-              if (value.startsWith("worktree:")) {
-                onSelectWorktree?.(value.slice("worktree:".length));
-                return;
-              }
-              if (value === "worktree") onEnvModeChange("worktree");
-            }}
-          >
-            {workspaceItems.map((item) => (
-              <MenuRadioItem
-                key={item.value}
-                value={item.value}
-                disabled={envModeLocked}
-                closeOnClick
-              >
-                {item.path ? (
-                  <ExistingWorktreeItemContent path={item.path} />
-                ) : (
-                  <span className="flex min-w-0 items-center gap-1.5">
-                    <FolderGit2Icon className="size-3" />
-                    <span className="min-w-0 truncate">{item.label}</span>
-                  </span>
-                )}
-              </MenuRadioItem>
-            ))}
-            {worktreesStatus && onSelectWorktree ? (
-              <MenuGroupLabel>{worktreesStatus}</MenuGroupLabel>
-            ) : null}
-          </MenuRadioGroup>
-        </MenuGroup>
+          <MenuGroup>
+            <MenuGroupLabel>
+              <T>Workspace</T>
+            </MenuGroupLabel>
+            <MenuRadioGroup
+              value={workspaceItems[0]?.value}
+              onValueChange={(value) => {
+                if (value.startsWith("worktree:")) {
+                  onSelectWorktree?.(value.slice("worktree:".length));
+                  return;
+                }
+                if (value === "worktree") onEnvModeChange("worktree");
+              }}
+            >
+              {workspaceItems.map((item) => (
+                <MenuRadioItem
+                  key={item.value}
+                  value={item.value}
+                  disabled={envModeLocked}
+                  closeOnClick
+                >
+                  {item.path ? (
+                    <ExistingWorktreeItemContent path={item.path} />
+                  ) : (
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <FolderGit2Icon className="size-3" />
+                      <span className="min-w-0 truncate">{item.label}</span>
+                    </span>
+                  )}
+                </MenuRadioItem>
+              ))}
+              {worktreesStatus && onSelectWorktree ? (
+                <MenuGroupLabel>{worktreesStatus}</MenuGroupLabel>
+              ) : null}
+            </MenuRadioGroup>
+          </MenuGroup>
         ) : null}
       </MenuPopup>
     </Menu>
@@ -790,7 +794,7 @@ export const BranchToolbar = memo(function BranchToolbar({
     : worktreesError
       ? "Could not load worktrees. Reopen to retry."
       : worktreesData === null
-        ? gt`Loading worktrees...`
+        ? "Loading worktrees..."
         : null;
   const onSelectWorktree = (path: string) => {
     const worktree = worktreesData?.worktrees.find((worktree) => worktree.path === path);

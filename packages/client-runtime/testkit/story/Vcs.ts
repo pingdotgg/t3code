@@ -386,7 +386,7 @@ export const Vcs = {
         const ctx = yield* boxStore.getOrCreate(state, box);
         ctx.runtime = {
           vcs: createVcsEnvironmentAtoms(atomRuntime),
-          git: createGitEnvironmentAtoms(atomRuntime),
+          git: createGitEnvironmentAtoms(atomRuntime, createVcsActionManager(atomRuntime).track),
           actions: createVcsActionManager(atomRuntime),
           registry,
         };

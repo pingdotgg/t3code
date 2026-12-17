@@ -72,7 +72,6 @@ import { KeyboardAwareLegendList } from "@legendapp/list/keyboard";
 import { KeyboardController } from "react-native-keyboard-controller";
 import { useViewabilityAmount, type LegendListRef } from "@legendapp/list/react-native";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { useAtomValue } from "@effect/atom-react";
 import {
   runGenerationSpeedLabel,
   GENERATION_SPEED_DESCRIPTION,
@@ -419,7 +418,6 @@ import { loopbackUrlForDevice } from "../browser/browserTabs";
 import { useOpenLocalPreview } from "../browser/useOpenLocalPreview";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import {
-  THREAD_FEED_MAINTAIN_SCROLL_AT_END,
   THREAD_FEED_MAINTAIN_SCROLL_AT_END_THRESHOLD,
 } from "./threadFeedEndFollow";
 import { useMessageTimeFormatter } from "./useMessageTimeFormatter";
@@ -2223,7 +2221,11 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
       )}
       {...(enterAnimated ? { entering: FadeIn.duration(220) } : {})}
     >
-      {props.assistantLabel === "Incomplete response" ? <Text accessibilityRole="header" className="mb-2 font-t3-medium text-xs text-foreground"><T>Incomplete response</T></Text> : null}
+      {props.assistantLabel === "Incomplete response" ? (
+        <Text accessibilityRole="header" className="mb-2 font-t3-medium text-xs text-foreground">
+          <T>Incomplete response</T>
+        </Text>
+      ) : null}
       {renderedText.trim().length > 0 ? (
         <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
           <AssistantMarkdownContent
@@ -2284,7 +2286,11 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
             {props.formatMessageTime(message.updatedAt)}
           </Text>
           {message.projectedItem?.item.runId ? (
-            <AssistantGenerationSpeed environmentId={props.environmentId} sourceThreadId={message.projectedItem.sourceThreadId} runId={message.projectedItem.item.runId} />
+            <AssistantGenerationSpeed
+              environmentId={props.environmentId}
+              sourceThreadId={message.projectedItem.sourceThreadId}
+              runId={message.projectedItem.item.runId}
+            />
           ) : null}
         </View>
       ) : null}

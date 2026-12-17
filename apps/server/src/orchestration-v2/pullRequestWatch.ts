@@ -271,7 +271,9 @@ export function evaluatePullRequestWatch(
       remark.author?.login.toLowerCase() !== own
     );
   });
-  const actionable = fresh.filter((remark) => !isReviewAcknowledgement(remark) && !isReviewStartNotice(remark.body));
+  const actionable = fresh.filter(
+    (remark) => !isReviewAcknowledgement(remark) && !isReviewStartNotice(remark.body),
+  );
   if (actionable.length > 0) changes.push({ kind: "remarks", remarks: actionable });
   const latest = Math.max(through, ...fresh.map((remark) => Date.parse(activeAt(remark))));
   const atLatest = fresh.filter((remark) => Date.parse(activeAt(remark)) === latest);

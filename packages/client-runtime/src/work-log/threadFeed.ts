@@ -1164,9 +1164,11 @@ function toFeedActivity(
   const item = row.item;
   const toolPresentation = itemToolPresentation(item, resolve);
   const lifecyclePresentation = turnItemToolActivityPresentation(item);
-  const summary = lifecyclePresentation?.summary ?? itemSummary(item, toolPresentation, resolve, locale);
+  const summary =
+    lifecyclePresentation?.summary ?? itemSummary(item, toolPresentation, resolve, locale);
   const detail =
-    lifecyclePresentation?.detail ?? (item.type === "notification" ? null : itemPreview(item, resolve));
+    lifecyclePresentation?.detail ??
+    (item.type === "notification" ? null : itemPreview(item, resolve));
   const createdAt = DateTime.formatIso(item.startedAt ?? item.updatedAt);
   const workEntry = {
     ...toWorkLogEntry(item, createdAt, summary, detail, resolve),

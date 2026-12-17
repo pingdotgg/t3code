@@ -294,7 +294,7 @@ it("keeps the diff after a refresh that brings back the same page", async () => 
 });
 
 it("switches between full-width files and diffs and reveals selected files", async () => {
-  setup({ paged: false });
+  const { tab } = setup({ paged: false });
   const container = document.createElement("div");
   container.className = "flex h-[700px] w-[900px]";
   await using screen = await render(tab(0), { container });

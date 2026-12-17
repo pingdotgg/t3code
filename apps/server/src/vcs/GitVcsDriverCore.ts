@@ -44,7 +44,11 @@ import {
   type VcsRef,
 } from "@t3tools/contracts";
 import { createLegacyTextEncodingDetector } from "@t3tools/shared/filePreview";
-import { dedupeRemoteBranchesWithLocalMatches, refSearchMatches, isTemporaryWorktreeBranch } from "@t3tools/shared/git";
+import {
+  dedupeRemoteBranchesWithLocalMatches,
+  refSearchMatches,
+  isTemporaryWorktreeBranch,
+} from "@t3tools/shared/git";
 import { RAISE_OOM_SCORE_LINE } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
@@ -2098,7 +2102,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           new GitCommandError({
             ...gitCommandContext({ operation, cwd, args }),
             ...(reason === null ? {} : { reason }),
-            detail: options.fallbackErrorDetail ?? detail ?? gitFailureDetail(reason, result.stderr),
+            detail:
+              options.fallbackErrorDetail ?? detail ?? gitFailureDetail(reason, result.stderr),
             ...(result.exitCode === null ? {} : { exitCode: result.exitCode }),
             stdoutLength: result.stdout.length,
             stderrLength: result.stderr.length,
@@ -5581,7 +5586,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               maxOutputBytes: options?.maxOutputBytes ?? PREPARED_COMMIT_PATCH_MAX_OUTPUT_BYTES,
               appendTruncationMarker: true,
             },
-          ).pipe(Effect.map(collapseBinaryFormatPatches));
+          ).pipe(Effect.map((result) => ({ ...result, stdout: collapseBinaryFormatPatches(result.stdout) })));
 
           return {
             stagedSummary,
@@ -6190,7 +6195,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   )(function* (cwd, fallbackBranch, options) {
     const details = yield* options?.forceWithLease
       ? statusDetailsLocal(cwd)
-      : refreshStatusUpstream(cwd).pipe(Effect.andThen(readStatusDetailsRemote(cwd, false, false, true)));
+      : refreshStatusUpstream(cwd).pipe(
+          Effect.andThen(readStatusDetailsRemote(cwd, false, false, true)),
+        );
     if (options?.expectedBranch !== undefined && details.branch !== options.expectedBranch) {
       return yield* new GitCommandError({
         ...gitCommandContext({
@@ -6360,7 +6367,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       yield* executeGitWithStableDiagnostics(
         "GitVcsDriver.pushCurrentBranch.pushUpstream",
         cwd,
-        ["push", ...forceArgs, "--", destination.remoteName, `${source}:refs/heads/${destination.branchName}`],
+        [
+          "push",
+          ...forceArgs,
+          "--",
+          destination.remoteName,
+          `${source}:refs/heads/${destination.branchName}`,
+        ],
         { timeoutMs: null, pushes: true },
       );
       return {
@@ -6387,10 +6400,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         detail: `Could not resolve where to push ${options.expectedBranch}. Nothing was pushed.`,
       });
     }
-    yield* executeGitWithStableDiagnostics("GitVcsDriver.pushCurrentBranch.push", cwd, ["push", ...forceArgs], {
-      timeoutMs: null,
-      pushes: true,
-    });
+    yield* executeGitWithStableDiagnostics(
+      "GitVcsDriver.pushCurrentBranch.push",
+      cwd,
+      ["push", ...forceArgs],
+      {
+        timeoutMs: null,
+        pushes: true,
+      },
+    );
     return {
       status: "pushed" as const,
       branch,
@@ -9961,7 +9979,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           return yield* new GitCommandError({
             ...gitCommandContext(listInput),
             ...(reason === null ? {} : { reason }),
-            detail: gitFailureDetail(reason),
+            detail: gitFailureDetail(reason, listed.stderr),
             exitCode: listed.exitCode,
             stdoutLength: listed.stdout.length,
             stderrLength: listed.stderr.length,
@@ -10137,9 +10155,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       }
       const identity = `${yield* resolveCommonDir}\0${targetBranch}`;
       const hash = yield* digest.digest(Digest.sha256, new TextEncoder().encode(identity));
-      const readableName = input.newRefName && !isTemporaryWorktreeBranch(targetBranch)
-        ? path.basename(targetBranch)
-        : null;
+      const readableName =
+        input.newRefName && !isTemporaryWorktreeBranch(targetBranch)
+          ? path.basename(targetBranch)
+          : null;
       const directoryName = readableName ?? targetBranch.replace(/\//g, "-");
       // UTF-8 bytes bound UTF-16 length too, leaving room for files on Windows.
       let prefix = "";
@@ -10147,9 +10166,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         if (Buffer.byteLength(prefix + character) > 23) break;
         prefix += character;
       }
-      const folderName = readableName !== null && Buffer.byteLength(directoryName) <= 40
-        ? directoryName
-        : `${prefix}-${Hex.encode(hash).slice(0, 16)}`;
+      const folderName =
+        readableName !== null && Buffer.byteLength(directoryName) <= 40
+          ? directoryName
+          : `${prefix}-${Hex.encode(hash).slice(0, 16)}`;
       const basePath = path.join(parentDir, repoName, input.worktreeName ?? folderName);
       return basePath;
     });
@@ -10870,7 +10890,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           args,
         }),
         ...(reason === null ? {} : { reason }),
-        detail: fetchFailureDetail(result.stderr) ?? gitFailureDetail(reason),
+        detail: fetchFailureDetail(result.stderr) ?? gitFailureDetail(reason, result.stderr),
         ...(result.exitCode === null ? {} : { exitCode: result.exitCode }),
         stdoutLength: result.stdout.length,
         stderrLength: result.stderr.length,
@@ -11272,7 +11292,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const created = yield* executeGit(
         "GitVcsDriver.createRef",
         input.cwd,
-        ["branch", "--", input.refName, ...((input.startPoint ?? input.baseRefName) ? [input.startPoint ?? input.baseRefName!] : [])],
+        [
+          "branch",
+          "--",
+          input.refName,
+          ...((input.startPoint ?? input.baseRefName)
+            ? [input.startPoint ?? input.baseRefName!]
+            : []),
+        ],
         {
           timeoutMs: 10_000,
           fallbackErrorDetail: "git branch create failed",

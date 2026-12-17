@@ -43,7 +43,6 @@ import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { resolvePermanentPullRequestRedirect } from "../pullRequest/permanentRedirect.ts";
 import { forkParked } from "../serverActivation.ts";
-import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { isTerminalRunStatus } from "./ThreadManagementService.ts";

@@ -925,8 +925,17 @@ export function buildThreadListItems(input: {
     input.workingShelfExpanded ? partition.workingThreads : null,
   );
   const watchingShelfHeaderIndex = partition.watchingThreads.length > 0 ? items.length : null;
-  const watchingRows = input.watchingShelfExpanded ? partition.watchingThreads : partition.watchingThreads.filter((thread) => `${thread.environmentId}:${thread.id}` === selectedThreadKey);
-  push("watching", watchingRows, { variant: "card", snoozed: false, pinned: false }, input.watchingShelfExpanded ? partition.watchingThreads : null);
+  const watchingRows = input.watchingShelfExpanded
+    ? partition.watchingThreads
+    : partition.watchingThreads.filter(
+        (thread) => `${thread.environmentId}:${thread.id}` === selectedThreadKey,
+      );
+  push(
+    "watching",
+    watchingRows,
+    { variant: "card", snoozed: false, pinned: false },
+    input.watchingShelfExpanded ? partition.watchingThreads : null,
+  );
   const snoozedShelfHeaderIndex = shelves.snoozedCount > 0 ? items.length : null;
   push(
     "snoozed",

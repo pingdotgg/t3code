@@ -499,8 +499,15 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
   resolve: MessageResolver = mSource,
 ): CommandPaletteActionItem[] {
   // Callers order these: recents by last use, search results by rank.
-  const scopedProjectKeys = input.scopedProjectRefs == null ? null : new Set(input.scopedProjectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`));
-  const visibleThreads = filterSearchableThreads(input.threads).filter((thread) => scopedProjectKeys === null || scopedProjectKeys.has(`${thread.environmentId}:${thread.projectId}`));
+  const scopedProjectKeys =
+    input.scopedProjectRefs == null
+      ? null
+      : new Set(input.scopedProjectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`));
+  const visibleThreads = filterSearchableThreads(input.threads).filter(
+    (thread) =>
+      scopedProjectKeys === null ||
+      scopedProjectKeys.has(`${thread.environmentId}:${thread.projectId}`),
+  );
 
   return visibleThreads.map((thread) => {
     const project = input.projectByKey.get(`${thread.environmentId}:${thread.projectId}`);

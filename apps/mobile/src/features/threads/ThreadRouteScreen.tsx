@@ -1097,38 +1097,42 @@ function ThreadRouteContent(
     }
   }, [interruptKey]);
   const confirmedStopTargetsRef = useRef(new Set<string>());
-  const handleStopThread = useStableCallback(async (threadKey: string, confirmedRunId: RunId | null) => {
-    if (
-      !selectedThread ||
-      scopedThreadKey(selectedThread.environmentId, selectedThread.id) !== threadKey ||
-      !readEnvironmentScope(selectedThread.environmentId, AuthOrchestrationOperateScope) ||
-      composer.interruptibleRunId === null ||
-      (confirmedRunId !== null && confirmedRunId !== composer.interruptibleRunId) || interruptKey === null || interruptRequestedKeyRef.current === interruptKey
-    ) {
-      return;
-    }
-    confirmedStopTargetsRef.current.add(
-      JSON.stringify([
-        selectedThread.environmentId,
-        selectedThread.id,
-        composer.interruptibleRunId,
-      ]),
-    );
-    interruptRequestedKeyRef.current = interruptKey;
-    setInterruptRequestedKey(interruptKey);
-    const result = await interruptThreadTurn({
-      environmentId: selectedThread.environmentId,
-      input: {
-        threadId: selectedThread.id,
-        runId: composer.interruptibleRunId,
-      },
-    });
-    if (result._tag === "Failure" && interruptRequestedKeyRef.current === interruptKey) {
-      interruptRequestedKeyRef.current = null;
-      setInterruptRequestedKey(null);
-    }
-    return result;
-  });
+  const handleStopThread = useStableCallback(
+    async (threadKey: string, confirmedRunId: RunId | null) => {
+      if (
+        !selectedThread ||
+        scopedThreadKey(selectedThread.environmentId, selectedThread.id) !== threadKey ||
+        !readEnvironmentScope(selectedThread.environmentId, AuthOrchestrationOperateScope) ||
+        composer.interruptibleRunId === null ||
+        (confirmedRunId !== null && confirmedRunId !== composer.interruptibleRunId) ||
+        interruptKey === null ||
+        interruptRequestedKeyRef.current === interruptKey
+      ) {
+        return;
+      }
+      confirmedStopTargetsRef.current.add(
+        JSON.stringify([
+          selectedThread.environmentId,
+          selectedThread.id,
+          composer.interruptibleRunId,
+        ]),
+      );
+      interruptRequestedKeyRef.current = interruptKey;
+      setInterruptRequestedKey(interruptKey);
+      const result = await interruptThreadTurn({
+        environmentId: selectedThread.environmentId,
+        input: {
+          threadId: selectedThread.id,
+          runId: composer.interruptibleRunId,
+        },
+      });
+      if (result._tag === "Failure" && interruptRequestedKeyRef.current === interruptKey) {
+        interruptRequestedKeyRef.current = null;
+        setInterruptRequestedKey(null);
+      }
+      return result;
+    },
+  );
 
   const handleResumeQueue = async () => {
     if (!selectedThread || missingWorkspace) return;
@@ -1622,6 +1626,7 @@ function ThreadRouteContent(
         />
       ) : null}
       <ThreadScreenBinding
+        isInterruptPending={isInterruptPending}
         header={
           props.inspectorPresentation ? null : (
             <ThreadRouteHeader

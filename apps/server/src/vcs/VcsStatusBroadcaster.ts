@@ -663,7 +663,11 @@ export const make = Effect.gen(function* () {
       const cached = yield* getCachedStatus(cwd);
       if (cached?.local && !options?.reload) {
         if (cached.local.includesBranchChanges || !wantsBranchChanges(cwd)) {
-          if (watch !== undefined && branchConfirmedUnder.get(cwd) === watch && (!cached.local.value.localStatusError || localRetries.has(cwd))) {
+          if (
+            watch !== undefined &&
+            branchConfirmedUnder.get(cwd) === watch &&
+            (!cached.local.value.localStatusError || localRetries.has(cwd))
+          ) {
             return cached.local.value;
           }
           const branch = yield* workflow.currentBranch(cwd);

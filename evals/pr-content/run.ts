@@ -289,7 +289,10 @@ await Effect.runPromise(
                 gradePrAttribution(generated, fixture.attribution, fixture.producedBy, model))) &&
             (fixture.conventionalTitle === undefined ||
               hasConventionalCommitPrefix(generated.title) === fixture.conventionalTitle) &&
-            (!("additionalContext" in fixture) || fixture.additionalContext.every((file) => generated.body.includes(file.content.trim()))),
+            (!("additionalContext" in fixture) ||
+              fixture.additionalContext.every((file) =>
+                generated.body.includes(file.content.trim()),
+              )),
         });
       }
     }

@@ -1,3 +1,4 @@
+import * as Duration from "effect/Duration";
 import * as CodexSampleUsage from "../../usage/CodexSampleUsage.ts";
 import {
   recordCodexSteers,
@@ -2147,10 +2148,12 @@ function redactCodexProtocolValue(value: unknown): unknown {
       return "[REDACTED]";
     }
     const trimmed = value.trim();
-    if (!(
-      (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
-      (trimmed.startsWith("[") && trimmed.endsWith("]"))
-    )) {
+    if (
+      !(
+        (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+        (trimmed.startsWith("[") && trimmed.endsWith("]"))
+      )
+    ) {
       return value;
     }
     try {
@@ -2245,8 +2248,17 @@ export const openCodexAppServerClient: (
         }),
     ),
   );
-  yield* Effect.logDebug("orchestration-v2.codex-app-server-started", { providerSessionId: input.providerSessionId, pid: handle.pid });
-  yield* Scope.addFinalizer(scope, Effect.logDebug("orchestration-v2.codex-app-server-released", { providerSessionId: input.providerSessionId, pid: handle.pid }));
+  yield* Effect.logDebug("orchestration-v2.codex-app-server-started", {
+    providerSessionId: input.providerSessionId,
+    pid: handle.pid,
+  });
+  yield* Scope.addFinalizer(
+    scope,
+    Effect.logDebug("orchestration-v2.codex-app-server-released", {
+      providerSessionId: input.providerSessionId,
+      pid: handle.pid,
+    }),
+  );
   yield* trackAgentProcess(agentScope, scope, handle.pid, "codex");
   if (unit !== undefined) yield* agentScope.hold(unit, handle.pid);
   // Its shells carry each thread's T3CODE_THREAD_ID, so port discovery reads listeners' threads.
@@ -2257,15 +2269,36 @@ export const openCodexAppServerClient: (
     nativeEventLogger,
     providerSessionId: input.providerSessionId,
   });
-  const diagnostics = yield* CodexStallDiagnostics.make({ pid: handle.pid, providerSessionId: input.providerSessionId });
-  const context = yield* Layer.build(CodexClient.layerChildProcess(
-    { ...handle, stderr: handle.stderr.pipe(Stream.tap(diagnostics.observeStderr)) },
-    { logIncoming: true, logOutgoing: true, logger: (event) => diagnostics.observeProtocol(event).pipe(Effect.andThen(protocolLogger?.(event) ?? Effect.void)) },
-  ));
-  const rawClient = yield* Effect.service(CodexClient.CodexAppServerClient).pipe(Effect.provide(context));
+  const diagnostics = yield* CodexStallDiagnostics.make({
+    pid: handle.pid,
+    providerSessionId: input.providerSessionId,
+  });
+  const context = yield* Layer.build(
+    CodexClient.layerChildProcess(
+      { ...handle, stderr: handle.stderr.pipe(Stream.tap(diagnostics.observeStderr)) },
+      {
+        logIncoming: true,
+        logOutgoing: true,
+        logger: (event) =>
+          diagnostics
+            .observeProtocol(event)
+            .pipe(Effect.andThen(protocolLogger?.(event) ?? Effect.void)),
+      },
+    ),
+  );
+  const rawClient = yield* Effect.service(CodexClient.CodexAppServerClient).pipe(
+    Effect.provide(context),
+  );
   const fileSystem = yield* FileSystem.FileSystem;
   const platform = yield* HostProcess.Platform;
-  const client = { ...rawClient, captureStallDiagnostics: diagnostics.capture(), readMemoryPressure: MemoryPressure.readForProcess(handle.pid).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem), Effect.provideService(HostProcess.Platform, platform)) };
+  const client = {
+    ...rawClient,
+    captureStallDiagnostics: diagnostics.capture(),
+    readMemoryPressure: MemoryPressure.readForProcess(handle.pid).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(HostProcess.Platform, platform),
+    ),
+  };
   const jobPids = agentScope.windowsJobPids;
   if (unit === undefined || jobPids === undefined) return client;
   return {
@@ -2626,10 +2659,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         );
         yield* client.awaitTermination.pipe(Effect.catch(retireAppServer), Effect.forkScoped);
         // The outcome of an unanswered request is unknown, so it fails rather than retries.
-        const withAppServerDeadline = (method: string) => <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-          requestTimeout(method, CODEX_APP_SERVER_REQUEST_DEADLINE)(effect).pipe(
-            Effect.tapErrorTag("ProviderAdapterEventStreamError", retireAppServer),
-          );
+        const withAppServerDeadline =
+          (method: string) =>
+          <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+            requestTimeout(
+              method,
+              CODEX_APP_SERVER_REQUEST_DEADLINE,
+            )(effect).pipe(Effect.tapErrorTag("ProviderAdapterEventStreamError", retireAppServer));
         // Read per thread: a workspace's project config can add its own servers.
         const readMcpServerNames = (cwd: string | null | undefined) =>
           ensureInitialized.pipe(
@@ -10289,7 +10325,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     }),
                 ),
               ),
-            ),
+          ),
           unloadThread: Effect.fn("CodexAdapter.unloadThread")(
             function* (unloadInput) {
               const nativeThreadId = yield* getNativeThreadId(unloadInput.providerThread);

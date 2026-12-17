@@ -187,7 +187,11 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
   const stopButton = (compact: boolean) =>
     props.onStopThread ? (
       <ControlPill
-        accessibilityLabel={props.isInterruptPending ? gt`Stop requested` : gt({ context: "verb, stops the thread" })`Stop`}
+        accessibilityLabel={
+          props.isInterruptPending
+            ? gt`Stop requested`
+            : gt({ context: "verb, stops the thread" })`Stop`
+        }
         icon="stop.fill"
         iconNode={
           compact ? (

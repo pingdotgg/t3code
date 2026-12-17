@@ -472,43 +472,18 @@ export function applyVcsActionProgressEvent(
   }
 }
 
-async function trackVcsAction<A, E>(
-  registry: AtomRegistry.AtomRegistry,
-  target: VcsActionTarget,
-  input: BeginVcsActionInput,
-  action: () => Promise<AtomCommandResult<A, E>>,
-): Promise<AtomCommandResult<A, E | VcsActionUnavailableError>> {
-  const key = getVcsActionTargetKey(target);
-  if (key === null) {
-    return AsyncResult.failure<never, VcsActionUnavailableError>(
-      Cause.fail(
-        new VcsActionUnavailableError({
-          operation: input.operation,
-          environmentId: target.environmentId,
-          cwd: target.cwd,
-        }),
-      ),
-    );
-  }
-  const stateAtom = vcsActionStateAtom(key);
-  const next = beginVcsActionState(input);
-  registry.set(stateAtom, next);
-  const result = await action();
-  const current = registry.get(stateAtom);
-  if (current.actionId !== next.actionId) {
-    return result;
-  }
-  if (AsyncResult.isSuccess(result) || Cause.hasInterruptsOnly(result.cause)) {
-    registry.set(stateAtom, EMPTY_VCS_ACTION_STATE);
-  } else {
-    if (registry.get(stateAtom).actionId === next.actionId) {
-      registry.set(
-        stateAtom,
-        failVcsActionState(input.operation, next.actionId, Cause.squash(result.cause)),
-      );
-    }
-  }
-  return result;
+function trackVcsAction<A, E>(registry: AtomRegistry.AtomRegistry, target: VcsActionTarget, input: BeginVcsActionInput, action: () => Effect.Effect<A, E>) {
+  return Effect.suspend((): Effect.Effect<A, E | VcsActionUnavailableError> => {
+    const key = getVcsActionTargetKey(target);
+    if (key === null) return Effect.fail(new VcsActionUnavailableError({ operation: input.operation, environmentId: target.environmentId, cwd: target.cwd }));
+    const stateAtom = vcsActionStateAtom(key);
+    const next = beginVcsActionState(input);
+    registry.set(stateAtom, next);
+    return action().pipe(Effect.onExit((exit) => Effect.sync(() => {
+      if (registry.get(stateAtom).actionId !== next.actionId) return;
+      registry.set(stateAtom, exit._tag === "Success" || Cause.hasInterruptsOnly(exit.cause) ? EMPTY_VCS_ACTION_STATE : failVcsActionState(input.operation, next.actionId, Cause.squash(exit.cause)));
+    })));
+  });
 }
 
 export function createVcsActionManager<R, E>(
@@ -643,8 +618,7 @@ export function createVcsActionManager<R, E>(
               JSON.stringify(["vcs-action", commandKey, request]),
           },
           input,
-          () =>
-            trackVcsAction(
+          Effect.suspend(() => trackVcsAction(
               registry,
               requestedTarget,
               {
@@ -653,7 +627,7 @@ export function createVcsActionManager<R, E>(
                 actionId: input.actionId,
               },
               () => execution.run(registry, input),
-            ),
+            )),
         ),
     };
     runStackedActionCommands.set(commandKey, command);

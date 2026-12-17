@@ -6,6 +6,7 @@ import {
   applyOrchestrationV2ThreadVisit,
   pendingGuestMessageCount,
   ProviderRequestKind,
+  ProviderThreadId,
 } from "@t3tools/contracts";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
@@ -30,7 +31,10 @@ import {
   threadErrorSummary,
   usageLimitRunPresentedAsLatest,
 } from "@t3tools/shared/orchestrationV2ThreadError";
-import { normalizeThreadPullRequestKey, threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
+import {
+  normalizeThreadPullRequestKey,
+  threadPullRequestsOf,
+} from "../sourceControl/threadPullRequests.ts";
 import {
   anchorsModelSwitch,
   isModelSwitchCandidate,
@@ -63,7 +67,6 @@ import type {
   OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
   GuestShareId,
-  ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
 } from "@t3tools/contracts";
@@ -9641,7 +9644,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         status: row.status,
         ordinal: row.ordinal,
         runStatus: row.run_status ?? undefined,
-        runProviderThreadId: row.run_provider_thread_id === null ? undefined : ProviderThreadId.make(row.run_provider_thread_id),
+        runProviderThreadId:
+          row.run_provider_thread_id === null
+            ? undefined
+            : ProviderThreadId.make(row.run_provider_thread_id),
         attemptId: row.attempt_id,
         attemptStatus: row.attempt_status,
         persistentOutput: row.persistent_output === 1,
@@ -10521,8 +10527,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       visibility: row.visibility,
                       sourceThreadId: row.sourceThreadId,
                       sourceItemId: row.sourceItemId,
-                      ...(row.item.runStatus === "completed" || row.item.runStatus === "failed" || row.item.runStatus === "interrupted" || row.item.runStatus === "cancelled"
-                        ? { runStatus: row.item.runStatus, runProviderThreadId: row.item.runProviderThreadId }
+                      ...(row.item.runStatus === "completed" ||
+                      row.item.runStatus === "failed" ||
+                      row.item.runStatus === "interrupted" ||
+                      row.item.runStatus === "cancelled"
+                        ? {
+                            runStatus: row.item.runStatus,
+                            runProviderThreadId: row.item.runProviderThreadId,
+                          }
                         : {}),
 
                       item: projectTurnItemForWire(

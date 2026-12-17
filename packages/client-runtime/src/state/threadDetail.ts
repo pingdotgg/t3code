@@ -435,7 +435,10 @@ export function makeVisibleTurnItemsSelector() {
       previousRuns = projection.runs;
       previousRows = rows;
       previousNotice = notice;
-      previous = collapseScheduledNoUpdates(withoutUsageLimitNoticeRows(rows, notice), projection.runs);
+      previous = collapseScheduledNoUpdates(
+        withoutUsageLimitNoticeRows(rows, notice),
+        projection.runs,
+      );
     }
     return previous;
   };

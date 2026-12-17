@@ -1,5 +1,6 @@
 import {
   stripSlashPrefixedWindowsDrive,
+  fileBasename,
   isHostPath,
   isWindowsAbsolutePath,
 } from "@t3tools/shared/path";
@@ -73,7 +74,7 @@ export function formatWorkspaceAbsolutePath(
   }
 
   const normalizedWorkspaceRoot = stripSlashPrefixedWindowsDrive(
-    normalizePathSeparators(trimTrailingPathSeparators(workspaceRoot)),
+    normalizePathSeparators(workspaceRoot.replace(/[\\/]+$/, "")),
   );
   const relativePath = stripRelativePrefixes(normalizedPath);
   const workspaceLabel = fileBasename(normalizedWorkspaceRoot);

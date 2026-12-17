@@ -298,7 +298,6 @@ export function createThreadEnvironmentAtoms<R, E>(
       tag: ORCHESTRATION_V2_WS_METHODS.stopTool,
       execute: (input: StopThreadToolInput) => stopThreadTool(input),
       scheduler,
-      concurrency,
     }),
     mergeBack: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:merge-back",
@@ -372,13 +371,24 @@ export function createThreadEnvironmentAtoms<R, E>(
   };
   const optimistic = createOptimisticThreadLifecycle(runtime, snapshotAtom);
   const sessions = createEnvironmentSessionAtoms(runtime);
-  const readyAtom = Atom.family((environmentId: EnvironmentId) => Atom.make((get) => {
-    const connection = AsyncResult.getOrElse(get(environmentConnectionAtom(runtime, environmentId)), () => null);
-    return connection !== null && connectionProjectionPhase(connection[0]) === "ready";
-  }));
-  const canOrganizeAtom = Atom.family((environmentId: EnvironmentId) => Atom.make((get) =>
-    !sessionDeniesScope(get(sessions.sessionStateAtom(environmentId)), AuthOrchestrationOperateScope),
-  ));
+  const readyAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => {
+      const connection = AsyncResult.getOrElse(
+        get(environmentConnectionAtom(runtime, environmentId)),
+        () => null,
+      );
+      return connection !== null && connectionProjectionPhase(connection[0]) === "ready";
+    }),
+  );
+  const canOrganizeAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make(
+      (get) =>
+        !sessionDeniesScope(
+          get(sessions.sessionStateAtom(environmentId)),
+          AuthOrchestrationOperateScope,
+        ),
+    ),
+  );
   const disconnectedAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
       const connection = AsyncResult.getOrElse(
@@ -432,7 +442,7 @@ export function createThreadEnvironmentAtoms<R, E>(
       () => ThreadShellUpdates.settle,
     ),
     unsettle: optimistic.cancelQueued(
-      optimistic.wrap(commands.unsettle, ThreadShellUpdates.unsettle),
+      optimistic.wrap(optimistic.queueWhenOffline(commands.unsettle, (input) => ({ type: "unsettle", reason: input.reason, ...(input.restoreUnsettledAt === undefined ? {} : { restoreUnsettledAt: input.restoreUnsettledAt }) })), ThreadShellUpdates.unsettle),
       "settle",
     ),
     snooze: optimistic.wrap(
@@ -443,14 +453,14 @@ export function createThreadEnvironmentAtoms<R, E>(
       ThreadShellUpdates.snooze,
     ),
     unsnooze: optimistic.cancelQueued(
-      optimistic.wrap(commands.unsnooze, () => ThreadShellUpdates.unsnooze),
+      optimistic.wrap(optimistic.queueWhenOffline(commands.unsnooze, () => ({ type: "unsnooze", reason: "user" })), () => ThreadShellUpdates.unsnooze),
       "snooze",
     ),
     setAutoSettle: optimistic.wrap(commands.setAutoSettle, ThreadShellUpdates.setAutoSettle),
-    pin: optimistic.wrap(commands.pin, ThreadShellUpdates.pin),
-    unpin: optimistic.wrap(commands.unpin, () => ThreadShellUpdates.unpin),
-    reorderPin: optimistic.wrap(commands.reorderPin, ThreadShellUpdates.reorderPin),
-    reorderActive: optimistic.wrap(commands.reorderActive, ThreadShellUpdates.reorderActive),
+    pin: optimistic.wrap(optimistic.queueWhenOffline(commands.pin, (input) => ({ type: "pin", ...(input.orderKey === undefined ? {} : { orderKey: input.orderKey }) })), ThreadShellUpdates.pin),
+    unpin: optimistic.cancelQueued(optimistic.wrap(optimistic.queueWhenOffline(commands.unpin, () => ({ type: "unpin" })), () => ThreadShellUpdates.unpin), "pin"),
+    reorderPin: optimistic.wrap(optimistic.queueWhenOffline(commands.reorderPin, (input) => ({ type: "reorderPin", orderKey: input.orderKey })), ThreadShellUpdates.reorderPin),
+    reorderActive: optimistic.wrap(optimistic.queueWhenOffline(commands.reorderActive, (input) => ({ type: "reorderActive", orderKey: input.orderKey })), ThreadShellUpdates.reorderActive),
     setModelSelection: optimistic.wrap(
       commands.setModelSelection,
       ThreadShellUpdates.setModelSelection,

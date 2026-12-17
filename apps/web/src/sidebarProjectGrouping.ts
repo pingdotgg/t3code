@@ -95,7 +95,7 @@ export function getSidebarProjectSettingsKey(
   );
 }
 
-function resolveSidebarProjectScopeKey(input: {
+export function resolveSidebarProjectScopeKey(input: {
   readonly groups: ReadonlyArray<SidebarProjectSnapshot>;
   readonly key: string | null;
   readonly settings?: ProjectGroupingSettings;
@@ -220,7 +220,10 @@ export function resolveSidebarProjectScope(
       : pickableProjectGroups(input.groups).filter((group) =>
           projectScopeKeys.includes(group.projectKey),
         );
-  const scopedProjectKeys = resolveSidebarScopeProjectKeys({ groups: input.groups, keys: projectScopeKeys });
+  const scopedProjectKeys = resolveSidebarScopeProjectKeys({
+    groups: input.groups,
+    keys: projectScopeKeys,
+  });
   return { projectScopeKeys, projectGroups, scopedProjectKeys };
 }
 
@@ -351,7 +354,12 @@ export function buildSidebarProjectPickerEntries(input: {
   const preferredProjectRef = input.preferredProjectRef;
   const scopedProjectKeys = input.scopedProjectKeys ?? null;
   const entries = input.groups.flatMap((group): SidebarProjectPickerEntry[] => {
-    const members = group.memberProjects.filter((project) => isPickableProjectMember(project) && (scopedProjectKeys === null || scopedProjectKeys.has(`${project.environmentId}:${project.id}`)));
+    const members = group.memberProjects.filter(
+      (project) =>
+        isPickableProjectMember(project) &&
+        (scopedProjectKeys === null ||
+          scopedProjectKeys.has(`${project.environmentId}:${project.id}`)),
+    );
     const isPreferred = preferredProjectRef
       ? group.memberProjectRefs.some(
           (projectRef) =>

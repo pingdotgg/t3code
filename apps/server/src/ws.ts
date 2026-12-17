@@ -1,3 +1,4 @@
+import type * as GitManager from "./git/GitManager.ts";
 import * as ProviderRuntimeRecovery from "./orchestration-v2/ProviderRuntimeRecoveryService.ts";
 import {
   AgentToolsListError,
@@ -1263,7 +1264,7 @@ const ORCHESTRATION_READ_WS_RPC_TAGS = [
 ] as const;
 export const OrchestrationReadWsRpcGroup = pickServerWsRpcGroup(ORCHESTRATION_READ_WS_RPC_TAGS);
 
-const ORCHESTRATION_DISPATCH_WS_RPC_TAGS = [ORCHESTRATION_V2_WS_METHODS.dispatchCommand] as const;
+const ORCHESTRATION_DISPATCH_WS_RPC_TAGS = [ORCHESTRATION_V2_WS_METHODS.dispatchCommand, ORCHESTRATION_V2_WS_METHODS.stopTool] as const;
 export const OrchestrationDispatchWsRpcGroup = pickServerWsRpcGroup(
   ORCHESTRATION_DISPATCH_WS_RPC_TAGS,
 );
@@ -3165,6 +3166,7 @@ export const layerOrchestrationDispatchWsRpc = (options: {
       const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
       const analytics = yield* AnalyticsService.AnalyticsService;
+      const threadManagement = yield* ThreadManagementService.ThreadManagementService;
       const recordClientCommandAnalytics = (command: OrchestrationV2Command) => {
         const usage = commandFeatureUsage(command);
         return Effect.all(
@@ -3491,7 +3493,9 @@ const layerWsRpc = (
         const processResourceMonitor = yield* ProcessResourceMonitor.ProcessResourceMonitor;
         const relayClient = yield* RelayClient.RelayClient;
         // Webhook URLs start agents; expose them only to operate-scoped sessions while keeping tasks readable.
-        const withVisibleWebhookUrls = (result: ScheduledTaskListResult): ScheduledTaskListResult =>
+        const withVisibleWebhookUrls = (
+          result: ScheduledTaskListResult,
+        ): ScheduledTaskListResult =>
           currentSession.scopes.includes(AuthOrchestrationOperateScope)
             ? result
             : {
@@ -3599,7 +3603,8 @@ const layerWsRpc = (
           yield* providerRegistry.refreshInstance(input.instanceId);
           return { disabled: true } as const;
         });
-        const refreshStatusForCwd = (cwd: string, localOnly = true) => refreshGitStatus(vcsStatusBroadcaster, cwd, localOnly);
+        const refreshStatusForCwd = (cwd: string, localOnly = true) =>
+          refreshGitStatus(vcsStatusBroadcaster, cwd, localOnly);
 
         const getOrchestrationV2ArchivedShellSnapshot = Effect.fn(
           "ws.orchestrationV2.getArchivedShellSnapshot",
@@ -4243,20 +4248,20 @@ const layerWsRpc = (
               return { outcome };
             }),
           [WS_METHODS.providerRestart]: (input) =>
-          ProviderRuntimeRecovery.ProviderRuntimeRecoveryService.use((recovery) =>
-            recovery.restartInstance(input.instanceId),
-          ).pipe(
-            Effect.mapError(
-              (cause) =>
-                new ProviderSetupError({
-                  instanceId: input.instanceId,
-                  operation: "restart",
-                  detail: "Could not restart the provider backend.",
-                  cause,
-                }),
+            ProviderRuntimeRecovery.ProviderRuntimeRecoveryService.use((recovery) =>
+              recovery.restartInstance(input.instanceId),
+            ).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ProviderSetupError({
+                    instanceId: input.instanceId,
+                    operation: "restart",
+                    detail: "Could not restart the provider backend.",
+                    cause,
+                  }),
+              ),
             ),
-          ),
-        [WS_METHODS.providerAuthStart]: (input) => providerAuth.start(input, currentSessionId),
+          [WS_METHODS.providerAuthStart]: (input) => providerAuth.start(input, currentSessionId),
           [WS_METHODS.providerAuthRespond]: (input) =>
             Effect.annotateCurrentSpan({ instanceId: input.instanceId }).pipe(
               Effect.andThen(providerAuth.respond(input, currentSessionId)),
@@ -4842,20 +4847,23 @@ const layerWsRpc = (
                       "GitWorkflowService.runStackedAction",
                       input.cwd,
                     ).pipe(Effect.provide(services)),
-                onPullRequest: (pr, source) =>
-                  input.threadId === undefined
-                    ? Effect.void
-                    : linkCreatedPullRequest({
-                        threadId: input.threadId,
-                        cwd: input.cwd,
-                        result: { pr },
-                        source,
-                        commandId: serverCommandId("pr-created-link"),
-                      }).pipe(
-                        Effect.provideService(Orchestrator.OrchestratorV2, orchestrationEngine),
-                        Effect.provideService(ProjectService.ProjectService, projectService),
-                        Effect.provideService(RepositoryIdentityResolver.RepositoryIdentityResolver, repositoryIdentityResolver),
-                      ),
+                    onPullRequest: (pr, source) =>
+                      input.threadId === undefined
+                        ? Effect.void
+                        : linkCreatedPullRequest({
+                            threadId: input.threadId,
+                            cwd: input.cwd,
+                            result: { pr },
+                            source,
+                            commandId: serverCommandId("pr-created-link"),
+                          }).pipe(
+                            Effect.provideService(Orchestrator.OrchestratorV2, orchestrationEngine),
+                            Effect.provideService(ProjectService.ProjectService, projectService),
+                            Effect.provideService(
+                              RepositoryIdentityResolver.RepositoryIdentityResolver,
+                              repositoryIdentityResolver,
+                            ),
+                          ),
                     onSuccess: (result) =>
                       (input.threadId === undefined
                         ? Effect.void
@@ -4889,37 +4897,43 @@ const layerWsRpc = (
               ),
             ),
           [WS_METHODS.gitResolvePullRequest]: (input) => gitWorkflow.resolvePullRequest(input),
-          [WS_METHODS.gitRegeneratePullRequestDescription]: (input) => gitWorkflow.regeneratePullRequestDescription(input).pipe(Effect.tap(() => refreshStatusForCwd(input.cwd, false))),
-          [WS_METHODS.gitStartCommitWorkflow]: (input) => commitWorkflow.start(input).pipe(Effect.ensuring(refreshStatusForCwd(input.cwd))),
+          [WS_METHODS.gitRegeneratePullRequestDescription]: (input) =>
+            gitWorkflow
+              .regeneratePullRequestDescription(input)
+              .pipe(Effect.tap(() => refreshStatusForCwd(input.cwd, false))),
+          [WS_METHODS.gitStartCommitWorkflow]: (input) =>
+            commitWorkflow.start(input).pipe(Effect.ensuring(refreshStatusForCwd(input.cwd))),
           [WS_METHODS.gitCancelCommitWorkflow]: (input) => commitWorkflow.cancel(input),
-          [WS_METHODS.gitSubscribeWorkflowProgress]: (input) => gitWorkflow.subscribeWorkflowProgress(input),
+          [WS_METHODS.gitSubscribeWorkflowProgress]: (input) =>
+            gitWorkflow.subscribeWorkflowProgress(input),
           [WS_METHODS.gitSubscribeCiActivities]: () => ciMonitor.subscribe,
           [WS_METHODS.gitDismissCiActivity]: (input) => ciMonitor.dismiss(input.activityId),
           [WS_METHODS.gitRefreshCiActivities]: () => ciMonitor.refresh,
           [WS_METHODS.gitStackStatus]: (input) => gitWorkflow.stackStatus(input),
-          [WS_METHODS.gitStackManage]: (input) => gitWorkflow.manageStack(input).pipe(
-            Effect.tap((stack) =>
-              input.action === "untrack" || input.action === "abort" || input.action === "update"
-                ? Effect.void
-                : linkStackPullRequests({
-                    cwd: input.cwd,
-                    stack,
-                    adoptBranch: true,
-                    commandId: serverCommandId("pr-stack-link"),
-                  }).pipe(
-                    Effect.provideService(Orchestrator.OrchestratorV2, orchestrationEngine),
-                    Effect.provideService(ProjectStore.ProjectStoreV2, projectStore),
-                  ),
+          [WS_METHODS.gitStackManage]: (input) =>
+            gitWorkflow.manageStack(input).pipe(
+              Effect.tap((stack) =>
+                input.action === "untrack" || input.action === "abort" || input.action === "update"
+                  ? Effect.void
+                  : linkStackPullRequests({
+                      cwd: input.cwd,
+                      stack,
+                      adoptBranch: true,
+                      commandId: serverCommandId("pr-stack-link"),
+                    }).pipe(
+                      Effect.provideService(Orchestrator.OrchestratorV2, orchestrationEngine),
+                      Effect.provideService(ProjectStore.ProjectStoreV2, projectStore),
+                    ),
+              ),
+              Effect.ensuring(refreshStatusForCwd(input.cwd)),
             ),
-            Effect.ensuring(refreshStatusForCwd(input.cwd)),
-          ),
           [WS_METHODS.gitListRewriteableCommits]: (input) =>
-          gitWorkflow.listRewriteableCommits(input),
-        [WS_METHODS.gitRewriteCommitMessages]: (input) =>
-          gitWorkflow
-            .rewriteCommitMessages(input)
-            .pipe(Effect.tap(() => refreshStatusForCwd(input.cwd))),
-        [WS_METHODS.gitPreparePullRequestThread]: (input) =>
+            gitWorkflow.listRewriteableCommits(input),
+          [WS_METHODS.gitRewriteCommitMessages]: (input) =>
+            gitWorkflow
+              .rewriteCommitMessages(input)
+              .pipe(Effect.tap(() => refreshStatusForCwd(input.cwd))),
+          [WS_METHODS.gitPreparePullRequestThread]: (input) =>
             (input.mode === "local"
               ? assertCheckoutIdle("GitWorkflowService.preparePullRequestThread", input.cwd)
               : Effect.void

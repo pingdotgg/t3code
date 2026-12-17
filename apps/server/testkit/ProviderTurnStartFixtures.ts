@@ -147,6 +147,7 @@ const makeIsolatedSupport = (prefix: string) => {
         PullRequestReadCache.layer,
         SourceControlRateLimit.layer,
         layerProjectService,
+        layerProjectionStore,
         layerEmptyIdentityResolver,
       ),
     ),
@@ -165,6 +166,7 @@ const makeIsolatedSupport = (prefix: string) => {
     Layer.provide(layerBase),
   );
   const layerGitWorkflow = GitWorkflow.layer.pipe(
+    Layer.provide(layerPullRequestService),
     Layer.provide(
       GitManager.layer.pipe(
         Layer.provide(

@@ -78,7 +78,11 @@ export function useReviewSections(input: {
   const { selectedThreadProject } = useThreadSelection();
   const atomRegistry = useContext(RegistryContext);
   const diffPreviewQuery = (sourceKind: ReviewGitSectionKind) =>
-    canReadFiles && enabled && environmentId !== undefined && threadId !== undefined && selectedThreadCwd !== null
+    canReadFiles &&
+    enabled &&
+    environmentId !== undefined &&
+    threadId !== undefined &&
+    selectedThreadCwd !== null
       ? reviewEnvironment.diffPreview({
           environmentId,
           input: { threadId, cwd: selectedThreadCwd, sourceKind },

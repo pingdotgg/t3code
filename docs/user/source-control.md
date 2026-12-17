@@ -297,7 +297,6 @@ a concrete question so the blocked work remains visible. The notification does n
 checkout or authorize resetting another agent's work. Without this setting, unresolved failures
 remain visible for manual investigation.
 
-
 ## Maintaining a local branch stack
 
 Local Git actions use the checkout and cached tracking refs without fetching or waiting for MR

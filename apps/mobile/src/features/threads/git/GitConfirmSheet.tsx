@@ -32,12 +32,11 @@ type GitConfirmSheetProps = StaticScreenProps<
     readonly environmentId: string;
     readonly threadId: string;
     readonly confirmAction?: string;
-  readonly branchName?: string;
-  readonly includesCommit?: string;
-  readonly commitMessage?: string;
-  readonly instructions?: string;
-  readonly filePaths?: string;
-
+    readonly branchName?: string;
+    readonly includesCommit?: string;
+    readonly commitMessage?: string;
+    readonly instructions?: string;
+    readonly filePaths?: string;
   } & GitRepositoryRouteParams
 >;
 
@@ -80,7 +79,9 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
   // The route only names the action; what the sheet says about it comes from the checkout.
   const confirmAction = CONFIRMABLE_ACTIONS.find((action) => action === params.confirmAction);
   const branchName = gitStatus.data?.refName ?? null;
-  const includesCommit = (confirmAction === "commit_push" || confirmAction === "commit_push_pr") && (gitStatus.data?.hasWorkingTreeChanges ?? false);
+  const includesCommit =
+    (confirmAction === "commit_push" || confirmAction === "commit_push_pr") &&
+    (gitStatus.data?.hasWorkingTreeChanges ?? false);
   const pushOnly = !includesCommit && (confirmAction === "push" || confirmAction === "commit_push");
   const environmentId = params.environmentId ?? "";
   const threadId = params.threadId ?? "";
@@ -164,7 +165,11 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
       <SheetIntro
         eyebrow={gt({ context: "eyebrow label above a confirmation title" })`Confirm`}
         title={copy?.title ?? gt`Run action on default branch?`}
-        description={confirmAction === "create_pr" || confirmAction === "commit_push_pr" ? gt`Push directly to ${{ branchName }} without creating a ${{ shortLabel: terminology.shortLabel }}, or create a feature branch for the full action.` : (copy?.description ?? gt`Choose how to continue.`)}
+        description={
+          confirmAction === "create_pr" || confirmAction === "commit_push_pr"
+            ? gt`Push directly to ${{ branchName }} without creating a ${{ shortLabel: terminology.shortLabel }}, or create a feature branch for the full action.`
+            : (copy?.description ?? gt`Choose how to continue.`)
+        }
       />
 
       <View className="gap-3">

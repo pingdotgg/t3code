@@ -96,7 +96,9 @@ function ConfiguredT3ConnectSidebarSignIn() {
             }
           >
             <LogInIcon />
-            <span><T>Sign in to T3 Connect</T></span>
+            <span>
+              <T>Sign in to T3 Connect</T>
+            </span>
           </SidebarMenuButton>
         </SidebarMenuItem>
       </SidebarMenu>
