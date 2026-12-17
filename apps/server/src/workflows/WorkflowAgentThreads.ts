@@ -329,10 +329,16 @@ const make = Effect.gen(function* () {
               turnItemTypes: ["error"],
             })
             .pipe(Effect.option);
-          const error = Option.getOrUndefined(records)?.turnItems.findLast(
+          const failure = Option.getOrUndefined(records)?.turnItems.findLast(
             (item) => item.type === "error",
-          )?.failure.message;
-          return { ending, detail: error ? `${run.status}: ${error}` : run.status, reply: "" };
+          )?.failure;
+          const error = failure?.message;
+          return {
+            ending,
+            detail: error ? `${run.status}: ${error}` : run.status,
+            reply: "",
+            ...(failure?.class === "usage_limit" ? { usageLimited: true } : {}),
+          };
         }
         const records = yield* threads
           .getThreadRecords(threadId, ["messages", "turnItems", "providerTurns"], {
