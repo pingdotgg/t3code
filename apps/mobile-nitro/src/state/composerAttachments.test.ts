@@ -243,7 +243,7 @@ it("keeps a refused send's finished upload when its attachments go back in the d
   expect(runAttachmentUploadCycle).toHaveBeenCalledTimes(1);
 });
 
-it("saves a paste that finishes into an unsent new chat with its picks", async () => {
+it("keeps a late paste saved with the draft while the outbox takes it", async () => {
   const { environmentId } = environment("new-chat", "reconnecting", {
     environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
   });
@@ -261,9 +261,13 @@ it("saves a paste that finishes into an unsent new chat with its picks", async (
 
   await addPastedTextAttachment({ key, environmentId, text: "a long paste" });
 
+  const attachments = readDraftAttachments(key);
+  expect(attachments).toHaveLength(1);
+  const release = takeDraftAttachments(key, environmentId, attachments);
+  expect(readDraftAttachments(key)).toHaveLength(0);
+  release();
   expect(readComposerDraft(key).newChatPicks).toEqual({
     runtimeMode: "approval-required",
-    attachments: readDraftAttachments(key),
+    attachments,
   });
-  expect(readDraftAttachments(key)).toHaveLength(1);
 });

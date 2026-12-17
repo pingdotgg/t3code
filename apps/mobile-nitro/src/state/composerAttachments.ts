@@ -344,7 +344,7 @@ export function retryAttachmentUpload(environmentId: EnvironmentId, attachmentId
   uploads().retry(uploadKey(environmentId, attachmentId));
 }
 
-function setDraft(
+function setLiveDraft(
   key: string,
   environmentId: EnvironmentId,
   attachments: ReadonlyArray<DraftAttachment>,
@@ -355,6 +355,14 @@ function setDraft(
     draftsAtom,
     attachments.length === 0 ? rest : { ...rest, [key]: { environmentId, attachments } },
   );
+}
+
+function setDraft(
+  key: string,
+  environmentId: EnvironmentId,
+  attachments: ReadonlyArray<DraftAttachment>,
+) {
+  setLiveDraft(key, environmentId, attachments);
   // An unsent new chat saves its files with its picks, including imports that finish after it closed.
   const { newChat, newChatPicks } = readComposerDraft(key);
   if (newChat && newChatPicks) setNewChatTarget(newChat, { ...newChatPicks, attachments });
@@ -421,7 +429,8 @@ export function takeDraftAttachments(
 ): () => void {
   const releases = attachments.map((attachment) => uploads().hold({ environmentId, attachment }));
   const ids = new Set(attachments.map((attachment) => attachment.id));
-  setDraft(
+  // Keep the saved files until the outbox write succeeds and resetNewChat retires the draft.
+  setLiveDraft(
     key,
     environmentId,
     readDraftAttachments(key).filter((attachment) => !ids.has(attachment.id)),
