@@ -22,16 +22,14 @@ export const creationLockReason = (id: string) =>
   `t3-create-${process.pid}.${PROCESS_START_MS}-${id}`;
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
-const LEGACY_CREATION_LOCK = new RegExp(`^t3-create-${UUID}$`);
 const CREATION_LOCK = new RegExp(`^t3-create-(\\d+)\\.(\\d+)-${UUID}$`);
 
 /**
  * A creation lock is released by the process that took it, so one whose owner has exited is
  * stale. The start time tells a restarted server that reuses the pid apart from the owner.
- * Older servers wrote no owner; any other reason is someone's own lock.
+ * Older servers' locks name no owner, so like any other reason they are kept.
  */
 const isStaleCreationLock = (reason: string) => {
-  if (LEGACY_CREATION_LOCK.test(reason)) return true;
   const owner = CREATION_LOCK.exec(reason);
   if (owner === null) return false;
   const pid = Number(owner[1]);

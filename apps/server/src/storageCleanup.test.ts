@@ -2935,32 +2935,39 @@ describe("storage cleanup reports and local file policies", () => {
       }),
     ),
   );
-  it.effect("removes a worktree whose creation lock outlived the server that took it", () =>
-    runCleanupTest(
-      Effect.gen(function* () {
-        yield* TestClock.setTime(NOW_MS);
-        const fixture = yield* cleanupFixture();
-        fixture.setThreads([
-          shell({ branch: "feature", worktreePath: fixture.worktree, archivedAt: at(-DAY_MS) }),
-        ]);
-        // What createWorktree leaves when the server stops before it releases its own lock.
-        yield* fixture.command(fixture.repo, [
-          "worktree",
-          "lock",
-          "--reason",
-          "t3-create-00000000-0000-4000-8000-000000000000",
-          fixture.worktree,
-        ]);
-        const report = yield* fixture.service.runNow;
-        expect(report.entries).toEqual([
-          expect.objectContaining({ path: fixture.worktree, outcome: "removed" }),
-        ]);
-        expect(yield* fixture.fs.exists(fixture.worktree)).toBe(false);
-      }),
-    ),
+  it.effect.each([
+    ["has exited", "2147483647.1"],
+    ["restarted with the same pid", `${process.pid}.1`],
+  ] as const)(
+    "removes a worktree whose creation lock outlived the server that took it (%s)",
+    ([, owner]) =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(NOW_MS);
+          const fixture = yield* cleanupFixture();
+          fixture.setThreads([
+            shell({ branch: "feature", worktreePath: fixture.worktree, archivedAt: at(-DAY_MS) }),
+          ]);
+          // What createWorktree leaves when the server stops before it releases its own lock.
+          yield* fixture.command(fixture.repo, [
+            "worktree",
+            "lock",
+            "--reason",
+            `t3-create-${owner}-00000000-0000-4000-8000-000000000000`,
+            fixture.worktree,
+          ]);
+          const report = yield* fixture.service.runNow;
+          expect(report.entries).toEqual([
+            expect.objectContaining({ path: fixture.worktree, outcome: "removed" }),
+          ]);
+          expect(yield* fixture.fs.exists(fixture.worktree)).toBe(false);
+        }),
+      ),
   );
   it.effect.each([
     ["a user's own lock", "t3-create-keep-for-review"],
+    // An older server wrote no owner, so it may still be creating the checkout.
+    ["an older server's creation", "t3-create-00000000-0000-4000-8000-000000000000"],
     [
       "a creation another running process has in flight",
       `t3-create-${process.ppid}.1-00000000-0000-4000-8000-000000000000`,
