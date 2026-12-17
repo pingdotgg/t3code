@@ -26,3 +26,11 @@ describe("bare URLs next to CJK text", () => {
     },
   );
 });
+
+describe("ruby annotations", () => {
+  it("keep readings apart from their base text when the markup has no rp", () => {
+    expect(render("お<ruby>茶<rt>ちゃ</rt></ruby>を<ruby>飲<rt>の</rt></ruby>みます")).toBe(
+      "お茶 (ちゃ) を飲 (の) みます",
+    );
+  });
+});
