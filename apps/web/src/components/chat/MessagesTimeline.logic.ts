@@ -1073,13 +1073,14 @@ function timelineEntryEnd(entry: TimelineEntry): string {
   return maxIsoTimestamp(entry.createdAt, DateTime.formatIso(item.completedAt)) ?? entry.createdAt;
 }
 
-// The turn's own last work before a wake: tools count to completion, subagent cards are the child's.
-function turnWorkEnd(entry: TimelineEntry): string | null {
-  if (entry.kind === "event" && entry.projectedItem.item.type === "subagent") return null;
+// The turn's own last work before a wake: tools count to completion, subagents to their launch.
+function turnWorkEndMs(entry: TimelineEntry): number {
   const item = entry.kind === "work" ? entry.entry.projectedItem?.item : undefined;
-  if (item?.type === "subagent") return null;
-  const completedAt = item?.completedAt ? DateTime.formatIso(item.completedAt) : null;
-  return maxIsoTimestamp(timelineEntryEnd(entry), completedAt);
+  const completedMs =
+    item?.completedAt && item.type !== "subagent"
+      ? DateTime.toEpochMillis(item.completedAt)
+      : -Infinity;
+  return Math.max(Date.parse(timelineEntryEnd(entry)), completedMs);
 }
 
 function timelineEntryIsCompaction(entry: TimelineEntry): boolean {
@@ -1223,12 +1224,15 @@ interface TurnGroup {
   startBoundary: string | null;
   /** Time the turn sat settled before each folded wake run started. */
   idleMs: number;
+  /** The turn's own last work across `entries[0, workScanned)`. */
+  workEndMs: number;
+  workScanned: number;
   anchorEntryId: string;
   /**
    * Each steer after the turn has produced output starts a new segment at
    * this index into `entries`, so the steer sits between the work it split.
    */
-  steerSegments: Array<{ startIndex: number; steer: TimelineEntry }>;
+  steerSegments: Array<{ startIndex: number; steer: TimelineEntry; idleMs: number }>;
 }
 
 /**
@@ -1301,7 +1305,7 @@ function groupTimelineEntriesByTurn(
         if (group.steerSegments.at(-1)?.startIndex === group.entries.length) {
           group.steerSegments.pop();
         }
-        group.steerSegments.push({ startIndex: group.entries.length, steer: entry });
+        group.steerSegments.push({ startIndex: group.entries.length, steer: entry, idleMs: 0 });
       }
       continue;
     }
@@ -1324,6 +1328,8 @@ function groupTimelineEntriesByTurn(
         runless: runId === runlessKey,
         startBoundary: pendingBoundary?.createdAt ?? null,
         idleMs: 0,
+        workEndMs: -Infinity,
+        workScanned: 0,
         anchorEntryId: pendingBoundary?.anchorEntryId ?? entry.id,
         steerSegments: [],
       };
@@ -1332,8 +1338,19 @@ function groupTimelineEntriesByTurn(
     }
     if (runId !== resolvedRunId && !startedWakeRunIds.has(resolvedRunId)) {
       startedWakeRunIds.add(resolvedRunId);
-      const idleSince = group.entries.map(turnWorkEnd).reduce<string | null>(maxIsoTimestamp, null);
-      group.idleMs += idleSince === null ? 0 : (computeElapsedMs(idleSince, entry.createdAt) ?? 0);
+      for (const earlier of group.entries.slice(group.workScanned)) {
+        group.workEndMs = Math.max(group.workEndMs, turnWorkEndMs(earlier));
+      }
+      group.workScanned = group.entries.length;
+      if (Number.isFinite(group.workEndMs)) {
+        const wakeMs = Date.parse(entry.createdAt);
+        group.idleMs += Math.max(0, wakeMs - group.workEndMs);
+        const segment = group.steerSegments.at(-1);
+        if (segment) {
+          const since = Math.max(group.workEndMs, Date.parse(segment.steer.createdAt));
+          segment.idleMs += Math.max(0, wakeMs - since);
+        }
+      }
     }
     group.entries.push(entry);
   }
@@ -1578,7 +1595,7 @@ function deriveTurnFolds(input: {
       entryIds: new Set(firstSegment.map((entry) => entry.id)),
       label,
     });
-    for (const [index, { startIndex, steer }] of group.steerSegments.entries()) {
+    for (const [index, { startIndex, steer, idleMs }] of group.steerSegments.entries()) {
       const entries = group.entries.slice(startIndex, group.steerSegments[index + 1]?.startIndex);
       const anchorEntry = entries[0];
       if (anchorEntry === undefined || !hidesNonCompactionWork(entries)) continue;
@@ -1591,6 +1608,7 @@ function deriveTurnFolds(input: {
             maxIsoTimestamp,
             index === group.steerSegments.length - 1 ? stoppedAt : null,
           ) ?? steer.createdAt,
+        idleMs,
       );
       foldsByAnchorEntryId.set(anchorEntry.id, {
         runId: RunId.make(`${runId}:steer:${steer.id}`),

@@ -1353,22 +1353,23 @@ function maxIsoTimestamp(left: string | null, right: string | null): string | nu
   return Date.parse(right) > Date.parse(left) ? right : left;
 }
 
-// Work cut short by Stop or a restart ends when it stopped, not when it started.
-// The run's own last work before a wake: tools count to completion, subagent cards are the child's.
-function runWorkEnd(entry: ThreadFeedEntry): string | null {
-  if (entry.type !== "activity-group") return feedEntryEnd(entry);
-  return entry.activities.reduce<string | null>(
+// The run's own last work before a wake: tools count to completion, subagents to their launch.
+function runWorkEndMs(entry: ThreadFeedEntry): number {
+  if (entry.type !== "activity-group") return Date.parse(feedEntryEnd(entry));
+  return entry.activities.reduce(
     (end, { createdAt, projectedItem: { item } }) =>
-      item.type === "subagent"
-        ? end
-        : maxIsoTimestamp(
-            maxIsoTimestamp(end, createdAt),
-            item.completedAt ? DateTime.formatIso(item.completedAt) : null,
-          ),
-    null,
+      Math.max(
+        end,
+        Date.parse(createdAt),
+        item.completedAt && item.type !== "subagent"
+          ? DateTime.toEpochMillis(item.completedAt)
+          : -Infinity,
+      ),
+    -Infinity,
   );
 }
 
+// Work cut short by Stop or a restart ends when it stopped, not when it started.
 function feedEntryEnd(entry: ThreadFeedEntry): string {
   if (entry.type === "message") return entry.message.updatedAt;
   if (entry.type !== "activity-group") return entry.createdAt;
@@ -1575,8 +1576,11 @@ interface FeedRunGroup {
   startBoundary: string | null;
   /** Time the run sat settled before each folded wake run started. */
   idleMs: number;
+  /** The run's own last work across `entries[0, workScanned)`. */
+  workEndMs: number;
+  workScanned: number;
   /** Each steer after the run has output starts a segment at this index into `entries`. */
-  steerSegments: Array<{ startIndex: number; steer: ThreadFeedEntry }>;
+  steerSegments: Array<{ startIndex: number; steer: ThreadFeedEntry; idleMs: number }>;
 }
 
 /** Wakes that keep their own fold: the run still answering, and a latest run that did not complete. */
@@ -1631,7 +1635,11 @@ function groupFeedEntriesByRun(
         if (steerGroup.steerSegments.at(-1)?.startIndex === steerGroup.entries.length) {
           steerGroup.steerSegments.pop();
         }
-        steerGroup.steerSegments.push({ startIndex: steerGroup.entries.length, steer: entry });
+        steerGroup.steerSegments.push({
+          startIndex: steerGroup.entries.length,
+          steer: entry,
+          idleMs: 0,
+        });
       }
       pendingUserBoundary = entry.message.createdAt;
       runlessKey = entry.message.runId == null ? RunId.make(`runless:${entry.id}`) : null;
@@ -1673,6 +1681,8 @@ function groupFeedEntriesByRun(
         runless: runId === runlessKey,
         startBoundary: responseKey === runId ? pendingUserBoundary : null,
         idleMs: 0,
+        workEndMs: -Infinity,
+        workScanned: 0,
         steerSegments: [],
       };
       pendingUserBoundary = null;
@@ -1680,8 +1690,19 @@ function groupFeedEntriesByRun(
     }
     if (runId !== resolvedRunId && !startedWakeRunIds.has(resolvedRunId)) {
       startedWakeRunIds.add(resolvedRunId);
-      const idleSince = group.entries.map(runWorkEnd).reduce<string | null>(maxIsoTimestamp, null);
-      group.idleMs += idleSince === null ? 0 : (computeElapsedMs(idleSince, entry.createdAt) ?? 0);
+      for (const earlier of group.entries.slice(group.workScanned)) {
+        group.workEndMs = Math.max(group.workEndMs, runWorkEndMs(earlier));
+      }
+      group.workScanned = group.entries.length;
+      if (Number.isFinite(group.workEndMs)) {
+        const wakeMs = Date.parse(entry.createdAt);
+        group.idleMs += Math.max(0, wakeMs - group.workEndMs);
+        const segment = group.steerSegments.at(-1);
+        if (segment) {
+          const since = Math.max(group.workEndMs, Date.parse(segment.steer.createdAt));
+          segment.idleMs += Math.max(0, wakeMs - since);
+        }
+      }
     }
     group.entries.push(entry);
   }
@@ -1832,11 +1853,12 @@ function deriveThreadFeedRunFolds(
         entries: group.entries.slice(0, group.steerSegments[0]?.startIndex),
         label,
       },
-      ...group.steerSegments.map(({ startIndex, steer }, index) => {
+      ...group.steerSegments.map(({ startIndex, steer, idleMs }, index) => {
         const entries = group.entries.slice(startIndex, group.steerSegments[index + 1]?.startIndex);
         const segmentMs = computeElapsedMs(
           steer.createdAt,
           entries.map(feedEntryEnd).reduce<string | null>(maxIsoTimestamp, null) ?? steer.createdAt,
+          idleMs,
         );
         return {
           runId: steerFoldRunId(runId, steer.id),
