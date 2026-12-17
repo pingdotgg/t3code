@@ -4362,6 +4362,39 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect(
+    "follows a session refusal fallback when the thread selected a dated Claude model ID",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        const datedOpus: ModelSelection = {
+          instanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
+          model: "claude-opus-5-5-20260501",
+        };
+        const fallback = {
+          type: "system",
+          subtype: "model_refusal_fallback",
+          trigger: "refusal",
+          direction: "retry",
+          scope: "session",
+          original_model: "claude-opus-5-5",
+          fallback_model: "claude-opus-4-8",
+          request_id: null,
+          content: "Switched to Claude Opus 4.8",
+          uuid: "00000000-0000-4000-8000-000000000003",
+          session_id: NATIVE_SESSION,
+        } satisfies SDKMessage;
+
+        yield* h.startTurn("Hello.", { modelSelection: datedOpus });
+        yield* h.claude.emitAndWait(fallback);
+        yield* h.finishTurn();
+        assert.deepEqual(
+          h.harness.eventsOf("thread_model_selection.updated").map((e) => e.modelChange),
+          [{ from: "claude-opus-5-5-20260501", to: "claude-opus-4-8" }],
+        );
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each([
     { name: "gained external messages", mode: "external" as const, expectedProcesses: 2 },
     { name: "file lags stream", mode: "lags" as const, expectedProcesses: 1 },
