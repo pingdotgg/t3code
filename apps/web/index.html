@@ -493,6 +493,24 @@
         animation: boot-mark-wait 1.6s ease-in-out infinite;
       }
 
+      /* React replaces #root on mount; the finished mark fades out over the app from <body>. */
+      #boot-shell.detached {
+        position: fixed;
+        inset: 0;
+        z-index: 2147483647;
+        pointer-events: none;
+      }
+
+      #boot-shell.leaving {
+        animation: boot-shell-leave 220ms ease-out 280ms forwards;
+      }
+
+      @keyframes boot-shell-leave {
+        to {
+          opacity: 0;
+        }
+      }
+
       @keyframes boot-mark-wait {
         50% {
           opacity: 0.6;
@@ -506,6 +524,11 @@
 
         #boot-shell-logo [data-step].waiting {
           animation: none;
+        }
+
+        #boot-shell.leaving {
+          animation-duration: 1ms;
+          animation-delay: 0ms;
         }
       }
 
@@ -858,39 +881,64 @@
     </div>
     <script>
       // Each startup step lights one docking hole of the >_ prompt; steps 1-5 here and in main.tsx,
-      // 6-8 from migration progress, the whole biscuit when React mounts. Mirrors bootStepToLit in src/lib/bootSteps.ts.
+      // 6-8 from migration progress, the whole biscuit when React mounts. Mirrors bootStepToLit in
+      // src/lib/bootSteps.ts. Holes light one at a time, so steps that land together still animate.
       {
+        const shell = document.getElementById("boot-shell");
         const marks = [...document.querySelectorAll("#boot-shell-logo [data-step]")];
+        const mark = (index) => marks.find((element) => Number(element.dataset.step) === index);
+        const holeDelay = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 45;
         let step = 0;
         let migration = null;
-        let litCount = 0;
-        let diamond = false;
+        let target = 0;
+        let shown = 0;
+        let ticking = false;
         let waitTimer;
-        const apply = () => {
-          const squares =
-            step >= 5 && migration && migration.total > 0
-              ? 5 + Math.round((3 * migration.current) / migration.total)
-              : step >= 5
-                ? 8
-                : step;
-          const changed = squares > litCount || (step >= 9 && !diamond);
-          litCount = Math.max(litCount, squares);
-          diamond = step >= 9;
-          if (!changed) return;
-          clearTimeout(waitTimer);
-          marks.forEach((mark) => {
-            const index = Number(mark.dataset.step);
-            mark.classList.remove("waiting");
-            mark.classList.toggle("lit", index === 9 ? diamond : index <= litCount);
-          });
-          // A step stuck for 10 s pulses the next dim square so the screen reads as working.
+        const tick = () => {
+          if (shown < target) {
+            shown += 1;
+            mark(shown)?.classList.add("lit");
+            setTimeout(tick, holeDelay);
+            return;
+          }
+          ticking = false;
+          if (step >= 9) {
+            mark(9)?.classList.add("lit");
+            shell?.classList.add("leaving");
+            return;
+          }
+          // A step stuck for 10 s pulses the next dim hole so the screen reads as working.
           waitTimer = setTimeout(() => {
-            marks.find((mark) => !mark.classList.contains("lit"))?.classList.add("waiting");
+            marks.find((element) => !element.classList.contains("lit"))?.classList.add("waiting");
           }, 10000);
+        };
+        const apply = () => {
+          const holes =
+            step >= 9
+              ? 8
+              : step >= 5 && migration && migration.total > 0
+                ? 5 + Math.round((3 * migration.current) / migration.total)
+                : step >= 5
+                  ? 8
+                  : step;
+          target = Math.max(target, holes);
+          clearTimeout(waitTimer);
+          marks.forEach((element) => element.classList.remove("waiting"));
+          if (!ticking) {
+            ticking = true;
+            tick();
+          }
         };
         window.__biscuitBootStep = (next) => {
           if (next <= step) return;
           step = next;
+          if (step >= 9 && shell && shell.parentElement !== document.body) {
+            document.body.append(shell);
+            shell.classList.add("detached");
+            shell.addEventListener("animationend", (event) => {
+              if (event.target === shell) shell.remove();
+            });
+          }
           apply();
         };
         window.__biscuitBootMigration = (progress) => {
