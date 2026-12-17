@@ -25675,47 +25675,9 @@
     " ",
     "agent-to-agent prompts"
   ],
-  "5b504217094b5540": [
-    {
-      "t": "b",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    " ",
-    "subagents spawned"
-  ],
-  "669394f8aab93a3e": [
-    "widest fan-out",
-    " ",
-    {
-      "t": "b",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    " ",
-    "from 1 prompt"
-  ],
-  "5929e87d0ab7804f": [
-    {
-      "t": "b",
-      "i": 1,
-      "c": [
-        {
-          "i": 2,
-          "v": "v"
-        },
-        "%"
-      ]
-    },
-    " ",
-    "of prompts were agents briefing agents"
-  ],
+  "78fd6b4fbfd33603": "Subagents",
+  "846a377e11b571f4": "Max fan-out",
+  "2051a6800d5e234a": "Agent-to-agent",
   "b1a10c2f5d147cbc": [
     "of agent work in ",
     {
@@ -25761,54 +25723,6 @@
       "c": "one 60-minute hour"
     },
     "."
-  ],
-  "04b068b16833148c": [
-    {
-      "t": "b",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    " ",
-    "from phone"
-  ],
-  "5ffc42a6a9e4b439": [
-    {
-      "t": "b",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    " ",
-    "live steers"
-  ],
-  "f75d2fd80d4c62fb": [
-    {
-      "t": "b",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    " ",
-    "failed cmds"
-  ],
-  "226d3c0ddf3f5d01": [
-    {
-      "t": "b",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    " ",
-    "rollbacks"
   ],
   "6052393b13f21707": "AGENT TIME ALL YEAR",
   "1769ce5ff35f915a": "PARALLELISM",

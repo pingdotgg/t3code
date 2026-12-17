@@ -998,10 +998,16 @@ function FleetBeat({ model, vp, onHold, copy }: BeatProps) {
   const peakSubagents = Math.max(0, model.peakConcurrentSubagents);
   const groups = buildFleetGroups(peakThreads, peakSubagents, 6);
   const rule = portrait ? 4 : 5;
-  const hasCrewMeta = model.maxSubagentFanOut >= 2 || model.agentPrompts > 0;
-  const copyBottom =
-    top + hero + (portrait ? statement * 1.3 + 12 : 0) + (hasCrewMeta ? (portrait ? 38 : 30) : 0);
-  const lanesTop = Math.round(copyBottom + (portrait ? 60 : hasCrewMeta ? 56 : 8));
+  const hasCrewMeta =
+    model.subagentsSpawned > 0 || model.maxSubagentFanOut >= 2 || model.agentPrompts > 0;
+  const agentPromptShare =
+    model.agentPrompts > 0 && model.humanPrompts + model.agentPrompts > 0
+      ? Math.round((model.agentPrompts / (model.humanPrompts + model.agentPrompts)) * 100)
+      : 0;
+  const crewStatNum = clamp(32, Math.min(w * 0.048, vp.h * 0.088), 76);
+  const crewLabelSize = clamp(12, w * 0.0105, 16);
+  const copyBottom = top + hero + (portrait ? statement * 1.3 + 12 + (hasCrewMeta ? 38 : 0) : 0);
+  const lanesTop = Math.round(copyBottom + (portrait ? 60 : 8));
   const lanesBottom = hy - 22;
   const px = Math.round(w * (portrait ? 0.58 : 0.62));
   const fleet = buildFleet(groups, w, lanesTop, lanesBottom, px, portrait);
@@ -1075,64 +1081,94 @@ function FleetBeat({ model, vp, onHold, copy }: BeatProps) {
             ) : null}
           </>
         ) : (
-          <>
-            <Mask ms={140}>
-              <span className="hz-hero" style={inkInset(String(peakAgents))}>
-                <Count to={peakAgents} ms={200} dur={800} />
-              </span>
-              <span
-                className="hz-statement hz-fade"
-                style={{
-                  display: "inline-block",
-                  marginLeft: "0.6em",
-                  ...(lineSize < statement ? { fontSize: lineSize } : {}),
-                  ...d(420),
-                }}
-              >
-                <b>{agentsLine}</b>
-              </span>
-            </Mask>
-            {model.maxSubagentFanOut >= 2 || model.agentPrompts > 0 ? (
-              <p className="hz-mono hz-fade" style={{ marginTop: 12, ...d(520) }}>
-                {model.subagentsSpawned > 0 ? (
-                  <T>
-                    <b>
-                      <Var>{model.subagentsSpawned.toLocaleString("en-US")}</Var>
-                    </b>{" "}
-                    subagents spawned
-                  </T>
-                ) : null}
-                {model.subagentsSpawned > 0 && model.maxSubagentFanOut >= 2 ? " · " : null}
-                {model.maxSubagentFanOut >= 2 ? (
-                  <T>
-                    widest fan-out{" "}
-                    <b>
-                      <Var>{model.maxSubagentFanOut}</Var>
-                    </b>{" "}
-                    from 1 prompt
-                  </T>
-                ) : null}
-                {model.agentPrompts > 0 && model.humanPrompts + model.agentPrompts > 0 ? (
-                  <>
-                    {" · "}
-                    <T>
-                      <b>
-                        <Var>
-                          {Math.round(
-                            (model.agentPrompts / (model.humanPrompts + model.agentPrompts)) * 100,
-                          )}
-                        </Var>
-                        %
-                      </b>{" "}
-                      of prompts were agents briefing agents
-                    </T>
-                  </>
-                ) : null}
-              </p>
-            ) : null}
-          </>
+          <Mask ms={140}>
+            <span className="hz-hero" style={inkInset(String(peakAgents))}>
+              <Count to={peakAgents} ms={200} dur={800} />
+            </span>
+            <span
+              className="hz-statement hz-fade"
+              style={{
+                display: "inline-block",
+                marginLeft: "0.6em",
+                ...(lineSize < statement ? { fontSize: lineSize } : {}),
+                ...d(420),
+              }}
+            >
+              <b>{agentsLine}</b>
+            </span>
+          </Mask>
         )}
       </div>
+
+      {!portrait && hasCrewMeta ? (
+        <div
+          className="hz-abs hz-fade"
+          style={{
+            right: m,
+            top: top + Math.round(hero * 0.04),
+            display: "flex",
+            alignItems: "flex-start",
+            gap: "clamp(24px, 3cqw, 48px)",
+            textAlign: "right",
+            ...d(520),
+          }}
+        >
+          {model.subagentsSpawned > 0 ? (
+            <div>
+              <div
+                className="hg-num"
+                style={{
+                  fontSize: crewStatNum,
+                  fontWeight: 700,
+                  letterSpacing: "-0.055em",
+                  lineHeight: 0.94,
+                }}
+              >
+                {model.subagentsSpawned.toLocaleString("en-US")}
+              </div>
+              <div className="hz-mono" style={{ marginTop: 8, fontSize: crewLabelSize }}>
+                <T>Subagents</T>
+              </div>
+            </div>
+          ) : null}
+          {model.maxSubagentFanOut >= 2 ? (
+            <div>
+              <div
+                className="hg-num"
+                style={{
+                  fontSize: crewStatNum,
+                  fontWeight: 700,
+                  letterSpacing: "-0.055em",
+                  lineHeight: 0.94,
+                }}
+              >
+                {model.maxSubagentFanOut}×
+              </div>
+              <div className="hz-mono" style={{ marginTop: 8, fontSize: crewLabelSize }}>
+                <T>Max fan-out</T>
+              </div>
+            </div>
+          ) : null}
+          {agentPromptShare > 0 ? (
+            <div>
+              <div
+                className="hg-num"
+                style={{
+                  fontSize: crewStatNum,
+                  fontWeight: 700,
+                  letterSpacing: "-0.055em",
+                  lineHeight: 0.94,
+                }}
+              >
+                {agentPromptShare}%
+              </div>
+              <div className="hz-mono" style={{ marginTop: 8, fontSize: crewLabelSize }}>
+                <T>Agent-to-agent</T>
+              </div>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       <svg
         className="hz-abs"
@@ -1395,56 +1431,6 @@ function TimeBeat({ model, vp, copy }: BeatProps) {
             copy.workedAutonomously
           )}
         </p>
-        {model.failedCommands > 0 || model.rollbacks > 0 || model.mobilePrompts > 0 ? (
-          <p
-            className="hz-mono hz-fade"
-            style={{
-              marginTop: 12,
-              whiteSpace: portrait ? "normal" : "nowrap",
-              lineHeight: 1.5,
-              ...d(440),
-            }}
-          >
-            {model.mobilePrompts > 0 ? (
-              <T>
-                <b>
-                  <Var>{model.mobilePrompts.toLocaleString("en-US")}</Var>
-                </b>{" "}
-                from phone
-              </T>
-            ) : null}
-            {model.mobilePrompts > 0 && model.liveSteers > 0 ? " · " : null}
-            {model.liveSteers > 0 ? (
-              <T>
-                <b>
-                  <Var>{model.liveSteers.toLocaleString("en-US")}</Var>
-                </b>{" "}
-                live steers
-              </T>
-            ) : null}
-            {(model.mobilePrompts > 0 || model.liveSteers > 0) &&
-            (model.failedCommands > 0 || model.rollbacks > 0)
-              ? " · "
-              : null}
-            {model.failedCommands > 0 ? (
-              <T>
-                <b>
-                  <Var>{model.failedCommands.toLocaleString("en-US")}</Var>
-                </b>{" "}
-                failed cmds
-              </T>
-            ) : null}
-            {model.failedCommands > 0 && model.rollbacks > 0 ? " · " : null}
-            {model.rollbacks > 0 ? (
-              <T>
-                <b>
-                  <Var>{model.rollbacks.toLocaleString("en-US")}</Var>
-                </b>{" "}
-                rollbacks
-              </T>
-            ) : null}
-          </p>
-        ) : null}
       </div>
 
       {!portrait && model.activeAgentSeconds >= 3600 ? (
@@ -2435,8 +2421,8 @@ function LeverageBeat({ model, vp, copy }: BeatProps) {
               )}
               {hasLines ? (
                 <>
-                  {portrait ? <br /> : " "}
-                  <span className="hz-fade" style={d(900)}>
+                  <br />
+                  <span className="hz-fade" style={{ whiteSpace: "nowrap", ...d(900) }}>
                     <T>
                       <b>
                         +<Var>{formatCompactLines(model.linesAdded)}</Var>
