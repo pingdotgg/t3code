@@ -49,7 +49,7 @@ function resolveNewChatEnvironmentId(): EnvironmentId | null {
 async function applyShareToTarget(
   share: ParsedIncomingShare,
   target: ScopedThreadRef,
-  isCurrent = () => true,
+  isTargetCurrent = () => true,
 ): Promise<"done" | "reselect"> {
   const key = `${target.environmentId}:${target.threadId}`;
   // The user did not include this share when they pressed Send. Keep it with the transcript for review.
@@ -62,14 +62,14 @@ async function applyShareToTarget(
       await new Promise<void>(onComposerDraftsReady);
     }
   }
-  if (!isCurrent()) return "reselect";
+  if (!isTargetCurrent()) return "reselect";
   const { warnings } = await addSharedAttachmentFiles({
     key,
     environmentId: target.environmentId,
     fileURLs: share.fileURLs,
-    isCurrent,
+    isTargetCurrent,
   });
-  if (!isCurrent()) return "reselect";
+  if (!isTargetCurrent()) return "reselect";
   if (share.text) {
     // An import can fail and retry, or a new dictation can queue Send while we wait.
     globalVoiceSession.cancelPendingSend(key);
