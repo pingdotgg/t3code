@@ -2499,6 +2499,35 @@ it.layer(
       }),
     );
 
+    it.effect("rescans a worktree that was scanned from its project root", () =>
+      Effect.gen(function* () {
+        const h = yield* makeWorkspaceRescanHarness;
+        yield* h.seed("/barrier");
+        const pending = yield* h.registry
+          .refreshWorkspaceSnapshot({
+            instanceId: h.first.instance.instanceId,
+            cwd: "/worktree",
+            scanCwd: "/project",
+          })
+          .pipe(Effect.forkChild);
+        yield* (yield* h.nextScan("/project"))("initial");
+        yield* Fiber.join(pending);
+        // The instance reports the directory it scanned, not the worktree the client asked for.
+        yield* Queue.offer(h.first.rescans, "/project");
+        yield* Queue.offer(h.first.rescans, "/barrier");
+        yield* (yield* h.nextScan("/project"))("plugin");
+        yield* (yield* h.nextScan("/barrier"))("initial");
+        assert.deepEqual(yield* h.skillsOf("/worktree"), ["plugin"]);
+        // Once the worktree reports itself, a later root report no longer overwrites it.
+        yield* Queue.offer(h.first.rescans, "/worktree");
+        yield* (yield* h.nextScan("/worktree"))("branch");
+        yield* Queue.offer(h.first.rescans, "/project");
+        yield* Queue.offer(h.first.rescans, "/barrier");
+        yield* (yield* h.nextScan("/barrier"))("initial");
+        assert.deepEqual(yield* h.skillsOf("/worktree"), ["branch"]);
+      }),
+    );
+
     it.effect("scans scanCwd and keys the workspace snapshot by cwd", () =>
       Effect.gen(function* () {
         const driver = ProviderDriverKind.make("codex");

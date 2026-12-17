@@ -647,6 +647,9 @@ export const layer = Layer.effect(
     const workspaceRefreshesRef = yield* Ref.make<
       ReadonlyMap<ProviderInstance, ReadonlyMap<string, Deferred.Deferred<void>>>
     >(new Map());
+    // Requested cwd -> the directory scanned for it, when they differ (a managed worktree not yet
+    // on disk scans its project root). Reports name the scanned directory.
+    const scanDirectoriesRef = yield* Ref.make<ReadonlyMap<string, string>>(new Map());
     const workspaceRescans = yield* Queue.unbounded<{
       readonly instance: ProviderInstance;
       readonly cwd: string;
@@ -1356,6 +1359,16 @@ export const layer = Layer.effect(
     }) {
       const workspaceSnapshotOf = (candidate: ServerProvider | undefined) =>
         candidate?.workspaceSnapshots?.find((s) => s.cwd === input.cwd);
+      if (!input.rescan) {
+        const { cwd, scanCwd } = input;
+        yield* Ref.update(scanDirectoriesRef, (current) => {
+          if (current.get(cwd) === scanCwd) return current;
+          const next = new Map(current);
+          if (scanCwd === undefined || scanCwd === cwd) next.delete(cwd);
+          else next.set(cwd, scanCwd);
+          return next;
+        });
+      }
       // What clients saw before the awaited scan, which may already have published the change.
       const heldBeforeWait = input.rescan
         ? workspaceSnapshotOf(
@@ -1499,10 +1512,27 @@ export const layer = Layer.effect(
       }
       return yield* Fiber.join(claim.scan);
     });
-    yield* Stream.runForEach(Stream.fromQueue(workspaceRescans), ({ instance, cwd }) =>
-      refreshWorkspaceSnapshot({ instanceId: instance.instanceId, cwd, rescan: instance }).pipe(
-        Effect.ignoreCause({ log: true }),
-      ),
+    yield* Stream.runForEach(Stream.fromQueue(workspaceRescans), ({ instance, cwd: scanCwd }) =>
+      Effect.gen(function* () {
+        // A report naming a requested cwd proves it scans itself, so retire its fallback.
+        const scannedFrom = yield* Ref.modify(scanDirectoriesRef, (current) => {
+          const next = new Map(current);
+          next.delete(scanCwd);
+          const cwds = [...next].filter(([, directory]) => directory === scanCwd);
+          return [cwds.map(([cwd]) => cwd), next.size === current.size ? current : next] as const;
+        });
+        yield* Effect.forEach(
+          [scanCwd, ...scannedFrom],
+          (cwd) =>
+            refreshWorkspaceSnapshot({
+              instanceId: instance.instanceId,
+              cwd,
+              scanCwd,
+              rescan: instance,
+            }).pipe(Effect.ignoreCause({ log: true })),
+          { discard: true },
+        );
+      }),
     ).pipe(Effect.forkScoped);
 
     const preloadAdapter = Effect.fn("ProviderRegistry.preloadAdapter")(function* (

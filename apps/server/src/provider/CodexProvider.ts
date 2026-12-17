@@ -1,5 +1,6 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import { pipe } from "effect/Function";
+import type * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -9,11 +10,13 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as RcMap from "effect/RcMap";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 import * as Types from "effect/Types";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -910,16 +913,23 @@ const CODEX_SKILLS_HELPER_IDLE_TTL = "30 seconds";
 
 /** Reuses one app-server per launch identity; each read runs on the warm process. */
 export const makeCodexAppServerHelper = Effect.fn("makeCodexAppServerHelper")(function* () {
+  const rescans = yield* Queue.unbounded<string, Cause.Done>();
+  yield* Effect.addFinalizer(() => Queue.end(rescans));
   const helpers = yield* RcMap.make({
-    lookup: (launch: {
+    lookup: Effect.fn("CodexAppServerHelper.open")(function* (launch: {
       readonly binaryPath: string;
       readonly homePath?: string | undefined;
       readonly launchArgs?: string | undefined;
       readonly environment: NodeJS.ProcessEnv;
-    }) =>
-      withCodexAppServerClient({ ...launch, cwd: process.cwd() }).pipe(
-        Effect.map(({ client }) => client),
-      ),
+    }) {
+      const { client } = yield* withCodexAppServerClient({ ...launch, cwd: process.cwd() });
+      // Codex can finish syncing plugins after the first skills/list. The event has no cwd.
+      const skillCwds = new Set<string>();
+      yield* client.handleServerNotification("skills/changed", () =>
+        Queue.offerAll(rescans, skillCwds).pipe(Effect.asVoid),
+      );
+      return { client, skillCwds };
+    }),
     idleTimeToLive: CODEX_SKILLS_HELPER_IDLE_TTL,
   });
   const invalidateAll = Effect.gen(function* () {
@@ -933,7 +943,10 @@ export const makeCodexAppServerHelper = Effect.fn("makeCodexAppServerHelper")(fu
       readonly launchArgs?: string | undefined;
       readonly environment?: NodeJS.ProcessEnv | undefined;
     },
-    use: (client: CodexClient.CodexAppServerClient["Service"]) => Effect.Effect<A, E>,
+    use: (
+      client: CodexClient.CodexAppServerClient["Service"],
+      skillCwds: Set<string>,
+    ) => Effect.Effect<A, E>,
   ) {
     const launch = {
       binaryPath: input.binaryPath,
@@ -947,14 +960,14 @@ export const makeCodexAppServerHelper = Effect.fn("makeCodexAppServerHelper")(fu
     );
     yield* Effect.forEach(stale, (key) => RcMap.invalidate(helpers, key), { discard: true });
     return yield* RcMap.get(helpers, launch).pipe(
-      Effect.flatMap(use),
+      Effect.flatMap(({ client, skillCwds }) => use(client, skillCwds)),
       Effect.scoped,
       // RcMap keeps a failed spawn, and a dead helper keeps failing; drop it so the retry respawns.
       Effect.onError(() => RcMap.invalidate(helpers, launch)),
       Effect.retry({ times: 1 }),
     );
   });
-  return { withClient, invalidateAll };
+  return { withClient, invalidateAll, workspaceRescans: Stream.fromQueue(rescans) };
 });
 
 /** Reuses one app-server per launch identity; each read passes its cwd and rescans from disk. */
@@ -970,9 +983,10 @@ export const makeCodexSkillsProbe = Effect.fn("makeCodexSkillsProbe")(function* 
     readonly environment?: NodeJS.ProcessEnv;
   }) {
     const { cwd, ...rest } = input;
-    const skillsResponse = yield* helper.withClient(rest, (client) =>
-      client.request("skills/list", { cwds: [cwd], forceReload: true }),
-    );
+    const skillsResponse = yield* helper.withClient(rest, (client, skillCwds) => {
+      skillCwds.add(cwd);
+      return client.request("skills/list", { cwds: [cwd], forceReload: true });
+    });
     return parseCodexSkillsListResponse(skillsResponse, cwd);
   });
 });

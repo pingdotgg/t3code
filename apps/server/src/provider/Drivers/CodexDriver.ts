@@ -559,6 +559,7 @@ export const CodexDriver: ProviderDriver<
       enabled,
       snapshot,
       snapshotForCwd,
+      workspaceRescans: codexHelper.workspaceRescans,
       consumeResetCredit,
       auth,
       orchestrationAdapter,

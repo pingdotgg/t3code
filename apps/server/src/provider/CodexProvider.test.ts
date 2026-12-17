@@ -19,6 +19,7 @@ import {
   checkCodexProviderStatus,
   codexCustomEndpoint,
   codexRoutesSpendNativeQuota,
+  makeCodexAppServerHelper,
   makeCodexSkillsProbe,
   mapCodexModelCapabilities,
 } from "./CodexProvider.ts";
@@ -29,6 +30,7 @@ function makeFakeCodexAppServers() {
   const helpers: Array<{
     readonly codexHome: unknown;
     readonly crash: Effect.Effect<void>;
+    readonly skillsChanged: Effect.Effect<boolean>;
     readonly requests: Array<unknown>;
     closed: boolean;
   }> = [];
@@ -68,6 +70,10 @@ function makeFakeCodexAppServers() {
       const helper = {
         codexHome: command._tag === "StandardCommand" ? command.options.env?.CODEX_HOME : undefined,
         crash,
+        skillsChanged: Queue.offer(
+          output,
+          new TextEncoder().encode('{"method":"skills/changed","params":{}}\n'),
+        ),
         requests: [] as Array<unknown>,
         closed: false,
       };
@@ -142,7 +148,11 @@ it.effect("reuses one Codex skills helper per launch until it idles out", () =>
   Effect.gen(function* () {
     const { helpers, spawner } = makeFakeCodexAppServers();
     const providerScope = yield* Scope.make();
-    const probe = yield* makeCodexSkillsProbe().pipe(
+    const helper = yield* makeCodexAppServerHelper().pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Scope.provide(providerScope),
+    );
+    const probe = yield* makeCodexSkillsProbe(helper).pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Scope.provide(providerScope),
     );
@@ -157,6 +167,13 @@ it.effect("reuses one Codex skills helper per launch until it idles out", () =>
     assert.deepStrictEqual(helpers[0]!.requests, [
       { cwds: ["/alpha"], forceReload: true },
       { cwds: ["/beta"], forceReload: true },
+    ]);
+
+    // Plugin sync can finish after both workspaces received their initial skill lists.
+    yield* helpers[0]!.skillsChanged;
+    assert.deepStrictEqual(yield* helper.workspaceRescans.pipe(Stream.take(2), Stream.runCollect), [
+      "/alpha",
+      "/beta",
     ]);
 
     // Another home is another launch identity; the previous helper retires at once.
