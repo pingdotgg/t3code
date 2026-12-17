@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import {
   formatComposerContextReference,
   threadContextRecord,
@@ -6,8 +6,14 @@ import {
 import { AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
-const { writeCacheFile } = vi.hoisted(() => ({
+const { writeCacheFile, environmentClears } = vi.hoisted(() => ({
   writeCacheFile: vi.fn(async (_name: string, _contents: string) => {}),
+  environmentClears: [] as Array<(environmentId: string) => Promise<void> | void>,
+}));
+
+vi.mock("../connection/environmentOwnedData.ts", () => ({
+  clearWhenEnvironmentRemoved: (clear: (environmentId: string) => Promise<void> | void) =>
+    environmentClears.push(clear),
 }));
 
 vi.mock("../platform/native.ts", () => ({
@@ -36,6 +42,7 @@ const {
   readComposerDraft,
   restoreComposerDraft,
   setComposerDraftText,
+  setNewChatTarget,
   waitForComposerDraftsLoaded,
 } = await import("./composerDrafts.ts");
 
@@ -84,4 +91,35 @@ it("writes an edit at once when the app leaves the foreground", async () => {
   setComposerDraftText("env:backgrounded", "Pasted just now");
   await flushComposerDrafts();
   expect(writeCacheFile.mock.lastCall?.[1]).toContain("Pasted just now");
+});
+
+it("drops a removed environment's unsent new chat, picks and files included", async () => {
+  const target = {
+    environmentId: EnvironmentId.make("removed"),
+    threadId: ThreadId.make("unsent"),
+    projectId: ProjectId.make("project"),
+    workspaceMode: null,
+    baseBranch: null,
+    startFromOrigin: null,
+    repositories: null,
+  };
+  const photo = {
+    id: "photo",
+    path: "composer-attachments/photo.png",
+    name: "photo.png",
+    mimeType: "image/png",
+    sizeBytes: 10,
+    kind: "image" as const,
+    width: 1,
+    height: 1,
+    thumbnailPath: "",
+  };
+  setNewChatTarget(target, { attachments: [photo] });
+  await flushComposerDrafts();
+  expect(writeCacheFile.mock.lastCall?.[1]).toContain("removed:unsent");
+
+  for (const clear of environmentClears) await clear("removed");
+  await flushComposerDrafts();
+  expect(readComposerDraft("removed:unsent")).toEqual({ text: "", records: [] });
+  expect(writeCacheFile.mock.lastCall?.[1]).not.toContain("removed:unsent");
 });

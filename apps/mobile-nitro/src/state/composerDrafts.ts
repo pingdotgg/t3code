@@ -287,9 +287,14 @@ export function moveComposerDraft(from: string, to: string, newChat?: typeof New
 // A removed environment's drafts go with it, its threads' and their queued edits'.
 clearWhenEnvironmentRemoved(async (environmentId) => {
   await load();
-  for (const key of Object.keys(appAtomRegistry.get(state).drafts)) {
-    if (key.startsWith(`${environmentId}:`)) clearComposerDraft(key);
-  }
+  const current = appAtomRegistry.get(state);
+  appAtomRegistry.set(state, {
+    ...current,
+    drafts: Object.fromEntries(
+      Object.entries(current.drafts).filter(([key]) => !key.startsWith(`${environmentId}:`)),
+    ),
+  });
+  scheduleSave();
 });
 
 /** Puts a failed send's text and records back ahead of any text and records added since. */
