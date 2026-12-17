@@ -610,6 +610,19 @@ function serializeNode(node: Node, inTableCell: boolean, following: string): str
       }
       return protectVerbatim(wrapInlineCode(content));
     }
+    case "SUP":
+    case "SUB": {
+      const content = serializeChildren(element, inTableCell, following);
+      // User messages show raw HTML literally. Keep 10<sup>9</sup> distinct from 109
+      // without changing linked footnotes or other markup.
+      if (element.children.length || !/^[+−-]?\d+$/.test(content)) return content;
+      const [digits, plus, minus] =
+        element.tagName === "SUP" ? ["⁰¹²³⁴⁵⁶⁷⁸⁹", "⁺", "⁻"] : ["₀₁₂₃₄₅₆₇₈₉", "₊", "₋"];
+      return content
+        .replace("+", plus)
+        .replace(/[−-]/, minus)
+        .replace(/\d/g, (digit) => digits[Number(digit)]!);
+    }
     case "STRONG":
     case "B":
       return wrapInlineMarker(serializeChildren(element, inTableCell), "**");

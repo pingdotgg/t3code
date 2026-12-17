@@ -113,7 +113,8 @@ const indexLineBackticks = (text: string, start: number, limit: number) => {
 
 const decodeSearchText = (text: string) => {
   const base = assistantCitationsToPlainText(text);
-  if (!base.includes("[")) return { plain: base, stored: base !== text ? base : null };
+  if (!base.includes("[") || !base.includes("]("))
+    return { plain: base, stored: base !== text ? base : null };
 
   // Resolve inline links and images on raw Markdown with a delimiter stack before decoding
   // escapes, treating matched inline code spans as opaque so nested syntax strips cleanly and
