@@ -20,7 +20,7 @@ import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
 import { vi } from "vite-plus/test";
 
-import type { McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
+import { AcpMcpBridgeError, type McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
 import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
@@ -83,6 +83,7 @@ it.effect("list includes delegated threads across pages and still leaves out sub
       delegatedFrom: { environmentId: "env-1", threadId: "remote", title: "Remote" },
     };
     const subagent = { ...item("child"), parentThreadId: "root", relationshipToParent: "subagent" };
+    const listCalls: Array<Readonly<Record<string, unknown>>> = [];
     yield* Command.runWith(threadCommand, { version: "0.0.0" })([
       "list",
       "--project",
@@ -100,7 +101,20 @@ it.effect("list includes delegated threads across pages and still leaves out sub
             },
           });
         if (tool === "t3_thread_list") {
-          const all = args.excludeSubagents ? [root, delegated] : [root, subagent, delegated];
+          listCalls.push(args);
+          // Servers that predate `excludeSubagents` refuse it as an unknown argument.
+          if (args.excludeSubagents !== undefined) {
+            return Effect.fail(
+              new AcpMcpBridgeError({
+                message: "invalid params",
+                rpcError: {
+                  code: -32602,
+                  message: `Invalid parameters for tool 't3_thread_list': Unknown argument "excludeSubagents". Accepted arguments: projectId, includeSubagents, cursor, limit.`,
+                },
+              }),
+            );
+          }
+          const all = [root, subagent, delegated];
           const cursor = Number(args.cursor);
           return Effect.succeed({
             structuredContent: {
@@ -121,6 +135,18 @@ it.effect("list includes delegated threads across pages and still leaves out sub
     assert.deepStrictEqual(
       listed.map((entry) => entry.threadId),
       ["root", "delegated"],
+    );
+    assert.deepStrictEqual(
+      listCalls.map(({ cursor, excludeSubagents, includeSubagents }) => ({
+        cursor,
+        excludeSubagents,
+        includeSubagents,
+      })),
+      [
+        { cursor: 0, excludeSubagents: true, includeSubagents: undefined },
+        { cursor: 0, excludeSubagents: undefined, includeSubagents: true },
+        { cursor: 2, excludeSubagents: undefined, includeSubagents: true },
+      ],
     );
   }).pipe(
     Effect.scoped,

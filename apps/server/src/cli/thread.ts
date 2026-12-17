@@ -1056,14 +1056,28 @@ const threadListCommand = Command.make("list", {
       Effect.fn("cli.thread.list")(function* (tools) {
         const project = yield* resolveProject(tools, flags.project);
         const threads: Array<OrchestratorMcpThreadListItem> = [];
-        let cursor: number | null = 0;
-        while (cursor !== null) {
-          const page: OrchestratorMcpThreadListResult = yield* tools.call(
+        let subagentFilter: Record<string, boolean> = { excludeSubagents: true };
+        const listPage = (cursor: number) =>
+          tools.call(
             "t3_thread_list",
-            { projectId: project.id, excludeSubagents: true, limit: 100, cursor },
+            { projectId: project.id, ...subagentFilter, limit: 100, cursor },
             OrchestratorMcpThreadListResult,
           );
-          // A server older than `excludeSubagents` ignores it and still sends sub-agents.
+        let cursor: number | null = 0;
+        while (cursor !== null) {
+          const at = cursor;
+          const page: OrchestratorMcpThreadListResult = yield* listPage(at).pipe(
+            // A server older than `excludeSubagents` refuses it: list sub-agents and drop them here.
+            Effect.catchIf(
+              (error) =>
+                error._tag === "ThreadToolFailedError" &&
+                error.detail.includes('Unknown argument "excludeSubagents"'),
+              () => {
+                subagentFilter = { includeSubagents: true };
+                return listPage(at);
+              },
+            ),
+          );
           threads.push(
             ...page.threads.filter((thread) => thread.relationshipToParent !== "subagent"),
           );
