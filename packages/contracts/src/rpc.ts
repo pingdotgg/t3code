@@ -210,6 +210,7 @@ import {
   McpGatewayServerInput,
   McpGatewaySignOutInput,
   McpGatewayServers,
+  McpGatewayServersInput,
   McpServerIcons,
   McpGatewaySignInCompleteInput,
   McpGatewaySignInStartResult,
@@ -256,6 +257,8 @@ import { PullRequestReviewGuideResult } from "./pullRequestReviewGuide.ts";
 import {
   PullRequestActionInput,
   PullRequestActivity,
+  PullRequestArtifacts,
+  PullRequestArtifactsInput,
   PullRequestChangeBreakdown,
   PullRequestCommentInput,
   PullRequestCommentUpdateInput,
@@ -736,6 +739,7 @@ export const WS_METHODS = {
   pullRequestsPreview: "pullRequests.preview",
   pullRequestsChecks: "pullRequests.checks",
   pullRequestsActivity: "pullRequests.activity",
+  pullRequestsArtifacts: "pullRequests.artifacts",
   pullRequestsReviewGuide: "pullRequests.reviewGuide",
   pullRequestsGenerateReviewGuide: "pullRequests.generateReviewGuide",
   pullRequestsThreadComments: "pullRequests.threadComments",
@@ -1445,6 +1449,12 @@ const WsPullRequestsActivityRpc = Rpc.make(WS_METHODS.pullRequestsActivity, {
   error: PullRequestRpcError,
 });
 
+const WsPullRequestsArtifactsRpc = Rpc.make(WS_METHODS.pullRequestsArtifacts, {
+  payload: PullRequestArtifactsInput,
+  success: PullRequestArtifacts,
+  error: PullRequestRpcError,
+});
+
 const WsPullRequestsReviewGuideRpc = Rpc.make(WS_METHODS.pullRequestsReviewGuide, {
   payload: PullRequestRef,
   success: PullRequestReviewGuideResult,
@@ -2009,7 +2019,7 @@ const WsProviderMcpSignInCompleteRpc = Rpc.make(WS_METHODS.providerMcpSignInComp
 });
 
 const WsMcpGatewayServersRpc = Rpc.make(WS_METHODS.mcpGatewayServers, {
-  payload: Schema.Struct({}),
+  payload: McpGatewayServersInput,
   success: McpGatewayServers,
   error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
 });
@@ -2873,6 +2883,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsPullRequestsPreviewRpc,
   WsPullRequestsChecksRpc,
   WsPullRequestsActivityRpc,
+  WsPullRequestsArtifactsRpc,
   WsPullRequestsReviewGuideRpc,
   WsPullRequestsGenerateReviewGuideRpc,
   WsPullRequestsThreadCommentsRpc,

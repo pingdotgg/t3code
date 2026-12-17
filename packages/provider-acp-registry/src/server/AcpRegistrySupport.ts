@@ -48,6 +48,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
+import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 
@@ -721,11 +722,13 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
   const architecture = yield* HostProcess.Architecture;
   const hostEnvironment = yield* HostProcess.Environment;
   const executableResolver = yield* SpawnExecutableResolution;
+  const homeDirectory = yield* HostProcess.HomeDirectory;
   const resolveExecutable = Effect.fn("AcpRegistryCatalog.resolveExecutable")(function* (
     command: string,
     environment: NodeJS.ProcessEnv,
   ) {
-    return yield* Effect.promise(async () => executableResolver(command, platform, environment));
+    const expanded = expandHomePath(command, homeDirectory);
+    return yield* Effect.promise(async () => executableResolver(expanded, platform, environment));
   });
   const linuxLibc = platform === "linux" ? yield* HostProcess.LinuxLibc : undefined;
   const platformTarget = resolveAcpRegistryPlatformTarget(platform, architecture, linuxLibc);
@@ -1885,12 +1888,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         yield* fileSystem.makeDirectory(path.dirname(targetPath), { recursive: true });
         yield* fileSystem.rename(archivePath, targetPath);
       } else {
-        const tarCommand =
-          platformTarget === "windows-aarch64" &&
-          paths.platformTarget === "windows-x86_64" &&
-          kind === "zip"
-            ? cliArchiveTarCommand(platform, hostEnvironment)
-            : "tar";
+        const tarCommand = cliArchiveTarCommand(platform, hostEnvironment);
         const listArgs =
           kind === "tar_gz"
             ? ["-tzf", archivePath]

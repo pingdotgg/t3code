@@ -13,9 +13,10 @@ import type { ReferenceAutolink } from "@t3tools/client-runtime/source-control-c
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import { resolveChangeRequestMediaUrl } from "@t3tools/client-runtime/pull-request-references";
 import { expandIndentedCodeTabs } from "@t3tools/shared/markdownListIndentation";
+import { taskListMarkerOffset } from "@t3tools/shared/markdownTaskEdits";
 import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
 import { isWindowsDrivePath } from "@t3tools/shared/path";
-import { absoluteFilePathMatches, escapeFileLinkDollars } from "@t3tools/shared/markdownLinks";
+import { absoluteFilePathMatches, literalFileLinkLabel } from "@t3tools/shared/markdownLinks";
 import {
   rehypeNormalizeLocalFileLinks,
   rehypePreserveImageSourceMeta,
@@ -120,6 +121,8 @@ const isRuby = (node: Root | Element) => node.type === "element" && node.tagName
 // Where implicit cell and row closing stops, so a table inside a cell keeps its own.
 const TABLE_SCOPE = new Set(["table", "tbody", "thead", "tfoot", "tr"]);
 const TABLE_SECTIONS = new Set(["thead", "tbody", "tfoot"]);
+// A caption or column group left open closes at the next row, cell or table part, as in HTML.
+const CAPTION_AND_COLGROUP = new Set(["caption", "colgroup"]);
 const TABLE_PARTS = new Set("caption col colgroup tbody td tfoot th thead tr".split(" "));
 
 type RenderOptions = Omit<WordsRenderOptions, "frontmatter">;
@@ -150,6 +153,7 @@ function properties(source: string | undefined, inSvg: boolean): Element["proper
   for (const match of source.matchAll(ATTRIBUTE)) {
     const name = match[1]!;
     const info = find(inSvg ? svgSchema : htmlSchema, inSvg ? name : name.toLowerCase());
+    if (Object.hasOwn(result, info.property)) continue;
     const raw = match[2] ?? match[3] ?? match[4];
     if (raw === undefined) {
       result[info.property] = info.boolean || info.overloadedBoolean ? true : "";
@@ -296,11 +300,12 @@ function tokenize(
           stack.length = index;
           break;
         }
-        if (TABLE_SCOPE.has(openTag)) break;
+        if (CAPTION_AND_COLGROUP.has(openTag)) stack.length = index;
+        if (TABLE_SCOPE.has(openTag) || CAPTION_AND_COLGROUP.has(openTag)) break;
       }
     }
-    // A new table section closes the open one with its row and cell, inside the same table.
-    if (!inSvg && TABLE_SECTIONS.has(tagName)) {
+    // A new section, caption or column group closes the open section, row and cell in its table.
+    if (!inSvg && (TABLE_SECTIONS.has(tagName) || CAPTION_AND_COLGROUP.has(tagName))) {
       for (let index = stack.length - 1; index > 0; index--) {
         const openTag = (stack[index] as Element).tagName;
         if (TABLE_SECTIONS.has(openTag)) stack.length = index;
@@ -442,46 +447,29 @@ function hasRawHeading(source: string, options: RenderOptions): boolean {
  * HTML escaped, and a range claimed more often than that is trusted for none of its claimants.
  */
 function parse(markdown: string, options: RenderOptions): Root {
-  const original = parseSource(markdown, options);
-  if (!options.math) return original;
-  const escaped = escapeFileLinkDollars(markdown, (links) => mathRanges(original, links));
-  return escaped ? parseSource(markdown, options, escaped) : original;
-}
-
-function parseSource(
-  markdown: string,
-  options: RenderOptions,
-  escaped?: ReturnType<typeof escapeFileLinkDollars>,
-) {
-  const source = escaped ? escaped.source : markdown;
-  const utf16 = utf16Offsets(source);
-  const offsetOf = escaped ? (byte: number) => escaped.toOriginal(utf16(byte)) : utf16;
+  const offsetOf = utf16Offsets(markdown);
   const render = (escapeHtml?: true) =>
     tokenize(
       decoder.decode(
-        renderToHtml(
-          source,
-          {
-            ...options,
-            ...(escapeHtml ? { escapeHtml } : {}),
-            sourcePositions: true,
-          },
-          markdown,
-        ),
+        renderToHtml(markdown, {
+          ...options,
+          ...(escapeHtml ? { escapeHtml } : {}),
+          sourcePositions: true,
+        }),
       ),
       offsetOf,
     );
   const { root, positioned, hardBreaks } = render();
   // Only alert detection asks which breaks are Markdown's, so skip the probe render without a marker.
-  if (hardBreaks.length > 0 && source.includes("[!")) {
-    if (options.escapeHtml || options.skipHtml || !source.includes("<br />")) {
+  if (hardBreaks.length > 0 && markdown.includes("[!")) {
+    if (options.escapeHtml || options.skipHtml || !markdown.includes("<br />")) {
       for (const { element } of hardBreaks) markdownHardBreaks.add(element);
     } else {
       const rawBreakTag = `<br data-t3-raw-br-${Math.random().toString(36).slice(2)} />`;
       const probed = tokenize(
         decoder.decode(
           renderToHtml(
-            source.replaceAll("<br />", rawBreakTag),
+            markdown.replaceAll("<br />", rawBreakTag),
             { ...options, sourcePositions: true },
             markdown,
           ),
@@ -494,9 +482,23 @@ function parseSource(
       }
     }
   }
-  if (options.escapeHtml || options.skipHtml || !/data-sourcepos/i.test(markdown)) return root;
+  if (!options.escapeHtml && !options.skipHtml && /data-sourcepos/i.test(markdown)) {
+    verifyPositions(positioned, render(true).positioned);
+  }
+  if (options.math && markdown.includes("$")) {
+    for (const node of positioned) {
+      if (node.tagName !== "a" || !node.position || typeof node.properties.href !== "string")
+        continue;
+      const value = literalFileLinkLabel(markdown, node.properties.href, node.children);
+      if (value !== null) node.children = [{ type: "text", value }];
+    }
+  }
+  return root;
+}
+
+function verifyPositions(positioned: Element[], escaped: Element[]) {
   const generated = new Map<string, number>();
-  for (const node of render(true).positioned) {
+  for (const node of escaped) {
     const key = positionKey(node);
     generated.set(key, (generated.get(key) ?? 0) + 1);
   }
@@ -509,7 +511,6 @@ function parseSource(
     const key = positionKey(node);
     if (claimed.get(key)! > (generated.get(key) ?? 0)) delete node.position;
   }
-  return root;
 }
 
 /** The stack index of the `<p>` an HTML parser would close, or -1 when none is in scope. */
@@ -990,6 +991,15 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
         props.className = ["task-list-item"];
         const { checked } = checkbox.properties;
         checkbox.properties = { type: "checkbox", checked, disabled: true };
+        // Only the generated checkbox owns the marker, not raw HTML inputs in the same item.
+        const start = child.position?.start.offset;
+        const marker = start === undefined ? null : taskListMarkerOffset(walk.source, start);
+        if (marker !== null) {
+          checkbox.position = {
+            start: { line: 1, column: marker + 1, offset: marker },
+            end: { line: 1, column: marker + 4, offset: marker + 3 },
+          };
+        }
         if (node.type === "element") node.properties.className = ["contains-task-list"];
       }
       if (child.position) breakLines(child, walk.options.breaks);
@@ -1712,15 +1722,10 @@ export function markdownTree(
 /** The formulas Words reads in `text`, as source offsets, for editors that keep math as source. */
 export function markdownMathRanges(text: string): Array<{ start: number; end: number }> {
   if (!/[$\\]|(?:`{3,}|~{3,})[ \t]*math\b/.test(text)) return [];
-  return mathRanges(parse(text, { math: true, texDelimiters: true }));
-}
-
-function mathRanges(tree: Root, linkStarts?: Set<number>) {
   const ranges: Array<{ start: number; end: number }> = [];
   const visit = (node: Root | Element) => {
     for (const child of node.children) {
       if (child.type !== "element") continue;
-      if (child.tagName === "a" && child.position) linkStarts?.add(child.position.start.offset!);
       if (child.tagName === "svg") {
         if (child.position) {
           ranges.push({ start: child.position.start.offset!, end: child.position.end.offset! });
@@ -1730,7 +1735,7 @@ function mathRanges(tree: Root, linkStarts?: Set<number>) {
       visit(child);
     }
   };
-  visit(tree);
+  visit(parse(text, { math: true, texDelimiters: true }));
   return ranges;
 }
 

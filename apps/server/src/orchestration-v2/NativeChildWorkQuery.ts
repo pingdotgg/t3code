@@ -1,3 +1,4 @@
+import { loadProviderModule } from "@t3tools/provider-core/server/lazyAdapter";
 import {
   isProviderNativeSubagentThread,
   OrchestrationV2GetNativeChildWorkError,
@@ -11,7 +12,6 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
 import * as ServerConfig from "../config.ts";
-import { readAntigravityChildWork } from "../provider/acp/AntigravityChildWork.ts";
 import { resolveAntigravityInstanceDirectories } from "../provider/antigravityAuthSupport.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 
@@ -97,6 +97,9 @@ const make = Effect.gen(function* () {
         stateDir,
         subagent.providerInstanceId,
       ).pipe(Effect.provideService(Digest.Digest, digest), Effect.provideService(Path.Path, path));
+      const { readAntigravityChildWork } = yield* loadProviderModule(
+        () => import("../provider/acp/AntigravityChildWork.ts"),
+      );
       const children = yield* readAntigravityChildWork({
         profileDirectory: directories.profile,
         rootSessionId,
