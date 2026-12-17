@@ -13,6 +13,7 @@ import {
   canonicalJsonDigest,
   type ChatAttachment,
   CommandId,
+  isCompactionCommandMessage,
   isDelegatedAppThread,
   isListedThreadLineage,
   isOrchestrationV2WorkActive,
@@ -1054,11 +1055,18 @@ const make = Effect.gen(function* () {
     }
 
     // Turn start would fail on its own after the send reported success; a replay keeps its answer.
-    // A live steer and a receipt replay without a target turn need no workspace.
+    // A live steer, a receipt replay without a target turn, and a compaction need no workspace.
     // mode: 'steer_or_start' never mutates the workspace before the locked orchestrator decision;
     // when an idle start commits, ProviderTurnStartService restores a missing managed worktree.
     const shouldRestoreWorktree =
-      !isSteerOrStart && !missingSteeringTarget && dispatchMode.type !== "steer_active";
+      !isSteerOrStart &&
+      !missingSteeringTarget &&
+      dispatchMode.type !== "steer_active" &&
+      !isCompactionCommandMessage({
+        role: "user",
+        text: input.text,
+        attachments: input.attachments,
+      });
     if (shouldRestoreWorktree) {
       yield* worktreeRestore
         .restore(target.thread)
