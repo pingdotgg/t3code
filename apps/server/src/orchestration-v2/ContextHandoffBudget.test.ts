@@ -1,7 +1,10 @@
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { assert, describe, it } from "@effect/vitest";
 import {
+  type ChatAttachment,
+  ChatAttachmentId,
   ContextHandoffId,
+  MessageId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -209,6 +212,65 @@ describe("handoff budget", () => {
     assert.include(selected.messages, instruction);
     assert.include(selected.messages, resume);
     assert.isAtMost(historyCost(selected.messages, selected.context), budget);
+  });
+
+  it("reserves the latest user slot for an instruction before a bare /compact", () => {
+    const budget = 64_000;
+    const instruction = message(
+      "u2",
+      "user",
+      "Keep the public API unchanged.\n" + "x".repeat(1_000),
+    );
+    const compact: OrchestrationV2HistoricalMessage = {
+      ...message("u203", "user", "/compact"),
+      compactionCommand: true,
+    };
+    const candidates = [
+      message("u1", "user", "Review the export"),
+      instruction,
+      ...Array.from({ length: 200 }, (_, i) => message(`a${i + 3}`, "assistant", "x".repeat(400))),
+      compact,
+    ];
+    const selected = selectHistory({ messages: candidates, coverage: "runs 1-203", budget });
+    assert.isAbove(selected.omittedItems, 0);
+    assert.include(selected.messages, instruction);
+    assert.isAtMost(historyCost(selected.messages, selected.context), budget);
+  });
+
+  it("classifies /compact before history drops its attachments", () => {
+    const compact = (attachments: ReadonlyArray<ChatAttachment>) =>
+      historicalMessage({
+        id: TurnItemId.make("u203"),
+        threadId,
+        runId: RunId.make("run:source"),
+        nodeId: null,
+        providerThreadId: providerThread.id,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 203,
+        status: "completed",
+        title: null,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+        type: "user_message",
+        createdBy: "user",
+        creationSource: "web",
+        messageId: MessageId.make("m203"),
+        inputIntent: "turn_start",
+        text: "/compact",
+        attachments,
+      })!;
+    const image: ChatAttachment = {
+      type: "image",
+      id: ChatAttachmentId.make("image-1"),
+      name: "screen.png",
+      mimeType: "image/png",
+      sizeBytes: 10,
+    };
+    assert.isTrue(compact([]).compactionCommand);
+    assert.isFalse(compact([image]).compactionCommand);
   });
   it("points history recovery at the omitted items instead of a read from the thread's start", () => {
     const omitted = message("item:omitted", "assistant", "o".repeat(4_000));
@@ -515,6 +577,56 @@ describe("handoff delivery", () => {
       );
       assert.deepEqual(durable.delivery?.omittedItemIds, [omittedBeforeDelivery, oversized.itemId]);
       assert.deepEqual(decodeHandoff(durable).delivery, durable.delivery);
+    }),
+  );
+
+  const deliveredIds = (history: ReadonlyArray<OrchestrationV2HistoricalMessage>) =>
+    Effect.gen(function* () {
+      let delivered: ReadonlyArray<string> = [];
+      yield* deliverContextHandoffs({
+        handoffs: [{ ...handoff, history: { ...handoff.history!, messages: history } }],
+        providerThread,
+        budget: 49_142,
+        alreadyDeliveredItemIds: new Set(),
+        inject: (value) =>
+          Effect.sync(() => {
+            delivered = value.messages.map((item) => item.itemId);
+            return true;
+          }),
+        persist: () => Effect.void,
+      });
+      return delivered;
+    });
+  const correction = message(
+    "item:correction",
+    "user",
+    "Keep the public API unchanged.\n" + "x".repeat(1_000),
+  );
+  const assistants = (count: number, size: number) =>
+    Array.from({ length: count }, (_, i) => message(`item:a${i}`, "assistant", "x".repeat(size)));
+
+  it.effect("delivers the instruction before a bare /compact when delivery trims history", () =>
+    Effect.gen(function* () {
+      const delivered = yield* deliveredIds([
+        message("item:request", "user", "Review the export"),
+        correction,
+        ...assistants(200, 400),
+        { ...message("item:compact", "user", "/compact"), compactionCommand: true },
+      ]);
+      assert.include(delivered, correction.itemId);
+    }),
+  );
+
+  it.effect("keeps an unclassified stored /compact as an instruction at delivery", () =>
+    Effect.gen(function* () {
+      const compact = message("item:compact", "user", "/compact");
+      const delivered = yield* deliveredIds([
+        message("item:request", "user", "Review the export"),
+        correction,
+        compact,
+        ...assistants(100, 500),
+      ]);
+      assert.include(delivered, compact.itemId);
     }),
   );
 
