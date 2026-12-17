@@ -2385,6 +2385,28 @@ describe("deleted thread worktrees", () => {
       }).pipe(Effect.provide(cleanupTestLayer)),
   );
 
+  it.effect("inspects a dirty worktree shared by deleted threads once per sweep", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const fixture = yield* cleanupFixture();
+      const owner = parent(fixture.worktree);
+      fixture.setThreads([]);
+      fixture.setDeletedThreads([owner, subagent(owner, { deletedAt: at(-DAY_MS) })]);
+      yield* fixture.fs.writeFileString(`${fixture.worktree}/tracked.txt`, "uncommitted\n");
+
+      const report = yield* fixture.service.runNow;
+      expect(fixture.statusCommands()).toBe(1);
+      expect(report.entries.filter((entry) => entry.path === fixture.worktree)).toMatchObject([
+        { outcome: "kept", reason: "Has uncommitted changes (1 file)" },
+        { outcome: "kept", reason: "Has uncommitted changes (1 file)" },
+      ]);
+
+      yield* fixture.command(fixture.worktree, ["restore", "tracked.txt"]);
+      yield* fixture.service.runNow;
+      expect(yield* fixture.fs.exists(fixture.worktree)).toBe(false);
+    }).pipe(Effect.provide(cleanupTestLayer)),
+  );
+
   // Releases one stopped-session event after the startup sweep and returns the snapshot reads it caused.
   const stopSessionAfterStartupSweep = (
     fixture: Effect.Success<ReturnType<typeof cleanupFixture>>,
