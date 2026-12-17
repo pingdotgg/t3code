@@ -460,6 +460,7 @@ describe("DocumentText", () => {
               "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>North</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>12</w:t></w:r></w:p><w:p><w:r><w:t>34</w:t></w:r></w:p></w:tc></w:tr></w:tbl>" +
               "<w:p><w:r><w:t>Fee </w:t></w:r><w:del><w:r><w:delText>$500</w:delText></w:r></w:del><w:ins><w:r><w:t>$700</w:t></w:r></w:ins></w:p>" +
               "<w:p><w:r><w:drawing><wps:wsp><wps:txbx><w:txbxContent><w:p><w:r><w:t>Callout box</w:t></w:r></w:p></w:txbxContent></wps:txbx></wps:wsp></w:drawing></w:r></w:p>" +
+              "<w:p><w:r><w:t>Before </w:t><w:drawing><wps:wsp><wps:txbx><w:txbxContent><w:tbl><w:tr><w:tc><w:p><w:r><w:t>Item</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Q1</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:txbxContent></wps:txbx></wps:wsp></w:drawing></w:r></w:p>" +
               "<w:p><w:r><w:t>Open</w:t>" +
               picture('<wp:docPr name="Picture" descr="T3 &amp; Co"/>') +
               picture('<wp:docPr descr="./icon.png"/>') +
@@ -496,6 +497,7 @@ describe("DocumentText", () => {
             "North\t12 34",
             "Fee $700",
             "Callout box",
+            "Before \nItem\tQ1",
             "Open T3 & Co first.\n\nLogo",
             "Yield 1/2; scale by (a+b)/(2c)\nAdd 2 1/2 cups\n(1/2)/3; stack (n, k)\n1/x y vs 1/xy\n12",
             "2 sqrt(1/2)",
@@ -696,6 +698,7 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v3.txt", "23 1/2");
             NodeFS.writeFileSync(path + "-v4.txt", "103 vs 103");
             NodeFS.writeFileSync(path + "-v5.txt", "log216 = 4; 10-3");
+            NodeFS.writeFileSync(path + "-v6.txt", "Before ItemQ1");
           }
           if (item.ext === "odt") {
             NodeFS.writeFileSync(path + ".txt", "103 L vs 103 L");
@@ -724,10 +727,10 @@ describe("DocumentText", () => {
           const sidecar =
             item.ext === "epub"
               ? path + "-v5.txt"
-              : item.ext === "docx"
-                ? path + "-v6.txt"
-                : item.ext === "odt"
-                  ? path + "-v4.txt"
+              : item.ext === "odt"
+                ? path + "-v4.txt"
+                : item.ext === "docx"
+                  ? path + "-v7.txt"
                   : extractedTextPath(path);
           expect(yield* documents.ensure(path)).toBe(sidecar);
           expect(NodeFS.readFileSync(sidecar, "utf8")).toBe(extracted);
