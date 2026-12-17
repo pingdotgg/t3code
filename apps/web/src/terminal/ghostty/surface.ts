@@ -623,7 +623,11 @@ export class GhosttyTerminalSurface {
   private snapshot: GhosttySnapshot | null = null;
   // Scrollback search reads the entire terminal. Selection and scrolling do
   // not change screen coordinates, but output and reflow do.
-  private findCache: { query: string; matches: readonly TerminalFindMatch[] } | null = null;
+  private findCache: {
+    query: string;
+    matches: readonly TerminalFindMatch[];
+    source: { text: string; start: { x: number; y: number } } | null;
+  } | null = null;
   private frame = 0;
   private synchronizedRenderTimer: number | null = null;
   private cursorTimer: number | null = null;
@@ -1166,27 +1170,33 @@ export class GhosttyTerminalSurface {
   /** Matches in the scrollback and screen, top to bottom. A match does not span a soft wrap. */
   findMatches(query: string): readonly TerminalFindMatch[] {
     if (this.findCache?.query === query) return this.findCache.matches;
+    let source = this.findCache?.source;
     this.findCache = null;
     if (query.length === 0) return [];
-    const previous = this.core.selectionRange();
-    const all = this.core.selectAll();
-    const text = all ? this.core.selectionText({ unwrap: false }) : "";
-    if (previous) {
-      this.core.setSelection({ ...previous.start, tag: 2 }, { ...previous.end, tag: 2 });
-    } else {
-      this.core.clearSelection();
+    if (!source) {
+      const previous = this.core.selectionRange();
+      const all = this.core.selectAll();
+      const text = all ? this.core.selectionText({ unwrap: false }) : "";
+      if (previous) {
+        this.core.setSelection({ ...previous.start, tag: 2 }, { ...previous.end, tag: 2 });
+      } else {
+        this.core.clearSelection();
+      }
+      if (!all) return [];
+      source = { text, start: all.start };
     }
-    if (!all) return [];
+    const { text, start } = source;
     const matches: TerminalFindMatch[] = [];
     text.split(/\r?\n/).forEach((line, offset) => {
       // Ghostty's select-all starts after the first row's leading blanks; reveal reads the whole row.
-      const row = offset === 0 ? " ".repeat(all.start.x) + line : line;
+      const row = offset === 0 ? " ".repeat(start.x) + line : line;
       const count = countThreadSearchOccurrences(row, query);
       for (let index = 0; index < count; index += 1) {
-        matches.push({ row: all.start.y + offset, index });
+        matches.push({ row: start.y + offset, index });
       }
     });
-    this.findCache = { query, matches };
+    // Bound retained scrollback while typing; reflow and output already invalidate the cache.
+    this.findCache = { query, matches, source: text.length <= 1_048_576 ? source : null };
     return matches;
   }
 
