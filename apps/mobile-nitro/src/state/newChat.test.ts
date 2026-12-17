@@ -21,6 +21,9 @@ vi.mock("./preferences.ts", () => ({
 }));
 vi.mock("./server.ts", () => ({ serverEnvironment: { configValueAtom: () => Atom.make(null) } }));
 vi.mock("./threadOutbox.ts", () => ({ enqueueNewChat }));
+vi.mock("./threadList.ts", () => ({
+  workspaceConnections: { environmentsAtom: Atom.make([]) },
+}));
 vi.mock("./threads.ts", () => ({
   composerSettingsAtom: () =>
     Atom.make({ modelSelection: { instanceId: "codex", model: "gpt-5" } }),

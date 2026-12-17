@@ -30,6 +30,7 @@ import { appAtomRegistry } from "./registry.ts";
 import { serverEnvironment } from "./server.ts";
 import { takeReviewComments } from "./reviewComments.ts";
 import { enqueueNewChat } from "./threadOutbox.ts";
+import { workspaceConnections } from "./threadList.ts";
 import { composerSettingsAtom, environmentProjects } from "./threads.ts";
 
 /**
@@ -96,8 +97,16 @@ export function newChatSent(threadId: ThreadId): Promise<void> {
 /** Opens a draft: reuses the last project when `useLastProjectForNewThreads` is enabled. */
 export function beginNewChat(): void {
   const preferences = readPreferences();
+  // The Chats list's machine filter, as the list reads it: a removed or disabled host's reads as all.
+  const filterId = preferences.threadListFilters.environmentId;
+  const listEnvironmentId =
+    appAtomRegistry
+      .get(workspaceConnections.environmentsAtom)
+      .find((environment) => environment.environmentId === filterId && environment.isEnabled)
+      ?.environmentId ?? null;
+  const onListMachine = { environmentId: listEnvironmentId, projectId: null };
   if (!preferences.useLastProjectForNewThreads) {
-    appAtomRegistry.set(newChatDraftAtom, freshDraft());
+    appAtomRegistry.set(newChatDraftAtom, { ...freshDraft(), ...onListMachine });
     return;
   }
   const previous = appAtomRegistry.get(newChatDraftAtom);
@@ -113,7 +122,9 @@ export function beginNewChat(): void {
         : undefined;
   appAtomRegistry.set(newChatDraftAtom, {
     ...freshDraft(),
-    ...(seed === undefined ? {} : seed),
+    ...(listEnvironmentId !== null && seed?.environmentId !== listEnvironmentId
+      ? onListMachine
+      : (seed ?? {})),
   });
 }
 
