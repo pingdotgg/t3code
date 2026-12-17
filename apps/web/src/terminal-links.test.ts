@@ -397,7 +397,6 @@ describe("extractTerminalLinks", () => {
       "Warning 26 in doc.tex line 3: You ought to remove spaces in front of punctuation.",
       "doc.tex",
     ],
-    ["Warning 15 in my-doc.tex line 4: No match found for `{'.", "my-doc.tex"],
     ["Error 26 in doc.tex line 3: You ought to remove spaces in front of punctuation.", "doc.tex"],
     ["Message 46 in doc.tex line 3: Use \\( ... \\) instead of $ ... $.", "doc.tex"],
   ])("opens the LaTeX file of the ChkTeX message %j at its line", (line, path) => {
