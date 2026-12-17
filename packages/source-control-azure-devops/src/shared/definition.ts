@@ -1,5 +1,12 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import {
+  makeProviderSettingsSchema,
+  SettingsSecretValue,
+  SourceControlProviderKind,
+  TrimmedString,
+} from "@t3tools/contracts";
 import { canonicalRepositoryPath } from "@t3tools/shared/git";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import {
   buildCommitUrl,
   changeRequestUrlBelow,
@@ -20,6 +27,10 @@ const WORK_ITEM_PATH = /^\/([^/]+\/[^/]+)\/_workitems\/edit\/(\d+)(?:\/|$)/u;
 // A legacy organization is its hostname: https://{organization}.visualstudio.com/{project}/...
 const LEGACY_WORK_ITEM_PATH = /^\/([^/]+)\/_workitems\/edit\/(\d+)(?:\/|$)/u;
 const CHECKOUT_COMMAND = /^az\s+repos\s+pr\s+checkout\s+(.+)$/i;
+const SERVER_REMOTE = /\/_git\/[^/]+\/?$/u;
+// A server that takes SSH on `ssh.{host}` or `ssh-{host}` names its repositories on `{host}`,
+// as Azure does with `ssh.dev.azure.com`.
+const SERVER_REPOSITORY_KEY = /^(?:ssh[.-])?([^/]+\/(?:[^/]+\/)*_git\/[^/]+)$/u;
 
 // `ssh.dev.azure.com` is the default SSH clone host (git@ssh.dev.azure.com:v3/org/project/repo),
 // so any `*.dev.azure.com` subdomain is Azure. Legacy hosts stay under `.visualstudio.com`,
@@ -43,7 +54,9 @@ function repositoryKeyFromRemote(key: string): string | null {
     /^(ssh\.dev\.azure\.com|vs-ssh\.visualstudio\.com)\/v3\/([^/]+)\/([^/]+)\/([^/]+)$/u.exec(key);
   if (match === null) {
     // Azure takes a name as written, so its keys keep the `.git` other hosts drop.
-    return isAzureHostname(key.split("/", 1)[0]!) ? key : null;
+    return isAzureHostname(key.split("/", 1)[0]!)
+      ? key
+      : (SERVER_REPOSITORY_KEY.exec(key)?.[1] ?? null);
   }
   const [, host, organization, project, repository] = match;
   return host === "ssh.dev.azure.com"
@@ -85,6 +98,44 @@ function checkoutCommandId(args: string): string | null {
 }
 
 const KIND = SourceControlProviderKind.make("azure-devops");
+
+const text = (fallback: string, annotations: Schema.Annotations.Key<string>) =>
+  TrimmedString.pipe(
+    Schema.withDecodingDefault(Effect.succeed(fallback)),
+    Schema.annotateKey(annotations),
+  );
+
+/** A server reached over REST with an access token, where `az` cannot sign in. */
+export const settings = makeProviderSettingsSchema(
+  {
+    url: text("", {
+      title: "Server URL",
+      description:
+        "Web address of an Azure DevOps Server. Its repositories are read with the access token instead of `az`.",
+      providerSettingsForm: { placeholder: "https://ado.example.com/tfs" },
+    }),
+    apiUrl: text("", {
+      title: "API URL",
+      description: "Only when the server takes access tokens on another address.",
+      providerSettingsForm: { placeholder: "https://pat-ado.example.com/tfs" },
+    }),
+    accessToken: SettingsSecretValue.pipe(
+      Schema.withDecodingDefault(Effect.succeed("")),
+      Schema.annotateKey({
+        title: "Access token",
+        description: "A personal access token that can read and write code and pull requests.",
+        providerSettingsForm: { control: "password" },
+      }),
+    ),
+    apiVersion: text("7.1", {
+      title: "API version",
+      description: "Azure DevOps Server 2020 takes 6.0.",
+      providerSettingsForm: { placeholder: "7.1" },
+    }),
+  },
+  { order: ["url", "apiUrl", "accessToken", "apiVersion"] },
+);
+export type AzureDevOpsSettings = typeof settings.Type;
 
 export const definition = defineSourceControl({
   kind: KIND,
@@ -167,10 +218,12 @@ export const definition = defineSourceControl({
     }
   },
   checkoutChangeRequestHost: () => null,
-  recognizeRemote: ({ host, hostname }) =>
+  recognizeRemote: ({ remoteUrl, host, hostname }) =>
     isAzureHostname(hostname)
       ? { kind: KIND, name: "Azure DevOps", baseUrl: `https://${host}` }
-      : null,
+      : SERVER_REMOTE.test(remoteUrl)
+        ? { kind: KIND, name: "Azure DevOps Server", baseUrl: `https://${host}` }
+        : null,
   /**
    * `az repos pr list --repository` takes a name; organisation and project come from checkout.
    * Decode the remote URL's name segment: `az` treats escapes literally and returns 404.
@@ -213,4 +266,5 @@ export const definition = defineSourceControl({
     );
   },
   canReadChangeRequestOnHost: () => false,
+  settings,
 });

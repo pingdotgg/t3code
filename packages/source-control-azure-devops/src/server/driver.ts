@@ -3,21 +3,17 @@ import {
   withOwnServices,
 } from "@t3tools/source-control-core/server/driver";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 
 import { definition } from "../shared/definition.ts";
 
-import * as AzureDevOpsCli from "./AzureDevOpsCli.ts";
-import * as AzureDevOpsPullRequestCli from "./AzureDevOpsPullRequestCli.ts";
 import * as AzureDevOpsIssueTracker from "./AzureDevOpsIssueTracker.ts";
 import * as AzureDevOpsPullRequestProvider from "./AzureDevOpsPullRequestProvider.ts";
+import * as AzureDevOpsServer from "./AzureDevOpsServer.ts";
 import * as AzureDevOpsSourceControlProvider from "./AzureDevOpsSourceControlProvider.ts";
-
-const services = AzureDevOpsPullRequestCli.layer.pipe(Layer.provideMerge(AzureDevOpsCli.layer));
 
 const makeInstance = Effect.all({
   sourceControl: AzureDevOpsSourceControlProvider.make,
-  discovery: Effect.succeed(AzureDevOpsSourceControlProvider.discovery),
+  discovery: AzureDevOpsSourceControlProvider.makeDiscovery,
   pullRequests: AzureDevOpsPullRequestProvider.make,
   issues: AzureDevOpsIssueTracker.make,
 });
@@ -25,5 +21,5 @@ const makeInstance = Effect.all({
 export const driver = defineSourceControlDriver({
   kind: definition.kind,
   definition,
-  make: withOwnServices(makeInstance, services),
+  make: withOwnServices(makeInstance, AzureDevOpsServer.layer),
 });

@@ -126,14 +126,14 @@ const BLOB_ID = /^[0-9a-f]{40}$/i;
 /** Review history is unpaged and independent of diff size. */
 const REVIEW_HISTORY_MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
 
-const POLICY_EVALUATIONS_PER_PAGE = 100;
-const MAX_POLICY_EVALUATIONS = 1000;
+export const POLICY_EVALUATIONS_PER_PAGE = 100;
+export const MAX_POLICY_EVALUATIONS = 1000;
 
 /** Azure's iteration-change page limit. */
-const CHANGE_ENTRIES_PER_PAGE = 2000;
+export const CHANGE_ENTRIES_PER_PAGE = 2000;
 
 /** Count raw entries, including folders and malformed rows. */
-const MAX_CHANGE_ENTRIES = 10_000;
+export const MAX_CHANGE_ENTRIES = 10_000;
 
 export interface AzureDevOpsIterationChanges {
   readonly changes: ReadonlyArray<AzureDevOpsChangeEntry>;
