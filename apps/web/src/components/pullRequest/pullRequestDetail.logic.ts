@@ -1030,12 +1030,15 @@ function bounded(value: string): string {
   const trimmed = value.trim();
   if (trimmed.length <= FINDING_BODY_MAX_LENGTH) return trimmed;
   // Cut on a whole grapheme, so a flag or joined emoji at the cut is not left in half.
-  const characters = Array.from(trimmed);
-  let end = 0;
-  for (let units = 0; end < characters.length; end++) {
-    units += characters[end]!.length;
+  // The cut needs its first excluded code point to avoid splitting a grapheme, not the rest of the body.
+  const characters: string[] = [];
+  let units = 0;
+  for (const character of trimmed) {
+    characters.push(character);
+    units += character.length;
     if (units > FINDING_BODY_MAX_LENGTH - 3) break;
   }
+  let end = characters.length - 1;
   end = graphemeCutIndex(characters, end);
   return `${trimCutPrefix(characters.slice(0, end).join(""), characters[end] ?? "")}...`;
 }
