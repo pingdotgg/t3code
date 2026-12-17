@@ -30,12 +30,13 @@ restarts never depend on npm cache eviction or a moving tag.
    `sqlite3` session) can have the database open, and copying over files it holds corrupts the
    restore. Copy in place under SQLite's exclusive lock. SQLite grants it only when no other
    connection holds state for the database, and a connection that opens or first reads later
-   waits. If a process keeps the database open, restore into a new file and rename it into
-   place, so that process keeps the old files. Copy in place without the lock only when nothing
-   shows another process: SQLite cannot lock the file at all (a full disk, not a database), or
-   on Windows, where the lock is untested. Keep that snapshot through
-   service restarts in case the old version cannot open the restore. Mark it `.retained` only
-   after recording the outcome.
+   waits. That needs a copy into the same file: macOS `cp -c` replaces the file, so there a
+   connection opened earlier keeps the old one. If a process keeps the database open, restore
+   into a new file and rename it into place, so that process keeps the old files. Copy in place
+   without the lock only when nothing shows another process: SQLite cannot lock the file at all
+   (a full disk, not a database), or on Windows, where the lock is untested. Keep that snapshot
+   through service restarts in case the old version cannot open the restore. Mark it `.retained`
+   only after recording the outcome.
    The next valid update request reclaims it even if a reinstall cleared the update record.
 
 ## Client acknowledgement
