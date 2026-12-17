@@ -3575,5 +3575,52 @@ it.layer(
         ),
       ),
     );
+
+    it.effect("drops stale gateway models after switching back to first-party Anthropic", () =>
+      Effect.gen(function* () {
+        const before = yield* checkClaudeProviderStatus(
+          defaultClaudeSettings,
+          claudeCapabilities({
+            models: [
+              { value: "sonnet", displayName: "Sonnet", description: "" },
+              { value: "gateway/kimi-3", displayName: "Kimi 3", description: "" },
+            ],
+          }),
+          { ANTHROPIC_BASE_URL: "https://gateway.example" },
+        );
+        const after = yield* checkClaudeProviderStatus(
+          defaultClaudeSettings,
+          claudeCapabilities({
+            models: [{ value: "sonnet", displayName: "Sonnet", description: "" }],
+          }),
+          { ANTHROPIC_BASE_URL: "" },
+        );
+        const instanceId = ProviderInstanceId.make("claudeAgent");
+        const driver = ProviderDriverKind.make("claudeAgent");
+        const merged = ProviderRegistry.mergeProviderSnapshot(
+          { ...before, instanceId, driver },
+          { ...after, instanceId, driver },
+        );
+
+        assert.include(
+          before.models.map((model) => model.slug),
+          "gateway/kimi-3",
+        );
+        assert.deepStrictEqual(
+          merged.models
+            .filter((model) => model.slug.startsWith("gateway/"))
+            .map((model) => model.slug),
+          [],
+        );
+      }).pipe(
+        Effect.provide(
+          layerMockSpawner((args) => {
+            const joined = args.join(" ");
+            if (joined === "--version") return { stdout: "2.1.332\n", stderr: "", code: 0 };
+            throw new Error(`Unexpected args: ${joined}`);
+          }),
+        ),
+      ),
+    );
   });
 });
