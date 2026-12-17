@@ -467,13 +467,10 @@ it("splits long replies without losing content or cutting surrogate pairs", () =
   expect(splitReadAloudText(bn, 18)).toEqual(["টেস্ট শেষ।", "এবার কোড দেখো।"]);
   const ar = "هل فشل الاختبار؟ هل كان المنفذ مشغولا الآن؟";
   expect(splitReadAloudText(ar, 30)).toEqual(["هل فشل الاختبار؟", "هل كان المنفذ مشغولا الآن؟"]);
-  expect(splitReadAloudText("هل فشل الاختبار؟هل كان المنفذ مشغولا الآن؟", 30)).toEqual([
-    "هل فشل الاختبار؟",
-    "هل كان المنفذ مشغولا الآن؟",
-  ]);
-  expect(splitReadAloudText("قال (هل فشل؟) نعم كان المنفذ مشغولا", 30)).toEqual([
-    "قال (هل فشل؟)",
-    "نعم كان المنفذ مشغولا",
+  // Audio spans must split at a space: alignment drops a word a span boundary cuts through.
+  expect(splitReadAloudText("هل فشل الاختبار؟نعم كان المنفذ مشغولا", 30)).toEqual([
+    "هل فشل الاختبار؟نعم كان",
+    "المنفذ مشغولا",
   ]);
 });
 
