@@ -11,12 +11,15 @@ import {
   type BotWatchdogSnapshot,
   type WorkItemSummary,
 } from "@t3tools/contracts";
+import { useRef, useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
-import { BotMemoryInstructionsPanel } from "./BotMemoryInstructionsPanel";
-import { BotMissionPanel } from "./BotMissionPanel";
+import { BotMemoryInstructionsPanel, type BotMemoryTab } from "./BotMemoryInstructionsPanel";
+import { BotMissionFallbackPopover, type BotMissionDetailsView } from "./BotMissionDetailsCard";
+import { BotMissionPanel, type BotMissionPanelTab } from "./BotMissionPanel";
+import { BotRouterHeaderAddon, BotRouterHeaderTrailing } from "./BotRouterHeader";
 import { useBotInboxActions } from "./useBotInboxActions";
 import "../../index.css";
 
@@ -639,4 +642,94 @@ it("keeps triage details expandable for read-only viewers and defers fleet queri
   expect(screen.container.textContent).not.toContain("Ignore");
   await userEvent.click(page.getByRole("menuitem", { name: "Details" }));
   await expect.element(page.getByText("src/invoice.ts")).toBeVisible();
+});
+
+function FallbackPopoverHarness() {
+  const headerRef = useRef<HTMLDivElement | null>(null);
+  const [open, setOpen] = useState(false);
+  const [view, setView] = useState<BotMissionDetailsView>("mission");
+  const [missionTab, setMissionTab] = useState<BotMissionPanelTab>("queue");
+  const [memoryTab, setMemoryTab] = useState<BotMemoryTab>("memory");
+  const inbox = useBotInboxActions({
+    environmentId: ENV,
+    overview: state.overview,
+    onRefresh: () => state.refreshOverview(),
+  });
+  return (
+    <div>
+      <div ref={headerRef} className="flex items-center justify-between gap-2 p-2">
+        <BotRouterHeaderAddon
+          pendingCount={inbox.buckets.needsYou.length}
+          runningCount={0}
+          supervisedCount={0}
+          environmentSelector={null}
+          onOpenMissionPanel={(tab) => {
+            setView("mission");
+            setMissionTab(tab);
+            setOpen(true);
+          }}
+        />
+        <BotRouterHeaderTrailing
+          memoryActive={open && view === "memory"}
+          onOpenMemory={() => {
+            if (open && view === "memory") {
+              setOpen(false);
+              return;
+            }
+            setView("memory");
+            setOpen(true);
+          }}
+        />
+      </div>
+      <BotMissionFallbackPopover
+        environmentId={ENV}
+        anchor={headerRef}
+        open={open}
+        onOpenChange={setOpen}
+        details={{
+          runtime: {
+            botName: "Bot",
+            botIcon: "cat",
+            overview: state.overview,
+            overviewLoading: false,
+            overviewError: null,
+            onRetryOverview: () => state.refreshOverview(),
+            inbox,
+            lanes: state.lanes,
+            onOpenLane: (laneThreadId) => state.onOpenLane(laneThreadId),
+            onOpenLedger: () => state.onOpenLedger(),
+          },
+          view,
+          missionTab,
+          memoryTab,
+          onViewChange: setView,
+          onMissionTabChange: setMissionTab,
+          onMemoryTabChange: setMemoryTab,
+        }}
+      />
+    </div>
+  );
+}
+
+it("switches between Mission and Memory inside the fallback details popover without closing on header triggers", async () => {
+  reset();
+  state.overview = overview([approvalItem()]);
+  await using _screen = await render(<FallbackPopoverHarness />, { router: false });
+
+  await userEvent.click(page.getByRole("button", { name: /needs your call/i }));
+  await expect.element(page.getByRole("dialog", { name: "Thread details" })).toBeVisible();
+  await expect.element(page.getByText("Release candidate")).toBeVisible();
+
+  await userEvent.click(page.getByRole("button", { name: "Memory & instructions" }));
+  await expect.element(page.getByText("Remember the deploy checklist")).toBeVisible();
+
+  await userEvent.click(page.getByRole("button", { name: "Back" }));
+  await expect.element(page.getByText("Release candidate")).toBeVisible();
+
+  await userEvent.click(page.getByRole("button", { name: "Memory & instructions" }));
+  await expect.element(page.getByText("Remember the deploy checklist")).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "Memory & instructions" }));
+  await expect
+    .element(page.getByRole("dialog", { name: "Thread details" }))
+    .not.toBeInTheDocument();
 });

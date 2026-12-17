@@ -5406,7 +5406,9 @@ export default function ChatView(props: ChatViewProps) {
                   maximized={rightPanelMaximized}
                   onToggle={toggleRightPanelMaximizedStable}
                 />
-                {panelToggleControls}
+                {shouldUsePlanSidebarSheet || rightPanelMaximized || !showBotHeaderPanelControls
+                  ? panelToggleControls
+                  : null}
               </div>
             ) : undefined
           }

@@ -1,5 +1,6 @@
 import { useGT } from "gt-react";
 import { ArrowLeftIcon, BookMarkedIcon } from "lucide-react";
+import type { RefObject } from "react";
 
 import { cn } from "../../lib/utils";
 import { useNavigateToMainApp } from "../sidebar/mainAppLocation";
@@ -87,11 +88,9 @@ export function BotRouterHeaderAddon({
 }
 
 export function BotRouterHeaderTrailing({
-  disabled = false,
   memoryActive = false,
   onOpenMemory,
 }: {
-  readonly disabled?: boolean | undefined;
   readonly memoryActive?: boolean | undefined;
   readonly onOpenMemory: () => void;
 }) {
@@ -102,7 +101,6 @@ export function BotRouterHeaderTrailing({
         type="button"
         variant={memoryActive ? "secondary" : "ghost"}
         size="xs"
-        disabled={disabled}
         aria-pressed={memoryActive}
         data-bot-details-trigger
         className="shrink-0 [-webkit-app-region:no-drag]"
@@ -122,16 +120,19 @@ export function BotRouterFallbackHeader({
   botIcon,
   addon,
   trailing,
+  headerRef,
 }: {
   readonly botName: string;
   readonly botIcon: Parameters<typeof BotPetIcon>[0]["icon"];
   readonly addon: React.ReactNode;
   readonly trailing: React.ReactNode;
+  readonly headerRef?: RefObject<HTMLElement | null> | undefined;
 }) {
   const gt = useGT();
   const navigateToMainApp = useNavigateToMainApp();
   return (
     <header
+      ref={headerRef}
       data-chat-header
       className={cn(BOT_TOPBAR_ROW_CLASS, "relative @container/chat-header")}
     >

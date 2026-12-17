@@ -46,21 +46,26 @@ import {
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { useRightPanelStore } from "../../rightPanelStore";
-import { revealThreadPopout, useThreadPopout } from "../../threadPopoutStore";
+import { useThreadPopout } from "../../threadPopoutStore";
 import ChatView, { type BotDetailsPanelControls } from "../ChatView";
+import { PanelLayoutControls } from "../chat/PanelLayoutControls";
 import { PoppedOutThreadState } from "../ThreadPopoutHost";
 import { useOpenThreadFamily } from "../ThreadRouteView";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { Button } from "../ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../ui/menu";
+import { PopoverCreateHandle } from "../ui/popover";
 import { SidebarInset } from "../ui/sidebar";
 import { Spinner } from "../ui/spinner";
 import { BotLaneView } from "./BotLaneView";
 import { BotLedgerView } from "./BotLedgerView";
 import type { BotMemoryTab } from "./BotMemoryInstructionsPanel";
-import type { BotMissionDetailsState, BotMissionDetailsView } from "./BotMissionDetailsCard";
+import {
+  BotMissionFallbackPopover,
+  type BotMissionDetailsState,
+  type BotMissionDetailsView,
+} from "./BotMissionDetailsCard";
 import type { BotMissionPanelRuntime, BotMissionPanelTab } from "./BotMissionPanel";
 import { BotPetIcon } from "./BotPetIcon";
 import {
@@ -431,6 +436,9 @@ function BotRouterView({
   const [detailsView, setDetailsView] = useState<BotMissionDetailsView>("mission");
   const [missionTab, setMissionTab] = useState<BotMissionPanelTab>("queue");
   const [memoryTab, setMemoryTab] = useState<BotMemoryTab>("memory");
+  const [fallbackDetailsOpen, setFallbackDetailsOpen] = useState(false);
+  const [fallbackPopoverHandle] = useState(PopoverCreateHandle);
+  const fallbackHeaderRef = useRef<HTMLElement | null>(null);
   const ensuredAttemptKeyRef = useRef<string | null>(null);
 
   // A just-ensured thread must win over the configured id until the settings stream catches up,
@@ -516,39 +524,29 @@ function BotRouterView({
 
   const laneSummary = summarizeBotSupervisionLanes(lanes);
   const pendingCount = inbox.buckets.needsYou.length;
-  const readyThreadRef =
-    readyThreadId !== null ? scopeThreadRef(environmentId, readyThreadId) : null;
-  const openMissionPanel = (tab: BotMissionPanelTab, controls?: BotDetailsPanelControls) => {
+  const fallbackControls: BotDetailsPanelControls = {
+    open: fallbackDetailsOpen,
+    presentation: "popover",
+    setOpen: setFallbackDetailsOpen,
+  };
+  const openMissionPanel = (tab: BotMissionPanelTab, controls: BotDetailsPanelControls) => {
     setDetailsView("mission");
     setMissionTab(tab);
-    if (controls !== undefined) {
-      controls.setOpen(true);
-      return;
-    }
-    if (readyThreadRef === null) return;
-    useRightPanelStore.getState().setThreadPanelOpen(readyThreadRef, "inline", true);
-    if (poppedOut) revealThreadPopout(readyThreadRef);
+    controls.setOpen(true);
   };
-  const openMemoryPanel = (controls?: BotDetailsPanelControls) => {
-    if (controls !== undefined) {
-      if (controls.open && detailsView === "memory") {
-        if (controls.presentation === "popover") {
-          controls.setOpen(false);
-        } else {
-          setDetailsView("mission");
-        }
-        return;
+  const openMemoryPanel = (controls: BotDetailsPanelControls) => {
+    if (controls.open && detailsView === "memory") {
+      if (controls.presentation === "popover") {
+        controls.setOpen(false);
+      } else {
+        setDetailsView("mission");
       }
-      setDetailsView("memory");
-      controls.setOpen(true);
       return;
     }
-    if (readyThreadRef === null) return;
     setDetailsView("memory");
-    useRightPanelStore.getState().setThreadPanelOpen(readyThreadRef, "inline", true);
-    if (poppedOut) revealThreadPopout(readyThreadRef);
+    controls.setOpen(true);
   };
-  const renderHeaderAddon = (controls?: BotDetailsPanelControls) => (
+  const renderHeaderAddon = (controls: BotDetailsPanelControls) => (
     <BotRouterHeaderAddon
       pendingCount={pendingCount}
       runningCount={laneSummary.runningCount}
@@ -558,12 +556,47 @@ function BotRouterView({
       onOpenMissionPanel={(tab) => openMissionPanel(tab, controls)}
     />
   );
-  const renderHeaderTrailing = (controls?: BotDetailsPanelControls) => (
+  const renderHeaderTrailing = (controls: BotDetailsPanelControls) => (
     <BotRouterHeaderTrailing
-      disabled={readyThreadRef === null}
-      memoryActive={controls !== undefined && controls.open && detailsView === "memory"}
+      memoryActive={controls.open && detailsView === "memory"}
       onOpenMemory={() => openMemoryPanel(controls)}
     />
+  );
+  const fallbackThreadPanelBadge =
+    inbox.badge.count > 0
+      ? {
+          count: inbox.badge.count,
+          tone: inbox.badge.danger
+            ? ("danger" as const)
+            : inbox.badge.urgent
+              ? ("warning" as const)
+              : ("default" as const),
+        }
+      : null;
+  const fallbackTrailing = (
+    <div className="flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]">
+      {renderHeaderTrailing(fallbackControls)}
+      <PanelLayoutControls
+        shortcuts={undefined}
+        showThreadPanelControl
+        showTerminalControl={false}
+        showRightPanelControl={false}
+        terminalAvailable={false}
+        terminalOpen={false}
+        terminalShortcutLabel={null}
+        threadPanelOpen={fallbackDetailsOpen}
+        threadPanelPresentation="popover"
+        threadPanelPopoverHandle={fallbackPopoverHandle}
+        threadPanelShortcutLabel={null}
+        threadPanelBadge={fallbackThreadPanelBadge}
+        rightPanelAvailable={false}
+        rightPanelOpen={false}
+        rightPanelShortcutLabel={null}
+        onToggleTerminal={() => {}}
+        onToggleThreadPanel={() => setFallbackDetailsOpen((open) => !open)}
+        onToggleRightPanel={() => {}}
+      />
+    </div>
   );
   const missionPanelRuntime: BotMissionPanelRuntime = {
     botName,
@@ -586,6 +619,7 @@ function BotRouterView({
     onMissionTabChange: setMissionTab,
     onMemoryTabChange: setMemoryTab,
   };
+  const showingFallback = readyThreadId === null || (poppedOut && activeThreadRef !== null);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -593,10 +627,11 @@ function BotRouterView({
         {readyThreadId !== null && poppedOut && activeThreadRef !== null ? (
           <>
             <BotRouterFallbackHeader
+              headerRef={fallbackHeaderRef}
               botName={botName}
               botIcon={botIcon}
-              addon={renderHeaderAddon()}
-              trailing={renderHeaderTrailing()}
+              addon={renderHeaderAddon(fallbackControls)}
+              trailing={fallbackTrailing}
             />
             <PoppedOutThreadState threadRef={activeThreadRef} />
           </>
@@ -615,10 +650,11 @@ function BotRouterView({
         ) : (
           <>
             <BotRouterFallbackHeader
+              headerRef={fallbackHeaderRef}
               botName={botName}
               botIcon={botIcon}
-              addon={renderHeaderAddon()}
-              trailing={renderHeaderTrailing()}
+              addon={renderHeaderAddon(fallbackControls)}
+              trailing={fallbackTrailing}
             />
             <Empty className="flex-1">
               <EmptyHeader className="max-w-md">
@@ -656,6 +692,17 @@ function BotRouterView({
             </Empty>
           </>
         )}
+        {showingFallback ? (
+          <BotMissionFallbackPopover
+            environmentId={environmentId}
+            anchor={fallbackHeaderRef}
+            handle={fallbackPopoverHandle}
+            open={fallbackDetailsOpen}
+            onOpenChange={setFallbackDetailsOpen}
+            details={missionDetails}
+            onHandoffStarted={() => setFallbackDetailsOpen(false)}
+          />
+        ) : null}
       </div>
     </div>
   );
