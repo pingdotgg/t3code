@@ -12,6 +12,7 @@ import { afterAll, afterEach, beforeAll, describe, expect } from "vite-plus/test
 import {
   builtinFetchUsesHttp2,
   ignoreMacosTypeOfServiceEinval,
+  installDeferredHttp1FetchDispatcher,
   installHttp1FetchDispatcher,
   keepOutboundFetchOnHttp1,
 } from "./outboundHttp.ts";
@@ -105,6 +106,16 @@ describe("installHttp1FetchDispatcher", () => {
         expect(yield* versionViaBuiltinFetch()).toBe("1.1");
         expect(globalThis.fetch).toBe(builtinFetch);
       }),
+  );
+
+  it.runIf(builtinFetchUsesHttp2(process.versions.undici))(
+    "installDeferredHttp1FetchDispatcher installs it without a fetch",
+    () => {
+      keepOutboundFetchOnHttp1();
+      installDeferredHttp1FetchDispatcher();
+      expect(globalThis.fetch).toBe(builtinFetch);
+      expect(Undici.getGlobalDispatcher()).not.toBe(defaultDispatcher);
+    },
   );
 
   it.effect.runIf(builtinFetchUsesHttp2(process.versions.undici))(

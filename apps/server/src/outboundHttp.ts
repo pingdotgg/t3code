@@ -44,6 +44,8 @@ export function installHttp1FetchDispatcher(): void {
 // Where Node's built-in fetch and undici 8 keep the global dispatcher.
 const GLOBAL_DISPATCHER = Symbol.for("undici.globalDispatcher.2");
 
+let installDeferred: (() => void) | undefined;
+
 /**
  * Avoids uncaught idle-timeout errors on h2 streams (https://github.com/nodejs/undici/issues/5936).
  * Loading undici costs startup time, so the dispatcher goes in when the first request that could
@@ -53,6 +55,12 @@ export function keepOutboundFetchOnHttp1(): void {
   if (!builtinFetchUsesHttp2(process.versions.undici)) return;
   const builtinFetch = globalThis.fetch;
   let installed = false;
+  const install = () => {
+    if (installed) return;
+    installHttp1FetchDispatcher();
+    installed = true;
+    if (globalThis.fetch === fetchOnHttp1) globalThis.fetch = builtinFetch;
+  };
   const fetchOnHttp1: typeof fetch = async (input, init) => {
     // h2 needs TLS, so a plain http request that follows no redirect and goes through no proxy
     // agent stays on HTTP/1.1 without the dispatcher.
@@ -63,16 +71,19 @@ export function keepOutboundFetchOnHttp1(): void {
       [undefined, "Agent"].includes(
         (globalThis as { [GLOBAL_DISPATCHER]?: object })[GLOBAL_DISPATCHER]?.constructor.name,
       );
-    if (!installed && !staysOnHttp1) {
-      installHttp1FetchDispatcher();
-      installed = true;
-      if (globalThis.fetch === fetchOnHttp1) globalThis.fetch = builtinFetch;
-    }
+    if (!staysOnHttp1) install();
     // oxlint-disable-next-line effecttsgo/global-fetch -- This wrapper stands in for the global fetch.
     return builtinFetch(input, init);
   };
   globalThis.fetch = fetchOnHttp1;
+  installDeferred = install;
 }
+
+/**
+ * A server fetches over https within seconds of starting, so deferring saves it nothing; loading
+ * undici mid-startup instead delays its readiness.
+ */
+export const installDeferredHttp1FetchDispatcher = () => installDeferred?.();
 
 // @types/node does not declare setTypeOfService yet.
 type TypeOfServiceSocket = {
