@@ -9,24 +9,47 @@ import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/cont
 import { msg } from "gt-i18n";
 import { useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { serverEnvironment, useEnvironmentScopeDenied } from "../../state/server.ts";
+import {
+  serverEnvironment,
+  useEnvironmentScope,
+  useEnvironmentScopeDenied,
+} from "../../state/server.ts";
 import { useNowAfter, useThreadListNow } from "../../state/threadList.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
 import { alert, chooseOption } from "../../ui/uikit.ts";
 import * as Actions from "../home/threadListActions.ts";
+import {
+  buildSideChatTitleMenu,
+  shouldShowListedThreadTitleMenu,
+} from "./sideChatsControl.logic.ts";
 
 export function useThreadTitleMenu(
   environmentId: EnvironmentId,
   thread: EnvironmentThreadShell | null,
+  options?: { readonly inspectorPreview?: boolean },
 ) {
   const m = useMessages();
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const denied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
-  const listNow = useThreadListNow(thread ? [thread] : []);
-  const gateNow = useNowAfter(threadTitleDeadline(thread));
+  const inspectorPreview = options?.inspectorPreview === true;
+  const listedThread = shouldShowListedThreadTitleMenu({ thread, inspectorPreview })
+    ? thread
+    : null;
+  const listNow = useThreadListNow(listedThread ? [listedThread] : []);
+  const gateNow = useNowAfter(threadTitleDeadline(listedThread));
   const now = new Date(Math.max(Date.parse(listNow), gateNow)).toISOString();
-  if (!thread || denied || !config) return undefined;
-  const menu = threadTitleActions(thread, now);
+  if (thread?.lineage.sideChat === true) {
+    return buildSideChatTitleMenu({
+      thread,
+      canOperate,
+      inspectorPreview,
+      deleteTitle: m(msg("Delete side chat")),
+      onDelete: () => void Actions.confirmDeleteThread(thread),
+    });
+  }
+  if (!listedThread || denied || !config) return undefined;
+  const menu = threadTitleActions(listedThread, now);
   if (!menu) return undefined;
   const pin = {
     id: menu.pin,
@@ -49,8 +72,8 @@ export function useThreadTitleMenu(
   return {
     items: items.map(({ id, title }) => ({ id, title, group: "thread", on: false })),
     onSelect: async (id: string) => {
-      if (id === pin.id) return void Actions[pin.id](thread);
-      if (id === primary.id) return void Actions[primary.id](thread);
+      if (id === pin.id) return void Actions[pin.id](listedThread);
+      if (id === primary.id) return void Actions[primary.id](listedThread);
       if (id !== snooze.id || !menu.snooze) return;
       const choices = threadTitleSnoozes(new Date(), config.settings.snoozePresets, m);
       const index = await chooseOption(snooze.title, [
@@ -72,7 +95,7 @@ export function useThreadTitleMenu(
       }
       // Another client can schedule recovery while the picker is open.
       const current = appAtomRegistry.get(
-        environmentThreadShells.threadShellAtom({ environmentId, threadId: thread.id }),
+        environmentThreadShells.threadShellAtom({ environmentId, threadId: listedThread.id }),
       );
       const live = current && threadTitleActions(current, new Date().toISOString());
       if (!current || !live || live.primary === "unsnoozeThread") {
