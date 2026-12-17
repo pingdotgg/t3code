@@ -1427,6 +1427,19 @@ it.effect("command reads narrow records and prompts without compaction", () =>
       "orchestration_v2_projection_provider_turns_attempt_idx",
     );
 
+    const promptPlan = yield* queryPlan(
+      trace.statements.find(
+        (query) =>
+          query.includes("SELECT payload_json") &&
+          query.includes("FROM orchestration_v2_projection_turn_items") &&
+          query.includes("type = 'user_message'"),
+      ),
+    );
+    assert.include(
+      promptPlan.join("\n"),
+      "USING INDEX orchestration_v2_projection_turn_items_fold_run_idx (run_id=?)",
+    );
+
     // Compaction items do not widen the working set back to every run since compaction.
     yield* compaction(7, "completed");
     assert.deepEqual(yield* read(), expected([2, 15]));
@@ -16311,6 +16324,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             yield* addAssistant(budgetThread, runBudget, nodeBudget, ord++, `${i}:${largeBody}`),
           );
         }
+        // Two commands keep all four large replies in the fold before the short sign-off.
+        yield* addWork(budgetThread, runBudget, nodeBudget, ord++);
         yield* addWork(budgetThread, runBudget, nodeBudget, ord++);
         yield* addAssistant(budgetThread, runBudget, nodeBudget, ord++, "Budget run finished.");
         const budgetSnap = yield* store.getThreadSnapshotWindow(budgetThread, {
