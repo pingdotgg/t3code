@@ -9,11 +9,13 @@ import {
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { formatConjunctionList } from "@t3tools/client-runtime/list-format";
 import { mSource, msg, part, plural } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { CircleCheck, Download, TriangleAlert, X } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
+import { currentLocale, localeOf } from "../../i18n/messages.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { AppRoute } from "../../routes.ts";
 import { LucideIcon, PlainButton, Spinner } from "../../ui/index.ts";
@@ -81,12 +83,7 @@ function latestTerminalByDriver(providers: ReadonlyArray<Provider>): ReadonlyArr
 }
 
 function formatProviderList(providers: ReadonlyArray<Provider>, m: M): string {
-  const names = providers.map(nameOf);
-  if (names.length <= 1) return names.join("");
-  if (names.length === 2) return m(msg`${{ first: names[0] }} and ${{ second: names[1] }}`);
-  return m(
-    msg`${{ items: names.slice(0, -1).join(", ") }}, and ${{ last: names[names.length - 1] }}`,
-  );
+  return formatConjunctionList(providers.map(nameOf), localeOf(m) ?? currentLocale(), m);
 }
 
 const terminalKey = (provider: Provider) =>

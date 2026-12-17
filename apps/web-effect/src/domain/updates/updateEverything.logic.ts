@@ -15,11 +15,13 @@ import {
   type ServerProvider,
   type ServerSelfUpdateCapability,
 } from "@t3tools/contracts";
+import { formatConjunctionList } from "@t3tools/client-runtime/list-format";
 import { cliReleaseChannelOf, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 import { msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 
+import { currentLocale, localeOf } from "../../i18n/messages.ts";
 import { type ChannelSwitchRelease, channelSwitchBlockReason } from "./trackSwitch.ts";
 
 // Port of apps/web's updateEverything.logic.ts and the provider-candidate half of
@@ -712,7 +714,7 @@ export function getUpdateEverythingToastView(
       ? []
       : [
           m(
-            msg`${plural({ count: result.restarting.length }, { one: part`${{ machines: joinList(result.restarting, m) }} is still restarting.`, other: part`${{ machines: joinList(result.restarting, m) }} are still restarting.` })}`,
+            msg`${plural({ count: result.restarting.length }, { one: part`${{ machines: formatConjunctionList(result.restarting, localeOf(m) ?? currentLocale(), m) }} is still restarting.`, other: part`${{ machines: formatConjunctionList(result.restarting, localeOf(m) ?? currentLocale(), m) }} are still restarting.` })}`,
           ),
         ];
   if (result.failures.length === 0) {
@@ -825,14 +827,6 @@ function updateTargetsSentence(
         );
   }
   return null;
-}
-
-function joinList(parts: ReadonlyArray<string>, m: M): string {
-  if (parts.length <= 1) return parts.join("");
-  if (parts.length === 2) {
-    return m(msg`${{ first: parts[0] }} and ${{ second: parts[1] }}`);
-  }
-  return m(msg`${{ items: parts.slice(0, -1).join(", ") }}, and ${{ last: parts.at(-1) }}`);
 }
 
 export interface UpdateEverythingPlan {
