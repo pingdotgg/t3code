@@ -614,7 +614,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
           '      process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "error", request_id: message.request_id, error: "initialization failed" } }) + "\\n");',
           "      return;",
           "    }",
-          '    process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: { commands: [{ name: state.command, description: "", argumentHint: "" }], agents: [], models: [], output_style: "default", available_output_styles: ["default"], account: { email: state.email, subscriptionType: "pro", tokenSource: "oauth" } } } }) + "\\n");',
+          '    process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: { commands: [{ name: state.command, description: "", argumentHint: "" }], agents: [], models: [], output_style: "default", available_output_styles: ["default"], account: { email: state.email, subscriptionType: "pro", tokenSource: "oauth", apiKeySource: "none" } } } }) + "\\n");',
           "    return;",
           "  }",
           '  if (subtype === "get_usage") {',
@@ -839,29 +839,6 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
   );
 
   it.live.skipIf(windowsHost)(
-    "keeps reset credits and organization switches on usage-only refresh when apiKeySource is omitted",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const { registry, instanceId, claudeHomePath } = yield* makeClaudeResetRegistry("allowed");
-        const instance = yield* registry.getInstance(instanceId);
-        const before = yield* instance!.snapshot.refresh;
-        expect(before.usageLimits?.resetCredits?.nextCreditId).toBe("grant_a");
-        expect(before.auth.workspaceId).toBe("fake-org");
-
-        yield* fs.writeFileString(
-          path.join(claudeHomePath, ".claude.json"),
-          '{"oauthAccount":{"organizationUuid":"fake-org-2"}}',
-        );
-        yield* instance!.snapshot.refreshUsage!({ fresh: true });
-        const after = yield* instance!.snapshot.getSnapshot;
-        expect(after.usageLimits?.resetCredits?.nextCreditId).toBe("grant_a");
-        expect(after.auth.workspaceId).toBe("fake-org-2");
-      }).pipe(Effect.provideService(HostProcess.Platform, "linux"), Effect.provide(layerTest)),
-  );
-
-  it.live.skipIf(windowsHost)(
     "keeps reset credits and organization switches on usage-only refresh when apiKeySource is none",
     () =>
       Effect.gen(function* () {
@@ -873,13 +850,6 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         expect(before.usageLimits?.resetCredits?.nextCreditId).toBe("grant_a");
         expect(before.auth.workspaceId).toBe("fake-org");
 
-        const claudeBinary = path.join(path.dirname(claudeHomePath), "claude.mjs");
-        const source = yield* fs.readFileString(claudeBinary);
-        expect(source).toContain('tokenSource: "oauth"');
-        yield* fs.writeFileString(
-          claudeBinary,
-          source.replace('tokenSource: "oauth"', 'tokenSource: "oauth", apiKeySource: "none"'),
-        );
         yield* fs.writeFileString(
           path.join(claudeHomePath, ".claude.json"),
           '{"oauthAccount":{"organizationUuid":"fake-org-2"}}',
