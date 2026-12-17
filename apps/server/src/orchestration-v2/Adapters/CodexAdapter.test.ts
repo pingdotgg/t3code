@@ -265,6 +265,40 @@ describe("CodexAdapter runtime policy", () => {
     }),
   );
 
+  it.effect("lets an instance have Codex answer its own prompts in Full access only", () =>
+    Effect.gen(function* () {
+      const build = (runtimeMode: "approval-required" | "auto" | "full-access") =>
+        CodexAdapter.buildCodexTurnStartParams({
+          nativeThreadId: `native-never-${runtimeMode}`,
+          codexInput: [{ type: "text", text: "test" }],
+          runtimePolicy: { runtimeMode, interactionMode: "default", cwd: null },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          fullAccessApprovalPolicy: "never",
+        });
+
+      const fullAccess = yield* build("full-access");
+      assert.equal(fullAccess.approvalPolicy, "never");
+      assert.equal(fullAccess.approvalsReviewer, "user");
+      assert.equal(fullAccess.sandboxPolicy?.type, "dangerFullAccess");
+      assert.equal((yield* build("approval-required")).approvalPolicy, "untrusted");
+      assert.equal((yield* build("auto")).approvalPolicy, "on-request");
+      // A thread's own approval policy still wins over the instance setting.
+      const explicit = yield* CodexAdapter.buildCodexTurnStartParams({
+        nativeThreadId: "native-never-explicit",
+        codexInput: [{ type: "text", text: "test" }],
+        runtimePolicy: {
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: null,
+          approvalPolicy: "on-request",
+        },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        fullAccessApprovalPolicy: "never",
+      });
+      assert.equal(explicit.approvalPolicy, "on-request");
+    }),
+  );
+
   it.effect("grants a multi-folder thread's other folders only to a writable sandbox", () =>
     Effect.gen(function* () {
       const workspace = {

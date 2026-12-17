@@ -770,6 +770,15 @@ export function makeProviderSettingsSchema<const Fields extends Schema.Struct.Fi
   );
 }
 
+export const CODEX_FULL_ACCESS_APPROVAL_POLICIES = [
+  { value: "granular", label: "T3 Code answers" },
+  { value: "never", label: "Codex answers" },
+] as const satisfies ReadonlyArray<ProviderSettingsFormOption>;
+export const CodexFullAccessApprovalPolicy = Schema.Literals(
+  CODEX_FULL_ACCESS_APPROVAL_POLICIES.map((policy) => policy.value),
+);
+export type CodexFullAccessApprovalPolicy = typeof CodexFullAccessApprovalPolicy.Type;
+
 export const CodexSettings = makeProviderSettingsSchema(
   {
     setupMode: Schema.optionalKey(Schema.Literals(["managed", "existing"])).pipe(
@@ -816,13 +825,26 @@ export const CodexSettings = makeProviderSettingsSchema(
         description: "Additional CLI arguments passed to codex app-server on session start.",
       }),
     ),
+    fullAccessApprovalPolicy: CodexFullAccessApprovalPolicy.pipe(
+      Schema.withDecodingDefault(Effect.succeed("granular" as const)),
+      Schema.annotateKey({
+        title: "Full access prompts",
+        description:
+          "Who answers Codex's prompts in Full access. Codex answering skips its automatic review of each computer-use call, but declines prompts that need typed input or a sign-in link, and T3 Code's own approval requests no longer reach you.",
+        providerSettingsForm: {
+          control: "select",
+          options: CODEX_FULL_ACCESS_APPROVAL_POLICIES,
+          clearWhenEmpty: "omit",
+        },
+      }),
+    ),
     customModels: Schema.Array(CustomModelSetting).pipe(
       Schema.withDecodingDefault(Effect.succeed([])),
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
   },
   {
-    order: ["binaryPath", "homePath", "shadowHomePath", "launchArgs"],
+    order: ["binaryPath", "homePath", "shadowHomePath", "launchArgs", "fullAccessApprovalPolicy"],
   },
 );
 export type CodexSettings = typeof CodexSettings.Type;
