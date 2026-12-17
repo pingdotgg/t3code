@@ -92,7 +92,9 @@ function moduleName(path: string): string {
 
 function resolveRelative(fromPath: string, specifier: string): string | null {
   const segments = fromPath.split("/").slice(0, -1);
-  for (const part of specifier.split("/")) {
+  // A relative ES module URL can use a different fragment for each instance of one file.
+  const pathname = specifier.replace(/#.*$/, "");
+  for (const part of pathname.split("/")) {
     if (part === "." || part === "") continue;
     if (part === "..") {
       if (segments.length === 0) return null;

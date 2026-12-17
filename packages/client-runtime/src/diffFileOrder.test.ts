@@ -159,6 +159,11 @@ describe("orderDiffFilesForReview", () => {
     ]);
   });
 
+  it("orders a dependency before a relative import with a URL fragment", () => {
+    const importer = file("src/a.mjs", ['import "./worker.mjs#instance";']);
+    expect(order([importer, file("src/worker.mjs")])).toEqual(["src/worker.mjs", "src/a.mjs"]);
+  });
+
   it("orders an imported declaration file first unless its real module also changed", () => {
     const importer = file("src/a.ts", ['import type { Z } from "./z";']);
     for (const declaration of ["src/z.d.ts", "src/z.d.mts", "src/z.d.cts"]) {
