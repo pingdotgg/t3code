@@ -25,6 +25,7 @@ import type * as PlatformError from "effect/PlatformError";
 
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -63,6 +64,10 @@ function errorMessage(error: unknown): string {
   }
   return String(error);
 }
+
+// A dispatch error's own message names only the command; the refusal's reason is in its cause.
+const dispatchErrorMessage = (error: unknown) =>
+  userFacingDispatchErrorMessage(error) ?? errorMessage(error);
 
 const asOperationFailed = (prefix: string) =>
   Effect.mapError((error: unknown) =>
@@ -408,7 +413,7 @@ const make = Effect.gen(function* () {
                   : Effect.fail(
                       failure(
                         "operation_failed",
-                        `Unable to re-point the thread at the worktree: ${errorMessage(Cause.squash(cause))}`,
+                        `Unable to re-point the thread at the worktree: ${dispatchErrorMessage(Cause.squash(cause))}`,
                       ),
                     ),
               ),

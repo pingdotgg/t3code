@@ -231,6 +231,55 @@ describe("Spec: Run Execution", () => {
     );
   });
 
+  it.effect.each([
+    { besidesOpenTurn: false, accepted: true },
+    { besidesOpenTurn: true, accepted: false },
+    { besidesOpenTurn: undefined, accepted: false },
+  ])(
+    "a workspace handoff asks what the session runs besides its own turn ($besidesOpenTurn)",
+    ({ besidesOpenTurn, accepted }) => {
+      // This session's probe counts its open turn, as one holding a prompt request open does.
+      const countsOpenTurn = Story.make({
+        name: `run-execution-handoff-besides-open-turn-${besidesOpenTurn}`,
+        providers: {
+          codex: {
+            capabilities: { sessions: { supportsMultipleProviderThreadsPerSession: false } },
+            pendingBackgroundWork: {
+              session: true,
+              ...(besidesOpenTurn === undefined ? {} : { besidesOpenTurn }),
+            },
+          },
+        },
+      });
+      const t1 = Thread.ref("handoff-open-turn");
+      return countsOpenTurn(
+        Story.runningTurn(t1, "move to a worktree"),
+        Story.when(
+          Thread.updateMetadata(t1, {
+            worktreePath: "/story/worktrees/handoff",
+            expectedWorktreePath: null,
+          }),
+        ),
+        ...(accepted
+          ? [
+              // A session that serves one thread closes with the turn; nothing is left to interrupt.
+              Story.projection(t1, (p) =>
+                assert.equal(p.thread.worktreePath, "/story/worktrees/handoff"),
+              ),
+            ]
+          : [
+              Story.rejected(
+                "OrchestratorDispatchError",
+                /still running background agents or commands/,
+              ),
+              Story.projection(t1, (p) => assert.isNull(p.thread.worktreePath)),
+              Story.emit(Provider.turnCompleted(t1)),
+            ]),
+        Story.runs(t1, ["completed"]),
+      );
+    },
+  );
+
   describe("paragraph streaming", () => {
     const paragraphs = Story.make({
       name: "run-execution-paragraphs",

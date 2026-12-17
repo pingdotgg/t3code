@@ -2077,16 +2077,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const sessionHasBackgroundWork = Effect.fn("Orchestrator.sessionHasBackgroundWork")(function* (
     detaching: OrchestrationV2ThreadProjection["providerSessions"][number],
     providerThreads: OrchestrationV2ThreadProjection["providerThreads"],
+    callerIsOpenTurn: boolean,
   ) {
     const session = yield* providerSessions
       .get(detaching.id)
       .pipe(Effect.orElseSucceed(() => Option.none()));
     if (Option.isNone(session)) return false;
     const runtime = session.value;
+    const sessionProbe =
+      (callerIsOpenTurn ? runtime.hasPendingBackgroundWorkBesidesOpenTurn : undefined) ??
+      runtime.hasPendingBackgroundWork;
     const probes =
       !detaching.capabilities.sessions.supportsMultipleProviderThreadsPerSession &&
-      runtime.hasPendingBackgroundWork !== undefined
-        ? [runtime.hasPendingBackgroundWork]
+      sessionProbe !== undefined
+        ? [sessionProbe]
         : providerThreads.flatMap((providerThread) =>
             providerThread.providerSessionId === detaching.id &&
             runtime.hasPendingBackgroundWorkForThread !== undefined
@@ -3154,7 +3158,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const endsBusySessions = freshContext && queuedMessage.scheduledTaskId === undefined;
       const busySessionIds = new Set<ProviderSessionId>();
       for (const session of endsBusySessions ? [] : releasableSessions) {
-        if (yield* sessionHasBackgroundWork(session, projection.providerThreads)) {
+        if (yield* sessionHasBackgroundWork(session, projection.providerThreads, false)) {
           busySessionIds.add(session.id);
         }
       }
@@ -5554,10 +5558,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       // Detaching ends a started turn, which may never report completion. Only a workspace
       // handoff (compare-and-set or continuation) ends its own caller's turn on purpose.
+      const workspaceHandoff =
+        command.type === "thread.metadata.update" &&
+        (command.expectedWorktreePath !== undefined || command.continuation !== undefined);
       if (
         command.type === "thread.metadata.update" &&
-        command.expectedWorktreePath === undefined &&
-        command.continuation === undefined &&
+        !workspaceHandoff &&
         (yield* loadProjectionForCommand(command, ["runs"], { turnItemTypes: [] })).runs.some(
           (run) => run.status === "starting" || run.status === "running",
         )
@@ -5576,7 +5582,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         })
         .pipe(mapDispatchError(command));
       for (const session of liveSessions) {
-        if (yield* sessionHasBackgroundWork(session, providerThreads)) {
+        if (yield* sessionHasBackgroundWork(session, providerThreads, workspaceHandoff)) {
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
             commandType: command.type,
@@ -9646,7 +9652,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ]);
     const sessionsToDetach: Array<OrchestrationV2ProviderSession> = [];
     for (const detaching of releasableSessions) {
-      if (yield* sessionHasBackgroundWork(detaching, projection.providerThreads)) {
+      if (yield* sessionHasBackgroundWork(detaching, projection.providerThreads, false)) {
         // A schedule has nobody to wait or press Stop; like a queued fresh start, leave it running.
         if (freshContext && command.scheduledTaskId !== undefined) continue;
         // A handoff starts its own session, so the busy one stays up, as for a queued handoff.
@@ -17224,7 +17230,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               continue;
             // A native subagent that Claude resumed for its own finished background task is in
             // no roster; closing now kills it mid-turn. The idle timer releases the process later.
-            if (yield* sessionHasBackgroundWork(session, child.providerThreads)) continue;
+            if (yield* sessionHasBackgroundWork(session, child.providerThreads, false)) continue;
             // A follow-up needs this process for its fork or installed summary. Idle expiry still applies.
             if (
               yield* backgroundCompactions.forFollowUp(

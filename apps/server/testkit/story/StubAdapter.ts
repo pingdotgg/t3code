@@ -35,6 +35,11 @@ export interface StoryProviderConfig {
   readonly scriptResumeThread?: boolean;
   readonly supportsResumeTurn?: boolean;
   readonly backgroundTasksEndWithProcess?: true;
+  /** `session` answers every release; `besidesOpenTurn` answers a handoff from the open turn. */
+  readonly pendingBackgroundWork?: {
+    readonly session: boolean;
+    readonly besidesOpenTurn?: boolean;
+  };
   readonly continuationKey?: string;
   readonly planSelectionTransition?: ProviderAdapter.ProviderAdapter["Service"]["planSelectionTransition"];
   readonly needsOwnTurn?: ProviderAdapter.ProviderAdapter["Service"]["needsOwnTurn"];
@@ -188,6 +193,18 @@ export const make = (input: {
         ...(input.config.backgroundTasksEndWithProcess === true
           ? { backgroundTasksEndWithProcess: true as const }
           : {}),
+        ...(input.config.pendingBackgroundWork === undefined
+          ? {}
+          : {
+              hasPendingBackgroundWork: Effect.succeed(input.config.pendingBackgroundWork.session),
+              ...(input.config.pendingBackgroundWork.besidesOpenTurn === undefined
+                ? {}
+                : {
+                    hasPendingBackgroundWorkBesidesOpenTurn: Effect.succeed(
+                      input.config.pendingBackgroundWork.besidesOpenTurn,
+                    ),
+                  }),
+            }),
         events: Stream.fromQueue(events),
         ensureThread: Effect.fn("Story.StubAdapter.ensureThread")(function* ({ threadId }) {
           if (input.config.scriptEnsureThread) {

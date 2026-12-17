@@ -89,6 +89,7 @@ interface HarnessOptions {
   readonly currentBranch?: string | null;
   readonly projectNewWorktreesStartFromOrigin?: boolean;
   readonly dispatchDies?: boolean;
+  readonly dispatchRejection?: string;
   readonly dispatchInterrupts?: boolean;
   readonly dispatchGate?: Effect.Effect<void>;
   readonly existingBranchWorktreePath?: string | null;
@@ -290,7 +291,15 @@ const makeHarness = (options: HarnessOptions = {}) => {
                 ? Effect.interrupt
                 : options.dispatchDies
                   ? Effect.die(new Error("dispatch defect"))
-                  : real.dispatch(command),
+                  : options.dispatchRejection !== undefined
+                    ? Effect.fail(
+                        new Orchestrator.OrchestratorDispatchError({
+                          commandId: command.commandId,
+                          commandType: command.type,
+                          cause: options.dispatchRejection,
+                        }),
+                      )
+                    : real.dispatch(command),
             ),
           ),
       }),
@@ -478,6 +487,19 @@ describe("t3_worktree_handoff", () => {
         cwd: workspaceRoot,
         path: "/worktrees/project/feature/dispatch-defect",
         force: true,
+      });
+    });
+  });
+
+  it.effect("tells the agent why the orchestrator refused the thread update", () => {
+    const dispatchRejection = "The current session is still running background agents or commands.";
+    const harness = makeHarness({ dispatchRejection });
+    return Effect.gen(function* () {
+      const exit = yield* Effect.exit(runHandoff(harness, { branch: "feature/dispatch-refused" }));
+      expectTypedFailure(exit, {
+        _tag: "WorktreeMcpFailure",
+        code: "operation_failed",
+        message: `Unable to re-point the thread at the worktree: ${dispatchRejection}`,
       });
     });
   });

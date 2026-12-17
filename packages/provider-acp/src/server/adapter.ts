@@ -3018,7 +3018,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const advertisePromptSuggestions = yield* promptSuggestionsEnabled;
         const lastPromptedTurn = yield* Ref.make<ActiveAcpTurn | null>(null);
         // Foreground completion releases the turn while its prompt RPC can remain open.
-        const pendingWirePrompts = new Set<object>();
+        const pendingWirePrompts = new Map<
+          object,
+          { readonly turn: ActiveAcpTurn; readonly sequence: number }
+        >();
         // Keyed by the agent's steer id; an injection can arrive before its send returns.
         const steerInjections = new Map<string, Deferred.Deferred<void>>();
         const steerInjection = (steerId: string) => {
@@ -12381,7 +12384,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           return Effect.acquireUseRelease(
             Effect.sync(() => {
               const pending = {};
-              pendingWirePrompts.add(pending);
+              pendingWirePrompts.set(pending, { turn: context, sequence });
               return pending;
             }),
             () => prompt(superseded),
@@ -13570,8 +13573,22 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }),
         );
 
-        const sessionHasPendingBackgroundWork = Effect.gen(function* () {
-          if (pendingWirePrompts.size > 0) return true;
+        const pendingBackgroundWork = Effect.fnUntraced(function* (callerIsOpenTurn: boolean) {
+          const open = callerIsOpenTurn ? yield* Ref.get(activeTurn) : null;
+          const caller = open === null || open.finalized ? null : open;
+          // The caller's latest prompt is the call itself. A superseded prompt, or an earlier
+          // turn's, is still the agent working.
+          for (const prompt of pendingWirePrompts.values()) {
+            if (prompt.turn !== caller || prompt.sequence !== caller.promptSequence) return true;
+          }
+          // With its prompt set aside, the turn still holds what a release would cancel or kill.
+          if (
+            caller !== null &&
+            ((yield* Ref.get(pendingRuntimeRequests)).size > 0 ||
+              hasDeferredBackgroundWork(caller) ||
+              [...caller.subagents.values()].some(acpSubagentHasPendingBackgroundWork))
+          )
+            return true;
           if (!postSettleContinuationEnabled && !followsAgentWorkState) return false;
           const rootSessionId = yield* Ref.get(activeSessionId);
           if (
@@ -13582,7 +13599,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             return true;
           if (
             followsAgentWorkState &&
-            (agentWork?.state === "running" ||
+            ((agentWork?.state === "running" && caller === null) ||
               agentWork?.state === "requires_action" ||
               agentRequests.size > 0)
           )
@@ -13608,6 +13625,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
           return false;
         });
+        const sessionHasPendingBackgroundWork = pendingBackgroundWork(false);
         const sessionRuntime: ProviderAdapter.ProviderAdapterSessionRuntime = {
           instanceId: options.instanceId,
           driver,
@@ -13629,6 +13647,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 },
               }),
           hasPendingBackgroundWork: sessionHasPendingBackgroundWork,
+          hasPendingBackgroundWorkBesidesOpenTurn: pendingBackgroundWork(true),
           ...(flavor.backgroundTasksEndWithProcess === true
             ? { backgroundTasksEndWithProcess: true as const }
             : {}),

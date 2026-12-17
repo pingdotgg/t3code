@@ -4245,6 +4245,7 @@ describe("AcpAdapter", () => {
         },
       });
       const pendingWork = acp.harness.session.hasPendingBackgroundWork!;
+      const besidesOpenTurn = acp.harness.session.hasPendingBackgroundWorkBesidesOpenTurn!;
       assert.isFalse(yield* pendingWork);
       const t1 = yield* acp.thread.startTurn("turn 1");
       const firstPrompt = yield* Queue.take(prompts);
@@ -4252,6 +4253,7 @@ describe("AcpAdapter", () => {
       yield* reportForegroundWork!({ sessionId: SESSION_ID, state: "idle" });
       assert.equal((yield* t1.awaitTerminal()).status, "completed");
       assert.isTrue(yield* pendingWork);
+      assert.isTrue(yield* besidesOpenTurn);
       assert.isTrue(
         yield* acp.harness.session.hasPendingBackgroundWorkForThread!(
           acp.thread.currentProviderThread(),
@@ -4260,8 +4262,11 @@ describe("AcpAdapter", () => {
       );
 
       const t2 = yield* acp.thread.startTurn("turn 2");
+      const secondPrompt = yield* Queue.take(prompts);
+      // Turn 2 is open with its own prompt; turn 1's prompt is still the agent working.
+      assert.isTrue(yield* besidesOpenTurn);
       yield* Deferred.fail(
-        yield* Queue.take(prompts),
+        secondPrompt,
         acpRequestError({ code: -32603, message: "Prompt rejected" }),
       );
       assert.equal((yield* t2.awaitTerminal()).status, "failed");
@@ -4270,6 +4275,61 @@ describe("AcpAdapter", () => {
       yield* Deferred.succeed(firstPrompt, END_TURN);
       yield* Queue.take(callbacks);
       assert.isFalse(yield* pendingWork);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("sets the open turn's own prompt aside for a release that turn asked for", () =>
+    Effect.gen(function* () {
+      const prompts =
+        yield* Queue.unbounded<
+          Deferred.Deferred<EffectAcpSchema.PromptResponse, EffectAcpErrors.AcpError>
+        >();
+      let reportForegroundWork: AcpAdapterExtensionContext["reportForegroundWork"] | undefined;
+      const acp = yield* openAcpHarness({
+        runtimeMode: "approval-required",
+        flavor: {
+          registerExtensions: (ctx) =>
+            Effect.sync(() => void (reportForegroundWork = ctx.reportForegroundWork)),
+        },
+        runtime: {
+          onPrompt: Effect.fn("openTurnPrompt.onPrompt")(function* () {
+            const d = yield* Deferred.make<
+              EffectAcpSchema.PromptResponse,
+              EffectAcpErrors.AcpError
+            >();
+            yield* Queue.offer(prompts, d);
+            return yield* Deferred.await(d);
+          }),
+        },
+      });
+      const pendingWork = acp.harness.session.hasPendingBackgroundWork!;
+      const besidesOpenTurn = acp.harness.session.hasPendingBackgroundWorkBesidesOpenTurn!;
+      const turn = yield* acp.thread.startTurn("move to a worktree");
+      const prompt = yield* Queue.take(prompts);
+      yield* reportForegroundWork!({ sessionId: SESSION_ID, state: "running" });
+      assert.isTrue(yield* pendingWork);
+      assert.isFalse(yield* besidesOpenTurn);
+
+      // Releasing the session would cancel an approval nobody has answered.
+      const approval = yield* acp
+        .controller()
+        .requestPermission({
+          sessionId: SESSION_ID,
+          toolCall: { toolCallId: "root-command", title: "Run tests", kind: "execute" },
+          options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+        })
+        .pipe(Effect.forkScoped);
+      const request = yield* turn.awaitRequest((r) => r.status === "pending");
+      assert.isTrue(yield* besidesOpenTurn);
+      yield* turn.respond({ requestId: request.id, decision: "accept" });
+      yield* Fiber.join(approval);
+      assert.isFalse(yield* besidesOpenTurn);
+
+      yield* Deferred.succeed(prompt, END_TURN);
+      yield* reportForegroundWork!({ sessionId: SESSION_ID, state: "idle" });
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.isFalse(yield* pendingWork);
+      assert.isFalse(yield* besidesOpenTurn);
     }).pipe(Effect.provide(layerTest)),
   );
 

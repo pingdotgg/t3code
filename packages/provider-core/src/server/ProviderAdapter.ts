@@ -841,6 +841,12 @@ export interface ProviderAdapterSessionRuntime {
     accept?: (event: ProviderAdapterEvent) => boolean,
   ) => Effect.Effect<ProviderAdapterEventSubscription>;
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
+  /**
+   * Asked instead of `hasPendingBackgroundWork` when the open turn itself asked for the release:
+   * that turn's own prompt is the caller, not work to protect. Everything else still counts.
+   * Omit when `hasPendingBackgroundWork` never counts the open turn.
+   */
+  readonly hasPendingBackgroundWorkBesidesOpenTurn?: Effect.Effect<boolean>;
   /** Root-subscription probe; replacement checks opt in to subagents owned by the live process. */
   readonly hasPendingBackgroundWorkForThread?: (
     providerThread: OrchestrationV2ProviderThread,

@@ -1837,6 +1837,26 @@ describe("AntigravityAdapter work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect("holds the session for a running command when its own turn asks for a release", () =>
+    Effect.gen(function* () {
+      const agy = yield* openRunningCommand(
+        { WaitMsBeforeAsync: 10000 },
+        { holdsFirstPrompt: true },
+      );
+      const besidesOpenTurn = agy.harness.session.hasPendingBackgroundWorkBesidesOpenTurn!;
+      yield* agy.thread.startTurn("chart");
+      yield* agy.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.nativeItemRef?.nativeId === agy.command.toolCallId,
+      );
+      // The prompt is still open and the command belongs to the process a release would end.
+      assert.lengthOf(agy.prompts, 1);
+      assert.isTrue(yield* besidesOpenTurn);
+      yield* agy.send(u.cmdDone(agy.command));
+      assert.isFalse(yield* besidesOpenTurn);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect("settles a silent background command after the post-settle hold timeout", () =>
     Effect.gen(function* () {
       const agy = yield* openRunningCommand({ WaitMsBeforeAsync: 10000 });
