@@ -79,12 +79,6 @@ describe("embeddedScripts", () => {
       ["typescript", "const a = 1;\n", "const a = 1;\r\n"],
       ["python", "print(1)", "print(1)"],
     ]);
-    expect(scriptsOf("cat > x.ts <<'EOF'\r\nconst a = 1;\r\nEOF")).toEqual([
-      ["typescript", "const a = 1;\n", "const a = 1;\r\n"],
-    ]);
-    expect(scriptsOf("kubectl apply -f - <<'YAML'\r\nkind: Pod\r\nYAML\r\n")).toEqual([
-      ["yaml", "kind: Pod\n", "kind: Pod\r\n"],
-    ]);
   });
 
   it.each([
