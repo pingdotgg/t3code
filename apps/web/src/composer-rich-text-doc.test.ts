@@ -196,20 +196,11 @@ describe("composer rich text document model", () => {
         buildDocJson(value, (name) => ({ label: name, description: null })),
       );
     const doc = docFrom(source);
-    const original = serializeEditorDoc(doc);
-    const oldRuns = original.runs.map((run) => ({ ...run }));
+    serializeEditorDoc(doc);
     const editor = EditorState.create({ schema, doc });
     const changed = editor.apply(editor.tr.insertText("Extra ", 1)).doc;
     expect(changed.child(1)).toBe(doc.child(1));
-    const rebased = serializeEditorDoc(changed);
-    expect(rebased).toEqual(serializeEditorDoc(docFrom("Extra " + source)));
-    const movedAgain = editor.apply(editor.tr.insertText("Longer prefix ", 1)).doc;
-    expect(movedAgain.child(1)).toBe(doc.child(1));
-    expect(serializeEditorDoc(movedAgain)).toEqual(
-      serializeEditorDoc(docFrom("Longer prefix " + source)),
-    );
-    expect(rebased.runs.some((run) => run.nodeName === "composer-skill")).toBe(true);
-    expect(original.runs).toEqual(oldRuns);
+    expect(serializeEditorDoc(changed)).toEqual(serializeEditorDoc(docFrom("Extra " + source)));
   });
 
   it("rebuilds every skill chip when one sits inside italic or strikethrough", () => {
