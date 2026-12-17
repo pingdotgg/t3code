@@ -4364,43 +4364,48 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
 
   it.effect("follows a session refusal fallback on a Bedrock-routed catalog model", () =>
     Effect.gen(function* () {
-      const h = yield* makeClaudeHarness({
-        routeModelCatalog: (catalog) =>
-          Effect.succeed(
-            withClaudeCodeModelRoutes(catalog, [
-              { value: "opus", resolvedModel: "us.anthropic.claude-opus-5-v1" },
-              {
-                value: "us.anthropic.claude-opus-4-8-v1",
-                resolvedModel: "us.anthropic.claude-opus-4-8-v1",
-              },
-            ]),
-          ),
-      });
-      const opus: ModelSelection = {
-        instanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
-        model: "claude-opus-5",
-      };
-      const fallback = {
-        type: "system",
-        subtype: "model_refusal_fallback",
-        trigger: "refusal",
-        direction: "retry",
-        scope: "session",
-        original_model: "us.anthropic.claude-opus-5-v1",
-        fallback_model: "us.anthropic.claude-opus-4-8-v1",
-        request_id: null,
-        content: "Switched to Claude Opus 4.8",
-        uuid: "00000000-0000-4000-8000-000000000004",
-        session_id: NATIVE_SESSION,
-      } satisfies SDKMessage;
+      const follow = Effect.fnUntraced(function* (model: string, bedrockModel: string) {
+        const h = yield* makeClaudeHarness({
+          routeModelCatalog: (catalog) =>
+            Effect.succeed(
+              withClaudeCodeModelRoutes(catalog, [
+                { value: "opus", resolvedModel: bedrockModel },
+                {
+                  value: "us.anthropic.claude-opus-4-8-v1",
+                  resolvedModel: "us.anthropic.claude-opus-4-8-v1",
+                },
+              ]),
+            ),
+        });
+        const fallback = {
+          type: "system",
+          subtype: "model_refusal_fallback",
+          trigger: "refusal",
+          direction: "retry",
+          scope: "session",
+          original_model: bedrockModel,
+          fallback_model: "us.anthropic.claude-opus-4-8-v1",
+          request_id: null,
+          content: "Switched to Claude Opus 4.8",
+          uuid: "00000000-0000-4000-8000-000000000004",
+          session_id: NATIVE_SESSION,
+        } satisfies SDKMessage;
 
-      yield* h.startTurn("Hello.", { modelSelection: opus });
-      yield* h.claude.emitAndWait(fallback);
-      yield* h.finishTurn();
-      assert.deepEqual(
-        h.harness.eventsOf("thread_model_selection.updated").map((e) => e.modelChange),
-        [{ from: "claude-opus-5", to: "claude-opus-4-8" }],
-      );
+        yield* h.startTurn("Hello.", {
+          modelSelection: { instanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID, model },
+        });
+        yield* h.claude.emitAndWait(fallback);
+        yield* h.finishTurn();
+        return h.harness.eventsOf("thread_model_selection.updated").map((e) => e.modelChange);
+      });
+
+      assert.deepEqual(yield* follow("claude-opus-5-5", "us.anthropic.claude-opus-5-5-v1"), [
+        { from: "claude-opus-5-5", to: "claude-opus-4-8" },
+      ]);
+      // The `opus` route can name a model other than the catalog's owner of that alias.
+      assert.deepEqual(yield* follow("claude-opus-5", "us.anthropic.claude-opus-5-v1"), [
+        { from: "claude-opus-5", to: "claude-opus-4-8" },
+      ]);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
