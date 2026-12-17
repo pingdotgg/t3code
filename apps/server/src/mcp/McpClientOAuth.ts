@@ -19,7 +19,11 @@ import * as Stream from "effect/Stream";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import { isUntrustedCertificateCode, nodeErrorCode } from "../outboundHttp.ts";
+import {
+  isUntrustedCertificateCode,
+  makeSystemTrustFetch,
+  nodeErrorCode,
+} from "../outboundHttp.ts";
 import { parseCredentialDestination } from "./mcpUpstreamDestination.ts";
 
 /** Safe to show: never carries a URL with a code, a token or a secret. */
@@ -793,12 +797,7 @@ const make = Effect.gen(function* () {
     }
   });
 
-  /**
-   * Whether anything answers at the server's address, whatever the status, or a certificate this
-   * server doesn't trust stopped the request. HEAD, since a GET to an MCP endpoint may open an
-   * event stream nobody reads; even a 405 is an answer.
-   */
-  const answers = (url: string) =>
+  const probe = (url: string) =>
     http.execute(HttpClientRequest.head(url)).pipe(
       Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
       Effect.provideService(HttpClient.TracerPropagationEnabled, false),
@@ -816,6 +815,25 @@ const make = Effect.gen(function* () {
             : ("noAnswer" as const),
         );
       }),
+    );
+
+  /**
+   * Whether anything answers at the server's address, whatever the status, or a certificate
+   * neither Node nor the OS trusts stopped the request. HEAD, since a GET to an MCP endpoint may
+   * open an event stream nobody reads; even a 405 is an answer. Agents connecting to the server
+   * trust the OS store, so a certificate only it trusts still counts as an answer.
+   */
+  const answers = (url: string) =>
+    probe(url).pipe(
+      Effect.filterOrElse(
+        (answer) => answer !== "untrustedCertificate",
+        () =>
+          Effect.acquireUseRelease(
+            Effect.sync(makeSystemTrustFetch),
+            ({ fetch }) => probe(url).pipe(Effect.provideService(FetchHttpClient.Fetch, fetch)),
+            ({ close }) => Effect.promise(close),
+          ),
+      ),
     );
 
   const status = Effect.fn("McpClientOAuth.status")(function* (server: ResolvedMcpServer) {

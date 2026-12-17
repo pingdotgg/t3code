@@ -1,5 +1,6 @@
 import * as NodeModule from "node:module";
 import * as NodeNet from "node:net";
+import * as NodeTls from "node:tls";
 
 import type * as Undici from "undici";
 
@@ -33,6 +34,25 @@ export function makeHttp1Dispatcher(
         // ProxyAgent's connector forces h2 and ignores allowH2; replace it for HTTPS proxies.
         clientFactory: (origin) => new undici.Pool(origin, { allowH2: false }),
       });
+}
+
+/**
+ * A fetch that trusts the OS certificate store on top of Node's bundled roots, as --use-system-ca
+ * does. It is undici's own fetch: Node's built-in one rejects a dispatcher from another undici.
+ */
+export function makeSystemTrustFetch() {
+  const undici = loadUndici();
+  const dispatcher = makeHttp1Dispatcher(undici, {
+    connect: {
+      ca: [...NodeTls.getCACertificates("default"), ...NodeTls.getCACertificates("system")],
+    },
+  });
+  const fetch = ((input, init) =>
+    undici.fetch(
+      input as Undici.RequestInfo,
+      { ...init, dispatcher } as Undici.RequestInit,
+    )) as typeof globalThis.fetch;
+  return { fetch, close: () => dispatcher.destroy() };
 }
 
 /** Preserves the EnvHttpProxyAgent installed by --use-env-proxy / NODE_USE_ENV_PROXY. */
