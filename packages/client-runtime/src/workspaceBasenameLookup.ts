@@ -255,7 +255,9 @@ function cdOperands(script: string): Array<string> {
       const flag = options.findIndex((word) => /^-[a-np-zA-NP-Z]*c[a-np-zA-NP-Z]*$/.test(word));
       const inner = flag < 0 ? undefined : rest[rest[flag + 1] === "--" ? flag + 2 : flag + 1];
       if (inner !== undefined && /^(["']).*\1$/s.test(inner)) {
-        operands.push(...cdOperands(inner.slice(1, -1)));
+        const nested = cdOperands(inner.slice(1, -1));
+        // An outer double-quoted script has its `$` and backticks expanded before the inner shell runs.
+        operands.push(...(inner.startsWith('"') ? nested.filter((o) => !/[$`]/.test(o)) : nested));
       }
     }
     words = [];

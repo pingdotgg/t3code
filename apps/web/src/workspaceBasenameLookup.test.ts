@@ -153,6 +153,9 @@ describe("agentWorkingDirectories", () => {
         "cd /work/[ab]",
       ),
     ).toEqual(["/work/dev's repo", "/work/[app] $cache"]);
+    expect(directories(`bash -lc "cd '/work/$USER/[app]'"`, `bash -lc 'cd "/work/[app]"'`)).toEqual(
+      ["/work/[app]"],
+    );
   });
 
   it("reads cd ~ as the home folder, and cd ~\\folder only in a Windows workspace", () => {
