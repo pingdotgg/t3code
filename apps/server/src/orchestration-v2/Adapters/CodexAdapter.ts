@@ -1307,7 +1307,6 @@ const CodexThreadHistoryMetadata = Schema.Struct({
     historyMode: Schema.optionalKey(Schema.Literals(["legacy", "paginated"])),
     status: Schema.optionalKey(Schema.Struct({ type: Schema.String })),
     cwd: Schema.optionalKey(Schema.String),
-    modelProvider: Schema.optionalKey(Schema.String),
   }),
 });
 const decodeCodexThreadHistoryMetadata = Schema.decodeUnknownEffect(CodexThreadHistoryMetadata);
@@ -1331,7 +1330,6 @@ const readCodexThreadHistoryMetadata = Effect.fn("CodexAdapter.readThreadHistory
       historyMode: metadata.thread.historyMode,
       loaded: metadata.thread.status?.type !== "notLoaded",
       cwd: metadata.thread.cwd,
-      modelProvider: metadata.thread.modelProvider,
     };
   },
 );
@@ -1975,7 +1973,10 @@ function codexUserMcpServers(
 }
 
 const decodeCodexResumeMetadata = Schema.decodeUnknownEffect(
-  Schema.Struct({ thread: Schema.Struct({ id: Schema.String, updatedAt: Schema.Number }) }),
+  Schema.Struct({
+    thread: Schema.Struct({ id: Schema.String, updatedAt: Schema.Number }),
+    modelProvider: Schema.optionalKey(Schema.String),
+  }),
 );
 
 const CodexChildSelection = Schema.Struct({
@@ -8979,25 +8980,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           );
         });
 
-        // Codex refuses to fork a session archived elsewhere until it is unarchived.
-        const forkNativeThread = (
-          threadId: string,
-          params: Omit<CodexSchema.V2ThreadForkParams, "threadId" | "excludeTurns">,
-        ) => {
-          const fork = client.request("thread/fork", { threadId, excludeTurns: true, ...params });
-          return fork.pipe(
-            Effect.catchTags({
-              CodexAppServerRequestError: (cause) =>
-                /\bsession \S+ is archived\b|\bcodex unarchive\b/i.test(cause.errorMessage)
-                  ? client.raw.request("thread/unarchive", { threadId }).pipe(
-                      Effect.tap(() => Effect.sync(() => archivedThreads.delete(threadId))),
-                      Effect.andThen(fork),
-                    )
-                  : Effect.fail(cause),
-            }),
-          );
-        };
-
         /** Completes once the native thread is unloaded; Codex refuses a resume until then. */
         const unsubscribeNativeThread = Effect.fn("CodexAdapter.unsubscribeNativeThread")(
           function* (nativeThreadId: string) {
@@ -9018,39 +9000,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             return closing;
           },
         );
-
-        // Codex resumes a thread only on the model provider its rollout names, and refuses another.
-        // A fork carries the conversation to the one the config names now.
-        const followConfiguredModelProvider = Effect.fn(
-          "CodexAdapter.followConfiguredModelProvider",
-        )(function* (
-          threadId: string,
-          modelProvider: string,
-          params: Omit<CodexSchema.V2ThreadForkParams, "threadId" | "modelProvider">,
-        ) {
-          return yield* ensureInitialized.pipe(
-            Effect.andThen(readCodexThreadHistoryMetadata(client.raw, threadId)),
-            Effect.flatMap((recorded) =>
-              recorded.modelProvider === undefined || recorded.modelProvider === modelProvider
-                ? Effect.succeed(threadId)
-                : forkNativeThread(threadId, { ...params, modelProvider }).pipe(
-                    Effect.tap(() => unsubscribeNativeThread(threadId).pipe(Effect.ignore)),
-                    Effect.map((forked) => {
-                      appThreadByNativeThread.delete(threadId);
-                      rootProviderThreads.delete(threadId);
-                      return forked.thread.id;
-                    }),
-                  ),
-            ),
-            // The resume still reaches the conversation, on the provider it has.
-            Effect.catch((cause) =>
-              Effect.logWarning("Codex thread stays on its recorded model provider.", {
-                cause,
-              }).pipe(Effect.as(threadId)),
-            ),
-            withAppServerDeadline("thread/fork"),
-          );
-        });
 
         // Once sent, turn/start needs its own RPC deadline so a late answer still has an owner.
         const retryStopped = toProtocolError("Codex retry stopped before turn/start.");
@@ -9827,19 +9776,21 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           resumeThread: Effect.fn("CodexAdapter.resumeThread")(
             function* (threadInput) {
               yield* rejectIfRetired;
-              const recordedThreadId = yield* getNativeThreadId(threadInput.providerThread);
+              const nativeThreadId = yield* getNativeThreadId(threadInput.providerThread);
               const appThreadId = threadInput.threadId ?? threadInput.providerThread.appThreadId;
+              if (appThreadId != null) appThreadByNativeThread.set(nativeThreadId, appThreadId);
               const config = yield* readConfig(threadInput.runtimePolicy?.cwd);
               const mcpServerNames =
                 config === undefined ? NO_CODEX_MCP_SERVER_NAMES : codexMcpServerNames(config);
               const asyncCompaction = yield* backgroundCompactionEnabled;
+              const mcpSession = yield* readMcpSession(appThreadId);
               const loadParams = {
                 excludeTurns: true,
                 ...codexThreadRuntimeParams({
                   backgroundCompaction: asyncCompaction,
                   lateBackgroundCompaction: supportsCompactionThreshold,
                   threadId: appThreadId,
-                  mcpSession: yield* readMcpSession(appThreadId),
+                  mcpSession,
                   mcpServerNames,
                   ...(threadInput.modelSelection === undefined
                     ? {}
@@ -9860,15 +9811,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   ? {}
                   : yield* codexLoadPermissions(threadInput.runtimePolicy)),
               };
-              const nativeThreadId =
-                config === undefined
-                  ? recordedThreadId
-                  : yield* followConfiguredModelProvider(
-                      recordedThreadId,
-                      config.model_provider ?? CODEX_DEFAULT_MODEL_PROVIDER,
-                      loadParams,
-                    );
-              if (appThreadId != null) appThreadByNativeThread.set(nativeThreadId, appThreadId);
               const resume = resumeNativeThread(nativeThreadId, mcpServerNames, loadParams);
               // Codex resumes an active goal's turns right after the response; own them before it.
               const previousRoot = rootProviderThreads.get(nativeThreadId);
@@ -9919,7 +9861,49 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               } satisfies OrchestrationV2ProviderThread;
               rootProviderThreads.set(nativeThreadId, resumed);
               yield* releaseGoalUpdates(nativeThreadId);
-              return rootProviderThreads.get(nativeThreadId) ?? resumed;
+              // Codex resumes a thread only on the model provider its rollout names, so a fork
+              // carries the conversation to the one the config names now. A restart load
+              // continues its run where it was.
+              const modelProvider =
+                config === undefined || threadInput.restartContinuationRunId !== undefined
+                  ? undefined
+                  : (config.model_provider ?? CODEX_DEFAULT_MODEL_PROVIDER);
+              const moved =
+                modelProvider === undefined ||
+                response.modelProvider === undefined ||
+                response.modelProvider === modelProvider
+                  ? undefined
+                  : yield* client
+                      .request("thread/fork", {
+                        threadId: nativeThreadId,
+                        ...loadParams,
+                        modelProvider,
+                      })
+                      .pipe(
+                        Effect.tap(() =>
+                          unsubscribeNativeThread(nativeThreadId).pipe(Effect.ignore),
+                        ),
+                        Effect.map((forked) => forked.thread),
+                        // The conversation stays resumed on the provider it has.
+                        Effect.catch((cause) =>
+                          Effect.logWarning("Codex thread stays on its recorded model provider.", {
+                            cause,
+                          }).pipe(Effect.as(undefined)),
+                        ),
+                        withAppServerDeadline("thread/fork"),
+                      );
+              if (moved === undefined) return rootProviderThreads.get(nativeThreadId) ?? resumed;
+              appThreadByNativeThread.delete(nativeThreadId);
+              rootProviderThreads.delete(nativeThreadId);
+              if (appThreadId != null) appThreadByNativeThread.set(moved.id, appThreadId);
+              recordLoad(moved.id, mcpServerNames, asyncCompaction, mcpSession !== undefined);
+              const movedThread = {
+                ...resumed,
+                nativeThreadRef: { ...resumed.nativeThreadRef, nativeId: moved.id },
+                updatedAt: codexTimestamp(moved.updatedAt),
+              } satisfies OrchestrationV2ProviderThread;
+              rootProviderThreads.set(moved.id, movedThread);
+              return movedThread;
             },
             (effect, threadInput) =>
               effect.pipe(
@@ -11234,7 +11218,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               const mcpServerNames = yield* readMcpServerNames(threadInput.runtimePolicy?.cwd);
               const forkBackgroundCompaction = yield* backgroundCompactionEnabled;
               const mcpSession = yield* mcpSessions.read(threadInput.targetThreadId);
-              const fork = forkNativeThread(threadId, {
+              const fork = client.request("thread/fork", {
+                threadId,
+                excludeTurns: true,
                 ...(boundary.lastTurnId === undefined ? {} : { lastTurnId: boundary.lastTurnId }),
                 ...codexThreadRuntimeParams({
                   backgroundCompaction: forkBackgroundCompaction,
@@ -11257,7 +11243,19 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 }),
               });
               const response = yield* ensureInitialized.pipe(
-                Effect.andThen(fork),
+                Effect.andThen(
+                  fork.pipe(
+                    Effect.catchTags({
+                      CodexAppServerRequestError: (cause) =>
+                        /\bsession \S+ is archived\b|\bcodex unarchive\b/i.test(cause.errorMessage)
+                          ? client.raw.request("thread/unarchive", { threadId }).pipe(
+                              Effect.tap(() => Effect.sync(() => archivedThreads.delete(threadId))),
+                              Effect.andThen(fork),
+                            )
+                          : Effect.fail(cause),
+                    }),
+                  ),
+                ),
                 Effect.mapError(
                   (cause) =>
                     new ProviderAdapter.ProviderAdapterForkThreadError({
