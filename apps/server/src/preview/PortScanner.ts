@@ -26,6 +26,7 @@ import * as Semaphore from "effect/Semaphore";
 import { FetchHttpClient, HttpClient } from "effect/http";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import * as DarwinProcessArguments from "../process/darwinProcessArguments.ts";
 import * as ProcessLauncher from "../process/ProcessLauncher.ts";
 import * as WindowsProcessEnvironment from "../process/windowsProcessEnvironment.ts";
 import * as WindowsProcessNames from "../process/windowsProcessNames.ts";
@@ -708,10 +709,30 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
           timeout: Duration.millis(PS_TIMEOUT_MS),
           maxOutputBytes: PS_MAX_OUTPUT_BYTES,
         });
-      const rows = parsePsEnvironmentRows(
+      const printed = parsePsEnvironmentRows(
         (yield* ps(["-E", "-ww", "-o", "pid=,ppid=,pgid=,command=", "-p", unread.join(",")]))
           .stdout,
       );
+      // A server that rewrites its title (Next.js sets `next-server`) leaves `ps -E` only the
+      // title. The kernel still has the environment it launched with, parent alive or not.
+      const kept = yield* DarwinProcessArguments.readDarwinProcessArguments(
+        [...printed].flatMap(([pid, { threadId }]) => (threadId === null ? [pid] : [])),
+      );
+      const rows = new Map(printed);
+      for (const [pid, launch] of kept) {
+        if (DEVTOOLS_PORT_ARGUMENT.test(launch)) continue;
+        const variables = parseEnvironmentVariables(launch, "\0", [
+          AGENT_THREAD_ENV,
+          AGENT_MCP_SERVER_ENV,
+        ]);
+        const value = variables.get(AGENT_THREAD_ENV);
+        if (!value) continue;
+        rows.set(pid, {
+          ...printed.get(pid)!,
+          threadId: ThreadId.make(value),
+          mcpServer: variables.has(AGENT_MCP_SERVER_ENV),
+        });
+      }
       const readParents = (pids: ReadonlyArray<number>) =>
         pids.length === 0
           ? Effect.succeed(new Map<number, number>())

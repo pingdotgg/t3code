@@ -16,6 +16,7 @@ import { expect, vi } from "vite-plus/test";
 import { FetchHttpClient } from "effect/http";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import * as DarwinProcessArguments from "../process/darwinProcessArguments.ts";
 import * as WindowsProcessEnvironment from "../process/windowsProcessEnvironment.ts";
 import * as WindowsProcessNames from "../process/windowsProcessNames.ts";
 import * as WindowsTcpListeners from "../process/windowsTcpListeners.ts";
@@ -59,7 +60,11 @@ const layerNoProc = FileSystem.layerNoop({});
 
 const layerForeground = makeBackgroundPolicy(Effect.succeed(true));
 
-const layerScanner = PortScanner.layer.pipe(Layer.provide(layerForeground));
+// Process ids here are made up, so a macOS host must not answer for whatever really holds them.
+const layerScanner = Layer.merge(
+  PortScanner.layer.pipe(Layer.provide(layerForeground)),
+  Layer.succeed(DarwinProcessArguments.NativeBinding, null),
+);
 
 const layerProbeFailure = (
   run: ProcessRunner.ProcessRunner["Service"]["run"],
@@ -1132,6 +1137,82 @@ effectIt.effect(
       Effect.scoped,
       Effect.provide(layer),
       Effect.provideService(PortScanner.ProcessGroupSignaler, signal),
+    );
+  },
+);
+
+effectIt.effect(
+  "on macOS, a server whose title hides its environment from ps is read from the kernel",
+  () => {
+    const port = 43_128;
+    const kept = (...environment: ReadonlyArray<string>) =>
+      [
+        "/usr/local/bin/node",
+        "next-server (v16.4.6)",
+        "",
+        "",
+        ...environment,
+        "ptr_munge=",
+        "",
+      ].join("\0");
+    const thread = `${PortScanner.AGENT_THREAD_ENV}=thread-a`;
+    // 4242 was started with `nohup … &`: its shell, which led group 4299, has exited.
+    const processes: Record<string, { readonly row: string; readonly kept: string }> = {
+      "4242": { row: "4242 1 4299 next-server (v16.4.6)", kept: kept("PATH=/usr/bin", thread) },
+      "4243": {
+        row: "4243 4301 4243 tool-server",
+        kept: kept(thread, `${PortScanner.AGENT_MCP_SERVER_ENV}=1`),
+      },
+      // Ruby erases the environment when the title is longer than the arguments, as Puma's is.
+      "4244": { row: "4244 1 4298 puma 8.0.2 (tcp://localhost:43130) [app]", kept: kept() },
+      "4301": { row: `4301 ${process.pid} 4301`, kept: "" },
+    };
+    const layer = layerScanner.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          layerNoProc,
+          Layer.succeed(ProcessRunner.ProcessRunner, {
+            run: (input) =>
+              Effect.succeed(
+                processOutput(
+                  input.command === "lsof"
+                    ? `p4242\ncnode\nn*:${port}\np4243\ncnode\nn*:${port + 1}\np4244\ncruby\nn*:${port + 2}\n`
+                    : input.args
+                        .at(-1)!
+                        .split(",")
+                        .flatMap((pid) => processes[pid]?.row ?? [])
+                        .join("\n"),
+                ),
+              ),
+          }),
+          Layer.succeed(HostProcess.Platform, "darwin"),
+          FetchHttpClient.layer,
+        ),
+      ),
+    );
+    const binding = {
+      DataType: { I32: 0, U32: 1, I64: 2, U8Array: 3 },
+      load: ({ paramsValue }: { readonly paramsValue: ReadonlyArray<unknown> }) => {
+        const [name, , output, size] = paramsValue as [Buffer, number, Buffer, Buffer];
+        const launch = processes[name.readInt32LE(8)]?.kept;
+        if (!launch) return -1;
+        size.writeBigUInt64LE(BigInt(output.writeInt32LE(3, 0) + output.write(launch, 4)), 0);
+        return 0;
+      },
+    } as unknown as typeof import("ffi-rs");
+
+    return Effect.gen(function* () {
+      const scanner = yield* PortScanner.PortDiscovery;
+      scanner.trackAgent();
+      yield* scanner.retain;
+      const servers = yield* scanner.scan();
+      expect(servers.filter((server) => server.agent !== null)).toMatchObject([
+        { pid: 4242, port, agent: { threadId: "thread-a" } },
+      ]);
+    }).pipe(
+      Effect.provideService(DarwinProcessArguments.NativeBinding, binding),
+      Effect.scoped,
+      Effect.provide(layer),
     );
   },
 );
