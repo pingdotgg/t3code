@@ -19,6 +19,7 @@ import {
   sourceControlClients,
 } from "@t3tools/client-runtime/source-control-clients";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { workflowRunsAboutPullRequest } from "@t3tools/client-runtime/workflows";
 import type {
   EnvironmentId,
   PullRequestActivity,
@@ -376,17 +377,7 @@ function WorkflowRunsRow(props: Rows["workflowRuns"]) {
   const { params } = overview;
   return (
     <WorkflowRunsAbout
-      item={{
-        subject: props.pr.url,
-        pullRequest: {
-          projectId: params.projectId,
-          repository: params.repository,
-          number: params.number,
-          host:
-            params.host ??
-            (URL.canParse(props.pr.url) ? new URL(props.pr.url).hostname : undefined),
-        },
-      }}
+      item={workflowRunsAboutPullRequest(params, props.pr.url)}
       headingSize={17}
       paddingHorizontal={16}
       paddingBottom={20}
