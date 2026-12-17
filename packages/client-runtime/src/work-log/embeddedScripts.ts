@@ -359,14 +359,13 @@ const DELIMITER_LANGUAGES: Record<string, string> = {
 
 /** Returns nothing for commands that do not parse cleanly. */
 export function embeddedScripts(command: string): EmbeddedScript[] {
-  const identity = Array.from({ length: command.length }, (_, index) => index);
-  return scriptsIn(
-    { text: command, starts: identity, ends: identity.map((index) => index + 1) },
-    0,
-  );
+  return scriptsIn({ text: command }, 0);
 }
 
-function scriptsIn(source: MappedText, depth: number): EmbeddedScript[] {
+function scriptsIn(
+  source: MappedText | { readonly text: string },
+  depth: number,
+): EmbeddedScript[] {
   const script = parse(source.text);
   if (script.errors?.length) return [];
   const found: EmbeddedScript[] = [];
@@ -376,8 +375,9 @@ function scriptsIn(source: MappedText, depth: number): EmbeddedScript[] {
       const embedded: EmbeddedScript = {
         language,
         text: mapped.text,
-        starts: mapped.starts.map((start) => source.starts[start]!),
-        ends: mapped.ends.map((end) => source.ends[end - 1]!),
+        starts:
+          "starts" in source ? mapped.starts.map((start) => source.starts[start]!) : mapped.starts,
+        ends: "ends" in source ? mapped.ends.map((end) => source.ends[end - 1]!) : mapped.ends,
       };
       found.push(embedded);
       if (language === "shellscript" && depth + 1 < MAX_DEPTH) {
@@ -408,7 +408,8 @@ function forEachCommand(
       visit(node as Command);
       break;
     case "CommandExpansion":
-    case "ProcessSubstitution": {
+    case "ProcessSubstitution":
+    case "ArithmeticCommandExpansion": {
       const { script } = node as Extract<WordPart, { type: "CommandExpansion" }>;
       if (script && !script.errors?.length && script.source === undefined) {
         forEachCommand(script.commands, visit, seen);
@@ -416,9 +417,10 @@ function forEachCommand(
       return;
     }
   }
-  // Word parts are lazy getters, which Object.values skips.
-  if ("parts" in node) forEachCommand(node.parts, visit, seen);
-  for (const value of Object.values(node)) {
+  // unbash builds children like Word.parts and Assignment.value in lazy getters, which
+  // Object.values skips; its node classes list them all in toJSON.
+  const { toJSON } = node as { toJSON?: () => object };
+  for (const value of Object.values(toJSON ? toJSON.call(node) : node)) {
     if (typeof value === "object") forEachCommand(value, visit, seen);
   }
 }

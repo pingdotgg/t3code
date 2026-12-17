@@ -25,6 +25,8 @@ import { readEnvironmentReady } from "../../state/threadOutbox.ts";
 import {
   type NewChatDraft,
   newChatDraftAtom,
+  resetNewChat,
+  sendNewChat,
   startNewChat,
   updateNewChat,
 } from "../../state/newChat.ts";
@@ -127,7 +129,9 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   // like apps/mobile. Taller screens keep the hero; the keyboard's height is not known here.
   const [focused, setFocused] = useState(false);
   const posture = useIOSChromePosture();
-  const editing = focused && (posture === "duo-folded" || posture === "duo-unfolded-landscape");
+  // A sent draft keeps this layout until the thread replaces it, so the hero never returns.
+  const editing =
+    (focused || submitting) && (posture === "duo-folded" || posture === "duo-unfolded-landscape");
   const openingScratchRef = useRef(false);
   const context = useNewChatContext(draft);
   const {
@@ -245,28 +249,36 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     if (ready && branchesResult._tag === "Initial" && project !== null && !isScratchDraft)
       return m(msg("Still reading the project's branches."));
     setSubmitting(true);
-    const result = await startNewChat({
-      draft: effective,
-      text,
-      attachments,
-      mentions,
-      currentBranch,
-      isGitRepo: isScratchDraft ? false : branchList === null && !ready ? null : isGitRepo,
-      tracksGitRepositories: context.tracksGitRepositories,
-    });
-    setSubmitting(false);
-    if (result.failure !== null) return result.failure;
-    if (result.queued || environmentId === null) {
-      navigation.goBack();
+    // An incoming share waits for this, so it never lands on the thread being sent.
+    return sendNewChat(draft.threadId, async () => {
+      const result = await startNewChat({
+        draft: effective,
+        text,
+        attachments,
+        mentions,
+        currentBranch,
+        isGitRepo: isScratchDraft ? false : branchList === null && !ready ? null : isGitRepo,
+        tracksGitRepositories: context.tracksGitRepositories,
+      });
+      if (result.failure !== null) {
+        setSubmitting(false);
+        return result.failure;
+      }
+      if (result.queued || environmentId === null) {
+        navigation.goBack();
+      } else {
+        // The stack holds the replace while the draft's editor keeps the keyboard up.
+        dismissKeyboard();
+        navigation.replace("Thread", {
+          environmentId,
+          threadId: draft.threadId,
+          title: text.split("\n")[0]!.slice(0, 60) || mNow(msg("New thread")),
+          subtitle: isScratchDraft ? mNow(msg("No project")) : (project?.title ?? ""),
+        });
+      }
+      resetNewChat(draft);
       return null;
-    }
-    navigation.replace("Thread", {
-      environmentId,
-      threadId: draft.threadId,
-      title: text.split("\n")[0]!.slice(0, 60) || mNow(msg("New thread")),
-      subtitle: isScratchDraft ? mNow(msg("No project")) : (project?.title ?? ""),
     });
-    return null;
   };
 
   const [headingBefore = "", headingAfter = ""] = m(
@@ -562,5 +574,5 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
 /** apps/mobile's new-task draft: pick where it runs, then the first message creates the thread. */
 export function NewChatScreen() {
   const draft = useAtomValue(newChatDraftAtom);
-  return draft === null ? null : <NewChatContent draft={draft} />;
+  return draft === null ? null : <NewChatContent key={draft.threadId} draft={draft} />;
 }

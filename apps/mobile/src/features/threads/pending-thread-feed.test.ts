@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { CommandId, EnvironmentId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
 import {
+  appendAcceptedThreadMessages,
   appendPendingThreadMessages,
   createThreadFeedGrouping,
   selectPendingAcknowledgedMessages,
@@ -78,6 +79,12 @@ describe("pending timeline messages", () => {
     expect(result).toHaveLength(1);
     expect(result[0]?.pendingMessage).toEqual(queued);
     expect(result[0]?.acknowledged).toBe(false);
+
+    // An audio-only prompt has no text to anchor before the server lists its recording.
+    const accepted = appendAcceptedThreadMessages([], [queued], queued);
+    expect(accepted.map((entry) => entry.id)).toEqual([queued.messageId]);
+    expect(accepted[0]?.pendingMessage).toBe(queued);
+    expect(accepted[0]?.acknowledged).toBe(true);
   });
 
   it("keeps pending messages after newer agent activity in queue order", () => {

@@ -26,7 +26,6 @@ import { copyPullRequestLink, sharePullRequestLink } from "./pullRequestLink";
 import { pullRequestTarget } from "./usePullRequestDiff";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { useOpenWorkspaceDetail } from "../layout/useOpenWorkspaceDetail";
-import { m as resolveMessage } from "../../i18n/messages";
 
 // Keyed by the ids' text: the caller rebuilds the id array on every environment update, and a new
 // atom per array hands back a new Set, re-rendering the whole list.
@@ -143,9 +142,7 @@ export function usePullRequestListActions(
             other: "pull request",
           },
         )}`,
-        cause instanceof Error
-          ? (errorDisplayMessage(cause, resolveMessage) ?? cause.message)
-          : gt`Try again.`,
+        cause instanceof Error ? (errorDisplayMessage(cause, m) ?? cause.message) : gt`Try again.`,
       );
     }
   };

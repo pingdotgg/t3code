@@ -25,9 +25,8 @@ export function PrimaryButton(props: {
   const foreground = props.enabled ? enabledForeground : theme.tertiary;
   return (
     <Pressable
-      onPress={() => {
-        if (props.enabled) props.onPress();
-      }}
+      onPress={props.onPress}
+      disabled={!props.enabled}
       layout={{
         height: 50,
         flexDirection: "row",
@@ -211,7 +210,7 @@ export const DiffStats = memo(function DiffStats(props: {
   const theme = useTheme();
   return (
     <View layout={DIFF_STATS_LAYOUT}>
-      <Text fontSize={12} fontWeight="medium" color={theme.done}>
+      <Text fontSize={12} fontWeight="medium" color={theme.online}>
         {`+${formatCount(props.additions)}`}
       </Text>
       <Text fontSize={12} fontWeight="medium" color={theme.danger}>

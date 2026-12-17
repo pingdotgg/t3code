@@ -42,6 +42,17 @@ describe("detectComposerTrigger", () => {
     }
   });
 
+  it("finds the last space before a mention in long unbroken text", () => {
+    const lengths = [1, 1022, 1023, 1024, 1025, 2047, 2048, 2049];
+    for (const before of lengths) {
+      for (const after of lengths) {
+        const prefix = `${"b".repeat(before)} `;
+        const text = `${prefix}@${"a".repeat(after)}`;
+        expect(detectComposerTrigger(text, text.length)?.rangeStart).toBe(prefix.length);
+      }
+    }
+  });
+
   it.each([
     ["Run /tmp/build.sh", "Run /tmp/build.sh".length],
     ["/etc/hosts", "/etc/hosts".length],
@@ -96,7 +107,7 @@ describe("detectComposerTrigger", () => {
     },
   );
 
-  it.each(["$"])("detects %s skill prefixes and their source range", (prefix) => {
+  it.each(["$", ":"])("detects %s skill prefixes and their source range", (prefix) => {
     const text = `Use ${prefix}review`;
     expect(detectComposerTrigger(text, text.length)).toEqual({
       kind: "skill",
@@ -127,6 +138,18 @@ describe("detectComposerTrigger", () => {
     });
   });
 
+  it("starts a new path query at a second mention after full-width punctuation", () => {
+    const text = "请看，@src/a.ts，@b";
+    expect(detectComposerTrigger(text, text.length)).toEqual({
+      kind: "path",
+      query: "b",
+      rangeStart: "请看，@src/a.ts，".length,
+      rangeEnd: text.length,
+    });
+    const named = "@docs/说明，草稿";
+    expect(detectComposerTrigger(named, named.length)).toMatchObject({ query: "docs/说明，草稿" });
+  });
+
   it.each([
     "budget $9.99",
     "*about $20/month*",
@@ -140,11 +163,16 @@ describe("detectComposerTrigger", () => {
     "a £1.2bn",
     "about $40mn",
     "worth $3tn.",
+    "only $5+tax",
+    "£20+VAT/month",
+    "at 12:30",
+    "smile :)",
+    "pause :...",
   ])("does not open the skill menu for the amount in %j", (text) =>
     expect(detectComposerTrigger(text, text.length)).toBeNull(),
   );
 
-  it.each(["$"])("still detects the skill prefix %j", (text) => {
+  it.each(["$", ":", ":2fa", ":123"])("still detects the skill prefix %j", (text) => {
     expect(detectComposerTrigger(text, text.length)).toMatchObject({
       kind: "skill",
       query: text.slice(1),

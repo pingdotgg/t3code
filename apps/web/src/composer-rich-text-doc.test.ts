@@ -294,6 +294,7 @@ describe("composer rich text document model", () => {
     "1. ordered\n   - bullet child\n2. next",
     "- [ ] task\n- bullet after",
     "para\n- item\n\npara",
+    "para\n\n\n2. after an extra blank",
     "- item\n\n- after a blank",
     "- item one\n```ts\ncode\n```\n- item two",
   ])("round-trips the list %s through a real ProseMirror document", (value) => {
@@ -405,6 +406,15 @@ describe("composer rich text document model", () => {
     "```ts\ncode without a closing fence",
     "```ts\n**not bold** and @README.md stay literal\n```",
   ])("round-trips the fenced block %s", (value) => {
+    expect(roundTrip(value).value).toBe(value);
+  });
+
+  it("builds math fences as code blocks", () => {
+    const value = "before\n```math\nx + y\n```\n\n~~~math\na + b\n~~~";
+    const content = buildDocJson(value, () => ({ label: "", description: null })).content;
+    expect(content.filter((node) => node.type === "codeBlock").map((node) => node.content)).toEqual(
+      [[{ type: "text", text: "x + y" }], [{ type: "text", text: "a + b" }]],
+    );
     expect(roundTrip(value).value).toBe(value);
   });
 
@@ -541,6 +551,11 @@ describe("pasting into a path query", () => {
       expect(serializeEditorDoc(doc).value).toBe(`Open @${path}`);
     },
   );
+
+  it("sends pasted double underscores as pasted", () => {
+    const pasted = "#if defined(__i386__) || defined(__x86_64__)";
+    expect(serializeEditorDoc(paste("", pasted, false)).value).toBe(pasted);
+  });
 });
 
 describe("caret stops at styled edges", () => {
@@ -725,6 +740,25 @@ describe("inline code entry", () => {
       expect(marked(editor, "bold")).toEqual([]);
     },
   );
+
+  it.each(["re: *.ts and *.tsx x", "2 * 3 * 4", "**kwargs and **opts", "x ~~ y ~~ z", "*a *b"])(
+    "keeps typed delimiters beside spaces literal in %j",
+    (input) => {
+      const editor = editorFor();
+      type(editor, input);
+      expect(serializeEditorDoc(editor.state.doc).value).toBe(input);
+    },
+  );
+
+  it.each([
+    ["a *b* c", "italic", "b"],
+    ["**two words**", "bold", "two words"],
+    ["~~gone~~", "strike", "gone"],
+  ])("still formats typed %j", (input, mark, text) => {
+    const editor = editorFor();
+    type(editor, input);
+    expect(marked(editor, mark)).toEqual([text]);
+  });
 });
 
 describe("surroundSelectionWithMark", () => {
