@@ -1,3 +1,4 @@
+import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
@@ -15,7 +16,6 @@ import {
   markdownImageSizeKey,
 } from "@t3tools/shared/markdownLinks";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
-import { taskListMarkerOffset } from "@t3tools/shared/markdownTaskEdits";
 import { isHostPath, isWindowsDrivePath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import { usePullRequestLinking } from "~/hooks/usePullRequestLinking";
 import {
@@ -55,7 +55,6 @@ import {
   type OrchestrationV2MessageMediaSizes,
   type ServerConfig,
   type ScopedThreadRef,
-  type ServerProviderSkill,
   type ThreadPullRequestKey,
 } from "@t3tools/contracts";
 import {
@@ -229,7 +228,7 @@ import {
 import type { Element as HastElement } from "hast";
 import { matchInlineSkills } from "@t3tools/shared/inlineSkills";
 import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
-import { splitMarkdownBlocks } from "./chat/markdownStreamBlocks";
+import { splitMarkdownStreamBlocks, type MarkdownStreamBlocks } from "./chat/markdownStreamBlocks";
 import { MarkdownMermaidCodeBlock } from "./chat/MarkdownMermaidCodeBlock";
 import { MarkdownTable } from "./chat/MarkdownTable";
 import { MarkdownDetails } from "./chat/MarkdownDetails";
@@ -279,7 +278,7 @@ interface ChatMarkdownProps {
   isStreaming?: boolean;
   /** Identifies a reply to keep its blocks on completion and avoid replaying the fade on remount. */
   streamingId?: string | undefined;
-  skills?: ReadonlyArray<ServerProviderSkill>;
+  skills?: ReadonlyArray<ProviderMentionSkill>;
   className?: string;
   lineBreaks?: boolean;
   parseRawHtml?: boolean;
@@ -310,7 +309,7 @@ export interface ChatMarkdownContextReference {
   trailing?: boolean;
 }
 
-const EMPTY_MARKDOWN_SKILLS: ReadonlyArray<ServerProviderSkill> = [];
+const EMPTY_MARKDOWN_SKILLS: ReadonlyArray<ProviderMentionSkill> = [];
 const NO_EXTENSIONS: MarkdownExtensions = {};
 const shownStreamingIds = new Set<string>();
 
@@ -534,62 +533,189 @@ interface BlockFileLinkSources {
   readonly spans: ReadonlyArray<string>;
 }
 
+interface PrefixFileLinkSources {
+  readonly hrefs: ReadonlySet<string>;
+  readonly spans: ReadonlySet<string>;
+  readonly key: string;
+}
+
+interface PrefixTextFlags {
+  readonly hasInsight: boolean;
+  readonly mayHaveIssueLink: boolean;
+}
+
+const EMPTY_STRINGS: ReadonlyArray<string> = [];
+const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
+const EMPTY_PREFIX_FILE_LINK_SOURCES: PrefixFileLinkSources = {
+  hrefs: EMPTY_STRING_SET,
+  spans: EMPTY_STRING_SET,
+  key: "[[],[]]",
+};
+const EMPTY_PREFIX_TEXT_FLAGS: PrefixTextFlags = {
+  hasInsight: false,
+  mayHaveIssueLink: false,
+};
+
 function blockFileLinkSources(
   text: string,
   cwd: string | undefined,
   imageBaseDir: string | undefined,
   homeDirectory: string | undefined,
 ): BlockFileLinkSources {
-  const hrefs = extractMarkdownLinkHrefs(renderCodexInlineDirectivesAsMarkdown(text))
-    .filter((href) => !parseComposerContextHref(href))
-    .map((href) => encodeMarkdownLinkBoundaryWhitespace(decodeMarkdownLinkEscapes(href), false))
-    .map(normalizeMarkdownLinkHrefKey)
-    .filter((href) => resolveMarkdownFileLinkMeta(href, cwd, imageBaseDir ?? cwd, homeDirectory));
-  const spans = extractInlineCodeSpans(text).filter((span) =>
-    resolveInlineCodeFileLinkMeta(span, cwd, imageBaseDir ?? cwd, homeDirectory),
-  );
+  const rawHrefs = extractMarkdownLinkHrefs(renderCodexInlineDirectivesAsMarkdown(text));
+  const hrefs =
+    rawHrefs.length === 0
+      ? EMPTY_STRINGS
+      : rawHrefs
+          .filter((href) => !parseComposerContextHref(href))
+          .map((href) =>
+            encodeMarkdownLinkBoundaryWhitespace(decodeMarkdownLinkEscapes(href), false),
+          )
+          .map(normalizeMarkdownLinkHrefKey)
+          .filter((href) =>
+            resolveMarkdownFileLinkMeta(href, cwd, imageBaseDir ?? cwd, homeDirectory),
+          );
+  const rawSpans = extractInlineCodeSpans(text);
+  const spans =
+    rawSpans.length === 0
+      ? EMPTY_STRINGS
+      : rawSpans.filter((span) =>
+          resolveInlineCodeFileLinkMeta(span, cwd, imageBaseDir ?? cwd, homeDirectory),
+        );
   return { hrefs, spans };
 }
 
 // Links and code spans never cross blocks: a streamed reply rescans only its open last block.
 const MAX_CACHED_BLOCK_CHARS = 2_000_000;
-const finishedBlockFileLinkSources = new Map<string, BlockFileLinkSources>();
+const finishedBlockFileLinkSourcesByConfig = new Map<string, Map<string, BlockFileLinkSources>>();
 let cachedBlockChars = 0;
+
+// Finished prefix arrays keep identity across ticks until a block closes, so prefix aggregates
+// are looked up in O(1) and GC'd automatically once a checkpoint is superseded.
+const prefixFileLinkSourcesByBlocks = new WeakMap<
+  ReadonlyArray<string>,
+  Map<string, PrefixFileLinkSources>
+>();
+const prefixTextFlagsByBlocks = new WeakMap<ReadonlyArray<string>, PrefixTextFlags>();
+
+function getPrefixTextFlags(finishedBlocks: ReadonlyArray<string>): PrefixTextFlags {
+  if (finishedBlocks.length === 0) return EMPTY_PREFIX_TEXT_FLAGS;
+  const cached = prefixTextFlagsByBlocks.get(finishedBlocks);
+  if (cached !== undefined) return cached;
+  let hasInsight = false;
+  let mayHaveIssueLink = false;
+  for (let index = 0; index < finishedBlocks.length; index += 1) {
+    const block = finishedBlocks[index]!;
+    if (!hasInsight && block.includes("★ Insight")) hasInsight = true;
+    if (!mayHaveIssueLink && mayContainStandaloneIssueLink(block)) mayHaveIssueLink = true;
+    if (hasInsight && mayHaveIssueLink) break;
+  }
+  const flags: PrefixTextFlags = { hasInsight, mayHaveIssueLink };
+  prefixTextFlagsByBlocks.set(finishedBlocks, flags);
+  return flags;
+}
+
+function getPrefixFileLinkSources(
+  finishedBlocks: ReadonlyArray<string>,
+  config: string,
+  cwd: string | undefined,
+  imageBaseDir: string | undefined,
+  homeDirectory: string | undefined,
+): PrefixFileLinkSources {
+  if (finishedBlocks.length === 0) return EMPTY_PREFIX_FILE_LINK_SOURCES;
+  let byConfig = prefixFileLinkSourcesByBlocks.get(finishedBlocks);
+  const cached = byConfig?.get(config);
+  if (cached !== undefined) return cached;
+
+  let configCache = finishedBlockFileLinkSourcesByConfig.get(config);
+  const hrefs = new Set<string>();
+  const spans = new Set<string>();
+  for (let index = 0; index < finishedBlocks.length; index += 1) {
+    const block = finishedBlocks[index]!;
+    let sources = configCache?.get(block);
+    if (!sources) {
+      sources = blockFileLinkSources(block, cwd, imageBaseDir, homeDirectory);
+      if (cachedBlockChars + block.length > MAX_CACHED_BLOCK_CHARS) {
+        finishedBlockFileLinkSourcesByConfig.clear();
+        configCache = undefined;
+        cachedBlockChars = 0;
+      }
+      if (configCache === undefined) {
+        configCache = new Map();
+        finishedBlockFileLinkSourcesByConfig.set(config, configCache);
+      }
+      configCache.set(block, sources);
+      cachedBlockChars += block.length;
+    }
+    for (const href of sources.hrefs) hrefs.add(href);
+    for (const span of sources.spans) spans.add(span);
+  }
+  const entry: PrefixFileLinkSources = {
+    hrefs,
+    spans,
+    key: JSON.stringify([[...hrefs], [...spans]]),
+  };
+  if (byConfig === undefined) {
+    byConfig = new Map();
+    prefixFileLinkSourcesByBlocks.set(finishedBlocks, byConfig);
+  }
+  byConfig.set(config, entry);
+  return entry;
+}
 
 function fileLinkSourcesKey(
   text: string,
   cwd: string | undefined,
   imageBaseDir: string | undefined,
   homeDirectory: string | undefined,
-  streamingBlocks: ReadonlyArray<string> | null,
+  streamingBlocks: MarkdownStreamBlocks | null,
 ): string {
   if (!streamingBlocks) {
     const { hrefs, spans } = blockFileLinkSources(text, cwd, imageBaseDir, homeDirectory);
     return JSON.stringify([[...new Set(hrefs)], [...new Set(spans)]]);
   }
-  const config = `${cwd ?? ""}\u0000${imageBaseDir ?? ""}\u0000${homeDirectory ?? ""}\u0000`;
-  const hrefs = new Set<string>();
-  const spans = new Set<string>();
-  const last = streamingBlocks.length - 1;
-  for (const [index, block] of streamingBlocks.entries()) {
-    // The last block still grows; caching each of its prefixes would only fill the cache.
-    const key = config + block;
-    let sources = index === last ? undefined : finishedBlockFileLinkSources.get(key);
-    if (!sources) {
-      sources = blockFileLinkSources(block, cwd, imageBaseDir, homeDirectory);
-      if (index !== last) {
-        if (cachedBlockChars + key.length > MAX_CACHED_BLOCK_CHARS) {
-          finishedBlockFileLinkSources.clear();
-          cachedBlockChars = 0;
-        }
-        finishedBlockFileLinkSources.set(key, sources);
-        cachedBlockChars += key.length;
-      }
+  const config = `${cwd ?? ""}\u0000${imageBaseDir ?? ""}\u0000${homeDirectory ?? ""}`;
+  const prefix = getPrefixFileLinkSources(
+    streamingBlocks.finished,
+    config,
+    cwd,
+    imageBaseDir,
+    homeDirectory,
+  );
+  // The tail block still grows; caching each of its prefixes would only fill the cache.
+  const tailSources = blockFileLinkSources(streamingBlocks.tail, cwd, imageBaseDir, homeDirectory);
+  let hasNewHref = false;
+  for (let index = 0; index < tailSources.hrefs.length; index += 1) {
+    if (!prefix.hrefs.has(tailSources.hrefs[index]!)) {
+      hasNewHref = true;
+      break;
     }
-    for (const href of sources.hrefs) hrefs.add(href);
-    for (const span of sources.spans) spans.add(span);
   }
-  return JSON.stringify([[...hrefs], [...spans]]);
+  let hasNewSpan = false;
+  for (let index = 0; index < tailSources.spans.length; index += 1) {
+    if (!prefix.spans.has(tailSources.spans[index]!)) {
+      hasNewSpan = true;
+      break;
+    }
+  }
+  if (!hasNewHref && !hasNewSpan) return prefix.key;
+  let hrefList: ReadonlyArray<string>;
+  if (hasNewHref) {
+    const merged = new Set(prefix.hrefs);
+    for (const href of tailSources.hrefs) merged.add(href);
+    hrefList = [...merged];
+  } else {
+    hrefList = [...prefix.hrefs];
+  }
+  let spanList: ReadonlyArray<string>;
+  if (hasNewSpan) {
+    const merged = new Set(prefix.spans);
+    for (const span of tailSources.spans) merged.add(span);
+    spanList = [...merged];
+  } else {
+    spanList = [...prefix.spans];
+  }
+  return JSON.stringify([hrefList, spanList]);
 }
 
 function resolveFileLinkSources(
@@ -644,7 +770,7 @@ function useChatMarkdownState(
     sourceControlMedia = false,
     sourceControlMediaRepository,
   }: ChatMarkdownProps,
-  streamingBlocks: ReadonlyArray<string> | null,
+  streamingBlocks: MarkdownStreamBlocks | null | undefined,
 ) {
   const gt = useGT();
   const messages = useMessages();
@@ -798,10 +924,23 @@ function useChatMarkdownState(
         : revealInFileExplorerLabelForOs(revealInFileManager, messages);
   const projects = useProjects();
   const issueProjects = projects.filter((project) => project.environmentId === environmentId);
+  const resolvedStreamingBlocks =
+    streamingBlocks !== undefined
+      ? streamingBlocks
+      : isStreaming
+        ? splitMarkdownStreamBlocks(text)
+        : null;
   // Only text naming a standalone tracker asks for its bindings, whose read probes the tracker.
+  const hasStandaloneIssueLink =
+    issuesEnabled &&
+    environmentId !== null &&
+    (resolvedStreamingBlocks !== null
+      ? getPrefixTextFlags(resolvedStreamingBlocks.finished).mayHaveIssueLink ||
+        mayContainStandaloneIssueLink(resolvedStreamingBlocks.tail)
+      : mayContainStandaloneIssueLink(text));
   const issueTrackers =
     useEnvironmentQuery(
-      issuesEnabled && environmentId !== null && mayContainStandaloneIssueLink(text)
+      hasStandaloneIssueLink && environmentId !== null
         ? issueTrackerEnvironment.connections({ environmentId, input: {} })
         : null,
     ).data ?? undefined;
@@ -870,7 +1009,7 @@ function useChatMarkdownState(
   // renderer context, and every block reading it, unchanged.
   // A template literal marks the key as a string, so the compiler memoizes the maps on its value.
   // oxlint-disable-next-line typescript/no-unnecessary-template-expression -- the template literal is what lets the React Compiler treat the key as a primitive string, as the comment above says
-  const fileLinksKey = `${fileLinkSourcesKey(text, cwd, imageBaseDir, homeDirectory, streamingBlocks ?? (isStreaming ? (splitMarkdownBlocks(text) ?? [text]) : null))}`;
+  const fileLinksKey = `${fileLinkSourcesKey(text, cwd, imageBaseDir, homeDirectory, resolvedStreamingBlocks)}`;
   const { markdownFileLinkMetaByHref, inlineCodeFileLinkMetaByText, fileLinkParentSuffixByPath } =
     resolveFileLinkSources(fileLinksKey, cwd, imageBaseDir, homeDirectory, windowsDrivePaths);
   const resolveThreadPullRequest = (
@@ -957,15 +1096,16 @@ function useChatMarkdownState(
     ) {
       return null;
     }
-    const query = workspaceLinkLookupQuery(workspaceRelativePath, cwd);
-    if (query === null) return null;
+    // A `./` path names its file exactly: never searched for, but an agent's folder can have it.
+    const exactPath = workspaceRelativePath.replace(/^(?:\.[\\/]+)+/, "");
+    if (workspaceLinkLookupQuery(exactPath, cwd) === null) return null;
     const basenameLookup = needsWorkspaceBasenameLookup(workspaceRelativePath);
     // Search can be truncated or still scanning, so it cannot rule out the literal
     // path. A path with a folder opens as written whenever it exists.
     if (!basenameLookup) {
       const metadata = await getFilesystemMetadata({
         environmentId,
-        input: { paths: [resolveWorkspaceFilePath(workspaceRelativePath, cwd)] },
+        input: { paths: [resolveWorkspaceFilePath(exactPath, cwd)] },
       });
       if (metadata._tag !== "Success" || metadata.value.entries[0] !== null) return null;
     }
@@ -1020,7 +1160,7 @@ function useChatMarkdownState(
           ),
     );
     const literalFile = async (roots: ReadonlyArray<string>) => {
-      const paths = roots.map((root) => resolveWorkspaceFilePath(workspaceRelativePath, root));
+      const paths = roots.map((root) => resolveWorkspaceFilePath(exactPath, root));
       const metadata = await getFilesystemMetadata({ environmentId, input: { paths } });
       if (metadata._tag !== "Success") return null;
       return paths.find((_, index) => metadata.value.entries[index]?.kind === "file") ?? null;
@@ -1411,12 +1551,10 @@ const CHAT_MARKDOWN_COMPONENTS = {
       <ol {...props} start={start} style={gutterStyle ? { ...style, ...gutterStyle } : style} />
     );
   },
-  li: function MarkdownListItem({ node, children, ...props }) {
+  li: function MarkdownListItem({ node: _node, children, ...props }) {
     const { skills, threadRef, environmentId } = use(ChatMarkdownRendererContext);
-    // Resolve checkbox markers by offset to avoid rerendering list items on every streamed token.
-    const isTaskItem = String(props.className ?? "").includes("task-list-item");
     return (
-      <li {...props} data-list-item-offset={isTaskItem ? node?.position?.start.offset : undefined}>
+      <li {...props}>
         {renderSkillInlineMarkdownChildren(children, skills, threadRef, environmentId)}
       </li>
     );
@@ -1437,11 +1575,11 @@ const CHAT_MARKDOWN_COMPONENTS = {
       </td>
     );
   },
-  input: function MarkdownInput({ node: _node, type, checked, disabled: _disabled, ...props }) {
+  input: function MarkdownInput({ node, type, checked, disabled: _disabled, ...props }) {
     const gt = useGT();
     const { onTaskListChange } = use(ChatMarkdownRendererContext);
-    const text = use(ChatMarkdownTextContext);
-    if (type !== "checkbox" || !onTaskListChange) {
+    const markerOffset = node?.position?.start.offset;
+    if (type !== "checkbox" || !onTaskListChange || markerOffset === undefined) {
       return (
         <input
           {...props}
@@ -1460,10 +1598,6 @@ const CHAT_MARKDOWN_COMPONENTS = {
         aria-label={gt`Toggle task`}
         checked={checked === true}
         onChange={(event) => {
-          const listItemStart = Number(event.currentTarget.closest("li")?.dataset.listItemOffset);
-          if (!Number.isSafeInteger(listItemStart)) return;
-          const markerOffset = taskListMarkerOffset(text, listItemStart);
-          if (markerOffset === null) return;
           onTaskListChange({ markerOffset, checked: event.currentTarget.checked });
         }}
       />
@@ -2270,14 +2404,9 @@ function markdownRenderer(markdown: WordsHastOptions) {
 
 type ChatMarkdownComponentState = ReturnType<typeof useChatMarkdownState>["componentState"];
 
-function hastClassName(node: HastElement): string | undefined {
-  const { className } = node.properties;
-  return Array.isArray(className) ? className.join(" ") : (className as string | undefined);
-}
-
 // Paragraphs and list items turn skill and model mentions in their text into chips, except in
 // code and links, as SkillInlineText does.
-function hastTextHasChip(node: HastElement, skills: ReadonlyArray<ServerProviderSkill>): boolean {
+function hastTextHasChip(node: HastElement, skills: ReadonlyArray<ProviderMentionSkill>): boolean {
   return node.children.some((child) =>
     child.type === "text"
       ? (skills.length > 0 && !matchInlineSkills(child.value, skills).next().done) ||
@@ -2361,10 +2490,6 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
             style: `${authored}${authored ? ";" : ""}--list-gutter:${gutter["--list-gutter"]}`,
           });
         }
-        case "li":
-          return hastClassName(node)?.includes("task-list-item")
-            ? withProperties(node, { dataListItemOffset: node.position?.start.offset })
-            : node;
         case "input":
           return node.properties.type === "checkbox"
             ? withProperties(node, { readOnly: true })
@@ -2406,6 +2531,44 @@ const MarkdownSource = memo(function MarkdownSource({
   );
 });
 
+const EMPTY_MARKDOWN_ELEMENTS: ReadonlyArray<React.ReactElement> = [];
+const finishedMarkdownElementsCache = new WeakMap<
+  ReadonlyArray<string>,
+  WeakMap<WordsHastOptions, ReadonlyArray<React.ReactElement>>
+>();
+
+function getFinishedMarkdownElements(
+  finishedBlocks: ReadonlyArray<string>,
+  markdown: WordsHastOptions,
+): ReadonlyArray<React.ReactElement> {
+  if (finishedBlocks.length === 0) return EMPTY_MARKDOWN_ELEMENTS;
+  let byOptions = finishedMarkdownElementsCache.get(finishedBlocks);
+  const cached = byOptions?.get(markdown);
+  if (cached !== undefined) return cached;
+  const elements: Array<React.ReactElement> = [];
+  let offset = 0;
+  for (let index = 0; index < finishedBlocks.length; index += 1) {
+    const source = finishedBlocks[index]!;
+    elements.push(
+      <MarkdownSource
+        // Blocks only change at the end, so the index keeps every finished block mounted.
+        key={index}
+        text={source}
+        offset={offset}
+        markdown={markdown}
+        cache
+      />,
+    );
+    offset += source.length;
+  }
+  if (byOptions === undefined) {
+    byOptions = new WeakMap();
+    finishedMarkdownElementsCache.set(finishedBlocks, byOptions);
+  }
+  byOptions.set(markdown, elements);
+  return elements;
+}
+
 function ChatMarkdown({
   text,
   className,
@@ -2432,12 +2595,14 @@ function ChatMarkdown({
   }, [isStreaming, streamingId]);
   // Streaming re-renders only the last block; offsets for task edits, and extensions that read
   // the whole message, need the whole text.
-  const streamingBlocks =
-    keepBlocks && !inline && extensions === NO_EXTENSIONS && !props.onTaskListChange
-      ? (splitMarkdownBlocks(text) ?? [text])
-      : null;
+  const canSplitStreamingBlocks =
+    keepBlocks && !inline && extensions === NO_EXTENSIONS && !props.onTaskListChange;
+  const streamingBlocks = canSplitStreamingBlocks ? splitMarkdownStreamBlocks(text) : null;
   const { componentState, handleCopy, markdownRef, localMediaPreview, closeLocalMediaPreview } =
-    useChatMarkdownState({ text, inline, ...props }, streamingBlocks);
+    useChatMarkdownState(
+      { text, inline, ...props },
+      canSplitStreamingBlocks ? streamingBlocks : undefined,
+    );
   const Root = inline ? "span" : "div";
   const bindMarkdownRef = (node: HTMLElement | null) => {
     markdownRef.current = node;
@@ -2446,25 +2611,35 @@ function ChatMarkdown({
     math: componentState.mathEnabled,
     breaks: lineBreaks,
     escapeHtml: !parseRawHtml,
-    insights: renderInsights && text.includes("★ Insight"),
+    insights:
+      renderInsights &&
+      (streamingBlocks !== null
+        ? getPrefixTextFlags(streamingBlocks.finished).hasInsight ||
+          streamingBlocks.tail.includes("★ Insight")
+        : text.includes("★ Insight")),
   });
-  const blocks = streamingBlocks ?? [text];
-  const sources = [];
-  let offset = 0;
-  for (const [index, source] of blocks.entries()) {
-    sources.push(
-      <MarkdownSource
-        // Blocks only change at the end, so the index keeps every finished block mounted.
-        key={index}
-        text={source}
-        offset={offset}
-        markdown={markdown}
-        // Every block before the last is finished, so its parse can be reused.
-        cache={!props.isStreaming || index < blocks.length - 1}
-      />,
-    );
-    offset += source.length;
-  }
+  const sources =
+    streamingBlocks === null
+      ? [
+          <MarkdownSource
+            key={0}
+            text={text}
+            offset={0}
+            markdown={markdown}
+            cache={!props.isStreaming}
+          />,
+        ]
+      : [
+          ...getFinishedMarkdownElements(streamingBlocks.finished, markdown),
+          <MarkdownSource
+            key={streamingBlocks.finished.length}
+            text={streamingBlocks.tail}
+            offset={streamingBlocks.finishedLength}
+            markdown={markdown}
+            // Every block before the last is finished, so its parse can be reused.
+            cache={!props.isStreaming}
+          />,
+        ];
 
   return (
     <Root

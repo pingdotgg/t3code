@@ -255,6 +255,8 @@ function includesHistoryAnchor(rows: ReadonlyArray<HistoryAnchor>, anchor: Histo
 /** A linked thread as its view holds it: the thread's own stream, reduced as any thread's is. */
 export interface LinkedThreadView {
   readonly thread: ThreadStreamState;
+  /** Original window, before the view added any history pages. */
+  readonly snapshot: Extract<OrchestrationV2ThreadStreamItem, { readonly kind: "snapshot" }> | null;
   /** Why the stream stopped, while the view waits to ask again; the next item clears it. */
   readonly error: unknown;
   readonly history: { readonly loading: boolean; readonly failed: boolean };
@@ -283,6 +285,7 @@ export const keepLinkedThreadView = (
     : {
         ...next,
         thread: { ...kept.thread, historyCursor: null },
+        snapshot: kept.snapshot,
         loadedHistory: kept.loadedHistory,
       };
 
@@ -295,6 +298,7 @@ export const keepLinkedThreadView = (
 export const followLinkedThread = <E, R, E2, R2>(source: {
   readonly items: (options: {
     readonly acceptTextDeltas: boolean;
+    readonly ifSnapshotMatches: string | null;
   }) => Stream.Stream<OrchestrationV2ThreadStreamItem, E, R>;
   readonly historyPage: (cursor: string) => Effect.Effect<OrchestrationV2ThreadHistoryPage, E2, R2>;
   readonly previous?: LinkedThreadView | null;
@@ -318,6 +322,7 @@ export const followLinkedThread = <E, R, E2, R2>(source: {
       };
       let view: LinkedThreadView = {
         thread: initialThreadStreamState,
+        snapshot: null,
         error: null,
         history: { loading: false, failed: false },
         loadedHistory: null,
@@ -341,7 +346,7 @@ export const followLinkedThread = <E, R, E2, R2>(source: {
         ) {
           return null;
         }
-        if (item.kind !== "snapshot") return show({ thread, error: null });
+        if (item.kind !== "snapshot") return show({ thread, snapshot: null, error: null });
 
         const kept = view.thread.projection === null ? previous : view;
         previous = null;
@@ -389,6 +394,7 @@ export const followLinkedThread = <E, R, E2, R2>(source: {
         }
         return show({
           thread,
+          snapshot: item.snapshotHash ? item : null,
           loadedHistory,
           history: { loading: requested, failed: false },
           error: null,
@@ -410,9 +416,22 @@ export const followLinkedThread = <E, R, E2, R2>(source: {
           Effect.gen(function* () {
             const resync = yield* Deferred.make<Duration.Input | null>();
             activeAttempt = resync;
-            return source.items({ acceptTextDeltas: deltaResyncs < MAX_TEXT_DELTA_RESYNCS }).pipe(
+            const held = view.thread.projection === null ? previous : view;
+            // A failed delta always needs a fresh snapshot.
+            let cached = deltaResyncs === 0 ? (held?.snapshot ?? null) : null;
+            const options = {
+              acceptTextDeltas: deltaResyncs < MAX_TEXT_DELTA_RESYNCS,
+              ifSnapshotMatches: cached?.snapshotHash ?? null,
+            };
+            return source.items(options).pipe(
               Stream.interruptWhen(Deferred.await(resync)),
-              Stream.map((item): StreamUpdate => ({ kind: "item", attempt: resync, item })),
+              Stream.map((item): StreamUpdate => {
+                // Only the first item can confirm the cache. Use the normal snapshot reducer
+                // so the view restores older rows, message records and the paging cursor.
+                const next = item.kind === "synchronized" && cached ? cached : item;
+                cached = null;
+                return { kind: "item", attempt: resync, item: next };
+              }),
               Stream.concat(Stream.succeed<StreamUpdate>({ kind: "eof", attempt: resync })),
               Stream.catch((error) =>
                 isLinkedThreadUnreachable(error)

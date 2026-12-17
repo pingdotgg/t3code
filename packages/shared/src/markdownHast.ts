@@ -192,7 +192,12 @@ function normalizeLocalFileHref(href: string): string {
   // `file:2026/a.md` has an allowed scheme and keeps its target.
   const prefix = /^([^/:]+):\d/.exec(href)?.[1];
   const keepsHref = !prefix || CHAT_MARKDOWN_SANITIZE_SCHEMA.protocols.href.includes(prefix);
-  if (!keepsHref && parseMarkdownFileLink(href)) return `./${href}`;
+  const file = !keepsHref && parseMarkdownFileLink(href);
+  if (file) {
+    // The parser reads `src\a.ts:3` and `~\a.md:3` with `/`; behind `./` the `\` would stay literal.
+    const slashed = href.replace(/^[^:]+/, (path) => path.replace(/\\|%5c/gi, "/"));
+    return slashed !== href && !/\\|%5c/i.test(file.path) ? slashed : `./${href}`;
+  }
   try {
     const url = new URL(href);
     return isLocalEditorFileUrl(url) ? url.href : href;

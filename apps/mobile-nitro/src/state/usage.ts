@@ -105,22 +105,25 @@ const EMPTY_MERGED_USAGE = mergeUsage([], USAGE_CONTRACT_VERSION);
 
 /** Usage for `input` from every selected environment, merged like the other clients. */
 export function useUsage(
-  input: UsageSummaryInput,
+  input: UsageSummaryInput | null,
   selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null,
   hiddenProviders: ReadonlySet<UsageProviderKind>,
   enabled = true,
 ): UsageView {
-  const windowKey = JSON.stringify({
-    sinceDay: input.sinceDay,
-    untilDay: input.untilDay,
-    timeZone: input.timeZone,
-    resolution: input.resolution,
-    sinceTime: input.sinceTime,
-    untilTime: input.untilTime,
-  });
+  const active = enabled && input !== null;
+  const windowKey = active
+    ? JSON.stringify({
+        sinceDay: input.sinceDay,
+        untilDay: input.untilDay,
+        timeZone: input.timeZone,
+        resolution: input.resolution,
+        sinceTime: input.sinceTime,
+        untilTime: input.untilTime,
+      })
+    : "";
   const messages = useMessages();
   const markedEnvironments = useAtomValue(
-    enabled ? usageByWindowAtom(windowKey) : usageEnvironmentsOnlyAtom,
+    active ? usageByWindowAtom(windowKey) : usageEnvironmentsOnlyAtom,
   );
   const environments = useMemo(
     () =>
@@ -142,7 +145,7 @@ export function useUsage(
     [environments, selectedEnvironmentIds, hiddenProviders],
   );
   const merged = useMemo(() => {
-    if (!enabled) return EMPTY_MERGED_USAGE;
+    if (!active) return EMPTY_MERGED_USAGE;
     const answered: EnvironmentUsage[] = selectedEnvironments.flatMap((environment) =>
       environment.summary === null
         ? []
@@ -155,10 +158,12 @@ export function useUsage(
           ],
     );
     return mergeUsage(answered, USAGE_CONTRACT_VERSION);
-  }, [enabled, selectedEnvironments]);
+  }, [active, selectedEnvironments]);
 
-  const refresh = (nextInput?: UsageSummaryInput) =>
-    refreshUsage({
+  const refresh = (nextInput?: UsageSummaryInput) => {
+    const resolved = nextInput ?? input;
+    if (resolved === null) return Promise.resolve();
+    return refreshUsage({
       registry: appAtomRegistry,
       server: serverEnvironment,
       presentations: environmentPresentations,
@@ -169,8 +174,9 @@ export function useUsage(
             readEnvironmentScope(environment.environmentId, AuthDiagnosticsReadScope),
         )
         .map(({ environmentId }) => environmentId),
-      input: nextInput ?? (JSON.parse(windowKey) as UsageSummaryInput),
+      input: resolved,
     });
+  };
 
   const answered = selectedEnvironments.some((environment) => environment.summary !== null);
   const stillReporting = selectedEnvironments.some(

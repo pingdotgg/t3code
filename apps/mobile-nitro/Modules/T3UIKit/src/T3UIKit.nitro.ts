@@ -188,8 +188,17 @@ export declare class T3UIKit extends HybridObject {
     toastMessage: string,
   ): Promise<void>;
 
-  /** An alert with a text field; resolves the text, or undefined when cancelled. */
-  prompt(title: string, initialValue: string, confirmTitle: string): Promise<string | undefined>;
+  /**
+   * An alert with a text field; resolves the text, or undefined when cancelled. An empty `message`
+   * or `placeholder` shows none.
+   */
+  prompt(
+    title: string,
+    message: string,
+    placeholder: string,
+    initialValue: string,
+    confirmTitle: string,
+  ): Promise<string | undefined>;
 
   /**
    * An alert of secret fields that stay out of autofill, suggestions and password saving; its
@@ -348,10 +357,16 @@ export declare class T3UIKit extends HybridObject {
   hideVoicePill(): void;
 
   /**
-   * Syncs the native chrome palette. Android also switches its bottom navigation style; iOS takes
-   * only the TextInput colors.
+   * Syncs the native chrome palette from a JSON config. Android also takes the navigation colors
+   * and connection state; iOS takes only the TextInput colors.
    */
   setAndroidNavigationStyle(style: string): void;
+
+  /**
+   * Android: how far, in dp, above the window's bottom edge an expanded split's sidebar tab bar
+   * sits, so the detail can line its bottom controls up with it. iOS returns 0.
+   */
+  androidBottomChromeLine(): number;
 
   /**
    * iOS hardware/chrome posture: `"phone"`, `"pad"`, `"duo-folded"`, `"duo-unfolded-portrait"`,
