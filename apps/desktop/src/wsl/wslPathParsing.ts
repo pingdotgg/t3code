@@ -83,7 +83,7 @@ export function resolveWslPickFolderDefaultPath(
     return homePath;
   }
 
-  const trimmedPath = initialPath.trim();
+  const trimmedPath = initialPath.trimStart();
   if (trimmedPath.length === 0) {
     return homePath;
   }

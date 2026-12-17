@@ -1,6 +1,11 @@
 import { describe, it, expect } from "vite-plus/test";
 
-import { isValidDistroName, parseWslDistroList, wslUncPathToLinuxPath } from "./wslPathParsing.ts";
+import {
+  isValidDistroName,
+  parseWslDistroList,
+  resolveWslPickFolderDefaultPath,
+  wslUncPathToLinuxPath,
+} from "./wslPathParsing.ts";
 
 function makeUtf16LeBuffer(text: string): Buffer {
   return Buffer.from("﻿" + text, "utf16le");
@@ -49,6 +54,16 @@ describe("isValidDistroName", () => {
   it("rejects names containing control or shell-meta characters", () => {
     for (const name of ["bad\nname", "bad\tname", "bad/name", "bad!name", "bad;name"]) {
       expect(isValidDistroName(name)).toBe(false);
+    }
+  });
+});
+
+describe("resolveWslPickFolderDefaultPath", () => {
+  it("reopens the selected WSL path instead of a sibling without its trailing space", () => {
+    const config = { distro: "Ubuntu" };
+    const folder = "\\\\wsl.localhost\\Ubuntu\\home\\me\\demo ";
+    for (const initialPath of [folder, wslUncPathToLinuxPath(folder), "~/demo "]) {
+      expect(resolveWslPickFolderDefaultPath({ initialPath }, config, [], "/home/me")).toBe(folder);
     }
   });
 });
