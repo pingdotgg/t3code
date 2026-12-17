@@ -50,6 +50,23 @@ describe("parseIgnoreFile", () => {
     expect(decide("dir\\\\/", "dir\\")).toBeUndefined();
   });
 
+  it("matches ASCII POSIX classes inside bracket expressions", () => {
+    expect(decide("run-[[:digit:]].log", "out/run-7.log")).toBe("ignored");
+    expect(decide("run-[[:digit:]].log", "out/run-seven.log")).toBeUndefined();
+    expect(decide("run-[[:digit:]].log", "out/run-٧.log")).toBeUndefined();
+    expect(decide("[[:digit:]A-Z_].log", "F.log")).toBe("ignored");
+    expect(decide("[[:digit:]A-Z_].log", "f.log")).toBeUndefined();
+    expect(decide("[![:xdigit:]].log", "G.log")).toBe("ignored");
+    expect(decide("[![:xdigit:]].log", "b.log")).toBeUndefined();
+    expect(decide("[[:punct:]].log", "!.log")).toBe("ignored");
+    expect(decide("[[:punct:]].log", "7.log")).toBeUndefined();
+    expect(decide("[[:space:]]x", " x")).toBe("ignored");
+    expect(decide("[[:space:]]x", "\tx")).toBe("ignored");
+    expect(decide("[[:space:]]x", "\u000bx")).toBeUndefined();
+    expect(decide("[[:unknown:]].log", "u.log")).toBeUndefined();
+    expect(decide("[[:digit:]].log\n![[:digit:]].log", "2.log")).toBe("included");
+  });
+
   it("matches literal and extension rules at segment boundaries in non-ASCII paths", () => {
     expect(decide("*.log", "docs/線性代數/café.log")).toBe("ignored");
     expect(decide("/*.log", "sub/app.log")).toBeUndefined();

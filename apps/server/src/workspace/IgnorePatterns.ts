@@ -1,7 +1,7 @@
 /**
  * Gitignore-syntax matching for `.ignore` files, which git cannot evaluate for us. Patterns come
  * from the repository, so each runs as an NFA over the path (O(pattern × path)): a backtracking
- * regex stalls for seconds on `a*a*a*…b`. POSIX `[:class:]` names are not supported.
+ * regex stalls for seconds on `a*a*a*…b`. Named classes use Git's ASCII byte classes.
  */
 
 type Token =
@@ -27,6 +27,21 @@ export type IgnoreDecision = "ignored" | "included";
 // Git wildcards consume UTF-8 bytes, including inside character classes.
 const globBytes = (value: string) => Buffer.from(value).toString("latin1");
 
+const namedClasses = new Map<string, string>([
+  ["alnum", "09AZaz"],
+  ["alpha", "AZaz"],
+  ["blank", "\t\t  "],
+  ["cntrl", "\x00\x1f\x7f\x7f"],
+  ["digit", "09"],
+  ["graph", "!~"],
+  ["lower", "az"],
+  ["print", " ~"],
+  ["punct", "!/:@[`{~"],
+  ["space", "\t\n\r\r  "],
+  ["upper", "AZ"],
+  ["xdigit", "09AFaf"],
+]);
+
 function parseClass(chars: string, start: number) {
   let index = start + 1;
   const negated = chars[index] === "!" || chars[index] === "^";
@@ -36,6 +51,18 @@ function parseClass(chars: string, start: number) {
     let char = chars[index]!;
     if (char === "]" && !first)
       return { token: { type: "class", negated, ranges } as const, end: index };
+    if (char === "[" && chars[index + 1] === ":") {
+      let end = index + 2;
+      while (end < chars.length && chars[end] !== "]") end += 1;
+      if (end < chars.length && chars[end - 1] === ":") {
+        const name = chars.slice(index + 2, end - 1);
+        const named = namedClasses.get(name);
+        if (!named) return undefined;
+        ranges.push(...named);
+        index = end + 1;
+        continue;
+      }
+    }
     if (char === "\\" && index + 1 < chars.length) char = chars[++index]!;
     if (chars[index + 1] === "-" && index + 2 < chars.length && chars[index + 2] !== "]") {
       let last = chars[index + 2]!;
