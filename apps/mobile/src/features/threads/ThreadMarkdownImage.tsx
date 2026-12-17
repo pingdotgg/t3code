@@ -81,8 +81,13 @@ const svgDocumentAtom = Atom.family((uri: string) =>
     return Effect.tryPromise({
       try: async (signal): Promise<SvgDocument> => {
         const xml = await readSvgXml(uri, signal);
+        // parse() ignores <style> without this middleware, which is loaded on demand because
+        // its CSS parser is too large to evaluate at launch.
+        const applyStylesheet = xml.includes("<style")
+          ? (await import("react-native-svg/css")).inlineStyles
+          : undefined;
         signal.throwIfAborted();
-        const ast = parse(xml);
+        const ast = parse(xml, applyStylesheet);
         if (!ast) throw new Error("SVG has no root element");
         return { ast, size: resolveSvgImageSize(ast.props) };
       },
