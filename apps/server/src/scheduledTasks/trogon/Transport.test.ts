@@ -83,6 +83,15 @@ it.effect("requires a named credential and TLS outside loopback", () =>
     assert.isFunction(options.authenticator);
     yield* optionsFor(remote).pipe(Effect.flip);
 
+    const secureSocket = { T3CODE_TROGON_NATS_URL: "wss://broker.example.org:8443" };
+    yield* optionsFor(secureSocket).pipe(Effect.flip);
+    const socket = yield* optionsFor({ ...secureSocket, ...credentials });
+    assert.equal(socket.servers, "wss://broker.example.org:8443/");
+    assert.isTrue("wssOnly" in socket && socket.wssOnly);
+    assert.isTrue(socket.ignoreClusterUpdates);
+    assert.isUndefined(socket.tls);
+    assert.isFunction(socket.authenticator);
+
     const loopback = yield* optionsFor(local);
     assert.isTrue(loopback.ignoreClusterUpdates);
     assert.isUndefined(loopback.authenticator);
@@ -94,6 +103,8 @@ it.effect("rejects unsafe endpoints and never drops a configured credential on l
     for (const env of [
       {},
       { T3CODE_TROGON_NATS_URL: "https://localhost:4222" },
+      { ...credentials, T3CODE_TROGON_NATS_URL: "ws://broker.example.org" },
+      { ...credentials, T3CODE_TROGON_NATS_URL: "wss://user@localhost" },
       { T3CODE_TROGON_NATS_URL: "nats://user@localhost:4222" },
       { T3CODE_TROGON_NATS_URL: "tls://localhost:4222/path" },
       { T3CODE_TROGON_NATS_URL: "nats://localhost:4222#fragment" },
