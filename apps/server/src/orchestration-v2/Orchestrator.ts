@@ -1112,6 +1112,7 @@ function legacyPullRequestLink(
 }
 
 const DELEGATED_RESULT_INLINE_BYTES = 16_000;
+const QUEUED_TURN_STEER_WINDOW_MS = 5 * 60_000;
 
 function delegatedCompletionWakeDetail(
   taskIds: ReadonlyArray<string>,
@@ -8659,16 +8660,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     // An agent's automatic send must not overtake its own earlier message still queued
     // (e.g. behind /compact), or the agent receives them out of send order. A message it
-    // explicitly queued as a later turn is no such barrier.
+    // explicitly queued as a later turn is no such barrier until it has waited too long:
+    // then no agent's auto send steers, so steady steers cannot keep the active run alive.
     if (
       command.deliveryIntent === "auto" &&
       command.createdBy === "agent" &&
       (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active")
     ) {
-      const queuedRuns = projection.runs.filter(
-        (run) => run.status === "queued" && run.queueHeld !== true && run.explicitQueue !== true,
+      const pendingRuns = projection.runs.filter(
+        (run) => run.status === "queued" && run.queueHeld !== true,
       );
-      if (queuedRuns.length > 0) {
+      const now = DateTime.toEpochMillis(yield* DateTime.now);
+      const queuedRuns = pendingRuns.filter((run) => run.explicitQueue !== true);
+      if (
+        pendingRuns.some(
+          (run) =>
+            run.steerWhenReadyRunId === undefined &&
+            now - DateTime.toEpochMillis(run.requestedAt) >= QUEUED_TURN_STEER_WINDOW_MS,
+        )
+      ) {
+        dispatchMode = { type: "queue_after_active" };
+      } else if (queuedRuns.length > 0) {
         const queuedMessages = yield* projectionStore
           .getMessagesById(
             command.threadId,
