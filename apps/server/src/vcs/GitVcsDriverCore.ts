@@ -10777,20 +10777,27 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     function* (cacheKey: WorktreeBaseFetchCacheKey) {
       const { fetchCwd, remoteName, branchName } = cacheKey;
       const remoteRefName = `${remoteName}/${branchName}`;
-      // A missing remote branch can leave a stale tracking ref; never resolve it.
-      if (!(yield* fetchRemote({ cwd: fetchCwd, remoteName, refName: remoteRefName }))) {
-        return null;
-      }
-      const resolved = yield* executeGit(
-        "GitVcsDriver.fetchWorktreeBaseCommit",
+      return yield* withListRefsInvalidation(
         fetchCwd,
-        ["rev-parse", "--verify", "--quiet", `refs/remotes/${remoteRefName}^{commit}`],
-        { allowNonZeroExit: true },
+        Effect.gen(function* () {
+          // A missing remote branch can leave a stale tracking ref; never resolve it.
+          if (!(yield* fetchRemote({ cwd: fetchCwd, remoteName, refName: remoteRefName }))) {
+            return null;
+          }
+          const resolved = yield* executeGit(
+            "GitVcsDriver.fetchWorktreeBaseCommit",
+            fetchCwd,
+            ["rev-parse", "--verify", "--quiet", `refs/remotes/${remoteRefName}^{commit}`],
+            { allowNonZeroExit: true },
+          );
+          return resolved.exitCode === 0
+            ? { commitSha: resolved.stdout.trim(), remoteRefName }
+            : null;
+        }),
       );
-      return resolved.exitCode === 0 ? { commitSha: resolved.stdout.trim(), remoteRefName } : null;
     },
   );
-  // Parallel launches share one in-flight fetch per checkout and remote branch; zero TTL keeps later calls fresh.
+  // Parallel launches share one in-flight fetch per checkout cwd and remote branch; zero TTL keeps later calls fresh.
   const worktreeBaseFetchCache = yield* Cache.makeWith(
     (cacheKey: WorktreeBaseFetchCacheKey) => fetchWorktreeBaseCommitUncached(cacheKey),
     {
@@ -10802,12 +10809,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     Effect.fn("fetchWorktreeBaseCommit")(function* (input) {
       const target = input.remote ?? (yield* resolveWorktreeBaseRemote(input));
       if (target === null) return null;
-      const repositoryPaths = yield* resolveRepositoryPaths(input.cwd);
-      const fetchCwd = repositoryPaths?.worktreeRoot ?? normalizeRepositoryPathsCacheKey(input.cwd);
       return yield* Cache.get(
         worktreeBaseFetchCache,
         new WorktreeBaseFetchCacheKey({
-          fetchCwd,
+          fetchCwd: normalizeRepositoryPathsCacheKey(input.cwd),
           remoteName: target.remoteName,
           branchName: target.branchName,
         }),
@@ -11530,9 +11535,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     remoteBranchExists,
     resolveRemoteTrackingCommit,
     resolveWorktreeBaseRemote,
-    fetchWorktreeBaseCommit: Effect.fnUntraced(function* (input) {
-      return yield* withListRefsInvalidation(input.cwd, fetchWorktreeBaseCommit(input));
-    }),
+    fetchWorktreeBaseCommit,
     fetchRemoteBranch: Effect.fnUntraced(function* (input) {
       return yield* withListRefsInvalidation(input.cwd, fetchRemoteBranch(input));
     }),

@@ -144,46 +144,91 @@ const leaveBatch = (threads: Threads, parentId: ThreadId, batch: Batch) =>
     );
   });
 
+const reconcileInlineGroup = Effect.fnUntraced(function* <A>(
+  scope: Pick<McpInvocationScope, "threadGroups">,
+  threads: Threads,
+  parentId: ThreadId,
+  candidate: ThreadGroup,
+  result: A,
+  appliedChildId: (result: A, group: ThreadGroup) => ThreadId | undefined,
+) {
+  const childId = appliedChildId(result, candidate);
+  if (childId === undefined) return { result, inlineGroup: candidate, kept: false };
+  const afterParent = yield* threads
+    .getThreadShell(parentId)
+    .pipe(Effect.orElseSucceed(() => null));
+  if (existingSpawnGroup(scope, afterParent ?? undefined)?.id === candidate.id) {
+    return { result, inlineGroup: candidate, kept: true };
+  }
+  // Parent moved, ungrouped, or snoozed during launch. Clear the stale group only while the
+  // child still holds it so any user move on the child survives; fallback grouping then runs.
+  const cleared = yield* threads
+    .dispatch({
+      type: "thread.group.set",
+      commandId: CommandId.make(`spawn-group:reconcile:${childId}`),
+      threadId: childId,
+      group: null,
+      expectedGroup: candidate,
+    })
+    .pipe(
+      Effect.as(true),
+      Effect.orElseSucceed(() => false),
+    );
+  return cleared
+    ? { result, inlineGroup: undefined as ThreadGroup | undefined, kept: false }
+    : { result, inlineGroup: candidate as ThreadGroup | undefined, kept: true };
+});
+
 /**
- * Refreshes the parent's shell right before thread creation, revalidates its group, and tracks it
- * inside any pending batch for `parent`, so a group move, snooze, or batch undo during preflight
- * cannot strand a child in a stale group, and an interrupted launch conservatively keeps it.
+ * Refreshes the parent's shell right before thread creation, revalidates its group, tracks it
+ * inside any pending batch for `parent`, and reconciles after creation if the parent moved,
+ * ungrouped, or snoozed while `run` was in flight.
  */
 export const withInlineSpawnGroup = <A, E, R>(
   scope: Pick<McpInvocationScope, "threadGroups">,
   threads: Threads,
   parent: InlineSpawnGroupParent | undefined,
   run: (group: ThreadGroup | undefined) => Effect.Effect<A, E, R>,
-  applied: (result: A, group: ThreadGroup) => boolean,
+  appliedChildId: (result: A, group: ThreadGroup) => ThreadId | undefined,
 ): Effect.Effect<{ readonly result: A; readonly inlineGroup: ThreadGroup | undefined }, E, R> => {
-  const runWith = (inlineGroup: ThreadGroup | undefined) =>
-    run(inlineGroup).pipe(Effect.map((result) => ({ result, inlineGroup })));
+  const runUngrouped = () =>
+    run(undefined).pipe(
+      Effect.map((result) => ({ result, inlineGroup: undefined as ThreadGroup | undefined })),
+    );
+  const runReconciled = (parentId: ThreadId, candidate: ThreadGroup) =>
+    run(candidate).pipe(
+      Effect.flatMap((result) =>
+        reconcileInlineGroup(scope, threads, parentId, candidate, result, appliedChildId),
+      ),
+    );
   return Effect.suspend(() => {
-    if (scope.threadGroups !== true || parent === undefined) return runWith(undefined);
+    if (scope.threadGroups !== true || parent === undefined) return runUngrouped();
     return threads.getThreadShell(parent.id).pipe(
       Effect.orElseSucceed(() => null),
       Effect.flatMap((currentParent) => {
         const candidate = existingSpawnGroup(scope, currentParent ?? undefined);
-        if (candidate === undefined) return runWith(undefined);
-        if (!batches.has(parent.id)) return runWith(candidate);
+        if (candidate === undefined) return runUngrouped();
+        if (!batches.has(parent.id)) {
+          return runReconciled(parent.id, candidate).pipe(
+            Effect.map(({ result, inlineGroup }) => ({ result, inlineGroup })),
+          );
+        }
         return Effect.acquireUseRelease(
           enterBatch(parent.id),
           (batch) =>
             Effect.suspend(() => {
               if (batch.undoing !== undefined || undoneGroupIds.has(candidate.id)) {
-                return runWith(undefined);
+                return runUngrouped();
               }
-              return runWith(candidate).pipe(
+              return runReconciled(parent.id, candidate).pipe(
                 Effect.onExit((exit) =>
                   Effect.sync(() => {
-                    if (
-                      (Exit.isSuccess(exit) && applied(exit.value.result, candidate)) ||
-                      Exit.hasInterrupts(exit)
-                    ) {
+                    if ((Exit.isSuccess(exit) && exit.value.kept) || Exit.hasInterrupts(exit)) {
                       batch.joined.add(candidate.id);
                     }
                   }),
                 ),
+                Effect.map(({ result, inlineGroup }) => ({ result, inlineGroup })),
               );
             }),
           (batch) => leaveBatch(threads, parent.id, batch),

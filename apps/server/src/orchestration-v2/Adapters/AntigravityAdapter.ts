@@ -171,9 +171,7 @@ export function makeAntigravityAcpAdapterFlavor(
       const { projectMcpServerNames, ...runtimeInput } = input;
       const eagerMcpServers = [
         "t3-code",
-        ...[...new Set(projectMcpServerNames ?? [])]
-          .filter((name) => name !== "t3-code")
-          .toSorted(),
+        ...(projectMcpServerNames ?? []).filter((name) => name !== "t3-code"),
       ];
       const scope = yield* Scope.fork(yield* Effect.scope);
       const profileMcpLogFile =

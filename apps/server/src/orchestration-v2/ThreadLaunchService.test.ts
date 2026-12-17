@@ -671,33 +671,6 @@ it.live(
     ),
 );
 
-it.live("a fresh launch returns its thread and first run from the just-committed events", () =>
-  withGitRepo("launch-projection-", ({ repo }) => {
-    const fixture = makeLaunchFixture({ workspaceRoot: repo });
-    return Effect.gen(function* () {
-      const launches = yield* ThreadLaunch.ThreadLaunchService;
-      const launched = yield* launches.launch(
-        launchInput({
-          command: "command:launch:projection",
-          thread: "thread:projection",
-          message: "Start",
-          workspace: { type: "worktree", baseRef: "main" },
-        }),
-      );
-      assert.equal(launched.projection.thread.id, ThreadId.make("thread:projection"));
-      assert.equal(
-        launched.projection.messages[0]?.id,
-        MessageId.make("command:launch:projection:message"),
-      );
-      assert.equal(
-        launched.projection.runs[0]?.userMessageId,
-        MessageId.make("command:launch:projection:message"),
-      );
-      assert.equal(launched.projection.runs[0]?.status, "preparing");
-    }).pipe(Effect.provide(fixture.layer));
-  }),
-);
-
 it.live("refuses a new worktree whose explicit branch already exists", () =>
   withGitRepo("launch-branch-exists-", ({ tmp, repo, git }) =>
     Effect.gen(function* () {

@@ -9106,9 +9106,10 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
         const advanceUntil = (done: Deferred.Deferred<void>) =>
           Effect.gen(function* () {
-            while (!(yield* Deferred.isDone(done))) {
+            for (let step = 0; step < 20 && !(yield* Deferred.isDone(done)); step += 1) {
               yield* TestClock.adjust("50 millis");
             }
+            assert.isTrue(yield* Deferred.isDone(done));
           });
 
         const remoteFiber = yield* driver
@@ -10112,20 +10113,23 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
         const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
         let fetchSpawns = 0;
+        let commonDirSpawns = 0;
+        let countCommonDir = false;
         const firstFetchStarted = yield* Deferred.make<void>();
         const releaseFirstFetch = yield* Deferred.make<void>();
         const refspec = `+refs/heads/${initialBranch}:refs/remotes/origin/${initialBranch}`;
         const spawner = ChildProcessSpawner.make((command) =>
           Effect.gen(function* () {
-            if (
-              ChildProcess.isStandardCommand(command) &&
-              command.args.includes("fetch") &&
-              command.args.includes(refspec)
-            ) {
-              fetchSpawns += 1;
-              if (fetchSpawns === 1) {
-                yield* Deferred.succeed(firstFetchStarted, undefined);
-                yield* Deferred.await(releaseFirstFetch);
+            if (ChildProcess.isStandardCommand(command)) {
+              if (countCommonDir && command.args.includes("--git-common-dir")) {
+                commonDirSpawns += 1;
+              }
+              if (command.args.includes("fetch") && command.args.includes(refspec)) {
+                fetchSpawns += 1;
+                if (fetchSpawns === 1) {
+                  yield* Deferred.succeed(firstFetchStarted, undefined);
+                  yield* Deferred.await(releaseFirstFetch);
+                }
               }
             }
             return yield* delegate.spawn(command);
@@ -10144,6 +10148,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
         // Warm repository discovery so every caller reaches the shared fetch synchronously.
         yield* driver.listRefs({ cwd });
+        countCommonDir = true;
         const first = yield* fetchBase().pipe(Effect.forkChild({ startImmediately: true }));
         yield* Deferred.await(firstFetchStarted);
         const joiners = yield* Effect.forEach(Array.from({ length: 7 }), () =>
@@ -10151,8 +10156,10 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         );
         yield* Deferred.succeed(releaseFirstFetch, undefined);
         const results = yield* Effect.forEach([first, ...joiners], Fiber.join);
+        countCommonDir = false;
 
         assert.equal(fetchSpawns, 1);
+        assert.isAtMost(commonDirSpawns, 1);
         for (const result of results) {
           assert.deepEqual(result, {
             commitSha: remoteHead,
@@ -10166,6 +10173,30 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           remoteRefName: `origin/${initialBranch}`,
         });
         assert.equal(fetchSpawns, 2);
+
+        // A nested repository created after discovery must fetch from itself, not the cached outer root.
+        const fileSystem = yield* FileSystem.FileSystem;
+        const nestedCwd = NodePath.join(cwd, "nested-subproject");
+        const nestedRemote = yield* makeTmpDir("git-nested-remote-");
+        yield* fileSystem.makeDirectory(nestedCwd, { recursive: true });
+        yield* driver.listRefs({ cwd: nestedCwd });
+        const { initialBranch: nestedBranch } = yield* initRepoWithCommit(nestedCwd);
+        yield* git(nestedRemote, ["init", "--bare"]);
+        yield* git(nestedCwd, ["remote", "add", "origin", nestedRemote]);
+        yield* git(nestedCwd, ["push", "-u", "origin", nestedBranch]);
+        const nestedHead = yield* git(nestedCwd, ["rev-parse", "HEAD"]);
+        assert.notEqual(nestedHead, remoteHead);
+        assert.deepEqual(
+          yield* driver.fetchWorktreeBaseCommit({
+            cwd: nestedCwd,
+            refName: nestedBranch,
+            remote: { remoteName: "origin", branchName: nestedBranch },
+          }),
+          {
+            commitSha: nestedHead,
+            remoteRefName: `origin/${nestedBranch}`,
+          },
+        );
       }),
     );
 

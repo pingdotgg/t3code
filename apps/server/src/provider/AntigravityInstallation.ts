@@ -1046,17 +1046,15 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     });
 
   // A managed override may be displaced while waiting for the gate; drop the stale result so the
-  // caller resolves again against current state.
+  // caller resolves again against current state. Inspection errors propagate instead of looping.
+  const MAX_MANAGED_OVERRIDE_ACQUIRE_ATTEMPTS = 5;
   const leaseManagedOverride = (executable: AntigravityExecutable) =>
     gate.withPermit(
       Effect.gen(function* () {
         const directory = executable.managedVersionDirectory;
         if (directory === null) return executable;
-        const inspected = yield* inspectRelease(path.basename(directory)).pipe(
-          Effect.orElseSucceed(() => null),
-        );
+        const inspected = yield* inspectRelease(path.basename(directory));
         if (
-          inspected === null ||
           inspected._tag !== "valid" ||
           inspected.executable.executablePath !== executable.executablePath
         ) {
@@ -1074,7 +1072,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     Effect.acquireRelease(
       Effect.gen(function* () {
         const effectiveEnvironment = processEnvironment ?? environment;
-        while (true) {
+        for (let attempt = 0; attempt < MAX_MANAGED_OVERRIDE_ACQUIRE_ATTEMPTS; attempt += 1) {
           const executable = yield* Effect.gen(function* () {
             const override = expandHomePath(
               binaryPath?.trim() ?? "",
@@ -1102,6 +1100,10 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           }).pipe(Effect.mapError(wrapResolveFailure));
           if (executable !== null) return executable;
         }
+        return yield* installationError(
+          "resolve",
+          "The configured Antigravity runtime changed repeatedly during startup. Retry starting the session.",
+        );
       }),
       releaseManaged,
     );

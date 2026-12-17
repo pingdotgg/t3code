@@ -99,6 +99,34 @@ const withProfileMutationLock = <A, E, R>(
       }),
   );
 
+const browserPreflightEnvKeys = [
+  "ELECTRON_RUN_AS_NODE",
+  "NODE_OPTIONS",
+  "NODE_EXTRA_CA_CERTS",
+  "NODE_PATH",
+  "NODE_ICU_DATA",
+  "NODE_USE_SYSTEM_CA",
+  "NODE_TLS_REJECT_UNAUTHORIZED",
+  "OPENSSL_CONF",
+  "LD_PRELOAD",
+  "LD_LIBRARY_PATH",
+  "DYLD_LIBRARY_PATH",
+  "DYLD_INSERT_LIBRARIES",
+] as const;
+
+function browserPreflightEnvFingerprint(platform: NodeJS.Platform, env: NodeJS.ProcessEnv): string {
+  const normalized =
+    platform === "win32"
+      ? new Map(Object.entries(env).map(([key, value]) => [key.toUpperCase(), value]))
+      : undefined;
+  return browserPreflightEnvKeys
+    .map((key) => {
+      const value = normalized !== undefined ? normalized.get(key) : env[key];
+      return value === undefined ? "" : `${key}=${value}`;
+    })
+    .join("\0");
+}
+
 const removedEnvironmentKeys = new Set([
   "GEMINI_API_KEY",
   "GOOGLE_API_KEY",
@@ -761,40 +789,40 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
         ? error
         : authSupportError("Antigravity browser suppression could not be verified."),
     ),
-    // A successful preflight is cached indefinitely, so release the process environment it captured.
-    Effect.tap(() =>
+    // Release the captured process environment once verification finishes (success or failure).
+    Effect.onExit((exit) =>
       Effect.sync(() => {
         preflightEnvironment = undefined;
+        if (
+          !Exit.isSuccess(exit) &&
+          createdPreflight !== undefined &&
+          cache.get(preflightKey) === createdPreflight
+        ) {
+          cache.delete(preflightKey);
+        }
       }),
     ),
   );
-  const preflightKey = `${platform}\0${helperExecutable}`;
+  const preflightKey = `${platform}\0${helperExecutable}\0${browserPreflightEnvFingerprint(platform, environment)}`;
   let spawnerPreflights = browserPreflightCache.get(spawner);
   if (spawnerPreflights === undefined) {
     spawnerPreflights = new Map();
     browserPreflightCache.set(spawner, spawnerPreflights);
   }
   const cache = spawnerPreflights;
-  const runCachedPreflight = (cached: BrowserPreflight) =>
-    cached.pipe(
-      Effect.onError(() =>
-        Effect.sync(() => {
-          if (cache.get(preflightKey) === cached) cache.delete(preflightKey);
-        }),
-      ),
-    );
+  let createdPreflight: BrowserPreflight | undefined;
   yield* Effect.suspend(() => {
     const cached = cache.get(preflightKey);
-    if (cached !== undefined) return runCachedPreflight(cached);
+    if (cached !== undefined) return cached;
     return verifyBrowserHelper.pipe(
       Effect.cachedWithTTL((exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero)),
-      Effect.map((created) => {
+      Effect.flatMap((created) => {
         const existing = cache.get(preflightKey);
         if (existing !== undefined) return existing;
+        createdPreflight = created;
         cache.set(preflightKey, created);
         return created;
       }),
-      Effect.flatMap(runCachedPreflight),
     );
   });
 
