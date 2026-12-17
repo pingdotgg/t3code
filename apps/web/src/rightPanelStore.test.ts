@@ -865,6 +865,23 @@ describe("rightPanelStore", () => {
     });
   });
 
+  it("reopens split however a maximized panel was closed", () => {
+    const store = useRightPanelStore.getState();
+    const maximized = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).maximized;
+
+    store.openBrowser(refA, "tab-a");
+    store.setMaximized(refA, true);
+    store.close(refA);
+    store.toggleVisibility(refA);
+    expect(maximized()).toBeUndefined();
+
+    store.setMaximized(refA, true);
+    store.closeSurface(refA, "browser:tab-a");
+    store.openBrowser(refA, "tab-b");
+    expect(maximized()).toBeUndefined();
+  });
+
   it("closing the active surface activates a neighboring surface", () => {
     useRightPanelStore.getState().openBrowser(refA, "tab-a");
     useRightPanelStore.getState().openTerminal(refA, "term-1");
