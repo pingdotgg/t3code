@@ -836,7 +836,7 @@ describe("Regressions: Steering & Stop Safety", () => {
         );
       }),
       // The notice wakes the sending agent so it can resend.
-      Story.turnStarts(sender, /was not delivered/),
+      Story.turnStarts(sender, /may not have been delivered/),
     );
   });
 

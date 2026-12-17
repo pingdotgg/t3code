@@ -19382,7 +19382,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
   });
   // The thread that sent a steer was told "steered" and moved on, so it hears when the run ended
-  // without reading it. Ids derive from the message, so a repeated reaction sends one notice.
+  // without confirming it read the steer. Ids derive from the message, so a repeated reaction
+  // sends one notice.
   const notifyDroppedSteerSenders = Effect.fn("Orchestrator.notifyDroppedSteerSenders")(function* (
     threadId: ThreadId,
     runId: RunId,
@@ -19413,11 +19414,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandId: CommandId.make(`server:dropped-steer:${key}`),
         threadId: senderThreadId,
         messageId: MessageId.make(`message:dropped-steer:${key}`),
-        text: `Your steer to thread ${threadId} was not delivered: its turn ended before the agent read it. Send it again with t3_thread_send if it still matters: "${message.text}"`,
+        text: `Your steer to thread ${threadId} may not have been delivered: Stop ended its turn before the agent confirmed reading it, though the agent may already have acted on it. Read that thread with t3_thread_read before you send it again with t3_thread_send: "${message.text}"`,
         notification: {
           source: { kind: "system" },
-          outcome: "cancelled",
-          summary: "Steer not delivered",
+          outcome: "unknown",
+          summary: "Steer delivery not confirmed",
         },
         attachments: [],
         dispatchMode: { type: "queue_after_active" },
