@@ -1004,10 +1004,15 @@ export function createThreadOutboxDelivery(): {
       settings,
       currentConfig.providers,
     );
-    const startTurn = settleTurnOnRunEnd(
-      threadEnvironment.startTurn,
-      environmentThreadDetails.stateAtom,
-    );
+    // Watching a thread nothing has loaded would open a snapshot load and live stream of its own.
+    const startTurn = appAtomRegistry.getNodes().has(
+      environmentThreadDetails.stateAtom({
+        environmentId: queuedMessage.environmentId,
+        threadId: queuedMessage.threadId,
+      }),
+    )
+      ? settleTurnOnRunEnd(threadEnvironment.startTurn, environmentThreadDetails.stateAtom)
+      : threadEnvironment.startTurn;
     if (queuedMessage.compactBeforeSend === true) {
       if (!hasAccess()) return;
       // Queued, since steering a running turn with a compaction is rejected.

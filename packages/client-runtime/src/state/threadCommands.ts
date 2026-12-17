@@ -447,7 +447,6 @@ type StartTurnTarget = {
 
 // The host can finish a message's run before its dispatch reply arrives. An ended run proves the
 // host took the message, so the send settles instead of holding the sender and the thread's queue.
-// Only a thread something already loaded is watched, so a send never opens a thread stream.
 export function settleTurnOnRunEnd<A, E>(
   startTurn: AtomCommand<StartTurnTarget, A, E>,
   threadStateAtom: (ref: ScopedThreadRef) => Atom.Atom<EnvironmentThreadState>,
@@ -457,9 +456,11 @@ export function settleTurnOnRunEnd<A, E>(
     run: Effect.fn("ThreadCommands.settleTurnOnRunEnd")((registry, target) => {
       const dispatch = startTurn.run(registry, target);
       const { environmentId, input } = target;
-      const stateAtom = threadStateAtom({ environmentId, threadId: input.threadId });
-      if (input.bootstrap || !registry.getNodes().has(stateAtom)) return dispatch;
-      const runEnded = AtomRegistry.toStream(registry, stateAtom).pipe(
+      if (input.bootstrap) return dispatch;
+      const runEnded = AtomRegistry.toStream(
+        registry,
+        threadStateAtom({ environmentId, threadId: input.threadId }),
+      ).pipe(
         Stream.filter((state) =>
           Option.exists(state.data, (thread) =>
             thread.runs.some(
