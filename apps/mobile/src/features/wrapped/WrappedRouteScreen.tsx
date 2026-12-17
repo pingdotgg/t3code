@@ -22,6 +22,7 @@ import { Button } from "../../components/ui/Button";
 import { IconButton } from "../../components/ui/IconButton";
 import { cn } from "../../lib/cn";
 import { useWrapped, useWrappedMachines } from "../../state/wrapped";
+import { ConnectionStatusDot } from "../connection/ConnectionStatusDot";
 
 const WRAPPED_YEAR = 2026;
 const HOURS_24 = [
@@ -110,7 +111,7 @@ function WrappedSlideBody({
         </Text>
         <Text className="text-5xl font-extrabold tracking-tight text-primary">{model.year}</Text>
         {span ? (
-          <Text className="mt-4 font-mono text-xs font-semibold tracking-widest text-muted-foreground uppercase">
+          <Text className="mt-4 font-mono text-xs font-semibold tracking-widest text-foreground-muted uppercase">
             {span}
           </Text>
         ) : null}
@@ -142,7 +143,7 @@ function WrappedSlideBody({
             </T>
           </Text>
         ) : null}
-        <Text className="text-base text-muted-foreground">{subtitle}</Text>
+        <Text className="text-base text-foreground-muted">{subtitle}</Text>
       </View>
     );
   }
@@ -150,7 +151,7 @@ function WrappedSlideBody({
   if (slideId === "prompts") {
     return (
       <View className="flex-1 justify-center gap-2">
-        <Text className="text-xl font-semibold text-muted-foreground">
+        <Text className="text-xl font-semibold text-foreground-muted">
           <T>You sent</T>
         </Text>
         <Text className="text-6xl font-extrabold tracking-tight text-foreground tabular-nums">
@@ -159,7 +160,7 @@ function WrappedSlideBody({
         <Text className="text-4xl font-extrabold tracking-tight text-primary">
           <T>prompts</T>
         </Text>
-        <Text className="mt-4 text-lg text-muted-foreground">
+        <Text className="mt-4 text-lg text-foreground-muted">
           {model.machines === 1 ? (
             <T>
               <Var>{formatCount(model.threads)}</Var> threads · 1 machine
@@ -189,7 +190,7 @@ function WrappedSlideBody({
             </T>
           </Text>
           {model.streak ? (
-            <Text className="text-lg text-muted-foreground">
+            <Text className="text-lg text-foreground-muted">
               <T>
                 <Var>{model.streak.length}</Var>-day streak ·{" "}
                 <Var>{formatWrappedStreakSpan(model.streak.start, model.streak.end)}</Var>
@@ -218,10 +219,10 @@ function WrappedSlideBody({
             })}
           </View>
           <View className="mt-3 flex-row justify-between">
-            <Text className="font-mono text-2xs font-semibold text-muted-foreground uppercase">
+            <Text className="font-mono text-2xs font-semibold text-foreground-muted uppercase">
               {formatWrappedShortDate(bars[0]?.day ?? model.firstDay)}
             </Text>
-            <Text className="font-mono text-2xs font-semibold text-muted-foreground uppercase">
+            <Text className="font-mono text-2xs font-semibold text-foreground-muted uppercase">
               {formatWrappedShortDate(bars.at(-1)?.day ?? model.lastDay)}
             </Text>
           </View>
@@ -243,7 +244,7 @@ function WrappedSlideBody({
         <Text className="text-3xl font-extrabold tracking-tight text-primary">
           {isTied ? <T>runs each</T> : <T>agent runs</T>}
         </Text>
-        <Text className="mt-3 text-lg text-muted-foreground">
+        <Text className="mt-3 text-lg text-foreground-muted">
           {model.busiestDays.length === 2 ? (
             <T>
               You hit the same high twice.{" "}
@@ -277,7 +278,7 @@ function WrappedSlideBody({
           <Text className="text-lg font-semibold text-foreground">
             {timingWindowText(model.timing, model.timingWindowCount, gt)}
           </Text>
-          <Text className="text-base text-muted-foreground">
+          <Text className="text-base text-foreground-muted">
             {model.timing === "free-spirit" ? (
               <T>No single peak</T>
             ) : (
@@ -306,13 +307,13 @@ function WrappedSlideBody({
             })}
           </View>
           <View className="mt-3 flex-row justify-between">
-            <Text className="font-mono text-2xs font-semibold text-muted-foreground">
+            <Text className="font-mono text-2xs font-semibold text-foreground-muted">
               {formatWrappedHour(0)}
             </Text>
-            <Text className="font-mono text-2xs font-semibold text-muted-foreground">
+            <Text className="font-mono text-2xs font-semibold text-foreground-muted">
               {formatWrappedHour(12)}
             </Text>
-            <Text className="font-mono text-2xs font-semibold text-muted-foreground">
+            <Text className="font-mono text-2xs font-semibold text-foreground-muted">
               {formatWrappedHour(21)}
             </Text>
           </View>
@@ -388,7 +389,7 @@ function WrappedSlideBody({
 
       <View className="flex-row flex-wrap gap-3">
         <View className="min-w-[45%] flex-1 rounded-2xl border border-border bg-card p-4">
-          <Text className="font-mono text-2xs font-semibold tracking-widest text-muted-foreground uppercase">
+          <Text className="font-mono text-2xs font-semibold tracking-widest text-foreground-muted uppercase">
             <T>THREADS</T>
           </Text>
           <Text className="mt-1 text-3xl font-extrabold text-foreground tabular-nums">
@@ -396,7 +397,7 @@ function WrappedSlideBody({
           </Text>
         </View>
         <View className="min-w-[45%] flex-1 rounded-2xl border border-border bg-card p-4">
-          <Text className="font-mono text-2xs font-semibold tracking-widest text-muted-foreground uppercase">
+          <Text className="font-mono text-2xs font-semibold tracking-widest text-foreground-muted uppercase">
             <T>ACTIVE DAYS</T>
           </Text>
           <Text className="mt-1 text-3xl font-extrabold text-foreground tabular-nums">
@@ -405,7 +406,7 @@ function WrappedSlideBody({
         </View>
         {!model.isShortHistory && model.topModelShort ? (
           <View className="min-w-[45%] flex-1 rounded-2xl border border-border bg-card p-4">
-            <Text className="font-mono text-2xs font-semibold tracking-widest text-muted-foreground uppercase">
+            <Text className="font-mono text-2xs font-semibold tracking-widest text-foreground-muted uppercase">
               <T>TOP MODEL</T>
             </Text>
             <Text numberOfLines={1} className="mt-1 text-2xl font-extrabold text-foreground">
@@ -415,7 +416,7 @@ function WrappedSlideBody({
         ) : null}
         {!model.isShortHistory ? (
           <View className="min-w-[45%] flex-1 rounded-2xl border border-border bg-card p-4">
-            <Text className="font-mono text-2xs font-semibold tracking-widest text-muted-foreground uppercase">
+            <Text className="font-mono text-2xs font-semibold tracking-widest text-foreground-muted uppercase">
               <T>PEAK HOUR</T>
             </Text>
             <Text className="mt-1 text-2xl font-extrabold text-foreground tabular-nums">
@@ -461,7 +462,7 @@ function WrappedLoadedRunner({ onClose }: { readonly onClose: () => void }) {
         style={{ paddingTop: insets.top + 16, paddingBottom: insets.bottom + 24 }}
       >
         <View className="flex-row items-center justify-between">
-          <Text className="font-mono text-xs font-semibold tracking-widest text-muted-foreground uppercase">
+          <Text className="font-mono text-xs font-semibold tracking-widest text-foreground-muted uppercase">
             <T>
               WRAPPED <Var>{WRAPPED_YEAR}</Var>
             </T>
@@ -481,7 +482,7 @@ function WrappedLoadedRunner({ onClose }: { readonly onClose: () => void }) {
           <Text className="text-4xl font-extrabold text-primary">
             {anyFailedLeftOut ? <T>unavailable.</T> : <T>offline.</T>}
           </Text>
-          <Text className="text-base text-muted-foreground">
+          <Text className="text-base text-foreground-muted">
             <T>
               <Var>{readyCount}</Var> of <Var>{totalCount}</Var> machines ready.
             </T>
@@ -512,7 +513,7 @@ function WrappedLoadedRunner({ onClose }: { readonly onClose: () => void }) {
           style={{ paddingTop: insets.top + 16, paddingBottom: insets.bottom + 24 }}
         >
           <View className="flex-row items-center justify-between">
-            <Text className="font-mono text-xs font-semibold tracking-widest text-muted-foreground uppercase">
+            <Text className="font-mono text-xs font-semibold tracking-widest text-foreground-muted uppercase">
               <T>
                 WRAPPED <Var>{WRAPPED_YEAR}</Var>
               </T>
@@ -526,7 +527,7 @@ function WrappedLoadedRunner({ onClose }: { readonly onClose: () => void }) {
             <Text className="text-4xl font-extrabold text-primary">
               <T>Wrapped.</T>
             </Text>
-            <Text className="mt-2 text-base text-muted-foreground">
+            <Text className="mt-2 text-base text-foreground-muted">
               {deniedDiagnostics ? (
                 <T>Diagnostics access is required to view Wrapped.</T>
               ) : (
@@ -544,7 +545,7 @@ function WrappedLoadedRunner({ onClose }: { readonly onClose: () => void }) {
         style={{ paddingTop: insets.top, paddingBottom: insets.bottom }}
       >
         <AppActivityIndicator />
-        <Text className="text-base font-medium text-muted-foreground">
+        <Text className="text-base font-medium text-foreground-muted">
           <T>Reading your year...</T>
         </Text>
       </View>
@@ -559,7 +560,7 @@ function WrappedLoadedRunner({ onClose }: { readonly onClose: () => void }) {
         style={{ paddingTop: insets.top + 16, paddingBottom: insets.bottom + 24 }}
       >
         <View className="flex-row items-center justify-between">
-          <Text className="font-mono text-xs font-semibold tracking-widest text-muted-foreground uppercase">
+          <Text className="font-mono text-xs font-semibold tracking-widest text-foreground-muted uppercase">
             <T>
               WRAPPED <Var>{WRAPPED_YEAR}</Var>
             </T>
@@ -573,7 +574,7 @@ function WrappedLoadedRunner({ onClose }: { readonly onClose: () => void }) {
           <Text className="text-4xl font-extrabold text-primary">
             <T>yet.</T>
           </Text>
-          <Text className="mt-2 text-base text-muted-foreground">
+          <Text className="mt-2 text-base text-foreground-muted">
             <T>Start a thread to get going.</T>
           </Text>
         </View>
@@ -620,13 +621,13 @@ function WrappedLoadedRunner({ onClose }: { readonly onClose: () => void }) {
       </View>
 
       <View className="flex-row items-center justify-between pb-2">
-        <Text className="font-mono text-xs font-semibold tracking-widest text-muted-foreground uppercase">
+        <Text className="font-mono text-xs font-semibold tracking-widest text-foreground-muted uppercase">
           <T>
             WRAPPED <Var>{WRAPPED_YEAR}</Var>
           </T>
         </Text>
         <View className="flex-row items-center gap-2">
-          <Text className="font-mono text-xs font-semibold text-muted-foreground tabular-nums">
+          <Text className="font-mono text-xs font-semibold text-foreground-muted tabular-nums">
             {String(activeIndex + 1).padStart(2, "0")} / {String(slides.length).padStart(2, "0")}
           </Text>
           <IconButton accessibilityLabel={gt`Close Wrapped`} icon="xmark" onPress={onClose} />
@@ -683,7 +684,7 @@ export function WrappedRouteScreen() {
       style={{ paddingTop: insets.top + 16, paddingBottom: insets.bottom + 24 }}
     >
       <View className="flex-row items-center justify-between">
-        <Text className="font-mono text-xs font-semibold tracking-widest text-muted-foreground uppercase">
+        <Text className="font-mono text-xs font-semibold tracking-widest text-foreground-muted uppercase">
           <T>
             WRAPPED <Var>{WRAPPED_YEAR}</Var>
           </T>
@@ -702,13 +703,12 @@ export function WrappedRouteScreen() {
           {machines.map((machine) => (
             <View
               key={machine.environmentId}
-              className="flex-row items-center gap-2 rounded-full border border-border bg-card px-3 py-1.5"
+              className="flex-row items-center gap-1 rounded-full border border-border bg-card py-1.5 pr-3 pl-2"
             >
-              <View
-                className={cn(
-                  "size-2 rounded-full",
-                  machine.isConnected ? "bg-success" : "bg-muted-foreground/45",
-                )}
+              <ConnectionStatusDot
+                state={machine.isConnected ? "connected" : "available"}
+                pulse={false}
+                size={8}
               />
               <Text numberOfLines={1} className="max-w-44 text-xs font-medium text-foreground">
                 {machine.label}
@@ -727,7 +727,7 @@ export function WrappedRouteScreen() {
         </View>
       </View>
 
-      <Text className="font-mono text-xs font-semibold tracking-widest text-muted-foreground uppercase">
+      <Text className="font-mono text-xs font-semibold tracking-widest text-foreground-muted uppercase">
         {connected.length === 0 ? (
           <T>CONNECT A T3 CODE SERVER TO START</T>
         ) : connected.length === 1 ? (

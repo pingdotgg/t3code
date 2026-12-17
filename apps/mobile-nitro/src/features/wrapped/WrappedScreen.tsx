@@ -11,12 +11,14 @@ import {
   type WrappedTimingVariant,
 } from "@t3tools/shared/wrappedStoryModel";
 import { msg } from "gt-i18n";
+import { Platform } from "nitro-ui-core";
 import { useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { useWrapped, useWrappedMachines } from "../../state/wrapped.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
+import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
@@ -248,7 +250,7 @@ function SlideContent({
     return (
       <View layout={{ gap: 8, paddingTop: 24, paddingBottom: 24 }}>
         <Text fontSize={12} fontWeight="semibold" color={theme.primary}>
-          {isTied ? m(msg("Busiest days")) : m(msg("Busiest day"))}
+          {(isTied ? m(msg("Busiest days")) : m(msg("Busiest day"))).toLocaleUpperCase()}
         </Text>
         <Text fontSize={56} fontWeight="bold" color={theme.foreground}>
           {formatCount(model.busiestCount)}
@@ -312,7 +314,7 @@ function SlideContent({
                   key={`h-${hour}`}
                   layout={{ flex: 1, height: barHeight }}
                   style={{
-                    background: isPeak ? theme.primary : theme.subtleStrong,
+                    background: isPeak ? theme.primary : theme.muted,
                     cornerRadius: 2,
                   }}
                 />
@@ -342,9 +344,10 @@ function SlideContent({
       <View layout={{ gap: 18, paddingTop: 16, paddingBottom: 16 }}>
         <View layout={{ gap: 4 }}>
           <Text fontSize={12} fontWeight="semibold" color={theme.primary}>
-            {model.modelUsesTokens
+            {(model.modelUsesTokens
               ? m(msg("Your lineup · tokens"))
-              : m(msg("Your lineup · model turns"))}
+              : m(msg("Your lineup · model turns"))
+            ).toLocaleUpperCase()}
           </Text>
           <Text fontSize={40} fontWeight="bold" color={theme.foreground}>
             {modelHabitTitle(model.modelHabit, m)}
@@ -519,30 +522,26 @@ function WrappedLoadedRunner() {
   if (leftOutCount > 0 && !ignoredOffline) {
     const offlineCount = leftOutCount;
     return (
-      <ScrollPage>
-        <View layout={{ padding: 20, gap: 12 }}>
-          <Text fontSize={36} fontWeight="bold" color={theme.foreground}>
-            {offlineCount === 1
-              ? m(msg("One machine"))
-              : m(msg`${{ count: offlineCount }} machines`)}
-          </Text>
-          <Text fontSize={36} fontWeight="bold" color={theme.primary}>
-            {anyFailedLeftOut ? m(msg("unavailable.")) : m(msg("offline."))}
-          </Text>
-          <Text fontSize={16} color={theme.secondary}>
-            {m(msg`${{ ready: readyCount }} of ${{ total: totalCount }} machines ready.`)}
-          </Text>
-          {connectedCount > 0 ? (
-            <View layout={{ paddingTop: 12 }}>
-              <Button
-                label={m(msg("View available stats"))}
-                tone="primary"
-                onPress={() => setIgnoredOffline(true)}
-              />
-            </View>
-          ) : null}
-        </View>
-      </ScrollPage>
+      <View layout={{ padding: 20, gap: 12 }}>
+        <Text fontSize={36} fontWeight="bold" color={theme.foreground}>
+          {offlineCount === 1 ? m(msg("One machine")) : m(msg`${{ count: offlineCount }} machines`)}
+        </Text>
+        <Text fontSize={36} fontWeight="bold" color={theme.primary}>
+          {anyFailedLeftOut ? m(msg("unavailable.")) : m(msg("offline."))}
+        </Text>
+        <Text fontSize={16} color={theme.secondary}>
+          {m(msg`${{ ready: readyCount }} of ${{ total: totalCount }} machines ready.`)}
+        </Text>
+        {connectedCount > 0 ? (
+          <View layout={{ paddingTop: 12 }}>
+            <Button
+              label={m(msg("View available stats"))}
+              tone="primary"
+              onPress={() => setIgnoredOffline(true)}
+            />
+          </View>
+        ) : null}
+      </View>
     );
   }
 
@@ -552,28 +551,23 @@ function WrappedLoadedRunner() {
         (env) => !env.isConnected || !env.canReadDiagnostics,
       );
       return (
-        <ScrollPage>
-          <View layout={{ padding: 20, gap: 10 }}>
-            <Text fontSize={36} fontWeight="bold" color={theme.foreground}>
-              {m(msg("Could not load"))}
-            </Text>
-            <Text fontSize={36} fontWeight="bold" color={theme.primary}>
-              {m(msg("Wrapped."))}
-            </Text>
-            <Text fontSize={16} color={theme.secondary}>
-              {deniedDiagnostics
-                ? m(msg("Diagnostics access is required to view Wrapped."))
-                : m(msg("Check your environment connection and try again."))}
-            </Text>
-          </View>
-        </ScrollPage>
+        <View layout={{ padding: 20, gap: 10 }}>
+          <Text fontSize={36} fontWeight="bold" color={theme.foreground}>
+            {m(msg("Could not load"))}
+          </Text>
+          <Text fontSize={36} fontWeight="bold" color={theme.primary}>
+            {m(msg("Wrapped."))}
+          </Text>
+          <Text fontSize={16} color={theme.secondary}>
+            {deniedDiagnostics
+              ? m(msg("Diagnostics access is required to view Wrapped."))
+              : m(msg("Check your environment connection and try again."))}
+          </Text>
+        </View>
       );
     }
     return (
-      <View
-        layout={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 12 }}
-        style={{ background: theme.screen }}
-      >
+      <View layout={{ alignItems: "center", gap: 12, paddingTop: 200 }}>
         <ActivityIndicator />
         <Text fontSize={15} color={theme.secondary}>
           {m(msg("Reading your year..."))}
@@ -585,19 +579,17 @@ function WrappedLoadedRunner() {
   const model = buildWrappedStoryModel(live.merged);
   if (model.isEmpty) {
     return (
-      <ScrollPage>
-        <View layout={{ padding: 20, gap: 10 }}>
-          <Text fontSize={36} fontWeight="bold" color={theme.foreground}>
-            {m(msg("No prompts"))}
-          </Text>
-          <Text fontSize={36} fontWeight="bold" color={theme.primary}>
-            {m(msg("yet."))}
-          </Text>
-          <Text fontSize={16} color={theme.secondary}>
-            {m(msg("Start a thread to get going."))}
-          </Text>
-        </View>
-      </ScrollPage>
+      <View layout={{ padding: 20, gap: 10 }}>
+        <Text fontSize={36} fontWeight="bold" color={theme.foreground}>
+          {m(msg("No prompts"))}
+        </Text>
+        <Text fontSize={36} fontWeight="bold" color={theme.primary}>
+          {m(msg("yet."))}
+        </Text>
+        <Text fontSize={16} color={theme.secondary}>
+          {m(msg("Start a thread to get going."))}
+        </Text>
+      </View>
     );
   }
 
@@ -607,64 +599,76 @@ function WrappedLoadedRunner() {
   const activeSlide = slides[activeIndex] ?? "cover";
 
   return (
-    <ScrollPage>
-      <View
-        layout={{
-          paddingTop: 12,
-          paddingLeft: 20 + insets.left,
-          paddingRight: 20 + insets.right,
-          paddingBottom: 24 + insets.bottom,
-          gap: 16,
-        }}
-      >
-        <View layout={{ flexDirection: "row", gap: 6 }}>
-          {slides.map((slideId, idx) => (
-            <Pressable
-              key={slideId}
-              onPress={() => setIndex(idx)}
-              layout={{ flex: 1, height: 5 }}
-              style={{
-                background: idx <= activeIndex ? theme.primary : theme.subtleStrong,
-                cornerRadius: 3,
-              }}
-            />
-          ))}
-        </View>
-
-        <View
-          layout={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}
-        >
-          <Text fontSize={12} fontWeight="semibold" color={theme.secondary}>
-            {m(msg`WRAPPED ${{ year: WRAPPED_YEAR }}`)}
-          </Text>
-          <Text fontSize={12} fontWeight="semibold" color={theme.secondary}>
-            {`${String(activeIndex + 1).padStart(2, "0")} / ${String(slides.length).padStart(2, "0")}`}
-          </Text>
-        </View>
-
-        <SlideContent slideId={activeSlide} model={model} onReplay={() => setIndex(0)} />
-
-        {activeIndex < lastIndex ? (
-          <View layout={{ flexDirection: "row", justifyContent: "space-between", paddingTop: 8 }}>
-            <Button
-              label={m(msg("Back"))}
-              tone="text"
-              disabled={activeIndex === 0}
-              onPress={() => setIndex(Math.max(0, activeIndex - 1))}
-            />
-            <Button
-              label={m(msg("Next"))}
-              tone="primary"
-              onPress={() => setIndex(Math.min(lastIndex, activeIndex + 1))}
-            />
-          </View>
-        ) : null}
+    <View
+      layout={{
+        paddingTop: 12,
+        paddingLeft: 20 + insets.left,
+        paddingRight: 20 + insets.right,
+        paddingBottom: 24 + insets.bottom,
+        gap: 16,
+      }}
+    >
+      <View layout={{ flexDirection: "row", gap: 6 }}>
+        {slides.map((slideId, idx) => (
+          <Pressable
+            key={slideId}
+            onPress={() => setIndex(idx)}
+            layout={{ flex: 1, height: 5 }}
+            style={{
+              background: idx <= activeIndex ? theme.primary : theme.subtleStrong,
+              cornerRadius: 3,
+            }}
+          />
+        ))}
       </View>
-    </ScrollPage>
+
+      <View
+        layout={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}
+      >
+        <Text fontSize={12} fontWeight="semibold" color={theme.secondary}>
+          {m(msg`WRAPPED ${{ year: WRAPPED_YEAR }}`)}
+        </Text>
+        <Text fontSize={12} fontWeight="semibold" color={theme.secondary}>
+          {`${String(activeIndex + 1).padStart(2, "0")} / ${String(slides.length).padStart(2, "0")}`}
+        </Text>
+      </View>
+
+      <SlideContent slideId={activeSlide} model={model} onReplay={() => setIndex(0)} />
+
+      {activeIndex < lastIndex ? (
+        <View layout={{ flexDirection: "row", justifyContent: "space-between", paddingTop: 8 }}>
+          <Button
+            label={m(msg("Back"))}
+            tone="text"
+            disabled={activeIndex === 0}
+            onPress={() => setIndex(Math.max(0, activeIndex - 1))}
+          />
+          <Button
+            label={m(msg("Next"))}
+            tone="primary"
+            onPress={() => setIndex(Math.min(lastIndex, activeIndex + 1))}
+          />
+        </View>
+      ) : null}
+    </View>
   );
 }
 
 export function WrappedScreen() {
+  const theme = useTheme();
+  return (
+    <>
+      {/* The default leading-title bar lets content run under it; Settings and Usage pages use this one. */}
+      {Platform.OS === "ios" ? <NavigationBar itemStyle="standard" /> : null}
+      {/* One scroller for every state: UIKit insets the first one below the bar, and one swapped in later starts under it. */}
+      <ScrollPage background={theme.screen}>
+        <WrappedLaunch />
+      </ScrollPage>
+    </>
+  );
+}
+
+function WrappedLaunch() {
   const theme = useTheme();
   const m = useMessages();
   const insets = useSafeArea("left", "right", "bottom");
@@ -677,81 +681,79 @@ export function WrappedScreen() {
 
   const connected = machines.filter((machine) => machine.isConnected);
   return (
-    <ScrollPage>
-      <View
-        layout={{
-          paddingTop: 24,
-          paddingLeft: 20 + insets.left,
-          paddingRight: 20 + insets.right,
-          paddingBottom: 24 + insets.bottom,
-          gap: 16,
-        }}
-      >
-        <View layout={{ gap: 4 }}>
-          <Text fontSize={44} fontWeight="bold" color={theme.foreground}>
-            T3 Code
-          </Text>
-          <Text fontSize={44} fontWeight="bold" color={theme.foreground}>
-            {m(msg("Wrapped"))}
-          </Text>
-          <Text fontSize={44} fontWeight="bold" color={theme.primary}>
-            {String(WRAPPED_YEAR)}
-          </Text>
-        </View>
-
-        {machines.length > 0 ? (
-          <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-            {machines.map((machine) => (
-              <View
-                key={machine.environmentId}
-                layout={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 6,
-                  paddingLeft: 12,
-                  paddingRight: 12,
-                  paddingTop: 6,
-                  paddingBottom: 6,
-                  borderWidth: 1,
-                }}
-                style={{
-                  background: theme.card,
-                  cornerRadius: 999,
-                  borderColor: theme.border,
-                }}
-              >
-                <View
-                  layout={{ width: 7, height: 7 }}
-                  style={{
-                    background: machine.isConnected ? theme.online : theme.muted,
-                    cornerRadius: 4,
-                  }}
-                />
-                <Text fontSize={13} color={theme.foreground} numberOfLines={1}>
-                  {machine.label}
-                </Text>
-              </View>
-            ))}
-          </View>
-        ) : null}
-
-        <View layout={{ paddingTop: 8 }}>
-          <Button
-            label={m(msg("Get my year"))}
-            tone="primary"
-            disabled={connected.length === 0}
-            onPress={() => setStarted(true)}
-          />
-        </View>
-
-        <Text fontSize={12} color={theme.secondary}>
-          {connected.length === 0
-            ? m(msg("CONNECT A T3 CODE SERVER TO START"))
-            : connected.length === 1
-              ? m(msg("1 MACHINE READY"))
-              : m(msg`${{ count: connected.length }} MACHINES READY`)}
+    <View
+      layout={{
+        paddingTop: 24,
+        paddingLeft: 20 + insets.left,
+        paddingRight: 20 + insets.right,
+        paddingBottom: 24 + insets.bottom,
+        gap: 16,
+      }}
+    >
+      <View layout={{ gap: 4 }}>
+        <Text fontSize={44} fontWeight="bold" color={theme.foreground}>
+          T3 Code
+        </Text>
+        <Text fontSize={44} fontWeight="bold" color={theme.foreground}>
+          {m(msg("Wrapped"))}
+        </Text>
+        <Text fontSize={44} fontWeight="bold" color={theme.primary}>
+          {String(WRAPPED_YEAR)}
         </Text>
       </View>
-    </ScrollPage>
+
+      {machines.length > 0 ? (
+        <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+          {machines.map((machine) => (
+            <View
+              key={machine.environmentId}
+              layout={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 6,
+                paddingLeft: 12,
+                paddingRight: 12,
+                paddingTop: 6,
+                paddingBottom: 6,
+                borderWidth: 1,
+              }}
+              style={{
+                background: theme.card,
+                cornerRadius: 999,
+                borderColor: theme.border,
+              }}
+            >
+              <View
+                layout={{ width: 7, height: 7 }}
+                style={{
+                  background: machine.isConnected ? theme.online : theme.muted,
+                  cornerRadius: 4,
+                }}
+              />
+              <Text fontSize={13} color={theme.foreground} numberOfLines={1}>
+                {machine.label}
+              </Text>
+            </View>
+          ))}
+        </View>
+      ) : null}
+
+      <View layout={{ paddingTop: 8 }}>
+        <Button
+          label={m(msg("Get my year"))}
+          tone="primary"
+          disabled={connected.length === 0}
+          onPress={() => setStarted(true)}
+        />
+      </View>
+
+      <Text fontSize={12} color={theme.secondary}>
+        {connected.length === 0
+          ? m(msg("CONNECT A T3 CODE SERVER TO START"))
+          : connected.length === 1
+            ? m(msg("1 MACHINE READY"))
+            : m(msg`${{ count: connected.length }} MACHINES READY`)}
+      </Text>
+    </View>
   );
 }
