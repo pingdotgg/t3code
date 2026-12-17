@@ -11579,7 +11579,6 @@
       }
     ]
   ],
-  "84abaaf04253aea5": "Praca czeka na wolny procesor lub na dysk, więc agenci działają wolno.",
   "74e11fa4858279e7": "Pamięć",
   "1c528b5b00db717f": ["Dostępne: ", ["available"]],
   "2a38ecc77815d9a8": "Agenci ciągle czekają, aż system zwolni pamięć.",
@@ -23090,6 +23089,7 @@
       }
     ]
   ],
+  "5941295d99a5750d": ["Oczekiwanie na operacje dyskowe na ", ["count"], " maszynach"],
   "363c45212a7c270b": [
     [
       "count",
@@ -23106,6 +23106,8 @@
   "17cd422cc04c96ad": [["name"], " ma mało pamięci"],
   "73c1c19ec2b2398d": "Prawie brak miejsca na dysku",
   "ac73cf5a2fe2e009": ["Na ", ["name"], " prawie brak miejsca na dysku"],
+  "761dcc4ab9495a43": "Oczekiwanie na operacje dyskowe",
+  "7a223883fd320bba": ["Oczekiwanie na operacje dyskowe na ", ["name"]],
   "d931ea4a823c5243": "Maszyna przeciążona",
   "20de429f218cecde": [["name"], " jest przeciążona"],
   "cc68f10e6c5a1150": "Agenci ciągle czekają, aż system zwolni pamięć, więc mogą przestać odpowiadać. Zatrzymanie największego agenta pomoże pozostałym.",
@@ -23115,8 +23117,8 @@
     ["free"],
     " tam, gdzie T3 Code trzyma dane i worktree. Gdy miejsce się skończy, agenci przestaną działać. Usuń niepotrzebne worktree."
   ],
-  "79c1175191d93fb9": "Praca przez większość czasu czeka na wolny procesor, więc agenci i kompilacje działają wolno.",
-  "a6932d527b6e3772": "Praca przez większość czasu czeka na odczyty i zapisy dysku, więc agenci działają wolno.",
+  "a2ef71d438eccb33": "Niektóre zadania czekają na wolny procesor.",
+  "17fa2f20e4ca5c3f": "Niektóre zadania czekają na odczyt lub zapis danych na dysku.",
   "3bcac46e6636e88c": [
     [
       "count",
@@ -24883,6 +24885,9 @@
   "dad537d19fd2b20d": [["free"], " wolne z ", ["total"]],
   "5e392fe6184a9cfd": ["Zajęto ", ["percent"], "%"],
   "41301931ddd142c7": ["Zajęto ", ["used"], " z ", ["total"], ", ", ["free"], " wolne"],
+  "1e8399e4f616e26d": "Operacje dysku",
+  "e8b1eff0331c7115": "Długi czas oczekiwania",
+  "4c87b38125336ea7": "Wydłużony czas oczekiwania",
   "8c4d63afc3ec27fc": "Mało miejsca na dysku",
   "efe351f7ec99eea8": "Nie udało się odczytać tej odpowiedzi.",
   "15dd6ee655517763": "Nie udało się wznowić mowy.",

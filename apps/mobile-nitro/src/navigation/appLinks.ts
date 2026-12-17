@@ -134,6 +134,7 @@ const SETTINGS_PAGES: Readonly<Record<string, SettingsLinkScreen>> = {
   "navigation-tabs": { name: "NavigationTabs" },
   language: { name: "Language" },
   "project-grouping": { name: "General" },
+  organization: { name: "General" },
   "follow-ups": { name: "Chat" },
   keyboard: { name: "Keyboard" },
   voice: { name: "Voice" },

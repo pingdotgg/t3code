@@ -7188,19 +7188,25 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
     );
 
-    // Each turn start on a long thread decodes the same run rows again. The last read's rows stay
+    // Each turn start on a long thread decodes the same run rows again. Recent reads' rows stay
     // decoded by their exact JSON, so only new or changed rows decode; bounded to cap memory.
+    // Each read refreshes only its first 1024 rows, so a longer thread cannot evict its own hits.
     const reuseTurnStartRows = <A, E>(decode: (json: string) => Effect.Effect<A, E>) => {
-      let previous = new Map<string, A>();
+      const cached = new Map<string, A>();
       const read = (json: string): Effect.Effect<A, E> => {
-        const decoded = previous.get(json);
+        const decoded = cached.get(json);
         return decoded === undefined ? decode(json) : Effect.succeed(decoded);
       };
       return (threadId: ThreadId) => (rows: ReadonlyArray<PayloadRow>) =>
         Effect.map(decodeRows(read, threadId)(rows), (values) => {
-          previous = new Map();
           for (const [index, row] of rows.slice(0, 1024).entries()) {
-            if (row.payload_json.length <= 2048) previous.set(row.payload_json, values[index]!);
+            if (row.payload_json.length > 2048) continue;
+            cached.delete(row.payload_json);
+            cached.set(row.payload_json, values[index]!);
+          }
+          for (const json of cached.keys()) {
+            if (cached.size <= 1024) break;
+            cached.delete(json);
           }
           return values;
         });
@@ -7460,13 +7466,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         const runIds = input.runIds.filter((id) => id !== null);
         if (input.runIds.length === 0 || input.types.length === 0) return [];
         const inRuns = sql`run_id IN (SELECT value FROM json_each(${encodeIdList(runIds)}))`;
-        // The ordinal index is walked backwards and stops at the limit, so a page costs its own
-        // rows however long the thread is. A list of matching rowids (the run index, or a UNION
-        // for imported rows) would be built in full before the limit applies.
+        // Migration 139's window index is walked backwards by ordinal and stops at the limit, so a
+        // page costs its own rows however long the thread is. It holds run_id and type, so skipped
+        // rows are rejected without a table read. A list of matching rowids (the run index, or a
+        // UNION for imported rows) would be built in full before the limit applies.
         const rows = yield* sql<PayloadRow>`
           SELECT payload_json FROM orchestration_v2_projection_turn_items
-            INDEXED BY orchestration_v2_projection_turn_items_thread_ordinal_idx
+            INDEXED BY orchestration_v2_projection_turn_items_window_ordinal_idx
           WHERE thread_id = ${threadId}
+            AND inline_work_output >= 0
             AND type IN (SELECT value FROM json_each(${encodeIdList(input.types)}))
             AND ${runIds.length < input.runIds.length ? sql`(run_id IS NULL OR ${inRuns})` : inRuns}
             ${input.before === undefined ? sql`` : sql`AND (ordinal, turn_item_id) < (${input.before.ordinal}, ${input.before.id})`}
@@ -11384,7 +11392,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           candidate.status = 'cancelled'
           AND json_extract(candidate.payload_json, '$.startedAt') IS NULL
           AND candidate.completed_at IS NOT NULL
-          AND EXISTS (
+          -- A scalar subquery keeps ORDER BY, so the walk starts at the nearest earlier run,
+          -- which usually settles it; EXISTS would scan from the oldest.
+          AND (
             SELECT 1 FROM orchestration_v2_projection_runs earlier
             WHERE earlier.thread_id = candidate.thread_id
               AND earlier.ordinal < candidate.ordinal
@@ -11394,7 +11404,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 earlier.completed_at IS NULL
                 OR julianday(earlier.completed_at) >= julianday(candidate.completed_at)
               )
-          )
+            ORDER BY earlier.ordinal DESC
+            LIMIT 1
+          ) IS NOT NULL
         )
         AND NOT ${isSilentShellRun("candidate")}
       ORDER BY candidate.ordinal DESC, candidate.run_id DESC
@@ -12038,7 +12050,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             )
             WHERE t.deleted_at IS NULL${threadId === undefined ? sql`` : sql` AND t.thread_id = ${threadId}`}
               AND t.archived_at IS NULL
-              AND ${indexedField("$.settledOverride")} IS NULL
+              AND (
+                ${indexedField("$.settledOverride")} IS NULL
+                OR (
+                  ${indexedField("$.settledOverride")} = 'active'
+                  AND ${indexedField("$.snoozedUntil")} IS NOT NULL
+                )
+              )
               AND ${indexedField("$.pinnedAt")} IS NULL
               AND json_extract(t.payload_json, '$.autoSettleDisabledAt') IS NULL
               AND (
@@ -13150,15 +13168,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const listOlderSettledThreads: ProjectionStoreV2Shape["listOlderSettledThreads"] = Effect.fn(
       "ProjectionStore.listOlderSettledThreads",
     )(function* ({ before, projectIds, limit }) {
-      // GROUP BY favors the project index. Use it for project lookups, but keep global reads
-      // inside the active shell index without seeking thread payloads.
+      // Both indexes cover every field read here, so neither path seeks thread payloads.
       const index =
         projectIds === undefined
           ? sql`INDEXED BY orchestration_v2_projection_threads_active_shell_idx`
-          : sql``;
+          : sql`INDEXED BY orchestration_v2_projection_threads_project_settled_idx`;
       const field = (path: string) => {
         const raw = sql.literal(`json_extract(t.payload_json, '${path}')`);
-        if (projectIds !== undefined) return raw;
         // An indexed root id proves json_valid. Otherwise let json_extract handle legacy
         // payloads and raise the same error for malformed JSON.
         return sql`CASE WHEN ${indexedField("$.lineage.rootThreadId")} IS NULL

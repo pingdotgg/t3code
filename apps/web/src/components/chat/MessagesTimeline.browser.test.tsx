@@ -2814,6 +2814,13 @@ it("keeps the selected minimap turn on assistive activation without pointer coor
   await act(() => button.click());
   expect(onSelect).toHaveBeenLastCalledWith(items[2]);
   expect(document.activeElement).toBe(button);
+  // Escape clears the preview but leaves focus here, so Enter and Space still pick a turn.
+  for (const key of ["{Enter}", " "]) {
+    onSelect.mockClear();
+    await userEvent.keyboard("{Escape}");
+    await userEvent.keyboard(key);
+    expect(onSelect).toHaveBeenLastCalledWith(items[2]);
+  }
 });
 
 it("restores timeline minimap interactivity after mouse release in a thread pop-out", async () => {

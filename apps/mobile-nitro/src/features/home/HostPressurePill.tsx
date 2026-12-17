@@ -5,6 +5,9 @@ import {
   canHideHostPressureUntilClear,
   type HostPressureHide,
   hideHostPressure,
+  hostPressureExplanation,
+  hostPressureSummary,
+  hostPressureTitle,
   macOSMemoryMessage,
   shownHostPressureKinds,
 } from "@t3tools/client-runtime/host-pressure-dismissals";
@@ -25,7 +28,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { Platform } from "nitro-ui-core";
 import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 
-import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import {
@@ -122,8 +125,9 @@ export function HostPressurePill(props: {
   if (!visible) return null;
 
   const only = strained.length === 1 ? strained[0]! : null;
-  const title =
-    only === null ? machinesTitle(m, strained) : kindTitle(m, only.kinds[0]!, only.label);
+  const title = m(
+    only === null ? hostPressureSummary(strained) : hostPressureTitle(only.kinds[0]!, only.label),
+  );
   const canHideUntilClear = canHideHostPressureUntilClear(strained);
 
   const hide = (choice: HostPressureHide) => {
@@ -257,71 +261,6 @@ function HideOption(props: { readonly label: string; readonly onPress: () => voi
   );
 }
 
-const titleGroup = (kind: HostPressureKind) => (kind === "io" ? "cpu" : kind);
-const startsTitleGroup = (kinds: ReadonlyArray<HostPressureKind>, index: number) =>
-  index === 0 || titleGroup(kinds[index]!) !== titleGroup(kinds[index - 1]!);
-
-function machinesTitle(resolve: MessageResolver, strained: ReadonlyArray<Strained>): string {
-  const count = strained.length;
-  const groups = new Set(strained.map((entry) => titleGroup(entry.kinds[0]!)));
-  if (groups.size > 1) return resolve(msg`${{ count }} machines need attention`);
-  switch ([...groups][0]!) {
-    case "memory":
-      return resolve(msg`${{ count }} machines are low on memory`);
-    case "disk":
-      return resolve(msg`${{ count }} machines are almost out of disk space`);
-    default:
-      return resolve(msg`${{ count }} machines are overloaded`);
-  }
-}
-
-function kindTitle(resolve: MessageResolver, kind: HostPressureKind, name: string | null): string {
-  switch (kind) {
-    case "memory":
-      return name === null
-        ? resolve(msg("Low on memory"))
-        : resolve(msg`${{ name }} is low on memory`);
-    case "disk":
-      return name === null
-        ? resolve(msg("Almost out of disk space"))
-        : resolve(msg`${{ name }} is almost out of disk space`);
-    case "cpu":
-    case "io":
-      return name === null
-        ? resolve(msg("Machine overloaded"))
-        : resolve(msg`${{ name }} is overloaded`);
-  }
-}
-
-function kindExplanation(
-  resolve: MessageResolver,
-  kind: HostPressureKind,
-  pressure: HostPressure | null,
-): string {
-  switch (kind) {
-    case "memory":
-      return resolve(
-        msg(
-          "Agents keep waiting while the system frees up memory, so they may stop responding. Stopping the largest agent helps the rest.",
-        ),
-      );
-    case "disk":
-      return pressure === null || pressure.diskFreeBytes === null
-        ? resolve(msg("Agents fail once the disk is full. Remove worktrees you no longer need."))
-        : resolve(
-            msg`${{ free: formatBytes(pressure.diskFreeBytes) }} left where T3 Code keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need.`,
-          );
-    case "cpu":
-      return resolve(
-        msg("Work waits for a free CPU most of the time, so agents and builds run slowly."),
-      );
-    case "io":
-      return resolve(
-        msg("Work waits on disk reads and writes most of the time, so agents run slowly."),
-      );
-  }
-}
-
 function SingleMachineDetails(props: {
   readonly entry: Strained;
   readonly machineName: string | null;
@@ -332,17 +271,15 @@ function SingleMachineDetails(props: {
   const { pressure } = props.entry;
   return (
     <>
-      {props.entry.kinds.map((kind, index) => (
+      {props.entry.kinds.map((kind) => (
         <View key={kind} layout={{ gap: 4 }}>
-          {props.entry.kinds.length > 1 && startsTitleGroup(props.entry.kinds, index) ? (
+          {props.entry.kinds.length > 1 ? (
             <Text fontSize={13} fontWeight="medium" color={theme.foreground}>
-              {kindTitle(m, kind, props.machineName)}
+              {m(hostPressureTitle(kind, props.machineName))}
             </Text>
           ) : null}
           <Text fontSize={13} lineHeight={18} color={theme.muted}>
-            {kind === "memory" && pressure?.macOSMemory
-              ? m(macOSMemoryMessage(pressure.macOSMemory, formatBytes))
-              : kindExplanation(m, kind, pressure)}
+            {m(hostPressureExplanation(kind, pressure, formatBytes))}
           </Text>
         </View>
       ))}
@@ -362,15 +299,15 @@ function MachinesDetails(props: {
   );
   return (
     <>
-      {kinds.map((kind, index) => (
+      {kinds.map((kind) => (
         <View key={kind} layout={{ gap: 4 }}>
-          {kinds.length > 1 && startsTitleGroup(kinds, index) ? (
+          {kinds.length > 1 ? (
             <Text fontSize={13} color={theme.foreground}>
-              {kindTitle(m, kind, null)}
+              {m(hostPressureTitle(kind, null))}
             </Text>
           ) : null}
           <Text fontSize={13} lineHeight={18} color={theme.muted}>
-            {kindExplanation(m, kind, null)}
+            {m(hostPressureExplanation(kind, null, formatBytes))}
           </Text>
         </View>
       ))}
@@ -383,7 +320,7 @@ function MachinesDetails(props: {
             </Text>
             {kinds.length > 1 ? (
               <Text fontSize={12} color={theme.muted}>
-                {[...new Set(entry.kinds.map((kind) => kindTitle(m, kind, null)))].join(" · ")}
+                {entry.kinds.map((kind) => m(hostPressureTitle(kind, null))).join(" · ")}
               </Text>
             ) : null}
           </View>
