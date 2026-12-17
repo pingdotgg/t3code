@@ -113,6 +113,57 @@ const pathKey = Effect.fnUntraced(function* (
   return path.sep === "\\" ? resolved.toLowerCase() : resolved;
 });
 
+/**
+ * Whether the runtime recorded `cwd` as the native session's workspace; `undefined` when it
+ * recorded none we can read.
+ */
+const sessionWorkspaceMatches = Effect.fnUntraced(function* (input: {
+  readonly profileDirectory: string;
+  readonly sessionId: string;
+  readonly cwd: string;
+}) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const base = path.join(
+    input.profileDirectory,
+    "antigravity-acp",
+    "conversations",
+    input.sessionId,
+  );
+  if (yield* fs.exists(`${base}.meta`)) {
+    const metadata = yield* fs
+      .readFileString(`${base}.meta`)
+      .pipe(Effect.flatMap(decodeSessionMetadata));
+    return metadata.cwd === input.cwd;
+  }
+  // Antigravity CLI 1.5+ writes no `.meta` sidecar; workspace URIs live in the session DB.
+  const workspacePaths = yield* Effect.promise(() =>
+    readDatabaseWorkspacePaths(input.profileDirectory, input.sessionId),
+  );
+  if (workspacePaths === undefined || workspacePaths.length === 0) return undefined;
+  const cwdKey = yield* pathKey(fs, path, input.cwd);
+  for (const workspacePath of workspacePaths) {
+    if ((yield* pathKey(fs, path, workspacePath)) !== cwdKey) return false;
+  }
+  return true;
+});
+
+/**
+ * The runtime binds a session's workspace at session/new and ignores the cwd sent with
+ * session/resume, so a session recorded for another workspace cannot be resumed in `cwd`.
+ */
+export const antigravitySessionBelongsToOtherWorkspace = (input: {
+  readonly profileDirectory: string;
+  readonly sessionId: string;
+  readonly cwd: string;
+}) =>
+  isNativeSessionId(input.sessionId)
+    ? sessionWorkspaceMatches(input).pipe(
+        Effect.map((matches) => matches === false),
+        Effect.orElseSucceed(() => false),
+      )
+    : Effect.succeed(false);
+
 /** Call after the process closes. The unique temporary cwd proves which session we own. */
 export const removeAntigravitySessionFiles = Effect.fn("removeAntigravitySessionFiles")(
   function* (input: {
@@ -124,33 +175,13 @@ export const removeAntigravitySessionFiles = Effect.fn("removeAntigravitySession
     if (sessionId === undefined || !isNativeSessionId(sessionId)) {
       return;
     }
+    if ((yield* sessionWorkspaceMatches({ ...input, sessionId })) !== true) {
+      return;
+    }
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const acpDirectory = path.join(input.profileDirectory, "antigravity-acp");
     const base = path.join(acpDirectory, "conversations", sessionId);
-
-    if (yield* fs.exists(`${base}.meta`)) {
-      const metadata = yield* fs
-        .readFileString(`${base}.meta`)
-        .pipe(Effect.flatMap(decodeSessionMetadata));
-      if (metadata.cwd !== input.cwd) {
-        return;
-      }
-    } else {
-      // Antigravity CLI 1.5+ writes no `.meta` sidecar; workspace URIs live in the session DB.
-      const workspacePaths = yield* Effect.promise(() =>
-        readDatabaseWorkspacePaths(input.profileDirectory, sessionId),
-      );
-      if (workspacePaths === undefined || workspacePaths.length === 0) {
-        return;
-      }
-      const cwdKey = yield* pathKey(fs, path, input.cwd);
-      for (const workspacePath of workspacePaths) {
-        if ((yield* pathKey(fs, path, workspacePath)) !== cwdKey) {
-          return;
-        }
-      }
-    }
 
     for (const suffix of [".db", ".db-wal", ".db-shm", ".db-journal", ".meta"]) {
       yield* fs.remove(`${base}${suffix}`, { force: true });
