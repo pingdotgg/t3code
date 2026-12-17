@@ -886,15 +886,16 @@ const make = Effect.gen(function* () {
         WHERE (t.deleted_at IS NULL OR t.thread_id IN busy)
           AND json_valid(t.payload_json)
           AND json_extract(t.payload_json, '$.workspace.id') IS NOT NULL
+      ), referenced_revisions(revision_id) AS (
+        SELECT json_extract(t.payload_json, '$.workspace.id')
+        FROM orchestration_v2_projection_threads t
+        WHERE json_valid(t.payload_json)
+          AND json_extract(t.payload_json, '$.workspace.id') IS NOT NULL
       ), paths(path, active) AS (
         SELECT json_extract(r.value, '$.checkoutRoot'),
           CASE
             WHEN w.revision_id IN live_revisions THEN 1
-            WHEN NOT EXISTS (
-              SELECT 1 FROM orchestration_v2_projection_threads t
-              WHERE json_valid(t.payload_json)
-                AND json_extract(t.payload_json, '$.workspace.id') = w.revision_id
-            ) THEN 1
+            WHEN w.revision_id NOT IN referenced_revisions THEN 1
             ELSE 0
           END
           FROM orchestration_v2_projection_workspace_revisions w, json_each(w.payload_json, '$.resources') r
@@ -1060,8 +1061,12 @@ const make = Effect.gen(function* () {
     );
     const readRegistrations = yield* Effect.cached(
       Effect.gen(function* () {
-        const results = yield* Effect.forEach(yield* readGitRoots, (root) =>
-          git.listWorktreePaths(root).pipe(Effect.option),
+        const matchPath = (physical: string) =>
+          roots.some((managedRoot) => inside(managedRoot, physical));
+        const results = yield* Effect.forEach(
+          yield* readGitRoots,
+          (root) => git.listWorktreePaths(root, { matchPath }).pipe(Effect.option),
+          { concurrency: MERGED_BRANCH_PROJECT_CONCURRENCY },
         );
         return {
           complete: results.every(Option.isSome),
@@ -1091,14 +1096,17 @@ const make = Effect.gen(function* () {
     };
     const readRawRegistrations = yield* Effect.cached(
       Effect.gen(function* () {
-        const results = yield* Effect.forEach(yield* readGitRoots, (root) =>
-          git
-            .execute({
-              operation: "StorageCleanup.listWorktreeRegistrations",
-              cwd: root,
-              args: ["worktree", "list", "--porcelain"],
-            })
-            .pipe(Effect.option),
+        const results = yield* Effect.forEach(
+          yield* readGitRoots,
+          (root) =>
+            git
+              .execute({
+                operation: "StorageCleanup.listWorktreeRegistrations",
+                cwd: root,
+                args: ["worktree", "list", "--porcelain"],
+              })
+              .pipe(Effect.option),
+          { concurrency: MERGED_BRANCH_PROJECT_CONCURRENCY },
         );
         return {
           complete: results.every(Option.isSome),
@@ -4705,7 +4713,7 @@ const make = Effect.gen(function* () {
       LEFT JOIN projection_projects p ON p.project_id = t.project_id
       LEFT JOIN orchestration_v2_projection_checkpoint_scopes s ON s.thread_id = t.thread_id
       WHERE t.deleted_at IS NOT NULL
-        AND NOT EXISTS (SELECT 1 FROM retained_checkpoint_threads WHERE thread_id = t.thread_id)
+        AND t.thread_id NOT IN (SELECT thread_id FROM retained_checkpoint_threads WHERE thread_id IS NOT NULL)
         AND NOT EXISTS (
           SELECT 1 FROM orchestration_v2_effect_outbox e
           WHERE e.thread_id = t.thread_id AND e.status IN ('pending', 'running')
@@ -5436,6 +5444,12 @@ const make = Effect.gen(function* () {
           FROM orchestration_v2_projection_threads t
           JOIN retained_checkpoint_threads retained ON retained.thread_id = t.thread_id
           WHERE json_extract(t.payload_json, '$.forkedFrom.type') = 'run'
+        ), live_revisions(revision_id) AS (
+          SELECT json_extract(live.payload_json, '$.workspace.id')
+          FROM orchestration_v2_projection_threads live
+          WHERE live.deleted_at IS NULL
+            AND json_valid(live.payload_json)
+            AND json_extract(live.payload_json, '$.workspace.id') IS NOT NULL
         ), deleted_revisions AS (
           SELECT json_extract(t.payload_json, '$.workspace.id') AS revision_id,
             t.payload_json AS thread_json,
@@ -5445,7 +5459,7 @@ const make = Effect.gen(function* () {
           WHERE t.deleted_at IS NOT NULL
             AND json_valid(t.payload_json)
             AND json_extract(t.payload_json, '$.workspace.id') IS NOT NULL
-            AND NOT EXISTS (SELECT 1 FROM retained_checkpoint_threads WHERE thread_id = t.thread_id)
+            AND t.thread_id NOT IN (SELECT thread_id FROM retained_checkpoint_threads WHERE thread_id IS NOT NULL)
             AND NOT EXISTS (
               SELECT 1 FROM orchestration_v2_effect_outbox e
               WHERE e.thread_id = t.thread_id AND e.status NOT IN ('succeeded', 'cancelled')
@@ -5454,11 +5468,8 @@ const make = Effect.gen(function* () {
               SELECT 1 FROM workspace_restores wr
               WHERE wr.thread_id = t.thread_id AND wr.stage != 'complete'
             )
-            AND NOT EXISTS (
-              SELECT 1 FROM orchestration_v2_projection_threads live
-              WHERE live.deleted_at IS NULL
-                AND json_valid(live.payload_json)
-                AND json_extract(live.payload_json, '$.workspace.id') = json_extract(t.payload_json, '$.workspace.id')
+            AND json_extract(t.payload_json, '$.workspace.id') NOT IN (
+              SELECT revision_id FROM live_revisions
             )
         )
         SELECT d.revision_id AS "revisionId",

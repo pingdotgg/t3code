@@ -142,6 +142,7 @@ export class MCodeCli extends Context.Service<
 const decodeJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 const READ_CACHE_TTL = Duration.seconds(15);
+const AUTH_READ_CACHE_TTL = Duration.minutes(5);
 const READ_CACHE_CAPACITY = 256;
 const MAX_CACHED_OUTPUT_BYTES = 512 * 1024;
 const PR_READ_SUBCOMMANDS = new Set(["view", "list", "checks", "diff", "comments"]);
@@ -237,13 +238,21 @@ export function classifyMCodeCommand(args: ReadonlyArray<string>): MCodeCommandC
 class MCodeReadKey {
   readonly globalGeneration: number;
   readonly scopeGeneration: number;
+  readonly scope: string;
   readonly cwd: string;
   readonly maxOutputBytes: number;
   readonly argsJson: string;
   readonly input: CommandInput;
-  constructor(globalGeneration: number, scopeGeneration: number, cwd: string, input: CommandInput) {
+  constructor(
+    globalGeneration: number,
+    scopeGeneration: number,
+    scope: string,
+    cwd: string,
+    input: CommandInput,
+  ) {
     this.globalGeneration = globalGeneration;
     this.scopeGeneration = scopeGeneration;
+    this.scope = scope;
     this.cwd = cwd;
     this.maxOutputBytes = input.maxOutputBytes ?? 2_000_000;
     this.argsJson = JSON.stringify(input.args);
@@ -324,18 +333,28 @@ const make = Effect.gen(function* () {
   const cache = yield* Cache.makeWith((key: MCodeReadKey) => execute(key.input), {
     capacity: READ_CACHE_CAPACITY,
     // Never reuse a failure, a truncated response, or one too large to keep in memory.
-    timeToLive: (exit) =>
-      Exit.isSuccess(exit) &&
-      !exit.value.stdoutTruncated &&
-      !exit.value.stderrTruncated &&
-      exit.value.stdout.length + exit.value.stderr.length <= MAX_CACHED_OUTPUT_BYTES
-        ? READ_CACHE_TTL
-        : Duration.zero,
+    timeToLive: (exit, key) => {
+      if (
+        !Exit.isSuccess(exit) ||
+        exit.value.stdoutTruncated ||
+        exit.value.stderrTruncated ||
+        exit.value.stdout.length + exit.value.stderr.length > MAX_CACHED_OUTPUT_BYTES
+      ) {
+        return Duration.zero;
+      }
+      if (key.scope === "auth") {
+        return parseMCodeAuth(exit.value).status === "authenticated"
+          ? AUTH_READ_CACHE_TTL
+          : Duration.zero;
+      }
+      return READ_CACHE_TTL;
+    },
   });
   const readKey = (classified: MCodeCommandClassification, input: CommandInput) =>
     new MCodeReadKey(
       globalGeneration,
       scopeGeneration.get(classified.scope) ?? 0,
+      classified.scope,
       classified.ignoreCwd ? "" : input.cwd,
       input,
     );
@@ -369,32 +388,39 @@ const make = Effect.gen(function* () {
   const run = Effect.fn("MCodeCli.run")(function* (input: CommandInput) {
     const classified = classifyMCodeCommand(input.args);
     const repository = classified.repository ?? undefined;
-    if (!classified.cacheable) {
-      // Bracket the mutation so reads started before it never seed the post-write cache.
-      yield* invalidate(repository);
-      return yield* execute(input).pipe(Effect.ensuring(invalidate(repository)));
-    }
-    const key = trackKey(classified, readKey(classified, input));
-    return yield* Cache.get(cache, key).pipe(
-      Effect.catchTags({
-        // A concurrent caller may share the pending lookup; report this caller's operation.
-        MCodeError: (error) =>
-          Effect.fail(
-            error.operation === input.operation
-              ? error
-              : new MCodeError({
-                  operation: input.operation,
-                  reason: error.reason,
-                  ...(error.cause === undefined ? {} : { cause: error.cause }),
-                  ...(error.meituanSignIn === undefined
-                    ? {}
-                    : { meituanSignIn: error.meituanSignIn }),
-                  ...(error.userFacingDetail === undefined
-                    ? {}
-                    : { userFacingDetail: error.userFacingDetail }),
-                }),
-          ),
-      }),
+    const executeCommand = () => {
+      if (!classified.cacheable) {
+        // Bracket the mutation so reads started before it never seed the post-write cache.
+        return invalidate(repository).pipe(
+          Effect.andThen(execute(input)),
+          Effect.ensuring(invalidate(repository)),
+        );
+      }
+      const key = trackKey(classified, readKey(classified, input));
+      return Cache.get(cache, key).pipe(
+        Effect.catchTags({
+          // A concurrent caller may share the pending lookup; report this caller's operation.
+          MCodeError: (error) =>
+            Effect.fail(
+              error.operation === input.operation
+                ? error
+                : new MCodeError({
+                    operation: input.operation,
+                    reason: error.reason,
+                    ...(error.cause === undefined ? {} : { cause: error.cause }),
+                    ...(error.meituanSignIn === undefined
+                      ? {}
+                      : { meituanSignIn: error.meituanSignIn }),
+                    ...(error.userFacingDetail === undefined
+                      ? {}
+                      : { userFacingDetail: error.userFacingDetail }),
+                  }),
+            ),
+        }),
+      );
+    };
+    return yield* executeCommand().pipe(
+      Effect.tapError((error) => (error.reason === "unauthenticated" ? invalidate() : Effect.void)),
     );
   });
   const json = <A>(input: CommandInput, schema: Schema.Codec<A, unknown, never, never>) =>

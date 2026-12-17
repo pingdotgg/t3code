@@ -7,8 +7,10 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import { make } from "./MCodeAuthorization.ts";
+import * as MCodeCli from "./MCodeCli.ts";
 
 const host = "git.sankuai.com";
 // Keep CLI discovery hermetic: only the executable served by the process stub is on PATH.
@@ -295,6 +297,66 @@ describe("Meituan authorization", () => {
         expect(
           (yield* auth.discovery.probe("/repo").pipe(withMCodeCli)).authorization?.status,
         ).toBe("idle");
+      }),
+    ),
+  );
+
+  it.effect("invalidates cached MCodeCli auth status when sign-in succeeds", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        let currentAccount = "old-account";
+        let authStatusCalls = 0;
+        const envLayer = MCodeCli.layer.pipe(
+          Layer.provideMerge(
+            TestHost.layer({
+              settings: settings("old-account", ["old-account"]),
+              process: {
+                run: (input) => {
+                  if (input.args.includes("login")) {
+                    currentAccount = "new-account";
+                    return Effect.succeed(
+                      TestHost.processOutput("Logged in as new-account (via MOA)"),
+                    );
+                  }
+                  if (input.args[0] === "auth" && input.args[1] === "status") {
+                    authStatusCalls++;
+                    return Effect.succeed(
+                      TestHost.processOutput(
+                        `Logged in to http://git.sankuai.com as ${currentAccount}`,
+                      ),
+                    );
+                  }
+                  return runProbe(input);
+                },
+              },
+            }),
+          ),
+        );
+        yield* Effect.gen(function* () {
+          const cli = yield* MCodeCli.MCodeCli;
+          const auth = yield* make;
+
+          const before = yield* cli.run({
+            cwd: "/repo",
+            operation: "getViewer",
+            args: ["auth", "status"],
+          });
+          expect(before.stdout).toContain("old-account");
+          yield* cli.run({ cwd: "/repo", operation: "getViewer", args: ["auth", "status"] });
+          expect(authStatusCalls).toBe(1);
+
+          yield* auth.signIn.start(host, "moa");
+          expect(yield* auth.signIn.wait(host)).toEqual({ account: "new-account" });
+          expect(authStatusCalls).toBe(2);
+
+          const after = yield* cli.run({
+            cwd: "/repo",
+            operation: "getViewer",
+            args: ["auth", "status"],
+          });
+          expect(after.stdout).toContain("new-account");
+          expect(authStatusCalls).toBe(3);
+        }).pipe(Effect.provide(envLayer));
       }),
     ),
   );
