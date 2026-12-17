@@ -13312,7 +13312,7 @@
     " oturum geçmişinizi okuyabilir."
   ],
   "f38cfff76578bff1": "Projelerimi bul",
-  "1c90379ba4454864": "Limitleri kontrol etmek için oturum bilgilerini okuyabilen bu ajanların kullanım istatistiklerini de göster",
+  "1c90379ba4454864": "Bu ajanların kullanım istatistiklerini de göster (limitleri kontrol etmek için T3 Code ajanların oturum bilgisini okuyabilir)",
   "2b05cda909713662": [
     {
       "i": 1,
@@ -21016,7 +21016,7 @@
   "6c454ad3dfb0f8f3": "Düşünme",
   "3b240ec4e6df5717": "Kapalı",
   "a520461deea14bce": "Minimal",
-  "9c53bd6985434b6b": "Oluştur",
+  "9c53bd6985434b6b": "Build",
   "6ed51e90d2c55baf": "Plan",
   "9e38d44d094d1f21": [["position"], ". seçenek için bir id gerekiyor."],
   "83a7ec0c25191300": [["position"], ". seçenek: \"", ["id"], "\" id değeri iki kez kullanılmış."],
