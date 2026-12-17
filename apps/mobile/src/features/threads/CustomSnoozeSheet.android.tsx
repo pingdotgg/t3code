@@ -2,7 +2,6 @@ import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import {
   BasicAlertDialog,
   Column,
-  DateTimePicker,
   Host,
   FilledTonalIconButton,
   Row,
@@ -29,8 +28,9 @@ import {
 import { requireNativeModule } from "expo";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useEffect, useState } from "react";
-import { AppState, useWindowDimensions } from "react-native";
+import { AppState } from "react-native";
 
+import { DateTimePicker, useCalendarDialogWidth } from "../../components/ui/DateTimePicker.android";
 import { OverlayPortal } from "../../components/ui/OverlayPortal";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
@@ -78,7 +78,7 @@ export function CustomSnoozeSheet(props: Props) {
   }, []);
   const titleTypography = useScaledTextRole("title");
   const bodyTypography = useScaledTextRole("footnote");
-  const { width: windowWidth } = useWindowDimensions();
+  const dialogWidth = useCalendarDialogWidth();
   const [mode, setMode] = useState<CustomSnoozeInput["mode"]>("date");
   const [date, setDate] = useState(() => new Date(Date.now() + 3_600_000));
   const [picker, setPicker] = useState<"date" | "time">("date");
@@ -139,7 +139,7 @@ export function CustomSnoozeSheet(props: Props) {
         <BasicAlertDialog
           onDismissRequest={props.onClose}
           properties={{ usePlatformDefaultWidth: false }}
-          modifiers={[width(Math.min(360, windowWidth - 32))]}
+          modifiers={[width(dialogWidth)]}
         >
           <Surface
             color={colors["--color-card-alt"]}
