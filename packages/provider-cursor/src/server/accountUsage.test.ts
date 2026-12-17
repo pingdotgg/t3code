@@ -191,7 +191,12 @@ describe("Cursor account history", () => {
         1781000000000,
         async ({ init }) => {
           const body = JSON.parse(String(init.body));
-          if (body.teamId === 8) return new Response(null, { status: 401 });
+          if (body.teamId === 8) {
+            return Response.json(
+              { code: "unauthenticated", message: "User is not a member of this team" },
+              { status: 401 },
+            );
+          }
           return Response.json({
             totalUsageEventsCount: 1,
             usageEventsDisplay: [
@@ -314,6 +319,17 @@ describe("Cursor account history", () => {
         assert.isNotNull(denied.error);
         assert.isFalse(denied.error?.includes(accessToken) ?? true);
         assert.deepStrictEqual(denied.records, []);
+        const teamDenied = yield* readAccountUsage(
+          credential,
+          0,
+          1781000000000,
+          async ({ init }) =>
+            JSON.parse(String(init.body)).teamId === undefined
+              ? Response.json({})
+              : new Response(null, { status: 401 }),
+          { userId: 42, teamIds: [7] },
+        );
+        assert.isNotNull(teamDenied.error);
       }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 });
