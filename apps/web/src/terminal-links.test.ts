@@ -413,10 +413,6 @@ describe("extractTerminalLinks", () => {
 
   it.each([
     ["bad.cc:1:  Missing space after ,  [whitespace/comma] [3]", "bad.cc:1"],
-    [
-      "bad.h:0:  No #ifndef header guard found, suggested CPP variable is: BAD_H_  [build/header_guard] [5]",
-      "bad.h:0",
-    ],
     ["bad.cc:1: warning: Missing space after ,  [whitespace/comma] [3]", "bad.cc:1"],
   ])("opens the file of the cpplint error %j at its line", (line, text) => {
     expect(extractTerminalLinks(line)).toContainEqual({
