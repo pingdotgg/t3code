@@ -259,8 +259,11 @@ export function ProviderModelsSection({
       setEditingSlug(null);
     }
     void onChange(customModels.filter((entry) => entry.slug !== slug));
-    onModelOrderChange(modelOrder.filter((model) => model !== slug));
-    onFavoriteModelsChange(favoriteModels.filter((model) => model !== slug));
+    // A model the provider lists outlives its custom entry, so its preferences stay.
+    if (!builtInModels.some((model) => model.slug === slug)) {
+      onModelOrderChange(modelOrder.filter((model) => model !== slug));
+      onFavoriteModelsChange(favoriteModels.filter((model) => model !== slug));
+    }
     setError(null);
   };
 
@@ -328,6 +331,7 @@ export function ProviderModelsSection({
       <ProviderModelRow
         key={`${instanceId}:${model.slug}`}
         model={model}
+        hasCustomEntry={customModels.some((entry) => entry.slug === model.slug)}
         isHidden={!model.isCustom && hiddenModelSet.has(model.slug)}
         isFavorite={group === "favorite"}
         canMoveUp={!isFiltering && previousModel !== undefined && groupOf(previousModel) === group}
@@ -441,7 +445,7 @@ export function ProviderModelsSection({
           const previous = visibleModels[index - 1];
           const startsGroup = previous === undefined || groupOf(previous) !== group;
           const editingEntry =
-            canManageCustomModels && model.isCustom && editingSlug === model.slug
+            canManageCustomModels && editingSlug === model.slug
               ? customModels.find((entry) => entry.slug === model.slug)
               : undefined;
           return (
@@ -530,6 +534,7 @@ export function ProviderModelsSection({
 
 const ProviderModelRow = memo(function ProviderModelRow({
   model,
+  hasCustomEntry,
   isHidden,
   isFavorite,
   canMoveUp,
@@ -545,6 +550,7 @@ const ProviderModelRow = memo(function ProviderModelRow({
   onRemove,
 }: {
   readonly model: ServerProviderModel;
+  readonly hasCustomEntry: boolean;
   readonly isHidden: boolean;
   readonly isFavorite: boolean;
   readonly canMoveUp: boolean;
@@ -619,7 +625,7 @@ const ProviderModelRow = memo(function ProviderModelRow({
             </code>
           ) : null}
         </SharedTooltipTrigger>
-        {model.isCustom ? (
+        {hasCustomEntry ? (
           <span className="shrink-0 text-2xs text-muted-foreground/70">
             {gt({ context: "badge, user-added model" })`custom`}
           </span>
@@ -671,7 +677,7 @@ const ProviderModelRow = memo(function ProviderModelRow({
             </SharedTooltipTrigger>
           </>
         ) : null}
-        {model.isCustom ? (
+        {hasCustomEntry ? (
           <>
             <SharedTooltipTrigger
               render={
