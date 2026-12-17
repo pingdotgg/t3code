@@ -196,10 +196,12 @@ it.effect.each([
     ),
 );
 
-it.effect("keeps a brace pattern with a wildcard alternative pending", () =>
+it.effect.each([
+  ["wildcard alternative", "ci/{required-*,gate}"],
+  ["deeply nested braces", `${"{".repeat(1499)}xx${"}".repeat(1499)}`],
+] as const)("keeps a brace pattern with %s pending", ([, pattern]) =>
   Effect.gen(function* () {
     const provider = yield* ForgejoPullRequestProvider.make;
-    const pattern = "ci/{required-*,gate}";
     const { checks } = yield* provider.getChangeRequest(requiredChecksInput);
     assert.deepStrictEqual(
       checks.map((check) => [check.name, check.status, check.required, check.description]),
@@ -216,7 +218,7 @@ it.effect("keeps a brace pattern with a wildcard alternative pending", () =>
           name: "release/1.x",
           protected: true,
           enable_status_check: true,
-          status_check_contexts: ["ci/{required-*,gate}"],
+          status_check_contexts: [pattern],
         }),
         requiredChecksStatuses.map((status) => ({ ...status, status: "success" })),
       ),

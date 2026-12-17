@@ -33,6 +33,7 @@ const parseGlob = (glob: string): ReadonlyArray<GlobNode> | "invalid" | "unsuppo
   const chars = Array.from(glob);
   let i = 0;
   let supported = true;
+  let nested = false;
   const charClass = (): GlobNode | null => {
     const negated = chars[i] === "!";
     if (negated) i++;
@@ -76,6 +77,11 @@ const parseGlob = (glob: string): ReadonlyArray<GlobNode> | "invalid" | "unsuppo
         if (node === null) return null;
         nodes.push(node);
       } else if (char === "{") {
+        // Not evaluated, which also bounds the recursion below and in `compileGlob`.
+        if (inBraces) {
+          nested = true;
+          return null;
+        }
         const options: Array<ReadonlyArray<GlobNode>> = [];
         for (;;) {
           const option = sequence(true);
@@ -95,6 +101,7 @@ const parseGlob = (glob: string): ReadonlyArray<GlobNode> | "invalid" | "unsuppo
     return nodes;
   };
   const nodes = sequence(false);
+  if (nested) return "unsupported";
   return nodes === null ? "invalid" : supported ? nodes : "unsupported";
 };
 
