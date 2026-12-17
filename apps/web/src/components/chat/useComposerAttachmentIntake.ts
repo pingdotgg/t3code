@@ -18,6 +18,7 @@ import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
   type DraftId,
+  composerFileDedupKey,
   composerFileMatchesReattachMarker,
   composerFileNeedsReattach,
   composerTargetKey,
@@ -31,6 +32,7 @@ import { changeQuestionAttachmentPreparation } from "../../questionAttachments";
 import {
   classifyComposerAttachmentFile,
   composerFileAttachmentMimeType,
+  composerFilesHaveSameBytes,
   composerImageSourceKey,
   readComposerImageBytes,
   normalizeComposerImageFileMimeType,
@@ -102,7 +104,10 @@ export function useComposerAttachmentIntake(input: {
   readonly addComposerImage: (image: ComposerImageAttachment) => string[];
   readonly addComposerImagesToDraft: (images: ComposerImageAttachment[]) => string[];
   /** Added ids get inline chips; committed ids also count files that replaced reattach markers. */
-  readonly addComposerFilesToDraft: (files: ComposerFileAttachment[]) => {
+  readonly addComposerFilesToDraft: (
+    files: ComposerFileAttachment[],
+    options?: { readonly allowDuplicates?: boolean },
+  ) => {
     readonly addedIds: ReadonlyArray<string>;
     readonly committedIds: ReadonlyArray<string>;
   };
@@ -330,8 +335,9 @@ export function useComposerAttachmentIntake(input: {
     const addFilesToDraft = (
       files: ComposerFileAttachment[],
       selection: { start: number; end: number } | undefined,
+      addOptions?: { readonly allowDuplicates?: boolean },
     ) => {
-      const { addedIds, committedIds } = addComposerFilesToDraft(files);
+      const { addedIds, committedIds } = addComposerFilesToDraft(files, addOptions);
       const storedIds = new Set(addedIds);
       const storedFiles = files.filter((file) => storedIds.has(file.id));
       stagedCount += committedIds.length;
@@ -360,6 +366,36 @@ export function useComposerAttachmentIntake(input: {
         });
       }
     }
+    // The draft drops a file whose name, type and size match one it holds. Only those files are
+    // read, so an edited copy is kept and a byte-for-byte repeat is still dropped.
+    const heldFileIds = new Set(getComposerDraft(attachmentDraftTarget)?.files.map((f) => f.id));
+    const repeatedFiles = acceptedFiles.filter((file) => !heldFileIds.has(file.id));
+    const keepingDistinctFiles =
+      repeatedFiles.length === 0
+        ? undefined
+        : pendingDraftWork.stageAttachment(attachmentTargetKey, async () => {
+            const distinct: ComposerFileAttachment[] = [];
+            for (const file of repeatedFiles) {
+              const held = [
+                ...(getComposerDraft(attachmentDraftTarget)?.files ?? []),
+                ...distinct,
+              ].filter(
+                (candidate) => composerFileDedupKey(candidate) === composerFileDedupKey(file),
+              );
+              let drop = held.length === 0;
+              for (const candidate of held) {
+                if (drop) break;
+                drop =
+                  !candidate.file ||
+                  !file.file ||
+                  (await composerFilesHaveSameBytes(candidate.file, file.file));
+              }
+              if (!drop) distinct.push(file);
+            }
+            if (distinct.length > 0)
+              addFilesToDraft(distinct, undefined, { allowDuplicates: true });
+            return true;
+          });
 
     const applyLocalPathFallbacks = async () => {
       if (localPathFallbacks.length === 0 || !insertLocalFileFallbackPaths) return;
@@ -412,7 +448,7 @@ export function useComposerAttachmentIntake(input: {
       });
     };
     if (acceptedImages.length === 0) {
-      await applyLocalPathFallbacks();
+      await Promise.all([applyLocalPathFallbacks(), keepingDistinctFiles]);
       return { inserted: insertedAny, staged: stagedCount };
     }
 
@@ -440,7 +476,7 @@ export function useComposerAttachmentIntake(input: {
       imageAttachmentsGetChips && !insertedAny
         ? composerEditorRef.current?.captureAttachmentInsertion()
         : undefined;
-    await applyLocalPathFallbacks();
+    await Promise.all([applyLocalPathFallbacks(), keepingDistinctFiles]);
     if (insertedAny) {
       pendingInsertion?.dispose();
       pendingInsertion = undefined;
