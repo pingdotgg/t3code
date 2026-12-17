@@ -1,3 +1,4 @@
+import { DesktopControlUnavailableError } from "./desktopControl.ts";
 import {
   OrchestrationV2SearchThreadError,
   OrchestrationV2SearchThreadInput,
@@ -759,6 +760,7 @@ export const WS_METHODS = {
   serverUpdateServer: "server.updateServer",
   serverUpdateServerWithProgress: "server.updateServerWithProgress",
   serverCommitDesktopUpdate: "server.commitDesktopUpdate",
+  desktopOpenLauncher: "desktop.openLauncher",
   serverUpsertKeybinding: "server.upsertKeybinding",
   serverRemoveKeybinding: "server.removeKeybinding",
   serverRunStorageCleanup: "server.runStorageCleanup",
@@ -1185,6 +1187,12 @@ const WsServerCommitDesktopUpdateRpc = Rpc.make(WS_METHODS.serverCommitDesktopUp
   payload: DesktopUpdateCommitInput,
   success: ServerSelfUpdateResult,
   error: Schema.Union([ServerSelfUpdateError, EnvironmentAuthorizationError]),
+});
+
+/** Opens desktop control's pill on the Mac the server runs on, ready to type to. */
+const WsDesktopOpenLauncherRpc = Rpc.make(WS_METHODS.desktopOpenLauncher, {
+  payload: Schema.Struct({}),
+  error: Schema.Union([DesktopControlUnavailableError, EnvironmentAuthorizationError]),
 });
 
 const WsToolsListRpc = Rpc.make(WS_METHODS.toolsList, {
@@ -3385,6 +3393,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetNpmReleaseRpc,
   WsServerUpdateServerWithProgressRpc,
   WsServerCommitDesktopUpdateRpc,
+  WsDesktopOpenLauncherRpc,
   WsServerUpsertKeybindingRpc,
   WsServerRemoveKeybindingRpc,
   WsServerRunStorageCleanupRpc,

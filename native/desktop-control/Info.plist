@@ -6,6 +6,8 @@
   <string>com.trulyfree.truhub.desktop-control</string>
   <key>CFBundleName</key>
   <string>TruHub Desktop Control</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>TruHub listens while you turn on listening in its pill, so you can talk to your agent.</string>
   <key>LSUIElement</key>
   <true/>
 </dict>

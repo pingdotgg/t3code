@@ -24,6 +24,7 @@ import {
   DESKTOP_FILE_EXCLUSIONS,
   packWindowsServerAsar,
   pruneOnnxBindings,
+  renderMacEntitlements,
   renderMacPasskeyEntitlements,
   resolveMacFileExclusions,
   resolveMacWebAuthnEntitlements,
@@ -994,6 +995,28 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     assert.notInclude(entitlements, "keychain-access-groups");
     assert.notInclude(entitlements, "com.apple.developer.web-browser.public-key-credential");
   });
+
+  // Signed releases turn passkeys off; the mic, camera and Apple events must not go with them.
+  it.effect("signs every macOS build, and the binaries inside it, with device access", () =>
+    Effect.gen(function* () {
+      const entitlements = renderMacEntitlements();
+      assert.match(
+        entitlements,
+        /<key>com\.apple\.security\.device\.audio-input<\/key>\s*<true\/>/u,
+      );
+      assert.match(entitlements, /<key>com\.apple\.security\.device\.camera<\/key>\s*<true\/>/u);
+      assert.notInclude(entitlements, "com.apple.application-identifier");
+
+      const config = yield* createBuildConfig("mac", "dmg", "0.3.2", true, false, undefined, {
+        entitlementsPath: "/stage/entitlements.mac.plist",
+        entitlementsInheritPath: "/stage/entitlements.mac.inherit.plist",
+      });
+      const mac = config.mac as Record<string, unknown>;
+      assert.equal(mac.entitlements, "/stage/entitlements.mac.plist");
+      assert.equal(mac.entitlementsInherit, "/stage/entitlements.mac.inherit.plist");
+      assert.notProperty(mac, "provisioningProfile");
+    }),
+  );
 
   it("grants in-app browser passkey entitlements only when the provisioning profile does", () => {
     const configuration = { appId: "com.t3tools.t3code", teamId: "ABC1234567" };

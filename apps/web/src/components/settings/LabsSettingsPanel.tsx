@@ -608,7 +608,7 @@ function DesktopControlRow() {
         serverScoped
         {...searchableSetting("desktop-control")}
         settingKeys={["enableDesktopControl"]}
-        description={gt`Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider. To stop an agent, press Escape twice, the Stop button at the top of its window, or Control-Option-Space.`}
+        description={gt`Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider. To stop an agent, press Escape twice, the Stop button at the top of its window, or Control-Option-Escape.`}
         control={
           <ScopedSwitch
             settingKeys={["enableDesktopControl"]}

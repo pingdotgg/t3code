@@ -32,6 +32,8 @@ export type DesktopCommand =
   | { readonly kind: "press"; readonly keyCode: number; readonly flags: number }
   | { readonly kind: "open"; readonly app: string }
   | { readonly kind: "wait"; readonly seconds: number }
+  /** Moves TruHub's pill so its top centre is here; undefined puts it back above the front window. */
+  | { readonly kind: "pill"; readonly at: Point | undefined }
   | { readonly kind: "ink"; readonly ink: Ink }
   | { readonly kind: "clear"; readonly id: number | undefined };
 
@@ -386,6 +388,15 @@ function parseLine(line: string, bounds: Bounds): DesktopCommand | string {
         return "wait takes a number of seconds, such as wait 1.5.";
       }
       return { kind: "wait", seconds };
+    }
+    case "pill": {
+      if (tokens.length === 1 && tokens[0]!.toLowerCase() === "home") {
+        return { kind: "pill", at: undefined };
+      }
+      if (tokens.length !== 2) return "pill takes X Y, or home to put it back.";
+      const at = point(tokens, 0, bounds);
+      if (typeof at === "string") return at;
+      return { kind: "pill", at };
     }
     case "point":
     case "text": {

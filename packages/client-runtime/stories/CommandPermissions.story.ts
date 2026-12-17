@@ -15,6 +15,11 @@ import {
   type PeerLinkSummary,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
+import { installedExtension } from "@t3tools/contracts";
+import {
+  installExtensionForTest,
+  resetInstalledExtensionForTest,
+} from "../../contracts/src/testing/extension.ts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -33,6 +38,8 @@ import {
 } from "../src/connection/catalog.ts";
 import { BearerConnectionTarget } from "../src/connection/model.ts";
 import * as EnvironmentSessions from "../src/state/environmentSessions.ts";
+
+import { ExamplePing, extensionContracts } from "../../extension-api/fixtures/example/contracts.ts";
 import * as Story from "../testkit/story/Story.ts";
 
 const { Commands } = Story;
@@ -439,4 +446,39 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
       );
     },
   );
+});
+
+describe.runIf(installedExtension() === null)("Spec: a runtime add-on's reads", () => {
+  it.effect("an owner session reads; a narrowed one is refused before the request", () => {
+    const target = Commands.host("target", { label: "Target Host" });
+    installExtensionForTest(
+      extensionContracts as unknown as Parameters<typeof installExtensionForTest>[0],
+    );
+    return Story.make({ name: "extension-reads", hosts: [target] })(
+      Commands.connect(target),
+      Story.do("serve ext.example.ping", (state) => {
+        state
+          .host(target)
+          .setRpcHandler(ExamplePing._tag, ({ socket, request }) =>
+            Effect.sync(() =>
+              socket.sendExitSuccess(request.id, { greeting: "hi", environmentId: "target" }),
+            ),
+          );
+      }),
+      Commands.grant(target, [AuthOrchestrationReadScope, AuthSettingsWriteScope]),
+      Commands.expectExtensionRead(
+        target,
+        ExamplePing,
+        { name: "Ada" },
+        { value: { greeting: "hi", environmentId: "target" } },
+      ),
+      Commands.grant(target, [AuthOrchestrationReadScope]),
+      Commands.expectExtensionRead(
+        target,
+        ExamplePing,
+        { name: "Lin" },
+        { deniedScope: AuthSettingsWriteScope },
+      ),
+    ).pipe(Effect.ensuring(Effect.sync(resetInstalledExtensionForTest)));
+  });
 });

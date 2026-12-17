@@ -7,9 +7,12 @@ import {
   DesktopControlUnavailableError,
   type DesktopInk,
   type DesktopObserveResult,
+  MessageId,
+  type OrchestrationV2RunStatus,
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
+import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { INSTALL_IDENTITY } from "@t3tools/shared/installIdentity";
 import * as Clock from "effect/Clock";
@@ -27,13 +30,17 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Stream from "effect/Stream";
 import * as Ndjson from "effect/encoding/Ndjson";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as ServerConfig from "../config.ts";
 import * as ClickFinder from "./ClickFinder.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { type DesktopCommand, type Ink, parseCommands, type Point } from "./Commands.ts";
 
@@ -54,7 +61,16 @@ const HelperMark = Schema.Struct({
 });
 const StopReason = Schema.Literals(["escape", "button", "shortcut"]);
 export type StopReason = typeof StopReason.Type;
-const HelperEvent = Schema.Struct({ event: Schema.Literal("stop"), reason: StopReason });
+const HelperStop = Schema.Struct({ event: Schema.Literal("stop"), reason: StopReason });
+const HelperPrompt = Schema.Struct({ event: Schema.Literal("prompt"), text: Schema.String });
+const HelperClosed = Schema.Struct({ event: Schema.Literal("closed") });
+/** From the pill: a request the user typed or said, or the user closing it, which ends its session. */
+export type PillEvent =
+  | { readonly kind: "prompt"; readonly text: string }
+  | { readonly kind: "closed" };
+/** Why a batch ended early: a stop, or the user steering the agent with a new request. */
+const BatchStop = Schema.Literals(["escape", "button", "shortcut", "steer"]);
+type BatchStop = typeof BatchStop.Type;
 
 const HelperInfo = Schema.Struct({
   displays: Schema.Array(
@@ -84,7 +100,7 @@ const HelperActOutput = Schema.Struct({
       ms: Schema.optional(Schema.Number),
     }),
   ),
-  stopped: Schema.optional(StopReason),
+  stopped: Schema.optional(BatchStop),
 });
 export type HelperActOutput = typeof HelperActOutput.Type;
 
@@ -145,6 +161,16 @@ export class MacHelper extends Context.Service<
     readonly stop: Effect.Effect<void>;
     /** The user stopping the agent from the Mac: Escape twice, the pill's Stop, or the shortcut. */
     readonly stops: Stream.Stream<StopReason>;
+    readonly prompts: Stream.Stream<PillEvent>;
+    /** The helper ended without being asked to, as on a crash. */
+    readonly exits: Stream.Stream<void>;
+    /** Opens the pill's composer. */
+    readonly openLauncher: Effect.Effect<void, DesktopControlUnavailableError>;
+    /** The agent's turn, for the pill: working, or over with a last word. */
+    readonly status: (
+      working: boolean,
+      text: string,
+    ) => Effect.Effect<void, DesktopControlUnavailableError>;
   }
 >()("t3/desktopControl/DesktopControl/MacHelper") {}
 
@@ -153,20 +179,109 @@ export class Turns extends Context.Service<
   Turns,
   {
     /** The thread's active run, else its latest; null when the thread is gone or unreadable. */
-    readonly current: (threadId: ThreadId) => Effect.Effect<{ readonly run: RunId | null } | null>;
+    readonly current: (
+      threadId: ThreadId,
+    ) => Effect.Effect<{ readonly run: RunId | null; readonly running: boolean } | null>;
     readonly interrupt: (threadId: ThreadId, reason: string) => Effect.Effect<void>;
+    /** The user's words to a thread: they steer its running turn, or start its next one. */
+    readonly send: (
+      threadId: ThreadId,
+      text: string,
+    ) => Effect.Effect<void, DesktopControlUnavailableError>;
+    /** A new thread in the scratch project for the user's request, with `like`'s model if set. */
+    readonly launch: (
+      text: string,
+      like: ThreadId | undefined,
+    ) => Effect.Effect<ThreadId, DesktopControlUnavailableError>;
+    /** Every change of every run's status. */
+    readonly runs: Stream.Stream<{
+      readonly threadId: ThreadId;
+      readonly status: OrchestrationV2RunStatus;
+    }>;
   }
 >()("t3/desktopControl/DesktopControl/Turns") {}
 
 const makeTurns = Effect.fn("Turns.make")(function* () {
   const threads = yield* ThreadManagementService.ThreadManagementService;
+  const launches = yield* ThreadLaunchService.ThreadLaunchService;
+  const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const settings = yield* ServerSettingsService;
+  const random = yield* SecureRandom.SecureRandom;
   const shellOf = (threadId: ThreadId) =>
     threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null));
+  const couldNot = (what: string) => () =>
+    unavailable(`TruHub could not ${what} the request from the pill.`);
   return Turns.of({
     current: Effect.fn("Turns.current")(function* (threadId) {
       const shell = yield* shellOf(threadId);
-      return shell === null ? null : { run: shell.activeRunId ?? shell.latestRunId };
+      return shell === null
+        ? null
+        : { run: shell.activeRunId ?? shell.latestRunId, running: shell.activeRunId !== null };
     }),
+    send: Effect.fn("Turns.send")(function* (threadId, text) {
+      const shell = yield* shellOf(threadId);
+      if (shell === null) return yield* couldNot("send")();
+      const id = yield* random.uuidV4();
+      yield* threads
+        .sendToThread({
+          projectId: shell.projectId,
+          commandId: CommandId.make(`desktop-pill:${id}`),
+          threadId,
+          messageId: MessageId.make(`desktop-pill:${id}`),
+          text,
+          attachments: [],
+          mode: "auto",
+          createdBy: "user",
+          creationSource: "server",
+        })
+        .pipe(Effect.mapError(couldNot("send")));
+    }),
+    launch: Effect.fn("Turns.launch")(function* (text, like) {
+      const { projectId } = yield* folders.ensureScratchProject.pipe(
+        Effect.mapError(couldNot("start a thread for")),
+      );
+      const current = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
+      const latest =
+        like ??
+        (yield* threads.listProjectThreads({ includeSubagents: false }).pipe(
+          Effect.map((all) => all[0]?.id),
+          Effect.orElseSucceed(() => undefined),
+        ));
+      const model = latest === undefined ? null : yield* shellOf(latest);
+      const modelSelection = current?.defaultModelSelection ?? model?.modelSelection;
+      if (modelSelection === undefined) {
+        return yield* unavailable(
+          "Start a thread in TruHub once so the pill knows which model to use.",
+        );
+      }
+      const id = yield* random.uuidV4();
+      const launched = yield* launches
+        .launch({
+          commandId: CommandId.make(`desktop-pill:${id}`),
+          projectId,
+          title: text.slice(0, 80),
+          generateTitle: true,
+          modelSelection,
+          runtimeMode: model?.runtimeMode ?? "full-access",
+          interactionMode: "default",
+          workspaceStrategy: { type: "root" },
+          initialMessage: {
+            messageId: MessageId.make(`desktop-pill:${id}`),
+            text,
+            attachments: [],
+          },
+          createdBy: "user",
+          creationSource: "server",
+        })
+        .pipe(Effect.mapError(couldNot("start a thread for")));
+      return launched.threadId;
+    }),
+    runs: orchestrator.streamDomainEvents.pipe(
+      Stream.filter((event) => event.type === "run.created" || event.type === "run.updated"),
+      Stream.map((event) => ({ threadId: event.payload.threadId, status: event.payload.status })),
+      Stream.catchCause(() => Stream.empty),
+    ),
     interrupt: Effect.fn("Turns.interrupt")(function* (threadId, reason) {
       const shell = yield* shellOf(threadId);
       if (shell === null) return;
@@ -204,6 +319,8 @@ export class DesktopControl extends Context.Service<
       input: { readonly display?: number | undefined; readonly commands: string },
       caller: Caller,
     ) => Effect.Effect<DesktopActResult, DesktopControlError>;
+    /** Opens the pill's composer on the Mac, for TruHub's own button. */
+    readonly openLauncher: Effect.Effect<void, DesktopControlError>;
   }
 >()("t3/desktopControl/DesktopControl") {}
 
@@ -223,7 +340,8 @@ const DETAILS: Readonly<Record<string, string>> = {
   "no-such-mark": "No mark with that id is on screen.",
 };
 
-const usesInput = (command: DesktopCommand) => command.kind !== "ink" && command.kind !== "clear";
+const usesInput = (command: DesktopCommand) =>
+  command.kind !== "ink" && command.kind !== "clear" && command.kind !== "pill";
 
 const describedOf = (command: DesktopCommand) =>
   (command.kind === "click" || command.kind === "move") && "description" in command.at
@@ -241,8 +359,23 @@ const ZOOM_ABOVE_SHRINK = 1.6;
 const STOPPED: Readonly<Record<StopReason, string>> = {
   escape: "The user pressed Escape twice",
   button: "The user pressed Stop",
-  shortcut: "The user pressed Control-Option-Space",
+  shortcut: "The user pressed Control-Option-Escape",
 };
+
+/** A pill request stopped the batch; it is the thread's next message. */
+const STEERED =
+  "The user sent you a new request from the TruHub pill, which stopped these actions. It's the next message in this thread: read it and follow it.";
+
+/** The pill's last word for a run that ended. */
+const FINISHED: Partial<Record<OrchestrationV2RunStatus, string>> = {
+  completed: "Done",
+  interrupted: "Stopped",
+  cancelled: "Stopped",
+  rolled_back: "Stopped",
+  failed: "Failed",
+};
+/** Restart a helper that ended on its own after this long. */
+const HELPER_RESTART = Duration.seconds(1);
 
 export const make = Effect.fn("DesktopControl.make")(function* () {
   const helper = yield* MacHelper;
@@ -272,6 +405,77 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     yield* turns.interrupt(threadId, `${STOPPED[reason]}, which stops desktop control`);
   });
   yield* helper.stops.pipe(Stream.runForEach(onStop), Effect.forkScoped);
+
+  // While desktop control is on, the helper runs, so the pill and its shortcuts are always there.
+  const wanted = settings.getSettings.pipe(
+    Effect.map((current) => platform === "darwin" && current.enableDesktopControl),
+    Effect.orElseSucceed(() => false),
+  );
+  const keep = Effect.gen(function* () {
+    if (yield* wanted) yield* helper.info.pipe(Effect.ignore);
+    else yield* helper.stop;
+  });
+  yield* keep.pipe(Effect.forkScoped);
+  yield* settings.streamChanges.pipe(
+    Stream.map((current) => current.enableDesktopControl),
+    Stream.changes,
+    Stream.runForEach(() => keep),
+    Effect.forkScoped,
+  );
+  yield* helper.exits.pipe(
+    Stream.runForEach(() => Effect.sleep(HELPER_RESTART).pipe(Effect.andThen(keep))),
+    Effect.forkScoped,
+  );
+
+  // The pill shows the owner's turn. Only changes reach the helper, which queues behind a batch.
+  const shown = yield* Ref.make<string | undefined>(undefined);
+  const show = Effect.fn("DesktopControl.show")(function* (working: boolean, text: string) {
+    const key = `${working}:${text}`;
+    if ((yield* Ref.getAndSet(shown, key)) === key || !(yield* wanted)) return;
+    yield* helper.status(working, text).pipe(Effect.ignore);
+  });
+  yield* turns.runs.pipe(
+    Stream.runForEach(({ threadId, status }) =>
+      Effect.gen(function* () {
+        if (threadId !== (yield* Ref.get(owner))) return;
+        const word = FINISHED[status];
+        yield* word === undefined ? show(true, "Thinking") : show(false, word);
+      }),
+    ),
+    Effect.forkScoped,
+  );
+
+  // While the pill is open, its requests go to one thread: the one using the desktop if it is
+  // running, else the session's. Closing the pill ends the session; the next request starts a thread.
+  const session = yield* Ref.make<ThreadId | undefined>(undefined);
+  const onPrompt = Effect.fn("DesktopControl.onPrompt")(function* (text: string) {
+    const using = yield* Ref.get(owner);
+    const running = using !== undefined && (yield* turns.current(using))?.running === true;
+    const target = running ? using : yield* Ref.get(session);
+    const sent =
+      target === undefined
+        ? false
+        : yield* turns.send(target, text).pipe(
+            Effect.as(true),
+            Effect.orElseSucceed(() => false),
+          );
+    const threadId = sent && target !== undefined ? target : yield* turns.launch(text, using);
+    yield* Ref.set(session, threadId);
+    yield* Ref.set(owner, threadId);
+    yield* show(true, "Thinking");
+  });
+  yield* helper.prompts.pipe(
+    Stream.runForEach((event) =>
+      (event.kind === "closed" ? Ref.set(session, undefined) : onPrompt(event.text)).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Desktop control could not take the pill's request", {
+            reason: error.reason,
+          }).pipe(Effect.andThen(show(false, "Couldn't send"))),
+        ),
+      ),
+    ),
+    Effect.forkScoped,
+  );
 
   const admit = Effect.fn("DesktopControl.admit")(function* (caller: Caller) {
     const threadId = caller.threadId;
@@ -514,6 +718,8 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
           return { ...command, at: found ?? toGlobal(command.at as Point) };
         case "drag":
           return { ...command, from: toGlobal(command.from), to: toGlobal(command.to) };
+        case "pill":
+          return { kind: "pill", at: command.at && toGlobal(command.at) };
         case "scroll": {
           const sign = command.direction === "up" || command.direction === "left" ? 1 : -1;
           const vertical = command.direction === "up" || command.direction === "down";
@@ -584,7 +790,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     const results: Array<DesktopActLineResult> = [];
     const found = new Map<number, { readonly at: Point; readonly ms: number }>();
     let pending: Array<{ readonly index: number; readonly step: HelperStep }> = [];
-    let stopped: StopReason | undefined;
+    let stopped: BatchStop | undefined;
     const flush = Effect.gen(function* () {
       if (pending.length === 0) return true;
       const run = pending;
@@ -650,11 +856,16 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       ? { results: all }
       : {
           results: all,
-          stopped: `${STOPPED[stopped]}, which stops desktop control and ends this turn.`,
+          stopped:
+            stopped === "steer"
+              ? STEERED
+              : `${STOPPED[stopped]}, which stops desktop control and ends this turn.`,
         };
   });
 
-  return DesktopControl.of({ observe, act });
+  const openLauncher = ready.pipe(Effect.andThen(helper.openLauncher));
+
+  return DesktopControl.of({ observe, act, openLauncher });
 });
 
 const decodeInfo = Schema.decodeUnknownEffect(HelperInfo);
@@ -666,7 +877,9 @@ const Reply = Schema.Struct({
   error: Schema.optional(Schema.String),
 });
 const decodeReply = Schema.decodeUnknownEffect(Reply);
-const isHelperEvent = Schema.is(HelperEvent);
+const isHelperStop = Schema.is(HelperStop);
+const isHelperPrompt = Schema.is(HelperPrompt);
+const isHelperClosed = Schema.is(HelperClosed);
 const encodeRequest = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 const HELPER_NAME = "t3-desktop-control";
@@ -688,6 +901,8 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
   const lock = yield* Semaphore.make(1);
   const current = yield* Ref.make(Option.none<Running>());
   const stops = yield* PubSub.unbounded<StopReason>();
+  const prompts = yield* PubSub.unbounded<PillEvent>();
+  const exits = yield* PubSub.unbounded<void>();
   let nextId = 1;
 
   // An override, the path the desktop app passes, then a build in this checkout (dev servers).
@@ -736,12 +951,28 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
       Stream.pipeThroughChannel(Ndjson.decode({ ignoreEmptyLines: true })),
       // Lines with no id are the helper's own events; the rest answer requests in order.
       Stream.runForEach((value) =>
-        isHelperEvent(value)
+        isHelperStop(value)
           ? PubSub.publish(stops, value.reason)
-          : Queue.offer(replies, Option.some(value)),
+          : isHelperPrompt(value)
+            ? PubSub.publish(prompts, { kind: "prompt", text: value.text })
+            : isHelperClosed(value)
+              ? PubSub.publish(prompts, { kind: "closed" })
+              : Queue.offer(replies, Option.some(value)),
       ),
       Effect.ignore,
       Effect.ensuring(Queue.offer(replies, Option.none())),
+      // An exit we didn't ask for: the running helper is still current.
+      Effect.ensuring(
+        Ref.get(current).pipe(
+          Effect.flatMap((now) =>
+            Option.isSome(now) && now.value.scope === scope
+              ? Ref.set(current, Option.none()).pipe(
+                  Effect.andThen(PubSub.publish(exits, undefined)),
+                )
+              : Effect.void,
+          ),
+        ),
+      ),
       Effect.forkIn(scope),
     );
     yield* handle.stderr.pipe(Stream.runDrain, Effect.ignore, Effect.forkIn(scope));
@@ -828,11 +1059,65 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     Ref.get(current).pipe(Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: end }))),
   );
 
-  return MacHelper.of({ info, capture, act, stop, stops: Stream.fromPubSub(stops) });
+  const done = (value: unknown) =>
+    decodeReply(value).pipe(Effect.mapError(unreadable), Effect.asVoid);
+  const openLauncher = request({ op: "launcher" }, Duration.seconds(10)).pipe(Effect.flatMap(done));
+  const status = (working: boolean, text: string) =>
+    request({ op: "status", working, text }, undefined).pipe(Effect.flatMap(done));
+
+  return MacHelper.of({
+    info,
+    capture,
+    act,
+    stop,
+    stops: Stream.fromPubSub(stops),
+    prompts: Stream.fromPubSub(prompts),
+    exits: Stream.fromPubSub(exits),
+    openLauncher,
+    status,
+  });
 });
 
 export const layer = Layer.effect(DesktopControl, make()).pipe(
   Layer.provide(Layer.effect(MacHelper, makeMacHelper())),
   Layer.provide(ClickFinder.layer),
   Layer.provide(Layer.effect(Turns, makeTurns())),
+);
+
+/** Opens the pill from TruHub's own interface; refuses while the `desktop_control` flag is off. */
+export class DesktopLauncher extends Context.Service<
+  DesktopLauncher,
+  { readonly open: Effect.Effect<void, DesktopControlUnavailableError> }
+>()("t3/desktopControl/DesktopControl/DesktopLauncher") {}
+
+const toUnavailable = (error: DesktopControlError) =>
+  error._tag === "DesktopControlUnavailableError" ? error : unavailable(error.message);
+
+const launcherOff = () =>
+  unavailable("Desktop control is off. Start TruHub with the desktop_control flag.");
+
+/** Opens the pill; servers built without the launcher layer (tests, the CLI) answer as if it were off. */
+export const openLauncher = (launcher: Option.Option<DesktopLauncher["Service"]>) =>
+  Option.match(launcher, {
+    onNone: () => Effect.fail(launcherOff()),
+    onSome: (found) => found.open,
+  });
+
+/** Built at startup, so the helper and its pill are up whenever desktop control is on. */
+export const layerLauncher = Layer.unwrap(
+  Effect.map(Effect.serviceOption(FeatureFlags.FeatureFlags), (flags) =>
+    Option.isSome(flags) && flags.value.desktopControl
+      ? Layer.effect(
+          DesktopLauncher,
+          Effect.map(DesktopControl, (desktop) =>
+            DesktopLauncher.of({ open: desktop.openLauncher.pipe(Effect.mapError(toUnavailable)) }),
+          ),
+        ).pipe(Layer.provide(layer))
+      : Layer.succeed(
+          DesktopLauncher,
+          DesktopLauncher.of({
+            open: Effect.fail(launcherOff()),
+          }),
+        ),
+  ),
 );
