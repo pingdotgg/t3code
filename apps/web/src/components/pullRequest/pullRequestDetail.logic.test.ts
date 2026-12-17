@@ -173,6 +173,17 @@ describe("review verdicts", () => {
 });
 
 describe("pull request timeline", () => {
+  it("starts a fresh group after a verdict even when conversations share a reviewer", () => {
+    const comment = buildPullRequestTimeline(TIMELINE_SOURCE).find(
+      (event) => event.kind === "comment",
+    )!;
+    const verdict = { ...comment, kind: "review" as const, reviewState: "APPROVED" };
+    expect(groupPullRequestTimelineConversations([comment, comment, verdict, comment])).toEqual([
+      { kind: "comments", events: [comment, comment] },
+      { kind: "event", event: verdict },
+      { kind: "comments", events: [comment] },
+    ]);
+  });
   it("groups conversation sections without crossing commits or PR updates", () => {
     const events = buildPullRequestTimeline({
       ...TIMELINE_SOURCE,
