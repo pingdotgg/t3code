@@ -69,7 +69,7 @@ it.effect.each(["openai", "xai", "elevenlabs"] as const)(
       yield* service.setKey(provider === "openai" ? "xai" : "openai", Redacted.make("other"));
       expect((yield* Effect.flip(transcribe()))._tag).toBe("CloudSpeechError");
       yield* service.setKey(provider, Redacted.make("chosen"));
-      expect(yield* service.configured).toEqual({
+      expect(yield* service.configured()).toEqual({
         openai: true,
         xai: provider !== "elevenlabs",
         openrouter: false,
@@ -114,11 +114,11 @@ it.effect.each(["openai", "xai", "elevenlabs"] as const)(
       );
       expect(yield* Effect.flip(transcribe())).toMatchObject({ provider, reason: "rejected-key" });
       yield* service.setKey(provider, null);
-      expect((yield* service.configured)[provider]).toBe(false);
+      expect((yield* service.configured())[provider]).toBe(false);
       yield* Effect.flip(transcribe());
       expect(upstream).toHaveBeenCalledTimes(2);
       yield* service.setKey(provider, reference);
-      expect((yield* service.configured)[provider]).toBe(true);
+      expect((yield* service.configured())[provider]).toBe(true);
       expect(read).not.toHaveBeenCalled();
       resolved = "resolved-fixture";
       expect(yield* transcribe()).toBe("hello");
@@ -371,4 +371,71 @@ it.effect("keeps the status-specific reason when the provider's error body stall
     expect(error).toMatchObject({ _tag: "CloudSpeechError", reason: "rate-limit" });
     expect(error.cause).toBeDefined();
   }),
+);
+
+it.effect(
+  "prewarms the OpenRouter catalog during key checks without blocking or weakening the ZDR guard",
+  () => {
+    let gate = Promise.withResolvers<void>();
+    let releaseCatalog: ((response: Response) => void) | undefined;
+    let catalogRequests = 0;
+    const upstream = vi.fn<typeof fetch>(async (input) => {
+      if (!new URL(String(input)).pathname.endsWith("/models"))
+        return Response.json({ text: "hello" });
+      catalogRequests += 1;
+      gate.resolve();
+      return await new Promise<Response>((resolve) => {
+        releaseCatalog = resolve;
+      });
+    });
+    const cloudLayer = CloudSpeech.layer.pipe(
+      Layer.provide(SecretResolverLayer.layer),
+      Layer.provide(NodeCrypto.layerSecureRandom),
+      Layer.provide(NodeServices.layer),
+      Layer.provide(FetchHttpClient.layer),
+      Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
+    );
+    return Effect.gen(function* () {
+      const service = yield* CloudSpeech.CloudSpeech;
+      const pcm = new Uint8Array(new Float32Array([0, 0.5]).buffer);
+      const transcribe = (model: string) =>
+        service.transcribe(
+          "openrouter",
+          pcm,
+          { ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, speechLanguage: "en" },
+          model,
+        );
+
+      // No outbound request without a key, on plain key reads, or for other providers.
+      expect(yield* service.configured("openrouter")).toMatchObject({ openrouter: false });
+      yield* service.setKey("openrouter", Redacted.make("router-key"));
+      expect(yield* service.configured()).toMatchObject({ openrouter: true });
+      expect(yield* service.configured("openai")).toMatchObject({ openrouter: true });
+      expect(catalogRequests).toBe(0);
+
+      // Failed prewarm returns immediately and does not cache the failure.
+      expect(yield* service.configured("openrouter")).toMatchObject({ openrouter: true });
+      yield* Effect.promise(() => gate.promise);
+      gate = Promise.withResolvers<void>();
+      releaseCatalog!(new Response(null, { status: 503 }));
+      yield* Effect.yieldNow;
+      yield* Effect.yieldNow;
+
+      // A concurrent transcribe joins the in-flight prewarm instead of issuing a second fetch.
+      expect(yield* service.configured("openrouter")).toMatchObject({ openrouter: true });
+      yield* Effect.promise(() => gate.promise);
+      const pending = yield* transcribe("acme/transcribe-1").pipe(Effect.forkChild);
+      yield* Effect.yieldNow;
+      releaseCatalog!(Response.json({ data: [{ id: "acme/transcribe-1" }] }));
+      expect(yield* Fiber.join(pending)).toBe("hello");
+
+      // Warm cache serves subsequent transcriptions and still rejects unlisted models.
+      expect(yield* transcribe("acme/transcribe-1")).toBe("hello");
+      expect(yield* Effect.flip(transcribe("acme/delisted"))).toMatchObject({
+        provider: "openrouter",
+        reason: "model-unavailable",
+      });
+      expect(catalogRequests).toBe(2);
+    }).pipe(Effect.provide(cloudLayer), Effect.provideService(FetchHttpClient.Fetch, upstream));
+  },
 );
