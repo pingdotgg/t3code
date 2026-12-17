@@ -368,6 +368,23 @@ describe("serializeRenderedMarkdownFragment", () => {
     expect(serializeTableElementToMarkdown(table as unknown as Element)).toBe(expectedTable);
   });
 
+  it("keeps numeric superscripts distinct from ordinary digits when pasted back", () => {
+    const sup = (value: string) => new FakeElement("SUP").append(new FakeText(value));
+    const value = new FakeElement("SPAN").append(
+      new FakeText("109 vs 10"),
+      sup("9"),
+      new FakeText(" and 10"),
+      sup("-6"),
+    );
+    const expected = "109 vs 10⁹ and 10⁻⁶";
+    const copied = serializeRenderedMarkdownFragment(asNode(value));
+    expect(textOf(readUserBack(copied))).toBe(expected);
+    const table = renderedTable([new FakeText("Values")], [value]);
+    expect(serializeTableElementToMarkdown(table as unknown as Element)).toBe(
+      `| Values |\n| --- |\n| ${expected} |`,
+    );
+  });
+
   it.each([
     ["*", "EM", "word"],
     ["\\", "CODE", "value"],
