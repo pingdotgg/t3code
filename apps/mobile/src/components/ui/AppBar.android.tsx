@@ -10,6 +10,7 @@ import { useSidebarToggle } from "../../features/layout/useSidebarToggle";
 import { useAdaptiveWorkspaceLayout } from "../../features/layout/adaptive-workspace-context";
 import { InspectorCloseContext } from "../../features/layout/inspector-bar-store";
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
+import { AppActivityIndicator } from "./AppActivityIndicator";
 import { AndroidHeaderIconButton, AndroidScreenHeader } from "./AndroidScreenHeader.android";
 import { AndroidAnchoredMenu } from "./AndroidAnchoredMenu.android";
 import { SymbolView } from "./AppSymbol";
@@ -18,7 +19,13 @@ import { ScreenHeaderButton } from "./ScreenHeaderButton.android";
 import { Button } from "./Button";
 import { SearchField } from "./SearchField";
 import { findAppBarMenuItem, menuActionsFromAppBarItems } from "./menuActionItems";
-import type { AppBarMenuItem, AppBarProps, AppBarSearch } from "./AppBar.types";
+import type {
+  AppBarAction,
+  AppBarMenu,
+  AppBarMenuItem,
+  AppBarProps,
+  AppBarSearch,
+} from "./AppBar.types";
 import { useHasWorkspaceAppBar, WorkspaceAppBar } from "./WorkspaceAppBar.android";
 
 export const listSearchMode = "collapsible";
@@ -94,12 +101,14 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
   const inBottomSheet = use(BottomSheetContext);
   const inline = search?.mode === "inline";
   const searching = searchState?.searching === true;
-  const actions = props.refresh
+  const allActions = props.refresh
     ? [
         ...(props.actions ?? []),
         { ...props.refresh, icon: "arrow.clockwise" as const, overflowOnly: !inBottomSheet },
       ]
-    : props.actions;
+    : (props.actions ?? []);
+  const pinnedActions = allActions.filter((action) => action.pinOutsideDuoMore === true);
+  const actions = allActions.filter((action) => action.pinOutsideDuoMore !== true);
   const openSearch = () => searchState?.open();
   const closeSearch = () => searchState?.close();
 
@@ -144,7 +153,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
         filter={
           menu
             ? {
-                accessibilityLabel: menu.title,
+                accessibilityLabel: menu.accessibilityLabel ?? menu.title,
                 customized: icon?.endsWith(".fill") === true,
                 actions: menuActionsFromAppBarItems(menu.items),
                 onSelect: (id) => selectMenuItem(menu.items, id),
@@ -187,7 +196,10 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
   ) : (
     props.titleContent
   );
-  const menuView = props.menus?.map((menu) => (
+  const allMenus = props.menus ?? [];
+  const pinnedMenus = allMenus.filter((menu) => menu.pinOutsideDuoMore === true);
+  const trailingMenus = allMenus.filter((menu) => menu.pinOutsideDuoMore !== true);
+  const renderMenu = (menu: AppBarMenu) => (
     <AndroidAnchoredMenu
       key={menu.title}
       actions={menuActionsFromAppBarItems(menu.items)}
@@ -195,10 +207,50 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
       onPressAction={({ nativeEvent }) => selectMenuItem(menu.items, nativeEvent.event)}
     >
       {(open) => (
-        <ScreenHeaderButton accessibilityLabel={menu.title} icon={menu.icon} onPress={open} />
+        <ScreenHeaderButton
+          accessibilityLabel={menu.accessibilityLabel ?? menu.title}
+          icon={menu.icon}
+          tintColor={menu.tintColor}
+          onPress={open}
+        />
       )}
     </AndroidAnchoredMenu>
-  ));
+  );
+  const renderPinnedAction = (action: AppBarAction) => {
+    const key = action.id ?? action.accessibilityLabel;
+    return action.loading ? (
+      <View
+        key={key}
+        accessibilityLabel={action.accessibilityLabel}
+        className="size-12 items-center justify-center"
+      >
+        <AppActivityIndicator
+          color={action.tintColor}
+          colorClassName={action.tintColor !== undefined ? undefined : "accent-header-foreground"}
+        />
+      </View>
+    ) : (
+      <AndroidHeaderIconButton
+        key={key}
+        accessibilityLabel={action.accessibilityLabel}
+        disabled={action.disabled}
+        selected={action.selected}
+        tintColor={action.tintColor}
+        icon={action.icon}
+        iconScale={action.iconScale}
+        onPress={action.onPress}
+      />
+    );
+  };
+  const pinnedMenuView = pinnedMenus.map(renderMenu);
+  const menuView = trailingMenus.map(renderMenu);
+  const pinnedControls =
+    pinnedActions.length || pinnedMenuView.length ? (
+      <>
+        {pinnedActions.map(renderPinnedAction)}
+        {pinnedMenuView}
+      </>
+    ) : undefined;
   const confirmButton = props.confirm ? (
     <View className="self-center">
       <Button
@@ -250,6 +302,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
       }
       embedded={props.sheet}
       hideBottomBorder={props.hideBottomBorder}
+      pinnedActions={pinnedControls}
       actions={
         search && !inline
           ? [
@@ -258,12 +311,12 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
                 icon: "magnifyingglass",
                 onPress: openSearch,
               },
-              ...(actions ?? []),
+              ...actions,
             ]
           : actions
       }
       trailing={
-        menuView?.length || props.trailing || props.confirm || closeInspector ? (
+        menuView.length || props.trailing || props.confirm || closeInspector ? (
           <>
             {menuView}
             {props.trailing}
@@ -290,7 +343,10 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
   }
   const hasLeadingSearchControl = Boolean(!inline || props.onClose || props.onBack);
   const hasTrailingSearchControl = Boolean(
-    (inBottomSheet && props.refresh) || menuView?.length || (inline && confirmButton),
+    (inBottomSheet && props.refresh) ||
+    pinnedMenuView.length ||
+    menuView.length ||
+    (inline && confirmButton),
   );
   return (
     <>
@@ -338,6 +394,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
                 onPress={props.refresh.onPress}
               />
             ) : null}
+            {pinnedMenuView}
             {menuView}
             {inline ? confirmButton : null}
           </View>

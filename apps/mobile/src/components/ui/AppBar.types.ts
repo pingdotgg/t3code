@@ -3,6 +3,9 @@ import type { ColorValue, TextInputInstance } from "react-native";
 import type { AppSymbolName } from "./AppSymbol";
 
 export interface AppBarAction {
+  readonly id?: string;
+  /** Short label for menu rows (for example, when folded into More actions). Defaults to `accessibilityLabel`. */
+  readonly title?: string;
   readonly accessibilityLabel: string;
   readonly icon: AppSymbolName;
   readonly onPress: () => void;
@@ -19,6 +22,12 @@ export interface AppBarAction {
   readonly overflowOnly?: boolean;
   /** iOS: false shares one glass capsule with neighbouring items. Defaults to true. */
   readonly separateBackground?: boolean;
+  /**
+   * Keeps this control pinned in its own slot before the workspace tool group, outside Android
+   * overflow, and outside More actions on the Duo vertical rail (folding in only while the
+   * software keyboard is open on short Duo rails).
+   */
+  readonly pinOutsideDuoMore?: boolean;
 }
 
 export type AppBarMenuItem =
@@ -44,9 +53,17 @@ export type AppBarMenuItem =
 
 export interface AppBarMenu {
   readonly title: string;
+  readonly accessibilityLabel?: string;
   readonly icon: AppSymbolName;
   readonly status?: string;
+  readonly tintColor?: ColorValue;
   readonly separateBackground?: boolean;
+  /**
+   * Keeps this control pinned in its own slot before the workspace tool group, outside Android
+   * overflow, and outside More actions on the Duo vertical rail (folding in only while the
+   * software keyboard is open on short Duo rails).
+   */
+  readonly pinOutsideDuoMore?: boolean;
   readonly items: ReadonlyArray<AppBarMenuItem>;
 }
 

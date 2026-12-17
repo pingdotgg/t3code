@@ -28,6 +28,7 @@ export function IconButton(props: IconButtonProps) {
       : variant === "danger"
         ? colors["--color-danger"]
         : colors["--color-secondary"];
+  const customTintColor = !props.disabled && variant === "standard" ? props.tintColor : undefined;
   const iconTint = props.disabled
     ? "accent-icon-subtle"
     : variant === "primary"
@@ -86,7 +87,8 @@ export function IconButton(props: IconButtonProps) {
         <SymbolView
           name={props.icon === "ellipsis" ? { ios: "ellipsis", android: "more_vert" } : props.icon}
           size={iconSize * (props.iconScale ?? 1)}
-          tintColorClassName={iconTint}
+          tintColor={customTintColor}
+          tintColorClassName={customTintColor !== undefined ? undefined : iconTint}
           type="monochrome"
         />
       </View>
