@@ -237,13 +237,18 @@ export function mergeProjectDisabledSkills(
   project: DisabledSkillsProjectOverride | undefined,
 ): DisabledSkills {
   if (project === undefined) return environment;
-  const disabled = new Map(environment.map((name) => [skillNameKey(name), name]));
-  for (const [name, off] of Object.entries(project)) {
+  // Keep every exact spelling: providers such as OpenCode deny skills by literal name.
+  const disabled = new Map<string, Set<string>>();
+  const add = (name: string) => {
     const key = skillNameKey(name);
-    if (off) disabled.set(key, disabled.get(key) ?? name);
-    else disabled.delete(key);
+    disabled.set(key, (disabled.get(key) ?? new Set()).add(name));
+  };
+  environment.forEach(add);
+  for (const [name, off] of Object.entries(project)) {
+    if (off) add(name);
+    else disabled.delete(skillNameKey(name));
   }
-  return [...disabled.values()].sort();
+  return [...disabled.values()].flatMap((names) => [...names]).sort();
 }
 
 /** New name-only projects use their checkout until the first thread, even when the default is worktree. */

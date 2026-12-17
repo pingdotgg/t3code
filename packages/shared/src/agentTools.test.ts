@@ -122,6 +122,14 @@ describe("thread tool overrides", () => {
         },
       ).disabledSkills,
     ).toEqual([]);
+    expect(
+      applyThreadToolOverrides(
+        { ...effective, disabledSkills: [composed] },
+        {
+          skills: { [decomposed]: false },
+        },
+      ).disabledSkills,
+    ).toEqual([composed, decomposed].sort());
   });
 });
 
