@@ -41,17 +41,12 @@ export function useThreadHostPressureNote(
   const usage = hostPressureAgentUsage(gt, agent, rankedBy);
   return rankedBy === "memory"
     ? {
-        title: gt("Memory is slowing agents down"),
-        detail: gt(
-          "Using {usage} while memory is slowing agents down. Stopping it helps the rest.",
-          { usage },
-        ),
+        title: gt`Low on memory`,
+        detail: gt`Using ${{ usage }} while this machine is low on memory. Stopping it helps the rest.`,
       }
     : {
-        title: gt("Machine overloaded"),
-        detail: gt("Using {usage} while this machine is overloaded. Stopping it helps the rest.", {
-          usage,
-        }),
+        title: gt`Machine overloaded`,
+        detail: gt`Using ${{ usage }} while this machine is overloaded. Stopping it helps the rest.`,
       };
 }
 

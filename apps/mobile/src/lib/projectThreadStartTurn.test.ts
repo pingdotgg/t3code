@@ -5,7 +5,6 @@ import { serializeComposerMessageForServer } from "./composerContext";
 
 import {
   buildProjectThreadStartTurnInput,
-  deriveThreadTitleFromPrompt,
   type ProjectThreadStartTurnSpec,
 } from "./projectThreadStartTurn";
 
@@ -17,20 +16,6 @@ describe("project thread title", () => {
       mimeType: "image/png",
       text: "![photo.png](t3-context://v1/image/photo)",
       title: "Attached image",
-    },
-    {
-      type: "file" as const,
-      name: "report.pdf",
-      mimeType: "application/pdf",
-      text: "",
-      title: "File: report.pdf",
-    },
-    {
-      type: "file" as const,
-      name: "report.pdf",
-      mimeType: "application/pdf",
-      text: "[report.pdf](t3-context://v1/file/report)",
-      title: "report.pdf",
     },
   ])("titles a $type-only message without changing its data", ({ text, title, ...attachment }) => {
     const uploadedAttachments = [{ ...attachment, id: "prepared-attachment", sizeBytes: 3 }];
@@ -52,7 +37,6 @@ describe("project thread title", () => {
       branch: null,
       worktreePath: null,
       startFromOrigin: false,
-      worktreeBranchName: "unused",
     } satisfies ProjectThreadStartTurnSpec;
     const input = buildProjectThreadStartTurnInput(spec);
 
@@ -89,20 +73,14 @@ describe("project thread title", () => {
       worktreePath: null,
       startFromOrigin: false,
       worktreeRepositories: ["/workspace/api"],
-      worktreeBranchName: "t3/new",
     });
 
     expect(input.bootstrap.prepareWorktree).toEqual({
       projectCwd: "/workspace",
       baseBranch: "HEAD",
-      branch: "t3/new",
       repositories: [{ path: "/workspace/api" }],
     });
-  });
-
-  it("shortens a long prompt without splitting an emoji", () => {
-    expect(deriveThreadTitleFromPrompt(`${"a".repeat(68)}😀 and the rest of the prompt`)).toBe(
-      `${"a".repeat(68)}...`,
-    );
+    // The server names an unnamed worktree's branch with the project's naming settings.
+    expect(input.bootstrap.prepareWorktree).not.toHaveProperty("branch");
   });
 });

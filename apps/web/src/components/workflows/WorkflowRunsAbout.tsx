@@ -1,40 +1,31 @@
-import {
-  allWorkflowRunNodes,
-  groupWorkflowRuns,
-  readWorkflowQuestion,
-} from "@t3tools/client-runtime/workflows";
-import type { EnvironmentId, WorkflowRunsAboutInput } from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
+import { readWorkflowQuestion } from "@t3tools/client-runtime/workflows";
+import type { WorkflowRunsAboutInput } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 
-import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useWorkflowEnvironmentIds } from "./useWorkflowEnvironmentIds";
 import { WorkflowChip, WorkflowStateWord } from "./WorkflowRunFeed";
 
-/** The workflow runs whose subject is `item`, on that item's own view. */
-export function WorkflowRunsAbout({
-  environmentId,
-  item,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly item: WorkflowRunsAboutInput;
-}) {
+/** The workflow runs about `item` or that touched it on any connected server, on its own view. */
+export function WorkflowRunsAbout({ item }: { readonly item: WorkflowRunsAboutInput }) {
   const gt = useGT();
-  const enabled = useWorkflowEnvironmentIds().includes(environmentId);
-  const about = useEnvironmentQuery(
-    enabled ? serverEnvironment.workflowRunsAbout({ environmentId, input: item }) : null,
+  const rows = useAtomValue(
+    serverEnvironment.workflowRunsAboutEverywhere({
+      environmentIds: useWorkflowEnvironmentIds(),
+      input: item,
+    }),
   );
-  if (!about.data || about.data.runs.length === 0) return null;
-  const nodes = allWorkflowRunNodes(groupWorkflowRuns([], about.data.runs, about.data.questions));
+  if (rows.length === 0) return null;
   return (
     <section className="mt-3 space-y-1">
-      <h3 className="text-xs font-medium text-muted-foreground">{gt("Workflow runs")}</h3>
+      <h3 className="text-xs font-medium text-muted-foreground">{gt`Workflow runs`}</h3>
       <ul className="space-y-0.5">
-        {nodes.map((node) => {
+        {rows.map(({ environmentId, node }) => {
           const question = node.questions[0];
           return (
-            <li key={node.run.runId}>
+            <li key={`${environmentId}:${node.run.runId}`}>
               <Link
                 to="/workflows"
                 search={{ env: environmentId, run: node.run.runId }}

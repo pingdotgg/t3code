@@ -15,21 +15,36 @@ export function createKeybindingsUpdateToastController(input: {
 }): KeybindingsUpdateToastController {
   const now = input.now ?? Date.now;
   let lastToast: { readonly key: string; readonly at: number } | null = null;
+  let lastInvalidKey: string | null = null;
 
   return {
     handle: (event) => {
-      if (event?.type !== "keybindingsUpdated") {
+      // A file already invalid when the app connects arrives in the snapshot, not as a reload.
+      const issues =
+        event?.type === "keybindingsUpdated"
+          ? event.payload.issues
+          : event?.type === "snapshot"
+            ? event.config.issues
+            : null;
+      if (issues === null) {
         return null;
       }
 
-      const issue = event.payload.issues.find((entry) => entry.kind.startsWith("keybindings."));
+      const issue = issues.find((entry) => entry.kind.startsWith("keybindings."));
+      const key = issue ? `invalid:${issue.message}` : "success";
+      const alreadyWarned = key === lastInvalidKey;
+      lastInvalidKey = issue ? key : null;
+      // Every reconnect sends a snapshot: warn once per distinct problem, never a success toast.
+      if (event?.type === "snapshot" && (!issue || alreadyWarned)) {
+        return null;
+      }
+
       const decision: KeybindingsUpdateToastDecision = issue
         ? { _tag: "InvalidConfiguration", message: issue.message }
         : { _tag: "Success" };
 
       // A save and the server's file watcher each publish the same snapshot,
       // so an identical toast inside the cooldown is the same change twice.
-      const key = issue ? `invalid:${issue.message}` : "success";
       const currentTime = now();
       if (
         lastToast !== null &&

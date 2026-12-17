@@ -103,10 +103,14 @@ export const IssueScopeRef = Schema.Struct({
 });
 export type IssueScopeRef = typeof IssueScopeRef.Type;
 
+export const ISSUE_CANDIDATES_QUERY_MAX_LENGTH = 320;
+
 export const IssueCandidatesInput = Schema.Struct({
   ...IssueScopeRef.fields,
   /** A name or email to search people for, where the candidates offer `assigneeSearch`. */
-  query: Schema.optional(Schema.String.check(Schema.isMaxLength(320))),
+  query: Schema.optional(
+    Schema.String.check(Schema.isMaxLength(ISSUE_CANDIDATES_QUERY_MAX_LENGTH)),
+  ),
 });
 export type IssueCandidatesInput = typeof IssueCandidatesInput.Type;
 
@@ -130,6 +134,17 @@ export const IssueSummary = Schema.Struct({
   commentCount: NonNegativeInt,
 });
 export type IssueSummary = typeof IssueSummary.Type;
+
+/** One bounded read for links in the same tracker project. A missing key stays unknown. */
+export const ISSUE_SUMMARY_BATCH_LIMIT = 64;
+export const IssueSummariesInput = Schema.Struct({
+  ...IssueScopeRef.fields,
+  keys: Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(128))).check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(ISSUE_SUMMARY_BATCH_LIMIT),
+  ),
+});
+export type IssueSummariesInput = typeof IssueSummariesInput.Type;
 
 export const IssueListEntry = Schema.Struct({
   ...IssueSummary.fields,
@@ -268,6 +283,8 @@ export const IssueDetail = Schema.Struct({
   commentAudiences: Schema.optional(Schema.Boolean),
   /** Where older comments carry on; null once the conversation is whole. */
   commentsCursor: Schema.NullOr(TrimmedNonEmptyString),
+  /** The issue was read but its comments were not, so `comments` is not the conversation. */
+  commentsUnavailable: Schema.optionalKey(Schema.Boolean),
   events: Schema.Array(IssueEvent),
   linkedPullRequests: Schema.Array(IssueLinkedPullRequest),
 });
@@ -578,8 +595,9 @@ export const ThreadIssueLink = Schema.Struct({
 });
 export type ThreadIssueLink = typeof ThreadIssueLink.Type;
 
+/** Issue keys are numbers or case-insensitive like ENG-7, and older links may store either case. */
 export function threadIssueKeyOf(key: ThreadIssueKey): string {
-  return `${key.tracker}\u0000${key.host.trim().toLowerCase()}\u0000${key.scope.trim().toLowerCase()}\u0000${key.key.trim()}`;
+  return `${key.tracker}\u0000${key.host.trim().toLowerCase()}\u0000${key.scope.trim().toLowerCase()}\u0000${key.key.trim().toLowerCase()}`;
 }
 
 export function threadIssueKeysEqual(left: ThreadIssueKey, right: ThreadIssueKey): boolean {

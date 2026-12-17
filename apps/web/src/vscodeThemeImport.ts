@@ -1,7 +1,7 @@
 import { parse, type ParseError } from "jsonc-parser";
-import { msg } from "gt-react";
+import { type M, mSource, msg } from "gt-react";
 
-import { m } from "./i18n/messages";
+import { translatableError } from "@t3tools/client-runtime/errors";
 
 import {
   createVividThemeColors,
@@ -18,6 +18,7 @@ import {
   type ThemeColorRole,
   type ThemeDefinition,
 } from "./themePalette";
+import type { ThemeSyntax } from "@t3tools/shared/themePalettes";
 
 type VsCodeRgba = { r: number; g: number; b: number; a: number };
 type VsCodeRgb = { r: number; g: number; b: number };
@@ -131,6 +132,92 @@ function hexToRgb(value: string): VsCodeRgb {
   return parseVsCodeColor(themeColorToHex(value) ?? value) ?? { r: 0, g: 0, b: 0, a: 1 };
 }
 
+// Highlights token types and the TextMate scopes that stand for them, tried in order.
+// An unmatched subtype such as `keyword.import` inherits its parent's style.
+const SYNTAX_SCOPES: ReadonlyArray<readonly [string, ...string[]]> = [
+  ["comment", "comment"],
+  ["string", "string"],
+  ["string.escape", "constant.character.escape"],
+  ["string.regex", "string.regexp"],
+  ["number", "constant.numeric"],
+  ["boolean", "constant.language.boolean", "constant.language"],
+  ["constant", "variable.other.constant", "constant"],
+  ["keyword", "keyword.control", "keyword", "storage"],
+  ["keyword.declaration", "storage.type", "storage"],
+  ["keyword.import", "keyword.control.import"],
+  ["operator", "keyword.operator"],
+  ["function", "entity.name.function", "support.function"],
+  ["type", "entity.name.type", "entity.name.class", "support.type"],
+  ["variable", "variable.other.readwrite", "variable"],
+  ["variable.parameter", "variable.parameter"],
+  ["variable.special", "variable.language"],
+  ["property", "variable.other.property", "support.type.property-name"],
+  ["punctuation", "punctuation"],
+  ["tag", "entity.name.tag"],
+  ["attribute", "entity.other.attribute-name"],
+  ["namespace", "entity.name.namespace"],
+  ["title", "markup.heading"],
+  ["emphasis", "markup.italic"],
+  ["emphasis.strong", "markup.bold"],
+  ["link_uri", "markup.underline.link"],
+  ["text.literal", "markup.inline.raw"],
+  ["diff.plus", "markup.inserted"],
+  ["diff.minus", "markup.deleted"],
+];
+
+function parseTokenColors(
+  tokenColors: unknown,
+  canvas: VsCodeRgb,
+  foreground: string | null,
+): ThemeSyntax | undefined {
+  if (!Array.isArray(tokenColors)) return undefined;
+  const rules = tokenColors.flatMap((rule) => {
+    if (!isRecord(rule) || !isRecord(rule.settings)) return [];
+    const scopes: unknown[] =
+      typeof rule.scope === "string" ? rule.scope.split(",") : [rule.scope].flat();
+    // Highlights tokens carry no parent scopes, so descendant and exclusion selectors never match.
+    const selectors = scopes.flatMap((scope) =>
+      typeof scope === "string" && /^\w[\w.-]*$/.test(scope.trim()) ? [scope.trim()] : [],
+    );
+    return [{ selectors, settings: rule.settings }];
+  });
+  // TextMate precedence: the longest matching selector wins, then the later rule.
+  const lookup = (scope: string, key: "foreground" | "fontStyle") => {
+    let value: unknown;
+    let depth = 0;
+    for (const { selectors, settings } of rules) {
+      if (settings[key] === undefined) continue;
+      for (const selector of selectors) {
+        if (scope !== selector && !scope.startsWith(`${selector}.`)) continue;
+        if (selector.split(".").length < depth) continue;
+        depth = selector.split(".").length;
+        value = settings[key];
+      }
+    }
+    return value;
+  };
+  const syntax: Record<string, ThemeSyntax[string]> = {};
+  for (const [tokenType, ...scopes] of SYNTAX_SCOPES) {
+    for (const scope of scopes) {
+      const color = parseVsCodeColor(lookup(scope, "foreground"));
+      const fontStyle = lookup(scope, "fontStyle");
+      const fontStyles = typeof fontStyle === "string" ? fontStyle.split(/\s+/) : [];
+      const style = {
+        ...(color ? { color: flattenOver(color, canvas) } : {}),
+        ...(fontStyle === "" ? { font_style: "normal" as const, font_weight: 400 as const } : {}),
+        ...(fontStyles.includes("italic") ? { font_style: "italic" as const } : {}),
+        ...(fontStyles.includes("bold") ? { font_weight: 700 as const } : {}),
+      };
+      if (Object.keys(style).length === 0) continue;
+      syntax[tokenType] = style;
+      break;
+    }
+  }
+  if (Object.keys(syntax).length === 0) return undefined;
+  // Unscoped code takes the editor's text color, as it does in VS Code.
+  return foreground ? { ...syntax, foreground: { color: foreground } } : syntax;
+}
+
 export function isVsCodeThemeFile(value: unknown): boolean {
   if (!isRecord(value)) return false;
   if (value.version === THEME_FILE_VERSION) return false;
@@ -139,12 +226,12 @@ export function isVsCodeThemeFile(value: unknown): boolean {
   return hasWorkbenchColors || Array.isArray(value.tokenColors);
 }
 
-export function parseThemeImport(source: string): ThemeDefinition {
+export function parseThemeImport(source: string, m: M = mSource): ThemeDefinition {
   const errors: ParseError[] = [];
   const value: unknown = parse(source, errors, { allowTrailingComma: true });
-  if (errors.length > 0) throw new Error(m(msg("That theme file is not valid JSON.")));
+  if (errors.length > 0) throw translatableError(msg("That theme file is not valid JSON."));
   return isVsCodeThemeFile(value)
-    ? parseVsCodeThemeFile(value)
+    ? parseVsCodeThemeFile(value, m)
     : parseThemeFile(JSON.parse(source));
 }
 
@@ -175,7 +262,7 @@ export function truncateThemeName(value: string): string {
   return value;
 }
 
-function resolveName(value: Record<string, unknown>): string {
+function resolveName(value: Record<string, unknown>, m: M): string {
   for (const candidate of [value.displayName, value.name]) {
     if (typeof candidate !== "string") continue;
     const truncated = truncateThemeName(humanizeThemeName(candidate));
@@ -184,8 +271,8 @@ function resolveName(value: Record<string, unknown>): string {
   return m(msg("VS Code theme"));
 }
 
-export function parseVsCodeThemeFile(value: unknown): ThemeDefinition {
-  if (!isRecord(value)) throw new Error(m(msg("Theme files must contain a JSON object.")));
+export function parseVsCodeThemeFile(value: unknown, m: M = mSource): ThemeDefinition {
+  if (!isRecord(value)) throw translatableError(msg("Theme files must contain a JSON object."));
   const colors = isRecord(value.colors) ? value.colors : {};
 
   const pick = (...keys: ReadonlyArray<string>): VsCodeRgba | null => {
@@ -202,11 +289,9 @@ export function parseVsCodeThemeFile(value: unknown): ThemeDefinition {
 
   const canvasColor = pick("editor.background", "editorPane.background");
   if (!canvasColor) {
-    throw new Error(
-      m(
-        msg(
-          'That VS Code theme has no "editor.background" color, so there is nothing to build a palette from.',
-        ),
+    throw translatableError(
+      msg(
+        'That VS Code theme has no "editor.background" color, so there is nothing to build a palette from.',
       ),
     );
   }
@@ -391,14 +476,20 @@ export function parseVsCodeThemeFile(value: unknown): ThemeDefinition {
   );
   overrides.accentForeground = readableOn(accentHex, derived.accentForeground, "button.foreground");
 
-  const name = resolveName(value);
+  const name = resolveName(value, m);
   const generatedId = themeIdFromName(name);
+  const syntax = parseTokenColors(
+    value.tokenColors,
+    canvas,
+    solidOver(canvas, "editor.foreground", "foreground"),
+  );
   return parseThemeFile({
     version: THEME_FILE_VERSION,
     ...(isReservedThemeId(generatedId) ? { id: `${generatedId}-vscode` } : {}),
     name,
     appearance,
     colors: { ...derived, ...overrides },
+    ...(syntax ? { syntax: { [appearance]: syntax } } : {}),
   });
 }
 
@@ -451,6 +542,7 @@ export function pairVsCodeThemes(
             colors: light.colors,
             variants: { dark: dark.colors },
             css: light.css ?? dark.css,
+            syntax: { ...light.syntax, ...dark.syntax },
           }),
         });
         continue;

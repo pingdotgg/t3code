@@ -5,7 +5,7 @@ import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
 
 import { getLocalStorageItem, setLocalStorageItem } from "../hooks/useLocalStorage";
-import { m } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentSummaries } from "../state/presentation";
 import { environmentSession } from "../state/session";
@@ -26,6 +26,16 @@ const legacyPermissionEnvironmentsAtom = Atom.make((get) =>
   }),
 ).pipe(Atom.withLabel("web-legacy-permission-environments"));
 
+/** Environments not yet known to have scoped permissions; any other shown notice is withdrawn. */
+const unscopedEnvironmentIdsAtom = Atom.make((get) =>
+  get(environmentSummaries.environmentIdsAtom).filter((environmentId) => {
+    const session = get(environmentSession.sessionStateAtom(environmentId));
+    return (
+      session._tag !== "Success" || session.waiting || sessionHasLegacyPermissions(session.value)
+    );
+  }),
+).pipe(Atom.withLabel("web-unscoped-permission-environment-ids"));
+
 const dismissalKey = (environmentId: EnvironmentId) =>
   `t3code:permission-update:v1:${environmentId}`;
 
@@ -33,6 +43,7 @@ const dismissalKey = (environmentId: EnvironmentId) =>
 function showPermissionNotice(
   router: AnyRouter,
   { environmentId, label }: LegacyPermissionEnvironment,
+  m: MessageResolver,
 ) {
   const key = dismissalKey(environmentId);
   let withdrawn = false;
@@ -47,7 +58,7 @@ function showPermissionNotice(
     toastManager.close(id);
   };
   const id = toastManager.add({
-    title: m(msg("Permissions have changed for {label}", { label })),
+    title: m(msg`Permissions have changed for ${{ label }}`),
     description: m(
       msg(
         "This connection still uses the old permissions, so some actions may no longer be available. Pair again using a new link with the permissions you need.",
@@ -76,9 +87,9 @@ function showPermissionNotice(
 
 /**
  * Asks once per environment, until dismissed, to re-pair a connection that predates scoped
- * permissions. Removing the environment withdraws its notice.
+ * permissions. Removing it, or pairing it again with scoped permissions, withdraws its notice.
  */
-export function startPermissionUpdateNotices(router: AnyRouter): () => void {
+export function startPermissionUpdateNotices(router: AnyRouter, m: MessageResolver): () => void {
   const shown = new Map<EnvironmentId, () => void>();
   const stopShowing = appAtomRegistry.subscribe(
     legacyPermissionEnvironmentsAtom,
@@ -89,13 +100,13 @@ export function startPermissionUpdateNotices(router: AnyRouter): () => void {
           if (getLocalStorageItem(dismissalKey(environment.environmentId), Schema.Boolean))
             continue;
         } catch {}
-        shown.set(environment.environmentId, showPermissionNotice(router, environment));
+        shown.set(environment.environmentId, showPermissionNotice(router, environment, m));
       }
     },
     { immediate: true },
   );
   const stopWithdrawing = appAtomRegistry.subscribe(
-    environmentSummaries.environmentIdsAtom,
+    unscopedEnvironmentIdsAtom,
     (environmentIds) => {
       const present = new Set(environmentIds);
       for (const [environmentId, withdraw] of shown) {

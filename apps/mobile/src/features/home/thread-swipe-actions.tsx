@@ -46,6 +46,7 @@ import Animated, {
 
 import { AppText as Text } from "../../components/ui/AppText";
 import type { MessageResolver } from "../../i18n/messages";
+import { setListScrolling } from "../../lib/list-scroll-activity";
 import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
 import { SwipeRowActivationContext, type SwipeRowActivation } from "./swipe-row-activation";
 import { registerThreadDismissal } from "./thread-dismissal";
@@ -107,10 +108,10 @@ function resolveSecondaryAction(input: {
   if (input.secondaryAction === null) return null;
   if (input.secondaryAction === undefined) {
     return {
-      accessibilityLabel: input.resolve(msg("Delete {title}", { title: input.threadTitle })),
+      accessibilityLabel: input.resolve(msg`Delete ${{ title: input.threadTitle }}`),
       tone: "danger",
       icon: "trash",
-      label: input.resolve(msg("Delete", { $context: "verb, swipe action that deletes a thread" })),
+      label: input.resolve(msg({ context: "verb, swipe action that deletes a thread" })`Delete`),
       onPress: () => {
         input.close();
         input.onDelete();
@@ -166,7 +167,9 @@ export function useSwipeableScrollGate(options?: {
   const [gateActive, setGateActive] = useState(false);
   const gateActiveRef = useRef(false);
   const draggingRef = useRef(false);
+  const momentumRef = useRef(false);
   const dragStartYRef = useRef(0);
+  const scrollOwnerRef = useRef({});
   const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const externalOnScroll = options?.onScroll;
   const externalOnScrollBeginDrag = options?.onScrollBeginDrag;
@@ -183,14 +186,35 @@ export function useSwipeableScrollGate(options?: {
       settleTimerRef.current = null;
     }
   }, []);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the scroll settle timer on unmount
-  useEffect(() => clearSettle, [clearSettle]);
+  const settleScroll = useCallback(() => {
+    clearSettle();
+    momentumRef.current = false;
+    update(false);
+    setListScrolling(false, scrollOwnerRef.current);
+  }, [clearSettle, update]);
+  const scheduleSettle = useCallback(
+    (delayMs: number) => {
+      clearSettle();
+      settleTimerRef.current = setTimeout(settleScroll, delayMs);
+    },
+    [clearSettle, settleScroll],
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the scroll settle timer and active scroll gate on unmount
+  useEffect(
+    () => () => {
+      clearSettle();
+      setListScrolling(false, scrollOwnerRef.current);
+    },
+    [clearSettle],
+  );
 
   const onScrollBeginDrag = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
       draggingRef.current = true;
+      momentumRef.current = false;
       dragStartYRef.current = event.nativeEvent.contentOffset.y;
       clearSettle();
+      setListScrolling(true, scrollOwnerRef.current);
       externalOnScrollBeginDrag?.(event);
     },
     [clearSettle, externalOnScrollBeginDrag],
@@ -204,21 +228,26 @@ export function useSwipeableScrollGate(options?: {
       ) {
         update(true);
       }
+      if (momentumRef.current) {
+        // Guard against platforms dropping onMomentumScrollEnd after overscroll or list updates.
+        scheduleSettle(400);
+      }
       externalOnScroll?.(event);
     },
-    [externalOnScroll, update],
+    [externalOnScroll, scheduleSettle, update],
   );
   const onScrollEndDrag = useCallback(() => {
     draggingRef.current = false;
-    clearSettle();
-    settleTimerRef.current = setTimeout(() => update(false), 160);
-  }, [clearSettle, update]);
+    scheduleSettle(160);
+  }, [scheduleSettle]);
   const onMomentumScrollBegin = useCallback(() => {
-    clearSettle();
-  }, [clearSettle]);
+    momentumRef.current = true;
+    setListScrolling(true, scrollOwnerRef.current);
+    scheduleSettle(400);
+  }, [scheduleSettle]);
   const onMomentumScrollEnd = useCallback(() => {
-    update(false);
-  }, [update]);
+    settleScroll();
+  }, [settleScroll]);
 
   return {
     swipeEnabled: !gateActive,
@@ -240,7 +269,7 @@ interface ThreadSwipeableProps {
   readonly enabled?: boolean;
   readonly enableTrackpadSwipe?: boolean;
   /** Omitted uses Delete only with the built-in Delete secondary action; otherwise it uses primary. */
-  readonly fullSwipeAction?: "delete" | "primary";
+  readonly fullSwipeAction?: "delete" | "primary" | "none";
   readonly fullSwipeWidth: number;
   /** The list animates item layout; collapse in one step so its transition moves siblings once. */
   readonly listAnimatesLayout?: boolean;
@@ -435,7 +464,7 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
   const commitFullSwipe = useCallback(() => {
     if (!mountedRef.current || contentRef.current !== content) return;
     if (fullSwipeAction === "primary") commitPrimaryAction();
-    else {
+    else if (fullSwipeAction === "delete") {
       swipeableRef.current?.close();
       onDelete();
     }
@@ -444,13 +473,13 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
     (translation: SharedValue<number>, canceled: boolean) => {
       "worklet";
       if (dismissing.value) return true;
-      if (!canceled && -translation.value >= fullSwipeThreshold) {
+      if (fullSwipeAction !== "none" && !canceled && -translation.value >= fullSwipeThreshold) {
         runOnJS(commitFullSwipe)();
         return true;
       }
       return false;
     },
-    [commitFullSwipe, dismissing, fullSwipeThreshold],
+    [commitFullSwipe, dismissing, fullSwipeAction, fullSwipeThreshold],
   );
   const handleFullSwipeArmedChange = useCallback(
     (armed: boolean) => {
@@ -558,7 +587,7 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
             onSwipeableOpenStartDrag={handleWillOpen}
             onSwipeableWillOpen={handleWillOpen}
             overshootFriction={1}
-            overshootRight
+            overshootRight={fullSwipeAction !== "none"}
             renderRightActions={renderRightActions}
             rightThreshold={actionsWidth * 0.42}
             // Only iPad trackpad pans need rows to swipe while the list scrolls; on Android touch it
@@ -835,7 +864,7 @@ function SwipeActionButton(props: {
 function ThreadSwipeActions(props: {
   readonly backgroundColor: ColorValue;
   readonly compact: boolean;
-  readonly fullSwipeAction?: "delete" | "primary";
+  readonly fullSwipeAction?: "delete" | "primary" | "none";
   readonly fullSwipeThreshold: number;
   readonly onFullSwipeArmedChange: (armed: boolean) => void;
   readonly primaryAction: ThreadSwipeAction;
@@ -868,7 +897,13 @@ function ThreadSwipeActions(props: {
       <SwipeActionButton
         accessibilityLabel={props.primaryAction.accessibilityLabel}
         actionsWidth={actionsWidth}
-        tone={props.primaryAction.destructive === true ? "danger" : "primary"}
+        tone={
+          props.fullSwipeAction === "none"
+            ? "secondary"
+            : props.primaryAction.destructive === true
+              ? "danger"
+              : "primary"
+        }
         compact={props.compact}
         entryRange={
           secondaryAction === null

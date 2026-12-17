@@ -21,7 +21,9 @@ function getExpandedReviewFileKeys(
   keys: ReadonlyArray<string>,
   storedKeys: ReadonlyArray<string> | undefined,
 ): ReadonlyArray<string> {
-  return storedKeys === undefined ? keys : keys.filter((key) => storedKeys.includes(key));
+  if (storedKeys === undefined) return keys;
+  const stored = new Set(storedKeys);
+  return keys.filter((key) => stored.has(key));
 }
 
 function getValidReviewFileIds(
