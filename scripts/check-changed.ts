@@ -516,7 +516,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     const dir = path.dirname(file);
     const prefix = `${path.basename(file).replace(CODE, "")}.`;
     const entries = listings.get(dir) ?? (yield* fs.readDirectory(inRoot(dir)));
-    if (code.length > 1) listings.set(dir, entries);
+    listings.set(dir, entries);
     for (const entry of entries) {
       if (entry.startsWith(prefix) && TEST.test(entry)) {
         tests.add(path.join(dir, entry));
