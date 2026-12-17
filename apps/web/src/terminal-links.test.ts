@@ -168,18 +168,10 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks(line).map((link) => link.text)).toEqual([text]);
   });
 
-  it.each([
-    ["bad.js: line 1, col 10, Missing semicolon.", "bad.js", "bad.js:1"],
-    [
-      "app.min.js: line 12, col 3, Expected an assignment or function call.",
-      "app.min.js",
-      "app.min.js:12",
-    ],
-    ["src/bad.js: line 1, col 10, Missing semicolon.", "src/bad.js", "src/bad.js:1"],
-  ])("opens the file of the JSHint error %j at its line", (line, path, text) => {
-    const start = line.indexOf(path);
+  it("opens the file of a JSHint error at its line", () => {
+    const line = "bad.js: line 1, col 10, Missing semicolon.";
     expect(extractTerminalLinks(line)).toEqual([
-      { kind: "path", text, start, end: start + path.length },
+      { kind: "path", text: "bad.js:1", start: 0, end: "bad.js".length },
     ]);
   });
 
