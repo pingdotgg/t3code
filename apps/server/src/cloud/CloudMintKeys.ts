@@ -111,8 +111,8 @@ const make = Effect.gen(function* () {
   const imported = new Map<string, Option.Option<Jwk.PublicKey>>();
   const pinnedKeys = new Map<string, RelayMintKey>();
 
-  const readSecret = (name: string) =>
-    secrets.get(name).pipe(Effect.map(text), Effect.orElseSucceed(Option.none<string>));
+  // Read failures propagate: treating an unreadable manifest as absent would revive retired keys.
+  const readSecret = (name: string) => secrets.get(name).pipe(Effect.map(text));
 
   const describePinned = Effect.fn("CloudMintKeys.describePinned")(function* (pem: string) {
     const cached = pinnedKeys.get(pem);
@@ -199,6 +199,17 @@ const make = Effect.gen(function* () {
     return decoded.manifests;
   });
 
+  const persist = Effect.fn("CloudMintKeys.persist")(function* (start: KeySet, reached: KeySet) {
+    if (reached.generation <= start.generation) return;
+    // Never move backwards, and never attach this chain to a key pinned by a relink meanwhile.
+    const current = yield* currentKeys;
+    if (current.root !== reached.root || current.generation >= reached.generation) return;
+    yield* secrets.set(
+      CLOUD_MINT_KEY_MANIFEST,
+      new TextEncoder().encode(yield* encodeStoredManifest(reached)),
+    );
+  });
+
   // Follows the relay's manifests from the current key set and persists the newest one reached.
   const refresh = (issuer: string) =>
     refreshLock.withPermits(1)(
@@ -228,8 +239,13 @@ const make = Effect.gen(function* () {
           return set;
         }).pipe(Effect.timeout(DISCOVERY_TIMEOUT), Effect.result);
 
-        if (outcome._tag === "Failure") {
-          yield* Effect.logWarning("Cloud mint key discovery failed", outcome.failure);
+        // Persisting is part of the refresh: a failed write must be retried like a failed fetch.
+        const persisted =
+          outcome._tag === "Failure"
+            ? outcome
+            : yield* persist(start, outcome.success).pipe(Effect.result);
+        if (persisted._tag === "Failure") {
+          yield* Effect.logWarning("Cloud mint key discovery failed", persisted.failure);
           yield* Ref.update(refreshState, (current) => ({
             ...current,
             failures: current.failures + 1,
@@ -244,15 +260,6 @@ const make = Effect.gen(function* () {
           nextAttemptAt: now + REFRESH_INTERVAL_MS,
           lastSuccessAt: now,
         }));
-        const reached = outcome.success;
-        if (reached.generation <= start.generation) return;
-        // Never move backwards, and never attach this chain to a key pinned by a relink meanwhile.
-        const current = yield* currentKeys;
-        if (current.root !== reached.root || current.generation >= reached.generation) return;
-        yield* secrets.set(
-          CLOUD_MINT_KEY_MANIFEST,
-          new TextEncoder().encode(yield* encodeStoredManifest(reached)),
-        );
       }).pipe(Effect.ignore({ log: true })),
     );
 
@@ -271,10 +278,16 @@ const make = Effect.gen(function* () {
         }
         return Option.fromUndefinedOr(usable.get(kid.value));
       });
-      let publicKey = yield* findKey;
+      // An unreadable key store verifies nothing.
+      const lookup = findKey.pipe(
+        Effect.catchIf(ServerSecretStore.isSecretStoreError, () =>
+          Effect.succeed(Option.none<Jwk.PublicKey>()),
+        ),
+      );
+      let publicKey = yield* lookup;
       if (Option.isNone(publicKey) && kid.value !== undefined) {
         yield* refresh(input.issuer);
-        publicKey = yield* findKey;
+        publicKey = yield* lookup;
       }
       const result = Option.isNone(publicKey)
         ? Option.none()

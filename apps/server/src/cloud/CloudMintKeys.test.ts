@@ -22,7 +22,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as CloudMintKeys from "./CloudMintKeys.ts";
-import { CLOUD_MINT_PUBLIC_KEY, RELAY_URL_SECRET } from "./config.ts";
+import { CLOUD_MINT_KEY_MANIFEST, CLOUD_MINT_PUBLIC_KEY, RELAY_URL_SECRET } from "./config.ts";
 
 const ISSUER = "https://relay.example";
 const AUDIENCE = "t3-env:env-1";
@@ -50,9 +50,20 @@ const crypto = Layer.mergeAll(Signature.layerWebCrypto, Digest.layerWebCrypto).p
 const makeHost = () => {
   const stored = new Map<string, Uint8Array>();
   const relay = { status: 200, manifests: [] as Array<string>, fetches: 0 };
+  const store = { failManifestReads: false, failManifestWrites: false };
   const secrets = ServerSecretStore.ServerSecretStore.of({
-    get: (name) => Effect.sync(() => Option.fromUndefinedOr(stored.get(name))),
-    set: (name, value) => Effect.sync(() => void stored.set(name, value)),
+    get: (name) =>
+      store.failManifestReads && name === CLOUD_MINT_KEY_MANIFEST
+        ? Effect.fail(
+            new ServerSecretStore.SecretStoreReadError({ resource: name, cause: "unreadable" }),
+          )
+        : Effect.sync(() => Option.fromUndefinedOr(stored.get(name))),
+    set: (name, value) =>
+      store.failManifestWrites && name === CLOUD_MINT_KEY_MANIFEST
+        ? Effect.fail(
+            new ServerSecretStore.SecretStorePersistError({ resource: name, cause: "unwritable" }),
+          )
+        : Effect.sync(() => void stored.set(name, value)),
     create: (name, value) => Effect.sync(() => void stored.set(name, value)),
     getOrCreateRandom: () => Effect.die("unused"),
     remove: (name) => Effect.sync(() => void stored.delete(name)),
@@ -79,7 +90,7 @@ const makeHost = () => {
       secrets.set(CLOUD_MINT_PUBLIC_KEY, new TextEncoder().encode(publicKey)),
       secrets.set(RELAY_URL_SECRET, new TextEncoder().encode(ISSUER)),
     ]);
-  return { relay, layer, pin };
+  return { relay, store, layer, pin };
 };
 
 const accepts = (privateKey: string, kid: string | undefined) =>
@@ -148,6 +159,12 @@ describe("CloudMintKeys", () => {
         expect(yield* accepts(b.privateKey, keyB.kid)).toBe(true);
         expect(host.relay.fetches).toBe(1);
         expect(yield* accepts(a.privateKey, keyA.kid)).toBe(false);
+
+        // An unreadable manifest fails closed instead of reviving the pinned key.
+        host.store.failManifestReads = true;
+        expect(yield* accepts(a.privateKey, undefined)).toBe(false);
+        expect(yield* accepts(b.privateKey, keyB.kid)).toBe(false);
+        host.store.failManifestReads = false;
       }).pipe(Effect.provide(host.layer()));
 
       // A relink pins another root; keys followed from the old one no longer count.
@@ -183,11 +200,16 @@ describe("CloudMintKeys", () => {
       expect(yield* accepts(b.privateKey, keyB.kid)).toBe(false);
       expect(host.relay.fetches).toBe(2);
 
-      // A failure backs off for seconds, not the full interval.
+      // Failed fetches and failed writes both back off for seconds, not the full interval.
       host.relay.status = 200;
+      host.store.failManifestWrites = true;
       yield* TestClock.adjust("2 seconds");
-      expect(yield* accepts(b.privateKey, keyB.kid)).toBe(true);
+      expect(yield* accepts(b.privateKey, keyB.kid)).toBe(false);
       expect(host.relay.fetches).toBe(3);
+      host.store.failManifestWrites = false;
+      yield* TestClock.adjust("4 seconds");
+      expect(yield* accepts(b.privateKey, keyB.kid)).toBe(true);
+      expect(host.relay.fetches).toBe(4);
     }).pipe(Effect.provide(Layer.merge(host.layer(), crypto)));
   });
 });
