@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Base64 from "effect/encoding/Base64";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -65,6 +66,8 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   readonly version?: string | null;
   readonly signedIn?: boolean;
   readonly unified?: boolean;
+  /** What a fake `security` returns for agy's Keychain item; it has none when undefined. */
+  readonly keychain?: string;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -85,10 +88,19 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   const executablePath = path.join(root, "agy");
   yield* fs.writeFileString(executablePath, `#!/bin/sh\n${input.script}\n`);
   yield* fs.chmod(executablePath, 0o755);
+  const security = path.join(root, "bin", "security");
+  yield* fs.makeDirectory(path.dirname(security));
+  yield* fs.writeFileString(
+    security,
+    input.keychain === undefined
+      ? "#!/bin/sh\nexit 44\n"
+      : `#!/bin/sh\n[ "$*" = "find-generic-password -s gemini -a antigravity -w" ] || exit 2\necho ${shellQuote(input.keychain)}\n`,
+  );
+  yield* fs.chmod(security, 0o755);
   const usage = yield* makeAntigravityUsageProbe({
     profileDirectory,
     authMethod: "oauth-personal",
-    environment: { PATH: "/usr/bin:/bin", HOME: USER_HOME },
+    environment: { PATH: `${path.dirname(security)}:/usr/bin:/bin`, HOME: USER_HOME },
     executable: Effect.succeed({
       executablePath,
       version: input.version === undefined ? "1.5.22" : input.version,
@@ -169,19 +181,40 @@ describe("Antigravity usage limits", () => {
       }).pipe(Effect.scoped),
     );
 
-    it.effect("reads the CLI's own sign-in from the user's home without a profile token", () =>
+    const keychainSignIn = JSON.stringify({
+      token: { refresh_token: "keychain-refresh" },
+      id_token_email: "person@x.com",
+    });
+    it.effect.each([
+      {
+        name: "reads the CLI's own sign-in from the user's home when the Keychain has none",
+        keychain: undefined,
+        check: `[ "$HOME" = ${USER_HOME} ] || { echo 'Error: Please sign in to view account usage.' >&2; exit 1; }`,
+      },
+      {
+        name: "reads a private copy of the Keychain sign-in so agy cannot rewrite or delete it",
+        keychain: `go-keyring-base64:${Base64.encode(keychainSignIn)}`,
+        check: [
+          `[ "$HOME" != ${USER_HOME} ] && [ "$AGY_CLI_FORCE_FILE_TOKEN_STORAGE" = 1 ] || exit 7`,
+          `[ "$(cat "$HOME/.gemini/antigravity-cli/antigravity-oauth-token")" = ${shellQuote(keychainSignIn)} ] || exit 8`,
+        ].join("\n"),
+      },
+    ])("$name", ({ keychain, check }) =>
       Effect.gen(function* () {
         if (yield* HostProcess.isWindows) return;
         const usage = yield* probeWith({
           signedIn: false,
+          ...(keychain === undefined ? {} : { keychain }),
           script: [
-            `[ "$HOME" = ${USER_HOME} ] || { echo 'Error: Please sign in to view account usage.' >&2; exit 1; }`,
+            check,
             `[ "$1 $3 $4" = "--log-file usage --json" ] || exit 9`,
             writeLoginLog,
             `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
           ].join("\n"),
         });
-        const limits = yield* usage.probe;
+        const limits = yield* usage.probe.pipe(
+          Effect.provideService(HostProcess.Platform, "darwin"),
+        );
         expect(limits.unavailable).toBeUndefined();
         expect(limits.windows).toHaveLength(3);
         expect(yield* usage.accountEmail).toBe("person@x.com");

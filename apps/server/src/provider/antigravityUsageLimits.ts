@@ -11,10 +11,12 @@ import { sortUsageWindows } from "@t3tools/shared/usageLimits";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Base64 from "effect/encoding/Base64";
 import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -180,6 +182,33 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       }
     | undefined;
 
+  // agy 1.5 keeps a personal sign-in without a profile file in this Keychain item and refreshes it in
+  // place. When that write fails, agy deletes the item and every session is signed out, so the quota
+  // read gets a private copy instead.
+  const readKeychainSignIn = Effect.gen(function* () {
+    if ((yield* HostProcess.Platform) !== "darwin") return undefined;
+    const child = yield* spawner.spawn(
+      ChildProcess.make(
+        "security",
+        ["find-generic-password", "-s", "gemini", "-a", "antigravity", "-w"],
+        { env: input.environment, extendEnv: false, stdin: "ignore", stderr: "ignore" },
+      ),
+    );
+    const [stdout, exitCode] = yield* Effect.all(
+      [collectUint8StreamText({ stream: child.stdout, maxBytes: 64 * 1024 }), child.exitCode],
+      { concurrency: "unbounded" },
+    );
+    const value = stdout.text.trim();
+    if (Number(exitCode) !== 0 || !value) return undefined;
+    const prefix = "go-keyring-base64:";
+    if (!value.startsWith(prefix)) return value;
+    return Result.getOrUndefined(
+      Result.map(Base64.decode(value.slice(prefix.length)), (bytes) =>
+        new TextDecoder().decode(bytes),
+      ),
+    );
+  }).pipe(Effect.orElseSucceed(() => undefined));
+
   // Older builds left a copy in the persistent usage home.
   const removeOldCopy = fs
     .remove(path.join(input.profileDirectory, "usage-home", ".gemini", "antigravity-cli", legacy), {
@@ -221,18 +250,21 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     const usageHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-usage-" });
     const logFile = path.join(usageHome, "usage.log");
     let copy: string | undefined;
-    if (token) {
+    const keychainSignIn = token ? undefined : yield* readKeychainSignIn;
+    const copyName = token ?? (keychainSignIn === undefined ? undefined : legacy);
+    if (copyName) {
       const dir = path.join(usageHome, ".gemini", "antigravity-cli");
       yield* fs.makeDirectory(dir, { recursive: true, mode: 0o700 });
-      copy = path.join(dir, token);
-      yield* fs.copyFile(path.join(profile, token), copy);
+      copy = path.join(dir, copyName);
+      if (keychainSignIn === undefined) yield* fs.copyFile(path.join(profile, copyName), copy);
+      else yield* fs.writeFileString(copy, keychainSignIn);
       yield* fs.chmod(copy, 0o600);
       if (token === unified) yield* fs.writeFileString(path.join(dir, marker), "");
     }
-    const stored = copy ? yield* tokenIdentity(copy) : undefined;
+    const stored = token && copy ? yield* tokenIdentity(copy) : undefined;
     const env = antigravityUsageEnvironment(
       input.environment,
-      token ? usageHome : undefined,
+      copy ? usageHome : undefined,
       caBundlePath,
     );
     const args = ["--log-file", logFile, "usage", "--json"];
