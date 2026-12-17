@@ -23,10 +23,12 @@ import {
 } from "@t3tools/contracts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { routineSpan } from "@t3tools/shared/observability";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import { isWindowsAbsolutePath } from "@t3tools/shared/path";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -288,6 +290,10 @@ export class ProjectService extends Context.Service<
 >()("t3/project/ProjectService") {}
 
 const FOLDER_SYNC_INTERVAL_MS = 30_000;
+// Each listing forks one sync per project: bound both its concurrency and its total runtime so a
+// hung filesystem cannot pin a scan permit or block later project reads.
+const FOLDER_SCAN_CONCURRENCY = 4;
+const FOLDER_SYNC_TIMEOUT = Duration.seconds(10);
 
 export const make = Effect.gen(function* () {
   const projects = yield* ProjectStore.ProjectStoreV2;
@@ -346,7 +352,7 @@ export const make = Effect.gen(function* () {
   const isFolderSyncDue = (row: ProjectStore.ProjectRow, now: number) =>
     (folderSyncDue.get(row.projectId) ?? 0) <= now && !scanningRoots.has(row.workspaceRoot);
   // Listing forks one sync per project: unbounded, a large catalog starves every other request.
-  const folderScans = yield* Semaphore.make(1);
+  const folderScans = yield* Semaphore.make(FOLDER_SCAN_CONCURRENCY);
   const syncFolders = Effect.fn("ProjectService.syncFolders", { attributes: routineSpan })(
     function* (row: ProjectStore.ProjectRow) {
       const now = yield* Clock.currentTimeMillis;
@@ -354,32 +360,61 @@ export const make = Effect.gen(function* () {
       if (!isFolderSyncDue(row, now)) return;
       scanningRoots.add(row.workspaceRoot);
       folderSyncDue.set(row.projectId, now + FOLDER_SYNC_INTERVAL_MS);
-      const discovered = yield* discoverFolders(row.workspaceRoot).pipe(
-        Effect.provideService(FileSystem.FileSystem, fileSystem),
-        Effect.provideService(Path.Path, path),
-        folderScans.withPermits(1),
+      const outcome = yield* Effect.gen(function* () {
+        const discovered = yield* discoverFolders(row.workspaceRoot).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+          folderScans.withPermits(1),
+        );
+        if (
+          sameProjectFolders(
+            mergeProjectFolders(discovered, row.trackedFolders),
+            row.trackedFolders,
+          )
+        )
+          return;
+        const command = {
+          type: "project.meta.update",
+          commandId: CommandId.make(`project-folders:${row.projectId}:${now}`),
+          projectId: row.projectId,
+        } as const;
+        // `row` was read before the scan: an update since then may have added or removed a folder.
+        yield* commit(command, (current) => {
+          if (current?.deletedAt !== null || current.workspaceRoot !== row.workspaceRoot)
+            return Effect.succeed(null);
+          const trackedFolders = mergeProjectFolders(discovered, current.trackedFolders);
+          return Effect.succeed(
+            sameProjectFolders(trackedFolders, current.trackedFolders)
+              ? null
+              : { ...command, trackedFolders },
+          );
+        });
+      }).pipe(
+        Effect.timeoutOption(FOLDER_SYNC_TIMEOUT),
+        Effect.exit,
         Effect.ensuring(Effect.sync(() => scanningRoots.delete(row.workspaceRoot))),
       );
-      if (
-        sameProjectFolders(mergeProjectFolders(discovered, row.trackedFolders), row.trackedFolders)
-      )
-        return;
-      const command = {
-        type: "project.meta.update",
-        commandId: CommandId.make(`project-folders:${row.projectId}:${now}`),
-        projectId: row.projectId,
-      } as const;
-      // `row` was read before the scan: an update since then may have added or removed a folder.
-      yield* commit(command, (current) => {
-        if (current?.deletedAt !== null || current.workspaceRoot !== row.workspaceRoot)
-          return Effect.succeed(null);
-        const trackedFolders = mergeProjectFolders(discovered, current.trackedFolders);
-        return Effect.succeed(
-          sameProjectFolders(trackedFolders, current.trackedFolders)
-            ? null
-            : { ...command, trackedFolders },
+      if (Exit.isFailure(outcome)) {
+        if (Cause.hasInterruptsOnly(outcome.cause)) {
+          return yield* Effect.failCause(outcome.cause);
+        }
+        yield* Effect.logWarning(
+          "Project folder sync failed; continuing with known folders.",
+          {
+            projectId: row.projectId,
+            workspaceRoot: row.workspaceRoot,
+          },
+          outcome.cause,
         );
-      });
+        return;
+      }
+      if (Option.isNone(outcome.value)) {
+        yield* Effect.logWarning("Project folder sync timed out; continuing with known folders.", {
+          projectId: row.projectId,
+          workspaceRoot: row.workspaceRoot,
+          timeout: Duration.format(FOLDER_SYNC_TIMEOUT),
+        });
+      }
     },
   );
 

@@ -463,7 +463,7 @@ describe("Meituan pull requests", () => {
   );
 
   it.effect(
-    "caches verified viewer across cwds for 5 minutes and invalidates on global refresh or unauthenticated errors",
+    "caches verified viewer across cwds for 30 minutes and invalidates on global refresh or unauthenticated errors",
     () =>
       Effect.gen(function* () {
         let authCalls = 0;
@@ -532,7 +532,7 @@ describe("Meituan pull requests", () => {
         expect(yield* provider.getViewer({ cwd: "/repo-a" })).toBe("author");
         expect(authCalls).toBe(3);
 
-        // Within 5 minutes (and past MCodeCli's 15s ordinary read TTL), different cwds/repos reuse auth.
+        // Within 30 minutes (and past MCodeCli's 15s ordinary read TTL), different cwds/repos reuse auth.
         yield* TestClock.adjust("2 minutes");
         expect(yield* provider.getViewer({ cwd: "/repo-b" })).toBe("author");
         const detail = yield* provider.getChangeRequest({
@@ -566,10 +566,73 @@ describe("Meituan pull requests", () => {
         expect(yield* provider.getViewer({ cwd: "/repo-e" })).toBe("reauthed-viewer");
         expect(authCalls).toBe(5);
 
-        // After the 5-minute TTL expires, getViewer probes code-cli auth status again.
-        yield* TestClock.adjust("301 seconds");
+        // The extended TTL still serves the cached account, then getViewer probes code-cli again.
+        yield* TestClock.adjust("29 minutes");
+        expect(yield* provider.getViewer({ cwd: "/repo-a" })).toBe("reauthed-viewer");
+        expect(authCalls).toBe(5);
+
+        yield* TestClock.adjust("2 minutes");
         expect(yield* provider.getViewer({ cwd: "/repo-a" })).toBe("updated-viewer");
         expect(authCalls).toBe(6);
+      }),
+  );
+
+  it.effect(
+    "shares repeated list and detail reads and refreshes them on invalidation or writes",
+    () =>
+      Effect.gen(function* () {
+        const calls: string[] = [];
+        const provider = yield* Provider.make.pipe(
+          Effect.provide(
+            layerFor((input) => {
+              calls.push(input.args.join(" "));
+              if (input.args[0] === "auth")
+                return Effect.succeed(
+                  TestHost.processOutput(
+                    "Logged in to http://git.sankuai.com as reviewer (via CLI)",
+                  ),
+                );
+              if (input.args.includes("view"))
+                return Effect.succeed(TestHost.processOutput(JSON.stringify(pullRequest)));
+              if (input.args.includes("list"))
+                return Effect.succeed(TestHost.processOutput(JSON.stringify([pullRequest])));
+              if (input.args.includes("diff"))
+                return Effect.succeed(TestHost.processOutput("src/one.ts\n"));
+              if (input.args.includes("checks"))
+                return Effect.succeed(
+                  TestHost.processOutput(JSON.stringify({ statusChecks: [], mergeChecks: [] })),
+                );
+              return Effect.succeed(TestHost.processOutput(""));
+            }),
+          ),
+        );
+        const listInput = {
+          ...repositoryRef,
+          state: "open" as const,
+          involvement: "all" as const,
+          viewer: "reviewer",
+          limit: 20,
+        };
+        const views = () =>
+          calls.filter((call) => call.startsWith("pr -R team/service view")).length;
+        const lists = () =>
+          calls.filter((call) => call.startsWith("pr -R team/service list")).length;
+
+        yield* provider.listChangeRequests(listInput);
+        yield* provider.listChangeRequests(listInput);
+        expect(lists()).toBe(1);
+
+        yield* provider.getChangeRequest(repositoryRef);
+        yield* provider.getChangeRequest(repositoryRef);
+        expect(views()).toBe(1);
+
+        yield* provider.forgetChangeRequestReads!({ repository: repositoryRef.repository });
+        yield* provider.getChangeRequest(repositoryRef);
+        expect(views()).toBe(2);
+
+        yield* provider.comment({ ...repositoryRef, body: "hi" });
+        yield* provider.getChangeRequest(repositoryRef);
+        expect(views()).toBe(3);
       }),
   );
 

@@ -24,6 +24,7 @@ import * as DateTime from "effect/DateTime";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
@@ -640,7 +641,7 @@ it.live("reports inspection failures instead of masking them with occupied task 
         ...workspace,
         resources: workspace.resources.map((resource) => ({
           ...resource,
-          identity: { ...resource.identity, gitDirIdentity: "replaced" },
+          identity: { ...resource.identity, gitDir: "replaced" },
         })),
       },
     });
@@ -648,15 +649,67 @@ it.live("reports inspection failures instead of masking them with occupied task 
       ...current,
       runs: [{ status: "waiting" } as (typeof current.runs)[number]],
     }));
+    const warnings: string[] = [];
+    const captureWarnings = Logger.layer([
+      Logger.make(({ logLevel, message }) => {
+        if (logLevel === "Warn" && String(message).includes("Worktree inspection failed")) {
+          warnings.push(String(message));
+        }
+      }),
+    ]);
+    yield* Effect.gen(function* () {
+      const service = yield* ManagedWorktrees.ManagedWorktrees;
+      let firstPassWarnings = 0;
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const [group] = yield* service.list({});
+        assert.equal(group!.status, "failed");
+        assert.equal(
+          group!.reason,
+          "Could not inspect this checkout. Check the server logs and retry.",
+        );
+        assert.isFalse(group!.actions!.remove);
+        if (attempt === 0) firstPassWarnings = warnings.length;
+      }
+      // Persistent failures warn once per cooldown window instead of every inspection pass.
+      assert.isAbove(firstPassWarnings, 0);
+      assert.lengthOf(warnings, firstPassWarnings);
+    }).pipe(Effect.provide(Layer.mergeAll(context.layer, captureWarnings)));
+  }).pipe(Effect.provide(infrastructure), Effect.scoped),
+);
+
+it.live("uses the current identity when a persisted snapshot directory identity drifted", () =>
+  Effect.gen(function* () {
+    const context = yield* fixture();
+    const { thread, workspace, persist, projection } = context;
+    const drifted = (identity: string) => {
+      const [dev, ino, birthtime] = decodeIdentity(identity);
+      return JSON.stringify([dev, String(Number(ino) + 1), birthtime]);
+    };
+    yield* persist({
+      ...thread,
+      workspace: {
+        ...workspace,
+        resources: workspace.resources.map((resource) => ({
+          ...resource,
+          identity: {
+            ...resource.identity,
+            gitDirIdentity: drifted(resource.identity.gitDirIdentity),
+            commonDirIdentity: drifted(resource.identity.commonDirIdentity),
+          },
+        })),
+      },
+    });
+    yield* Ref.update(projection, (current) => ({ ...current }));
     yield* Effect.gen(function* () {
       const service = yield* ManagedWorktrees.ManagedWorktrees;
       const [group] = yield* service.list({});
-      assert.equal(group!.status, "failed");
-      assert.equal(
-        group!.reason,
-        "Could not inspect this checkout. Check the server logs and retry.",
-      );
-      assert.isFalse(group!.actions!.remove);
+      assert.equal(group!.status, "ready", group!.reason ?? undefined);
+      assert.isTrue(group!.actions!.remove);
+      const [removed] = yield* service.remove({
+        targets: [group!],
+        deleteIgnoredFiles: false,
+      });
+      assert.equal(removed!.outcome, "removed", removed!.detail);
     }).pipe(Effect.provide(context.layer));
   }).pipe(Effect.provide(infrastructure), Effect.scoped),
 );

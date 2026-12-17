@@ -13,7 +13,10 @@ import {
   applyPreviewServerEvent as applyPreviewServerEventImpl,
   applyPreviewServerSnapshot,
   beginPreviewSessionClose,
+  clearThreadPreviewState,
+  MAX_INACTIVE_PREVIEW_THREADS,
   previewStateAtom,
+  previewThreadRefsAtom,
   readThreadPreviewState,
   reconcilePreviewServerSessions,
   resetPreviewStateForTests,
@@ -353,5 +356,72 @@ describe("previewStateStore (single-tab)", () => {
       url: "http://localhost:5173/new",
       title: "New",
     });
+  });
+});
+
+describe("previewStateStore retention", () => {
+  it("evicts the least recently used inactive thread states but keeps threads with open tabs", () => {
+    const activeRef = scopeThreadRef(environmentId, ThreadId.make("thread-active"));
+    applyPreviewServerSnapshot(
+      activeRef,
+      makeSnapshot({ threadId: "thread-active", tabId: "tab_active" }),
+    );
+    const inactiveRefs = Array.from({ length: MAX_INACTIVE_PREVIEW_THREADS + 3 }, (_, index) =>
+      scopeThreadRef(environmentId, ThreadId.make(`inactive-${index}`)),
+    );
+    for (const inactiveRef of inactiveRefs) {
+      reconcilePreviewServerSessions(inactiveRef, { sessions: [], serverEpoch, revision: 1 });
+    }
+
+    const retained = appAtomRegistry.get(previewThreadRefsAtom);
+    expect(retained.size).toBe(MAX_INACTIVE_PREVIEW_THREADS + 1);
+    expect(retained.has(scopedThreadKey(activeRef))).toBe(true);
+    expect(readThreadPreviewState(activeRef).sessions.tab_active).toBeDefined();
+    expect(retained.has(scopedThreadKey(inactiveRefs[0]!))).toBe(false);
+    expect(readThreadPreviewState(inactiveRefs[0]!)).toBe(__testing.EMPTY_THREAD_PREVIEW_STATE);
+    expect(retained.has(scopedThreadKey(inactiveRefs.at(-1)!))).toBe(true);
+  });
+
+  it("does not evict a newly written inactive thread when active threads already exceed the inactive cap", () => {
+    for (let index = 0; index < MAX_INACTIVE_PREVIEW_THREADS; index += 1) {
+      const activeThreadId = ThreadId.make(`many-active-${index}`);
+      applyPreviewServerSnapshot(
+        scopeThreadRef(environmentId, activeThreadId),
+        makeSnapshot({ threadId: activeThreadId, tabId: `tab_active_${index}` }),
+      );
+    }
+    const freshInactive = scopeThreadRef(environmentId, ThreadId.make("fresh-inactive"));
+    reconcilePreviewServerSessions(freshInactive, { sessions: [], serverEpoch, revision: 1 });
+
+    const retained = appAtomRegistry.get(previewThreadRefsAtom);
+    expect(retained.has(scopedThreadKey(freshInactive))).toBe(true);
+  });
+
+  it("keeps a recently touched inactive thread when an older one is evicted", () => {
+    const inactiveRefs = Array.from({ length: MAX_INACTIVE_PREVIEW_THREADS }, (_, index) =>
+      scopeThreadRef(environmentId, ThreadId.make(`recent-${index}`)),
+    );
+    for (const inactiveRef of inactiveRefs) {
+      reconcilePreviewServerSessions(inactiveRef, { sessions: [], serverEpoch, revision: 1 });
+    }
+    // Touch the oldest entry so the next write evicts the second oldest instead.
+    reconcilePreviewServerSessions(inactiveRefs[0]!, { sessions: [], serverEpoch, revision: 1 });
+    const newest = scopeThreadRef(environmentId, ThreadId.make("recent-new"));
+    reconcilePreviewServerSessions(newest, { sessions: [], serverEpoch, revision: 1 });
+
+    const retained = appAtomRegistry.get(previewThreadRefsAtom);
+    expect(retained.has(scopedThreadKey(inactiveRefs[0]!))).toBe(true);
+    expect(retained.has(scopedThreadKey(inactiveRefs[1]!))).toBe(false);
+    expect(retained.has(scopedThreadKey(newest))).toBe(true);
+  });
+
+  it("drops the thread state and index entry when a thread's previews are cleared", () => {
+    applyPreviewServerSnapshot(ref, makeSnapshot());
+    expect(appAtomRegistry.get(previewThreadRefsAtom).has(scopedThreadKey(ref))).toBe(true);
+
+    clearThreadPreviewState(ref);
+
+    expect(appAtomRegistry.get(previewThreadRefsAtom).has(scopedThreadKey(ref))).toBe(false);
+    expect(readThreadPreviewState(ref)).toBe(__testing.EMPTY_THREAD_PREVIEW_STATE);
   });
 });

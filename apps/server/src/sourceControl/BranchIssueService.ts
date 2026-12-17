@@ -11,10 +11,13 @@ import {
   SourceControlProviderError,
 } from "@t3tools/contracts";
 import { normalizeGitRemoteUrl } from "@t3tools/shared/git";
+import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Digest from "effect/crypto/Digest";
 import * as Hex from "effect/encoding/Hex";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -39,6 +42,10 @@ export class BranchIssueService extends Context.Service<
 
 const isBranchIssueError = Schema.is(BranchIssueError);
 const isProviderError = Schema.is(SourceControlProviderError);
+const LIST_CACHE_TTL = Duration.seconds(60);
+const LIST_CACHE_CAPACITY = 256;
+const listCacheKey = (input: Pick<BranchIssuesInput, "cwd" | "branch">) =>
+  JSON.stringify([input.cwd, input.branch]);
 const encodeIdentity = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
 const StoredIssues = Schema.fromJsonString(Schema.Array(BranchIssue));
 const decodeStored = Schema.decodeEffect(StoredIssues);
@@ -81,7 +88,7 @@ const make = Effect.gen(function* () {
     });
     return result.stdout.trim().length > 0;
   });
-  const list = Effect.fn("BranchIssueService.list")(
+  const listUncached = Effect.fn("BranchIssueService.listUncached")(
     function* (input: BranchIssuesInput) {
       let savedResult: typeof BranchIssuesResult.Type | undefined;
       return yield* Effect.gen(function* () {
@@ -116,12 +123,29 @@ const make = Effect.gen(function* () {
         }),
       );
     },
-    Effect.mapError((cause) =>
-      isBranchIssueError(cause)
-        ? cause
-        : new BranchIssueError({ operation: "list", reason: "unavailable", cause }),
-    ),
+    (effect) =>
+      effect.pipe(
+        Effect.mapError((cause) =>
+          isBranchIssueError(cause)
+            ? cause
+            : new BranchIssueError({ operation: "list", reason: "unavailable", cause }),
+        ),
+      ),
   );
+  const listCache = yield* Cache.makeWith(
+    (key: string) => {
+      const [cwd, branch] = JSON.parse(key) as [string, string];
+      return listUncached({ cwd, branch });
+    },
+    {
+      capacity: LIST_CACHE_CAPACITY,
+      // Only successes are kept; a failed or timed-out lookup retries immediately.
+      timeToLive: (exit) => (Exit.isSuccess(exit) ? LIST_CACHE_TTL : Duration.zero),
+    },
+  );
+  const list = Effect.fn("BranchIssueService.list")(function* (input: BranchIssuesInput) {
+    return yield* Cache.get(listCache, listCacheKey(input));
+  });
   const read = Effect.fn("BranchIssueService.read")(
     function* (input: BranchIssuesInput & { readonly url: string }) {
       const handle = yield* resolve(input);
@@ -186,6 +210,7 @@ const make = Effect.gen(function* () {
           }
         }),
       );
+      yield* Cache.invalidate(listCache, listCacheKey(input));
     },
     (effect, input) =>
       effect.pipe(

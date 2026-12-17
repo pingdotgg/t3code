@@ -55,6 +55,8 @@ export const QUIET_SYNC_INTERVAL_MS = 5 * 60 * 1_000;
 const CLOSED_FINAL_AFTER_MS = 24 * 60 * 60 * 1_000;
 // A link whose host read failed waits a sweep, then twice as long after each further failure.
 const FAILED_READ_BACKOFF_MS = 60 * 1_000;
+// Closed pull requests on active threads back off while sweeps keep seeing the same answer.
+const CLOSED_BACKOFF_MAX_MS = 60 * 60 * 1_000;
 
 // Where a shell starts a command, past `NAME=value` assignments and wrappers like `timeout 60`.
 // A create command anywhere else, as in `echo "gh pr create"`, is text, not a command that runs.
@@ -526,6 +528,8 @@ export const make = Effect.gen(function* () {
   let requestedSweepQueued = false;
   const retryStacks = new Set<string>();
   const failedReads = new Map<string, { readonly retryAtMs: number; readonly backoffMs: number }>();
+  // Consecutive unchanged reads for a group with no open change request, driving its backoff.
+  const unchangedReads = new Map<string, number>();
   // Group keys the host answered not-found for, or this server cannot read (no CLI, signed out,
   // unsupported host); they are read on the slow cadence until a read succeeds.
   const missing = new Set<string>();
@@ -568,7 +572,14 @@ export const make = Effect.gen(function* () {
       });
       return !quiet || sinceLastMs >= QUIET_SYNC_INTERVAL_MS;
     }
-    return sinceLastMs >= SLOW_SYNC_INTERVAL_MS;
+    // No open change request: a closed group whose sweeps keep returning the same answer backs
+    // off from the slow cadence up to an hour instead of asking the host every 15 minutes.
+    const unchanged = unchangedReads.get(key) ?? 0;
+    const interval = Math.min(
+      SLOW_SYNC_INTERVAL_MS * Math.max(1, unchanged),
+      CLOSED_BACKOFF_MAX_MS,
+    );
+    return sinceLastMs >= interval;
   };
 
   const logSkipped =
@@ -611,6 +622,7 @@ export const make = Effect.gen(function* () {
     for (const key of lastSyncedAt.keys()) if (!groups.has(key)) lastSyncedAt.delete(key);
     for (const key of retryStacks) if (!groups.has(key)) retryStacks.delete(key);
     for (const key of failedReads.keys()) if (!groups.has(key)) failedReads.delete(key);
+    for (const key of unchangedReads.keys()) if (!groups.has(key)) unchangedReads.delete(key);
     for (const key of missing) if (!groups.has(key)) missing.delete(key);
     for (const key of requested.keys()) if (!groups.has(key)) requested.delete(key);
 
@@ -632,6 +644,7 @@ export const make = Effect.gen(function* () {
       const fields = withKnownMergeability(link.snapshot, hostFields, summary.provider);
       const nextStack = fetchedStack === null ? link.stack : fetchedStack.stack;
       const url = hostUrlFor(link, summary);
+      let entryChanged = false;
       const changed =
         url !== null ||
         link.snapshot === null ||
@@ -665,6 +678,7 @@ export const make = Effect.gen(function* () {
           source: "stack",
         });
         linkedThisSweep.add(dedupeKey);
+        entryChanged = true;
       }
       if (changed) {
         const uuid = yield* random.uuidV4();
@@ -678,7 +692,9 @@ export const make = Effect.gen(function* () {
           snapshot: { ...fields, syncedAt: nowIso },
           stack: nextStack,
         });
+        entryChanged = true;
       }
+      return entryChanged;
     }, Effect.withSpan("PullRequestSyncReactor.syncEntry"));
 
     const syncGroup = Effect.fnUntraced(function* (key: string, entries: ReadonlyArray<LinkEntry>) {
@@ -785,11 +801,19 @@ export const make = Effect.gen(function* () {
       lastSyncedAt.set(key, nowMs);
       failedReads.delete(key);
       requested.delete(key);
+      const outcome = { changed: false };
       yield* Effect.forEach(
         entries,
         (entry) =>
           syncEntry(entry, fields, fetchedStack, summary).pipe(
             persistence.withPermits(1),
+            Effect.tap((changed) =>
+              changed
+                ? Effect.sync(() => {
+                    outcome.changed = true;
+                  })
+                : Effect.void,
+            ),
             Effect.catchCause((cause) => {
               if (!Cause.hasInterruptsOnly(cause)) retryStacks.add(key);
               return logSkipped("pull request sync skipped", { threadId: entry.thread.id, key })(
@@ -799,6 +823,11 @@ export const make = Effect.gen(function* () {
           ),
         { discard: true },
       );
+      if (summary.state === "open" || outcome.changed || refreshRequested) {
+        unchangedReads.delete(key);
+      } else {
+        unchangedReads.set(key, Math.min((unchangedReads.get(key) ?? 0) + 1, 64));
+      }
     }, Effect.withSpan("PullRequestSyncReactor.syncGroup"));
 
     const skips = new Map<string, { count: number; readonly key: string }>();

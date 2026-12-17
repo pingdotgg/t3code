@@ -5,6 +5,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
+import * as TestClock from "effect/testing/TestClock";
 import { providerAuth } from "@t3tools/source-control-core/server/discovery";
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import {
@@ -69,25 +71,30 @@ const defaultDiscoveries = [
 
 const onPath = (command: string) => `/usr/local/bin/${command}`;
 
-const layerDiscovery = Layer.effect(
-  SourceControlProviderRegistry.SourceControlProviderRegistry,
-  SourceControlProviderRegistry.makeWithProviders(
-    defaultDiscoveries.map((discovery) => ({
-      kind: discovery.kind,
-      provider: fakeSourceControlProvider(discovery.kind),
-      discovery,
-    })),
-  ),
-).pipe(
-  Layer.provideMerge(TestSourceControlHost.layer({ process: { run } })),
-  Layer.provideMerge(ServerSettings.ServerSettingsService.layerTest()),
-  Layer.provideMerge(VcsDriverRegistry.layer),
-  Layer.provideMerge(Layer.succeed(VcsProcess.VcsProcess, VcsProcess.VcsProcess.of({ run }))),
-  Layer.provideMerge(
-    ServerConfig.layerTest(process.cwd(), { prefix: "t3-source-control-discovery-" }),
-  ),
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-);
+const makeLayerDiscovery = (processRun: typeof run) =>
+  Layer.effect(
+    SourceControlProviderRegistry.SourceControlProviderRegistry,
+    SourceControlProviderRegistry.makeWithProviders(
+      defaultDiscoveries.map((discovery) => ({
+        kind: discovery.kind,
+        provider: fakeSourceControlProvider(discovery.kind),
+        discovery,
+      })),
+    ),
+  ).pipe(
+    Layer.provideMerge(TestSourceControlHost.layer({ process: { run: processRun } })),
+    Layer.provideMerge(ServerSettings.ServerSettingsService.layerTest()),
+    Layer.provideMerge(VcsDriverRegistry.layer),
+    Layer.provideMerge(
+      Layer.succeed(VcsProcess.VcsProcess, VcsProcess.VcsProcess.of({ run: processRun })),
+    ),
+    Layer.provideMerge(
+      ServerConfig.layerTest(process.cwd(), { prefix: "t3-source-control-discovery-" }),
+    ),
+    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
+
+const layerDiscovery = makeLayerDiscovery(run);
 
 it.effect("reports every hosting integration in registry order with its sign-in", () =>
   Effect.gen(function* () {
@@ -137,4 +144,40 @@ it.effect("reports every hosting integration in registry order with its sign-in"
     Effect.provide(SourceControlDiscovery.layer.pipe(Layer.provide(layerDiscovery))),
     Effect.provideService(SpawnExecutableResolution, onPath),
   ),
+);
+
+it.effect(
+  "coalesces concurrent discovery, caches it for two minutes, and refreshes on demand",
+  () =>
+    Effect.gen(function* () {
+      const runs = yield* Ref.make(0);
+      const countingRun: typeof run = (input) =>
+        Ref.update(runs, (count) => count + 1).pipe(Effect.andThen(run(input)));
+      yield* Effect.gen(function* () {
+        const discovery = yield* SourceControlDiscovery.SourceControlDiscovery;
+
+        const [first, second] = yield* Effect.all([discovery.discover, discovery.discover], {
+          concurrency: "unbounded",
+        });
+        assert.deepStrictEqual(first, second);
+        const initialRuns = yield* Ref.get(runs);
+        assert.isAbove(initialRuns, 0);
+
+        yield* discovery.discover;
+        assert.equal(yield* Ref.get(runs), initialRuns);
+
+        yield* TestClock.adjust("2 minutes");
+        yield* discovery.discover;
+        const afterTtl = yield* Ref.get(runs);
+        assert.isAbove(afterTtl, initialRuns);
+
+        yield* discovery.refresh;
+        assert.isAbove(yield* Ref.get(runs), afterTtl);
+      }).pipe(
+        Effect.provide(
+          SourceControlDiscovery.layer.pipe(Layer.provide(makeLayerDiscovery(countingRun))),
+        ),
+        Effect.provideService(SpawnExecutableResolution, onPath),
+      );
+    }),
 );

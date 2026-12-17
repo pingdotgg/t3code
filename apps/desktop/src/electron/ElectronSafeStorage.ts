@@ -1,6 +1,7 @@
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -62,6 +63,17 @@ type AvailabilityProbe = Deferred.Deferred<
   ElectronSafeStorageAvailabilityError
 >;
 
+// A macOS Keychain round trip can block for a long time; give up rather than hanging callers.
+const AVAILABILITY_PROBE_TIMEOUT = Duration.seconds(5);
+// Positive answers hold for the lifetime of the desktop process, even across corrected service
+// rebuilds, so credential reads and writes never pay another blocking Keychain round trip.
+let processEncryptionAvailable = false;
+
+/** @public */
+export const resetEncryptionAvailabilityCacheForTests = (): void => {
+  processEncryptionAvailable = false;
+};
+
 export class ElectronSafeStorage extends Context.Service<
   ElectronSafeStorage,
   {
@@ -86,7 +98,6 @@ export const make = Effect.gen(function* () {
   // life of this service. A negative answer is not cached, so callers recover once the keychain
   // unlocks.
   const probeInFlight = yield* Ref.make(Option.none<AvailabilityProbe>());
-  let encryptionAvailableCached = false;
   const probeEncryptionAvailability = (
     useAsync
       ? Effect.tryPromise({
@@ -97,13 +108,36 @@ export const make = Effect.gen(function* () {
           try: () => Electron.safeStorage.isEncryptionAvailable(),
           catch: (cause) => new ElectronSafeStorageAvailabilityError({ cause }),
         })
-  ).pipe(Effect.withSpan("ElectronSafeStorage.isEncryptionAvailable"));
+  ).pipe(
+    Effect.tapError((error) =>
+      Effect.logWarning("Electron safe storage availability probe failed", {
+        platform,
+        cause: error.cause,
+      }),
+    ),
+    Effect.timeoutOption(AVAILABILITY_PROBE_TIMEOUT),
+    Effect.flatMap(
+      Option.match({
+        onNone: Effect.fn("ElectronSafeStorage.availabilityProbeTimeout")(function* () {
+          yield* Effect.logWarning("Electron safe storage availability probe timed out", {
+            platform,
+            timeoutMs: Duration.toMillis(AVAILABILITY_PROBE_TIMEOUT),
+          });
+          return yield* new ElectronSafeStorageAvailabilityError({
+            cause: new Error("Timed out checking Electron safe storage availability."),
+          });
+        }),
+        onSome: Effect.succeed,
+      }),
+    ),
+    Effect.withSpan("ElectronSafeStorage.isEncryptionAvailable"),
+  );
 
   return ElectronSafeStorage.of({
     isEncryptionAvailable: Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         for (;;) {
-          if (encryptionAvailableCached) return true;
+          if (processEncryptionAvailable) return true;
           // The claim and its cleanup are uninterruptible, so a cancellation can never leave the
           // shared reference pointing at a probe nobody runs.
           const deferred = yield* Deferred.make<
@@ -135,8 +169,18 @@ export const make = Effect.gen(function* () {
             restore(
               probeEncryptionAvailability.pipe(
                 Effect.tap((available) =>
-                  Effect.sync(() => {
-                    if (available) encryptionAvailableCached = true;
+                  Effect.gen(function* () {
+                    if (!available) return;
+                    const first = !processEncryptionAvailable;
+                    processEncryptionAvailable = true;
+                    if (first) {
+                      yield* Effect.logDebug(
+                        "Cached Electron safe storage encryption availability",
+                        {
+                          platform,
+                        },
+                      );
+                    }
                   }),
                 ),
               ),

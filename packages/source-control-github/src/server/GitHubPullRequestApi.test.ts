@@ -3395,6 +3395,29 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect("caches verified routing identity for 30 minutes and refreshes after expiry", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-08-28T12:00:00.000Z"));
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const input = { cwd: "/w", host: "github.viewer-ttl.test" };
+      mockedCredential.mockImplementation((host) =>
+        Effect.succeed({ token: Redacted.make("ttl-token"), fingerprint: `${host}:ttl` }),
+      );
+      mockedExecute.mockReturnValueOnce(Effect.succeed(output('{"id":123,"login":"first"}')));
+      expect(yield* cli.getRoutingIdentity(input)).toEqual({ accountId: "123", viewer: "first" });
+      expect(mockedExecute).toHaveBeenCalledTimes(1);
+
+      yield* TestClock.adjust("29 minutes");
+      expect(yield* cli.getRoutingIdentity(input)).toEqual({ accountId: "123", viewer: "first" });
+      expect(mockedExecute).toHaveBeenCalledTimes(1);
+
+      yield* TestClock.adjust("2 minutes");
+      mockedExecute.mockReturnValueOnce(Effect.succeed(output('{"id":123,"login":"second"}')));
+      expect(yield* cli.getRoutingIdentity(input)).toEqual({ accountId: "123", viewer: "second" });
+      expect(mockedExecute).toHaveBeenCalledTimes(2);
+    }),
+  );
+
   it.effect("confirms a given subject belongs to the named pull request, then reacts to it", () =>
     Effect.gen(function* () {
       route([SUBJECT_SCOPE_QUERY, subjectScope("IC_1", "PR_kwDOA")]);

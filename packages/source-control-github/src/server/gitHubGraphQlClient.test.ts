@@ -1,10 +1,17 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
-import { HttpClient, HttpClientResponse, type HttpClientRequest } from "effect/http";
+import {
+  HttpClient,
+  HttpClientError,
+  HttpClientResponse,
+  type HttpClientRequest,
+} from "effect/http";
 import { GraphQLClient, GraphQLResolver } from "effect/graphql";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 
@@ -24,7 +31,9 @@ const appSignedOut = Layer.mock(GitHubAppSignIn.GitHubAppSignIn)({
 const NOW = Date.parse("2026-10-05T12:00:00.000Z");
 
 function harness(
-  respond: (request: HttpClientRequest.HttpClientRequest) => Response,
+  respond: (
+    request: HttpClientRequest.HttpClientRequest,
+  ) => Response | Effect.Effect<Response, HttpClientError.HttpClientError>,
   options?: { readonly appToken?: string; readonly account?: string },
 ) {
   const requests: Array<HttpClientRequest.HttpClientRequest> = [];
@@ -50,7 +59,10 @@ function harness(
       HttpClient.HttpClient,
       HttpClient.make((request) => {
         requests.push(request);
-        return Effect.succeed(HttpClientResponse.fromWeb(request, respond(request)));
+        const answer = respond(request);
+        return Effect.isEffect(answer)
+          ? answer.pipe(Effect.map((response) => HttpClientResponse.fromWeb(request, response)))
+          : Effect.succeed(HttpClientResponse.fromWeb(request, answer));
       }),
     ),
     GitHubQuota.layer,
@@ -300,6 +312,51 @@ describe("GitHubGraphQlAuth", () => {
       expect(invalidations()).toBe(1);
     }).pipe(Effect.provide(layer));
   });
+
+  it.effect("retries an idempotent query once after a transient transport error", () =>
+    Effect.gen(function* () {
+      const firstAttempted = yield* Deferred.make<void>();
+      let attempts = 0;
+      const { layer, requests } = harness((request) => {
+        attempts += 1;
+        if (attempts === 1) {
+          return Deferred.succeed(firstAttempted, undefined).pipe(
+            Effect.andThen(
+              Effect.fail(
+                new HttpClientError.HttpClientError({
+                  reason: new HttpClientError.TransportError({
+                    request,
+                    cause: new Error("socket hang up"),
+                  }),
+                }),
+              ),
+            ),
+          );
+        }
+        return json({ data: { _0_repository: { pullRequest: stats } } });
+      });
+      const result = yield* Effect.gen(function* () {
+        const lookup = yield* makeStatsLookup;
+        const fiber = yield* lookup("github.com").pipe(Effect.forkChild);
+        yield* Deferred.await(firstAttempted);
+        yield* TestClock.adjust("1 second");
+        return yield* Fiber.join(fiber);
+      }).pipe(Effect.provide(layer));
+      expect(result).toEqual({ repository: { pullRequest: stats } });
+      expect(requests).toHaveLength(2);
+    }),
+  );
+
+  it.effect("does not retry a 4xx transport failure", () =>
+    Effect.gen(function* () {
+      const { layer, requests } = harness(() =>
+        json({ message: "Bad credentials" }, { status: 401 }),
+      );
+      const result = yield* readStats("github.com").pipe(Effect.result, Effect.provide(layer));
+      expect(result._tag).toBe("Failure");
+      expect(requests).toHaveLength(1);
+    }),
+  );
 
   it.effect("keeps the quota reserve for interactive requests", () => {
     const reset = Math.floor(NOW / 1000) + 600;

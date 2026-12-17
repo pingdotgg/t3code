@@ -288,10 +288,7 @@ it.live("distinguishes non-repositories from real inspection failures", () =>
     // A bare repository without HEAD is still a repository layout, not an absent directory.
     yield* fs.remove(path.join(bare, "HEAD"));
     yield* assertFailureWithSpan(bare);
-    assert.instanceOf(
-      yield* resolver.inspectIfRepository(path.join(temp, "missing")).pipe(Effect.flip),
-      WorkspaceRepositoryResolver.WorkspaceRepositoryError,
-    );
+    yield* assertAbsentWithoutFailure(path.join(temp, "missing"));
   }).pipe(Effect.provide(layerTest), Effect.scoped),
 );
 

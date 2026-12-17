@@ -1,6 +1,7 @@
 import { SourceControlProviderKind, isMeituanServiceEnabled } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cache from "effect/Cache";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -33,6 +34,7 @@ import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 
 const PROVIDER_DETECTION_CACHE_CAPACITY = 2_048;
 const PROVIDER_DETECTION_CACHE_TTL = Duration.seconds(5);
+const PROVIDER_DISCOVERY_PROBE_TIMEOUT = Duration.seconds(5);
 const UNKNOWN_REMOTE_CACHE_CAPACITY = 512;
 const UNKNOWN_REMOTE_CACHE_TTL = Duration.hours(1);
 
@@ -516,12 +518,46 @@ const makeRegistry = Effect.fn("makeSourceControlProviderRegistry")(function* (i
                 (spec) =>
                   spec.kind !== "meituan" || isMeituanServiceEnabled(settings, "sourceControl"),
               ),
-              (spec) =>
-                probeSourceControlProvider({
-                  spec,
-                  process,
-                  cwd: config.cwd,
-                }),
+              (spec) => {
+                const unavailable = (detail: string): SourceControlProviderDiscoveryItem => ({
+                  kind: spec.kind,
+                  label: spec.label,
+                  status: "missing",
+                  version: Option.none<string>(),
+                  installHint: spec.installHint,
+                  detail: Option.some(detail),
+                  auth: {
+                    status: "unknown",
+                    account: Option.none(),
+                    host: Option.none(),
+                    detail: Option.some(detail),
+                  },
+                });
+                return Effect.exit(
+                  probeSourceControlProvider({
+                    spec,
+                    process,
+                    cwd: config.cwd,
+                  }).pipe(Effect.timeoutOption(PROVIDER_DISCOVERY_PROBE_TIMEOUT)),
+                ).pipe(
+                  Effect.flatMap((exit) => {
+                    if (Exit.isSuccess(exit)) {
+                      return Effect.succeed(
+                        Option.getOrElse(exit.value, () =>
+                          unavailable("The provider probe timed out. Refresh to try again."),
+                        ),
+                      );
+                    }
+                    if (Cause.hasInterruptsOnly(exit.cause)) return Effect.interrupt;
+                    return Effect.logWarning("source control provider discovery probe failed", {
+                      kind: spec.kind,
+                      cause: Cause.pretty(exit.cause),
+                    }).pipe(
+                      Effect.as(unavailable("The provider probe failed. Refresh to try again.")),
+                    );
+                  }),
+                );
+              },
               { concurrency: "unbounded" },
             ),
           ),

@@ -108,6 +108,8 @@ const withService = <A, E>(
     readonly policy: ManagedPolicyDocument;
     readonly policyLayer?: Layer.Layer<DesktopManagedPolicy.DesktopManagedPolicy>;
     readonly debounceMs?: number;
+    readonly nowMs?: () => number;
+    readonly onBackgroundSyncComplete?: () => void;
     readonly onCopyFile?: (fromPath: string) => void;
     readonly onReadFileString?: (filePath: string) => void;
     readonly onGetSession?: () => void;
@@ -121,6 +123,10 @@ const withService = <A, E>(
     Effect.provide(
       ZenCookieAutoSync.layerWithOptions({
         ...(input.debounceMs === undefined ? {} : { debounceMs: input.debounceMs }),
+        ...(input.nowMs === undefined ? {} : { nowMs: input.nowMs }),
+        ...(input.onBackgroundSyncComplete === undefined
+          ? {}
+          : { onBackgroundSyncComplete: input.onBackgroundSyncComplete }),
         getSession: () => {
           input.onGetSession?.();
           return Effect.succeed(input.session);
@@ -703,6 +709,98 @@ describe("ZenCookieAutoSync", () => {
               assert.equal(profilesIniReads, 1);
               assert.equal(sessionCalls, 1);
               assert.lengthOf(copiedDatabases, 3);
+            }),
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("lists source profiles once per configure for mappings that share a source", () =>
+    Effect.gen(function* () {
+      const fixture = yield* zenTwoProfileFixture();
+      const fake = cookieSession();
+      let profilesIniReads = 0;
+      yield* withService(
+        {
+          home: fixture.home,
+          session: fake.session,
+          policy: allow(),
+          onReadFileString: (filePath) => {
+            if (filePath.endsWith("profiles.ini")) profilesIniReads += 1;
+          },
+        },
+        (service) =>
+          Effect.gen(function* () {
+            yield* service.configure({
+              environmentId: "env1",
+              enabled: true,
+              mappings: [mapping, { ...mapping, sourceProfileDirectory: "Profiles/zen.work" }],
+            });
+            assert.equal(profilesIniReads, 1);
+            yield* service.syncBeforeNavigate("env1");
+            assert.equal(profilesIniReads, 1);
+          }),
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "skips background watcher copies after a long idle period and resumes after navigation",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* zenFixture();
+        const fake = cookieSession();
+        let now = 0;
+        const copiedDatabases: Array<string> = [];
+        const pendingBackgroundSyncs: Array<() => void> = [];
+        const nextBackgroundSync = () =>
+          Effect.promise(
+            () =>
+              new Promise<void>((resolve) => {
+                pendingBackgroundSyncs.push(resolve);
+              }),
+          );
+        yield* withService(
+          {
+            home: fixture.home,
+            session: fake.session,
+            policy: allow(),
+            debounceMs: 20,
+            nowMs: () => now,
+            onBackgroundSyncComplete: () => {
+              pendingBackgroundSyncs.shift()?.();
+            },
+            onCopyFile: (fromPath) => {
+              if (fromPath.endsWith("cookies.sqlite")) copiedDatabases.push(fromPath);
+            },
+          },
+          (service) =>
+            Effect.gen(function* () {
+              yield* service.configure({
+                environmentId: "env1",
+                enabled: true,
+                mappings: [mapping],
+              });
+              assert.lengthOf(copiedDatabases, 1);
+
+              // With recent activity, the watcher folds a real write into a sync.
+              const firstWatch = nextBackgroundSync();
+              yield* insertCookies(fixture.database, [{ name: "three", value: "v3" }]);
+              yield* firstWatch;
+              assert.lengthOf(copiedDatabases, 2);
+              assert.lengthOf(fake.written, 3);
+
+              // After the idle window, background writes no longer copy SQLite.
+              now = 6 * 60_000;
+              const idleWatch = nextBackgroundSync();
+              yield* insertCookies(fixture.database, [{ name: "four", value: "v4" }]);
+              yield* idleWatch;
+              assert.lengthOf(copiedDatabases, 2);
+              assert.lengthOf(fake.written, 3);
+
+              // A navigation marks the mapping active again and syncs immediately.
+              yield* service.syncBeforeNavigate("env1");
+              assert.lengthOf(copiedDatabases, 3);
+              assert.lengthOf(fake.written, 4);
             }),
         );
       }).pipe(Effect.provide(NodeServices.layer)),

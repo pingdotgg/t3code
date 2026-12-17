@@ -289,7 +289,12 @@ const make = Effect.gen(function* () {
   const inspectIfRepository = Effect.fn("WorkspaceRepositoryResolver.inspectIfRepository", {
     attributes: routineSpan,
   })(function* (cwd: string) {
-    const realCwd = yield* fs.realPath(cwd);
+    // A deleted working directory is not a repository; skip the Git probe and its failure span.
+    const realCwd = yield* fs.realPath(cwd).pipe(
+      Effect.map((resolved) => resolved as string | null),
+      Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)),
+    );
+    if (realCwd === null) return null;
     // Pin the C locale so non-repository diagnostics match, and keep a non-repository cwd out of
     // the failure spans that a non-zero exit would otherwise record. Tracing stays off so no
     // inherited GIT_TRACE* setting can prepend a trace line to the diagnostic.

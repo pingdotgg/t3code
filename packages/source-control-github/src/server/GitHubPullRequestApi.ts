@@ -490,6 +490,7 @@ const collect = Effect.fn("GitHubPullRequestApi.collect")(function* <Item, E>(
 const PULL_REQUEST_FALLBACK_MAX_ROWS = 1_000;
 
 // Larger pages make GitHub drop patches and report those files as 0/0.
+const ROUTING_IDENTITY_CACHE_TTL_MS = 30 * 60_000;
 const DIFF_FILES_PAGE_SIZE = 30;
 const FILES_VIEWED_MAX_PAGES = 5;
 const FILES_VIEWED_PER_REQUEST = 100;
@@ -1274,7 +1275,7 @@ export const make = Effect.gen(function* () {
             Effect.gen(function* () {
               const now = yield* Clock.currentTimeMillis;
               const cached = routingIdentities.get(key);
-              if (cached !== undefined && now - cached.at < 10 * 60_000)
+              if (cached !== undefined && now - cached.at < ROUTING_IDENTITY_CACHE_TTL_MS)
                 return { ...credential, ...cached.value };
               // Pin verification so an auth switch cannot poison its cache entry.
               const identity = yield* api

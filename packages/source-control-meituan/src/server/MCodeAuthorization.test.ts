@@ -8,7 +8,9 @@ import * as Effect from "effect/Effect";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Result from "effect/Result";
+import * as TestClock from "effect/testing/TestClock";
 import { make } from "./MCodeAuthorization.ts";
 import * as MCodeCli from "./MCodeCli.ts";
 
@@ -356,6 +358,125 @@ describe("Meituan authorization", () => {
           });
           expect(after.stdout).toContain("new-account");
           expect(authStatusCalls).toBe(3);
+        }).pipe(Effect.provide(envLayer));
+      }),
+    ),
+  );
+
+  it.effect(
+    "caches an authenticated probe for 30 minutes and refreshes after expiry or sign-in",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          let account = "alice";
+          let authCalls = 0;
+          const auth = yield* make.pipe(
+            Effect.provide(
+              TestHost.layer({
+                settings: settings("alice"),
+                process: {
+                  run: (input) => {
+                    if (input.args[0] === "--version")
+                      return Effect.succeed(TestHost.processOutput("0.1.27"));
+                    if (input.args[0] === "auth" && input.args[1] === "status") {
+                      if (input.env?.MCODE_SKIP_MOA === "1")
+                        return Effect.succeed(
+                          TestHost.processOutput(
+                            `Logged in to http://git.sankuai.com as ${account}`,
+                          ),
+                        );
+                      authCalls++;
+                      return Effect.succeed(
+                        TestHost.processOutput(`Logged in to http://git.sankuai.com as ${account}`),
+                      );
+                    }
+                    if (input.args.includes("login")) {
+                      account = "bob";
+                      return Effect.succeed(TestHost.processOutput("Logged in as bob"));
+                    }
+                    return Effect.succeed(
+                      TestHost.processOutput(`Logged in to http://git.sankuai.com as ${account}`),
+                    );
+                  },
+                },
+              }),
+            ),
+          );
+          const probe = () => auth.discovery.probe("/repo").pipe(withMCodeCli);
+
+          expect((yield* probe()).auth.account).toEqual(Option.some("alice"));
+          expect(authCalls).toBe(1);
+          expect((yield* probe()).auth.account).toEqual(Option.some("alice"));
+          expect(authCalls).toBe(1);
+
+          yield* TestClock.adjust("29 minutes");
+          expect((yield* probe()).auth.account).toEqual(Option.some("alice"));
+          expect(authCalls).toBe(1);
+
+          account = "alice-2";
+          yield* TestClock.adjust("2 minutes");
+          expect((yield* probe()).auth.account).toEqual(Option.some("alice-2"));
+          expect(authCalls).toBe(2);
+
+          expect((yield* probe()).auth.account).toEqual(Option.some("alice-2"));
+          expect(authCalls).toBe(2);
+
+          yield* auth.signIn.start(host, "moa");
+          expect(yield* auth.signIn.wait(host)).toEqual({ account: "bob" });
+          expect((yield* probe()).auth.account).toEqual(Option.some("bob"));
+          expect(authCalls).toBe(3);
+        }),
+      ),
+  );
+
+  it.effect("invalidates the cached probe when MCodeCli runs a logout command", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        let loggedOut = false;
+        let authCalls = 0;
+        const envLayer = MCodeCli.layer.pipe(
+          Layer.provideMerge(
+            TestHost.layer({
+              settings: settings("alice"),
+              process: {
+                run: (input) => {
+                  if (input.args[0] === "--version")
+                    return Effect.succeed(TestHost.processOutput("0.1.27"));
+                  if (input.args[0] === "auth" && input.args[1] === "logout") {
+                    loggedOut = true;
+                    return Effect.succeed(TestHost.processOutput("Logged out"));
+                  }
+                  if (input.args[0] === "auth" && input.args[1] === "status") {
+                    authCalls++;
+                    return Effect.succeed(
+                      TestHost.processOutput(
+                        loggedOut ? "" : "Logged in to http://git.sankuai.com as alice",
+                        {
+                          exitCode: ChildProcessSpawner.ExitCode(loggedOut ? 1 : 0),
+                          stderr: loggedOut ? "error: no token found. Run code-cli auth login" : "",
+                        },
+                      ),
+                    );
+                  }
+                  return Effect.succeed(TestHost.processOutput(""));
+                },
+              },
+            }),
+          ),
+        );
+        yield* Effect.gen(function* () {
+          const cli = yield* MCodeCli.MCodeCli;
+          const auth = yield* make;
+          const probe = () => auth.discovery.probe("/repo").pipe(withMCodeCli);
+
+          expect((yield* probe()).auth.status).toBe("authenticated");
+          expect(authCalls).toBe(1);
+          expect((yield* probe()).auth.status).toBe("authenticated");
+          expect(authCalls).toBe(1);
+
+          yield* cli.run({ cwd: "/repo", operation: "logout", args: ["auth", "logout"] });
+          expect((yield* probe()).auth.status).toBe("unauthenticated");
+          expect(authCalls).toBe(2);
         }).pipe(Effect.provide(envLayer));
       }),
     ),

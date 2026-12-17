@@ -136,15 +136,21 @@ export class MCodeCli extends Context.Service<
     ) => Effect.Effect<A, MCodeError>;
     /** Drop cached read results for one repository, or every scope when omitted. */
     readonly invalidate: (repository?: string) => Effect.Effect<void>;
+    /** Monotonic revision bumped whenever global invalidation drops cached auth or read state. */
+    readonly cacheRevision: () => Effect.Effect<number>;
   }
 >()("@t3tools/source-control-meituan/server/MCodeCli") {}
 
 const decodeJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 const READ_CACHE_TTL = Duration.seconds(15);
-const AUTH_READ_CACHE_TTL = Duration.minutes(5);
+// Authenticated account checks are expensive (MOA token refresh + network) and change rarely.
+const AUTH_READ_CACHE_TTL = Duration.minutes(30);
 const READ_CACHE_CAPACITY = 256;
 const MAX_CACHED_OUTPUT_BYTES = 512 * 1024;
+/** Every CLI read is capped so a runaway command cannot allocate tens of megabytes at once. */
+export const DEFAULT_MAX_OUTPUT_BYTES = 2_000_000;
+export const MAX_OUTPUT_BYTES = 8_000_000;
 const PR_READ_SUBCOMMANDS = new Set(["view", "list", "checks", "diff", "comments"]);
 const REPO_READ_SUBCOMMANDS = new Set(["view", "settings", "reviewers"]);
 
@@ -235,6 +241,11 @@ export function classifyMCodeCommand(args: ReadonlyArray<string>): MCodeCommandC
   return uncacheable(repository);
 }
 
+function outputLimit(input: CommandInput): number {
+  const requested = input.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
+  return Math.min(Math.max(1, Math.trunc(requested)), MAX_OUTPUT_BYTES);
+}
+
 class MCodeReadKey {
   readonly globalGeneration: number;
   readonly scopeGeneration: number;
@@ -254,7 +265,7 @@ class MCodeReadKey {
     this.scopeGeneration = scopeGeneration;
     this.scope = scope;
     this.cwd = cwd;
-    this.maxOutputBytes = input.maxOutputBytes ?? 2_000_000;
+    this.maxOutputBytes = outputLimit(input);
     this.argsJson = JSON.stringify(input.args);
     this.input = input;
   }
@@ -286,7 +297,7 @@ const make = Effect.gen(function* () {
         timeoutMs: 30_000,
         // Match code-cli's production endpoint; the platform serves this API over HTTP.
         env: { MCODE_HOST: "http://git.sankuai.com" },
-        maxOutputBytes: input.maxOutputBytes ?? 2_000_000,
+        maxOutputBytes: outputLimit(input),
         classifyFailure: (stderr) => {
           if (/all tokens are invalid or expired/iu.test(stderr)) {
             signInIssue = "unverified";
@@ -442,7 +453,8 @@ const make = Effect.gen(function* () {
         ),
       ),
     );
-  return MCodeCli.of({ run, json, invalidate });
+  const cacheRevision = () => Effect.sync(() => globalGeneration);
+  return MCodeCli.of({ run, json, invalidate, cacheRevision });
 });
 
 export const layer = Layer.effect(MCodeCli, make);

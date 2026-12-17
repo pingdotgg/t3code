@@ -41,7 +41,7 @@ import {
 
 const KIND = IssueTrackerKind.make("github");
 const VIEWER_CACHE_CAPACITY = 16;
-const VIEWER_CACHE_TTL = Duration.minutes(10);
+const VIEWER_CACHE_TTL = Duration.minutes(30);
 
 const CAPABILITIES: IssueCapabilities = {
   create: true,

@@ -996,7 +996,11 @@ body:
       expect(yield* api.getViewer({ cwd: "/w", host: "github.com" })).toBe("theo");
       expect(requests).toHaveLength(4);
 
-      yield* TestClock.adjust("10 minutes");
+      yield* TestClock.adjust("29 minutes");
+      expect(yield* api.getViewer({ cwd: "/w", host: "github.com" })).toBe("theo");
+      expect(requests).toHaveLength(4);
+
+      yield* TestClock.adjust("2 minutes");
       expect(yield* api.getViewer({ cwd: "/w", host: "github.com" })).toBe("theo");
       expect(requests).toHaveLength(5);
     }),

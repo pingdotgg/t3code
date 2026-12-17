@@ -356,6 +356,7 @@ const cleanupFixture = (
   },
   settingsOverrides: Partial<import("@t3tools/contracts").ServerSettings> = {},
   sqlOverride?: SqlClient.SqlClient,
+  startupDelay: Duration.Duration = Duration.zero,
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -451,6 +452,7 @@ const cleanupFixture = (
     let beforeWorkspaceRemoval: Effect.Effect<void> = Effect.void;
     const activated = yield* Deferred.make<void>();
     const context = yield* Layer.build(StorageCleanup.layer).pipe(
+      Effect.provideService(StorageCleanup.StorageCleanupStartupDelay, startupDelay),
       Effect.provideService(
         ManagedWorktrees.ManagedWorktrees,
         ManagedWorktrees.ManagedWorktrees.of({
@@ -5710,7 +5712,25 @@ describe("orphan worktree reports", () => {
     () =>
       runCleanupTest(
         Effect.gen(function* () {
-          const fixture = yield* cleanupFixture();
+          const git = yield* GitVcsDriver.GitVcsDriver;
+          let cutOffRegistrations = true;
+          const sawTruncationMarker: Array<boolean | undefined> = [];
+          const fixture = yield* cleanupFixture().pipe(
+            Effect.provideService(GitVcsDriver.GitVcsDriver, {
+              ...git,
+              execute: (input) =>
+                git.execute(input).pipe(
+                  Effect.map((result) => {
+                    if (input.operation !== "StorageCleanup.listWorktreeRegistrations")
+                      return result;
+                    sawTruncationMarker.push(input.appendTruncationMarker);
+                    if (!cutOffRegistrations) return result;
+                    cutOffRegistrations = false;
+                    return { ...result, stdout: "", stdoutTruncated: true };
+                  }),
+                ),
+            }),
+          );
           fixture.setThreads([]);
           const staleEmpty = `${fixture.config.worktreesDir}/workspace-00000000-0000-4000-8000-000000000001`;
           const recentEmpty = `${fixture.config.worktreesDir}/workspace-00000000-0000-4000-8000-000000000002`;
@@ -5736,7 +5756,12 @@ describe("orphan worktree reports", () => {
           yield* fixture.fs.utimes(nonEmpty, 1, 1);
 
           yield* fixture.service.runNow;
+          expect(yield* fixture.fs.exists(staleEmpty)).toBe(true);
+          expect(sawTruncationMarker).toEqual([true]);
 
+          yield* fixture.service.runNow;
+
+          expect(fixture.worktreeListCalls()).toEqual([]);
           expect(yield* fixture.fs.exists(staleEmpty)).toBe(false);
           expect(yield* fixture.fs.exists(recentEmpty)).toBe(true);
           expect(yield* fixture.fs.exists(configuredRoot)).toBe(true);
@@ -5878,6 +5903,50 @@ describe("orphan worktree reports", () => {
         expect(details).not.toContain("TEMP B-TREE");
       }).pipe(Effect.provide(Sqlite.layerMemory)),
     ),
+  );
+
+  it.live(
+    "materializes thread projections instead of rescanning threads for each cleanup query",
+    () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const queries: string[] = [];
+          const fixture = yield* cleanupFixture(
+            undefined,
+            {},
+            new Proxy(sql, {
+              apply(target, thisArg, args) {
+                const text = args[0].join("");
+                if (text.includes("thread_rows") || text.includes("live_threads"))
+                  queries.push(text);
+                return Reflect.apply(target, thisArg, args);
+              },
+            }),
+          );
+          fixture.setThreads([]);
+          const report = yield* fixture.service.runNow;
+          expect(report.counts.failed).toBe(0);
+          const orphanQuery = queries.find((query) => query.includes("thread_rows"));
+          expect(orphanQuery).toBeDefined();
+          expect(orphanQuery).toContain("AS MATERIALIZED");
+          const orphanPlan = (yield* sql.unsafe<{ detail: string }>(
+            `EXPLAIN QUERY PLAN ${orphanQuery}`,
+          ))
+            .map((row) => row.detail)
+            .join("\n");
+          expect(orphanPlan).toContain("MATERIALIZE thread_rows");
+          expect(orphanPlan.match(/^SCAN t$/gm)?.length ?? 0).toBe(1);
+          const artifactQuery = queries.find((query) => query.includes("live_threads"));
+          expect(artifactQuery).toBeDefined();
+          const artifactPlan = (yield* sql.unsafe<{ detail: string }>(
+            `EXPLAIN QUERY PLAN ${artifactQuery}`,
+          ))
+            .map((row) => row.detail)
+            .join("\n");
+          expect(artifactPlan).toContain("MATERIALIZE live_threads");
+        }).pipe(Effect.provide(Sqlite.layerMemory)),
+      ),
   );
 
   it.live.each([
@@ -6061,11 +6130,22 @@ describe("orphan worktree reports", () => {
 
         const replay = path.join(fixture.config.worktreesDir, "repository", "replay");
         const repoWorktree = path.join(replay, "repo-wt");
+        const activeReplay = path.join(fixture.config.worktreesDir, "repository", "active-replay");
+        const activeWorktree = path.join(activeReplay, "active-wt");
         yield* fixture.command(fixture.repo, ["worktree", "add", "-b", "nested", repoWorktree]);
-        for (const folder of [repoWorktree, replay]) {
+        yield* fixture.command(fixture.repo, [
+          "worktree",
+          "add",
+          "-b",
+          "active-nested",
+          activeWorktree,
+        ]);
+        for (const folder of [repoWorktree, replay, activeWorktree, activeReplay]) {
           yield* fixture.fs.utimes(folder, 1, 1);
         }
 
+        fixture.setThreads([]);
+        fixture.setStoredWorktreePaths([fixture.worktree, activeWorktree]);
         fixture.setProjectRoots([nonGitRoot, repoSubdir, repoSymlink]);
 
         const report = yield* fixture.service.runNow;
@@ -6074,6 +6154,9 @@ describe("orphan worktree reports", () => {
         ]);
         const [matchPath] = fixture.worktreeListMatchPaths();
         expect(matchPath?.(yield* fixture.fs.realPath(fixture.repo))).toBe(false);
+        expect(matchPath?.(yield* fixture.fs.realPath(fixture.worktree))).toBe(false);
+        expect(matchPath?.(yield* fixture.fs.realPath(activeWorktree))).toBe(false);
+        expect(matchPath?.(yield* fixture.fs.realPath(activeReplay))).toBe(false);
         expect(matchPath?.(yield* fixture.fs.realPath(repoWorktree))).toBe(true);
         expect(
           report.entries.map((entry) => ({
@@ -9621,7 +9704,78 @@ it.live(
           )
         `;
 
-        fixture.setThreads([liveThread]);
+        // 3. Multi-hop deleted fork ancestry keeps workspace baseline refs alive.
+        const forkRootRevisionId = WorkspaceRevisionId.make("rev-fork-root");
+        const forkRootThread = shell({
+          id: ThreadId.make("fork-root"),
+          projectId,
+          workspace: {
+            ...workspaceFixture(),
+            id: forkRootRevisionId,
+            projectId,
+            resources: [
+              {
+                ...workspaceFixture().resources[0]!,
+                checkoutRoot: `${worktreesDir}/fork-root-wt`,
+                ownership: "managed",
+                identity: { ...detachedIdentity, checkoutRoot: `${worktreesDir}/fork-root-wt` },
+              },
+            ],
+            bindings: [
+              {
+                ...workspaceFixture().bindings[0]!,
+                sourcePathAtBind: repo,
+                executionPath: `${worktreesDir}/fork-root-wt`,
+                launchBranch: null,
+              },
+            ],
+          },
+          deletedAt: at(-DAY_MS),
+        });
+        const forkIntermediateThread = shell({
+          id: ThreadId.make("fork-intermediate"),
+          projectId,
+          forkedFrom: { type: "run", threadId: forkRootThread.id, runId: RunId.make("run-fork-1") },
+          deletedAt: at(-DAY_MS),
+        });
+        const forkChildThread = shell({
+          id: ThreadId.make("fork-child"),
+          projectId,
+          forkedFrom: {
+            type: "run",
+            threadId: forkIntermediateThread.id,
+            runId: RunId.make("run-fork-2"),
+          },
+        });
+        for (const row of [forkRootThread, forkIntermediateThread]) {
+          yield* sql`
+            INSERT INTO orchestration_v2_projection_threads (
+              thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+              created_at, updated_at, deleted_at, payload_json
+            ) VALUES (
+              ${row.id}, ${projectId}, ${row.title}, 'codex', 'full-access', 'default',
+              '2026-06-01T00:00:00.000Z', '2026-06-01T00:00:00.000Z', '2026-06-02T00:00:00.000Z',
+              ${JSON.stringify(row)}
+            )
+          `;
+        }
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_threads (
+            thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+            created_at, updated_at, deleted_at, payload_json
+          ) VALUES (
+            ${forkChildThread.id}, ${projectId}, ${forkChildThread.title}, 'codex', 'full-access', 'default',
+            '2026-06-01T00:00:00.000Z', '2026-06-01T00:00:00.000Z', NULL,
+            ${JSON.stringify(forkChildThread)}
+          )
+        `;
+        yield* command(repo, [
+          "update-ref",
+          `refs/t3/workspace-baselines/${forkRootRevisionId}/0`,
+          "HEAD",
+        ]);
+
+        fixture.setThreads([liveThread, forkChildThread]);
         const report = yield* service.runNow;
 
         expect(yield* fs.exists(detachedCheckout)).toBe(false);
@@ -9644,6 +9798,7 @@ it.live(
         expect(yield* refExists("refs/heads/shared-live-branch")).toBe(true);
         expect(yield* refExists("refs/heads/main")).toBe(true);
         expect(yield* refExists(`refs/t3/workspace-baselines/${detachedRevisionId}/0`)).toBe(false);
+        expect(yield* refExists(`refs/t3/workspace-baselines/${forkRootRevisionId}/0`)).toBe(true);
         expect(yield* refExists(deadCleanupRef)).toBe(false);
         expect(yield* refExists(liveCleanupRef)).toBe(true);
         expect(yield* sql`SELECT group_id FROM managed_worktree_snapshots`).toEqual([
@@ -10287,6 +10442,48 @@ it.effect(
         expect(yield* fs.exists(worktree)).toBe(false);
       }).pipe(Effect.provide(cleanupTestLayer), Effect.scoped),
     ),
+);
+
+it.effect("reads the thread snapshot once per sweep across branch and worktree cleanup", () =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const fixture = yield* cleanupFixture();
+      fixture.setSettings({ autoDeleteMergedBranches: true });
+      yield* fixture.command(fixture.repo, ["branch", "merged-unused"]);
+      const report = yield* fixture.service.runNow;
+      expect(report.counts.failed).toBe(0);
+      expect(fixture.snapshotReads()).toBe(1);
+    }).pipe(Effect.provide(cleanupTestLayer)),
+  ),
+);
+
+it.effect("delays the first automatic sweep after startup while manual sweeps still run", () =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      yield* TestClock.setTime(
+        NOW_MS - Duration.toMillis(StorageCleanup.AUTOMATIC_SWEEP_STARTUP_DELAY),
+      );
+      const fixture = yield* cleanupFixture(
+        disabledCleanup,
+        {},
+        undefined,
+        StorageCleanup.AUTOMATIC_SWEEP_STARTUP_DELAY,
+      );
+      fixture.disable();
+      fixture.setThreads([]);
+      yield* fixture.activate(Stream.empty);
+      yield* TestClock.adjust("74 seconds");
+      yield* Effect.yieldNow;
+      expect(yield* fixture.service.latestReport).toBeNull();
+
+      const manual = yield* fixture.service.runNow;
+      expect(manual.trigger).toBe("manual");
+      yield* TestClock.adjust("1 second");
+      yield* fixture.service.drain;
+      expect((yield* fixture.service.latestReport)?.trigger).toBe("automatic");
+    }).pipe(Effect.provide(cleanupTestLayer), Effect.scoped),
+  ),
 );
 
 it.effect(

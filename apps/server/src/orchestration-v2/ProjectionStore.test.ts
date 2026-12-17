@@ -17536,13 +17536,29 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         });
 
         // Secondary resource checkoutRoot differs from `worktreePath`.
-        const secondarySnapshot = yield* store.getShellSnapshot({
-          worktreePath: uniqueBackendRoot,
-        });
+        const snapshotTrace = traceSqlStatements();
+        const secondarySnapshot = yield* store
+          .getShellSnapshot({ worktreePath: uniqueBackendRoot })
+          .pipe(Effect.withTracer(snapshotTrace.tracer));
         assert.deepStrictEqual(
           secondarySnapshot.threads.map((item) => item.id),
           [thread.id],
         );
+        const revisionQuery = snapshotTrace.statements.find((statement) =>
+          statement.includes("FROM orchestration_v2_projection_workspace_revisions wr"),
+        );
+        assert.isDefined(revisionQuery);
+        const revisionPlan = (yield* sql.unsafe<{ readonly detail: string }>(
+          `EXPLAIN QUERY PLAN ${revisionQuery}`,
+        ))
+          .map((row) => row.detail)
+          .join("\n");
+        assert.include(revisionPlan, "SEARCH wr");
+        assert.include(
+          revisionPlan,
+          "sqlite_autoindex_orchestration_v2_projection_workspace_revisions_1",
+        );
+        assert.notInclude(revisionPlan, "SCAN wr");
 
         const settledAt = DateTime.makeUnsafe("2026-12-15T12:05:00.000Z");
         yield* store.apply({

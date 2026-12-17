@@ -156,6 +156,51 @@ describe("ManagedRelayClient", () => {
     );
   });
 
+  it.effect("renews a DPoP token before expiry instead of waiting for a rejection", () => {
+    let tokenExchangeCount = 0;
+    const fetchFn = ((input) => {
+      const url = String(input);
+      if (url.endsWith("/v1/client/dpop-token")) {
+        tokenExchangeCount += 1;
+        return Promise.resolve(
+          Response.json({
+            access_token: `relay-token-${tokenExchangeCount}`,
+            issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
+            token_type: "DPoP",
+            expires_in: tokenExchangeCount === 1 ? 20 : 1_800,
+            scope: RelayEnvironmentStatusScope,
+          }),
+        );
+      }
+      return Promise.resolve(
+        Response.json({
+          environmentId: "env-1",
+          endpoint: {
+            httpBaseUrl: "https://desktop.example.test/",
+            wsBaseUrl: "wss://desktop.example.test/ws",
+            providerKind: "cloudflare_tunnel",
+          },
+          status: "online",
+          checkedAt: "2026-06-05T20:00:00.000Z",
+        }),
+      );
+    }) satisfies typeof globalThis.fetch;
+    const statusInput = {
+      clerkToken: clerkToken("user-1", "session-1"),
+      scopes: [RelayEnvironmentStatusScope],
+      environmentId: EnvironmentId.make("env-1"),
+    } as const;
+
+    return Effect.gen(function* () {
+      const relayClient = yield* ManagedRelay.ManagedRelayClient;
+      yield* relayClient.getEnvironmentStatus(statusInput);
+      expect(tokenExchangeCount).toBe(1);
+      // The first token is still valid for 20 s, inside the renewal window.
+      yield* relayClient.getEnvironmentStatus(statusInput);
+      expect(tokenExchangeCount).toBe(2);
+    }).pipe(Effect.provide(layerManagedRelayTest(fetchFn)));
+  });
+
   it.effect("reuses a persisted token across runtimes and Clerk session token rotation", () => {
     let tokenExchangeCount = 0;
     let persistedTokens: ReadonlyArray<ManagedRelay.ManagedRelayAccessTokenCacheEntry> = [];

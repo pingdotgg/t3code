@@ -23,6 +23,7 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as SqlError from "effect/sql/SqlError";
 import * as TestClock from "effect/testing/TestClock";
+import * as Tracer from "effect/Tracer";
 
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -518,3 +519,96 @@ it("includes the underlying cause when describing a failed effect", () => {
   });
   assert.equal(withoutCause.message, "Failed to execute provider-turn.start (effect:message).");
 });
+
+it.effect("times out a hung external side effect so its thread can retry or fail", () =>
+  Effect.gen(function* () {
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const effectId = "effect:worker-external-side-effect-timeout";
+    const workerId = "worker-external-side-effect-timeout";
+    const slowThreadId = ThreadId.make("thread:worker-external-side-effect-timeout");
+    yield* outbox.enqueue([
+      {
+        id: effectId,
+        commandId: CommandId.make("command:worker-external-side-effect-timeout"),
+        threadId: slowThreadId,
+        request: { type: "provider-session.apply-thread-title", title: "Slow title" },
+      },
+    ]);
+
+    const started = yield* Deferred.make<void>();
+    const layerExecutor = Layer.succeed(
+      EffectWorker.OrchestrationEffectExecutorV2,
+      EffectWorker.OrchestrationEffectExecutorV2.of({
+        execute: () => Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)),
+      }),
+    );
+    const layerWorker = EffectWorker.layerWithOptions({ workerId, maxAttempts: 1 }).pipe(
+      Layer.provide(Layer.merge(Layer.succeed(EffectOutbox.EffectOutboxV2, outbox), layerExecutor)),
+    );
+
+    const workerFiber = yield* EffectWorker.OrchestrationEffectWorkerV2.pipe(
+      Effect.flatMap((worker) => worker.runOnce()),
+      Effect.provide(layerWorker),
+      Effect.forkChild({ startImmediately: true }),
+    );
+    yield* Deferred.await(started);
+    yield* TestClock.adjust(Duration.seconds(30));
+    yield* Fiber.join(workerFiber);
+
+    const stored = Option.getOrThrow(yield* outbox.get(effectId));
+    assert.equal(stored.status, "failed");
+    assert.include(stored.lastError ?? "", "Timed out after 30s");
+  }).pipe(Effect.provide(Layer.fresh(layerPersistence))),
+);
+
+it.effect("annotates execution spans with the effect identity and type", () =>
+  Effect.gen(function* () {
+    const timestamp = DateTime.formatIso(yield* DateTime.now);
+    const layer = makeExecutorLayer({
+      decorateThreads: (threads) => threads,
+    });
+    const ended: Array<Tracer.NativeSpan> = [];
+    const tracer = Tracer.make({
+      span: (options) => {
+        const span = new Tracer.NativeSpan(options);
+        const end = span.end.bind(span);
+        span.end = (endTime, exit) => {
+          end(endTime, exit);
+          ended.push(span);
+        };
+        return span;
+      },
+    });
+    const rollback: EffectOutbox.OrchestrationEffectV2 = {
+      id: "effect:worker-span-attributes",
+      commandId: CommandId.make("command:worker-span-attributes"),
+      threadId,
+      request: {
+        type: "provider-thread.rollback",
+        providerThreadId,
+        checkpointId: rollbackCheckpointId,
+        scopeId: rollbackScopeId,
+      },
+      status: "running",
+      attemptCount: 1,
+      availableAt: timestamp,
+      leaseOwner: "test-worker",
+      createdAt: timestamp,
+      updatedAt: timestamp,
+      completedAt: null,
+      lastError: null,
+    };
+    yield* Effect.gen(function* () {
+      const executor = yield* EffectWorker.OrchestrationEffectExecutorV2;
+      yield* executor.execute(rollback, { willRetry: true });
+    }).pipe(Effect.withTracer(tracer), Effect.provide(layer));
+
+    const span = ended.find(
+      (candidate) => candidate.name === "OrchestrationEffectExecutorV2.execute",
+    );
+    assert.isDefined(span);
+    assert.equal(span?.attributes.get("orchestration_v2.effect_id"), rollback.id);
+    assert.equal(span?.attributes.get("orchestration_v2.effect_type"), "provider-thread.rollback");
+    assert.equal(span?.attributes.get("orchestration_v2.thread_id"), threadId);
+  }),
+);
