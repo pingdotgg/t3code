@@ -623,6 +623,7 @@ describe.skipIf(!pwshAvailable)("PowerShell setup completion", () => {
     { name: "a throw", command: "Write-Output started\r\nthrow 'boom'", exitCode: 1 },
     { name: "a syntax error", command: "if (", exitCode: 1 },
     { name: "a native exit code", command: "pwsh -NoProfile -Command 'exit 7'", exitCode: 7 },
+    { name: "an explicit exit", command: "Write-Output started\r\nexit 5", exitCode: 5 },
     {
       name: "a failed cmdlet after a native success",
       command: "pwsh -NoProfile -Command 'exit 0'\r\nGet-Item ./.t3-missing-path",
