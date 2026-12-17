@@ -310,6 +310,7 @@ it("preserves fractions in Word and PowerPoint attachments", async () => {
       `<eq:f>${properties}<eq:num>${numerator}</eq:num><eq:den>${denominator}</eq:den></eq:f>`;
     const power = (base: string, exponent: string) =>
       `<eq:sSup><eq:e>${base}</eq:e><eq:sup>${exponent}</eq:sup></eq:sSup>`;
+    const padding = `<eq:phant><eq:phantPr><eq:show eq:val="off"/></eq:phantPr><eq:e>${mathRun("−")}</eq:e></eq:phant>`;
     const series = (symbol: string, operand = mathRun("i")) =>
       `<eq:nary><eq:naryPr><eq:chr eq:val="${symbol}"/></eq:naryPr><eq:sub>${mathRun("i=1")}</eq:sub>` +
       `<eq:sup>${mathRun("4")}</eq:sup><eq:e>${operand}</eq:e></eq:nary>`;
@@ -334,6 +335,7 @@ it("preserves fractions in Word and PowerPoint attachments", async () => {
           `<w:p><eq:oMath>${mathRun("2")}<eq:rad><eq:radPr><eq:degHide/></eq:radPr><eq:deg>${mathRun("3")}</eq:deg><eq:e>${half}</eq:e></eq:rad></eq:oMath></w:p>` +
           `<w:p><eq:oMath>${power(mathRun("10"), mathRun("3"))}${mathRun(" vs 103")}</eq:oMath></w:p>` +
           `<w:p><eq:oMath><eq:sSub><eq:e>${mathRun("y")}</eq:e><eq:sub>${mathRun("t+1")}</eq:sub></eq:sSub>${mathRun("=")}<eq:sSub><eq:e>${mathRun("y")}</eq:e><eq:sub>${mathRun("t")}</eq:sub></eq:sSub>${mathRun("+1")}</eq:oMath></w:p>` +
+          `<w:p><eq:oMath>${mathRun("Signs: ")}${padding}${mathRun("42 vs ")}<eq:phant><eq:e>${mathRun("−")}</eq:e></eq:phant>${mathRun("42")}</eq:oMath></w:p>` +
           `<w:p><eq:oMath>${series("∏", boxed)}${mathRun(" vs ")}${series("∑")}${mathRun("+1")}</eq:oMath></w:p>` +
           `<w:p><eq:oMath>${matrix("1", "23")}</eq:oMath></w:p>` +
           `<w:p><eq:oMath>${mathRun("2")}<eq:d><eq:e>${mathRun("3+4")}</eq:e></eq:d>${mathRun(" vs 23+4")}</eq:oMath></w:p>` +
@@ -345,7 +347,7 @@ it("preserves fractions in Word and PowerPoint attachments", async () => {
     const docxExtracted = await extractDocumentText(docxPath, ".docx");
     expect(docxExtracted).toContain("Before \nItem\tQ1");
     expect(docxExtracted).toContain(
-      "Yield 1/2; scale by (a+b)/(2c)\nAdd 2 1/2 cups\n(1/2)/3; stack (n, k)\n1/x y vs 1/xy\n12\n2 sqrt(1/2)\n10^3 vs 103\ny_(t+1)=y_t+1\n∏_(i=1)^4 (i+1) vs ∑_(i=1)^4 i+1\n[[1, 23], [4, 5]]\n2(3+4) vs 23+4\nlog₂16 = 4; 10⁻³",
+      "Yield 1/2; scale by (a+b)/(2c)\nAdd 2 1/2 cups\n(1/2)/3; stack (n, k)\n1/x y vs 1/xy\n12\n2 sqrt(1/2)\n10^3 vs 103\ny_(t+1)=y_t+1\nSigns: 42 vs −42\n∏_(i=1)^4 (i+1) vs ∑_(i=1)^4 i+1\n[[1, 23], [4, 5]]\n2(3+4) vs 23+4\nlog₂16 = 4; 10⁻³",
     );
 
     const pptxPath = NodePath.join(folder, "math.pptx");
@@ -364,6 +366,7 @@ it("preserves fractions in Word and PowerPoint attachments", async () => {
           `<a:p><a:r><a:t>Scale by </a:t></a:r><eq:oMath>${compound}</eq:oMath></a:p>` +
           `<a:p><eq:oMath>${power(mathRun("2"), half)}${mathRun("x")}</eq:oMath></a:p>` +
           `<a:p><eq:oMath><eq:sSubSup><eq:e>${mathRun("x")}</eq:e><eq:sub>${mathRun("i")}</eq:sub><eq:sup>${mathRun("2")}</eq:sup></eq:sSubSup></eq:oMath></a:p>` +
+          `<a:p><eq:oMath><eq:sSubSup><eq:e>${mathRun("x")}</eq:e><eq:sub>${padding}</eq:sub><eq:sup>${mathRun("2")}</eq:sup></eq:sSubSup></eq:oMath></a:p>` +
           `<a:p><eq:oMath><eq:nary><eq:sub>${mathRun("0")}</eq:sub><eq:sup>${mathRun("1")}</eq:sup><eq:e>${mathRun("x")}</eq:e></eq:nary></eq:oMath></a:p>` +
           `<a:p><eq:oMath>${matrix("", "123")}</eq:oMath></a:p>` +
           '<a:p><eq:oMath><eq:d><eq:dPr><eq:begChr eq:val="["/><eq:sepChr eq:val=","/><eq:endChr eq:val=")"/></eq:dPr>' +
@@ -378,7 +381,7 @@ it("preserves fractions in Word and PowerPoint attachments", async () => {
     );
     const pptxExtracted = await extractDocumentText(pptxPath, ".pptx");
     expect(pptxExtracted).toContain(
-      "10⁶ vs 106 requests\n10⁻³ vs 10−3\n10₂ vs 102\nScale by (a+b)/(2c)\n2^(1/2) x\nx_i^2\n∫_0^1 x\n[[, 123], [4, 5]]\n[0,1)\nroot[3](125)\n1/𝑥 𝑦 vs 1/𝑥𝑦\nWeekly deliveries rose from 22 to 31",
+      "10⁶ vs 106 requests\n10⁻³ vs 10−3\n10₂ vs 102\nScale by (a+b)/(2c)\n2^(1/2) x\nx_i^2\nx^2\n∫_0^1 x\n[[, 123], [4, 5]]\n[0,1)\nroot[3](125)\n1/𝑥 𝑦 vs 1/𝑥𝑦\nWeekly deliveries rose from 22 to 31",
     );
     for (const absent of ["Hidden numbers", "Only decoration", "UnnamedImage.png"]) {
       expect(pptxExtracted).not.toContain(absent);
