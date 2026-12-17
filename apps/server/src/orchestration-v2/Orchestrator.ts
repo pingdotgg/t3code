@@ -4086,9 +4086,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
     const unread = turnItems.filter(isUnreadSteer);
     if (unread.length === 0) return;
+    const messageIds = unread.flatMap((item) =>
+      item.type === "user_message" ? [item.messageId] : [],
+    );
     const projection = yield* projectionStore.getThreadRecords(threadId, ["runs", "messages"], {
-      messageIds: unread.flatMap((item) => (item.type === "user_message" ? [item.messageId] : [])),
+      messageIds,
     });
+    const firstSteers = yield* effectOutbox.firstSteers(threadId, messageIds);
     const placed = [];
     for (const item of unread) {
       const run = projection.runs.find((candidate) => candidate.id === item.runId);
@@ -4153,9 +4157,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       // The message's first steer effect recorded which runs were queued before it was sent; a
       // queued message that was promoted also stays behind only the runs queued before its own.
-      const firstSteer = Option.getOrUndefined(
-        yield* effectOutbox.firstSteer(threadId, message.id),
-      )?.request;
+      const firstSteer = firstSteers.get(message.id)?.request;
       const steer = firstSteer?.type === "provider-turn.steer" ? firstSteer : undefined;
       const afterRunOrdinal = Math.max(
         0,
