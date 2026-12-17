@@ -139,9 +139,16 @@ export const undoStoppedRemoval = Effect.fn("WorktreeRemoval.undoStoppedRemoval"
  * or plus a UUID for what it renames in one piece on a full disk.
  */
 export const REMOVAL_ASIDE_NAME =
-  /^.+\.removing-(?:[A-Za-z0-9]{6}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/;
+  /^(.+)\.removing-(?:[A-Za-z0-9]{6}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/;
 /** Under the state folder: one record per aside whose files all moved and that is not yet deleted. */
 export const REMOVAL_RECORDS_FOLDER = "worktree-removals";
+
+const activeRemovals = new Map<string, number>();
+
+export const isRemovalActiveForAside = (asidePath: string, path: Path.Path) => {
+  const match = REMOVAL_ASIDE_NAME.exec(path.resolve(asidePath));
+  return match !== null && activeRemovals.has(match[1]!);
+};
 
 /**
  * Removing a worktree with `node_modules` in the server process would stall its other file I/O
@@ -184,14 +191,33 @@ const runRemovalWorker = Effect.fn("WorktreeRemoval.runRemovalWorker")(function*
     : stderr.trim().slice(-STDERR_TAIL_CHARS) || `exited with code ${exitCode}`;
 }, Effect.scoped);
 
-const removeFolder = (worktreePath: string, mark: string, removalRecords: string) =>
-  runRemovalWorker([
-    "__remove-worktree-contents",
-    worktreePath,
-    mark,
-    String(process.pid),
-    removalRecords,
-  ]);
+const removeFolder = Effect.fn("WorktreeRemoval.removeFolder")(function* (
+  worktreePath: string,
+  mark: string,
+  removalRecords: string,
+) {
+  const path = yield* Path.Path;
+  const key = path.resolve(worktreePath);
+  return yield* Effect.acquireUseRelease(
+    Effect.sync(() => {
+      activeRemovals.set(key, (activeRemovals.get(key) ?? 0) + 1);
+    }),
+    () =>
+      runRemovalWorker([
+        "__remove-worktree-contents",
+        worktreePath,
+        mark,
+        String(process.pid),
+        removalRecords,
+      ]),
+    () =>
+      Effect.sync(() => {
+        const next = (activeRemovals.get(key) ?? 1) - 1;
+        if (next <= 0) activeRemovals.delete(key);
+        else activeRemovals.set(key, next);
+      }),
+  );
+});
 
 /** Deletes a `.removing-*` folder a removal left behind; returns why it could not. */
 export const removeLeftoverFolder = (folder: string) =>
