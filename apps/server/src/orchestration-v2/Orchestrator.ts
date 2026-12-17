@@ -3475,12 +3475,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         return;
       }
+      const pickedAt = yield* DateTime.now;
       let storedQueuedRun =
         options?.queuedRunId === undefined
-          ? nextRunPastUsageLimit(projection, yield* DateTime.now)
+          ? nextRunPastUsageLimit(projection, pickedAt)
           : projection.runs.find(
               (run) => run.id === options.queuedRunId && run.status === "queued",
             );
+      yield* Ref.set(picked, storedQueuedRun?.id);
       while (
         storedQueuedRun !== undefined &&
         isStalePullRequestWatchWake(projection, storedQueuedRun)
@@ -3494,7 +3496,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ),
         );
         projection = yield* readCommandProjection(threadId, recentRuns);
-        storedQueuedRun = nextRunPastUsageLimit(projection, yield* DateTime.now);
+        storedQueuedRun = nextRunPastUsageLimit(projection, pickedAt);
+        yield* Ref.set(picked, storedQueuedRun?.id);
       }
       // A wake that outlived some of its pull requests tells only the current ones.
       const currentWake =
@@ -3521,7 +3524,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (storedQueuedRun === undefined) {
         return;
       }
-      yield* Ref.set(picked, storedQueuedRun.id);
       const queuedMessage = projection.messages.find(
         (candidate) => candidate.id === storedQueuedRun.userMessageId,
       );
@@ -3592,7 +3594,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 );
               });
         // Messages passed over for a usage limit keep waiting for its reset, not for Resume.
-        const now = yield* DateTime.now;
         const order = queuedRunsInDeliveryOrder(projection);
         const passed = worktreeMissing
           ? []
@@ -3605,7 +3606,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 usageLimitHoldsQueue(
                   projection,
                   queuedRunModelSelection(projection, run).instanceId,
-                  now,
+                  pickedAt,
                 ),
               );
         yield* holdQueuedRuns(
