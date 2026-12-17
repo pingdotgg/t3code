@@ -1,3 +1,4 @@
+import { normalizeHost } from "@t3tools/source-control-core/server/pullRequestUtils";
 import * as Clock from "effect/Clock";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
@@ -7,6 +8,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { PositiveInt, type PullRequestChecks } from "@t3tools/contracts";
 
+import * as GitHubAppAccess from "./GitHubAppAccess.ts";
 import * as GitHubRest from "./GitHubRest.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import type { GitHubPullRequestDetail } from "./gitHubPullRequestJson.ts";
@@ -56,6 +58,7 @@ const UNSUPPORTED_STATUSES = new Set([404, 405, 501]);
 
 export const makeChecksRevalidator = Effect.gen(function* () {
   const api = yield* GitHubRest.GitHubRest;
+  const appAccess = yield* GitHubAppAccess.GitHubAppAccess;
   const entries = yield* Cache.makeWith(
     (_key: string) =>
       Effect.sync(() => ({
@@ -78,9 +81,33 @@ export const makeChecksRevalidator = Effect.gen(function* () {
     >,
   ) =>
     Effect.gen(function* () {
-      const credential = yield* GitHubRequestPolicy.PinnedGitHubCredential;
+      const host = normalizeHost(input.host);
+      const existingPin = yield* GitHubRequestPolicy.PinnedGitHubCredential;
+      const syntheticPin =
+        existingPin === null
+          ? Option.getOrNull(
+              Option.map(
+                // A pinned credential is never handed on, so pick one that reaches this repository.
+                yield* Effect.option(appAccess.credentialFor(host, input.repository)),
+                (held) => ({
+                  host,
+                  token: held.token,
+                  credentialFingerprint: held.fingerprint,
+                  ...(held.source === undefined ? {} : { source: held.source }),
+                  ...(held.account === undefined ? {} : { account: held.account }),
+                }),
+              ),
+            )
+          : null;
+      const credential = existingPin ?? syntheticPin;
       if (credential === null) return yield* read;
-      const key = `${credential.credentialFingerprint}\0${input.host}\0${input.repository}\0${input.number}`;
+      const withPin = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+        syntheticPin === null
+          ? effect
+          : effect.pipe(
+              Effect.provideService(GitHubRequestPolicy.PinnedGitHubCredential, syntheticPin),
+            );
+      const key = `${credential.credentialFingerprint}\0${host}\0${input.repository.toLowerCase()}\0${input.number}`;
       const entry = yield* Cache.get(entries, key);
       return yield* entry.gate.withPermit(
         Effect.gen(function* () {
@@ -95,28 +122,29 @@ export const makeChecksRevalidator = Effect.gen(function* () {
             endpoint: string,
             head = false,
           ) {
-            const previous = entry.validators.get(endpoint);
-            const response = yield* api
-              .rest({
+            const validatorKey = endpoint.toLowerCase();
+            const previous = entry.validators.get(validatorKey);
+            const response = yield* withPin(
+              api.rest({
                 host: input.host,
                 operation: "revalidateChecks",
                 path: endpoint,
                 ...(previous?.etag ? { ifNoneMatch: previous.etag } : {}),
-              })
-              .pipe(
-                Effect.catchTags({
-                  GitHubApiNotFoundError: () =>
-                    Effect.sync(() => {
-                      entry.supported = false;
-                      return null;
-                    }),
-                  GitHubApiResponseError: (error) =>
-                    Effect.sync(() => {
-                      entry.supported &&= !UNSUPPORTED_STATUSES.has(error.status);
-                      return null;
-                    }),
-                }),
-              );
+              }),
+            ).pipe(
+              Effect.catchTags({
+                GitHubApiNotFoundError: () =>
+                  Effect.sync(() => {
+                    entry.supported = false;
+                    return null;
+                  }),
+                GitHubApiResponseError: (error) =>
+                  Effect.sync(() => {
+                    entry.supported &&= !UNSUPPORTED_STATUSES.has(error.status);
+                    return null;
+                  }),
+              }),
+            );
             if (response === null) {
               entry.value = null;
               return null;
@@ -138,7 +166,7 @@ export const makeChecksRevalidator = Effect.gen(function* () {
               next: /rel="next"/.test(response.headers["link"] ?? ""),
               body: response.body,
             };
-            entry.validators.set(endpoint, validator);
+            entry.validators.set(validatorKey, validator);
             return validator.next;
           });
           const root = `repos/${input.repository}`;
@@ -162,7 +190,7 @@ export const makeChecksRevalidator = Effect.gen(function* () {
                 const paged = `${endpoint}${endpoint.includes("?") ? "&" : "?"}per_page=100&page=${page}`;
                 const next = yield* get(paged);
                 if (next === null) return yield* new ChecksUnavailable();
-                if (endpoint === runsEndpoint) runPages.push(paged);
+                if (endpoint === runsEndpoint) runPages.push(paged.toLowerCase());
                 if (!next) return;
               }
             }),
@@ -185,7 +213,7 @@ export const makeChecksRevalidator = Effect.gen(function* () {
                 ),
               }
             : null;
-          const fresh = yield* read.pipe(Effect.provideService(KnownWorkflowRuns, known));
+          const fresh = yield* withPin(read.pipe(Effect.provideService(KnownWorkflowRuns, known)));
           const value = {
             state: fresh.state,
             checks: fresh.checks,

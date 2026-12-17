@@ -770,6 +770,170 @@ it.effect(
     }),
 );
 
+it.effect(
+  "uses repository app coverage when pinning unpinned conditional checks revalidation",
+  () =>
+    Effect.gen(function* () {
+      const sha = "b".repeat(40);
+      const requests: Array<{
+        readonly path: string;
+        readonly authorization: string | undefined;
+        readonly ifNoneMatch: string | undefined;
+      }> = [];
+      const credentials = Layer.succeed(
+        GitHubCredentials.GitHubCredentials,
+        GitHubCredentials.GitHubCredentials.of({
+          get: (host) =>
+            Effect.succeed({
+              host,
+              token: Redacted.make("gh-personal-token"),
+              source: "gh" as const,
+              fingerprint: `${host}:gh-personal-token`,
+            }),
+          saved: () => Effect.succeedNone,
+          fingerprint: (host, token) => Effect.succeed(`${host}:${token}`),
+          invalidate: () => Effect.void,
+        }),
+      );
+      const appSignedIn = Layer.mock(GitHubAppSignIn.GitHubAppSignIn)({
+        enabled: true,
+        token: () => Effect.succeedSome("ghu-app-token"),
+        invalidate: () => Effect.void,
+      });
+      const http = Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make((request) =>
+          Effect.sync(() => {
+            const url = new URL(request.url);
+            const path = url.pathname + url.search;
+            const ifNoneMatch = request.headers["if-none-match"];
+            requests.push({
+              path,
+              authorization: request.headers["authorization"],
+              ifNoneMatch,
+            });
+            if (url.pathname === "/user/installations") {
+              return HttpClientResponse.fromWeb(
+                request,
+                new Response(
+                  encodeJson({
+                    installations: [
+                      {
+                        id: 1,
+                        repository_selection: "all",
+                        account: { login: "pingdotgg" },
+                      },
+                    ],
+                  }),
+                  { status: 200, headers: { "content-type": "application/json" } },
+                ),
+              );
+            }
+            if (ifNoneMatch) {
+              return HttpClientResponse.fromWeb(request, new Response(null, { status: 304 }));
+            }
+            const body = url.pathname.endsWith("/pulls/7")
+              ? { head: { sha, repo: { id: 1 } }, base: { repo: { id: 1 } } }
+              : url.pathname.endsWith("/actions/runs")
+                ? workflowRuns([10])
+                : {};
+            return HttpClientResponse.fromWeb(
+              request,
+              new Response(encodeJson(body), {
+                status: 200,
+                headers: { "content-type": "application/json", etag: 'W/"checks-v1"' },
+              }),
+            );
+          }),
+        ),
+      );
+      const revalidate = yield* makeChecksRevalidator.pipe(
+        Effect.provide(
+          GitHubAppAccess.layer.pipe(
+            Layer.provideMerge(GitHubRest.layer),
+            Layer.provideMerge(Layer.mergeAll(credentials, http, appSignedIn)),
+            Layer.provideMerge(GitHubQuota.layer),
+            Layer.provideMerge(SourceControlRateLimit.layer),
+            Layer.merge(TestSourceControlHost.layer()),
+            Layer.provideMerge(NodeServices.layer),
+          ),
+        ),
+      );
+      let uncoveredReads = 0;
+      let coveredReads = 0;
+      const observedReadSources: Array<string | undefined> = [];
+      const readFor = (onRead: () => void) =>
+        Effect.gen(function* () {
+          onRead();
+          const pin = yield* GitHubRequestPolicy.PinnedGitHubCredential;
+          const known = yield* KnownWorkflowRuns;
+          observedReadSources.push(pin?.source);
+          expect(known?.headSha).toBe(sha);
+          return {
+            state: "open" as const,
+            checks: [],
+            headSha: sha,
+            workflowApprovalsRequired: known?.runs.length ?? 0,
+          };
+        });
+
+      const uncoveredInput = { ...pullRequestInput, repository: "acme/web" };
+      yield* revalidate(
+        uncoveredInput,
+        readFor(() => {
+          uncoveredReads++;
+        }),
+      );
+      yield* revalidate(
+        uncoveredInput,
+        readFor(() => {
+          uncoveredReads++;
+        }),
+      );
+
+      const coveredInput = { ...pullRequestInput, repository: "pingdotgg/t3code" };
+      yield* revalidate(
+        coveredInput,
+        readFor(() => {
+          coveredReads++;
+        }),
+      );
+      yield* revalidate(
+        coveredInput,
+        readFor(() => {
+          coveredReads++;
+        }),
+      );
+
+      expect(uncoveredReads).toBe(1);
+      expect(coveredReads).toBe(1);
+      expect(observedReadSources).toEqual(["gh", "app"]);
+      const uncoveredRequests = requests.filter((req) => req.path.startsWith("/repos/acme/web/"));
+      expect(uncoveredRequests).toHaveLength(8);
+      expect(
+        uncoveredRequests.every((req) => req.authorization === "Bearer gh-personal-token"),
+      ).toBe(true);
+      expect(
+        uncoveredRequests
+          .filter((req) => req.path === "/repos/acme/web/pulls/7")
+          .map((req) => req.ifNoneMatch),
+      ).toEqual([undefined, 'W/"checks-v1"']);
+
+      const coveredRequests = requests.filter((req) =>
+        req.path.startsWith("/repos/pingdotgg/t3code/"),
+      );
+      expect(coveredRequests).toHaveLength(8);
+      expect(coveredRequests.every((req) => req.authorization === "Bearer ghu-app-token")).toBe(
+        true,
+      );
+      expect(
+        coveredRequests
+          .filter((req) => req.path === "/repos/pingdotgg/t3code/pulls/7")
+          .map((req) => req.ifNoneMatch),
+      ).toEqual([undefined, 'W/"checks-v1"']);
+    }),
+);
+
 layer("GitHubPullRequestApi.layer", (it) => {
   it.effect("tails Actions job logs and re-runs a run's failed jobs together", () =>
     Effect.gen(function* () {
@@ -2512,6 +2676,139 @@ layer("GitHubPullRequestApi.layer", (it) => {
         credentialFingerprint: "same-repository-cache",
       }),
     ),
+  );
+
+  it.effect(
+    "activates conditional revalidation from api.credential when unpinned and isolates cache by fingerprint",
+    () =>
+      Effect.gen(function* () {
+        const sha = "a".repeat(40);
+        let activeAccount = "alice";
+        let activeToken = "token-a";
+        let activeFingerprint = "github.com:token-a";
+        let reads = 0;
+        const observedRestPins: Array<string | null> = [];
+        const observedReadPins: Array<string | null> = [];
+
+        mockedCredential.mockImplementation(() =>
+          Effect.succeed({
+            token: Redacted.make(activeToken),
+            fingerprint: activeFingerprint,
+            source: "gh" as const,
+            account: activeAccount,
+          }),
+        );
+        mockedExecute.mockImplementation((call) =>
+          Effect.gen(function* () {
+            if (call.kind !== "rest") return yield* Effect.die("Expected REST");
+            const pin = yield* GitHubRequestPolicy.PinnedGitHubCredential;
+            observedRestPins.push(pin?.credentialFingerprint ?? null);
+            expect(pin).toMatchObject({
+              host: "github.com",
+              credentialFingerprint: activeFingerprint,
+              source: "gh",
+              account: activeAccount,
+            });
+            if (call.ifNoneMatch) return output("", false, false, {}, 304);
+            const body = call.path.endsWith("/pulls/7")
+              ? { head: { sha, repo: { id: 1 } }, base: { repo: { id: 1 } } }
+              : call.path.includes("actions/runs?")
+                ? workflowRuns([10])
+                : {};
+            return output(encodeJson(body), false, false, { etag: activeFingerprint });
+          }),
+        );
+
+        const revalidate = yield* makeChecksRevalidator;
+        const read = Effect.gen(function* () {
+          reads++;
+          const pin = yield* GitHubRequestPolicy.PinnedGitHubCredential;
+          const known = yield* KnownWorkflowRuns;
+          observedReadPins.push(pin?.credentialFingerprint ?? null);
+          expect(pin).toMatchObject({
+            host: "github.com",
+            credentialFingerprint: activeFingerprint,
+            source: "gh",
+            account: activeAccount,
+          });
+          expect(known).toMatchObject({
+            headSha: sha,
+            runs: [expect.objectContaining({ id: 10 })],
+          });
+          return {
+            state: "open" as const,
+            checks: [],
+            headSha: sha,
+            workflowApprovalsRequired: known?.runs.length ?? 0,
+          };
+        });
+
+        yield* revalidate(
+          { ...pullRequestInput, host: "GitHub.com", repository: "Acme/Web" },
+          read,
+        );
+        yield* revalidate(pullRequestInput, read);
+        expect(reads).toBe(1);
+        expect(observedReadPins).toEqual(["github.com:token-a"]);
+        expect(observedRestPins).toHaveLength(8);
+        expect(restCallsTo("pulls/7").map((call) => call.ifNoneMatch)).toEqual([
+          undefined,
+          "github.com:token-a",
+        ]);
+
+        activeAccount = "bob";
+        activeToken = "token-b";
+        activeFingerprint = "github.com:token-b";
+        yield* revalidate(pullRequestInput, read);
+        expect(reads).toBe(2);
+        expect(observedReadPins).toEqual(["github.com:token-a", "github.com:token-b"]);
+        expect(restCallsTo("pulls/7").at(-1)?.ifNoneMatch).toBeUndefined();
+      }),
+  );
+
+  it.effect("leaves PinnedGitHubCredential unset on fallback read when pulls/{n} returns 404", () =>
+    Effect.gen(function* () {
+      let reads = 0;
+      const observedRestPins: Array<string | null> = [];
+      const observedReadPins: Array<string | null> = [];
+
+      mockedCredential.mockReturnValue(
+        Effect.succeed({
+          token: Redacted.make("app-token"),
+          fingerprint: "github.com:app-token",
+          source: "app" as const,
+        }),
+      );
+      mockedExecute.mockImplementation((call) =>
+        Effect.gen(function* () {
+          if (call.kind !== "rest") return yield* Effect.die("Expected REST");
+          const pin = yield* GitHubRequestPolicy.PinnedGitHubCredential;
+          observedRestPins.push(pin?.credentialFingerprint ?? null);
+          return yield* new GitHubRequestPolicy.GitHubApiNotFoundError({
+            host: "github.com",
+            operation: "revalidateChecks",
+          });
+        }),
+      );
+
+      const revalidate = yield* makeChecksRevalidator;
+      const read = Effect.gen(function* () {
+        reads++;
+        const pin = yield* GitHubRequestPolicy.PinnedGitHubCredential;
+        observedReadPins.push(pin?.credentialFingerprint ?? null);
+        return {
+          state: "open" as const,
+          checks: [],
+          headSha: "a".repeat(40),
+        };
+      });
+
+      yield* revalidate(pullRequestInput, read);
+      yield* revalidate(pullRequestInput, read);
+      expect(reads).toBe(2);
+      expect(observedRestPins).toEqual(["github.com:app-token"]);
+      expect(observedReadPins).toEqual([null, null]);
+    }),
   );
 
   it.effect("skips head lookups when neither REST nor known runs need approval for this PR", () =>
