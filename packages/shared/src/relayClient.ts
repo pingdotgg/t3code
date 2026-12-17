@@ -256,9 +256,7 @@ export function classifyRelayClientTransportWarning(
   line: string,
 ): RelayClientTransportWarningKind | null {
   if (/\bTLS handshake with edge error:\s*EOF\b/iu.test(line)) return "tls-handshake-eof";
-  if (
-    /\btimeout: (?:no recent network activity|handshake did not complete in time)\b/u.test(line)
-  ) {
+  if (/\btimeout: no recent network activity\b/u.test(line)) {
     return "quic-timeout";
   }
   if (
@@ -386,6 +384,22 @@ export class RelayClientTransportWarningTracker {
       recommendation,
       backoffMs,
     };
+  }
+
+  flushPending(): ReadonlyArray<{
+    readonly kind: RelayClientTransportWarningKind;
+    readonly occurrences: number;
+  }> {
+    const flushed: Array<{
+      readonly kind: RelayClientTransportWarningKind;
+      readonly occurrences: number;
+    }> = [];
+    for (const [kind, warning] of this.warnings) {
+      if (warning.pending === 0) continue;
+      flushed.push({ kind, occurrences: warning.pending });
+      warning.pending = 0;
+    }
+    return flushed;
   }
 }
 

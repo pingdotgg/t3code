@@ -754,21 +754,35 @@ export const make = Effect.gen(function* () {
   // memory and emits a multi-hour span on exit.
   const observeConnectorOutput = Effect.fnUntraced(function* (connector: ActiveConnector) {
     let rejectedRegistrations = 0;
-    const transportWarnings = new Map<
-      "QUIC timeouts" | "edge disconnects",
-      { at: number; repeated: number }
-    >();
-    const flushWarnings = (kind: string, warning: { repeated: number }) => {
-      if (warning.repeated === 0) return Effect.void;
-      const occurrences = warning.repeated;
-      warning.repeated = 0;
-      return Effect.logWarning(`Relay client repeated ${kind}`, {
-        pid: Number(connector.child.pid),
-        tunnelId: connector.config.tunnelId,
-        tunnelName: connector.config.tunnelName,
-        occurrences,
-      });
+    const warningTracker = new RelayClient.RelayClientTransportWarningTracker({
+      aggregateIntervalMs: TRANSPORT_WARNING_INTERVAL_MS,
+    });
+    const warningKindLabel = (kind: RelayClient.RelayClientTransportWarningKind): string => {
+      switch (kind) {
+        case "quic-timeout":
+          return "QUIC timeouts";
+        case "edge-disconnect":
+          return "edge disconnects";
+        case "tls-handshake-eof":
+          return "TLS handshake EOFs";
+      }
     };
+    const logAggregatedWarning = (input: {
+      readonly kind: RelayClient.RelayClientTransportWarningKind;
+      readonly occurrences: number;
+      readonly recommendation?: string | null;
+      readonly backoffMs?: number | null;
+    }) =>
+      input.occurrences === 0
+        ? Effect.void
+        : Effect.logWarning(`Relay client repeated ${warningKindLabel(input.kind)}`, {
+            pid: Number(connector.child.pid),
+            tunnelId: connector.config.tunnelId,
+            tunnelName: connector.config.tunnelName,
+            occurrences: input.occurrences,
+            ...(input.backoffMs != null ? { backoffMs: input.backoffMs } : {}),
+            ...(input.recommendation != null ? { recommendation: input.recommendation } : {}),
+          });
     let quicOutages: ReadonlyArray<{
       readonly start: number;
       readonly indexes: ReadonlySet<string>;
@@ -876,37 +890,12 @@ export const make = Effect.gen(function* () {
             return Effect.logInfo("Relay client tunnel connection unregistered", attributes);
           case "warning":
             return Effect.gen(function* () {
-              // Every timeout still counts toward transport recovery, including suppressed logs.
+              // Every timeout/rejection still counts toward transport recovery, including suppressed logs.
               if (isQuicTimeoutOutput(line)) {
                 yield* noteQuicStall(line);
               }
-              const repeatedKind = /\btimeout: no recent network activity\b/u.test(line)
-                ? "QUIC timeouts"
-                : /\berror="connection with edge closed"/u.test(line)
-                  ? "edge disconnects"
-                  : undefined;
-              if (repeatedKind !== undefined) {
-                const now = Number(yield* Clock.monotonicTimeNanos) / 1_000_000;
-                const warning = transportWarnings.get(repeatedKind);
-                if (warning === undefined) {
-                  // The first line still warns; later ones are only counted until the interval.
-                  transportWarnings.set(repeatedKind, { at: now, repeated: 0 });
-                } else {
-                  warning.repeated++;
-                  if (now - warning.at >= TRANSPORT_WARNING_INTERVAL_MS) {
-                    warning.at = now;
-                    yield* flushWarnings(repeatedKind, warning);
-                  }
-                  // The aggregated warning replaces the per-line one; logging both would spam.
-                  return;
-                }
-              }
               if (isQuicRegistrationTimeoutOutput(line)) {
-                return yield* noteQuicStartupFailure(connector).pipe(
-                  Effect.andThen(
-                    Effect.logWarning("Relay client reported a transport warning", attributes),
-                  ),
-                );
+                yield* noteQuicStartupFailure(connector);
               }
               if (isRejectedRelayClientTunnelOutput(line)) {
                 rejectedRegistrations += 1;
@@ -919,6 +908,17 @@ export const make = Effect.gen(function* () {
                     Effect.andThen(Queue.offer(recoveryRequests, connector.config)),
                     Effect.asVoid,
                   );
+                }
+              }
+              const now = Number(yield* Clock.monotonicTimeNanos) / 1_000_000;
+              const trackedWarning = warningTracker.record(line, now);
+              if (trackedWarning !== null) {
+                if (trackedWarning.action === "suppress") {
+                  return;
+                }
+                if (trackedWarning.action === "aggregate") {
+                  yield* logAggregatedWarning(trackedWarning);
+                  return;
                 }
               }
               return yield* Effect.logWarning(
@@ -945,9 +945,15 @@ export const make = Effect.gen(function* () {
         }),
       ),
       Effect.ensuring(
-        Effect.forEach(transportWarnings, ([kind, warning]) => flushWarnings(kind, warning), {
-          discard: true,
-        }),
+        Effect.suspend(() =>
+          Effect.forEach(
+            warningTracker.flushPending(),
+            (pending) => logAggregatedWarning(pending),
+            {
+              discard: true,
+            },
+          ),
+        ),
       ),
     );
   });
