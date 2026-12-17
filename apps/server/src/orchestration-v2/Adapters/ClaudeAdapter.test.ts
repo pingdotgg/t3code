@@ -2962,6 +2962,51 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
     );
   });
 
+  it("accepts a finished copy whose own /compact enqueue Claude wrote without content", () => {
+    const rows = [
+      { type: "user", uuid: "c1", parentUuid: null, forkedFrom: { messageUuid: "s1" } },
+      { type: "queue-operation", operation: "enqueue" },
+      { type: "queue-operation", operation: "dequeue" },
+      { type: "custom-title", customTitle: CLAUDE_COMPACTION_TITLE },
+      {
+        type: "system",
+        subtype: "compact_boundary",
+        uuid: "b1",
+        parentUuid: null,
+        logicalParentUuid: "c1",
+        isSidechain: false,
+      },
+      {
+        type: "user",
+        uuid: "u1",
+        parentUuid: "b1",
+        isSidechain: false,
+        isCompactSummary: true,
+        message: { role: "user", content: "Summary." },
+      },
+      {
+        type: "user",
+        uuid: "u2",
+        parentUuid: "u1",
+        isSidechain: false,
+        isMeta: true,
+        message: { role: "user", content: "<local-command-caveat>Caveat.</local-command-caveat>" },
+      },
+      {
+        type: "user",
+        uuid: "u3",
+        parentUuid: "u2",
+        isSidechain: false,
+        message: {
+          role: "user",
+          content: "<command-name>/compact</command-name>\n<command-args></command-args>",
+        },
+      },
+    ];
+    const copy = rows.map((row) => encodeJsonString(row)).join("\n");
+    assert.isTrue(isUnusedClaudeCompaction(copy));
+  });
+
   it("cuts compaction only where every tool call has its result and copies a self-contained tail", () => {
     const sessionId = "44444444-4444-4444-8444-444444444444";
     const copySessionId = "55555555-5555-4555-8555-555555555555";
