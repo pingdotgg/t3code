@@ -226,7 +226,8 @@ export function deriveThreadQueueWorkflowState(
     const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
     const movesFirst =
       (message !== undefined && isQueuedCommand(message)) ||
-      (activeRun !== null && run.needsOwnTurnWhileRunId === activeRun.id);
+      (run.needsOwnTurnOnProviderThreadId !== undefined &&
+        run.needsOwnTurnOnProviderThreadId === activeRun?.providerThreadId);
     return {
       run,
       // A queued guest message shows the guest's words; the agent still gets the attributed text.

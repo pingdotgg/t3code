@@ -949,8 +949,8 @@ export const OrchestrationV2Run = Schema.Struct({
   queueHeld: Schema.optional(Schema.Boolean),
   /** The sender asked for a separate turn; it holds back later auto sends only once it has waited a while. */
   explicitQueue: Schema.optional(Schema.Literal(true)),
-  /** While this run is live it would decline this queued message as a steer (a skill, say). */
-  needsOwnTurnWhileRunId: Schema.optional(RunId),
+  /** A live turn on this provider thread declines this queued message as a steer (a skill, say). */
+  needsOwnTurnOnProviderThreadId: Schema.optional(ProviderThreadId),
   steerWhenReadyRunId: Schema.optional(RunId),
   requestedAt: Schema.DateTimeUtc,
   startedAt: Schema.NullOr(Schema.DateTimeUtc),

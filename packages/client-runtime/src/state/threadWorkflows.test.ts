@@ -239,28 +239,28 @@ describe("thread workflows", () => {
   });
 
   it.each([
-    ["the live run", "active", [true, true]],
-    ["a finished run", "previous", [false, false]],
-  ] as const)("keeps a skill first in line only while %s declines it", (_, runId, movesFirst) => {
+    ["a later turn on the same provider thread", "claude-thread", [true, true]],
+    ["a turn on another provider thread", "codex-thread", [false, false]],
+  ] as const)("keeps a declined skill first in line during %s", (_, activeThread, movesFirst) => {
     const state = deriveThreadQueueWorkflowState({
       thread: { id: "thread", activeProviderThreadId: null },
       turnItems: [],
       runs: [
-        { id: "previous", status: "completed", ordinal: 1 },
-        { id: "active", status: "running", ordinal: 2 },
+        { id: "previous", status: "completed", ordinal: 1, providerThreadId: "claude-thread" },
+        { id: "active", status: "running", ordinal: 2, providerThreadId: activeThread },
         {
           id: "skill",
           status: "queued",
           userMessageId: "a",
           ordinal: 3,
-          needsOwnTurnWhileRunId: runId,
+          needsOwnTurnOnProviderThreadId: "claude-thread",
         },
         {
           id: "later",
           status: "queued",
           userMessageId: "b",
           ordinal: 4,
-          needsOwnTurnWhileRunId: runId,
+          needsOwnTurnOnProviderThreadId: "claude-thread",
         },
       ],
       messages: [

@@ -6962,8 +6962,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
   });
 
-  // Recorded on the queued run so clients hide Send now while that run would refuse the steer.
-  const ownTurnWhileRunId = Effect.fn("Orchestrator.ownTurnWhileRunId")(function* (
+  // Recorded on the queued run so clients hide Send now while that provider thread refuses the steer.
+  const ownTurnProviderThreadId = Effect.fn("Orchestrator.ownTurnProviderThreadId")(function* (
     runs: ReadonlyArray<OrchestrationV2Run>,
     message: Pick<OrchestrationV2ConversationMessage, "text" | "attachments">,
   ) {
@@ -6971,7 +6971,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return live !== undefined &&
       !isSlashCommand(message) &&
       (yield* providerNeedsOwnTurn(live, message.text))
-      ? live.id
+      ? (live.providerThreadId ?? undefined)
       : undefined;
   });
 
@@ -9414,8 +9414,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         activeAttemptId: attemptId,
         status: "queued",
         ...(command.explicitQueue === true ? { explicitQueue: true as const } : {}),
-        ...(yield* ownTurnWhileRunId(projection.runs, command).pipe(
-          Effect.map((runId) => (runId === undefined ? {} : { needsOwnTurnWhileRunId: runId })),
+        ...(yield* ownTurnProviderThreadId(projection.runs, command).pipe(
+          Effect.map((id) => (id === undefined ? {} : { needsOwnTurnOnProviderThreadId: id })),
         )),
         ...(steerWhenReadyRunId === undefined ? {} : { steerWhenReadyRunId }),
         // A restart cancels its run; nobody knows whether the provider read the steer, so a person decides.
@@ -14323,21 +14323,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
-    const needsOwnTurnWhileRunId = yield* ownTurnWhileRunId(projection.runs, {
+    const needsOwnTurnOnProviderThreadId = yield* ownTurnProviderThreadId(projection.runs, {
       text: command.text,
       attachments: command.attachments ?? queuedMessage.attachments,
     });
-    const { needsOwnTurnWhileRunId: _previousFlag, ...unflaggedRun } = queuedRun;
+    const { needsOwnTurnOnProviderThreadId: _previousFlag, ...unflaggedRun } = queuedRun;
     let updatedRun =
       command.modelSelection === undefined &&
-      needsOwnTurnWhileRunId === queuedRun.needsOwnTurnWhileRunId
+      needsOwnTurnOnProviderThreadId === queuedRun.needsOwnTurnOnProviderThreadId
         ? queuedRun
         : {
             ...unflaggedRun,
             ...(command.modelSelection === undefined
               ? {}
               : { modelSelection, providerInstanceId: modelSelection.instanceId }),
-            ...(needsOwnTurnWhileRunId === undefined ? {} : { needsOwnTurnWhileRunId }),
+            ...(needsOwnTurnOnProviderThreadId === undefined
+              ? {}
+              : { needsOwnTurnOnProviderThreadId }),
           };
     if (
       updatedRun.steerWhenReadyRunId !== undefined &&
