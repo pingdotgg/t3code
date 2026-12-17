@@ -228,6 +228,16 @@ export const makeCursorAccountUsageReader = Effect.gen(function* () {
                 ),
               );
             if (response.status === 401 || response.status === 403) {
+              // Cursor denies own-user team history to owners who are not members of that team.
+              // The personal scope still reports a rejected sign-in.
+              if (teamId !== undefined) {
+                return {
+                  accountKey,
+                  records: [],
+                  missing: false,
+                  error: null,
+                } satisfies CursorAccountUsageReadResult;
+              }
               yield* Cache.invalidate(sessions, credentialSource.apiKey);
               return {
                 accountKey,
