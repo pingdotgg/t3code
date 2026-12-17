@@ -915,7 +915,10 @@ const codexLoadPermissions = Effect.fnUntraced(function* (
     ...(sandboxPolicy == null
       ? {}
       : {
-          sandbox: sandboxPolicy.type === "dangerFullAccess" ? "danger-full-access" : "read-only",
+          sandbox:
+            sandboxPolicy.type === "dangerFullAccess"
+              ? ("danger-full-access" as const)
+              : ("read-only" as const),
         }),
   };
 });
@@ -1304,6 +1307,7 @@ const CodexThreadHistoryMetadata = Schema.Struct({
     historyMode: Schema.optionalKey(Schema.Literals(["legacy", "paginated"])),
     status: Schema.optionalKey(Schema.Struct({ type: Schema.String })),
     cwd: Schema.optionalKey(Schema.String),
+    modelProvider: Schema.optionalKey(Schema.String),
   }),
 });
 const decodeCodexThreadHistoryMetadata = Schema.decodeUnknownEffect(CodexThreadHistoryMetadata);
@@ -1327,6 +1331,7 @@ const readCodexThreadHistoryMetadata = Effect.fn("CodexAdapter.readThreadHistory
       historyMode: metadata.thread.historyMode,
       loaded: metadata.thread.status?.type !== "notLoaded",
       cwd: metadata.thread.cwd,
+      modelProvider: metadata.thread.modelProvider,
     };
   },
 );
@@ -1795,6 +1800,9 @@ interface CodexMcpServerNames {
    */
   readonly defaultCompactLimit: boolean;
 }
+
+/** The model provider Codex uses when the config names none. */
+const CODEX_DEFAULT_MODEL_PROVIDER = "openai";
 
 const NO_CODEX_MCP_SERVER_NAMES: CodexMcpServerNames = {
   stdio: [],
@@ -2600,7 +2608,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               }),
             );
         // Read per thread: a workspace's project config can add its own servers.
-        const readMcpServerNames = (cwd: string | null | undefined) =>
+        const readConfig = (cwd: string | null | undefined) =>
           ensureInitialized.pipe(
             Effect.andThen(
               client.request("config/read", {
@@ -2608,13 +2616,17 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 includeLayers: false,
               }),
             ),
-            Effect.map((response) => codexMcpServerNames(response.config)),
+            Effect.map((response) => response.config),
             Effect.catch(() =>
-              Effect.logDebug("Codex config read failed.").pipe(
-                Effect.as(NO_CODEX_MCP_SERVER_NAMES),
-              ),
+              Effect.logDebug("Codex config read failed.").pipe(Effect.as(undefined)),
             ),
             withAppServerDeadline("config/read"),
+          );
+        const readMcpServerNames = (cwd: string | null | undefined) =>
+          readConfig(cwd).pipe(
+            Effect.map((config) =>
+              config === undefined ? NO_CODEX_MCP_SERVER_NAMES : codexMcpServerNames(config),
+            ),
           );
         const now = yield* DateTime.now;
         const session = providerSession({
@@ -8967,6 +8979,25 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           );
         });
 
+        // Codex refuses to fork a session archived elsewhere until it is unarchived.
+        const forkNativeThread = (
+          threadId: string,
+          params: Omit<CodexSchema.V2ThreadForkParams, "threadId" | "excludeTurns">,
+        ) => {
+          const fork = client.request("thread/fork", { threadId, excludeTurns: true, ...params });
+          return fork.pipe(
+            Effect.catchTags({
+              CodexAppServerRequestError: (cause) =>
+                /\bsession \S+ is archived\b|\bcodex unarchive\b/i.test(cause.errorMessage)
+                  ? client.raw.request("thread/unarchive", { threadId }).pipe(
+                      Effect.tap(() => Effect.sync(() => archivedThreads.delete(threadId))),
+                      Effect.andThen(fork),
+                    )
+                  : Effect.fail(cause),
+            }),
+          );
+        };
+
         /** Completes once the native thread is unloaded; Codex refuses a resume until then. */
         const unsubscribeNativeThread = Effect.fn("CodexAdapter.unsubscribeNativeThread")(
           function* (nativeThreadId: string) {
@@ -8987,6 +9018,39 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             return closing;
           },
         );
+
+        // Codex resumes a thread only on the model provider its rollout names, and refuses another.
+        // A fork carries the conversation to the one the config names now.
+        const followConfiguredModelProvider = Effect.fn(
+          "CodexAdapter.followConfiguredModelProvider",
+        )(function* (
+          threadId: string,
+          modelProvider: string,
+          params: Omit<CodexSchema.V2ThreadForkParams, "threadId" | "modelProvider">,
+        ) {
+          return yield* ensureInitialized.pipe(
+            Effect.andThen(readCodexThreadHistoryMetadata(client.raw, threadId)),
+            Effect.flatMap((recorded) =>
+              recorded.modelProvider === undefined || recorded.modelProvider === modelProvider
+                ? Effect.succeed(threadId)
+                : forkNativeThread(threadId, { ...params, modelProvider }).pipe(
+                    Effect.tap(() => unsubscribeNativeThread(threadId).pipe(Effect.ignore)),
+                    Effect.map((forked) => {
+                      appThreadByNativeThread.delete(threadId);
+                      rootProviderThreads.delete(threadId);
+                      return forked.thread.id;
+                    }),
+                  ),
+            ),
+            // The resume still reaches the conversation, on the provider it has.
+            Effect.catch((cause) =>
+              Effect.logWarning("Codex thread stays on its recorded model provider.", {
+                cause,
+              }).pipe(Effect.as(threadId)),
+            ),
+            withAppServerDeadline("thread/fork"),
+          );
+        });
 
         // Once sent, turn/start needs its own RPC deadline so a late answer still has an owner.
         const retryStopped = toProtocolError("Codex retry stopped before turn/start.");
@@ -9763,12 +9827,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           resumeThread: Effect.fn("CodexAdapter.resumeThread")(
             function* (threadInput) {
               yield* rejectIfRetired;
-              const nativeThreadId = yield* getNativeThreadId(threadInput.providerThread);
+              const recordedThreadId = yield* getNativeThreadId(threadInput.providerThread);
               const appThreadId = threadInput.threadId ?? threadInput.providerThread.appThreadId;
-              if (appThreadId != null) appThreadByNativeThread.set(nativeThreadId, appThreadId);
-              const mcpServerNames = yield* readMcpServerNames(threadInput.runtimePolicy?.cwd);
+              const config = yield* readConfig(threadInput.runtimePolicy?.cwd);
+              const mcpServerNames =
+                config === undefined ? NO_CODEX_MCP_SERVER_NAMES : codexMcpServerNames(config);
               const asyncCompaction = yield* backgroundCompactionEnabled;
-              const resume = resumeNativeThread(nativeThreadId, mcpServerNames, {
+              const loadParams = {
                 excludeTurns: true,
                 ...codexThreadRuntimeParams({
                   backgroundCompaction: asyncCompaction,
@@ -9794,7 +9859,17 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 threadInput.runtimePolicy === undefined
                   ? {}
                   : yield* codexLoadPermissions(threadInput.runtimePolicy)),
-              });
+              };
+              const nativeThreadId =
+                config === undefined
+                  ? recordedThreadId
+                  : yield* followConfiguredModelProvider(
+                      recordedThreadId,
+                      config.model_provider ?? CODEX_DEFAULT_MODEL_PROVIDER,
+                      loadParams,
+                    );
+              if (appThreadId != null) appThreadByNativeThread.set(nativeThreadId, appThreadId);
+              const resume = resumeNativeThread(nativeThreadId, mcpServerNames, loadParams);
               // Codex resumes an active goal's turns right after the response; own them before it.
               const previousRoot = rootProviderThreads.get(nativeThreadId);
               rootProviderThreads.set(nativeThreadId, threadInput.providerThread);
@@ -11159,9 +11234,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               const mcpServerNames = yield* readMcpServerNames(threadInput.runtimePolicy?.cwd);
               const forkBackgroundCompaction = yield* backgroundCompactionEnabled;
               const mcpSession = yield* mcpSessions.read(threadInput.targetThreadId);
-              const fork = client.request("thread/fork", {
-                threadId,
-                excludeTurns: true,
+              const fork = forkNativeThread(threadId, {
                 ...(boundary.lastTurnId === undefined ? {} : { lastTurnId: boundary.lastTurnId }),
                 ...codexThreadRuntimeParams({
                   backgroundCompaction: forkBackgroundCompaction,
@@ -11184,19 +11257,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 }),
               });
               const response = yield* ensureInitialized.pipe(
-                Effect.andThen(
-                  fork.pipe(
-                    Effect.catchTags({
-                      CodexAppServerRequestError: (cause) =>
-                        /\bsession \S+ is archived\b|\bcodex unarchive\b/i.test(cause.errorMessage)
-                          ? client.raw.request("thread/unarchive", { threadId }).pipe(
-                              Effect.tap(() => Effect.sync(() => archivedThreads.delete(threadId))),
-                              Effect.andThen(fork),
-                            )
-                          : Effect.fail(cause),
-                    }),
-                  ),
-                ),
+                Effect.andThen(fork),
                 Effect.mapError(
                   (cause) =>
                     new ProviderAdapter.ProviderAdapterForkThreadError({

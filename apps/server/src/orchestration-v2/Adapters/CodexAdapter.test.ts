@@ -3293,6 +3293,103 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #58105 a conversation stayed on the model provider it started on
+  it.effect.each([
+    { name: "an archived thread", archived: true, forkError: undefined },
+    { name: "a thread Codex will not fork", archived: false, forkError: "fork refused" },
+  ])("follows the configured model provider on resume: $name", ({ archived, forkError }) =>
+    Effect.gen(function* () {
+      const archivedThreads = new Set<string>();
+      const modelProviders = new Map<string, string>();
+      let configured = "relay_a";
+      const { harness, thread, controller, nativeThreadId } = yield* openCodexHarness({
+        scenario: `codex-model-provider-switch-${archived}`,
+        client: {
+          onRequest: (method, params, _ctrl, fallback) => {
+            const threadId = (params as { readonly threadId?: string })?.threadId ?? "";
+            const refuseArchived = Effect.fail(
+              codexRpcError(method, -32600, `session ${threadId} is archived`),
+            );
+            if (method === "config/read") {
+              return Effect.succeed({ config: { model_provider: configured }, origins: {} });
+            }
+            if (method === "thread/archive") archivedThreads.add(threadId);
+            if (method === "thread/unarchive") archivedThreads.delete(threadId);
+            if (method === "thread/read") {
+              return Effect.succeed({
+                thread: { id: threadId, modelProvider: modelProviders.get(threadId) ?? "relay_a" },
+              });
+            }
+            if (method === "thread/resume") {
+              if (archivedThreads.has(threadId)) return refuseArchived;
+              const requested = (params as { readonly modelProvider?: string }).modelProvider;
+              const recorded = modelProviders.get(threadId) ?? "relay_a";
+              if (requested !== undefined && requested !== recorded) {
+                return Effect.fail(
+                  codexRpcError(method, -32600, "Cannot change this thread's model provider"),
+                );
+              }
+            }
+            if (method === "thread/fork") {
+              if (archivedThreads.has(threadId)) return refuseArchived;
+              if (forkError !== undefined) {
+                return Effect.fail(codexRpcError(method, -32600, forkError));
+              }
+              return fallback().pipe(
+                Effect.tap((response) =>
+                  Effect.sync(() => {
+                    modelProviders.set(
+                      (response as { readonly thread: { readonly id: string } }).thread.id,
+                      (params as { readonly modelProvider: string }).modelProvider,
+                    );
+                  }),
+                ),
+              );
+            }
+            return fallback();
+          },
+        },
+      });
+      const started = nativeThreadId();
+      const count = (method: string) =>
+        controller.requests().filter((request) => request.method === method).length;
+      assert.equal((yield* thread.resume()).nativeThreadRef?.nativeId, started);
+      assert.equal(count("thread/fork"), 0);
+
+      if (archived) {
+        yield* harness.session.unloadThread!({
+          providerThread: thread.currentProviderThread(),
+          archive: true,
+        });
+      }
+      const source = thread.currentProviderThread();
+      configured = "relay_b";
+      const moved = yield* thread.resume();
+      if (forkError !== undefined) {
+        assert.equal(moved.nativeThreadRef?.nativeId, started);
+        return;
+      }
+      const movedId = moved.nativeThreadRef?.nativeId;
+      assert.notEqual(movedId, started);
+      assert.equal(modelProviders.get(movedId ?? ""), "relay_b");
+      assert.equal(count("thread/unarchive"), 1);
+      assert.isFalse(harness.session.isThreadArchived!(source));
+      // A loaded thread keeps its load settings, so the fork takes the ones the resume sends.
+      const last = (method: string) =>
+        controller.requests().findLast((request) => request.method === method)?.params;
+      assert.deepEqual(last("thread/fork"), {
+        ...(last("thread/resume") as object),
+        threadId: started,
+        modelProvider: "relay_b",
+      });
+      assert.propertyVal(last("thread/resume"), "threadId", movedId);
+
+      const forks = count("thread/fork");
+      assert.equal((yield* thread.resume()).nativeThreadRef?.nativeId, movedId);
+      assert.equal(count("thread/fork"), forks);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #33747 Codex refuses thread/resume until an unsubscribed thread finishes closing
   it.effect("waits for thread/closed after a closing error on resume", () =>
     Effect.gen(function* () {
