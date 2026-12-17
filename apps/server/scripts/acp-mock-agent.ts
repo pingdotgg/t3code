@@ -1500,6 +1500,20 @@ const program = Effect.gen(function* () {
           },
           {
             sessionUpdate: "tool_call_update",
+            toolCallId: "codex-shell-streams",
+            title: "Run npm test",
+            kind: "execute",
+            status: "completed",
+            rawInput: { command: "npm test" },
+            rawOutput: {
+              stdout: "compiled 3 files\n",
+              stderr: "error TS2304: Cannot find name 'x'\n",
+              aggregated_output: "compiled 3 files\nerror TS2304: Cannot find name 'x'\n",
+              exit_code: 2,
+            },
+          },
+          {
+            sessionUpdate: "tool_call_update",
             toolCallId: "antigravity-web-search",
             title: "Web search",
             kind: "search",
