@@ -164,6 +164,7 @@ interface HomeScreenProps {
   readonly onSearchQueryChange: (query: string) => void;
   readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
   readonly onProjectChange: (projectKey: string | null) => void;
+  readonly onOpenProjectFilter: () => void;
   readonly onAddConnection: () => void;
   readonly onOpenSettings: () => void;
   readonly onStartNoProjectTask: () => void;
@@ -1046,6 +1047,7 @@ export function HomeScreen(props: HomeScreenProps) {
           selectedProjectKey={props.selectedProjectKey}
           onEnvironmentChange={props.onEnvironmentChange}
           onProjectChange={props.onProjectChange}
+          onOpenProjectFilter={props.onOpenProjectFilter}
           agentStartedThreads={props.agentStartedThreads}
           selectionActive={selectionMode}
           onToggleSelectionMode={

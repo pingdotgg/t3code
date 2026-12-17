@@ -17,6 +17,7 @@ export function ThreadListFilters(props: {
   readonly selectedProjectKey: string | null;
   readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
   readonly onProjectChange: (projectKey: string | null) => void;
+  readonly onOpenProjectFilter: () => void;
   readonly selectionActive?: boolean;
   readonly onToggleSelectionMode?: () => void;
   /** Offered in the No project tab only. */
@@ -74,31 +75,14 @@ export function ThreadListFilters(props: {
         }}
       />
       {props.projects.length > 0 ? (
-        <ListFilterMenu
+        <Chip
           label={selectedProject?.label ?? gt`All projects`}
+          selected={selectedProject !== undefined}
+          trailingIcon="chevron.down"
+          glass
+          colorScheme={themeAppearance}
           accessibilityLabel={gt`Filter threads by project`}
-          active={selectedProject !== undefined}
-          actions={[
-            {
-              id: "all",
-              title: gt`All projects`,
-              state: props.selectedProjectKey === null ? "on" : "off",
-            },
-            ...props.projects.map((project) => ({
-              id: JSON.stringify(project.key),
-              title: project.label,
-              state: project.key === props.selectedProjectKey ? ("on" as const) : ("off" as const),
-            })),
-          ]}
-          onSelect={(id) => {
-            if (id === "all") props.onProjectChange(null);
-            else {
-              const project = props.projects.find(
-                (candidate) => JSON.stringify(candidate.key) === id,
-              );
-              if (project) props.onProjectChange(project.key);
-            }
-          }}
+          onPress={props.onOpenProjectFilter}
         />
       ) : null}
       {props.agentStartedThreads ? (

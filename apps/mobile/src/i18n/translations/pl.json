@@ -628,6 +628,7 @@
   "51bac5d7ec223674": "Wszystkie środowiska",
   "e5680bbaf9f83c44": "Projekt",
   "b80b9f86f2172c46": "Wszystkie projekty",
+  "9c9acca28d90618a": "Wyszukaj projekty…",
   "265b5694c307f960": "Przeszukiwanie wiadomości wątków…",
   "0a92a01bc45dbf9e": ["Szukanie „", ["query"], "” w wiadomościach."],
   "4fb8f22ba6bb3b31": "Wyszukiwanie nie powiodło się",
@@ -1064,6 +1065,8 @@
   "63c57b7d07576ea9": "Rozpocznij bez projektu",
   "fb17f286078b53e1": "Brak pasujących projektów",
   "494dc2579df043ac": "Spróbuj innej nazwy projektu lub ścieżki obszaru roboczego.",
+  "aa98c8fd1a96f74e": "Przypięte",
+  "ca4dac899e7cd15d": "Pozostałe projekty",
   "57068f635a61dfa4": [
     [
       "count",
@@ -1076,6 +1079,9 @@
       }
     ]
   ],
+  "1f0b4e11d0f21fc5": "Nie udało się przypiąć projektu",
+  "8f7b84b12d9832f2": "Nie udało się odpiąć projektu",
+  "12c17fc60b42a941": ["Połącz ", ["environment"], " i spróbuj ponownie."],
   "c06519791743846f": "Ładowanie repozytoriów…",
   "93d59b8f1587be26": "Ten projekt nie śledzi żadnych repozytoriów",
   "327bba2f0381e93b": "Wybierz repozytoria, na których pracuje ten wątek.",
@@ -8830,7 +8836,13 @@
   "82aeb2358dc16045": ["Oczekiwanie na ", ["groups"]],
   "1bd9dfcadea4c554": ["Uruchomiono ", ["groups"]],
   "5caab9cd43475707": ["Czeka na ciebie · ", ["kind"]],
-  "ece450a743ee54dc": ["Czeka na ciebie · ", { "i": 1, "v": "v" }],
+  "ece450a743ee54dc": [
+    "Czeka na ciebie · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3e1325a7c4923f84": "Czeka na ciebie",
   "94d9357656f20c22": ["Czeka na ciebie · ", ["tasks"]],
   "d0a56145cb89b208": "Oczekiwanie na subagenta",
@@ -13123,6 +13135,8 @@
   "df2361ee48971150": "Źródło projektu",
   "29a061fbe49d10e2": "Nie udało się zaktualizować projektu",
   "968bcc4426330d6d": "To połączenie nie może już tego zmieniać.",
+  "aedff4fbb9fd0a34": "Wyczyść wyszukiwanie projektów",
+  "7b2dd546b6044777": "Zamknij filtr projektów",
   "0a024541e6199e37": ["Nie udało się zaktualizować „", ["project"], "”"],
   "fef3136e5ce500e1": ["To połączenie nie może zmieniać projektów w ", ["environment"], "."],
   "df6cb24194da05fb": "To połączenie nie może zmieniać projektów w tym środowisku.",
@@ -15597,6 +15611,8 @@
   "397f536e078e8437": ["Projekty · ", ["count"]],
   "669aa60ad4e42933": "Projekty",
   "ac4731a2e106c65b": ["Brak projektu · ", ["count"]],
+  "e201f553d62bbf4f": ["Odepnij ", ["name"]],
+  "6f912b1f808787d4": ["Przypnij ", ["name"]],
   "e5e2176f7186dfa4": "Zamknij bota",
   "8d7f717587d4fea0": "Otwórz bota",
   "0cbf3fb2f9d45aad": "Bot",
