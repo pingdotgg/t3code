@@ -173,6 +173,19 @@ describe("review verdicts", () => {
 });
 
 describe("pull request timeline", () => {
+  it("keeps source order at equal instants with different UTC offsets", () => {
+    const commit = TIMELINE_SOURCE.commits[0]!;
+    const events = buildPullRequestTimeline({
+      ...TIMELINE_SOURCE,
+      comments: [],
+      commits: [
+        { ...commit, oid: "a", committedDate: "2026-07-02T03:00:00+03:00" },
+        { ...commit, oid: "b", committedDate: "2026-07-02T00:00:00Z" },
+        { ...commit, oid: "c", committedDate: "2026-07-02T00:01:00Z" },
+      ],
+    });
+    expect(events.map((e) => e.id)).toEqual(["c", "a", "b", "created"]);
+  });
   it("groups conversation sections without crossing commits or PR updates", () => {
     const events = buildPullRequestTimeline({
       ...TIMELINE_SOURCE,

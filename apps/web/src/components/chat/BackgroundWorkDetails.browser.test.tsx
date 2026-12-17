@@ -98,10 +98,12 @@ it("offers to open a subagent running in a linked environment", async () => {
     />,
   );
   await screen.getByRole("button", { name: "Details", exact: true }).click();
-  const dialog = page.getByRole("dialog");
-  await expect.element(dialog.getByRole("heading", { name: "Subagents" })).toBeVisible();
-  const agent = dialog.getByRole("button", { name: "Open subagent: Implement Anzen" });
+  const details = page.getByRole("region", { name: "Background work" });
+  await expect.element(details.getByRole("heading", { name: "Subagents" })).toBeVisible();
+  const agent = details.getByRole("button", { name: "Open subagent: Implement Anzen" });
   await expect.element(agent.getByText("Running")).toBeVisible();
+  await screen.getByRole("button", { name: "Hide", exact: true }).click();
+  await expect.element(details).not.toBeInTheDocument();
 });
 
 it("offers Details for a task the line already shows only when the line is cut off", async () => {
@@ -163,8 +165,12 @@ it("offers Details for a task the line already shows only when the line is cut o
 
   await screen.rerender(view(160));
   await screen.getByRole("button", { name: "Details", exact: true }).click();
-  await expect.element(page.getByRole("dialog").getByText("sleep 600 && echo done")).toBeVisible();
-  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await expect
+    .element(
+      page.getByRole("region", { name: "Background work" }).getByText("sleep 600 && echo done"),
+    )
+    .toBeVisible();
+  await screen.getByRole("button", { name: "Hide", exact: true }).click();
 
   // Once the command prints, Details shows its output even when the line fits.
   commandOutputAtom = commandOutput("ready\n");

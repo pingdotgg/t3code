@@ -2063,14 +2063,18 @@ export function createPullRequestEnvironmentAtoms<R, E>(
           ]),
       },
     }),
-    filesViewed: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "environment-data:pull-requests:files-viewed",
-      ...(onAnswer.filesViewed === undefined ? {} : { onAnswer: onAnswer.filesViewed }),
-      persistence: persistQuery(PullRequestFilesViewedResult),
-      tag: WS_METHODS.pullRequestsFilesViewed,
-      execute: (input) => routedRequest(WS_METHODS.pullRequestsFilesViewed, input),
-      staleTimeMs: 15_000,
-    }),
+    // Normalized like `detail`, whose answer handlers refresh this query when the head moves:
+    // queries are keyed by the serialized input, so another field order is another query.
+    filesViewed: normalizePullRequestQuery(
+      createEnvironmentRpcQueryAtomFamily(runtime, {
+        label: "environment-data:pull-requests:files-viewed",
+        ...(onAnswer.filesViewed === undefined ? {} : { onAnswer: onAnswer.filesViewed }),
+        persistence: persistQuery(PullRequestFilesViewedResult),
+        tag: WS_METHODS.pullRequestsFilesViewed,
+        execute: (input) => routedRequest(WS_METHODS.pullRequestsFilesViewed, input),
+        staleTimeMs: 15_000,
+      }),
+    ),
     changeBreakdown: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:pull-requests:change-breakdown",
       persistence: persistQuery(PullRequestChangeBreakdown),

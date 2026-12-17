@@ -1721,6 +1721,12 @@ export const make = Effect.gen(function* () {
   /** Older Enterprise servers may lack `isRequired`. */
   const asksRequired = (host: string) => host.toLowerCase() === "github.com";
 
+  /** GitHub Enterprise Cloud (`*.ghe.com`) has merge queues like github.com. */
+  const asksMergeQueue = (host: string) => {
+    const normalized = normalizeHost(host);
+    return normalized === "github.com" || normalized.endsWith(".ghe.com");
+  };
+
   /**
    * Every check context of the head commit, a page at a time, for a rollup the detail read cut at
    * its first hundred. Each page names the head it read, so a push mid-walk fails rather than
@@ -1853,7 +1859,7 @@ export const make = Effect.gen(function* () {
         headRef: `refs/pull/${input.number}/head`,
         required: asksRequired(input.host),
         requestedReviewers,
-        mergeQueue: githubDotCom,
+        mergeQueue: asksMergeQueue(input.host),
       };
       return githubDotCom
         ? client
@@ -2157,7 +2163,7 @@ export const make = Effect.gen(function* () {
       const lookup = pullRequestLookup(input);
       if (lookup === null) return Effect.succeed(null);
       return GraphQLResolver.request(
-        { ...lookup, mergeQueue: input.host.toLowerCase() === "github.com" },
+        { ...lookup, mergeQueue: asksMergeQueue(input.host) },
         watchFingerprintResolver,
       ).pipe(
         Effect.map((result) => {

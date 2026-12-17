@@ -71,6 +71,13 @@ it("reads file chips as they show, and bare addresses as a person would say them
   ).toBe(
     "t3code pull request 35910, t3code commit 7ff4ccb, index.css in t3code, proj merge request 7, t3.codes/docs, example.com, labeled, [::1]/settings, example.com.",
   );
+  const reply = "下载 https://example.com/api/v2。不要安装旧版。";
+  expect(readAloudText(reply, true)).toBe(
+    readAloudText("下载 <https://example.com/api/v2>。不要安装旧版。", true),
+  );
+  expect(readAloudSourceAtShown(reply, reply, reply.indexOf("不要"))).toBe(reply.indexOf("不要"));
+  const arabic = "تحميل https://example.com/api/v2؟لا تثبت الإصدار القديم.";
+  expect(readAloudSourceAtShown(arabic, arabic, arabic.indexOf("لا"))).toBe(arabic.indexOf("لا"));
   expect(
     readAloudText(
       'See :codex-file-citation{path="/repo/src/app.ts" line_range_start=12}, then :codex-followup[run the tests]{prompt="Run the tests"}.',
@@ -434,6 +441,10 @@ it("splits long replies without losing content or cutting surrogate pairs", () =
   const padded = `  ${text}\n`;
   for (const span of splitReadAloudSpans(padded, 20))
     expect(padded.slice(span.start, span.start + span.text.length)).toBe(span.text);
+  expect(splitReadAloudText('He said "Done." Then we (all) left.', 23)).toEqual([
+    'He said "Done."',
+    "Then we (all) left.",
+  ]);
   const zh = "我修复了这个错误。测试全部通过。现在可以合并了。";
   expect(splitReadAloudText(zh, 20)).toEqual([
     "我修复了这个错误。测试全部通过。",
