@@ -686,6 +686,8 @@ describe("PreviewManager", () => {
           navigationHistory: {
             canGoBack: () => true,
             canGoForward: () => true,
+            getActiveIndex: () => 1,
+            getEntryAtIndex: () => ({ url: "http://localhost:5173/" }),
             goBack: navigated,
             goForward: navigated,
           },
@@ -747,6 +749,8 @@ describe("PreviewManager", () => {
           navigationHistory: {
             canGoBack: () => canGoBack,
             canGoForward: () => true,
+            getActiveIndex: () => 1,
+            getEntryAtIndex: () => ({ url: "http://localhost:5173/" }),
             goBack,
             goForward,
           },
