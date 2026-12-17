@@ -394,10 +394,11 @@ export class WorkflowStore extends Context.Service<
     ) => Effect.Effect<void>;
     /** Whether cleanup can start after giving recorded turns a chance to stop. */
     readonly cancelStopReady: (runId: string) => Effect.Effect<boolean>;
-    /** Cancelled runs whose `onEnd` has not completed and may still be tried, with its tries. */
+    /** Cancelled runs of `tags` whose `onEnd` has not completed and may still be tried, with its tries. */
     readonly runsToEnd: (
       step: string,
       tries: number,
+      tags: ReadonlyArray<string>,
     ) => Effect.Effect<
       ReadonlyArray<
         RunRow & {
@@ -1439,14 +1440,15 @@ export const make = Effect.gen(function* () {
       `.pipe(Effect.orDie);
       return rows.length > 0;
     }),
-    runsToEnd: Effect.fn("WorkflowStore.runsToEnd")(function* (step, tries) {
+    runsToEnd: Effect.fn("WorkflowStore.runsToEnd")(function* (step, tries, tags) {
+      if (tags.length === 0) return [];
       return yield* sql<
         RunRow & { end_attempts: number | bigint | null; end_ended_at: string | null }
       >`
         SELECT r.*, s.attempts AS end_attempts, s.ended_at AS end_ended_at
         FROM workflow_runs r
         LEFT JOIN workflow_steps s ON s.run_id = r.run_id AND s.name = ${step}
-        WHERE r.status = 'cancelled'
+        WHERE r.status = 'cancelled' AND ${sql.in("r.engine_tag", tags)}
           AND (s.status IS NULL OR (s.status != 'completed' AND s.attempts < ${tries}))
       `.pipe(Effect.orDie);
     }),
