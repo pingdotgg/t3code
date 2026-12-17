@@ -256,7 +256,6 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
     private fun place() {
       rows.removeAll { (row, _) -> row.parent !== list }
       for ((row, top) in rows) row.translationY = top - height * progress - row.top
-      rows.firstOrNull()?.let { (row, _) -> android.util.Log.d("T3Swipe", "p=%.3f layoutTop=%d drawnTop=%.1f".format(progress, row.top, row.top + row.translationY)) }
     }
 
     override fun onGlobalLayout() {
