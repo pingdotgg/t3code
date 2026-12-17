@@ -2559,7 +2559,9 @@ describe("worktree removal leftovers", () => {
       yield* fs.makeDirectory(`${root}/feature/src`, { recursive: true });
       yield* fs.writeFileString(`${root}/feature/src/file`, "x\n");
       // A file that cannot move stops the removal, and nothing is recorded.
-      if (HostProcess.Platform.defaultValue() !== "win32") {
+      const enforcesDirModes =
+        HostProcess.Platform.defaultValue() !== "win32" && process.getuid?.() !== 0;
+      if (enforcesDirModes) {
         yield* fs.makeDirectory(`${root}/feature/locked`);
         yield* fs.writeFileString(`${root}/feature/locked/file`, "x\n");
         yield* fs.chmod(`${root}/feature/locked`, 0o555);
@@ -2595,6 +2597,7 @@ describe("worktree removal leftovers", () => {
           NodeFSP.symlink(gone, path.join(stale, "node_modules", "dangling"), "junction"),
         );
         yield* fs.remove(gone);
+        yield* fs.utimes(stale, 1, 1);
         yield* fs.utimes(yield* record(fs, records, "stale", stale), 1, 1);
         // A move cut off before `.git`, its checkout since renamed for recovery: never recorded.
         const interrupted = path.join(project, "other.removing-XyZ789");
@@ -2628,8 +2631,8 @@ describe("worktree removal leftovers", () => {
     ),
   );
 
-  // Windows ignores directory modes, so nothing here can make the delete fail.
-  it.live.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+  // Windows ignores directory modes, and root bypasses them on Linux.
+  it.live.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getuid?.() === 0)(
     "reports a recorded aside it cannot delete and retries it",
     () =>
       runCleanupTest(
@@ -2647,6 +2650,7 @@ describe("worktree removal leftovers", () => {
           yield* fs.makeDirectory(stuck, { recursive: true });
           yield* fs.writeFileString(path.join(stuck, "file"), "x\n");
           yield* fs.chmod(stuck, 0o555);
+          yield* fs.utimes(leftover, 1, 1);
           yield* fs.utimes(yield* record(fs, recordsDir(fixture.config), "a", leftover), 1, 1);
 
           // The fixture's folder is deleted before test finalizers run, so restore the mode first.
@@ -2686,6 +2690,7 @@ describe("worktree removal leftovers", () => {
           yield* fixture.command(fixture.repo, ["worktree", "add", "-b", "repaired-aside", aside]);
           yield* fs.writeFileString(path.join(aside, "saved.txt"), "keep\n");
           const records = recordsDir(fixture.config);
+          yield* fs.utimes(aside, 1, 1);
           yield* fs.utimes(yield* record(fs, records, "repaired", aside), 1, 1);
 
           expect(notKept(yield* fixture.service.runNow)).toEqual([]);

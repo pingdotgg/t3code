@@ -1388,6 +1388,7 @@ const make = Effect.gen(function* () {
       .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)));
     if (registeredGitFile === null) return false;
     const pointsBackTo = path.dirname(path.resolve(adminDir, registeredGitFile.trim()));
+    if (/^(?:\\\\|\/\/)/.test(pointsBackTo)) return true;
     const targetRealPath = yield* fs
       .realPath(pointsBackTo)
       .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)));
@@ -1413,6 +1414,8 @@ const make = Effect.gen(function* () {
           REMOVAL_ASIDE_NAME.test(path.basename(aside)) &&
           (yield* fs.exists(aside))
         ) {
+          const asideModified = Option.getOrNull((yield* fs.stat(aside)).mtime)?.getTime() ?? 0;
+          if (asideModified > now - REMOVAL_RECORD_GRACE_MS) return null;
           if (isRemovalActiveForAside(aside, path)) return null;
           if (!(yield* isRegisteredWorktree(aside))) {
             const failure = yield* removeLeftoverFolder(aside).pipe(
