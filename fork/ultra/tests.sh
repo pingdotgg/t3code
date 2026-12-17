@@ -158,4 +158,4 @@ if [ "${2:-}" = --release ]; then (cd "$OUT" && ls ./*.exit | sed 's#^\./##; s#\
 failed=$(grep -Lx 0 "$OUT"/*.exit | xargs -r -n1 basename -s .exit | tr '\n' ' ')
 [ -z "$failed" ] && echo "all passed" || echo "suites that failed: $failed"
 # Upstream's own failures on this machine (fork/ultra/known-failing.txt) don't stop a release; anything else does.
-[ "$(cat "$OUT/verdict.exit")" = 0 ] || { echo "a test failed that upstream's own commit passes here: $OUT/verdict.txt"; exit 1; }
+[ "$(cat "$OUT/verdict.exit")" = 0 ] || { echo "a test failed that upstream's own commit passes here: $OUT/verdict.txt"; cat "$OUT/verdict.txt" 2> /dev/null || true; exit 1; }
