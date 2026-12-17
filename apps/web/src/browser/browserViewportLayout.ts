@@ -19,6 +19,10 @@ export interface BrowserViewportLayout {
 
 export const BROWSER_DEVICE_TOOLBAR_HEIGHT = 38;
 export const BROWSER_VIEWPORT_RESIZE_RAIL_SIZE = 10;
+// Clears RightPanelResizeHandle (w-2 = 8px) on the left and mirrors it on the right.
+const BROWSER_VIEWPORT_RESIZE_RAIL_INSET = 8;
+const BROWSER_VIEWPORT_HORIZONTAL_MARGIN =
+  BROWSER_VIEWPORT_RESIZE_RAIL_SIZE + BROWSER_VIEWPORT_RESIZE_RAIL_INSET;
 
 export type BrowserViewportResizeDirection =
   | "north"
@@ -109,7 +113,7 @@ export function resolveBrowserDeviceViewportArea(container: {
   readonly height: number;
 }): PreviewViewportSize {
   return {
-    width: Math.max(1, container.width - BROWSER_VIEWPORT_RESIZE_RAIL_SIZE * 2),
+    width: Math.max(1, container.width - BROWSER_VIEWPORT_HORIZONTAL_MARGIN * 2),
     height: Math.max(
       1,
       container.height - BROWSER_DEVICE_TOOLBAR_HEIGHT - BROWSER_VIEWPORT_RESIZE_RAIL_SIZE,
@@ -188,7 +192,7 @@ export function resolveBrowserDeviceViewportLayout(
     ...layout,
     canvasWidth: Math.max(1, Math.round(container.width)),
     canvasHeight: Math.max(1, Math.round(container.height)),
-    viewportX: layout.viewportX + BROWSER_VIEWPORT_RESIZE_RAIL_SIZE,
+    viewportX: layout.viewportX + BROWSER_VIEWPORT_HORIZONTAL_MARGIN,
     viewportY: layout.viewportY + BROWSER_DEVICE_TOOLBAR_HEIGHT,
   };
 }
