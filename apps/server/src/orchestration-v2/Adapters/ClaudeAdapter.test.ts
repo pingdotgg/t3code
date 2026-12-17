@@ -5948,6 +5948,35 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each([
+    { name: "usage limit", verb: "limit" },
+    { name: "usage cap", verb: "cap" },
+  ])("a Magpie per-model $name parks only that model", (row) =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const now = yield* DateTime.now;
+      yield* h.startTurn("Continue.");
+      const resultText = `API Error: Request rejected (429) · usage ${row.verb} reached: every account that serves "codex/gpt-6.3-astra" has used up its allowance and is set in magpie not to spend its credits — ChatGPT (acct) has used up a usage window and is set not to spend its credits, until 15:08 UTC+8.\nmagpie: (reset after 3h33m25s)`;
+      yield* h.claude.emitAll([
+        F.assistantError("rate_limit", { text: resultText }),
+        F.result({
+          result: resultText,
+          terminalReason: "api_error",
+          isError: true,
+          apiErrorStatus: 429,
+        }),
+      ]);
+      const terminal = yield* h.awaitTerminal(1);
+      assert.equal(terminal.status, "failed");
+      if (terminal.status !== "failed") return;
+      assert.equal(terminal.failure.class, "usage_limit");
+      assert.equal(
+        terminal.modelCooldown?.resetAt,
+        DateTime.formatIso(DateTime.makeUnsafe(DateTime.toEpochMillis(now) + 12_805_000)),
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each(["reopened", "new runtime", "no anchor", "fresh", "per-process"] as const)(
     "a resumed process's first result charges only its own growth (%s)",
     (scenario) =>
