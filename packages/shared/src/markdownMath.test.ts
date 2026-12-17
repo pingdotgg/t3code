@@ -146,6 +146,7 @@ describe("chat math parsing", () => {
     ["$org-$repo.ts", "/r/$org-$repo.ts", "$org-$repo.ts"],
     ["\\_app.$org.$repo.tsx", "/r/_app.%24org.%24repo.tsx:6", "_app.$org.$repo.tsx"],
     ["$org/$repo.ts", "/r/$org/$repo.ts", "$org/$repo.ts"],
+    ["routes/$id/[slug].tsx", "/r/routes/$id/[slug].tsx", "routes/$id/[slug].tsx"],
   ])("keeps the original label range for %s and the formula after it", (label, url, value) => {
     const source = `Pay $5 for [${label}](${url}) then $y$.`;
     const tree = parse(source);
@@ -170,6 +171,11 @@ describe("chat math parsing", () => {
       ["inline", "x^2"],
       ["inline", "[0,1)"],
     ]);
+    const interval = "Pay $5 for [$[0,1)$](https://example.com)";
+    expect(collect(parse(interval)).find((node) => node.type === "link")).toMatchObject({
+      url: "https://example.com",
+      children: [{ type: "inlineMath", value: "[0,1)" }],
+    });
     expect(formulas("$[a,b](x)$")).toEqual([["inline", "[a,b](x)"]]);
     expect(formulas("Edit [$id.ts](/r/$id.ts). [f$$x$$](https://example.com)")).toEqual([
       ["display", "x"],

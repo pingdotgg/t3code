@@ -429,22 +429,41 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
        if (
          code === codes.eof ||
          code === codes.space ||
-@@ -161,3 +207,27 @@
+@@ -161,3 +207,46 @@
 +    function finish(code) {
 +      effects.exit('mathTextSequence')
 +      effects.exit('mathText')
 +      return ok(code)
 +    }
 +
++    // The enclosing label owns its closing bracket, as in [$[0,1)$](url).
++    function inLabel() {
++      const events = self.events
++      const floor = Math.max(0, events.length - constants.linkReferenceSizeMax)
++      for (let i = events.length - 1; i >= floor; i--) {
++        const token = events[i][1]
++        if (token.type === types.labelLink || token.type === types.labelImage) {
++          if (!token._balanced) return !token._inactive
++        }
++      }
++      return false
++    }
++
 +    function labelTail(effects, ok, nok) {
++      let depth = brackets
 +      let escaped = false
 +      let remaining = constants.linkReferenceSizeMax
 +      return inside
 +
 +      function inside(code) {
 +        if (code === codes.eof || markdownLineEnding(code) || remaining-- === 0) return nok(code)
-+        if (!escaped && code === codes.leftSquareBracket) return nok(code)
-+        if (!escaped && code === codes.rightSquareBracket) {
++        // A nested interval can close with a parenthesis, as in $5 for [$[0,1)$](url).
++        if (!escaped && depth > brackets) {
++          if (code === codes.leftParenthesis) depth++
++          if (code === codes.rightParenthesis) depth--
++        }
++        if (!escaped && code === codes.leftSquareBracket) depth++
++        if (!escaped && code === codes.rightSquareBracket && --depth === 0) {
 +          effects.consume(code)
 +          return next => next === codes.leftParenthesis ? ok(next) : nok(next)
 +        }
@@ -457,7 +476,7 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
      /**
       * In closing sequence.
       *
-@@ -179,9 +249,30 @@
+@@ -179,9 +268,30 @@
  
        // Done!
        if (size === sizeOpen) {
@@ -483,7 +502,7 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
 +        if (openWhitespace === closeWhitespace) {
 +          if (destination) return nok(code)
 +          // A price before [routes/$id](...) must not consume the label.
-+          if (brackets) return effects.check({tokenize: labelTail, partial: true}, nok, finish)(code)
++          if (brackets && !inLabel()) return effects.check({tokenize: labelTail, partial: true}, nok, finish)(code)
 +          return finish(code)
 +        }
 +        // Whitespace mismatch: mark as data

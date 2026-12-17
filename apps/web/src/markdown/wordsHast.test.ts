@@ -465,6 +465,7 @@ describe("wordsHast", () => {
   it.each([
     "Edit [$verify-pr](/skills/verify-pr/SKILL.md:6) and [$fixup-external](/skills/fixup-external/SKILL.md:6).",
     "Pay $5 for [page.ts](src/(app)/$id/page.ts).",
+    "Pay $5 for [routes/$id/[slug].tsx](/r/routes/$id/[slug].tsx).",
     "Pay $5 for [\\_app.$id.tsx](/repo/_app.%24id.tsx).",
     "Open [route.$org.{-$tab}.tsx](/repo/route.$org.{-$tab}.tsx).",
     "Open [$org-$repo.ts](/repo/%24org-%24repo.ts:6).",
@@ -478,13 +479,13 @@ describe("wordsHast", () => {
 
   it("preserves linked and adjacent formulas after a price and a file link", () => {
     const source =
-      "Pay $5 for [$org-$repo.ts](/r/$org-$repo.ts), then see [$x^2$](/r/$id.ts) and $[a,b](x)$.";
+      "Pay $5 for [$org-$repo.ts](/r/$org-$repo.ts), then see [$[0,1)$](/r/$id.ts) and $[a,b](x)$.";
     const html = wordsHtml(source, { math: true });
     expect(html).toContain('<a href="/r/$org-$repo.ts">$org-$repo.ts</a>');
     expect(html).toContain('<a href="/r/$id.ts">');
     expect(html.match(/<svg /g)).toHaveLength(2);
     expect(markdownMathRanges(source).map(({ start, end }) => source.slice(start, end))).toEqual([
-      "$x^2$",
+      "$[0,1)$",
       "$[a,b](x)$",
     ]);
   });
