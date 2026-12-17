@@ -4232,11 +4232,71 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         if (!canInsertComposerText) return false;
         const shortcutArmed = consumePasteAsTextShortcut(pasteAsTextShortcutUntilRef);
         const bypassAutoAttachment = options.bypassAutoAttachment || shortcutArmed;
-        if (composerEditorRef.current?.pasteAtCodeBlockEnd(clipboardData)) return true;
+        const { files, folders, unreadyImages } = splitTransferredFiles(clipboardData);
+        if (
+          clipboardImageNotReady({
+            types: clipboardData.types,
+            files,
+            folders,
+            unreadyImages,
+          })
+        ) {
+          setThreadError(
+            activeThreadId,
+            m(msg("The pasted image has not finished copying. Paste again in a moment.")),
+          );
+          return true;
+        }
+        const plainText = clipboardData.getData("text/plain");
         const paste = readPastedComposerClipboard(
           clipboardData,
           bypassAutoAttachment || isLiteralPendingAnswer,
         );
+        const pastedContext = Boolean(paste.context?.records.length);
+        const pastedContextHasFiles = Boolean(
+          paste.context?.records.some(
+            (record) => record.kind === "image" || record.kind === "file",
+          ),
+        );
+        const canAttachFiles =
+          !isLiteralPendingAnswer &&
+          !pastedContextHasFiles &&
+          activeThreadId !== null &&
+          files.length > 0;
+        const htmlImageContent =
+          canAttachFiles && plainText.length > 0
+            ? clipboardHtmlImageContent(clipboardData.getData("text/html"))
+            : "none";
+        if (
+          (!isLiteralPendingAnswer && folders.length > 0) ||
+          (canAttachFiles &&
+            !pastedContext &&
+            shouldHandleComposerAttachmentPaste({
+              files,
+              plainText,
+              bypassAutoAttachment,
+              htmlIsOnlyImage: htmlImageContent === "only-image",
+            }))
+        ) {
+          if (folders.length > 0) addComposerFoldersStable(folders);
+          if (files.length > 0) {
+            void addComposerAttachments(files, { skipImageInlineChip: bypassAutoAttachment });
+          }
+          focusComposer();
+          return true;
+        }
+        if (composerEditorRef.current?.pasteAtCodeBlockEnd(clipboardData)) return true;
+        if (!pastedContextHasFiles && !isLiteralPendingAnswer) {
+          const imagesBesideText = imagesToAttachBesidePastedText({
+            files,
+            plainText,
+            bypassAutoAttachment,
+            htmlHasImageAndText:
+              htmlImageContent === "image-and-text" ||
+              (pastedContext && htmlImageContent === "only-image"),
+          });
+          if (imagesBesideText.length > 0) void addComposerAttachments(imagesBesideText);
+        }
         if (paste.context?.records.length) {
           return insertComposerTextAtEndStable(paste.text, { clipboardPaste: paste });
         }
@@ -4527,6 +4587,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       selectedProviderModels,
       compactThreadContextStable,
       isComposerCollapsedMobile,
+      m,
+      setThreadError,
     ],
   );
 
