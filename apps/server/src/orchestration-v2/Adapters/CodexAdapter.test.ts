@@ -7339,38 +7339,33 @@ describe("CodexAdapter file-change approval paths", () => {
                   threadId,
                   turnId,
                   status: "failed",
-                  error: {
-                    message: "turn failed mid-patch",
-                    codexErrorInfo: null,
-                    additionalDetails: null,
-                  },
+                  error: { message: "mid-patch", codexErrorInfo: null, additionalDetails: null },
                 });
               }),
           },
         });
-        const turn = yield* thread.startTurn("Edit files.");
-        assert.equal((yield* turn.awaitTerminal()).status, "failed");
+        assert.equal(
+          (yield* (yield* thread.startTurn("Edit files.")).awaitTerminal()).status,
+          "failed",
+        );
 
-        const fileChangeEvents = harness
-          .eventsOf("turn_item.updated")
-          .filter((e) => e.turnItem.type === "file_change");
-        const liveStatuses = fileChangeEvents
-          .filter((e) => e.turnItem.nativeItemRef?.nativeId === "fc-live")
-          .map((e) => [
-            e.turnItem.status,
-            e.turnItem.type === "file_change" ? e.turnItem.fileName : "",
-          ]);
-        const abortedStatuses = fileChangeEvents
-          .filter((e) => e.turnItem.nativeItemRef?.nativeId === "fc-aborted")
-          .map((e) => [
-            e.turnItem.status,
-            e.turnItem.type === "file_change" ? e.turnItem.fileName : "",
-          ]);
-        assert.deepEqual(liveStatuses, [
+        const statusesOf = (nativeId: string) =>
+          harness
+            .eventsOf("turn_item.updated")
+            .filter(
+              (e) =>
+                e.turnItem.type === "file_change" &&
+                e.turnItem.nativeItemRef?.nativeId === nativeId,
+            )
+            .map((e) => [
+              e.turnItem.status,
+              e.turnItem.type === "file_change" ? e.turnItem.fileName : "",
+            ]);
+        assert.deepEqual(statusesOf("fc-live"), [
           ["running", "/w/a.ts"],
           ["completed", "/w/a.ts"],
         ]);
-        assert.deepEqual(abortedStatuses, [
+        assert.deepEqual(statusesOf("fc-aborted"), [
           ["running", "/w/e.ts"],
           ["failed", "/w/e.ts"],
         ]);

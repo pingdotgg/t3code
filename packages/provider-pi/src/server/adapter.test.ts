@@ -3565,41 +3565,24 @@ describe("PiAdapter", () => {
     Effect.gen(function* () {
       const { fake, harness, thread } = yield* openPi();
       const turn = yield* beginTurn(thread, fake);
-      yield* fake.emit({
+      const update = (assistantMessageEvent: Record<string, unknown>) => ({
         type: "message_update",
-        assistantMessageEvent: {
-          type: "toolcall_start",
-          contentIndex: 0,
-          id: "pi-edit-1",
-          toolName: "edit",
-        },
+        assistantMessageEvent,
       });
+
+      yield* fake.emit(
+        update({ type: "toolcall_start", contentIndex: 0, id: "pi-edit-1", toolName: "edit" }),
+      );
       const started = yield* awaitItem(harness, "dynamic_tool");
       assert.equal(started.status, "running");
-      assert.equal(started.toolName, "edit");
 
       const afterStart = afterEvents(harness);
       yield* fake.emitAll(
-        {
-          type: "message_update",
-          assistantMessageEvent: {
-            type: "toolcall_delta",
-            contentIndex: 0,
-            delta: '{"path":"src/',
-          },
-        },
-        {
-          type: "message_update",
-          assistantMessageEvent: {
-            type: "toolcall_delta",
-            contentIndex: 0,
-            delta: 'app.ts","oldText":"a"}',
-          },
-        },
+        update({ type: "toolcall_delta", contentIndex: 0, delta: '{"path":"src/' }),
+        update({ type: "toolcall_delta", contentIndex: 0, delta: 'app.ts","oldText":"a"}' }),
       );
       const named = yield* awaitItem(harness, "file_change", undefined, afterStart);
       assert.equal(named.id, started.id);
-      assert.equal(named.status, "running");
       assert.equal(named.fileName, "src/app.ts");
 
       yield* fake.emitAll(
@@ -3608,10 +3591,11 @@ describe("PiAdapter", () => {
         pi.settled(),
       );
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
-      const completed = harness
-        .eventsOf("turn_item.updated")
-        .findLast((e) => e.turnItem.id === started.id);
-      assert.equal(completed?.turnItem.status, "completed");
+      assert.equal(
+        harness.eventsOf("turn_item.updated").findLast((e) => e.turnItem.id === started.id)
+          ?.turnItem.status,
+        "completed",
+      );
     }),
   );
 

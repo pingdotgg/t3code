@@ -10675,6 +10675,13 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
         yield* h.startTurn("Edit apiClient.ts.");
         const stream = (event: Record<string, unknown>) =>
           F.raw({ type: "stream_event", parent_tool_use_id: null, event });
+        const delta = (partial_json: string) =>
+          stream({
+            type: "content_block_delta",
+            index: 0,
+            delta: { type: "input_json_delta", partial_json },
+          });
+
         yield* h.claude.emitAll([
           stream({ type: "message_start", message: { id: "msg-stream-tool", usage: {} } }),
           stream({
@@ -10683,60 +10690,19 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
             content_block: { type: "tool_use", id: "tool-edit-stream-1", name: "Edit", input: {} },
           }),
         ]);
-
         const started = yield* h.harness.awaitEvent(
-          (
-            e,
-          ): e is Extract<
-            ProviderAdapter.ProviderAdapterEvent,
-            { readonly type: "turn_item.updated" }
-          > =>
+          (e): e is ProviderAdapter.ProviderAdapterEvent =>
             e.type === "turn_item.updated" &&
             e.turnItem.type === "file_change" &&
             e.turnItem.status === "running",
         );
-        assert.equal(
-          started.turnItem.type === "file_change" ? started.turnItem.fileName : "",
-          "file",
-        );
+        const startedId = started.type === "turn_item.updated" ? started.turnItem.id : "";
 
         yield* h.claude.emitAll([
-          stream({
-            type: "content_block_delta",
-            index: 0,
-            delta: { type: "input_json_delta", partial_json: '{"file_path":"src/api' },
-          }),
-          stream({
-            type: "content_block_delta",
-            index: 0,
-            delta: {
-              type: "input_json_delta",
-              partial_json: 'Client.ts","old_string":"a","new_string":"b',
-            },
-          }),
-          stream({
-            type: "content_block_delta",
-            index: 0,
-            delta: { type: "input_json_delta", partial_json: 'cdef"}' },
-          }),
+          delta('{"file_path":"src/api'),
+          delta('Client.ts","old_string":"a","new_string":"b'),
+          delta('cdef"}'),
           stream({ type: "content_block_stop", index: 0 }),
-        ]);
-
-        const named = yield* h.harness.awaitEvent(
-          (
-            e,
-          ): e is Extract<
-            ProviderAdapter.ProviderAdapterEvent,
-            { readonly type: "turn_item.updated" }
-          > =>
-            e.type === "turn_item.updated" &&
-            e.turnItem.type === "file_change" &&
-            e.turnItem.id === started.turnItem.id &&
-            e.turnItem.fileName === "src/apiClient.ts",
-        );
-        assert.equal(named.turnItem.status, "running");
-
-        yield* h.claude.emitAll([
           F.raw({
             type: "assistant",
             uuid: "assistant-edit-stream-1",
@@ -10761,27 +10727,21 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
             parent_tool_use_id: null,
             message: {
               role: "user",
-              content: [
-                {
-                  type: "tool_result",
-                  tool_use_id: "tool-edit-stream-1",
-                  content: "Updated src/apiClient.ts",
-                },
-              ],
+              content: [{ type: "tool_result", tool_use_id: "tool-edit-stream-1", content: "ok" }],
             },
           }),
           F.result({ result: "Done." }),
         ]);
 
         assert.equal((yield* h.awaitTerminal(1)).status, "completed");
-        const toolUpdates = h.harness
-          .eventsOf("turn_item.updated")
-          .filter((e) => e.turnItem.id === started.turnItem.id);
         assert.deepEqual(
-          toolUpdates.map((e) => [
-            e.turnItem.status,
-            e.turnItem.type === "file_change" ? e.turnItem.fileName : "",
-          ]),
+          h.harness
+            .eventsOf("turn_item.updated")
+            .filter((e) => e.turnItem.id === startedId)
+            .map((e) => [
+              e.turnItem.status,
+              e.turnItem.type === "file_change" ? e.turnItem.fileName : "",
+            ]),
           [
             ["running", "file"],
             ["running", "src/apiClient.ts"],

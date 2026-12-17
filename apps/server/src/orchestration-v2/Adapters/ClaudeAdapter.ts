@@ -10125,42 +10125,42 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             if (!existing.streamed && !addsPresentation) {
               return existing;
             }
-            const updated: ActiveClaudeToolCall = {
+            const presented: ActiveClaudeToolCall = {
               ...existing,
               input: input.toolInput,
               ...(nextPresentation === undefined ? {} : { presentation: nextPresentation }),
               streamed: input.streamed === true && existing.streamed === true,
             };
-            toolCallsFor(input.context, updated).set(input.nativeItemId, updated);
+            toolCallsFor(input.context, presented).set(input.nativeItemId, presented);
             if (
               !addsPresentation &&
-              updated.classification.itemType === "file_change" &&
+              presented.classification.itemType === "file_change" &&
               fileNameFromClaudeTool(existing.toolName, existing.input, "running") ===
-                fileNameFromClaudeTool(updated.toolName, updated.input, "running")
+                fileNameFromClaudeTool(presented.toolName, presented.input, "running")
             ) {
-              return updated;
+              return presented;
             }
             const updatedAt = yield* DateTime.now;
             yield* emitToolCallArtifacts(
               buildToolCallArtifacts({
                 context: input.context,
-                nativeItemId: updated.nativeItemId,
-                toolName: updated.toolName,
-                classification: updated.classification,
-                toolInput: updated.input,
-                threadId: updated.threadId,
-                runId: updated.runId,
-                rootNodeId: updated.rootNodeId,
-                parentNodeId: updated.parentNodeId,
-                ordinal: updated.ordinal,
+                nativeItemId: presented.nativeItemId,
+                toolName: presented.toolName,
+                classification: presented.classification,
+                toolInput: presented.input,
+                threadId: presented.threadId,
+                runId: presented.runId,
+                rootNodeId: presented.rootNodeId,
+                parentNodeId: presented.parentNodeId,
+                ordinal: presented.ordinal,
                 output: NO_CLAUDE_NATIVE_TOOL_OUTPUT,
                 status: "running",
-                startedAt: updated.startedAt,
+                startedAt: presented.startedAt,
                 updatedAt,
-                presentation: updated.presentation,
+                presentation: presented.presentation,
               }),
             );
-            return updated;
+            return presented;
           }
           const subagent =
             input.parentToolUseId === null
