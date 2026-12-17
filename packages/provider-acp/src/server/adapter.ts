@@ -14627,14 +14627,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     [pending.transportRequestId, pending.nativeResponseAcknowledgement],
                   ]);
                   yield* Deferred.await(pending.nativeResponseAcknowledgement);
-                  // Settings I/O must hold neither the transport deadline nor the Stop permit.
-                  return pending.type === "approval" && requestInput.decision === "acceptAlways"
-                    ? pending.saveApproval
-                    : Effect.void;
+                  // The outbox serializes Stop behind this response, even after we release the permit.
+                  if (pending.type === "approval" && requestInput.decision === "acceptAlways") {
+                    yield* Effect.forkIn(pending.saveApproval, sessionScope);
+                  }
                 }).pipe(Effect.ensuring(runtimeTransitionPermit.release(1)));
               }),
             ).pipe(
-              Effect.flatten,
               Effect.mapError(
                 (cause) =>
                   new ProviderAdapter.ProviderAdapterRuntimeRequestResponseError({

@@ -1422,6 +1422,7 @@ it.effect(
       });
       const saving = yield* Deferred.make<void>();
       const finishSave = yield* Deferred.make<void>();
+      const savedApproval = yield* Deferred.make<void>();
       const first = yield* open("thread-first").pipe(
         Effect.provideService(ProviderHost.ProviderHost, {
           ...host,
@@ -1431,6 +1432,7 @@ it.effect(
               Deferred.succeed(saving, undefined).pipe(
                 Effect.andThen(Deferred.await(finishSave)),
                 Effect.andThen(host.settings.rememberToolApproval(approval)),
+                Effect.andThen(Deferred.succeed(savedApproval, undefined)),
               ),
           },
         }),
@@ -1443,16 +1445,14 @@ it.effect(
         ["accept", "acceptAlways", "decline", "cancel"],
       );
       assert.equal(approval.options?.[1]?.scope, "project");
-      const response = yield* first.turn
-        .respond({ requestId: approval.requestId, decision: "acceptAlways" })
-        .pipe(Effect.forkScoped);
+      yield* first.turn.respond({ requestId: approval.requestId, decision: "acceptAlways" });
       yield* Deferred.await(saving);
 
       const allowed = { outcome: { outcome: "selected", optionId: "one-call" } };
       assert.deepEqual(yield* Fiber.join(prompt), allowed);
       yield* first.turn.interrupt({ requestRuntimeRestart: true });
       yield* Deferred.succeed(finishSave, undefined);
-      yield* Fiber.join(response);
+      yield* Deferred.await(savedApproval);
       const saved = yield* host.settings.get;
       const grant = saved.codexMcpToolApprovals[0]!;
       assert.equal(grant.tool, "delegate_task");
