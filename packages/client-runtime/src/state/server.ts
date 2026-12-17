@@ -1096,6 +1096,25 @@ export function createServerEnvironmentAtoms<R, E>(
       ),
     ).pipe(Atom.withLabel(`environment-data:server:fetched-workspace-snapshots:${environmentId}`)),
   );
+  const EMPTY_SKILL_MENTIONS: ReadonlyArray<EnvironmentServers.RetainedSkillMentions> = [];
+  const skillMentionsResultAtom = Atom.family((environmentId: EnvironmentId) =>
+    runtime.atom(
+      Stream.unwrap(
+        Effect.map(EnvironmentServers.EnvironmentServers, (servers) =>
+          servers.skillMentions(environmentId),
+        ),
+      ),
+      { initialValue: EMPTY_SKILL_MENTIONS },
+    ),
+  );
+  const skillMentionsAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) =>
+      AsyncResult.getOrElse(
+        get(skillMentionsResultAtom(environmentId)),
+        () => EMPTY_SKILL_MENTIONS,
+      ),
+    ).pipe(Atom.withLabel(`environment-data:server:skill-mentions:${environmentId}`)),
+  );
   const emptyConfigAtom = Atom.make<ServerConfig | null>(null).pipe(
     Atom.withLabel("environment-data:server:config:empty"),
   );
@@ -1475,6 +1494,7 @@ export function createServerEnvironmentAtoms<R, E>(
 
   return {
     configValueAtom,
+    skillMentionsAtom,
     runStorageCleanup: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:run-storage-cleanup",
       tag: WS_METHODS.serverRunStorageCleanup,
