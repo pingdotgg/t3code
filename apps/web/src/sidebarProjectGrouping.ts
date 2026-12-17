@@ -130,9 +130,12 @@ export function resolveSidebarProjectScope(
   const projectScopeKeys = resolveSidebarProjectScopeKeys(input).filter(
     (key) => !input.groups.some((group) => group.projectKey === key && group.archived),
   );
-  const projectGroups = pickableProjectGroups(input.groups).filter((group) =>
-    projectScopeKeys.includes(group.projectKey),
-  );
+  const projectGroups =
+    projectScopeKeys.length === 0
+      ? []
+      : pickableProjectGroups(input.groups).filter((group) =>
+          projectScopeKeys.includes(group.projectKey),
+        );
   const scopedProjectKeys =
     projectGroups.length === 0
       ? null
