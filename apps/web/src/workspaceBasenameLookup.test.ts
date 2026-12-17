@@ -85,6 +85,26 @@ describe("chat file links into another project", () => {
       ]),
     ).toBe("/home/user/app-b/src/api/rules/categories.ts");
   });
+
+  it("prefers a Windows project's exact-case file over another's case-folded one", () => {
+    const search = (root: string, path: string) => ({
+      root,
+      entries: [{ path, kind: "file" as const }],
+    });
+    expect(
+      pickProjectLinkMatch("components/Button.tsx", [
+        { root: "C:\\chat", entries: [] },
+        search("C:\\app", "src/components/Button.tsx"),
+        search("C:\\old", "src/components/button.tsx"),
+      ]),
+    ).toBe("C:\\app\\src\\components\\Button.tsx");
+    expect(
+      pickProjectLinkMatch("Components/Button.tsx", [
+        { root: "C:\\chat", entries: [] },
+        search("C:\\app", "src/components/Button.tsx"),
+      ]),
+    ).toBe("C:\\app\\src\\components\\Button.tsx");
+  });
 });
 
 // regression: #35337 a path the agent cited inside a checkout no project is rooted at

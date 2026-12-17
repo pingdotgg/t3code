@@ -15,6 +15,7 @@ import {
   agentDelegateWorktrees,
   agentWorkingDirectories,
   findAgentReplyFile,
+  needsWorkspaceBasenameLookup,
   pickWorkspaceLinkMatch,
   WORKSPACE_BASENAME_LOOKUP_LIMIT,
   workspaceLinkLookupQuery,
@@ -25,6 +26,7 @@ import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
 import {
   fileBasename,
   isAbsolutePath,
+  isWindowsAbsolutePath,
   resolveWorkspaceFilePath,
   workspaceRelativeFilePath,
 } from "@t3tools/shared/path";
@@ -155,8 +157,8 @@ function threadFilePaths(
 type MessageReply = Pick<OrchestrationV2ProjectedTurnItem, "sourceThreadId" | "sourceItemId">;
 
 /**
- * apps/mobile's fallback for a relative path a reply cites that its workspace lacks: the one file
- * the workspace has that the path shortens, then the folders the agent worked in, then its
+ * apps/mobile's fallback for a relative path a reply cites that its workspace lacks: in a Windows
+ * workspace the one file the path shortens, then the folders the agent worked in, then its
  * delegates' worktrees. `null` when the workspace has the path as written or none do.
  */
 async function findReplyFile(
@@ -189,7 +191,12 @@ async function findReplyFile(
       }),
       options,
     ).then((result) => ({ root, entries: result._tag === "Success" ? result.value.entries : [] }));
-  if (workspaceLinkLookupQuery(relativePath, workspaceRoot) !== null) {
+  // Windows matches a shortened path regardless of case, which the literal check above cannot.
+  if (
+    isWindowsAbsolutePath(workspaceRoot) &&
+    !needsWorkspaceBasenameLookup(relativePath) &&
+    workspaceLinkLookupQuery(relativePath, workspaceRoot) !== null
+  ) {
     const own = await searchRoot(workspaceRoot);
     const match = pickWorkspaceLinkMatch(relativePath, workspaceRoot, own.entries);
     if (match !== null) return resolveWorkspaceFilePath(match, workspaceRoot);

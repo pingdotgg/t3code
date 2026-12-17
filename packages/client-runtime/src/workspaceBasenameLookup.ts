@@ -88,30 +88,32 @@ export function pickWorkspaceLinkMatch(
 ): string | null {
   const trimmed = relativePath.trim();
   if (needsWorkspaceBasenameLookup(trimmed)) return pickWorkspaceBasenameMatch(trimmed, entries);
-  const matches = workspaceQualifiedPathMatches(trimmed, cwd, entries);
+  const exact = workspaceQualifiedPathMatches(trimmed, cwd, entries, false);
+  const matches =
+    exact.length > 0 ? exact : workspaceQualifiedPathMatches(trimmed, cwd, entries, true);
   return matches.length === 1 ? (matches[0] ?? null) : null;
 }
 
+// `foldCase` matches suffixes case-insensitively in Windows workspaces; callers try exact case first.
 function workspaceQualifiedPathMatches(
   relativePath: string,
   cwd: string,
   entries: ReadonlyArray<WorkspaceEntryCandidate>,
+  foldCase: boolean,
 ): ReadonlyArray<string> {
   const stripped = stripRepeatedWorkspacePrefix(relativePath, cwd);
   const strippedMatch =
     stripped === null ? null : pickStrippedWorkspaceMatch(stripped, cwd, entries);
   if (strippedMatch !== null) return [strippedMatch];
-  const suffixMatches = (key: (path: string) => string) => {
-    const suffix = key(relativePath);
-    return entries.flatMap((entry) => {
-      if (entry.kind !== "file") return [];
-      const path = key(entry.path);
-      return path === suffix || path.endsWith(`/${suffix}`) ? [entry.path] : [];
-    });
-  };
-  const exact = suffixMatches((path) => path.replaceAll("\\", "/"));
-  if (exact.length > 0 || !isWindowsAbsolutePath(cwd)) return exact;
-  return suffixMatches((path) => workspacePathKey(path, cwd));
+  if (foldCase && !isWindowsAbsolutePath(cwd)) return [];
+  const key = (path: string) =>
+    foldCase ? workspacePathKey(path, cwd) : path.replaceAll("\\", "/");
+  const suffix = key(relativePath);
+  return entries.flatMap((entry) => {
+    if (entry.kind !== "file") return [];
+    const path = key(entry.path);
+    return path === suffix || path.endsWith(`/${suffix}`) ? [entry.path] : [];
+  });
 }
 
 function workspacePathKey(path: string, cwd: string): string {
@@ -160,7 +162,14 @@ export function pickProjectLinkMatch(
       const match = pickWorkspaceBasenameMatch(target, entries);
       if (match !== null) addMatch(resolveWorkspaceFilePath(match, root));
     } else {
-      for (const match of workspaceQualifiedPathMatches(target, root, entries)) {
+      for (const match of workspaceQualifiedPathMatches(target, root, entries, false)) {
+        addMatch(resolveWorkspaceFilePath(match, root));
+      }
+    }
+  }
+  if (!isBasename && matches.size === 0) {
+    for (const { root, entries } of searches) {
+      for (const match of workspaceQualifiedPathMatches(target, root, entries, true)) {
         addMatch(resolveWorkspaceFilePath(match, root));
       }
     }
