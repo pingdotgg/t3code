@@ -1985,8 +1985,8 @@ export function createServerEnvironmentAtoms<R, E>(
     wrappedSummary: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:wrapped-summary",
       tag: WS_METHODS.serverGetWrappedSummary,
-      staleTimeMs: 0,
-      idleTtlMs: 0,
+      staleTimeMs: 5 * 60_000,
+      idleTtlMs: 10 * 60_000,
       execute: Effect.fn("serverEnvironment.wrappedSummary")(function* (
         input: WrappedSummaryInput,
         _emit: (value: WrappedSummary) => Effect.Effect<void>,
