@@ -4158,7 +4158,10 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
 
       yield* h.startTurn("Continue.", { modelSelection: { ...opus, model: "claude-opus-4-8" } });
       assert.equal(h.claude.processCount(), 1);
-      assert.deepEqual(h.claude.selectionWrites(), []);
+      assert.deepEqual(h.claude.selectionWrites(), [
+        { model: "claude-opus-4-8" },
+        { effortLevel: "high", fastMode: false, ultracode: null },
+      ]);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
