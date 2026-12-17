@@ -2679,6 +2679,16 @@ describe("AcpAdapter", () => {
               }),
               u.tcc("antigravity-web-search-streamed", " (updated)"),
               u.done("antigravity-web-search-streamed"),
+              u.done("content-shell", {
+                title: "Run false",
+                kind: "execute",
+                status: "failed",
+                rawInput: { command: "false" },
+                rawOutput: { exit_code: 1 },
+                content: [
+                  { type: "content", content: { type: "text", text: "boom: permission denied" } },
+                ],
+              }),
               u.compact("compact-1", "in_progress"),
               {
                 sessionUpdate: "compaction_summary_chunk",
@@ -2728,6 +2738,7 @@ describe("AcpAdapter", () => {
       const cmds = items.flatMap((i) =>
         i.type === "command_execution" ? [[i.input, i.output]] : [],
       );
+      assert.deepInclude(cmds, ["false", "boom: permission denied"]);
       assert.deepInclude(cmds, ["printf proof", "proof"]);
       assert.deepInclude(cmds, ["cat probe.txt", "after\n"]);
       assert.deepInclude(cmds, [
