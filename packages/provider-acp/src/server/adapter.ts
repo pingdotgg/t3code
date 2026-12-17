@@ -4885,7 +4885,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           subagent: ActiveAcpSubagent,
           notice: Parameters<typeof acpSystemNoticeFields>[0],
         ) {
-          const nativeItemId = `${subagent.task.nativeTaskRef?.nativeId ?? subagent.task.id}:notice:${subagent.nextChildOrdinal}`;
+          // Task ids repeat across root sessions; the child thread id does not.
+          const nativeItemId = `${subagent.childThreadId}:notice:${subagent.nextChildOrdinal}`;
           const now = yield* DateTime.now;
           yield* emitProviderEvent({
             type: "turn_item.updated",
