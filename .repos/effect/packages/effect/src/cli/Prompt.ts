@@ -1204,7 +1204,7 @@ export const Int = (options: IntOptions): Prompt<number> => {
  */
 export const List = (options: ListOptions): Prompt<Array<string>> =>
   String(options).pipe(
-    map((output) => output.split(options.delimiter || ","))
+    map((output) => output.split(options.delimiter ?? ","))
   )
 
 /**
