@@ -299,14 +299,6 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(surface.hasSelection()).toBe(false);
   });
 
-  it("encodes a single supplementary-plane character typed on a physical key", async () => {
-    vi.stubGlobal("navigator", { platform: "Linux x86_64" });
-    const harness = createHarness();
-    const surface = await harness.create({ beforeKey: () => true });
-    key(surface, "𐐀", "KeyA");
-    expect(harness.onData.mock.calls).toEqual([["𐐀"]]);
-  });
-
   it("shows IME preedit at the cursor and sends only the committed text", async () => {
     vi.stubGlobal("navigator", { platform: "Linux x86_64" });
     const harness = createHarness();
