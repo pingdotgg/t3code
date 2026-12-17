@@ -2020,6 +2020,25 @@ describe("Composer attachments", () => {
     );
   });
 
+  it("a held send keeps a sent video's thumbnail while it uploads, as apps/web (#57782)", () => {
+    const s = started();
+    s.send(ComposerMessage.UpdatedDraft({ value: "Watch this" }));
+    s.send(
+      ComposerMessage.ChoseFiles({
+        files: [new File(["clip"], "clip.mp4", { type: "video/mp4" })],
+      }),
+    );
+    const id = s.current.model.pending[0]!.id;
+    settle(s);
+    s.send(ComposerMessage.ReceivedLocalPreview({ id, url: "blob:clip", open: false }));
+    settle(s);
+    s.send(ComposerMessage.PressedSend({ alternate: false })).emitted(ComposerEvents.SentPrompt());
+    const [send] = pendingNamed(s, "t3/ComposerSendPrompt");
+    assert(send !== undefined);
+    const args = send.command.args as { readonly heldPreviews?: ReadonlyArray<unknown> };
+    assert.deepStrictEqual(args.heldPreviews, [{ src: "blob:clip", video: true }]);
+  });
+
   it("a held send that failed comes back into its draft, its files as tiles", () => {
     const s = started();
     s.given({ ...s.current.model, draft: "Typed since" });

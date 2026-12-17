@@ -7,6 +7,9 @@ import { UiAtom } from "effect/ui";
 import { ImageRef } from "../../domain/thread/timeline.ts";
 import type { UploadedAttachment } from "../../model.ts";
 
+/** A held send's local picture or video, shown until its upload lands. */
+export const HeldPreview = Schema.Struct({ src: Schema.String, video: Schema.Boolean });
+
 /** A message queued behind the running turn whose dispatch the server has not answered yet. */
 export const PendingQueuedSend = Schema.Struct({
   id: Schema.String,
@@ -15,10 +18,10 @@ export const PendingQueuedSend = Schema.Struct({
   files: Schema.Array(Schema.String),
   /**
    * apps/web's held send: a message waiting for its uploads, which the timeline shows as sent
-   * (with these local pictures) rather than queued.
+   * (with these local pictures and videos) rather than queued.
    */
   held: Schema.optional(Schema.Boolean),
-  previews: Schema.optional(Schema.Array(Schema.String)),
+  previews: Schema.optional(Schema.Array(HeldPreview)),
 });
 export type PendingQueuedSend = typeof PendingQueuedSend.Type;
 

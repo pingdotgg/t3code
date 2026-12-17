@@ -383,7 +383,11 @@ import {
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { nextId, nextMessageId } from "../lib/clientIds.ts";
 import { isElectron } from "../lib/desktop.ts";
-import { PendingQueuedSends, pendingQueuedSendOf } from "./composer/pendingQueuedSends.ts";
+import {
+  HeldPreview,
+  PendingQueuedSends,
+  pendingQueuedSendOf,
+} from "./composer/pendingQueuedSends.ts";
 import { MeasurePermissionsFit } from "./composer/permissionsFit.ts";
 import {
   isPullRequestSummaryContext,
@@ -937,8 +941,8 @@ export class SendPrompt extends Command.Service<SendPrompt>()("t3/ComposerSendPr
      */
     waitFor: Schema.optional(Schema.Array(HeldUpload)),
     owner: Schema.optional(Schema.String),
-    /** The pictures a held send shows in the timeline until its images land. */
-    heldPreviews: Schema.optional(Schema.Array(Schema.String)),
+    /** The pictures and videos a held send shows in the timeline until its uploads land. */
+    heldPreviews: Schema.optional(Schema.Array(HeldPreview)),
     /** A held send's draft, which a reload before it lands finds saved, as apps/web's. */
     keepSaved: Schema.optional(Schema.Struct({ key: Schema.String, draft: StoredDraft })),
     /**
@@ -7471,15 +7475,25 @@ const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
                           ),
                         },
                       }),
+                  // apps/web: a sent video keeps its thumbnail while it uploads.
                   heldPreviews: [
-                    ...attachments.flatMap((attachment) =>
-                      attachment.type === "image" && previews[attachment.id] !== undefined
-                        ? [previews[attachment.id] ?? ""]
-                        : [],
-                    ),
-                    ...$.model.pending.flatMap((entry) =>
-                      entry.type === "image" && entry.previewUrl !== null ? [entry.previewUrl] : [],
-                    ),
+                    ...attachments.flatMap((attachment) => {
+                      const src = previews[attachment.id];
+                      if (src === undefined) return [];
+                      const video =
+                        videoMimeType({ name: attachment.name, mimeType: attachment.mimeType }) !==
+                        null;
+                      return attachment.type === "image" || video ? [{ src, video }] : [];
+                    }),
+                    ...$.model.pending.flatMap((entry) => {
+                      if (entry.previewUrl === null) return [];
+                      const video =
+                        videoMimeType({ name: entry.file.name, mimeType: entry.file.type }) !==
+                        null;
+                      return entry.type === "image" || video
+                        ? [{ src: entry.previewUrl, video }]
+                        : [];
+                    }),
                   ],
                 }
               : {}),

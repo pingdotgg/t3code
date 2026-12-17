@@ -382,17 +382,23 @@ function HeldMessage(h: Html.H<ThreadViewMessage>, entry: PendingQueuedSend) {
               : "grid w-80 max-w-[80%] grid-cols-2 gap-px overflow-hidden rounded-2xl",
           )
           .children(
-            previews.map((src, index) =>
-              h.img
-                .key(`preview:${index}`)
-                .attr("src", src)
-                .attr("alt", "")
-                .class(
-                  previews.length === 1
-                    ? "max-h-80 w-full rounded-2xl object-cover"
-                    : "aspect-[4/3] w-full object-cover",
-                ),
-            ),
+            previews.map(({ src, video }, index) => {
+              const fit =
+                previews.length === 1
+                  ? "max-h-80 w-full rounded-2xl object-cover"
+                  : "aspect-[4/3] w-full object-cover";
+              // A video's first frame stands in for its thumbnail until the upload lands.
+              return video
+                ? h.video
+                    .key(`preview:${index}`)
+                    .attr("src", `${src}#t=0.001`)
+                    .attr("muted", "")
+                    .attr("playsinline", "")
+                    .attr("preload", "metadata")
+                    .attr("aria-hidden", "true")
+                    .class(fit, "bg-black")
+                : h.img.key(`preview:${index}`).attr("src", src).attr("alt", "").class(fit);
+            }),
           ),
       text.length > 0 &&
         h.div
