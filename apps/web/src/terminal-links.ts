@@ -87,11 +87,22 @@ const XMLLINT_LOCATION_PATTERN = new RegExp(
   String.raw`^${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=: (?:element [^:]+: )?(?:parser|namespace|(?:Schemas )?validity) error : )`,
   "u",
 );
+// hadolint names a Dockerfile as given, with the rule after the line, e.g. `Dockerfile:2 DL3014 warning: ...`.
+const HADOLINT_LOCATION_PATTERN = new RegExp(
+  String.raw`^(?!-:)${BARE_CHAR}+:\d+(?= (?:DL|SC)\d{4} )`,
+  "u",
+);
 // macOS `assert` and Swift runtime errors name the source as compiled, e.g. `..., file main.c, line 12.`.
 const RUNTIME_ERROR_FILE = String.raw`(?<=[,:] file )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*`;
 const MACOS_ASSERT_LOCATION = String.raw`${RUNTIME_ERROR_FILE}(?=, line \d+\.)`;
 // Swift's ends at the line number, which a row cut off by the viewport may not show whole.
 const SWIFT_ERROR_FILE_PATTERN = new RegExp(String.raw`${RUNTIME_ERROR_FILE}(?=, line \d+$)`, "u");
+// `php -l` names the file as given, e.g. `Parse error: syntax error, ... in bad.php on line 3`.
+// Anchored with the name in a group: a lookbehind over `.* in ` would rescan the row at every ` in `.
+const PHP_ERROR_PATTERN = new RegExp(
+  String.raw`^(?:PHP )?(?:Parse error|Fatal error|Warning|Notice|Deprecated): .* in (${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*) on line \d+$`,
+  "du",
+);
 // The D compiler's `(12,5): Error:`, Free Pascal's `(12,5) Error:` and Nim's `(12, 5) Error:` after a path.
 const D_PASCAL_SEVERITY = String.raw`:? (?:Error|Warning|Deprecation|Fatal|Hint|Note): `;
 // The go command names a module or workspace file it cannot parse as `go.mod:4: unknown directive: x`.
@@ -104,9 +115,9 @@ const ROUTE_GROUP = String.raw`\([\p{L}\p{M}\p{N}.,_-]+\)(?=[\\/])`;
 // Next.js `(..)` can prefix a segment. TanStack allows `{-$param}` and `{$}`, never `${dir}`.
 const PATH_SEGMENTS = String.raw`(?:[\\/](?:\(\.{1,3}\))*(?:${BARE_CHAR}|\[{1,2}[\p{L}\p{M}\p{N}._-]+(?:=[\p{L}\p{N}_]+)?\]{1,2}|(?<!\$)\{-?\$[\p{L}\p{M}\p{N}_]*\}|${ROUTE_GROUP})+)+`;
 const PATH_LOCATION = String.raw`(?:(?::\d+){1,2}|\(\d+(?:, ?\d+)?\)(?=:\s+(?:(?:fatal )?error|warning) (?:TS|CS|FS|BC|CA|IDE|SA|C)\d+:|${D_PASCAL_SEVERITY}))`;
-// A bare `name.ext` needs `:line:col`, a GHC `:(line,col)-(line,col)` span, a TS, C# (including CA, IDE and StyleCop SA analyzers), F#, VB, MSVC, D, Free Pascal or Nim location, a Sass ` 3:10  ` after `.scss` or `.sass`, an assembler, Autoconf, Automake, zsh, COBOL, Go, Haxe, Java, flex, Lua, M4, gettext, Python or Ruby `:12: ` after `.ac`, `.am`, `.asm`, `.s`, `.S`, `.sh`, `.bash`, `.zsh`, `.cob`, `.cbl`, `.go`, `.hx`, `.java`, `.l`, `.ll`, `.lua`, `.m4`, `.po`, `.pot`, `.py`, `.rb` or `.rake`, a Ruby frame's `:12:in `, a CMake `:12 (` after `CMakeLists.txt` or `.cmake`, or at line start a Bash `: line N:`, Terraform `on ... line N,`, ShellCheck `In ... line N:`, GNU Make `:N: ***`, after `at ` a Perl ` line N.`, after `sed: file ` a sed ` line N:`, or after `awk: `, `gawk: ` or `mawk: ` a gawk `:N: ` or mawk `: line N:`.
+// A bare `name.ext` needs `:line:col`, a GHC `:(line,col)-(line,col)` span, a TS, C# (including CA, IDE and StyleCop SA analyzers), F#, VB, MSVC, D, Free Pascal or Nim location, a Sass ` 3:10  ` after `.scss` or `.sass`, an assembler, Autoconf, Automake, zsh, COBOL, Go, Haxe, Java, flex, Lua, M4, gettext, Python or Ruby `:12: ` after `.ac`, `.am`, `.asm`, `.s`, `.S`, `.sh`, `.bash`, `.zsh`, `.cob`, `.cbl`, `.go`, `.hx`, `.java`, `.l`, `.ll`, `.lua`, `.m4`, `.po`, `.pot`, `.py`, `.rb` or `.rake`, a Ruby frame's `:12:in `, a CMake `:12 (` after `CMakeLists.txt` or `.cmake`, a markdownlint `:12 MD` or `:12 error MD` after `.md` or `.markdown`, or at line start a Bash `: line N:` or JSHint `: line N,`, Terraform `on ... line N,`, ShellCheck `In ... line N:`, GNU Make `:N: ***`, after `at ` a Perl ` line N.`, after `sed: file ` a sed ` line N:`, or after `awk: `, `gawk: ` or `mawk: ` a gawk `:N: ` or mawk `: line N:`.
 const FILE_PATH_PATTERN = new RegExp(
-  String.raw`${MAKE_LOCATION}|${PERL_LOCATION}|${SED_LOCATION}|${AWK_LOCATION}|${PRETTIER_FILE}|${GLIBC_ASSERT_LOCATION}|${MACOS_ASSERT_LOCATION}|(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)(?:(?!\(\d+, \d+\)${D_PASCAL_SEVERITY})${LINK_CHAR})+(?:\(\d+, \d+\)(?=${D_PASCAL_SEVERITY}))?|(?<![\p{L}\p{M}\p{N}._$+@-]|[\p{L}\p{N}]’|${JOINER})(?:${ROUTE_GROUP}${PATH_SEGMENTS}${PATH_LOCATION}|${BARE_CHAR}+(?:${PATH_SEGMENTS}|\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=:\d+:\d|:\(\d+,\d+\)-\(\d|\(\d+(?:,\d+)?\):\s+(?:(?:fatal )?error|warning) (?:TS|CS|FS|BC|CA|IDE|SA|C)\d+:|\(\d+(?:, ?\d+)?\)${D_PASCAL_SEVERITY}|(?<=\.s[ac]ss) \d+:\d+ {2}|(?<=\.(?:ac|am|asm|(?:ba|z)?sh|[cC][bB][lL]|[cC][oO][bB]|go|hx|java|ll?|lua|m4|pot?|pyi?|rake|rb|[sS])):\d+: |(?<=\.(?:rake|rb)):\d+:in |(?<=CMakeLists\.txt|\.cmake):\d+ \())${PATH_LOCATION}?)|^${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: line \d+:)|(?<=^[│ ]*on )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+[,:])|(?<=^In )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+:)`,
+  String.raw`${MAKE_LOCATION}|${PERL_LOCATION}|${SED_LOCATION}|${AWK_LOCATION}|${PRETTIER_FILE}|${GLIBC_ASSERT_LOCATION}|${MACOS_ASSERT_LOCATION}|(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)(?:(?!\(\d+, \d+\)${D_PASCAL_SEVERITY})${LINK_CHAR})+(?:\(\d+, \d+\)(?=${D_PASCAL_SEVERITY}))?|(?<![\p{L}\p{M}\p{N}._$+@-]|[\p{L}\p{N}]’|${JOINER})(?:${ROUTE_GROUP}${PATH_SEGMENTS}${PATH_LOCATION}|${BARE_CHAR}+(?:${PATH_SEGMENTS}|\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=:\d+:\d|:\(\d+,\d+\)-\(\d|\(\d+(?:,\d+)?\):\s+(?:(?:fatal )?error|warning) (?:TS|CS|FS|BC|CA|IDE|SA|C)\d+:|\(\d+(?:, ?\d+)?\)${D_PASCAL_SEVERITY}|(?<=\.s[ac]ss) \d+:\d+ {2}|(?<=\.(?:ac|am|asm|(?:ba|z)?sh|[cC][bB][lL]|[cC][oO][bB]|go|hx|java|ll?|lua|m4|pot?|pyi?|rake|rb|[sS])):\d+: |(?<=\.(?:rake|rb)):\d+:in |(?<=CMakeLists\.txt|\.cmake):\d+ \(|(?<=\.(?:md|markdown)):\d+ (?:(?:error|warning) )?MD\d+\/))${PATH_LOCATION}?)|^${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: line \d+[:,])|(?<=^[│ ]*on )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+[,:])|(?<=^In )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+:)`,
   "gu",
 );
 // Between its quotes a path may hold spaces: a root or `dir/` and the rest, or a spaced `name.ext`.
@@ -523,7 +534,9 @@ export function extractTerminalLinks(
     start: match.index + match[0].indexOf(":") + 1,
     end: match.index + match[0].length,
   }));
-  const fileMatches = schemes.flatMap(({ 0: raw, index: start }): TerminalLinkMatch[] => {
+  const fileMatches = schemes.flatMap(({ 0: scheme, index }): TerminalLinkMatch[] => {
+    const raw = scheme.replace(/^[+-]/u, "");
+    const start = index + scheme.length - raw.length;
     if (!/^file:\/\/(?:localhost)?\/(?![\\/])/iu.test(raw)) return [];
     const emphasis = raw.includes("*")
       ? (/(?<!\*)\*+$/u.exec(line.slice(0, start))?.[0] ?? openingEmphasisBefore(line, start))
@@ -565,10 +578,15 @@ export function extractTerminalLinks(
   // A line cut off by the viewport does not show where its message ends.
   const dashScript = continues ? null : DASH_SCRIPT_NAME_PATTERN.exec(separatedLine);
   const swiftFile = continues ? null : SWIFT_ERROR_FILE_PATTERN.exec(separatedLine);
+  const phpError = continues ? null : PHP_ERROR_PATTERN.exec(separatedLine);
+  const phpFile = phpError?.indices?.[1]
+    ? { 0: phpError[1] ?? "", index: phpError.indices[1][0] }
+    : null;
   const includeFile = continues ? null : INCLUDE_LOCATION_PATTERN.exec(separatedLine);
   const gdbFrameFile = continues ? null : GDB_FRAME_LOCATION_PATTERN.exec(separatedLine);
   const psqlFile = continues ? null : PSQL_LOCATION_PATTERN.exec(separatedLine);
   const xmllintFile = continues ? null : XMLLINT_LOCATION_PATTERN.exec(separatedLine);
+  const hadolintFile = HADOLINT_LOCATION_PATTERN.exec(separatedLine);
   const bareMatches = collectMatches(
     line,
     "path",
@@ -576,10 +594,12 @@ export function extractTerminalLinks(
       ...(goConfigFile ? [goConfigFile] : []),
       ...(dashScript ? [dashScript] : []),
       ...(swiftFile ? [swiftFile] : []),
+      ...(phpFile ? [phpFile] : []),
       ...(includeFile ? [includeFile] : []),
       ...(gdbFrameFile ? [gdbFrameFile] : []),
       ...(psqlFile ? [psqlFile] : []),
       ...(xmllintFile ? [xmllintFile] : []),
+      ...(hadolintFile ? [hadolintFile] : []),
       ...separatedLine.matchAll(FILE_PATH_PATTERN),
     ],
     [...promptMatches, ...urlMatches, ...folderMatches],
