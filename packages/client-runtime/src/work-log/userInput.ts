@@ -45,7 +45,7 @@ export type QuestionAnswerPart = {
   readonly text: string;
 };
 
-export function questionAnswerParts(text: string): QuestionAnswerPart[] {
+function questionAnswerParts(text: string): QuestionAnswerPart[] {
   const citations = collectAssistantCitations(text);
   if (citations.length === 0) return text ? [{ key: "text-0", type: "text", text }] : [];
   const parts: QuestionAnswerPart[] = [];
