@@ -25,7 +25,7 @@ import type * as PlatformError from "effect/PlatformError";
 
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
+import { isOrchestratorDispatchError } from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -65,9 +65,15 @@ function errorMessage(error: unknown): string {
   return String(error);
 }
 
-// A dispatch error's own message names only the command; the refusal's reason is in its cause.
-const dispatchErrorMessage = (error: unknown) =>
-  userFacingDispatchErrorMessage(error) ?? errorMessage(error);
+// Fixed text per expected refusal: a dispatch error's cause can carry stored values.
+const handoffRefusalMessage = (error: unknown) => {
+  const reason = isOrchestratorDispatchError(error) ? error.reason : undefined;
+  return reason === "session_background_work"
+    ? "The current session is still running background agents or commands, and moving to a worktree would end them. Wait for them to finish, then try again."
+    : reason === "worktree_changed"
+      ? "The thread's workspace changed while the worktree was being created."
+      : "The operation could not be completed.";
+};
 
 const asOperationFailed = (prefix: string) =>
   Effect.mapError((error: unknown) =>
@@ -413,7 +419,7 @@ const make = Effect.gen(function* () {
                   : Effect.fail(
                       failure(
                         "operation_failed",
-                        `Unable to re-point the thread at the worktree: ${dispatchErrorMessage(Cause.squash(cause))}`,
+                        `Unable to re-point the thread at the worktree: ${handoffRefusalMessage(Cause.squash(cause))}`,
                       ),
                     ),
               ),

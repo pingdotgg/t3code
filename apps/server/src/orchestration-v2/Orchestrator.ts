@@ -286,6 +286,8 @@ export class OrchestratorDispatchError extends Schema.TaggedError<OrchestratorDi
   {
     commandId: CommandId,
     commandType: Schema.String,
+    /** Set on refusals a caller explains in its own words; `cause` is not safe to show. */
+    reason: Schema.optional(Schema.Literals(["session_background_work", "worktree_changed"])),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
@@ -410,7 +412,7 @@ export class OrchestratorSteerBlockedByQuestionError extends Schema.TaggedError<
   }
 }
 
-const isOrchestratorDispatchError = Schema.is(OrchestratorDispatchError);
+export const isOrchestratorDispatchError = Schema.is(OrchestratorDispatchError);
 
 /** The ceiling refusal under however many dispatch errors wrapped it on the way out. */
 function runtimePolicyCeilingCause(error: unknown) {
@@ -5165,6 +5167,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
+        reason: "worktree_changed",
         cause: `Thread ${command.threadId} worktree changed before the metadata update could be applied.`,
       });
     }
@@ -5586,6 +5589,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
             commandType: command.type,
+            reason: "session_background_work",
             cause:
               "The current session is still running background agents or commands, and this change would end them. Wait for them to finish, or press Stop, then try again.",
           });

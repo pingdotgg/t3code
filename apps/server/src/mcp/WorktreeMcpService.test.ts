@@ -89,7 +89,10 @@ interface HarnessOptions {
   readonly currentBranch?: string | null;
   readonly projectNewWorktreesStartFromOrigin?: boolean;
   readonly dispatchDies?: boolean;
-  readonly dispatchRejection?: string;
+  readonly dispatchRejection?: {
+    readonly reason?: Orchestrator.OrchestratorDispatchError["reason"];
+    readonly cause: unknown;
+  };
   readonly dispatchInterrupts?: boolean;
   readonly dispatchGate?: Effect.Effect<void>;
   readonly existingBranchWorktreePath?: string | null;
@@ -296,7 +299,7 @@ const makeHarness = (options: HarnessOptions = {}) => {
                         new Orchestrator.OrchestratorDispatchError({
                           commandId: command.commandId,
                           commandType: command.type,
-                          cause: options.dispatchRejection,
+                          ...options.dispatchRejection,
                         }),
                       )
                     : real.dispatch(command),
@@ -482,7 +485,12 @@ describe("t3_worktree_handoff", () => {
     const harness = makeHarness({ dispatchDies: true });
     return Effect.gen(function* () {
       const exit = yield* Effect.exit(runHandoff(harness, { branch: "feature/dispatch-defect" }));
-      expectTypedFailure(exit, { _tag: "WorktreeMcpFailure", code: "operation_failed" });
+      expectTypedFailure(exit, {
+        _tag: "WorktreeMcpFailure",
+        code: "operation_failed",
+        message:
+          "Unable to re-point the thread at the worktree: The operation could not be completed.",
+      });
       expect(harness.removeWorktree).toHaveBeenCalledWith({
         cwd: workspaceRoot,
         path: "/worktrees/project/feature/dispatch-defect",
@@ -491,15 +499,30 @@ describe("t3_worktree_handoff", () => {
     });
   });
 
-  it.effect("tells the agent why the orchestrator refused the thread update", () => {
-    const dispatchRejection = "The current session is still running background agents or commands.";
-    const harness = makeHarness({ dispatchRejection });
+  it.effect.each([
+    {
+      rejection: { reason: "session_background_work" as const, cause: "private-sentinel" },
+      message:
+        "The current session is still running background agents or commands, and moving to a worktree would end them. Wait for them to finish, then try again.",
+    },
+    {
+      rejection: { reason: "worktree_changed" as const, cause: "private-sentinel" },
+      message: "The thread's workspace changed while the worktree was being created.",
+    },
+    // A read failure nests the decoder's text, which can quote the stored value.
+    {
+      rejection: { cause: new Error("read failed", { cause: new Error("private-sentinel") }) },
+      message: "The operation could not be completed.",
+    },
+    { rejection: { cause: "private-sentinel" }, message: "The operation could not be completed." },
+  ])("answers a refused thread update with fixed text (%#)", ({ rejection, message }) => {
+    const harness = makeHarness({ dispatchRejection: rejection });
     return Effect.gen(function* () {
       const exit = yield* Effect.exit(runHandoff(harness, { branch: "feature/dispatch-refused" }));
       expectTypedFailure(exit, {
         _tag: "WorktreeMcpFailure",
         code: "operation_failed",
-        message: `Unable to re-point the thread at the worktree: ${dispatchRejection}`,
+        message: `Unable to re-point the thread at the worktree: ${message}`,
       });
     });
   });
