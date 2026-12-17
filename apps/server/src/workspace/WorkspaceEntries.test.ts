@@ -447,6 +447,11 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
           );
 
         expect(yield* search(".worktrees/x/src/only.ts")).toEqual([".worktrees/x/src/only.ts"]);
+        // `x` holds a `.worktrees/x` directory of its own, absent from the parent.
+        yield* writeTextFile(cwd, ".worktrees/x/.worktrees/x/inner.ts");
+        expect(yield* search(".worktrees/x/inner.ts")).toEqual([
+          ".worktrees/x/.worktrees/x/inner.ts",
+        ]);
         expect(yield* search("src/only.ts")).toEqual([
           ".worktrees/x/src/only.ts",
           ".worktrees/xyz/src/only.ts",
