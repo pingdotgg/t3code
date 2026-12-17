@@ -3958,12 +3958,24 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return Number.isFinite(parsed) ? Math.max(0, parsed) : 0;
   });
 
+  // Shares the caller's span so polling a missing directory adds no trace noise.
+  const isMissingDirectoryCwd = Effect.fnUntraced(function* (cwd: string) {
+    return yield* fileSystem.stat(cwd).pipe(
+      Effect.map((info) => info.type !== "Directory"),
+      Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(true)),
+      Effect.orElseSucceed(() => false),
+    );
+  });
+
   const readStatusDetailsRemote = Effect.fn("readStatusDetailsRemote")(function* (
     cwd: string,
     refreshUpstream: boolean,
     includeAheadOfDefault = true,
     requireDivergence = false,
   ) {
+    if (yield* isMissingDirectoryCwd(cwd)) {
+      return NON_REPOSITORY_REMOTE_STATUS_DETAILS;
+    }
     const branchResult = yield* executeGitWithStableDiagnostics(
       "GitVcsDriver.statusDetailsRemote.branch",
       cwd,
@@ -4549,6 +4561,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     cwd: string,
     options?: GitVcsDriver.GitLocalStatusOptions,
   ) {
+    if (yield* isMissingDirectoryCwd(cwd)) {
+      return NON_REPOSITORY_STATUS_DETAILS;
+    }
     const includeDivergence = options?.includeDivergence !== false;
     // Hidden untracked files could not be committed; `all` stays as configured.
     const untrackedFilesHidden = untrackedFilesHiddenByConfig(
@@ -5016,6 +5031,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const statusDetails: GitVcsDriver.GitVcsDriver["Service"]["statusDetails"] = Effect.fn(
     "statusDetails",
   )(function* (cwd, options) {
+    if (yield* isMissingDirectoryCwd(cwd)) {
+      return NON_REPOSITORY_STATUS_DETAILS;
+    }
     yield* refreshStatusUpstream(cwd);
     return yield* readStatusDetailsLocal(cwd, options);
   });
