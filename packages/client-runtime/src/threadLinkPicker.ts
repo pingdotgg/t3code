@@ -13,6 +13,7 @@ function foldSearchText(value: string): string {
 /** Matches a thread link picker's query in the reader's locale, or with accents folded away. */
 export function threadLinkMatcher(query: string, locale?: string) {
   const localQuery = query.trim().toLocaleLowerCase(locale);
+  if (localQuery === "") return () => true;
   const foldedQuery = foldSearchText(query);
   return (text: string) =>
     text.toLocaleLowerCase(locale).includes(localQuery) ||
