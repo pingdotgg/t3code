@@ -17,6 +17,10 @@ it.each([
   ["ci/\\{x,y\\}\\*", "ci/{x,y}*", true],
   ["ci/\\{x,y\\}\\*", "ci/x", false],
   ["deploy, }", "deploy, }", true],
+  ["x{}y", "xy", false],
+  ["x{,}y", "xy", false],
+  ["x{{,},}y", "xy", false],
+  ["x{a,}{b,}y", "xy", false],
 ] as const)("pattern %s matching %s marks it required: %s", (pattern, name, matches) => {
   assert.deepStrictEqual(
     required(pattern, name),

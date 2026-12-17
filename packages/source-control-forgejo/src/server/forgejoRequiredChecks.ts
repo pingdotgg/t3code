@@ -82,10 +82,13 @@ function reachable(
         if (current[k] && node.test(text[k]!)) next[k + 1] = 1;
       }
     } else {
+      // gobwas matches empty alternatives inconsistently (`x{}y` and `x{a,}{b,}y` miss `xy`), so
+      // they match nothing here: a required check stays pending rather than passing early.
       for (const alternative of node.alternatives) {
-        reachable(alternative, current, text).forEach((on, k) => {
-          if (on) next[k] = 1;
-        });
+        if (alternative.length > 0)
+          reachable(alternative, current, text).forEach((on, k) => {
+            if (on) next[k] = 1;
+          });
       }
     }
     current = next;
