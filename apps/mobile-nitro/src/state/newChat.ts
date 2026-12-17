@@ -23,15 +23,29 @@ import { buildModelOptions, findModelOption } from "../features/modelPicker/mode
 import { armLiveActivityForLocalWork } from "../features/notifications/pushRegistration.ts";
 import { m as mNow } from "../i18n/messages.ts";
 import { randomUUID } from "../platform/native.ts";
-import { type DraftAttachment, draftAttachmentsAtom } from "./composerAttachments.ts";
-import { type ComposerDraft, composerDraftsAtom, forgetNewChatTarget } from "./composerDrafts.ts";
+import {
+  type DraftAttachment,
+  draftAttachmentsAtom,
+  moveDraftAttachments,
+} from "./composerAttachments.ts";
+import {
+  type ComposerDraft,
+  composerDraftsAtom,
+  forgetNewChatTarget,
+  moveComposerDraft,
+  readComposerDraft,
+} from "./composerDrafts.ts";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { readPreferences, savePreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { serverEnvironment } from "./server.ts";
 import { takeReviewComments } from "./reviewComments.ts";
-import { enqueueNewChat, pendingTasksAtom as queuedTasksAtom } from "./threadOutbox.ts";
-import { composerSettingsAtom, environmentProjects } from "./threads.ts";
+import {
+  enqueueNewChat,
+  pendingTasksAtom as queuedTasksAtom,
+  threadPendingMessageAtom,
+} from "./threadOutbox.ts";
+import { composerSettingsAtom, environmentProjects, environmentThreadShells } from "./threads.ts";
 
 /**
  * The new-thread draft, like apps/mobile's new-task flow: where it runs and on which branch. The
@@ -41,6 +55,7 @@ import { composerSettingsAtom, environmentProjects } from "./threads.ts";
 export type NewChatDraft = {
   readonly threadId: ThreadId;
   readonly environmentId: EnvironmentId | null;
+  readonly contentEnvironmentId?: EnvironmentId;
   readonly projectId: ProjectId | null;
   /** null follows the project's default (`defaultThreadEnvMode`). */
   readonly workspaceMode: "local" | "worktree" | null;
@@ -103,7 +118,14 @@ export const pendingTasksAtom = Atom.family((activeDraftId: ThreadId | undefined
   return Atom.make((get) => {
     const drafts = get(saved).flatMap(({ text, newChat }) => {
       if (!newChat) return [];
-      const draftKey = `${newChat.environmentId}:${newChat.threadId}`;
+      const { environmentId, threadId } = newChat;
+      const draftKey = `${environmentId}:${threadId}`;
+      if (
+        get(threadPendingMessageAtom(draftKey)) !== null ||
+        get(environmentThreadShells.threadShellAtom({ environmentId, threadId })) !== null
+      ) {
+        return [];
+      }
       const attachments = get(draftAttachmentsAtom(draftKey));
       if (text.trim() === "" && attachments.length === 0) return [];
       return [
@@ -187,16 +209,30 @@ export function beginNewChatFromPullRequest(input: {
 export function updateNewChat(patch: Partial<Omit<NewChatDraft, "threadId">>): void {
   const current = appAtomRegistry.get(newChatDraftAtom);
   if (current === null) return;
-  const { pullRequestReference, ...rest } = current;
+  const { pullRequestReference, contentEnvironmentId = current.environmentId, ...rest } = current;
   // A pull request belongs to the project it was opened on.
   const sameProject =
     (patch.environmentId === undefined || patch.environmentId === current.environmentId) &&
     (patch.projectId === undefined || patch.projectId === current.projectId);
-  appAtomRegistry.set(newChatDraftAtom, {
+  const next = {
     ...rest,
     ...(sameProject && pullRequestReference !== undefined ? { pullRequestReference } : {}),
     ...patch,
-  });
+  };
+  const { environmentId, projectId, threadId } = next;
+  if (contentEnvironmentId !== null && contentEnvironmentId !== environmentId) {
+    const from = `${contentEnvironmentId}:${threadId}`;
+    if (readComposerDraft(from).newChat) {
+      if (environmentId === null || projectId === null) {
+        appAtomRegistry.set(newChatDraftAtom, { ...next, contentEnvironmentId });
+        return;
+      }
+      const to = `${environmentId}:${threadId}`;
+      moveComposerDraft(from, to, { ...next, environmentId, projectId });
+      moveDraftAttachments(from, to, environmentId);
+    }
+  }
+  appAtomRegistry.set(newChatDraftAtom, next);
 }
 
 export function projectSettingsOf(config: ServerConfig | null, project: EnvironmentProject | null) {

@@ -228,10 +228,10 @@ export function clearComposerDraft(key: string): void {
 }
 
 /** Moves `from`'s text and records over `to`'s, e.g. an edit whose queued message started. */
-export function moveComposerDraft(from: string, to: string): void {
+export function moveComposerDraft(from: string, to: string, newChat?: typeof NewChat.Type): void {
   const draft = readComposerDraft(from);
-  update(to, () => draft);
-  clearComposerDraft(from);
+  update(to, () => (newChat ? { ...draft, newChat } : draft));
+  update(from, () => EMPTY_DRAFT);
 }
 
 /** Puts a failed send's text and records back ahead of any text and records added since. */
