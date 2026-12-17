@@ -14,10 +14,13 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
+import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
 
 import * as AzureDevOpsCli from "./AzureDevOpsCli.ts";
 import * as AzureDevOpsCredentials from "./AzureDevOpsCredentials.ts";
+import * as AzureDevOpsPullRequestCli from "./AzureDevOpsPullRequestCli.ts";
+import * as AzureDevOpsRest from "./AzureDevOpsRest.ts";
 
 const savedTokens = { "dev.azure.com/acme": "acme-pat" };
 
@@ -32,6 +35,18 @@ const environmentDefaults = {
   [ORG_OVERRIDE]: "https://dev.azure.com/globex",
   [PROJECT_OVERRIDE]: "Environment Project",
 };
+const wslEnvironment = {
+  ...environmentDefaults,
+  WSL_DISTRO_NAME: "TestDistro",
+  AZURE_EXTENSION_DIR: "C:\\az\\cliextensions",
+};
+const wslDefaultsListing = `${fileDefaults.replace("/acme", "/contoso")}\nEnvironment variables:\n${ORG_OVERRIDE}\n${PROJECT_OVERRIDE}\n`;
+const windowsOrganization = {
+  name: "organization",
+  source: ORG_OVERRIDE,
+  value: "https://dev.azure.com/acme",
+};
+const windowsProject = { name: "project", source: PROJECT_OVERRIDE, value: "Windows Project" };
 
 function setup(
   input: {
@@ -198,6 +213,36 @@ describe("AzureDevOpsCredentials", () => {
 });
 
 describe("AzureDevOpsCli with a saved token", () => {
+  function setupWslViewer({
+    listing,
+    config,
+  }: {
+    readonly listing: string;
+    readonly config: ReadonlyArray<typeof windowsOrganization>;
+  }) {
+    const { layer, run, save } = setup({ environment: wslEnvironment });
+    run.mockImplementation(({ args }) =>
+      Effect.succeed(
+        TestSourceControlHost.processOutput(
+          args[0] === "devops" ? listing : args[0] === "config" ? JSON.stringify(config) : "[]",
+        ),
+      ),
+    );
+    const http = vi.fn((request: HttpClientRequest.HttpClientRequest) =>
+      Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status: 404 }))),
+    );
+    const viewerLayer = AzureDevOpsPullRequestCli.layer.pipe(
+      Layer.provide(
+        AzureDevOpsRest.layer.pipe(
+          Layer.provide(Layer.succeed(HttpClient.HttpClient, HttpClient.make(http))),
+        ),
+      ),
+      Layer.provideMerge(layer),
+      Layer.provide(NodeServices.layer),
+    );
+    return { layer: viewerLayer, http, run, save };
+  }
+
   it.effect.each(["readable", "unreadable"] as const)(
     "uses the CLI default organization outside Git with a %s saved token",
     (kind) => {
@@ -346,6 +391,110 @@ describe("AzureDevOpsCli with a saved token", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.effect.each(["command", "viewer"] as const)(
+    "uses the invoked CLI's WSL defaults for the %s when the Linux values differ",
+    (consumer) => {
+      const { layer, http, run, save } = setupWslViewer({
+        listing: wslDefaultsListing,
+        config: [windowsProject, windowsOrganization],
+      });
+      return Effect.gen(function* () {
+        yield* save({ ...savedTokens, "dev.azure.com/globex": "globex-pat" });
+        if (consumer === "viewer") {
+          const viewer = yield* AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli;
+          yield* viewer.getViewer({ cwd: "/w" });
+          expect(http.mock.calls[0]?.[0].url).toBe(
+            "https://dev.azure.com/acme/_apis/connectionData?api-version=7.1-preview",
+          );
+        } else {
+          const cli = yield* AzureDevOpsCli.AzureDevOpsCli;
+          yield* cli.execute({ cwd: "/w", args: DETECT_PR_LIST });
+        }
+        expect(run.mock.calls.map(([call]) => [call.command, call.cwd])).toEqual([
+          ["az", "/w"],
+          ["az", "/w"],
+          ["az", "/w"],
+        ]);
+        const [, readOverrides, dependent] = run.mock.calls.map(([call]) => call);
+        expect(readOverrides?.args).toEqual([
+          "config",
+          "get",
+          "devops_ext__defaults",
+          "--query",
+          "[?name=='organization' || name=='project']",
+          "--output",
+          "json",
+          "--only-show-errors",
+        ]);
+        expect(readOverrides?.env).toBeUndefined();
+        expect(dependent?.args).toEqual(
+          expect.arrayContaining([
+            "--detect",
+            "false",
+            "--organization",
+            windowsOrganization.value,
+            "--project=Windows Project",
+          ]),
+        );
+        expect(dependent?.env?.AZURE_DEVOPS_EXT_PAT).toBe("acme-pat");
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
+  it.effect.each([
+    { case: "no CLI organization", listing: "", config: [] },
+    {
+      case: "unavailable CLI project override",
+      listing: wslDefaultsListing,
+      config: [windowsOrganization],
+    },
+    {
+      case: "cleared CLI project override",
+      listing: wslDefaultsListing,
+      config: [windowsOrganization, { ...windowsProject, value: "" }],
+    },
+  ])("stops commands and viewer lookup in WSL with $case", ({ listing, config }) => {
+    const { layer, http, run, save } = setupWslViewer({ listing, config });
+    return Effect.gen(function* () {
+      const unreadable = { provider: SecretProviderId.make("missing"), reference: "token" };
+      yield* save({ "dev.azure.com/acme": unreadable, "dev.azure.com/globex": unreadable });
+      const cli = yield* AzureDevOpsCli.AzureDevOpsCli;
+      const viewer = yield* AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli;
+      const commandError = yield* Effect.flip(cli.execute({ cwd: "/w", args: DETECT_PR_LIST }));
+      const viewerError = yield* Effect.flip(viewer.getViewer({ cwd: "/w" }));
+      assert.strictEqual(commandError._tag, "AzureDevOpsRemoteDiscoveryError");
+      assert.strictEqual(viewerError._tag, "AzureDevOpsRemoteDiscoveryError");
+      expect(http).not.toHaveBeenCalled();
+      expect(run.mock.calls.map(([call]) => call.operation)).toEqual(
+        Array.from({ length: listing === "" ? 2 : 4 }, () => "AzureDevOpsCli.readDefaults"),
+      );
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("uses the explicit project in WSL when the CLI default project cannot be read", () => {
+    const { layer, run, save } = setupWslViewer({
+      listing: wslDefaultsListing,
+      config: [windowsOrganization],
+    });
+    return Effect.gen(function* () {
+      yield* save(savedTokens);
+      const cli = yield* AzureDevOpsCli.AzureDevOpsCli;
+      yield* cli.execute({ cwd: "/w", args: [...DETECT_PR_LIST, "--project=Explicit Project"] });
+      expect(run.mock.calls[1]?.[0].args).toContain("[?name=='organization']");
+      expect(run.mock.calls[2]?.[0].args).toEqual([
+        "repos",
+        "pr",
+        "list",
+        "--detect",
+        "false",
+        "--project=Explicit Project",
+        "--organization",
+        windowsOrganization.value,
+      ]);
+      expect(run.mock.calls[2]?.[0].env?.AZURE_DEVOPS_EXT_PAT).toBe("acme-pat");
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("prepares the Windows az credential environment in a simulated WSL host", () => {
     const { layer, run, save } = setup({
       origin: ACME_REMOTE,
@@ -459,7 +608,7 @@ describe("AzureDevOpsCli with a saved token", () => {
   it.effect("uses an explicit organization even when the checkout points elsewhere", () => {
     const { git, layer, run, save } = setup({
       origin: ACME_REMOTE,
-      environment: { AZURE_EXTENSION_DIR: "/ext", ...environmentDefaults, [ORG_OVERRIDE]: "" },
+      environment: { ...wslEnvironment, [ORG_OVERRIDE]: "" },
     });
     return Effect.gen(function* () {
       yield* save({ ...savedTokens, "dev.azure.com/globex": "globex-pat" });
@@ -470,6 +619,7 @@ describe("AzureDevOpsCli with a saved token", () => {
         args: [...DETECT_PR_LIST, "--org=https://dev.azure.com/globex"],
       });
       expect(git).not.toHaveBeenCalled();
+      expect(run).toHaveBeenCalledTimes(1);
       expect(run.mock.calls[0]?.[0].env?.AZURE_DEVOPS_EXT_PAT).toBe("globex-pat");
     }).pipe(Effect.provide(layer));
   });

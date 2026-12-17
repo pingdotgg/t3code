@@ -546,8 +546,10 @@ const hasOption = (args: ReadonlyArray<string>, pattern: RegExp) =>
 
 const ORGANIZATION_OPTION = /^(?:--organization|--org)(?:=|$)/u;
 const PROJECT_OPTION = /^(?:--project|-p)(?:=|$)/u;
-const ORGANIZATION_DEFAULT_ENV = "AZURE_DEVOPS_EXT__DEFAULTS_ORGANIZATION";
-const PROJECT_DEFAULT_ENV = "AZURE_DEVOPS_EXT__DEFAULTS_PROJECT";
+const DEFAULT_OVERRIDE_ENV = {
+  organization: "AZURE_DEVOPS_EXT__DEFAULTS_ORGANIZATION",
+  project: "AZURE_DEVOPS_EXT__DEFAULTS_PROJECT",
+} as const;
 
 function organizationArg(args: ReadonlyArray<string>): string | undefined {
   const index = args.findIndex((arg) => ORGANIZATION_OPTION.test(arg));
@@ -614,6 +616,14 @@ function cliDefaults(output: string) {
   }
   return defaults;
 }
+
+const decodeCliConfig = Schema.decodeUnknownResult(
+  Schema.fromJsonString(
+    Schema.Array(
+      Schema.Struct({ name: Schema.String, source: Schema.String, value: Schema.String }),
+    ),
+  ),
+);
 
 function wslCredentialEnvironment(
   environment: NodeJS.ProcessEnv,
@@ -775,68 +785,110 @@ export const make = Effect.gen(function* () {
   const readDefaults: AzureDevOpsCli["Service"]["readDefaults"] = Effect.fn(
     "AzureDevOpsCli.readDefaults",
   )(function* (input) {
-    const context = {
-      operation: "execute",
-      command: "az",
-      cwd: input.cwd,
-      argumentCount: 3,
-    } as const;
-    const output = yield* process
-      .run({
-        operation: "AzureDevOpsCli.readDefaults",
-        command: invocation.command,
-        args: [...invocation.args, "devops", "configure", "--list", "--only-show-errors"],
-        cwd: input.cwd,
-        ...(invocation.env === undefined ? {} : { env: invocation.env }),
-        timeoutMs: input.timeoutMs ?? AZ_TIMEOUT_MS,
-        maxOutputBytes: 64 * 1024,
-      })
-      .pipe(Effect.mapError((cause) => AzureDevOpsCommandFailedError.fromVcsError(context, cause)));
-    if (output.stdoutTruncated || output.stdoutInvalidUtf8) {
-      return yield* new AzureDevOpsRemoteDiscoveryError({
-        ...context,
-        cause: "Azure DevOps CLI defaults output was incomplete or invalid",
-      });
+    const errorContext = (argumentCount: number) =>
+      ({ operation: "execute", command: "az", cwd: input.cwd, argumentCount }) as const;
+    const unverifiable = (cause: string) =>
+      new AzureDevOpsRemoteDiscoveryError({ ...errorContext(3), cause });
+    const readConfig = (args: ReadonlyArray<string>) =>
+      process
+        .run({
+          operation: "AzureDevOpsCli.readDefaults",
+          command: invocation.command,
+          args: [...invocation.args, ...args, "--only-show-errors"],
+          cwd: input.cwd,
+          ...(invocation.env === undefined ? {} : { env: invocation.env }),
+          timeoutMs: input.timeoutMs ?? AZ_TIMEOUT_MS,
+          maxOutputBytes: 64 * 1024,
+        })
+        .pipe(
+          Effect.mapError((cause) =>
+            AzureDevOpsCommandFailedError.fromVcsError(errorContext(args.length), cause),
+          ),
+          Effect.flatMap((output) =>
+            output.stdoutTruncated || output.stdoutInvalidUtf8
+              ? Effect.fail(
+                  unverifiable("Azure DevOps CLI defaults output was incomplete or invalid"),
+                )
+              : Effect.succeed(output.stdout),
+          ),
+        );
+    const listing = yield* readConfig(["devops", "configure", "--list"]);
+    const defaults = cliDefaults(listing);
+    const listedOverrides = new Set(listing.split(/\r?\n/u).map((line) => line.trim()));
+    const wslOverrides = new Map<string, string>();
+    if (isWsl) {
+      const names =
+        input.includeProject === false
+          ? (["organization"] as const)
+          : (["organization", "project"] as const);
+      const requested = names.filter((name) => listedOverrides.has(DEFAULT_OVERRIDE_ENV[name]));
+      if (requested.length > 0) {
+        // The extension lists override names. The same az process environment can expose their
+        // values through core config, where this section uses the extension's variable prefix.
+        const query = `[?${requested.map((name) => `name=='${name}'`).join(" || ")}]`;
+        const decoded = decodeCliConfig(
+          yield* readConfig([
+            "config",
+            "get",
+            "devops_ext__defaults",
+            "--query",
+            query,
+            "--output",
+            "json",
+          ]),
+        );
+        if (Result.isFailure(decoded)) {
+          return yield* unverifiable("The Azure DevOps CLI override values could not be read");
+        }
+        for (const name of requested) {
+          const key = DEFAULT_OVERRIDE_ENV[name];
+          const matches = decoded.success.filter((entry) => entry.name === name);
+          if (matches.length !== 1 || matches[0]?.source !== key) {
+            return yield* unverifiable(
+              `The Azure DevOps CLI ${name} override could not be verified`,
+            );
+          }
+          wslOverrides.set(key, matches[0].value);
+        }
+      }
     }
-    const defaults = cliDefaults(output.stdout);
-    const listedOverrides = new Set(output.stdout.split(/\r?\n/u).map((line) => line.trim()));
-    // `configure --list` prints file values and the names of environment overrides.
-    // In WSL the launcher may not inherit every variable the server has.
-    const override = (key: string) =>
-      !isWsl || listedOverrides.has(key) ? environment[key] : undefined;
+    const override = (key: string) => (isWsl ? wslOverrides.get(key) : environment[key]);
+    const organizationOverride = override(DEFAULT_OVERRIDE_ENV.organization);
     if (
-      listedOverrides.has(ORGANIZATION_DEFAULT_ENV) &&
-      override(ORGANIZATION_DEFAULT_ENV) === undefined
+      listedOverrides.has(DEFAULT_OVERRIDE_ENV.organization) &&
+      organizationOverride === undefined
     ) {
-      return yield* new AzureDevOpsRemoteDiscoveryError({
-        ...context,
-        cause: "The Azure DevOps CLI organization override could not be read from its environment",
-      });
+      return yield* unverifiable(
+        "The Azure DevOps CLI organization override could not be read from its environment",
+      );
     }
-    const organization = override(ORGANIZATION_DEFAULT_ENV) ?? defaults.get("organization");
+    const organization = organizationOverride ?? defaults.get("organization");
     // Azure DevOps Server URLs stay with the CLI's native defaults.
-    if (organization === undefined || azureDevOpsOrganizationKey(organization) === null)
+    if (organization === undefined || azureDevOpsOrganizationKey(organization) === null) {
+      if (isWsl) {
+        return yield* unverifiable("The Azure DevOps CLI has no usable default organization");
+      }
       return null;
+    }
     const url = URL.parse(organization);
     if (url?.protocol !== "https:" || url.username || url.password || url.search || url.hash) {
-      return yield* new AzureDevOpsRemoteDiscoveryError({
-        ...context,
-        cause: "The Azure DevOps CLI default is not an HTTPS organization URL",
-      });
+      return yield* unverifiable("The Azure DevOps CLI default is not an HTTPS organization URL");
     }
     if (input.includeProject === false) return { organization };
-    if (listedOverrides.has(PROJECT_DEFAULT_ENV) && override(PROJECT_DEFAULT_ENV) === undefined) {
-      return yield* new AzureDevOpsRemoteDiscoveryError({
-        ...context,
-        cause: "The Azure DevOps CLI project override could not be read from its environment",
-      });
+    const projectOverride = override(DEFAULT_OVERRIDE_ENV.project);
+    if (listedOverrides.has(DEFAULT_OVERRIDE_ENV.project) && projectOverride === undefined) {
+      return yield* unverifiable(
+        "The Azure DevOps CLI project override could not be read from its environment",
+      );
     }
-    const project = override(PROJECT_DEFAULT_ENV) ?? defaults.get("project");
+    const project = projectOverride ?? defaults.get("project");
+    if (isWsl && !project?.trim()) {
+      return yield* unverifiable("The Azure DevOps CLI has no usable default project");
+    }
     if (project !== undefined && /^@|[\p{Cc}]/u.test(project)) {
-      return yield* new AzureDevOpsRemoteDiscoveryError({
-        ...context,
-        cause: "The Azure DevOps CLI project default cannot be passed as a command option",
-      });
+      return yield* unverifiable(
+        "The Azure DevOps CLI project default cannot be passed as a command option",
+      );
     }
     return { organization, ...(project ? { project } : {}) };
   });
