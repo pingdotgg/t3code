@@ -15,6 +15,10 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import {
+  expandAssistantCitationsForProvider,
+  serializeAssistantCitation,
+} from "@t3tools/shared/assistantCitations";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -317,7 +321,23 @@ it("readThread preserves caller access errors and prefers activity-run status ov
   }).pipe(Effect.provide(layer), Effect.runPromise);
 });
 
-it("readThread keeps pages compact without splitting an emoji across pages", async () => {
+it("readThread preserves emoji and pages the user reply before quoted excerpts", async () => {
+  const replyId = TurnItemId.make("reply");
+  const quotes = ["春", "夏", "秋"].map((season) => {
+    const text = season.repeat(200);
+    return serializeAssistantCitation({
+      version: 1,
+      environmentId,
+      threadId: parentThreadId,
+      messageId: MessageId.make(`answer-${season}`),
+      text,
+      start: 0,
+      end: text.length,
+      prefix: "",
+      suffix: "",
+    });
+  });
+  const reply = `読む順番は${quotes.join("、")}です。冬も追加してください。`;
   const text = "a😀bc";
   const itemId = TurnItemId.make("turn-item-mcp-reasoning");
   const webhookToolItemId = TurnItemId.make("turn-item-mcp-webhook-tool");
@@ -388,6 +408,24 @@ it("readThread keeps pages compact without splitting an emoji across pages", asy
           webhookUrl: `https://relay.test/v1/hooks/0123456789abcdef/task-1/${webhookToken}`,
           path: `/api/hooks/task-1/${webhookToken}`,
         },
+      },
+    },
+    {
+      ...row,
+      position: 13,
+      sourceItemId: replyId,
+      item: {
+        ...row.item,
+        id: replyId,
+        ordinal: 13,
+        type: "user_message" as const,
+        createdBy: "user" as const,
+        creationSource: "web" as const,
+        inputIntent: "turn_start" as const,
+        attachments: [],
+        messageId: MessageId.make("reply"),
+        text: reply,
+        title: null,
       },
     },
   ];
@@ -499,6 +537,20 @@ it("readThread keeps pages compact without splitting an emoji across pages", asy
       runLimit: 4,
     });
     expect(explicit.recentRuns.map((run) => run.ordinal)).toEqual([6, 5, 4, 3]);
+
+    const read = { threadId: parentThreadId, itemId: replyId, maxCharsPerItem: 1_500 };
+    const page = (yield* service.readThread(makeScope(), read)).items[0]!;
+    expect(page.text).toContain("冬も追加してください。\n\n<assistant_citations>");
+    expect(page.text).not.toContain("t3-citation://");
+    expect(page.textTruncated).toBe(true);
+    const rest = yield* service.readThread(makeScope(), {
+      ...read,
+      textOffset: page.nextTextOffset!,
+    });
+    expect(rest.items[0]?.textTruncated).toBe(false);
+    expect([page.text, rest.items[0]?.text].join("")).toBe(
+      expandAssistantCitationsForProvider(reply),
+    );
 
     const webhookTool = yield* service.readThread(makeScope(), {
       threadId: parentThreadId,
