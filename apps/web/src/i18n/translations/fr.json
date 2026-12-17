@@ -6866,6 +6866,11 @@
       "c": "pull request"
     }
   ],
+  "e60b3936c5e2190b": "Aperçu indisponible",
+  "7c85f2303cabdf18": "Impossible de charger les artefacts",
+  "c317fa79a76d4963": "Code source",
+  "fa7abddc6635a0c7": "Aperçu",
+  "552a619e54d5a384": "Aucun artefact pour cette révision",
   "4ce1deae56b7392d": "Cette branche n’est pas à jour par rapport à {baseBranch}.",
   "5f8d4e13f877cd06": "{count, plural, one {Cette branche a {formatted} commit de retard sur {baseBranch}.} other {Cette branche a {formatted} commits de retard sur {baseBranch}.}}",
   "77c94f1d0c138247": "Mettre à jour avec un rebase",
@@ -7036,6 +7041,7 @@
   "5673d1a59e2a2d43": "Guide",
   "60fe94d1196c74a2": "Chronologie",
   "f4c3bb3c5b9e34b7": "Code",
+  "a4ed791edbc22b83": "Artefacts",
   "e2d518f339db4c72": "Impossible de copier la commande de checkout",
   "f79f304cce33b8df": "L’API Presse-papiers n’est pas disponible pour copier la référence de la {term, select, mr {merge request} cr {demande de modification} other {pull request}}.",
   "58b58ae0e6ecca0a": "Impossible de copier la référence de la {term, select, mr {merge request} cr {demande de modification} other {pull request}} dans le presse-papiers.",
@@ -7932,7 +7938,7 @@
   "aac615bb3f6cf0f4": "Saisissez un ID du registre officiel et, si besoin, un exécutable local ou un remplacement d’authentification.",
   "f129782ff48cb542": "Ouvrir la documentation de {name} ({id})",
   "e6a579858c8ac661": "Ouvrir le code source de {name} ({id})",
-  "d9e2b48056764871": "Source",
+  "d9e2b48056764871": "Code source",
   "2ab2e02349d853c9": "Libellé",
   "b6e84e80afae2a88": "ex. Travail",
   "2c7040dd87f80764": "Couleur d’accent",

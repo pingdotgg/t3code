@@ -6865,6 +6865,11 @@
       "c": "do pull request"
     }
   ],
+  "e60b3936c5e2190b": "Prévia indisponível",
+  "7c85f2303cabdf18": "Não foi possível carregar os artefatos",
+  "c317fa79a76d4963": "Código-fonte",
+  "fa7abddc6635a0c7": "Pré-visualização",
+  "552a619e54d5a384": "Nenhum artefato para esta revisão",
   "4ce1deae56b7392d": "Este branch está desatualizado em relação a {baseBranch}.",
   "5f8d4e13f877cd06": "{count, plural, one {Este branch está {formatted} commit atrás de {baseBranch}.} other {Este branch está {formatted} commits atrás de {baseBranch}.}}",
   "77c94f1d0c138247": "Atualizar com rebase",
@@ -7035,6 +7040,7 @@
   "5673d1a59e2a2d43": "Guia",
   "60fe94d1196c74a2": "Linha do tempo",
   "f4c3bb3c5b9e34b7": "Código",
+  "a4ed791edbc22b83": "Artefatos",
   "e2d518f339db4c72": "Não foi possível copiar o comando de checkout",
   "f79f304cce33b8df": "A API da área de transferência não está disponível ao copiar a referência {term, select, mr {do merge request} cr {da solicitação de alteração} other {do pull request}}.",
   "58b58ae0e6ecca0a": "Falha ao copiar a referência {term, select, mr {do merge request} cr {da solicitação de alteração} other {do pull request}} para a área de transferência.",

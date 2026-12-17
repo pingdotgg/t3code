@@ -6865,6 +6865,11 @@
       "c": "pull request"
     }
   ],
+  "e60b3936c5e2190b": "Vista previa no disponible",
+  "7c85f2303cabdf18": "No se pudieron cargar los artefactos",
+  "c317fa79a76d4963": "Código fuente",
+  "fa7abddc6635a0c7": "Vista previa",
+  "552a619e54d5a384": "No hay artefactos para esta revisión",
   "4ce1deae56b7392d": "Esta rama está desactualizada respecto a {baseBranch}.",
   "5f8d4e13f877cd06": "{count, plural, one {Esta rama está {formatted} commit por detrás de {baseBranch}.} other {Esta rama está {formatted} commits por detrás de {baseBranch}.}}",
   "77c94f1d0c138247": "Actualizar con rebase",
@@ -7035,6 +7040,7 @@
   "5673d1a59e2a2d43": "Guía",
   "60fe94d1196c74a2": "Cronología",
   "f4c3bb3c5b9e34b7": "Código",
+  "a4ed791edbc22b83": "Artefactos",
   "e2d518f339db4c72": "No se pudo copiar el comando de checkout",
   "f79f304cce33b8df": "La API del portapapeles no está disponible al copiar la referencia de la {term, select, mr {merge request} cr {solicitud de cambios} other {pull request}}.",
   "58b58ae0e6ecca0a": "No se pudo copiar la referencia de la {term, select, mr {merge request} cr {solicitud de cambios} other {pull request}} al portapapeles.",

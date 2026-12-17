@@ -6871,6 +6871,11 @@
       "c": "pull requesten"
     }
   ],
+  "e60b3936c5e2190b": "Förhandsvisning saknas",
+  "7c85f2303cabdf18": "Det gick inte att läsa in artefakterna",
+  "c317fa79a76d4963": "Källkod",
+  "fa7abddc6635a0c7": "Förhandsvisning",
+  "552a619e54d5a384": "Inga artefakter för den här versionen",
   "4ce1deae56b7392d": "Den här grenen är inaktuell jämfört med {baseBranch}.",
   "5f8d4e13f877cd06": "{count, plural, one {Den här grenen ligger {formatted} commit efter {baseBranch}.} other {Den här grenen ligger {formatted} commits efter {baseBranch}.}}",
   "77c94f1d0c138247": "Uppdatera med rebase",
@@ -7041,6 +7046,7 @@
   "5673d1a59e2a2d43": "Guide",
   "60fe94d1196c74a2": "Tidslinje",
   "f4c3bb3c5b9e34b7": "Kod",
+  "a4ed791edbc22b83": "Artefakter",
   "e2d518f339db4c72": "Kunde inte kopiera utcheckningskommandot",
   "f79f304cce33b8df": "Urklipps-API:t är inte tillgängligt vid kopiering av referensen till {term, select, mr {merge requesten} cr {ändringsbegäran} other {pull requesten}}.",
   "58b58ae0e6ecca0a": "Kunde inte kopiera referensen till {term, select, mr {merge requesten} cr {ändringsbegäran} other {pull requesten}} till urklipp.",
