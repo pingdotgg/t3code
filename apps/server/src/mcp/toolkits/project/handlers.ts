@@ -570,19 +570,21 @@ const launchesThread = McpToolAccess.startsThreads(
             }
           : requestedStrategy;
       // Reject unresolved base refs and blocked branch names before accepting a launch; worktree provisioning happens later.
-      if (!replaying && strategy?.type === "worktree")
-        yield* ThreadLaunch.ThreadLaunchService.pipe(
-          Effect.flatMap((launches) =>
-            launches.checkWorktreeBase({ projectId, workspaceStrategy: strategy }),
-          ),
-          Effect.mapError(
-            (error) =>
-              new OrchestratorMcpFailure({
-                code: "invalid_request",
-                message: `${error.message} No thread was created. ${worktreeCheckHint(error, strategy)}`,
-              }),
-          ),
-        );
+      const prefetchedWorktreeBase =
+        !replaying && strategy?.type === "worktree"
+          ? yield* ThreadLaunch.ThreadLaunchService.pipe(
+              Effect.flatMap((launches) =>
+                launches.checkWorktreeBase({ projectId, workspaceStrategy: strategy }),
+              ),
+              Effect.mapError(
+                (error) =>
+                  new OrchestratorMcpFailure({
+                    code: "invalid_request",
+                    message: `${error.message} No thread was created. ${worktreeCheckHint(error, strategy)}`,
+                  }),
+              ),
+            )
+          : undefined;
       // A caller outside a thread has nothing to inherit, so it starts with the
       // project's effective defaults, as the composer does. Its mode stays
       // within the ceiling it was approved with.
@@ -629,6 +631,7 @@ const launchesThread = McpToolAccess.startsThreads(
         commandId,
         threadId,
         projectId,
+        ...(prefetchedWorktreeBase === undefined ? {} : { prefetchedWorktreeBase }),
         title: firstLineTitle(input.title) ?? input.title,
         ...(input.generateTitle === undefined ? {} : { generateTitle: input.generateTitle }),
         ...(input.generateTitle === true ? {} : { titleRenamed: true }),

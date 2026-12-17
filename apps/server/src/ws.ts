@@ -3776,13 +3776,14 @@ const layerWsRpc = (
                           : undefined;
                       const workspaceStrategy =
                         yield* threadLaunch.resolveClientWorkspaceStrategy(input);
-                      yield* threadLaunch.checkWorktreeBase({
+                      const prefetchedWorktreeBase = yield* threadLaunch.checkWorktreeBase({
                         commandId: input.commandId,
                         projectId: input.projectId,
                         workspaceStrategy,
                       });
                       return yield* ThreadMessageIntake.launchThread({
                         ...(projectCheckStartedAt && { projectCheckStartedAt }),
+                        ...(prefetchedWorktreeBase === undefined ? {} : { prefetchedWorktreeBase }),
                         commandId: input.commandId,
                         ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
                         ...(input.reuseExistingThread === undefined

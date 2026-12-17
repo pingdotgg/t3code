@@ -106,11 +106,21 @@ export interface ThreadLaunchInitialMessage {
   readonly outputSchema?: Readonly<Record<string, Schema.Json>> | undefined;
 }
 
+export interface ThreadLaunchPrefetchedBase {
+  readonly commandId?: CommandId;
+  readonly projectId: ProjectId;
+  readonly workspaceRoot: string;
+  readonly baseRef: string;
+  readonly remote: { readonly remoteName: string; readonly branchName: string };
+  readonly remoteBase: { readonly commitSha: string; readonly remoteRefName: string };
+}
+
 export interface ThreadLaunchInput {
   readonly commandId: CommandId;
   readonly threadId?: ThreadId;
   readonly reuseExistingThread?: boolean;
   readonly projectCheckStartedAt?: string;
+  readonly prefetchedWorktreeBase?: ThreadLaunchPrefetchedBase;
   readonly projectId: ProjectId;
   readonly title: string;
   readonly generateTitle?: boolean;
@@ -150,6 +160,7 @@ type PreparationInput = Pick<
   | "initialMessage"
   | "linkOrigin"
   | "projectCheckStartedAt"
+  | "prefetchedWorktreeBase"
 > & {
   readonly reusedWorktree?: { readonly baseRef: string };
   /** Set when an agent asked for this run, with the thread it asked from if it has one. */
@@ -290,7 +301,7 @@ export class ThreadLaunchService extends Context.Service<
         readonly commandId?: CommandId;
       },
     ) => Effect.Effect<
-      void,
+      ThreadLaunchPrefetchedBase | undefined,
       | ThreadLaunchBaseRefError
       | ThreadLaunchBranchExistsError
       | ThreadLaunchBranchConflictError
@@ -493,7 +504,7 @@ const make = Effect.gen(function* () {
     "ThreadLaunchService.checkWorktreeBase",
   )(function* (input) {
     const strategy = input.workspaceStrategy;
-    if (strategy.type !== "worktree") return;
+    if (strategy.type !== "worktree") return undefined;
     const commandId = input.commandId;
     const [isScratch, receipt, projectOption] = yield* Effect.all(
       [
@@ -506,17 +517,17 @@ const make = Effect.gen(function* () {
       { concurrency: "unbounded" },
     );
     // launch() turns a Scratch worktree request into a root launch.
-    if (isScratch) return;
-    if (Option.isSome(receipt) && receipt.value.status === "accepted") return;
+    if (isScratch) return undefined;
+    if (Option.isSome(receipt) && receipt.value.status === "accepted") return undefined;
     const project = Option.getOrUndefined(projectOption);
-    if (project === undefined) return;
+    if (project === undefined) return undefined;
     const cwd = project.workspaceRoot;
     const taskPlan = yield* taskFolders.plan({
       projectId: project.id,
       repositories: strategy.repositories,
     });
     // Each repository of a plain project folder starts from its own default branch.
-    if (taskPlan !== null && !taskPlan.projectIsRepository) return;
+    if (taskPlan !== null && !taskPlan.projectIsRepository) return undefined;
     const { baseRef, branch } = strategy;
     // Errors keep their order below: missing repository, then base ref, then branch exists or conflicts.
     const [repositoryRoot, hasBaseCommit, localBranches] = yield* Effect.all(
@@ -545,23 +556,38 @@ const make = Effect.gen(function* () {
         ? new ThreadLaunchRepositoryUnusableError({ ...attributes, cause: unusable.value })
         : new ThreadLaunchNotRepositoryError(attributes);
     }
-    const resolvesIn = Effect.fnUntraced(function* (repository: string) {
+    let prefetched: ThreadLaunchPrefetchedBase | undefined;
+    const resolvesIn = Effect.fnUntraced(function* (repository: string, isProjectRoot: boolean) {
       if (strategy.startFromOrigin === true) {
         const remote = yield* git.resolveWorktreeBaseRemote({ cwd: repository, refName: baseRef });
         // The remote may have deleted the branch; ask it rather than trusting the name.
-        if (
-          remote !== null &&
-          (yield* git.fetchWorktreeBaseCommit({ cwd: repository, refName: baseRef, remote })) !==
-            null
-        )
-          return true;
+        if (remote !== null) {
+          const remoteBase = yield* git.fetchWorktreeBaseCommit({
+            cwd: repository,
+            refName: baseRef,
+            remote,
+          });
+          if (remoteBase !== null) {
+            if (isProjectRoot) {
+              prefetched = {
+                ...(commandId === undefined ? {} : { commandId }),
+                projectId: project.id,
+                workspaceRoot: cwd,
+                baseRef,
+                remote,
+                remoteBase,
+              };
+            }
+            return true;
+          }
+        }
       }
       // git worktree add accepts remote-tracking branches; let Git decide when any matching ref exists.
       if (yield* git.hasRefNamed({ cwd: repository, refName: baseRef })) return true;
       return !(yield* git.hasCommit({ cwd: repository, refName: "HEAD" }));
     });
     let baseResolves =
-      hasBaseCommit || (yield* resolvesIn(cwd).pipe(Effect.orElseSucceed(() => true)));
+      hasBaseCommit || (yield* resolvesIn(cwd, true).pipe(Effect.orElseSucceed(() => true)));
     // A selected repository with the base starts there; the project folder falls back to its default branch.
     for (const repository of taskPlan?.repositories ?? []) {
       if (baseResolves) break;
@@ -569,7 +595,7 @@ const make = Effect.gen(function* () {
         .hasCommit({ cwd: repository.path, refName: baseRef === "-" ? "@{-1}" : baseRef })
         .pipe(
           Effect.flatMap((hasCommit) =>
-            hasCommit ? Effect.succeed(true) : resolvesIn(repository.path),
+            hasCommit ? Effect.succeed(true) : resolvesIn(repository.path, false),
           ),
           Effect.orElseSucceed(() => true),
         );
@@ -581,25 +607,28 @@ const make = Effect.gen(function* () {
         workspaceRoot: project.workspaceRoot,
         baseRef,
       });
-    if (branch === undefined) return;
-    if (localBranches.includes(branch))
-      return yield* new ThreadLaunchBranchExistsError({
-        projectId: project.id,
-        projectTitle: project.title,
-        branch,
-      });
-    // Provisioning flattens temporary names that collide, so only explicit names are refused.
-    if (isTemporaryWorktreeBranch(branch)) return;
-    const conflictingBranch = localBranches.find(
-      (existing) => existing.startsWith(`${branch}/`) || branch.startsWith(`${existing}/`),
-    );
-    if (conflictingBranch !== undefined)
-      return yield* new ThreadLaunchBranchConflictError({
-        projectId: project.id,
-        projectTitle: project.title,
-        branch,
-        conflictingBranch,
-      });
+    if (branch !== undefined) {
+      if (localBranches.includes(branch))
+        return yield* new ThreadLaunchBranchExistsError({
+          projectId: project.id,
+          projectTitle: project.title,
+          branch,
+        });
+      // Provisioning flattens temporary names that collide, so only explicit names are refused.
+      if (!isTemporaryWorktreeBranch(branch)) {
+        const conflictingBranch = localBranches.find(
+          (existing) => existing.startsWith(`${branch}/`) || branch.startsWith(`${existing}/`),
+        );
+        if (conflictingBranch !== undefined)
+          return yield* new ThreadLaunchBranchConflictError({
+            projectId: project.id,
+            projectTitle: project.title,
+            branch,
+            conflictingBranch,
+          });
+      }
+    }
+    return prefetched;
   });
 
   const isNonGitProject: ThreadLaunchService["Service"]["isNonGitProject"] = Effect.fn(
@@ -830,33 +859,53 @@ const make = Effect.gen(function* () {
         const requestedBaseRef = input.workspaceStrategy.baseRef;
         let startRef = requestedBaseRef;
         let baseRefName = requestedBaseRef;
+        const prefetched =
+          input.workspaceStrategy.startFromOrigin === true &&
+          projectIsRepository &&
+          input.prefetchedWorktreeBase !== undefined &&
+          (input.prefetchedWorktreeBase.commandId === undefined ||
+            input.prefetchedWorktreeBase.commandId === input.commandId) &&
+          input.prefetchedWorktreeBase.projectId === project.id &&
+          input.prefetchedWorktreeBase.workspaceRoot === project.workspaceRoot &&
+          input.prefetchedWorktreeBase.baseRef === requestedBaseRef
+            ? input.prefetchedWorktreeBase
+            : undefined;
         const remote =
-          input.workspaceStrategy.startFromOrigin === true && projectIsRepository
-            ? yield* git
-                .resolveWorktreeBaseRemote({
-                  cwd: project.workspaceRoot,
-                  refName: input.workspaceStrategy.baseRef,
-                })
-                .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)))
-            : null;
+          prefetched !== undefined
+            ? prefetched.remote
+            : input.workspaceStrategy.startFromOrigin === true && projectIsRepository
+              ? yield* git
+                  .resolveWorktreeBaseRemote({
+                    cwd: project.workspaceRoot,
+                    refName: input.workspaceStrategy.baseRef,
+                  })
+                  .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)))
+              : null;
         const shouldFetch = remote !== null;
-        yield* setupTracker.stageStatus(threadId, "fetch", shouldFetch ? "running" : "skipped");
         let fetchedBase = false;
-        if (remote !== null) {
-          const remoteBase = yield* git
-            .fetchWorktreeBaseCommit({
-              cwd: project.workspaceRoot,
-              refName: input.workspaceStrategy.baseRef,
-              remote,
-            })
-            .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)));
-          if (remoteBase !== null) {
-            startRef = remoteBase.commitSha;
-            baseRefName = `refs/remotes/${remoteBase.remoteRefName}`;
-            fetchedBase = true;
+        if (prefetched !== undefined) {
+          startRef = prefetched.remoteBase.commitSha;
+          baseRefName = `refs/remotes/${prefetched.remoteBase.remoteRefName}`;
+          fetchedBase = true;
+          yield* setupTracker.stageStatus(threadId, "fetch", "done");
+        } else {
+          yield* setupTracker.stageStatus(threadId, "fetch", shouldFetch ? "running" : "skipped");
+          if (remote !== null) {
+            const remoteBase = yield* git
+              .fetchWorktreeBaseCommit({
+                cwd: project.workspaceRoot,
+                refName: input.workspaceStrategy.baseRef,
+                remote,
+              })
+              .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)));
+            if (remoteBase !== null) {
+              startRef = remoteBase.commitSha;
+              baseRefName = `refs/remotes/${remoteBase.remoteRefName}`;
+              fetchedBase = true;
+            }
           }
+          if (shouldFetch) yield* setupTracker.stageStatus(threadId, "fetch", "done");
         }
-        if (shouldFetch) yield* setupTracker.stageStatus(threadId, "fetch", "done");
         // `:/text` bases are commit searches, not refs; `hasCommit` treats the appended
         // `^{commit}` as part of the pattern (same guard as checkWorktreeBase).
         const recordedBaseResolves =
@@ -1821,7 +1870,17 @@ const make = Effect.gen(function* () {
                 : retryStrategy;
           // The thread's link decides, as it does when preparation is retried: a request
           // that reuses a thread names none.
-          const { linkOrigin: _requestLinkOrigin, ...preparation } = input;
+          const {
+            linkOrigin: _requestLinkOrigin,
+            prefetchedWorktreeBase: _requestPrefetchedWorktreeBase,
+            ...preparation
+          } = input;
+          // Only a fresh launch may reuse the base fetched during pre-acceptance validation;
+          // replays and recovered preparations fetch fresh.
+          const prefetchedWorktreeBase =
+            Option.isNone(launchReceipt) && claimed.replayed !== true && !messageWasAlreadyAccepted
+              ? input.prefetchedWorktreeBase
+              : undefined;
           // The accepted run's message says who asked, as it does when preparation is
           // retried: a request that repeats the launch may name someone else.
           const acceptedRun = current?.runs.find((run) => run.id === runId);
@@ -1853,6 +1912,7 @@ const make = Effect.gen(function* () {
               commandId,
               ...askedBy,
               workspaceStrategy: preparationStrategy,
+              ...(prefetchedWorktreeBase === undefined ? {} : { prefetchedWorktreeBase }),
               ...(committedThread.linkOrigin === undefined
                 ? {}
                 : { linkOrigin: committedThread.linkOrigin }),

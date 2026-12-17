@@ -156,7 +156,7 @@ const clientLaunchHarness = (input: {
     Effect.map(ThreadLaunch.ThreadLaunchService, (real) =>
       ThreadLaunch.ThreadLaunchService.of({
         ...real,
-        checkWorktreeBase: input.checkWorktreeBase ?? (() => Effect.void),
+        checkWorktreeBase: input.checkWorktreeBase ?? (() => Effect.undefined),
         launch: (launch) => {
           input.launched.push(launch);
           if (input.refusedByCeiling) {
@@ -787,7 +787,7 @@ it.effect("a launch into a new worktree creates nothing when its base ref has no
         launched,
         checkWorktreeBase: ({ projectId, workspaceStrategy }) =>
           workspaceStrategy.type !== "worktree"
-            ? Effect.void
+            ? Effect.undefined
             : workspaceStrategy.baseRef === "t3/renamed"
               ? Effect.fail(
                   new ThreadLaunch.ThreadLaunchBaseRefError({
@@ -805,9 +805,20 @@ it.effect("a launch into a new worktree creates nothing when its base ref has no
                       branch: workspaceStrategy.branch,
                     }),
                   )
-                : Effect.void,
+                : workspaceStrategy.baseRef === "origin/remote-only"
+                  ? Effect.succeed({
+                      projectId,
+                      workspaceRoot: "/projects/client-target",
+                      baseRef: workspaceStrategy.baseRef,
+                      remote: { remoteName: "origin", branchName: "remote-only" },
+                      remoteBase: {
+                        commitSha: "1111111111111111111111111111111111111111",
+                        remoteRefName: "origin/remote-only",
+                      },
+                    })
+                  : Effect.undefined,
       });
-      const launchFrom = (baseRef: string, branch?: string) =>
+      const launchFrom = (baseRef: string, branch?: string, startFromOrigin = false) =>
         call("t3_thread_launch", {
           title: "Fix",
           projectId,
@@ -815,7 +826,7 @@ it.effect("a launch into a new worktree creates nothing when its base ref has no
             type: "worktree",
             baseRef,
             ...(branch === undefined ? {} : { branch }),
-            startFromOrigin: false,
+            startFromOrigin,
           },
         });
 
@@ -835,6 +846,22 @@ it.effect("a launch into a new worktree creates nothing when its base ref has no
 
       expect((yield* launchFrom("main")).at(-1)?.result).toMatchObject({ projectId });
       expect(launched).toHaveLength(1);
+      expect(launched[0]?.prefetchedWorktreeBase).toBeUndefined();
+
+      expect(
+        (yield* launchFrom("origin/remote-only", undefined, true)).at(-1)?.result,
+      ).toMatchObject({ projectId });
+      expect(launched).toHaveLength(2);
+      expect(launched[1]?.prefetchedWorktreeBase).toEqual({
+        projectId,
+        workspaceRoot: "/projects/client-target",
+        baseRef: "origin/remote-only",
+        remote: { remoteName: "origin", branchName: "remote-only" },
+        remoteBase: {
+          commitSha: "1111111111111111111111111111111111111111",
+          remoteRefName: "origin/remote-only",
+        },
+      });
     }),
   ),
 );

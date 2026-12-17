@@ -27,6 +27,7 @@ import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.t
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import type * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import {
@@ -62,6 +63,7 @@ interface LaunchFixtureOptions {
   readonly taskFolders?: Layer.Layer<TaskFolders.TaskFolders>;
   readonly generateBranchName?: TextGeneration.TextGeneration["Service"]["generateBranchName"];
   readonly serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
+  readonly onFetchBase?: (input: { readonly cwd: string; readonly refName: string }) => void;
 }
 
 const makeLaunchFixture = (options: LaunchFixtureOptions) => {
@@ -119,6 +121,20 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
           generateBranchName:
             options.generateBranchName ?? (() => Effect.succeed({ branch: "generated-branch" })),
         }),
+      ),
+    ),
+    Layer.effect(
+      GitWorkflow.GitWorkflowService,
+      Effect.map(GitWorkflow.GitWorkflowService, (service) =>
+        options.onFetchBase === undefined
+          ? service
+          : GitWorkflow.GitWorkflowService.of({
+              ...service,
+              fetchWorktreeBaseCommit: (input) => {
+                options.onFetchBase!({ cwd: input.cwd, refName: input.refName });
+                return service.fetchWorktreeBaseCommit(input);
+              },
+            }),
       ),
     ),
     options.taskFolders ??
@@ -697,4 +713,121 @@ it.live("refuses a new worktree whose explicit branch already exists", () =>
       }).pipe(Effect.provide(fixture.layer));
     }),
   ),
+);
+
+it.live(
+  "reuses a remote-only base fetched during checkWorktreeBase and fetches fresh on replay",
+  () =>
+    withGitRepo("launch-single-base-fetch-", ({ tmp, repo, git }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const run = (cwd: string, args: ReadonlyArray<string>) =>
+          git.execute({ operation: "launch-test", cwd, args });
+        const bare = path.join(tmp, "upstream.git");
+        const pusher = path.join(tmp, "pusher");
+        yield* fs.makeDirectory(bare);
+        yield* run(bare, ["init", "--bare"]);
+        yield* run(repo, ["remote", "add", "upstream", bare]);
+        yield* run(repo, ["push", "upstream", "main"]);
+        yield* run(tmp, ["clone", bare, pusher]);
+        yield* run(pusher, ["config", "user.email", "launch@example.test"]);
+        yield* run(pusher, ["config", "user.name", "Launch"]);
+        yield* run(pusher, ["checkout", "-b", "release"]);
+        yield* run(pusher, ["commit", "--allow-empty", "-m", "release v1"]);
+        yield* run(pusher, ["push", "origin", "release"]);
+        const releaseV1 = (yield* run(pusher, ["rev-parse", "HEAD"])).stdout.trim();
+
+        const fetchCalls: Array<{ readonly cwd: string; readonly refName: string }> = [];
+        let holdSetup = false;
+        let setupEntered = yield* Deferred.make<void>();
+        const fixture = makeLaunchFixture({
+          workspaceRoot: repo,
+          onFetchBase: (call) => fetchCalls.push(call),
+          runSetup: () =>
+            holdSetup
+              ? Deferred.succeed(setupEntered, undefined).pipe(Effect.andThen(Effect.never))
+              : Effect.succeed({ status: "no-script" as const }),
+        });
+
+        yield* Effect.gen(function* () {
+          const launches = yield* ThreadLaunch.ThreadLaunchService;
+          const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+          const threads = yield* ThreadManagement.ThreadManagementService;
+
+          const strategy = {
+            type: "worktree" as const,
+            baseRef: "upstream/release",
+            startFromOrigin: true,
+          };
+          const commandId = CommandId.make("command:single-fetch:first");
+          const prefetched = yield* launches.checkWorktreeBase({
+            commandId,
+            projectId,
+            workspaceStrategy: strategy,
+          });
+          assert.isDefined(prefetched);
+          assert.equal(fetchCalls.length, 1);
+
+          const launched = yield* launches.launch({
+            ...launchInput({
+              command: commandId,
+              thread: "thread:single-fetch:first",
+              message: "Start",
+              workspace: strategy,
+            }),
+            prefetchedWorktreeBase: prefetched,
+          });
+          const settled = yield* preparationSettled(launched.threadId);
+          assert.equal(settled.runs[0]?.status, "starting");
+          assert.equal(fetchCalls.length, 1);
+          assert.isNotNull(settled.thread.worktreePath);
+          const worktreeHead = (yield* run(settled.thread.worktreePath!, [
+            "rev-parse",
+            "HEAD",
+          ])).stdout.trim();
+          assert.equal(worktreeHead, releaseV1);
+          const fetchStage = (yield* tracker.get(launched.threadId))?.stages.find(
+            (stage) => stage.id === "fetch",
+          );
+          assert.equal(fetchStage?.status, "done");
+          assert.isNotNull(fetchStage?.startedAt);
+          assert.isNotNull(fetchStage?.endedAt);
+
+          // A replayed launch fetches fresh even when the request still carries a prefetched base.
+          yield* run(pusher, ["commit", "--allow-empty", "-m", "release v2"]);
+          yield* run(pusher, ["push", "origin", "release"]);
+          const releaseV2 = (yield* run(pusher, ["rev-parse", "HEAD"])).stdout.trim();
+          holdSetup = true;
+          setupEntered = yield* Deferred.make<void>();
+          const emptyCommand = CommandId.make("command:single-fetch:empty-replay");
+          const emptyRequest = {
+            ...launchInput({
+              command: emptyCommand,
+              thread: "thread:single-fetch:empty-replay",
+              workspace: strategy,
+            }),
+            prefetchedWorktreeBase: { ...prefetched, commandId: emptyCommand },
+          };
+          const emptyLaunch = yield* launches.launch(emptyRequest);
+          yield* Deferred.await(setupEntered);
+          assert.isTrue(yield* tracker.cancel(emptyLaunch.threadId));
+          yield* tracker.awaitWorkspaceRelease(emptyLaunch.threadId);
+          assert.equal(fetchCalls.length, 1);
+
+          holdSetup = false;
+          const replayed = yield* launches.launch(emptyRequest);
+          assert.isTrue(replayed.resumed);
+          yield* tracker.awaitWorkspaceRelease(emptyLaunch.threadId);
+          const replayedProjection = yield* threads.getThreadProjection(emptyLaunch.threadId);
+          assert.isNotNull(replayedProjection.thread.worktreePath);
+          assert.equal(fetchCalls.length, 2);
+          const replayedHead = (yield* run(replayedProjection.thread.worktreePath!, [
+            "rev-parse",
+            "HEAD",
+          ])).stdout.trim();
+          assert.equal(replayedHead, releaseV2);
+        }).pipe(Effect.provide(fixture.layer));
+      }),
+    ),
 );
