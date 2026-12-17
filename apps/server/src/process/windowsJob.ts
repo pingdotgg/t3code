@@ -8,7 +8,11 @@ const KERNEL32 = "t3-kernel32";
 const PROCESS_TERMINATE = 0x0001;
 const PROCESS_SET_QUOTA = 0x0100;
 const PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+const SYNCHRONIZE = 0x0010_0000;
+const TERMINATE_WAIT_MS = 1000;
 const TH32CS_SNAPPROCESS = 0x2;
+const IMAGE_PATH_MAX_CHARS = 32_768;
+const SPARING_PASSES = 5;
 // PROCESSENTRY32W on 64-bit Windows: th32ProcessID at 8, th32ParentProcessID at 32.
 const PROCESS_ENTRY_SIZE = 568;
 
@@ -61,7 +65,11 @@ const callWithBuffers = (funcName: string, handle: bigint, buffers: ReadonlyArra
 const openProcess = (pid: number) =>
   call(
     "OpenProcess",
-    [PROCESS_SET_QUOTA | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid],
+    [
+      PROCESS_SET_QUOTA | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE,
+      0,
+      pid,
+    ],
     true,
   ) as bigint;
 
@@ -72,6 +80,36 @@ const creationTime = (process: bigint) =>
     process,
     [0, 1, 2, 3].map(() => Buffer.alloc(8)),
   )?.[0]?.readBigUInt64LE(0);
+
+const imagePath = (pid: number) => {
+  const process = openProcess(pid);
+  if (process === 0n) return undefined;
+  try {
+    const { DataType, load } = loadFfi();
+    const image = Buffer.alloc(IMAGE_PATH_MAX_CHARS * 2);
+    const size = Buffer.alloc(4);
+    size.writeUInt32LE(IMAGE_PATH_MAX_CHARS, 0);
+    const ok = load({
+      library: KERNEL32,
+      funcName: "QueryFullProcessImageNameW",
+      retType: DataType.I32,
+      paramsType: [DataType.BigInt, DataType.U32, DataType.U8Array, DataType.U8Array],
+      paramsValue: [process, 0, image, size],
+    });
+    return ok === 0 ? undefined : image.toString("utf16le", 0, size.readUInt32LE(0) * 2);
+  } finally {
+    call("CloseHandle", [process], false);
+  }
+};
+
+const terminate = (pid: number) => {
+  const process = openProcess(pid);
+  if (process === 0n) return;
+  call("TerminateProcess", [process, 1], false);
+  // A terminated process stays listed in its job until it has exited.
+  call("WaitForSingleObject", [process, TERMINATE_WAIT_MS], false);
+  call("CloseHandle", [process], false);
+};
 
 const parentByPid = () => {
   const parents = new Map<number, number>();
@@ -153,7 +191,8 @@ const assignDescendants = (job: bigint, rootPid: number, rootCreated: bigint) =>
  * ends background work no tree kill reaches. Undefined when the process could not be put in a job.
  */
 export interface WindowsKillJob {
-  readonly stop: () => void;
+  /** Ends every process in the job, except those whose executable path `spare` accepts. */
+  readonly stop: (spare?: (executable: string) => boolean) => void;
   /** Processes in the job now, or none once it has been stopped. */
   readonly pids: () => ReadonlyArray<number>;
 }
@@ -176,11 +215,27 @@ export function windowsKillJob(pid: number): WindowsKillJob | undefined {
       } catch {}
     }
     let ended = false;
-    const stop = () => {
+    // A process cannot leave its job, so the others are ended one by one and the job is closed
+    // around the spared ones. Work that keeps starting processes still gets the whole job ended.
+    const endSparing = (spare: (executable: string) => boolean) => {
+      for (let pass = 0; pass < SPARING_PASSES; pass++) {
+        const others = jobPids(job).filter((member) => {
+          const executable = imagePath(member);
+          return executable === undefined || !spare(executable);
+        });
+        if (others.length === 0) return;
+        for (const member of others) terminate(member);
+      }
+      call("TerminateJobObject", [job, 1], false);
+    };
+    const stop = (spare?: (executable: string) => boolean) => {
       if (ended) return;
       ended = true;
       try {
-        call("TerminateJobObject", [job, 1], false);
+        if (spare === undefined) call("TerminateJobObject", [job, 1], false);
+        else endSparing(spare);
+      } catch {}
+      try {
         call("CloseHandle", [job], false);
       } catch {}
     };

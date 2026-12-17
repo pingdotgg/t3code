@@ -104,8 +104,8 @@ const CLEAR_FAILED_ATTEMPTS = 120;
 const MAX_TRACKED_THREADS = 500;
 
 // GnuPG's per-user daemons autostart inside the agent that first ran gpg, but serve the whole
-// login session. `comm` is a bare name on Linux and the executable path on macOS.
-export const GNUPG_USER_DAEMON = /(?:^|\/)(?:gpg-agent|dirmngr|keyboxd|scdaemon)$/;
+// login session. Matches a bare Linux `comm` and a macOS or Windows executable path.
+export const GNUPG_USER_DAEMON = /(?:^|[/\\])(?:gpg-agent|dirmngr|keyboxd|scdaemon)(?:\.exe)?$/i;
 
 const unitName = (name: string, suffix: string) =>
   `t3code-${name}-${NodeCrypto.randomUUID().slice(0, 8)}.${suffix}`;
@@ -128,7 +128,7 @@ function makeWindows(): AgentScopeShape {
       Effect.sync(() => {
         const job = jobs.get(unit);
         jobs.delete(unit);
-        job?.stop();
+        job?.stop((executable) => GNUPG_USER_DAEMON.test(executable));
       }),
   };
 }
