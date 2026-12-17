@@ -4623,6 +4623,10 @@ function makeWatchdogTestLayer(input: {
   readonly shellSnapshotState?: { value: unknown } | undefined;
   readonly shellSnapshotCounter?: { value: number } | undefined;
   readonly shellReadCounter?: { value: number } | undefined;
+  readonly shellSnapshotOptions?:
+    | Array<ProjectionStore.ShellSnapshotOptions | undefined>
+    | undefined;
+  readonly threadShellReads?: Array<ThreadId> | undefined;
   readonly failThreadShellRead?: { value: boolean } | undefined;
   /** Per-thread count of `getThreadRecords` reads, so cheap Tier-2 short-circuits are observable. */
   readonly recordsReadCounts?: Map<ThreadId, number> | undefined;
@@ -4652,12 +4656,14 @@ function makeWatchdogTestLayer(input: {
       Layer.mock(ProjectionStore.ProjectionStoreV2)({
         getThreadShell: (threadId) => {
           if (input.shellReadCounter !== undefined) input.shellReadCounter.value += 1;
+          input.threadShellReads?.push(threadId);
           if (input.failThreadShellRead?.value === true) {
             return Effect.fail(new Error("transient shell read error") as never);
           }
           return Effect.succeed(shells.get(threadId) ?? null);
         },
         getShellSnapshot: (options?: ProjectionStore.ShellSnapshotOptions) => {
+          input.shellSnapshotOptions?.push(options);
           if (options?.threadIds !== undefined) {
             if (input.shellReadCounter !== undefined) input.shellReadCounter.value += 1;
             if (input.failThreadShellRead?.value === true) {
@@ -4679,10 +4685,22 @@ function makeWatchdogTestLayer(input: {
             const snapshot = input.shellSnapshotState.value;
             return Effect.succeed(snapshot as never);
           }
+          const matching = [...shells.values()].filter((shell) => {
+            if (shell.deletedAt !== null) return false;
+            if (options?.location === "active" && shell.archivedAt !== null) return false;
+            if (options?.location === "archive" && shell.archivedAt === null) return false;
+            if (
+              options?.listedOnly === true &&
+              (shell.lineage.relationshipToParent === "subagent" || shell.lineage.sideChat === true)
+            ) {
+              return false;
+            }
+            return true;
+          });
           return Effect.succeed({
             schemaVersion: 1,
             snapshotSequence: 1,
-            threads: [...shells.values()],
+            threads: matching,
             archivedThreads: [],
           });
         },
@@ -6745,6 +6763,145 @@ describe("BotWatchdogService", () => {
           assert.equal(shellReadCounter.value, readsBeforeNullBot);
           assert.isEmpty((yield* watchdog.getSnapshot()).targets);
         }).pipe(Effect.provide(harness.layer));
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "skips getThreadShell fallbacks for leftover lanes and requests listedOnly snapshots in probeOnce",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "bot-watchdog-leftover-lanes-",
+        });
+        yield* TestClock.setTime(WATCHDOG_NOW_MS);
+        const botThreadId = ThreadId.make("bot:leftover-lanes");
+        const projectId = ProjectId.make("project:leftover-lanes");
+        const activeId = ThreadId.make("thread:leftover-active");
+        const activeLaneId = botLaneThreadIdFor(activeId);
+        const archivedTargetId = ThreadId.make("thread:leftover-archived");
+        const archivedLaneId = botLaneThreadIdFor(archivedTargetId);
+        const missingTargetId = ThreadId.make("thread:leftover-missing");
+        const missingLaneId = botLaneThreadIdFor(missingTargetId);
+        const subagentId = ThreadId.make("thread:leftover-subagent");
+        const sideChatId = ThreadId.make("thread:leftover-side-chat");
+
+        const botShell = makeThreadShell({ id: botThreadId, projectId, title: "Bot" });
+        const activeShell = makeThreadShell({
+          id: activeId,
+          projectId,
+          title: "Active",
+          updatedAt: WATCHDOG_NOW,
+        });
+        const activeLaneShell = makeThreadShell({
+          id: activeLaneId,
+          projectId,
+          title: "Active lane",
+          updatedAt: WATCHDOG_NOW,
+        });
+        const archivedTargetShell = makeThreadShell({
+          id: archivedTargetId,
+          projectId,
+          title: "Archived target",
+          archivedAt: WATCHDOG_NOW,
+          updatedAt: WATCHDOG_NOW,
+        });
+        const archivedLaneShell = makeThreadShell({
+          id: archivedLaneId,
+          projectId,
+          title: "Archived target lane",
+          updatedAt: WATCHDOG_NOW,
+        });
+        const missingLaneShell = makeThreadShell({
+          id: missingLaneId,
+          projectId,
+          title: "Missing target lane",
+          updatedAt: WATCHDOG_NOW,
+        });
+        const subagentShell = makeThreadShell({
+          id: subagentId,
+          projectId,
+          title: "Subagent",
+          relationshipToParent: "subagent",
+          updatedAt: WATCHDOG_NOW,
+        });
+        const sideChatShell = makeThreadShell({
+          id: sideChatId,
+          projectId,
+          title: "Side chat",
+          sideChat: true,
+          updatedAt: WATCHDOG_NOW,
+        });
+        const allShells = [
+          botShell,
+          activeShell,
+          activeLaneShell,
+          archivedTargetShell,
+          archivedLaneShell,
+          missingLaneShell,
+          subagentShell,
+          sideChatShell,
+        ];
+
+        const globalSnapshotOptions: Array<ProjectionStore.ShellSnapshotOptions | undefined> = [];
+        const globalThreadShellReads: Array<ThreadId> = [];
+        const globalHarness = makeWatchdogTestLayer({
+          baseDir,
+          settings: {
+            ...DEFAULT_SERVER_SETTINGS,
+            botEnabled: true,
+            botThreadId,
+            botGlobalSupervision: true,
+            botAutoRemediate: true,
+          },
+          shells: allShells,
+          shellSnapshotOptions: globalSnapshotOptions,
+          threadShellReads: globalThreadShellReads,
+        });
+
+        yield* Effect.gen(function* () {
+          const watchdog = yield* BotWatchdogService.BotWatchdogService;
+          yield* watchdog.probeOnce();
+          assert.deepEqual(globalSnapshotOptions, [{ location: "active", listedOnly: true }]);
+          assert.deepEqual(globalThreadShellReads, []);
+          const snapshot = yield* watchdog.getSnapshot();
+          assert.deepEqual(
+            snapshot.targets.map((target) => target.threadId).toSorted(),
+            [activeId, activeLaneId].toSorted(),
+          );
+        }).pipe(Effect.provide(globalHarness.layer));
+
+        const targetedBaseDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "bot-watchdog-leftover-targeted-",
+        });
+        const targetedReadCounter = { value: 0 };
+        const targetedThreadShellReads: Array<ThreadId> = [];
+        const targetedHarness = makeWatchdogTestLayer({
+          baseDir: targetedBaseDir,
+          settings: {
+            ...DEFAULT_SERVER_SETTINGS,
+            botEnabled: true,
+            botThreadId,
+            botGlobalSupervision: false,
+            botWatchedThreadIds: [activeId, archivedTargetId, missingTargetId],
+            botAutoRemediate: true,
+          },
+          shells: allShells,
+          shellReadCounter: targetedReadCounter,
+          threadShellReads: targetedThreadShellReads,
+        });
+
+        yield* Effect.gen(function* () {
+          const watchdog = yield* BotWatchdogService.BotWatchdogService;
+          yield* watchdog.probeOnce();
+          assert.equal(targetedReadCounter.value, 1);
+          assert.deepEqual(targetedThreadShellReads, []);
+          const snapshot = yield* watchdog.getSnapshot();
+          assert.deepEqual(
+            snapshot.targets.map((target) => target.threadId).toSorted(),
+            [activeId, activeLaneId].toSorted(),
+          );
+        }).pipe(Effect.provide(targetedHarness.layer));
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 

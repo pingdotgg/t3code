@@ -835,8 +835,9 @@ const make = Effect.gen(function* () {
     const targetId = botLaneTargetThreadId(laneThreadId);
     if (targetId === null) return null;
     const targetShell =
-      byId?.get(targetId) ??
-      (yield* projections.getThreadShell(targetId).pipe(Effect.orElseSucceed(() => null)));
+      byId !== undefined
+        ? (byId.get(targetId) ?? null)
+        : yield* projections.getThreadShell(targetId).pipe(Effect.orElseSucceed(() => null));
     if (targetShell === null || !isSupervisedThread(targetShell, settings)) return null;
     return targetShell;
   });
@@ -2091,7 +2092,7 @@ const make = Effect.gen(function* () {
 
       if (settings.botGlobalSupervision) {
         const snapshot = yield* projections
-          .getShellSnapshot({ location: "active" })
+          .getShellSnapshot({ location: "active", listedOnly: true })
           .pipe(Effect.orElseSucceed(() => null));
         // A transient read failure must not wipe circuits, mutes, or recovery counters.
         if (snapshot === null) return;
