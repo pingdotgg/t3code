@@ -25,7 +25,8 @@ type PowerlineShape =
   | { readonly kind: "fill"; readonly points: readonly CellPoint[] }
   | { readonly kind: "stroke"; readonly points: readonly CellPoint[] }
   | { readonly kind: "cap"; readonly flatEdge: "left" | "right"; readonly filled: boolean }
-  | { readonly kind: "rects"; readonly rects: readonly CellRect[] };
+  | { readonly kind: "rects"; readonly rects: readonly CellRect[] }
+  | { readonly kind: "box"; readonly arms: readonly number[]; readonly rounded: boolean };
 type CellRect = readonly [x0: number, y0: number, x1: number, y1: number];
 
 const UPPER_LEFT: CellRect = [0, 0, 0.5, 0.5];
@@ -34,6 +35,17 @@ const LOWER_LEFT: CellRect = [0, 0.5, 0.5, 1];
 const LOWER_RIGHT: CellRect = [0.5, 0.5, 1, 1];
 const eighths = [1, 2, 3, 4, 5, 6, 7] as const;
 const DEVICE_PIXEL_EPSILON = 1e-6;
+// Box drawing (U+2500–U+257F): weight (0 none, 1 light, 2 heavy) of the line from the cell's
+// center to its top, right, bottom and left edge. "-" marks dashed, double and diagonal lines,
+// which stay font glyphs.
+const BOX_ARMS =
+  "0101 0202 1010 2020 - - - - - - - - 0110 0210 0120 0220 0011 0012 0021 0022 1100 1200 2100 2200 1001 1002 2001 2002 1110 1210 2110 1120 2120 2210 1220 2220 1011 1012 2011 1021 2021 2012 1022 2022 0111 0112 0211 0212 0121 0122 0221 0222 1101 1102 1201 1202 2101 2102 2201 2202 1111 1112 1211 1212 2111 1121 2121 2112 2211 1122 1221 2212 1222 2122 2221 2222 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 0110 0011 1001 1100 - - - 0001 1000 0100 0010 0002 2000 0200 0020 0201 1020 0102 2010";
+const BOX_SHAPES = new Map<string, PowerlineShape>();
+for (const [index, arms] of BOX_ARMS.split(" ").entries()) {
+  const glyph = String.fromCharCode(0x2500 + index);
+  const rounded = index >= 0x6d && index <= 0x70;
+  if (arms !== "-") BOX_SHAPES.set(glyph, { kind: "box", arms: [...arms].map(Number), rounded });
+}
 
 // prettier-ignore
 const POWERLINE_SHAPES: ReadonlyMap<string, PowerlineShape> = new Map<string, PowerlineShape>([
@@ -99,7 +111,7 @@ function drawPowerlineShape(
   height: number,
   seamOverlap: number,
 ): void {
-  if (shape.kind === "rects") {
+  if (shape.kind === "rects" || shape.kind === "box") {
     // Snap outward to whole device pixels so adjacent blocks overlap instead of leaving a seam.
     // Row edges are already device-pixel aligned, so a block never reaches into the row above,
     // which a redraw of only its own row would leave behind. The epsilon absorbs the float error
@@ -110,6 +122,46 @@ function drawPowerlineShape(
     const snapEnd = (value: number, scale: number) =>
       Math.ceil(value * scale - DEVICE_PIXEL_EPSILON) / scale;
     context.fillStyle = color;
+    if (shape.kind === "box") {
+      // A line covers the same whole device pixels around the center in every cell, so it
+      // continues across rows and columns.
+      const light = Math.max(1, Math.round(height / 16));
+      const band = (center: number, weight: number, scale: number): [number, number] => {
+        const size = Math.max(1, Math.round(light * weight * scale));
+        const start = Math.round(center * scale - size / 2);
+        return [start / scale, (start + size) / scale];
+      };
+      const across = (weight: number) => band(left + width / 2, weight, scaleX);
+      const along = (weight: number) => band(top + height / 2, weight, scaleY);
+      const cellLeft = snapStart(left, scaleX);
+      const cellRight = snapEnd(left + width, scaleX);
+      const [up = 0, right = 0, down = 0, leftArm = 0] = shape.arms;
+      if (shape.rounded) {
+        const [x0, x1] = across(1);
+        const [y0, y1] = along(1);
+        const [x, y, edge] = [(x0 + x1) / 2, (y0 + y1) / 2, right ? cellRight : cellLeft];
+        context.save();
+        context.strokeStyle = color;
+        context.lineWidth = x1 - x0;
+        context.lineCap = "butt";
+        context.beginPath();
+        context.moveTo(x, up ? top : top + height);
+        context.arcTo(x, y, edge, y, width / 2);
+        context.lineTo(edge, y);
+        context.stroke();
+        context.restore();
+        return;
+      }
+      // Each arm reaches across the widest line through the center, so junctions close.
+      const reach = Math.max(up, right, down, leftArm);
+      const fill = ([x0, x1]: [number, number], [y0, y1]: [number, number]) =>
+        context.fillRect(x0, y0, x1 - x0, y1 - y0);
+      if (up) fill(across(up), [top, along(reach)[1]]);
+      if (down) fill(across(down), [along(reach)[0], top + height]);
+      if (leftArm) fill([cellLeft, across(reach)[1]], along(leftArm));
+      if (right) fill([across(reach)[0], cellRight], along(right));
+      return;
+    }
     for (const [x0, y0, x1, y1] of shape.rects) {
       const rectLeft = snapStart(left + x0 * width, scaleX);
       const rectTop = snapStart(top + y0 * height, scaleY);
@@ -165,6 +217,11 @@ function drawPowerlineShape(
   context.restore();
 }
 
+// Box glyphs are drawn over their text run, so they stay in it as blanks instead of splitting it.
+function runText(cells: readonly GhosttyCell[]): string {
+  return cells.map((cell) => (BOX_SHAPES.has(cell.text) ? " " : cell.text)).join("");
+}
+
 function ghosttyTextRunEnd(
   cells: readonly GhosttyCell[],
   start: number,
@@ -207,12 +264,7 @@ function fillGhosttyRunText(
     while (segmentEnd < end && !isWideGlyph(cells, segmentEnd)) segmentEnd += 1;
     if (segmentEnd > segment) {
       const segmentText =
-        segment === start && segmentEnd === end
-          ? text
-          : cells
-              .slice(segment, segmentEnd)
-              .map((cell) => cell.text)
-              .join("");
+        segment === start && segmentEnd === end ? text : runText(cells.slice(segment, segmentEnd));
       context.fillText(
         segmentText,
         left + (segment - start) * cellWidth,
@@ -421,10 +473,7 @@ export function renderGhosttySnapshot(options: {
         continue;
       }
       const runEnd = ghosttyTextRunEnd(row.cells, runStart, (cell) => sameTextStyle(cell, first));
-      const text = row.cells
-        .slice(runStart, runEnd)
-        .map((cell) => cell.text)
-        .join("");
+      const text = runText(row.cells.slice(runStart, runEnd));
       if (!first.invisible && text.trim().length > 0) {
         context.save();
         context.beginPath();
@@ -448,6 +497,18 @@ export function renderGhosttySnapshot(options: {
           metrics.width,
         );
         context.restore();
+      }
+      for (let index = runStart; !first.invisible && index < runEnd; index += 1) {
+        const glyph = row.cells[index]?.text ?? "";
+        const shape = BOX_SHAPES.get(glyph);
+        if (!shape) continue;
+        const start = index;
+        // Repeated horizontal lines are drawn as one line.
+        if (glyph === "\u2500" || glyph === "\u2501")
+          while (index + 1 < runEnd && row.cells[index + 1]?.text === glyph) index += 1;
+        const left = padding + start * metrics.width;
+        const width = (index + 1 - start) * metrics.width;
+        drawPowerlineShape(context, shape, cssColor(first.foreground), left, top, width, height, 1);
       }
       runStart = runEnd;
     }
@@ -496,7 +557,7 @@ export function renderGhosttySnapshot(options: {
       context.fillRect(left, top, width, height);
       context.fillStyle = cssColor(snapshot.background);
       if (cell?.text && !cell.invisible) {
-        const powerlineShape = POWERLINE_SHAPES.get(cell.text);
+        const powerlineShape = POWERLINE_SHAPES.get(cell.text) ?? BOX_SHAPES.get(cell.text);
         if (powerlineShape) {
           drawPowerlineShape(
             context,
