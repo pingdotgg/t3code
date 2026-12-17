@@ -288,7 +288,8 @@ export function ComposerControlsBar(props: {
       {props.contextUsage ? (
         <ComposerContextChip usage={props.contextUsage} size={controlSize} />
       ) : null}
-      {props.projectId ? (
+      {/* The expanded footer shows the graph badge on its left, beside attach. */}
+      {props.projectId && composerControlsCollapsed ? (
         <ComposerGraphifyBadge
           environmentId={environmentId}
           projectId={props.projectId}

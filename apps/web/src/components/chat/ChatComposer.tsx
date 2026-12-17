@@ -381,6 +381,7 @@ import {
 } from "./preparingComposerImages";
 import { HELD_COMPOSER_SEND_BANNER_ID } from "./ComposerHeldSendBanner";
 import { ComposerControlsBar } from "./ComposerControlsBar";
+import { ComposerGraphifyBadge } from "./ComposerGraphifyBadge";
 import type { ComposerContextUsage } from "./ComposerContextChip";
 import { composerCommandKeyHandler } from "./composerCommandKey";
 import { promptSuggestionToAccept, usePromptSuggestion } from "./usePromptSuggestion";
@@ -5087,7 +5088,23 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     "hidden sm:flex",
                 )}
               >
-                {composerAttachButton ? <div className="me-2">{composerAttachButton}</div> : null}
+                {composerAttachButton || activeProjectId ? (
+                  <div className="me-2 flex shrink-0 items-center">
+                    {composerAttachButton}
+                    {activeProjectId && !composerControlsCollapsed ? (
+                      <ComposerGraphifyBadge
+                        environmentId={environmentId}
+                        projectId={activeProjectId}
+                        threadId={
+                          typeof composerDraftTarget !== "string" && routeKind === "server"
+                            ? routeThreadRef.threadId
+                            : undefined
+                        }
+                        size="sm"
+                      />
+                    ) : null}
+                  </div>
+                ) : null}
                 <div
                   data-chat-composer-actions="right"
                   data-chat-composer-transition-actions="true"
