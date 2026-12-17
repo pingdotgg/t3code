@@ -27,7 +27,7 @@ import { Input } from "../ui/input";
 import { OpenThreadButton } from "./MissionApproval";
 
 /** The question form. `onSend` resolves to an error message, or null once the answer went. */
-export function MissionUserInputForm(props: {
+function MissionUserInputForm(props: {
   request: ThreadPendingUserInput;
   onSend: (
     answers: NonNullable<ReturnType<typeof buildPendingUserInputAnswers>>,

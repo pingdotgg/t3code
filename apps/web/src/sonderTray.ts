@@ -24,7 +24,7 @@ const DIM_ALPHA = 0.3;
 const NEEDS_YOU = "#f5a524";
 
 /** White squares on transparent; the desktop host darkens them for a light taskbar. */
-export function drawTrayImage(state: TrayMarkState, size: 16 | 32): string | null {
+function drawTrayImage(state: TrayMarkState, size: 16 | 32): string | null {
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = size;
   const context = canvas.getContext("2d");

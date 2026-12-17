@@ -2498,14 +2498,14 @@ function providerInstanceHistoryForShell(input: {
 
 const SHELL_USAGE_TURN_WINDOW = 8;
 
-export function planProgressForShell(
+function planProgressForShell(
   done: number,
   total: number,
 ): OrchestrationV2ThreadShell["planProgress"] {
   return total > 0 ? { done: Math.min(done, total), total } : undefined;
 }
 
-export function contextPercentForShell(
+function contextPercentForShell(
   usedTokens: unknown,
   maxTokens: unknown,
 ): OrchestrationV2ThreadShell["contextPercent"] {

@@ -18,6 +18,8 @@ const graphifyReturning = (context: string | null) => {
     query: () => Effect.die("unused"),
     lastInjection: () => Effect.succeed(null),
     isSlow: () => Effect.succeed(false),
+    status: () => Effect.die("unused"),
+    rebuild: () => Effect.die("unused"),
     turnContext: ({ query }) => {
       queries.push(query);
       return Effect.succeed(context);

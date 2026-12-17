@@ -40,7 +40,7 @@ export function OpenThreadButton(props: { threadRef: ScopedThreadRef; onOpen?: (
   );
 }
 
-export function MissionApproval(props: {
+function MissionApproval(props: {
   threadRef: ScopedThreadRef;
   approval: ThreadPendingApproval;
   className?: string;

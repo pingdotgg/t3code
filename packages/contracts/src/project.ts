@@ -607,7 +607,7 @@ export type ProjectGraphifyStatusResult = typeof ProjectGraphifyStatusResult.Typ
 export const ProjectGraphifyRebuildInput = Schema.Struct({ projectId: ProjectId });
 export type ProjectGraphifyRebuildInput = typeof ProjectGraphifyRebuildInput.Type;
 
-export const PROJECT_MEMORY_MAX_CONTENT_LENGTH = 256 * 1024;
+const PROJECT_MEMORY_MAX_CONTENT_LENGTH = 256 * 1024;
 
 export const ProjectMemoryTarget = Schema.Struct({
   projectId: ProjectId,

@@ -32,6 +32,7 @@ Why: the fork must not report to T3 Code's analytics; analytics start disabled u
 ```
 apps/server/src/telemetry/AnalyticsService.ts
 apps/server/src/telemetry/AnalyticsService.test.ts
+packages/shared/src/otelEnvironment.ts
 ```
 
 ## Split view
