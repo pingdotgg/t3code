@@ -434,6 +434,10 @@ it("splits long replies without losing content or cutting surrogate pairs", () =
   const padded = `  ${text}\n`;
   for (const span of splitReadAloudSpans(padded, 20))
     expect(padded.slice(span.start, span.start + span.text.length)).toBe(span.text);
+  expect(splitReadAloudText('He said "Done." Then we (all) left.', 23)).toEqual([
+    'He said "Done."',
+    "Then we (all) left.",
+  ]);
   const zh = "我修复了这个错误。测试全部通过。现在可以合并了。";
   expect(splitReadAloudText(zh, 20)).toEqual([
     "我修复了这个错误。测试全部通过。",
@@ -459,6 +463,8 @@ it("picks speech up from the start of a word's sentence, unless that runs too lo
   expect(readAloudSentenceStart(text, text.indexOf("manifest"))).toBe(text.indexOf("Reads"));
   expect(readAloudSentenceStart(text, 2)).toBe(0);
   for (const [spoken, word, sentence] of [
+    ['It says "Done." Restart the server.', "server", "Restart"],
+    ['It asks (“Ready?”) "Run the tests."', "tests", '"Run'],
     ["测试通过了。现在可以合并。", "合并", "现在"],
     ["「成功！」次に進みます。", "進み", "次に"],
     ["هل فشل الاختبار؟ نعم، كان المنفذ مشغولا.", "المنفذ", "نعم"],
