@@ -1354,6 +1354,21 @@ function maxIsoTimestamp(left: string | null, right: string | null): string | nu
 }
 
 // Work cut short by Stop or a restart ends when it stopped, not when it started.
+// The run's own last work before a wake: tools count to completion, subagent cards are the child's.
+function runWorkEnd(entry: ThreadFeedEntry): string | null {
+  if (entry.type !== "activity-group") return feedEntryEnd(entry);
+  return entry.activities.reduce<string | null>(
+    (end, { createdAt, projectedItem: { item } }) =>
+      item.type === "subagent"
+        ? end
+        : maxIsoTimestamp(
+            maxIsoTimestamp(end, createdAt),
+            item.completedAt ? DateTime.formatIso(item.completedAt) : null,
+          ),
+    null,
+  );
+}
+
 function feedEntryEnd(entry: ThreadFeedEntry): string {
   if (entry.type === "message") return entry.message.updatedAt;
   if (entry.type !== "activity-group") return entry.createdAt;
@@ -1665,9 +1680,7 @@ function groupFeedEntriesByRun(
     }
     if (runId !== resolvedRunId && !startedWakeRunIds.has(resolvedRunId)) {
       startedWakeRunIds.add(resolvedRunId);
-      const idleSince = group.entries
-        .map(feedEntryEnd)
-        .reduce<string | null>(maxIsoTimestamp, null);
+      const idleSince = group.entries.map(runWorkEnd).reduce<string | null>(maxIsoTimestamp, null);
       group.idleMs += idleSince === null ? 0 : (computeElapsedMs(idleSince, entry.createdAt) ?? 0);
     }
     group.entries.push(entry);

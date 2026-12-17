@@ -1073,6 +1073,15 @@ function timelineEntryEnd(entry: TimelineEntry): string {
   return maxIsoTimestamp(entry.createdAt, DateTime.formatIso(item.completedAt)) ?? entry.createdAt;
 }
 
+// The turn's own last work before a wake: tools count to completion, subagent cards are the child's.
+function turnWorkEnd(entry: TimelineEntry): string | null {
+  if (entry.kind === "event" && entry.projectedItem.item.type === "subagent") return null;
+  const item = entry.kind === "work" ? entry.entry.projectedItem?.item : undefined;
+  if (item?.type === "subagent") return null;
+  const completedAt = item?.completedAt ? DateTime.formatIso(item.completedAt) : null;
+  return maxIsoTimestamp(timelineEntryEnd(entry), completedAt);
+}
+
 function timelineEntryIsCompaction(entry: TimelineEntry): boolean {
   return entry.kind === "work" && entry.entry.sourceActivityKind === "context-compaction";
 }
@@ -1323,9 +1332,7 @@ function groupTimelineEntriesByTurn(
     }
     if (runId !== resolvedRunId && !startedWakeRunIds.has(resolvedRunId)) {
       startedWakeRunIds.add(resolvedRunId);
-      const idleSince = group.entries
-        .map(timelineEntryEnd)
-        .reduce<string | null>(maxIsoTimestamp, null);
+      const idleSince = group.entries.map(turnWorkEnd).reduce<string | null>(maxIsoTimestamp, null);
       group.idleMs += idleSince === null ? 0 : (computeElapsedMs(idleSince, entry.createdAt) ?? 0);
     }
     group.entries.push(entry);
