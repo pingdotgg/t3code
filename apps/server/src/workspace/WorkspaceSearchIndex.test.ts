@@ -793,3 +793,42 @@ it.live(
       expect(grep).toHaveBeenCalled();
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
+
+it.live("fills missing shared ancestors even when a listed parent follows its children", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-shared-ancestors-" });
+    const items = ["a/b/c/two", "a/b/c/one", "a/b/c/", "a/b/c/two", "a/b/d/one"].map(
+      (relativePath) => ({
+        type: relativePath.endsWith("/") ? "directory" : "file",
+        item: { relativePath },
+      }),
+    );
+    const finder = {
+      destroy: () => undefined,
+      waitForIndexReady: async () => ({ ok: true, value: true }),
+      getScanProgressAsync: async () => ({ ok: true, value: { isScanning: false } }),
+      watchAsync: async () => ({ ok: true, value: () => undefined }),
+      directorySearchAsync: async () => ({ ok: true, value: { items: [] } }),
+      mixedSearchAsync: async () => ({ ok: true, value: { items, totalMatched: items.length } }),
+    } as unknown as FileFinder;
+    const index = yield* WorkspaceSearchIndex.make(cwd).pipe(
+      Effect.provideService(WorkspaceSearchIndex.FileFinderCreate, () => ({
+        ok: true,
+        value: finder,
+      })),
+    );
+    expect(yield* index.list()).toEqual({
+      entries: [
+        { path: "a", kind: "directory" },
+        { path: "a/b", kind: "directory" },
+        { path: "a/b/c", kind: "directory" },
+        { path: "a/b/c/one", kind: "file" },
+        { path: "a/b/c/two", kind: "file" },
+        { path: "a/b/d", kind: "directory" },
+        { path: "a/b/d/one", kind: "file" },
+      ],
+      truncated: false,
+    });
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);

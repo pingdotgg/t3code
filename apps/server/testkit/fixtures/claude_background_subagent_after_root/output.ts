@@ -66,13 +66,6 @@ export function assertClaudeBackgroundSubagentAfterRootOutput(
     (message) => message.id === projection.runs[1]?.userMessageId,
   );
   assert.equal(wakeMessage?.text, "SUB_FINAL_REPORT");
-  assert.isFalse(
-    result.domainEvents.some(
-      (event) =>
-        event.type === "provider-thread.updated" &&
-        (event.payload.pendingBackgroundTasks?.length ?? 0) > 0,
-    ),
-  );
   if (subagent?.childThreadId == null) {
     throw new Error("The background subagent is missing its child thread.");
   }
@@ -103,6 +96,28 @@ export function assertClaudeBackgroundSubagentAfterRootOutput(
       event.payload.status === "starting",
   );
   assert.isAtLeast(continuationStartIndex, 0);
+  // Only the ended subagent's owed wake is pending, and only until its continuation runs.
+  const continuationEndIndex = result.domainEvents.findIndex(
+    (event) =>
+      event.type === "run.updated" &&
+      event.payload.id === projection.runs[1]?.id &&
+      event.payload.status === "completed",
+  );
+  const rosters = result.domainEvents.flatMap((event, index) =>
+    event.type === "provider-thread.updated"
+      ? [{ index, tasks: event.payload.pendingBackgroundTasks ?? [] }]
+      : [],
+  );
+  for (const { index, tasks } of rosters) {
+    if (tasks.length === 0) continue;
+    assert.isBelow(index, continuationEndIndex, "pending work outlives the wake's run");
+    assert.deepEqual(
+      tasks.map((task) => task.kind),
+      ["background_task"],
+      "only the subagent's owed wake is pending",
+    );
+  }
+  assert.deepEqual(rosters.at(-1)?.tasks, []);
   const assertStoredWhileIdle = (
     label: string,
     matches: (event: OrchestrationV2DomainEvent) => boolean,

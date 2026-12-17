@@ -609,7 +609,17 @@ const resolveEditorLaunch = Effect.fn("resolveEditorLaunch")(function* (
   if (command === undefined) {
     return yield* new ExternalLauncherUnsupportedEditorError({ editor: input.editor });
   }
-  const fileManagerTarget = yield* toHostDrivePath(target);
+  const hostTarget = yield* toHostDrivePath(target);
+  const parsedTarget =
+    position === undefined ? parseTargetPathAndPosition(hostTarget) : Option.none();
+  // Without a position, `a.js:12` is a diagnostic suffix unless that literal name exists.
+  const fileManagerTarget =
+    Option.isSome(parsedTarget) &&
+    !(yield* (yield* FileSystem.FileSystem)
+      .exists(hostTarget)
+      .pipe(Effect.orElseSucceed(() => true)))
+      ? parsedTarget.value.path
+      : hostTarget;
 
   if (input.reveal === true) {
     // Explorer answers /select of a missing path by opening its default folder, not the parent.
