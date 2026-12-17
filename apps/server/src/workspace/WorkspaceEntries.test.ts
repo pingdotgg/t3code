@@ -431,6 +431,33 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
       }),
     );
 
+    it.effect("finds pasted paths that already name a nested worktree", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTempDir({ git: true });
+        yield* writeTextFile(cwd, ".gitignore", ".worktrees/\n");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-m", "init"]);
+        yield* git(cwd, ["worktree", "add", ".worktrees/x"]);
+        yield* git(cwd, ["worktree", "add", ".worktrees/xyz"]);
+        yield* writeTextFile(cwd, ".worktrees/x/src/only.ts");
+        yield* writeTextFile(cwd, ".worktrees/xyz/src/only.ts");
+        const search = (query: string) =>
+          searchWorkspaceEntries({ cwd, query, limit: 10, kind: "file" }).pipe(
+            Effect.map((result) => result.entries.map((entry) => entry.path).toSorted()),
+          );
+
+        expect(yield* search(".worktrees/x/src/only.ts")).toEqual([".worktrees/x/src/only.ts"]);
+        expect(yield* search("./.worktrees/xyz/src/only.ts")).toEqual([
+          ".worktrees/xyz/src/only.ts",
+        ]);
+        expect(yield* search("src/only.ts")).toEqual([
+          ".worktrees/x/src/only.ts",
+          ".worktrees/xyz/src/only.ts",
+        ]);
+        expect(yield* search(".worktrees/missing/src/only.ts")).toEqual([]);
+      }),
+    );
+
     it.effect("lists worktrees once outside a Git repository", () =>
       Effect.gen(function* () {
         const vcsProcess = yield* VcsProcess.VcsProcess;

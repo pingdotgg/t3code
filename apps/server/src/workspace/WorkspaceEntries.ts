@@ -413,11 +413,15 @@ export const make = Effect.gen(function* () {
         ? []
         : [relativeRoot.split(path.sep).join("/")];
     });
+    // A pasted workspace-relative path may already name the worktree. Look up that
+    // exact path rather than prefixing the worktree a second time.
+    const candidates = worktreeRoots.some((root) => relativePath.startsWith(`${root}/`))
+      ? [relativePath]
+      : worktreeRoots.map((root) => `${root}/${relativePath}`);
     const matches = yield* Effect.forEach(
-      worktreeRoots,
-      (relativeRoot) =>
+      candidates,
+      (candidate) =>
         Effect.promise(async () => {
-          const candidate = `${relativeRoot}/${relativePath}`;
           const stat = await NodeFSP.stat(path.join(realCwd, candidate)).catch(() => null);
           return stat?.isFile() ? candidate : null;
         }),
