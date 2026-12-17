@@ -5081,14 +5081,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           INDEXED BY orchestration_v2_projection_turn_items_failed_error_idx
         WHERE thread_id = ${threadId} AND type = 'error' AND status = 'failed'
       `.pipe(Effect.flatMap(decodeRows(decodeTurnItemPayload, threadId)));
-      // The latest compaction retires the other provider sessions that last ran before it.
+      // The latest compaction retires the other provider sessions that last ran before it. One in
+      // a fresh-context run (a scheduled side session or a /clear) never does.
       const compactions = yield* sql<PayloadRow>`
-        SELECT payload_json
-        FROM orchestration_v2_projection_turn_items
+        SELECT item.payload_json
+        FROM orchestration_v2_projection_turn_items AS item
           INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
-        WHERE thread_id = ${threadId} AND type = 'compaction' AND status = 'completed'
-          AND run_id IS NOT NULL
-        ORDER BY ordinal DESC
+        JOIN orchestration_v2_projection_runs AS run ON run.run_id = item.run_id
+        WHERE item.thread_id = ${threadId} AND item.type = 'compaction'
+          AND item.status = 'completed'
+          AND json_extract(run.payload_json, '$.freshContext') IS NOT 1
+        ORDER BY item.ordinal DESC
         LIMIT 1
       `.pipe(Effect.flatMap(decodeRows(decodeTurnItemPayload, threadId)));
       const read = new Set<string>(recentRunIds);

@@ -2594,12 +2594,22 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
-  it.effect("does not resume a provider's session from before another provider compacted", () =>
+  // A fresh-session schedule's compaction belongs to its side conversation, not the thread's own.
+  it.effect.each([
+    {
+      scheduled: false,
+      name: "does not resume a provider's session from before another provider compacted",
+    },
+    {
+      scheduled: true,
+      name: "resumes a provider's session after a scheduled fresh session compacted",
+    },
+  ] as const)("$name", ({ scheduled }) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const eventSink = yield* EventSink.EventSinkV2;
       const settings = yield* ServerSettings.ServerSettingsService;
-      const threadId = ThreadId.make("runtime-compaction-switch-back");
+      const threadId = ThreadId.make(`runtime-compaction-switch-back-${scheduled}`);
       yield* settings.updateProviderInstance({
         operation: "upsert",
         instanceId: alternateInstanceId,
@@ -2631,8 +2641,14 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         )!;
         return { run, providerThread };
       });
-      const send = (key: string, selection: ModelSelection) =>
+      const send = (key: string, selection: ModelSelection, fromSchedule = false) =>
         orchestrator.dispatch({
+          ...(fromSchedule
+            ? {
+                scheduledTaskId: ScheduledTaskId.make("task:fresh-each-run"),
+                freshContext: true,
+              }
+            : {}),
           type: "message.dispatch",
           createdBy: "user",
           creationSource: "web",
@@ -2708,13 +2724,17 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       yield* complete("b-first", "native-b-before-compaction");
       yield* send("a-work", alternate);
       yield* complete("a-work", "native-a");
-      yield* send("a-compact", alternate);
-      yield* complete("a-compact", "native-a", true);
+      yield* send("a-compact", alternate, scheduled);
+      yield* complete("a-compact", scheduled ? "native-a-scheduled" : "native-a", true);
 
-      // Back on B, the next turn must start from the compacted conversation, not B's old session.
+      // Back on B, the next turn starts from the compacted conversation, not B's old session.
+      // A scheduled side session's compaction leaves B's session current.
       yield* send("b-after", modelSelection);
       const { providerThread } = yield* runOf("b-after");
-      assert.notStrictEqual(providerThread.nativeThreadRef?.nativeId, "native-b-before-compaction");
+      assert.strictEqual(
+        providerThread.nativeThreadRef?.nativeId === "native-b-before-compaction",
+        scheduled,
+      );
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 

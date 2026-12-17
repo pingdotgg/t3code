@@ -1826,7 +1826,8 @@ function uniqueSessions(
 
 /**
  * Run ordinal and session of the thread's latest completed compaction. Only the latest counts: a
- * session that ran after it also ran after every earlier one.
+ * session that ran after it also ran after every earlier one. A fresh-context run's compaction is
+ * skipped: a scheduled one is a side conversation, and a /clear boundary already retires the rest.
  */
 function latestRootCompaction(
   projection: Pick<
@@ -1844,7 +1845,7 @@ function latestRootCompaction(
       continue;
     }
     const run = projection.runs.find((candidate) => candidate.id === item.runId);
-    if (run === undefined || run.status === "rolled_back") continue;
+    if (run === undefined || run.status === "rolled_back" || run.freshContext === true) continue;
     if (
       !projection.providerThreads.some(
         (candidate) =>
