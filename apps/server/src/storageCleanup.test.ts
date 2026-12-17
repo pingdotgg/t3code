@@ -2740,6 +2740,99 @@ describe("storage cleanup reports and local file policies", () => {
       }),
     ),
   );
+  it.effect(
+    "keeps a worktree another thread reaches through a destination retargeted into it",
+    () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(NOW_MS);
+          const fixture = yield* cleanupFixture();
+          const outside = `${fixture.worktree.slice(0, fixture.worktree.lastIndexOf("/", fixture.worktree.lastIndexOf("/") - 1))}/outside`;
+          const destination = `${outside}/destination`;
+          const alias = `${outside}/alias`;
+          yield* fixture.fs.makeDirectory(destination, { recursive: true });
+          yield* fixture.fs.symlink(destination, alias);
+          yield* fixture.fs.makeDirectory(`${fixture.worktree}/src`);
+          fixture.setThreads([
+            shell({ branch: "feature", worktreePath: fixture.worktree, archivedAt: at(-DAY_MS) }),
+            shell({
+              id: ThreadId.make("thread-2"),
+              lineage: {
+                rootThreadId: ThreadId.make("thread-2"),
+                parentThreadId: null,
+                relationshipToParent: null,
+              },
+              worktreePath: alias,
+            }),
+          ]);
+          let retargeted = false;
+          // After the sweep resolved the alias, its destination becomes a link into the worktree.
+          fixture.setTaskFolders({
+            find: () =>
+              Effect.gen(function* () {
+                if (!retargeted) {
+                  retargeted = true;
+                  yield* fixture.fs.rename(destination, `${outside}/moved`);
+                  yield* fixture.fs.symlink(`${fixture.worktree}/src`, destination);
+                }
+                return null;
+              }).pipe(Effect.orDie),
+            remove: () => Effect.succeed({ removed: [], kept: [] }),
+          });
+          const report = yield* fixture.service.runNow;
+          expect(report.entries.find((entry) => entry.threadId === "thread-1")).toMatchObject({
+            outcome: "kept",
+            reason: "Shared by 2 threads",
+          });
+          expect(yield* fixture.fs.exists(fixture.worktree)).toBe(true);
+        }),
+      ),
+  );
+  it.effect(
+    "keeps a scratch folder when a project root symlink is retargeted into it before final removal",
+    () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(NOW_MS);
+          const fixture = yield* cleanupFixture();
+          const scratchRoot = `${fixture.config.baseDir}/scratch`;
+          const folder = `${scratchRoot}/quiet-otter`;
+          const nestedProject = `${folder}/project`;
+          const outside = `${fixture.config.baseDir}/outside-project`;
+          const projectLink = `${fixture.config.baseDir}/linked-project`;
+          yield* fixture.fs.makeDirectory(nestedProject, { recursive: true });
+          yield* fixture.fs.makeDirectory(outside, { recursive: true });
+          yield* fixture.fs.symlink(outside, projectLink);
+          fixture.setProjectRoots([scratchRoot, projectLink]);
+          fixture.setStoredWorktreePaths([]);
+          fixture.setPolicy("tracked-changes");
+          fixture.setThreads([
+            shell({ worktreePath: folder, settledAt: at(-20 * DAY_MS), status: "completed" }),
+          ]);
+          fixture.setOpenSessionCwd(folder);
+          fixture.setSessionLive(false);
+          let retargeted = false;
+          // Retarget after pre-lease screening cached `projectLink -> outside`, before the leased check.
+          fixture.setOnLiveCheck(
+            Effect.gen(function* () {
+              if (retargeted) return;
+              retargeted = true;
+              yield* fixture.fs.remove(projectLink);
+              yield* fixture.fs.symlink(nestedProject, projectLink);
+            }).pipe(Effect.orDie),
+          );
+          const report = yield* fixture.service.runNow;
+          expect(report.entries).toEqual([
+            expect.objectContaining({
+              path: folder,
+              outcome: "kept",
+              reason: "Contains a project checkout",
+            }),
+          ]);
+          expect(yield* fixture.fs.exists(nestedProject)).toBe(true);
+        }),
+      ),
+  );
   it.effect("removes an idle No project thread's scratch folder past the retention", () =>
     runCleanupTest(
       Effect.gen(function* () {

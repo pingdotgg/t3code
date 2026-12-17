@@ -77,7 +77,9 @@ export function buildFileReviewComment(input: {
   const startLine = Math.max(1, Math.min(input.startLine, input.endLine));
   const endLine = Math.max(startLine, Math.max(input.startLine, input.endLine));
   // Lines break where the editor breaks them: at `\n`, `\r\n` and a lone `\r`.
-  const selectedLines = input.contents.split(/\r\n|\r|\n/).slice(startLine - 1, endLine);
+  const selectedLines = input.contents
+    .split(/\r\n|\r|\n/, Math.min(endLine, 0xffffffff))
+    .slice(startLine - 1);
   const trimmedText = input.text.trim();
   const sectionId = `file:${input.filePath}`;
   return {
