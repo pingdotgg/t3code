@@ -1,4 +1,5 @@
 import type { LegendListRef } from "@legendapp/list/react";
+import { htmlRenderAnswers } from "@t3tools/client-runtime/html-render-answers";
 import {
   deriveRunlessWorkStartedAt,
   deriveThreadActivityRun,
@@ -104,6 +105,7 @@ export function ReadOnlyThreadTimeline(props: {
             runningRunId={runningRunId}
             turnDiffSummaries={NO_TURN_DIFFS}
             runs={projection.runs}
+            htmlRenderAnswers={htmlRenderAnswers(projection)}
             routeThreadKey={threadKey}
             onOpenThread={ignore}
             supportsConversationRollback={false}

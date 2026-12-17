@@ -1,3 +1,4 @@
+import { installSubmit } from "./submit.js";
 import { listenForImages } from "./openImage.js";
 import { containedScrollIntoView } from "./scrollIntoView.js";
 import { listenForShortcuts } from "./shortcuts.js";
@@ -109,6 +110,7 @@ if (sheet) {
   const containScroll = new RegExp(`[#&]${CONTAIN_SCROLL_FRAGMENT_KEY}(?:&|$)`).test(location.hash);
   installTheme(sheet);
   listenForLinks();
+  installSubmit();
   document.addEventListener(
     "click",
     (event) => {

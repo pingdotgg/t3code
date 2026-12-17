@@ -14458,5 +14458,12 @@
     " »."
   ],
   "1d39176684bf17b3": "Impossible d'insérer les instructions de la compétence. Choisissez un fichier de compétence local complet et lisible.",
-  "184a922d82984a2b": "Ces instructions de la compétence rendraient le message trop long pour être envoyé. Raccourcissez le brouillon ou choisissez une compétence plus courte."
+  "184a922d82984a2b": "Ces instructions de la compétence rendraient le message trop long pour être envoyé. Raccourcissez le brouillon ou choisissez une compétence plus courte.",
+  "6b1f740c0c4e1244": ["Envoyer votre réponse depuis ", ["title"], " ?"],
+  "91b4a2bd16df233b": "L’envoi n’est pas disponible ici.",
+  "b3bd3e3a0d6aa5bb": "La réponse de cette page a déjà été envoyée.",
+  "2d6d6f854d66af0d": "Envoi déjà en cours.",
+  "66d798472680bf85": "Non envoyé.",
+  "8f46d266b48f6ce9": "Impossible d’envoyer la réponse de la page.",
+  "e7e50a4819700559": ["Envoyé · ", ["summary"]]
 }

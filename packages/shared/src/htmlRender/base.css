@@ -39,3 +39,8 @@ samp {
 :where(img:not(a[href] img, button img)) {
   cursor: zoom-in;
 }
+
+:where(html[data-t3-sent]) :disabled {
+  opacity: 0.55;
+  cursor: default;
+}

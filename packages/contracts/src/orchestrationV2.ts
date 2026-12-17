@@ -2454,6 +2454,10 @@ const projectedTurnItemArray = <Row extends Schema.Top, Item extends Schema.Top>
   );
 
 export const OrchestrationV2ProjectedTurnItem = Schema.Struct({
+  /** A detached history window can omit the user message answering this page. */
+  htmlRenderAnswer: Schema.optionalKey(
+    Schema.Struct({ pageId: Schema.String, summary: Schema.String, runId: Schema.NullOr(RunId) }),
+  ),
   position: NonNegativeInt,
   visibility: Schema.Literals(["local", "inherited", "synthetic"]),
   sourceThreadId: ThreadId,

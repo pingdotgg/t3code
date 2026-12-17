@@ -341,6 +341,7 @@ import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
 import { resolveThreadFeedFixedItemSize } from "./thread-feed-item-size";
 import { htmlRenderFrameHeight } from "@t3tools/shared/htmlRender";
 import { htmlRenderRowHeight, ThreadHtmlRender } from "./HtmlRenderWebView";
+import type { HtmlRenderAnswers } from "@t3tools/client-runtime/html-render-answers";
 import { ThreadMcpApp } from "./McpAppWebView";
 import { assetEnvironment, useAssetUrl, useRefreshAssetUrl } from "../../state/assets";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
@@ -484,6 +485,9 @@ export interface ThreadFeedProps {
   readonly threadTitle: string;
   readonly workspaceRoot?: string | null;
   readonly feed: ReadonlyArray<ThreadFeedEntry>;
+  /** Answered html_render pages, by attachment id. */
+  readonly htmlRenderAnswers?: HtmlRenderAnswers;
+  readonly canOperateThread?: boolean;
   readonly pendingHandoff?: HandoffEndpoints | null;
   /** Thread states that close the feed: background work, then snooze or settle. */
   readonly statusLines?: ReadonlyArray<ThreadStatusLineModel>;
@@ -2303,6 +2307,8 @@ function renderFeedEntry(
     | "onUseArtifactTemplate"
     | "onCiteAssistantText"
     | "skills"
+    | "htmlRenderAnswers"
+    | "canOperateThread"
     | "dispatchingMessageId"
     | "onEditPendingMessage"
     | "threadId"
@@ -2480,6 +2486,8 @@ function renderFeedEntry(
         render={entry.render}
         frameWidth={props.contentWidth}
         iconColor={iconSubtleColor}
+        canOperateThread={props.canOperateThread === true}
+        answered={props.htmlRenderAnswers?.get(entry.render.attachmentId)}
       />
     );
   }
@@ -4405,6 +4413,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     viewportWidth,
     contentWidth,
     skills: props.skills,
+    htmlRenderAnswers: props.htmlRenderAnswers,
+    canOperateThread: props.canOperateThread,
     workflowOpening,
   };
   const reportHeaderMaterialVisibility = (visible: boolean) => {
@@ -5264,6 +5274,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             formatMessageTime,
             environmentId: props.environmentId,
             dispatchingMessageId: props.dispatchingMessageId,
+            htmlRenderAnswers: props.htmlRenderAnswers,
+            canOperateThread: props.canOperateThread,
             pendingFoldMessageId,
             setupFoldRowId,
             worktreeSetup: props.worktreeSetup,

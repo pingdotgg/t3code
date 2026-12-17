@@ -34,7 +34,12 @@ import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popov
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { isFileQuoteReviewComment } from "@t3tools/shared/reviewCommentFormat";
-import { MessageCircleIcon, MousePointerClickIcon, PaintbrushIcon } from "lucide-react";
+import {
+  AppWindowIcon,
+  MessageCircleIcon,
+  MousePointerClickIcon,
+  PaintbrushIcon,
+} from "lucide-react";
 import type { ComposerContextId, KnownComposerContextRecord } from "@t3tools/contracts";
 import { buildExpandedImagePreview } from "./ExpandedImagePreview";
 import { WorkspaceEntryIcon, WorkspaceEntryTooltip } from "./WorkspaceEntryIcon";
@@ -193,6 +198,32 @@ function UserMessageSkillChip(props: {
       copyMarkdown={props.copyMarkdown}
       onViewInstructions={skillInstructionsOpener(threadRef, skill)}
     />
+  );
+}
+
+// The summary is the message text; the full JSON stays one click away in a scrollable popover.
+function UserMessageHtmlRenderResultChip(props: {
+  record: Extract<KnownComposerContextRecord, { kind: "html-render-result" }>;
+  copyMarkdown: string;
+}) {
+  const gt = useGT();
+  return (
+    <UserMessageContextPopover
+      kind="neutral"
+      icon={<AppWindowIcon />}
+      label={props.record.label}
+      accessibleLabel={gt`Answer from the page ${{ title: props.record.label }}`}
+      copyMarkdown={props.copyMarkdown}
+    >
+      <div className="space-y-1.5 p-2 text-xs">
+        <p className="font-medium text-foreground">
+          <T>Sent from this page</T>
+        </p>
+        <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted/50 p-2 font-mono text-3xs text-foreground">
+          {JSON.stringify(props.record.value, null, 2)}
+        </pre>
+      </div>
+    </UserMessageContextPopover>
   );
 }
 
@@ -424,6 +455,16 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
             leading={context.reference.leading ?? false}
             trailing={context.reference.trailing ?? false}
           />
+        ) : (
+          <UnavailableUserMessageContextChip {...context} />
+        ),
+    },
+    {
+      kind: "html-render-result",
+      canRender: (record) => record.kind === "html-render-result",
+      render: (record, context) =>
+        record.kind === "html-render-result" ? (
+          <UserMessageHtmlRenderResultChip record={record} copyMarkdown={context.copyMarkdown} />
         ) : (
           <UnavailableUserMessageContextChip {...context} />
         ),

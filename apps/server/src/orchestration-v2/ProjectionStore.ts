@@ -117,6 +117,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as Statement from "effect/sql/Statement";
 
+import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 import {
   homeWidgetIdFromToolItem,
@@ -10842,7 +10843,47 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           );
           if (reached) {
             const { hasEarlierUserMessage: _, ...rest } = page;
-            return { ...rest, detached: true as const };
+            const pages = new Map<string, string>();
+            for (const { item } of page.items) {
+              if (item.type !== "dynamic_tool") continue;
+              const render = htmlRenderFromToolItem(item);
+              if (render) pages.set(item.id, render.attachmentId);
+            }
+            if (pages.size === 0) return { ...rest, detached: true as const };
+            // Only the summary crosses the history gap. Keep submitted JSON out of this page.
+            const answers = yield* sql<{ pageId: string; text: string; runId: string | null }>`
+              SELECT json_extract(record.value, '$.pageId') AS pageId,
+                     json_extract(message.payload_json, '$.text') AS text,
+                     message.run_id AS runId
+              FROM orchestration_v2_projection_messages AS message
+              LEFT JOIN orchestration_v2_projection_runs AS run
+                ON run.thread_id = message.thread_id AND run.run_id = message.run_id
+              CROSS JOIN json_each(message.payload_json, '$.context.records') AS record
+              WHERE message.thread_id = ${threadId} AND message.role = 'user'
+                AND message.payload_json LIKE '%html-render-result%'
+                AND json_extract(record.value, '$.kind') = 'html-render-result'
+                AND json_extract(record.value, '$.pageId') IN (SELECT value FROM json_each(${encodeIdList([...pages.values()])}))
+                AND (run.status IS NULL OR (run.status <> 'rolled_back'
+                  AND (run.status <> 'cancelled' OR json_extract(run.payload_json, '$.startedAt') IS NOT NULL)))
+            `;
+            const byPage = new Map(
+              answers.map(({ pageId, text, runId }) => [
+                pageId,
+                {
+                  pageId,
+                  summary: replaceComposerContextReferences(text, () => "")
+                    .trim()
+                    .slice(0, 280),
+                  runId: runId === null ? null : RunId.make(runId),
+                },
+              ]),
+            );
+            const items = page.items.map((row) => {
+              const pageId = pages.get(row.item.id);
+              const answer = pageId === undefined ? undefined : byPage.get(pageId);
+              return answer ? { ...row, htmlRenderAnswer: answer } : row;
+            });
+            return { ...rest, items, detached: true as const };
           }
         }
         return null;

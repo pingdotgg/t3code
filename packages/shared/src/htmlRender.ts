@@ -4,9 +4,12 @@ import {
   type ThemeAppearance,
   type ThemeColors,
 } from "./themePalettes.ts";
+import { HTML_RENDER_RESULT_MAX_CHARS } from "@t3tools/contracts";
 import { GENERIC_MIME_TYPES } from "./image.ts";
 import {
   HOST_CONTEXT_CHANGED_METHOD,
+  SUBMIT_METHOD,
+  SUBMIT_STATE_METHOD,
   OPEN_LINK_METHOD,
   SIZE_CHANGED_METHOD,
   SHORTCUTS_METHOD,
@@ -278,20 +281,23 @@ export function htmlRenderTheme(
 }
 
 export const HTML_RENDER_THEME_GUIDE = [
-  "Use theme CSS variables on :root, not fixed colors:",
+  "Use :root variables over fixed colors:",
   "--background, --foreground, --muted, --card, --popover, --secondary, --border, --ring, --primary, --accent, --destructive, --warning, --success, --info, --code-background",
-  "(most have a matching -foreground; accent, destructive, and warning also have -surface),",
+  "(most pair with -foreground; accent, destructive, warning have -surface),",
   "--chart-1 to --chart-6, --radius, --font-sans, --font-mono.",
-  "The base sheet sets background, text, and font.",
+  "Background, text and font are preset.",
 ].join(" ");
 
 export const HTML_RENDER_LAYOUT_GUIDE = [
-  `Frame width is reply width (${HTML_RENDER_COLUMN_WIDTH}px desktop, ~360px phones), on the thread background.`,
-  "Leave html, body, and the outer element with no background color, no outer card, border, banner title, or side padding. This wins over any rule that sets a page background.",
-  "T3 adds an overridable 8px html gutter for selection rings and shadows. Use fluid widths; wrap wide tables in overflow-x:auto divs.",
-  "A box that needs its own background gets 16px padding and var(--radius) corners. Give charts fixed pixel heights.",
+  `Reply width: ${HTML_RENDER_COLUMN_WIDTH}px desktop, ~360px phones.`,
+  "Keep html, body and outer wrapper transparent on the thread background regardless of other rules. No outer card, border, banner title or side padding. T3 adds an overridable 8px html gutter.",
+  "Use fluid widths, overflow-x:auto wrappers for wide tables, fixed px chart heights, 16px padding and var(--radius) on colored boxes.",
   "Let content set height; vh or height:100% on html/body is rejected or loops.",
 ].join(" ");
+
+export const HTML_RENDER_SUBMIT_GUIDE = `For answers call t3.submit(value,{label}) on click instead of copy/paste. Sends JSON (max ${HTML_RENDER_RESULT_MAX_CHARS} chars) once as the user's next message. Label summarizes it. Show errors inline. End turn after rendering.`;
+
+const HTML_RENDER_SUMMARY_MAX_LENGTH = 280;
 
 export const HTML_RENDER_FULLSCREEN_PARAM = "t3-fullscreen";
 
@@ -444,6 +450,74 @@ export function readHtmlRenderKeyDown(data: unknown):
     altKey: altKey === true,
     repeat: repeat === true,
   };
+}
+
+// A page summary is shown in the thread as markdown; brackets could forge a context chip.
+function htmlRenderSummary(text: string): string {
+  const normalized = text
+    .replace(/[[\]\\]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const last = normalized.charCodeAt(HTML_RENDER_SUMMARY_MAX_LENGTH - 1);
+  const end = HTML_RENDER_SUMMARY_MAX_LENGTH - (last >= 0xd800 && last <= 0xdbff ? 1 : 0);
+  return normalized.slice(0, end);
+}
+
+export type HtmlRenderSubmitRequest =
+  | { readonly id: string | number; readonly value: unknown; readonly summary: string }
+  | { readonly id: string | number; readonly error: string };
+
+/** `t3.submit` from a published page; the value must survive JSON and fit the result cap. */
+export function readHtmlRenderSubmitRequest(data: unknown): HtmlRenderSubmitRequest | undefined {
+  if (typeof data !== "object" || data === null) return undefined;
+  const { jsonrpc, id, method, params } = data as Record<string, unknown>;
+  if (jsonrpc !== "2.0" || method !== SUBMIT_METHOD) return undefined;
+  if (typeof id !== "string" && typeof id !== "number") return undefined;
+  const { value, label } = (typeof params === "object" && params !== null ? params : {}) as Record<
+    string,
+    unknown
+  >;
+  let encoded: string | undefined;
+  try {
+    encoded = JSON.stringify(value ?? null);
+  } catch {
+    encoded = undefined;
+  }
+  if (encoded === undefined) return { id, error: "The value must be JSON." };
+  if (encoded.length > HTML_RENDER_RESULT_MAX_CHARS) {
+    return { id, error: `The value is over ${HTML_RENDER_RESULT_MAX_CHARS} characters as JSON.` };
+  }
+  const parsed: unknown = JSON.parse(encoded);
+  const summary =
+    typeof label === "string" && label.trim() !== ""
+      ? htmlRenderSummary(label)
+      : typeof parsed === "string"
+        ? htmlRenderSummary(parsed)
+        : "";
+  return { id, value: parsed, summary };
+}
+
+/**
+ * Whether the run carrying a page's answer gave the page back: rolled back, or cancelled while
+ * still queued. A run cancelled after it started reached the agent, so its page stays answered.
+ */
+export function htmlRenderAnswerWithdrawn(run: {
+  readonly status: string;
+  readonly startedAt: unknown;
+}): boolean {
+  return run.status === "rolled_back" || (run.status === "cancelled" && run.startedAt === null);
+}
+
+export function htmlRenderError(id: string | number, message: string) {
+  return { jsonrpc: "2.0", id, error: { code: -32000, message } } as const;
+}
+
+/** Tells a page whether `t3.submit` can reach a thread here, and whether this page already sent. */
+export function htmlRenderSubmitStateMessage(state: {
+  readonly available: boolean;
+  readonly sent: boolean;
+}) {
+  return { jsonrpc: "2.0", method: SUBMIT_STATE_METHOD, params: state } as const;
 }
 
 export interface HtmlRenderShortcut {

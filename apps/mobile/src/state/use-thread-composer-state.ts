@@ -1,4 +1,5 @@
 import { useComposerAttachmentActions } from "./use-composer-attachment-actions";
+import { htmlRenderAnswers } from "@t3tools/client-runtime/html-render-answers";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Effect from "effect/Effect";
 import * as Dialog from "../components/ui/Dialog";
@@ -315,6 +316,12 @@ export function useThreadComposerState(input: {
       messages: selectedThreadMessages,
     });
   }, [hasAcknowledgedForThread, selectedThreadKey, selectedThreadSequence, selectedThreadMessages]);
+
+  // An answer still in the outbox or waiting for projection already closes its page.
+  const selectedThreadHtmlRenderAnswers = htmlRenderAnswers(
+    selectedThreadProjection?.projection ?? null,
+    [...selectedThreadPendingAcknowledgedMessages, ...selectedThreadQueuedMessages],
+  );
 
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
   const followUpBehavior = AsyncResult.isSuccess(preferencesResult)
@@ -1081,6 +1088,7 @@ export function useThreadComposerState(input: {
     promptSuggestion,
     feedbackSubmissions,
     dismissFeedback,
+    selectedThreadHtmlRenderAnswers,
     selectedThreadActivityRun,
     selectedThreadAnnouncedRun,
     selectedThreadDetailBehindShell,

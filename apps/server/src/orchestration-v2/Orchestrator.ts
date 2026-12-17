@@ -1,6 +1,8 @@
 import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
 
 import type {
+  ComposerContextRecord,
+  OrchestrationMessageContext,
   OrchestrationV2ThreadLinkMetadata,
   GuestShareId,
   OrchestrationV2SearchThreadInput,
@@ -101,6 +103,7 @@ import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { countProjectMonogramGraphemes } from "@t3tools/shared/projectMonogram";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
+import { htmlRenderAnswerWithdrawn } from "@t3tools/shared/htmlRender";
 import { modelSwitchSince } from "./modelSwitch.ts";
 import {
   contextBoundaryOrdinal,
@@ -4073,6 +4076,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     item.type === "user_message" &&
     item.status === "pending" &&
     (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer");
+
+  const hasUnreadSteer = Effect.fn("Orchestrator.hasUnreadSteer")(
+    function* (threadId: ThreadId, messageId: MessageId) {
+      // The item starts completed. A provider that buffers the steer marks it pending during delivery.
+      if ((yield* effectOutbox.listUnsettledSteerEffectIds(threadId, messageId)).length > 0) {
+        return true;
+      }
+      const item = yield* projectionStore.getTurnItem({
+        threadId,
+        itemId: idAllocator.derive.userTurnItem({ messageId }),
+      });
+      return item !== null && isUnreadSteer(item);
+    },
+    (effect, threadId) =>
+      effect.pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
+  );
 
   const requeueUnreadSteers = Effect.fn("Orchestrator.requeueUnreadSteers")(function* (
     threadId: ThreadId,
@@ -8243,6 +8262,63 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
   });
 
+  // An html_render page takes one answer, from whichever client sends first; this runs under the
+  // thread's dispatch lock. Cancelling a queued answer, or rolling it back, reopens the page.
+  const refuseRepeatedHtmlRenderResult = Effect.fn("Orchestrator.refuseRepeatedHtmlRenderResult")(
+    function* (
+      input: {
+        readonly commandId: CommandId;
+        readonly commandType: OrchestrationV2Command["type"];
+        readonly threadId: ThreadId;
+        readonly excludeMessageId?: MessageId | undefined;
+        readonly createdBy: string;
+        readonly context: OrchestrationMessageContext | undefined;
+      },
+      loadedProjection?: {
+        readonly messages: ReadonlyArray<
+          Pick<OrchestrationV2ConversationMessage, "id" | "runId" | "context">
+        >;
+        readonly runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "status" | "startedAt">>;
+      },
+    ) {
+      const pageOf = (record: ComposerContextRecord) =>
+        record.kind === "html-render-result" && "pageId" in record ? [record.pageId] : [];
+      const pages = new Set((input.context?.records ?? []).flatMap(pageOf));
+      if (pages.size === 0) return;
+      const reject = (cause: string) =>
+        new OrchestratorCommandRejectedError({
+          commandId: input.commandId,
+          commandType: input.commandType,
+          cause,
+        });
+      if (pages.size > 1 || input.createdBy !== "user") {
+        return yield* reject("A page answer must come from the user, for one page.");
+      }
+      const projection =
+        loadedProjection ??
+        (yield* projectionStore
+          .getThreadRecords(input.threadId, ["messages", "runs"], { messageRoles: ["user"] })
+          .pipe(
+            Effect.mapError(
+              (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
+            ),
+          ));
+      const withdrawn = new Set(
+        projection.runs.flatMap((run) => (htmlRenderAnswerWithdrawn(run) ? [run.id] : [])),
+      );
+      const answered = projection.messages.some(
+        (message) =>
+          // Excludes self only for queued-run edits and validated unread-steer requeues.
+          message.id !== input.excludeMessageId &&
+          (message.runId === null || !withdrawn.has(message.runId)) &&
+          (message.context?.records ?? []).some((record) =>
+            pageOf(record).some((page) => pages.has(page)),
+          ),
+      );
+      if (answered) return yield* reject("This page's answer was already sent.");
+    },
+  );
+
   const dispatchMessage = Effect.fn("Orchestrator.dispatchMessage")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -8282,6 +8358,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const source = projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);
       if (
         source === undefined ||
+        (command.context?.records.some((record) => record.kind === "html-render-result") &&
+          !(yield* hasUnreadSteer(command.threadId, command.messageId))) ||
         command.dispatchMode.type !== "queue_after_active" ||
         !projection.messages.some(
           (message) => message.id === command.messageId && message.runId === source.id,
@@ -8302,6 +8380,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return;
       }
     }
+    yield* refuseRepeatedHtmlRenderResult({
+      commandId: command.commandId,
+      commandType: command.type,
+      threadId: command.threadId,
+      ...(command.steerFollowUpOfRunId !== undefined
+        ? { excludeMessageId: command.messageId }
+        : {}),
+      createdBy: command.createdBy,
+      context: command.context,
+    });
     if (yield* isStaleQuestionWake(projection, command.messageId, command.notification)) {
       yield* emit(
         events,
@@ -14228,6 +14316,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: editProblem,
       });
     }
+    yield* refuseRepeatedHtmlRenderResult(
+      {
+        commandId: command.commandId,
+        commandType: command.type,
+        threadId: command.threadId,
+        excludeMessageId: queuedMessage.id,
+        createdBy: "user",
+        context: command.context ?? queuedMessage.context,
+      },
+      projection,
+    );
     const queuedTurnItem = projection.turnItems.find(
       (candidate) => candidate.type === "user_message" && candidate.messageId === queuedMessage.id,
     );
@@ -20097,23 +20196,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ),
     getWorkspaceMoveBlocker,
     hasUnsettledCheckpointCapture,
-    hasUnreadSteer: Effect.fn("Orchestrator.hasUnreadSteer")(
-      function* (threadId: ThreadId, messageId: MessageId) {
-        // The item starts completed. A provider that buffers the steer marks it pending during delivery.
-        if ((yield* effectOutbox.listUnsettledSteerEffectIds(threadId, messageId)).length > 0) {
-          return true;
-        }
-        const item = yield* projectionStore.getTurnItem({
-          threadId,
-          itemId: idAllocator.derive.userTurnItem({ messageId }),
-        });
-        return item !== null && isUnreadSteer(item);
-      },
-      (effect, threadId) =>
-        effect.pipe(
-          Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
-        ),
-    ),
+    hasUnreadSteer,
     awaitActiveSteerDelivery,
     listAppOwnedChildThreadIds: Effect.fn("OrchestratorV2.listAppOwnedChildThreadIds")(
       function (threadId) {
