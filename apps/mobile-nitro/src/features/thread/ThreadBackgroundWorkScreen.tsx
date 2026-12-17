@@ -59,6 +59,7 @@ import {
 import { useAppearanceTypography } from "../../ui/fonts.ts";
 import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { Icon } from "../../ui/Icon.tsx";
+import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -616,6 +617,7 @@ export function ThreadBackgroundWorkScreen() {
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+      <NavigationBar title={{ text: m(msg("Background work")) }} />
       <ScrollPage paddingHorizontal={20} paddingTop={8} paddingBottom={24}>
         {empty ? (
           <Text
