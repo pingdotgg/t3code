@@ -6,7 +6,21 @@ Multiplayer T3 fork without sub sharing
 
 ## Join from chat
 
-In your own T-Infinity checkout, run `vp run dev` after setup. Open a thread in Chrome or Edge and select **Multiplayer** in the chat header. Choose the same private synced folder as your teammate. Enter a display name and post a message. The open room follows the latest 80 posts. Rejoin after changing threads or reloading.
+In your own T-Infinity checkout, run `vp run dev` after setup. Open a thread in Chrome or Edge and select **Multiplayer** in the chat header.
+
+### Direct invite
+
+Open **Multiplayer** on both computers. For different networks, both people can enable Google STUN before creating or joining. This contacts Google to discover public network addresses. No relay server is configured.
+
+1. The host selects **Create invite** and privately sends the code to the teammate.
+2. The teammate pastes it into **Paste invite**, selects **Join room**, and sends the reply code back.
+3. The host pastes the reply and selects **Connect**. Both participants can now enter display names and post.
+
+Use a trusted private channel for the exchange. Codes include network information. Pending invitations expire after five minutes. Leave the dialog closed to keep chatting later in the same thread. Leaving the room, reloading or switching threads ends the session. Direct chat keeps up to 80 posts in memory and never writes to a room folder. Some networks block peer connections. Try a shared private network or the folder option below.
+
+### Folder room
+
+Choose the same private synced folder as your teammate. Enter a display name and post a message. The open room follows the latest 80 posts. Rejoin after changing threads or reloading.
 
 **Review latest reply** copies a short assistant response into the room editor for you to edit before posting. **Quote in draft** inserts a room message into the current local composer. Review the draft and selected provider before sending. Room messages never start an agent.
 
@@ -35,7 +49,7 @@ To read without posting, substitute `watch` or `history` for `join` and omit `--
 
 ## Trust and limitations
 
-This preview relies on folder permissions. Messages are plaintext. Everyone with write access can change history or impersonate a display name. Use only with trusted teammates. Review the conversation before using `/context`, which sends recent messages to your provider. Revoke access through the folder owner. Copies already synced may remain.
+Folder rooms rely on folder permissions. Messages are plaintext. Everyone with write access can change history or impersonate a display name. Use only with trusted teammates. Review the conversation before using `/context`, which sends recent messages to your provider. Revoke access through the folder owner. Copies already synced may remain.
 
 Existing T3 remote controls are unchanged. Do not pair someone to your agent host for this feature. There is no account verification, shared editor, media transfer or distributed rendering yet.
 
