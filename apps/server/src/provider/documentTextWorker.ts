@@ -51,7 +51,10 @@ const OFFICE_MATH_ELEMENTS = new Set([
   "e",
   "radPr",
   "degHide",
+  "sSub",
+  "sSubSup",
   "sSup",
+  "sub",
   "sup",
 ]);
 const WORD_DRAWING_NAMESPACES = new Set([
@@ -344,18 +347,25 @@ function isPrimeScript(node: XmlNode) {
   return text(node).every((part) => typeof part === "string" && /^[\s′″‴⁗']*$/u.test(part));
 }
 
-function formatOfficeMathPower(node: XmlNode) {
+function formatOfficeMathScript(node: XmlNode) {
   const parts = children(node).filter((child) => child.officeMath === "element");
   const base = parts.find((child) => child.name === "e");
-  const exponent = parts.find((child) => child.name === "sup");
-  if (!base || !exponent || !hasVisibleText(base) || !hasVisibleText(exponent)) return;
+  const sub = parts.find((child) => child.name === "sub");
+  const sup = parts.find((child) => child.name === "sup");
+  if (!base || !hasVisibleText(base)) return;
+  if (node.name === "sSup" ? sub !== undefined : !sub || !hasVisibleText(sub)) return;
+  if (node.name === "sSub" ? sup !== undefined : !sup || !hasVisibleText(sup)) return;
   for (const child of node.children) {
-    if (child === base || child === exponent) continue;
+    if (child === base || child === sub || child === sup) continue;
     if (typeof child === "string" || child.hasText) return;
   }
-  if (isPrimeScript(exponent)) return;
+  const prime = sup && isPrimeScript(sup);
+  if (prime && !sub) return;
   node.mathExpression = true;
-  node.children = [...groupOfficeMathOperand(base), "^", ...groupOfficeMathOperand(exponent)];
+  node.children = groupOfficeMathOperand(base);
+  if (sub) node.children.push("_", ...groupOfficeMathOperand(sub));
+  if (prime) node.children.push(sup);
+  else if (sup) node.children.push("^", ...groupOfficeMathOperand(sup));
 }
 
 function formatMathmlExpression(node: XmlNode, thickness: string | undefined) {
@@ -1119,7 +1129,8 @@ function xml(
       if (OFFICE_MATH_NAMESPACES.has(namespaceOf(tag.name, scope) ?? "")) {
         if (node.name === "f") formatOfficeMathFraction(node);
         else if (node.name === "rad") formatOfficeMathRadical(node);
-        else if (node.name === "sSup") formatOfficeMathPower(node);
+        else if (node.name === "sSup" || node.name === "sSub" || node.name === "sSubSup")
+          formatOfficeMathScript(node);
         else if (node.name === "type" || node.name === "degHide") {
           const value = Object.entries(tag.attributes).find(
             ([name]) =>
