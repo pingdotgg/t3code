@@ -40,9 +40,9 @@ function textSidecars(path: string): [string, ...string[]] {
       v2,
       legacy,
     ];
-    return extension === ".docx" || extension === ".pptx"
-      ? [`${base}-v9.txt`, `${base}-v8.txt`, ...v7]
-      : v7;
+    if (extension === ".rtf") return v7;
+    const v8: [string, ...string[]] = [`${base}-v8.txt`, ...v7];
+    return extension === ".epub" ? v8 : [`${base}-v9.txt`, ...v8];
   }
   return [v2, legacy];
 }
