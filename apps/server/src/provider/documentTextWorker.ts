@@ -41,6 +41,11 @@ const OFFICE_MATH_NAMESPACES = new Set([
   "http://purl.oclc.org/ooxml/officeDocument/math",
 ]);
 const OFFICE_MATH_ELEMENTS = new Set([
+  "d",
+  "dPr",
+  "begChr",
+  "sepChr",
+  "endChr",
   "m",
   "mr",
   "f",
@@ -184,7 +189,8 @@ interface XmlNode {
   hasText?: boolean;
   hasTextChoice?: boolean;
   markupCompatibility?: boolean;
-  officeMath?: "element" | "noBar" | "hideDegree";
+  officeMath?: "element" | "noBar" | "hideDegree" | "parenthesized" | "wrapped";
+  officeMathChar?: string;
   mathExpression?: boolean;
   xlsxNamespace?: string | null;
   xlsxColumnAlternateContent?: { branch?: XmlNode };
@@ -302,9 +308,49 @@ function groupMathOperand(operand: XmlNode, token: XmlNode | undefined) {
 
 function groupOfficeMathOperand(operand: XmlNode) {
   const [run, otherRun] = children(operand).filter((child) => child.hasText);
+  if (!otherRun && run?.officeMath === "parenthesized") return [operand];
   const [token, otherToken] = children(run).filter((child) => child.hasText);
   const simpleToken = !otherRun && !otherToken && run?.name === "r" && token?.name === "t";
   return groupMathOperand(operand, simpleToken ? token : undefined);
+}
+
+function formatOfficeMathDelimiter(node: XmlNode) {
+  const args: XmlNode[] = [];
+  let properties: XmlNode | undefined;
+  for (const part of node.children) {
+    if (typeof part === "string" || part.officeMath !== "element") return;
+    if (part.name === "e") args.push(part);
+    else if (part.name === "dPr" && !part.hasText && !properties) properties = part;
+    else return;
+  }
+  if (!args.length) return;
+  const chars = children(properties).filter((part) => part.officeMathChar !== undefined);
+  const character = (name: string) => chars.find((part) => part.name === name)?.officeMathChar;
+  // Missing properties use Office Math defaults. An explicit empty character omits that side.
+  const open = character("begChr") ?? "(";
+  const close = character("endChr") ?? ")";
+  const separator = character("sepChr") ?? "│";
+  if (open === "(" && close === ")") node.officeMath = "parenthesized";
+
+  // Matrices and binomials already supply their own brackets in plain text.
+  if (args.length === 1) {
+    const [only, extra] = children(args[0]).filter((part) => part.hasText);
+    if (
+      !extra &&
+      only?.officeMath === "wrapped" &&
+      only.children[0] === open &&
+      only.children.at(-1) === close
+    ) {
+      return;
+    }
+  }
+  node.children = [open];
+  for (const [index, argument] of args.entries()) {
+    if (index) node.children.push(separator);
+    node.children.push(argument);
+  }
+  node.children.push(close);
+  if (open || close || (args.length > 1 && separator)) node.hasText = true;
 }
 
 function formatOfficeMathFraction(node: XmlNode) {
@@ -318,6 +364,7 @@ function formatOfficeMathFraction(node: XmlNode) {
   }
   const properties = parts.find((child) => child.name === "fPr");
   if (children(properties).some((child) => child.officeMath === "noBar")) {
+    node.officeMath = "wrapped";
     node.children = ["(", numerator, ", ", denominator, ")"];
   } else {
     node.mathExpression = true;
@@ -350,6 +397,7 @@ function formatOfficeMathMatrix(node: XmlNode) {
   }
   matrix.push("]");
   node.mathExpression = true;
+  node.officeMath = "wrapped";
   node.children = matrix;
 }
 
@@ -1235,17 +1283,22 @@ function xml(
     if (office && OFFICE_MATH_ELEMENTS.has(node.name)) {
       const scope = [...stack, node];
       if (OFFICE_MATH_NAMESPACES.has(namespaceOf(tag.name, scope) ?? "")) {
-        if (node.name === "f") formatOfficeMathFraction(node);
+        if (node.name === "d") formatOfficeMathDelimiter(node);
+        else if (node.name === "f") formatOfficeMathFraction(node);
         else if (node.name === "m") formatOfficeMathMatrix(node);
         else if (node.name === "rad") formatOfficeMathRadical(node);
         else if (node.name === "sSup" || node.name === "sSub" || node.name === "sSubSup")
           formatOfficeMathScript(node);
-        else if (node.name === "type" || node.name === "degHide") {
+        else if (node.name === "type" || node.name === "degHide" || node.name.endsWith("Chr")) {
           const value = Object.entries(tag.attributes).find(
             ([name]) =>
               name.endsWith(":val") && OFFICE_MATH_NAMESPACES.has(namespaceOf(name, scope) ?? ""),
           )?.[1];
-          if (node.name === "type") {
+          if (node.name.endsWith("Chr")) {
+            // ST_Char holds at most one Unicode character, even for repeated separators.
+            const [character = ""] = value ?? "";
+            node.officeMathChar = character;
+          } else if (node.name === "type") {
             if (value === "noBar") node.officeMath = "noBar";
           } else if (["1", "true", "on"].includes(value?.trim() ?? "1")) {
             node.officeMath = "hideDegree";
