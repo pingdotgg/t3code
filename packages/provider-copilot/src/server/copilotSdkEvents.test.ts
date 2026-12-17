@@ -18,6 +18,7 @@ import {
   copilotSdkMcpAppDocument,
   copilotSdkMcpServers,
   copilotSdkProposedPlan,
+  copilotSdkTodoPlan,
   copilotSessionApproval,
   copilotSkillCommandNames,
   copilotSkillCommandText,
@@ -414,6 +415,108 @@ it("forks a turn at the next user message, or at the head after the last turn", 
     copilotSdkForkFromTurn.nativeTurnId({ sessionId: "s", update: update! }),
     "u1",
   );
+});
+
+it("replaces a reply only when Copilot starts that reply over", () => {
+  const translate = makeCopilotSdkEventTranslator();
+  const shown = (...events: ReadonlyArray<SessionEvent>) =>
+    events.flatMap(translate).flatMap((update): ReadonlyArray<ReadonlyArray<unknown>> => {
+      if (update.sessionUpdate === "agent_message") return [[update.messageId, update.content]];
+      return update.sessionUpdate === "agent_message_chunk" && update.content.type === "text"
+        ? [[update.messageId, update.content.text]]
+        : [];
+    });
+  const delta = (deltaContent: string, agentId?: string) =>
+    event("assistant.message_delta", { deltaContent }, agentId);
+  const retry = (reason: string, agentId?: string) =>
+    event("assistant.turn_retry", { reason }, agentId);
+  const message = (content: string) => event("assistant.message", { content });
+  const whole = (text: string) => [{ type: "text", text }];
+
+  assert.deepEqual(
+    shown(delta("Wr"), delta("ong"), retry("streaming_error", "child"), retry("other"), delta("!")),
+    [
+      ["copilot-reply-0", "Wr"],
+      ["copilot-reply-0", "ong"],
+      ["copilot-reply-0", "!"],
+    ],
+  );
+  assert.deepEqual(
+    shown(
+      retry("streaming_error"),
+      delta("Child", "child"),
+      event("assistant.reasoning_delta", { deltaContent: "Hm" }),
+      delta("Ri"),
+      delta("ght"),
+      message("Right"),
+    ),
+    [
+      [undefined, "Child"],
+      ["copilot-reply-0", whole("Ri")],
+      ["copilot-reply-0", "ght"],
+    ],
+  );
+  // A retry can answer without streaming, and a later reply is its own.
+  assert.deepEqual(shown(delta("Cut"), retry("streaming_error"), message("Full")), [
+    ["copilot-reply-1", "Cut"],
+    ["copilot-reply-1", whole("Full")],
+  ]);
+  assert.deepEqual(
+    shown(delta("Cut"), retry("streaming_error"), event("user.message"), delta("Next")),
+    [
+      ["copilot-reply-2", "Cut"],
+      ["copilot-reply-3", "Next"],
+    ],
+  );
+});
+
+it("shows Autopilot's summary only when no reply says what it did", () => {
+  const finish = (content: string, success = true, reason = "task_complete") => [
+    event("user.message"),
+    event("assistant.message", { content: "Working on it." }),
+    event("assistant.message", { content }),
+    event("session.task_complete", { success, summary: "Did it." }, "child"),
+    event("session.task_complete", { success, summary: "Did it." }),
+    event("session.autopilot_stopped", { reason }),
+    event("session.autopilot_stopped", { reason: "task_complete" }),
+  ];
+  const shown = (events: ReadonlyArray<SessionEvent>, replay = false) =>
+    events
+      .flatMap(makeCopilotSdkEventTranslator({ replay }))
+      .filter(({ sessionUpdate }) => sessionUpdate === "agent_message_chunk").length;
+  assert.strictEqual(shown(finish("")), 1);
+  assert.strictEqual(shown(finish("").slice(0, 5), true), 1);
+  assert.strictEqual(shown(finish("All done.")), 0);
+  assert.strictEqual(shown(finish("", false)), 0);
+  assert.strictEqual(shown(finish("", true, "aborted")), 0);
+});
+
+it("lists Copilot's todos as tasks and drops the list once it is empty", () => {
+  assert.deepEqual(
+    copilotSdkTodoPlan([
+      { id: "a", title: "Read", status: "done" },
+      { id: "b", title: "Test", status: "blocked" },
+      { id: "c", status: "in_progress" },
+      {},
+    ]),
+    {
+      sessionUpdate: "plan_update",
+      plan: {
+        type: "items",
+        planId: "copilot-todos",
+        entries: [
+          { content: "Read", priority: "medium", status: "completed" },
+          { content: "Test (blocked)", priority: "medium", status: "pending" },
+          { content: "c", priority: "medium", status: "in_progress" },
+          { content: "Task", priority: "medium", status: "pending" },
+        ],
+      },
+    },
+  );
+  assert.deepEqual(copilotSdkTodoPlan([]), {
+    sessionUpdate: "plan_removed",
+    planId: "copilot-todos",
+  });
 });
 
 it.effect("reports a stopped subagent as cancelled, not completed", () =>

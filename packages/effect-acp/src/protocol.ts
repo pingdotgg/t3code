@@ -35,6 +35,8 @@ export interface AcpProtocolLogEvent {
 export interface AcpRequestContext {
   readonly requestId: string;
   readonly method: string;
+  /** Completes once the agent no longer waits for the answer. Only in-process runtimes know. */
+  readonly withdrawn?: Effect.Effect<void>;
 }
 
 export function acpRequestIdentity(requestId: AcpError.AcpRequestId): string {

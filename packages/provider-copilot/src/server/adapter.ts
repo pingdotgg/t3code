@@ -6,7 +6,7 @@ import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as AcpErrors from "effect-acp/errors";
 
-import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderDriverKind, type ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import {
   AcpProviderCapabilitiesV2,
   makeAcpAdapterV2,
@@ -31,14 +31,16 @@ import {
 import type * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
-import type * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
-import type * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { readCustomModelEntries } from "@t3tools/shared/model";
 import { resolveSelfInvocation, type SelfInvocation } from "@t3tools/shared/nodeRuntime";
 import { resolveCommandPath } from "@t3tools/shared/shell";
+import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
+import { AgentScopeThreadId } from "@t3tools/shared/AgentScope";
 
 import { GitHubCopilotSettings } from "../settings.ts";
 import { copilotLaunchCommand, makeCopilotSdkClient } from "./copilotSdkClient.ts";
@@ -49,6 +51,7 @@ import {
   copilotSdkClosesAssistantMessage,
   copilotSdkForkFromTurn,
   copilotSdkMcpAppDocument,
+  copilotSdkMcpSignInServer,
   copilotSdkProposedPlan,
   copilotSkillCommandNames,
   copilotSkillCommandText,
@@ -65,6 +68,7 @@ import {
   rollbackCopilotSdkSession,
   stopCopilotSdkTask,
 } from "./copilotSdkRuntime.ts";
+import { makeCopilotMcpSignIn } from "./mcpSignIn.ts";
 
 export const GITHUB_COPILOT_PROVIDER = ProviderDriverKind.make("githubCopilot");
 
@@ -173,9 +177,34 @@ export interface GitHubCopilotAdapterV2Options {
 }
 
 type CopilotRuntimeInput = AcpAdapterV2RuntimeInput &
-  Pick<CopilotSdkRuntimeOptions, "onCommands" | "customModels">;
+  Pick<
+    CopilotSdkRuntimeOptions,
+    "onCommands" | "customModels" | "disabledMcpServers" | "mcpSignInDismissed"
+  >;
 
-function makeFlavor(options: GitHubCopilotAdapterV2Options): AcpAdapterV2Flavor {
+const makeMcpPreferences = Effect.gen(function* () {
+  const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+  const { settings } = yield* ProviderHost.ProviderHost;
+  return {
+    disabledServers: (threadId: string) =>
+      mcpSessions
+        .read(ThreadId.make(threadId))
+        .pipe(Effect.map((session) => session?.tools?.disabledAgentMcpServers ?? [])),
+    signInDismissed: (server: string) =>
+      settings.get.pipe(
+        Effect.map(
+          (current) =>
+            current.dismissedMcpSignIns.includes(server) || isAgentMcpServerOff(current, server),
+        ),
+        Effect.orElseSucceed(() => false),
+      ),
+  };
+});
+
+function makeFlavor(
+  options: GitHubCopilotAdapterV2Options,
+  mcp: Effect.Success<typeof makeMcpPreferences>,
+): AcpAdapterV2Flavor {
   const routing = makeCopilotSubagentRouting();
   const sessionSkills = new Map<string, ReadonlySet<string>>();
   const skillCommandText = (sessionId: string, text: string) =>
@@ -237,6 +266,7 @@ function makeFlavor(options: GitHubCopilotAdapterV2Options): AcpAdapterV2Flavor 
     mcpAppDocument: (toolCall) =>
       copilotSdkMcpAppDocument(toolCall.data.meta, toolCall.data.rawOutput),
     mcpApps: makeCopilotSdkMcpApps,
+    mcpSignIn: { make: makeCopilotMcpSignIn, noticeServer: copilotSdkMcpSignInServer },
     rollbackSession: rollbackCopilotSdkSession,
     sessionCarriesPullRequestLinking: copilotSdkCarriesSystemInstructions,
     sessionCarriesT3Instructions: copilotSdkCarriesSystemInstructions,
@@ -245,15 +275,19 @@ function makeFlavor(options: GitHubCopilotAdapterV2Options): AcpAdapterV2Flavor 
         const id = turnInput.providerThread.nativeThreadRef?.nativeId;
         return id == null ? text : skillCommandText(id, text);
       }),
-    makeRuntime: (input) =>
-      makeRuntime({
+    makeRuntime: Effect.fnUntraced(function* (input) {
+      const threadId = yield* AgentScopeThreadId;
+      return yield* makeRuntime({
         ...input,
         customModels,
+        ...(threadId === undefined ? {} : { disabledMcpServers: mcp.disabledServers(threadId) }),
+        mcpSignInDismissed: mcp.signInDismissed,
         onCommands: (id, commands) => {
           if (commands.length === 0) sessionSkills.delete(id);
           else sessionSkills.set(id, copilotSkillCommandNames(commands));
         },
-      }),
+      });
+    }),
   };
 }
 
@@ -287,7 +321,7 @@ export const makeGitHubCopilotAdapterV2 = Effect.fn("makeGitHubCopilotAdapterV2"
 ) {
   return yield* makeAcpAdapterV2({
     instanceId: options.instanceId,
-    flavor: makeFlavor(options),
+    flavor: makeFlavor(options, yield* makeMcpPreferences),
     selfInvocation: options.selfInvocation,
     ...(options.continuationRequests === undefined
       ? {}

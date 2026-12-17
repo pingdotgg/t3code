@@ -11,9 +11,11 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
+import { FetchHttpClient } from "effect/http";
 import type * as AcpSchema from "effect-acp/compat";
 import * as AcpErrors from "effect-acp/errors";
 
+import type { OrchestrationV2ProviderThread } from "@t3tools/contracts";
 import { parseElicitationForm } from "@t3tools/provider-acp/server/elicitationForm";
 import { isCopilotLostSessionError } from "@t3tools/provider-acp-registry/server/copilotAcp";
 import { AgentScopeThreadId } from "@t3tools/shared/AgentScope";
@@ -30,6 +32,7 @@ import {
 } from "./copilotSdkClient.ts";
 import { copilotSdkCarriesSystemInstructions, copilotSdkForkFromTurn } from "./copilotSdkEvents.ts";
 import { makeCopilotSdkRuntime } from "./copilotSdkRuntime.ts";
+import { makeCopilotMcpSignIn } from "./mcpSignIn.ts";
 
 const isAcpRequestError = Schema.is(AcpErrors.AcpRequestError);
 
@@ -63,6 +66,8 @@ function makeFakes() {
   let assistedRefusedIn: "manual" | "allow-all" | undefined;
   let permissionGate: { entered: () => void; released: Promise<void> } | undefined;
   let currentSessionId = "session-1";
+  let mcpStatus: string | undefined = "needs-auth";
+  let signInPage: string | undefined;
   let savedSandbox: Awaited<ReturnType<CopilotSdkClient["savedSandbox"]>>;
   let sandbox = { enabled: false, sessionChoice: false };
   const makeSession = (sessionId: string): CopilotSdkSession => ({
@@ -169,6 +174,9 @@ function makeFakes() {
       calls.push(`invoke:${name}:${input ?? ""}`);
       return commandResult;
     },
+    mcpServerStatus: async () => mcpStatus,
+    signInToMcpServer: async () => signInPage,
+    todos: async () => [],
     mcpAppTools: async () => [],
     callMcpAppTool: async () => ({ content: [] }),
     readMcpAppResource: async () => ({ contents: [] }),
@@ -239,6 +247,10 @@ function makeFakes() {
     },
     setMode: (mode: SdkMode) => {
       currentMode = mode;
+    },
+    setMcpServer: (status: string | undefined, page?: string) => {
+      mcpStatus = status;
+      signInPage = page;
     },
     setSessionId: (id: string) => {
       currentSessionId = id;
@@ -691,11 +703,16 @@ it.effect("offers the long context window only where a model has one, keeping it
   }).pipe(Effect.scoped),
 );
 
-it.effect("says once that an MCP server needs a sign-in", () =>
+it.effect("says once that an MCP server needs a sign-in, unless the user dismissed it", () =>
   Effect.gen(function* () {
     const fakes = makeFakes();
     const notices: Array<string> = [];
-    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    const runtime = yield* makeCopilotSdkRuntime({
+      cwd: "/repo",
+      client: fakes.client,
+      disabledMcpServers: Effect.succeed(["old"]),
+      mcpSignInDismissed: (server) => Effect.succeed(server === "dismissed"),
+    });
     yield* runtime.handleSessionUpdate(({ update }) =>
       Effect.sync(() => {
         if (update.sessionUpdate === "notice") notices.push(update.title);
@@ -705,9 +722,11 @@ it.effect("says once that an MCP server needs a sign-in", () =>
       servers: [
         { name: "github", status: "connected" },
         { name: "tracker", status: "needs-auth" },
+        { name: "dismissed", status: "needs-auth" },
       ],
     });
     yield* runtime.start();
+    assert.deepEqual(fakes.sessionConfig().mcp?.disabledServers, ["old"]);
     // Nothing shows a notice between turns, so the next turn does.
     fakes.emit(loaded);
     for (const reload of [false, true]) {
@@ -717,6 +736,61 @@ it.effect("says once that an MCP server needs a sign-in", () =>
       yield* Fiber.join(prompt);
       assert.deepEqual(notices, ['MCP server "tracker" needs you to sign in']);
     }
+  }).pipe(Effect.scoped),
+);
+
+it.effect("signs an MCP server in through Copilot's own listener and nowhere else", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    yield* runtime.start();
+    const signIn = makeCopilotMcpSignIn(() => runtime);
+    const thread = (nativeId: string) =>
+      ({ nativeThreadRef: { nativeId } }) as OrchestrationV2ProviderThread;
+    const target = { providerThread: thread("session-1"), server: "tracker" };
+    const page = (redirect: string) =>
+      `https://auth.test/authorize?state=s1&redirect_uri=${encodeURIComponent(redirect)}`;
+    const requests: Array<string> = [];
+    const complete = (callbackUrl: string, input = target) =>
+      signIn.complete({ ...input, callbackUrl }).pipe(
+        Effect.provideService(FetchHttpClient.Fetch, async (url) => {
+          requests.push(String(url));
+          fakes.setMcpServer("connected");
+          return new Response();
+        }),
+        Effect.match({ onSuccess: () => "signed in", onFailure: ({ message }) => message }),
+      );
+    const callback = "http://127.0.0.1:4100/?code=c1&state=s1";
+
+    fakes.setMcpServer("needs-auth", page("https://elsewhere.test/callback"));
+    assert.include((yield* Effect.flip(signIn.start(target))).message, "can't finish");
+    assert.include(yield* complete(callback), "again");
+
+    fakes.setMcpServer("needs-auth", page("http://127.0.0.1:4100/"));
+    yield* signIn.start(target);
+    for (const other of [
+      "http://127.0.0.1:4101/?code=c1&state=s1",
+      "http://127.0.0.1:4100/?code=c1&state=s2",
+      "http://elsewhere.test/?code=c1&state=s1",
+    ]) {
+      assert.include(yield* complete(other), "isn't from this sign-in");
+    }
+    assert.include(
+      yield* complete(callback, { ...target, providerThread: thread("session-2") }),
+      "again",
+    );
+    yield* signIn.start(target);
+    yield* TestClock.adjust("11 minutes");
+    assert.include(yield* complete(callback), "again");
+    assert.deepEqual(requests, []);
+
+    yield* signIn.start(target);
+    assert.strictEqual(yield* complete(callback), "signed in");
+    assert.deepEqual(requests, [callback]);
+    assert.include(yield* complete(callback), "again");
+    assert.deepEqual(yield* signIn.start(target), { authorizationUrl: null });
+    fakes.setMcpServer(undefined);
+    assert.include((yield* Effect.flip(signIn.start(target))).message, "does not load");
   }).pipe(Effect.scoped),
 );
 
@@ -1834,6 +1908,34 @@ it.effect("puts an MCP server's question to the user, but only while a turn runs
     assert.deepEqual(messages, ["fx: Deploy where?\nTarget"]);
     fakes.emit(event("session.idle"));
     yield* Fiber.join(prompt);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("closes a question nobody answered when its turn ends", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    const asked = yield* Deferred.make<void>();
+    yield* runtime.handleElicitation((_, context) =>
+      Deferred.succeed(asked, undefined).pipe(
+        Effect.andThen(context.withdrawn ?? Effect.never),
+        Effect.as({ action: "cancel" as const }),
+      ),
+    );
+    const prompt = yield* startPrompt(runtime);
+    const answer = Promise.resolve(
+      fakes.sessionConfig().interaction!.onElicitationRequest!({
+        requestId: "q1",
+        sessionId: "session-1",
+        message: "Deploy where?",
+        requestedSchema: { type: "object", properties: { env: { type: "string" } } },
+      }),
+    );
+    yield* Deferred.await(asked);
+    // The MCP tool timed out; Copilot goes on and never mentions its question again.
+    fakes.emit(event("session.idle"));
+    yield* Fiber.join(prompt);
+    assert.deepEqual(yield* Effect.promise(() => answer), { action: "cancel" });
   }).pipe(Effect.scoped),
 );
 

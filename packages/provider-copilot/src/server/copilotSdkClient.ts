@@ -108,6 +108,10 @@ export type CopilotSdkSessionConfig = Pick<
   | "interaction"
 >;
 
+export type CopilotSdkTodo = Awaited<
+  ReturnType<CopilotSession["rpc"]["plan"]["readSqlTodos"]>
+>["rows"][number];
+
 export interface CopilotSdkSandboxState {
   readonly enabled: boolean;
   /** Set while a `/sandbox … session` choice is in force. */
@@ -172,6 +176,12 @@ export interface CopilotSdkSession {
   ) => Promise<CopilotSdkCommandResult>;
   /** Copilot cancels by agent id, while T3 holds the id of the tool call that started the agent. */
   readonly cancelTask: (toolCallId: string) => Promise<boolean>;
+  /** Absent when the session has no server of this name. */
+  readonly mcpServerStatus: (server: string) => Promise<string | undefined>;
+  /** The page to approve on; absent when saved credentials already connected the server. */
+  readonly signInToMcpServer: (server: string) => Promise<string | undefined>;
+  /** The rows of the todo table the model keeps in the session's SQL database. */
+  readonly todos: () => Promise<ReadonlyArray<CopilotSdkTodo>>;
   readonly mcpAppTools: (
     server: string,
   ) => Promise<ReadonlyArray<ProviderAdapter.ProviderAdapterV2McpTool>>;
@@ -316,6 +326,11 @@ function wrapSession(session: Awaited<ReturnType<CopilotClient["createSession"]>
     stopSchedule: async (id) => (await session.rpc.schedule.stop({ id })).entry !== undefined,
     invokeCommand: (name, input) =>
       session.rpc.commands.invoke({ name, ...(input === undefined ? {} : { input }) }),
+    mcpServerStatus: async (name) =>
+      (await session.rpc.mcp.list()).servers.find((server) => server.name === name)?.status,
+    signInToMcpServer: async (serverName) =>
+      (await session.rpc.mcp.oauth.login({ serverName, clientName: "T3 Code" })).authorizationUrl,
+    todos: async () => (await session.rpc.plan.readSqlTodos()).rows,
     mcpAppTools: async (serverName) =>
       (
         await session.rpc.mcp.apps.listTools({ serverName, originServerName: serverName })
