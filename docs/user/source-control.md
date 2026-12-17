@@ -42,7 +42,7 @@ On web and desktop, right-click the thread details card and turn on **Git action
 
 On web and desktop, [turn on Git actions](#show-git-actions) to pull, commit, or push from thread details.
 
-During **Push** or **Commit & push**, select **Stop** to interrupt the running action. Completed commits stay in your checkout. If the remote already accepted the push, stopping won't undo it.
+During **Push** or **Commit & push**, select **Cancel** to interrupt the running action. Completed commits stay in your checkout. If the remote already accepted the push, canceling won't undo it.
 
 ## Review turn changes
 

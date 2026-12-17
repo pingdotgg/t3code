@@ -376,11 +376,11 @@ function GitActionProgressButtonContent({
       aria-live="polite"
       className={cn(
         "grid min-w-0 flex-1 items-center",
-        "grid-cols-[auto_minmax(0,1fr)_auto] grid-rows-[1.125rem] gap-x-3",
+        "grid-cols-[auto_minmax(0,1fr)_auto] grid-rows-[1.125rem] gap-x-2.5",
       )}
       role="status"
     >
-      <Spinner aria-hidden="true" className="row-start-1 -mx-0.5 shrink-0" />
+      <Spinner aria-hidden="true" size="md" tone="muted" className="row-start-1" />
       <p className={cn("row-start-1 min-w-0 truncate text-left", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
         {progress.status}
       </p>
@@ -1757,16 +1757,18 @@ function CheckoutGitActionsControl({
             </SharedTooltipTrigger>
           )}
           {gitActionProgress && vcsActionState.stop ? (
-            <ThreadDetailsControl
-              part="meta"
-              tone="destructive"
-              size="xs"
-              variant="ghost"
-              aria-describedby={progressLabelId}
-              onClick={vcsActionState.stop}
-            >
-              <T>Stop</T>
-            </ThreadDetailsControl>
+            <div className="flex h-8 shrink-0 items-center self-start pe-2">
+              <ThreadDetailsControl
+                part="meta"
+                tone="destructive"
+                size="xs"
+                variant="ghost"
+                aria-describedby={progressLabelId}
+                onClick={vcsActionState.stop}
+              >
+                <T>Cancel</T>
+              </ThreadDetailsControl>
+            </div>
           ) : null}
           {!gitActionProgress ? (
             <>
