@@ -1,7 +1,9 @@
 import {
   getPromptControlledTraits,
   getTraitSelectChange,
+  isReasoningSelect,
 } from "@t3tools/client-runtime/model-traits";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { Menu } from "../../components/ui/Menu";
 import { T, useGT, useLocale, useMessages, plural, part } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
@@ -826,6 +828,24 @@ function ThreadSettingsOptionsItem(props: {
         ?.providers.find((provider) => provider.instanceId === session.providerInstanceId) ?? null)
     : null;
 
+  const reasoning = session.displayedDescriptors.find(isReasoningSelect);
+  const choices = reasoning ? selectableChoices(reasoning) : [];
+  const effort = getProviderOptionCurrentValue(
+    reasoning,
+    session.displayedModelSelection,
+    session.reportedModelSelection,
+  );
+  const showSegments =
+    reasoning &&
+    !(
+      reasoning.id === session.promptTraits.primarySelectDescriptor?.id &&
+      session.promptTraits.ultrathinkPromptControlled
+    ) &&
+    choices.length >= 2 &&
+    choices.length <= 5 &&
+    typeof effort === "string" &&
+    choices.some((choice) => choice.id === effort);
+
   return (
     <View className="px-[10px] pt-[10px] pb-[12px]">
       <ChatGptSharingStatus provider={selectedProvider} />
@@ -844,6 +864,7 @@ function ThreadSettingsOptionsItem(props: {
         layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}
       >
         {session.displayedDescriptors.map((descriptor) => {
+          if (showSegments && descriptor === reasoning) return null;
           if (descriptor.type === "select") {
             const primary = descriptor.id === session.promptTraits.primarySelectDescriptor?.id;
             const controlled = primary && session.promptTraits.ultrathinkPromptControlled;
@@ -933,6 +954,29 @@ function ThreadSettingsOptionsItem(props: {
             }))}
           />
         </Animated.View>
+        {showSegments ? (
+          <View className="basis-full gap-1.5">
+            <Text className="pl-1.5 text-xs font-t3-semibold text-foreground-muted">
+              {reasoning.label}
+            </Text>
+            <SegmentedControl
+              variant="card"
+              selected={effort}
+              options={choices.map((choice) => ({
+                value: choice.id,
+                label: choice.label,
+                accessibilityLabel: [reasoning.label, choice.label, choice.description]
+                  .filter(Boolean)
+                  .join(", "),
+              }))}
+              onSelect={(value) => {
+                if (value === effort) return;
+                void Haptics.selectionAsync();
+                session.applyOptionChange(reasoning.id, value);
+              }}
+            />
+          </View>
+        ) : null}
       </Animated.View>
     </View>
   );
