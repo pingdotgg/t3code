@@ -84,7 +84,9 @@ Without a supported hosting integration, the link is saved but its status cannot
 
 ### Track a PR in your inbox
 
-Open **Linked items** on web or desktop, or long-press a linked PR on mobile. Choose how long to wait.
+On web or desktop, choose **Track & snooze** beside the thread title. In a narrow window, look for the bell. You can also right-click the thread in the sidebar or open the linked PR’s **⋯** menu. On mobile, tap the thread title. If several PRs are open, choose the one to track. The thread can stay visible while another PR needs attention.
+
+Open **Linked items** to see all the options, or long-press a linked PR on mobile.
 
 - **Snooze until next update** brings the thread back once for new feedback, a push, a conflict or a failed check. Passing checks wake the thread when all required checks pass. If none are marked required, T3 waits for all checks to finish. It replaces an existing snooze timer and stops watching after the first update. **Wake thread** cancels the wait.
 - **Track & snooze** keeps watching through feedback and passing checks until the PR merges or closes. For a draft, **Track when ready** waits until the PR is ready for review. If the PR already needs attention, the thread stays visible.

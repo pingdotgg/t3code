@@ -1,4 +1,5 @@
 import { formatModelSlugName } from "@t3tools/shared/model";
+import { ThreadPrTrackingMenuItems } from "../pullRequest/ThreadPrTracking";
 import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
@@ -498,6 +499,7 @@ function SidebarThreadTooltip({
 }
 
 function SnoozeMenuButton(props: {
+  threadRef: ScopedThreadRef;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSnooze: (preset: Pick<SnoozePreset, "snoozedUntil">) => void;
@@ -556,6 +558,7 @@ function SnoozeMenuButton(props: {
             <MenuSeparator />
           </>
         ) : null}
+        {open ? <ThreadPrTrackingMenuItems threadRef={props.threadRef} /> : null}
         {presets.map((preset) => (
           <MenuItem
             key={preset.id}
@@ -2104,6 +2107,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                   >
                     {showSnoozeButton ? (
                       <SnoozeMenuButton
+                        threadRef={threadRef}
                         open={snoozeMenuOpen}
                         onOpenChange={setSnoozeMenuOpen}
                         onSnooze={handleSnoozePreset}
@@ -2277,6 +2281,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     ) : null}
                     {showSnoozeButton ? (
                       <SnoozeMenuButton
+                        threadRef={threadRef}
                         open={snoozeMenuOpen}
                         onOpenChange={setSnoozeMenuOpen}
                         onSnooze={handleSnoozePreset}

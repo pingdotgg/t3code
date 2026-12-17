@@ -1,6 +1,8 @@
 import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
+import { mSource } from "gt-i18n";
+import { threadPrTrackingActions } from "../threadPullRequestCompatibility.ts";
 import { previewThreads } from "../threadRowPreviewThreads.ts";
 // Import through the same entry as the apps so threadList.ts initializes before threadListLayout.ts.
 import {
@@ -28,6 +30,54 @@ it("offers the matching pin action in the title menu only for eligible threads",
   expect(threadTitleActions(thread, NOW)?.pin).toBe("pinThread");
   expect(threadTitleActions({ ...thread, pinnedAt: NOW }, NOW)?.pin).toBe("unpinThread");
   expect(threadTitleActions({ ...thread, archivedAt: NOW }, NOW)).toBeNull();
+});
+
+it("targets only the chosen visible PR when the same number appears in several repositories", () => {
+  const pr = (repository: string) => ({
+    host: "github.com",
+    repository,
+    number: 42,
+    url: "https://github.com/" + repository + "/pull/42",
+    source: "manual" as const,
+    linkedAt: NOW,
+    snapshot: null,
+    stack: null,
+  });
+  const thread = {
+    ...active!,
+    pullRequests: [
+      pr("acme/web"),
+      pr("acme/api"),
+      { ...pr("acme/old"), source: "stack-dismissed" as const },
+    ],
+  };
+  const caps = {
+    repositoryIdentity: true,
+    threadPullRequestWatch: true,
+    threadPullRequestInbox: true,
+  };
+  const choices = threadPrTrackingActions(thread, caps, mSource);
+  expect(choices.map((item) => item.key)).toEqual([
+    "github.com/acme/web#42",
+    "github.com/acme/api#42",
+  ]);
+  const [target] = threadPrTrackingActions(thread, caps, mSource, {
+    key: choices[1]!.key,
+    isDraft: true,
+  });
+  expect(target?.label).toBe("Track when ready");
+  expect(target?.input).toEqual({
+    threadId: thread.id,
+    host: "github.com",
+    repository: "acme/api",
+    number: 42,
+    watching: true,
+    delivery: "inbox",
+  });
+  expect(
+    threadPrTrackingActions(thread, { ...caps, threadPullRequestInbox: false }, mSource),
+  ).toEqual([]);
+  expect(threadPrTrackingActions({ ...thread, settledAt: NOW }, caps, mSource)).toEqual([]);
 });
 
 it("keeps flat project-folder rows in send order when threads share a hidden group", () => {

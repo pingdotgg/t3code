@@ -1,4 +1,5 @@
 import type { ContextMenuItem, KeybindingCommand, ThreadGroup } from "@t3tools/contracts";
+import type { ThreadPrTrackingAction } from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { mSource, msg } from "gt-react";
 
@@ -20,6 +21,8 @@ export type ThreadActionMenuId =
   | "snooze"
   | `snooze:${string}`
   | "unsnooze"
+  | "pr-tracking"
+  | ThreadPrTrackingAction["id"]
   | GroupMenuId
   | "rename"
   | "regenerate-title"
@@ -132,6 +135,7 @@ export interface ThreadActionMenuState {
     readonly pinning: boolean;
     readonly titleRegeneration: boolean;
   };
+  readonly prTracking?: readonly ThreadPrTrackingAction[];
   readonly snoozePresets: ReadonlyArray<SnoozePreset>;
   /** Guest links need their own grant, so the caller checks it instead of `canOperate`. */
   readonly canShareWithGuest?: boolean;
@@ -339,6 +343,23 @@ function submenuOrSingle(
   return [{ ...item, children }];
 }
 
+function prTrackingItems(
+  state: Pick<ThreadActionMenuState, "prTracking" | "isSnoozed">,
+  m: MessageResolver,
+) {
+  const choices =
+    state.prTracking?.filter(({ link }) => !state.isSnoozed || !link.watch?.inbox?.once) ?? [];
+  return submenuOrSingle(
+    { id: "pr-tracking", label: m(msg("PR tracking")), icon: "bell" },
+    choices.map(({ id, label, link, key }) => ({
+      id,
+      label: choices.length === 1 ? label : key,
+      detail: choices.length === 1 ? "#" + link.number : label,
+      icon: "bell",
+    })),
+  );
+}
+
 /** Without the operate scope, disable what needs it. A submenu is disabled when all its entries are. */
 function lockForReadOnly(
   items: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>>,
@@ -384,6 +405,7 @@ export function buildSidebarThreadMenuItems(
             : { id: "pin" as const, label: resolve(msg({ context: "verb, pin the thread" })`Pin`) },
         ]
       : []),
+    ...prTrackingItems(state, resolve),
     ...(state.supports.snooze
       ? [
           state.isSnoozed
@@ -587,6 +609,7 @@ export function buildThreadActionMenuItems(
             : { id: "settle" as const, label: resolve(msg("Settle thread")), icon: "circle-check" },
         ]
       : []),
+    ...prTrackingItems(state, resolve),
     ...(state.supports.snooze
       ? [
           state.isSnoozed
