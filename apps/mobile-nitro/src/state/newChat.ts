@@ -74,48 +74,23 @@ export const newChatDraftAtom = Atom.make<NewChatDraft | null>(null).pipe(
   Atom.withLabel("nitro:new-chat-draft"),
 );
 
-type PendingSubmission = {
-  count: number;
-  readonly promise: Promise<void>;
-  readonly resolve: () => void;
-};
+const sending = new Map<ThreadId, Promise<unknown>>();
 
-const pendingSubmissions = new Map<ThreadId, PendingSubmission>();
-
-/** Whether `threadId` is currently handing off to the outbox. */
-export function isNewChatSubmitting(threadId: ThreadId): boolean {
-  return pendingSubmissions.has(threadId);
+/** Marks the draft as sending until `run` (handoff, navigation and reset) settles. */
+export function sendNewChat<T>(threadId: ThreadId, run: () => Promise<T>): Promise<T> {
+  const pending: Promise<T> = run().finally(() => {
+    if (sending.get(threadId) === pending) sending.delete(threadId);
+  });
+  sending.set(threadId, pending);
+  return pending;
 }
 
-/** Keeps `threadId` marked as submitting while `run` is in flight. */
-export async function withNewChatSubmission<T>(
-  threadId: ThreadId,
-  run: () => Promise<T>,
-): Promise<T> {
-  let entry = pendingSubmissions.get(threadId);
-  if (entry === undefined) {
-    let resolve!: () => void;
-    const promise = new Promise<void>((done) => {
-      resolve = done;
-    });
-    entry = { count: 0, promise, resolve };
-    pendingSubmissions.set(threadId, entry);
-  }
-  entry.count += 1;
-  try {
-    return await run();
-  } finally {
-    entry.count -= 1;
-    if (entry.count === 0) {
-      pendingSubmissions.delete(threadId);
-      entry.resolve();
-    }
-  }
-}
-
-/** Waits until an in-flight handoff for `threadId` finishes. */
-export function waitForNewChatSubmission(threadId: ThreadId): Promise<void> {
-  return pendingSubmissions.get(threadId)?.promise ?? Promise.resolve();
+/** Settles once the draft's send has handed off and reset, or failed. */
+export function newChatSent(threadId: ThreadId): Promise<void> {
+  return (sending.get(threadId) ?? Promise.resolve()).then(
+    () => undefined,
+    () => undefined,
+  );
 }
 
 /** Opens a draft: reuses the last project when `useLastProjectForNewThreads` is enabled. */
@@ -292,34 +267,32 @@ export async function startNewChat(input: {
     },
     mNow,
   );
-  const outcome = await withNewChatSubmission(draft.threadId, () =>
-    enqueueNewChat({
-      environmentId,
-      threadId: draft.threadId,
-      messageId: MessageId.make(randomUUID()),
-      commandId: CommandId.make(randomUUID()),
-      text: chips.text,
-      ...(records.length > 0 ? { context: { version: 1 as const, records } } : {}),
-      ...(workspaceMode === "worktree" && draft.pullRequestReference
-        ? { pullRequestReference: draft.pullRequestReference }
-        : {}),
-      attachments: input.attachments,
-      title,
-      modelSelection,
-      runtimeMode,
-      interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
-      projectId: project.id,
-      projectTitle: project.title,
-      projectCwd: project.workspaceRoot,
-      workspaceMode,
-      branch,
-      startFromOrigin,
-      ...(workspaceMode === "worktree" && draft.repositories !== null
-        ? { repositories: draft.repositories }
-        : {}),
-      createdAt: new Date().toISOString(),
-    }),
-  );
+  const outcome = await enqueueNewChat({
+    environmentId,
+    threadId: draft.threadId,
+    messageId: MessageId.make(randomUUID()),
+    commandId: CommandId.make(randomUUID()),
+    text: chips.text,
+    ...(records.length > 0 ? { context: { version: 1 as const, records } } : {}),
+    ...(workspaceMode === "worktree" && draft.pullRequestReference
+      ? { pullRequestReference: draft.pullRequestReference }
+      : {}),
+    attachments: input.attachments,
+    title,
+    modelSelection,
+    runtimeMode,
+    interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+    projectId: project.id,
+    projectTitle: project.title,
+    projectCwd: project.workspaceRoot,
+    workspaceMode,
+    branch,
+    startFromOrigin,
+    ...(workspaceMode === "worktree" && draft.repositories !== null
+      ? { repositories: draft.repositories }
+      : {}),
+    createdAt: new Date().toISOString(),
+  });
   if (outcome === null) {
     chips.restore();
     return { failure: mNow(msg("The task could not be saved to the outbox.")) };

@@ -11,13 +11,7 @@ import { t3Platform } from "../../platform/native.ts";
 import { addSharedAttachmentFiles } from "../../state/composerAttachments.ts";
 import { readComposerDraft, waitForComposerDraftsLoaded } from "../../state/composerDrafts.ts";
 import { environmentCatalog } from "../../state/environments.ts";
-import {
-  beginNewChat,
-  isNewChatSubmitting,
-  newChatDraftAtom,
-  updateNewChat,
-  waitForNewChatSubmission,
-} from "../../state/newChat.ts";
+import { beginNewChat, newChatDraftAtom, newChatSent } from "../../state/newChat.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { chooseOption, showAlert } from "../../ui/uikit.ts";
@@ -27,7 +21,6 @@ import {
   incomingShareFingerprint,
   mergeSharedText,
   parseIncomingSharePayloads,
-  shouldOpenFreshShareDraft,
   type ParsedIncomingShare,
 } from "./incomingShareModel.ts";
 
@@ -91,21 +84,11 @@ async function presentShare(share: ParsedIncomingShare): Promise<boolean> {
     if (choice < 0) return false;
   }
 
+  const sending = appAtomRegistry.get(newChatDraftAtom);
+  // A share that arrives mid-send goes to the next draft, not the thread being sent.
+  if (activeRoute.name === "NewChat" && sending !== null) await newChatSent(sending.threadId);
   let draft = appAtomRegistry.get(newChatDraftAtom);
-  if (activeRoute.name === "NewChat" && draft !== null) {
-    // Wait for an in-flight send to settle so we neither append onto a sent thread nor replace
-    // the active draft before a failed outbox handoff can restore it to the screen.
-    await waitForNewChatSubmission(draft.threadId);
-    draft = appAtomRegistry.get(newChatDraftAtom);
-  }
-  const route = appAtomRegistry.get(activeNavigationRouteAtom);
-  if (
-    shouldOpenFreshShareDraft({
-      activeRouteName: route.name,
-      activeDraftThreadId: draft?.threadId ?? null,
-      isSubmitting: draft !== null && isNewChatSubmitting(draft.threadId),
-    })
-  ) {
+  if (appAtomRegistry.get(activeNavigationRouteAtom).name !== "NewChat" || draft === null) {
     beginNewChat();
     draft = appAtomRegistry.get(newChatDraftAtom);
   }
@@ -114,7 +97,6 @@ async function presentShare(share: ParsedIncomingShare): Promise<boolean> {
     openNewChatWithDraft();
     return false;
   }
-  if (draft.environmentId === null) updateNewChat({ environmentId });
 
   openNewChatWithDraft();
   await applyShareToTarget(share, { environmentId, threadId: draft.threadId });

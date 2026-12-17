@@ -68,14 +68,3 @@ export function mergeSharedText(existing: string, shared: string): string {
   if (!cleanExisting) return cleanShared;
   return `${cleanExisting}\n\n${cleanShared}`;
 }
-
-/** Whether an incoming share should open a fresh new-chat draft instead of reusing the current one. */
-export function shouldOpenFreshShareDraft(input: {
-  readonly activeRouteName: string | null;
-  readonly activeDraftThreadId: string | null;
-  readonly isSubmitting: boolean;
-}): boolean {
-  return (
-    input.activeRouteName !== "NewChat" || input.activeDraftThreadId === null || input.isSubmitting
-  );
-}

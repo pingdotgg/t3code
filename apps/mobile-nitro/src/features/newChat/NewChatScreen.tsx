@@ -26,9 +26,9 @@ import {
   type NewChatDraft,
   newChatDraftAtom,
   resetNewChat,
+  sendNewChat,
   startNewChat,
   updateNewChat,
-  withNewChatSubmission,
 } from "../../state/newChat.ts";
 import { projectCloneAtom } from "../../state/projectClones.ts";
 import { projectEnvironment } from "../../state/projects.ts";
@@ -249,7 +249,8 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     if (ready && branchesResult._tag === "Initial" && project !== null && !isScratchDraft)
       return m(msg("Still reading the project's branches."));
     setSubmitting(true);
-    return withNewChatSubmission(draft.threadId, async () => {
+    // An incoming share waits for this, so it never lands on the thread being sent.
+    return sendNewChat(draft.threadId, async () => {
       const result = await startNewChat({
         draft: effective,
         text,
@@ -263,19 +264,17 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
         setSubmitting(false);
         return result.failure;
       }
-      if (appAtomRegistry.get(newChatDraftAtom)?.threadId === draft.threadId) {
-        if (result.queued || environmentId === null) {
-          navigation.goBack();
-        } else {
-          // The stack holds the replace while the draft's editor keeps the keyboard up.
-          dismissKeyboard();
-          navigation.replace("Thread", {
-            environmentId,
-            threadId: draft.threadId,
-            title: text.split("\n")[0]!.slice(0, 60) || mNow(msg("New thread")),
-            subtitle: isScratchDraft ? mNow(msg("No project")) : (project?.title ?? ""),
-          });
-        }
+      if (result.queued || environmentId === null) {
+        navigation.goBack();
+      } else {
+        // The stack holds the replace while the draft's editor keeps the keyboard up.
+        dismissKeyboard();
+        navigation.replace("Thread", {
+          environmentId,
+          threadId: draft.threadId,
+          title: text.split("\n")[0]!.slice(0, 60) || mNow(msg("New thread")),
+          subtitle: isScratchDraft ? mNow(msg("No project")) : (project?.title ?? ""),
+        });
       }
       resetNewChat(draft);
       return null;
