@@ -116,15 +116,16 @@ it("closes a nested tooltip when exiting both nested and enclosing triggers dire
 it("keeps a held side popup in place when its trigger moves as the pointer enters the popup", async () => {
   await using screen = await render(
     <SharedTooltipProvider>
-      <div className="group flex w-80 justify-end p-2">
-        {/* Like a sidebar row whose hover actions push its badge aside, then hide when the row loses hover. */}
+      <div className="group flex w-64 justify-end p-2">
+        {/* Like a sidebar row whose hover actions push its badge aside, then hide when the row loses hover.
+            The badge moves less than half its width, so the pointer stays on it and off the popup. */}
         <SharedTooltipTrigger
           label="Linked pull request"
           side="right"
           align="start"
           sideOffset={0}
           holdPositionOnExit
-          render={<button type="button" className="group-hover:mr-24" />}
+          render={<button type="button" className="w-24 group-hover:mr-8" />}
         >
           Badge
         </SharedTooltipTrigger>
