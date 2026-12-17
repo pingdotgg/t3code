@@ -1515,6 +1515,11 @@ function ThreadRouteContent(
   const delayedConnectionLabel = useDelayedStatus(statusKey, connectionStatusLabel);
   const delayedSyncLabel = useDelayedStatus(statusKey, threadSyncLabel, SYNCING_SHOW_DELAY_MS);
   const threadStatusLabel = delayedConnectionLabel ?? delayedSyncLabel;
+  // A cached run may have ended while the host was unreachable, so it must not read as live. A
+  // retrying connection drops it with the subtitle, so a brief blip does not flash the feed.
+  const cachedRunMayBeOver =
+    delayedConnectionLabel !== null ||
+    (routeConnectionState !== "connected" && connectionStatusLabel === null);
   const syncingMessages =
     delayedConnectionLabel === null &&
     delayedSyncLabel !== null &&
@@ -1663,13 +1668,14 @@ function ThreadRouteContent(
         activityRun={composer.selectedThreadActivityRun}
         activeWorkStartedAt={
           creationState?.kind === "preparing" ||
-          (worktreeSetup !== null && setupTurnStartedAt === null)
+          (worktreeSetup !== null && setupTurnStartedAt === null) ||
+          cachedRunMayBeOver
             ? null
             : composer.activeWorkStartedAt
         }
         isCompacting={composer.isCompacting}
         compactBeforeSend={composer.compactBeforeSend}
-        runlessWorkActive={composer.runlessWorkActive}
+        runlessWorkActive={composer.runlessWorkActive && !cachedRunMayBeOver}
         extensionStatuses={composer.extensionStatuses}
         providerSubagentStatus={composer.providerSubagentStatus}
         creationState={creationState}
@@ -1693,7 +1699,7 @@ function ThreadRouteContent(
         connectionStateLabel={routeConnectionState}
         historyControls={historyControls}
         activeThreadBusy={composer.activeThreadBusy}
-        canStopThread={stopTarget !== null}
+        canStopThread={stopTarget !== null && !cachedRunMayBeOver}
         queuedRunEdit={composer.queuedRunEdit}
         composerDraftKey={composer.composerDraftKey}
         followUpBehavior={composer.followUpBehavior}
