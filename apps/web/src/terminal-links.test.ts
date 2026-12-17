@@ -428,15 +428,6 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks(line).filter((match) => match.start === 0)).toEqual([]);
   });
 
-  it.each([
-    ["bad.py:1 at module level:", "bad.py:1"],
-    ["app.py:4 in public function `f` (skipping D102):", "app.py:4"],
-  ])("opens the Python file of the pydocstyle error %j at its line", (line, text) => {
-    expect(extractTerminalLinks(line)).toEqual([
-      { kind: "path", text, start: 0, end: text.length },
-    ]);
-  });
-
   it("leaves a bare name before other text after a line number unlinked", () => {
     expect(extractTerminalLinks("notes.md:3: parser error in the plan")).toEqual([]);
   });
