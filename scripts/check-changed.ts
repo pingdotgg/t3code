@@ -65,10 +65,15 @@ export const compactStepOutput = (output: string, maxLines = 40): string => {
   while (first < raw.length && raw[first]!.trim() === "") first += 1;
   const lines = raw.slice(first);
   if (lines.length <= maxLines) return lines.join("\n");
-  const stripped = lines.map((line) => line.replace(ANSI_ESCAPE, ""));
-  let firstDiag = stripped.findIndex((line) => PRIMARY_DIAGNOSTIC_LINE.test(line));
-  if (firstDiag < 0) {
-    firstDiag = stripped.findIndex((line) => FALLBACK_DIAGNOSTIC_LINE.test(line));
+  let firstDiag = -1;
+  for (let index = 0; index < lines.length; index++) {
+    const rawLine = lines[index]!;
+    const line = rawLine.includes("\u001b[") ? rawLine.replace(ANSI_ESCAPE, "") : rawLine;
+    if (PRIMARY_DIAGNOSTIC_LINE.test(line)) {
+      firstDiag = index;
+      break;
+    }
+    if (firstDiag < 0 && FALLBACK_DIAGNOSTIC_LINE.test(line)) firstDiag = index;
   }
   if (firstDiag >= 0) {
     const start = Math.min(Math.max(0, firstDiag - 2), Math.max(0, lines.length - maxLines));
