@@ -462,6 +462,14 @@ it("splits long replies without losing content or cutting surrogate pairs", () =
   expect(splitReadAloudText(bn, 18)).toEqual(["টেস্ট শেষ।", "এবার কোড দেখো।"]);
   const ar = "هل فشل الاختبار؟ هل كان المنفذ مشغولا الآن؟";
   expect(splitReadAloudText(ar, 30)).toEqual(["هل فشل الاختبار؟", "هل كان المنفذ مشغولا الآن؟"]);
+  expect(splitReadAloudText("هل فشل الاختبار؟هل كان المنفذ مشغولا الآن؟", 30)).toEqual([
+    "هل فشل الاختبار؟",
+    "هل كان المنفذ مشغولا الآن؟",
+  ]);
+  expect(splitReadAloudText("قال (هل فشل؟) نعم كان المنفذ مشغولا", 30)).toEqual([
+    "قال (هل فشل؟)",
+    "نعم كان المنفذ مشغولا",
+  ]);
 });
 
 it("picks speech up from the start of a word's sentence, unless that runs too long", () => {
@@ -475,6 +483,8 @@ it("picks speech up from the start of a word's sentence, unless that runs too lo
     ["测试通过了。现在可以合并。", "合并", "现在"],
     ["「成功！」次に進みます。", "進み", "次に"],
     ["هل فشل الاختبار؟ نعم، كان المنفذ مشغولا.", "المنفذ", "نعم"],
+    ["هل فشل الاختبار؟نعم، كان المنفذ مشغولا.", "المنفذ", "نعم"],
+    ['قال "هل فشل؟" نعم، كان المنفذ مشغولا.', "المنفذ", "نعم"],
     ["ٹیسٹ ناکام ہوا۔ سرور دوبارہ شروع کریں۔", "دوبارہ", "سرور"],
     ["টেস্ট শেষ। এবার কোড দেখো।", "কোড", "এবার"],
     ["श्लोक समाप्त॥ अब आगे पढ़ें॥", "आगे", "अब"],
