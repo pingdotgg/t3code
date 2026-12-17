@@ -2713,7 +2713,16 @@
   "fa8574804caba656": ["En veille à ", ["step"]],
   "2f83677044ff3a39": ["En attente de ", ["pool"]],
   "9857884318f5d36c": ["Exécute ", ["run"]],
-  "b587ba15d20394a8": [["count"], " exécutions en cours"],
+  "9be4e622660e62f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " exécution en cours"],
+        "other": [["count"], " exécutions en cours"]
+      }
+    ]
+  ],
   "6826ad7049c1da32": "En attente",
   "3f4c4394275ba960": ["En attente de ", ["step"]],
   "96e261ec462ae465": "Terminée",
@@ -3515,6 +3524,8 @@
     "."
   ],
   "bea831d808c58a30": "Échec de la mise à jour du serveur :",
+  "806f44c2bf6a1aa6": "Outils T3 Code",
+  "4794fd5ae2302a97": ["Toujours autorisés : ", ["count"]],
   "7d58eea9b7b3617b": "Impossible de synchroniser les données de l’environnement.",
   "1f18ce565b54190e": [
     [
@@ -3703,6 +3714,7 @@
     ]
   ],
   "a413c99814db28ad": "Approbation des hooks de push",
+  "c28f422543af48ca": "Toujours autoriser dans ce projet",
   "a27e1df3756e7612": "Exécuter les hooks de push de ce dépôt ?",
   "cd0fd292769f4198": "Fichier de hook",
   "86fd5e56fce46f08": "Hook configuré",
@@ -3952,11 +3964,19 @@
   "9993eae2878cea04": "Compactage du contexte",
   "652d49a870f94e28": ["Contexte compacté de ", ["before"], " → ", ["after"], " tokens"],
   "16c02d4e869171fd": "Contexte compacté",
+  "5ef0f0c490befdec": ["Refusé · ", ["label"]],
+  "dd7a0e610bf902ea": ["Arrêté · ", ["label"]],
+  "9853fc48123a72bc": ["Échec · ", ["label"]],
   "72161971be7a78f6": "Exécution de la commande",
   "0ab0a23e9ef2d537": "Commande en échec",
   "f1a5c9265c6696b0": "Commande refusée",
   "0e2fac3a29f00795": "Commande arrêtée",
   "88a050751d858e0e": "Commande exécutée",
+  "07376fb60aafbb40": ["Refusé · ", ["path"]],
+  "fab434b13ad60559": ["Arrêté · ", ["path"]],
+  "ab679a5ba95bf9b2": ["Échec de la création de ", ["label"]],
+  "ff98175d9ea0ed3b": ["Échec de la modification de ", ["label"]],
+  "2c35be7a859941f0": ["Création de ", ["label"]],
   "c86bded629290a45": [
     [
       "count",
@@ -4039,7 +4059,6 @@
     ]
   ],
   "55be5bf2ac6ed38e": [["first"], " et ", ["second"]],
-  "b3b574a4fc90cc14": [["items"], " et ", ["last"]],
   "645318050ff9cf71": "Réflexion",
   "fa44b4c161a9e427": ["Réflexion (×", ["count"], ")"],
   "db156f54150910d9": [
@@ -8484,6 +8503,8 @@
   "455a49ba1fb24aef": "Nouveau terminal",
   "cbbd08753f9cc234": ["Fermer le terminal (", ["shortcut"], ")"],
   "c058cbab7f260701": "Fermer le terminal",
+  "f438fadd0a448d3c": ["Masquer le terminal (", ["shortcut"], ")"],
+  "e78f574e0e98f656": "Masquer le terminal",
   "9b1326a11cfe3308": "Pas encore de session de terminal pour ce fil.",
   "f49a87f1d9610d58": "S’exécute au démarrage d’un fil dans un worktree et à la restauration de son dossier",
   "98afc858aabb8604": "S’exécute à la suppression du worktree d’un fil",
@@ -9483,7 +9504,8 @@
   "d3287679a6193a80": "En cours",
   "2188eee8f81b0f51": "Ouvrir le sous-agent",
   "b90e87f4b7125237": "Détails",
-  "16dc67f5429d8bae": "Travail en arrière-plan",
+  "d95c0ec500affcbd": "Masquer",
+  "a3a757da09429992": "Travail en arrière-plan",
   "cd4d7b3556bc9fdf": "L’image collée n’a pas fini d’être copiée. Collez-la à nouveau dans un instant.",
   "3a630343c380cc91": "La sortie du terminal ne peut pas être ajoutée à la réponse à une question.",
   "f18898795b277134": "Répondez à la question ou ignorez-la d’abord, puis ajoutez-la à la discussion.",
@@ -11428,6 +11450,8 @@
   "8adb8d5bf0dd8021": "Charge de la machine",
   "65ffeb57c792abf4": "Lignée et discussions annexes",
   "be81ceabbb653b72": ["Modification de ", ["label"]],
+  "0f8f5455c3cd666f": ["Fichier créé · ", ["label"]],
+  "e33b2780c2056117": ["Fichier modifié · ", ["label"]],
   "42f51f3ddf0d05fa": ["Recherche web de ", ["label"]],
   "d5e49858274cf431": ["Recherche de ", ["label"]],
   "d68b45e475008816": [["text"], " Plus de détails dans le fil."],
@@ -12455,6 +12479,7 @@
   "56d3f4a265db57b9": "Actualisation…",
   "17b6d4a362afabc4": "Actualiser les fichiers",
   "3e7ac644de5ef747": "Rechercher des fichiers",
+  "fa7de5b27d4622aa": "Ouvrir dans un nouvel onglet",
   "c505637f45050dc1": "Ouvrir l’aperçu",
   "9b06e8601b5b3727": "Copier la mention",
   "b0e67819483ba238": "Échec de la copie de la mention",
@@ -15448,6 +15473,7 @@
   "7b11edc242a29002": "En revue",
   "5fdab46eb9ca236f": "Créées par moi",
   "bfe64d19a9ab2aa8": "Prête à fusionner",
+  "414c9ade40857df8": "Numéro",
   "b6edb2d330721604": "Bloquées par moi",
   "331f9006b4859f9c": "Plus récentes affichées",
   "982b7558f3bba684": "Plus anciennes affichées",
@@ -17506,6 +17532,9 @@
   "7e162f5e585f704e": "Fil : arrêter",
   "fc6b079f314157b8": "Fil : précédent",
   "1c49865d3474a6fc": "Fil : suivant",
+  "b81f5fc9003057ee": "Fil : tour précédent",
+  "173fd40dfa216f55": "Fil : tour suivant",
+  "30d79ff11cedf981": "Fil : Basculer entre lu et non lu",
   "f3d8f81de0f3f663": "Fil : clore",
   "81af34b9e2bb4ed7": "Fil : épingler",
   "8298dd9ebe225f36": "Fil : régénérer le titre",
@@ -20775,7 +20804,10 @@
   "c8d5543577ecec87": "Réinitialiser les instructions de titre des fils à la valeur par défaut",
   "4a1a459e284d0d3e": "Limiter les titres à quelques mots. Commencer par le sujet principal.",
   "66029954dc3532cb": "Serveurs MCP",
-  "c5f83d20a9dc96d6": "Les serveurs MCP s'appliquent à tout l'environnement. Sélectionnez Tous les projets pour les modifier.",
+  "1ed037385c0ab77b": "Serveurs de ce projet",
+  "c05d6d0dace18dc4": "Seuls les agents qui travaillent dans ce projet les reçoivent.",
+  "a9a28873cfcc18bd": "Ces serveurs s'appliquent à tout l'environnement. Sélectionnez Tous les projets pour les modifier.",
+  "87fb3f6be3f8e816": ["Révoquer l’autorisation de ", ["tool"]],
   "f0636125267e255b": ["Impossible de se déconnecter de ", ["server"]],
   "7f29049c25857579": ["Déconnecté de ", ["server"]],
   "50c4ca8304c74866": ["Impossible de retirer ", ["server"]],
@@ -20811,8 +20843,10 @@
   "56f2dbd498ad43c7": "Impossible de le joindre pour vérifier s’il demande une connexion.",
   "6e26e63dc5feafca": "Utilise des en-têtes",
   "f32721eb9465ffc3": "Utilise les en-têtes définis ici. Chaque agent le reçoit.",
+  "2c61b7165fa9c4bb": "Utilise les en-têtes définis ici. Chaque agent de ce projet le reçoit.",
   "599789f783e8fee1": "Sans connexion",
   "9eac33b5dfe37339": "Aucune connexion requise. Chaque agent le reçoit.",
+  "c81395b5770debd2": "Aucune connexion requise. Chaque agent de ce projet le reçoit.",
   "df44fd2648fe2216": "S'exécute sur cette machine ; les agents le lancent eux-mêmes.",
   "9707bea3eb79cb1a": "HTTP non chiffré vers une autre machine ; T3 Code n'y enverra pas de connexion.",
   "87f474254f5564fe": "Désactivé dans les paramètres.",
@@ -20943,6 +20977,7 @@
     " ; le fichier reste sur le disque"
   ],
   "d810ec7c6078968a": ["Supprimer ", ["name"]],
+  "929573e3cfc82ae9": "Un seul modèle peut être téléchargé ou modifié à la fois. Attendez la fin de l’opération en cours, puis réessayez.",
   "07eef13e9bd59a25": "Ajoutez des mots, séparés par des virgules",
   "79bd76f73cb78738": ["Ajouter un mot ou une expression au ", ["label"]],
   "77c7740b0f77268b": ["Alias de ", ["term"]],
@@ -23683,5 +23718,76 @@
         "stopped": "Arrêt de la recherche d’outils T3"
       }
     ]
-  ]
+  ],
+  "b4ed5e8267765416": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Widget de l’écran d’accueil défini ", ["count"], " fois"],
+        "other": ["Widgets de l’écran d’accueil définis ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "47aa325158f38dbc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de définir un widget de l’écran d’accueil ", ["count"], " fois"],
+        "other": ["Tentative de définir des widgets de l’écran d’accueil ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "b987a78de71290c0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Widgets de l’écran d’accueil listés ", ["count"], " fois"],
+        "other": ["Widgets de l’écran d’accueil listés ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "a08fea400d088350": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de lister les widgets de l’écran d’accueil ", ["count"], " fois"],
+        "other": ["Tentative de lister les widgets de l’écran d’accueil ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "08021c171417a26b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Widget de l’écran d’accueil supprimé ", ["count"], " fois"],
+        "other": ["Widgets de l’écran d’accueil supprimés ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "e80093ecda79faa5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de supprimer un widget de l’écran d’accueil ", ["count"], " fois"],
+        "other": ["Tentative de supprimer des widgets de l’écran d’accueil ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "c9dfe145a351c5d0": "Widget de l’écran d’accueil",
+  "f50e3d0a2b067ba7": "Les widgets de l’écran d’accueil ne sont pas pris en charge sur cette plateforme. La prochaine version de l’app T3 Code pour téléphone pourra ajouter ce widget.",
+  "a0a40e4f3b7652dd": ["Entrées du ", ["label"]],
+  "6bfbb7478e35f0f6": "dictionnaire",
+  "08af79b31299d04c": [
+    { "i": 1, "v": "v" },
+    { "t": "span", "i": 2, "c": [" via ", { "i": 3, "v": "v" }] }
+  ],
+  "1d39176684bf17b3": "Impossible d'insérer les instructions de la compétence. Choisissez un fichier de compétence local complet et lisible.",
+  "215ec8bfe5df602c": "Insertion des instructions de la compétence dans ce message en cours.",
+  "3f03e263cdc77407": "Renvoyez quand elles apparaissent dans le brouillon."
 }

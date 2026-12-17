@@ -139,10 +139,13 @@ export type VoiceInputControllerDependencies = {
       ) => Promise<string> | null)
     | undefined;
   readonly onPostProcessingError?: (error: unknown) => void;
+  /** An editor with uncommitted input can defer the final draft read until that input settles. */
+  readonly waitForDraft?: (signal: AbortSignal) => Promise<void> | undefined;
   readonly readDraft: () => VoiceDraftSnapshot | null;
   readonly commitDraft: (
     text: string,
-    selection: { readonly start: number; readonly end: number },
+    selection: VoiceDraftSnapshot["selection"],
+    rebase?: (draft: VoiceDraftSnapshot, edit?: "paste") => TranscriptCommitResult,
   ) => void;
   /** Fires before returning to idle, only after a recording or transcript reached the draft. */
   readonly onDraftCommitted?: () => void;
@@ -189,6 +192,7 @@ export function resolveTranscriptCommit(
   current: VoiceDraftSnapshot | null,
   transcript: string,
   locale: string,
+  edit?: "paste",
 ): TranscriptCommitResult {
   if (!current || current.ownerKey !== captured.ownerKey) {
     return { kind: "stale" };
@@ -199,7 +203,7 @@ export function resolveTranscriptCommit(
     return { kind: "empty" };
   }
 
-  const { text } = current;
+  const { text, selection } = current;
   // An edit made while recording (a citation, a paste) is never replaced. The edit's position is
   // ambiguous over repeated text, so insert after the selection under both extreme alignments.
   const unchanged = text === captured.text;
@@ -210,6 +214,7 @@ export function resolveTranscriptCommit(
         mapPosition(captured.text, text, captured.selection.end, true),
       );
   const start = unchanged ? captured.selection.start : end;
+  const pasteSpansStart = edit === "paste" && selection.start < start && selection.end > start;
   const isEmptySelection = start === end;
   const language = locale.split(/[-_]/)[0]!.toLowerCase();
   let insertion = replacement;
@@ -217,10 +222,11 @@ export function resolveTranscriptCommit(
     const auto = language === "auto";
     // Auto has no resolved locale: space known word-separated scripts without changing CJK.
     // Bengali and Devanagari vowel signs also match \p{M}; (?!\p{M}) keeps the base match linear.
-    let leftBase = start;
+    const caret = pasteSpansStart ? selection.end : start;
+    let leftBase = caret;
     while (leftBase > 0 && /\p{M}/u.test(text[leftBase - 1]!)) leftBase -= 1;
-    const left = text.slice(Math.max(0, leftBase - 2), start);
-    const right = text.slice(start, start + 2);
+    const left = text.slice(Math.max(0, leftBase - 3), caret);
+    const right = text.slice(caret, caret + 3);
     const leftEdge = auto
       ? /(?:(?!\p{M})[\p{Script=Latin}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}0-9]\p{M}*|[.!?,:;)\]}'"।॥؟،؛۔])$/u
       : /(?:\p{L}|\p{M}|\p{N}|[.!?,:;)\]}'"।॥؟،؛۔])$/u;
@@ -229,8 +235,15 @@ export function resolveTranscriptCommit(
       : /^[\p{L}\p{M}\p{N}([{'"]/u;
     // Curly quotes and guillemets point either way across languages (»…« in German, ”…” in
     // Swedish), so a mark closes when it hugs the text before it and opens when it hugs the text after.
-    const closesQuote = /[^\s\p{Ps}\p{Pi}][“”«»‹›…]$/u;
-    const opensQuote = /^[“”«»‹›][\p{L}\p{N}]/u;
+    // French spaces « and » from their word, so a no-break space still hugs, and in French any space does.
+    // A French « or ‹ before the caret always opens, so the dictated word is spaced from it.
+    const french = language === "fr";
+    const closesQuote = french
+      ? /(?:[^\s\p{Ps}\p{Pi}](?:[“”»›…]|\p{Zs}[»›])|[«‹])$/u
+      : /[^\s\p{Ps}\p{Pi}](?:[“”«»‹›…]|[\u00A0\u202F][»›])$/u;
+    const opensQuote = french
+      ? /^(?:[“”«»‹›„]|[«‹]\p{Zs})[\p{L}\p{N}]/u
+      : /^(?:[“”«»‹›„]|[«‹][\u00A0\u202F])[\p{L}\p{N}]/u;
     const leftNeedsBoundary =
       (!auto ||
         /^(?!\p{P})[\p{Script=Latin}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}\p{N}]/u.test(
@@ -248,11 +261,29 @@ export function resolveTranscriptCommit(
     insertion = `${leftNeedsBoundary ? " " : ""}${replacement}${rightNeedsBoundary ? " " : ""}`;
   }
 
+  // A native paste still needs to replace its whole selection. Keep the selected
+  // letters together immediately before the transcript until the paste succeeds.
+  if (pasteSpansStart) {
+    const tail = text.slice(end, selection.end);
+    return {
+      kind: "commit",
+      text: text.slice(0, start) + tail + insertion + text.slice(Math.max(end, selection.end)),
+      selection: { start: selection.start, end: start + tail.length },
+    };
+  }
   const result = replaceTextRange(text, start, end, insertion);
+  // A selection's end is exclusive. Never expand it across the transcript, or the next paste
+  // can erase the spoken words. A range split by the insertion becomes a caret after it.
+  const after = (position: number) => result.cursor + Math.max(0, position - end);
   return {
     kind: "commit",
     text: result.text,
-    selection: { start: result.cursor, end: result.cursor },
+    selection:
+      selection.start >= start
+        ? { start: after(selection.start), end: after(selection.end) }
+        : selection.end <= start
+          ? selection
+          : { start: result.cursor, end: result.cursor },
   };
 }
 
@@ -714,6 +745,11 @@ export class VoiceInputController {
         if (!this.isCurrent(operationToken)) return;
       }
 
+      const pendingInput = transcript.trim() ? this.dependencies.waitForDraft?.(signal) : undefined;
+      if (pendingInput) {
+        await pendingInput;
+        if (!this.isCurrent(operationToken)) return;
+      }
       const result = resolveTranscriptCommit(
         capturedDraft,
         this.dependencies.readDraft(),
@@ -733,7 +769,10 @@ export class VoiceInputController {
         return;
       }
 
-      this.dependencies.commitDraft(result.text, result.selection);
+      const { locale } = transcription;
+      this.dependencies.commitDraft(result.text, result.selection, (draft, edit) =>
+        resolveTranscriptCommit(capturedDraft, draft, transcript, locale, edit),
+      );
       this.dependencies.onDraftCommitted?.();
       this.setState(IDLE_STATE);
     } catch (error) {

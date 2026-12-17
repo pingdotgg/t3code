@@ -8,6 +8,7 @@ import * as Stream from "effect/Stream";
 import { describe, expect } from "vite-plus/test";
 
 import {
+  estimateSerializedBytes,
   makeLiveStreamBudget,
   replayAndBufferProjectedLiveEvents,
   type RetainedLiveItem,
@@ -49,6 +50,22 @@ describe("LiveStreamBudget", () => {
 });
 
 type Event = { readonly sequence: number; readonly text: string; readonly threadId?: string };
+
+describe("estimateSerializedBytes", () => {
+  it("matches JSON for escaped, ill-formed, toJSON, and deeply nested values", () => {
+    let nested: object = { leaf: "\u001b[31m" };
+    for (let depth = 0; depth < 40; depth++) nested = { child: nested };
+    const values = [
+      { output: "line\n".repeat(1_000) + '\u001b[0m"quoted"\\', "key\n": "é漢😀" },
+      { at: { toJSON: () => ({ text: "\t".repeat(100) }) }, list: [1, -2.5, null, undefined] },
+      nested,
+      { text: "a".repeat(10) + "\ud83d", tail: "\ude00" },
+    ];
+    for (const value of values) {
+      expect(estimateSerializedBytes(value)).toBe(Buffer.byteLength(JSON.stringify(value)));
+    }
+  });
+});
 
 describe("replayAndBufferProjectedLiveEvents", () => {
   it.effect.each(["items", "bytes"] as const)(
