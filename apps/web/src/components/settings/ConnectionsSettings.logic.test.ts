@@ -129,4 +129,8 @@ describe("resolveLocalVersionStatusLabel", () => {
   it("does not claim up to date when no updater has checked, as in a browser", () => {
     expect(resolveLocalVersionStatusLabel(null)).not.toBe("Up to date");
   });
+
+  it("says up to date in a browser once the registry check of its server found nothing newer", () => {
+    expect(resolveLocalVersionStatusLabel(null, undefined, true)).toBe("Up to date");
+  });
 });

@@ -1,11 +1,14 @@
 import { type ServerConfig, ServerNpmReleaseError } from "@t3tools/contracts";
+import { cliReleaseChannelOf, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { Atom } from "effect/reactivity";
 import { mSource, msg } from "gt-react";
 
+import { isElectron } from "../env";
 import type { MessageResolver } from "../i18n/messages";
 
 import { environmentSummaries } from "./presentation";
@@ -71,3 +74,28 @@ export const npmReleaseAtom = Atom.family((spec: string) =>
       );
   }).pipe(Atom.withLabel(`npm-release:${spec}`)),
 );
+
+/** Preview builds have no registry track, and a managed server can install from a mirror that
+ * trails the registry. */
+function servedAppReleaseSpec(
+  config: Pick<ServerConfig, "environment" | "managedPolicy"> | null,
+): string | null {
+  return config?.environment.capabilities.serverSelfUpdate === "boot-service" &&
+    config.managedPolicy === undefined &&
+    cliReleaseChannelOf(config.environment.serverVersion) !== "preview"
+    ? desktopUpdateChannelOf(config.environment.serverVersion)
+    : null;
+}
+
+const noServedAppReleaseAtom = Atom.make(AsyncResult.initial<null>());
+
+/**
+ * A browser has no updater of its own: the self-updating service that serves this app is the app,
+ * so the newest release on its track is the update on offer. Stays initial where nothing is checked.
+ */
+export const servedAppReleaseAtom = Atom.make((get) => {
+  const primary = isElectron ? null : get(primaryEnvironmentIdAtom);
+  const spec =
+    primary === null ? null : servedAppReleaseSpec(get(serverEnvironment.configValueAtom(primary)));
+  return get(spec === null ? noServedAppReleaseAtom : npmReleaseAtom(spec));
+}).pipe(Atom.withLabel("served-app-release"));

@@ -14,6 +14,7 @@ import {
   machineProviderFailure,
   resolveUpdateRunMachineStatus,
   resolveFleetTargetVersion,
+  servedAppCanUpdate,
   resolveRestoredRetry,
   runUpdateEverything,
   type UpdateEverythingMachine,
@@ -76,6 +77,24 @@ describe("resolveFleetTargetVersion", () => {
     expect(resolveFleetTargetVersion(offered, "0.1.14-nightly.20261201.5530")).toBe(offered);
     expect(resolveFleetTargetVersion(offered, "0.1.15")).toBe(offered);
     expect(resolveFleetTargetVersion(offered, null)).toBe(offered);
+  });
+});
+
+describe("servedAppCanUpdate", () => {
+  const served = EnvironmentId.make("served");
+
+  it("lets a browser follow the registry only while the service serving it can update", () => {
+    const remote = machine("remote", "1.0.0", "boot-service");
+    expect(servedAppCanUpdate([machine("served", "1.1.0", "boot-service"), remote], served)).toBe(
+      true,
+    );
+    expect(
+      servedAppCanUpdate(
+        [machine("served", "1.1.0", "boot-service", { canMaintain: false }), remote],
+        served,
+      ),
+    ).toBe(false);
+    expect(servedAppCanUpdate([remote], null)).toBe(false);
   });
 });
 

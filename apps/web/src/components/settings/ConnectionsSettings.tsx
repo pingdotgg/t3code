@@ -97,8 +97,13 @@ import { useUiStateStore } from "~/uiStateStore";
 import {
   resolveServerConfigVersionMismatch,
   resolveServerSelfUpdateCapability,
+  resolveVersionMismatch,
   supportsDesktopAppUpdate,
 } from "~/versionSkew";
+import { APP_VERSION } from "~/branding";
+import { servedAppReleaseAtom } from "~/state/npmRelease";
+import { resolveFleetTargetVersion } from "../sidebar/updateEverything.logic";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { RemoveT3ConnectEnvironmentDialog } from "../clerk/RemoveT3ConnectEnvironmentDialog";
 import { authEnvironment } from "~/state/auth";
@@ -176,11 +181,9 @@ const BACKEND_VALUE_WSL_OFF = "backend:wsl-off";
 function LocalVersionStatusLabel() {
   const m = useMessages();
   const updateState = useDesktopUpdateState();
-  return (
-    <span className="text-xs text-muted-foreground">
-      {resolveLocalVersionStatusLabel(updateState, m)}
-    </span>
-  );
+  const served = useAtomValue(servedAppReleaseAtom);
+  const label = resolveLocalVersionStatusLabel(updateState, m, AsyncResult.isSuccess(served));
+  return label === null ? null : <span className="text-xs text-muted-foreground">{label}</span>;
 }
 
 /** Environments lists the machines this app connects to; access covers who may reach one of them. */
@@ -435,7 +438,15 @@ function ConnectionsSettingsContent({
     "remoteClients",
     m,
   );
-  const primaryVersionMismatch = resolveServerConfigVersionMismatch(primaryServerConfig, m);
+  const servedRelease = useAtomValue(servedAppReleaseAtom);
+  const primaryVersionMismatch = resolveVersionMismatch(
+    primaryServerConfig?.environment.serverVersion,
+    resolveFleetTargetVersion(
+      APP_VERSION,
+      AsyncResult.isSuccess(servedRelease) ? (servedRelease.value?.version ?? null) : null,
+    ),
+    m,
+  );
   const primaryServerUpdateState = useAtomValue(
     serverEnvironment.updateStateAtom(primaryEnvironmentId),
   );

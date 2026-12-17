@@ -8,9 +8,9 @@ import { Atom } from "effect/reactivity";
 import { APP_VERSION } from "~/branding";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { isElectron } from "~/env";
-import { useEnvironments } from "~/state/environments";
+import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { environmentIdsKey } from "~/state/environmentAtomList";
-import { npmReleaseAtom } from "~/state/npmRelease";
+import { npmReleaseAtom, servedAppReleaseAtom } from "~/state/npmRelease";
 import { environmentUpdateStatesAtom, serverEnvironment } from "~/state/server";
 import { environmentSessionStatesAtom } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -32,6 +32,7 @@ import {
   machineProviderFailure,
   resolveFleetTargetVersion,
   runUpdateEverything,
+  servedAppCanUpdate,
   type UpdateRunMachine,
 } from "./updateEverything.logic";
 import {
@@ -87,16 +88,20 @@ export function useUpdateEverything(
     canMaintain: canUpdateServer(sessionStates[index]!),
     updateState: updateStates[index]!,
   }));
+  const servedBy = usePrimaryEnvironmentId();
   // Servers follow the registry only when this app updates in the same run, so they never move
-  // ahead of it. Preview builds have no registry track. A managed fleet can install from an update
-  // mirror that trails the registry, so it keeps the version this app found.
+  // ahead of it. In a browser the app updates with the service that serves it. Preview builds have
+  // no registry track. A managed fleet can install from an update mirror that trails the registry,
+  // so it keeps the version this app found.
   const registry = useAtomValue(
     lookUpNewest &&
       localUpdateVersion !== null &&
       cliReleaseChannelOf(APP_VERSION) !== "preview" &&
       machines.every((machine) => machine.serverConfig?.managedPolicy === undefined)
       ? npmReleaseAtom(desktopUpdateChannelOf(APP_VERSION))
-      : noRegistryLookupAtom,
+      : !channelSwitch && servedAppCanUpdate(machines, servedBy)
+        ? servedAppReleaseAtom
+        : noRegistryLookupAtom,
   );
   const targetVersion = resolveFleetTargetVersion(
     localUpdateVersion ?? APP_VERSION,

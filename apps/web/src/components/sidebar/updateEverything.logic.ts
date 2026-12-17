@@ -98,6 +98,24 @@ export function resolveFleetTargetVersion(
     : appTarget;
 }
 
+/** In a browser the service that serves the app is the app. Its registry release sets the fleet's
+ * version only while that service can move there itself, so no other server passes the app. */
+export function servedAppCanUpdate(
+  machines: ReadonlyArray<UpdateEverythingMachine>,
+  servedBy: EnvironmentId | null,
+): boolean {
+  return (
+    machines.every((machine) => machine.serverConfig?.managedPolicy === undefined) &&
+    machines.some(
+      (machine) =>
+        machine.environmentId === servedBy &&
+        machine.connected &&
+        machine.canMaintain &&
+        !machine.turnedOff,
+    )
+  );
+}
+
 /** Skip current and app-hosted servers; the latter update with the app and would relaunch mid-run.
  * Desktop-managed servers use their own feed. Each server's updater checks that it can install the
  * release before it restarts, so no registry precheck runs here. */
