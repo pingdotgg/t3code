@@ -197,6 +197,27 @@ index c56e98e97c71249ffec01b182302d2c2e66d5122..f94541c2dc6785e258d61261af685c43
      /*
          TODO list
  
+diff --git a/android/src/main/java/com/horcrux/svg/RenderableViewManager.java b/android/src/main/java/com/horcrux/svg/RenderableViewManager.java
+index 06095e45f25703137cc9c6c7b75ab77264550a0b..73372eb15d1e47b17df62763bfad536fb84b5dae 100644
+--- a/android/src/main/java/com/horcrux/svg/RenderableViewManager.java
++++ b/android/src/main/java/com/horcrux/svg/RenderableViewManager.java
+@@ -374,8 +374,14 @@ class VirtualViewManager<V extends VirtualView> extends ViewGroupManager<Virtual
+     if (pointerEventsStr == null) {
+       view.setPointerEvents(PointerEvents.AUTO);
+     } else {
+-      PointerEvents pointerEvents =
+-          PointerEvents.valueOf(pointerEventsStr.toUpperCase(Locale.US).replace("-", "_"));
++      PointerEvents pointerEvents;
++      try {
++        pointerEvents =
++            PointerEvents.valueOf(pointerEventsStr.toUpperCase(Locale.US).replace("-", "_"));
++      } catch (IllegalArgumentException e) {
++        // an SVG-only value (e.g. pointer-events="all") falls back instead of crashing
++        pointerEvents = PointerEvents.AUTO;
++      }
+       view.setPointerEvents(pointerEvents);
+     }
+   }
 diff --git a/android/src/main/java/com/horcrux/svg/SVGLength.java b/android/src/main/java/com/horcrux/svg/SVGLength.java
 index 5fe876b22ec20890ab561d2315c56d29646491bb..edfff3fc88ee2ea1cae42dc3d23024e59b25cdb5 100644
 --- a/android/src/main/java/com/horcrux/svg/SVGLength.java
@@ -239,6 +260,22 @@ index 5fe876b22ec20890ab561d2315c56d29646491bb..edfff3fc88ee2ea1cae42dc3d23024e5
            }
            return list;
          }
+diff --git a/android/src/main/java/com/horcrux/svg/SvgViewManager.java b/android/src/main/java/com/horcrux/svg/SvgViewManager.java
+index 1ee4622a147c3a834963073d2cc2d22a13f0e05e..b602a71bbbcd2a7d3cfd1e0f85fa3e6feb6eee15 100644
+--- a/android/src/main/java/com/horcrux/svg/SvgViewManager.java
++++ b/android/src/main/java/com/horcrux/svg/SvgViewManager.java
+@@ -161,7 +161,10 @@ class SvgViewManager extends ReactViewManager
+         method.invoke(
+             view, PointerEvents.valueOf(pointerEventsStr.toUpperCase(Locale.US).replace("-", "_")));
+       }
+-    } catch (IllegalAccessException | InvocationTargetException | NoSuchMethodException e) {
++    } catch (IllegalAccessException
++        | IllegalArgumentException
++        | InvocationTargetException
++        | NoSuchMethodException e) {
+       e.printStackTrace();
+     }
+   }
 diff --git a/android/src/main/java/com/horcrux/svg/TSpanView.java b/android/src/main/java/com/horcrux/svg/TSpanView.java
 index b6e0a3892eb5416b1badf447d4f8c4e4baef828c..4660fb4b7b49ec44e78fb413a543dd5f9f93ed6a 100644
 --- a/android/src/main/java/com/horcrux/svg/TSpanView.java
@@ -322,7 +359,7 @@ index b6e0a3892eb5416b1badf447d4f8c4e4baef828c..4660fb4b7b49ec44e78fb413a543dd5f
            builder.setItalic(isItalic);
            typeface = builder.build();
 diff --git a/android/src/main/java/com/horcrux/svg/TextView.java b/android/src/main/java/com/horcrux/svg/TextView.java
-index fdf5cb2a063ad4578ae99b563f428636a848d4d9..0f014208105fc298cad3c11b77fc2dcba5c701d2 100644
+index fdf5cb2a063ad4578ae99b563f428636a848d4d9..7cd3afcab6c4728cb5e27324410fdeb66c359d5d 100644
 --- a/android/src/main/java/com/horcrux/svg/TextView.java
 +++ b/android/src/main/java/com/horcrux/svg/TextView.java
 @@ -71,7 +71,12 @@ class TextView extends GroupView {
@@ -339,6 +376,15 @@ index fdf5cb2a063ad4578ae99b563f428636a848d4d9..0f014208105fc298cad3c11b77fc2dcb
      invalidate();
    }
  
+@@ -86,7 +91,7 @@ class TextView extends GroupView {
+       verticalAlign = verticalAlign.trim();
+       int i = verticalAlign.lastIndexOf(' ');
+       try {
+-        mAlignmentBaseline = AlignmentBaseline.getEnum(verticalAlign.substring(i));
++        mAlignmentBaseline = AlignmentBaseline.getEnum(verticalAlign.substring(i + 1));
+       } catch (IllegalArgumentException e) {
+         mAlignmentBaseline = AlignmentBaseline.baseline;
+       }
 diff --git a/apple/Text/RNSVGGlyphContext.mm b/apple/Text/RNSVGGlyphContext.mm
 index 7e6d475be0e8489ce0c23d3cedb8742e7b2b9357..1c98e26ab70c2496a92c5a01fd9da075affe07fe 100644
 --- a/apple/Text/RNSVGGlyphContext.mm
