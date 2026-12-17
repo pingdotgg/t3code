@@ -4,7 +4,6 @@ import {
   Platform,
   Pressable,
   ScrollView,
-  Text,
   type Insets,
   type StyleProp,
   type ViewStyle,
@@ -12,6 +11,7 @@ import {
 } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { AppText } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
 
 export function RecentSearchList(props: {
@@ -62,15 +62,16 @@ export function RecentSearchList(props: {
               paddingHorizontal: horizontalPadding,
             }}
           >
-            <Text
+            <AppText
               numberOfLines={1}
               className={cn(
-                "flex-1 text-base",
+                "flex-1",
                 props.surface === "drawer" ? "text-drawer-foreground" : "text-foreground",
               )}
+              style={{ fontSize: 17, lineHeight: 22 }}
             >
               {query}
-            </Text>
+            </AppText>
             <View
               style={{
                 opacity: 0.6,
@@ -79,7 +80,7 @@ export function RecentSearchList(props: {
             >
               <SymbolView
                 name="arrow.up.left"
-                size={Platform.OS === "ios" ? 13 : 16}
+                size={Platform.OS === "ios" ? 14 : 16}
                 tintColorClassName="accent-icon"
               />
             </View>
@@ -91,17 +92,16 @@ export function RecentSearchList(props: {
             onPress={props.onClear}
             className="self-start py-2 active:opacity-60"
           >
-            <Text
+            <AppText
               className={cn(
-                "text-sm",
                 props.surface === "drawer"
                   ? "text-drawer-foreground-muted"
                   : "text-foreground-muted",
               )}
-              style={{ opacity: 0.75 }}
+              style={{ fontSize: 15, lineHeight: 20, opacity: 0.75 }}
             >
               {gt`Clear search history`}
-            </Text>
+            </AppText>
           </Pressable>
         </View>
       </ScrollView>
