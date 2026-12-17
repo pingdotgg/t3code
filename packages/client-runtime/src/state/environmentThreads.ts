@@ -309,6 +309,8 @@ function hasMissingPendingQuestionCard(projection: OrchestrationV2ThreadProjecti
   return true;
 }
 
+const COLD_CACHE_LOAD_BOUND = Duration.millis(150);
+
 export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make")(function* (
   threadId: ThreadIdType,
   resumeCache?: ThreadResumeCache,
@@ -344,21 +346,34 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       : candidate;
   const owner = {};
   if (resumeCache) resumeCache.owner = owner;
+  const loadCachedThread = cache.loadThread(environmentId, threadId).pipe(
+    Effect.catch((error) =>
+      Effect.logWarning("Could not load cached thread.").pipe(
+        Effect.annotateLogs({
+          environmentId,
+          threadId,
+          ...safeErrorLogAttributes(error),
+        }),
+        Effect.as(Option.none<OrchestrationV2ThreadDetailSnapshot>()),
+      ),
+    ),
+  );
+  // A slow disk must not hold off live sync while the server can answer. Offline, the cache is all there is.
+  const loadCachedThreadBounded = Effect.gen(function* () {
+    const fiber = yield* Effect.forkChild(loadCachedThread);
+    const result = yield* Fiber.join(fiber).pipe(Effect.timeoutOption(COLD_CACHE_LOAD_BOUND));
+    if (Option.isSome(result)) return result.value;
+    if (Option.isNone(yield* SubscriptionRef.get(supervisor.session)))
+      return yield* Fiber.join(fiber);
+    yield* Fiber.interrupt(fiber);
+    return Option.none<OrchestrationV2ThreadDetailSnapshot>();
+  });
   const loaded =
-    retained === undefined
-      ? yield* cache.loadThread(environmentId, threadId).pipe(
-          Effect.catch((error) =>
-            Effect.logWarning("Could not load cached thread.").pipe(
-              Effect.annotateLogs({
-                environmentId,
-                threadId,
-                ...safeErrorLogAttributes(error),
-              }),
-              Effect.as(Option.none<OrchestrationV2ThreadDetailSnapshot>()),
-            ),
-          ),
-        )
-      : Option.none<OrchestrationV2ThreadDetailSnapshot>();
+    retained !== undefined
+      ? Option.none<OrchestrationV2ThreadDetailSnapshot>()
+      : Option.isSome(yield* SubscriptionRef.get(supervisor.session))
+        ? yield* loadCachedThreadBounded
+        : yield* loadCachedThread;
   // Old bounded caches can omit a pending question's card; replay alone cannot restore it.
   const cached = Option.filter(
     loaded,

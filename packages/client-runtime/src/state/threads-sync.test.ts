@@ -128,6 +128,8 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
     readonly latestLocalTurnOrdinal?: number | null;
   };
   readonly httpSnapshot?: ThreadSnapshotLoadResult;
+  /** The session drops once this completes. */
+  readonly dropSession?: Deferred.Deferred<void>;
   /** Answers per load call; the last one repeats. Overrides `httpSnapshot`. */
   readonly httpSnapshots?: readonly ThreadSnapshotLoadResult[];
   /** The test sends the completion marker itself instead of the fake server sending it first. */
@@ -205,6 +207,12 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   const supervisorSession = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(
     Option.some(testSession(client, sessionConfig)),
   );
+  if (options?.dropSession) {
+    yield* Deferred.await(options.dropSession).pipe(
+      Effect.andThen(SubscriptionRef.set(supervisorSession, Option.none())),
+      Effect.forkScoped,
+    );
+  }
   const prepared = yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(
     Option.some(PREPARED),
   );
@@ -521,6 +529,48 @@ describe("EnvironmentThreads", () => {
         expect(yield* Ref.get(h.loaderCalls)).toBe(1);
         expect(yield* SubscriptionRef.get(h.subscriptionCount)).toBe(1);
       }),
+  );
+
+  it.effect("starts live sync without waiting on a stalled cache read while connected", () =>
+    Effect.gen(function* () {
+      const fiber = yield* makeHarness({
+        loadCached: Effect.never,
+        httpSnapshot: {
+          _tag: "present",
+          snapshot: { snapshotSequence: 7, projection: BASE_PROJECTION },
+        },
+      }).pipe(Effect.forkChild);
+      yield* TestClock.adjust("150 millis");
+
+      const h = yield* Fiber.join(fiber);
+      const state = yield* awaitThreadState(h.observed, (value) => value.status === "live");
+      expect(Option.getOrThrow(state.data)).toEqual(BASE_PROJECTION);
+    }),
+  );
+
+  it.effect("keeps waiting for the cache when the session drops during the read", () =>
+    Effect.gen(function* () {
+      const dropSession = yield* Deferred.make<void>();
+      const cacheRead = yield* Deferred.make<void>();
+      const fiber = yield* makeHarness({
+        dropSession,
+        loadCached: Deferred.await(cacheRead).pipe(
+          Effect.as(
+            Option.some({
+              snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+              projection: BASE_PROJECTION,
+            }),
+          ),
+        ),
+      }).pipe(Effect.forkChild);
+      yield* Deferred.succeed(dropSession, undefined);
+      yield* TestClock.adjust("150 millis");
+      yield* Deferred.succeed(cacheRead, undefined);
+
+      const h = yield* Fiber.join(fiber);
+      const state = yield* awaitThreadState(h.observed, (value) => Option.isSome(value.data));
+      expect(Option.getOrThrow(state.data)).toEqual(BASE_PROJECTION);
+    }),
   );
 
   it.effect("does not resume past a canceled event whose data was not applied", () =>
