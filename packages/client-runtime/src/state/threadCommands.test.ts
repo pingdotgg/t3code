@@ -11,6 +11,7 @@ import {
   type OrchestrationV2Command,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadFamily,
+  type RuntimeMode,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -24,7 +25,7 @@ import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import {
@@ -39,6 +40,8 @@ import {
   ThreadTriageOutboxStore,
 } from "../platform/threadTriageOutboxStore.ts";
 import type { EnvironmentShellState, EnvironmentShellStatus } from "./shell.ts";
+import { runAtomCommand } from "./runtime.ts";
+import { createRuntimeModePickSends } from "./runtimeModePick.ts";
 import { createThreadEnvironmentAtoms } from "./threadCommands.ts";
 import * as ThreadCommandQueue from "./threadCommandQueue.ts";
 import * as EnvironmentShells from "./environmentShells.ts";
@@ -502,6 +505,65 @@ describe("remote thread lifecycle commands", () => {
       expect(h.registry.get(h.visibleAtom)).toBe(confirmed);
       h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), { ...SNAPSHOT, snapshotSequence: 4 });
       expect(h.registry.get(h.visibleAtom)?.threads[0]?.settledOverride).toBeNull();
+    }),
+  );
+
+  // regression: #58460 a composer showed Supervised while the agent ran with Full access
+  it.effect("shows a saved permission pick, and sends with it, before the shell has the save", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), {
+        ...SNAPSHOT,
+        threads: [{ ...SNAPSHOT.threads[0]!, runtimeMode: "approval-required" }],
+      });
+      const composer: { pick: RuntimeMode | undefined } = { pick: "full-access" };
+      const threadRuntimeMode = () => h.registry.get(h.visibleAtom)!.threads[0]!.runtimeMode;
+      const shown = () => composer.pick ?? threadRuntimeMode();
+      const sent: Array<RuntimeMode> = [];
+      const sendWithPick = createRuntimeModePickSends();
+      const send = Effect.promise(() =>
+        sendWithPick({
+          thread: { environmentId: ENVIRONMENT_ID, threadId: THREAD_ID },
+          pick: composer.pick,
+          threadRuntimeMode,
+          save: (runtimeMode) =>
+            runAtomCommand(
+              h.registry,
+              h.commands.setRuntimeMode,
+              { environmentId: ENVIRONMENT_ID, input: { threadId: THREAD_ID, runtimeMode } },
+              { reportFailure: false },
+            ),
+          onSaved: () => {
+            composer.pick = undefined;
+          },
+          send: async (runtimeMode) => {
+            sent.push(runtimeMode);
+            return AsyncResult.success(undefined);
+          },
+        }),
+      );
+
+      const first = yield* Effect.forkChild(send, { startImmediately: true });
+      const save = yield* Queue.take(h.requests);
+      expect(save.command).toMatchObject({
+        type: "thread.runtime-mode.set",
+        runtimeMode: "full-access",
+      });
+      expect(sent).toEqual([]);
+      yield* Deferred.succeed(save.reply, { sequence: 2 });
+      yield* Fiber.join(first);
+      // The shell is still at sequence 1, and the composer no longer holds the pick.
+      expect([composer.pick, shown()]).toEqual([undefined, "full-access"]);
+      yield* send;
+      expect(sent).toEqual(["full-access", "full-access"]);
+      expect(yield* Queue.size(h.requests)).toBe(0);
+
+      composer.pick = "approval-required";
+      const refused = yield* Effect.forkChild(send, { startImmediately: true });
+      const refusedSave = yield* Queue.take(h.requests);
+      yield* Deferred.fail(refusedSave.reply, new Error("Remote rejected the mode"));
+      expect((yield* Fiber.join(refused))._tag).toBe("Failure");
+      expect(sent).toHaveLength(2);
     }),
   );
 });

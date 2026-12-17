@@ -432,5 +432,6 @@ export function createThreadEnvironmentAtoms<R, E>(
       commands.setModelSelection,
       ThreadShellUpdates.setModelSelection,
     ),
+    setRuntimeMode: optimistic.wrap(commands.setRuntimeMode, ThreadShellUpdates.setRuntimeMode),
   };
 }

@@ -5,6 +5,7 @@ import type {
   ReorderActiveThreadInput,
   ReorderPinnedThreadInput,
   SetThreadAutoSettleInput,
+  SetThreadRuntimeModeInput,
   SnoozeThreadInput,
   UnsettleThreadInput,
   UpdateThreadMetadataInput,
@@ -108,3 +109,8 @@ export const reorderActive =
 export const setModelSelection =
   (input: Required<Pick<UpdateThreadMetadataInput, "modelSelection">>): ThreadShellUpdate =>
   (thread) => ({ ...thread, modelSelection: input.modelSelection });
+
+// Shown at once, so a composer that releases its saved pick keeps showing it.
+export const setRuntimeMode =
+  (input: Pick<SetThreadRuntimeModeInput, "runtimeMode">): ThreadShellUpdate =>
+  (thread) => ({ ...thread, runtimeMode: input.runtimeMode });

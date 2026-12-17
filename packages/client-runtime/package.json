@@ -236,6 +236,10 @@
       "types": "./src/state/resumeThread.ts",
       "default": "./src/state/resumeThread.ts"
     },
+    "./state/runtime-mode-pick": {
+      "types": "./src/state/runtimeModePick.ts",
+      "default": "./src/state/runtimeModePick.ts"
+    },
     "./operations": {
       "types": "./src/operations/index.ts",
       "default": "./src/operations/index.ts"
