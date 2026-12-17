@@ -1,9 +1,11 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A plain HTTP fixture needs node:http.
+import * as NodeHttp from "node:http";
 import * as NodeHttp2 from "node:http2";
 import * as NodeNet from "node:net";
 import * as NodeTls from "node:tls";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { FetchHttpClient, HttpClient } from "effect/http";
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import * as Undici from "undici";
 import { afterAll, afterEach, beforeAll, describe, expect } from "vite-plus/test";
 
@@ -11,6 +13,7 @@ import {
   builtinFetchUsesHttp2,
   ignoreMacosTypeOfServiceEinval,
   installHttp1FetchDispatcher,
+  keepOutboundFetchOnHttp1,
 } from "./outboundHttp.ts";
 
 // Non-secret, self-signed 127.0.0.1 certificate, valid until 2126; ALPN h2 requires TLS.
@@ -41,6 +44,7 @@ const server = NodeHttp2.createSecureServer(
 let origin = "";
 const defaultCaCertificates = NodeTls.getCACertificates("default");
 const defaultDispatcher = Undici.getGlobalDispatcher();
+const builtinFetch = globalThis.fetch;
 const defaultAttemptTimeout = NodeNet.getDefaultAutoSelectFamilyAttemptTimeout();
 
 beforeAll(async () => {
@@ -50,6 +54,7 @@ beforeAll(async () => {
 });
 
 afterEach(() => {
+  globalThis.fetch = builtinFetch;
   Undici.setGlobalDispatcher(defaultDispatcher);
   NodeNet.setDefaultAutoSelectFamilyAttemptTimeout(defaultAttemptTimeout);
 });
@@ -89,6 +94,62 @@ describe("installHttp1FetchDispatcher", () => {
         installHttp1FetchDispatcher();
         expect(yield* versionViaBuiltinFetch()).toBe("1.1");
       }),
+  );
+
+  it.effect.runIf(builtinFetchUsesHttp2(process.versions.undici))(
+    "keepOutboundFetchOnHttp1 installs it on the first fetch, before that fetch dispatches",
+    () =>
+      Effect.gen(function* () {
+        keepOutboundFetchOnHttp1();
+        expect(Undici.getGlobalDispatcher()).toBe(defaultDispatcher);
+        expect(yield* versionViaBuiltinFetch()).toBe("1.1");
+        expect(globalThis.fetch).toBe(builtinFetch);
+      }),
+  );
+
+  it.effect.runIf(builtinFetchUsesHttp2(process.versions.undici))(
+    "keepOutboundFetchOnHttp1 skips the dispatcher only for plain http that follows no redirect",
+    () =>
+      Effect.gen(function* () {
+        const requests: Array<string> = [];
+        const plain = yield* Effect.acquireRelease(
+          Effect.callback<NodeHttp.Server>((resume) => {
+            const httpServer = NodeHttp.createServer((request, response) => {
+              requests.push(`${request.method} ${request.url}`);
+              if (request.url === "/renew") response.writeHead(303, { Location: "/receipt" });
+              if (request.url === "/redirect") response.writeHead(307, { Location: origin });
+              response.end("plain");
+            });
+            httpServer.listen(0, "127.0.0.1", () => resume(Effect.succeed(httpServer)));
+          }),
+          (httpServer) =>
+            Effect.callback<void>((resume) => {
+              httpServer.closeAllConnections();
+              httpServer.close(() => resume(Effect.void));
+            }),
+        );
+        const plainOrigin = `http://127.0.0.1:${(plain.address() as NodeNet.AddressInfo).port}`;
+        const text = (request: HttpClientRequest.HttpClientRequest) =>
+          HttpClient.execute(request).pipe(
+            Effect.flatMap((response) => response.text),
+            Effect.provide(FetchHttpClient.layer),
+          );
+        const post = (path: string) =>
+          HttpClientRequest.post(`${plainOrigin}${path}`).pipe(HttpClientRequest.bodyText("{}"));
+        keepOutboundFetchOnHttp1();
+
+        expect(
+          yield* text(post("/")).pipe(
+            Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+          ),
+        ).toBe("plain");
+        expect(Undici.getGlobalDispatcher()).toBe(defaultDispatcher);
+
+        expect(yield* text(post("/renew"))).toBe("plain");
+        expect(requests).toEqual(["POST /", "POST /renew", "GET /receipt"]);
+        expect(globalThis.fetch).toBe(builtinFetch);
+        expect(yield* text(HttpClientRequest.get(`${plainOrigin}/redirect`))).toBe("1.1");
+      }).pipe(Effect.scoped),
   );
 });
 

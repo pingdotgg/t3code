@@ -284,12 +284,23 @@ export const makeFetch = (
   lookup: NodeNet.LookupFunction,
   proxy?: Undici.EnvHttpProxyAgent.Options,
 ) => {
-  const undici = loadUndici();
-  const dispatcher = makeHttp1Dispatcher(undici, { connect: { lookup } }, proxy);
-  const fetch = ((input, init) =>
-    undici.fetch(
+  // Loading undici costs server startup time, so it waits for the first peer request.
+  let made: { undici: typeof Undici; dispatcher: Undici.Dispatcher } | undefined;
+  let closed = false;
+  const fetch = (async (input, init) => {
+    if (closed) throw new Error("Peer fetch is closed");
+    if (made === undefined) {
+      const undici = loadUndici();
+      made = { undici, dispatcher: makeHttp1Dispatcher(undici, { connect: { lookup } }, proxy) };
+    }
+    return made.undici.fetch(
       input as Undici.RequestInfo,
-      { ...init, dispatcher } as Undici.RequestInit,
-    )) as typeof globalThis.fetch;
-  return { fetch, close: () => dispatcher.destroy() };
+      { ...init, dispatcher: made.dispatcher } as Undici.RequestInit,
+    );
+  }) as typeof globalThis.fetch;
+  const close = async () => {
+    closed = true;
+    await made?.dispatcher.destroy();
+  };
+  return { fetch, close };
 };

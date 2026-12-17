@@ -124,6 +124,8 @@ export const mcpToolSession = (
           method: "POST",
           headers: { "content-type": "application/json", ...headers() },
           body: JSON.stringify(message),
+          // The endpoint is T3 Code's own; a redirect fails as a non-OK response.
+          redirect: "manual",
           signal,
         }),
       catch: bridgeError,
@@ -170,7 +172,11 @@ export const mcpToolSession = (
       ? Effect.void
       : Effect.tryPromise({
           try: () =>
-            fetchImplementation(options.endpoint, { method: "DELETE", headers: headers() }),
+            fetchImplementation(options.endpoint, {
+              method: "DELETE",
+              headers: headers(),
+              redirect: "manual",
+            }),
           catch: bridgeError,
         }).pipe(Effect.flatMap(discardResponseBody), Effect.ignore),
   );

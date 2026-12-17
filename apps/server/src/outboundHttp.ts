@@ -41,9 +41,37 @@ export function installHttp1FetchDispatcher(): void {
   undici.setGlobalDispatcher(makeHttp1Dispatcher(undici));
 }
 
-/** Avoids uncaught idle-timeout errors on h2 streams (https://github.com/nodejs/undici/issues/5936). */
+// Where Node's built-in fetch and undici 8 keep the global dispatcher.
+const GLOBAL_DISPATCHER = Symbol.for("undici.globalDispatcher.2");
+
+/**
+ * Avoids uncaught idle-timeout errors on h2 streams (https://github.com/nodejs/undici/issues/5936).
+ * Loading undici costs startup time, so the dispatcher goes in when the first request that could
+ * negotiate h2 starts.
+ */
 export function keepOutboundFetchOnHttp1(): void {
-  if (builtinFetchUsesHttp2(process.versions.undici)) installHttp1FetchDispatcher();
+  if (!builtinFetchUsesHttp2(process.versions.undici)) return;
+  const builtinFetch = globalThis.fetch;
+  let installed = false;
+  const fetchOnHttp1: typeof fetch = async (input, init) => {
+    // h2 needs TLS, so a plain http request that follows no redirect and goes through no proxy
+    // agent stays on HTTP/1.1 without the dispatcher.
+    const staysOnHttp1 =
+      (init?.redirect === "manual" || init?.redirect === "error") &&
+      (typeof input === "string" || input instanceof URL) &&
+      URL.parse(String(input))?.protocol === "http:" &&
+      [undefined, "Agent"].includes(
+        (globalThis as { [GLOBAL_DISPATCHER]?: object })[GLOBAL_DISPATCHER]?.constructor.name,
+      );
+    if (!installed && !staysOnHttp1) {
+      installHttp1FetchDispatcher();
+      installed = true;
+      if (globalThis.fetch === fetchOnHttp1) globalThis.fetch = builtinFetch;
+    }
+    // oxlint-disable-next-line effecttsgo/global-fetch -- This wrapper stands in for the global fetch.
+    return builtinFetch(input, init);
+  };
+  globalThis.fetch = fetchOnHttp1;
 }
 
 // @types/node does not declare setTypeOfService yet.
