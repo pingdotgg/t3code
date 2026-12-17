@@ -9,9 +9,12 @@ import {
   probeSourceControlProvider,
   type SourceControlManagedCliDiscoverySpec,
 } from "@t3tools/source-control-core/server/discovery";
+import * as Cache from "effect/Cache";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Semaphore from "effect/Semaphore";
@@ -20,6 +23,9 @@ import * as MCodeCli from "./MCodeCli.ts";
 
 const HOST = "git.sankuai.com";
 const MCODE_HOST = `http://${HOST}`;
+// Probing spawns code-cli twice (version + auth status) and can take several seconds on MOA refresh.
+const PROBE_CACHE_TTL = Duration.minutes(30);
+const PROBE_CACHE_CAPACITY = 32;
 const LOGIN_FAILED =
   "Sign-in failed. MOA and browser SSO could not authenticate. Try again on the server.";
 const failure = (
@@ -40,6 +46,43 @@ export const make = Effect.gen(function* () {
       }
     | undefined;
   let state: NonNullable<SourceControlProviderDiscoveryItem["authorization"]> = { status: "idle" };
+  let probeEpoch = 0;
+  const probeCache = yield* Cache.makeWith(
+    (key: string) => {
+      const [, , cwd] = JSON.parse(key) as [number, number, string];
+      return probeSourceControlProvider({
+        spec: MCodeCli.discovery,
+        process: {
+          run: (input) =>
+            host.process.run({
+              ...input,
+              env: { ...input.env, MCODE_HOST },
+            }),
+        },
+        cwd,
+      }).pipe(
+        Effect.map((item) => ({
+          ...item,
+          authorization:
+            item.auth.status === "authenticated" && state.status !== "pending"
+              ? { status: "succeeded" as const }
+              : state,
+        })),
+      );
+    },
+    {
+      capacity: PROBE_CACHE_CAPACITY,
+      // Cache only authenticated successes; failures, offline status and pending signs retry at once.
+      timeToLive: (exit) =>
+        Exit.isSuccess(exit) && exit.value.authorization?.status === "succeeded"
+          ? PROBE_CACHE_TTL
+          : Duration.zero,
+    },
+  );
+  const invalidateProbeCache = Effect.fn("MCodeAuthorization.invalidateProbeCache")(function* () {
+    probeEpoch += 1;
+    yield* Cache.invalidateAll(probeCache);
+  });
 
   const begin = Effect.fn("MCodeAuthorization.begin")(function* (
     requestedMethod?: "moa" | "browser",
@@ -60,6 +103,7 @@ export const make = Effect.gen(function* () {
       expiresAt: (yield* Clock.currentTimeMillis) + 360_000,
     };
     state = { status: "pending" };
+    yield* invalidateProbeCache();
     const attempt = (loginMethod: "moa" | "browser") =>
       host.process
         .run({
@@ -101,13 +145,17 @@ export const make = Effect.gen(function* () {
         );
     const login = attempt(method).pipe(
       Effect.catch((error) => (method === "browser" ? Effect.fail(error) : attempt("browser"))),
-      Effect.tap(() => {
-        state = { status: "succeeded" };
-        return Option.isSome(cli) ? cli.value.invalidate() : Effect.void;
-      }),
+      Effect.tap(() =>
+        Effect.gen(function* () {
+          state = { status: "succeeded" };
+          yield* invalidateProbeCache();
+          if (Option.isSome(cli)) yield* cli.value.invalidate();
+        }),
+      ),
       Effect.tapError((error) =>
-        Effect.sync(() => {
+        Effect.gen(function* () {
           state = { status: "failed", detail: error.detail };
+          yield* invalidateProbeCache();
         }),
       ),
     );
@@ -135,6 +183,7 @@ export const make = Effect.gen(function* () {
           yield* Deferred.fail(current.done, failure("Authorization was cancelled.", "cancelled"));
           yield* Fiber.interrupt(current.fiber);
           state = { status: "idle" };
+          yield* invalidateProbeCache();
         }),
       );
     }),
@@ -145,24 +194,8 @@ export const make = Effect.gen(function* () {
     ...MCodeCli.discovery,
     type: "managed-cli",
     probe: Effect.fn("MCodeAuthorization.probe")(function* (cwd) {
-      const item = yield* probeSourceControlProvider({
-        spec: MCodeCli.discovery,
-        process: {
-          run: (input) =>
-            host.process.run({
-              ...input,
-              env: { ...input.env, MCODE_HOST },
-            }),
-        },
-        cwd,
-      });
-      return {
-        ...item,
-        authorization:
-          item.auth.status === "authenticated" && state.status !== "pending"
-            ? { status: "succeeded" as const }
-            : state,
-      };
+      const revision = Option.isSome(cli) ? yield* cli.value.cacheRevision() : 0;
+      return yield* Cache.get(probeCache, JSON.stringify([probeEpoch, revision, cwd]));
     }),
     refineUnknownRemote: () => Effect.succeed(null),
   };

@@ -503,7 +503,7 @@ describe("MEP issue board", () => {
         expect(updateCalls).toBe(1);
       }),
   );
-  it.effect("caches getViewer per cwd for 5 minutes without caching failures", () =>
+  it.effect("caches getViewer per cwd for 30 minutes without caching failures", () =>
     Effect.gen(function* () {
       let configCalls = 0;
       let accountOutput = "";
@@ -549,9 +549,105 @@ describe("MEP issue board", () => {
       expect(configCalls).toBe(3);
 
       accountOutput = "MIS 账号：alice-updated\n";
-      yield* TestClock.adjust("6 minutes");
+      yield* TestClock.adjust("29 minutes");
+      expect(yield* board.getViewer("/repo")).toBe("alice");
+      expect(configCalls).toBe(3);
+
+      yield* TestClock.adjust("2 minutes");
       expect(yield* board.getViewer("/repo")).toBe("alice-updated");
       expect(configCalls).toBe(4);
     }),
+  );
+
+  it.effect(
+    "caches issue searches for 30 seconds and invalidates them on create and state changes",
+    () =>
+      Effect.gen(function* () {
+        const spaceFilters: string[] = [];
+        const timeouts = new Map<string, number | undefined>();
+        let stateValue = "开发中";
+        const board = yield* Board.make.pipe(
+          Effect.provide(
+            TestHost.layer({
+              process: {
+                run: (input) => {
+                  timeouts.set(input.args[0]!, input.timeoutMs);
+                  if (input.args[0] === "space-filter") {
+                    spaceFilters.push(input.args.join(" "));
+                    return Effect.succeed(TestHost.processOutput(JSON.stringify([row])));
+                  }
+                  if (input.args[0] === "workitem-detail")
+                    return Effect.succeed(
+                      TestHost.processOutput(
+                        JSON.stringify({
+                          ...row,
+                          state: {
+                            value: stateValue,
+                            displayValue: stateValue,
+                            extra: { category: "DOING" },
+                          },
+                        }),
+                      ),
+                    );
+                  if (input.args[0] === "field-opt")
+                    return Effect.succeed(
+                      TestHost.processOutput('[{"value":"DONE","displayValue":"DONE"}]'),
+                    );
+                  if (input.args[0] === "workitem-update") {
+                    stateValue = "DONE";
+                    return Effect.succeed(TestHost.processOutput("Success"));
+                  }
+                  if (input.args[0] === "workitem-create")
+                    return Effect.succeed(TestHost.processOutput("工作项 ID： 9"));
+                  return Effect.succeed(TestHost.processOutput("Success"));
+                },
+              },
+            }),
+          ),
+        );
+        const input = { cwd: "/repo", source, assignee: "alice", query: "bug", page: 1 };
+
+        const concurrent = yield* Effect.all([board.search(input), board.search(input)], {
+          concurrency: "unbounded",
+        });
+        expect(concurrent.map((result) => result.issues.map((issue) => issue.id))).toEqual([
+          ["1"],
+          ["1"],
+        ]);
+        expect(spaceFilters).toHaveLength(1);
+        yield* board.search(input);
+        expect(spaceFilters).toHaveLength(1);
+
+        yield* board.search({ ...input, query: "other" });
+        yield* board.search({ ...input, page: 2 });
+        yield* board.search({ ...input, cwd: "/other-repo" });
+        expect(spaceFilters).toHaveLength(4);
+
+        yield* TestClock.adjust("31 seconds");
+        yield* board.search(input);
+        expect(spaceFilters).toHaveLength(5);
+
+        yield* board.setState({ cwd: "/repo", source, id: "1", state: "DONE" });
+        yield* board.search(input);
+        expect(spaceFilters).toHaveLength(6);
+
+        yield* board.create({
+          cwd: "/repo",
+          source,
+          projectId: ProjectId.make("p"),
+          provider: "meituan",
+          type: "REQUIREMENT",
+          subtype: "267596",
+          title: "Title",
+          body: "",
+          assignees: [],
+          fields: {},
+        });
+        yield* board.search(input);
+        expect(spaceFilters).toHaveLength(7);
+        expect(timeouts.get("space-filter")).toBe(60_000);
+        expect(timeouts.get("workitem-update")).toBe(30_000);
+        expect(timeouts.get("workitem-create")).toBe(30_000);
+      }),
   );
 });

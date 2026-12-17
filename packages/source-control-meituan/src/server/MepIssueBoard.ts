@@ -168,6 +168,11 @@ function fromRow(row: typeof Row.Type, scope: string): Issue {
 }
 
 const METADATA_CACHE_TTL = Duration.minutes(5);
+const VIEWER_CACHE_TTL = Duration.minutes(30);
+const SEARCH_CACHE_TTL = Duration.seconds(30);
+const SEARCH_CACHE_CAPACITY = 128;
+const READ_TIMEOUT_MS = 60_000;
+const WRITE_TIMEOUT_MS = 30_000;
 
 class MepMetadataKey<Payload> {
   readonly key: string;
@@ -191,6 +196,7 @@ export const make = Effect.gen(function* () {
     args: ReadonlyArray<string>,
     write = false,
   ) {
+    const writeCommand = write || args[0] === "workitem-create" || args[0] === "workitem-update";
     return yield* host.process
       .run({
         cwd,
@@ -199,7 +205,7 @@ export const make = Effect.gen(function* () {
         args,
         stdin: "",
         allowNonZeroExit: true,
-        timeoutMs: 60_000,
+        timeoutMs: writeCommand ? WRITE_TIMEOUT_MS : READ_TIMEOUT_MS,
         maxOutputBytes: 2_000_000,
         concurrency: { key: "mep-ones-cli", limit: 2 },
       })
@@ -425,12 +431,90 @@ export const make = Effect.gen(function* () {
       }),
     {
       capacity: 32,
-      timeToLive: (exit) => (Exit.isSuccess(exit) ? METADATA_CACHE_TTL : Duration.zero),
+      timeToLive: (exit) => (Exit.isSuccess(exit) ? VIEWER_CACHE_TTL : Duration.zero),
     },
   );
   const getViewer = Effect.fn("MepIssueBoard.getViewer")(function* (cwd: string) {
     return yield* Cache.get(viewerCache, cwd);
   });
+  const searchUncached = Effect.fn("MepIssueBoard.searchUncached")(function* (input: {
+    readonly cwd: string;
+    readonly source: IssueSource;
+    readonly assignee: string;
+    readonly query: string;
+    readonly page: number;
+    readonly pageSize: number;
+  }) {
+    const { assignee, pageSize } = input;
+    const id = /^#?([1-9]\d*)$/u.exec(input.query)?.[1];
+    if (id) {
+      if (input.page !== 1) return { issues: [], hasMore: false };
+      const issue = yield* read({
+        cwd: input.cwd,
+        source: input.source,
+        id,
+        includeTransitions: false,
+      });
+      const matches =
+        assignee === "all" ||
+        (assignee === "unassigned"
+          ? !issue.assignees.length
+          : issue.assignees.some((person) => person.value === assignee));
+      return { issues: matches ? [issue] : [], hasMore: false };
+    }
+    const args = [
+      "space-filter",
+      "--space",
+      input.source.scope,
+      "--type",
+      "requirement,devtask,defect",
+      "--page",
+      String(input.page),
+      "--page-size",
+      String(pageSize),
+      "--json",
+    ];
+    if (input.query) args.push("--name", input.query);
+    if (assignee !== "all")
+      args.push(
+        "--cond",
+        encodeAssignee({
+          field: "assigned",
+          type: assignee === "unassigned" ? "IS_NULL" : "TERMS",
+          valueList: assignee === "unassigned" ? [] : [assignee],
+          fieldType: "component_user",
+        }),
+      );
+    const stdout = yield* run(input.cwd, args);
+    const payload = mepIssueJson(stdout);
+    if (!payload && /(?:^|\n)未找到匹配的工作项\s*$/u.test(stdout))
+      return { issues: [], hasMore: false };
+    const rows = yield* decodeRows(payload).pipe(
+      Effect.mapError(
+        (cause) => new RequirementIssueError({ operation: "search", reason: "unavailable", cause }),
+      ),
+    );
+    return {
+      issues: rows.map((row) => fromRow(row, input.source.scope)),
+      hasMore: rows.length === pageSize,
+    };
+  });
+  const searchCache = yield* Cache.makeWith(
+    ({
+      payload,
+    }: MepMetadataKey<{
+      readonly cwd: string;
+      readonly source: IssueSource;
+      readonly assignee: string;
+      readonly query: string;
+      readonly page: number;
+      readonly pageSize: number;
+    }>) => searchUncached(payload),
+    {
+      capacity: SEARCH_CACHE_CAPACITY,
+      timeToLive: (exit) => (Exit.isSuccess(exit) ? SEARCH_CACHE_TTL : Duration.zero),
+    },
+  );
   type Board = NonNullable<Provider.SourceControlProvider["Service"]["issueBoard"]>;
   const board = {
     search: Effect.fn("MepIssueBoard.search")(function* (
@@ -438,59 +522,25 @@ export const make = Effect.gen(function* () {
     ) {
       const assignee = input.assignee === "me" ? yield* getViewer(input.cwd) : input.assignee;
       const pageSize = input.pageSize ?? 20;
-      const id = /^#?([1-9]\d*)$/u.exec(input.query)?.[1];
-      if (id) {
-        if (input.page !== 1) return { issues: [], hasMore: false };
-        const issue = yield* read({
-          cwd: input.cwd,
-          source: input.source,
-          id,
-          includeTransitions: false,
-        });
-        const matches =
-          assignee === "all" ||
-          (assignee === "unassigned"
-            ? !issue.assignees.length
-            : issue.assignees.some((person) => person.value === assignee));
-        return { issues: matches ? [issue] : [], hasMore: false };
-      }
-      const args = [
-        "space-filter",
-        "--space",
-        input.source.scope,
-        "--type",
-        "requirement,devtask,defect",
-        "--page",
-        String(input.page),
-        "--page-size",
-        String(pageSize),
-        "--json",
-      ];
-      if (input.query) args.push("--name", input.query);
-      if (assignee !== "all")
-        args.push(
-          "--cond",
-          encodeAssignee({
-            field: "assigned",
-            type: assignee === "unassigned" ? "IS_NULL" : "TERMS",
-            valueList: assignee === "unassigned" ? [] : [assignee],
-            fieldType: "component_user",
-          }),
-        );
-      const stdout = yield* run(input.cwd, args);
-      const payload = mepIssueJson(stdout);
-      if (!payload && /(?:^|\n)未找到匹配的工作项\s*$/u.test(stdout))
-        return { issues: [], hasMore: false };
-      const rows = yield* decodeRows(payload).pipe(
-        Effect.mapError(
-          (cause) =>
-            new RequirementIssueError({ operation: "search", reason: "unavailable", cause }),
-        ),
-      );
-      return {
-        issues: rows.map((row) => fromRow(row, input.source.scope)),
-        hasMore: rows.length === pageSize,
+      const payload = {
+        cwd: input.cwd,
+        source: input.source,
+        assignee,
+        query: input.query,
+        page: input.page,
+        pageSize,
       };
+      const key = encodeCacheKey([
+        input.cwd,
+        input.source.provider,
+        input.source.scope,
+        input.source.host,
+        input.query,
+        String(input.page),
+        String(pageSize),
+        assignee,
+      ]);
+      return yield* Cache.get(searchCache, new MepMetadataKey(key, payload));
     }),
     read,
     people: Effect.fn("MepIssueBoard.people")(function* ({ cwd, source, query }) {
@@ -626,7 +676,9 @@ export const make = Effect.gen(function* () {
           return yield* new RequirementIssueError({ operation: "create", reason: "validation" });
         if (value) args.push("--set", `${variable}=${value}`);
       }
-      const stdout = yield* run(input.cwd, args, true);
+      const stdout = yield* run(input.cwd, args, true).pipe(
+        Effect.ensuring(Cache.invalidateAll(searchCache)),
+      );
       // ones2 has no JSON create result; verify its returned id through the structured detail command.
       const id = /^\s*工作项 ID[：:]\s+([1-9]\d*)\s*$/mu.exec(stdout)?.[1];
       if (!id)
@@ -666,7 +718,7 @@ export const make = Effect.gen(function* () {
           "--yes",
         ],
         true,
-      );
+      ).pipe(Effect.ensuring(Cache.invalidateAll(searchCache)));
       const updated = yield* readRow(input);
       if (String(updated.state.value) !== next)
         return yield* new RequirementIssueError({

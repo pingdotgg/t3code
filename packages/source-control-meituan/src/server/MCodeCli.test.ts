@@ -198,6 +198,33 @@ describe("MCodeCli read cache", () => {
     ),
   );
 
+  it.effect("bounds CLI output and clamps oversized read budgets", () => {
+    const budgets: Array<number | undefined> = [];
+    return Effect.gen(function* () {
+      const cli = yield* MCodeCli.MCodeCli;
+      yield* cli.run({
+        cwd: "/repo",
+        operation: "default",
+        args: ["pr", "-R", "team/service", "view", "1", "--json"],
+      });
+      yield* cli.run({
+        cwd: "/repo",
+        operation: "huge",
+        args: ["pr", "-R", "team/service", "view", "2", "--json"],
+        maxOutputBytes: 100_000_000,
+      });
+      expect(budgets).toEqual([MCodeCli.DEFAULT_MAX_OUTPUT_BYTES, MCodeCli.MAX_OUTPUT_BYTES]);
+      expect(MCodeCli.DEFAULT_MAX_OUTPUT_BYTES).toBeLessThanOrEqual(2_000_000);
+    }).pipe(
+      Effect.provide(
+        layerFor((input) => {
+          budgets.push(input.maxOutputBytes);
+          return Effect.succeed(TestHost.processOutput("ok"));
+        }),
+      ),
+    );
+  });
+
   it.effect("keeps an in-flight pre-write read out of the post-write cache", () => {
     let marker = "old";
     const signal: { started?: Deferred.Deferred<void>; gate?: Deferred.Deferred<void> } = {};
