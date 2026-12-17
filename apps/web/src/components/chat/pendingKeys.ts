@@ -24,6 +24,24 @@ export function isPendingKey(owner: string, key: PastedKey) {
   return useKeys.getState().get(owner)?.keys.includes(key) ?? false;
 }
 
+export function appendPendingKeys(current: Keys, incoming: readonly Omit<PastedKey, "id">[]): Keys {
+  const firstId = (current.at(-1)?.id ?? 0) + 1;
+  return [...current, ...incoming.map((key, index) => ({ ...key, id: firstId + index }))];
+}
+
+export function movePendingKeys(source: string, target: string) {
+  const state = useKeys.getState();
+  const entry = state.get(source);
+  if (!entry || source === target) return;
+  const next = new Map(state);
+  next.delete(source);
+  next.set(target, {
+    draft: target,
+    keys: appendPendingKeys(state.get(target)?.keys ?? empty, entry.keys),
+  });
+  useKeys.setState(next, true);
+}
+
 export function usePendingKeys(draft: string, owner: string) {
   const keys = useKeys((state) => state.get(owner)?.keys ?? empty);
   const update = (change: (current: Keys) => Keys, target = owner) => {

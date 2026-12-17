@@ -339,7 +339,7 @@ import {
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { Kbd } from "../ui/kbd";
 import { fillPendingSecretRequest } from "./SecretRequestCard";
-import { hasPendingKeys, isPendingKey, usePendingKeys } from "./pendingKeys";
+import { appendPendingKeys, hasPendingKeys, isPendingKey, usePendingKeys } from "./pendingKeys";
 import { PastedSecretChips } from "./PastedSecretChips";
 import { useAtomValue } from "@effect/atom-react";
 import { serverEnvironment } from "../../state/server";
@@ -3925,16 +3925,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     if (!canStorePastedSecrets) return false;
     setPendingKeys(
-      (current) => {
-        const firstId = (current.at(-1)?.id ?? 0) + 1;
-        return [
-          ...current,
-          ...paste.secrets.map((secret, index) => ({
-            ...secret,
-            id: firstId + index,
-          })),
-        ];
-      },
+      (current) => appendPendingKeys(current, paste.secrets),
       requiresSelections ? composerDraftTargetKey : attachmentTargetKey,
     );
     if (requiresSelections) {
