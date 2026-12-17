@@ -1171,7 +1171,10 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     }
   }
 
-  override fun pickMedia(options: AttachmentPickerOptions): Promise<AttachmentPickResult> =
+  override fun pickMedia(
+    options: AttachmentPickerOptions,
+    onSelected: Callback<(Double) -> Unit>,
+  ): Promise<AttachmentPickResult> =
     Promise.async {
       val limit = options.selectionLimit.toInt().coerceAtLeast(1)
       val mediaType = if (options.includeVideos) {
@@ -1209,12 +1212,16 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
         }
       }
       if (uris.isEmpty()) return@async AttachmentPickResult(emptyArray(), emptyArray())
+      onSelected.callAndForget(uris.size.toDouble())
       withContext(Dispatchers.IO) {
         AttachmentImporter.importUris(AndroidHost.context, uris, options, treatImagesOnlyAsImage = true)
       }
     }
 
-  override fun takePhoto(options: AttachmentPickerOptions): Promise<AttachmentPickResult> =
+  override fun takePhoto(
+    options: AttachmentPickerOptions,
+    onSelected: Callback<(Double) -> Unit>,
+  ): Promise<AttachmentPickResult> =
     Promise.async {
       if (!requestCameraPermission().await()) throw Error("Camera access was denied.")
       val dir = File(AndroidHost.context.cacheDir, "t3code/camera").apply { mkdirs() }
@@ -1261,6 +1268,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
           }
         }
         if (file == null || file.length() == 0L) return@async AttachmentPickResult(emptyArray(), emptyArray())
+        onSelected.callAndForget(1.0)
         withContext(Dispatchers.IO) {
           AttachmentImporter.importUris(
             AndroidHost.context,

@@ -111,6 +111,7 @@ import {
   useAttachmentUploadStatuses,
   useDraftAttachments,
   useDraftImportsPending,
+  usePreparingAttachmentCount,
 } from "../../state/composerAttachments.ts";
 import { discardAttachmentFiles } from "../../state/attachmentCache.ts";
 import {
@@ -857,6 +858,7 @@ export const Composer = memo(function Composer(props: {
   const modelUnavailable =
     connected && isModelSelectionUnavailable(picks.config, picks.selection, picks.projectId);
   const attachments = useDraftAttachments(draftKey);
+  const preparingCount = usePreparingAttachmentCount(draftKey);
   const [loadingPaste, setLoadingPaste] = useState(false);
   const loadingPasteRef = useRef(false);
   const importsPending = useDraftImportsPending(draftKey) || loadingPaste;
@@ -1581,7 +1583,7 @@ export const Composer = memo(function Composer(props: {
   }, [offeredPromptSuggestion, suggestionHint, textSize.inlineWidth]);
   const showAttachmentStrip =
     keptAttachments.length > 0 ||
-    (expanded && attachments.length > 0) ||
+    (expanded && (attachments.length > 0 || preparingCount > 0)) ||
     attachments.some((attachment) => voiceMessageDuration(attachment) !== null);
   const editorHeight = Math.min(
     MAX_INPUT_HEIGHT,
@@ -1835,7 +1837,8 @@ export const Composer = memo(function Composer(props: {
     }),
     [minHeight, rowPadding, rowPaddingVertical],
   );
-  const hasCompactAttachments = attachments.length > 0 || compactControl !== null;
+  const hasCompactAttachments =
+    attachments.length > 0 || preparingCount > 0 || compactControl !== null;
   const textLayout = useMemo(
     () => ({
       flex: 1,
@@ -1994,6 +1997,7 @@ export const Composer = memo(function Composer(props: {
               environmentId={environmentId}
               attachments={attachments}
               queued={keptAttachments}
+              preparing={preparingCount}
               enabled={editable}
               onRemove={(id) => removeDraftAttachment(draftKey, environmentId, id)}
               onRemoveQueued={(id) => {
@@ -2121,9 +2125,10 @@ export const Composer = memo(function Composer(props: {
             </View>
             {expanded ? null : (
               <>
-                {attachments.length > 0 && !showAttachmentStrip ? (
+                {(attachments.length > 0 || preparingCount > 0) && !showAttachmentStrip ? (
                   <CompactAttachments
                     attachments={attachments}
+                    preparing={preparingCount}
                     environmentId={environmentId}
                     limit={splitExpanded ? 3 : 1}
                     {...(editable

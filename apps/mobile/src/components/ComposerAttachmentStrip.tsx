@@ -382,7 +382,7 @@ export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
           {Array.from({ length: pendingImageCount }, (_, index) => (
             <View
               key={`pending-${index}`}
-              accessibilityLabel={gt`Preparing pasted image`}
+              accessibilityLabel={gt`Preparing image`}
               className="items-center justify-center bg-subtle"
               style={{
                 width: size,
