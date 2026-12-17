@@ -9031,6 +9031,7 @@
   "f6297a96d28466a3": ["L", ["start"], " a L", ["end"]],
   "a1578428b5f6df44": "Comentário no arquivo",
   "3abbdc3094b1008f": "Guia de revisão",
+  "0a97332f976c65a7": ["Revisão do MR !", ["number"]],
   "ceaff808ba0d18b9": ["Revisão do PR #", ["number"]],
   "872ff6a35b52bd14": [["start"], " a ", ["end"]],
   "86fc25cb12d6d443": [

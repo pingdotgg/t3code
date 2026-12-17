@@ -147,8 +147,12 @@ const REVIEW_SECTION_TITLES: ReadonlyMap<string, string> = new Map([
 export function reviewCommentSectionText(sectionTitle: string, resolve: MessageResolver): string {
   const known = REVIEW_SECTION_TITLES.get(sectionTitle);
   if (known !== undefined) return resolve(known);
-  const number = /^PR #(\d+) review$/u.exec(sectionTitle)?.[1];
-  return number === undefined ? sectionTitle : resolve(msg`PR #${{ number }} review`);
+  const review = /^(PR #|MR !)(\d+) review$/u.exec(sectionTitle);
+  if (review === null) return sectionTitle;
+  const number = review[2]!;
+  return resolve(
+    review[1] === "MR !" ? msg`MR !${{ number }} review` : msg`PR #${{ number }} review`,
+  );
 }
 
 /** A stored `rangeLabel` such as "+12 to +15" or "L3 to L9" for display. */

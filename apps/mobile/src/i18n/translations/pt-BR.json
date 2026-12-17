@@ -11970,6 +11970,7 @@
   "f9e124abc0696b12": "Visualização nativa do diff indisponível. Mostrando o patch bruto.",
   "872ff6a35b52bd14": [["start"], " a ", ["end"]],
   "d5fee41d56b41893": "Trecho do arquivo",
+  "0a97332f976c65a7": ["Revisão do MR !", ["number"]],
   "ceaff808ba0d18b9": ["Revisão do PR #", ["number"]],
   "b0de4bd3441de464": "Revisão",
   "1dfec1c0298657df": "linha",

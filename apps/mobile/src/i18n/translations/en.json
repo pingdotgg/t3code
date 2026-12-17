@@ -11787,6 +11787,7 @@
   "f9e124abc0696b12": "Native diff view unavailable. Showing the raw patch.",
   "872ff6a35b52bd14": [["start"], " to ", ["end"]],
   "d5fee41d56b41893": "File excerpt",
+  "0a97332f976c65a7": ["MR !", ["number"], " review"],
   "ceaff808ba0d18b9": ["PR #", ["number"], " review"],
   "b0de4bd3441de464": "Review",
   "1dfec1c0298657df": "line",

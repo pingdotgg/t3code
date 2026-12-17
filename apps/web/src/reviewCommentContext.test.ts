@@ -9,6 +9,7 @@ import {
   isFileQuoteReviewComment,
   isUserAuthoredReviewComment,
 } from "@t3tools/shared/reviewCommentFormat";
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -21,6 +22,7 @@ import {
   reviewCommentContextLabel,
   reviewCommentContextRecord,
   reviewCommentFromRecord,
+  reviewCommentSectionText,
 } from "./lib/composerContextRecords";
 import {
   buildDiffReviewComment,
@@ -501,6 +503,17 @@ describe("review comment context parsing", () => {
     ]) {
       expect(isUserAuthoredReviewComment(generated)).toBe(false);
     }
+  });
+
+  it("shows a stored GitLab merge request review title in the UI language", () => {
+    const resolved: unknown[] = [];
+    const resolve: typeof mSource = (message) => {
+      resolved.push(message);
+      return mSource(message);
+    };
+    expect(reviewCommentSectionText("MR !42 review", resolve)).toBe("MR !42 review");
+    expect(reviewCommentSectionText("PR #42 review", resolve)).toBe("PR #42 review");
+    expect(resolved).toHaveLength(2);
   });
 
   it("builds a zero-note multi-line file quote as a File excerpt with inferred language", () => {

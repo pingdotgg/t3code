@@ -12010,6 +12010,7 @@
   "f9e124abc0696b12": "Native Diff-Ansicht nicht verfügbar. Der rohe Patch wird angezeigt.",
   "872ff6a35b52bd14": [["start"], " bis ", ["end"]],
   "d5fee41d56b41893": "Dateiauszug",
+  "0a97332f976c65a7": ["Review von MR !", ["number"]],
   "ceaff808ba0d18b9": ["Review von PR #", ["number"]],
   "b0de4bd3441de464": "Review",
   "1dfec1c0298657df": "Zeile",

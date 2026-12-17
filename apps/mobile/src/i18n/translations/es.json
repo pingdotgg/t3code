@@ -11983,6 +11983,7 @@
   "f9e124abc0696b12": "La vista de diff nativa no está disponible. Se muestra el parche sin procesar.",
   "872ff6a35b52bd14": [["start"], " a ", ["end"]],
   "d5fee41d56b41893": "Extracto de archivo",
+  "0a97332f976c65a7": ["Revisión de la MR !", ["number"]],
   "ceaff808ba0d18b9": ["Revisión de la PR #", ["number"]],
   "b0de4bd3441de464": "Revisión",
   "1dfec1c0298657df": "línea",

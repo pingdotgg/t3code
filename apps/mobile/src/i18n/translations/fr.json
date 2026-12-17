@@ -12033,6 +12033,7 @@
   "f9e124abc0696b12": "Vue native du diff indisponible. Affichage du patch brut.",
   "872ff6a35b52bd14": [["start"], " à ", ["end"]],
   "d5fee41d56b41893": "Extrait de fichier",
+  "0a97332f976c65a7": ["Revue de la MR !", ["number"]],
   "ceaff808ba0d18b9": ["Revue de la PR #", ["number"]],
   "b0de4bd3441de464": "Revue",
   "1dfec1c0298657df": "ligne",
