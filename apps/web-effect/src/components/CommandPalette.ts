@@ -3747,6 +3747,7 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
         const look: RowLook = {
           pullRequestOf: palettePullRequestStatuses({
             projects: h.props.projects,
+            threads: leasableThreads(h.props, h.queries),
             configs: h.queries.configs,
             livePullRequestOf: livePullRequestLookup(
               h.queries.configs,

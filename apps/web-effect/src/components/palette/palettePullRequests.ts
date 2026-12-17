@@ -1,4 +1,5 @@
 import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { isBranchPullRequestLinkedElsewhere } from "@t3tools/client-runtime/thread-pull-requests";
 import type { EnvironmentId, PullRequestSummary, VcsStatusResult } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import type { M } from "gt-i18n";
@@ -44,6 +45,8 @@ export function paletteGitStatusArgs(input: {
 /** Each palette thread row's pull request status, from the reads its lease holds. */
 export function palettePullRequestStatuses(input: {
   readonly projects: ReadonlyArray<SidebarProject>;
+  /** Every listed thread: a branch pull request another thread on the checkout linked is its. */
+  readonly threads: ReadonlyArray<SidebarThread>;
   readonly configs: ConfigResults;
   readonly livePullRequestOf: (thread: SidebarThread) => PullRequestSummary | null;
   readonly gitStatuses: ReadonlyArray<{
@@ -58,10 +61,18 @@ export function palettePullRequestStatuses(input: {
     const read = input.gitStatuses.find(
       ({ args }) => args.environmentId === thread.ref.environmentId && args.cwd === cwd,
     )?.result;
+    const gitStatus = read !== undefined && AsyncResult.isSuccess(read) ? read.value : null;
+    const linkedElsewhere =
+      gitStatus?.pr != null &&
+      isBranchPullRequestLinkedElsewhere(
+        input.threads,
+        { ...thread, worktreePath: thread.worktreePath ?? null },
+        gitStatus.pr,
+      );
     return pullRequestStatusOf(thread, input.m, {
       supportsLinks: supportsLinks(thread.ref.environmentId),
       live: input.livePullRequestOf(thread),
-      gitStatus: read !== undefined && AsyncResult.isSuccess(read) ? read.value : null,
+      gitStatus: linkedElsewhere ? null : gitStatus,
     });
   };
 }
