@@ -6,10 +6,8 @@ import { useGT, useMessages } from "gt-react";
 import { CircleAlertIcon } from "lucide-react";
 import { CompactComposerControlsMenu } from "./CompactComposerControlsMenu";
 import { ComposerGraphifyBadge } from "./ComposerGraphifyBadge";
-import { ComposerCheapModelChip } from "./ComposerCheapModelChip";
 import { ComposerToolChips } from "./ComposerToolChips";
 import type { Thread } from "../../types";
-import type { findCheapModelSuggestion } from "./cheapModelSuggestion";
 import { ComposerContextChip, type ComposerContextUsage } from "./ComposerContextChip";
 import { ComposerControl } from "./ComposerControl";
 import {
@@ -65,7 +63,6 @@ export function ComposerControlsBar(props: {
   /** The strip under a new thread names the permissions, so the row does not repeat them. */
   permissionsShownInStrip: boolean;
   contextUsage: ComposerContextUsage | null;
-  cheapModelSuggestion: ReturnType<typeof findCheapModelSuggestion>;
   projectId: ProjectId | null;
   hasAttachments: boolean;
   providerStatuses: ReadonlyArray<ServerProvider>;
@@ -163,7 +160,6 @@ export function ComposerControlsBar(props: {
     measuredHiddenBlockCount,
   });
   const controlSize = composerControlsCollapsed ? "xs" : "sm";
-  const { cheapModelSuggestion } = props;
   const gt = useGT();
   const m = useMessages();
   const applyThreadModelPick = useApplyThreadModelPick();
@@ -303,15 +299,6 @@ export function ComposerControlsBar(props: {
           thread={props.toolChipsThread}
           projectSkills={props.projectSkills}
           size={controlSize}
-        />
-      ) : null}
-      {cheapModelSuggestion ? (
-        <ComposerCheapModelChip
-          name={cheapModelSuggestion.name}
-          size={controlSize}
-          onSelect={() =>
-            onProviderModelSelect(cheapModelSuggestion.instanceId, cheapModelSuggestion.model)
-          }
         />
       ) : null}
 

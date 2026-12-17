@@ -337,7 +337,6 @@ import {
   useHasSoftwareKeyboard,
   useSoftwareKeyboardOpen,
 } from "../../hooks/useSoftwareKeyboardOpen";
-import { findCheapModelSuggestion } from "./cheapModelSuggestion";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import type { TimelineScrollKey } from "./pageScrollController";
 import { usePanelAnimationSettings } from "../../panelAnimations";
@@ -1561,25 +1560,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
   const editPromptFromTraitsStable = useStableCallback(editPromptFromTraits);
   const promptUltrathink = readPromptUltrathink(prompt);
-  const cheapModelSuggestionResult =
-    multipleModelSelections === null
-      ? findCheapModelSuggestion({
-          prompt,
-          hasAttachments: composerImages.length + composerFiles.length > 0,
-          selectedInstanceId,
-          selectedModel,
-          providerStatuses,
-        })
-      : null;
-  // Rebuilt from primitives so the compiler hands the controls bar one identity across keystrokes.
-  const cheapModelSuggestion =
-    cheapModelSuggestionResult === null
-      ? null
-      : {
-          instanceId: cheapModelSuggestionResult.instanceId,
-          model: cheapModelSuggestionResult.model,
-          name: cheapModelSuggestionResult.name,
-        };
 
   const [inlineRestingControlsHost, setInlineRestingControlsHost] = useState<HTMLDivElement | null>(
     null,
@@ -3748,7 +3728,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         effortDisplay={settings.effortDisplay}
         permissionsShownInStrip={props.permissionsShownInStrip}
         contextUsage={props.contextUsage}
-        cheapModelSuggestion={cheapModelSuggestion}
         projectId={activeProjectId}
         hasAttachments={composerImages.length + composerFiles.length > 0}
         providerStatuses={providerStatuses}
