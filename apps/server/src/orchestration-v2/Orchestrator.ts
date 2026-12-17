@@ -6906,6 +6906,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
   });
 
+  const providerNeedsOwnTurn = Effect.fn("Orchestrator.providerNeedsOwnTurn")(function* (
+    target: OrchestrationV2Run | undefined,
+    text: string,
+  ) {
+    if (target === undefined || !isLiveRun(target) || target.providerThreadId === null) {
+      return false;
+    }
+    const providerThreadId = target.providerThreadId;
+    return yield* providerAdapters.get(target.providerInstanceId).pipe(
+      Effect.flatMap(
+        (adapter) => adapter.needsOwnTurn?.({ text, providerThreadId }) ?? Effect.succeed(false),
+      ),
+      Effect.orElseSucceed(() => false),
+    );
+  });
+
+  // Recorded on the queued run so clients hide Steer where promotion would be refused.
+  const queuedMessageNeedsOwnTurn = Effect.fn("Orchestrator.queuedMessageNeedsOwnTurn")(function* (
+    command: Pick<OrchestrationV2ServerCommand, "commandId" | "type">,
+    runs: ReadonlyArray<OrchestrationV2Run>,
+    message: Pick<OrchestrationV2ConversationMessage, "text" | "attachments">,
+    providerInstanceId: ProviderInstanceId,
+  ) {
+    if (isSlashCommand(message)) {
+      return (
+        parseGoalCommand(message) === null ||
+        (yield* goalDriverFor(command, providerInstanceId)) === undefined
+      );
+    }
+    return yield* providerNeedsOwnTurn(runs.findLast(isLiveRun), message.text);
+  });
+
   const refuseAboveDispatchModeLimit = Effect.fn("orchestrationV2.dispatch.refuseAboveModeLimit")(
     function* (
       command: OrchestrationV2ServerCommand,
@@ -9340,6 +9372,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         activeAttemptId: attemptId,
         status: "queued",
         ...(command.explicitQueue === true ? { explicitQueue: true as const } : {}),
+        ...((yield* queuedMessageNeedsOwnTurn(
+          command,
+          projection.runs,
+          command,
+          modelSelection.instanceId,
+        ))
+          ? { needsOwnTurn: true }
+          : {}),
         ...(steerWhenReadyRunId === undefined ? {} : { steerWhenReadyRunId }),
         // A restart cancels its run; nobody knows whether the provider read the steer, so a person decides.
         ...(worktreeMissingRun !== undefined ||
@@ -13798,21 +13838,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // A steered command replaces the turn's task, so promoting one only moves it first.
     const isCommand = goalCommand !== null || isSlashCommand(queuedMessage);
     // The agent would decline this steer and queue it again, so it runs next like a command.
-    const needsOwnTurn =
-      !isCommand && target !== undefined && isLiveRun(target)
-        ? yield* providerAdapters.get(target.providerInstanceId).pipe(
-            Effect.flatMap(
-              (adapter) =>
-                (target.providerThreadId === null
-                  ? undefined
-                  : adapter.needsOwnTurn?.({
-                      text: queuedMessage.text,
-                      providerThreadId: target.providerThreadId,
-                    })) ?? Effect.succeed(false),
-            ),
-            Effect.orElseSucceed(() => false),
-          )
-        : false;
+    const needsOwnTurn = !isCommand && (yield* providerNeedsOwnTurn(target, queuedMessage.text));
     if (isCommand || needsOwnTurn) {
       if (command.unattended === true) return yield* unattendedRefusal;
       if (goalCommand !== null) {
@@ -14256,10 +14282,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
+    const needsOwnTurn = yield* queuedMessageNeedsOwnTurn(
+      command,
+      projection.runs,
+      { text: command.text, attachments: command.attachments ?? queuedMessage.attachments },
+      modelSelection.instanceId,
+    );
     let updatedRun =
-      command.modelSelection === undefined
+      command.modelSelection === undefined && needsOwnTurn === (queuedRun.needsOwnTurn === true)
         ? queuedRun
-        : { ...queuedRun, modelSelection, providerInstanceId: modelSelection.instanceId };
+        : {
+            ...queuedRun,
+            ...(command.modelSelection === undefined
+              ? {}
+              : { modelSelection, providerInstanceId: modelSelection.instanceId }),
+            needsOwnTurn,
+          };
     if (
       updatedRun.steerWhenReadyRunId !== undefined &&
       (isSlashCommand({

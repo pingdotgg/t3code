@@ -244,6 +244,36 @@ describe("Spec: Steering & Completion Races", () => {
     },
   );
 
+  it.effect("marks a declined skill steer so clients hide Steer on it", () => {
+    const skillStory = Story.make({
+      name: "skill-steer-declined",
+      providers: {
+        codex: {
+          driver: "codex",
+          needsOwnTurn: ({ text }) => Effect.succeed(text.includes("$full-send")),
+        },
+      },
+    });
+    const t1 = Thread.ref("skill-steer-declined");
+    return skillStory(
+      Story.runningTurn(t1, "first"),
+      Story.when(Thread.steer(t1, "fix it with $full-send")),
+      Story.call(Provider.steerTurn, { threadId: t1 }),
+      Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+      Story.runs(t1, ["running", "queued"]),
+      Story.when(Thread.queue(t1, "plain follow-up")),
+      Story.projection(t1, (p) => {
+        const queued = p.runs.filter((run) => run.status === "queued");
+        assert.deepStrictEqual(
+          queued.map((run) => run.needsOwnTurn === true),
+          [true, false],
+        );
+      }),
+      Story.when(Thread.promoteQueued(t1, 0)),
+      Story.rejected("OrchestratorDispatchError", /Skills can't join a running turn/),
+    );
+  });
+
   it.effect(
     "delivers approval decline with feedback to the provider and rejects responses to expired requests",
     () => {

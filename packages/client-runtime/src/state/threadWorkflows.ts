@@ -214,7 +214,7 @@ export function deriveThreadQueueWorkflowState(
     (left, right) =>
       (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal) ||
       left.ordinal - right.ordinal,
-  ).map((run) => {
+  ).map((run, index) => {
     const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
     return {
       run,
@@ -223,7 +223,11 @@ export function deriveThreadQueueWorkflowState(
       attachments: message?.attachments ?? [],
       messageId: run.userMessageId,
       stopBlocksPromotion: stopRequested && !(message !== undefined && isSlashCommand(message)),
-      startsOwnTurn: run.freshContext === true || run.outputSchema !== undefined,
+      // A later command or skill can still be promoted: the server moves it to the front.
+      startsOwnTurn:
+        run.freshContext === true ||
+        run.outputSchema !== undefined ||
+        (index === 0 && run.needsOwnTurn === true),
       ...(message?.context ? { context: message.context } : {}),
       ...(message ? { message } : {}),
     };
