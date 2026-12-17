@@ -148,9 +148,10 @@ const groupInBatch = Effect.fnUntraced(function* <E, R>(
   const made = parent.group || left ? undefined : launchGroupFor(parent);
   let group = parent.group ?? left ?? made;
   if (group === undefined) return;
-  if (made !== undefined || once !== undefined) {
+  if (made !== undefined || left !== undefined || once !== undefined) {
     // Not interruptible, so a cancelled launch still records the group that it made. A parent
-    // that left its launch group stays out: its claim changes nothing but still runs `once`.
+    // that left its launch group stays out: its claim changes nothing, but it still runs `once`
+    // and still sees the user move the parent first.
     const claim = yield* threads
       .dispatch({
         type: "thread.group.set",
