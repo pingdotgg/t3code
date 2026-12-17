@@ -29459,6 +29459,94 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ),
     );
   });
+
+  // regression: #24115 the thread and live query follow a session refusal fallback
+  it.effect("follows a session refusal fallback to the model the CLI switched to", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      const now = yield* DateTime.now;
+      const opus: ModelSelection = {
+        instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+        model: "claude-opus-5-5",
+      };
+      const latest = (): OrchestrationV2ProviderThread => {
+        const event = harness.events.findLast(
+          (candidate) => candidate.type === "provider_thread.updated",
+        );
+        return event?.type === "provider_thread.updated"
+          ? event.providerThread
+          : harness.providerThread;
+      };
+      const turn = (ordinal: number, text: string, modelSelection: ModelSelection) =>
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: latest(),
+          now,
+          attemptId: RunAttemptId.make(`attempt-refusal-fallback:${ordinal}`),
+          text,
+          attachments: [],
+          providerTurnOrdinal: ordinal,
+          modelSelection,
+        });
+      const fallback = (scope: "session" | "local") =>
+        claudeSdkFrame({
+          type: "system",
+          subtype: "model_refusal_fallback",
+          trigger: "refusal",
+          direction: "retry",
+          scope,
+          original_model: "claude-opus-5-5",
+          fallback_model: "claude-opus-4-8",
+          request_id: null,
+          content: "Switched to Claude Opus 4.8",
+          uuid: `00000000-0000-4000-8000-00000000000${scope === "local" ? 1 : 2}`,
+          session_id: WAKE_NATIVE_SESSION,
+        });
+      const selectionEvents = () =>
+        harness.events.filter(
+          (
+            event,
+          ): event is Extract<
+            ProviderAdapter.ProviderAdapterV2Event,
+            { type: "thread_model_selection.updated" }
+          > => event.type === "thread_model_selection.updated",
+        );
+      const settle = (uuid: string) =>
+        Effect.gen(function* () {
+          yield* harness.offerAndWait(makeResultFrame({ uuid, result: "Done." }));
+          yield* Queue.take(harness.terminalReceipts);
+        });
+
+      yield* harness.runtime.startTurn(turn(1, "Hello.", opus));
+      yield* harness.offerAndWait(fallback("local"));
+      yield* settle("00000000-0000-4000-8000-000000000011");
+      assert.lengthOf(selectionEvents(), 0);
+
+      yield* harness.runtime.startTurn(turn(2, "Again.", opus));
+      yield* harness.offerAndWait(fallback("session"));
+      yield* settle("00000000-0000-4000-8000-000000000012");
+      assert.deepEqual(
+        selectionEvents().map((event) => event.modelChange),
+        [{ from: "claude-opus-5-5", to: "claude-opus-4-8" }],
+      );
+
+      yield* harness.runtime.startTurn(turn(3, "Continue.", { ...opus, model: "claude-opus-4-8" }));
+      assert.equal(harness.processQueues.length, 1);
+      assert.deepEqual(harness.liveSelectionChanges, [
+        { model: "claude-opus-4-8" },
+        { effortLevel: "high", fastMode: false, ultracode: null },
+      ]);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
 });
 
 describe("ClaudeAdapterV2 query message stream", () => {
