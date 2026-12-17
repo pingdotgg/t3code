@@ -27,6 +27,7 @@ const makeWorkspace = Effect.fn("makeWorkspace")(function* () {
     cwd: path.join(temporaryDirectory, "workspace"),
     userHome: path.join(temporaryDirectory, "home"),
     profileDirectory: path.join(temporaryDirectory, "profile"),
+    expandsHome: true,
   };
 });
 
@@ -342,7 +343,8 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
         yield* writeSkill(path.join(explicitRoot, "child"), "---\nname: not-discovered\n---\n");
         yield* fileSystem.writeFileString(path.join(explicitRoot, "SKILL.MD"), "---\n---\n");
 
-        // agy does not expand ~, so a ~/ entry loads nothing.
+        // agy loads nothing outside the workspace from a workspace skills.json, so its ~/ entry
+        // does not reach the home folder.
         yield* writeSkill(
           path.join(input.userHome, "tilde-skills", "tilde"),
           "---\nname: tilde\n---\n",
@@ -363,10 +365,7 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
           path.join(globalConfigDir, "skills.json"),
           JSON.stringify({
             inherits: [{ path: inheritedConfigPath, include_only: ["linter", "lint-.*"] }],
-            entries: [
-              { path: sharedSkills, exclude: ["experimental-.*"] },
-              { path: "~/tilde-skills" },
-            ],
+            entries: [{ path: sharedSkills, exclude: ["experimental-.*"] }],
           }),
         );
         yield* fileSystem.writeFileString(
@@ -387,6 +386,7 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
               { path: "tools/skills/excluded", exclude: ["excluded"] },
               { path: "tools/skills/excluded", include_only: ["public"] },
               { path: "tools/skills/explicit" },
+              { path: "~/tilde-skills" },
             ],
           }),
         );
@@ -410,5 +410,28 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
           },
         ]);
       }),
+  );
+  it.effect("expands ~/ paths in skills.json against the user's home, as agy 1.5.30+ does", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const input = yield* makeWorkspace();
+      const skillPath = yield* writeSkill(
+        path.join(input.userHome, ".agents", "skills", "yagni"),
+        "---\nname: yagni\n---\n",
+      );
+      const globalConfigDir = path.join(input.userHome, ".gemini", "config");
+      yield* fileSystem.makeDirectory(globalConfigDir, { recursive: true });
+      yield* fileSystem.writeFileString(
+        path.join(globalConfigDir, "skills.json"),
+        JSON.stringify({ entries: [{ path: "~/.agents/skills" }] }),
+      );
+
+      assert.deepEqual(yield* discoverAntigravitySkills(input), [
+        { name: "yagni", path: skillPath, scope: "user", enabled: true },
+      ]);
+      // An older agy reads the entry relative to the config folder, where nothing exists.
+      assert.deepEqual(yield* discoverAntigravitySkills({ ...input, expandsHome: false }), []);
+    }),
   );
 });

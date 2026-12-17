@@ -20,6 +20,11 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
+export const CanRememberProjectApproval = Context.Reference<boolean>(
+  "t3/orchestration-v2/CanRememberProjectApproval",
+  { defaultValue: () => false },
+);
+
 export const SteeringExecutionPolicyV2 = Schema.Literals(["active_steering", "interrupt_restart"]);
 export type SteeringExecutionPolicyV2 = typeof SteeringExecutionPolicyV2.Type;
 

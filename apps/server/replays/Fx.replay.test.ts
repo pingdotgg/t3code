@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import { describe } from "@effect/vitest";
 import { FX_SUPPORTED_RUNTIME_MODES } from "@t3tools/provider-fx/testing";
 
-import { FxOrchestratorReplayHarness } from "../src/orchestration-v2/Adapters/FxAdapterV2.testkit.ts";
+import { FxOrchestratorReplayHarness } from "../src/orchestration-v2/Adapters/FxAdapter.testkit.ts";
 import { providerRuntimeMode } from "../src/orchestration-v2/RuntimePolicy.ts";
 import { itRunsReplayFixtures, runReplayFixture } from "../testkit/ProviderReplayFixtures.ts";
 

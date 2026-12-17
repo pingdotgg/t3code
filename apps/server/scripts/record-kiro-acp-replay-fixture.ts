@@ -1,6 +1,6 @@
 /**
  * Records a Kiro ACP replay transcript through the real orchestrator and
- * KiroAdapterV2, teeing only the protocol logger. Run from apps/server, signed in
+ * KiroAdapter, teeing only the protocol logger. Run from apps/server, signed in
  * with `kiro-cli login`, with `kiro-cli` on PATH (or T3_KIRO_BIN):
  *   node scripts/record-kiro-acp-replay-fixture.ts --scenario simple
  */
@@ -22,7 +22,7 @@ import * as Schema from "effect/Schema";
 import type * as EffectAcpProtocol from "effect-acp/protocol";
 
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
-import { KIRO_PROVIDER, makeKiroAdapterV2 } from "@t3tools/provider-kiro/testing";
+import { KIRO_PROVIDER, makeKiroAdapter } from "@t3tools/provider-kiro/testing";
 import { ACP_PROTOCOL } from "@t3tools/provider-acp/server/adapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -460,7 +460,7 @@ const recordScenario = Effect.fn("recordKiroScenario")(function* (fixtureName: s
   const layerRegistry = ProviderAdapterRegistry.layerFromAdaptersEffect(
     Effect.gen(function* () {
       const environment = yield* HostProcess.Environment;
-      const adapter = yield* makeKiroAdapterV2({
+      const adapter = yield* makeKiroAdapter({
         instanceId: variant.modelSelection.instanceId,
         settings: KIRO_RECORDING_SETTINGS,
         environment,
@@ -484,7 +484,7 @@ const recordScenario = Effect.fn("recordKiroScenario")(function* (fixtureName: s
           ...adapter,
           openSession: (input) =>
             adapter.openSession(input).pipe(
-              Effect.map((session): ProviderAdapter.ProviderAdapterV2SessionRuntime => ({
+              Effect.map((session): ProviderAdapter.ProviderAdapterSessionRuntime => ({
                 ...session,
                 startTurn: (turnInput) => onWallClock(session.startTurn(turnInput)),
                 steerTurn: (turnInput) => onWallClock(session.steerTurn(turnInput)),

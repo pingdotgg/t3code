@@ -69,6 +69,20 @@ describe("Backspace at the start of a line", () => {
       expect(storedDraft(editor)).toBe(expected);
     },
   );
+
+  // Markdown only lets a numbered list that starts at 1 interrupt a line of text.
+  it.each([
+    ["1. a\n2. b\n3. c", "b", "1. a\n\nb\n\n3. c"],
+    ["1. a\n2. b\n3. c", "a", "a\n\n2. b\n3. c"],
+  ])(
+    "sends the numbered items left under a line lifted out of %j as a list",
+    (value, line, expected) => {
+      using editor = makeEditor(value);
+      placeCaret(editor, line);
+      editor.commands.keyboardShortcut("Backspace");
+      expect(storedDraft(editor)).toBe(expected);
+    },
+  );
 });
 
 describe("blocks that a list item or quote cannot hold", () => {
@@ -95,6 +109,16 @@ describe("Enter in a list item", () => {
   ])("keeps nested items under the sibling it renumbers in %j", (value, expected) => {
     using editor = makeEditor(value);
     placeCaret(editor, "Plan", 4);
+    expect(splitOrLiftListItem(editor, () => true)).toBe(true);
+    expect(storedDraft(editor)).toBe(expected);
+  });
+
+  it.each([
+    ["9. Build\n   - Test", "9. Bu\n10. ild\n    - Test"],
+    ["99. Build\n    - Test\n      - Deep", "99. Bu\n100. ild\n     - Test\n       - Deep"],
+  ])("keeps nested items under the item it splits off as 10 in %j", (value, expected) => {
+    using editor = makeEditor(value);
+    placeCaret(editor, "Build", 2);
     expect(splitOrLiftListItem(editor, () => true)).toBe(true);
     expect(storedDraft(editor)).toBe(expected);
   });
