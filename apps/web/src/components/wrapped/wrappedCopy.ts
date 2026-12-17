@@ -238,7 +238,7 @@ function buildWrappedCopy(gt: GT) {
     peakHourWithStops: (duration: string, stops: string) =>
       gt`${{ duration }} peak hr · ${{ stops }}×`,
     peakHourParallel: (duration: string, ratio: string) =>
-      gt`${{ duration }} peak hr · ${{ ratio }}×`,
+      gt`${{ duration }} peak hr · ${{ ratio }}× parallel`,
     peakTail: (peak: string) => gt`· ${{ peak }} peak`,
   } as const;
 }

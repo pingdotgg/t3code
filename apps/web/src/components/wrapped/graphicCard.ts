@@ -272,7 +272,7 @@ function tileValue(k: Kit, R: Rect, model: WrappedStoryModel, hideMoney: boolean
   o.push({ k: "rect", x: x + pad, y: pillY, w: iw, h: pillH, r: 12, fill: PAPER });
   const pillText = !val.effectiveHideMoney
     ? val.savingsUsd > 0
-      ? model.mergedPullRequests > 0 && val.costUsd > 0
+      ? model.mergedPullRequests >= 5 && val.costUsd > 0
         ? c.costPerPrByo(formatUnitUsd(val.costUsd / model.mergedPullRequests), val.savingsStr)
         : model.prompts > 0 && val.costUsd > 0
           ? c.costPerPromptByo(formatUnitUsd(val.costUsd / model.prompts), val.savingsStr)

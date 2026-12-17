@@ -250,7 +250,13 @@ function normalizeProviderKind(raw: string | null | undefined): UsageProviderKin
   if (lower.includes("antigravity") || lower.includes("gemini")) return "antigravity";
   if (lower.includes("grok")) return "grok";
   if (lower.includes("opencode")) return "opencode";
-  if (lower.includes("pi")) return "pi";
+  if (
+    lower === "pi" ||
+    lower.startsWith("pi-") ||
+    lower.startsWith("pi/") ||
+    lower.startsWith("pi:")
+  )
+    return "pi";
   if (lower.includes("muse")) return "muse";
   return null;
 }
@@ -917,6 +923,8 @@ const make = Effect.gen(function* () {
 
     for (let i = 0; i < runRows.length; i++) {
       const row = runRows[i]!;
+      const meta = threadMeta.get(row.threadId);
+      if (meta === undefined) continue;
       const startTs = row.startMs;
       const packed = toLocalPacked(startTs);
       if (packed < 0) continue;
@@ -934,8 +942,7 @@ const make = Effect.gen(function* () {
         lastActivityTs = activityTs;
       }
 
-      const meta = threadMeta.get(row.threadId);
-      const isSubagent = meta?.isSubagent ?? false;
+      const isSubagent = meta.isSubagent;
       const dayIdx = packed >> 11;
       const minuteOfDay = packed & 0x7ff;
       const hour = (minuteOfDay / 60) | 0;
@@ -976,6 +983,7 @@ const make = Effect.gen(function* () {
     let peakConcurrentTs = -1;
     let prevSweepTs = -1;
     let wallClockActiveMs = 0;
+    let sweepAgentMs = 0;
     const hourAgentMs = new Map<number, number>();
     for (let i = 0; i < sweepLen; i++) {
       const key = activeSweep[i]!;
@@ -985,6 +993,7 @@ const make = Effect.gen(function* () {
       if (prevSweepTs >= 0 && ts > prevSweepTs && activeTotal > 0) {
         const dt = ts - prevSweepTs;
         wallClockActiveMs += dt;
+        sweepAgentMs += dt * activeTotal;
         // Distribute active agent-ms across UTC clock hours for busiest-hour detection.
         let cursor = prevSweepTs;
         while (cursor < ts) {
@@ -1012,7 +1021,6 @@ const make = Effect.gen(function* () {
     }
     const peakConcurrentAt =
       peakConcurrentTs >= 0 ? DateTime.formatIso(DateTime.makeUnsafe(peakConcurrentTs)) : null;
-    const wallClockActiveSeconds = Math.round(wallClockActiveMs / 1000);
     let busiestHourBucket = -1;
     let busiestHourMs = 0;
     for (const [hrBucket, ms] of hourAgentMs.entries()) {
@@ -1094,6 +1102,12 @@ const make = Effect.gen(function* () {
     const turnAgg = turnAggRows[0];
     const activeAgentSeconds = Number(turnAgg?.activeAgentSeconds ?? 0);
     const longestTurnSeconds = Number(turnAgg?.longestTurnSeconds ?? 0);
+    // Normalize wall-clock active seconds against activeAgentSeconds using the sweep's exact
+    // parallelism ratio so activeAgentSeconds / wallClockActiveSeconds is apples-to-apples.
+    const wallClockActiveSeconds =
+      sweepAgentMs > 0 && activeAgentSeconds > 0
+        ? Math.max(1, Math.round((activeAgentSeconds * wallClockActiveMs) / sweepAgentMs))
+        : Math.round(wallClockActiveMs / 1000);
 
     const turnItemCounts = new Map<string, number>();
     for (const row of turnItemCountRows) {

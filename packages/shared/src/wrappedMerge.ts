@@ -359,7 +359,7 @@ export function mergeWrappedSummaries(
     completedRuns += o.completedRuns;
     interruptedRuns += o.interruptedRuns ?? 0;
     userMessages += o.userMessages;
-    humanPrompts += o.humanPrompts ?? 0;
+    humanPrompts += o.humanPrompts ?? o.userMessages;
     agentPrompts += o.agentPrompts ?? 0;
     mobilePrompts += o.mobilePrompts ?? 0;
     liveSteers += o.liveSteers ?? 0;

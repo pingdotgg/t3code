@@ -430,20 +430,31 @@ export function buildModelSegments(
 export function resolveConduit(
   segs: readonly ModelSegment[],
   fallbackLabel: string,
+  preferredRelay?: {
+    readonly from: string;
+    readonly to: string;
+    readonly label: string;
+  } | null,
 ): { readonly x1: number; readonly x2: number; readonly label: string } | null {
   if (segs.length < 2) return null;
-  const claude = segs.filter((s) => s.model.provider === "claude");
-  const codex = segs.filter((s) => s.model.provider === "codex");
-  if (claude.length > 0 && codex.length > 0) {
-    const cStart = claude[0]!.x;
-    const cEnd = claude[claude.length - 1]!.x + claude[claude.length - 1]!.width;
-    const xStart = codex[0]!.x;
-    const xEnd = codex[codex.length - 1]!.x + codex[codex.length - 1]!.width;
-    return {
-      x1: Math.round((cStart + cEnd) / 2) + 0.5,
-      x2: Math.round((xStart + xEnd) / 2) + 0.5,
-      label: "Claude → Codex",
-    };
+  const centerOf = (provider: string) => {
+    const matched = segs.filter((s) => s.model.provider === provider);
+    if (matched.length === 0) return null;
+    const start = matched[0]!.x;
+    const end = matched[matched.length - 1]!.x + matched[matched.length - 1]!.width;
+    return Math.round((start + end) / 2) + 0.5;
+  };
+  if (preferredRelay) {
+    const x1 = centerOf(preferredRelay.from);
+    const x2 = centerOf(preferredRelay.to);
+    if (x1 !== null && x2 !== null && x1 !== x2) {
+      return { x1, x2, label: preferredRelay.label };
+    }
+  }
+  const claudeX = centerOf("claude");
+  const codexX = centerOf("codex");
+  if (claudeX !== null && codexX !== null) {
+    return { x1: claudeX, x2: codexX, label: "Claude → Codex" };
   }
   const first = segs[0]!;
   const second =

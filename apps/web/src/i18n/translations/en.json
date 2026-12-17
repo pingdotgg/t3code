@@ -23483,7 +23483,7 @@
     },
     ", during the beta."
   ],
-  "b7c30c1c458a7c81": [
+  "793cbfe40ed347c3": [
     "of API work,",
     " ",
     {
@@ -23498,7 +23498,7 @@
       ]
     },
     " ",
-    "per merged PR across",
+    "blended per merged PR across",
     " ",
     {
       "t": "b",
@@ -23835,6 +23835,7 @@
     " ",
     "live steers mid-run"
   ],
+  "0bace9dccb575fd0": "Median prompt time",
   "e0da46cce788c287": [
     "You passed work across providers",
     " ",
@@ -23857,6 +23858,7 @@
     },
     ")."
   ],
+  "3257c9f6cf909406": "PR merged this year.",
   "0ffd4d97ac9a53db": [
     "PRs merged this year (~",
     {
@@ -24241,6 +24243,6 @@
   "f4e3b1aa090bfdb7": [["duration"], " solo · ", ["stops"], "×"],
   "20b9cec73faace70": [["duration"], " longest solo"],
   "ecb636198e9c551f": [["duration"], " peak hr · ", ["stops"], "×"],
-  "9dbe1017b99cbbea": [["duration"], " peak hr · ", ["ratio"], "×"],
+  "a46c3cf64c8b35ae": [["duration"], " peak hr · ", ["ratio"], "× parallel"],
   "b6b669fc364e18e1": ["· ", ["peak"], " peak"]
 }

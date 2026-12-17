@@ -77,7 +77,7 @@ interface Slide {
 const SLIDES: readonly Slide[] = [
   {
     id: "cover",
-    dur: 6000,
+    dur: 3500,
     bg: "#0B0D12",
     ink: "#F4EFE6",
     dim: "rgba(244,239,230,.66)",
@@ -735,13 +735,13 @@ function ValueBeat({ model, vp, hideMoney, onOpenUsage, copy }: BeatProps) {
         </div>
         <p className="hz-statement hz-gap hz-fade" style={d(300)}>
           {!val.effectiveHideMoney ? (
-            model.mergedPullRequests > 0 ? (
+            model.mergedPullRequests >= 5 ? (
               <T>
                 of API work,{" "}
                 <b>
                   $<Var>{Math.max(1, Math.round(val.costUsd / model.mergedPullRequests))}</Var>
                 </b>{" "}
-                per merged PR across{" "}
+                blended per merged PR across{" "}
                 <b>
                   <Var>{val.tokensStr}</Var>
                 </b>{" "}
@@ -1800,19 +1800,30 @@ function RhythmBeat({ model, vp, onHold, copy }: BeatProps) {
         </div>
         <div
           style={{
-            fontSize: portrait ? side : "clamp(44px,min(7.2cqw,16cqh),190px)",
-            fontWeight: 700,
-            letterSpacing: "-0.055em",
-            lineHeight: portrait ? 1 : 0.94,
-            whiteSpace: "nowrap",
+            display: "flex",
+            flexDirection: "column",
+            alignItems: portrait ? "flex-start" : "flex-end",
             ...(portrait ? { marginTop: 18 } : {}),
           }}
         >
-          <Mask ms={260}>
-            <span className="hz-ink" style={{ backgroundImage: SUNSET_INK }}>
-              {medianStr}
-            </span>
-          </Mask>
+          <div
+            style={{
+              fontSize: portrait ? side : "clamp(44px,min(7.2cqw,16cqh),190px)",
+              fontWeight: 700,
+              letterSpacing: "-0.055em",
+              lineHeight: portrait ? 1 : 0.94,
+              whiteSpace: "nowrap",
+            }}
+          >
+            <Mask ms={260}>
+              <span className="hz-ink" style={{ backgroundImage: SUNSET_INK }}>
+                {medianStr}
+              </span>
+            </Mask>
+          </div>
+          <span className="hz-mono hz-fade" style={{ marginTop: 6, ...d(340) }}>
+            <T>Median prompt time</T>
+          </span>
         </div>
       </div>
 
@@ -2000,14 +2011,15 @@ function ModelsBeat({ model, vp, onOpenUsage, copy }: BeatProps) {
   const yRun = hy + stripH / 2 + 32;
   const r = 9;
   const topRelay = model.providerRelays[0] ?? null;
-  const handoffs = topRelay ? topRelay.count : Math.max(0, model.providerHandoffs);
-  const rawConduit = topRelay !== null ? resolveConduit(segs, copy.providerHandoffs) : null;
+  const totalRelays = model.providerRelays.reduce((sum, entry) => sum + entry.count, 0);
+  const handoffs = totalRelays > 0 ? totalRelays : Math.max(0, model.providerHandoffs);
   const conduit =
-    rawConduit && topRelay
-      ? {
-          ...rawConduit,
+    topRelay !== null
+      ? resolveConduit(segs, copy.providerHandoffs, {
+          from: topRelay.from,
+          to: topRelay.to,
           label: `${providerDisplayName(topRelay.from)} → ${providerDisplayName(topRelay.to)}`,
-        }
+        })
       : null;
 
   const iw = w - m * 2;
@@ -2357,10 +2369,10 @@ function LeverageBeat({ model, vp, copy }: BeatProps) {
     hasMergedPrs && model.linkedPullRequests >= model.mergedPullRequests
       ? Math.round((model.mergedPullRequests / model.linkedPullRequests) * 100)
       : null;
-  const activeWeeks = Math.max(1, model.activeDays / 7);
+  const spanWeeks = Math.max(1, (model.dailyBars.length || model.activeDays) / 7);
   const prsPerWeekStr =
-    hasMergedPrs && model.activeDays >= 7
-      ? (model.mergedPullRequests / activeWeeks).toFixed(1)
+    hasMergedPrs && (model.dailyBars.length >= 7 || model.activeDays >= 7)
+      ? (model.mergedPullRequests / spanWeeks).toFixed(1).replace(/\.0$/, "")
       : null;
 
   const payoffPill =
@@ -2412,7 +2424,9 @@ function LeverageBeat({ model, vp, copy }: BeatProps) {
         <p className="hz-statement hz-gap hz-fade" style={d(320)}>
           {hasMergedPrs ? (
             <>
-              {prsPerWeekStr ? (
+              {model.mergedPullRequests === 1 ? (
+                <T>PR merged this year.</T>
+              ) : prsPerWeekStr ? (
                 <T>
                   PRs merged this year (~<Var>{prsPerWeekStr}</Var>/week).
                 </T>
@@ -2871,7 +2885,11 @@ export function HorizonGabrielWrapped({
       ? { w: window.innerWidth, h: Math.max(320, window.innerHeight) }
       : { w: 1440, h: 900 },
   );
-  const order = model.isUsageOnly ? USAGE_ONLY_ORDER : FULL_ORDER;
+  const order = model.isUsageOnly
+    ? USAGE_ONLY_ORDER
+    : model.isShortHistory
+      ? FULL_ORDER.filter((id) => id !== 5)
+      : FULL_ORDER;
   const firstBeat = order[0] ?? 0;
   const lastBeat = order.at(-1) ?? LAST;
   const [cur, setCur] = useState<Mounted>(() => {

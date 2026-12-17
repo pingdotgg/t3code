@@ -1,5 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, WrappedSummary, WrappedSummaryInput } from "@t3tools/contracts";
+import {
+  type ConnectionRoute,
+  connectionRouteId,
+  connectionRoutes,
+} from "@t3tools/client-runtime/connection";
 import { resolveUsageAccess } from "@t3tools/client-runtime/state/usage-access";
 import {
   mergeWrappedSummaries,
@@ -23,6 +28,7 @@ export function resolveWrappedTimeZone(): string {
 export interface EnvironmentWrappedStatus {
   readonly environmentId: EnvironmentId;
   readonly label: string;
+  readonly activeRoute: ConnectionRoute | null;
   readonly isPending: boolean;
   readonly isConnected: boolean;
   readonly canReadDiagnostics: boolean;
@@ -47,6 +53,18 @@ const wrappedViewByKeyAtom = Atom.family((key: string) =>
 
     for (const [environmentId, presentation] of presentations) {
       const isConnected = presentation.connection.phase === "connected";
+      const routes = connectionRoutes(presentation.entry);
+      const prepared = get(environmentSession.preparedConnectionAtom(environmentId));
+      const activeRouteId =
+        isConnected && prepared._tag === "Success" && prepared.value._tag === "Some"
+          ? connectionRouteId(prepared.value.value.target)
+          : null;
+      const activeRoute =
+        (activeRouteId !== null
+          ? routes.find((route) => connectionRouteId(route.target) === activeRouteId)
+          : undefined) ??
+        routes[0] ??
+        null;
       const sessionResult = get(environmentSession.sessionStateAtom(environmentId));
       const access = resolveUsageAccess(
         {
@@ -61,6 +79,7 @@ const wrappedViewByKeyAtom = Atom.family((key: string) =>
         environments.push({
           environmentId,
           label: presentation.entry.target.label,
+          activeRoute,
           isPending: access.isPending,
           isConnected,
           canReadDiagnostics: false,
@@ -88,6 +107,7 @@ const wrappedViewByKeyAtom = Atom.family((key: string) =>
       environments.push({
         environmentId,
         label: presentation.entry.target.label,
+        activeRoute,
         isPending: result.waiting,
         isConnected,
         canReadDiagnostics: true,

@@ -1,6 +1,7 @@
 /* oxlint-disable shadcn/no-arbitrary-values -- Wrapped editorial shell matches the Graphic Wrapped nightly obsidian + indigo/violet horizon system */
+import { connectionRouteLabelText } from "@t3tools/client-runtime/connection";
 import { useNavigate } from "@tanstack/react-router";
-import { T, Var, useGT } from "gt-react";
+import { T, Var, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
 import { isElectron } from "~/env";
@@ -112,9 +113,11 @@ function DeviceName({
   readonly className: string;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const isDone = env.summary !== null && !env.isPending;
   const isLoading = env.isConnected && (env.isPending || (!isDone && !env.hasError));
   const name = env.label;
+  const routeLabel = env.activeRoute ? connectionRouteLabelText(env.activeRoute, messages) : null;
   const status = isDone
     ? gt`${{ name }}: ready`
     : isLoading
@@ -132,7 +135,10 @@ function DeviceName({
             : "text-[#F4EFE6]/35",
       )}
     >
-      <span aria-hidden="true">{name}</span>
+      <span aria-hidden="true">
+        {name}
+        {routeLabel ? <span className="text-[#F4EFE6]/45"> · {routeLabel}</span> : null}
+      </span>
       <span className="sr-only">{status}</span>
     </div>
   );
