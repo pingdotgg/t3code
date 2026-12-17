@@ -6,6 +6,7 @@ import {
   DEFAULT_MODEL,
   EnvironmentId,
   ProviderInstanceId,
+  PeerLinkError,
   botThreadId,
   type BotMessage,
 } from "@t3tools/contracts";
@@ -69,6 +70,18 @@ const decodeResponse = Schema.decodeUnknownEffect(BotSyncResult);
 const encodeRequest = Schema.encodeEffect(Schema.fromJsonString(BotSyncRequest));
 const encodeResponse = Schema.encodeEffect(Schema.fromJsonString(BotSyncResult));
 const refused = (cause: unknown) => new Refused({ cause });
+const isLinkError = Schema.is(PeerLinkError);
+const isRefused = Schema.is(Refused);
+const failureKind = (error: unknown): string => {
+  if (isLinkError(error)) return error.reason;
+  if (isRefused(error)) {
+    if (typeof error.cause === "number") return "HTTP " + error.cause;
+    if (error.cause !== undefined) return failureKind(error.cause);
+    return "not approved or folder unavailable";
+  }
+  if (error instanceof Error) return error.name;
+  return "sync failed";
+};
 const fileOperation = <A>(run: () => Promise<A>) => Effect.tryPromise({ try: run, catch: refused });
 const page = (messages: readonly BotMessage[], known: readonly string[]) => {
   const seen = new Set(known);
@@ -99,8 +112,8 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
   const idle = Effect.fn("BotSync.idle")(function* () {
     const shell = yield* store.getThreadShell(threadId);
     if (!shell) return false;
-    if (shell.deletedAt !== null || shell.activeRunId !== null || shell.worktreePath !== root)
-      return yield* new Refused();
+    if (shell.activeRunId !== null) return yield* new Refused({ cause: 409 });
+    if (shell.deletedAt !== null || shell.worktreePath !== root) return yield* new Refused();
     return true;
   });
   const messages = Effect.fn("BotSync.messages")(function* () {
@@ -366,26 +379,29 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
       )
         return yield* new Refused();
       const replica = yield* open(config.folder).pipe(Effect.provide(services));
-      return yield* replica.receive(request);
+      return yield* replica.receive(request).pipe(
+        Effect.tapError((error) =>
+          Effect.logWarning("Bot sync could not process peer changes", {
+            reason: failureKind(error),
+          }),
+        ),
+      );
     },
     lock.withPermit,
     Effect.mapError(refused),
   );
   const poll = Effect.gen(function* () {
     const approved = yield* policy;
-    if (!approved?.outbound.length) return;
+    const peer = approved?.outbound[0];
+    if (!approved || !peer) return;
     const replica = yield* open(approved.folder);
-    yield* Effect.forEach(
-      approved.outbound,
-      (peer) =>
-        replica
-          .sync(peer)
-          .pipe(
-            Effect.catchCause(() =>
-              Effect.logDebug("Bot sync could not reach or reconcile an approved peer", { peer }),
-            ),
-          ),
-      { discard: true },
+    yield* replica.sync(peer).pipe(
+      Effect.catch((error) => {
+        const reason = failureKind(error);
+        if (reason === "unreachable" || reason === "HTTP 409")
+          return Effect.logDebug("Bot sync deferred", { peer, reason });
+        return Effect.logWarning("Bot sync failed", { peer, reason });
+      }),
     );
   }).pipe(Effect.catchCause(() => Effect.logWarning("Cannot read bot sync policy or folder")));
   yield* forkParked(Effect.repeat(poll, Schedule.spaced("30 seconds")));
@@ -462,7 +478,11 @@ export const route = Layer.unwrap(
         });
       }).pipe(
         Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(budget)),
-        Effect.orElseSucceed(() => HttpServerResponse.empty({ status: 403 })),
+        Effect.catch((error) =>
+          Effect.succeed(
+            HttpServerResponse.empty({ status: failureKind(error) === "HTTP 409" ? 409 : 403 }),
+          ),
+        ),
       ),
     );
   }),
