@@ -832,3 +832,50 @@ it.live("fills missing shared ancestors even when a listed parent follows its ch
     });
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
+
+it.live("restricts warmup regex ranges to matched literal paths and skips empty results", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const vcs = yield* VcsProcess.VcsProcess;
+    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-regex-ranges-" });
+    yield* vcs.run({ operation: "test.gitInit", command: "git", args: ["init"], cwd });
+    yield* fs.writeFileString(path.join(cwd, "[a].txt"), "needle needle\nneedle\n");
+    yield* fs.writeFileString(path.join(cwd, "a.txt"), "no hit\n");
+    const finder = {
+      destroy: () => undefined,
+      getScanProgressAsync: async () => ({ ok: true, value: { isScanning: true } }),
+      watchAsync: async () => ({ ok: true, value: () => undefined }),
+    } as unknown as FileFinder;
+    const calls: Array<ReadonlyArray<string>> = [];
+    const index = yield* WorkspaceSearchIndex.make(cwd, "content").pipe(
+      Effect.provideService(WorkspaceSearchIndex.FileFinderCreate, () => ({
+        ok: true,
+        value: finder,
+      })),
+      Effect.provideService(
+        VcsProcess.VcsProcess,
+        VcsProcess.VcsProcess.of({
+          run: (input) => {
+            if (input.args.includes("-o")) calls.push(input.args);
+            return vcs.run(input);
+          },
+        }),
+      ),
+    );
+    const search = (query: string) =>
+      index.searchContents({
+        query,
+        caseSensitive: true,
+        useRegex: true,
+        wholeWord: false,
+        limit: 10,
+      });
+    expect(yield* search("abse+nt")).toEqual({ matches: [], truncated: false });
+    expect(calls).toHaveLength(0);
+    const hits = yield* search("ne+dle");
+    expect(hits.matches.map((hit) => hit.matchRanges.length)).toEqual([2, 1]);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.slice(-2)).toEqual(["--", ":(literal)[a].txt"]);
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
