@@ -34,6 +34,8 @@ export declare class T3Voice extends HybridObject {
   setPreferredInput(uid: string): Promise<void>;
   /** Keeps the display awake while recording. */
   setKeepAwake(enabled: boolean): void;
+  /** Requests limited iOS background time until a raw voice send settles. */
+  setVoiceSendActive(id: number, active: boolean): void;
 
   /** Prepares a new recording file; resolves its path. */
   prepareRecording(): Promise<string>;

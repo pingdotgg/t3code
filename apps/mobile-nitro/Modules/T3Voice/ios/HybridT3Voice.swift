@@ -55,6 +55,25 @@ final class HybridT3Voice: HybridT3VoiceSpec {
     }
   }
 
+  @MainActor private static var sends: [Double: UIBackgroundTaskIdentifier] = [:]
+
+  @MainActor private static func endSend(_ id: Double) {
+    guard let task = sends.removeValue(forKey: id), task != .invalid else { return }
+    UIApplication.shared.endBackgroundTask(task)
+  }
+
+  func setVoiceSendActive(id: Double, active: Bool) throws {
+    DispatchQueue.main.async {
+      if active {
+        Self.sends[id] = UIApplication.shared.beginBackgroundTask(withName: "Send voice recording") {
+          Self.endSend(id)
+        }
+      } else {
+        Self.endSend(id)
+      }
+    }
+  }
+
   func setKeepAwake(enabled: Bool) throws {
     DispatchQueue.main.async {
       UIApplication.shared.isIdleTimerDisabled = enabled

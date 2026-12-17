@@ -1254,8 +1254,8 @@ export const Composer = memo(function Composer(props: {
     }
   };
   const sendAfterDictation = useEffectEvent(() => {
-    if (!attachmentsCurrent() || !dictation.takeQueuedSend()) return;
-    void send(queuedFollowUp.current);
+    if (!attachmentsCurrent()) return;
+    void dictation.runQueuedSend(() => send(queuedFollowUp.current));
   });
   // Wait until the render includes both the voice result and any late imports.
   useEffect(() => {

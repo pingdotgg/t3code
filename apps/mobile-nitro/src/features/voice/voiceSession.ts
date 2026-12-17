@@ -181,6 +181,8 @@ class GlobalVoiceSession {
   private unsubscribeRoute: (() => void) | null = null;
   private unsubscribeRawAudio: (() => void) | null = null;
   private unsubscribeDictation: (() => void) | null = null;
+  private nextSendId = 0;
+  private backgroundSend: number | null = null;
   private unsubscribeAppState: (() => void) | null = null;
   private readonly recorder: VoiceRecorder & { uri: string | null } = {
     uri: null,
@@ -238,22 +240,31 @@ class GlobalVoiceSession {
     ) {
       return false;
     }
+    if (this.snapshot.rawAudio && Platform.OS === "ios") {
+      this.backgroundSend = ++this.nextSendId;
+      getNativeVoice().setVoiceSendActive(this.backgroundSend, true);
+    }
     this.setPendingSend({ ownerKey, committed: false });
     if (phase === "recording") void this.controller?.stop();
     return true;
   }
 
-  /** Claims the owner's queued send once it may fire; the caller then sends the draft. */
-  takePendingSend(ownerKey: string): boolean {
+  async runPendingSend(ownerKey: string, send: () => Promise<void>): Promise<void> {
     const pending = this.snapshot.pendingSend;
     if (
       pending?.ownerKey !== ownerKey ||
       resolvePendingVoiceSend(this.snapshot.state.phase, pending.committed) !== "fire"
     ) {
-      return false;
+      return;
     }
+    const id = this.backgroundSend;
+    this.backgroundSend = null;
     this.setPendingSend(null);
-    return true;
+    try {
+      await send();
+    } finally {
+      if (id !== null) getNativeVoice().setVoiceSendActive(id, false);
+    }
   }
 
   cancelPendingSend(ownerKey: string): void {
@@ -426,11 +437,16 @@ class GlobalVoiceSession {
   }
 
   private publish(next: VoiceInputSnapshot): void {
+    if (next.pendingSend === null && this.backgroundSend !== null) {
+      getNativeVoice().setVoiceSendActive(this.backgroundSend, false);
+      this.backgroundSend = null;
+    }
     this.snapshot = next;
     for (const listener of this.listeners) listener();
   }
 
   dispose(): void {
+    this.setPendingSend(null);
     if (this.silenceTimer !== null) clearTimeout(this.silenceTimer);
     this.silenceTimer = null;
     this.unsubscribeRoute?.();
