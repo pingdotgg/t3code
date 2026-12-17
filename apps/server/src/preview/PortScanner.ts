@@ -763,6 +763,15 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
               Effect.map((result) => parseProcessTable(result.stdout)),
               Effect.orElseSucceed(() => new Map<number, ProcessTableRow>()),
             );
+      // Without its starter, a recovered MCP mark cannot tell the CLI's own server from one that
+      // server launched. Left unread, as `ps` alone would have it, until a scan finds the starter.
+      for (const pid of kept.keys()) {
+        const row = rows.get(pid);
+        if (row?.threadId && row.mcpServer && row.group === pid && !starters.has(row.parent)) {
+          rows.delete(pid);
+          requestedAgentScan += 1;
+        }
+      }
       const starterLeaderParents = yield* readParents([
         ...new Set([...starters.values()].flatMap((row) => (row.pgid === row.pid ? [] : row.pgid))),
       ]);

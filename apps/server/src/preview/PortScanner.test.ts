@@ -1165,8 +1165,8 @@ effectIt.effect(
       },
       // Ruby erases the environment when the title is longer than the arguments, as Puma's is.
       "4244": { row: "4244 1 4298 puma 8.0.2 (tcp://localhost:43130) [app]", kept: kept() },
-      "4301": { row: `4301 ${process.pid} 4301`, kept: "" },
     };
+    const agentCli = { row: `4301 ${process.pid} 4301`, kept: "" };
     const layer = layerScanner.pipe(
       Layer.provide(
         Layer.mergeAll(
@@ -1205,10 +1205,14 @@ effectIt.effect(
       const scanner = yield* PortScanner.PortDiscovery;
       scanner.trackAgent();
       yield* scanner.retain;
-      const servers = yield* scanner.scan();
-      expect(servers.filter((server) => server.agent !== null)).toMatchObject([
-        { pid: 4242, port, agent: { threadId: "thread-a" } },
-      ]);
+      const owned = scanner
+        .scan()
+        .pipe(Effect.map((servers) => servers.filter((server) => server.agent !== null)));
+      const expected = [{ pid: 4242, port, agent: { threadId: "thread-a" } }];
+      // The lookup of 4243's starter fails, so nothing yet says the agent CLI started it.
+      expect.soft(yield* owned, "starter lookup failed").toMatchObject(expected);
+      processes["4301"] = agentCli;
+      expect(yield* owned).toMatchObject(expected);
     }).pipe(
       Effect.provideService(DarwinProcessArguments.NativeBinding, binding),
       Effect.scoped,
