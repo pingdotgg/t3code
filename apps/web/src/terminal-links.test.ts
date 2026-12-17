@@ -374,6 +374,43 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks("-:1: teh ==> the")).toEqual([]);
   });
 
+  it.each([
+    ["troff:ls.1:3: warning: macro 'foo' not defined", "ls.1:3"],
+    ["troff: ls.1:4: warning: can't find font 'Q'", "ls.1:4"],
+    ["tbl:table.ms:4: error: premature end of file", "table.ms:4"],
+    ["mandoc: ls.1:3:2: ERROR: skipping unknown macro: .foo bar", "ls.1:3:2"],
+  ])("opens the document of the roff diagnostic %j at its line", (line, text) => {
+    const start = line.indexOf(text);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + text.length },
+    ]);
+  });
+
+  it("links nothing for a troff warning on standard input", () => {
+    expect(
+      extractTerminalLinks("troff:<standard input>:3: warning: macro 'foo' not defined"),
+    ).toEqual([]);
+  });
+
+  it.each([
+    [
+      "Warning 26 in doc.tex line 3: You ought to remove spaces in front of punctuation.",
+      "doc.tex",
+    ],
+    ["Error 26 in doc.tex line 3: You ought to remove spaces in front of punctuation.", "doc.tex"],
+    ["Message 46 in doc.tex line 3: Use \\( ... \\) instead of $ ... $.", "doc.tex"],
+  ])("opens the LaTeX file of the ChkTeX message %j at its line", (line, path) => {
+    const row = /line (\d+)/u.exec(line)?.[1];
+    expect(extractTerminalLinks(line)).toEqual([
+      {
+        kind: "path",
+        text: `${path}:${row}`,
+        start: line.indexOf(path),
+        end: line.indexOf(path) + path.length,
+      },
+    ]);
+  });
+
   it("leaves a bare name before other text after a line number unlinked", () => {
     expect(extractTerminalLinks("notes.md:3: parser error in the plan")).toEqual([]);
   });

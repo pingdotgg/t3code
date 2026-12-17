@@ -442,6 +442,9 @@ describe("DocumentText", () => {
         `<eq:sSup><eq:e>${base}</eq:e><eq:sup>${exponent}</eq:sup></eq:sSup>`;
       const half = fraction(mathRun("1"), mathRun("2"));
       const compound = fraction(mathRun("a+b"), mathRun("2c"));
+      const odtSalesTable =
+        "<table:table><table:table-row><table:table-cell><text:p>Item</text:p></table:table-cell><table:table-cell><text:p>Q1</text:p></table:table-cell><table:table-cell><text:p>Q2</text:p></table:table-cell></table:table-row>" +
+        "<table:table-row><table:table-cell><text:p>Revenue</text:p></table:table-cell><table:table-cell><text:p>100</text:p></table:table-cell><table:table-cell><text:p>200</text:p></table:table-cell></table:table-row></table:table>";
       const cases: ReadonlyArray<{
         readonly ext: string;
         readonly parts: Readonly<Record<string, string>>;
@@ -452,7 +455,7 @@ describe("DocumentText", () => {
           ext: "docx",
           parts: {
             "word/document.xml":
-              '<w:document xmlns:w="urn:w" xmlns:wps="urn:wps" xmlns:eq="http://schemas.openxmlformats.org/officeDocument/2006/math"><w:body>' +
+              '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wps="urn:wps" xmlns:eq="http://schemas.openxmlformats.org/officeDocument/2006/math"><w:body>' +
               '<w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>Report &amp; totals</w:t></w:r></w:p>' +
               "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>North</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>12</w:t></w:r></w:p><w:p><w:r><w:t>34</w:t></w:r></w:p></w:tc></w:tr></w:tbl>" +
               "<w:p><w:r><w:t>Fee </w:t></w:r><w:del><w:r><w:delText>$500</w:delText></w:r></w:del><w:ins><w:r><w:t>$700</w:t></w:r></w:ins></w:p>" +
@@ -482,6 +485,8 @@ describe("DocumentText", () => {
               `<w:p><eq:oMath xmlns:eq="urn:other">${half}</eq:oMath></w:p>` +
               `<w:p><eq:oMath>${mathRun("2")}<eq:rad><eq:radPr><eq:degHide/></eq:radPr><eq:deg>${mathRun("3")}</eq:deg><eq:e>${half}</eq:e></eq:rad></eq:oMath></w:p>` +
               `<w:p><eq:oMath>${power(mathRun("10"), mathRun("3"))}${mathRun(" vs 103")}</eq:oMath></w:p>` +
+              '<w:p><w:r><w:t>log</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="subscript"/></w:rPr><w:t>2</w:t></w:r>' +
+              '<w:r><w:t>16 = 4; 10</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>-3</w:t></w:r></w:p>' +
               "</w:body></w:document>",
             "word/media/black.bmp": "\0".repeat(64 * 1024),
             "word/embeddings/unused.bin": "\0".repeat(33 * 1024 * 1024),
@@ -495,6 +500,7 @@ describe("DocumentText", () => {
             "Yield 1/2; scale by (a+b)/(2c)\nAdd 2 1/2 cups\n(1/2)/3; stack (n, k)\n1/x y vs 1/xy\n12",
             "2 sqrt(1/2)",
             "10^3 vs 103",
+            "log₂16 = 4; 10⁻³",
           ],
           absent: [
             "$500",
@@ -562,7 +568,7 @@ describe("DocumentText", () => {
           ext: "odt",
           parts: {
             "content.xml":
-              '<office:document-content xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">' +
+              '<office:document-content xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0">' +
               '<office:automatic-styles><style:style style:name="Raised" style:family="text"><style:text-properties style:text-position="super 58%"/></style:style>' +
               '<style:style style:name="Shift" style:family="text"><style:text-properties style:text-position="33% 80%"/></style:style>' +
               '<style:style style:name="Hidden" style:family="text"><style:text-properties text:display="none" style:text-position="super"/></style:style></office:automatic-styles>' +
@@ -571,11 +577,13 @@ describe("DocumentText", () => {
               '<text:p>Fee <office:annotation><text:p>Reviewer note</text:p></office:annotation>$700<text:note text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body><text:p>Includes freight.</text:p></text:note-body></text:note></text:p>' +
               '<text:p>10<text:span text:style-name="Raised">3</text:span><text:span text:style-name="Hidden">4</text:span> L vs 103 L and 10<text:span text:style-name="Shift">−12</text:span> L, ' +
               '10<text:span text:style-name="Raised"><text:a>2</text:a></text:span> m and 10<text:span text:style-name="Raised">−</text:span><text:span text:style-name="Raised">6</text:span> m</text:p>' +
+              `<text:p>Before <draw:frame text:anchor-type="as-char"><draw:text-box><text:p>Sales</text:p>${odtSalesTable}<text:p>Net sales.</text:p></draw:text-box></draw:frame> after.</text:p>` +
               "</office:text></office:body></office:document-content>",
           },
           expected: [
             "Fee $700[1: Includes freight.]",
             "10³ L vs 103 L and 10⁻¹² L, 10² m and 10⁻⁶ m",
+            "Before Sales\nItem\tQ1\tQ2\nRevenue\t100\t200\nNet sales. after.",
           ],
           absent: ["$500", "Reviewer note"],
         },
@@ -683,8 +691,12 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v2.txt", "Yield 12");
             NodeFS.writeFileSync(path + "-v3.txt", "23 1/2");
             NodeFS.writeFileSync(path + "-v4.txt", "103 vs 103");
+            NodeFS.writeFileSync(path + "-v5.txt", "log216 = 4; 10-3");
           }
-          if (item.ext === "odt") NodeFS.writeFileSync(path + ".txt", "103 L vs 103 L");
+          if (item.ext === "odt") {
+            NodeFS.writeFileSync(path + ".txt", "103 L vs 103 L");
+            NodeFS.writeFileSync(path + "-v2.txt", "Revenue100200");
+          }
           if (item.ext === "odp") NodeFS.writeFileSync(path + ".txt", "<slide-name> / 1");
           if (item.ext === "xlsx" || item.ext === "ods")
             NodeFS.writeFileSync(path + ".txt", "Stale text");
@@ -704,9 +716,9 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v4.txt", "Side: 1253.");
           }
           const sidecar =
-            item.ext === "epub" || item.ext === "docx"
+            item.ext === "epub"
               ? path + "-v5.txt"
-              : item.ext === "pptx"
+              : item.ext === "pptx" || item.ext === "docx"
                 ? path + "-v6.txt"
                 : extractedTextPath(path);
           expect(yield* documents.ensure(path)).toBe(sidecar);

@@ -519,10 +519,11 @@ function ghosttyMouseButton(button: number): number | null {
       return 3;
     case 2:
       return 2;
+    // X11 reserves buttons 4–7 for scrolling; browser Back/Forward are 8 and 9.
     case 3:
-      return 4;
+      return 8;
     case 4:
-      return 5;
+      return 9;
     default:
       return null;
   }
@@ -623,7 +624,11 @@ export class GhosttyTerminalSurface {
   private snapshot: GhosttySnapshot | null = null;
   // Scrollback search reads the entire terminal. Selection and scrolling do
   // not change screen coordinates, but output and reflow do.
-  private findCache: { query: string; matches: readonly TerminalFindMatch[] } | null = null;
+  private findCache: {
+    query: string;
+    matches: readonly TerminalFindMatch[];
+    source: { text: string; start: { x: number; y: number } } | null;
+  } | null = null;
   private frame = 0;
   private synchronizedRenderTimer: number | null = null;
   private cursorTimer: number | null = null;
@@ -662,6 +667,7 @@ export class GhosttyTerminalSurface {
     clickCount: number;
   } | null = null;
   private hoveredLink: TerminalLinkWithRange | null = null;
+  private explicitHoverRange: TerminalLinkWithRange | null = null;
   private hoverPointer: { x: number; y: number } | null = null;
   private linkHoverCandidate: TerminalLinkWithRange | null = null;
   private linkHoverTimer: number | null = null;
@@ -1165,27 +1171,35 @@ export class GhosttyTerminalSurface {
   /** Matches in the scrollback and screen, top to bottom. A match does not span a soft wrap. */
   findMatches(query: string): readonly TerminalFindMatch[] {
     if (this.findCache?.query === query) return this.findCache.matches;
+    let source = this.findCache?.source;
     this.findCache = null;
     if (query.length === 0) return [];
-    const previous = this.core.selectionRange();
-    const all = this.core.selectAll();
-    const text = all ? this.core.selectionText({ unwrap: false }) : "";
-    if (previous) {
-      this.core.setSelection({ ...previous.start, tag: 2 }, { ...previous.end, tag: 2 });
-    } else {
-      this.core.clearSelection();
+    if (!source) {
+      const previous = this.core.selectionRange();
+      const all = this.core.selectAll();
+      const text = all ? this.core.selectionText({ unwrap: false }) : "";
+      if (previous) {
+        this.core.setSelection({ ...previous.start, tag: 2 }, { ...previous.end, tag: 2 });
+      } else {
+        this.core.clearSelection();
+      }
+      if (!all) return [];
+      source = { text, start: all.start };
     }
-    if (!all) return [];
+    const { text, start } = source;
     const matches: TerminalFindMatch[] = [];
     text.split(/\r?\n/).forEach((line, offset) => {
       // Ghostty's select-all starts after the first row's leading blanks; reveal reads the whole row.
-      const row = offset === 0 ? " ".repeat(all.start.x) + line : line;
+      const row = offset === 0 ? " ".repeat(start.x) + line : line;
       const count = countThreadSearchOccurrences(row, query);
       for (let index = 0; index < count; index += 1) {
-        matches.push({ row: all.start.y + offset, index });
+        matches.push({ row: start.y + offset, index });
       }
     });
-    this.findCache = { query, matches };
+    // Bound retained scrollback while typing; reflow and output already invalidate the cache.
+    // An empty read can be a formatter allocation failure, so retry it on the next query.
+    const keep = text.length > 0 && text.length <= 1_048_576;
+    this.findCache = { query, matches, source: keep ? source : null };
     return matches;
   }
 
@@ -1826,7 +1840,7 @@ export class GhosttyTerminalSurface {
 
   private refreshHoveredLink(): void {
     const pointer = this.hoverPointer;
-    const link = pointer ? this.findLinkAt(pointer.x, pointer.y) : null;
+    const link = pointer ? this.findLinkAt(pointer.x, pointer.y, true) : null;
     this.updateLinkHover(link);
     this.setHoveredLink(link && this.activatableLink(link));
   }
@@ -2332,6 +2346,7 @@ export class GhosttyTerminalSurface {
         ? this.snapshot.cursorY
         : null;
     if (this.scrollbarDirty) {
+      this.explicitHoverRange = null;
       this.scrollbarDirty = false;
       this.updateScrollbar();
     }
@@ -2466,7 +2481,11 @@ export class GhosttyTerminalSurface {
     return allowValidation && this.options.validateLink ? link : this.activatableLink(link);
   }
 
-  private findLinkAt(clientX: number, clientY: number): TerminalLinkWithRange | null {
+  private findLinkAt(
+    clientX: number,
+    clientY: number,
+    hover = false,
+  ): TerminalLinkWithRange | null {
     if (!this.snapshot) return null;
     const cell = terminalGridCellAt({
       bounds: this.canvas.getBoundingClientRect(),
@@ -2481,6 +2500,17 @@ export class GhosttyTerminalSurface {
     if (!cell) return null;
     const explicitHyperlink = this.core.hyperlinkAt(cell.x, cell.y);
     if (explicitHyperlink) {
+      // Wheel, resize and output dirty the viewport until its next paint.
+      // Clicks and activation checks always read the full range.
+      const cacheable = hover && !this.scrollbarDirty;
+      const cached = cacheable ? this.explicitHoverRange : null;
+      if (cached?.text === explicitHyperlink) {
+        const { start, end } = cached.range;
+        const index = cell.y * this.cols + cell.x;
+        if (start.y * this.cols + start.x <= index && index <= end.y * this.cols + end.x) {
+          return cached;
+        }
+      }
       const start = { ...cell };
       const end = { ...cell };
       while (true) {
@@ -2505,10 +2535,9 @@ export class GhosttyTerminalSurface {
         end.x = next.x;
         end.y = next.y;
       }
-      return {
-        text: explicitHyperlink,
-        range: { start, end },
-      };
+      const link = { text: explicitHyperlink, range: { start, end } };
+      if (cacheable) this.explicitHoverRange = link;
+      return link;
     }
     return terminalLinkAtPositionWithRange(
       this.snapshot.rowData,
@@ -2564,8 +2593,8 @@ export class GhosttyTerminalSurface {
     if ((buttons & 1) !== 0) return 1;
     if ((buttons & 4) !== 0) return 3;
     if ((buttons & 2) !== 0) return 2;
-    if ((buttons & 8) !== 0) return 4;
-    if ((buttons & 16) !== 0) return 5;
+    if ((buttons & 8) !== 0) return 8;
+    if ((buttons & 16) !== 0) return 9;
     return null;
   }
 }
