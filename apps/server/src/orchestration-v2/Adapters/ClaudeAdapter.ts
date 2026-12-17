@@ -243,6 +243,7 @@ import {
   type ClaudeModelCatalog,
   getClaudeCatalogModelCapabilities,
   resolveClaudeModelSlug,
+  resolveClaudeApiModelSlug,
   resolveClaudeReportedModelSlug,
   scopeClaudeModelCatalog,
 } from "../../provider/ClaudeModelCatalog.ts";
@@ -13175,19 +13176,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               message.scope !== "local" &&
               input.replayed !== true
             ) {
-              const wireId = (id: string) => id.trim().replace(/\[1m\]$/i, "");
-              const slug = (id: string) => resolveClaudeReportedModelSlug(modelCatalog, wireId(id));
+              const routedCatalog = yield* routedCatalogFor(liveQuery);
+              const slug = (id: string) => resolveClaudeApiModelSlug(routedCatalog, id);
               const from = slug(message.original_model);
               const to = slug(message.fallback_model);
               const selection = context.input.modelSelection;
-              const routedCatalog =
-                from && to && from !== to ? yield* routedCatalogFor(liveQuery) : undefined;
-              // A routed family alias such as `opus` can point at a model other than its catalog owner.
-              const liveModel =
-                routedCatalog?.models.find(
-                  (entry) => entry.apiModel === wireId(liveQuery.selection.apiModelId),
-                )?.model.slug ?? slug(liveQuery.selection.apiModelId);
-              if (routedCatalog && from === liveModel) {
+              if (from && to && from !== to && from === slug(liveQuery.selection.apiModelId)) {
                 // The CLI switched but kept its effort and settings: the next turn applies the thread's.
                 liveQuery.selection = {
                   ...compileClaudeModelSelection({ ...selection, model: to }, routedCatalog),

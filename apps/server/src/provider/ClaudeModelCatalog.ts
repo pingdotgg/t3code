@@ -324,6 +324,15 @@ export function resolveClaudeReportedModelSlug(
   );
 }
 
+/** A routed catalog sends a family alias such as `opus` for whichever model the backend maps it to. */
+export function resolveClaudeApiModelSlug(catalog: ClaudeModelCatalog, apiModelId: string): string {
+  const wireModel = stripClaudeContextWindowSuffix(apiModelId.trim());
+  return (
+    catalog.models.find((entry) => entry.apiModel === wireModel)?.model.slug ??
+    resolveClaudeReportedModelSlug(catalog, wireModel)
+  );
+}
+
 export function getClaudeCatalogModelCapabilities(
   catalog: ClaudeModelCatalog,
   slugOrAlias: string | null | undefined,
