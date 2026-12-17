@@ -22,6 +22,10 @@ jobs:
     if: >-
       github.event.pull_request.head.repo.full_name == github.repository &&
       contains(github.event.pull_request.labels.*.name, 'relay:preview')
+    permissions:
+      contents: read
+      pull-requests: read
+      id-token: write
     runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 20
     environment:
@@ -70,6 +74,14 @@ jobs:
           run-install: |
             args:
               - --filter=t3code-relay...
+
+      # Secrets in Alchemy state are sealed with infra/state-key's KMS key; this
+      # environment's role may only open its own stages.
+      - name: Configure AWS credentials for Alchemy state
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.ALCHEMY_STATE_ROLE_ARN }}
+          aws-region: us-west-2
 
       - name: Deploy preview stage
         run: vp run --filter t3code-relay deploy --stage "$STAGE" --yes --no-input
