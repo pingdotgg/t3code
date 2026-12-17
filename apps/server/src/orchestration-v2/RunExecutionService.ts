@@ -49,6 +49,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import { ThreadViewers } from "./ThreadViewers.ts";
 import { makeTurnUsageCheckpoints } from "./turnUsageCheckpoints.ts";
+import { shouldPrepareBackgroundCompaction } from "./BackgroundCompaction.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -1432,6 +1433,8 @@ export const layer: Layer.Layer<
         const childSnapshotPendingWork = new Set<ProviderThreadId>();
         let rootTurnOwnershipChecked = false;
         const usage = makeTurnUsageCheckpoints();
+        // The turn and threshold whose background compaction trigger was last stored at once.
+        let compactionTrigger: string | undefined;
         const assistantStreaming = makeAssistantStreamingFilter(responseStreamingMode);
         // Set when ingestion ends or finalization settles the run's open items, which a later
         // streaming snapshot must not reopen.
@@ -2177,12 +2180,28 @@ export const layer: Layer.Layer<
             yield* Ref.set(latestRootProviderTurn, event.providerTurn);
             // BackgroundCompactionService starts from committed running-turn usage. A held
             // threshold crossing could otherwise go unseen until the turn has ended.
-            const immediate =
-              viewers.isViewed(input.run.threadId) ||
-              (input.session.prepareCompaction !== undefined &&
-                event.providerTurn.status === "running" &&
-                event.providerTurn.tokenUsage !== undefined &&
-                (yield* backgroundCompactionEnabled));
+            const tokenUsage = event.providerTurn.tokenUsage;
+            let crossesCompactionTrigger = false;
+            if (
+              input.session.prepareCompaction !== undefined &&
+              event.providerTurn.status === "running" &&
+              tokenUsage !== undefined &&
+              (yield* backgroundCompactionEnabled)
+            ) {
+              const nativeThreadId = (yield* Ref.get(latestProviderThread)).nativeThreadRef
+                ?.nativeId;
+              const threshold =
+                tokenUsage.autoCompactThreshold ??
+                (nativeThreadId == null
+                  ? undefined
+                  : yield* input.session.compactionThreshold?.(nativeThreadId) ?? Effect.undefined);
+              const trigger = shouldPrepareBackgroundCompaction(tokenUsage, threshold)
+                ? `${event.providerTurn.id}:${threshold}`
+                : undefined;
+              crossesCompactionTrigger = trigger !== undefined && trigger !== compactionTrigger;
+              compactionTrigger = trigger;
+            }
+            const immediate = viewers.isViewed(input.run.threadId) || crossesCompactionTrigger;
             const { flush, hold } = usage.offer(event, now, immediate);
             if (flush) yield* flushUsage(flush);
             if (hold) return yield* scheduleIdleFlush;
