@@ -15,6 +15,7 @@ import * as Fiber from "effect/Fiber";
 import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 import * as EffectAcpErrors from "effect-acp/errors";
+import type * as EffectAcpSchema from "effect-acp/compat";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
@@ -188,6 +189,15 @@ export function makeAntigravityAcpAdapterFlavor(
       // Served reads are reported from the read handler, so they take turns with agent updates.
       const updates = yield* Semaphore.make(1);
       let deliverUpdate: AcpUpdateHandler | undefined;
+      const deliverLeaks = (released: () => ReadonlyArray<EffectAcpSchema.SessionNotification>) =>
+        Effect.suspend(() => {
+          const deliver = deliverUpdate;
+          return deliver === undefined
+            ? Effect.void
+            : updates
+                .withPermit(Effect.forEach(released(), deliver, { discard: true }))
+                .pipe(Effect.ignore);
+        });
       const runtime = yield* options
         .withProcess(
           Scope.close(scope, Exit.void),
@@ -199,14 +209,7 @@ export function makeAntigravityAcpAdapterFlavor(
             eagerMcpServers: ["t3-code"],
             // agy exiting ends every session, so their held text and open spans go out first.
             onTermination: (error) =>
-              Effect.suspend(() => {
-                const deliver = deliverUpdate;
-                return deliver === undefined
-                  ? Effect.void
-                  : updates
-                      .withPermit(Effect.forEach(leaks.flushAll(), deliver, { discard: true }))
-                      .pipe(Effect.ignore);
-              }).pipe(Effect.andThen(input.onTermination(error))),
+              deliverLeaks(leaks.flushAll).pipe(Effect.andThen(input.onTermination(error))),
           }),
         )
         .pipe(Effect.provideService(Scope.Scope, scope));
@@ -223,13 +226,10 @@ export function makeAntigravityAcpAdapterFlavor(
       // A reply that ends without a closing update still releases its held text or open span.
       const releaseLeaks = Effect.suspend(() => {
         promptsInFlight -= 1;
-        const deliver = deliverUpdate;
-        if (promptsInFlight > 0 || rootSessionId === undefined || deliver === undefined) {
-          return Effect.void;
-        }
-        return updates
-          .withPermit(Effect.forEach(leaks.flush(rootSessionId), deliver, { discard: true }))
-          .pipe(Effect.ignore);
+        const root = rootSessionId;
+        return promptsInFlight > 0 || root === undefined
+          ? Effect.void
+          : deliverLeaks(() => leaks.flush(root));
       });
       const adoptRoot = (started: { readonly sessionId: string }) =>
         Effect.sync(() => {
@@ -371,7 +371,14 @@ export function makeAntigravityAcpAdapterFlavor(
           Effect.suspend(() => {
             promptsInFlight += 1;
             return flavored.prompt(payload, promptOptions);
-          }).pipe(Effect.ensuring(releaseLeaks)),
+          }).pipe(
+            // The transport fails the prompt before it reports termination, so a dead agy
+            // releases every session here, before the core finalizes the turn.
+            Effect.tapError((error) =>
+              error._tag === "AcpRequestError" ? Effect.void : deliverLeaks(leaks.flushAll),
+            ),
+            Effect.ensuring(releaseLeaks),
+          ),
         // Session rollback and resume adopt a new root session on the same runtime.
         newSession: (...args) => flavored.newSession(...args).pipe(Effect.tap(adoptRoot)),
         loadSession: (...args) => flavored.loadSession(...args).pipe(Effect.tap(adoptRoot)),
