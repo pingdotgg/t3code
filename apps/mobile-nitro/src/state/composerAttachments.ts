@@ -577,16 +577,21 @@ function pickerOptions(selectionLimit: number, maxVideoBytes = 0) {
 
 const ATTACHMENT_LIMIT_MESSAGE = msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} attachments per message.`;
 
-export async function addVoiceRecording(input: {
-  readonly key: string;
-  readonly environmentId: EnvironmentId;
-  readonly pcm: ArrayBuffer;
-  readonly signal: AbortSignal;
-  readonly maxBytes: number;
-  readonly existingCount: number;
-}): Promise<void> {
-  if (input.signal.aborted) return;
-  const pcm = new Uint8Array(input.pcm);
+export const addVoiceRecording = trackImport(importVoiceRecording);
+
+async function importVoiceRecording(
+  input: {
+    readonly key: string;
+    readonly environmentId: EnvironmentId;
+    readonly pcm: Promise<ArrayBuffer>;
+    readonly signal: AbortSignal;
+    readonly maxBytes: number;
+    readonly existingCount: number;
+  },
+  current: CurrentImport,
+): Promise<void | "cancelled"> {
+  const pcm = new Uint8Array(await input.pcm);
+  if (input.signal.aborted || !current()) return "cancelled";
   if (!pcm.length || pcm.length % 2) {
     throw new VoiceTranscriptionError({
       code: "transcription-failed",
@@ -605,19 +610,22 @@ export async function addVoiceRecording(input: {
   const id = randomUUID();
   const path = `composer-attachments/${id}-${name}`;
   await t3Platform().writeCacheFileBytes(path, wav.buffer);
-  const existing = readDraftAttachments(input.key);
+  const target = current();
+  if (!target || input.signal.aborted) {
+    await t3Platform().removeCacheFiles(path);
+    return "cancelled";
+  }
   if (
-    input.signal.aborted ||
-    existing.length + input.existingCount >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS
+    readDraftAttachments(target.key).length + input.existingCount >=
+    PROVIDER_SEND_TURN_MAX_ATTACHMENTS
   ) {
     await t3Platform().removeCacheFiles(path);
-    if (input.signal.aborted) return;
     throw new VoiceTranscriptionError({
       code: "transcription-failed",
       message: mNow(ATTACHMENT_LIMIT_MESSAGE),
     });
   }
-  appendDraftAttachments(input.key, input.environmentId, [
+  appendDraftAttachments(target.key, target.environmentId ?? input.environmentId, [
     {
       id,
       kind: "file",

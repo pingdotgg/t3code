@@ -11,6 +11,7 @@ import { expect, it, vi } from "vite-plus/test";
 
 import {
   addPastedTextAttachment,
+  addVoiceRecording,
   clearDraftAttachments,
   draftImportsPending,
   moveDraftAttachments,
@@ -31,15 +32,18 @@ const { registry, phaseAtoms, configAtoms, runAttachmentUploadCycle, uploadCache
   }),
 );
 
+let nextId = 0;
+const writeCacheFileBytes = vi.fn(async () => {});
 vi.mock("app-t3uikit", () => ({ T3UIKit: vi.fn() }));
 vi.mock("./preferences.ts", () => ({
   readPreferences: () => ({ resizeImageAttachments: true }),
 }));
 vi.mock("../platform/native.ts", () => ({
-  randomUUID: () => "id",
+  randomUUID: () => String(++nextId),
   t3Platform: () => ({
     readCacheFile: async () => undefined,
     writeCacheFile: async () => {},
+    writeCacheFileBytes,
     uploadCacheFile,
     cancelUpload: () => {},
     removeCacheFiles: async () => {},
@@ -130,7 +134,7 @@ it("uploads a picked attachment once, after its environment has reconnected", ()
   expect(runAttachmentUploadCycle).toHaveBeenCalledTimes(1);
 });
 
-it("sends a folded paste as pasted text, and a picked file without a source", async () => {
+it("keeps pastes and recordings with a moved draft and preserves attachment sources", async () => {
   const config = {
     environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
   };
@@ -182,6 +186,20 @@ it("sends a folded paste as pasted text, and a picked file without a source", as
     expect.objectContaining({ type: "file", source: { _tag: "pasted-text" } }),
     expect.not.objectContaining({ source: expect.anything() }),
   ]);
+
+  writeCacheFileBytes.mockImplementationOnce(async () => {
+    moveComposerDraft(key, from, target);
+    moveDraftAttachments(key, from, source.environmentId);
+  });
+  await addVoiceRecording({
+    key,
+    environmentId,
+    pcm: Promise.resolve(new ArrayBuffer(4)),
+    signal: new AbortController().signal,
+    maxBytes: 1_000_000,
+    existingCount: 0,
+  });
+  expect(readComposerDraft(from).newChatPicks?.attachments.at(-1)?.mimeType).toBe("audio/wav");
 
   // Reopening the same queued edit reuses its key while the canceled paste is still writing.
   const canceled = addPastedTextAttachment({ key: "queued-edit", environmentId, text: "old" });
