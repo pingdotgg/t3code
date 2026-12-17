@@ -7,6 +7,7 @@ import type {
   ProjectId,
   PullRequestActor,
   PullRequestListEntry,
+  PullRequestMessageMergeMethod,
   PullRequestReviewPosition,
   PullRequestSummary,
   SourceControlProviderKind,
@@ -129,6 +130,14 @@ export type DetailRoutes = AddProjectRoutes & {
           };
         }
     );
+  /** The commit message a squash or merge commit writes, prefilled from the host. */
+  PullRequestMergeMessage: DetailRoutes["PullRequest"] & {
+    /** One button each: a PR that can merge now may also wait for its checks instead. */
+    readonly actions: ReadonlyArray<"merge" | "enable-auto-merge">;
+    readonly mergeMethod: PullRequestMessageMergeMethod;
+    /** The head the merge controls showed; a message read for another head is not sent. */
+    readonly shownHeadSha?: string;
+  };
   PullRequestLabels: DetailRoutes["PullRequest"];
   PullRequestReviewers: DetailRoutes["PullRequest"];
   /** A shell of the thread's workspace; without `terminalId`, its running one or the default. */

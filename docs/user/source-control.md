@@ -55,6 +55,7 @@ A turn's diff shows only that turn's own edits, commits, and conflict fixes—ex
 - **Mobile**: Open **Pull requests** across environments (cached lists, details, guides, and diffs stay readable offline). Tap **Work on PR** to start a worktree thread on the PR's branch.
 - **Quick actions & options**:
   - Enable **Remove agent credits when merging** in **Settings → Source control & issues** to strip recognized agent co-author/generated-by trailers on GitHub merge/squash commits (keeps human co-authors).
+  - On GitHub and GitLab, choose **Edit commit message…** in a PR's **⋯** menu on web and desktop, or in the merge button's menu on mobile, to change the title and extended description of a squash or merge commit before merging or enabling auto-merge. The editor starts from the host's message, with agent credits removed if that setting is on. It is not offered for rebase merges, stack merges, or PRs already in a merge queue. If the base branch merges through a GitHub merge queue, the editor says so instead of loading a message, because the queue writes its own.
   - Hold `Shift` in the GitHub PR list (web/desktop) to drag-close multiple PRs (`Esc` cancels).
   - GitHub, GitLab, and Azure DevOps support auto-merge; GitHub also supports approving fork workflows and opening revert PRs.
   - Azure DevOps comments must be edited on the host site; Bitbucket cannot reopen declined PRs.
@@ -77,7 +78,7 @@ Threads can link multiple PRs (even across repos on the same host). Creating a P
 For a custom review URL, give the agent the full URL, repository path, and numeric review ID.
 Without a supported hosting integration, the link is saved but its status cannot be tracked.
 
-- **Agent PR tools**: Agents can read, open, update, comment on, and merge PRs in the thread's repo using your configured sign-in (refusing merges if the head moved since last read).
+- **Agent PR tools**: Agents can read, open, update, comment on, and merge PRs (with a custom squash or merge commit message, if asked) in the thread's repo using your configured sign-in (refusing merges if the head moved since last read).
 - **Watch / babysit a PR**: Ask an agent to watch or babysit a PR (or toggle it in **Linked items** / click the eye icon in thread details). The server polls every 2 minutes and wakes the agent on failed checks, passed required checks, new comments/reviews from others, conflicts, merge-queue drops, or merge/close.
   - Watched threads stay in the **Working** section while checks run (or until merge/close if the agent is waiting to act) and never auto-settle.
   - Watching stops automatically on merge/close, Stop, settle/archive, 10 comment-only wakes in a row, or 8 consecutive read failures. Subagents cannot watch PRs—the parent thread watches instead.

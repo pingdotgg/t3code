@@ -1816,15 +1816,20 @@ export function createPullRequestEnvironmentAtoms<R, E>(
   ) {
     const { resolveMergeMethod, ...actionInput } = input;
     let preparedInput = actionInput;
-    if (actionInput.action === "merge" && resolveMergeMethod !== undefined) {
+    const { action } = actionInput;
+    if (
+      (action === "merge" && resolveMergeMethod !== undefined) ||
+      ((action === "merge" || action === "enable-auto-merge") &&
+        actionInput.commitMessage !== undefined)
+    ) {
       const { projectId, host, repository, number } = actionInput;
       const reference = { projectId, host, repository, number, allowStale: false };
       const detail = yield* routedRequest(WS_METHODS.pullRequestsDetail, reference);
       if (
         detail.state !== "open" ||
         detail.isDraft ||
-        !detail.capabilities.actions.includes("merge") ||
-        !detail.viewerPermissions.actions.includes("merge")
+        !detail.capabilities.actions.includes(action) ||
+        !detail.viewerPermissions.actions.includes(action)
       ) {
         return yield* new PullRequestOperationError({
           operation: "runAction",
@@ -1840,22 +1845,24 @@ export function createPullRequestEnvironmentAtoms<R, E>(
           });
         }
       }
-      const mergeMethod = yield* Effect.try({
-        try: () => resolveMergeMethod(detail),
-        catch: (cause) =>
-          new PullRequestOperationError({
-            operation: "runAction",
-            detail: cause instanceof Error ? cause.message : "Could not choose a merge method.",
-          }),
-      });
-      // Without a head the caller showed, pin to the one this read judged mergeable.
-      preparedInput = {
-        ...actionInput,
-        mergeMethod,
-        ...(actionInput.expectedHeadSha === undefined && detail.headSha !== undefined
-          ? { expectedHeadSha: detail.headSha }
-          : {}),
-      };
+      if (resolveMergeMethod !== undefined && action === "merge") {
+        const mergeMethod = yield* Effect.try({
+          try: () => resolveMergeMethod(detail),
+          catch: (cause) =>
+            new PullRequestOperationError({
+              operation: "runAction",
+              detail: cause instanceof Error ? cause.message : "Could not choose a merge method.",
+            }),
+        });
+        // Without a head the caller showed, pin to the one this read judged mergeable.
+        preparedInput = {
+          ...actionInput,
+          mergeMethod,
+          ...(actionInput.expectedHeadSha === undefined && detail.headSha !== undefined
+            ? { expectedHeadSha: detail.headSha }
+            : {}),
+        };
+      }
     }
     return yield* routedRequest(WS_METHODS.pullRequestsRunAction, {
       ...preparedInput,
@@ -2082,6 +2089,14 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       execute: (input) => routedRequest(WS_METHODS.pullRequestsChangeBreakdown, input),
       staleTimeMs: 60_000,
       refreshTrigger: refRefreshTrigger,
+    }),
+    // Kept only while an editor is open, so the next one never starts from an older head's message.
+    mergeMessage: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:pull-requests:merge-message",
+      tag: WS_METHODS.pullRequestsMergeMessage,
+      execute: (input) => routedRequest(WS_METHODS.pullRequestsMergeMessage, input),
+      staleTimeMs: 0,
+      idleTtlMs: 0,
     }),
     /**
      * One write in flight per change request: the host applies these in order, and a reader

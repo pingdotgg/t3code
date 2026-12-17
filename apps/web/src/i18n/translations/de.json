@@ -23778,5 +23778,14 @@
   "1d39176684bf17b3": "Die Skill-Anweisungen konnten nicht eingefügt werden. Wähle eine vollständige, lesbare lokale Skill-Datei.",
   "c626556267b04869": "Das Diktat wurde nicht gesendet. Sichere oder entferne die Schlüssel im ursprünglichen Entwurf und sende ihn erneut.",
   "215ec8bfe5df602c": "Die Skill-Anweisungen werden noch in diese Nachricht eingefügt.",
-  "3f03e263cdc77407": "Sende erneut, sobald sie im Entwurf erscheinen."
+  "3f03e263cdc77407": "Sende erneut, sobald sie im Entwurf erscheinen.",
+  "eaee84d879ad3123": "Commit-Nachricht bearbeiten…",
+  "2e463c1f880b8d56": "Commit-Nachricht",
+  "628db5ee2c9d1bcf": "Auto-Merge schreibt diese Nachricht, wenn die Checks bestehen.",
+  "31afeb65bfe3c1e7": "Der Merge schreibt diese Nachricht anstelle der Standardnachricht des Hosts.",
+  "ad53132a711e68f4": "Standardnachricht wird geladen…",
+  "eb5f7449624b4e5e": "Seit dem Öffnen dieser Seite sind neue Commits eingegangen. Aktualisiere, um sie zu prüfen.",
+  "2a40bf07ff456445": "Titel",
+  "f4af8a836f23d4ff": "Erweiterte Beschreibung",
+  "a88a09dc67e9f67c": "Aktualisiere diesen Server, um mit einer bearbeiteten Commit-Nachricht zu mergen."
 }

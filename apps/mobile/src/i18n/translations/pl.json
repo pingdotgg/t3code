@@ -15555,5 +15555,17 @@
   "1200e62a6d540c14": [["hop"], " · Nie sprawdzono"],
   "35191466396e93e0": ["+", ["percent"], "% teraz"],
   "eb1790e015a8b351": ["+", ["percent"], "% resetuje się za chwilę"],
-  "8e371011c030c973": ["+", ["percent"], "% za ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], "% za ", ["duration"]],
+  "dbbcf7a83420a072": "Automatyczne scalanie zapisze ten komunikat, gdy testy przejdą.",
+  "7a3e5ffca654808d": "Scalenie zapisze ten komunikat zamiast domyślnego komunikatu hosta.",
+  "adfaeb2835e59f90": "Od otwarcia tej strony pojawiły się nowe commity. Odśwież, aby je przejrzeć.",
+  "53cd2cfbc47f3754": "Wczytywanie domyślnego komunikatu…",
+  "fe61fc4ebc5c45c6": "Tytuł",
+  "5cb570b80eb2de14": "Rozszerzony opis",
+  "e2308f51e089a1a7": "Opcjonalnie",
+  "e4e3ee55c2f9a5f9": "Edytuj komunikat commita…",
+  "e90e33bd3672ccf6": "Tytuł commita",
+  "087be4f220cd9c0d": "Włączanie…",
+  "6918728f87efdcf5": "Scalanie…",
+  "a88a09dc67e9f67c": "Zaktualizuj ten serwer, aby scalić z edytowanym komunikatem commita."
 }

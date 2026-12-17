@@ -39,6 +39,7 @@ import { PullRequestReviewSheet } from "./features/pull-requests/PullRequestRevi
 import { PullRequestReviewersScreen } from "./features/pull-requests/PullRequestReviewersScreen";
 import { PullRequestLabelsScreen } from "./features/pull-requests/PullRequestLabelsScreen";
 import { PullRequestEditScreen } from "./features/pull-requests/PullRequestEditScreen";
+import { PullRequestMergeMessageScreen } from "./features/pull-requests/PullRequestMergeMessageScreen";
 import { PullRequestFilterSearchScreen } from "./features/pull-requests/PullRequestFilterSearchScreen";
 import { IssueAssigneesScreen } from "./features/issues/IssueAssigneesScreen";
 import { IssueEditScreen } from "./features/issues/IssueEditScreen";
@@ -659,6 +660,10 @@ const RootStackConfig = createWorkspaceStackNavigator({
     }),
     PullRequestEdit: createNativeStackScreen({
       screen: PullRequestEditScreen,
+      options: sheetRoute({ detent: 0.75, androidFit: true }),
+    }),
+    PullRequestMergeMessage: createNativeStackScreen({
+      screen: PullRequestMergeMessageScreen,
       options: sheetRoute({ detent: 0.75, androidFit: true }),
     }),
     Issue: createNativeStackScreen({

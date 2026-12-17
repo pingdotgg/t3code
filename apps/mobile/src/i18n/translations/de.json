@@ -14469,5 +14469,17 @@
   "1200e62a6d540c14": [["hop"], " · Nicht geprüft"],
   "35191466396e93e0": ["+", ["percent"], " % jetzt"],
   "eb1790e015a8b351": ["+", ["percent"], " % Wird gleich zurückgesetzt"],
-  "8e371011c030c973": ["+", ["percent"], " % in ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], " % in ", ["duration"]],
+  "dbbcf7a83420a072": "Auto-Merge schreibt diese Nachricht, wenn die Checks bestehen.",
+  "7a3e5ffca654808d": "Der Merge schreibt diese Nachricht anstelle der Standardnachricht des Hosts.",
+  "adfaeb2835e59f90": "Seit dem Öffnen dieser Seite sind neue Commits eingegangen. Aktualisiere, um sie zu prüfen.",
+  "53cd2cfbc47f3754": "Standardnachricht wird geladen…",
+  "fe61fc4ebc5c45c6": "Titel",
+  "5cb570b80eb2de14": "Erweiterte Beschreibung",
+  "e2308f51e089a1a7": "Optional",
+  "e4e3ee55c2f9a5f9": "Commit-Nachricht bearbeiten…",
+  "e90e33bd3672ccf6": "Commit-Titel",
+  "087be4f220cd9c0d": "Wird aktiviert…",
+  "6918728f87efdcf5": "Wird gemergt…",
+  "a88a09dc67e9f67c": "Aktualisiere diesen Server, um mit einer bearbeiteten Commit-Nachricht zu mergen."
 }

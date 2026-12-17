@@ -4466,6 +4466,8 @@ const layerWsRpc = (
             withPullRequestViewer(input, pullRequests.changeBreakdown(input)),
           [WS_METHODS.pullRequestsSetFilesViewed]: (input) =>
             withPullRequestViewer(input, pullRequests.setFilesViewed(input)),
+          [WS_METHODS.pullRequestsMergeMessage]: (input) =>
+            withPullRequestViewer(input, pullRequests.mergeMessage(input)),
           [WS_METHODS.pullRequestsRunAction]: (input) =>
             withPullRequestViewer(input, pullRequests.runAction(input)).pipe(
               Effect.tap(() =>

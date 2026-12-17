@@ -23403,5 +23403,14 @@
   "1d39176684bf17b3": "Couldn't insert skill instructions. Choose a complete, readable local skill file.",
   "c626556267b04869": "Dictation wasn’t sent. Secure or remove the keys in the original draft, then send again.",
   "215ec8bfe5df602c": "Still inserting skill instructions into this message.",
-  "3f03e263cdc77407": "Send again once they appear in the draft."
+  "3f03e263cdc77407": "Send again once they appear in the draft.",
+  "eaee84d879ad3123": "Edit commit message…",
+  "2e463c1f880b8d56": "Commit message",
+  "628db5ee2c9d1bcf": "Auto-merge writes this message when the checks pass.",
+  "31afeb65bfe3c1e7": "The merge writes this message in place of the host's default.",
+  "ad53132a711e68f4": "Loading the default message…",
+  "eb5f7449624b4e5e": "New commits arrived since you opened this page. Refresh to review them.",
+  "2a40bf07ff456445": "Title",
+  "f4af8a836f23d4ff": "Extended description",
+  "a88a09dc67e9f67c": "Update this server to merge with an edited commit message."
 }

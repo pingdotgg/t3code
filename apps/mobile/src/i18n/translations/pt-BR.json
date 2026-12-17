@@ -14416,5 +14416,17 @@
   "1200e62a6d540c14": [["hop"], " · Não verificado"],
   "35191466396e93e0": ["+", ["percent"], "% agora"],
   "eb1790e015a8b351": ["+", ["percent"], "% Renova em instantes"],
-  "8e371011c030c973": ["+", ["percent"], "% em ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], "% em ", ["duration"]],
+  "dbbcf7a83420a072": "O merge automático grava esta mensagem quando as verificações passarem.",
+  "7a3e5ffca654808d": "O merge grava esta mensagem no lugar da padrão do host.",
+  "adfaeb2835e59f90": "Novos commits chegaram desde que você abriu esta página. Atualize para revisá-los.",
+  "53cd2cfbc47f3754": "Carregando a mensagem padrão…",
+  "fe61fc4ebc5c45c6": "Título",
+  "5cb570b80eb2de14": "Descrição estendida",
+  "e2308f51e089a1a7": "Opcional",
+  "e4e3ee55c2f9a5f9": "Editar mensagem do commit…",
+  "e90e33bd3672ccf6": "Título do commit",
+  "087be4f220cd9c0d": "Ativando…",
+  "6918728f87efdcf5": "Fazendo merge…",
+  "a88a09dc67e9f67c": "Atualize este servidor para fazer merge com uma mensagem de commit editada."
 }

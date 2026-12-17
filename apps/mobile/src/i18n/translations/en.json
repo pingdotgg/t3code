@@ -14199,5 +14199,17 @@
   "1200e62a6d540c14": [["hop"], " · Not checked"],
   "35191466396e93e0": ["+", ["percent"], "% now"],
   "eb1790e015a8b351": ["+", ["percent"], "% Resets momentarily"],
-  "8e371011c030c973": ["+", ["percent"], "% in ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], "% in ", ["duration"]],
+  "dbbcf7a83420a072": "Auto-merge writes this message when the checks pass.",
+  "7a3e5ffca654808d": "The merge writes this message in place of the host's default.",
+  "adfaeb2835e59f90": "New commits arrived since you opened this page. Refresh to review them.",
+  "53cd2cfbc47f3754": "Loading the default message…",
+  "fe61fc4ebc5c45c6": "Title",
+  "5cb570b80eb2de14": "Extended description",
+  "e2308f51e089a1a7": "Optional",
+  "e4e3ee55c2f9a5f9": "Edit commit message…",
+  "e90e33bd3672ccf6": "Commit title",
+  "087be4f220cd9c0d": "Enabling…",
+  "6918728f87efdcf5": "Merging…",
+  "a88a09dc67e9f67c": "Update this server to merge with an edited commit message."
 }

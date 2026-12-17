@@ -14477,5 +14477,17 @@
   "1200e62a6d540c14": [["hop"], " · Non vérifié"],
   "35191466396e93e0": ["+", ["percent"], " % maintenant"],
   "eb1790e015a8b351": ["+", ["percent"], " % Réinitialisation imminente"],
-  "8e371011c030c973": ["+", ["percent"], " % dans ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], " % dans ", ["duration"]],
+  "dbbcf7a83420a072": "La fusion automatique écrit ce message quand les vérifications réussissent.",
+  "7a3e5ffca654808d": "La fusion écrit ce message à la place de celui de l'hôte par défaut.",
+  "adfaeb2835e59f90": "De nouveaux commits sont arrivés depuis l'ouverture de cette page. Actualisez pour les examiner.",
+  "53cd2cfbc47f3754": "Chargement du message par défaut…",
+  "fe61fc4ebc5c45c6": "Titre",
+  "5cb570b80eb2de14": "Description détaillée",
+  "e2308f51e089a1a7": "Facultatif",
+  "e4e3ee55c2f9a5f9": "Modifier le message de commit…",
+  "e90e33bd3672ccf6": "Titre du commit",
+  "087be4f220cd9c0d": "Activation…",
+  "6918728f87efdcf5": "Fusion…",
+  "a88a09dc67e9f67c": "Mettez à jour ce serveur pour fusionner avec un message de commit modifié."
 }

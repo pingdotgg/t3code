@@ -534,14 +534,14 @@ function BranchRow(props: { readonly pr: PullRequestDetail }) {
 function MergeControls(props: { readonly pr: PullRequestDetail }) {
   const theme = useTheme();
   const m = useMessages();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const { params, permissions, action: stateAction, stack } = useOverview();
   const { pr } = props;
   const term = stateAction.term;
   const termKind = changeRequestTermKind(term);
   const preferences = useAtomValue(preferencesAtom);
-  const serverSettings = useAtomValue(
-    serverEnvironment.configValueAtom(params.environmentId),
-  )?.settings;
+  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(params.environmentId));
+  const serverSettings = serverConfig?.settings;
   const [selectedMethod, setSelectedMethod] = useState<PullRequestMergeMethod | null>(null);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
@@ -655,6 +655,21 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
       (stack.stack ? stackAutoMerge && scope !== null && scope.reason === null : canMergeSingle)) &&
     permissions.canWrite &&
     canPerformPullRequestAction(pr, autoAction);
+
+  const messageMethod = method === "merge" || method === "squash" ? method : null;
+  const messageActions =
+    pr.capabilities.mergeMessage !== true ||
+    serverConfig?.environment.capabilities.pullRequestMergeMessage !== true ||
+    pr.mergeQueue ||
+    stack.stack !== null ||
+    messageMethod === null
+      ? []
+      : [
+          ...(canMerge ? (["merge"] as const) : []),
+          ...(canAutoMerge && autoAction === "enable-auto-merge"
+            ? (["enable-auto-merge"] as const)
+            : []),
+        ];
 
   const perform = async (
     action: "merge" | "enable-auto-merge" | "disable-auto-merge",
@@ -794,6 +809,18 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
           on: id === method,
           disabled: !canMerge && !canAutoMerge,
         })),
+        ...(messageActions.length > 0
+          ? [
+              {
+                id: "edit-commit-message",
+                title: m(msg("Edit commit message…")),
+                group: "",
+                on: false,
+                systemImage: "pencil",
+                disabled: false,
+              },
+            ]
+          : []),
         ...(canAutoMerge
           ? [
               {
@@ -883,6 +910,17 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
                   if (selected) {
                     setSelectedMethod(selected);
                     void savePreferences({ pullRequestMergeMethod: selected });
+                  } else if (
+                    id === "edit-commit-message" &&
+                    messageActions.length > 0 &&
+                    messageMethod
+                  ) {
+                    navigation.push("PullRequestMergeMessage", {
+                      ...params,
+                      actions: messageActions,
+                      mergeMethod: messageMethod,
+                      ...(pr.headSha ? { shownHeadSha: pr.headSha } : {}),
+                    });
                   } else if (id === autoAction && canAutoMerge) confirm(autoAction);
                 }}
               />

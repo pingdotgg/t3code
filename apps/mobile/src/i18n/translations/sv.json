@@ -14285,5 +14285,17 @@
   "1200e62a6d540c14": [["hop"], " · Inte kontrollerad"],
   "35191466396e93e0": ["+", ["percent"], " % nu"],
   "eb1790e015a8b351": ["+", ["percent"], " % Återställs strax"],
-  "8e371011c030c973": ["+", ["percent"], " % om ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], " % om ", ["duration"]],
+  "dbbcf7a83420a072": "Automatisk sammanslagning skriver det här meddelandet när kontrollerna går igenom.",
+  "7a3e5ffca654808d": "Sammanslagningen skriver det här meddelandet i stället för värdens standardmeddelande.",
+  "adfaeb2835e59f90": "Nya commits har tillkommit sedan du öppnade sidan. Uppdatera för att granska dem.",
+  "53cd2cfbc47f3754": "Läser in standardmeddelandet…",
+  "fe61fc4ebc5c45c6": "Rubrik",
+  "5cb570b80eb2de14": "Utökad beskrivning",
+  "e2308f51e089a1a7": "Valfritt",
+  "e4e3ee55c2f9a5f9": "Redigera commit-meddelande…",
+  "e90e33bd3672ccf6": "Commit-rubrik",
+  "087be4f220cd9c0d": "Aktiverar…",
+  "6918728f87efdcf5": "Slår samman…",
+  "a88a09dc67e9f67c": "Uppdatera den här servern för att slå samman med ett redigerat commit-meddelande."
 }

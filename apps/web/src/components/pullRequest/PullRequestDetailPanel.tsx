@@ -22,6 +22,8 @@ import {
   type PullRequestAction,
   type PullRequestDetail,
   type PullRequestMergeMethod,
+  type PullRequestCommitMessage,
+  type PullRequestMessageMergeMethod,
   type PullRequestListEntry,
   type PullRequestUpdateMethod,
   type PullRequestRef,
@@ -55,6 +57,10 @@ import { msg, T, useGT, useMessages, Var, select, plural, part, type Msg } from 
 
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import type { MessageResolver } from "~/i18n/messages";
+import {
+  PullRequestMergeMessageDialog,
+  type MergeMessageAction,
+} from "./PullRequestMergeMessageDialog";
 
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { type PullRequestDetailTab, useRightPanelStore } from "~/rightPanelStore";
@@ -1004,6 +1010,7 @@ export function PullRequestDetailPanel({
     action: PullRequestAction,
     method?: PullRequestMergeMethod,
     updateMethod?: PullRequestUpdateMethod,
+    message?: { readonly commitMessage: PullRequestCommitMessage; readonly headSha: string },
   ) => {
     onActed?.(action, "sent");
     const result = await runAction({
@@ -1011,9 +1018,10 @@ export function PullRequestDetailPanel({
       input: {
         ...reference,
         action,
-        ...mergeHeadPin(action, shownHeadSha),
+        ...mergeHeadPin(action, message?.headSha ?? shownHeadSha),
         ...(method ? { mergeMethod: method } : {}),
         ...(updateMethod ? { updateMethod } : {}),
+        ...(message ? { commitMessage: message.commitMessage } : {}),
       },
     });
     setPendingAction(null);
@@ -1071,6 +1079,22 @@ export function PullRequestDetailPanel({
     if (!canWriteSourceControl || pendingAction !== null) return false;
     setPendingAction(action);
     return finishAction(action, method, updateMethod);
+  };
+  // Captured at opening, so a refresh after a failed merge cannot close the editor and lose the text.
+  const [mergeMessageEdit, setMergeMessageEdit] = useState<{
+    readonly pullRequestKey: string;
+    readonly actions: ReadonlyArray<MergeMessageAction>;
+    readonly method: PullRequestMessageMergeMethod;
+  } | null>(null);
+  const performWithMessage = async (
+    action: MergeMessageAction,
+    method: PullRequestMessageMergeMethod,
+    commitMessage: PullRequestCommitMessage,
+    headSha: string,
+  ) => {
+    if (!canWriteSourceControl || pendingAction !== null) return false;
+    setPendingAction(action);
+    return finishAction(action, method, undefined, { commitMessage, headSha });
   };
 
   const performCommentAction = async (body: string, action: "close" | "reopen") => {
@@ -1685,6 +1709,32 @@ export function PullRequestDetailPanel({
     !detail.isDraft &&
     !conflicting &&
     allowedMergeMethods.length > 1;
+  const messageMergeMethod: PullRequestMessageMergeMethod | null =
+    selectedMergeMethod === "merge" || selectedMergeMethod === "squash"
+      ? selectedMergeMethod
+      : null;
+  const canMergeWithMessage = primaryAction === "merge" || showsMergeNow;
+  const canAutoMergeWithMessage =
+    !autoMergeArmed && (primaryAction === "enable-auto-merge" || showsAutoMerge);
+  // The primary action leads, so the dialog's default matches the header button.
+  const mergeMessageActions: ReadonlyArray<MergeMessageAction> =
+    detail?.capabilities.mergeMessage !== true ||
+    environmentConfigs.get(environmentId)?.environment.capabilities.pullRequestMergeMessage !==
+      true ||
+    queue ||
+    messageMergeMethod === null ||
+    mergeBlockedReason !== null ||
+    !canWriteSourceControl
+      ? []
+      : primaryAction === "enable-auto-merge"
+        ? [
+            ...(canAutoMergeWithMessage ? (["enable-auto-merge"] as const) : []),
+            ...(canMergeWithMessage ? (["merge"] as const) : []),
+          ]
+        : [
+            ...(canMergeWithMessage ? (["merge"] as const) : []),
+            ...(canAutoMergeWithMessage ? (["enable-auto-merge"] as const) : []),
+          ];
   const statePresentation = detail
     ? resolvePullRequestState({ state: detail.state, isDraft: detail.isDraft }, resolve)
     : null;
@@ -1956,9 +2006,40 @@ export function PullRequestDetailPanel({
                 confirmDeleteBranch={confirmDeleteBranch}
                 pendingAction={pendingAction}
                 perform={perform}
+                onEditMergeMessage={
+                  mergeMessageActions.length === 0 || messageMergeMethod === null
+                    ? null
+                    : () =>
+                        setMergeMessageEdit({
+                          pullRequestKey,
+                          actions: mergeMessageActions,
+                          method: messageMergeMethod,
+                        })
+                }
                 openOnHostText={openOnHostText}
                 copyReference={copyReference}
               />
+              {mergeMessageEdit?.pullRequestKey === pullRequestKey ? (
+                <PullRequestMergeMessageDialog
+                  key={pullRequestKey}
+                  environmentId={environmentId}
+                  reference={reference}
+                  mergeMethod={mergeMessageEdit.method}
+                  actions={mergeMessageEdit.actions.map((action) => ({
+                    action,
+                    label: resolve(
+                      action === "merge"
+                        ? PULL_REQUEST_MERGE_METHOD_LABELS[mergeMessageEdit.method]
+                        : AUTO_MERGE_LABELS[mergeMessageEdit.method],
+                    ),
+                  }))}
+                  shownHeadSha={shownHeadSha}
+                  onClose={() => setMergeMessageEdit(null)}
+                  onSubmit={(action, message, headSha) =>
+                    performWithMessage(action, mergeMessageEdit.method, message, headSha)
+                  }
+                />
+              ) : null}
             </>
           ) : null}
           {onClose ? (

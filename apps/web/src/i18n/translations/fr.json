@@ -23815,5 +23815,14 @@
   "1d39176684bf17b3": "Impossible d'insérer les instructions de la compétence. Choisissez un fichier de compétence local complet et lisible.",
   "c626556267b04869": "La dictée n’a pas été envoyée. Sécurisez ou retirez les clés du brouillon d’origine, puis renvoyez-le.",
   "215ec8bfe5df602c": "Insertion des instructions de la compétence dans ce message en cours.",
-  "3f03e263cdc77407": "Renvoyez quand elles apparaissent dans le brouillon."
+  "3f03e263cdc77407": "Renvoyez quand elles apparaissent dans le brouillon.",
+  "eaee84d879ad3123": "Modifier le message de commit…",
+  "2e463c1f880b8d56": "Message de commit",
+  "628db5ee2c9d1bcf": "La fusion automatique écrit ce message quand les vérifications réussissent.",
+  "31afeb65bfe3c1e7": "La fusion écrit ce message à la place de celui de l'hôte par défaut.",
+  "ad53132a711e68f4": "Chargement du message par défaut…",
+  "eb5f7449624b4e5e": "De nouveaux commits sont arrivés depuis l'ouverture de cette page. Actualisez pour les examiner.",
+  "2a40bf07ff456445": "Titre",
+  "f4af8a836f23d4ff": "Description détaillée",
+  "a88a09dc67e9f67c": "Mettez à jour ce serveur pour fusionner avec un message de commit modifié."
 }

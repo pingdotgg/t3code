@@ -36,6 +36,8 @@ import {
   type PullRequestDiffStat,
   type PullRequestDiffInput,
   type PullRequestChangeBreakdown,
+  type PullRequestMergeMessage,
+  type PullRequestMergeMessageInput,
   type PullRequestFilesViewedResult,
   type PullRequestDiffResult,
   type PullRequestInvalidateInput,
@@ -310,6 +312,10 @@ export class PullRequestService extends Context.Service<
     readonly changeBreakdown: (
       input: PullRequestRef,
     ) => Effect.Effect<PullRequestChangeBreakdown, PullRequestError>;
+    /** The host's message for a merge or squash commit, prefilled before `runAction` sends an edit. */
+    readonly mergeMessage: (
+      input: PullRequestMergeMessageInput,
+    ) => Effect.Effect<PullRequestMergeMessage, PullRequestError>;
     readonly runAction: (
       input: PullRequestActionInput,
     ) => Effect.Effect<PullRequestSummary | undefined, PullRequestError>;
@@ -753,6 +759,9 @@ function withRateLimitBackoff(
     ...(api.getFileRevisions === undefined
       ? {}
       : { getFileRevisions: wrap("getFileRevisions", api.getFileRevisions) }),
+    ...(api.getMergeMessage === undefined
+      ? {}
+      : { getMergeMessage: interactive("getMergeMessage", api.getMergeMessage) }),
     runAction: interactive("runAction", api.runAction),
     ...(api.getCheckLogs === undefined
       ? {}
@@ -2616,6 +2625,22 @@ const make = Effect.gen(function* () {
             }),
           );
         }
+        if (
+          input.commitMessage !== undefined &&
+          (project.api.getMergeMessage === undefined ||
+            (input.action !== "merge" && input.action !== "enable-auto-merge") ||
+            input.stackNumber !== undefined ||
+            (input.mergeMethod !== "merge" && input.mergeMethod !== "squash") ||
+            input.expectedHeadSha === undefined)
+        ) {
+          return Effect.fail(
+            new PullRequestOperationError({
+              operation: "runAction",
+              detail:
+                "A commit message needs a squash or merge commit on a host that takes one, and the head it was written for.",
+            }),
+          );
+        }
         const operation = viewerPermissionsOf(
           project,
           input,
@@ -2680,6 +2705,9 @@ const make = Effect.gen(function* () {
                     number: input.number,
                     action: input.action,
                     ...(removeAgentCreditsOnMerge ? { removeAgentCreditsOnMerge: true } : {}),
+                    ...(input.commitMessage === undefined
+                      ? {}
+                      : { commitMessage: input.commitMessage }),
                     ...(input.stackNumber === undefined ? {} : { stackNumber: input.stackNumber }),
                     ...(input.expectedStackHeads === undefined
                       ? {}
@@ -2736,6 +2764,41 @@ const make = Effect.gen(function* () {
           : operation;
       }),
     );
+
+  const mergeMessage = Effect.fn("PullRequestService.mergeMessage")(function* (
+    input: PullRequestMergeMessageInput,
+  ) {
+    const project = yield* requireProject(input);
+    const read = project.api.getMergeMessage;
+    if (read === undefined) {
+      return yield* new PullRequestOperationError({
+        operation: "mergeMessage",
+        detail: "This host does not take a custom merge commit message.",
+      });
+    }
+    const message = yield* read({
+      cwd: project.project.workspaceRoot,
+      repository: project.repository,
+      host: project.host,
+      number: input.number,
+      mergeMethod: input.mergeMethod,
+    }).pipe(Effect.mapError(toPullRequestError("mergeMessage")));
+    const rewrite = project.api.mergeMessageRewrite;
+    if (rewrite === undefined) return message;
+    const settings = yield* serverSettings.getSettings.pipe(
+      Effect.mapError(
+        (cause) =>
+          new PullRequestOperationError({
+            operation: "mergeMessage",
+            detail: "Could not read merge settings.",
+            cause,
+          }),
+      ),
+    );
+    return resolveProjectSettings(settings, project.project.id).settings.removeAgentCreditsOnMerge
+      ? { ...message, body: rewrite(message.body) }
+      : message;
+  });
 
   // Hosts that cannot pin a write to a commit still refuse a head that already moved.
   const pinnedHead = (
@@ -5112,6 +5175,7 @@ const make = Effect.gen(function* () {
     changeBreakdown: credentialCached((input) =>
       Cache.get(changeBreakdownCache, refCacheKey(input)),
     ),
+    mergeMessage,
     runAction: runActionAndInvalidate,
     checkLogs,
     rerunChecks,

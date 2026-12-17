@@ -29,6 +29,7 @@ import { PullRequestFilterSearchScreen } from "../features/pull-requests/PullReq
 import { PullRequestGuideStopScreen } from "../features/pull-requests/guide/PullRequestGuideStopScreen.tsx";
 import { PullRequestInlineCommentScreen } from "../features/pull-requests/PullRequestInlineCommentScreen.tsx";
 import { PullRequestLabelsScreen } from "../features/pull-requests/PullRequestLabelsScreen.tsx";
+import { PullRequestMergeMessageScreen } from "../features/pull-requests/PullRequestMergeMessageScreen.tsx";
 import { PullRequestReviewersScreen } from "../features/pull-requests/PullRequestReviewersScreen.tsx";
 import { PullRequestReviewScreen } from "../features/pull-requests/PullRequestReviewScreen.tsx";
 import { PullRequestScreen } from "../features/pull-requests/PullRequestScreen.tsx";
@@ -159,6 +160,11 @@ export function detailScreens(m: MessageResolver) {
                 ? m(msg("Edit description"))
                 : m(msg("Edit comment")),
         })}
+      />
+      <DetailStack.Screen
+        name="PullRequestMergeMessage"
+        component={PullRequestMergeMessageScreen}
+        options={{ title: m(msg("Commit message")) }}
       />
       <DetailStack.Screen
         name="PullRequestLabels"

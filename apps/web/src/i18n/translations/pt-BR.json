@@ -23716,5 +23716,14 @@
   "1d39176684bf17b3": "Não foi possível inserir as instruções da habilidade. Escolha um arquivo de habilidade local completo e legível.",
   "c626556267b04869": "O ditado não foi enviado. Proteja ou remova as chaves do rascunho original e envie novamente.",
   "215ec8bfe5df602c": "Ainda inserindo as instruções da habilidade nesta mensagem.",
-  "3f03e263cdc77407": "Envie novamente quando elas aparecerem no rascunho."
+  "3f03e263cdc77407": "Envie novamente quando elas aparecerem no rascunho.",
+  "eaee84d879ad3123": "Editar mensagem do commit…",
+  "2e463c1f880b8d56": "Mensagem do commit",
+  "628db5ee2c9d1bcf": "O merge automático grava esta mensagem quando as verificações passarem.",
+  "31afeb65bfe3c1e7": "O merge grava esta mensagem no lugar da padrão do host.",
+  "ad53132a711e68f4": "Carregando a mensagem padrão…",
+  "eb5f7449624b4e5e": "Novos commits chegaram desde que você abriu esta página. Atualize para revisá-los.",
+  "2a40bf07ff456445": "Título",
+  "f4af8a836f23d4ff": "Descrição estendida",
+  "a88a09dc67e9f67c": "Atualize este servidor para fazer merge com uma mensagem de commit editada."
 }

@@ -46,6 +46,7 @@ const reads = new Set<string>([
   WS_METHODS.pullRequestsDiffFileContents,
   WS_METHODS.pullRequestsFilesViewed,
   WS_METHODS.pullRequestsChangeBreakdown,
+  WS_METHODS.pullRequestsMergeMessage,
   WS_METHODS.pullRequestsReviewerCandidates,
   WS_METHODS.pullRequestsLabelCandidates,
 ]);
@@ -353,6 +354,36 @@ export function createPullRequestRouter(options?: PullRequestRouterOptions) {
       tag === WS_METHODS.pullRequestsSetFilesViewed
         ? operation.pipe(Effect.ensuring(invalidateReaders))
         : operation.pipe(Effect.tap(() => invalidateReaders));
+    const capability =
+      tag === WS_METHODS.pullRequestsChecks
+        ? "pullRequestChecks"
+        : tag === WS_METHODS.pullRequestsMergeMessage ||
+            (tag === WS_METHODS.pullRequestsRunAction && "commitMessage" in input)
+          ? "pullRequestMergeMessage"
+          : null;
+    const supports = (session: Option.Option<RpcSession>) =>
+      capability === null
+        ? Effect.succeed(true)
+        : Option.isNone(session)
+          ? Effect.succeed(false)
+          : session.value.initialConfig.pipe(
+              Effect.map((config) => config.environment.capabilities[capability] === true),
+              Effect.timeout("2 seconds"),
+              Effect.catchCause((cause) =>
+                Cause.hasInterrupts(cause) ? Effect.interrupt : Effect.succeed(false),
+              ),
+            );
+    // An older origin would drop the edited message and merge with the host's default instead.
+    if (
+      tag === WS_METHODS.pullRequestsRunAction &&
+      capability !== null &&
+      !(yield* supports(yield* SubscriptionRef.get(origin.session)))
+    ) {
+      return yield* new EnvironmentRpcUnavailableError({
+        environmentId: origin.target.environmentId,
+        ...translatableMessage(msg("Update this server to merge with an edited commit message.")),
+      });
+    }
     const alternatives = [];
     for (const [id, entry] of entries) {
       if (id === origin.target.environmentId) continue;
@@ -366,17 +397,7 @@ export function createPullRequestRouter(options?: PullRequestRouterOptions) {
           ),
         )
         .pipe(Effect.orElseSucceed(() => Option.none()));
-      if (Option.isNone(connected)) continue;
-      if (tag === WS_METHODS.pullRequestsChecks) {
-        const supported = yield* connected.value.initialConfig.pipe(
-          Effect.map((config) => config.environment.capabilities.pullRequestChecks === true),
-          Effect.timeout("2 seconds"),
-          Effect.catchCause((cause) =>
-            Cause.hasInterrupts(cause) ? Effect.interrupt : Effect.succeed(false),
-          ),
-        );
-        if (!supported) continue;
-      }
+      if (Option.isNone(connected) || !(yield* supports(connected))) continue;
       alternatives.push({ id, local: isLocal(entry) });
     }
     if (alternatives.length === 0) return yield* finish(source);

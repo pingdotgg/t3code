@@ -15,6 +15,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import type {
   OrchestrationProjectShell,
+  PullRequestCommitMessage,
   PullRequestReviewCapabilities,
   PullRequestReviewerCapabilities,
 } from "@t3tools/contracts";
@@ -891,6 +892,43 @@ it.effect(
         });
       }
       assert.deepStrictEqual(asked, [true, undefined]);
+    }),
+);
+
+it.effect(
+  "prefills a merge message as credit removal leaves it and sends an edit only for its head",
+  () =>
+    Effect.gen(function* () {
+      const sent: Array<PullRequestCommitMessage | undefined> = [];
+      const service = yield* makeService({
+        settings: { ...DEFAULT_SERVER_SETTINGS, removeAgentCreditsOnMerge: true },
+        projects: [
+          project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" }),
+        ],
+        providers: [
+          fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+            mergeMessageRewrite: (message: string) => message.replace("\nCredit", ""),
+            getMergeMessage: () =>
+              Effect.succeed({ title: "Title", body: "Body\nCredit", headSha: "abc1234" }),
+            getChangeRequest: () =>
+              Effect.succeed({ ...hostedChangeRequest(""), headSha: "abc1234" }),
+            runAction: (input) => Effect.sync(() => void sent.push(input.commitMessage)),
+          }),
+        ],
+      });
+      const ref = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+      assert.deepStrictEqual(yield* service.mergeMessage({ ...ref, mergeMethod: "merge" }), {
+        title: "Title",
+        body: "Body",
+        headSha: "abc1234",
+      });
+
+      const commitMessage = { title: "Ship it", body: "" };
+      const merge = { ...ref, action: "merge" as const, mergeMethod: "merge" as const };
+      const unpinned = yield* service.runAction({ ...merge, commitMessage }).pipe(Effect.flip);
+      assert.strictEqual(unpinned._tag, "PullRequestOperationError");
+      yield* service.runAction({ ...merge, commitMessage, expectedHeadSha: "abc1234" });
+      assert.deepStrictEqual(sent, [commitMessage]);
     }),
 );
 

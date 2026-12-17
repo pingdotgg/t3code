@@ -25410,5 +25410,14 @@
   "1d39176684bf17b3": "Nie udało się wstawić instrukcji umiejętności. Wybierz kompletny, czytelny lokalny plik umiejętności.",
   "c626556267b04869": "Nie wysłano podyktowanej wiadomości. Zabezpiecz lub usuń klucze w pierwotnej wersji roboczej i wyślij ponownie.",
   "215ec8bfe5df602c": "Nadal trwa wstawianie instrukcji umiejętności do tej wiadomości.",
-  "3f03e263cdc77407": "Wyślij ponownie, gdy pojawią się w wersji roboczej."
+  "3f03e263cdc77407": "Wyślij ponownie, gdy pojawią się w wersji roboczej.",
+  "eaee84d879ad3123": "Edytuj komunikat commita…",
+  "2e463c1f880b8d56": "Komunikat commita",
+  "628db5ee2c9d1bcf": "Automatyczne scalanie zapisze ten komunikat, gdy testy przejdą.",
+  "31afeb65bfe3c1e7": "Scalenie zapisze ten komunikat zamiast domyślnego komunikatu hosta.",
+  "ad53132a711e68f4": "Wczytywanie domyślnego komunikatu…",
+  "eb5f7449624b4e5e": "Od otwarcia tej strony pojawiły się nowe commity. Odśwież, aby je przejrzeć.",
+  "2a40bf07ff456445": "Tytuł",
+  "f4af8a836f23d4ff": "Rozszerzony opis",
+  "a88a09dc67e9f67c": "Zaktualizuj ten serwer, aby scalić z edytowanym komunikatem commita."
 }

@@ -22,6 +22,7 @@ import {
   LinkIcon,
   MessageCircleQuestionIcon,
   MoreHorizontalIcon,
+  PencilLineIcon,
   RotateCcwIcon,
   ScrollTextIcon,
   Trash2Icon,
@@ -106,6 +107,7 @@ export function PullRequestActionsMenu({
   confirmDeleteBranch,
   pendingAction,
   perform,
+  onEditMergeMessage,
   openOnHostText,
   copyReference,
 }: {
@@ -161,6 +163,8 @@ export function PullRequestActionsMenu({
   confirmDeleteBranch: () => Promise<void>;
   pendingAction: PullRequestAction | null;
   perform: PerformPullRequestAction;
+  /** Null where the host, method or state leaves no message to write. */
+  onEditMergeMessage: (() => void) | null;
   openOnHostText: string;
   copyReference: (value: string, failureTitle: string) => void;
 }) {
@@ -432,9 +436,20 @@ export function PullRequestActionsMenu({
                   : gt`Enable auto-merge`}
               </MenuItem>
             ) : null}
+            {onEditMergeMessage !== null ? (
+              <MenuItem disabled={actionPending} onClick={onEditMergeMessage}>
+                <PencilLineIcon className="size-3.5" />
+                <T>Edit commit message…</T>
+              </MenuItem>
+            ) : null}
             {showsMergeMethods ? (
               <>
-                {showsDraftToggle || showsMergeNow || showsAutoMerge ? <MenuSeparator /> : null}
+                {showsDraftToggle ||
+                showsMergeNow ||
+                showsAutoMerge ||
+                onEditMergeMessage !== null ? (
+                  <MenuSeparator />
+                ) : null}
                 <MenuRadioGroup
                   value={selectedMergeMethod}
                   onValueChange={(method) => onSelectMergeMethod(method as PullRequestMergeMethod)}
@@ -457,7 +472,7 @@ export function PullRequestActionsMenu({
             ) : null}
             {pullRequestActionMenuHasGroup(
               showsDraftToggle,
-              showsAutoMerge || showsMergeNow,
+              showsAutoMerge || showsMergeNow || onEditMergeMessage !== null,
               showsMergeMethods,
             ) ? (
               <MenuSeparator />
