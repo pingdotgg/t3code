@@ -308,14 +308,9 @@ export function decodeSpeechUpload(body: Uint8Array) {
   return { audio, encoding, options };
 }
 
-export function decodeSpeechPcmRequestRaw(body: Uint8Array) {
+/** Returns Float32 PCM for an uncompressed request. */
+export function decodeSpeechPcmRequest(body: Uint8Array) {
   const { audio, encoding, options } = decodeSpeechUpload(body);
   if (encoding === "m4a") throw new Error("Expected PCM audio.");
-  return { audio, encoding, options };
-}
-
-/** Returns Float32 PCM, whichever samples the request carried. */
-export function decodeSpeechPcmRequest(body: Uint8Array) {
-  const { audio, encoding, options } = decodeSpeechPcmRequestRaw(body);
   return { pcm: encoding === "pcm16" ? speechPcm16ToFloat32(audio) : audio, options };
 }
