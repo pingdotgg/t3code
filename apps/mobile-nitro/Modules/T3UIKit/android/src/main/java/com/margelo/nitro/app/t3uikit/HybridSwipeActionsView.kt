@@ -224,14 +224,16 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
     private val height = cell.height.toFloat()
     private var progress = 0f
     private var slide: ValueAnimator? = null
-    private val giveUp = Runnable { if (gapClose === this) closeAnimated() else release(restore = false) }
+    /** The list's update moved the rows; rows it left where they were (a shelf pinned below) are its call. */
+    private var landed = false
+    private val giveUp = Runnable { if (!landed && gapClose === this) closeAnimated() else release(restore = false) }
 
     init {
       for (i in 0 until list.childCount) {
         val row = list.getChildAt(i)
         if (row !== cell && row.top >= cell.bottom) rows += row to row.top
       }
-      slide = animateProgress(1f) { if (rows.all { (row, top) -> row.top != top }) release(restore = false) }
+      slide = animateProgress(1f) { if (landed) release(restore = false) }
       list.viewTreeObserver.addOnGlobalLayoutListener(this)
       // An action that never removes the row (the list kept it) shows it again.
       list.postDelayed(giveUp, GAP_GIVE_UP_MS)
@@ -255,12 +257,21 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
 
     private fun place() {
       rows.removeAll { (row, _) -> row.parent !== list }
+      if (!landed && rows.any { (row, top) -> row.top != top }) {
+        landed = true
+        list.removeCallbacks(giveUp)
+        rows.removeAll { (row, top) ->
+          val unmoved = row.top == top
+          if (unmoved) row.translationY = 0f
+          unmoved
+        }
+      }
       for ((row, top) in rows) row.translationY = top - height * progress - row.top
     }
 
     override fun onGlobalLayout() {
       place()
-      if (progress >= 1f && rows.all { (row, top) -> row.top != top }) release(restore = false)
+      if (progress >= 1f && landed) release(restore = false)
     }
 
     fun release(restore: Boolean) {

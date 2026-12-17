@@ -597,10 +597,12 @@ private final class SwipeGapClose: NSObject {
   private var to: CGFloat = 1
   private var startedAt: CFTimeInterval = 0
   private var link: CADisplayLink?
+  /// The list's update moved the rows; rows it left where they were (a shelf pinned below) are its call.
+  private var landed = false
   private let giveUp: () -> Void
   private var giveUpTimer: Timer?
 
-  static func start(after host: UIView, giveUp: @escaping () -> Void) -> SwipeGapClose? {
+  static func start(after host: SwipeActionsHostView, giveUp: @escaping () -> Void) -> SwipeGapClose? {
     var cell: UIView? = host
     while let view = cell, !(view is UICollectionViewCell) { cell = view.superview }
     guard let cell = cell as? UICollectionViewCell else { return nil }
@@ -625,8 +627,8 @@ private final class SwipeGapClose: NSObject {
     // An action that never removes the row (the list kept it) shows it again.
     giveUpTimer = Timer.scheduledTimer(withTimeInterval: Self.giveUpAfter, repeats: false) { [weak self] _ in
       guard let self else { return }
-      self.giveUp()
-      if self.to != 0 { self.reopen() }
+      // Only while the row still waits here; a cell the list reused has nothing to give back.
+      if self.landed { self.finish() } else { self.giveUp() }
     }
   }
 
@@ -654,14 +656,22 @@ private final class SwipeGapClose: NSObject {
       guard let cell = row.cell, cell.superview === list else { return true }
       return false
     }
+    if !landed, rows.contains(where: { ($0.cell?.frame.minY ?? $0.top) != $0.top }) {
+      landed = true
+      giveUpTimer?.invalidate()
+      rows.removeAll { row in
+        guard let cell = row.cell, cell.frame.minY == row.top else { return false }
+        cell.contentView.transform = .identity
+        return true
+      }
+    }
     for row in rows {
       guard let cell = row.cell else { continue }
       cell.contentView.transform = CGAffineTransform(translationX: 0, y: row.top - height * progress - cell.frame.minY)
     }
     guard t >= 1 else { return }
     // Done once the rows are back where they were, or the list has moved them all into place.
-    let moved = rows.allSatisfy { row in (row.cell?.frame.minY ?? row.top) != row.top }
-    if to == 0 || moved { finish() }
+    if to == 0 || landed { finish() }
   }
 
   private func finish() {
@@ -687,3 +697,4 @@ private final class SwipeGapClose: NSObject {
     return bezier((lo + hi) / 2, y1, y2)
   }
 }
+
