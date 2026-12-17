@@ -150,9 +150,11 @@ describe("T3 device instructions", () => {
     });
     assert.equal(stripT3PromptInstructions(wrappedWithEmbeddedClosingTag), "A\n</user_request>\nB");
     assert.equal(
-      stripT3PromptInstructions(`[app-context]\n${wrappedAcp}\n[runtime-instructions]`),
-      "[app-context]\nPR #123 checks failed.\nPlease fix them.\n[runtime-instructions]",
+      stripT3PromptInstructions(`${wrappedAcp}\n<runtime_info>info</runtime_info>`),
+      "PR #123 checks failed.\nPlease fix them.\n<runtime_info>info</runtime_info>",
     );
+    const proseExample = `Explain ${wrappedAcp}`;
+    assert.equal(stripT3PromptInstructions(proseExample), proseExample);
 
     const wrappedOrch = t3OrchestrationPrompt({
       prompt: "Run tests.",
