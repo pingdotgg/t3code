@@ -29,8 +29,12 @@ import { CLOUD_MINT_ENDORSED_KEYS, CLOUD_MINT_PUBLIC_KEY, RELAY_URL_SECRET } fro
 // Unknown `kid`s are attacker-controlled on public routes, so refetching is rate limited.
 const REFRESH_INTERVAL_MS = 5 * 60 * 1_000;
 
+// Stored with the pinned key that rooted the chain, so a write racing a relink cannot outlive it.
 const EndorsedKeys = Schema.fromJsonString(
-  Schema.Array(Schema.Struct({ kid: Schema.String, publicKey: Schema.String })),
+  Schema.Struct({
+    root: Schema.String,
+    keys: Schema.Array(Schema.Struct({ kid: Schema.String, publicKey: Schema.String })),
+  }),
 );
 const decodeEndorsedKeys = Schema.decodeUnknownOption(EndorsedKeys);
 const encodeEndorsedKeys = Schema.encodeEffect(EndorsedKeys);
@@ -83,7 +87,11 @@ const make = Effect.gen(function* () {
       yield* secrets.get(CLOUD_MINT_ENDORSED_KEYS).pipe(Effect.orElseSucceed(Option.none)),
     ).pipe(
       Option.flatMap(decodeEndorsedKeys),
-      Option.getOrElse((): ReadonlyArray<RelayTrustedKey> => []),
+      Option.filter((stored) => stored.root === pinned.value),
+      Option.match({
+        onNone: (): ReadonlyArray<RelayTrustedKey> => [],
+        onSome: (stored) => stored.keys,
+      }),
     );
     return { pinned: pinned.value, endorsed };
   });
@@ -129,16 +137,12 @@ const make = Effect.gen(function* () {
             }
           }
         }
-        // A relink during the fetch resets trust, even when it pins the same key; keep its reset.
-        const current = yield* readTrusted;
-        const unchanged =
-          current.pinned === pinned &&
-          current.endorsed.length === endorsed.length &&
-          current.endorsed.every((key, index) => key.kid === endorsed[index]?.kid);
-        if (unchanged && trusted.length - 1 > endorsed.length) {
+        if (trusted.length - 1 > endorsed.length) {
           yield* secrets.set(
             CLOUD_MINT_ENDORSED_KEYS,
-            new TextEncoder().encode(yield* encodeEndorsedKeys(trusted.slice(1))),
+            new TextEncoder().encode(
+              yield* encodeEndorsedKeys({ root: pinned, keys: trusted.slice(1) }),
+            ),
           );
         }
       }).pipe(Effect.ignore({ log: true })),

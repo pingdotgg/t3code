@@ -123,6 +123,11 @@ describe("CloudMintKeys", () => {
       // The endorsed key is persisted, so later tokens need no fetch.
       expect(Option.isSome(yield* verify(yield* token(next.privateKey, nextKid)))).toBe(true);
       expect(fetchCount()).toBe(1);
+
+      // Keys stored under an earlier root stop counting once the environment pins another key,
+      // even if a refresh racing the relink wrote them back afterwards.
+      yield* pin(keyPair().publicKey);
+      expect(Option.isNone(yield* verify(yield* token(next.privateKey, nextKid)))).toBe(true);
     }).pipe(Effect.provide(layer));
   });
 
