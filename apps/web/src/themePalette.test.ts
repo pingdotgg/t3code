@@ -2,7 +2,11 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   getThemeColorsForMode,
+  getThemeDefinition,
   getThemeModes,
+  isReservedThemeId,
+  SONDER_THEME,
+  THEME_COLOR_ROLES,
   getCustomThemes,
   getStoredCustomThemeCollection,
   invalidateCustomThemes,
@@ -372,5 +376,31 @@ describe("theme files", () => {
 
     vi.unstubAllGlobals();
     invalidateCustomThemes();
+  });
+});
+
+describe("Sonder theme", () => {
+  it("defines every color role for both appearances", () => {
+    expect(getThemeDefinition("sonder")).toBe(SONDER_THEME);
+    expect(isReservedThemeId("sonder")).toBe(true);
+    expect(getThemeModes(SONDER_THEME)).toEqual(["light", "dark"]);
+    for (const mode of ["light", "dark"] as const) {
+      const colors = getThemeColorsForMode(SONDER_THEME, mode);
+      expect(colors).not.toBeNull();
+      for (const role of THEME_COLOR_ROLES) {
+        expect(toCanonicalThemeColor(colors![role]), `${mode} ${role}`).not.toBeNull();
+      }
+    }
+  });
+
+  it("uses the text colour as its accent and keeps hue for error and warning only", () => {
+    for (const mode of ["light", "dark"] as const) {
+      const colors = getThemeColorsForMode(SONDER_THEME, mode)!;
+      for (const role of ["accent", "focus", "messageAction", "terminalCursor"] as const) {
+        expect(asHex(colors[role]), `${mode} ${role}`).toBe(asHex(colors.text));
+      }
+      expect(asHex(colors.error)).toBe("#e5484d");
+      expect(asHex(colors.warning)).toBe("#f5a524");
+    }
   });
 });

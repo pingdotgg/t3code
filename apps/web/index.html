@@ -52,6 +52,20 @@
         // Keep this small boot-time copy in sync with the built-in palettes so
         // the selected theme is visible before the app has mounted.
         const BUILT_IN_THEME_PALETTES = {
+          sonder: {
+            light: {
+              background: "#ffffff",
+              foreground: "#0a0a0a",
+              accent: "#0a0a0a",
+              chrome: "#fafafa",
+            },
+            dark: {
+              background: "#000000",
+              foreground: "#f5f5f5",
+              accent: "#f5f5f5",
+              chrome: "#0a0a0a",
+            },
+          },
           "t3-chat": {
             light: {
               background: "oklch(0.982446 0.010114 325.653)",
@@ -133,6 +147,7 @@
           "system",
           "light",
           "dark",
+          "sonder",
           "t3-chat",
           "grove",
           "ocean",
