@@ -1,5 +1,6 @@
 import { backgroundCompactionDescription } from "@t3tools/client-runtime/contract-labels";
 import { T, useGT, msg, useMessages } from "gt-react-native";
+import * as Dialog from "../../components/ui/Dialog";
 import { Button } from "../../components/ui/Button";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import {
@@ -17,8 +18,12 @@ import type { ComponentProps } from "react";
 import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts";
-import { supportsSharedSettingsSync } from "@t3tools/client-runtime/state/shared-settings";
+import {
+  AUTO_SETTLE_DAYS_RANGE,
+  AUTO_SETTLE_DEFAULT_DAYS,
+  parseAutoSettleDays,
+  supportsSharedSettingsSync,
+} from "@t3tools/client-runtime/state/shared-settings";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useEnvironments } from "../../state/environments";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
@@ -164,8 +169,6 @@ function LabsWarningPoint(props: {
   );
 }
 
-const AUTO_SETTLE_DEFAULT_DAYS = DEFAULT_SERVER_SETTINGS.sidebarAutoSettleAfterDays ?? 7;
-
 /**
  * Usage-limit and auto-settle rows. The Threads page owns their writes, so they share its queue
  * with the page's other project overrides, and their project override reset.
@@ -262,9 +265,27 @@ export function AutoSettleSettingsRows(props: {
           label={gt`Auto-settle inactive threads`}
           value={afterDays !== null}
           disabled={disabledFor("sidebarAutoSettleAfterDays")}
-          onValueChange={(value) =>
-            writeToAll({ sidebarAutoSettleAfterDays: value ? AUTO_SETTLE_DEFAULT_DAYS : null })
-          }
+          onValueChange={(value) => {
+            if (!value) {
+              writeToAll({ sidebarAutoSettleAfterDays: null });
+              return;
+            }
+            const title = gt`Days before auto-settle`;
+            void Dialog.prompt({
+              title,
+              message: AUTO_SETTLE_DAYS_RANGE,
+              initialValue: String(AUTO_SETTLE_DEFAULT_DAYS),
+              confirmText: gt`Save`,
+              onConfirm: (draft) => {
+                const days = parseAutoSettleDays(draft);
+                if (days === null) {
+                  Dialog.alert(title, AUTO_SETTLE_DAYS_RANGE);
+                  return;
+                }
+                writeToAll({ sidebarAutoSettleAfterDays: days });
+              },
+            });
+          }}
         />
         {afterDays !== null ? (
           <View className="flex-row items-center gap-4 px-4 py-4 android:min-h-14 android:py-3">
