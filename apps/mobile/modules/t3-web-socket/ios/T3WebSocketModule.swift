@@ -109,7 +109,6 @@ public final class T3WebSocketModule: Module {
     let configuration = URLSessionConfiguration.ephemeral
     // Dev clients register URLProtocol classes that intercept the upgrade and drop the socket.
     configuration.protocolClasses = []
-    configuration.waitsForConnectivity = false
     return URLSession(configuration: configuration, delegate: SessionDelegate(module: self), delegateQueue: delegateQueue)
   }
 
