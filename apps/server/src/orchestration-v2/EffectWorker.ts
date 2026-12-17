@@ -412,6 +412,15 @@ export const layerExecutor: Layer.Layer<
                     // races with turn end or is declined by the provider.
                     if (effect.request.noQueueFollowUp === true) {
                       if (!error.turnCompleted && !error.turnEnded && !error.steerDeclined) {
+                        if (!willRetry) {
+                          yield* threads
+                            .markSteerUndelivered({
+                              threadId: effect.threadId,
+                              messageId: effect.request.messageId,
+                              reason: "turn_completed",
+                            })
+                            .pipe(Effect.ignore);
+                        }
                         return yield* error;
                       }
                       yield* threads.markSteerUndelivered({

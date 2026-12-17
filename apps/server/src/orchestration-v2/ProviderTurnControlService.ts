@@ -145,6 +145,7 @@ export const layer: Layer.Layer<
           threadId: input.threadId,
           operation: input.operation,
           providerTurnId: input.providerTurnId,
+          ...(input.operation === "steer" ? { turnEnded: true } : {}),
           cause: "The recorded provider execution target is no longer valid.",
         });
       }
@@ -205,6 +206,7 @@ export const layer: Layer.Layer<
           threadId: input.threadId,
           operation: input.operation,
           providerTurnId: input.providerTurnId,
+          ...(input.operation === "steer" ? { turnEnded: true } : {}),
           cause: `Provider session ${input.providerSessionId} is not active.`,
         });
       }
