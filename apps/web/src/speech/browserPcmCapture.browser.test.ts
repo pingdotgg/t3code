@@ -1,6 +1,8 @@
 import { expect, it, vi } from "vite-plus/test";
+import { stubGlobal } from "../../test/render";
 import { createBrowserPcmCapture } from "./browserPcmCapture";
 import { requestMicrophone } from "./requestMicrophone";
+import { createSilentAudioContext } from "./silentAudioContext";
 
 it("records from the chosen microphone, cancels an unanswered prompt, and stops a late stream", async () => {
   let grantPermission!: (media: MediaStream) => void;
@@ -49,4 +51,14 @@ it("falls back to the system default when the saved microphone is gone, and repo
   microphone.mockRejectedValueOnce(denied);
   await expect(requestMicrophone("blue-yeti")).rejects.toBe(denied);
   expect(microphone).toHaveBeenCalledTimes(3);
+});
+
+it("falls back to a default AudioContext when silent sinkId options are unsupported", () => {
+  const audioContext = vi.fn(function (...args: unknown[]) {
+    if (args.length > 0) throw new TypeError("sinkId unsupported");
+  });
+  using _audioContext = stubGlobal("AudioContext", audioContext);
+  const context = createSilentAudioContext();
+  expect(context).toBeInstanceOf(audioContext);
+  expect(audioContext.mock.calls).toEqual([[{ sinkId: { type: "none" } }], []]);
 });
