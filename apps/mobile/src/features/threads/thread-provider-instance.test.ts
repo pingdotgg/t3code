@@ -17,7 +17,7 @@ function makeConfig(
   return {
     providers: providers.map((provider) => ({ enabled: true, ...provider })),
     environment: { capabilities: {}, platform: { machine: "laptop" } },
-    settings: {},
+    settings: { providerInstances: {}, projectSettingsOverrides: {} },
   } as unknown as ServerConfig;
 }
 

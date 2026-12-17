@@ -276,6 +276,8 @@ it("keeps list layout, resolvers, and unaffected rows stable across 12 hosts bec
       ],
       environment: { capabilities: {}, platform: { machine: "laptop" } },
       settings: {
+        providerInstances: {},
+        projectSettingsOverrides: {},
         snoozePresets: [{ kind: "after", minutes: overrides?.snoozeMinutes ?? 60 }],
       },
     }) as unknown as ServerConfig;

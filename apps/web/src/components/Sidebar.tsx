@@ -238,7 +238,10 @@ import { SidebarPointerSensor } from "./Sidebar.pointer";
 import { createSidebarListMotion } from "./Sidebar.motion";
 import { createSidebarShiftGuard } from "./Sidebar.shiftGuard";
 import { pickSnoozePreset, resolveSnoozePresets, type SnoozePreset } from "./Sidebar.snooze";
-import { deriveProviderEntriesByEnvironment } from "../providerInstances";
+import {
+  deriveProviderEntriesByEnvironment,
+  projectProviderEntriesKey,
+} from "../providerInstances";
 import { useStableCallback } from "../hooks/useStableCallback";
 import {
   resolveSidebarRouteReveal,
@@ -357,6 +360,20 @@ export const sidebarProviderEntriesAtom = Atom.make((get) => {
   return !changed && previous !== null ? previous : next;
 }).pipe(Atom.withLabel("sidebar-provider-entries"));
 
+const EMPTY_PROVIDER_ENTRIES: ReadonlyMap<string, SidebarProviderEntry> = new Map();
+
+/** A thread's provider entries, with its project's own enabled instances when it sets any. */
+export function threadProviderEntries(
+  entriesByKey: ReadonlyMap<string, ReadonlyMap<string, SidebarProviderEntry>>,
+  thread: { readonly environmentId: string; readonly projectId: string },
+): ReadonlyMap<string, SidebarProviderEntry> {
+  return (
+    entriesByKey.get(projectProviderEntriesKey(thread.environmentId, thread.projectId)) ??
+    entriesByKey.get(thread.environmentId) ??
+    EMPTY_PROVIDER_ENTRIES
+  );
+}
+
 // Most sidebar renders, such as each environment's reconnect, leave a row's props unchanged.
 const MemoSortableThreadRow = memo(SortableThreadRow);
 
@@ -399,7 +416,6 @@ function SidebarSortableContext({
   );
 }
 
-const EMPTY_PROVIDER_ENTRIES: ReadonlyMap<string, SidebarProviderEntry> = new Map();
 const EMPTY_THREADS: readonly EnvironmentThreadShell[] = [];
 const EMPTY_DRAFT_IDS: readonly DraftId[] = [];
 
@@ -3772,10 +3788,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         environmentMachine={
                           environmentMachineById.get(thread.environmentId) ?? "server"
                         }
-                        providerEntryByInstanceId={
-                          providerEntriesByEnvironment.get(thread.environmentId) ??
-                          EMPTY_PROVIDER_ENTRIES
-                        }
+                        providerEntryByInstanceId={threadProviderEntries(
+                          providerEntriesByEnvironment,
+                          thread,
+                        )}
                         isHighlighted={isHighlighted}
                         isKeyboardHighlighted={isHighlighted && isKeyboardSearchHighlight}
                         scrollIntoView={isHighlighted && scrollActiveSearchResult}
@@ -4010,10 +4026,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               `${thread.environmentId}:${thread.projectId}`,
                             ) ?? null
                           }
-                          providerEntryByInstanceId={
-                            providerEntriesByEnvironment.get(thread.environmentId) ??
-                            EMPTY_PROVIDER_ENTRIES
-                          }
+                          providerEntryByInstanceId={threadProviderEntries(
+                            providerEntriesByEnvironment,
+                            thread,
+                          )}
                           timestampFormat={timestampFormat}
                           onThreadClick={handleThreadClickStable}
                           onThreadActivate={navigateToThread}

@@ -4,7 +4,7 @@ import {
   defaultInstanceIdForDriver,
   resolveReportedProviderEnabled,
   type ModelSelection,
-  type ProjectId,
+  ProjectId,
   type ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
@@ -114,7 +114,15 @@ export function deriveProviderInstanceEntries(
   });
 }
 
-/** Instance ids repeat across environments; lookups must stay scoped. */
+/** Key of a project's own entries in deriveProviderEntriesByEnvironment's map. */
+export const projectProviderEntriesKey = (environmentId: string, projectId: string) =>
+  `${environmentId}:${projectId}`;
+
+/**
+ * Instance ids repeat across environments; lookups must stay scoped. Environment entries follow
+ * machine settings, since the snapshot also enables instances that only some project uses. A
+ * project that enables or disables instances for itself gets its own entries too.
+ */
 export function deriveProviderEntriesByEnvironment(
   providersByEnvironment: Iterable<
     readonly [
@@ -127,11 +135,25 @@ export function deriveProviderEntriesByEnvironment(
   const byEnvironment = new Map<string, ReadonlyMap<string, ProviderInstanceEntry>>();
   for (const [environmentId, providers, settings] of providersByEnvironment) {
     const derived = deriveProviderInstanceEntries(providers);
-    const entries = settings ? brandProviderInstanceEntries(derived, settings) : derived;
+    const entries = settings ? applyProviderInstanceSettings(derived, settings, null) : derived;
     byEnvironment.set(
       environmentId,
       new Map(entries.map((entry) => [entry.instanceId as string, entry] as const)),
     );
+    if (!settings) continue;
+    for (const [projectId, overrides] of Object.entries(settings.projectSettingsOverrides)) {
+      const instanceOverrides = Object.values(overrides.providerInstances ?? {});
+      if (instanceOverrides.every((override) => override?.enabled === undefined)) continue;
+      const projectEntries = applyProviderInstanceSettings(
+        derived,
+        settings,
+        ProjectId.make(projectId),
+      );
+      byEnvironment.set(
+        projectProviderEntriesKey(environmentId, projectId),
+        new Map(projectEntries.map((entry) => [entry.instanceId as string, entry] as const)),
+      );
+    }
   }
   return byEnvironment;
 }

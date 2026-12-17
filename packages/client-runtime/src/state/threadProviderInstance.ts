@@ -8,6 +8,7 @@ import type { EnvironmentThreadShell } from "./models.ts";
 import {
   normalizeProviderAccentColor,
   resolveProviderInstanceDisplayName,
+  resolveProviderInstanceInitials,
   shouldShowInstanceBadge,
 } from "./providerInstanceDisplay.ts";
 import type { ThreadListProvider } from "./threadListEnvironments.ts";
@@ -18,6 +19,7 @@ export interface ThreadRowProviderInstance {
   readonly displayName: string;
   readonly accentColor?: string | undefined;
   readonly showBadge: boolean;
+  readonly badgeText?: string | undefined;
 }
 
 /** Scope by environment; default instance ids name different accounts on different servers. */
@@ -34,12 +36,20 @@ export function resolveThreadProviderInstance(
     displayName: resolveProviderInstanceDisplayName(snapshot),
     accentColor: normalizeProviderAccentColor(snapshot.accentColor),
   };
+  const enabledInProject = (provider: ThreadListProvider) =>
+    provider.enabledByProjectId?.[thread.projectId] ?? provider.enabled;
+  const siblings = providers.map((provider) => ({
+    instanceId: provider.instanceId,
+    driverKind: provider.driver,
+    displayName: resolveProviderInstanceDisplayName(provider),
+    enabled: enabledInProject(provider),
+  }));
+  const own = { ...entry, instanceId: snapshot.instanceId, enabled: enabledInProject(snapshot) };
+  const showBadge = shouldShowInstanceBadge(own, siblings);
   return {
     ...entry,
-    showBadge: shouldShowInstanceBadge(
-      { ...entry, enabled: snapshot.enabled },
-      providers.map((provider) => ({ driverKind: provider.driver, enabled: provider.enabled })),
-    ),
+    showBadge,
+    badgeText: showBadge ? resolveProviderInstanceInitials(own, siblings) : undefined,
   };
 }
 
@@ -50,7 +60,7 @@ export function createThreadRowProviderInstanceResolver(
   const cache = new Map<string, ThreadRowProviderInstance | null>();
   return (thread) => {
     const instanceId = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
-    const cacheKey = `${thread.environmentId}|${instanceId ?? ""}`;
+    const cacheKey = `${thread.environmentId}|${thread.projectId}|${instanceId ?? ""}`;
     const cached = cache.get(cacheKey);
     if (cached !== undefined) return cached;
     const resolved = resolveThreadProviderInstance(
