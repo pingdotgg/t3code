@@ -3758,8 +3758,6 @@
   "82da957e7e4f0b27": "Impossible d’arrêter le workflow",
   "00dc6c25d399e444": "Impossible d’arrêter l’agent",
   "c0ba1ec68e4e3faf": "Commande",
-  "56a4f42d7088ad75": "Surveillance",
-  "51501c6c2d5a471e": "Tâche en arrière-plan",
   "d5fc26bc0e251a53": "Rien ne s’exécute en arrière-plan.",
   "52dc93a40982a2a0": "Impossible de mettre à jour le fil",
   "2ac326714c36ea39": "Arrêter",
@@ -7208,7 +7206,16 @@
   "fa8574804caba656": ["En veille à ", ["step"]],
   "2f83677044ff3a39": ["En attente de ", ["pool"]],
   "9857884318f5d36c": ["Exécute ", ["run"]],
-  "b587ba15d20394a8": [["count"], " exécutions en cours"],
+  "9be4e622660e62f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " exécution en cours"],
+        "other": [["count"], " exécutions en cours"]
+      }
+    ]
+  ],
   "6826ad7049c1da32": "En attente",
   "3f4c4394275ba960": ["En attente de ", ["step"]],
   "96e261ec462ae465": "Terminée",
@@ -14470,6 +14477,11 @@
   ],
   "1d39176684bf17b3": "Impossible d'insérer les instructions de la compétence. Choisissez un fichier de compétence local complet et lisible.",
   "184a922d82984a2b": "Ces instructions de la compétence rendraient le message trop long pour être envoyé. Raccourcissez le brouillon ou choisissez une compétence plus courte.",
+  "0a0aefcbfebac904": [["hop"], " · Échec"],
+  "1200e62a6d540c14": [["hop"], " · Non vérifié"],
+  "35191466396e93e0": ["+", ["percent"], " % maintenant"],
+  "eb1790e015a8b351": ["+", ["percent"], " % Réinitialisation imminente"],
+  "8e371011c030c973": ["+", ["percent"], " % dans ", ["duration"]],
   "30bc7abd0ddc6e83": [
     [
       "count",
