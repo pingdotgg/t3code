@@ -1570,12 +1570,13 @@ const AuthorizedClients = (
           "relative overflow-visible rounded-xl border border-border/60 bg-card/40 text-foreground shadow-xs/5",
         )
         .children(
+          // Controls drop below the title once it and 2.5rem of summary no longer fit beside them.
           h.div.class("flex flex-wrap items-center gap-x-4 px-3 sm:px-4").children(
             h.button
               .attr("type", "button")
               .attr("aria-expanded", model.clientsOpen ? "true" : "false")
               .class(
-                "flex min-h-11 min-w-0 flex-1 basis-40 cursor-pointer items-center gap-2 rounded-md py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                "flex min-h-11 min-w-0 flex-1 basis-auto cursor-pointer items-center gap-2 rounded-md py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
               )
               .on("click", AccessSettingsMessage.ToggledClients())
               .children(
@@ -1588,7 +1589,9 @@ const AuthorizedClients = (
                 h.span.class("shrink-0 text-sm font-medium").children(m(msg("Authorized clients"))),
                 value
                   ? h.span
-                      .class("min-w-0 truncate text-xs text-muted-foreground")
+                      .class(
+                        "min-w-10 grow truncate text-xs text-muted-foreground contain-inline-size",
+                      )
                       .children(summarize(value.clientSessions, links, m))
                   : null,
               ),
