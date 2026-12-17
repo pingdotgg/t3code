@@ -425,7 +425,8 @@ export function PullRequestsScreen(
           ) : undefined
         }
         ListEmptyComponent={
-          result.isPending && connectedTargets.length > 0 ? (
+          // A paused project could not be read, so its notice stands in for "no pull requests".
+          result.data?.paused ? null : result.isPending && connectedTargets.length > 0 ? (
             <View className="items-center py-12">
               <AppActivityIndicator colorClassName="accent-icon" />
             </View>

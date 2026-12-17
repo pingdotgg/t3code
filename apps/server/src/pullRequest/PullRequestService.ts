@@ -1777,14 +1777,17 @@ const make = Effect.gen(function* () {
     const readable = selected.filter(({ host }) => viewers[host] !== undefined);
     const unreadable = selected
       .filter(({ host }) => viewers[host] === undefined)
-      .map(({ project, repository, host }) => ({
-        projectId: project.id,
-        projectTitle: project.title,
-        message: repositoryReadError(
-          repository,
-          viewerResults.find((result) => result.host === host)?.error,
-        ),
-      }));
+      .map(({ project, repository, host }) => {
+        const error = viewerResults.find((result) => result.host === host)?.error;
+        return {
+          projectId: project.id,
+          projectTitle: project.title,
+          message: repositoryReadError(repository, error),
+          ...(error?.reason === undefined || error.reason === "failed"
+            ? {}
+            : { reason: error.reason }),
+        };
+      });
     if (readable.length === 0) {
       const listResult: PullRequestListResult = {
         viewers: viewers as PullRequestListResult["viewers"],

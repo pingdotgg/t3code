@@ -385,20 +385,23 @@ export function PullRequestsScreen() {
         key: `notice:${message}`,
         data: { message },
       })),
-      ...(entries.length === 0
-        ? emptyMessage === null
-          ? FORGE_LIST_SKELETON_ROWS
-          : [{ type: "message" as const, key: "message", data: emptyMessage }]
-        : entries.map((entry) => ({
-            type: "pullRequest" as const,
-            key: `${entry.environmentId}:${pullRequestListKey(entry)}`,
-            data: {
-              entry,
-              nowMs: nowMinuteMs,
-              selected:
-                selectedPrKey === `${entry.environmentId}:${entry.repository}:${entry.number}`,
-            },
-          }))),
+      // A paused project could not be read, so its notice stands in for "no pull requests".
+      ...(entries.length === 0 && listing?.paused === true
+        ? []
+        : entries.length === 0
+          ? emptyMessage === null
+            ? FORGE_LIST_SKELETON_ROWS
+            : [{ type: "message" as const, key: "message", data: emptyMessage }]
+          : entries.map((entry) => ({
+              type: "pullRequest" as const,
+              key: `${entry.environmentId}:${pullRequestListKey(entry)}`,
+              data: {
+                entry,
+                nowMs: nowMinuteMs,
+                selected:
+                  selectedPrKey === `${entry.environmentId}:${entry.repository}:${entry.number}`,
+              },
+            }))),
       // Filters can hide every row of a loaded page, so the footer follows the unfiltered listing.
       ...((list.hasMore || list.loadMoreError !== null) && listing !== null
         ? [

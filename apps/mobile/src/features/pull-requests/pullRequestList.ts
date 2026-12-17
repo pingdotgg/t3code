@@ -177,6 +177,7 @@ export function mergeEnvironmentPullRequestPages(
     viewers,
     localSearchHosts,
     errors,
+    paused: errors.some((error) => error.reason === "rate-limited"),
     continued: sources.some(({ pages }) => pages.continued),
   };
 }

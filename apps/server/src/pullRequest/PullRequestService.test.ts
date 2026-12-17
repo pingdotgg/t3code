@@ -688,11 +688,12 @@ it.effect("says when to retry a host whose viewer lookup is rate-limited", () =>
     const result = yield* service.list({ state: "open" });
 
     assert.deepStrictEqual(
-      result.errors.map(({ projectId, message }) => [projectId, message]),
+      result.errors.map(({ projectId, message, reason }) => [projectId, message, reason]),
       [
         [
           "p2",
           "Reads of ping/two are paused due to a rate limit. Retry at 1970-01-01T00:02:00.000Z.",
+          "rate-limited",
         ],
       ],
     );

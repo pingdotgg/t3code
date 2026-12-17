@@ -156,6 +156,21 @@ describe("pull request list pagination and stats cache", () => {
     ]);
   });
 
+  it("marks a listing paused rather than empty when a project is rate-limited", () => {
+    const paused = {
+      projectId,
+      projectTitle: "code",
+      message: "Paused",
+      reason: "rate-limited" as const,
+    };
+    const listing = (errors: PullRequestListResult["errors"]) =>
+      mergeEnvironmentPullRequestPages([
+        { environmentId: first, pages: pullRequestListHead(null, listResult([], { errors })) },
+      ]);
+    expect(listing([paused]).paused).toBe(true);
+    expect(listing([{ ...paused, reason: "unauthenticated" }]).paused).toBe(false);
+  });
+
   it("advances via cursors first, then truncated limit up to the cap", () => {
     const baseInput = pullRequestListInput(
       { state: "open", involvement: "all", filters: {}, sort: "updated" },

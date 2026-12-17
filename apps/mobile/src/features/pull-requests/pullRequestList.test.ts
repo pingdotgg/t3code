@@ -130,6 +130,11 @@ describe("mobile PR list pagination", () => {
       entry(2, { title: "Fresh" }),
       entry(3),
     ]);
+    const unread = { ...paused, entries: [] };
+    const merged = mergeEnvironmentPullRequestPages([
+      { environmentId: EnvironmentId.make("env"), pages: pullRequestListHead(null, unread) },
+    ]);
+    expect(merged).toMatchObject({ entries: [], paused: true });
   });
 });
 
