@@ -3,13 +3,16 @@ import Foundation
 
 private final class Connection {
   let id: Int
-  var task: URLSessionWebSocketTask?
+  var session: URLSession?
+  let task: URLSessionWebSocketTask
   var finished = false
   var requestedCloseCode: Int?
   var failure: String?
 
-  init(id: Int) {
+  init(id: Int, session: URLSession, task: URLSessionWebSocketTask) {
     self.id = id
+    self.session = session
+    self.task = task
   }
 }
 
@@ -20,7 +23,6 @@ public final class T3WebSocketModule: Module {
   private var connections: [Int: Connection] = [:]
   private var nextId = 1
   private let lock = NSLock()
-  private var session: URLSession?
   private let delegateQueue: OperationQueue = {
     let queue = OperationQueue()
     queue.maxConcurrentOperationCount = 1
@@ -32,35 +34,34 @@ public final class T3WebSocketModule: Module {
     Events("open", "message", "close", "error")
 
     Function("connect") { (url: URL, protocols: [String]) -> Int in
-      let connection = self.withLock { () -> Connection in
-        let connection = Connection(id: self.nextId)
-        self.nextId += 1
-        self.connections[connection.id] = connection
-        return connection
-      }
-      let session = self.session ?? self.makeSession()
-      self.session = session
+      let session = self.makeSession()
       let task = protocols.isEmpty
         ? session.webSocketTask(with: url)
         : session.webSocketTask(with: url, protocols: protocols)
       // The app splits frames at 48 KiB, but older servers and the outdated-host probe send whole
       // messages, so stay well above URLSession's 1 MiB default.
       task.maximumMessageSize = 128 * 1024 * 1024
-      self.withLock { connection.task = task }
+      let id = self.withLock { () -> Int in
+        let connection = Connection(id: self.nextId, session: session, task: task)
+        self.nextId += 1
+        self.connections[connection.id] = connection
+        return connection.id
+      }
       task.resume()
-      self.receive(on: connection, task: task)
-      return connection.id
+      return id
     }
 
     Function("sendText") { (id: Int, text: String) in
-      guard let connection = self.connection(id), let task = connection.task else { return }
+      guard let connection = self.connection(id) else { return }
+      let task = connection.task
       task.send(.string(text)) { [weak self] error in
         if let error { self?.fail(connection, task: task, error: error) }
       }
     }
 
     Function("sendBinary") { (id: Int, bytes: Uint8Array) in
-      guard let connection = self.connection(id), let task = connection.task else { return }
+      guard let connection = self.connection(id) else { return }
+      let task = connection.task
       let data = Data(bytes: bytes.rawPointer, count: bytes.byteLength)
       task.send(.data(data)) { [weak self] error in
         if let error { self?.fail(connection, task: task, error: error) }
@@ -71,22 +72,37 @@ public final class T3WebSocketModule: Module {
       guard let connection = self.connection(id) else { return }
       // URLSession can only send the codes it names; anything else goes out as a normal closure.
       let closeCode = URLSessionWebSocketTask.CloseCode(rawValue: code).flatMap { $0 == .invalid ? nil : $0 } ?? .normalClosure
-      let task = self.withLock { () -> URLSessionWebSocketTask? in
+      let task = self.withLock { () -> URLSessionWebSocketTask in
         connection.requestedCloseCode = closeCode.rawValue
         return connection.task
       }
-      task?.cancel(with: closeCode, reason: reason.isEmpty ? nil : reason.data(using: .utf8))
+      task.cancel(with: closeCode, reason: reason.isEmpty ? nil : reason.data(using: .utf8))
     }
 
     OnDestroy {
-      self.session?.invalidateAndCancel()
+      let sessions = self.withLock { () -> [URLSession] in
+        var active: [URLSession] = []
+        for connection in self.connections.values {
+          connection.finished = true
+          if let session = connection.session {
+            active.append(session)
+            connection.session = nil
+          }
+        }
+        self.connections.removeAll()
+        return active
+      }
+      for session in sessions {
+        session.invalidateAndCancel()
+      }
     }
   }
 
   private func makeSession() -> URLSession {
-    let configuration = URLSessionConfiguration.default
+    let configuration = URLSessionConfiguration.ephemeral
     // Dev clients register URLProtocol classes that intercept the upgrade and drop the socket.
     configuration.protocolClasses = []
+    configuration.waitsForConnectivity = false
     return URLSession(configuration: configuration, delegate: SessionDelegate(module: self), delegateQueue: delegateQueue)
   }
 
@@ -137,6 +153,7 @@ public final class T3WebSocketModule: Module {
   fileprivate func didOpen(task: URLSessionWebSocketTask) {
     guard let connection = connection(for: task) else { return }
     sendEvent("open", ["id": connection.id])
+    receive(on: connection, task: task)
   }
 
   fileprivate func didClose(task: URLSessionWebSocketTask, code: URLSessionWebSocketTask.CloseCode, reason: Data?) {
@@ -156,14 +173,17 @@ public final class T3WebSocketModule: Module {
   }
 
   private func finish(_ connection: Connection, code: Int, reason: String, clean: Bool) {
-    let first = withLock { () -> Bool in
-      if connection.finished { return false }
+    let (first, session) = withLock { () -> (Bool, URLSession?) in
+      if connection.finished { return (false, nil) }
       connection.finished = true
       connections.removeValue(forKey: connection.id)
-      return true
+      let session = connection.session
+      connection.session = nil
+      return (true, session)
     }
     guard first else { return }
     sendEvent("close", ["id": connection.id, "code": code, "reason": reason, "wasClean": clean])
+    session?.invalidateAndCancel()
   }
 }
 
