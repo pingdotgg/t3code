@@ -887,7 +887,7 @@ type SidebarThreadRowProps = {
   lastInGroup?: boolean | undefined;
   /** The heading of this row's group is being dragged, and the row moves with it. */
   followsGroupDrag?: boolean | undefined;
-  /** While this row is dragged over a drop target: whether the drop puts it in a group. Otherwise null. */
+  /** While this row is dragged: whether the drop puts it in a group. Null when it is not dragged. */
   dragInGroup?: boolean | null | undefined;
   /** Outline rows: the open thread is in this group. */
   activeGroup?: boolean | undefined;
