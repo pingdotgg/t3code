@@ -65,34 +65,62 @@ describe("chunkTerminalWrite", () => {
 });
 
 describe("terminal path edge whitespace", () => {
+  const spacedWorktree = "/tmp/wt ";
+  const decodeOpen = Schema.decodeUnknownSync(TerminalOpenInput);
+  const decodeAttach = Schema.decodeUnknownSync(TerminalAttachInput);
+  const decodeSnapshot = Schema.decodeUnknownSync(TerminalSessionSnapshot);
+  const decodeSummary = Schema.decodeUnknownSync(TerminalSummary);
+
+  const baseSnapshot = {
+    threadId: "thread-1",
+    terminalId: "term-1",
+    cwd: spacedWorktree,
+    worktreePath: null,
+    status: "running" as const,
+    pid: 1234,
+    history: "",
+    exitCode: null,
+    exitSignal: null,
+    label: "Terminal",
+    updatedAt: "2026-04-20T00:00:00.000Z",
+  };
+  const baseSummary = {
+    threadId: "thread-1",
+    terminalId: "term-1",
+    cwd: spacedWorktree,
+    worktreePath: null,
+    status: "running" as const,
+    pid: 1234,
+    exitCode: null,
+    exitSignal: null,
+    hasRunningSubprocess: false,
+    label: "Terminal",
+    updatedAt: "2026-04-20T00:00:00.000Z",
+  };
+
   it("keeps trailing whitespace in open, attach, snapshot, and summary cwd and worktreePath", () => {
-    const spacedWorktree = "/tmp/wt ";
-    const paths = {
+    const opened = decodeOpen({
       threadId: "thread-1",
       terminalId: "term-1",
       cwd: spacedWorktree,
       worktreePath: spacedWorktree,
-    };
-    const state = {
-      ...paths,
-      status: "running",
-      pid: 1234,
-      exitCode: null,
-      exitSignal: null,
-      label: "Terminal",
-      updatedAt: "2026-04-20T00:00:00.000Z",
-    };
+    });
+    const attached = decodeAttach({
+      threadId: "thread-1",
+      terminalId: "term-1",
+      cwd: spacedWorktree,
+      worktreePath: spacedWorktree,
+    });
+    const snapshot = decodeSnapshot({ ...baseSnapshot, worktreePath: spacedWorktree });
+    const summary = decodeSummary({ ...baseSummary, worktreePath: spacedWorktree });
 
-    const decoded = [
-      Schema.decodeUnknownSync(TerminalOpenInput)(paths),
-      Schema.decodeUnknownSync(TerminalAttachInput)(paths),
-      Schema.decodeUnknownSync(TerminalSessionSnapshot)({ ...state, history: "" }),
-      Schema.decodeUnknownSync(TerminalSummary)({ ...state, hasRunningSubprocess: false }),
-    ];
-
-    for (const { cwd, worktreePath } of decoded) {
-      expect(cwd).toBe(spacedWorktree);
-      expect(worktreePath).toBe(spacedWorktree);
-    }
+    expect(opened.cwd).toBe(spacedWorktree);
+    expect(opened.worktreePath).toBe(spacedWorktree);
+    expect(attached.cwd).toBe(spacedWorktree);
+    expect(attached.worktreePath).toBe(spacedWorktree);
+    expect(snapshot.cwd).toBe(spacedWorktree);
+    expect(snapshot.worktreePath).toBe(spacedWorktree);
+    expect(summary.cwd).toBe(spacedWorktree);
+    expect(summary.worktreePath).toBe(spacedWorktree);
   });
 });
