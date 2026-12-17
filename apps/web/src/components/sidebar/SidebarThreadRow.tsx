@@ -888,8 +888,8 @@ type SidebarThreadRowProps = {
   lastInGroup?: boolean | undefined;
   /** The heading of this row's group is being dragged, and the row moves with it. */
   followsGroupDrag?: boolean | undefined;
-  /** Whether the drop puts this row in a group. Null keeps its usual layout without a drop target. */
-  dragInGroup?: boolean | null | undefined;
+  /** Destination section for a grouped drop, false for top level, null without a drop target. */
+  dragGroupSection?: SidebarSection | false | null | undefined;
   /** Outline rows: the open thread is in this group. */
   activeGroup?: boolean | undefined;
   /** Outline rows: the group's color, drawn behind the row. */
@@ -1850,9 +1850,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   })}rem`;
   const shows = (id: SidebarRowItemId) => !props.layout.hidden.some((token) => token.id === id);
 
+  const outline = variant === "outline";
+  const cardGroup = props.dragGroupSection
+    ? isSidebarCardSection(props.dragGroupSection)
+    : outline && isSidebarCardSection(props.section);
+  const groupIndent = (props.dragGroupSection ?? outline) && (cardGroup ? "ps-5.5" : "ps-6.5");
   if (variant !== "card") {
-    const outline = variant === "outline";
-    const cardGroup = props.dragInGroup || (outline && isSidebarCardSection(props.section));
     const titleGap = cardGroup ? "gap-1.5" : "gap-2.5";
     const multiline = variant === "folder-multiline" || outline;
     const inFolder = variant === "folder" || multiline;
@@ -1888,13 +1891,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           !outline && skipOffscreenClassName,
           sortable?.isDragging && "relative z-20",
           props.followsGroupDrag && "z-20 bg-sidebar",
-          // A dragged row sits at the depth the drop gives it.
-          (props.dragInGroup ?? outline) && (cardGroup ? "ps-5.5" : "ps-6.5"),
+          groupIndent,
           outline && "relative",
           // A thread dragged on its own can land in another group, so it drops its tint.
           outline &&
             props.groupTint &&
-            props.dragInGroup == null &&
+            props.dragGroupSection == null &&
             cn(
               "isolate before:absolute before:inset-x-0 before:-top-px before:bottom-0 before:-z-10",
               props.lastInGroup && "before:rounded-b-md",
@@ -1902,7 +1904,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             ),
         )}
       >
-        {outline && props.dragInGroup !== false ? (
+        {outline && props.dragGroupSection !== false ? (
           // One opacity group: the rail and the branch share pixels where they meet, and two
           // translucent lines add up there. It ends at the row surface.
           <span
@@ -2159,7 +2161,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       className={cn(
         "list-none py-0.5 [content-visibility:auto]",
         sortable?.isDragging && "relative z-20",
-        props.dragInGroup && "ps-5.5",
+        groupIndent,
       )}
       style={{ ...sortableRootProps.style, containIntrinsicSize: `auto ${cardHeight}` }}
     >
