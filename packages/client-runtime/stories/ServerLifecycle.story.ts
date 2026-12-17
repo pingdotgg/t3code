@@ -590,6 +590,30 @@ describe("Spec: Server Config Cache and Provider Catalog Digests", () => {
           },
         ),
 
+        // A later scan without the personal skill drops it, though the reply omits the held lists.
+        ...refreshProviderSteps(
+          host,
+          { instanceId: "claudeAgent", cwd: "/repo" },
+          Server.provider("claudeAgent", "claudeAgent", {
+            workspaceSnapshots: [
+              {
+                cwd: "/repo",
+                checkedAt: "2026-01-01T00:01:00.000Z",
+                slashCommands,
+                skills: [projectSkill],
+              },
+            ],
+          }),
+        ),
+        Server.expectConfig(
+          host,
+          "removed personal skill cleared",
+          (cfg) => {
+            expect(cfg.providers[0]).toMatchObject({ slashCommands, skills: [] });
+          },
+          { awaitPredicate: (cfg) => cfg.providers[0]?.skills.length === 0 },
+        ),
+
         // Stale digest (d0) is ignored; newer digest (d2) is buffered until config advances.
         ...refreshProviderSteps(
           host,

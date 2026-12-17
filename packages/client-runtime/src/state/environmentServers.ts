@@ -93,17 +93,15 @@ function machineCatalogFromReply(reply: ProviderRefreshReply): FetchedMachineCat
       ? held
       : refreshed;
   if (lists?.catalogDigest === undefined) return undefined;
-  const personal =
-    refreshed?.workspaceSnapshots
-      ?.find((snapshot) => snapshot.cwd === reply.cwd)
-      ?.skills.filter(isPersonalSkill) ?? [];
+  const scanned = refreshed?.workspaceSnapshots?.find((snapshot) => snapshot.cwd === reply.cwd);
   return {
     instanceId,
     digest: lists.catalogDigest,
     slashCommands: lists.slashCommands,
+    // A scan with no personal skills clears ones removed since the last scan.
     skills:
-      personal.length > 0 && lists.skills.every(isPersonalSkill)
-        ? reuseUnchanged(lists.skills, personal)
+      scanned !== undefined && lists.skills.every(isPersonalSkill)
+        ? reuseUnchanged(lists.skills, scanned.skills.filter(isPersonalSkill))
         : lists.skills,
   };
 }
