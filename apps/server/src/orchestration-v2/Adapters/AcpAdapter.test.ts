@@ -4382,6 +4382,14 @@ describe("AcpAdapter", () => {
         flavor: { extractSubagentUpdate: makeBgSubagentExtractor(() => phase, childSessionId) },
         runtime: {
           onPrompt: Effect.fn("childNotice.onPrompt")(function* (_p, _o, ctrl) {
+            const notice = (title: string) =>
+              ({
+                sessionUpdate: "notice",
+                severity: "info",
+                title,
+              }) as EffectAcpSchema.SessionUpdate;
+            // Arrives before the spawn maps the child session, so it waits in the child buffer.
+            yield* ctrl.emitSessionUpdate(notice("Early notice"), childSessionId);
             yield* ctrl.emitSessionUpdate(
               u.tc("tool-call-generic-1", "spawn_subagent", "other", "in_progress", {
                 rawInput: { description: "background subagent", prompt: "background subagent" },
@@ -4416,7 +4424,10 @@ describe("AcpAdapter", () => {
               ? [{ threadId: i.threadId, level: i.level, message: i.message }]
               : [],
           ),
-        [{ threadId: childThreadId, level: "info", message: "Child notice\n\nDetails." }],
+        [
+          { threadId: childThreadId, level: "info", message: "Early notice" },
+          { threadId: childThreadId, level: "info", message: "Child notice\n\nDetails." },
+        ],
       );
     }).pipe(Effect.provide(layerTest)),
   );

@@ -124,6 +124,10 @@ export interface AntigravityAdapterOptions {
  * Native subagent tools report no child session ids, so children stay read-only.
  * Only permission prompts carry the launch; NativeChildWorkQuery matches their ids by this text.
  */
+type AcpUpdateHandler = Parameters<
+  AcpSessionRuntime.AcpSessionRuntime["Service"]["handleSessionUpdate"]
+>[0];
+
 const extractAntigravitySubagentUpdate: NonNullable<AcpAdapterFlavor["extractSubagentUpdate"]> = (
   toolCall,
 ) => {
@@ -180,6 +184,10 @@ export function makeAntigravityAcpAdapterFlavor(
             );
       let profileMcpChecked = false;
       let stopProfileMcpWait: Deferred.Deferred<void> | undefined;
+      const leaks = makeAntigravityLeakedSystemMessages();
+      // Served reads are reported from the read handler, so they take turns with agent updates.
+      const updates = yield* Semaphore.make(1);
+      let deliverUpdate: AcpUpdateHandler | undefined;
       const runtime = yield* options
         .withProcess(
           Scope.close(scope, Exit.void),
@@ -189,21 +197,27 @@ export function makeAntigravityAcpAdapterFlavor(
             clientFileReads: true,
             sessionSystemPromptAppend: PULL_REQUEST_LINKING_INSTRUCTIONS,
             eagerMcpServers: ["t3-code"],
+            // agy exiting ends every session, so their held text and open spans go out first.
+            onTermination: (error) =>
+              Effect.suspend(() => {
+                const deliver = deliverUpdate;
+                return deliver === undefined
+                  ? Effect.void
+                  : updates
+                      .withPermit(Effect.forEach(leaks.flushAll(), deliver, { discard: true }))
+                      .pipe(Effect.ignore);
+              }).pipe(Effect.andThen(input.onTermination(error))),
           }),
         )
         .pipe(Effect.provideService(Scope.Scope, scope));
       // Repair keeps state across updates, so each runtime must have one session-update handler.
       const reads = makeAntigravityReadRepair();
       const plans = makeAntigravityUpdateStepsPlans();
-      const leaks = makeAntigravityLeakedSystemMessages();
-      // Served reads are reported from the read handler, so they take turns with agent updates.
-      const updates = yield* Semaphore.make(1);
       const startOrder = yield* Semaphore.make(1);
       let startupActivity: Deferred.Deferred<void> | undefined;
       let startupDone = false;
       let cancels = 0;
-      let projectUpdate: Parameters<typeof runtime.handleSessionUpdate>[0] | undefined;
-      let deliverUpdate: Parameters<typeof runtime.handleSessionUpdate>[0] | undefined;
+      let projectUpdate: AcpUpdateHandler | undefined;
       let rootSessionId: string | undefined;
       let promptsInFlight = 0;
       // A reply that ends without a closing update still releases its held text or open span.

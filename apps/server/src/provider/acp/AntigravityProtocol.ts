@@ -990,7 +990,8 @@ function leakedSystemMessagePrefixLength(text: string): number {
 /**
  * agy sometimes streams a `<SYSTEM_MESSAGE>` it was handed mid-reply as reply text, behind a fake
  * `user` turn. Those spans become notices, and the reply streams on around them. `flush` releases
- * what a session still holds once its prompt ends without a closing update.
+ * what a session still holds once its prompt ends without a closing update, and `flushAll`
+ * releases every session when agy exits.
  */
 export function makeAntigravityLeakedSystemMessages() {
   type AgentMessageChunk = EffectAcpSchema.SessionNotification & {
@@ -1084,7 +1085,9 @@ export function makeAntigravityLeakedSystemMessages() {
     sessions.set(sessionId, state);
     return out;
   };
-  return Object.assign(transform, { flush });
+  // Process exit leaves no later update to release child sessions either.
+  const flushAll = () => [...sessions.keys()].flatMap(flush);
+  return Object.assign(transform, { flush, flushAll });
 }
 
 function localImagePath(imagePath: string | undefined): string | undefined {
