@@ -1,4 +1,4 @@
-import { useAtomSubscribe, useAtomValue } from "@effect/atom-react";
+import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { PullRequestDetail } from "@t3tools/contracts";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
@@ -6,7 +6,13 @@ import { AsyncResult } from "effect/reactivity";
 import { useCallback, useMemo, useState } from "react";
 
 import type { DetailRoutes } from "../../routes.ts";
-import { commandError, formatQueryError, pullRequests } from "../../state/forge.ts";
+import {
+  commandError,
+  filesViewedReadsFamily,
+  filesViewedReadsKey,
+  formatQueryError,
+  pullRequests,
+} from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import {
   getCachedPullRequestDiffPages,
@@ -95,36 +101,34 @@ export function usePullRequestFilesViewed(params: PullRequestParams, pr: PullReq
   const viewedAtom = pullRequests.filesViewed(target);
   const result = useAtomValue(viewedAtom);
   const server = supported ? AsyncResult.getOrElse(result, () => null) : null;
+  const readsAtom = filesViewedReadsFamily(filesViewedReadsKey(target));
+  const reads = useAtomValue(readsAtom);
   const [state, setState] = useState<{
     readonly source: typeof viewedAtom;
-    readonly presses: ReadonlyMap<string, { readonly viewed: boolean; readonly pending: boolean }>;
+    readonly presses: ReadonlyMap<
+      string,
+      { readonly viewed: boolean; readonly readsAtWrite: number | undefined }
+    >;
     readonly error: string | null;
   }>(() => ({ source: viewedAtom, presses: new Map(), error: null }));
   if (state.source !== viewedAtom)
     setState({ source: viewedAtom, presses: new Map(), error: null });
   const { presses, error } = state;
-
-  // A read during the write can predate it. Only a later answer can retire the press.
-  useAtomSubscribe(viewedAtom, (answer) => {
-    if (answer._tag !== "Success" || answer.waiting) return;
-    setState((current) => {
-      if (current.presses.size === 0) return current;
-      const pending = new Map([...current.presses].filter(([, press]) => press.pending));
-      return pending.size === current.presses.size ? current : { ...current, presses: pending };
-    });
-  });
   const isViewed = useCallback(
-    (path: string) =>
-      presses.get(path)?.viewed ??
-      server?.files.some((file) => file.path === path && file.state === "viewed") ??
-      false,
-    [presses, server],
+    (path: string) => {
+      const press = presses.get(path);
+      // A read completed by the time the write lands may predate it; the next one carries it.
+      if (press && (press.readsAtWrite === undefined || press.readsAtWrite === reads))
+        return press.viewed;
+      return server?.files.some((file) => file.path === path && file.state === "viewed") ?? false;
+    },
+    [presses, reads, server],
   );
   const toggle = useCallback(
     async (path: string) => {
       if (!supported || !allowed || server === null) return;
       const viewed = !isViewed(path);
-      const press = { viewed, pending: true };
+      const press = { viewed, readsAtWrite: undefined };
       setState((current) => ({
         source: viewedAtom,
         presses: new Map(current.presses).set(path, press),
@@ -137,16 +141,17 @@ export function usePullRequestFilesViewed(params: PullRequestParams, pr: PullReq
         { reportFailure: false },
       );
       const failure = commandError(response);
+      const readsAtWrite = appAtomRegistry.get(readsAtom);
       setState((current) => {
         if (current.presses.get(path) !== press) return current;
         const presses = new Map(current.presses);
-        if (failure === null) presses.set(path, { viewed, pending: false });
+        if (failure === null) presses.set(path, { viewed, readsAtWrite });
         else presses.delete(path);
         return { ...current, presses, error: failure ?? current.error };
       });
       if (failure === null) appAtomRegistry.refresh(viewedAtom);
     },
-    [allowed, isViewed, server, supported, target, viewedAtom],
+    [allowed, isViewed, readsAtom, server, supported, target, viewedAtom],
   );
   return useMemo(
     () => ({ supported: supported && allowed, isViewed, toggle, error }),
