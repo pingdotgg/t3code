@@ -56,6 +56,9 @@ describe("recallableComposerPrompt", () => {
     const prompt = `Example:\n${block}\nWhy was this output repeated?`;
     expect(recallableComposerPrompt(`${prompt}\n\n${block}`)).toBe(prompt);
     expect(recallableComposerPrompt(`Fix this\n${block}\n${block}`)).toBe("Fix this");
+    const examples =
+      "Compare these examples:\n<preview_annotation>\nA\n</preview_annotation>\n<preview_annotation>\nB\n</preview_annotation>";
+    expect(recallableComposerPrompt(examples)).toBe(examples);
   });
 });
 

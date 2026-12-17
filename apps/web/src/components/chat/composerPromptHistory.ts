@@ -17,8 +17,7 @@ import { collectComposerPromptInlineTokens } from "../../composer-editor-mention
 import { PLAN_IMPLEMENTATION_PROMPT_PREFIX } from "../../proposedPlan";
 
 const CLAUDE_ULTRATHINK_PREFIX = "Ultrathink:\n";
-const TRAILING_LEGACY_CONTEXT =
-  /\n*<(terminal_context|element_context|preview_annotation)>\n((?:(?!\n<\/\1>)[\s\S])*)\n<\/\1>\s*$/;
+const LEGACY_CONTEXT_TAGS = ["terminal_context", "element_context", "preview_annotation"] as const;
 
 const isThreadContextRecord = Schema.is(ThreadContextRecord);
 const isEnvironmentContextRecord = Schema.is(EnvironmentContextRecord);
@@ -70,6 +69,28 @@ interface ComposerPromptHistoryStep {
   readonly mentions: ComposerPromptHistoryMentions;
 }
 
+/**
+ * The legacy block that ends `prompt`, opened by the first tag after the previous block of its kind
+ * closed. Scans back from the end so each strip costs only its own block on adversarial input.
+ */
+function trailingLegacyContext(text: string) {
+  const prompt = text.trimEnd();
+  for (const tag of LEGACY_CONTEXT_TAGS) {
+    const close = `\n</${tag}>`;
+    if (!prompt.endsWith(close)) continue;
+    const closeIndex = prompt.length - close.length;
+    const open = `<${tag}>\n`;
+    const openIndex = prompt.indexOf(open, prompt.lastIndexOf(close, closeIndex - 1) + 1);
+    if (openIndex < 0 || openIndex + open.length > closeIndex) return null;
+    return {
+      tag,
+      before: prompt.slice(0, openIndex),
+      body: prompt.slice(openIndex + open.length, closeIndex),
+    };
+  }
+  return null;
+}
+
 function stripTrailingReviewComments(prompt: string): string {
   let cut = prompt.length;
   for (const { start, end } of legacyReviewCommentSpans(prompt).toReversed()) {
@@ -116,18 +137,19 @@ export function recallableComposerPrompt(
       prompt = withoutReviewComments;
       continue;
     }
-    const legacy = TRAILING_LEGACY_CONTEXT.exec(prompt);
+    const legacy = trailingLegacyContext(prompt);
     if (legacy) {
+      // A metadata-free annotation after another bare opening tag is a literal example, not context.
       if (
-        legacy[1] === "preview_annotation" &&
-        /^<preview_annotation>\s*$/m.test(legacy[2]!) &&
-        !/^(?:Id|Page|Comment|Targets): /m.test(legacy[2]!)
+        legacy.tag === "preview_annotation" &&
+        !/^(?:Id|Page|Comment|Targets): /m.test(legacy.body) &&
+        /^<preview_annotation>\s*$/m.test(`${legacy.before}\n${legacy.body}`)
       )
         break;
-      const headers = Array.from(legacy[2]!.matchAll(/^- (.+):$/gm), (match) => match[1]!);
-      if (legacy[1] !== "preview_annotation" && headers.length === 0) break;
-      prompt = prompt.slice(0, legacy.index).trimEnd();
-      if (legacy[1] === "terminal_context") prompt = stripInlineTerminalLabels(prompt, headers);
+      const headers = Array.from(legacy.body.matchAll(/^- (.+):$/gm), (match) => match[1]!);
+      if (legacy.tag !== "preview_annotation" && headers.length === 0) break;
+      prompt = legacy.before.trimEnd();
+      if (legacy.tag === "terminal_context") prompt = stripInlineTerminalLabels(prompt, headers);
       continue;
     }
     break;
