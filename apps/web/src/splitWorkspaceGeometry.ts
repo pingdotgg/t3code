@@ -204,3 +204,61 @@ export function splitGeometry(tree: SplitTree | null) {
   if (tree) visit(tree, fullSplitBounds, "");
   return { panes, dividers };
 }
+
+export type SplitDirection = "left" | "right" | "up" | "down";
+
+/**
+ * The adjacent panel on that side. A panel spanning the whole side has none, so it falls back to the
+ * panel centered that way, as in two beside one. Ties go to the most recently used panel, then to the
+ * top or left one.
+ */
+export function neighborSplitPane(
+  panes: ReadonlyMap<string, SplitBounds>,
+  from: string,
+  direction: SplitDirection,
+  recent: readonly string[] = [],
+): string | null {
+  const origin = panes.get(from);
+  if (!origin) return null;
+  const horizontal = direction === "left" || direction === "right";
+  const forward = direction === "right" || direction === "down";
+  const [main, size, cross, crossSize] = horizontal
+    ? (["x", "width", "y", "height"] as const)
+    : (["y", "height", "x", "width"] as const);
+  const epsilon = 1e-6;
+  type Candidate = { id: string; distance: number; rank: number; offset: number };
+  const closer = (best: Candidate | null, id: string, distance: number, offset: number) => {
+    const used = recent.indexOf(id);
+    const rank = used < 0 ? recent.length : used;
+    return !best ||
+      distance < best.distance - epsilon ||
+      (distance < best.distance + epsilon &&
+        (rank < best.rank || (rank === best.rank && offset < best.offset)))
+      ? { id, distance, rank, offset }
+      : best;
+  };
+  let best: Candidate | null = null;
+  for (const [id, bounds] of panes) {
+    const distance = forward
+      ? bounds[main] - (origin[main] + origin[size])
+      : origin[main] - (bounds[main] + bounds[size]);
+    const overlap =
+      Math.min(origin[cross] + origin[crossSize], bounds[cross] + bounds[crossSize]) -
+      Math.max(origin[cross], bounds[cross]);
+    if (id === from || distance < -epsilon || overlap <= epsilon) continue;
+    best = closer(best, id, distance, bounds[cross]);
+  }
+  if (best) return best.id;
+  const center = (bounds: SplitBounds) => ({
+    main: bounds[main] + bounds[size] / 2,
+    cross: bounds[cross] + bounds[crossSize] / 2,
+  });
+  const start = center(origin);
+  for (const [id, bounds] of panes) {
+    const end = center(bounds);
+    const distance = forward ? end.main - start.main : start.main - end.main;
+    if (distance <= epsilon) continue;
+    best = closer(best, id, distance, Math.abs(end.cross - start.cross));
+  }
+  return best?.id ?? null;
+}

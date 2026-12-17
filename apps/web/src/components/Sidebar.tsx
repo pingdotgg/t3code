@@ -147,7 +147,13 @@ import { registerSettleAndAdvance, registerSnoozeAndAdvance } from "../settleAnd
 import { resolveThreadActionProjectRef, startNewThreadFromContext } from "../lib/chatThreadActions";
 import { useClientSettings } from "../hooks/useSettings";
 import { useMediaQuery } from "../hooks/useMediaQuery";
-import { SPLIT_OPEN_EVENT, SPLIT_WORKSPACE_QUERY, startSplitDraftDrag } from "../splitWorkspace";
+import {
+  SPLIT_JUMP_EVENT,
+  SPLIT_OPEN_EVENT,
+  SPLIT_WORKSPACE_QUERY,
+  startSplitDraftDrag,
+  useSplitPaneKeys,
+} from "../splitWorkspace";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import {
@@ -1111,6 +1117,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // A Settings or Usage modal keeps the thread behind it current.
   const { shownTarget: routeTarget, modalOpen } = useShownThreadRouteTarget();
   const splitEnabled = useClientSettings((settings) => settings.splitWorkspaceEnabled);
+  const splitPaneKeys = useSplitPaneKeys();
   const splitWide = useMediaQuery(SPLIT_WORKSPACE_QUERY);
   const canSplit = splitEnabled && splitWide && routeTarget !== null && !modalOpen;
   // Read matches, not location, so this agrees with the params routeTarget reads.
@@ -1617,9 +1624,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const routeDraftRowKey = `draft:${routeDraftIdForRows}`;
   const routeRowKey = draftIdByRowKey.has(routeDraftRowKey) ? routeDraftRowKey : routeRowThreadKey;
 
+  // Threads open in split panels take the first numbers, in panel order, then the rest of the list.
+  const openKeys = splitEnabled && splitWide ? splitPaneKeys.split("\n") : [];
+  const jumpRowKeys =
+    openKeys.length > 1
+      ? [...openKeys, ...orderedRowKeys.filter((key) => !openKeys.includes(key))]
+      : orderedRowKeys;
   const jumpLabelByKey = (() => {
     const mapping = new Map<string, string>();
-    for (const [index, rowKey] of orderedRowKeys.entries()) {
+    for (const [index, rowKey] of jumpRowKeys.entries()) {
       const jumpCommand = threadJumpCommandForIndex(index);
       if (!jumpCommand) break;
       const label = shortcutLabelForCommand(keybindings, jumpCommand);
@@ -3620,6 +3633,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const jumpIndex = capture ? null : threadJumpIndexFromCommand(command ?? "");
       if (traversalDirection === null && jumpIndex === null) return;
       if (blockConfirmationShortcut(event)) return;
+      if (
+        jumpIndex !== null &&
+        splitEnabled &&
+        !modalOpen &&
+        !window.dispatchEvent(
+          new CustomEvent(SPLIT_JUMP_EVENT, { cancelable: true, detail: jumpIndex }),
+        )
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
       if (traversalDirection !== null) {
         navigateToRowKey(
           resolveAdjacentThreadId({
@@ -3631,7 +3656,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         return;
       }
       if (jumpIndex === null) return;
-      navigateToRowKey(orderedRowKeys[jumpIndex] ?? null);
+      navigateToRowKey(jumpRowKeys[jumpIndex] ?? null);
     };
     const onCaptureKeyDown = (event: KeyboardEvent) => onWindowKeyDown(event, true);
     const onBubbleKeyDown = (event: KeyboardEvent) => onWindowKeyDown(event, false);
@@ -3643,12 +3668,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     };
   }, [
     draftIdByRowKey,
+    jumpRowKeys,
     keybindings,
+    modalOpen,
     navigateToDraft,
     navigateToThread,
     orderedRowKeys,
     routeRowKey,
     routeThreadRef,
+    splitEnabled,
     threadByKey,
   ]);
 

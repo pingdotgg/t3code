@@ -64,6 +64,23 @@ test(
     await expect(firstEditor).toContainText("First independent prompt");
     await expect(secondEditor).toContainText("Second independent prompt");
 
+    const activePanel = browser.locator("[data-split-active]");
+    const panelShortcutModifier = await browser.evaluate(() =>
+      navigator.platform.startsWith("Mac") ? "Meta+Alt" : "Control+Alt",
+    );
+    await secondEditor.press(`${panelShortcutModifier}+ArrowLeft`);
+    await expect(
+      activePanel.getByRole("textbox", "Message First panel", { exact: true }),
+    ).toBeVisible();
+    await expect(firstEditor).toBeFocused();
+    await firstEditor.press(`${panelShortcutModifier}+ArrowRight`);
+    await expect(secondEditor).toBeFocused();
+    await expect(
+      activePanel.getByRole("textbox", "Message Second panel", { exact: true }),
+    ).toBeVisible();
+    await expect(firstEditor).toContainText("First independent prompt");
+    await expect(secondEditor).toContainText("Second independent prompt");
+
     const separator = screen.getByRole("separator", "Resize workspace columns", { exact: true });
     const divider = await browser.evaluate(() => {
       const area = document

@@ -6,10 +6,11 @@ import {
 import { useAuth } from "@clerk/react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { FlaskConicalIcon } from "lucide-react";
-import { useState } from "react";
+import { type CSSProperties, useState } from "react";
 import {
   AgentFeedbackMode,
   DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT,
+  MAX_SPLIT_WORKSPACE_INACTIVE_DIM,
   MAX_WORKFLOW_SKIPPED_RUNS_KEPT,
 } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
@@ -239,8 +240,14 @@ function SplitWorkspaceRow() {
   const searchableSetting = useSearchableSetting();
   const enabled = useScopedSettings((settings) => settings.splitWorkspaceEnabled);
   const newThreadPlacement = useScopedSettings((settings) => settings.splitWorkspaceNewThread);
+  const inactiveDim = useScopedSettings((settings) => settings.splitWorkspaceInactiveDim);
   const updateSettings = useUpdateScopedSettings();
   const gt = useGT();
+  const dimRatio = inactiveDim / MAX_SPLIT_WORKSPACE_INACTIVE_DIM;
+  const dimSliderStyle = {
+    "--settings-slider-progress": `${dimRatio * 100}%`,
+    "--settings-slider-fill-offset": `${0.5 - dimRatio}rem`,
+  } as CSSProperties;
   return (
     <SettingsRow
       {...searchableSetting("split-workspace")}
@@ -254,6 +261,26 @@ function SplitWorkspaceRow() {
         />
       }
     >
+      {enabled ? (
+        <label className="mt-2 flex items-center gap-3 text-sm">
+          <span className="text-muted-foreground">
+            <T>Dim inactive panels</T>
+          </span>
+          <input
+            className="settings-slider min-w-0 flex-1"
+            max={MAX_SPLIT_WORKSPACE_INACTIVE_DIM}
+            min={0}
+            step={5}
+            onChange={(event) =>
+              updateSettings({ splitWorkspaceInactiveDim: Number(event.currentTarget.value) })
+            }
+            style={dimSliderStyle}
+            type="range"
+            value={inactiveDim}
+          />
+          <span className="w-10 text-right tabular-nums">{inactiveDim}%</span>
+        </label>
+      ) : null}
       {enabled && newThreadPlacement !== "ask" ? (
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-sm">
           <span className="text-muted-foreground">

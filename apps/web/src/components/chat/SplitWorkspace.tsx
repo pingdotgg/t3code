@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
@@ -11,9 +12,16 @@ import {
 } from "../../composerHandleContext";
 import { useComposerDraftStore, type DraftId } from "../../composerDraftStore";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
-import { getClientSettings, updateClientSettings } from "../../hooks/useSettings";
+import {
+  getClientSettings,
+  updateClientSettings,
+  useClientSettings,
+} from "../../hooks/useSettings";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { cn } from "../../lib/utils";
+import { cn, isMacPlatform } from "../../lib/utils";
+import { shortcutLabelForCommand, threadJumpCommandForIndex } from "../../keybindings";
+import { isTerminalFocused } from "../../lib/terminalFocus";
+import { primaryServerKeybindingsAtom } from "../../state/server";
 import {
   applySplitTree,
   closeSplitPane,
@@ -29,6 +37,7 @@ import {
   saveSplitLayout,
   SPLIT_DROP_ATTRIBUTE,
   SPLIT_DROP_EVENT,
+  SPLIT_JUMP_EVENT,
   SPLIT_NEW_THREAD_EVENT,
   SPLIT_OPEN_EVENT,
   SPLIT_PREVIEW_EVENT,
@@ -41,12 +50,14 @@ import {
 } from "../../splitWorkspace";
 import {
   fullSplitBounds,
+  neighborSplitPane,
   placeSplitTreePane,
   presetSplitTree,
   resizeSplitTree,
   splitGeometry,
   splitPlacement,
   type SplitBounds,
+  type SplitDirection,
   type SplitEdge,
   type SplitPlacement,
   type SplitPreset,
@@ -67,11 +78,25 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { useThreadJumpHintsVisible } from "../Sidebar.logic";
 import { SidebarInset } from "../ui/sidebar";
 import { toastManager } from "../ui/toast";
 import { SplitWorkspaceDivider } from "./SplitWorkspaceDivider";
 import { createSplitFindStore } from "./threadFindStore";
 import { SplitPaneContext } from "./splitPaneContext";
+
+const SPLIT_FOCUS_KEYS: Partial<Record<string, SplitDirection>> = {
+  ArrowLeft: "left",
+  ArrowRight: "right",
+  ArrowUp: "up",
+  ArrowDown: "down",
+};
+
+function focusSplitPane(grid: HTMLElement | null, id: string) {
+  const pane = grid?.querySelector<HTMLElement>(`[data-split-pane="${CSS.escape(id)}"]`);
+  const editor = pane?.querySelector<HTMLElement>('[data-testid="composer-editor"]');
+  (editor ?? pane)?.focus({ preventScroll: true });
+}
 
 function resolveTarget(target: ThreadRouteTarget): ThreadRouteTarget {
   if (target.kind === "server") return target;
@@ -137,7 +162,11 @@ export const SplitWorkspace = memo(function SplitWorkspace({
   const shownMaximized = wide && maximized === layout.active ? maximized : null;
   const isolated = shownMaximized ?? (wide ? null : layout.active);
   const count = layout.panes.length;
+  const inactiveDim = useClientSettings((settings) => settings.splitWorkspaceInactiveDim);
   const pendingSource = useRef<string | null>(null);
+  const recentPanes = useRef<string[]>([]);
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const showJumpHints = useThreadJumpHintsVisible(keybindings, null);
   const pendingNewThread = useRef<(SplitNewThreadRequest & { routeKey: string }) | null>(null);
   const [choosingNewThread, setChoosingNewThread] = useState(false);
   const [dockPreview, setDockPreview] = useState<DockPreview | null>(null);
@@ -167,10 +196,18 @@ export const SplitWorkspace = memo(function SplitWorkspace({
     const focusId = requestedFocus.current;
     if (focusId !== null) {
       requestedFocus.current = null;
-      const pane = grid.current?.querySelector<HTMLElement>(
-        `[data-split-pane="${CSS.escape(focusId)}"]`,
-      );
-      pane?.focus({ preventScroll: true });
+      focusSplitPane(grid.current, focusId);
+    }
+    const { active, panes } = layout;
+    if (active) {
+      recentPanes.current = [
+        active,
+        ...recentPanes.current.filter(
+          (id) => id !== active && panes.some((pane) => pane.id === id),
+        ),
+      ];
+    } else {
+      recentPanes.current = [];
     }
   }, [layout]);
 
@@ -190,13 +227,46 @@ export const SplitWorkspace = memo(function SplitWorkspace({
     latest.current = next;
     setLayout(next);
   };
-  const activate = useStableCallback((id: string) => {
+  const activate = useStableCallback((id: string, focus?: boolean) => {
     const current = latest.current;
     const pane = current.panes.find((candidate) => candidate.id === id);
     if (!pane || current.active === id || background) return;
+    if (focus) requestedFocus.current = id;
     setMaximized(null);
     updateLayout({ ...current, active: id });
     navigateToTarget(resolveTarget(pane.target));
+  });
+  const focusNeighbor = useStableCallback((event: KeyboardEvent) => {
+    const direction = SPLIT_FOCUS_KEYS[event.key];
+    const mac = isMacPlatform(navigator.platform);
+    const modified =
+      event.altKey && (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey);
+    if (!direction || !modified || event.shiftKey || event.defaultPrevented || event.isComposing)
+      return;
+    const { active, panes } = latest.current;
+    const { target } = event;
+    // Dialogs and menus render outside the grid.
+    const inWorkspace =
+      target === document.body || (target instanceof Node && grid.current?.contains(target));
+    if (!inWorkspace || !active || background || !wide || isolated || isTerminalFocused()) return;
+    const next = neighborSplitPane(
+      splitGeometry(layoutSplitTree(latest.current)).panes,
+      active,
+      direction,
+      recentPanes.current,
+    );
+    if (!next || !panes.some((pane) => pane.id === next)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    activate(next, true);
+  });
+  const jump = useStableCallback((event: Event) => {
+    const { active, panes } = latest.current;
+    const pane = panes[(event as CustomEvent<number>).detail];
+    if (background || !wide || panes.length < 2 || !pane) return;
+    event.preventDefault();
+    if (pane.id === active) focusSplitPane(grid.current, pane.id);
+    else activate(pane.id, true);
   });
   const add = useStableCallback(
     (incoming: ThreadRouteTarget, placement?: { paneId: string; edge: SplitEdge }) => {
@@ -395,6 +465,8 @@ export const SplitWorkspace = memo(function SplitWorkspace({
       add((event as CustomEvent<ThreadRouteTarget>).detail);
     };
     window.addEventListener(SPLIT_OPEN_EVENT, open);
+    window.addEventListener(SPLIT_JUMP_EVENT, jump);
+    window.addEventListener("keydown", focusNeighbor, true);
     window.addEventListener(SPLIT_NEW_THREAD_EVENT, requestNewThread);
     window.addEventListener("dragend", nativeEnd);
     element?.addEventListener(SPLIT_PREVIEW_EVENT, sidebarPoint);
@@ -403,12 +475,14 @@ export const SplitWorkspace = memo(function SplitWorkspace({
       pendingNewThread.current?.resolve("cancel");
       pendingNewThread.current = null;
       window.removeEventListener(SPLIT_OPEN_EVENT, open);
+      window.removeEventListener(SPLIT_JUMP_EVENT, jump);
+      window.removeEventListener("keydown", focusNeighbor, true);
       window.removeEventListener(SPLIT_NEW_THREAD_EVENT, requestNewThread);
       window.removeEventListener("dragend", nativeEnd);
       element?.removeEventListener(SPLIT_PREVIEW_EVENT, sidebarPoint);
       element?.removeEventListener(SPLIT_DROP_EVENT, externalDrop);
     };
-  }, [add, externalDrop, nativeEnd, requestNewThread, sidebarPoint]);
+  }, [add, externalDrop, focusNeighbor, jump, nativeEnd, requestNewThread, sidebarPoint]);
 
   return (
     <SidebarInset className="h-svh min-h-0 overflow-hidden md:h-dvh" inert={background}>
@@ -449,15 +523,21 @@ export const SplitWorkspace = memo(function SplitWorkspace({
           }
         }}
       >
-        {layout.panes.map((pane) => (
+        {layout.panes.map((pane, index) => (
           <WorkspacePane
             key={pane.id}
+            jumpLabel={
+              showJumpHints
+                ? shortcutLabelForCommand(keybindings, threadJumpCommandForIndex(index))
+                : null
+            }
             pane={pane}
             active={layout.active === pane.id}
             hidden={isolated !== null && isolated !== pane.id}
             background={background}
             wide={wide}
             count={count}
+            inactiveDim={inactiveDim}
             bounds={isolated ? fullSplitBounds : (geometry.panes.get(pane.id) ?? fullSplitBounds)}
             rowsFirst={tree !== null && "axis" in tree && tree.axis === "rows"}
             maximized={shownMaximized === pane.id}
@@ -576,6 +656,8 @@ const WorkspacePane = memo(function WorkspacePane(props: {
   background: boolean;
   wide: boolean;
   count: number;
+  inactiveDim: number;
+  jumpLabel: string | null;
   bounds: SplitBounds;
   rowsFirst: boolean;
   maximized: boolean;
@@ -635,16 +717,36 @@ const WorkspacePane = memo(function WorkspacePane(props: {
         props.onNativeDrop(source, event.currentTarget, { x: event.clientX, y: event.clientY });
       }}
     >
+      {!active && wide && props.count > 1 ? (
+        // Washes out the other panels, painted above their opaque surfaces.
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-30 bg-background"
+          style={{ opacity: props.inactiveDim / 100 }}
+        />
+      ) : null}
+      {wide && props.count > 1 && props.jumpLabel ? (
+        <div className="pointer-events-none absolute inset-0 z-40 grid place-items-center">
+          <span
+            aria-hidden="true"
+            data-split-jump-hint=""
+            className="rounded-xl border border-border bg-popover px-5 py-3 text-3xl font-semibold text-popover-foreground shadow-lg"
+          >
+            {props.jumpLabel}
+          </span>
+        </div>
+      ) : null}
       {wide && props.count > 1 ? (
         <div
           data-split-controls=""
           className={cn(
             "relative z-10 flex h-7 shrink-0 items-center justify-end border-b px-1",
-            active ? "border-primary/50 bg-muted/50" : "border-border",
+            "border-t-2 border-b-border",
+            active ? "border-t-primary" : "border-t-transparent",
           )}
         >
-          {props.canReorder ? (
-            <div className="mr-auto">
+          <div className="mr-auto flex items-center gap-1">
+            {props.canReorder ? (
               <button
                 type="button"
                 className="grid size-6 cursor-grab place-items-center rounded-md hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset active:cursor-grabbing"
@@ -671,8 +773,8 @@ const WorkspacePane = memo(function WorkspacePane(props: {
               >
                 <GripHorizontal className="size-4" />
               </button>
-            </div>
-          ) : null}
+            ) : null}
+          </div>
           {props.count === 2 ? (
             <Button
               size="icon-xs"

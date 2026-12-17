@@ -589,7 +589,7 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "split-workspace",
     title: msg("Split Workspace"),
     to: "/settings/labs",
-    searchTerms: [msg("beta split panels multiple threads side by side")],
+    searchTerms: [msg("beta split panels multiple threads side by side dim inactive opacity")],
   },
   {
     id: "thread-popout-windows",
