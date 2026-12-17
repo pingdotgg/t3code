@@ -283,6 +283,14 @@ describe("pull request body segmentation", () => {
     ]);
   });
 
+  it("does not spend the parse budget on comments that hide no media", () => {
+    const example = "Example `code\nhttps://example.org/old.mp4\nend`";
+    for (const comment of ["Release preview <!-- note -->", "Release preview <!--\nTODO\n-->"]) {
+      const body = `${comment}\n${"word ".repeat(3265)}\n\n${example}`;
+      expect(split(body).filter((segment) => segment.kind === "attachment")).toEqual([]);
+    }
+  });
+
   it.each([["a whitespace run inside a line", `a${" ".repeat(1_000_000)}b`]])(
     "splits %s in one pass",
     (_case, body) => {

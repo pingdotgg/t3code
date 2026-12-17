@@ -455,21 +455,29 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
   let flowLine: ReturnType<typeof markdownFlowLineLookup> | undefined;
   let tableScannedThrough = -1;
   let lineStart = baseOffset;
+  const lastCommentEnd = body.lastIndexOf("-->");
+  // Whether a `<!--` after prose on an earlier line of this paragraph is still unclosed.
+  let proseCommentOpen = false;
   for (let index = 0; index < lines.length; lineStart += lines[index]!.length + 1, index += 1) {
     const line = lines[index]!;
+    const previous = lines[index - 1];
+    if (previous !== undefined) {
+      const opener = previous.lastIndexOf("<!--");
+      const closer = previous.lastIndexOf("-->");
+      if (BLANK_LINE_PATTERN.test(previous)) proseCommentOpen = false;
+      else if (opener > closer) proseCommentOpen = true;
+      else if (closer >= 0) proseCommentOpen = false;
+    }
     if (markdown.length === 0) markdownStart = lineStart;
     if (openPre) {
       openPre = !HTML_PRE_END_PATTERN.test(line);
       markdown.push(line);
       continue;
     }
-    // After prose, only the Markdown parse can distinguish a comment from a literal opener.
-    if (
-      openComment ||
-      (markdown.at(-1)?.includes("<!--") &&
-        (flowLine ??= markdownFlowLineLookup(body))(index + 1) === "inline-comment")
-    ) {
-      openComment = !line.includes("-->");
+    if (openComment) {
+      if (line.includes("-->")) {
+        openComment = false;
+      }
       markdown.push(line);
       continue;
     }
@@ -580,6 +588,17 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
       (bareAttachment !== null || isVideoTag) &&
       mayStartInCodeSpan(lines, index - markdown.length, index) &&
       (flowLine ??= markdownFlowLineLookup(body))(index + 1) === "inline-code"
+    ) {
+      markdown.push(line);
+      continue;
+    }
+    // Only the parse can tell a comment opened after prose from a literal `<!--`, and it is
+    // asked only when a later `-->` could close one.
+    if (
+      (bareAttachment !== null || isVideoTag) &&
+      proseCommentOpen &&
+      lastCommentEnd >= lineStart - baseOffset &&
+      (flowLine ??= markdownFlowLineLookup(body))(index + 1) === "inline-comment"
     ) {
       markdown.push(line);
       continue;
