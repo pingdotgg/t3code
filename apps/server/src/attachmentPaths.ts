@@ -6,6 +6,7 @@ export function hasVersionedText(extension: string) {
     extension === ".rtf" ||
     extension === ".pptx" ||
     extension === ".odp" ||
+    extension === ".odt" ||
     extension === ".ipynb" ||
     extension === ".xlsx" ||
     extension === ".docx" ||

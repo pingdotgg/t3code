@@ -548,13 +548,21 @@ describe("DocumentText", () => {
           ext: "odt",
           parts: {
             "content.xml":
-              '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">' +
+              '<office:document-content xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">' +
+              '<office:automatic-styles><style:style style:name="Raised" style:family="text"><style:text-properties style:text-position="super 58%"/></style:style>' +
+              '<style:style style:name="Shift" style:family="text"><style:text-properties style:text-position="33% 80%"/></style:style>' +
+              '<style:style style:name="Hidden" style:family="text"><style:text-properties text:display="none" style:text-position="super"/></style:style></office:automatic-styles>' +
               "<office:body><office:text>" +
               "<text:tracked-changes><text:changed-region><text:deletion><text:p>$500</text:p></text:deletion></text:changed-region></text:tracked-changes>" +
               '<text:p>Fee <office:annotation><text:p>Reviewer note</text:p></office:annotation>$700<text:note text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body><text:p>Includes freight.</text:p></text:note-body></text:note></text:p>' +
+              '<text:p>10<text:span text:style-name="Raised">3</text:span><text:span text:style-name="Hidden">4</text:span> L vs 103 L and 10<text:span text:style-name="Shift">−12</text:span> L, ' +
+              '10<text:span text:style-name="Raised"><text:a>2</text:a></text:span> m and 10<text:span text:style-name="Raised">−</text:span><text:span text:style-name="Raised">6</text:span> m</text:p>' +
               "</office:text></office:body></office:document-content>",
           },
-          expected: ["Fee $700[1: Includes freight.]"],
+          expected: [
+            "Fee $700[1: Includes freight.]",
+            "10³ L vs 103 L and 10⁻¹² L, 10² m and 10⁻⁶ m",
+          ],
           absent: ["$500", "Reviewer note"],
         },
         {
@@ -650,6 +658,7 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + ".txt", "Openfirst.");
             NodeFS.writeFileSync(path + "-v2.txt", "Yield 12");
           }
+          if (item.ext === "odt") NodeFS.writeFileSync(path + ".txt", "103 L vs 103 L");
           if (item.ext === "odp") NodeFS.writeFileSync(path + ".txt", "<slide-name> / 1");
           if (["pptx", "xlsx"].includes(item.ext))
             NodeFS.writeFileSync(path + ".txt", "Stale text");
