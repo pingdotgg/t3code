@@ -11,6 +11,7 @@ import * as Semaphore from "effect/Semaphore";
 import { request } from "../rpc/client.ts";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
+import { projectFileWriteRevision } from "./projectCommands.ts";
 import {
   createAtomCommandScheduler,
   createEnvironmentRpcCommand,
@@ -92,6 +93,10 @@ export function createReviewEnvironmentAtoms<R, E>(
     label: "environment-data:review:diff-preview",
     tag: WS_METHODS.reviewGetDiffPreview,
     staleTimeMs: 5_000,
+    refreshTrigger: ({ environmentId, input }) =>
+      input.commitSha === undefined
+        ? projectFileWriteRevision(environmentId, input.cwd)
+        : undefined,
     execute: Effect.fn("review.diffPreview")(function* (
       input: ReviewDiffPreviewInput,
       emit: (value: ReviewDiffPreviewResult) => Effect.Effect<void>,
