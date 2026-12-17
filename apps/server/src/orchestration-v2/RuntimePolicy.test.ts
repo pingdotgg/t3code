@@ -73,9 +73,13 @@ function makeThread(input: {
 
 const grokInstanceId = ProviderInstanceId.make("grok");
 const antigravityInstanceId = ProviderInstanceId.make("antigravity");
+const codexRestrictedWithReadOnlyId = ProviderInstanceId.make("codex-read-only-and-workspace");
+const codexWorkspaceWriteOnlyId = ProviderInstanceId.make("codex-workspace-write-only");
 const supportedRuntimeModesByInstance = new Map<ProviderInstanceId, ReadonlyArray<RuntimeMode>>([
   [grokInstanceId, ["approval-required", "auto", "full-access"]],
   [antigravityInstanceId, ["approval-required", "auto-accept-edits", "full-access"]],
+  [codexRestrictedWithReadOnlyId, ["approval-required", "auto-accept-edits", "auto"]],
+  [codexWorkspaceWriteOnlyId, ["auto-accept-edits", "auto"]],
 ]);
 const providerInstanceFor = (instanceId: ProviderInstanceId) =>
   ({
@@ -234,7 +238,46 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
       assert.equal(yield* modeFor(grokInstanceId, "auto"), "auto");
       assert.equal(yield* modeFor(grokInstanceId, "full-access"), "full-access");
       assert.equal(yield* modeFor(providerInstanceId, "auto-accept-edits"), "auto-accept-edits");
+      // A fallback never grants more than the thread's mode, even when that leaves no offered mode.
+      assert.equal(
+        yield* modeFor(codexWorkspaceWriteOnlyId, "approval-required"),
+        "approval-required",
+      );
     }),
+  );
+
+  it.effect(
+    "falls back to Supervised for full-access when the provider allows read-only and workspace-write",
+    () =>
+      Effect.gen(function* () {
+        const policy = yield* RuntimePolicy.RuntimePolicyV2;
+        const resolved = yield* policy.resolve({
+          thread: makeThread({
+            now: yield* DateTime.now,
+            worktreePath: null,
+            runtimeMode: "full-access",
+          }),
+          modelSelection: { instanceId: codexRestrictedWithReadOnlyId, model: "gpt-5.5" },
+        });
+        assert.equal(resolved.runtimeMode, "approval-required");
+      }),
+  );
+
+  it.effect(
+    "falls back to a supported mode for full-access when the provider allows only workspace-write",
+    () =>
+      Effect.gen(function* () {
+        const policy = yield* RuntimePolicy.RuntimePolicyV2;
+        const resolved = yield* policy.resolve({
+          thread: makeThread({
+            now: yield* DateTime.now,
+            worktreePath: null,
+            runtimeMode: "full-access",
+          }),
+          modelSelection: { instanceId: codexWorkspaceWriteOnlyId, model: "gpt-5.5" },
+        });
+        assert.equal(resolved.runtimeMode, "auto-accept-edits");
+      }),
   );
 });
 
