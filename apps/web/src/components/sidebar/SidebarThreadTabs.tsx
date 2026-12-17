@@ -1,8 +1,15 @@
 import type { ThreadListTab } from "@t3tools/client-runtime/state/thread-list";
 import { msg, useGT, useMessages } from "gt-react";
-import { BotIcon, BotOffIcon, FolderGit2Icon, ListIcon } from "lucide-react";
+import {
+  BotIcon,
+  BotOffIcon,
+  FolderGit2Icon,
+  ListIcon,
+  MessageSquareDashedIcon,
+} from "lucide-react";
 
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { SidebarHeaderIconButton } from "./SidebarThreadHeader";
 
@@ -36,30 +43,50 @@ export function SidebarThreadTabs(props: {
       {(["projects", "no-project"] as const).map((tab) => {
         const awaiting = props.awaitingUserCount(tab);
         const shortcutLabel = props.newThreadShortcutLabels[tab];
-        return (
-          <Toggle key={tab} value={tab} className="flex-1">
-            {/* One visible line: a shortcut that does not fit wraps onto the clipped second line. */}
-            <span className="flex h-5 flex-wrap items-center justify-center gap-x-2 overflow-y-clip">
-              <span className="flex items-center gap-2">
-                {m(TAB_LABELS[tab])}
-                {awaiting > 0 ? (
-                  <span
-                    className="min-w-4 rounded-full bg-warning/16 px-1 text-3xs leading-4 text-warning-foreground tabular-nums"
-                    aria-label={gt`${{ count: awaiting }} waiting on you`}
-                  >
-                    {awaiting}
-                  </span>
-                ) : null}
-              </span>
-              {shortcutLabel === null ? null : (
-                <span
-                  aria-hidden
-                  className="font-normal text-muted-foreground/55 tabular-nums pointer-coarse:hidden"
-                >
-                  {shortcutLabel}
-                </span>
+        const label = m(TAB_LABELS[tab]);
+        const isNoProject = tab === "no-project";
+        const content = (
+          /* One visible line: a shortcut that does not fit wraps onto the clipped second line. */
+          <span className="flex h-5 flex-wrap items-center justify-center gap-x-2 overflow-y-clip">
+            <span className="flex h-5 items-center gap-2">
+              {isNoProject ? (
+                <>
+                  <MessageSquareDashedIcon className="size-3.5" aria-hidden="true" />
+                  <span className="sr-only">{label}</span>
+                </>
+              ) : (
+                label
               )}
+              {awaiting > 0 ? (
+                <span
+                  className="min-w-4 rounded-full bg-warning/16 px-1 text-3xs leading-4 text-warning-foreground tabular-nums"
+                  aria-label={gt`${{ count: awaiting }} waiting on you`}
+                >
+                  {awaiting}
+                </span>
+              ) : null}
             </span>
+            {shortcutLabel === null ? null : (
+              <span
+                aria-hidden
+                className="font-normal text-muted-foreground/55 tabular-nums pointer-coarse:hidden"
+              >
+                {shortcutLabel}
+              </span>
+            )}
+          </span>
+        );
+        return isNoProject ? (
+          <SharedTooltipTrigger
+            key={tab}
+            render={<Toggle value={tab} className="flex-1" />}
+            label={label}
+          >
+            {content}
+          </SharedTooltipTrigger>
+        ) : (
+          <Toggle key={tab} value={tab} className="flex-1">
+            {content}
           </Toggle>
         );
       })}
