@@ -188,6 +188,21 @@ describe("literal editor answers", () => {
 });
 
 describe("composer rich text document model", () => {
+  it("rebases reused marked runs and chips when editing preceding text", () => {
+    const source = "First line\n> **review** $check and *iterative* notes\n\nNext line";
+    const docFrom = (value: string) =>
+      ProseMirrorNode.fromJSON(
+        schema,
+        buildDocJson(value, (name) => ({ label: name, description: null })),
+      );
+    const doc = docFrom(source);
+    serializeEditorDoc(doc);
+    const editor = EditorState.create({ schema, doc });
+    const changed = editor.apply(editor.tr.insertText("Extra ", 1)).doc;
+    expect(changed.child(1)).toBe(doc.child(1));
+    expect(serializeEditorDoc(changed)).toEqual(serializeEditorDoc(docFrom("Extra " + source)));
+  });
+
   it("rebuilds every skill chip when one sits inside italic or strikethrough", () => {
     for (const value of [
       "Plain $review ok, italic *$review is new*, strike $review end",

@@ -17,10 +17,8 @@ export interface TerminalLinkMatch {
    */
   fallback?: { text: string; end: number };
   /**
-   * The paths inside a quoted candidate whose first segment holds `,`, `&` or `!`. Only the
-   * filesystem can tell the name `'Q&A notes/file.md'` from the sentence
-   * `"Bad config, config/app.yaml:12"`, so the one under the pointer stands in when `text` is
-   * not a file.
+   * The paths inside a candidate that may also include prose or a build prefix.
+   * The one under the pointer stands in when `text` is not a file.
    */
   inner?: TerminalLinkMatch[];
 }
@@ -119,6 +117,9 @@ const PHP_ERROR_PATTERN = new RegExp(
 const D_PASCAL_SEVERITY = String.raw`:? (?:Error|Warning|Deprecation|Fatal|Hint|Note): `;
 // The go command names a module or workspace file it cannot parse as `go.mod:4: unknown directive: x`.
 const GO_CONFIG_LOCATION_PATTERN = /^go\.(?:mod|work):\d+(?=: )/u;
+// tsc prints unquoted paths with spaces in both pretty and plain diagnostics.
+const TSC_SPACED_LOCATION_PATTERN =
+  /^(?:[A-Za-z]:)?[^\s:"`<>]+ [^:"`<>]*\.\w+(?::\d+:\d+(?= - (?:error|warning) TS\d+:)|\(\d+,\d+\)(?=: (?:error|warning) TS\d+:))/u;
 // Bare paths start only at a segment boundary: hover detection runs this on
 // every frame, so separator-free output must not be rescanned at every suffix.
 // A leading Expo group like `(home,search)` needs a location after the path. Inside a path,
@@ -578,12 +579,15 @@ export function extractTerminalLinks(
   const isPath = (match: TerminalLinkMatch) =>
     !nonPathRanges.some((range) => overlaps(match, range)) &&
     !remoteTails.some((tail) => match.start >= tail.start && match.end <= tail.end);
-  const isProse = (match: TerminalLinkMatch) => QUOTED_PROSE_PATTERN.test(match.text);
-  // Prose that cannot be a path leaves the paths inside it to link on their own.
-  const quotedMatches = collectMatches(line, "path", quotedPathCandidates(line), [
+  const tsc = TSC_SPACED_LOCATION_PATTERN.exec(line);
+  const quoted = quotedPathCandidates(line);
+  // Any space in a tsc path may instead separate a build prefix, so its bare paths stay fallbacks.
+  const mayIncludeProse = (match: TerminalLinkMatch) =>
+    match.start === tsc?.index || QUOTED_PROSE_PATTERN.test(match.text);
+  const delimitedMatches = collectMatches(line, "path", tsc ? [tsc, ...quoted] : quoted, [
     ...promptMatches,
     ...urlMatches,
-  ]).filter((match) => !isProse(match) || isPath(match));
+  ]).filter((match) => !mayIncludeProse(match) || isPath(match));
   const folderMatches =
     folder !== undefined && /\s/u.test(folder)
       ? collectMatches(
@@ -629,11 +633,11 @@ export function extractTerminalLinks(
   );
   const unquotedMatches: TerminalLinkMatch[] = [];
   for (const match of [...folderMatches, ...bareMatches]) {
-    const quoted = quotedMatches.find((other) => overlaps(match, other));
-    if (!quoted) unquotedMatches.push(match);
-    else if (isProse(quoted) && isPath(match)) (quoted.inner ??= []).push(match);
+    const delimited = delimitedMatches.find((other) => overlaps(match, other));
+    if (!delimited) unquotedMatches.push(match);
+    else if (mayIncludeProse(delimited) && isPath(match)) (delimited.inner ??= []).push(match);
   }
-  return [...promptMatches, ...urlMatches, ...quotedMatches, ...unquotedMatches]
+  return [...promptMatches, ...urlMatches, ...delimitedMatches, ...unquotedMatches]
     .filter(
       (match) =>
         (match.kind === "url" && !fileMatches.some((file) => overlaps(match, file))) ||
