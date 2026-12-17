@@ -223,14 +223,19 @@ describe("GhosttyTerminalSurface visibility", () => {
         clientY = 5,
       ) {
         canvas.dispatchEvent(
-          Object.assign(new Event(type, { cancelable: true }), {
-            clientX,
-            clientY,
-            pointerId: 1,
-            button,
-            buttons,
-            ...(typeof modifiers === "boolean" ? { shiftKey: modifiers } : modifiers),
-          }),
+          Object.assign(
+            Object.defineProperty(new Event(type, { cancelable: true }), "timeStamp", {
+              value: 0,
+            }),
+            {
+              clientX,
+              clientY,
+              pointerId: 1,
+              button,
+              buttons,
+              ...(typeof modifiers === "boolean" ? { shiftKey: modifiers } : modifiers),
+            },
+          ),
         );
       },
       touch(type: string, clientY: number, pointerId = 2) {
@@ -615,6 +620,53 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(surface.findMatches("error")).toHaveLength(1);
     surface.setSharedGrid({ cols: 10, rows: 4 });
     expect(surface.findMatches("error")).toHaveLength(0);
+  });
+
+  it("does not treat a click at the start of a previous drag as a double-click", async () => {
+    const harness = createHarness();
+    const surface = await harness.create();
+    surface.write("hello world");
+    harness.flushFrame();
+    harness.pointer("pointerdown", 5, 1);
+    harness.pointer("pointermove", 37, 1);
+    harness.pointer("pointerup", 37, 0);
+    expect(surface.getSelection()).toBe("hello");
+    harness.pointer("pointerdown", 5, 1);
+    harness.pointer("pointerup", 5, 0);
+    expect(surface.hasSelection()).toBe(false);
+    harness.pointer("pointerdown", 5, 1);
+    harness.pointer("pointermove", 6, 1);
+    harness.pointer("pointerup", 5, 0);
+    expect(surface.getSelection()).toBe("hello");
+    harness.pointer("pointerdown", 5, 1);
+    harness.pointer("pointerup", 5, 0);
+    expect(surface.getSelection().trimEnd()).toBe("hello world");
+
+    // A drag ending on the selected word's last cell leaves the selection as it was.
+    harness.pointer("pointerdown", 5, 1);
+    harness.pointer("pointerup", 5, 0);
+    harness.pointer("pointerdown", 5, 1);
+    harness.pointer("pointermove", 37, 1);
+    harness.pointer("pointerup", 37, 0);
+    expect(surface.getSelection()).toBe("hello");
+    harness.pointer("pointerdown", 5, 1);
+    harness.pointer("pointerup", 5, 0);
+    expect(surface.hasSelection()).toBe(false);
+  });
+
+  it("does not treat a click after autoscrolling from the pressed cell as a double-click", async () => {
+    const harness = createHarness();
+    const surface = await harness.create();
+    surface.write(Array.from({ length: 30 }, (_, index) => `row ${index}`).join("\r\n"));
+    harness.flushFrame();
+    harness.pointer("pointerdown", 5, 1);
+    harness.pointer("pointermove", 5, 1, {}, 0, -10);
+    await vi.advanceTimersByTimeAsync(80);
+    harness.pointer("pointerup", 5, 0, {}, 0, -10);
+    expect(surface.hasSelection()).toBe(true);
+    harness.pointer("pointerdown", 5, 1);
+    harness.pointer("pointerup", 5, 0);
+    expect(surface.hasSelection()).toBe(false);
   });
 
   it("keeps a drag anchored to its text when output scrolls it mid-drag", async () => {
