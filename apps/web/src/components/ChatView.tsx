@@ -512,6 +512,8 @@ type ChatViewProps =
       embedded?: SideChatParentPanel;
       routeKind: "server";
       draftId?: never;
+      /** The draft this view shows or was promoted from; composer dialogs close when it changes. */
+      draftScope?: string | null;
     }
   | {
       environmentId: EnvironmentId;
@@ -522,6 +524,7 @@ type ChatViewProps =
       embedded?: never;
       routeKind: "draft";
       draftId: DraftId;
+      draftScope?: string | null;
     };
 
 const DismissedFallbackWindowSchema = Schema.NullOr(Schema.String);
@@ -604,6 +607,7 @@ export default function ChatView(props: ChatViewProps) {
     reserveTitleBarControlInset = true,
     forceExpandedMobileComposer = false,
     embedded: parentPanel,
+    draftScope = null,
   } = props;
   const embedded = parentPanel !== undefined;
   const view = useOwnerWindow();
@@ -888,8 +892,11 @@ export default function ChatView(props: ChatViewProps) {
     setHeldOptimisticUserMessages((state) =>
       applyOptimisticUserMessagesAction(state, threadId, action),
     );
-  // Draft ids survive promotion and expire on navigation, keeping the pending resend scoped correctly.
+  // Cleared whenever the visible draft changes so a reused ChatView never auto-resends on return.
   const [workLocallyResendDraftId, setWorkLocallyResendDraftId] = useState<DraftId | null>(null);
+  if (workLocallyResendDraftId !== null && workLocallyResendDraftId !== draftId) {
+    setWorkLocallyResendDraftId(null);
+  }
   const [feedbackSubmissionsByThreadKey, setFeedbackSubmissionsByThreadKey] = useState<
     Record<string, ReadonlyArray<CodexFeedbackSubmission>>
   >({});
@@ -2026,6 +2033,7 @@ export default function ChatView(props: ChatViewProps) {
     composerAnchorRef: draftHeroComposerAnchorRef,
     captureComposerRect: captureDraftHeroComposerRect,
   } = useDraftHeroLayoutTransition(
+    routeThreadKey,
     isDraftHeroState,
     panelAnimationsActive,
     panelAnimationDurationMs,
@@ -3663,8 +3671,12 @@ export default function ChatView(props: ChatViewProps) {
     if (!worktreeSetup || worktreeSetup.phase !== "running" || !draftId) {
       return;
     }
+    const cancellingThreadKey = routeThreadKey;
+    const cancellingDraftId = draftId;
     void cancelWorktreeSetup().then((cancelled) => {
-      if (cancelled) setWorkLocallyResendDraftId(draftId);
+      if (cancelled && currentRouteThreadKeyRef.current === cancellingThreadKey) {
+        setWorkLocallyResendDraftId(cancellingDraftId);
+      }
     });
   };
   const onWorktreeSetupWorkLocallyStable = useStableCallback(onWorktreeSetupWorkLocally);
@@ -4435,6 +4447,7 @@ export default function ChatView(props: ChatViewProps) {
                                 routeKind={routeKind}
                                 routeThreadRef={routeThreadRef}
                                 draftId={draftId}
+                                draftScope={draftScope}
                                 activeThreadId={activeThreadId}
                                 activeThread={activeThread}
                                 activeThreadRuns={serverProjection?.runs ?? EMPTY_RUNS}

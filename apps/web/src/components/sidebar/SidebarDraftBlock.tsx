@@ -367,7 +367,16 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
   ) => void;
   onFileDropDraft: (draftId: DraftId, files: File[]) => void;
 }) {
-  const draftThreadsByThreadKey = useComposerDraftStore((store) => store.draftThreadsByThreadKey);
+  const draftThreadsByThreadKey = useComposerDraftStore(
+    useShallow((store) =>
+      Object.fromEntries(
+        props.draftIds.flatMap((draftId) => {
+          const session = store.draftThreadsByThreadKey[draftId];
+          return session ? [[draftId, session] as const] : [];
+        }),
+      ),
+    ),
+  );
   const draftsByThreadKey = useComposerDraftStore(
     useShallow((store) =>
       Object.fromEntries(
