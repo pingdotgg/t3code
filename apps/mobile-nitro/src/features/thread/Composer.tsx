@@ -1049,7 +1049,8 @@ export const Composer = memo(function Composer(props: {
     if (!canSend || !attachmentsCurrent()) return;
     setError(null);
     const sending = attachments;
-    const text = trimMessageText(draftRef.current);
+    const typed = draftRef.current;
+    const text = trimMessageText(typed);
     const records = composerDraftContext(draftKey, text);
     const approvals = props.run?.approvals ?? [];
     // A redirect's text answers its approval, so a command there is that text.
@@ -1164,7 +1165,8 @@ export const Composer = memo(function Composer(props: {
       settle(failure);
       return;
     }
-    clearDraft();
+    // A composer reopened during the upload, or text shared to this thread, may have saved a newer draft.
+    if (readComposerDraft(draftKey).text === typed) clearDraft();
     editor.current?.blur();
     if (sideChat) {
       const started = await startSideChat({
