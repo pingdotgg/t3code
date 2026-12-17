@@ -32,6 +32,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as RelayDeliveryProof from "./RelayDeliveryProof.ts";
 import { WEBHOOK_MAX_BODY_BYTES } from "./webhookRoute.ts";
 import * as WebhookRoute from "./webhookRoute.ts";
+import * as JiraAgentWebhook from "../jiraAgent/JiraAgentWebhook.ts";
 import * as LinearAgentIngress from "../linearAgent/LinearAgentIngress.ts";
 import * as LinearAgentService from "../linearAgent/LinearAgentService.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
@@ -97,6 +98,11 @@ const handlerFor = (
   linear: {
     readonly outcome?: LinearAgentIngress.IngressOutcome;
     readonly policy?: ManagedPolicyDocument;
+    readonly jira?: JiraAgentWebhook.DeliveryResult;
+    readonly jiraSeen?: Array<{
+      readonly token: string;
+      readonly signatureHeader: string | undefined;
+    }>;
   } = {},
 ) =>
   HttpRouter.toWebHandler(
@@ -112,6 +118,20 @@ const handlerFor = (
       ),
       Layer.provide(
         Layer.mock(LinearAgentService.LinearAgentService)({ recordDelivery: Effect.void }),
+      ),
+      Layer.provide(
+        Layer.mock(JiraAgentWebhook.JiraAgentWebhookIngress)({
+          handleDelivery: (input) =>
+            Effect.sync(() => {
+              linear.jiraSeen?.push({
+                token: input.token,
+                signatureHeader: input.signatureHeader,
+              });
+              return (
+                linear.jira ?? ({ _tag: "accepted", accountId: null, issueKey: "ENG-1" } as const)
+              );
+            }),
+        }),
       ),
       Layer.provide(
         Layer.mock(ServerSecretStore.ServerSecretStore)({
@@ -177,6 +197,29 @@ describe("webhook route", () => {
         expect(
           yield* statusFor("accepted", { schemaVersion: 1, organization: "Acme", limits }),
         ).toBe(403);
+      }
+    }),
+  );
+
+  it.live("a Jira agent delivery maps the ingress result and passes the signature header", () =>
+    Effect.gen(function* () {
+      const never = () => Effect.succeed({ _tag: "not_found" } as const);
+      const results: ReadonlyArray<[JiraAgentWebhook.DeliveryResult, number]> = [
+        [{ _tag: "accepted", accountId: null, issueKey: "ENG-1" }, 200],
+        [{ _tag: "not_found" }, 404],
+        [{ _tag: "unauthorized" }, 401],
+        [{ _tag: "blocked_by_policy" }, 403],
+        [{ _tag: "invalid" }, 400],
+      ];
+      for (const [jira, status] of results) {
+        const jiraSeen: Array<{ token: string; signatureHeader: string | undefined }> = [];
+        const { handler, dispose } = handlerFor(never, linkedSecrets, { jira, jiraSeen });
+        const response = yield* Effect.promise(() =>
+          handler(post("/api/hooks/jira-agent/tok", "{}", { "X-Hub-Signature": "sha256=ab" })),
+        );
+        yield* Effect.promise(dispose);
+        expect(response.status).toBe(status);
+        expect(jiraSeen).toEqual([{ token: "tok", signatureHeader: "sha256=ab" }]);
       }
     }),
   );

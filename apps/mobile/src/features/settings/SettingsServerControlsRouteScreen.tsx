@@ -30,6 +30,7 @@ import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoi
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { IssueTrackerSection } from "./components/IssueTrackerSection";
+import { JiraAgentSection } from "./components/JiraAgentSection";
 import { LinearAgentSection } from "./components/LinearAgentSection";
 import { SourceControlProvidersSection } from "./components/SourceControlProvidersSection";
 import { SettingsProjectOverridesSection } from "./components/SettingsProjectOverridesSection";
@@ -439,6 +440,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                 )}
                 {projectSelected ? null : <IssueTrackerSection environments={selectedTargets} />}
                 {projectSelected ? null : <LinearAgentSection environments={selectedTargets} />}
+                {projectSelected ? null : <JiraAgentSection environments={selectedTargets} />}
                 <SettingsSection title={gt`Pull requests`}>
                   <SettingsSwitchRow
                     icon={PullRequestGlyph.merged}

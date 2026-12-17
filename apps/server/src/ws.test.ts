@@ -181,6 +181,7 @@ import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
 import * as ReviewService from "./review/ReviewService.ts";
 import * as PipelineService from "./pipelines/PipelineService.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
+import * as JiraAgentService from "./jiraAgent/JiraAgentService.ts";
 import * as LinearAgentAttach from "./linearAgent/LinearAgentAttach.ts";
 import * as LinearAgentService from "./linearAgent/LinearAgentService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
@@ -1685,6 +1686,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(ScheduledTasks.ScheduledTaskService)({}),
   Workflows.layerDisabled,
   LinearAgentService.layerDisabled,
+  JiraAgentService.layerDisabled,
   LinearAgentAttach.layerDisabled,
   Layer.mock(WorkflowRuntime.WorkflowDefinitions)({}),
   Layer.mock(SecretRequests.SecretRequests)({}),

@@ -198,6 +198,8 @@ import * as AuthHttp from "./auth/http.ts";
 import * as ReplayMarkers from "./auth/replayMarkers.ts";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as CodexManagedTokenBroker from "./provider/CodexManagedTokenBroker.ts";
+import * as JiraAgentHttp from "./jiraAgent/JiraAgentHttp.ts";
+import * as JiraAgentRuntime from "./jiraAgent/JiraAgentRuntime.ts";
 import * as LinearAgentHttp from "./linearAgent/linearAgentHttp.ts";
 import * as LinearAgentRuntime from "./linearAgent/LinearAgentRuntime.ts";
 import * as WebhookRoute from "./scheduledTasks/webhookRoute.ts";
@@ -1010,6 +1012,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerAttachmentUploadRoute,
     GuestHttp.layer,
     LinearAgentHttp.layer,
+    JiraAgentHttp.layer,
     LinkThreadHttp.layer,
     DeviceHubProxy.layer,
     ServerBrowserStream.routeLayer,
@@ -1051,8 +1054,8 @@ const layerMakeRoutes = Layer.mergeAll(
   // delegate_task to a linked environment, from /mcp and the follower above.
   Layer.provide(RemoteDelegation.layer.pipe(Layer.provide(ProjectionStoreV2.layer))),
   // Links agents ask for: shown in a thread from /mcp, answered over WebSocket.
-  // The Linear agent rides in this step (`.pipe` is typed up to 20) and builds on the ones below.
-  Layer.provide([PeerLinkRequests.layer, LinearAgentRuntime.layer]),
+  // The Linear and Jira agents ride in this step (`.pipe` is typed up to 20) and build on the ones below.
+  Layer.provide([PeerLinkRequests.layer, LinearAgentRuntime.layer, JiraAgentRuntime.layer]),
   // Moving a thread to a linked environment, from Settings, menus and agents,
   // and applying one moved here (t3_thread_import).
   Layer.provide(

@@ -8,7 +8,6 @@ import {
   type LinearAgentIssue,
 } from "@t3tools/issue-tracker-linear/server/LinearAgentApi";
 import type { LinearAgentTeamRoute } from "@t3tools/contracts";
-import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -16,9 +15,9 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import { wrapUntrustedWebhookText } from "../scheduledTasks/webhookTemplate.ts";
+import { chooseMode, type ModeChoice } from "../issueAgent/modeChoice.ts";
+import { frameUntrusted } from "../issueAgent/untrustedText.ts";
 import {
-  chooseMode,
   distinctLabels,
   errorActivity,
   matchOption,
@@ -26,7 +25,6 @@ import {
   response,
   selectActivity,
   thought,
-  type ModeChoice,
 } from "./activityMapping.ts";
 import * as LinearAgentHost from "./LinearAgentHost.ts";
 import * as LinearAgentIngress from "./LinearAgentIngress.ts";
@@ -171,10 +169,7 @@ const make = Effect.gen(function* () {
     yield* setSession(session.sessionId, { state: "awaiting-input", pending: [pending] });
   });
 
-  const frame = Effect.fn("LinearAgentSessions.frame")(function* (sections: ReadonlyArray<string>) {
-    const id = (yield* randomUuidV4).replaceAll("-", "").slice(0, 12);
-    return wrapUntrustedWebhookText(sections, id);
-  });
+  const frame = (sections: ReadonlyArray<string>) => frameUntrusted(sections, "Linear");
 
   /** The master switch, a connected install, an allowed team and, when listed, an allowed person. */
   const admission = Effect.fn("LinearAgentSessions.admission")(function* (

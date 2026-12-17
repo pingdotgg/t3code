@@ -73,6 +73,7 @@ export * from "./scheduledTask.ts";
 export * from "./milestones.ts";
 export * from "./workflow.ts";
 export * from "./pipeline.ts";
+export * from "./jiraAgent.ts";
 export * from "./linearAgent.ts";
 export * from "./worktreeMcp.ts";
 export * from "./resourceTelemetry.ts";

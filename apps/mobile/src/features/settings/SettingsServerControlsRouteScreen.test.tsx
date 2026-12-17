@@ -50,6 +50,7 @@ vi.mock("./components/HostCapacityTurnsField", () => ({ HostCapacityTurnsField: 
 vi.mock("../../state/entities", () => ({ useServerConfigs: () => new Map() }));
 vi.mock("./components/IssueTrackerSection", () => ({ IssueTrackerSection: () => null }));
 vi.mock("./components/LinearAgentSection", () => ({ LinearAgentSection: () => null }));
+vi.mock("./components/JiraAgentSection", () => ({ JiraAgentSection: () => null }));
 vi.mock("./components/SourceControlProvidersSection", () => ({
   SourceControlProvidersSection: () => null,
 }));

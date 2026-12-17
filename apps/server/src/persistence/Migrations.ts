@@ -12,6 +12,7 @@ import {
   formatDatabaseMigrationProgress,
 } from "@t3tools/shared/databaseMigrationLog";
 import { ensurePipelineSchema } from "./PipelineSchema.ts";
+import { ensureJiraAgentSchema } from "./JiraAgentSchema.ts";
 import { ensureLinearAgentSchema } from "./LinearAgentSchema.ts";
 import { ensureMultiRepoSchema, setAsideForkTaskFolders } from "./MultiRepoSchema.ts";
 import {
@@ -415,6 +416,7 @@ export const ensureForkSchema = Effect.gen(function* () {
   yield* ensurePipelineSchema;
   yield* ensureMultiRepoSchema;
   yield* ensureLinearAgentSchema;
+  yield* ensureJiraAgentSchema;
 });
 
 const run = Migrator.make({});

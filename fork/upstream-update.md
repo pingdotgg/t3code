@@ -184,6 +184,39 @@ only commits. `main` stays as it was.
   are not the "separate Linear connection" the Linear and issue launch bullet bans: that rule is
   about Linear issue browsing, which stays on upstream's issue tracker connection.
 
+- **Jira agent.** People assign a Jira issue to a saved Jira account, label it `j4` or comment
+  `/j4`, and J4 runs a chat or pipeline on the host and mirrors it back as comments. Polling is the
+  source of truth; a webhook only wakes it. See [jira-agent.md](../docs/user/jira-agent.md) and
+  [19_jira-agent.md](../docs/internals/19_jira-agent.md). Fork modules, all new files:
+  `apps/server/src/jiraAgent/`, `apps/server/src/issueAgent/` (the host seam, mode choice,
+  untrusted-text framing, policy block, public-URL check and token bucket that Linear and Jira
+  share), `persistence/JiraAgentSchema.ts`, `mcp/toolkits/jiraAgent/`, `cli/jira.ts`,
+  `testkit/JiraAgentFakes.ts`, contracts `jiraAgent.ts`, web `components/jiraAgent`, client-runtime
+  `jiraAgent`, and the mobile and Nitro `JiraAgentSection`/`JiraAgentIndicator` files. The Linear
+  agent now imports the shared pieces from `issueAgent/`; its files changed only there. Small edits in
+  upstream files, and what to keep when they conflict (the same places as the Linear agent, each with
+  a `jira` entry next to the `linear` one):
+  - `webhookRoute.ts` (and its test): the `jira-agent` hook prefix branch.
+  - `webhookTemplate.ts`: `wrapUntrustedWebhookText` takes the source name ("Linear", "Jira").
+  - `server.ts`: `JiraAgentHttp` and `JiraAgentRuntime.layer` (in the same provide step as Linear's);
+    `ws.ts`: the `jiraAgent.*` handlers and the status secret redaction; `binCli.ts`: `jiraCommand`.
+  - `McpHttpServer.ts` and `agentContextBudget.json`: the Jira agent toolkit and its size;
+    `RpcAuthorization.ts`, `RpcInstrumentation.ts`, the test layers (`ws.test.ts`,
+    `AgentContextBudget.test.ts`, the wire benchmark): the `jiraAgent.*` entries and mocks.
+  - `Migrations.ts`: `ensureJiraAgentSchema` in `ensureForkSchema`; see "Schema rule".
+  - contracts `issue.ts` (`jira-agent` link source), `managedPolicy.ts`, `ManagedPolicy.ts`,
+    `policyTemplates.ts`, shared `managedPolicyFile.ts` and `managed-policy.md` (the `jiraAgent`
+    limit), `rpc.ts`, `clientRpcPermissions.ts` (`ISSUE_AGENT_RUNS_CODE` holds both agents' methods)
+    and `index.ts`.
+  - client-runtime `contractLabels.ts`, `rpc/client.ts` and `package.json` (`./jira-agent*`).
+  - `issue-tracker-jira`: `package.json` exports `./server/JiraApi`, `./server/adf` and
+    `./server/wiki`. `JiraApi.ts` carries the agent calls (comments with ids and properties, change
+    history and comments since a cursor, global permission, webhooks, the user key) and `addComment`
+    returns `{ id }`, which `JiraIssueTracker.test.ts` fakes. Keep both on a conflict.
+  - Web, mobile and Nitro: the same slots as the Linear agent (settings section, palette entry,
+    search target, wizard host, indicators), each with the Jira component next to the Linear one.
+  - i18n catalogs: as for the Linear agent.
+
 - **J4 Code releases.** `fork/` and `.github/workflows/fork-*.yml`. See [README.md](README.md).
 - **J4 Code Nitro.** `rebrand.ts source` rebrands `apps/mobile-nitro` and strips T3 Connect from it
   at release time only, with patterns that fail when upstream moves what they match. After the
@@ -207,7 +240,7 @@ upstream migration with the same id as already applied, and the app would refuse
 uses `apps/server/src/persistence/PipelineSchema.ts`. Multi-repo
 (`projection_projects.tracked_folders_json`, `task_folders`) uses `MultiRepoSchema.ts` next to it,
 which renames a `task_folders` table from an older port to `task_folders_fork_v1` and never drops it.
-The Linear agent uses `LinearAgentSchema.ts`.
+The Linear agent uses `LinearAgentSchema.ts`, the Jira agent `JiraAgentSchema.ts`.
 
 All of them run through `ensureForkSchema` in `Migrations.ts`, and `Sqlite.ts` calls it on every start,
 not only while a numbered migration is pending. A database already at the migration head gets a new

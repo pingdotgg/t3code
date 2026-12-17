@@ -77,6 +77,8 @@ export type EnvironmentSubscriptionRpcTag =
   | typeof WS_METHODS.pipelinesSubscribe
   | typeof WS_METHODS.linearAgentSubscribeStatus
   | typeof WS_METHODS.linearAgentSubscribeSessions
+  | typeof WS_METHODS.jiraAgentSubscribeStatus
+  | typeof WS_METHODS.jiraAgentSubscribeSessions
   | typeof WS_METHODS.pipelineRunsSubscribe
   | typeof WS_METHODS.pipelineRunsSubscribeLive
   | typeof WS_METHODS.serverGetStorageCleanupReport

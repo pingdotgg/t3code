@@ -80,6 +80,8 @@ export const ManagedPolicyLimits = Schema.Struct({
   webhookTasks: Schema.optionalKey(Schema.Boolean),
   /** `false` turns the Linear agent off: its webhook answers 403 and its setup is refused. */
   linearAgent: Schema.optionalKey(Schema.Boolean),
+  /** `false` turns the Jira agent off: its webhook answers 403 and its setup is refused. */
+  jiraAgent: Schema.optionalKey(Schema.Boolean),
   /** Can only turn product analytics off, never force it on. */
   telemetry: Schema.optionalKey(Schema.Boolean),
   browserCookieImport: Schema.optionalKey(Schema.Boolean),
@@ -103,6 +105,8 @@ export const ManagedPolicySummaryLimits = Schema.Struct({
   webhookTasks: Schema.optionalKey(Schema.Boolean),
   /** `false` turns the Linear agent off: its webhook answers 403 and its setup is refused. */
   linearAgent: Schema.optionalKey(Schema.Boolean),
+  /** `false` turns the Jira agent off: its webhook answers 403 and its setup is refused. */
+  jiraAgent: Schema.optionalKey(Schema.Boolean),
   telemetry: Schema.optionalKey(Schema.Boolean),
   browserCookieImport: Schema.optionalKey(Schema.Boolean),
   previewTunnel: Schema.optionalKey(Schema.Boolean),
@@ -222,6 +226,7 @@ const CAPABILITY_LABELS = {
   connect: "T3 Connect",
   webhookTasks: "webhook tasks",
   linearAgent: "the Linear agent",
+  jiraAgent: "the Jira agent",
   browserCookieImport: "importing browser cookies",
   previewTunnel: "opening this machine's local servers on other devices",
   worktreeLayoutCommands: "project worktree layout commands",

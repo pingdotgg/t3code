@@ -90,9 +90,11 @@ import {
   WorkflowIcon,
 } from "lucide-react";
 import { openPipelineCoordinator } from "./chat/openPipelineCoordinator";
-import { LinearIcon } from "./Icons";
+import { JiraIcon, LinearIcon } from "./Icons";
+import { openJiraAgentWizard } from "./jiraAgent/jiraAgentWizardStore";
 import { openLinearAgentWizard } from "./linearAgent/linearAgentWizardStore";
 import { localEnvironmentIdAtom } from "../state/primaryEnvironment";
+import { jiraAgentEnvironment } from "../state/jiraAgent";
 import { linearAgentEnvironment } from "../state/linearAgent";
 import { openThreadFind } from "./chat/threadFindStore";
 import { preloadThreadPullRequestsPanel } from "./chat/rightPanelSurfacePreload";
@@ -616,9 +618,12 @@ function OpenCommandPaletteDialog(props: {
       )
     : undefined;
   const workflowsReachable = useWorkflowEnvironmentIds().length > 0;
-  const linearAgentEnvironmentId = useAtomValue(localEnvironmentIdAtom);
+  const agentEnvironmentId = useAtomValue(localEnvironmentIdAtom);
+  const canSetUpJiraAgent = useAtomValue(
+    jiraAgentEnvironment.selectAccount.permissionAtom(agentEnvironmentId),
+  );
   const canSetUpLinearAgent = useAtomValue(
-    linearAgentEnvironment.saveApp.permissionAtom(linearAgentEnvironmentId),
+    linearAgentEnvironment.saveApp.permissionAtom(agentEnvironmentId),
   );
   const activeThreadServerConfig = useServerConfigs().get(
     activeThread?.environmentId ?? ("" as EnvironmentId),
@@ -2013,7 +2018,7 @@ function OpenCommandPaletteDialog(props: {
 
   actionItems.push(...currentThreadActionItems);
 
-  if (linearAgentEnvironmentId !== null && canSetUpLinearAgent) {
+  if (agentEnvironmentId !== null && canSetUpLinearAgent) {
     actionItems.push({
       kind: "action",
       value: "action:set-up-linear-agent",
@@ -2021,7 +2026,30 @@ function OpenCommandPaletteDialog(props: {
       title: gt`Set up Linear agent`,
       icon: <LinearIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
-        openLinearAgentWizard(linearAgentEnvironmentId);
+        openLinearAgentWizard(agentEnvironmentId);
+      },
+    });
+  }
+
+  if (agentEnvironmentId !== null && canSetUpJiraAgent) {
+    actionItems.push({
+      kind: "action",
+      value: "action:set-up-jira-agent",
+      searchTerms: [
+        "jira",
+        "agent",
+        "assign",
+        "label",
+        "comment",
+        "webhook",
+        "wizard",
+        "set up",
+        "setup",
+      ],
+      title: gt`Set up Jira agent`,
+      icon: <JiraIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        openJiraAgentWizard(agentEnvironmentId);
       },
     });
   }

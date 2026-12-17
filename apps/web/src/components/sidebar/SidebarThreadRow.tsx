@@ -3,6 +3,7 @@ import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
+import { JiraAgentThreadIndicator } from "../jiraAgent/JiraAgentIndicator";
 import { LinearAgentThreadIndicator } from "../linearAgent/LinearAgentIndicator";
 import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
@@ -2025,7 +2026,19 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       case "pullRequest":
         return prBadge;
       case "issues":
-        return issueBadge;
+        // Other variants draw the Jira badge after the title. A Jira session's thread always links
+        // its issue, so a card shows it here, next to the issue badge.
+        if (variant !== "card" || issueBadge === null) return issueBadge;
+        return (
+          <>
+            {issueBadge}
+            <JiraAgentThreadIndicator
+              environmentId={thread.environmentId}
+              threadId={thread.id}
+              variant="badge"
+            />
+          </>
+        );
       case "agents":
         return (
           <span aria-hidden className="pointer-events-none inline-flex shrink-0 items-center gap-1">
@@ -2315,6 +2328,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             {multiline || !shows("terminals") ? null : terminalStatusIcon}
             {multiline || !shows("issues") ? null : issueBadge}
             <LinearAgentThreadIndicator
+              environmentId={thread.environmentId}
+              threadId={thread.id}
+              variant="badge"
+            />
+            <JiraAgentThreadIndicator
               environmentId={thread.environmentId}
               threadId={thread.id}
               variant="badge"

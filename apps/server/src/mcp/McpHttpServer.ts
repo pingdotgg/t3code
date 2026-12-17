@@ -116,6 +116,8 @@ import * as IssuesHandlers from "./toolkits/issues/handlers.ts";
 import { IssuesToolkit } from "./toolkits/issues/tools.ts";
 import { LinearAgentToolkit } from "./toolkits/linearAgent/tools.ts";
 import * as LinearAgentHandlers from "./toolkits/linearAgent/handlers.ts";
+import { JiraAgentToolkit } from "./toolkits/jiraAgent/tools.ts";
+import * as JiraAgentHandlers from "./toolkits/jiraAgent/handlers.ts";
 import * as DeviceHandlers from "./toolkits/device/handlers.ts";
 import {
   DeviceScreenshotTool,
@@ -1625,6 +1627,8 @@ const layerIssuesToolkit = toolkitRegistration(IssuesToolkit, IssuesHandlers.lay
 
 const layerLinearAgentToolkit = toolkitRegistration(LinearAgentToolkit, LinearAgentHandlers.layer);
 
+const layerJiraAgentToolkit = toolkitRegistration(JiraAgentToolkit, JiraAgentHandlers.layer);
+
 const layerDeviceStandardToolkitRegistration = toolkitRegistration(
   DeviceStandardToolkit,
   DeviceHandlers.layerStandard,
@@ -1685,6 +1689,7 @@ export const layerTools = Layer.mergeAll(
   layerPullRequestsToolkit,
   layerIssuesToolkit,
   layerLinearAgentToolkit,
+  layerJiraAgentToolkit,
   layerDeviceToolkit,
   layerHtmlToolkit,
   layerMessageToolkit,

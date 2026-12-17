@@ -73,6 +73,7 @@ export function deniedBy(
   capability:
     | "webhookTasks"
     | "linearAgent"
+    | "jiraAgent"
     | "telemetry"
     | "previewTunnel"
     | "worktreeLayoutCommands",
@@ -154,6 +155,7 @@ function summarizeLimits(
     clients,
     webhookTasks,
     linearAgent,
+    jiraAgent,
     telemetry,
     browserCookieImport,
     previewTunnel,
@@ -170,6 +172,7 @@ function summarizeLimits(
     ...(connect ? {} : { connect: false }),
     ...(webhookTasks === undefined ? {} : { webhookTasks }),
     ...(linearAgent === undefined ? {} : { linearAgent }),
+    ...(jiraAgent === undefined ? {} : { jiraAgent }),
     ...(telemetry === undefined ? {} : { telemetry }),
     ...(browserCookieImport === undefined ? {} : { browserCookieImport }),
     ...(previewTunnel === undefined ? {} : { previewTunnel }),

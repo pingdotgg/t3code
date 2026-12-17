@@ -113,6 +113,7 @@ export const WINDOWS_POLICY_VALUES = {
   Connect: { type: "boolean", path: ["limits", "connect"] },
   WebhookTasks: { type: "boolean", path: ["limits", "webhookTasks"] },
   LinearAgent: { type: "boolean", path: ["limits", "linearAgent"] },
+  JiraAgent: { type: "boolean", path: ["limits", "jiraAgent"] },
   Telemetry: { type: "boolean", path: ["limits", "telemetry"] },
   BrowserCookieImport: { type: "boolean", path: ["limits", "browserCookieImport"] },
   PreviewTunnel: { type: "boolean", path: ["limits", "previewTunnel"] },

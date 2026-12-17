@@ -152,6 +152,7 @@ export type ManagedCapability =
   | "connect"
   | "webhookTasks"
   | "linearAgent"
+  | "jiraAgent"
   | "browserCookieImport"
   | "previewTunnel"
   | "worktreeLayoutCommands";
@@ -172,6 +173,8 @@ function managedCapabilityDeniedMessage(
       return resolve(msg`${{ organization }}'s policy does not allow webhook tasks.`);
     case "linearAgent":
       return resolve(msg`${{ organization }}'s policy does not allow the Linear agent.`);
+    case "jiraAgent":
+      return resolve(msg`${{ organization }}'s policy does not allow the Jira agent.`);
     case "browserCookieImport":
       return resolve(msg`${{ organization }}'s policy does not allow importing browser cookies.`);
     case "previewTunnel":

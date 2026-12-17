@@ -120,6 +120,12 @@ const policies = (): ReadonlyArray<Policy> => [
     toggle: "LinearAgent",
   },
   {
+    id: "JiraAgent",
+    title: "Allow the Jira agent",
+    help: "Disabled stops Jira from starting chats and pipelines here. Its webhook answers 403 and its settings are locked.",
+    toggle: "JiraAgent",
+  },
+  {
     id: "BrowserCookieImport",
     title: "Allow importing browser cookies",
     help: "Disabled stops users from importing cookies from another browser into T3 Code's browser.",

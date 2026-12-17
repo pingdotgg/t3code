@@ -168,6 +168,7 @@ import {
   useThreadHostPressureNote,
 } from "./ThreadHostPressureIcon.tsx";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow.tsx";
+import { JiraAgentThreadBar } from "../jiraAgent/JiraAgentIndicator.tsx";
 import { linearAgentEnvironment, useLinearMirrorTargets } from "../../state/linearAgent.ts";
 import { LinearAgentThreadBar } from "../linearAgent/LinearAgentIndicator.tsx";
 import {
@@ -1868,6 +1869,11 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                 accessory={
                   <>
                     <LinearAgentThreadBar
+                      environmentId={environmentId}
+                      threadId={threadId}
+                      runId={pipelineParentRunId}
+                    />
+                    <JiraAgentThreadBar
                       environmentId={environmentId}
                       threadId={threadId}
                       runId={pipelineParentRunId}

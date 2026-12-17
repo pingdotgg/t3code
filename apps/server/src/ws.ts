@@ -51,6 +51,7 @@ import {
   AuthSettingsWriteScope,
   type AuthEnvironmentScope,
   ProviderDriverKind,
+  type JiraAgentStatus,
   type LinearAgentStatus,
   type ScheduledTaskListResult,
   WorkflowRequestError,
@@ -168,6 +169,7 @@ import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts"
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as PipelineService from "./pipelines/PipelineService.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
+import * as JiraAgentService from "./jiraAgent/JiraAgentService.ts";
 import * as LinearAgentAttach from "./linearAgent/LinearAgentAttach.ts";
 import * as LinearAgentService from "./linearAgent/LinearAgentService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
@@ -2147,6 +2149,7 @@ export const layerWsRpc = (
       const workflows = yield* Workflows.Workflows;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
       const linearAgent = yield* LinearAgentService.LinearAgentService;
+      const jiraAgent = yield* JiraAgentService.JiraAgentService;
       const linearAttach = yield* LinearAgentAttach.LinearAgentAttach;
       // The service's messages are built from its own attributes, so they are safe to send.
       const toWorkflowRequestError = (error: Workflows.WorkflowError) =>
@@ -2291,6 +2294,17 @@ export const layerWsRpc = (
         currentSession.scopes.includes(AuthSettingsWriteScope)
           ? status
           : { ...status, webhookUrl: null, clientSecretHint: null, webhookSecretHint: null };
+      // The webhook path carries its secret token, shown only to those who may change settings.
+      const withVisibleJiraAgentSecrets = (status: JiraAgentStatus): JiraAgentStatus =>
+        currentSession.scopes.includes(AuthSettingsWriteScope)
+          ? status
+          : {
+              ...status,
+              accounts: status.accounts.map((account) => ({
+                ...account,
+                webhook: { ...account.webhook, hookPath: null, hookUrl: null },
+              })),
+            };
       // A project's layout command is its owner's code: only a session that may already run
       // commands on the host has it run from a worktree request.
       const projectCommands: TaskFolders.ProjectCommands =
@@ -3320,6 +3334,24 @@ export const layerWsRpc = (
           linearAgent.saveProjectDefault(input),
         [WS_METHODS.linearAgentMirrorThread]: (input) => linearAttach.mirrorThread(input),
         [WS_METHODS.linearAgentStartTest]: (input) => linearAgent.startTest(input),
+        [WS_METHODS.jiraAgentSubscribeStatus]: (_input) =>
+          jiraAgent.watchStatus.pipe(Stream.map(withVisibleJiraAgentSecrets)),
+        [WS_METHODS.jiraAgentSubscribeSessions]: (_input) => jiraAgent.watchSessions,
+        [WS_METHODS.jiraAgentCheckPublicUrl]: (input) => jiraAgent.checkPublicUrl(input),
+        [WS_METHODS.jiraAgentListAccounts]: (_input) => jiraAgent.listAccounts,
+        [WS_METHODS.jiraAgentSelectAccount]: (input) => jiraAgent.selectAccount(input),
+        [WS_METHODS.jiraAgentReconnect]: (input) => jiraAgent.reconnect(input),
+        [WS_METHODS.jiraAgentRemoveAccount]: (input) => jiraAgent.removeAccount(input),
+        [WS_METHODS.jiraAgentSetEnabled]: (input) => jiraAgent.setEnabled(input.enabled),
+        [WS_METHODS.jiraAgentRegisterWebhook]: (input) => jiraAgent.registerWebhook(input),
+        [WS_METHODS.jiraAgentShowWebhook]: (input) => jiraAgent.showWebhook(input),
+        [WS_METHODS.jiraAgentChooseWebhook]: (input) => jiraAgent.chooseWebhook(input),
+        [WS_METHODS.jiraAgentRemoveWebhook]: (input) => jiraAgent.removeWebhook(input),
+        [WS_METHODS.jiraAgentListProjects]: (input) => jiraAgent.listProjects(input),
+        [WS_METHODS.jiraAgentSaveRoute]: (input) => jiraAgent.saveRoute(input),
+        [WS_METHODS.jiraAgentDeleteRoute]: (input) => jiraAgent.deleteRoute(input),
+        [WS_METHODS.jiraAgentFindUsers]: (input) => jiraAgent.findUsers(input),
+        [WS_METHODS.jiraAgentStartTest]: (input) => jiraAgent.startTest(input),
         [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
           scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
         [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),
@@ -4937,6 +4969,7 @@ export const layer = Layer.unwrap(
     const peerLinks = yield* PeerLinks.PeerLinks;
     const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
     const linearAgentService = yield* LinearAgentService.LinearAgentService;
+    const jiraAgentService = yield* JiraAgentService.JiraAgentService;
     const linearAgentAttach = yield* LinearAgentAttach.LinearAgentAttach;
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
@@ -5063,6 +5096,7 @@ export const layer = Layer.unwrap(
               Layer.provide(
                 Layer.mergeAll(
                   Layer.succeed(LinearAgentService.LinearAgentService, linearAgentService),
+                  Layer.succeed(JiraAgentService.JiraAgentService, jiraAgentService),
                   Layer.succeed(LinearAgentAttach.LinearAgentAttach, linearAgentAttach),
                 ),
               ),

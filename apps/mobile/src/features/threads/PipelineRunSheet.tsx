@@ -4,6 +4,7 @@ import { useGT } from "gt-react-native";
 import { ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { JiraAgentThreadBar } from "../../components/JiraAgentIndicator";
 import { LinearAgentThreadBar } from "../../components/LinearAgentIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenContent } from "../../components/ui/ScreenContent";
@@ -40,6 +41,11 @@ export function PipelineRunSheet({ route }: StaticScreenProps<PipelineRunRoutePa
         onClose={() => navigation.goBack()}
       />
       <LinearAgentThreadBar
+        environmentId={environmentId}
+        threadId={null}
+        runId={PipelineRunId.make(route.params.runId)}
+      />
+      <JiraAgentThreadBar
         environmentId={environmentId}
         threadId={null}
         runId={PipelineRunId.make(route.params.runId)}

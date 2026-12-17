@@ -99,6 +99,22 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.linearAgentListTeams]: AuthSettingsWriteScope,
   [WS_METHODS.linearAgentSaveRoute]: AuthSettingsWriteScope,
   [WS_METHODS.linearAgentStartTest]: AuthOrchestrationOperateScope,
+  // The Jira agent mirrors the Linear agent: account, webhook and routing are settings; a test starts an agent run.
+  [WS_METHODS.jiraAgentCheckPublicUrl]: AuthSettingsWriteScope,
+  [WS_METHODS.jiraAgentListAccounts]: AuthSettingsWriteScope,
+  [WS_METHODS.jiraAgentSelectAccount]: AuthSettingsWriteScope,
+  [WS_METHODS.jiraAgentReconnect]: AuthSettingsWriteScope,
+  [WS_METHODS.jiraAgentRemoveAccount]: AuthSettingsWriteScope,
+  [WS_METHODS.jiraAgentSetEnabled]: AuthSettingsWriteScope,
+  [WS_METHODS.jiraAgentRegisterWebhook]: AuthSettingsWriteScope,
+  [WS_METHODS.jiraAgentShowWebhook]: AuthSettingsWriteScope,
+  [WS_METHODS.jiraAgentChooseWebhook]: AuthSettingsWriteScope,
+  [WS_METHODS.jiraAgentRemoveWebhook]: AuthSettingsWriteScope,
+  [WS_METHODS.jiraAgentListProjects]: AuthSettingsWriteScope,
+  [WS_METHODS.jiraAgentSaveRoute]: AuthSettingsWriteScope,
+  [WS_METHODS.jiraAgentDeleteRoute]: AuthSettingsWriteScope,
+  [WS_METHODS.jiraAgentFindUsers]: AuthSettingsWriteScope,
+  [WS_METHODS.jiraAgentStartTest]: AuthOrchestrationOperateScope,
   // Mirroring a thread posts its transcript into Linear: the bar of running that thread.
   [WS_METHODS.linearAgentMirrorThread]: AuthOrchestrationOperateScope,
   [WS_METHODS.linearAgentListProjects]: AuthSettingsWriteScope,
@@ -140,9 +156,13 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 
-// Routing (runtime mode, allowed users), the master switch, the app credentials and a test decide
-// what runs on this host when Linear calls: settings that run code, as a project script is.
-const LINEAR_AGENT_RUNS_CODE: ReadonlySet<string> = new Set([
+// An issue agent's routing (runtime mode, allowed people), master switch, account or app and test
+// decide what runs on this host when Linear or Jira asks: settings that run code, as a script is.
+const ISSUE_AGENT_RUNS_CODE: ReadonlySet<string> = new Set([
+  WS_METHODS.jiraAgentSelectAccount,
+  WS_METHODS.jiraAgentSetEnabled,
+  WS_METHODS.jiraAgentSaveRoute,
+  WS_METHODS.jiraAgentStartTest,
   WS_METHODS.linearAgentSaveApp,
   WS_METHODS.linearAgentSetEnabled,
   WS_METHODS.linearAgentSaveRoute,
@@ -183,7 +203,7 @@ export function clientRpcRequiredScopes(
   if (method === WS_METHODS.serverCheckSecretSource) {
     return [AuthSettingsWriteScope, AuthProvidersManageScope];
   }
-  if (LINEAR_AGENT_RUNS_CODE.has(method)) {
+  if (ISSUE_AGENT_RUNS_CODE.has(method)) {
     return [AuthSettingsWriteScope, AuthOrchestrationOperateScope];
   }
   return Object.hasOwn(CLIENT_GUARDED_RPC_SCOPES, method)

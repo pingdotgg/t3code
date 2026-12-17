@@ -111,6 +111,7 @@ When `maxRuntimeMode` is set, users cannot modify provider launch settings (`bin
 
 - `webhookTasks: false`: Disables scheduled-task and workflow webhooks.
 - `linearAgent: false`: Disables the [Linear agent](linear-agent.md): its webhook answers 403, its sessions stop mirroring, and its settings, MCP tools and `t3 linear setup` refuse. It is also refused when public access is refused (`connect: false`, or `clients` without `remote`) or `webhookTasks: false`.
+- `jiraAgent: false`: Disables the [Jira agent](jira-agent.md): its webhook answers 403, its sessions stop mirroring, and its settings, MCP tools and `t3 jira setup` refuse. It is also refused when public access is refused (`connect: false`, or `clients` without `remote`) or `webhookTasks: false`.
 - `browserCookieImport: false`: Disables importing cookies from other browsers.
 - `previewTunnel: false`: Disables remote `localhost` tunneling and port forwarding (streams tabs instead).
 - `worktreeLayoutCommands: false`: Disables `t3.json` `worktreeLayout` `create`/`remove` commands.

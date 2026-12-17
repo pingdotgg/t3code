@@ -17,7 +17,7 @@ import * as Semaphore from "effect/Semaphore";
 import { activityId, type MappedActivity } from "./activityMapping.ts";
 import * as LinearAgentOAuth from "./LinearAgentOAuth.ts";
 import * as LinearAgentStore from "./LinearAgentStore.ts";
-import { TokenBucket } from "./tokenBucket.ts";
+import { TokenBucket } from "../issueAgent/tokenBucket.ts";
 import { patchTestProgress } from "./testProgress.ts";
 
 export const WRITES_PER_SECOND = 2;

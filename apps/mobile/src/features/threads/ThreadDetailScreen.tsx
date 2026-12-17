@@ -204,6 +204,8 @@ import { threadFeedEntryMatchesSource } from "@t3tools/client-runtime/work-log/t
 import { PendingApprovalCard } from "./PendingApprovalCard";
 import { LinearAgentBar } from "../../components/LinearAgentIndicator";
 import { useLinearAgentLink } from "../../state/linearAgent";
+import { JiraAgentBar } from "../../components/JiraAgentIndicator";
+import { useJiraAgentLink } from "../../state/jiraAgent";
 import { ComposerErrorNotice } from "./ComposerErrorNotice";
 import { ManagedRuntimeModeNotice } from "./ManagedRuntimeModeNotice";
 import { FreshSessionNotice } from "./FreshSessionNotice";
@@ -600,6 +602,11 @@ function ThreadDetailBody(
   const threadPipeline = props.selectedThread.pipeline ?? null;
   const pipelineParentRunId = threadPipeline?.stepId === null ? threadPipeline.runId : null;
   const linearLink = useLinearAgentLink(
+    props.environmentId,
+    props.selectedThread.id,
+    pipelineParentRunId,
+  );
+  const jiraLink = useJiraAgentLink(
     props.environmentId,
     props.selectedThread.id,
     pipelineParentRunId,
@@ -1727,6 +1734,12 @@ function ThreadDetailBody(
             <LinearAgentBar
               link={linearLink}
               topInset={pipelineParentRunId === null ? navigationHeaderHeight : 0}
+            />
+          ) : null}
+          {jiraLink ? (
+            <JiraAgentBar
+              link={jiraLink}
+              topInset={pipelineParentRunId === null && !linearLink ? navigationHeaderHeight : 0}
             />
           ) : null}
           <View style={{ flex: 1 }}>
