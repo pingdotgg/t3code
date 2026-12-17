@@ -7936,6 +7936,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               stopProcessing: false,
             };
           }
+          const projectedDetachedUnawaitedTool = yield* projectDetachedUnawaitedTool(
+            notification,
+            null,
+          );
           if (yield* continuationBlocked) {
             return {
               buffered: false,
@@ -7943,10 +7947,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               stopProcessing: true,
             };
           }
-          const projectedDetachedUnawaitedTool = yield* projectDetachedUnawaitedTool(
-            notification,
-            null,
-          );
           if (!acpPostSettleWakeEvidence(notification, flavor)) {
             return {
               buffered: false,
