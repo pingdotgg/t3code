@@ -672,6 +672,12 @@ export const DIFF_SURFACE_THEME_UNSAFE_CSS = `
   color: var(--code-foreground) !important;
 }
 
+/* Pierre's negative margin pushes the gutter "+" past the line-number column onto the first
+   character of the code, where it takes the mouse-down that should start a text selection. */
+[data-utility-button] {
+  margin-right: 0 !important;
+}
+
 /* The library's change-icon colors are tuned for dark canvases; light mode takes the app's darker tokens. */
 [data-change-icon="new"] {
   color: var(
