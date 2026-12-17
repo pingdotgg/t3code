@@ -27,6 +27,7 @@ describe("provider models", () => {
     const { rows } = listProviderModels(
       {
         models: ["a", "b", "c", "d"].map((slug) => model(slug)),
+        customModels: [],
         hiddenModels: ["b"],
         favoriteModels: ["d", "gone"],
         modelOrder: ["c"],
@@ -48,6 +49,7 @@ describe("provider models", () => {
     const held = listProviderModels(
       {
         models: ["a", "b", "c"].map((slug) => model(slug)),
+        customModels: [],
         hiddenModels: ["b"],
         favoriteModels: [],
         modelOrder: [],
@@ -64,6 +66,7 @@ describe("provider models", () => {
         ...Array.from({ length: 40 }, (_, index) => model(`m${index}`)),
         model("m-mine", true),
       ],
+      customModels: [],
       hiddenModels: ["m31"],
       favoriteModels: ["m39", "m-gone"],
       modelOrder: [],
@@ -81,6 +84,33 @@ describe("provider models", () => {
     const folded = foldProviderModels(rows, new Set(["m30"])).map(({ model: { slug } }) => slug);
     expect(folded).toHaveLength(22);
     expect(folded).toEqual(expect.arrayContaining(["m39", "m-gone", "m30", "m-mine"]));
+  });
+
+  it("keeps the order and favorite of a removed custom model the provider still lists", () => {
+    const provider = ProviderInstanceId.make("codex");
+    const lists = {
+      models: [model("listed"), model("mine", true)],
+      customModels: [
+        { slug: "listed", name: "Renamed", capabilities: null },
+        { slug: "mine", name: "Mine", capabilities: null },
+      ],
+      hiddenModels: [],
+      favoriteModels: ["listed", "mine"],
+      modelOrder: ["mine", "listed"],
+      favorites: ["listed", "mine"].map((slug) => ({ provider, model: slug })),
+    };
+    const { rows } = listProviderModels(lists, new Map(), "");
+    expect(rows.map(({ model: { slug }, saved }) => [slug, saved])).toEqual([
+      ["mine", true],
+      ["listed", true],
+    ]);
+    const settings = { ...DEFAULT_SERVER_SETTINGS, favorites: lists.favorites };
+    const locks = { lists: null, favorites: null };
+    expect(forgetModelPatch(settings, [], provider, lists, locks, "listed")).toBeNull();
+    expect(forgetModelPatch(settings, [], provider, lists, locks, "mine")).toEqual({
+      setProviderModelOrder: { provider, modelOrder: ["listed"] },
+      setModelFavorites: [{ provider, model: "mine", favorite: false }],
+    });
   });
 
   it("shows a change until the settings that follow its reply, and takes back a failed one", () => {
@@ -105,6 +135,7 @@ describe("provider models", () => {
       provider,
       {
         models: [model("retained")],
+        customModels: [],
         hiddenModels: [],
         modelOrder: [],
         favoriteModels: ["my-custom", "retained"],

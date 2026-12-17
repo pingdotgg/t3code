@@ -399,7 +399,7 @@ function ModelRow(props: {
   const details = [
     ...(model.name.toLowerCase() === model.slug.toLowerCase() ? [] : [model.slug]),
     ...describeModelCapabilities(model, props.flagMissingReasoning, m),
-    ...(model.isCustom ? [gt({ context: "badge, user-added model" })`custom`] : []),
+    ...(row.saved ? [gt({ context: "badge, user-added model" })`custom`] : []),
   ].join(" · ");
   const moves = canMove ? rowMoves(place) : [];
   // A press that lasted this long was meant as a drag, also when the row never moved.
@@ -501,6 +501,27 @@ function ModelRow(props: {
           )}
         </View>
       </Pressable>
+      {row.saved && !model.isCustom ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt`Edit ${{ name: model.name }}`}
+          accessibilityState={{ disabled: !props.canEdit }}
+          disabled={!props.canEdit}
+          onPress={() => props.onEdit(model.slug)}
+          {...hold}
+          className={cn(
+            "w-12 items-center justify-center self-stretch active:opacity-60",
+            !props.canEdit && "opacity-45",
+          )}
+        >
+          <SymbolView
+            name="square.and.pencil"
+            size={17}
+            tintColorClassName="accent-icon-subtle"
+            type="monochrome"
+          />
+        </Pressable>
+      ) : null}
       {last || lifted ? null : (
         <View
           pointerEvents="none"

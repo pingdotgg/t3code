@@ -12666,6 +12666,7 @@
   "a0264063c718257f": "Fijar",
   "3f48a92617b7e6ce": "Fijados",
   "f505b62311ba6476": "Otros entornos",
+  "dea7d8e292cbe25c": "El proveedor incluye este modelo, así que el cuadro de mensaje usa las opciones del proveedor. Las opciones guardadas aquí solo se aplican si el proveedor deja de incluirlo.",
   "36fe056f9e13d36f": ["Desfijar ", ["label"]],
   "b71568956ab7ff02": ["Fijar ", ["label"]],
   "4b3c32488aeb6888": ["La sesión de este dispositivo en ", ["host"], " caducó"],

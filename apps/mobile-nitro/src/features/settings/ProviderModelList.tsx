@@ -48,6 +48,7 @@ const createRows = () =>
         left.row.model === right.row.model &&
         left.row.group === right.row.group &&
         left.row.hidden === right.row.hidden &&
+        left.row.saved === right.row.saved &&
         left.index === right.index &&
         left.count === right.count,
     },
@@ -183,7 +184,7 @@ function ModelRowContent(props: ModelListProps & { readonly place: Place }) {
   const details = [
     ...(model.name.toLowerCase() === model.slug.toLowerCase() ? [] : [model.slug]),
     ...describeModelCapabilities(model, listing.flagMissingReasoning, m),
-    ...(model.isCustom ? [m(msg({ context: "badge, user-added model" })`custom`)] : []),
+    ...(row.saved ? [m(msg({ context: "badge, user-added model" })`custom`)] : []),
   ].join(" · ");
   const disabled = model.isCustom ? !props.canEdit : !canHide;
   const move = (id: string) => {
@@ -304,6 +305,17 @@ function ModelRowContent(props: ModelListProps & { readonly place: Place }) {
       ) : (
         body
       )}
+      {row.saved && !model.isCustom ? (
+        <Pressable
+          disabled={!props.canEdit}
+          onPress={() => props.onEdit(model.slug)}
+          accessibilityTitle={m(msg`Edit ${{ name: model.name }}`)}
+          layout={{ width: 48, height, alignItems: "center", justifyContent: "center" }}
+          style={{ opacity: props.canEdit ? 1 : 0.45 }}
+        >
+          <Icon name="square.and.pencil" size={17} color={theme.iconSubtle} />
+        </Pressable>
+      ) : null}
       {canMove && !IOS ? (
         // TalkBack gets the moves as a menu beside the row, too narrow for a finger to hit.
         <View layout={{ width: 1, height }}>

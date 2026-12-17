@@ -7589,6 +7589,7 @@
   "0e59aa604cecfd47": [["shown"], " of ", ["total"], " shown"],
   "c2d0e4704ad13ae2": [["count", "plural", { "one": ["Hide ", ["count"], " model?"], "other": ["Hide all ", ["count"], " models?"] }]],
   "806253588c3c3610": ["They leave the model picker on ", ["environment"], ". Which ones you had hidden before isn't kept."],
+  "dea7d8e292cbe25c": "The provider lists this model, so the composer uses the provider's options. Options saved here apply only if the provider stops listing it.",
   "88a0640fe7a05a52": "These models apply to the whole environment. Select All projects to change them.",
   "11935d5dd5e3ca4f": "The installed version has limited support.",
   "59d84325450a746a": "The installed version isn't supported.",

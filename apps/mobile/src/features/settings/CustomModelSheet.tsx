@@ -19,6 +19,10 @@ import {
   withOptionPreset,
   withoutOption,
 } from "@t3tools/client-runtime/custom-model-editor";
+import {
+  listedByProvider,
+  listedModelOptionsNotice,
+} from "@t3tools/client-runtime/provider-models";
 import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ServerProviderModel } from "@t3tools/contracts/server";
 import type { CustomModelDefinition } from "@t3tools/shared/model";
@@ -73,6 +77,7 @@ export function CustomModelSheet(props: {
   const optionsTop = useRef(0);
   const presets = optionPresets(driver, m);
   const sources = optionSources(models);
+  const listed = mode.kind === "edit" && listedByProvider(models, mode.entry.slug);
   const option = draft.descriptors.find(({ key }) => key === optionKey);
   const choice = option?.choices.find(({ key }) => key === choiceKey);
   const settled = settleCustomModel(mode, draft, models, customModels, sent, m);
@@ -142,7 +147,8 @@ export function CustomModelSheet(props: {
       onConfirm: () => {
         void latest.current.remove(slug).then((removed) => {
           if (!removed) return;
-          latest.current.onRemoved(slug);
+          // A model the provider listed when the question opened keeps its favorite and order.
+          if (!listed) latest.current.onRemoved(slug);
           setOpen(false);
         });
       },
@@ -388,11 +394,13 @@ export function CustomModelSheet(props: {
             separated
             title={gt`Options shown in the composer`}
             problem={problem?.field === "options" ? problem.text : undefined}
-            {...(draft.descriptors.length > 0
-              ? {}
-              : {
-                  footer: gt`No custom options. The composer uses the provider's default options.`,
-                })}
+            {...(listed
+              ? { footer: m(listedModelOptionsNotice) }
+              : draft.descriptors.length > 0
+                ? {}
+                : {
+                    footer: gt`No custom options. The composer uses the provider's default options.`,
+                  })}
           >
             {draft.descriptors.map((descriptor) => (
               <OptionRow

@@ -8081,6 +8081,7 @@
   "0e59aa604cecfd47": [["shown"], " de ", ["total"], " visibles"],
   "c2d0e4704ad13ae2": [["count", "plural", { "one": ["¿Ocultar ", ["count"], " modelo?"], "other": ["¿Ocultar los ", ["count"], " modelos?"] }]],
   "806253588c3c3610": ["Desaparecen del selector de modelos en ", ["environment"], ". No se guarda cuáles tenías ocultos antes."],
+  "dea7d8e292cbe25c": "El proveedor incluye este modelo, así que el cuadro de mensaje usa las opciones del proveedor. Las opciones guardadas aquí solo se aplican si el proveedor deja de incluirlo.",
   "88a0640fe7a05a52": "Estos modelos se aplican a todo el entorno. Selecciona Todos los proyectos para cambiarlos.",
   "11935d5dd5e3ca4f": "La versión instalada tiene compatibilidad limitada.",
   "59d84325450a746a": "La versión instalada no es compatible.",

@@ -8241,6 +8241,7 @@
   "0e59aa604cecfd47": [["shown"], " von ", ["total"], " angezeigt"],
   "c2d0e4704ad13ae2": [["count", "plural", { "one": [["count"], " Modell ausblenden?"], "other": ["Alle ", ["count"], " Modelle ausblenden?"] }]],
   "806253588c3c3610": ["Sie verschwinden aus der Modellauswahl auf ", ["environment"], ". Welche du vorher ausgeblendet hattest, wird nicht gespeichert."],
+  "dea7d8e292cbe25c": "Der Anbieter listet dieses Modell, daher verwendet das Eingabefeld die Optionen des Anbieters. Hier gespeicherte Optionen gelten nur, wenn der Anbieter es nicht mehr listet.",
   "88a0640fe7a05a52": "Diese Modelle gelten für die gesamte Umgebung. Wähle „Alle Projekte“, um sie zu ändern.",
   "11935d5dd5e3ca4f": "Die installierte Version wird nur eingeschränkt unterstützt.",
   "59d84325450a746a": "Die installierte Version wird nicht unterstützt.",

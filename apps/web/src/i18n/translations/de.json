@@ -12920,6 +12920,7 @@
   "a0264063c718257f": "Anheften",
   "3f48a92617b7e6ce": "Angeheftet",
   "f505b62311ba6476": "Andere Umgebungen",
+  "dea7d8e292cbe25c": "Der Anbieter listet dieses Modell, daher verwendet das Eingabefeld die Optionen des Anbieters. Hier gespeicherte Optionen gelten nur, wenn der Anbieter es nicht mehr listet.",
   "36fe056f9e13d36f": [["label"], " loslösen"],
   "b71568956ab7ff02": [["label"], " anheften"],
   "4b3c32488aeb6888": ["Die Sitzung dieses Geräts auf ", ["host"], " ist abgelaufen"],

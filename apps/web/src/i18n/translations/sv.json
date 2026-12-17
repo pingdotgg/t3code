@@ -12410,6 +12410,7 @@
   "a0264063c718257f": "Fäst",
   "3f48a92617b7e6ce": "Fästa",
   "f505b62311ba6476": "Andra miljöer",
+  "dea7d8e292cbe25c": "Leverantören listar den här modellen, så inmatningsfältet använder leverantörens alternativ. Alternativ som sparas här gäller bara om leverantören slutar lista den.",
   "36fe056f9e13d36f": ["Lossa ", ["label"]],
   "b71568956ab7ff02": ["Fäst ", ["label"]],
   "4b3c32488aeb6888": ["Den här enhetens session på ", ["host"], " har gått ut"],

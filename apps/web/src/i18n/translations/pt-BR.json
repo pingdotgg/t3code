@@ -12628,6 +12628,7 @@
   "a0264063c718257f": "Fixar",
   "3f48a92617b7e6ce": "Fixados",
   "f505b62311ba6476": "Outros ambientes",
+  "dea7d8e292cbe25c": "O provedor lista este modelo, então o editor de mensagens usa as opções do provedor. As opções salvas aqui só se aplicam se o provedor deixar de listá-lo.",
   "36fe056f9e13d36f": ["Desafixar ", ["label"]],
   "b71568956ab7ff02": ["Fixar ", ["label"]],
   "4b3c32488aeb6888": ["A sessão deste dispositivo em ", ["host"], " expirou"],

@@ -7841,6 +7841,7 @@
   "0e59aa604cecfd47": [["shown"], " av ", ["total"], " visas"],
   "c2d0e4704ad13ae2": [["count", "plural", { "one": ["Dölj ", ["count"], " modell?"], "other": ["Dölj alla ", ["count"], " modeller?"] }]],
   "806253588c3c3610": ["De försvinner från modellväljaren på ", ["environment"], ". Vilka du hade dolt tidigare sparas inte."],
+  "dea7d8e292cbe25c": "Leverantören listar den här modellen, så inmatningsfältet använder leverantörens alternativ. Alternativ som sparas här gäller bara om leverantören slutar lista den.",
   "88a0640fe7a05a52": "De här modellerna gäller hela miljön. Välj Alla projekt för att ändra dem.",
   "11935d5dd5e3ca4f": "Den installerade versionen har begränsat stöd.",
   "59d84325450a746a": "Den installerade versionen stöds inte.",

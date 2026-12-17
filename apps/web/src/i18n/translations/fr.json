@@ -12729,6 +12729,7 @@
   "a0264063c718257f": "Épingler",
   "3f48a92617b7e6ce": "Épinglés",
   "f505b62311ba6476": "Autres environnements",
+  "dea7d8e292cbe25c": "Le fournisseur propose ce modèle, donc la zone de saisie utilise les options du fournisseur. Les options enregistrées ici ne s'appliquent que si le fournisseur cesse de le proposer.",
   "36fe056f9e13d36f": ["Désépingler ", ["label"]],
   "b71568956ab7ff02": ["Épingler ", ["label"]],
   "4b3c32488aeb6888": ["La session de cet appareil sur ", ["host"], " a expiré"],

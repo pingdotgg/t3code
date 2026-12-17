@@ -8045,6 +8045,7 @@
   "0e59aa604cecfd47": [["shown"], " de ", ["total"], " visíveis"],
   "c2d0e4704ad13ae2": [["count", "plural", { "one": ["Ocultar ", ["count"], " modelo?"], "other": ["Ocultar todos os ", ["count"], " modelos?"] }]],
   "806253588c3c3610": ["Eles saem do seletor de modelos em ", ["environment"], ". Quais estavam ocultos antes não fica registrado."],
+  "dea7d8e292cbe25c": "O provedor lista este modelo, então o editor de mensagens usa as opções do provedor. As opções salvas aqui só se aplicam se o provedor deixar de listá-lo.",
   "88a0640fe7a05a52": "Estes modelos se aplicam a todo o ambiente. Selecione Todos os projetos para alterá-los.",
   "11935d5dd5e3ca4f": "A versão instalada tem suporte limitado.",
   "59d84325450a746a": "A versão instalada não é compatível.",

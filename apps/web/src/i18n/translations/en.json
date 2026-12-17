@@ -12136,6 +12136,7 @@
   "a0264063c718257f": "Pin",
   "3f48a92617b7e6ce": "Pinned",
   "f505b62311ba6476": "Other environments",
+  "dea7d8e292cbe25c": "The provider lists this model, so the composer uses the provider's options. Options saved here apply only if the provider stops listing it.",
   "36fe056f9e13d36f": ["Unpin ", ["label"]],
   "b71568956ab7ff02": ["Pin ", ["label"]],
   "4b3c32488aeb6888": ["This device's session on ", ["host"], " expired"],

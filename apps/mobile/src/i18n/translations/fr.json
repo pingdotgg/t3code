@@ -8101,6 +8101,7 @@
   "0e59aa604cecfd47": [["shown"], " sur ", ["total"], " affichés"],
   "c2d0e4704ad13ae2": [["count", "plural", { "one": ["Masquer ", ["count"], " modèle ?"], "other": ["Masquer les ", ["count"], " modèles ?"] }]],
   "806253588c3c3610": ["Ils disparaissent du sélecteur de modèles sur ", ["environment"], ". Ceux que vous aviez déjà masqués ne sont pas mémorisés."],
+  "dea7d8e292cbe25c": "Le fournisseur propose ce modèle, donc la zone de saisie utilise les options du fournisseur. Les options enregistrées ici ne s'appliquent que si le fournisseur cesse de le proposer.",
   "88a0640fe7a05a52": "Ces modèles s’appliquent à tout l’environnement. Sélectionnez Tous les projets pour les modifier.",
   "11935d5dd5e3ca4f": "La version installée est partiellement prise en charge.",
   "59d84325450a746a": "La version installée n’est pas prise en charge.",

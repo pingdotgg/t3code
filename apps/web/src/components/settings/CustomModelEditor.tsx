@@ -22,7 +22,12 @@ import {
   withOptionPreset,
   withoutOption,
 } from "@t3tools/client-runtime/custom-model-editor";
+import {
+  listedByProvider,
+  listedModelOptionsNotice,
+} from "@t3tools/client-runtime/provider-models";
 import type { CustomModelDefinition } from "@t3tools/shared/model";
+import { textDirection } from "~/textDirection";
 
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -58,6 +63,9 @@ export function CustomModelEditor({
   const m = useMessages();
   const [draft, setDraft] = useState<CustomModelDraft>(() => draftFromDefinition(entry));
   const [error, setError] = useState<string | null>(null);
+  const listedNotice = listedByProvider(builtInModels, entry.slug)
+    ? m(listedModelOptionsNotice)
+    : null;
   const [isSaving, setIsSaving] = useState(false);
   const updateDraft = (next: SetStateAction<CustomModelDraft>) => {
     onDraftChange();
@@ -330,7 +338,11 @@ export function CustomModelEditor({
             </Select>
           ) : null}
         </div>
-        {draft.descriptors.length === 0 ? (
+        {listedNotice !== null ? (
+          <p className="text-xs text-muted-foreground" dir={textDirection(listedNotice)}>
+            {listedNotice}
+          </p>
+        ) : draft.descriptors.length === 0 ? (
           <p className="text-xs text-muted-foreground">
             <T>No custom options. The composer uses the provider's default options.</T>
           </p>

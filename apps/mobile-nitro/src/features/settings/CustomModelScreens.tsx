@@ -14,6 +14,10 @@ import {
   withOptionPreset,
   withoutOption,
 } from "@t3tools/client-runtime/custom-model-editor";
+import {
+  listedByProvider,
+  listedModelOptionsNotice,
+} from "@t3tools/client-runtime/provider-models";
 import type { CustomModelDefinition } from "@t3tools/shared/model";
 import { foldSearchText } from "@t3tools/shared/path";
 import { msg } from "gt-i18n";
@@ -98,6 +102,7 @@ function ModelForm({ form, page }: FormProps) {
   const navigation = useSettingsNavigation();
   const { id, mode, draft, problem, saving } = form;
   const { driver, models, customModels } = page;
+  const listed = mode.kind === "edit" && listedByProvider(models, mode.entry.slug);
   const [scrollTo, setScrollTo] = useState<{ readonly key: string } | null>(null);
   const finished = useRef(false);
   const presets = optionPresets(driver, m);
@@ -197,7 +202,8 @@ function ModelForm({ form, page }: FormProps) {
     if (!(await store(latest.filter((entry) => entry.slug !== slug)))) return;
     // By now another provider's page can be open.
     const current = appAtomRegistry.get(customModelPageAtom);
-    (current?.key === page.key ? current : page).removed(slug);
+    // A model the provider listed when the question opened keeps its favorite and order.
+    if (!listed) (current?.key === page.key ? current : page).removed(slug);
     finish();
   };
 
@@ -246,9 +252,11 @@ function ModelForm({ form, page }: FormProps) {
         title={m(msg("Options shown in the composer"))}
         problem={problem?.field === "options" ? problem.text : undefined}
         {...footerOf(
-          draft.descriptors.length > 0
-            ? undefined
-            : m(msg("No custom options. The composer uses the provider's default options.")),
+          listed
+            ? m(listedModelOptionsNotice)
+            : draft.descriptors.length > 0
+              ? undefined
+              : m(msg("No custom options. The composer uses the provider's default options.")),
         )}
       >
         {draft.descriptors.map((option) => {

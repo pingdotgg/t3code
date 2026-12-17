@@ -91,10 +91,13 @@ export interface ListedModel {
   readonly group: ProviderModelGroup;
   /** Left out of the model picker. A custom model always shows there. */
   readonly hidden: boolean;
+  /** A saved custom entry has its slug, also when the provider lists the model. */
+  readonly saved: boolean;
 }
 
 export interface ProviderModelLists {
   readonly models: ReadonlyArray<ServerProviderModel>;
+  readonly customModels: ReadonlyArray<CustomModelDefinition>;
   readonly hiddenModels: ReadonlyArray<string>;
   readonly favoriteModels: ReadonlyArray<string>;
   readonly modelOrder: ReadonlyArray<string>;
@@ -102,13 +105,14 @@ export interface ProviderModelLists {
 
 /** Favorites, then the shown models, then the hidden ones, each in the saved order. */
 export function listProviderModels(
-  { models, hiddenModels, favoriteModels, modelOrder }: ProviderModelLists,
+  { models, customModels, hiddenModels, favoriteModels, modelOrder }: ProviderModelLists,
   /** Keeps a model toggled on its own in its group: true for hidden. */
   held: ReadonlyMap<string, boolean>,
   filter: string,
 ) {
   const hidden = new Set(hiddenModels);
   const favorites = new Set(favoriteModels);
+  const saved = new Set(customModels.map(({ slug }) => slug));
   const reported = new Set(models.map((model) => model.slug));
   // A favorite the provider no longer reports (disabled, signed out, model removed)
   // still needs a row, or its star could never be cleared.
@@ -119,6 +123,7 @@ export function listProviderModels(
     (model): ListedModel => ({
       model,
       hidden: !model.isCustom && hidden.has(model.slug),
+      saved: saved.has(model.slug),
       group: favorites.has(model.slug)
         ? "favorite"
         : !model.isCustom && (held.get(model.slug) ?? hidden.has(model.slug))
@@ -361,12 +366,22 @@ export const favoriteModelPatch = (
   ...(settings.favorites === null ? { migrateModelPreferences: { favorites } } : {}),
 });
 
+/** The provider reports the model, so it stays in the list without its custom entry. */
+export const listedByProvider = (models: ReadonlyArray<ServerProviderModel>, slug: string) =>
+  models.some((model) => !model.isCustom && model.slug === slug);
+
+/** Shown in a custom model's editor when the provider also lists its slug. */
+export const listedModelOptionsNotice = msg(
+  "The provider lists this model, so the composer uses the provider's options. Options saved here apply only if the provider stops listing it.",
+);
+
 /** A removed custom model also leaves the saved order and the favorites that can be changed. */
 export function forgetModelPatch(
   settings: Pick<ServerSettings, "favorites">,
   providers: ReadonlyArray<ServerProvider>,
   provider: ProviderInstanceId,
   {
+    models,
     modelOrder,
     favoriteModels,
     favorites,
@@ -374,6 +389,7 @@ export function forgetModelPatch(
   locks: Pick<ProviderModelLocks, "lists" | "favorites">,
   slug: string,
 ): ServerSettingsPatch | null {
+  if (listedByProvider(models, slug)) return null;
   const ordered = locks.lists === null && modelOrder.includes(slug);
   const starred = locks.favorites === null && favoriteModels.includes(slug);
   if (!ordered && !starred) return null;
