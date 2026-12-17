@@ -1,5 +1,17 @@
 import { type ChatFileAttachment, type ChatImageAttachment } from "../../types";
-import type { ComposerContextRecord, KnownComposerContextRecord } from "@t3tools/contracts";
+import type {
+  ComposerContextId,
+  ComposerContextRecord,
+  KnownComposerContextRecord,
+  ThreadContextRecord,
+  ThreadGroup,
+} from "@t3tools/contracts";
+import {
+  formatComposerContextHref,
+  sanitizeComposerContextLabel,
+  THREAD_GROUP_CONTEXT_KIND,
+  threadGroupReferenceRuns,
+} from "@t3tools/shared/composerContextReferences";
 import { mSource, msg } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
 import { asKnownContextRecord } from "~/lib/composerContextRecords";
@@ -46,4 +58,48 @@ export function resolvePreviewAnnotationImage(input: {
       (image) => image.name === `preview-annotation-${input.record.annotationId}.png`,
     ) ?? null
   );
+}
+
+export interface UserMessageThreadGroup {
+  readonly name: string;
+  readonly source: string;
+  readonly members: ReadonlyArray<ThreadContextRecord>;
+}
+
+const NO_THREAD_GROUPS: ReadonlyMap<string, UserMessageThreadGroup> = new Map();
+
+/** Swaps each run of thread references from one group for a single group reference to render. */
+export function collapseThreadGroupReferences(
+  text: string,
+  recordsById: ReadonlyMap<string, ComposerContextRecord>,
+  groupOf: (record: ThreadContextRecord) => ThreadGroup | null | undefined,
+): { text: string; groups: ReadonlyMap<string, UserMessageThreadGroup> } {
+  const threadRecord = (contextId: string) => {
+    const record = asKnownContextRecord(recordsById.get(contextId));
+    return record?.kind === "thread" ? record : null;
+  };
+  const runs = threadGroupReferenceRuns(text, (contextId) => {
+    const record = threadRecord(contextId);
+    return record ? groupOf(record) : null;
+  });
+  if (runs.length === 0) return { text, groups: NO_THREAD_GROUPS };
+  const groups = new Map<string, UserMessageThreadGroup>();
+  let collapsed = "";
+  let offset = 0;
+  runs.forEach((run, index) => {
+    const contextId = `group-${index}`;
+    const name = sanitizeComposerContextLabel(run.group.name, "thread");
+    groups.set(contextId, {
+      name,
+      source: text.slice(run.start, run.end),
+      members: run.contextIds.flatMap((id) => threadRecord(id) ?? []),
+    });
+    const href = formatComposerContextHref(
+      THREAD_GROUP_CONTEXT_KIND,
+      contextId as ComposerContextId,
+    );
+    collapsed += `${text.slice(offset, run.start)}[${name}](${href})`;
+    offset = run.end;
+  });
+  return { text: collapsed + text.slice(offset), groups };
 }

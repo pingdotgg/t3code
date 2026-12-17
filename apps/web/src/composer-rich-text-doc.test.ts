@@ -5,6 +5,7 @@ import { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { EditorState, TextSelection } from "@tiptap/pm/state";
 import { describe, expect, it, onTestFinished } from "vite-plus/test";
 import { collapseExpandedComposerCursor, pastedPathQueryLength } from "./composer-logic";
+import { mergeThreadGroupRuns } from "./components/composerThreadGroups";
 
 import {
   buildDocJson,
@@ -801,5 +802,33 @@ describe("surroundSelectionWithMark", () => {
     expect(formatted.doc.textBetween(formatted.selection.from, formatted.selection.to)).toBe(
       selected,
     );
+  });
+});
+
+describe("thread group chips", () => {
+  it("merges a group's adjacent thread chips without changing the prompt", () => {
+    const ref = (id: string) => `[Ticket ${id}](t3-context://v1/thread/${id})`;
+    const value = `Look at ${ref("a")} ${ref("b")} ${ref("c")}\nCompare ${ref("a")} with ${ref("b")}`;
+    const doc = ProseMirrorNode.fromJSON(
+      schema,
+      buildDocJson(value, () => null),
+    );
+    const group = { id: "g1", name: "Agent demo" };
+    const state = EditorState.create({ schema, doc });
+    const merged = mergeThreadGroupRuns(state, () => group)!.doc;
+    const chips: unknown[][] = [];
+    merged.descendants((node) => {
+      if (node.type.name === "composer-context-reference") {
+        chips.push([node.attrs.kind, node.attrs.label]);
+      }
+    });
+    expect(chips).toEqual([
+      ["thread-group", "Agent demo"],
+      ["thread", "Ticket a"],
+      ["thread", "Ticket b"],
+    ]);
+    const map = serializeEditorDoc(merged);
+    expect(map.value).toBe(value);
+    expect(map.contextIds).toEqual(serializeEditorDoc(doc).contextIds);
   });
 });

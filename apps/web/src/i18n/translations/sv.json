@@ -7945,6 +7945,17 @@
   "4f55be1fe16f685e": "Finns på en annan dator, så den här datorns agent kan inte läsa den. Ta bort den eller byt tillbaka för att skicka.",
   "5bbac0e5afeec779": "Aktuell tråd",
   "1f5e04895bb5ed00": ["Tråd, ", ["title"]],
+  "d95855c349d15cb6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tråd"],
+        "other": [["count"], " trådar"]
+      }
+    ]
+  ],
+  "e44a5884f0edb77c": ["Trådgrupp, ", ["name"], ", ", ["countLabel"]],
   "109d9b2e249f0b3b": "Vissa trådar kunde inte uppdateras",
   "44ef83b3044fe629": "Trådens grupp kunde inte uppdateras",
   "69b4919df47f81df": "Kontrollera anslutningen och försök igen.",

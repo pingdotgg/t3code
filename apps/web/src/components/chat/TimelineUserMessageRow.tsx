@@ -19,7 +19,7 @@ import {
   splitUserMessageFileQuotes,
 } from "@t3tools/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
-import { useQuietThreadShellSelector } from "../../state/entities";
+import { readThreadShell, useQuietThreadShellSelector } from "../../state/entities";
 import { useEnvironment, useEnvironmentMachines } from "../../state/environments";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { useEnvironmentQuery } from "../../state/query";
@@ -79,6 +79,7 @@ import {
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
+  THREAD_GROUP_CONTEXT_KIND,
 } from "@t3tools/shared/composerContextReferences";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
@@ -101,12 +102,14 @@ import {
 } from "./TimelineRowParts";
 import { UserMessageContextReferenceChip } from "./UserMessageContextChips";
 import {
+  collapseThreadGroupReferences,
   LONE_IMAGE_MIN_SIDE_PX,
   loneImageFrameSize,
   resolvePreviewAnnotationImage,
   userMessageFileLabel,
 } from "./TimelineUserMessageRow.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { ThreadGroupContextChip } from "../ThreadGroupContextChip";
 
 // Drawn inside the media so dark screenshots keep an edge on the dark background.
 const MEDIA_EDGE_CLASS_NAME =
@@ -691,6 +694,11 @@ function UserTimelineRow({
     (row.message.linkedSender === undefined || linkedSenderEnvironment !== null);
   const resolvedContext = resolveUserMessageContext({ ...row.message, text: userMessage.text });
   const body = splitUserMessageFileQuotes(resolvedContext.text, resolvedContext.records);
+  const threadGroups = collapseThreadGroupReferences(
+    body.text,
+    resolvedContext.recordsById,
+    (record) => readThreadShell(record)?.group,
+  );
   const annotationImages = new Map(
     resolvedContext.records.flatMap((candidate) => {
       const record = asKnownContextRecord(candidate);
@@ -891,6 +899,18 @@ function UserTimelineRow({
     event.clipboardData.setData(COMPOSER_CONTEXT_CLIPBOARD_MIME, fragment);
   };
   const renderContextReference = (reference: ChatMarkdownContextReference) => {
+    if (reference.kind === THREAD_GROUP_CONTEXT_KIND) {
+      const group = threadGroups.groups.get(reference.contextId);
+      return group ? (
+        <span data-thread-find-ignore>
+          <ThreadGroupContextChip
+            name={group.name}
+            members={group.members}
+            copyMarkdown={group.source}
+          />
+        </span>
+      ) : null;
+    }
     const record = asKnownContextRecord(resolvedContext.recordsById.get(reference.contextId));
     if (record?.kind === "file" && userAudio.some((file) => file.id === record.attachmentId))
       return null;
@@ -1347,7 +1367,7 @@ function UserTimelineRow({
               {fileCardsOnly || audioOnly ? null : (
                 <div onCopyCapture={onBodyCopyCapture}>
                   <CollapsibleUserMessageBody
-                    text={body.text}
+                    text={threadGroups.text}
                     quotes={body.quotes}
                     renderContextReference={renderContextReference}
                     skills={ctx.skills}

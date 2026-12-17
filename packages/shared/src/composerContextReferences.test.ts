@@ -11,6 +11,7 @@ import { serializeAssistantCitation } from "./assistantCitations.ts";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   collectComposerContextReferences,
+  threadGroupReferenceRuns,
   formatComposerContextHref,
   isImageReferencesOnly,
   parseComposerContextHref,
@@ -53,6 +54,27 @@ describe("labels and reference links", () => {
       source: reference,
       start: 1,
     });
+  });
+
+  it("finds runs of thread references from one group, broken by words, lines or other groups", () => {
+    const ref = (id: string) => `[${id}](t3-context://v1/thread/${id})`;
+    const groups: Record<string, { id: string }> = {
+      a: { id: "g1" },
+      b: { id: "g1" },
+      c: { id: "g1" },
+      x: { id: "g2" },
+    };
+    const runs = (text: string) =>
+      threadGroupReferenceRuns(text, (contextId) => groups[contextId]).map((run) => [
+        text.slice(run.start, run.end),
+        run.contextIds,
+      ]);
+    expect(runs(`Look at ${ref("a")} ${ref("b")}\t${ref("c")} now`)).toEqual([
+      [`${ref("a")} ${ref("b")}\t${ref("c")}`, ["a", "b", "c"]],
+    ]);
+    expect(runs(`Check ${ref("a")} and how it relates to ${ref("b")}`)).toEqual([]);
+    expect(runs(`${ref("a")}\n${ref("b")} ${ref("x")} ${ref("free")} ${ref("c")}`)).toEqual([]);
+    expect(runs(`${ref("a")} ![b](t3-context://v1/thread/b) ${ref("c")}`)).toEqual([]);
   });
 
   it("recognizes a prompt made only of image references", () => {

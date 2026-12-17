@@ -266,6 +266,46 @@ export function collectComposerContextReferences(
   return occurrences;
 }
 
+/** Kind of the display-only chip that stands for a run of thread references from one group. */
+export const THREAD_GROUP_CONTEXT_KIND = "thread-group";
+
+export interface ThreadGroupReferenceRun<Group> {
+  readonly start: number;
+  readonly end: number;
+  readonly group: Group;
+  readonly contextIds: ReadonlyArray<ComposerContextId>;
+}
+
+/**
+ * Two or more thread references in a row, apart only by spaces or tabs, whose threads share a
+ * group. Clients show each run as one group chip; the text keeps every reference.
+ */
+export function threadGroupReferenceRuns<Group extends { readonly id: string }>(
+  text: string,
+  groupOf: (contextId: ComposerContextId) => Group | null | undefined,
+): ThreadGroupReferenceRun<Group>[] {
+  const runs: Array<{ start: number; end: number; group: Group; contextIds: ComposerContextId[] }> =
+    [];
+  let previousEnd = -1;
+  for (const { kind, image, contextId, start, end } of collectComposerContextReferences(text)) {
+    const group = kind === "thread" && !image ? groupOf(contextId) : null;
+    const last = runs.at(-1);
+    if (
+      group &&
+      last?.end === previousEnd &&
+      last.group.id === group.id &&
+      /^[ \t]*$/.test(text.slice(last.end, start))
+    ) {
+      last.end = end;
+      last.contextIds.push(contextId);
+    } else if (group) {
+      runs.push({ start, end, group, contextIds: [contextId] });
+    }
+    previousEnd = end;
+  }
+  return runs.filter((run) => run.contextIds.length > 1);
+}
+
 export const ATTACHMENT_ONLY_BOOTSTRAP_PROMPT =
   "[User attached one or more files without additional text. Respond using the conversation context and the attached files.]";
 
