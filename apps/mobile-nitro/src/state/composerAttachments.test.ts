@@ -13,12 +13,13 @@ import {
   addPastedTextAttachment,
   clearDraftAttachments,
   draftImportsPending,
+  moveDraftAttachments,
   readDraftAttachments,
   restoreDraftAttachments,
   takeDraftAttachments,
   uploadAttachmentsForSend,
 } from "./composerAttachments.ts";
-import { readComposerDraft, setNewChatTarget } from "./composerDrafts.ts";
+import { moveComposerDraft, readComposerDraft, setNewChatTarget } from "./composerDrafts.ts";
 
 const { registry, phaseAtoms, configAtoms, runAttachmentUploadCycle, uploadCacheFile } = vi.hoisted(
   () => ({
@@ -130,27 +131,37 @@ it("uploads a picked attachment once, after its environment has reconnected", ()
 });
 
 it("sends a folded paste as pasted text, and a picked file without a source", async () => {
-  const { environmentId } = environment("paste", "reconnecting", {
+  const config = {
     environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
-  });
+  };
+  const { environmentId } = environment("paste", "reconnecting", config);
+  const source = environment("source", "reconnecting", config);
   runAttachmentUploadCycle.mockReturnValue(
     Effect.succeed({ status: "uploaded", attachmentId: "uploaded" }),
   );
 
   const key = "paste:draft";
-  setNewChatTarget(
-    {
-      environmentId,
-      threadId: ThreadId.make("draft"),
-      projectId: ProjectId.make("project"),
-      workspaceMode: null,
-      baseBranch: null,
-      startFromOrigin: null,
-      repositories: null,
-    },
-    { attachments: [] },
-  );
-  await addPastedTextAttachment({ key, environmentId, text: "a long paste" });
+  const from = "source:draft";
+  const target = {
+    environmentId: source.environmentId,
+    threadId: ThreadId.make("draft"),
+    projectId: ProjectId.make("project"),
+    workspaceMode: null,
+    baseBranch: null,
+    startFromOrigin: null,
+    repositories: null,
+  };
+  setNewChatTarget(target, { attachments: [] });
+  const paste = addPastedTextAttachment({
+    key: from,
+    environmentId: source.environmentId,
+    text: "a long paste",
+  });
+  moveComposerDraft(from, key, { ...target, environmentId });
+  moveDraftAttachments(from, key, environmentId);
+  expect(draftImportsPending(key)).toBe(true);
+  await paste;
+  expect(draftImportsPending(key)).toBe(false);
   expect(readComposerDraft(key).newChatPicks?.attachments).toEqual(readDraftAttachments(key));
   const result = await uploadAttachmentsForSend(environmentId, [
     ...readDraftAttachments(key),

@@ -22,7 +22,11 @@ import { Text, View } from "nitro-ui-renderer";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { type DraftAttachment, draftAttachmentsAtom } from "../../state/composerAttachments.ts";
+import {
+  type DraftAttachment,
+  draftAttachmentsAtom,
+  useDraftImportsPending,
+} from "../../state/composerAttachments.ts";
 import {
   composerDraftsAtom,
   forgetNewChatTarget,
@@ -183,7 +187,8 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       ? NO_SETTINGS
       : composerSettingsAtom({ environmentId, threadId: draft.threadId }),
   );
-  const hasContent = hasText || attachments.length > 0;
+  const importsPending = useDraftImportsPending(draftKey);
+  const hasContent = hasText || attachments.length > 0 || importsPending;
   const draftReady = useAtomValue(newChatReadyAtom(draftKey));
   useEffect(() => {
     if (submitting || !draftReady) return;
