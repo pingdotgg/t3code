@@ -746,12 +746,12 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
           description: isAlias ? "Same as mcp__t3-code__" + name + "." : (tool.description ?? name),
           parameters: jsonSchemaToTypebox(isAlias ? { type: "object" } : tool.inputSchema),
           ...(supportsExposure ? { outputSchema: mcpOutputSchema(tool) } : {}),
-          // Pi filters the entire transcript with active hooks. Keep past alias
-          // additions and removals hidden when only the public tool stays active.
-          ...(supportsExposure ? {
-            exposure,
-            prepareLoadout: () => ({ hiddenDeclarations: [ALIAS_PREFIX + name] }),
-          } : {}),
+          // Pi projects the whole transcript through the active tools' hooks. The
+          // public tool hides its alias too, so a model switch that turns the alias
+          // off leaves its past declarations hidden.
+          ...(supportsExposure
+            ? { exposure, prepareLoadout: () => ({ hiddenDeclarations: [ALIAS_PREFIX + name] }) }
+            : {}),
           async execute(_toolCallId, params, signal) {
             // Another extension may switch the public tool off after reconciliation.
             if (
