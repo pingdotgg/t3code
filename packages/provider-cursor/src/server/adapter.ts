@@ -2924,7 +2924,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                             failure: makeProviderFailure({
                               cause,
                               message: CursorAgentSdk.isCursorAgentSdkRunnerError(cause)
-                                ? CursorAgentSdk.cursorSdkFailureMessage(cause)
+                                ? cause.message
                                 : undefined,
                               class: CursorAgentSdk.isCursorUsageLimitError(cause)
                                 ? "usage_limit"

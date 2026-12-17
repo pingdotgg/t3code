@@ -37,15 +37,11 @@ export class CursorAgentSdkRunnerError extends Schema.TaggedError<CursorAgentSdk
   },
 ) {
   override get message(): string {
-    return `Cursor Agent SDK ${this.method} failed.`;
+    const reason = sdkErrorReason(this.cause);
+    return reason === undefined
+      ? `Cursor Agent SDK ${this.method} failed.`
+      : `Cursor Agent SDK ${this.method} failed: ${reason}`;
   }
-}
-
-export function cursorSdkFailureMessage(error: CursorAgentSdkRunnerError): string {
-  const reason = sdkErrorReason(error.cause);
-  return reason === undefined
-    ? error.message
-    : `Cursor Agent SDK ${error.method} failed: ${reason}`;
 }
 
 // The SDK maps backend details to codes like PRO_USER_USAGE_LIMIT or RATE_LIMITED, without a status.

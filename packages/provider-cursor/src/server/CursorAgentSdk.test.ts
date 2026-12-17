@@ -229,12 +229,17 @@ describe("CursorAgentSdkRunner", () => {
         })
         .pipe(Effect.exit);
       assert(Exit.isFailure(result));
+      const error = Cause.squash(result.cause);
       assert.deepStrictEqual(
-        Cause.squash(result.cause),
+        error,
         new CursorAgentSdk.CursorAgentSdkRunnerError({
           method: "agent.create",
           cause: failure,
         }),
+      );
+      assert.strictEqual(
+        (error as Error).message,
+        "Cursor Agent SDK agent.create failed: missing SDK chunk",
       );
       assert.strictEqual(load.mock.calls.length, 1);
     }),
