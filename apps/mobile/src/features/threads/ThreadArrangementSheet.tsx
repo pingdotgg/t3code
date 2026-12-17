@@ -334,12 +334,21 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
       y <= height &&
       (target.section === "pinned" || target.section === "active" || target.section === "settled")
     ) {
-      const candidate: Destination = {
-        section: target.section,
-        targetId: target.thread ? target.key : null,
-        placement:
-          !target.thread || contentY < target.offset + target.height / 2 ? "before" : "after",
-      };
+      // A follower holds no place, so a drop on it lands after the pin above it.
+      const anchor =
+        target.section === "pinned" && target.thread && target.thread.pinnedAt == null
+          ? latest.current.rows.findLast(
+              (row) => row.thread?.pinnedAt != null && row.offset < target.offset,
+            )
+          : undefined;
+      const candidate: Destination = anchor
+        ? { section: "pinned", targetId: anchor.key, placement: "after" }
+        : {
+            section: target.section,
+            targetId: target.thread ? target.key : null,
+            placement:
+              !target.thread || contentY < target.offset + target.height / 2 ? "before" : "after",
+          };
       if (
         target.section === "settled" ||
         (target.section === "active" && latest.current.activeAutoSorted)
