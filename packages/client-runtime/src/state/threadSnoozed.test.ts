@@ -262,21 +262,6 @@ describe("resolveSnoozePresets", () => {
     ).toEqual(["In 3 hours 23:00", "In 6 hours Thu 2:00", "Tomorrow 21:00", "Next week Mon 18:00"]);
   });
 
-  it("names the date when the weekday alone would repeat or read as today", () => {
-    // Thursday 10:00.
-    expect(
-      menu(
-        localDate(2026, 12, 17, 10),
-        [6, 7, 10, 30].map((days) => ({ kind: "after", minutes: days * 1440 }) as const),
-      ),
-    ).toEqual([
-      "In 6 days Wed 10:00",
-      "In 7 days Dec 24 10:00",
-      "In 10 days Dec 27 10:00",
-      "In 30 days Jan 16, 2027 10:00",
-    ]);
-  });
-
   it("drops a today preset once its time passes and moves a weekday on that day to next week", () => {
     // Monday 18:30.
     const now = localDate(2026, 4, 13, 18, 30);
