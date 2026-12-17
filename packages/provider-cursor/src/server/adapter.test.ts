@@ -11,6 +11,7 @@ import {
   type ModelSelection,
   NodeId,
   type OrchestrationV2ProviderTurn,
+  OrchestrationV2TurnItem,
   ProviderInstanceId,
   ProviderSessionId,
   RunAttemptId,
@@ -31,6 +32,7 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as ChildProcess from "effect/process/ChildProcess";
 import { vi } from "vite-plus/test";
 
@@ -62,6 +64,7 @@ type CursorTaskUpdate = Extract<
 >["taskUpdate"];
 
 const CURSOR_INSTANCE = ProviderInstanceId.make("cursor");
+const isWireTurnItem = Schema.is(OrchestrationV2TurnItem);
 
 const toolDelta = (
   type: "partial-tool-call" | "tool-call-started" | "tool-call-completed",
@@ -1253,6 +1256,41 @@ describe("CursorAdapter", () => {
         "Read saved.json": "completed",
         "Saved answer.": "completed",
       });
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
+
+  it.effect("projects an edit call that Cursor rejected for a missing path as a valid item", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openCursorHarness({
+        agentId: "native-cursor-pathless-edit",
+        onSend: Effect.fn("CursorPathlessEdit.onSend")(function* ({ emitDelta, agentId }) {
+          const edit = { type: "edit", args: {} } as ToolCallPayload;
+          yield* emitDelta(toolDelta("tool-call-started", "edit-call", edit, "model-call"));
+          yield* emitDelta(
+            toolErr(
+              "edit-call",
+              "edit",
+              {},
+              "Invalid arguments:\npath: Invalid input: expected string, received undefined",
+            ),
+          );
+          return {
+            agentId,
+            runId: "native-cursor-run",
+            wait: Effect.succeed(cursorRunResult("finished")),
+            cancel: Effect.void,
+          };
+        }),
+      });
+      yield* thread.turn("edit something");
+      const items = harness.eventsOf("turn_item.updated").map(({ turnItem }) => turnItem);
+      assert.isNotEmpty(items);
+      for (const item of items) {
+        assert.isTrue(
+          isWireTurnItem(item),
+          `turn item ${item.type} does not satisfy the wire schema: ${JSON.stringify(item)}`,
+        );
+      }
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
