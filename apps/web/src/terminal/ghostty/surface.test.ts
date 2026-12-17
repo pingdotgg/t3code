@@ -480,6 +480,24 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(readText).toHaveBeenCalledTimes(first === "clipboard" ? 1 : 0);
   });
 
+  it("does not paste on Alt+Shift+Insert or Ctrl+Alt+Shift+V", async () => {
+    const readText = vi.fn(() => Promise.resolve("clipboard text"));
+    vi.stubGlobal("navigator", {
+      platform: "Linux x86_64",
+      clipboard: { readText },
+      permissions: { query: async () => ({ state: "granted" }) },
+    });
+    const harness = createHarness();
+    const surface = await harness.create({ beforeKey: () => true });
+    key(surface, "Insert", "Insert", { altKey: true, shiftKey: true });
+    key(surface, "V", "KeyV", { altKey: true, ctrlKey: true, shiftKey: true });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(readText).not.toHaveBeenCalled();
+    key(surface, "Insert", "Insert", { shiftKey: true });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(harness.onData).toHaveBeenCalledWith("clipboard text");
+  });
+
   it("leaves Ctrl+Alt+V on Windows and Ctrl+V on Linux to the terminal program", async () => {
     const harness = createHarness();
     const readText = vi.fn(() => Promise.resolve("echo hi"));
