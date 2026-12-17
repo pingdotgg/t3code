@@ -492,3 +492,14 @@ export const isPastedSecretName = (name: string) => PASTED_SECRET_NAME.test(name
 /** What the message carries in place of a stored key; the file path is all the agent needs. */
 export const pastedSecretReference = (name: string, file: string) =>
   `${name} (saved in \`${file}\`; read it inside commands and never print it)`;
+
+const PASTED_SECRET_REFERENCE_FILE = /`([^`\n]+)`; read it inside commands and never print it\)/g;
+
+/** Where each `pastedSecretReference` in `text` names its file, backticks included. */
+export function pastedSecretReferenceFiles(text: string) {
+  if (!text.includes("never print it)")) return [];
+  return Array.from(text.matchAll(PASTED_SECRET_REFERENCE_FILE), (match) => {
+    const file = match[1] ?? "";
+    return { file, start: match.index, end: match.index + file.length + 2 };
+  });
+}

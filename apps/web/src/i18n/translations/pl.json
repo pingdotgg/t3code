@@ -11257,7 +11257,7 @@
   "c49793ad30124210": "Zmaksymalizuj panel",
   "624adfca6a962529": ["Przywróć rozmiar panelu (", ["shortcut"], ")"],
   "045ede436cff0fe1": ["Maksymalizuj panel (", ["shortcut"], ")"],
-  "c24b861a3016fd2f": "Zachować ten klucz API poza czatem?",
+  "070009f9bd9b362b": "Zachować ten klucz API poza czatem?",
   "f1d861dd7b9c11a4": "T3 Code zapisuje go w prywatnym pliku, który agent tego wątku może odczytywać przez 24 godziny. Twoja wiadomość zawiera odwołanie do pliku zamiast klucza.",
   "0754bbb9be3c7dbc": "Wklej bez zmian",
   "6235ffd3f9e6e53e": "Clipboard API jest niedostępne podczas kopiowania planu.",

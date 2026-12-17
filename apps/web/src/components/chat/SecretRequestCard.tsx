@@ -10,6 +10,9 @@ import {
   secretRequestReference,
   secretRequestSources,
   secretRequestValue,
+  isPastedSecretName,
+  pastedSecretReference,
+  type PastedSecret,
   type SecretRequestInput,
   type SecretRequestItem,
   type SecretRequestReply,
@@ -18,12 +21,14 @@ import {
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
+  type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthProvidersManageScope,
   type EnvironmentId,
   type OrchestrationV2ProjectedTurnItem,
   type SecretProviderId,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
@@ -38,12 +43,13 @@ import {
   MinusIcon,
   ShieldCheckIcon,
 } from "lucide-react";
-import { useId, useRef, useState, type FormEvent } from "react";
+import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
@@ -127,9 +133,6 @@ function PendingSecretRequestForm(props: {
 }) {
   const { item } = props;
   const messages = useMessages();
-  const formId = useId();
-  const errorId = useId();
-  const privacyId = useId();
   const answer = useAtomCommand(serverEnvironment.answerSecretRequest, {
     label: "answer secret request",
     // The failure cause holds the request; keep it out of the console.
@@ -139,26 +142,165 @@ function PendingSecretRequestForm(props: {
   const multiple = item.fields !== undefined;
   // A reference answers one value, so a card with fields is always typed.
   const configuredSources = useSecretRequestSources(props.environmentId);
-  const sources = multiple ? NO_SOURCES : configuredSources;
+  const reason = secretRequestReasonParts(item);
+
+  return (
+    <SecretCardForm
+      itemType={item.type}
+      label={item.label}
+      reason={
+        reason.before !== "" || reason.link !== null ? (
+          <>
+            {reason.before}
+            {reason.link !== null ? (
+              <HostLink href={reason.link.href} host={reason.link.host} />
+            ) : null}
+            {reason.after}
+          </>
+        ) : null
+      }
+      privacyLabel={secretRequestPrivacyLabel(item, messages)}
+      privacyNote={secretRequestPrivacyNote(item, messages)}
+      inputs={secretRequestInputs(item, messages)}
+      multiple={multiple}
+      sources={multiple ? NO_SOURCES : configuredSources}
+      prefix={!multiple && VARIABLE_NAME.test(item.label) ? item.label : null}
+      canSave={(values) => secretRequestAnswerInput(item, { type: "save", values }) !== null}
+      onReply={(reply) => {
+        const input = secretRequestAnswerInput(item, reply);
+        return input === null ? null : answer({ environmentId: props.environmentId, input });
+      }}
+    />
+  );
+}
+
+/** Older servers have no place to keep the key, and a guest cannot write one. */
+export function useCanStorePastedSecrets(environmentId: EnvironmentId): boolean {
+  const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const permitted = useAtomValue(serverEnvironment.storePastedSecret.permissionAtom(environmentId));
+  return permitted && config?.pastedSecretFiles === true;
+}
+
+const PASTED_NAME = "name";
+const PASTED_VALUE = "value";
+
+/**
+ * The same card for a key pasted into the composer, saved the way a `file` request is. Two fields
+ * keep it typed, so no secret provider is offered: the key is already in hand.
+ */
+export function PastedSecretCard(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly secret: PastedSecret;
+  readonly pastedText: string;
+  /** Text for the composer in place of the paste, or null to insert nothing. */
+  readonly onClose: (text: string | null) => void;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  const store = useAtomCommand(serverEnvironment.storePastedSecret, {
+    label: "store pasted secret",
+    // The failure cause holds the key; keep it out of the console.
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const inputs: ReadonlyArray<SecretRequestInput> = [
+    { key: PASTED_NAME, label: gt`Name`, placeholder: "", secret: false, optional: false },
+    { key: PASTED_VALUE, label: gt`API key`, placeholder: "", secret: true, optional: false },
+  ];
+  const answer = (values: Readonly<Record<string, string>>) => {
+    const name = secretRequestValue(values, PASTED_NAME).trim();
+    const value = secretRequestValue(values, PASTED_VALUE).trim();
+    return isPastedSecretName(name) && value.length > 0 ? { name, value } : null;
+  };
+
+  return (
+    <SecretCardForm
+      framed={false}
+      autoFocus
+      label={gt`Keep this API key out of chat?`}
+      reason={
+        <T>
+          T3 Code saves it in a private file that this thread's agent can read for 24 hours. Your
+          message gets a reference to the file instead of the key.
+        </T>
+      }
+      privacyLabel={secretRequestPrivacyLabel({ delivery: "file" }, messages)}
+      privacyNote={secretRequestPrivacyNote({ delivery: "file" }, messages)}
+      inputs={inputs}
+      multiple
+      sources={NO_SOURCES}
+      prefix={null}
+      initialValues={{ [PASTED_NAME]: props.secret.name, [PASTED_VALUE]: props.secret.value }}
+      canSave={(values) => answer(values) !== null}
+      onReply={(reply) => {
+        const pasted = reply.type === "save" ? answer(reply.values) : null;
+        if (pasted === null) return null;
+        return store({
+          environmentId: props.environmentId,
+          input: { threadId: props.threadId, value: pasted.value },
+        }).then((result) => {
+          if (result._tag === "Success") {
+            props.onClose(pastedSecretReference(pasted.name, result.value.file));
+          }
+          return result;
+        });
+      }}
+      secondaryAction={{
+        label: <T>Paste as is</T>,
+        onClick: () => props.onClose(props.pastedText),
+      }}
+      // Closing without a choice inserts nothing; the key is still on the clipboard.
+      onEscape={() => props.onClose(null)}
+    />
+  );
+}
+
+/** The pending card's form, answering an agent's request or a key pasted into the composer. */
+function SecretCardForm(props: {
+  readonly itemType?: string;
+  /** False inside a composer drawer, which already draws the card's outer surface. */
+  readonly framed?: boolean;
+  readonly autoFocus?: boolean;
+  readonly label: string;
+  readonly reason: ReactNode;
+  readonly privacyLabel: string;
+  readonly privacyNote: string;
+  readonly inputs: ReadonlyArray<SecretRequestInput>;
+  readonly multiple: boolean;
+  readonly sources: ReadonlyArray<SecretRequestSource>;
+  readonly prefix: string | null;
+  readonly initialValues?: Readonly<Record<string, string>>;
+  readonly canSave: (values: Readonly<Record<string, string>>) => boolean;
+  /** Null when `reply` is not a complete answer. */
+  readonly onReply: (
+    reply: SecretRequestReply,
+  ) => Promise<AtomCommandResult<unknown, unknown>> | null;
+  /** Takes Decline's place for a card no agent is waiting on. */
+  readonly secondaryAction?: { readonly label: ReactNode; readonly onClick: () => void };
+  readonly onEscape?: () => void;
+}) {
+  const { inputs, multiple, prefix, sources } = props;
+  const messages = useMessages();
+  const formId = useId();
+  const errorId = useId();
+  const privacyId = useId();
   const [sourceId, setSourceId] = useState<SecretProviderId | null>(null);
   const source = sources.find((candidate) => candidate.id === sourceId) ?? null;
-  const [values, setValues] = useState<Readonly<Record<string, string>>>({});
+  const [values, setValues] = useState<Readonly<Record<string, string>>>(props.initialValues ?? {});
   const [reference, setReference] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Enter and click can both submit before a render.
   const inFlight = useRef(false);
-  const inputs = secretRequestInputs(item, messages);
   const inputId = (index: number) => `${formId}-${index}`;
   const describedBy = error !== null ? `${privacyId} ${errorId}` : privacyId;
-  const canSave =
-    source === null
-      ? secretRequestAnswerInput(item, { type: "save", values }) !== null
-      : reference.trim().length > 0;
+  const canSave = source === null ? props.canSave(values) : reference.trim().length > 0;
 
   const send = async (reply: SecretRequestReply) => {
-    const input = secretRequestAnswerInput(item, reply);
-    if (input === null || inFlight.current) return;
+    if (inFlight.current) return;
+    const pending = props.onReply(reply);
+    if (pending === null) return;
     inFlight.current = true;
     setSubmitting(true);
     setError(null);
@@ -166,7 +308,7 @@ function PendingSecretRequestForm(props: {
     // so the card is emptied before it closes; a failed answer puts the values back.
     const typed = values;
     setValues({});
-    const result = await answer({ environmentId: props.environmentId, input }).finally(() => {
+    const result = await pending.finally(() => {
       inFlight.current = false;
       setSubmitting(false);
     });
@@ -184,6 +326,12 @@ function PendingSecretRequestForm(props: {
     }
   };
 
+  // Emptied first for the same reason as `send`.
+  const leave = (close: () => void) => {
+    flushSync(() => setValues({}));
+    close();
+  };
+
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (source === null) {
@@ -195,9 +343,6 @@ function PendingSecretRequestForm(props: {
     }
   };
 
-  const reason = secretRequestReasonParts(item);
-  const privacyNote = secretRequestPrivacyNote(item, messages);
-  const prefix = !multiple && VARIABLE_NAME.test(item.label) ? item.label : null;
   const field = (input: SecretRequestInput, index: number) => (
     <SecretRequestField
       key={input.key}
@@ -206,6 +351,7 @@ function PendingSecretRequestForm(props: {
       // A single input is labelled by the card title.
       label={multiple ? input.label : undefined}
       prefix={prefix}
+      autoFocus={props.autoFocus === true && index === 0}
       value={secretRequestValue(values, input.key)}
       disabled={submitting}
       invalid={error !== null}
@@ -216,10 +362,26 @@ function PendingSecretRequestForm(props: {
 
   return (
     <form
-      data-v2-item-type={item.type}
-      className="flex min-w-0 flex-col rounded-xl border border-border/60 bg-card p-1"
+      data-v2-item-type={props.itemType}
+      className={cn(
+        "flex min-w-0 flex-col",
+        props.framed !== false && "rounded-xl border border-border/60 bg-card p-1",
+      )}
       onSubmit={onSubmit}
       autoComplete="off"
+      onKeyDown={(event) => {
+        if (
+          props.onEscape === undefined ||
+          event.key !== "Escape" ||
+          event.defaultPrevented ||
+          event.nativeEvent.isComposing ||
+          submitting
+        ) {
+          return;
+        }
+        event.preventDefault();
+        leave(props.onEscape);
+      }}
       // On click, not pointerdown: the mousedown that follows a pointerdown
       // moves focus back off the input. A click that ends a text selection
       // leaves it alone so the reason can still be copied.
@@ -235,17 +397,17 @@ function PendingSecretRequestForm(props: {
       <div className="flex min-h-9 min-w-0 items-center gap-2 px-2.5 py-1.5">
         <KeyRoundIcon aria-hidden className="size-4 shrink-0 text-warning" />
         {multiple ? (
-          <p className="flex-1 truncate text-sm font-medium text-foreground">{item.label}</p>
+          <p className="flex-1 truncate text-sm font-medium text-foreground">{props.label}</p>
         ) : (
           <label
             htmlFor={inputId(0)}
             className="flex-1 truncate text-sm font-medium text-foreground"
           >
-            {item.label}
+            {props.label}
           </label>
         )}
         <span id={privacyId} className="sr-only">
-          {privacyNote}
+          {props.privacyNote}
         </span>
         <Popover>
           <PopoverTrigger
@@ -256,30 +418,26 @@ function PendingSecretRequestForm(props: {
           >
             <span className="flex min-h-6 cursor-pointer items-center gap-1.5 px-1 text-xs text-muted-foreground hover:text-foreground">
               <ShieldCheckIcon className="size-3.5 shrink-0" aria-hidden />
-              <span className="truncate">{secretRequestPrivacyLabel(item, messages)}</span>
+              <span className="truncate">{props.privacyLabel}</span>
             </span>
           </PopoverTrigger>
           <PopoverPopup
-            aria-label={item.label}
+            aria-label={props.label}
             side="top"
             align="end"
             width="sm"
             padding="compact"
             touchBackdrop
           >
-            <p className="text-sm font-medium wrap-anywhere">{item.label}</p>
-            <p className="text-xs text-muted-foreground">{privacyNote}</p>
+            <p className="text-sm font-medium wrap-anywhere">{props.label}</p>
+            <p className="text-xs text-muted-foreground">{props.privacyNote}</p>
           </PopoverPopup>
         </Popover>
       </div>
       <div className="flex min-w-0 flex-col gap-2.5 rounded-lg border border-border bg-background px-2.5 pt-2 pb-2.5">
-        {reason.before !== "" || reason.link !== null ? (
+        {props.reason !== null ? (
           <p className="min-w-0 px-1 text-sm wrap-anywhere whitespace-pre-line text-muted-foreground">
-            {reason.before}
-            {reason.link !== null ? (
-              <HostLink href={reason.link.href} host={reason.link.host} />
-            ) : null}
-            {reason.after}
+            {props.reason}
           </p>
         ) : null}
         {multiple ? <div className="flex min-w-0 flex-col gap-2">{inputs.map(field)}</div> : null}
@@ -288,7 +446,7 @@ function PendingSecretRequestForm(props: {
             <SecretSourceSelect
               value={source?.id ?? null}
               sources={sources}
-              label={item.label}
+              label={props.label}
               disabled={submitting}
               onValueChange={(next) => {
                 setSourceId(next);
@@ -333,9 +491,13 @@ function PendingSecretRequestForm(props: {
               type="button"
               variant="ghost-muted"
               disabled={submitting}
-              onClick={() => void send({ type: "decline" })}
+              onClick={() => {
+                const secondary = props.secondaryAction;
+                if (secondary === undefined) void send({ type: "decline" });
+                else leave(secondary.onClick);
+              }}
             >
-              <T>Decline</T>
+              {props.secondaryAction?.label ?? <T>Decline</T>}
             </Button>
           </div>
         </div>
@@ -365,6 +527,7 @@ function SecretRequestField(props: {
   readonly input: SecretRequestInput;
   readonly label: string | undefined;
   readonly prefix: string | null;
+  readonly autoFocus: boolean;
   readonly value: string;
   readonly disabled: boolean;
   readonly invalid: boolean;
@@ -392,6 +555,7 @@ function SecretRequestField(props: {
       <InputGroupInput
         ref={inputRef}
         id={props.id}
+        autoFocus={props.autoFocus}
         // A CSS-masked text field still exposes its value to screen readers.
         type={masked ? "password" : "text"}
         autoComplete="off"

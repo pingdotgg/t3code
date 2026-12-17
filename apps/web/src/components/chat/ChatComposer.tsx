@@ -333,7 +333,7 @@ import {
 } from "@t3tools/client-runtime/providerSkills";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { Kbd } from "../ui/kbd";
-import { PastedSecretDialog, useCanStorePastedSecrets } from "./PastedSecretDialog";
+import { PastedSecretCard, useCanStorePastedSecrets } from "./SecretRequestCard";
 import {
   useHasSoftwareKeyboard,
   useSoftwareKeyboardOpen,
@@ -1368,6 +1368,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const pasteAsTextShortcutUntilRef = useRef(0);
   const canStorePastedSecrets = useCanStorePastedSecrets(environmentId) && canOperateThread;
   const [pastedSecret, setPastedSecret] = useState<{
+    readonly id: number;
     readonly secret: PastedSecret;
     readonly text: string;
     readonly environmentId: EnvironmentId;
@@ -1378,6 +1379,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     /** Null for a paste sent to the end of the draft from outside the editor. */
     readonly selection: { readonly start: number; readonly end: number } | null;
   } | null>(null);
+  const pastedSecretRef = useRef<typeof pastedSecret>(null);
   const composerFormRef = useRef<HTMLFormElement>(null);
   const composerAttachInputRef = useRef<HTMLInputElement>(null);
   const composerSurfaceRef = useRef<HTMLDivElement>(null);
@@ -3867,17 +3869,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
   const pickComposerFolderStable = useStableCallback(pickComposerFolder);
 
-  const pastedSecretOwner = () =>
-    `${attachmentTargetKeyRef.current}\u0000${activePendingProgress?.activeQuestion?.id ?? ""}`;
+  const pastedSecretOwnerFor = (targetKey: string) =>
+    `${targetKey}\u0000${activePendingProgress?.activeQuestion?.id ?? ""}`;
+  const pastedSecretOwner = () => pastedSecretOwnerFor(attachmentTargetKeyRef.current);
   // The key is held here until the user chooses, so it never reaches the draft unless they paste it.
+  // A second key pasted meanwhile replaces the first, which then inserts nothing.
   const offerToStorePastedSecret = (
     text: string,
     selection: { readonly start: number; readonly end: number } | null,
   ): boolean => {
-    if (!canStorePastedSecrets || pastedSecret !== null) return false;
+    if (!canStorePastedSecrets) return false;
     const secret = detectPastedSecret(text);
     if (secret === null) return false;
-    setPastedSecret({
+    const next = {
+      id: (pastedSecretRef.current?.id ?? 0) + 1,
       secret,
       text,
       environmentId,
@@ -3885,21 +3890,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       owner: pastedSecretOwner(),
       prompt: promptRef.current,
       selection,
-    });
+    };
+    pastedSecretRef.current = next;
+    setPastedSecret(next);
     return true;
   };
   const offerToStorePastedSecretStable = useStableCallback(offerToStorePastedSecret);
-  const finishPastedSecret = (text: string | null) => {
-    const pending = pastedSecret;
+  const finishPastedSecret = (pending: NonNullable<typeof pastedSecret>, text: string | null) => {
+    // A save that resolves after this view unmounted has a stale promptRef.
+    if (!composerMountedRef.current || pastedSecretRef.current !== pending) return;
+    pastedSecretRef.current = null;
     setPastedSecret(null);
-    // Another thread or a new question took the composer meanwhile, or a save resolved after this
-    // view unmounted (its promptRef is stale); the key is still on the clipboard.
-    if (
-      !composerMountedRef.current ||
-      pending === null ||
-      text === null ||
-      pending.owner !== pastedSecretOwner()
-    ) {
+    // Another thread or a new question took the composer meanwhile; the key is still on the clipboard.
+    if (pending.owner !== pastedSecretOwner()) return;
+    if (text === null) {
+      composerEditorRef.current?.focus();
       return;
     }
     if (pending.selection === null) {
@@ -5256,9 +5261,28 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       </div>
     </form>
   );
+  const shownPastedSecret =
+    pastedSecret !== null && pastedSecret.owner === pastedSecretOwnerFor(attachmentTargetKey)
+      ? pastedSecret
+      : null;
   // Outside the form: React events bubble through portals into the composer's form handlers.
   return (
     <>
+      {shownPastedSecret !== null ? (
+        // Its own form, so it sits before the composer's and attaches to its top edge.
+        <ComposerBanner.Attachment>
+          <ComposerBanner.Root data-chat-composer-top-drawer="true" variant="info">
+            <PastedSecretCard
+              key={shownPastedSecret.id}
+              environmentId={shownPastedSecret.environmentId}
+              threadId={shownPastedSecret.threadId}
+              secret={shownPastedSecret.secret}
+              pastedText={shownPastedSecret.text}
+              onClose={(text) => finishPastedSecret(shownPastedSecret, text)}
+            />
+          </ComposerBanner.Root>
+        </ComposerBanner.Attachment>
+      ) : null}
       {composerForm}
       {addProviderRequest ? (
         <Suspense fallback={null}>
@@ -5269,15 +5293,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             }
           />
         </Suspense>
-      ) : null}
-      {pastedSecret !== null ? (
-        <PastedSecretDialog
-          environmentId={pastedSecret.environmentId}
-          threadId={pastedSecret.threadId}
-          secret={pastedSecret.secret}
-          pastedText={pastedSecret.text}
-          onClose={finishPastedSecret}
-        />
       ) : null}
     </>
   );
