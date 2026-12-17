@@ -50,6 +50,13 @@ describe("recallableComposerPrompt", () => {
     const example = "Use <review_comment>example</review_comment>";
     expect(recallableComposerPrompt(example)).toBe(example);
   });
+
+  it("strips only the trailing legacy context block, keeping an earlier example", () => {
+    const block = "<terminal_context>\n- shell line 4:\nokay\n</terminal_context>";
+    const prompt = `Example:\n${block}\nWhy was this output repeated?`;
+    expect(recallableComposerPrompt(`${prompt}\n\n${block}`)).toBe(prompt);
+    expect(recallableComposerPrompt(`Fix this\n${block}\n${block}`)).toBe("Fix this");
+  });
 });
 
 describe("buildComposerPromptHistoryEntries", () => {
@@ -95,14 +102,4 @@ describe("stepComposerPromptHistory", () => {
     expect(forward(position, "third edited")).toBeNull();
     expect(backward(position, "")?.position).toEqual({ entryId: "m3", recalled: "third" });
   });
-});
-
-it("keeps an earlier context example and the text after it when recalling a prompt", () => {
-  const block = "<terminal_context>\n- shell line 4:\nokay\n</terminal_context>";
-  const prompt = `Example:\n${block}\nWhy was this output repeated?`;
-  const history = buildComposerPromptHistoryEntries([
-    { id: "m1", role: "user", text: `${prompt}\n\n${block}` },
-  ]);
-  expect(history.map((entry) => entry.prompt)).toEqual([prompt]);
-  expect(recallableComposerPrompt(`Fix this\n${block}\n${block}`)).toBe("Fix this");
 });
