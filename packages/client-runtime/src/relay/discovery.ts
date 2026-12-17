@@ -118,7 +118,7 @@ const relayAccountId = Effect.fn("clientRuntime.discovery.relayAccountId")(funct
 });
 
 /** Switching back to the window should not poll the relay every focus; coalesce checks for two minutes. */
-export const FOCUS_CHECK_COOLDOWN_MS = 120_000;
+const FOCUS_CHECK_COOLDOWN_MS = 120_000;
 
 /** @public */
 export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {

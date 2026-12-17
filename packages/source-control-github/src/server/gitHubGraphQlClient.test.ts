@@ -339,10 +339,6 @@ describe("GitHubGraphQlAuth", () => {
         const lookup = yield* makeStatsLookup;
         const fiber = yield* lookup("github.com").pipe(Effect.forkChild);
         yield* Deferred.await(firstAttempted);
-        for (let index = 0; index < 3 && attempts < 2; index++) {
-          yield* Effect.yieldNow;
-          yield* TestClock.adjust("300 millis");
-        }
         yield* TestClock.adjust("1 second");
         return yield* Fiber.join(fiber);
       }).pipe(Effect.provide(layer));

@@ -139,17 +139,19 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
     recreateFailures.delete(key);
     return false;
   });
-  const recordRecreateFailure = (threadId: ThreadId, worktreePath: string) =>
-    Effect.gen(function* () {
-      const now = yield* Clock.currentTimeMillis;
-      const key = recreateKey(threadId, worktreePath);
-      recreateFailures.delete(key);
-      if (recreateFailures.size >= 256) {
-        const oldest = recreateFailures.keys().next().value;
-        if (oldest !== undefined) recreateFailures.delete(oldest);
-      }
-      recreateFailures.set(key, now + RECREATE_FAILURE_COOLDOWN_MS);
-    });
+  const recordRecreateFailure = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    worktreePath: string,
+  ) {
+    const now = yield* Clock.currentTimeMillis;
+    const key = recreateKey(threadId, worktreePath);
+    recreateFailures.delete(key);
+    if (recreateFailures.size >= 256) {
+      const oldest = recreateFailures.keys().next().value;
+      if (oldest !== undefined) recreateFailures.delete(oldest);
+    }
+    recreateFailures.set(key, now + RECREATE_FAILURE_COOLDOWN_MS);
+  });
   const clearRecreateFailure = (threadId: ThreadId, worktreePath: string) =>
     Effect.sync(() => {
       recreateFailures.delete(recreateKey(threadId, worktreePath));

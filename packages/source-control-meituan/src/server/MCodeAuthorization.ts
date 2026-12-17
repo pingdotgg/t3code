@@ -49,7 +49,9 @@ export const make = Effect.gen(function* () {
   let probeEpoch = 0;
   const probeCache = yield* Cache.makeWith(
     (key: string) => {
-      const [, , cwd] = JSON.parse(key) as [number, number, string];
+      const firstSep = key.indexOf("\0");
+      const secondSep = key.indexOf("\0", firstSep + 1);
+      const cwd = secondSep >= 0 ? key.slice(secondSep + 1) : key;
       return probeSourceControlProvider({
         spec: MCodeCli.discovery,
         process: {
@@ -195,7 +197,7 @@ export const make = Effect.gen(function* () {
     type: "managed-cli",
     probe: Effect.fn("MCodeAuthorization.probe")(function* (cwd) {
       const revision = Option.isSome(cli) ? yield* cli.value.cacheRevision() : 0;
-      return yield* Cache.get(probeCache, JSON.stringify([probeEpoch, revision, cwd]));
+      return yield* Cache.get(probeCache, `${probeEpoch}\0${revision}\0${cwd}`);
     }),
     refineUnknownRemote: () => Effect.succeed(null),
   };

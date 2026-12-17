@@ -670,7 +670,7 @@ it.live("reports inspection failures instead of masking them with occupied task 
       // Persistent failures warn once per cooldown window instead of every inspection pass.
       assert.isAbove(firstPassWarnings, 0);
       assert.lengthOf(warnings, firstPassWarnings);
-    }).pipe(Effect.provide(context.layer), Effect.provide(captureWarnings));
+    }).pipe(Effect.provide(Layer.mergeAll(context.layer, captureWarnings)));
   }).pipe(Effect.provide(infrastructure), Effect.scoped),
 );
 
