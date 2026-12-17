@@ -12,6 +12,14 @@ describe("parseIgnoreFile", () => {
     expect(decide("# comment\n\nother\n", "keep.ts")).toBeUndefined();
   });
 
+  it("consumes a UTF-8 BOM only at the start of an ignore file", () => {
+    expect(decide("\uFEFFcache/\r\n", "cache", true)).toBe("ignored");
+    expect(decide("\uFEFF/cache/\n", "sub/cache", true)).toBeUndefined();
+    expect(decide("\uFEFF!keep.txt\n", "keep.txt")).toBe("included");
+    expect(decide("# first line\n\uFEFFsome-file\n", "some-file")).toBeUndefined();
+    expect(decide("# first line\n\uFEFFsome-file\n", "\uFEFFsome-file")).toBe("ignored");
+  });
+
   it("anchors patterns that contain a slash and matches bare names at any depth", () => {
     expect(decide("link", "a/b/link")).toBe("ignored");
     expect(decide("/link", "a/link")).toBeUndefined();

@@ -182,7 +182,9 @@ export interface IgnoreFile {
 }
 
 export function parseIgnoreFile(contents: string): IgnoreFile {
-  const patterns = contents.split("\n").flatMap((line) => parseLine(line) ?? []);
+  // Git and ripgrep treat a leading UTF-8 BOM as an encoding marker, not a pattern byte.
+  const text = contents.startsWith("\uFEFF") ? contents.slice(1) : contents;
+  const patterns = text.split("\n").flatMap((line) => parseLine(line) ?? []);
   return {
     decide: (relativePath, isFolder) => {
       let path: ReadonlyArray<string> | undefined;
