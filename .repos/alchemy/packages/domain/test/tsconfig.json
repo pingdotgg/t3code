@@ -1,0 +1,16 @@
+{
+  // The prover's tests, their fixtures, and the package one of them reads from.
+  // `types/` compiles on its own, the way a strict consumer compiles.
+  "extends": "../../../tsconfig.base.json",
+  "include": ["**/*.ts", "../vitest.config.ts"],
+  "exclude": ["types/**", "**/node_modules/**"],
+  "compilerOptions": {
+    "noEmit": true,
+    "rootDir": "..",
+    "module": "Preserve",
+    "moduleResolution": "Bundler",
+    "target": "ESNext",
+    "lib": ["DOM", "DOM.Iterable", "ES2023"]
+  },
+  "references": [{ "path": "../../alchemy/tsconfig.json" }, { "path": "../tsconfig.json" }]
+}

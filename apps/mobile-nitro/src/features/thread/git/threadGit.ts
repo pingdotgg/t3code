@@ -80,7 +80,7 @@ const statusRevalidation = createVcsStatusRevalidationAtomFamily({
 /** apps/mobile's selected-thread git state: the checkout, its live status and running action. */
 export function useThreadGit(threadRef: ScopedThreadRef) {
   const m = useMessages();
-  const shell = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
+  const shell = useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef));
   const detailWorktreePath = useAtomValue(environmentThreadDetails.worktreePathAtom(threadRef));
   const project = useAtomValue(projectAtomOrNone(threadRef.environmentId, shell?.projectId));
   const worktreePath = detailWorktreePath ?? shell?.worktreePath ?? null;
