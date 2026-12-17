@@ -36,6 +36,20 @@ const CodexMcpToolApprovalMetadata = Schema.Struct({
   persist: Schema.Array(Schema.String),
 });
 const isCodexMcpToolApprovalMetadata = Schema.is(CodexMcpToolApprovalMetadata);
+export const isCodexAppsReauthentication = Schema.is(
+  Schema.Struct({
+    mode: Schema.Literal("url"),
+    serverName: Schema.Literal("codex_apps"),
+    _meta: Schema.Struct({
+      _codex_apps: Schema.Struct({
+        connector_auth_failure: Schema.Struct({
+          is_auth_failure: Schema.Literal(true),
+          auth_reason: Schema.Literal("reauthentication_required"),
+        }),
+      }),
+    }),
+  }),
+);
 const McpElicitationFormField = Schema.Struct({
   type: Schema.optionalKey(NullableMcpElicitationString),
   title: Schema.optionalKey(NullableMcpElicitationString),
