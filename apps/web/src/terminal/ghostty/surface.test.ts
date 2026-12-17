@@ -469,9 +469,9 @@ describe("GhosttyTerminalSurface visibility", () => {
     },
   );
 
-  it.each(["shortcut", "read"])(
-    "drops an unfinished clipboard %s when the terminal is hidden",
-    async (kind) => {
+  it.each(["hidden", "blurred"])(
+    "drops an unfinished paste shortcut when the terminal is %s",
+    async (leave) => {
       const harness = createHarness();
       let resolve!: (text: string) => void;
       const clipboard = new Promise<string>((done) => {
@@ -482,15 +482,16 @@ describe("GhosttyTerminalSurface visibility", () => {
         clipboard: { readText: () => clipboard },
       });
       const surface = await harness.create({ beforeKey: () => true });
-      const pending =
-        kind === "shortcut"
-          ? (key(surface, "v", "KeyV", { metaKey: true }), clipboard)
-          : surface.pasteFromClipboard(() => clipboard);
+      key(surface, "v", "KeyV", { metaKey: true });
 
-      surface.setVisible(false);
-      surface.setVisible(true);
+      if (leave === "hidden") {
+        surface.setVisible(false);
+        surface.setVisible(true);
+      } else {
+        surface.input.dispatchEvent(new Event("blur"));
+      }
       resolve("old clipboard");
-      await pending;
+      await clipboard;
       expect(harness.onData).not.toHaveBeenCalled();
 
       paste(surface, "new clipboard");
