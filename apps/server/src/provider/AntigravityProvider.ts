@@ -279,10 +279,7 @@ const RUNTIME_MODES_WITHOUT_AUTO = [
   "full-access",
 ] as const;
 
-/**
- * Auto is offered only where the session advertises agy's own Auto; elsewhere it runs Supervised.
- * A reply that lists no modes (a degraded session/resume) says nothing, so the last answer stays.
- */
+/** Auto is offered only where the session advertises agy's own Auto; elsewhere it runs Supervised. */
 function antigravityRuntimeModes(
   sessionSetupResult: AcpSessionRuntime.AcpSessionRuntimeStartResult["sessionSetupResult"],
 ): ReadonlyArray<RuntimeMode> | undefined {
@@ -625,9 +622,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const before = yield* SubscriptionRef.get(metadata);
     const supportsTextGeneration = yield* options.supportsTextGeneration;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
+    // A degraded session/resume reply lists no modes; that says nothing about Auto, so keep the last answer.
     const supportedRuntimeModes =
       antigravityRuntimeModes(started.sessionSetupResult) ??
-      before.draft.supportedRuntimeModes ??
+      (authoritative ? undefined : before.draft.supportedRuntimeModes) ??
       RUNTIME_MODES_WITHOUT_AUTO;
     const sessionEmail = yield* readAccountEmail;
     const accountChanged = isOtherAccount(before.draft, sessionEmail);
