@@ -15,7 +15,7 @@ Configure defaults in **Settings → Browser**:
 
 - **Browser profiles**: Maintain separate cookie/storage profiles and set a **Default browser profile**. Desktop users can copy signed-in cookies from Chrome, Safari, Firefox, Zen, or Helium ([Import browser sessions](./browser-import.md)).
 - **Viewport, zoom & appearance**: Set **Default browser viewport** (fill, freeform, or phone/tablet presets with portrait/landscape rotation), **Default browser zoom**, and **Default browser appearance** (system/light/dark).
-- **Links & search**: Configure **Open links in** and **Search engine**.
+- **Links & search**: Configure **Open links in** and **Search engine**. Choose **T3 Code for local links** to open dev servers and other localhost or private-network links in the built-in browser while everything else opens in your default browser.
 
 ## Pick elements, annotate, and record
 

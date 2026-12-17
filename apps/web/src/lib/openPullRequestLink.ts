@@ -14,7 +14,7 @@ import {
 
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 
-import { canOpenLinksInApp } from "../browser/browserLinkTarget";
+import { canOpenLinksInApp, prefersAppFor } from "../browser/browserLinkTarget";
 import { useOpenLink } from "../browser/useOpenLink";
 import { useClientSettings } from "../hooks/useSettings";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
@@ -249,7 +249,7 @@ export function useOpenChangeRequestLink(
           // A popup opened after the lookup has lost the click's activation, so browsers block it.
           if (
             window.desktopBridge === undefined &&
-            (browserLinkTarget !== "app" || !canOpenLinksInApp(resolvedThreadRef))
+            (!prefersAppFor(browserLinkTarget, targetUrl) || !canOpenLinksInApp(resolvedThreadRef))
           ) {
             const toastId = toastManager.add(
               stackedThreadToast({

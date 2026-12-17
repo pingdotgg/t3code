@@ -331,7 +331,8 @@ export {
   BrowserRecordingFrameRate,
   DEFAULT_BROWSER_RECORDING_FRAME_RATE,
 } from "./preview.ts";
-export const BrowserLinkTarget = Schema.Literals(["system", "app"]);
+/** "local" opens localhost and private-network links in the app and the rest in the system browser. */
+export const BrowserLinkTarget = Schema.Literals(["system", "local", "app"]);
 export type BrowserLinkTarget = typeof BrowserLinkTarget.Type;
 export const DEFAULT_BROWSER_LINK_TARGET: BrowserLinkTarget = "system";
 /**

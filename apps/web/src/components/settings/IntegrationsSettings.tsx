@@ -691,6 +691,7 @@ function BrowserRecordingFrameRateSetting({ disabled }: { readonly disabled: boo
 
 const LINK_TARGET_LABELS: Readonly<Record<BrowserLinkTarget, string>> = {
   system: msg("Your default browser"),
+  local: msg("T3 Code for local links"),
   app: "T3 Code",
 };
 
@@ -705,7 +706,7 @@ function BrowserLinkTargetSetting({ disabled }: { readonly disabled: boolean }) 
     <SettingsRow
       {...searchableSetting("browser-link-target")}
       devicePreference
-      description={gt`Where links in the chat and terminal open. Hold ⌘ or Ctrl while clicking a link to open it in your default browser either way.`}
+      description={gt`Where links in the chat and terminal open. Local links point to localhost or your private network, like a dev server. Hold ⌘ or Ctrl while clicking a link to open it in your default browser either way.`}
       resetAction={
         !disabled && linkTarget !== DEFAULT_BROWSER_LINK_TARGET ? (
           <SettingResetButton
@@ -719,12 +720,12 @@ function BrowserLinkTargetSetting({ disabled }: { readonly disabled: boolean }) 
           disabled={disabled}
           value={linkTarget}
           onValueChange={(value) => {
-            if (value === "system" || value === "app") {
+            if (value === "system" || value === "local" || value === "app") {
               updateSettings({ browserLinkTarget: value });
             }
           }}
         >
-          <SelectTrigger size="sm" className="w-full sm:w-40" aria-label={gt`Open links in`}>
+          <SelectTrigger size="sm" className="w-full sm:w-56" aria-label={gt`Open links in`}>
             <SelectValue>{m(LINK_TARGET_LABELS[linkTarget])}</SelectValue>
           </SelectTrigger>
           <SelectPopup align="end" alignItemWithTrigger={false}>
