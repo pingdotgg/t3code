@@ -274,6 +274,7 @@ export const makeLayers = (state: FakeState) => {
         ? Effect.fail(new JiraAgentHost.JiraAgentHostError({ message: "no such run" }))
         : Effect.succeed(run);
     },
+    threadLinks: () => Effect.succeed([]),
     events: Stream.suspend(() => state.hostEvents),
     runChanges: (runId) => Stream.suspend(() => state.runChanges.get(runId) ?? Stream.empty),
   });

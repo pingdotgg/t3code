@@ -92,6 +92,7 @@ export const fakeApi = (overrides: Partial<LinearAgentApi["Service"]> = {}) =>
     LinearAgentApi.of({
       viewer: unused("viewer"),
       teams: unused("teams"),
+      projects: unused("projects"),
       createActivity: unused("createActivity"),
       updateSession: unused("updateSession"),
       createSessionOnIssue: unused("createSessionOnIssue"),

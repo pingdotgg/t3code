@@ -29,7 +29,12 @@ import * as LinearAgentHost from "./LinearAgentHost.ts";
 import * as LinearAgentOutbox from "./LinearAgentOutbox.ts";
 import * as LinearAgentSessions from "./LinearAgentSessions.ts";
 import { LinearAgentStore, type PendingElicitation, type SessionRow } from "./LinearAgentStore.ts";
-import { computeThreadMirror, runNeedsItems, type MirrorOp } from "./threadMirror.ts";
+import {
+  computeThreadMirror,
+  finishedRunKeys,
+  runNeedsItems,
+  type MirrorOp,
+} from "./threadMirror.ts";
 
 /** Silence on an active run longer than this earns a "still working" note. */
 const STALE_AFTER_MS = 20 * 60_000;
@@ -42,6 +47,8 @@ export class LinearAgentMirror extends Context.Service<
     /** Brings one session up to date with its work. */
     readonly reconcileSession: (sessionId: string) => Effect.Effect<void>;
     readonly reconcileAll: Effect.Effect<void>;
+    /** What the event consumer does with one thread event. */
+    readonly handleEvent: (event: LinearAgentHost.HostEvent) => Effect.Effect<void>;
     /** Forks the event consumer, the tick and the sweep into the scope. */
     readonly start: Effect.Effect<void, never, Scope.Scope>;
   }
@@ -75,8 +82,8 @@ const make = Effect.gen(function* () {
 
   /** Mirror keys of active sessions, loaded once per process; the store stays the authority. */
   const known = new Map<string, Set<string>>();
-  /** Thread id to the session it belongs to, for active sessions only. */
-  const watched = new Map<string, string>();
+  /** Thread id to its active sessions: one thread can be mirrored to several issues. */
+  const watched = new Map<string, Set<string>>();
   const dirtyThreads = new Set<string>();
   const dirtySessions = new Set<string>();
   let seenRevision = 0;
@@ -89,10 +96,20 @@ const make = Effect.gen(function* () {
     return keys;
   });
 
+  /** True when the session was not watched on this thread before. */
+  const watch = (threadId: string, sessionId: string) => {
+    const owners = watched.get(threadId) ?? new Set<string>();
+    watched.set(threadId, owners);
+    if (owners.has(sessionId)) return false;
+    owners.add(sessionId);
+    return true;
+  };
+
   const forget = Effect.fn("LinearAgentMirror.forget")(function* (sessionId: string) {
     known.delete(sessionId);
-    for (const [threadId, owner] of watched) {
-      if (owner === sessionId) watched.delete(threadId);
+    for (const [threadId, owners] of watched) {
+      owners.delete(sessionId);
+      if (owners.size === 0) watched.delete(threadId);
     }
     yield* FiberMap.remove(runWatchers, sessionId);
   });
@@ -180,12 +197,18 @@ const make = Effect.gen(function* () {
 
   /** Unlinking the issue in J4 ends the session: one final response, then no more mirroring. */
   const endIfUnlinked = Effect.fn("LinearAgentMirror.endIfUnlinked")(function* (
-    sessionId: string,
+    session: SessionRow,
     issueLinked: boolean,
   ) {
-    if (issueLinked || !(yield* store.isMirrored(sessionId, "linked"))) return false;
-    yield* outbox.activity(sessionId, response("Unlinked in J4 Code"), "unlinked");
-    yield* patch(sessionId, { state: "ended", pending: [] });
+    if (issueLinked) return false;
+    // Pruned keys took the marker along; an attached session was linked from its start.
+    const wasLinked =
+      (yield* store.isMirrored(session.sessionId, "linked")) ||
+      (session.origin === "attached" &&
+        !(yield* store.isMirrored(session.sessionId, LinearAgentSessions.OPENING_KEY)));
+    if (!wasLinked) return false;
+    yield* outbox.activity(session.sessionId, response("Unlinked in J4 Code"), "unlinked");
+    yield* patch(session.sessionId, { state: "ended", pending: [] });
     return true;
   });
 
@@ -196,7 +219,7 @@ const make = Effect.gen(function* () {
       runNeedsItems(run, (key) => keys.has(key)),
     );
     if (snapshot === null) return;
-    if (yield* endIfUnlinked(session.sessionId, snapshot.issueLinked)) return;
+    if (yield* endIfUnlinked(session, snapshot.issueLinked)) return;
     const mirror = computeThreadMirror(
       {
         threadId: session.threadId,
@@ -225,7 +248,7 @@ const make = Effect.gen(function* () {
       session.threadId === null
         ? null
         : yield* host.readThread(session.threadId, session.issueIdentifier, () => false);
-    if (parent !== null && (yield* endIfUnlinked(sessionId, parent.issueLinked))) return;
+    if (parent !== null && (yield* endIfUnlinked(session, parent.issueLinked))) return;
     const keys = yield* keysOf(sessionId);
     const total = run.steps.length;
     const fingerprint = run.steps.map((step) => step.status).join(",");
@@ -248,7 +271,7 @@ const make = Effect.gen(function* () {
       if (step.status === "running") currentWork = `step ${step.index + 1}/${total}: ${name}`;
       if (step.childThreadId === null) continue;
       threadIds.push(step.childThreadId);
-      watched.set(step.childThreadId, sessionId);
+      watch(step.childThreadId, sessionId);
       const snapshot = yield* host.readThread(
         step.childThreadId,
         session.issueIdentifier,
@@ -416,7 +439,7 @@ const make = Effect.gen(function* () {
           ) {
             return yield* forget(sessionId);
           }
-          if (session.threadId !== null) watched.set(session.threadId, sessionId);
+          if (session.threadId !== null) watch(session.threadId, sessionId);
           if (session.kind === "pipeline" && session.pipelineRunId !== null) {
             yield* watchRun(sessionId, session.pipelineRunId);
           }
@@ -434,15 +457,15 @@ const make = Effect.gen(function* () {
   const refreshWatched = Effect.gen(function* () {
     const active = yield* store.listSessions({ activeOnly: true });
     const ids = new Set(active.map((session) => session.sessionId));
-    const tracked = new Set([...known.keys(), ...watched.values()]);
+    const tracked = new Set([...known.keys(), ...[...watched.values()].flatMap((o) => [...o])]);
     for (const sessionId of tracked) {
       if (!ids.has(sessionId)) yield* forget(sessionId);
     }
     const added: string[] = [];
     for (const session of active) {
-      if (session.threadId === null || watched.has(session.threadId)) continue;
-      watched.set(session.threadId, session.sessionId);
-      added.push(session.sessionId);
+      if (session.threadId !== null && watch(session.threadId, session.sessionId)) {
+        added.push(session.sessionId);
+      }
     }
     return { active, added };
   });
@@ -475,20 +498,104 @@ const make = Effect.gen(function* () {
     const sessionIds = new Set(dirtySessions);
     dirtySessions.clear();
     for (const threadId of dirtyThreads) {
-      const sessionId = watched.get(threadId);
-      if (sessionId !== undefined) sessionIds.add(sessionId);
+      for (const sessionId of watched.get(threadId) ?? []) sessionIds.add(sessionId);
     }
     dirtyThreads.clear();
     yield* Effect.forEach(sessionIds, reconcileSession, { concurrency: 4, discard: true });
   });
 
-  const onEvent = (event: LinearAgentHost.HostEvent) =>
-    Effect.sync(() => {
-      if (watched.has(event.threadId)) dirtyThreads.add(event.threadId);
-    });
+  const isFinished = (session: SessionRow) =>
+    session.state === "done" || session.state === "error" || session.state === "stopped";
+
+  /**
+   * A run that starts in a thread whose chat session finished (done, failed, stopped) makes the
+   * session active again. Sessions that ended never come back. Active sessions are listed too:
+   * a reconcile holding the lock may be about to finish one on a snapshot without this run.
+   */
+  const reopenFor = Effect.fn("LinearAgentMirror.reopenFor")(function* (
+    threadId: string,
+    ordinal: number,
+  ) {
+    for (const candidate of yield* store.listChatSessions(threadId)) {
+      yield* sessions
+        .withSessionLock(
+          candidate.sessionId,
+          Effect.gen(function* () {
+            const session = yield* store.getSession(candidate.sessionId);
+            if (session === null || !isFinished(session)) return;
+            if (!(yield* sessions.mayMirror(session))) return;
+            // Pruned keys would post every earlier run again: count them as mirrored, by their
+            // own keys, before the new run is read.
+            if (!(yield* store.isMirrored(session.sessionId, LinearAgentSessions.OPENING_KEY))) {
+              const snapshot = yield* host.readThread(
+                threadId,
+                session.issueIdentifier,
+                () => false,
+              );
+              if (snapshot === null) return;
+              // Unlinked meanwhile: an attached session ends; any other stays as it is rather
+              // than post into an issue the thread may no longer belong to.
+              if (!snapshot.issueLinked) {
+                yield* endIfUnlinked(session, false);
+                return;
+              }
+              for (const run of snapshot.runs) {
+                if (run.ordinal >= ordinal) continue;
+                for (const key of finishedRunKeys(run.id)) {
+                  yield* store.markMirrored(session.sessionId, key);
+                }
+              }
+              yield* store.markMirrored(session.sessionId, LinearAgentSessions.OPENING_KEY);
+              yield* store.markMirrored(session.sessionId, "linked");
+              known.delete(session.sessionId);
+            }
+            yield* sessions.activate(session.sessionId);
+            dirtySessions.add(session.sessionId);
+          }),
+        )
+        .pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Linear agent could not reopen a session", {
+              sessionId: candidate.sessionId,
+              cause,
+            }),
+          ),
+        );
+    }
+  });
+
+  /** An idle session is not watched, so its unlink is noticed on the link change itself. */
+  const endUnlinkedIdle = Effect.fn("LinearAgentMirror.endUnlinkedIdle")(function* (
+    threadId: string,
+    links: ReadonlyArray<LinearAgentHost.HostIssueLink>,
+  ) {
+    for (const candidate of yield* store.listChatSessions(threadId)) {
+      if (!isFinished(candidate)) continue;
+      const issueLinked = links.some(
+        (link) => link.tracker === "linear" && link.key === candidate.issueIdentifier,
+      );
+      if (issueLinked) continue;
+      yield* sessions.withSessionLock(
+        candidate.sessionId,
+        Effect.gen(function* () {
+          const session = yield* store.getSession(candidate.sessionId);
+          if (session === null || !isFinished(session)) return;
+          yield* endIfUnlinked(session, false);
+        }),
+      );
+    }
+  });
+
+  const onEvent = Effect.fn("LinearAgentMirror.onEvent")(function* (
+    event: LinearAgentHost.HostEvent,
+  ) {
+    if (event.kind === "run-created") yield* reopenFor(event.threadId, event.ordinal);
+    if (event.kind === "issue-synced") yield* endUnlinkedIdle(event.threadId, event.links);
+    if (watched.has(event.threadId)) dirtyThreads.add(event.threadId);
+  });
 
   const start: LinearAgentMirror["Service"]["start"] = Effect.gen(function* () {
-    yield* Stream.runForEach(host.events, onEvent).pipe(
+    yield* Stream.runForEach(host.events, handleEvent).pipe(
       Effect.catchCause((cause) =>
         Effect.logWarning("Linear agent mirror events ended", { cause }),
       ),
@@ -504,7 +611,14 @@ const make = Effect.gen(function* () {
     );
   });
 
-  return LinearAgentMirror.of({ reconcileSession, reconcileAll, start });
+  const handleEvent: LinearAgentMirror["Service"]["handleEvent"] = (event) =>
+    onEvent(event).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Linear agent mirror could not read an event", { cause }),
+      ),
+    );
+
+  return LinearAgentMirror.of({ reconcileSession, reconcileAll, handleEvent, start });
 });
 
 /** Needs LinearAgentStore, LinearAgentOutbox, LinearAgentHost and LinearAgentSessions. */

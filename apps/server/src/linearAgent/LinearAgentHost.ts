@@ -13,6 +13,7 @@ import { MIRRORED_ITEM_TYPES } from "./threadMirror.ts";
 
 export type {
   HostEvent,
+  HostIssueLink,
   HostLaunchRequest,
   HostProject,
   HostThreadSnapshot,

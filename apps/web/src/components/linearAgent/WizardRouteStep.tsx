@@ -21,6 +21,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Skeleton } from "../ui/skeleton";
 import { Switch } from "../ui/switch";
 import { Field, linearAgentFailureText } from "./linearAgentShared";
+import { LinearProjectDefaults } from "./LinearProjectDefaults";
 
 type TeamsState =
   | { readonly kind: "loading" }
@@ -137,6 +138,13 @@ export function WizardRouteStep({
                 route={route}
               />
             ))}
+            {state.kind === "ready" ? (
+              <LinearProjectDefaults
+                environmentId={environmentId}
+                status={status}
+                install={install}
+              />
+            ) : null}
           </section>
         );
       })}
@@ -169,6 +177,7 @@ function TeamRouteRow({
     defaultPipelineId: route?.defaultPipelineId ?? null,
     runtimeMode: route?.runtimeMode ?? null,
     allowedUserIds: route?.allowedUserIds ?? null,
+    mirrorLinkedThreads: route?.mirrorLinkedThreads ?? true,
   };
   const accessRemoved = route?.accessRemoved === true;
 
@@ -320,6 +329,24 @@ function TeamRouteRow({
               }}
             />
           </Field>
+          <div className="flex items-start justify-between gap-3 sm:col-span-2">
+            <div className="min-w-0">
+              <label className="text-xs font-medium" htmlFor={`${idPrefix}-mirror`}>
+                <T>Mirror linked threads</T>
+              </label>
+              <p className="text-xs text-muted-foreground">
+                <T>
+                  A thread you link to an issue of this team also shows up as a session in Linear.
+                </T>
+              </p>
+            </div>
+            <Switch
+              id={`${idPrefix}-mirror`}
+              checked={current.mirrorLinkedThreads}
+              disabled={saving}
+              onCheckedChange={(checked) => void save({ mirrorLinkedThreads: Boolean(checked) })}
+            />
+          </div>
         </div>
       ) : null}
       {current.enabled && projects.length === 0 ? (

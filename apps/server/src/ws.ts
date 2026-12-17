@@ -170,6 +170,7 @@ import * as DocumentText from "./provider/DocumentText.ts";
 import * as PipelineService from "./pipelines/PipelineService.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as JiraAgentService from "./jiraAgent/JiraAgentService.ts";
+import * as LinearAgentAttach from "./linearAgent/LinearAgentAttach.ts";
 import * as LinearAgentService from "./linearAgent/LinearAgentService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
@@ -2149,6 +2150,7 @@ export const layerWsRpc = (
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
       const linearAgent = yield* LinearAgentService.LinearAgentService;
       const jiraAgent = yield* JiraAgentService.JiraAgentService;
+      const linearAttach = yield* LinearAgentAttach.LinearAgentAttach;
       // The service's messages are built from its own attributes, so they are safe to send.
       const toWorkflowRequestError = (error: Workflows.WorkflowError) =>
         new WorkflowRequestError({ message: error.message });
@@ -3327,6 +3329,10 @@ export const layerWsRpc = (
         [WS_METHODS.linearAgentSetEnabled]: (input) => linearAgent.setEnabled(input.enabled),
         [WS_METHODS.linearAgentListTeams]: (input) => linearAgent.listTeams(input.organizationId),
         [WS_METHODS.linearAgentSaveRoute]: (input) => linearAgent.saveRoute(input),
+        [WS_METHODS.linearAgentListProjects]: (input) => linearAgent.listProjects(input),
+        [WS_METHODS.linearAgentSaveProjectDefault]: (input) =>
+          linearAgent.saveProjectDefault(input),
+        [WS_METHODS.linearAgentMirrorThread]: (input) => linearAttach.mirrorThread(input),
         [WS_METHODS.linearAgentStartTest]: (input) => linearAgent.startTest(input),
         [WS_METHODS.jiraAgentSubscribeStatus]: (_input) =>
           jiraAgent.watchStatus.pipe(Stream.map(withVisibleJiraAgentSecrets)),
@@ -4964,6 +4970,7 @@ export const layer = Layer.unwrap(
     const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
     const linearAgentService = yield* LinearAgentService.LinearAgentService;
     const jiraAgentService = yield* JiraAgentService.JiraAgentService;
+    const linearAgentAttach = yield* LinearAgentAttach.LinearAgentAttach;
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
@@ -5090,6 +5097,7 @@ export const layer = Layer.unwrap(
                 Layer.mergeAll(
                   Layer.succeed(LinearAgentService.LinearAgentService, linearAgentService),
                   Layer.succeed(JiraAgentService.JiraAgentService, jiraAgentService),
+                  Layer.succeed(LinearAgentAttach.LinearAgentAttach, linearAgentAttach),
                 ),
               ),
               Layer.provide(Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay)),

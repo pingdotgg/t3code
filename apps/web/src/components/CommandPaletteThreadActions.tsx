@@ -9,6 +9,7 @@ import {
   FolderPlusIcon,
   GitBranchIcon,
   HashIcon,
+  Link2Icon,
   type LucideIcon,
   ListTreeIcon,
   UngroupIcon,
@@ -25,6 +26,7 @@ import {
   Trash2Icon,
 } from "lucide-react";
 
+import { useLinearMirrorTargets } from "../state/linearAgent";
 import { useThreadActionMenu } from "../hooks/useThreadActionMenu";
 import {
   ADDON_ICON_CLASS,
@@ -35,6 +37,7 @@ import {
 import { THREAD_ACTION_SHORTCUTS, type ThreadActionMenuId } from "./threadActionMenu.logic";
 
 const ICONS: Record<string, LucideIcon> = {
+  "link-2": Link2Icon,
   "list-tree": ListTreeIcon,
   ungroup: UngroupIcon,
   archive: ArchiveIcon,
@@ -74,7 +77,12 @@ export function useCommandPaletteThreadActions(input: {
   readonly threadRef: ScopedThreadRef | null;
   readonly projectCwd: string | null;
 }): Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> {
-  const { readMenu } = useThreadActionMenu({ ...input, canShareWithGuest: false });
+  const linearMirrorTargets = useLinearMirrorTargets(input.threadRef);
+  const { readMenu } = useThreadActionMenu({
+    ...input,
+    canShareWithGuest: false,
+    linearMirrorTargets,
+  });
   const menu = readMenu();
   if (!menu) return [];
 

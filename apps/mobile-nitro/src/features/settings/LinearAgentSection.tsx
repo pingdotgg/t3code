@@ -7,6 +7,8 @@ import {
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type {
   EnvironmentId,
+  LinearAgentInstall,
+  LinearAgentProjectOption,
   LinearAgentStatus,
   LinearAgentTeamOption,
   LinearAgentTeamRoute,
@@ -25,9 +27,9 @@ import { serverEnvironment } from "../../state/server.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { chooseOption, confirmAlert } from "../../ui/uikit.ts";
+import { chooseOption, confirmAlert, prompt } from "../../ui/uikit.ts";
 import { RUNTIME_MODE_CHOICES } from "../modelPicker/ModelPicker.tsx";
-import { Note, ToggleRow } from "./controls.tsx";
+import { ActionRow, Note, ToggleRow } from "./controls.tsx";
 import type { SettingsTarget } from "./EnvironmentPicker.tsx";
 
 /** The server's own words for a failed Linear agent request, else the fallback. */
@@ -174,8 +176,7 @@ function LinearAgentBlock(props: {
           <WorkspaceRoutes
             key={install.organizationId}
             environmentId={environmentId}
-            organizationId={install.organizationId}
-            organizationName={install.organizationName}
+            install={install}
             status={status}
             locked={locked}
           />
@@ -191,13 +192,13 @@ type TeamsState =
 
 function WorkspaceRoutes(props: {
   readonly environmentId: EnvironmentId;
-  readonly organizationId: string;
-  readonly organizationName: string;
   readonly status: LinearAgentStatus;
+  readonly install: LinearAgentInstall;
   readonly locked: boolean;
 }) {
   const m = useMessages();
-  const { environmentId, organizationId, status } = props;
+  const { environmentId, status, install } = props;
+  const { organizationId } = install;
   const [teams, setTeams] = useState<TeamsState>({ kind: "loading" });
 
   useEffect(() => {
@@ -240,7 +241,7 @@ function WorkspaceRoutes(props: {
   return (
     <>
       <Note {...(teams.kind === "failed" ? { tone: "danger" as const } : {})}>
-        {m(msg`Teams · ${{ workspace: props.organizationName }}`) + "\n" + note}
+        {m(msg`Teams · ${{ workspace: install.organizationName }}`) + "\n" + note}
       </Note>
       {[...listed, ...removed].map((team) => (
         <TeamRoute
@@ -254,7 +255,151 @@ function WorkspaceRoutes(props: {
           locked={props.locked}
         />
       ))}
+      <ProjectDefaults
+        environmentId={environmentId}
+        status={status}
+        install={install}
+        locked={props.locked}
+      />
     </>
+  );
+}
+
+/** The pipeline sessions on issues of a Linear project start by default, one workspace at a time. */
+function ProjectDefaults(props: {
+  readonly environmentId: EnvironmentId;
+  readonly status: LinearAgentStatus;
+  readonly install: LinearAgentInstall;
+  readonly locked: boolean;
+}) {
+  const m = useMessages();
+  const { environmentId, install } = props;
+  const pipelinesAtom = serverEnvironment.pipelinesLive({ environmentId, input: {} });
+  const pipelinesData = AsyncResult.getOrElse(useAtomValue(pipelinesAtom), () => null);
+  const pipelines = pipelinesData?.pipelines ?? [];
+  const pipelinesLoaded = pipelinesData !== null;
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const entries = props.status.projectDefaults.filter(
+    (entry) => entry.organizationId === install.organizationId,
+  );
+  const disabled = props.locked || busy;
+
+  const save = async (
+    project: { readonly id: string; readonly name: string },
+    defaultPipelineId: PipelineId | null,
+  ) => {
+    setBusy(true);
+    setFailure(null);
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      linearAgentEnvironment.saveProjectDefault,
+      {
+        environmentId,
+        input: {
+          organizationId: install.organizationId,
+          linearProjectId: project.id,
+          linearProjectName: project.name,
+          defaultPipelineId,
+        },
+      },
+      { reportFailure: false },
+    );
+    setBusy(false);
+    if (result._tag !== "Success")
+      setFailure(failureText(result, m(msg("Could not save the project default."))));
+  };
+
+  const pickPipeline = async (title: string, removable: boolean) => {
+    const index = await chooseOption(title, [
+      ...pipelines.map((pipeline) => ({ title: pipeline.name, selected: false })),
+      ...(removable ? [{ title: m(msg("Remove")), selected: false }] : []),
+    ]);
+    if (index < 0) return undefined;
+    return pipelines[index]?.id ?? null;
+  };
+  const edit = async (entry: (typeof entries)[number]) => {
+    const next = await pickPipeline(entry.linearProjectName, true);
+    if (next === undefined) return;
+    await save({ id: entry.linearProjectId, name: entry.linearProjectName }, next);
+  };
+  const add = async () => {
+    const query = await prompt({
+      title: m(msg("Search Linear projects")),
+      initialValue: "",
+      confirmText: m(msg("Search")),
+    });
+    if (query === undefined) return;
+    setBusy(true);
+    setFailure(null);
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      linearAgentEnvironment.listProjects,
+      {
+        environmentId,
+        input: {
+          organizationId: install.organizationId,
+          ...(query.trim() === "" ? {} : { search: query.trim() }),
+        },
+      },
+      { reportFailure: false },
+    );
+    setBusy(false);
+    if (result._tag !== "Success") {
+      setFailure(failureText(result, m(msg("Could not load the projects from Linear."))));
+      return;
+    }
+    const projects: ReadonlyArray<LinearAgentProjectOption> = result.value.projects.filter(
+      (project) => !entries.some((entry) => entry.linearProjectId === project.id),
+    );
+    if (projects.length === 0) {
+      setFailure(m(msg("No Linear projects found.")));
+      return;
+    }
+    const index = await chooseOption(
+      m(msg("Linear project")),
+      projects.map((project) => ({ title: project.name, selected: false })),
+    );
+    const project = projects[index];
+    if (project === undefined) return;
+    const pipelineId = await pickPipeline(m(msg("Pipeline")), false);
+    if (pipelineId === undefined || pipelineId === null) return;
+    await save(project, pipelineId);
+  };
+
+  return (
+    <GroupedSection
+      title={m(msg`Linear project defaults · ${{ workspace: install.organizationName }}`)}
+      footer={[
+        m(
+          msg(
+            "An issue in a Linear project starts its pipeline when nothing else asks for one. A label or a command in the mention wins.",
+          ),
+        ),
+        pipelinesLoaded && pipelines.length === 0 ? m(msg("Create a pipeline first.")) : null,
+        failure,
+      ]
+        .filter((line): line is string => line !== null)
+        .join("\n\n")}
+    >
+      {entries.map((entry) => {
+        const name = pipelines.find((pipeline) => pipeline.id === entry.defaultPipelineId)?.name;
+        return (
+          <GroupedRow
+            key={entry.linearProjectId}
+            title={entry.linearProjectName}
+            detail={name ?? (pipelinesLoaded ? m(msg("Pipeline missing")) : "")}
+            {...(disabled ? {} : { onPress: () => void edit(entry), chevron: true })}
+          />
+        );
+      })}
+      <ActionRow
+        icon="plus"
+        title={m(msg("Add project default"))}
+        disabled={disabled || pipelines.length === 0}
+        onPress={() => void add()}
+      />
+    </GroupedSection>
   );
 }
 
@@ -282,6 +427,7 @@ function TeamRoute(props: {
     defaultPipelineId: route?.defaultPipelineId ?? null,
     runtimeMode: route?.runtimeMode ?? null,
     allowedUserIds: route?.allowedUserIds ?? null,
+    mirrorLinkedThreads: route?.mirrorLinkedThreads ?? true,
   };
   const accessRemoved = route?.accessRemoved === true;
   const disabled = props.locked || saving;
@@ -371,6 +517,10 @@ function TeamRoute(props: {
   if (accessRemoved) footerLines.push(m(msg("Linear removed access")));
   if (current.enabled && projects.length === 0)
     footerLines.push(m(msg("Add a project to this host first.")));
+  if (current.enabled && current.mirrorLinkedThreads)
+    footerLines.push(
+      m(msg("A thread you link to an issue of this team also shows up as a session in Linear.")),
+    );
   if (failure !== null) footerLines.push(failure);
   return (
     <GroupedSection
@@ -398,6 +548,12 @@ function TeamRoute(props: {
             title={m(msg("Default pipeline"))}
             detail={pipelineName ?? m(msg("None, start a chat"))}
             {...(disabled ? { tint: theme.tertiary } : { onPress: pickPipeline, chevron: true })}
+          />
+          <ToggleRow
+            title={m(msg("Mirror linked threads"))}
+            value={current.mirrorLinkedThreads}
+            disabled={disabled}
+            onChange={(mirrorLinkedThreads) => void save({ mirrorLinkedThreads })}
           />
           <GroupedRow
             title={m(msg("Permissions"))}

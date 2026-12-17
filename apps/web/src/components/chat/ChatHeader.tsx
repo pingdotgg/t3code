@@ -4,6 +4,7 @@ import {
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
+import { useLinearMirrorTargets } from "~/state/linearAgent";
 import { contextMenuSourceOf } from "~/contextMenuSource";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
@@ -229,8 +230,10 @@ export const ChatHeader = memo(function ChatHeader({
       }
     });
   };
+  const linearMirrorTargets = useLinearMirrorTargets(isServerThread ? activeThreadRef : null);
   const { openMenu, closeMenu } = useThreadActionMenu({
     threadRef: isServerThread ? activeThreadRef : null,
+    linearMirrorTargets,
     projectCwd: activeProjectCwd,
     onStartRename: startRename,
     onFind: onFindInThread,

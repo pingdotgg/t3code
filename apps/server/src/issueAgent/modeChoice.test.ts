@@ -96,3 +96,46 @@ describe("chooseMode", () => {
     );
   });
 });
+
+describe("chooseMode with a project default", () => {
+  const pipelines = [
+    { id: "p-ship", name: "Ship feature" },
+    { id: "p-review", name: "Review" },
+    { id: "p-team", name: "Team flow" },
+  ];
+  const choose = (over: Partial<Parameters<typeof chooseMode>[0]>) =>
+    chooseMode({
+      labels: [],
+      text: "@app please look",
+      pipelines,
+      projectPipelineId: "p-ship",
+      defaultPipelineId: "p-team",
+      ...over,
+    });
+
+  it("starts the project's pipeline without a label or command, ahead of the team default", () => {
+    assert.deepStrictEqual(choose({}), { kind: "pipeline", pipelineId: "p-ship" });
+  });
+
+  it("lets the chat label, the pipeline label and a command override it", () => {
+    assert.deepStrictEqual(choose({ labels: ["j4:chat"] }), { kind: "chat" });
+    assert.deepStrictEqual(choose({ labels: ["j4:pipeline/Review"] }), {
+      kind: "pipeline",
+      pipelineId: "p-review",
+    });
+    assert.deepStrictEqual(choose({ text: "@app run pipeline Review" }), {
+      kind: "pipeline",
+      pipelineId: "p-review",
+    });
+  });
+
+  it("falls back to the team default, then chat, when the project has none", () => {
+    assert.deepStrictEqual(choose({ projectPipelineId: null }), {
+      kind: "pipeline",
+      pipelineId: "p-team",
+    });
+    assert.deepStrictEqual(choose({ projectPipelineId: undefined, defaultPipelineId: null }), {
+      kind: "chat",
+    });
+  });
+});

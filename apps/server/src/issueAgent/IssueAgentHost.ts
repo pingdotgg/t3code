@@ -111,8 +111,32 @@ export interface HostThreadSnapshot {
   readonly issueLinked: boolean;
 }
 
+/** An issue linked to a thread, as far as the agents care. */
+export interface HostIssueLink {
+  readonly tracker: string;
+  /** The tracker's own key, such as `ENG-12`. */
+  readonly key: string;
+  readonly url: string;
+  readonly title: string;
+  readonly source: ThreadIssueLinkSource;
+  readonly linkedAt: string;
+}
+
 export type HostEvent =
   | { readonly kind: "thread"; readonly threadId: string }
+  /** The thread's issue links changed; `links` are all of them after the change. */
+  | {
+      readonly kind: "issue-synced";
+      readonly threadId: string;
+      readonly links: ReadonlyArray<HostIssueLink>;
+    }
+  /** A new run: a session whose thread was idle (done, failed, stopped) is active again. */
+  | {
+      readonly kind: "run-created";
+      readonly threadId: string;
+      readonly runId: string;
+      readonly ordinal: number;
+    }
   | { readonly kind: "pull-request"; readonly threadId: string; readonly url: string };
 
 export interface IssueAgentHostApi {
@@ -179,6 +203,10 @@ export interface IssueAgentHostApi {
     itemsFor?: (run: OrchestrationV2Run) => boolean,
   ) => Effect.Effect<HostThreadSnapshot | null, IssueAgentHostError>;
   readonly readRun: (runId: string) => Effect.Effect<PipelineRun, IssueAgentHostError>;
+  /** The issues linked to a thread; null when the thread does not exist. */
+  readonly threadLinks: (
+    threadId: string,
+  ) => Effect.Effect<ReadonlyArray<HostIssueLink> | null, IssueAgentHostError>;
   readonly events: Stream.Stream<HostEvent>;
   /** Emits once at subscription and after every change to this one pipeline run. */
   readonly runChanges: (runId: string) => Stream.Stream<void>;
@@ -611,6 +639,25 @@ export const makeIssueAgentHost = Effect.fn("IssueAgentHost.make")(function* (
     Effect.mapError(failed("Could not read the thread")),
   );
 
+  const toHostLinks = (issues: ReadonlyArray<HostIssueLink>): ReadonlyArray<HostIssueLink> =>
+    issues.map(({ tracker, key, url, title, source, linkedAt }) => ({
+      tracker,
+      key,
+      url,
+      title,
+      source,
+      linkedAt,
+    }));
+
+  const threadLinks: IssueAgentHostApi["threadLinks"] = Effect.fn("IssueAgentHost.threadLinks")(
+    function* (id) {
+      const shell = yield* orchestrator
+        .getThreadShell(ThreadId.make(id))
+        .pipe(Effect.mapError(failed("Could not read the thread")));
+      return shell === null ? null : toHostLinks(shell.issues ?? []);
+    },
+  );
+
   const readRun: IssueAgentHostApi["readRun"] = (runId) =>
     pipelines
       .getRun(PipelineRunId.make(runId))
@@ -621,8 +668,19 @@ export const makeIssueAgentHost = Effect.fn("IssueAgentHost.make")(function* (
       switch (event.type) {
         case "thread.pull-request-link-updated":
           return { kind: "pull-request", threadId: event.threadId, url: event.payload.url };
-        case "thread.issue-synced":
         case "run.created":
+          return {
+            kind: "run-created",
+            threadId: event.threadId,
+            runId: event.payload.id,
+            ordinal: event.payload.ordinal,
+          };
+        case "thread.issue-synced":
+          return {
+            kind: "issue-synced",
+            threadId: event.threadId,
+            links: toHostLinks(event.payload.issues ?? []),
+          };
         case "run.updated":
         case "turn-item.updated":
         case "runtime-request.updated":
@@ -659,6 +717,7 @@ export const makeIssueAgentHost = Effect.fn("IssueAgentHost.make")(function* (
     openUrl,
     readThread,
     readRun,
+    threadLinks,
     events,
     runChanges,
   } satisfies IssueAgentHostApi;

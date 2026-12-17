@@ -13,9 +13,12 @@ import {
   LinearAgentStatus,
   type LinearAgentCheckPublicUrlInput,
   type LinearAgentInstall,
+  type LinearAgentListProjectsInput,
+  type LinearAgentListProjectsResult,
   type LinearAgentListTeamsResult,
   type LinearAgentOverallState,
   type LinearAgentSaveAppInput,
+  type LinearAgentSaveProjectDefaultInput,
   type LinearAgentSaveRouteInput,
   type LinearAgentSessionLink,
   type LinearAgentStartInstallInput,
@@ -95,7 +98,7 @@ export const policyBlock = (
 
 export const blockedMessage = IssueAgentPolicy.blockedMessage;
 
-const toLink = (row: LinearAgentStore.SessionRow): LinearAgentSessionLink => ({
+export const toLink = (row: LinearAgentStore.SessionRow): LinearAgentSessionLink => ({
   sessionId: row.sessionId,
   organizationId: row.organizationId,
   issueIdentifier: row.issueIdentifier,
@@ -134,6 +137,13 @@ export class LinearAgentService extends Context.Service<
     ) => Effect.Effect<LinearAgentListTeamsResult, LinearAgentError>;
     readonly saveRoute: (
       input: LinearAgentSaveRouteInput,
+    ) => Effect.Effect<LinearAgentStatus, LinearAgentError>;
+    readonly listProjects: (
+      input: LinearAgentListProjectsInput,
+    ) => Effect.Effect<LinearAgentListProjectsResult, LinearAgentError>;
+    /** A null pipeline removes the project's default. */
+    readonly saveProjectDefault: (
+      input: LinearAgentSaveProjectDefaultInput,
     ) => Effect.Effect<LinearAgentStatus, LinearAgentError>;
     readonly startTest: (
       input: LinearAgentStartTestInput,
@@ -230,6 +240,7 @@ const make = Effect.gen(function* () {
     const webhookSecretHint = yield* oauth.secretHint(LinearAgentOAuth.WEBHOOK_SECRET);
     const installs = yield* store.listInstalls;
     const routes = yield* store.listRoutes;
+    const projectDefaults = yield* store.listProjectDefaults;
     const test = yield* readTestProgress(store);
     const lastDeliveryAt = yield* store.getConfig(CONFIG.lastDeliveryAt);
     const testStartedAt = Number(yield* store.getConfig(CONFIG.testStartedAt));
@@ -315,6 +326,7 @@ const make = Effect.gen(function* () {
       callbackUrls,
       installs,
       routes,
+      projectDefaults,
       resumeStep,
       lastDeliveryAt: lastDeliveryAt as LinearAgentStatus["lastDeliveryAt"],
       webhookMaybeDisabled,
@@ -518,6 +530,7 @@ const make = Effect.gen(function* () {
     }
     yield* store.deleteInstall(organizationId);
     yield* store.deleteRoutes(organizationId);
+    yield* store.deleteProjectDefaults(organizationId);
   });
 
   const disconnectWorkspace: LinearAgentService["Service"]["disconnectWorkspace"] = Effect.fn(
@@ -582,6 +595,39 @@ const make = Effect.gen(function* () {
           ...route,
           enabled: accessRemoved ? false : route.enabled,
           accessRemoved,
+          // A client that predates the switch leaves it out; the stored value stays.
+          mirrorLinkedThreads: route.mirrorLinkedThreads ?? existing?.mirrorLinkedThreads ?? true,
+        });
+      }),
+    );
+  });
+
+  const listProjects: LinearAgentService["Service"]["listProjects"] = Effect.fn(
+    "LinearAgentService.listProjects",
+  )(function* ({ organizationId, search }) {
+    yield* allowed();
+    yield* requireInstall(organizationId);
+    const projects = yield* oauth
+      .withAccessToken(organizationId, (token) => api.projects(token, { search }))
+      .pipe(Effect.mapError(apiFailure));
+    return { projects };
+  });
+
+  const saveProjectDefault: LinearAgentService["Service"]["saveProjectDefault"] = Effect.fn(
+    "LinearAgentService.saveProjectDefault",
+  )(function* (input) {
+    return yield* mutateStatus(
+      Effect.gen(function* () {
+        yield* requireInstall(input.organizationId);
+        if (input.defaultPipelineId === null) {
+          yield* store.deleteProjectDefault(input.organizationId, input.linearProjectId);
+          return;
+        }
+        yield* store.upsertProjectDefault({
+          organizationId: input.organizationId,
+          linearProjectId: input.linearProjectId,
+          linearProjectName: input.linearProjectName,
+          defaultPipelineId: input.defaultPipelineId,
         });
       }),
     );
@@ -705,6 +751,8 @@ const make = Effect.gen(function* () {
     setEnabled,
     listTeams,
     saveRoute,
+    listProjects,
+    saveProjectDefault,
     startTest,
     listSessionRows,
     inspectSession,
@@ -737,6 +785,8 @@ export const layerDisabled = Layer.succeed(
     setEnabled: refuse,
     listTeams: refuse,
     saveRoute: refuse,
+    listProjects: refuse,
+    saveProjectDefault: refuse,
     startTest: refuse,
     listSessionRows: refuse,
     inspectSession: refuse,

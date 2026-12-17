@@ -21,14 +21,17 @@ import {
   type ThreadId,
   type ContextMenuSource,
 } from "@t3tools/contracts";
+import type { LinearMirrorTarget } from "@t3tools/client-runtime/linear-agent/mirror";
 import { useRouter } from "@tanstack/react-router";
 import { msg } from "gt-react";
 
 import { pickSnoozePreset, resolveSnoozePresets } from "../components/Sidebar.snooze";
+import { useMirrorThreadToLinear } from "../components/linearAgent/LinearMirrorControl";
 import {
   buildThreadActionMenuItems,
   canMarkLatestRunUnread,
   isThreadTriageAction,
+  MIRROR_LINEAR_ACTION_PREFIX,
   threadActionRequiresOperate,
   type ThreadActionMenuId,
   type ThreadActionMenuState,
@@ -86,10 +89,20 @@ export function useThreadActionMenu(input: {
   readonly onStartRename?: (() => void) | undefined;
   readonly onFind?: ((threadRef: ScopedThreadRef) => void) | undefined;
   readonly canShareWithGuest: boolean;
+  /** Linked Linear issues this thread can be mirrored to; omitted where the menu has no use. */
+  readonly linearMirrorTargets?: ReadonlyArray<LinearMirrorTarget>;
   /** Only where the menu belongs to the open thread, which is what the shortcuts act on. */
   readonly shortcutLabel?: ThreadActionMenuState["shortcutLabel"];
 }) {
-  const { threadRef, projectCwd, onStartRename, onFind, canShareWithGuest, shortcutLabel } = input;
+  const {
+    threadRef,
+    projectCwd,
+    onStartRename,
+    onFind,
+    canShareWithGuest,
+    linearMirrorTargets,
+    shortcutLabel,
+  } = input;
   const router = useRouter();
   const projects = useProjects();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -113,6 +126,7 @@ export function useThreadActionMenu(input: {
     turnThreadIntoProject,
   } = useThreadActions();
   const setThreadGroups = useSetThreadGroups();
+  const mirrorThreadToLinear = useMirrorThreadToLinear();
   const regenerateThreadTitle = useOrchestrationCommand(threadEnvironment.regenerateTitle, {
     reportFailure: false,
   });
@@ -183,6 +197,7 @@ export function useThreadActionMenu(input: {
       canContinueElsewhere:
         threadCanStartHandoff(thread.handoff) && readCanMoveThreads(threadRef.environmentId),
       canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+      ...(linearMirrorTargets && linearMirrorTargets.length > 0 ? { linearMirrorTargets } : {}),
       ...(shortcutLabel ? { shortcutLabel } : {}),
     });
     const run = async (action: ThreadActionMenuId) => {
@@ -221,6 +236,14 @@ export function useThreadActionMenu(input: {
         // Read again: a group can be renamed or removed while the menu is open.
         const group = joinableGroups([thread])?.find((g) => g.id === action.slice("group:".length));
         if (group) void setThreadGroups([{ thread, group }]);
+        return;
+      }
+      if (action === "mirror-linear" || action.startsWith(MIRROR_LINEAR_ACTION_PREFIX)) {
+        const identifier =
+          action === "mirror-linear"
+            ? linearMirrorTargets?.[0]?.identifier
+            : action.slice(MIRROR_LINEAR_ACTION_PREFIX.length);
+        if (identifier !== undefined) await mirrorThreadToLinear(threadRef, identifier);
         return;
       }
       const reportFailure = async (

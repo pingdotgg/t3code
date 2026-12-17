@@ -9,15 +9,16 @@ export type ModeChoice =
   | { readonly kind: "unknown"; readonly name: string };
 
 /**
- * Label, then "run <name>" text, then the default pipeline, then chat. Names match ignoring case:
- * exactly, except that "run pipeline <name>" takes the longest name the rest of its line starts with.
- * `normalizeLabelName` maps a label's pipeline name and each pipeline name to a comparable form
- * before a label is matched (Jira labels carry no spaces); the text rules never use it.
+ * Label, then "run <name>" text, then the project default, then the default, then chat. Names
+ * match ignoring case, except that "run pipeline <name>" takes the longest name its line starts with.
+ * `normalizeLabelName` makes label names comparable (Jira labels carry no spaces); text rules skip it.
  */
 export function chooseMode(input: {
   readonly labels: ReadonlyArray<string>;
   readonly text: string;
   readonly pipelines: ReadonlyArray<{ readonly id: string; readonly name: string }>;
+  /** The default of the tracker project the issue belongs to, if it has one. */
+  readonly projectPipelineId?: string | null | undefined;
   readonly defaultPipelineId: string | null;
   readonly normalizeLabelName?: (name: string) => string;
 }): ModeChoice {
@@ -62,8 +63,7 @@ export function chooseMode(input: {
     const found = byName(requested);
     if (found !== undefined) return { kind: "pipeline", pipelineId: found.id };
   }
-  if (input.defaultPipelineId !== null) {
-    return { kind: "pipeline", pipelineId: input.defaultPipelineId };
-  }
+  const fallback = input.projectPipelineId ?? input.defaultPipelineId;
+  if (fallback !== null) return { kind: "pipeline", pipelineId: fallback };
   return { kind: "chat" };
 }

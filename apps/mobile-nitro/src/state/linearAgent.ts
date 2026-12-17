@@ -3,11 +3,16 @@ import {
   createLinearAgentEnvironmentAtoms,
   type LinearAgentSessionIndex,
 } from "@t3tools/client-runtime/linear-agent";
+import {
+  linearAgentMirrorTargets,
+  type LinearMirrorTarget,
+} from "@t3tools/client-runtime/linear-agent/mirror";
 import { createPublicAccessAtoms } from "@t3tools/client-runtime/state/public-access";
 import type {
   EnvironmentId,
   LinearAgentSessionLink,
   PipelineRunId,
+  ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Equal from "effect/Equal";
@@ -15,6 +20,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { environmentPresentations } from "./environments.ts";
+import { environmentThreadShells } from "./threads.ts";
 
 export const linearAgentEnvironment = createLinearAgentEnvironmentAtoms(connectionAtomRuntime);
 
@@ -58,4 +64,39 @@ export function useLinearAgentLink(
     sessionLinkAtom(JSON.stringify({ environmentId, kind: "run", id: runId })),
   );
   return thread ?? run;
+}
+
+const NO_TARGETS: ReadonlyArray<LinearMirrorTarget> = [];
+const NO_TARGETS_ATOM = Atom.make(NO_TARGETS);
+
+// Status is pushed again on every Linear webhook; comparing by value keeps the thread screen
+// from re-rendering unless the targets themselves change.
+const mirrorTargetsAtom = Atom.family((key: string) => {
+  const ref = JSON.parse(key) as ScopedThreadRef;
+  const status = linearAgentEnvironment.status({ environmentId: ref.environmentId, input: {} });
+  const sessions = linearAgentEnvironment.sessions({ environmentId: ref.environmentId, input: {} });
+  return Atom.make((get): ReadonlyArray<LinearMirrorTarget> => {
+    const thread = get(environmentThreadShells.quietThreadShellAtom(ref));
+    if (!thread?.issues?.some((issue) => issue.tracker === "linear")) return NO_TARGETS;
+    const targets = linearAgentMirrorTargets({
+      threadId: ref.threadId,
+      issues: thread.issues,
+      sessions: AsyncResult.getOrElse(get(sessions), () => null),
+      status: AsyncResult.getOrElse(get(status), () => null),
+    });
+    return targets.length === 0 ? NO_TARGETS : targets;
+  }).pipe(Atom.withEquality<ReadonlyArray<LinearMirrorTarget>>(Equal.equals));
+});
+
+/** The linked Linear issues this thread can be mirrored to now. Empty keeps the action hidden. */
+export function useLinearMirrorTargets(
+  threadRef: ScopedThreadRef | null,
+): ReadonlyArray<LinearMirrorTarget> {
+  return useAtomValue(
+    threadRef === null
+      ? NO_TARGETS_ATOM
+      : mirrorTargetsAtom(
+          JSON.stringify({ environmentId: threadRef.environmentId, threadId: threadRef.threadId }),
+        ),
+  );
 }

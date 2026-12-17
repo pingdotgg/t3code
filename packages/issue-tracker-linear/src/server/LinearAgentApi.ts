@@ -87,6 +87,8 @@ export interface LinearAgentIssue {
   readonly delegateId: string | null;
   readonly team: { readonly id: string; readonly key: string; readonly name: string };
   readonly labels: ReadonlyArray<string>;
+  /** The Linear project the issue belongs to; null when it has none. */
+  readonly project: { readonly id: string; readonly name: string } | null;
   /** The team's started states with their positions. */
   readonly startedStates: ReadonlyArray<{ readonly id: string; readonly position: number }>;
 }
@@ -132,6 +134,7 @@ const IssueData = Schema.Struct({
         }),
       }),
       labels: Schema.Struct({ nodes: Schema.Array(Schema.Struct({ name: Schema.String })) }),
+      project: Schema.NullOr(Schema.Struct({ id: Schema.String, name: Schema.String })),
     }),
   ),
 });
@@ -149,6 +152,18 @@ const TeamsData = Schema.Struct({
   teams: Schema.Struct({
     nodes: Schema.Array(
       Schema.Struct({ id: Schema.String, key: Schema.String, name: Schema.String }),
+    ),
+  }),
+});
+
+const ProjectsData = Schema.Struct({
+  projects: Schema.Struct({
+    nodes: Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        name: Schema.String,
+        teams: Schema.Struct({ nodes: Schema.Array(Schema.Struct({ key: Schema.String })) }),
+      }),
     ),
   }),
 });
@@ -182,6 +197,7 @@ const SuggestionsData = Schema.Struct({
 
 const decodeViewer = Schema.decodeUnknownEffect(ViewerData);
 const decodeTeams = Schema.decodeUnknownEffect(TeamsData);
+const decodeProjects = Schema.decodeUnknownEffect(ProjectsData);
 const decodeActivity = Schema.decodeUnknownEffect(ActivityData);
 const decodeSessionUpdate = Schema.decodeUnknownEffect(SessionUpdateData);
 const decodeIssueUpdate = Schema.decodeUnknownEffect(IssueUpdateData);
@@ -207,6 +223,18 @@ export class LinearAgentApi extends Context.Service<
       token: string,
     ) => Effect.Effect<
       ReadonlyArray<{ readonly id: string; readonly key: string; readonly name: string }>,
+      LinearAgentApiError
+    >;
+    /** The workspace's Linear projects, most recently updated first; `search` filters by name. */
+    readonly projects: (
+      token: string,
+      input: { readonly search?: string | undefined },
+    ) => Effect.Effect<
+      ReadonlyArray<{
+        readonly id: string;
+        readonly name: string;
+        readonly teamKeys: ReadonlyArray<string>;
+      }>,
       LinearAgentApiError
     >;
     /** The activity's id, which Linear may have kept from an earlier identical call. */
@@ -249,6 +277,12 @@ export class LinearAgentApi extends Context.Service<
 
 const VIEWER = `query { viewer { id name } organization { id name urlKey } }`;
 const TEAMS = `query { teams(first: 100) { nodes { id key name } } }`;
+const PROJECTS_LIMIT = 50;
+const PROJECTS = `query($filter: ProjectFilter) {
+  projects(first: ${PROJECTS_LIMIT}, filter: $filter, orderBy: updatedAt) {
+    nodes { id name teams(first: 10) { nodes { key } } }
+  }
+}`;
 const CREATE_ACTIVITY = `mutation($input: AgentActivityCreateInput!) {
   agentActivityCreate(input: $input) { success agentActivity { id } }
 }`;
@@ -265,6 +299,7 @@ const ISSUE = `query($id: String!) {
     delegate { id }
     team { id key name states(first: 50) { nodes { id type position } } }
     labels(first: 100) { nodes { name } }
+    project { id name }
   }
 }`;
 const UPDATE_ISSUE = `mutation($id: String!, $input: IssueUpdateInput!) {
@@ -411,6 +446,23 @@ export const make = Effect.gen(function* () {
       return (yield* call("teams", token, TEAMS, {}, decodeTeams)).teams.nodes;
     },
   );
+  const projects: LinearAgentApi["Service"]["projects"] = Effect.fn("LinearAgentApi.projects")(
+    function* (token, input) {
+      const search = input.search?.trim() ?? "";
+      const data = yield* call(
+        "projects",
+        token,
+        PROJECTS,
+        { filter: search === "" ? null : { name: { containsIgnoreCase: search } } },
+        decodeProjects,
+      );
+      return data.projects.nodes.map((project) => ({
+        id: project.id,
+        name: project.name,
+        teamKeys: project.teams.nodes.map((team) => team.key),
+      }));
+    },
+  );
   const createActivity: LinearAgentApi["Service"]["createActivity"] = Effect.fn(
     "LinearAgentApi.createActivity",
   )(function* (token, input) {
@@ -479,6 +531,7 @@ export const make = Effect.gen(function* () {
         delegateId: found.delegate?.id ?? null,
         team: { id: found.team.id, key: found.team.key, name: found.team.name },
         labels: found.labels.nodes.map((label) => label.name),
+        project: found.project,
         startedStates: found.team.states.nodes
           .filter((state) => state.type === "started")
           .map((state) => ({ id: state.id, position: state.position })),
@@ -511,6 +564,7 @@ export const make = Effect.gen(function* () {
   return LinearAgentApi.of({
     viewer,
     teams,
+    projects,
     createActivity,
     updateSession,
     createSessionOnIssue,

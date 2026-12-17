@@ -28,6 +28,7 @@ import { useEnvironmentScope } from "~/state/session";
 import { environmentThreadShells, threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 
+import { LinearMirrorButton } from "../linearAgent/LinearMirrorControl";
 import { readableFailure } from "../pullRequest/pullRequestDetail.logic";
 import { ThreadLinkPicker } from "../ThreadLinkPicker";
 import { Button } from "../ui/button";
@@ -154,6 +155,9 @@ export function IssueThreadLinks({
           }
           label={gt`${{ label: linkedThreadsLabel }}. Search in the command palette.`}
         />
+      ) : null}
+      {canOperate && threadRef !== null && thread !== null && reference.tracker === "linear" ? (
+        <LinearMirrorButton threadRef={threadRef} identifier={reference.key} />
       ) : null}
       {canOperate ? (
         <SharedTooltipTrigger

@@ -121,7 +121,9 @@ import {
   confirm,
   copyText,
   isListScrolling,
+  chooseOption,
   showAlert,
+  showToast,
   waitForScrollIdle,
 } from "../../ui/uikit.ts";
 import { BrowserPreviewScreen, useOpenBrowserPreview } from "../browser/BrowserPreviewScreen.tsx";
@@ -167,6 +169,7 @@ import {
 } from "./ThreadHostPressureIcon.tsx";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow.tsx";
 import { JiraAgentThreadBar } from "../jiraAgent/JiraAgentIndicator.tsx";
+import { linearAgentEnvironment, useLinearMirrorTargets } from "../../state/linearAgent.ts";
 import { LinearAgentThreadBar } from "../linearAgent/LinearAgentIndicator.tsx";
 import {
   PipelineEscalationWatcher,
@@ -202,6 +205,8 @@ import {
   worktreeSetupHandedOff,
 } from "./WorktreeSetupCard.tsx";
 import { resolveWorktreeSetupAnchorIndex } from "./worktreeSetupState.ts";
+
+const MIRROR_TOAST_MS = 2_500;
 
 // UIKit reuses a cell only for items of its type. One type per entry kind hands a scrolled-in
 // message a cell that already holds a message tree, so React updates it instead of rebuilding
@@ -738,6 +743,47 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       errorDisplayMessage(error, m) ?? String(error),
     );
   };
+  const mirrorTargets = useLinearMirrorTargets(threadRef);
+  const mirrorToLinear = async () => {
+    let identifier = mirrorTargets[0]?.identifier;
+    if (mirrorTargets.length > 1) {
+      const index = await chooseOption(
+        m(msg("Mirror to Linear")),
+        mirrorTargets.map((target) => ({
+          title: `${target.identifier} · ${target.title}`,
+          selected: false,
+        })),
+      );
+      identifier = mirrorTargets[index]?.identifier;
+    }
+    if (identifier === undefined) return;
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      linearAgentEnvironment.mirrorThread,
+      { environmentId, input: { threadId, issueIdentifier: identifier } },
+      { reportFailure: false },
+    );
+    if (result._tag === "Success") {
+      const detail = result.value.alreadyMirrored
+        ? m(msg("This thread already has a session on the issue."))
+        : m(msg("The history is on its way to Linear."));
+      // The iOS toast only leaves on a swipe, so it is dismissed here.
+      const dismiss = showToast({
+        message: `${m(msg`Mirrored to ${{ identifier }}`)}\n${detail}`,
+        actionTitle: "",
+        onAction: () => {},
+        onDismiss: () => {},
+      });
+      setTimeout(dismiss, MIRROR_TOAST_MS);
+      return;
+    }
+    if (isAtomCommandInterrupted(result)) return;
+    const error = squashAtomCommandFailure(result);
+    void showAlert(
+      m(msg("Could not mirror to Linear")),
+      errorDisplayMessage(error, m) ?? String(error),
+    );
+  };
   const locale = useLocale();
   const embedWidth = useTimelineEmbedWidth();
 
@@ -801,6 +847,16 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             ...(environmentLabel === undefined ? {} : { subtitle: environmentLabel }),
             disabled: !canOperate,
             onPress: () => void openInDevin(),
+          },
+        ]
+      : []),
+    ...(canOperate && mirrorTargets.length > 0
+      ? [
+          {
+            id: "thread-mirror-linear",
+            title: m(msg("Mirror to Linear")),
+            icon: "link",
+            onPress: () => void mirrorToLinear(),
           },
         ]
       : []),
