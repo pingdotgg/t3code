@@ -4077,6 +4077,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     item.status === "pending" &&
     (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer");
 
+  const hasUnreadSteer = Effect.fn("Orchestrator.hasUnreadSteer")(
+    function* (threadId: ThreadId, messageId: MessageId) {
+      // The item starts completed. A provider that buffers the steer marks it pending during delivery.
+      if ((yield* effectOutbox.listUnsettledSteerEffectIds(threadId, messageId)).length > 0) {
+        return true;
+      }
+      const item = yield* projectionStore.getTurnItem({
+        threadId,
+        itemId: idAllocator.derive.userTurnItem({ messageId }),
+      });
+      return item !== null && isUnreadSteer(item);
+    },
+    (effect, threadId) =>
+      effect.pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
+  );
+
   const requeueUnreadSteers = Effect.fn("Orchestrator.requeueUnreadSteers")(function* (
     threadId: ThreadId,
     runIds?: ReadonlyArray<RunId>,
@@ -8340,22 +8356,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     if (command.steerFollowUpOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);
-      const item = yield* projectionStore
-        .getTurnItem({
-          threadId: command.threadId,
-          itemId: idAllocator.derive.userTurnItem({ messageId: command.messageId }),
-        })
-        .pipe(
-          Effect.mapError(
-            (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
-          ),
-        );
       if (
         source === undefined ||
-        isActiveRun(source) ||
-        item === null ||
-        item.runId !== source.id ||
-        !isUnreadSteer(item) ||
+        (command.context?.records.some((record) => record.kind === "html-render-result") &&
+          !(yield* hasUnreadSteer(command.threadId, command.messageId))) ||
         command.dispatchMode.type !== "queue_after_active" ||
         !projection.messages.some(
           (message) => message.id === command.messageId && message.runId === source.id,
@@ -20192,23 +20196,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ),
     getWorkspaceMoveBlocker,
     hasUnsettledCheckpointCapture,
-    hasUnreadSteer: Effect.fn("Orchestrator.hasUnreadSteer")(
-      function* (threadId: ThreadId, messageId: MessageId) {
-        // The item starts completed. A provider that buffers the steer marks it pending during delivery.
-        if ((yield* effectOutbox.listUnsettledSteerEffectIds(threadId, messageId)).length > 0) {
-          return true;
-        }
-        const item = yield* projectionStore.getTurnItem({
-          threadId,
-          itemId: idAllocator.derive.userTurnItem({ messageId }),
-        });
-        return item !== null && isUnreadSteer(item);
-      },
-      (effect, threadId) =>
-        effect.pipe(
-          Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
-        ),
-    ),
+    hasUnreadSteer,
     awaitActiveSteerDelivery,
     listAppOwnedChildThreadIds: Effect.fn("OrchestratorV2.listAppOwnedChildThreadIds")(
       function (threadId) {
