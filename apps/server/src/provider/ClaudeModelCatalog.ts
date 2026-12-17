@@ -306,15 +306,20 @@ export function resolveClaudeModelSlug(catalog: ClaudeModelCatalog, slugOrAlias:
   return resolveClaudeCatalogModel(catalog, slugOrAlias)?.model.slug ?? slugOrAlias;
 }
 
-/** Claude reports dated IDs, such as `claude-opus-4-5-20251101`, that the catalog may not list. */
+/**
+ * Claude reports dated IDs, such as `claude-opus-4-5-20251101`, that the catalog may not list,
+ * and cloud backend IDs such as `us.anthropic.claude-opus-4-6-v1`.
+ */
 export function resolveClaudeReportedModelSlug(
   catalog: ClaudeModelCatalog,
   reported: string,
 ): string {
+  const firstParty = stripClaudeBackendDecoration(reported);
   return (
     (
       resolveClaudeCatalogModel(catalog, reported) ??
-      resolveClaudeCatalogModel(catalog, reported.replace(/-\d{8}$/, ""))
+      resolveClaudeCatalogModel(catalog, firstParty) ??
+      resolveClaudeCatalogModel(catalog, firstParty.replace(/-\d{8}$/, ""))
     )?.model.slug ?? reported
   );
 }
