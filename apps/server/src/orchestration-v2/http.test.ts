@@ -16,6 +16,7 @@ import {
   OrchestrationV2AppThread,
   OrchestrationV2ConversationMessage,
   OrchestrationV2ProviderThread,
+  OrchestrationV2ProviderTurn,
   OrchestrationV2Run,
   OrchestrationV2ShellHttpSnapshot,
   OrchestrationV2Subagent,
@@ -640,6 +641,83 @@ it.effect("returns weak ETag and 304 Not Modified for unchanged bounded thread s
   }),
 );
 
+it.effect("keeps context categories on the latest provider turn only when asked", () =>
+  Effect.gen(function* () {
+    const { eventSink, handler } = yield* serveOrchestrationHttp(() => true);
+    const categories = [{ id: "messages", name: "Messages", tokens: 10, kind: "used" as const }];
+    const providerThread = yield* decodeProviderThread({
+      id: "pt-categories",
+      driver: "claudeAgent",
+      providerInstanceId: "claudeAgent",
+      providerSessionId: null,
+      appThreadId: thread.id,
+      ownerNodeId: null,
+      nativeThreadRef: null,
+      nativeConversationHeadRef: null,
+      status: "active",
+      firstRunOrdinal: 1,
+      lastRunOrdinal: 2,
+      handoffIds: [],
+      forkedFrom: null,
+      pendingBackgroundTasks: [],
+      contextUsage: null,
+      nativeMetadata: null,
+      goal: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+    const turn = (ordinal: number) => ({
+      id: `pturn-${ordinal}`,
+      providerThreadId: providerThread.id,
+      nodeId: `node-${ordinal}`,
+      runAttemptId: null,
+      nativeTurnRef: null,
+      ordinal,
+      status: "running",
+      startedAt: DateTime.add(now, { minutes: ordinal }),
+      completedAt: null,
+      tokenUsage: { usedTokens: ordinal, updatedAt: DateTime.formatIso(now), categories },
+    });
+    const turns = yield* Effect.forEach([1, 2], (ordinal) => decodeProviderTurn(turn(ordinal)));
+    yield* eventSink.write({
+      events: [
+        {
+          id: EventId.make("categories-thread"),
+          type: "provider-thread.updated" as const,
+          threadId: thread.id,
+          occurredAt: now,
+          payload: providerThread,
+        },
+        ...turns.map((payload) => ({
+          id: EventId.make(`categories-${payload.id}`),
+          type: "provider-turn.updated" as const,
+          threadId: thread.id,
+          occurredAt: now,
+          payload,
+        })),
+      ],
+    });
+    const turnsFor = (query: string) =>
+      Effect.promise(() =>
+        handler(
+          new Request(`http://localhost/api/orchestration/threads/${thread.id}/bounded${query}`, {
+            headers: { [ORCHESTRATION_PROTOCOL_HEADER]: ORCHESTRATION_PROTOCOL_VERSION_TEXT },
+          }),
+        ),
+      ).pipe(
+        Effect.flatMap((response) => Effect.promise(() => response.json())),
+        Effect.map((raw) => decodeBoundedThreadSnapshot(raw).projection.providerTurns),
+      );
+    const without = yield* turnsFor("?compactIds=1");
+    expect(without.map((t) => t.tokenUsage?.categories)).toEqual([undefined, undefined]);
+    const asked = yield* turnsFor("?contextCategories=1");
+    expect(asked.map((t) => [t.ordinal, t.tokenUsage?.categories !== undefined])).toEqual([
+      [1, false],
+      [2, true],
+    ]);
+  }),
+);
+
 const decodeHistoryPage = Schema.decodeUnknownSync(
   Schema.toCodecJson(OrchestrationV2ThreadHistoryPage),
 );
@@ -909,6 +987,7 @@ it.effect(
 
 const decodeRun = Schema.decodeEffect(OrchestrationV2Run);
 const decodeProviderThread = Schema.decodeEffect(OrchestrationV2ProviderThread);
+const decodeProviderTurn = Schema.decodeUnknownEffect(OrchestrationV2ProviderTurn);
 const decodeConversationMessage = Schema.decodeEffect(OrchestrationV2ConversationMessage);
 const decodeSubagent = Schema.decodeEffect(OrchestrationV2Subagent);
 const decodeTurnItem = Schema.decodeUnknownEffect(OrchestrationV2TurnItem);

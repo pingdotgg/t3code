@@ -179,6 +179,7 @@ export const layer = HttpApiBuilder.group(
         deferWork: boolean | DeferredWorkMode = false,
         pruneOffWindowMessages = false,
         detachPrompt = false,
+        keepLatestContextCategories = false,
       ) {
         return yield* threadManagement
           .getThreadSnapshotWindow(threadId, {
@@ -196,7 +197,9 @@ export const layer = HttpApiBuilder.group(
           .pipe(
             Effect.map((snapshot) => ({
               ...snapshot,
-              projection: projectThreadProjectionForWire(snapshot.projection),
+              projection: projectThreadProjectionForWire(snapshot.projection, {
+                keepLatestContextCategories,
+              }),
             })),
             Effect.catch(
               Effect.fnUntraced(function* (error) {
@@ -292,6 +295,7 @@ export const layer = HttpApiBuilder.group(
             deferWork ? (args.query.deferTurns === "1" ? "turn" : true) : false,
             pruneOffWindowMessages,
             args.query.historyGap === "1",
+            args.query.contextCategories === "1",
           ).pipe(traceLocalHandlerWork);
           const bounded = buildBoundedThreadProjection({
             projection: snapshot.projection,

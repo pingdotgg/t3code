@@ -24,6 +24,8 @@ export type ThreadSnapshotLoadOptions = {
   readonly deferTurns?: boolean;
   /** Ask for `historyGapCursor`; see `TimelineHistoryGaps`. */
   readonly historyGap?: boolean;
+  /** Keep `categories` on the latest provider turn; see `ContextCategories`. */
+  readonly contextCategories?: boolean;
 };
 
 export class ThreadSnapshotLoader extends Context.Service<

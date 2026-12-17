@@ -22,6 +22,8 @@ import {
   CheckpointRef,
   CheckpointScopeId,
   NodeId,
+  ProviderThreadId,
+  ProviderTurnId,
   ORCHESTRATION_PROTOCOL_VERSION,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
   ORCHESTRATION_V2_WS_METHODS,
@@ -1578,6 +1580,60 @@ it.effect("shares each live event item across subscribers and dedupes bodies per
     });
     // The live buffer sizes each shared item once, not once per subscriber.
     assert.equal(serializedEvents, live.length);
+  }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
+);
+
+it.effect("passes context categories through only to subscriptions that opted in", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("thread:categories-live");
+    const at = DateTime.makeUnsafe("2026-10-31T00:00:00.000Z");
+    const categories = [{ id: "messages", name: "Messages", tokens: 10, kind: "used" as const }];
+    const live: ReadonlyArray<OrchestrationV2StoredEvent> = [
+      {
+        sequence: 1,
+        commandId: null,
+        event: {
+          id: EventId.make("event:categories-live"),
+          type: "provider-turn.updated",
+          threadId,
+          occurredAt: at,
+          payload: {
+            id: ProviderTurnId.make("turn:categories-live"),
+            providerThreadId: ProviderThreadId.make("pt:categories-live"),
+            nodeId: NodeId.make("node:categories-live"),
+            runAttemptId: null,
+            nativeTurnRef: null,
+            ordinal: 1,
+            status: "running",
+            startedAt: at,
+            completedAt: null,
+            tokenUsage: { usedTokens: 1, updatedAt: "2026-10-31T00:00:00.000Z", categories },
+          },
+        },
+      },
+    ];
+    const subscribe = (acceptContextCategories: boolean) =>
+      subscribeOrchestrationV2Thread({
+        threadId,
+        afterSequence: 0,
+        acceptContextCategories,
+      }).pipe(
+        Effect.flatMap(Stream.runCollect),
+        Effect.map((items) => Array.from(items)),
+        provideServiceOverride(ThreadManagement.ThreadManagementService, {
+          ensureLegacyTranscript: () => Effect.void,
+          streamStoredEventsFrom: () => Stream.fromIterable(live),
+        }),
+      );
+    const [opted, plain] = yield* Effect.forEach([true, false], subscribe);
+    const usage = (item: OrchestrationV2ThreadStreamItem | undefined) =>
+      item?.kind === "event" && item.event.type === "provider-turn.updated"
+        ? item.event.payload.tokenUsage
+        : undefined;
+    assert.strictEqual(opted![0]?.kind === "event" && opted![0].event, live[0]!.event);
+    assert.deepEqual(usage(opted![0])?.categories, categories);
+    assert.isUndefined(usage(plain![0])?.categories);
+    assert.equal(usage(plain![0])?.usedTokens, 1);
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 

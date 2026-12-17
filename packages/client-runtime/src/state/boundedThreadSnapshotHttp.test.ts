@@ -169,6 +169,26 @@ describe("boundedThreadSnapshotLoader", () => {
     );
   });
 
+  it.effect("asks to keep context categories only when the client opts in", () => {
+    const urls: string[] = [];
+    const fetchFn = ((input: RequestInfo | URL) => {
+      urls.push(String(input));
+      return Promise.resolve(Response.json(boundedBody(true)));
+    }) satisfies typeof fetch;
+
+    return Effect.gen(function* () {
+      const loader = yield* ThreadSnapshotLoader.ThreadSnapshotLoader;
+      yield* loader.load(PREPARED, THREAD_ID);
+      yield* loader.load(PREPARED, THREAD_ID, { contextCategories: true });
+      expect(new URL(urls[0]!).searchParams.has("contextCategories")).toBe(false);
+      expect(new URL(urls[1]!).searchParams.get("contextCategories")).toBe("1");
+    }).pipe(
+      Effect.provide(
+        Layer.provide(BoundedThreadSnapshotHttp.layer, RpcHttp.layerRemoteHttpClient(fetchFn)),
+      ),
+    );
+  });
+
   it.effect("treats structured EnvironmentResourceNotFoundError from bounded as missing", () => {
     const fetchFn = ((input: RequestInfo | URL) => {
       const url = String(input);

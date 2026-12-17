@@ -5924,16 +5924,11 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
 
   it.effect("forwards context categories from getContextUsage, fresh at each turn end", () =>
     Effect.gen(function* () {
-      let tokens = 1_000;
+      const setA = [{ id: "messages", name: "Messages", tokens: 1_000, kind: "used" as const }];
+      const setB = [{ id: "messages", name: "Messages", tokens: 2_000, kind: "used" as const }];
+      let calls = 0;
       const h = yield* makeClaudeHarness({
-        query: {
-          contextCategories: Effect.sync(() => {
-            return [
-              { id: "messages", name: "Messages", tokens, kind: "used" as const },
-              { id: "free_space", name: "Free space", tokens: 162_500, kind: "free" as const },
-            ];
-          }),
-        },
+        query: { contextCategories: Effect.sync(() => (++calls === 1 ? setA : setB)) },
       });
       const usage = {
         input_tokens: 1_000,
@@ -5943,17 +5938,16 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       };
       yield* h.startTurn("First.");
       yield* h.claude.emit(F.assistantText("One.", { messageId: "msg_one", usage }));
-      tokens = 2_000;
+      yield* Effect.yieldNow;
+      yield* Effect.yieldNow;
       yield* h.claude.emit(F.result({ result: "One." }));
       yield* h.awaitTerminal(1);
-      const terminal = h.harness
-        .eventsOf("provider_turn.updated")
-        .filter((e) => e.providerTurn.status === "completed")
-        .at(-1);
-      assert.deepEqual(terminal?.providerTurn.tokenUsage?.categories, [
-        { id: "messages", name: "Messages", tokens: 2_000, kind: "used" },
-        { id: "free_space", name: "Free space", tokens: 162_500, kind: "free" },
-      ]);
+      const updates = h.harness.eventsOf("provider_turn.updated");
+      const terminal = updates.filter((e) => e.providerTurn.status === "completed").at(-1);
+      assert.deepEqual(terminal?.providerTurn.tokenUsage?.categories, setB);
+      const first = updates.find((e) => e.providerTurn.tokenUsage !== undefined);
+      const firstCategories = first?.providerTurn.tokenUsage?.categories;
+      assert.isTrue(firstCategories === undefined || firstCategories === setA);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 

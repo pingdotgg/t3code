@@ -797,6 +797,8 @@ export const EnvironmentOrchestrationThreadBoundedSnapshotQuery = Schema.Struct(
   pruneOffWindowMessages: Schema.optionalKey(Schema.String),
   /** "1" when the client draws history gaps; see `historyGapCursor`. */
   historyGap: Schema.optionalKey(Schema.String),
+  /** "1" when the client draws the context breakdown; the latest provider turn keeps `categories`. */
+  contextCategories: Schema.optionalKey(Schema.String),
 });
 
 export const EnvironmentOrchestrationThreadHistoryQuery = Schema.Struct({

@@ -1365,6 +1365,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           const reloadResult = yield* snapshotLoader.load(preparedOption.value, threadId, {
             deferTurns: false,
             ...(historyGap ? { historyGap } : {}),
+            ...(contextCategories ? { contextCategories } : {}),
           });
           if (reloadResult._tag === "present") {
             const applied = yield* applyLock.withPermits(1)(
@@ -1756,10 +1757,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             yield* snapshotLoader.load(
               prepared,
               threadId,
-              allowDeferredTurns && !historyGap
+              allowDeferredTurns && !historyGap && !contextCategories
                 ? undefined
                 : {
                     ...(historyGap ? { historyGap } : {}),
+                    ...(contextCategories ? { contextCategories } : {}),
                     ...(allowDeferredTurns ? {} : { deferTurns: false }),
                   },
             );

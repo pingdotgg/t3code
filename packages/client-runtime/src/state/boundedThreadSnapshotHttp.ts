@@ -28,6 +28,7 @@ export const fetchEnvironmentBoundedThreadSnapshot = Effect.fn(
   >;
   readonly deferTurns?: boolean;
   readonly historyGap?: boolean;
+  readonly contextCategories?: boolean;
   readonly timeoutMs?: number;
 }) {
   const endpoint = {
@@ -41,6 +42,7 @@ export const fetchEnvironmentBoundedThreadSnapshot = Effect.fn(
       deferWork: "1",
       ...(input.deferTurns === false ? {} : { deferTurns: "1" }),
       ...(input.historyGap === true ? { historyGap: "1" } : {}),
+      ...(input.contextCategories === true ? { contextCategories: "1" } : {}),
     },
   };
   return yield* executeAuthenticatedEnvironmentHttpRequest({
@@ -91,6 +93,7 @@ export const layer: Layer.Layer<
           remoteAuthorization,
           ...(options?.deferTurns === undefined ? {} : { deferTurns: options.deferTurns }),
           ...(options?.historyGap === undefined ? {} : { historyGap: options.historyGap }),
+          ...(options?.contextCategories === true ? { contextCategories: true } : {}),
         }).pipe(
           Effect.map((bounded): ThreadSnapshotLoader.ThreadSnapshotLoadResult => ({
             _tag: "present",
