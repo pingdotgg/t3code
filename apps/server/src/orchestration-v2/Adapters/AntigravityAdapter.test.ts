@@ -4043,3 +4043,36 @@ describe("AntigravityAdapter forwarded child tool calls", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 });
+
+describe("AntigravityAdapter leaked system messages", () => {
+  it.effect("turns a span left open when the prompt ends into a notice", () =>
+    Effect.gen(function* () {
+      const agy = yield* openAgyHarness({
+        runtime: {
+          onPrompt: Effect.fn("leakAtEnd.onPrompt")(function* (_p, _o, ctrl) {
+            yield* ctrl.emitSessionUpdate(
+              u.msg(
+                "Done.\nuser\nThe following is a <SYSTEM_MESSAGE> note\n<SYSTEM_MESSAGE>\n[Message] sender=session-1/task-7 content=Cut short",
+              ),
+            );
+            return END_TURN;
+          }),
+        },
+      });
+      assert.equal((yield* agy.thread.turn("hello")).terminal.status, "completed");
+      const items = agy.harness
+        .events()
+        .flatMap((event) => (event.type === "turn_item.updated" ? [event.turnItem] : []));
+      assert.deepEqual(
+        items.flatMap((i) => (i.type === "system_notice" ? [i.message] : [])),
+        ["Antigravity system message from task-7\n\nCut short"],
+      );
+      assert.deepEqual(
+        items.flatMap((i) =>
+          i.type === "assistant_message" && i.status === "completed" ? [i.text] : [],
+        ),
+        ["Done."],
+      );
+    }).pipe(Effect.provide(layerSession)),
+  );
+});

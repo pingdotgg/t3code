@@ -1349,4 +1349,68 @@ describe("Antigravity leaked system messages", () => {
       ),
     ).toEqual(["Done.", "\nAfter."]);
   });
+
+  const texts = (updates: ReadonlyArray<EffectAcpSchema.SessionUpdate>) =>
+    updates.flatMap((update) =>
+      update.sessionUpdate === "agent_message_chunk" && update.content.type === "text"
+        ? [update.content.text]
+        : [],
+    );
+
+  it("keeps a split opener across tool updates", () => {
+    const leaks = makeAntigravityLeakedSystemMessages();
+    const chunk = (text: string) =>
+      leaks({
+        sessionId: "session-1",
+        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
+      });
+    const updates = [
+      ...chunk("Done.\nuser\nThe following is a "),
+      ...leaks({
+        sessionId: "session-1",
+        update: { sessionUpdate: "tool_call_update", toolCallId: "tool-1", status: "completed" },
+      }),
+      ...chunk("<SYSTEM_MESSAGE> note\n<SYSTEM_MESSAGE>\nCheck.</SYSTEM_MESSAGE>\nAfter."),
+      ...leaks({
+        sessionId: "session-1",
+        update: { sessionUpdate: "usage_update", used: 1, size: 2 },
+      }),
+    ].map((notification) => notification.update);
+    expect(updates.map((update) => update.sessionUpdate)).toEqual([
+      "agent_message_chunk",
+      "tool_call_update",
+      "notice",
+      "agent_message_chunk",
+      "usage_update",
+    ]);
+    expect(texts(updates)).toEqual(["Done.", "\nAfter."]);
+  });
+
+  it("flushes held text and an unfinished span when the prompt ends", () => {
+    const leaks = makeAntigravityLeakedSystemMessages();
+    const chunk = (sessionId: string, text: string) =>
+      leaks({
+        sessionId,
+        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
+      });
+    expect(texts(chunk("session-1", "Done.\nuser").map((n) => n.update))).toEqual(["Done."]);
+    expect(leaks.flush("session-1").map((n) => n.update)).toEqual([
+      { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "\nuser" } },
+    ]);
+    chunk(
+      "session-1",
+      "Done.\nuser\nThe following is a <SYSTEM_MESSAGE> note\n<SYSTEM_MESSAGE>\nCut",
+    );
+    chunk("session-2", "Child.\n");
+    expect(leaks.flush("session-1").map((n) => n.update)).toEqual([
+      {
+        sessionUpdate: "notice",
+        severity: "info",
+        title: "Antigravity system message",
+        description: "Cut",
+      },
+    ]);
+    expect(leaks.flush("session-1")).toEqual([]);
+    expect(texts(leaks.flush("session-2").map((n) => n.update))).toEqual(["\n"]);
+  });
 });
