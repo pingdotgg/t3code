@@ -40,6 +40,7 @@ import {
   ServerSettings,
   ServerSettingsFullWire,
   ServerSettingsWirePatch,
+  SparseClientSettings,
   SparseServerSettings,
   decodeSparseServerSettings,
 } from "./settings.ts";
@@ -1136,6 +1137,11 @@ export const ServerConfig = Schema.Struct({
   settings: ServerSettingsFullWire,
   /** Present when an administrator's policy file manages this environment. */
   managedPolicy: Schema.optionalKey(ManagedPolicySummary),
+  /**
+   * Client settings this server's `client-settings.json` sets, which web clients apply over their
+   * own. The desktop app's server never sends it: there the file is the app's own preferences.
+   */
+  clientSettings: Schema.optionalKey(SparseClientSettings),
   shellResumeCompletionMarker: Schema.optionalKey(Schema.Boolean),
   /**
    * The shell can leave idle subagent children out of snapshots (`omitIdleSubagents`), and
@@ -1490,6 +1496,14 @@ export const ServerConfigStreamEnvironmentThemesUpdatedEvent = Schema.Struct({
 export type ServerConfigStreamEnvironmentThemesUpdatedEvent =
   typeof ServerConfigStreamEnvironmentThemesUpdatedEvent.Type;
 
+export const ServerConfigStreamClientSettingsUpdatedEvent = Schema.Struct({
+  version: Schema.Literal(1),
+  type: Schema.Literal("clientSettingsUpdated"),
+  payload: Schema.Struct({ settings: SparseClientSettings }),
+});
+export type ServerConfigStreamClientSettingsUpdatedEvent =
+  typeof ServerConfigStreamClientSettingsUpdatedEvent.Type;
+
 export const ServerConfigUsageLimitSourcesUpdatedPayload = Schema.Struct({
   sources: UsageLimitSourceSnapshots,
 });
@@ -1554,6 +1568,7 @@ export const ServerConfigStreamEvent = Schema.Union([
   ServerConfigStreamSettingsUpdatedEvent,
   ServerConfigStreamSettingsPatchedEvent,
   ServerConfigStreamEnvironmentThemesUpdatedEvent,
+  ServerConfigStreamClientSettingsUpdatedEvent,
   ServerConfigStreamUsageLimitSourcesUpdatedEvent,
   ServerConfigStreamHostPressureUpdatedEvent,
   ServerConfigStreamDiscoveryUpdatedEvent,

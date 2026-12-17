@@ -157,6 +157,7 @@ import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
 import * as CheckpointStore from "./checkpointing/CheckpointStore.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
 import * as ServerConfig from "./config.ts";
+import * as ClientSettingsFile from "./clientSettingsFile.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as HomeWidgets from "./homeWidgets.ts";
 import * as Keybindings from "./keybindings.ts";
@@ -546,6 +547,14 @@ const withLateConfigDiscovery = <E, R>(
             return [{ ...current, ...event.payload }, [event]];
           case "providerStatuses":
             return [{ ...current, providers: event.payload.providers }, [event]];
+          case "clientSettingsUpdated": {
+            const { clientSettings: _previous, ...rest } = current;
+            const { settings } = event.payload;
+            return [
+              Object.keys(settings).length === 0 ? rest : { ...rest, clientSettings: settings },
+              [event],
+            ];
+          }
           case "settingsUpdatedWithLabel": {
             const updated = { ...current, settings: event.event.payload.settings };
             if (event.label === current.environment.label) return [updated, [event.event]];
@@ -2258,6 +2267,7 @@ export const layerServerConfigWsRpc = (options: {
       const keybindings = yield* Keybindings.Keybindings;
       const featureFlags = yield* FeatureFlags.FeatureFlags;
       const environmentTheme = yield* EnvironmentTheme.EnvironmentThemeService;
+      const clientSettingsFile = yield* ClientSettingsFile.ClientSettingsFile;
       const externalLauncher = yield* ExternalLauncher.ExternalLauncher;
       const remoteOpenTargets = yield* RemoteOpenTargets.RemoteOpenTargets;
       const directEndpoints = yield* DirectEndpoints.DirectEndpoints;
@@ -2301,6 +2311,7 @@ export const layerServerConfigWsRpc = (options: {
         readonly catalogsPerCwd?: ReadonlySet<string>;
         readonly catalogDigests?: boolean;
         readonly directEndpoints?: Effect.Effect<ReadonlyArray<ServerDirectEndpoint>>;
+        readonly clientSettings?: boolean;
       }) {
         const {
           keybindingsConfig,
@@ -2310,6 +2321,7 @@ export const layerServerConfigWsRpc = (options: {
           auth,
           scratchWorkspaceRoot,
           lastEventLoopStall,
+          clientSettings,
         } = yield* Effect.all(
           {
             keybindingsConfig: loadOptions.omitKeybindings
@@ -2327,6 +2339,9 @@ export const layerServerConfigWsRpc = (options: {
             auth: serverAuth.getDescriptor(),
             scratchWorkspaceRoot: managedFolders.scratchRoot,
             lastEventLoopStall: eventLoopMonitor.latestNoticeableStall,
+            clientSettings: loadOptions.clientSettings
+              ? clientSettingsFile.current
+              : Effect.undefined,
           },
           { concurrency: "unbounded" },
         );
@@ -2420,6 +2435,9 @@ export const layerServerConfigWsRpc = (options: {
           ...(serverSettings.managedPolicy === undefined
             ? {}
             : { managedPolicy: serverSettings.managedPolicy }),
+          ...(clientSettings === undefined || Object.keys(clientSettings).length === 0
+            ? {}
+            : { clientSettings }),
           shellResumeCompletionMarker: true,
           shellThreadFamilies: true,
           threadLinkMetadata: true,
@@ -2667,6 +2685,7 @@ export const layerServerConfigWsRpc = (options: {
                 catalogsPerCwd: yield* currentCatalogsPerCwd,
                 catalogDigests,
                 directEndpoints: directDiscovery.initial,
+                clientSettings: input.clientSettings === true,
               });
               const keybindingsUpdates = keybindingsChanges.pipe(
                 Stream.map((event) => ({
@@ -2736,6 +2755,21 @@ export const layerServerConfigWsRpc = (options: {
                       })),
                     )
                   : Stream.empty;
+              const clientSettingsUpdates =
+                input.clientSettings === true
+                  ? Stream.concat(
+                      rpcInitialItems([serverConfig.clientSettings ?? {}]),
+                      clientSettingsFile.changes,
+                    ).pipe(
+                      Stream.changesWith((previous, next) => sameJsonValue(previous, next)),
+                      Stream.drop(1),
+                      Stream.map((settings) => ({
+                        version: 1 as const,
+                        type: "clientSettingsUpdated" as const,
+                        payload: { settings },
+                      })),
+                    )
+                  : Stream.empty;
               const usageLimitSourceUpdates =
                 input.usageLimitSources === true
                   ? usageLimitSources.streamChanges.pipe(
@@ -2774,7 +2808,7 @@ export const layerServerConfigWsRpc = (options: {
                   Stream.merge(
                     settingsUpdates,
                     Stream.merge(
-                      environmentThemeUpdates,
+                      Stream.merge(environmentThemeUpdates, clientSettingsUpdates),
                       Stream.merge(usageLimitSourceUpdates, hostPressureUpdates),
                     ),
                   ),
