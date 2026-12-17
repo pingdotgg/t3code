@@ -16,6 +16,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import { placementTag } from "@t3tools/shared/placement";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
@@ -91,7 +92,9 @@ export class ThreadImportService extends Context.Service<
   ThreadImportService,
   {
     readonly importThread: <E = never>(
-      input: OrchestratorMcpThreadImportInput & {
+      input: Omit<OrchestratorMcpThreadImportInput, "placementProfile"> & {
+        /** The profile here it joins, resolved by the caller. */
+        readonly placementProfileId?: string;
         /** Resolved by the caller, a No project thread's included. */
         readonly projectId: ProjectId;
         readonly runtimeMode: RuntimeMode;
@@ -277,6 +280,7 @@ const make = Effect.gen(function* () {
         return landed === null;
       }),
     );
+    yield* joinPlacementProfile(threadId, input);
     yield* linkPullRequests(threadId, input);
     yield* resumeWatches(threadId, input);
     const runId = yield* startContinuation(threadId, input);
@@ -337,6 +341,27 @@ const make = Effect.gen(function* () {
         ),
       { discard: true },
     );
+
+  /** Tags it with its profile before its first send, so placement keeps choosing its account. */
+  const joinPlacementProfile = (
+    threadId: ThreadId,
+    input: Parameters<ThreadImportService["Service"]["importThread"]>[0],
+  ): Effect.Effect<void> =>
+    input.placementProfileId === undefined
+      ? Effect.void
+      : threads
+          .dispatch({
+            type: "thread.tag.set",
+            commandId: CommandId.make(`command:thread-import:${threadId}:placement`),
+            threadId,
+            tag: placementTag(input.placementProfileId),
+            tagged: true,
+          })
+          .pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("thread-import.placement-tag-failed", { threadId, cause }),
+            ),
+          );
 
   /** Links the pull requests it had there. Ids derive from their place, so a retry links none twice. */
   const linkPullRequests = (

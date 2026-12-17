@@ -30,6 +30,7 @@ import {
 } from "./scheduledTask.ts";
 import { ProviderInteractionMode, ProviderRequestKind, RuntimeMode } from "./providerPolicy.ts";
 import { PullRequestState } from "./pullRequest.ts";
+import { PlacementProfile } from "./placement.ts";
 import {
   ThreadLinkedPullRequest,
   ThreadPullRequestKey,
@@ -847,6 +848,17 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
   queuedMessagesHeld: Schema.optional(Schema.Literal(true)),
   /** Auto machine selection placed the thread where it came from, so it stays Auto-placed here. */
   autoPlaced: Schema.optional(Schema.Boolean),
+  /**
+   * The placement profile the thread ran in there. Ids are each machine's own, so a profile here
+   * with that id, else that label, takes the thread in on the account it picks; with none, the
+   * thread keeps `modelSelection`.
+   */
+  placementProfile: Schema.optional(
+    Schema.Struct({
+      id: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
+      label: PlacementProfile.fields.label,
+    }),
+  ),
   /** The pull requests linked to the thread there, linked to it here too. */
   pullRequests: Schema.optional(
     Schema.Array(
