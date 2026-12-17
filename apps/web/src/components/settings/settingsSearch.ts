@@ -56,6 +56,7 @@ export interface SettingsSearchItem {
   readonly title: string | Msg;
   readonly to: SettingsPath;
   readonly targetId?: string;
+  readonly keybindingCommand?: KeybindingCommand;
   readonly searchTerms?: ReadonlyArray<string | Msg>;
   readonly scope?: SettingsSearchScope;
   readonly desktopOnly?: boolean;
@@ -224,6 +225,7 @@ const KEYBINDING_SEARCH_ITEMS = STATIC_KEYBINDING_COMMANDS.toSorted((left, right
     id: keybindingSearchAnchorId(command),
     title: commandLabel(command, untranslated),
     to: "/settings/keybindings" as const,
+    keybindingCommand: command,
     searchTerms: [command, ...defaultKeys],
     secondary: true,
   };
@@ -448,12 +450,6 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Render math"),
     to: "/settings/appearance",
     searchTerms: [msg("latex tex katex equations formulas markdown")],
-  },
-  {
-    id: "minimap-system-audio",
-    title: msg("Sync minimap to system audio"),
-    to: "/settings/appearance",
-    desktopOnly: true,
   },
   {
     id: "panel-animations",

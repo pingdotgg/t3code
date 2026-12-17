@@ -20,7 +20,6 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
-import { chatMarkdownImageSources } from "@t3tools/shared/markdownPipeline";
 import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -809,12 +808,16 @@ const make = Effect.gen(function* () {
     const { share } = yield* authorize(session, "session");
     const mimeType = guestHostImageType(path);
     if (mimeType === null) return yield* unavailable;
-    const sent = sentImageReplies.get(share.id)?.replies.values() ?? [];
+    const sent = [...(sentImageReplies.get(share.id)?.replies.values() ?? [])];
+    if (sent.length === 0) return yield* unavailable;
+    const { chatMarkdownImageSources } = yield* Effect.promise(
+      () => import("@t3tools/shared/markdownPipeline"),
+    );
     // Each sent reply is parsed once, on the first request that needs it.
     if (
       !repliesShowImage(
         path,
-        [...sent],
+        sent,
         (reply) => (reply.sources ??= chatMarkdownImageSources(reply.text)),
       )
     ) {

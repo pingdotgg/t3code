@@ -1,15 +1,29 @@
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import { msg } from "gt-i18n";
 
 import { EMPTY_THREAD_HISTORY_META, type ThreadHistoryMeta } from "./threadHistoryMerge.ts";
+
+export const THREAD_SYNC_ERROR = msg("Could not synchronize the thread.");
+
+/** The thread stream failed; `detail` is the server's own message when it gave one. */
+export class ThreadSyncError extends Schema.TaggedError<ThreadSyncError>()("ThreadSyncError", {
+  detail: Schema.optionalKey(Schema.String),
+  cause: Schema.optionalKey(Schema.Defect()),
+}) {
+  override get message(): string {
+    return this.detail ?? THREAD_SYNC_ERROR;
+  }
+}
 
 export type EnvironmentThreadStatus = "empty" | "cached" | "synchronizing" | "live" | "deleted";
 
 export interface EnvironmentThreadState {
   readonly data: Option.Option<OrchestrationV2ThreadProjection>;
   readonly status: EnvironmentThreadStatus;
-  readonly error: Option.Option<string>;
+  readonly error: Option.Option<ThreadSyncError>;
   /**
    * Errors here are thread/history-local and must not be promoted into the environment
    * disconnect path.
@@ -58,8 +72,11 @@ export function threadHasCaughtUpTo(
 
 /** ISO time of the oldest loaded timeline item, the bound sequenceless writes are judged against. */
 export function threadOldestLoadedAt(
-  visibleTurnItems: OrchestrationV2ThreadProjection["visibleTurnItems"],
+  visibleTurnItems: ReadonlyArray<{
+    readonly item: { readonly startedAt: DateTime.Utc | null; readonly updatedAt?: DateTime.Utc };
+  }>,
 ): string | null {
   const oldest = visibleTurnItems[0]?.item;
-  return oldest === undefined ? null : DateTime.formatIso(oldest.startedAt ?? oldest.updatedAt);
+  const at = oldest?.startedAt ?? oldest?.updatedAt;
+  return at === undefined ? null : DateTime.formatIso(at);
 }

@@ -41,6 +41,8 @@ const GENERATED_DIRECTORIES = new Set([
   "vendor",
 ]);
 const TEST_DIRECTORIES = new Set(["__tests__", "tests", "test"]);
+// `_test` (Go, Python, Dart, Elixir), `_spec` (RSpec) and pytest's `test_x.py` name tests.
+const AFFIXED_TEST_NAME = /_test\.(?:go|py|dart|exs)$|_spec\.rb$|^test_(.+)\.py$/;
 // `.mts` also ends in `.ts`, so longer extensions come first.
 const MODULE_EXTENSIONS = [".mts", ".cts", ".mjs", ".cjs", ".tsx", ".jsx", ".ts", ".js"];
 
@@ -59,6 +61,7 @@ function diffFileTier(path: string): DiffFileTier {
   }
   if (
     /\.(?:test|spec)\./.test(name) ||
+    AFFIXED_TEST_NAME.test(name) ||
     segments.slice(0, -1).some((segment) => TEST_DIRECTORIES.has(segment))
   ) {
     return "test";
@@ -235,7 +238,9 @@ function testedSourcePosition(
   pathPositions: ReadonlyMap<string, number>,
 ): number {
   const directory = path.slice(0, path.lastIndexOf("/") + 1);
-  const name = (path.split("/").at(-1) ?? "").replace(/\.(?:test|spec)\..*$/, "");
+  const name = (path.split("/").at(-1) ?? "")
+    .replace(/\.(?:test|spec)\..*$/, "")
+    .replace(AFFIXED_TEST_NAME, "$1");
   return (
     longestPrefixPosition(name, (prefix) => pathPositions.get(directory + prefix)) ??
     longestPrefixPosition(name, (prefix) => sourcePositions.get(prefix)) ??
@@ -281,6 +286,12 @@ function orderByImportsAndTier<F extends OrderableDiffFile>(
     byModuleName.set(name, path);
   }
   for (const name of ambiguousModuleNames) byModuleName.delete(name);
+
+  // `./z` also names `z.d.ts` when the diff holds no real `z` module.
+  for (const path of sourcePaths) {
+    const typed = /^(.+)\.d\.[cm]?ts$/.exec(path)?.[1];
+    if (typed !== undefined && !byModulePath.has(typed)) byModulePath.set(typed, path);
+  }
 
   const imports = new Map<string, ReadonlySet<string>>();
   for (const path of sourcePaths) {

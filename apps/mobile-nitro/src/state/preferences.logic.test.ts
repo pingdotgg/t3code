@@ -56,7 +56,6 @@ describe("decodePreferences", () => {
       codeFontSize: 14,
       codeWordBreak: true,
       terminalFontSize: 12.5,
-      androidNavigationStyle: "one-ui",
       followUpBehavior: "queue",
       reviewDefaultSection: "latest-turn",
       composerEnterBehavior: "newline",
