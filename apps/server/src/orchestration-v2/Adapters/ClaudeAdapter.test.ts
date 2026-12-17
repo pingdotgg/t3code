@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- workflow fixtures use files and the fake Claude CLI uses Node streams
+import * as NodeChildProcess from "node:child_process";
 import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -6094,6 +6095,15 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       threshold: 367_000,
     },
     {
+      // A FIFO stands in for a local settings file iCloud has evicted; reading it must not block.
+      name: "unreadable local settings",
+      autoCompactWindow: "",
+      model: "claude-opus-5-5",
+      projectSettings: '{"autoCompactWindow":400000}',
+      localSettingsFifo: true,
+      threshold: 367_000,
+    },
+    {
       name: "disabled via env",
       autoCompactWindow: "400000",
       model: "claude-opus-5-5",
@@ -6114,6 +6124,13 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
         yield* fileSystem.writeFileString(
           path.join(project, ".claude", "settings.json"),
           row.projectSettings,
+        );
+      }
+      if ("localSettingsFifo" in row && !(yield* HostProcess.isWindows)) {
+        const fifo = path.join(project, ".claude", "settings.local.json");
+        NodeChildProcess.execFileSync("mkfifo", [fifo]);
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => NodeFS.closeSync(NodeFS.openSync(fifo, NodeFS.constants.O_RDWR))),
         );
       }
       const h = yield* makeClaudeHarness({

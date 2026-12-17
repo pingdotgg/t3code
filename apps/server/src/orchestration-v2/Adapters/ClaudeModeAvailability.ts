@@ -6,6 +6,8 @@ import type * as FileSystem from "effect/FileSystem";
 import type * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import { readClaudeSettingsFile } from "../../provider/Drivers/ClaudeSettingsFile.ts";
+
 import {
   ClaudeAgentSdkQueryRunnerError,
   readClaudeLaunchArgSettings,
@@ -95,10 +97,11 @@ export const resolveClaudeModeAvailability = Effect.fn("ClaudeAdapter.resolveMod
     const { fileSystem, path, homePath, customHome, cwd } = input;
     const resolveSettings = input.resolveSettings ?? resolveClaudeSettings;
     const readBypassSettings = (filePath: string) =>
-      fileSystem.readFileString(filePath).pipe(
-        Effect.flatMap(decodeClaudeBypassSettings),
-        Effect.catchReason("PlatformError", "NotFound", () =>
-          Effect.succeed({} as typeof ClaudeBypassSettings.Type),
+      readClaudeSettingsFile(filePath).pipe(
+        Effect.flatMap((raw) =>
+          raw === undefined
+            ? Effect.succeed({} as typeof ClaudeBypassSettings.Type)
+            : decodeClaudeBypassSettings(raw),
         ),
       );
     // resolveSettings does not initialize remote-cache eligibility in the SDK host.

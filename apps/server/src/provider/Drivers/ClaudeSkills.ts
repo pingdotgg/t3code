@@ -1,16 +1,10 @@
-// oxlint-disable effecttsgo/node-builtin-import -- settings reads open with O_NONBLOCK, which Effect's FileSystem cannot pass
-import * as NodeFS from "node:fs";
-import * as NodeFSP from "node:fs/promises";
-
 import type { ClaudeSettings, ServerProviderSkill } from "@t3tools/contracts";
 import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import * as Semaphore from "effect/Semaphore";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
@@ -20,6 +14,7 @@ import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 
 import { claudeAccountConfigPath, readClaudeOauthAccount } from "../claudeResetCredits.ts";
 import { parseGitfileTarget } from "../../project/worktreeContainer.ts";
+import { type ClaudeSettingsFileError, readClaudeSettingsFile } from "./ClaudeSettingsFile.ts";
 import { quoteColonPlainScalars } from "./skillFrontmatter.ts";
 
 type ClaudeSkillScope = "user" | "project";
@@ -261,43 +256,9 @@ function parseSkillOverride(value: typeof SkillOverrideValue.Type): SkillOverrid
   }
 }
 
-// A settings file iCloud has evicted, or a FIFO, can hold a libuv pool thread in open(2) or read(2)
-// until the OS answers; no interruption frees it. One lane caps what such files can take from the
-// four-thread pool, and the timeout lets the caller skip the file while the detached read waits.
-const settingsReadLane = Semaphore.makeUnsafe(1);
-const SETTINGS_READ_TIMEOUT = "2 seconds";
-
+// A settings file that does not answer in time is left out, as a missing one is.
 const readSettingsFile = (settingsPath: string) =>
-  Effect.uninterruptibleMask((restore) =>
-    restore(settingsReadLane.take(1)).pipe(
-      Effect.andThen(
-        Effect.forkDetach(
-          Effect.ensuring(
-            Effect.tryPromise({
-              try: async () => {
-                const handle = await NodeFSP.open(
-                  settingsPath,
-                  NodeFS.constants.O_RDONLY | (NodeFS.constants.O_NONBLOCK ?? 0),
-                );
-                try {
-                  if (!(await handle.stat()).isFile()) return undefined;
-                  return await handle.readFile("utf8");
-                } finally {
-                  await handle.close();
-                }
-              },
-              catch: () => undefined,
-            }),
-            settingsReadLane.release(1),
-          ),
-        ),
-      ),
-      Effect.flatMap((fiber) => restore(Fiber.join(fiber))),
-    ),
-  ).pipe(
-    Effect.timeout(SETTINGS_READ_TIMEOUT),
-    Effect.orElseSucceed(() => undefined),
-  );
+  readClaudeSettingsFile(settingsPath).pipe(Effect.orElseSucceed(() => undefined));
 
 const readSkillSettings = Effect.fn("readSkillSettings")(function* (
   configDirPath: string,
@@ -874,15 +835,27 @@ const decodeSettingsRecord = Schema.decodeUnknownEffect(
   fromLenientJson(Schema.Record(Schema.String, Schema.Unknown)),
 );
 
-/** Claude's user settings file as written; undefined when it is missing or not a JSON object. */
+/**
+ * Claude's user settings file as written; undefined when it is missing or not a JSON object.
+ * Fails when the file does not answer in time, so callers that enforce its rules can stop.
+ */
 export const readClaudeUserSettings = Effect.fn("readClaudeUserSettings")(function* (
   config: Pick<ClaudeSettings, "homePath">,
   cwd: string | undefined,
   environment: NodeJS.ProcessEnv,
-): Effect.fn.Return<Record<string, unknown> | undefined, never, FileSystem.FileSystem | Path.Path> {
+): Effect.fn.Return<
+  Record<string, unknown> | undefined,
+  ClaudeSettingsFileError,
+  FileSystem.FileSystem | Path.Path
+> {
   const path = yield* Path.Path;
   const configDirPath = yield* resolveClaudeConfigDirPath(config, environment, cwd);
-  const contents = yield* readSettingsFile(path.join(configDirPath, "settings.json"));
+  const contents = yield* readClaudeSettingsFile(path.join(configDirPath, "settings.json")).pipe(
+    Effect.catchIf(
+      (error) => error.reason === "unreadable",
+      () => Effect.undefined,
+    ),
+  );
   return contents === undefined
     ? undefined
     : yield* decodeSettingsRecord(contents).pipe(Effect.orElseSucceed(() => undefined));

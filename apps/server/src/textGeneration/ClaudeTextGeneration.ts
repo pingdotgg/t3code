@@ -281,9 +281,13 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
     const settings = {
       ...(investigate
         ? investigationSettings(
+            // The user's deny rules must reach the investigation, so a settings file that hangs stops it.
             yield* readClaudeUserSettings(claudeSettings, workingDirectory, claudeEnvironment).pipe(
               Effect.provideService(FileSystem.FileSystem, fileSystem),
               Effect.provideService(Path.Path, path),
+              Effect.mapError(
+                (cause) => new TextGenerationError({ operation, detail: cause.message, cause }),
+              ),
             ),
             launchArgSettings,
           )

@@ -218,6 +218,7 @@ import {
   discoverClaudeSkills,
   readClaudeSettingsEnv,
 } from "../../provider/Drivers/ClaudeSkills.ts";
+import { readClaudeSettingsFile } from "../../provider/Drivers/ClaudeSettingsFile.ts";
 import {
   compileClaudeModelSelection,
   type CompiledClaudeModelSelection,
@@ -6593,7 +6594,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         catch: (cause) => queryRunnerError(cause, "resolveSettings"),
       }).pipe(Effect.orElseSucceed(() => undefined));
       const home = customHome
-        ? yield* fileSystem.readFileString(path.join(homePath, "settings.json")).pipe(
+        ? yield* readClaudeSettingsFile(path.join(homePath, "settings.json")).pipe(
+            Effect.flatMap(Effect.fromNullishOr),
             Effect.flatMap(decodeClaudeSubagentCacheSettings),
             Effect.orElseSucceed(() => ({ subagentPromptCacheTtl: undefined })),
           )
@@ -6631,7 +6633,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
   ) {
     const rawFiles = yield* Effect.forEach(
       yield* settingsFilesByPrecedence(cwd),
-      (filePath) => fileSystem.readFileString(filePath).pipe(Effect.orElseSucceed(() => undefined)),
+      (filePath) => readClaudeSettingsFile(filePath).pipe(Effect.orElseSucceed(() => undefined)),
       { concurrency: "unbounded" },
     );
     const contents = rawFiles.filter((raw): raw is string => raw !== undefined);
