@@ -620,6 +620,14 @@ function serializeNode(node: Node, inTableCell: boolean, following: string): str
         .replace(/[−-]/, "⁻")
         .replace(/\d/g, (digit) => "⁰¹²³⁴⁵⁶⁷⁸⁹"[Number(digit)]!);
     }
+    case "SUB": {
+      const content = serializeChildren(element, inTableCell, following);
+      if (element.children.length || !/^[+−-]?\d+$/.test(content)) return content;
+      return content
+        .replace("+", "₊")
+        .replace(/[−-]/, "₋")
+        .replace(/\d/g, (digit) => "₀₁₂₃₄₅₆₇₈₉"[Number(digit)]!);
+    }
     case "STRONG":
     case "B":
       return wrapInlineMarker(serializeChildren(element, inTableCell), "**");

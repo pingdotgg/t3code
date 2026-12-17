@@ -313,6 +313,27 @@ describe("serializeRenderedMarkdownFragment", () => {
     );
   });
 
+  it.each([
+    ["log", "2", "16", "log₂16"],
+    ["H", "2", "O", "H₂O"],
+    ["a", "-1", "", "a₋₁"],
+  ] as const)(
+    "keeps numeric subscript %s%s%s distinct from ordinary digits",
+    (prefix, content, suffix, expected) => {
+      const value = new FakeElement("SPAN").append(
+        new FakeText(prefix),
+        new FakeElement("SUB").append(new FakeText(content)),
+        new FakeText(suffix),
+      );
+      const copied = serializeRenderedMarkdownFragment(asNode(value));
+      expect(copied).toBe(expected);
+      const table = renderedTable([new FakeText("Values")], [value]);
+      expect(serializeTableElementToMarkdown(table as unknown as Element)).toBe(
+        `| Values |\n| --- |\n| ${expected} |`,
+      );
+    },
+  );
+
   it("copies a bare web address as shown when its destination is the normalized spelling", () => {
     const container = new FakeElement("DIV").append(
       new FakeElement("A", [], { href: "https://de.wikipedia.org/wiki/Stra%C3%9Fe" }).append(
