@@ -1383,6 +1383,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const [isComposerModelPickerOpen, setIsComposerModelPickerOpen] = useState(false);
   const isMobileViewport = useMediaQuery("max-sm");
   const isCoarsePointer = useMediaQuery({ pointer: "coarse" });
+  const hasAnyCoarsePointer = useMediaQuery("(any-pointer: coarse)");
+  const canTapSuggestionHint = isCoarsePointer || hasAnyCoarsePointer;
   const suggestionHintMousePressRef = useRef(false);
   const isSoftwareKeyboardOpen = useSoftwareKeyboardOpen();
   const hasSoftwareKeyboard = useHasSoftwareKeyboard();
@@ -5173,44 +5175,63 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     }
                     placeholderSuffix={
                       offeredPromptSuggestion !== null ? (
-                        // The placeholder ignores pointer events so clicks reach the editor; only this hint opts back in.
-                        <button
-                          type="button"
-                          tabIndex={-1}
-                          aria-label={gt`Use suggested prompt`}
-                          className="pointer-events-auto relative ms-2 -top-px inline-flex cursor-pointer rounded pointer-coarse:after:absolute pointer-coarse:after:left-1/2 pointer-coarse:after:top-1/2 pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2 [&:hover_kbd]:text-foreground"
-                          onPointerDown={(event) => {
-                            event.preventDefault();
-                            // A mouse click here is usually aimed at the editor; inserting an agent-facing reply stays a deliberate Tab or tap.
-                            suggestionHintMousePressRef.current =
-                              !isCoarsePointer && event.pointerType === "mouse";
-                            if (suggestionHintMousePressRef.current) {
-                              composerEditorRef.current?.focusAt(0);
+                        canTapSuggestionHint ? (
+                          // The placeholder ignores pointer events so clicks reach the editor; only the touch-capable hint opts back in.
+                          <button
+                            type="button"
+                            tabIndex={-1}
+                            aria-label={
+                              isCoarsePointer
+                                ? gt`Use suggested prompt`
+                                : gt`Press Tab or tap to use suggested prompt`
                             }
-                          }}
-                          onClick={(event) => {
-                            const focusOnly = suggestionHintMousePressRef.current;
-                            suggestionHintMousePressRef.current = false;
-                            if (focusOnly && event.detail > 0) return;
-                            const accepted = promptSuggestionToAccept(
-                              offeredPromptSuggestion,
-                              promptRef.current,
-                            );
-                            if (accepted !== null) applyPromptReplacementStable(0, 0, accepted);
-                          }}
-                        >
-                          <span className="pointer-coarse:hidden">
-                            <Kbd dir="ltr" variant="outline">
+                            className={cn(
+                              "pointer-events-auto relative ms-2 -top-px inline-flex rounded",
+                              isCoarsePointer
+                                ? "cursor-pointer after:absolute after:left-1/2 after:top-1/2 after:size-full after:min-h-11 after:min-w-11 after:-translate-x-1/2 after:-translate-y-1/2"
+                                : "cursor-text",
+                            )}
+                            onPointerDown={(event) => {
+                              event.preventDefault();
+                              // A mouse click here is usually aimed at the editor; inserting an agent-facing reply stays a deliberate Tab or tap.
+                              suggestionHintMousePressRef.current =
+                                !isCoarsePointer && event.pointerType === "mouse";
+                              if (suggestionHintMousePressRef.current) {
+                                composerEditorRef.current?.focusAt(0);
+                              }
+                            }}
+                            onClick={(event) => {
+                              const focusOnly = suggestionHintMousePressRef.current;
+                              suggestionHintMousePressRef.current = false;
+                              if (focusOnly && event.detail > 0) return;
+                              const accepted = promptSuggestionToAccept(
+                                offeredPromptSuggestion,
+                                promptRef.current,
+                              );
+                              if (accepted !== null) applyPromptReplacementStable(0, 0, accepted);
+                            }}
+                          >
+                            {isCoarsePointer ? (
+                              <span
+                                aria-hidden="true"
+                                className="inline-flex h-5 items-center justify-center rounded-full border border-foreground/15 px-1.5 text-muted-foreground"
+                              >
+                                <ArrowRightIcon className="size-3.5" />
+                              </span>
+                            ) : (
+                              <Kbd aria-hidden="true" dir="ltr" variant="outline">
+                                ⇥ Tab
+                              </Kbd>
+                            )}
+                          </button>
+                        ) : (
+                          <span className="relative ms-2 -top-px inline-flex">
+                            <Kbd aria-hidden="true" dir="ltr" variant="outline">
                               ⇥ Tab
                             </Kbd>
+                            <span className="sr-only">{gt`Press Tab to use suggested prompt`}</span>
                           </span>
-                          <span
-                            aria-hidden="true"
-                            className="hidden h-5 items-center justify-center rounded-full border border-foreground/15 px-1.5 text-muted-foreground pointer-coarse:inline-flex"
-                          >
-                            <ArrowRightIcon className="size-3.5" />
-                          </span>
-                        </button>
+                        )
                       ) : undefined
                     }
                     disabled={

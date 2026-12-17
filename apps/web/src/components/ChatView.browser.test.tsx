@@ -18,6 +18,7 @@ import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
+import appCss from "~/index.css?inline";
 import { AppRoot } from "~/AppRoot";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
@@ -808,6 +809,10 @@ it("copies the Markdown selected in a thread pop-out", async () => {
 });
 
 it("focuses the composer without accepting a suggestion when clicking the Tab hint", async () => {
+  const style = document.createElement("style");
+  style.textContent = appCss;
+  document.head.append(style);
+  using _style = { [Symbol.dispose]: () => style.remove() };
   const viewport = { width: window.innerWidth, height: window.innerHeight };
   await using _viewport = {
     [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
@@ -821,6 +826,30 @@ it("focuses the composer without accepting a suggestion when clicking the Tab hi
       Stream.concat(Stream.never),
     ),
   );
+  let hasAnyCoarsePointer = false;
+  const anyCoarseListeners = new Set<EventListenerOrEventListenerObject>();
+  const realMatchMedia = window.matchMedia.bind(window);
+  using _pointerMedia = vi.spyOn(window, "matchMedia").mockImplementation((query) => {
+    if (query === "(any-pointer: coarse)") {
+      return {
+        get matches() {
+          return hasAnyCoarsePointer;
+        },
+        media: query,
+        onchange: null,
+        addEventListener: (_event: string, listener: EventListenerOrEventListenerObject) => {
+          anyCoarseListeners.add(listener);
+        },
+        removeEventListener: (_event: string, listener: EventListenerOrEventListenerObject) => {
+          anyCoarseListeners.delete(listener);
+        },
+        addListener: () => {},
+        removeListener: () => {},
+        dispatchEvent: () => false,
+      } as MediaQueryList;
+    }
+    return realMatchMedia(query);
+  });
   await page.viewport(1280, 800);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
@@ -834,11 +863,73 @@ it("focuses the composer without accepting a suggestion when clicking the Tab hi
     // AppRoot brings its own router.
     router: false,
   });
-  await page.getByRole("button", { name: "Use suggested prompt" }).click();
+
+  // Pure fine-pointer desktop: Tab hint is non-interactive text, not a clickable button.
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  const hint = page.getByText("⇥ Tab");
+  await expect.element(hint).toBeVisible();
+  await expect.element(page.getByText("Press Tab to use suggested prompt")).toBeInTheDocument();
+  expect(page.getByRole("button", { name: /suggested prompt/i }).query()).toBeNull();
+  expect(getComputedStyle(hint.element()).pointerEvents).toBe("none");
   const editor = page.getByTestId("composer-editor");
+  const hintRect = hint.element().getBoundingClientRect();
+  const editorRect = editor.element().getBoundingClientRect();
+  const hitTarget = document.elementFromPoint(
+    hintRect.left + hintRect.width / 2,
+    hintRect.top + hintRect.height / 2,
+  );
+  expect(hitTarget?.closest('[data-testid="composer-editor"]')).not.toBeNull();
+  const kbdColorBeforeDesktopHover = getComputedStyle(hint.element()).color;
+  await editor.hover({
+    position: {
+      x: hintRect.left + hintRect.width / 2 - editorRect.left,
+      y: hintRect.top + hintRect.height / 2 - editorRect.top,
+    },
+  });
+  expect(getComputedStyle(hint.element()).color).toBe(kbdColorBeforeDesktopHover);
+  await editor.click({
+    position: {
+      x: hintRect.left + hintRect.width / 2 - editorRect.left,
+      y: hintRect.top + hintRect.height / 2 - editorRect.top,
+    },
+  });
   await expect.element(editor).toHaveFocus();
   expect(editor.element().textContent).toBe("");
   await userEvent.keyboard("{Tab}");
+  await expect.element(editor).toHaveTextContent("Run the checks");
+
+  // Hybrid fine+coarse device: mouse hover still shows a text cursor and mouse click only focuses, while touch tap accepts.
+  await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}{Backspace}");
+  await vi.waitFor(() => expect(editor.element().textContent).toBe(""));
+  await act(() => {
+    hasAnyCoarsePointer = true;
+    const changeEvent = new Event("change");
+    for (const listener of anyCoarseListeners) {
+      if (typeof listener === "function") listener(changeEvent);
+      else listener.handleEvent(changeEvent);
+    }
+  });
+  const hybridButton = page.getByRole("button", {
+    name: "Press Tab or tap to use suggested prompt",
+  });
+  await expect.element(hybridButton).toBeVisible();
+  expect(getComputedStyle(hybridButton.element()).cursor).toBe("text");
+  const kbdColorBeforeHover = getComputedStyle(hint.element()).color;
+  await hybridButton.hover();
+  expect(getComputedStyle(hint.element()).color).toBe(kbdColorBeforeHover);
+  await hybridButton.click();
+  await expect.element(editor).toHaveFocus();
+  expect(editor.element().textContent).toBe("");
+  await act(() => {
+    hybridButton
+      .element()
+      .dispatchEvent(
+        new PointerEvent("pointerdown", { bubbles: true, cancelable: true, pointerType: "touch" }),
+      );
+    hybridButton
+      .element()
+      .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+  });
   await expect.element(editor).toHaveTextContent("Run the checks");
 });
 
