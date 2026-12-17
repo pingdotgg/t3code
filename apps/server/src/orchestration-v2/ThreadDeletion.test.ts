@@ -390,27 +390,29 @@ it.effect("asks the provider to delete the thread's native session", () =>
   }).pipe(Effect.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)))),
 );
 
-it.effect("keeps a native session the thread imported", () =>
+it.effect("keeps the native session of an imported thread", () =>
   Effect.gen(function* () {
     const base = makeProjection();
     const acpDriver = ProviderDriverKind.make("acpRegistry");
     const acpInstanceId = ProviderInstanceId.make("local-acp");
     const nativeSessionId = "ses_imported_from_cli";
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
-    const importedId = idAllocator.derive.providerThread({
+    // The ACP adapter derives this same id for sessions T3 creates.
+    const id = idAllocator.derive.providerThread({
       driver: acpDriver,
       providerInstanceId: acpInstanceId,
       nativeThreadId: nativeSessionId,
     });
-    for (const id of [
-      importedId,
-      IdAllocator.deriveReimportedProviderThread(importedId, threadId),
-    ]) {
-      const plan = yield* planThreadDeletion({
+    const plans = yield* Effect.forEach(["v1_import", undefined] as const, (historyOrigin) =>
+      planThreadDeletion({
         command,
         projection: {
           ...base,
-          thread: { ...base.thread, providerInstanceId: acpInstanceId },
+          thread: {
+            ...base.thread,
+            providerInstanceId: acpInstanceId,
+            ...(historyOrigin === undefined ? {} : { historyOrigin }),
+          },
           providerThreads: [
             {
               id,
@@ -419,7 +421,11 @@ it.effect("keeps a native session the thread imported", () =>
               providerSessionId: null,
               appThreadId: threadId,
               ownerNodeId: null,
-              nativeThreadRef: { driver: acpDriver, nativeId: nativeSessionId, strength: "strong" },
+              nativeThreadRef: {
+                driver: acpDriver,
+                nativeId: nativeSessionId,
+                strength: "strong",
+              },
               nativeConversationHeadRef: null,
               status: "not_loaded",
               firstRunOrdinal: null,
@@ -434,10 +440,11 @@ it.effect("keeps a native session the thread imported", () =>
         attachmentIds: [],
         now: deletedAt,
         idAllocator,
-      });
-      assert.isFalse(
-        plan.effects.some((effect) => effect.request.type === "provider-native-sessions.delete"),
-      );
-    }
+      }),
+    );
+    const plansDelete = plans.map((plan) =>
+      plan.effects.some((effect) => effect.request.type === "provider-native-sessions.delete"),
+    );
+    assert.deepEqual(plansDelete, [false, true]);
   }).pipe(Effect.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)))),
 );
