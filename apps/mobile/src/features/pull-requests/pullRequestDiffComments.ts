@@ -57,21 +57,19 @@ export function annotatePullRequestDiff(
   const anchors = new Map<string, NativeReviewDiffRow[]>();
   const firstByPath = new Map<string, NativeReviewDiffRow>();
   const lines = new Map<string, NativeReviewDiffRow>();
+  const commentedPaths = new Set([...threads, ...drafts].map((comment) => comment.path));
   const paths = new Map(data.files.map((file) => [file.id, file.path]));
-  for (const original of data.rows) {
-    const row = {
-      ...original,
-      filePath: original.filePath ?? (original.fileId ? paths.get(original.fileId) : undefined),
-    };
-    if (row.kind === "file" && row.filePath) firstByPath.set(row.filePath, row);
-    if (row.kind !== "line" || !row.filePath) continue;
-    if (row.oldLineNumber)
-      lines.set(JSON.stringify([row.filePath, "left", row.oldLineNumber]), row);
-    if (row.newLineNumber)
-      lines.set(JSON.stringify([row.filePath, "right", row.newLineNumber]), row);
+  for (const row of data.rows) {
+    const filePath = row.filePath ?? (row.fileId ? paths.get(row.fileId) : undefined);
+    if (!filePath || !commentedPaths.has(filePath)) continue;
+    if (row.kind === "file") firstByPath.set(filePath, row);
+    if (row.kind !== "line") continue;
+    if (row.oldLineNumber) lines.set(JSON.stringify([filePath, "left", row.oldLineNumber]), row);
+    if (row.newLineNumber) lines.set(JSON.stringify([filePath, "right", row.newLineNumber]), row);
   }
   const attach = (
     anchor: NativeReviewDiffRow | undefined,
+    filePath: string,
     id: string,
     body: string,
     label: string,
@@ -82,7 +80,7 @@ export function annotatePullRequestDiff(
       kind: "comment",
       id,
       fileId: anchor.fileId,
-      filePath: anchor.filePath,
+      filePath,
       commentText: body,
       commentRangeLabel: label,
     });
@@ -97,6 +95,7 @@ export function annotatePullRequestDiff(
     const first = thread.comments[0];
     attach(
       anchor,
+      thread.path,
       `discussion:${thread.id}`,
       `${first?.author?.login ?? resolve(msg("Discussion"))}${
         thread.isResolved ? ` · ${resolve(msg({ context: "review thread state" })`Resolved`)}` : ""
@@ -123,6 +122,7 @@ export function annotatePullRequestDiff(
     const line = reviewLine(draft.position);
     attach(
       lines.get(JSON.stringify([draft.path, side, line])),
+      draft.path,
       `draft:${draft.id}`,
       `${resolve(msg("Pending review · Tap to edit"))}\n${draft.body}`,
       String(line),

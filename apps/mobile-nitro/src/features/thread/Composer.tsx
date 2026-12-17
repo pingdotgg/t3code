@@ -32,7 +32,6 @@ import {
   type OrchestrationMessageContext,
   type OrchestrationV2PromptSuggestion,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
-  type RunId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import {
@@ -118,9 +117,11 @@ import {
   queuedEditDraftKey,
   readComposerDraft,
   restoreComposerDraft,
+  sentOverSuggestionAtom,
   setComposerDraftText,
   setFreshSessionPending,
   setKeepFullHistory,
+  setSentOverSuggestion,
   useComposerDraftsReady,
 } from "../../state/composerDrafts.ts";
 import { environmentPresentations } from "../../state/environments.ts";
@@ -134,6 +135,7 @@ import {
   armLiveActivityForThread,
   composerDraftKey,
   endQueuedRunEdit,
+  isCurrentQueuedRunEdit,
   removeQueuedRunEditAttachment,
   saveQueuedRunEdit,
   type ThreadRunControls,
@@ -645,9 +647,6 @@ export const Composer = memo(function Composer(props: {
   // The handed-off text stays visible; this keeps it from being sent again or edited into the
   // stored draft, which the opened thread's composer reads.
   const [handingOff, setHandingOff] = useState(false);
-  // The run whose suggestion showed when a message went out. The thread looks idle until its new
-  // run arrives, so that run's suggestion stays hidden unless the send fails.
-  const [sentOverSuggestionRunId, setSentOverSuggestionRunId] = useState<RunId | null>(null);
   const { followUpBehavior, composerEnterBehavior, rawAudioEnabled, dictationEnabled } =
     useAtomValue(preferencesAtom);
   // The draft's fitted text height, whether it has its own row above the controls (apps/mobile's
@@ -790,6 +789,7 @@ export const Composer = memo(function Composer(props: {
   }, [draftKey]);
   const environmentId = props.threadRef.environmentId;
   const freshSession = useAtomValue(freshSessionAtom(composerKey));
+  const sentOverSuggestionRunId = useAtomValue(sentOverSuggestionAtom(composerKey));
   const connected = useAtomValue(
     environmentPresentations.presentationAtom(environmentId),
     (presentation) => presentation?.connection.phase === "connected",
@@ -1049,7 +1049,8 @@ export const Composer = memo(function Composer(props: {
     if (!canSend || !attachmentsCurrent()) return;
     setError(null);
     const sending = attachments;
-    const text = trimMessageText(draftRef.current);
+    const typed = draftRef.current;
+    const text = trimMessageText(typed);
     const records = composerDraftContext(draftKey, text);
     const approvals = props.run?.approvals ?? [];
     // A redirect's text answers its approval, so a command there is that text.
@@ -1115,6 +1116,8 @@ export const Composer = memo(function Composer(props: {
       setUploading(true);
       const uploaded = await uploadAttachmentsForSend(environmentId, sending);
       setUploading(false);
+      // The queue can switch edits or reopen the same message while its attachment uploads.
+      if (queuedEdit !== null && !isCurrentQueuedRunEdit(props.threadRef, queuedEdit)) return;
       if (uploaded._tag === "Failed") {
         setError(uploaded.message);
         return;
@@ -1162,7 +1165,8 @@ export const Composer = memo(function Composer(props: {
       settle(failure);
       return;
     }
-    clearDraft();
+    // A composer reopened during the upload, or text shared to this thread, may have saved a newer draft.
+    if (readComposerDraft(draftKey).text === typed) clearDraft();
     editor.current?.blur();
     if (sideChat) {
       const started = await startSideChat({
@@ -1212,7 +1216,7 @@ export const Composer = memo(function Composer(props: {
       approvals.length === 0 &&
       followUp === undefined &&
       compaction.compactsOnSend(reviewComments.text);
-    setSentOverSuggestionRunId(props.run?.promptSuggestion?.runId ?? null);
+    setSentOverSuggestion(composerKey, props.run?.promptSuggestion?.runId ?? null);
     const result = await sendMessage({
       ...props.threadRef,
       text: reviewComments.text,
@@ -1232,7 +1236,7 @@ export const Composer = memo(function Composer(props: {
           : null;
     if (failure !== null) {
       reviewComments.restore();
-      setSentOverSuggestionRunId(null);
+      setSentOverSuggestion(composerKey, null);
     } else {
       if (freshContext) setFreshSessionPending(composerKey, false);
       setKeepFullHistory(composerKey, false);
@@ -1383,9 +1387,10 @@ export const Composer = memo(function Composer(props: {
         const range = liveRange();
         if (!range) return null;
         const updated = serializeAssistantCitation(withAssistantCitationComment(citation, comment));
+        const hasTrailingSpace = range.current[range.end] === " ";
         const next = range.current.slice(0, range.start) + updated + range.current.slice(range.end);
         return assistantCitationDraftWithinLimit(next)
-          ? { next, caret: range.start + updated.length }
+          ? { next, caret: range.start + updated.length + (hasTrailingSpace ? 1 : 0) }
           : null;
       };
       openAssistantCitationSheet({
@@ -1693,7 +1698,12 @@ export const Composer = memo(function Composer(props: {
               queued={keptAttachments}
               enabled={editable}
               onRemove={(id) => removeDraftAttachment(draftKey, environmentId, id)}
-              onRemoveQueued={(id) => removeQueuedRunEditAttachment(props.threadRef, id)}
+              onRemoveQueued={(id) => {
+                removeQueuedRunEditAttachment(props.threadRef, id);
+                // The native editor holds its own text, so it takes the draft without that chip.
+                const text = readComposerDraft(draftKey).text;
+                if (text !== draftRef.current) replaceDraft(text);
+              }}
               onPreview={(id) => {
                 if (editable) previewDraftAttachments(attachments, id);
               }}
