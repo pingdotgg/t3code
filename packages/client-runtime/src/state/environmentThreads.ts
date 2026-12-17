@@ -317,6 +317,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const cache = yield* Persistence.EnvironmentCacheStore;
   const snapshotLoader = yield* ThreadSnapshotLoader.ThreadSnapshotLoader;
   const historyGap = yield* ClientCapabilities.TimelineHistoryGaps;
+  const contextCategories = yield* ClientCapabilities.ContextCategories;
   const historyController = yield* Effect.serviceOption(
     ThreadHistoryController.ThreadHistoryController,
   );
@@ -1828,6 +1829,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                   }
                 : {}),
               acceptDedupedBodies: true as const,
+              ...(contextCategories ? { acceptContextCategories: true as const } : {}),
               ...(acceptTextDeltas ? { acceptTextDeltas: true as const } : {}),
               acceptCompactItemBodies: true as const,
             };

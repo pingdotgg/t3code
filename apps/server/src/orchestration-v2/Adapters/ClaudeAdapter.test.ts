@@ -5922,15 +5922,18 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("forwards context categories from getContextUsage", () =>
+  it.effect("forwards context categories from getContextUsage, fresh at each turn end", () =>
     Effect.gen(function* () {
-      const categories = [
-        { id: "messages", name: "Messages", tokens: 137_200, kind: "used" },
-        { id: "skills", name: "Skills", tokens: 9_900, kind: "used" },
-        { id: "free_space", name: "Free space", tokens: 162_500, kind: "free" },
-      ] as const;
+      let tokens = 1_000;
       const h = yield* makeClaudeHarness({
-        query: { contextCategories: Effect.succeed(categories) },
+        query: {
+          contextCategories: Effect.sync(() => {
+            return [
+              { id: "messages", name: "Messages", tokens, kind: "used" as const },
+              { id: "free_space", name: "Free space", tokens: 162_500, kind: "free" as const },
+            ];
+          }),
+        },
       });
       const usage = {
         input_tokens: 1_000,
@@ -5939,23 +5942,58 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
         cache_read_input_tokens: 0,
       };
       yield* h.startTurn("First.");
+      yield* h.claude.emit(F.assistantText("One.", { messageId: "msg_one", usage }));
+      tokens = 2_000;
+      yield* h.claude.emit(F.result({ result: "One." }));
+      yield* h.awaitTerminal(1);
+      const terminal = h.harness
+        .eventsOf("provider_turn.updated")
+        .filter((e) => e.providerTurn.status === "completed")
+        .at(-1);
+      assert.deepEqual(terminal?.providerTurn.tokenUsage?.categories, [
+        { id: "messages", name: "Messages", tokens: 2_000, kind: "used" },
+        { id: "free_space", name: "Free space", tokens: 162_500, kind: "free" },
+      ]);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("omits categories when the runner cannot report them", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("First.");
       yield* h.claude.emitAll([
-        F.assistantText("One.", { messageId: "msg_one", usage }),
+        F.assistantText("One.", {
+          messageId: "msg_one",
+          usage: {
+            input_tokens: 1_000,
+            output_tokens: 75,
+            cache_creation_input_tokens: 0,
+            cache_read_input_tokens: 0,
+          },
+        }),
         F.result({ result: "One." }),
       ]);
       yield* h.awaitTerminal(1);
-      yield* h.startTurn("Second.");
-      yield* h.claude.emitAll([
-        F.assistantText("Two.", { messageId: "msg_two", usage }),
-        F.result({ result: "Two." }),
-      ]);
-      yield* h.awaitTerminal(2);
-      const tokenUsages = h.harness
+      const usages = h.harness
         .eventsOf("provider_turn.updated")
         .flatMap((e) => (e.providerTurn.tokenUsage ? [e.providerTurn.tokenUsage] : []));
-      assert.deepEqual(tokenUsages.at(-1)?.categories, categories);
+      assert.isAbove(usages.length, 0);
+      assert.isTrue(usages.every((u) => u.categories === undefined));
     }).pipe(Effect.provide(layerAdapterTest)),
   );
+
+  it("drops category rows without an id or with an unknown kind and clamps tokens", () => {
+    const rows = [
+      { id: "messages", name: "Messages", color: "x", tokens: 1_000.6, kind: "used" },
+      { name: "No id", color: "x", tokens: 5, kind: "used" },
+      { id: "skills", name: "Odd", color: "x", tokens: 5, kind: "mystery" },
+      { id: "free_space", name: "Free", color: "x", tokens: -3, kind: "free" },
+    ] as unknown as Parameters<typeof ClaudeAdapter.claudeContextCategories>[0];
+    assert.deepEqual(ClaudeAdapter.claudeContextCategories(rows), [
+      { id: "messages", name: "Messages", tokens: 1_001, kind: "used" },
+      { id: "free_space", name: "Free", tokens: 0, kind: "free" },
+    ]);
+  });
 
   it.effect(
     "runs native compaction and keeps its context watermark separate from billed usage",

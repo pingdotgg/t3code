@@ -33,6 +33,7 @@ import {
   projectTurnItemForDetail,
   projectDomainEventForWire,
   projectThreadProjectionForWire,
+  stripContextCategoriesFromStreamItem,
 } from "./WireProjection.ts";
 import { threadShellFromProjection } from "./ProjectionStore.ts";
 
@@ -914,5 +915,59 @@ describe("compactItemBodies wire projection", () => {
     const clientItem = restoreSubagentBodies(third.event.payload, clientSettled);
     expect(clientItem.result).toBe(clientSettled.result);
     expect(clientItem.resultOmitted).toBe(true);
+  });
+});
+
+describe("context categories on the wire", () => {
+  const categories = [{ id: "messages", name: "Messages", tokens: 10, kind: "used" as const }];
+  const turn = (id: string, start: string) => ({
+    id,
+    startedAt: DateTime.makeUnsafe(start),
+    tokenUsage: { usedTokens: 1, updatedAt: start, categories },
+  });
+  const projection = {
+    thread: { id: base.threadId },
+    providerTurns: [
+      turn("old", "2026-08-13T00:00:00.000Z"),
+      turn("new", "2026-08-13T00:05:00.000Z"),
+    ],
+    contextHandoffs: [],
+    contextTransfers: [],
+    checkpoints: [],
+    turnItems: [],
+    visibleTurnItems: [],
+  } as unknown as OrchestrationV2ThreadProjection;
+
+  it("sends no categories unless the subscription opted in", () => {
+    const projected = projectThreadProjectionForWire(projection);
+    expect(projected.providerTurns.map((t) => t.tokenUsage?.categories)).toEqual([
+      undefined,
+      undefined,
+    ]);
+    expect(projected.providerTurns[1]?.tokenUsage?.usedTokens).toBe(1);
+  });
+
+  it("keeps categories only on the latest turn when opted in", () => {
+    const projected = projectThreadProjectionForWire(projection, {
+      keepLatestContextCategories: true,
+    });
+    expect(projected.providerTurns.map((t) => t.tokenUsage?.categories)).toEqual([
+      undefined,
+      categories,
+    ]);
+  });
+
+  it("strips categories from a live turn update", () => {
+    const item = {
+      kind: "event",
+      sequence: 1,
+      event: { type: "provider-turn.updated", payload: turn("new", "2026-08-13T00:05:00.000Z") },
+    } as unknown as OrchestrationV2ThreadStreamItem;
+    const stripped = stripContextCategoriesFromStreamItem(item);
+    expect(
+      stripped.kind === "event" &&
+        stripped.event.type === "provider-turn.updated" &&
+        stripped.event.payload.tokenUsage?.categories,
+    ).toBeUndefined();
   });
 });

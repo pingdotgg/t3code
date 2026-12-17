@@ -45,6 +45,7 @@ const layerSnapshotLoader = Layer.mergeAll(
   ThreadHistoryController.layer,
   PullRequestDiffLoader.layer,
   Layer.succeed(ClientCapabilities.TimelineHistoryGaps, true),
+  Layer.succeed(ClientCapabilities.ContextCategories, true),
 );
 
 const layerClientState = ClientState.layer();

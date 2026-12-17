@@ -225,6 +225,7 @@ import {
   omitProjectionCheckpointFilesForWire,
   projectDomainEventForWire,
   projectThreadProjectionForWire,
+  stripContextCategoriesFromStreamItem,
   threadStreamEventItem,
 } from "./orchestration-v2/WireProjection.ts";
 import { dedupeSnapshotBodies } from "@t3tools/shared/orchestrationV2DedupedBodies";
@@ -1517,12 +1518,14 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
       readonly acceptCompactItemBodies?: boolean;
       readonly acceptPrunedOffWindowMessages?: boolean;
       readonly acceptHistoryGap?: boolean;
+      readonly acceptContextCategories?: boolean;
     },
     preloadAdapter?: ProviderRegistry.ProviderRegistry["Service"]["preloadAdapter"],
   ) {
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
     const dedupeBodies = input.acceptDedupedBodies === true;
     const textDeltas = input.acceptTextDeltas === true;
+    const keepContextCategories = input.acceptContextCategories === true;
     const compactItemBodies = input.acceptCompactItemBodies === true;
     const pruneOffWindowMessages =
       input.acceptBoundedSnapshot === true && input.acceptPrunedOffWindowMessages === true;
@@ -1530,9 +1533,12 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
     // Compact after delta encoding: a settling item's final chunk must match its full streamed text.
     const withLiveDedupe = <E, R>(stream: Stream.Stream<OrchestrationV2ThreadStreamItem, E, R>) => {
       const withDeltas = textDeltas ? withLiveTextDeltas(stream) : stream;
-      const compacted = compactItemBodies
+      const compactedBodies = compactItemBodies
         ? Stream.map(withDeltas, compactThreadStreamItemForWire)
         : withDeltas;
+      const compacted = keepContextCategories
+        ? compactedBodies
+        : Stream.map(compactedBodies, stripContextCategoriesFromStreamItem);
       return dedupeBodies
         ? Stream.suspend(() => Stream.map(compacted, makeLiveBodyDeduper()))
         : compacted;
@@ -1649,10 +1655,12 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
             compactIds: input.acceptCompactIds === true,
             compactItemBodies,
             pruneOffWindowMessages,
+            keepLatestContextCategories: keepContextCategories,
           })
         : (() => {
             const projection = projectThreadProjectionForWire(snapshot.projection, {
               compactItemBodies,
+              keepLatestContextCategories: keepContextCategories,
             });
             return {
               kind: "snapshot" as const,

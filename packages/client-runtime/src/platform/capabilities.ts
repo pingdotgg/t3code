@@ -62,6 +62,12 @@ export class TimelineHistoryGaps extends Context.Reference<boolean>(
   { defaultValue: () => false },
 ) {}
 
+/** The client draws the context breakdown, so thread subscriptions may carry `categories` on the latest turn. */
+export class ContextCategories extends Context.Reference<boolean>(
+  "@t3tools/client-runtime/platform/capabilities/ContextCategories",
+  { defaultValue: () => false },
+) {}
+
 export class ClientPresentation extends Context.Service<
   ClientPresentation,
   {

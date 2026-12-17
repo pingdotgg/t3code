@@ -8,6 +8,7 @@ import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2ContextHandoff,
   OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2ProviderTurn,
   OrchestrationV2StoredEvent,
   OrchestrationV2Subagent,
   OrchestrationV2ThreadProjection,
@@ -19,6 +20,7 @@ import {
   dedupeSubagentBodies,
   dedupeTurnItemBodies,
 } from "@t3tools/shared/orchestrationV2DedupedBodies";
+import * as DateTime from "effect/DateTime";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
 import {
   commandIndicatesFailure,
@@ -45,7 +47,10 @@ const TRUNCATION_MARKER_BYTES = Buffer.byteLength(TRUNCATION_MARKER, "utf8");
 
 interface WireProjectionOptions {
   readonly compactItemBodies?: boolean;
+  readonly keepLatestContextCategories?: boolean;
 }
+
+type TokenUsage = NonNullable<OrchestrationV2ProviderTurn["tokenUsage"]>;
 
 function isSettledTurnItemStatus(status: OrchestrationV2TurnItemStatus): boolean {
   return (
@@ -647,6 +652,53 @@ export function projectContextHandoffForWire(
   };
 }
 
+function withoutContextCategories<T extends { readonly tokenUsage?: TokenUsage | undefined }>(
+  turn: T,
+): T {
+  if (turn.tokenUsage?.categories === undefined) return turn;
+  const { categories: _categories, ...tokenUsage } = turn.tokenUsage;
+  return { ...turn, tokenUsage };
+}
+
+/** Context categories ride only on the latest provider turn, and only to clients that ask. */
+function projectProviderTurnsForWire(
+  turns: OrchestrationV2ThreadProjection["providerTurns"],
+  keepLatest: boolean,
+): OrchestrationV2ThreadProjection["providerTurns"] {
+  if (!turns.some((turn) => turn.tokenUsage?.categories !== undefined)) return turns;
+  let latest = -1;
+  if (keepLatest) {
+    let latestStart = Number.NEGATIVE_INFINITY;
+    turns.forEach((turn, index) => {
+      const start =
+        turn.startedAt === null ? Number.NEGATIVE_INFINITY : DateTime.toEpochMillis(turn.startedAt);
+      if (start >= latestStart) {
+        latestStart = start;
+        latest = index;
+      }
+    });
+  }
+  return turns.map((turn, index) => (index === latest ? turn : withoutContextCategories(turn)));
+}
+
+/** For a subscription that did not opt in: live and replayed events carry no categories. */
+export function stripContextCategoriesFromStreamItem(
+  item: OrchestrationV2ThreadStreamItem,
+): OrchestrationV2ThreadStreamItem {
+  if (item.kind !== "event") return item;
+  const { event } = item;
+  if (event.type === "provider-turn.updated") {
+    const payload = withoutContextCategories(event.payload);
+    return payload === event.payload ? item : { ...item, event: { ...event, payload } };
+  }
+  if (event.type === "context-transfer.created" || event.type === "context-transfer.updated") {
+    if (event.payload.sourceTokenUsage?.categories === undefined) return item;
+    const { categories: _categories, ...sourceTokenUsage } = event.payload.sourceTokenUsage;
+    return { ...item, event: { ...event, payload: { ...event.payload, sourceTokenUsage } } };
+  }
+  return item;
+}
+
 export function projectThreadProjectionForWire(
   projection: OrchestrationV2ThreadProjection,
   options?: WireProjectionOptions,
@@ -664,6 +716,19 @@ export function projectThreadProjectionForWire(
     ...projection,
     checkpoints: projection.checkpoints.map(projectRewindCheckpoint),
     contextHandoffs: projection.contextHandoffs.map(projectContextHandoffForWire),
+    providerTurns: projectProviderTurnsForWire(
+      projection.providerTurns,
+      options?.keepLatestContextCategories === true,
+    ),
+    contextTransfers: projection.contextTransfers.some(
+      (transfer) => transfer.sourceTokenUsage?.categories !== undefined,
+    )
+      ? projection.contextTransfers.map((transfer) => {
+          if (transfer.sourceTokenUsage?.categories === undefined) return transfer;
+          const { categories: _categories, ...sourceTokenUsage } = transfer.sourceTokenUsage;
+          return { ...transfer, sourceTokenUsage };
+        })
+      : projection.contextTransfers,
     ...(options?.compactItemBodies === true
       ? { subagents: projection.subagents.map(compactSubagentRecordForWire) }
       : {}),

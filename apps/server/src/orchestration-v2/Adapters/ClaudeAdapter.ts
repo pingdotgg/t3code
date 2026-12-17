@@ -974,6 +974,24 @@ function queryRunnerError(cause: unknown, method: string): ClaudeAgentSdkQueryRu
     : new ClaudeAgentSdkQueryRunnerError({ cause, method });
 }
 
+// The summary answers from the last response and local estimates, without API calls.
+const readContextUsageSummary = (queryRuntime: ClaudeQuery) =>
+  Effect.tryPromise({
+    try: () => queryRuntime.getContextUsage({ detail: "summary" }),
+    catch: (cause) => queryRunnerError(cause, "getContextUsage"),
+  });
+
+// A newer CLI may add ids or kinds this wire doesn't know; those rows are skipped.
+export function claudeContextCategories(
+  categories: Awaited<ReturnType<ClaudeQuery["getContextUsage"]>>["categories"],
+) {
+  return categories.flatMap(({ id, name, tokens, kind }) =>
+    id !== undefined && ["used", "free", "buffer", "deferred"].includes(kind)
+      ? [{ id, name, tokens: Math.max(0, Math.round(tokens)), kind }]
+      : [],
+  );
+}
+
 const CLAUDE_PROCESS_EXIT_ERROR_CLASSES: ReadonlySet<unknown> = new Set([
   "process_killed_by_signal",
   "process_exited_nonzero",
@@ -2296,26 +2314,13 @@ export const makeClaudeQueryRunner = (
           ),
         ),
         // The summary answers from the last response and local estimates, without API calls.
-        autoCompactThreshold: Effect.tryPromise({
-          try: () => queryRuntime.getContextUsage({ detail: "summary" }),
-          catch: (cause) => queryRunnerError(cause, "getContextUsage"),
-        }).pipe(
+        autoCompactThreshold: readContextUsageSummary(queryRuntime).pipe(
           Effect.map((usage) =>
             usage.isAutoCompactEnabled ? usage.autoCompactThreshold : undefined,
           ),
         ),
-        contextCategories: Effect.tryPromise({
-          try: () => queryRuntime.getContextUsage({ detail: "summary" }),
-          catch: (cause) => queryRunnerError(cause, "getContextUsage"),
-        }).pipe(
-          // A newer CLI may add ids or kinds this wire doesn't know; those rows are skipped.
-          Effect.map(({ categories }) =>
-            categories.flatMap(({ id, name, tokens, kind }) =>
-              id !== undefined && ["used", "free", "buffer", "deferred"].includes(kind)
-                ? [{ id, name, tokens, kind }]
-                : [],
-            ),
-          ),
+        contextCategories: readContextUsageSummary(queryRuntime).pipe(
+          Effect.map(({ categories }) => claudeContextCategories(categories)),
         ),
         listPermissionRules: Effect.tryPromise({
           try: () => sendClaudeControlRequest(queryRuntime, { subtype: "list_permission_rules" }),
@@ -7615,19 +7620,30 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           });
         });
 
-        const refreshContextCategories = Effect.fnUntraced(function* (nativeThreadId: string) {
+        const refreshContextCategories = Effect.fnUntraced(function* (
+          nativeThreadId: string,
+          onlyIfMissing = false,
+        ) {
           const live = yield* Ref.get(queryContext);
           if (live?.nativeThreadId !== nativeThreadId || live.query.contextCategories === undefined)
             return;
+          // A slow or failed read keeps the previous value and must not hold up the turn.
           yield* live.query.contextCategories.pipe(
-            Effect.timeout("5 seconds"),
+            Effect.timeout("2 seconds"),
             Effect.tap((categories) =>
-              Effect.sync(() => contextCategories.set(nativeThreadId, categories)),
+              Effect.sync(() => {
+                if (!onlyIfMissing || !contextCategories.has(nativeThreadId)) {
+                  contextCategories.set(nativeThreadId, categories);
+                }
+              }),
             ),
             Effect.ignore,
-            Effect.forkIn(sessionScope),
           );
         });
+        const lastTokenUsage = new WeakMap<
+          ActiveClaudeTurnContext,
+          OrchestrationV2ProviderTurnTokenUsage
+        >();
 
         // Usage without input is a placeholder, not a context measurement.
         const emitContextUsage = Effect.fnUntraced(function* (
@@ -7712,8 +7728,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const categories = contextCategories.get(context.nativeThreadId);
           if (categories === undefined && !contextCategoryReads.has(context)) {
             contextCategoryReads.add(context);
-            yield* refreshContextCategories(context.nativeThreadId);
+            yield* refreshContextCategories(context.nativeThreadId, true).pipe(
+              Effect.forkIn(sessionScope),
+            );
           }
+          lastTokenUsage.set(context, tokenUsage);
           yield* emitProviderEvent({
             type: "provider_turn.updated",
             driver: CLAUDE_PROVIDER,
@@ -11374,6 +11393,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
 
           yield* refreshContextCategories(input.context.nativeThreadId);
+          const finalCategories = contextCategories.get(input.context.nativeThreadId);
+          const finalUsage = lastTokenUsage.get(input.context);
           const threadDisposition = input.threadDisposition ?? "reusable";
           const promptDropped = input.status !== "completed" && input.promptDropped === true;
           const terminalEvent: ProviderAdapter.ProviderAdapterEvent =
@@ -11423,6 +11444,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     completedAt: input.completedAt,
                   }),
                   ...(promptDropped ? { promptDropped: true as const } : {}),
+                  ...(finalUsage === undefined || finalCategories === undefined
+                    ? {}
+                    : { tokenUsage: { ...finalUsage, categories: finalCategories } }),
                   turnTokenUsage: normalizeClaudeTurnTokenUsage(
                     input.result,
                     input.context.subagentsByTaskId.size > 0 ||
