@@ -192,6 +192,7 @@ interface XmlNode {
   epubTable?: boolean;
   mathmlFirstChildSeen?: boolean;
   mathmlTablePart?: "mtable" | "mtr" | "mtd";
+  quotedMathmlCell?: boolean;
   epubBlock?: boolean;
   epubScript?: "superscript" | "subscript" | undefined;
   odfInlineParagraphs?: boolean;
@@ -396,14 +397,52 @@ function formatOfficeMathScript(node: XmlNode) {
   else if (sup) node.children.push("^", ...groupOfficeMathOperand(sup));
 }
 
+const EMPTY_MATHML_CELL = "[empty]";
+
+// A nested table has its own separators. Only the surrounding text can require outer quotes.
+function needsMathmlCellQuotes(cell: XmlNode, reserved: RegExp): boolean {
+  let marker: string | undefined = EMPTY_MATHML_CELL;
+  const visit = (part: XmlNode | string): boolean => {
+    if (typeof part !== "string") {
+      if (HIDDEN.has(part.name)) return false;
+      if (part.mathmlTablePart === "mtable") {
+        marker = undefined;
+        return false;
+      }
+      return part.imageDescription !== undefined
+        ? visit(part.imageDescription)
+        : part.children.some(visit);
+    }
+    // The literal "[empty]" can span several tokens. Match it without joining the cell.
+    if (marker !== undefined) {
+      const token = part.trim();
+      marker = marker.startsWith(token) ? marker.slice(token.length) : undefined;
+    }
+    return reserved.test(part);
+  };
+  return visit(cell) || marker === "";
+}
+
+// Escape the rendered parts so an outer quoted cell also doubles a nested cell's quotes.
+function* quoteMathmlCell(parts: Iterable<TextPart>): Generator<TextPart, void> {
+  const escape = (value: string) => value.slice(0, MAX_OUTPUT).replaceAll(/"+/g, "$&$&");
+  yield '"';
+  for (const part of parts) {
+    if (typeof part === "string") yield escape(part);
+    else if (typeof part === "object" && "imageDescription" in part)
+      yield { imageDescription: escape(part.imageDescription) };
+    else yield part;
+  }
+  yield '"';
+}
+
 // MathML tables also align equations and cases. Keep their original fences and stay inline.
 function formatMathmlTable(node: XmlNode, ancestors: readonly XmlNode[]) {
   const isText = (child: XmlNode | string) => typeof child === "string" && child.trim() !== "";
   if (!node.hasText || node.children.some(isText)) return;
   // XHTML cells collapse whitespace and reserve tabs for the outer table's columns.
-  const separator = ancestors.some((parent) => parent.name === "td" || parent.name === "th")
-    ? ", "
-    : "\t";
+  const inCell = ancestors.some((parent) => parent.name === "td" || parent.name === "th");
+  const separator = inCell ? ", " : "\t";
   const parts: XmlNode["children"] = [];
   for (const [i, row] of children(node).entries()) {
     if (row.mathmlTablePart !== "mtr" || row.children.some(isText)) return;
@@ -412,9 +451,13 @@ function formatMathmlTable(node: XmlNode, ancestors: readonly XmlNode[]) {
       if (cell.mathmlTablePart !== "mtd") return;
       if (j) parts.push(separator);
       // A trailing tab alone would be trimmed at the end of the document.
-      parts.push(cell.hasText ? cell : "[empty]");
+      parts.push(cell.hasText ? cell : EMPTY_MATHML_CELL);
     }
   }
+  const reserved = inCell ? /[,;"]/ : /[\t;"]/;
+  for (const part of parts)
+    if (typeof part !== "string" && needsMathmlCellQuotes(part, reserved))
+      part.quotedMathmlCell = true;
   const nested = ancestors.some((ancestor) => ancestor.mathmlTablePart === "mtd");
   node.mathExpression = true;
   node.children = nested ? ["(", ...parts, ")"] : parts;
@@ -1458,6 +1501,7 @@ function* text(node: XmlNode): Generator<TextPart, void> {
   } else
     for (const child of node.children) {
       if (typeof child === "string") yield child;
+      else if (child.quotedMathmlCell) yield* quoteMathmlCell(text(child));
       else yield* text(child);
     }
   if (node.mathExpression) yield MATH_EXPRESSION_BOUNDARY;
