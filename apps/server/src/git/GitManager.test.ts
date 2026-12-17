@@ -1,3 +1,4 @@
+import * as CiMonitor from "../ci/CiMonitor.ts";
 import {
   type PullRequestActionInput,
   type PullRequestDetail,
@@ -86,12 +87,10 @@ import type {
   SourceControlRefSelector,
   SourceControlProviderContext,
 } from "@t3tools/source-control-core/server/SourceControlProvider";
-import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
-import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { pullRequestServiceTestLayer } from "../../testkit/PullRequestFixtures.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
@@ -2604,7 +2603,10 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           started: yield* Deferred.make<void>(),
           release: yield* Deferred.make<void>(),
         };
-        providerScenario.prListGate = gate;
+        providerScenario.prListGate = () =>
+          Deferred.succeed(gate.started, undefined).pipe(
+            Effect.andThen(Deferred.await(gate.release)),
+          );
         const fs = yield* FileSystem.FileSystem;
         yield* fs.writeFileString(NodePath.join(repoDir, "README.md"), "changed before refresh\n");
         const completed = yield* Deferred.make<void>();
@@ -5640,6 +5642,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         const { manager } = yield* makeManager({ gitSpawnGate: gate });
         const workflow = yield* GitWorkflowService.make.pipe(
           Effect.provideService(GitManager.GitManager, manager),
+          Effect.provide(Layer.mock(PullRequestService.PullRequestService)({})),
           Effect.provide(VcsDriverRegistry.layer.pipe(Layer.provide(VcsProjectConfig.layer))),
         );
 

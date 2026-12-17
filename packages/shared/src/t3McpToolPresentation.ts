@@ -6,6 +6,15 @@ export interface T3McpToolPresentation {
 }
 
 export type T3McpToolSummaryAction =
+  | "event-wait"
+  | "event-signal"
+  | "event-cancel"
+  | "git-action"
+  | "git-status"
+  | "git-pull"
+  | "git-rewrite"
+  | "git-stack"
+  | "git-regenerate"
   | "capabilities"
   | "delegate"
   | "task-status"
@@ -137,6 +146,22 @@ const PULL_REQUEST_SEARCH = tool(
 );
 
 const T3_MCP_TOOL_DEFINITIONS = {
+  t3_event_wait: tool(["Register", "Registering", "Registered", "an event wait"], "event-wait"),
+  t3_event_signal: tool(["Signal", "Signaling", "Signaled", "an event"], "event-signal"),
+  t3_event_cancel: tool(["Cancel", "Canceling", "Canceled", "an event wait"], "event-cancel"),
+  t3_git_action: tool(["Run", "Running", "Ran", "a Git action"], "git-action"),
+  t3_git_status: tool(["Read", "Reading", "Read", "Git status"], "git-status"),
+  t3_git_pull: tool(["Pull", "Pulling", "Pulled", "Git changes"], "git-pull"),
+  t3_git_rewrite_commits: tool(["Rewrite", "Rewriting", "Rewrote", "commits"], "git-rewrite"),
+  t3_git_stack: tool(["Manage", "Managing", "Managed", "a branch stack"], "git-stack"),
+  t3_git_regenerate_change_request: tool(
+    ["Regenerate", "Regenerating", "Regenerated", "a change request description"],
+    "git-regenerate",
+  ),
+  t3_worktree_handoff_existing: tool(
+    ["Hand off", "Handing off", "Handed off", "thread to an existing worktree"],
+    "worktree-handoff",
+  ),
   link_pull_request: tool(
     ["Link", "Linking", "Linked", "a pull request"],
     "link-pr",

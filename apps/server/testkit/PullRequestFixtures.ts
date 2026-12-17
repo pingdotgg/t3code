@@ -87,6 +87,12 @@ export function gitManagerTestLayer(
   overrides: Partial<GitManager.GitManager["Service"]> = {},
 ): Layer.Layer<GitManager.GitManager> {
   return Layer.succeed(GitManager.GitManager, {
+    createFeatureBranch: unused("GitManager.createFeatureBranch"),
+    runCommitWorkflow: unused("GitManager.runCommitWorkflow"),
+    withActionProgress: (_cwd, _label, action) => action(() => Effect.void),
+    subscribeWorkflowProgress: () => Stream.empty,
+    stackStatus: unused("GitManager.stackStatus"),
+    manageStack: unused("GitManager.manageStack"),
     createWorktree: unused("GitManager.createWorktree"),
     updateWorktreeSubmodules: () => Effect.void,
     status: unused("GitManager.status"),
@@ -120,6 +126,7 @@ export function pullRequestServiceTestLayer(
     routingIdentity: unused("PullRequestService.routingIdentity"),
     withRoutingCredential: (_input, operation) => operation,
     summary: unused("PullRequestService.summary"),
+    job: unused("PullRequestService.job"),
     batchesReads: () => Effect.succeed(true),
     mergeLandsStack: () => Effect.succeed(false),
     stack: () => Effect.succeed(null),

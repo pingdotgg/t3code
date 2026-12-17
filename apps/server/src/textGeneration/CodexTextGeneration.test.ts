@@ -57,6 +57,9 @@ it.live("keeps echoed prompts and CLI output out of generation failure messages"
 
 interface FakeCodexInput {
   output: string;
+  exitCode?: number;
+  stderr?: string;
+  stdinMustContain?: string;
   lifecyclePort?: number;
   requireArg?: string;
   forbidArg?: string;
@@ -70,6 +73,9 @@ interface FakeCodexInput {
 
 function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
   const check = JSON.stringify({
+    exitCode: input.exitCode ?? 0,
+    stderr: input.stderr ?? "",
+    stdinMustContain: input.stdinMustContain ?? null,
     requireArg: input.requireArg ?? null,
     forbidArg: input.forbidArg ?? null,
     mcpServers: input.mcpServers ?? [],
@@ -123,7 +129,10 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
         "    outputPath = args[index] ?? null;",
         "  }",
         "}",
-        "for await (const _ of process.stdin) {}",
+        "let stdin = ''; for await (const chunk of process.stdin) stdin += chunk;",
+        "if (check.stdinMustContain && !stdin.includes(check.stdinMustContain)) process.exit(2);",
+        "if (check.stderr) process.stderr.write(check.stderr);",
+        "if (check.exitCode) process.exit(check.exitCode);",
         "function fail(message, code) {",
         '  process.stderr.write(message + "\\n");',
         "  process.exit(code);",

@@ -16,7 +16,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
-import { v2PullRequestThread } from "../orchestration-v2/testkit/pullRequestFixtures.ts";
+import { v2PullRequestThread } from "../../testkit/PullRequestFixtures.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as CommitWorkflow from "./CommitWorkflowService.ts";
 import * as GitManager from "./GitManager.ts";
@@ -124,6 +124,7 @@ function harness(
                     defaultModelSelection: null,
                     defaultThreadEnvMode: null,
                     autoPull: false,
+                    trackedFolders: [],
                     faviconPath: null,
                     projectIcon: null,
                     pinnedAt: null,

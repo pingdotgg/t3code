@@ -290,7 +290,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
   it.effect("backfills local stack reviews without forge-native stack information", () =>
     Effect.gen(function* () {
       const thread = {
-        ...threadShell("local-stack"),
+        ...makeThread("local-stack"),
         branch: "upper",
         pullRequests: [
           {

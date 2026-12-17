@@ -1,3 +1,4 @@
+import * as Stream from "effect/Stream";
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderSessionId, type ResourceMonitorProcessSample } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -188,6 +189,8 @@ describe("CodexStallDiagnostics", () => {
           }),
           Effect.provideService(HostResources.HostResources, {
             read: condition === "failed" ? Effect.die(secret) : Effect.never,
+            pressure: Stream.empty,
+            readPressure: Effect.never,
           }),
         );
         const reading = yield* diagnostics.snapshot.pipe(Effect.forkScoped);

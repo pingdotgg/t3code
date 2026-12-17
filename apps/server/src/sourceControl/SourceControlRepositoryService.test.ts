@@ -74,6 +74,7 @@ function layer(input: {
         SourceControlProviderRegistry.SourceControlProviderRegistry,
         SourceControlProviderRegistry.SourceControlProviderRegistry.of({
           resolveLink: () => Effect.undefined,
+          isAvailable: () => Effect.succeed(true),
           get: () => Effect.succeed(provider),
           resolveHandle: () => Effect.succeed({ provider, context: null }),
           resolve: () => Effect.succeed(provider),

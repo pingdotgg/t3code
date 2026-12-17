@@ -172,7 +172,7 @@ function needsPinnedRelayClient(executable: RelayClient.RelayClientStatus): bool
   );
 }
 
-function classifyRelayClientOutput(
+export function classifyRelayClientOutput(
   line: string,
 ): "connected" | "unregistered" | "warning" | "debug" {
   if (/\bRegistered tunnel connection\b/iu.test(line)) {

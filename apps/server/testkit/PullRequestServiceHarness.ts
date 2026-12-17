@@ -239,6 +239,7 @@ export function makePullRequestServiceHarness(
     const layerDeps = Layer.mergeAll(
       layerDatabase,
       layerProjectStore,
+      ProjectionStore.layer.pipe(Layer.provide(layerDatabase)),
       layerProjectEnrichment,
       layerObservedProjectService,
       layerServerSettings,

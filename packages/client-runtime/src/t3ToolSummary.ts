@@ -164,6 +164,42 @@ export function summarizeT3ToolCalls(
   });
   let label: string;
   switch (action) {
+    case "event-wait":
+      label = done
+        ? resolve(msg("Registered an event wait"))
+        : resolve(msg("Tried to register an event wait"));
+      break;
+    case "event-signal":
+      label = done ? resolve(msg("Signaled an event")) : resolve(msg("Tried to signal an event"));
+      break;
+    case "event-cancel":
+      label = done
+        ? resolve(msg("Canceled an event wait"))
+        : resolve(msg("Tried to cancel an event wait"));
+      break;
+    case "git-action":
+      label = done ? resolve(msg("Ran a Git action")) : resolve(msg("Tried to run a Git action"));
+      break;
+    case "git-status":
+      label = done ? resolve(msg("Read Git status")) : resolve(msg("Tried to read Git status"));
+      break;
+    case "git-pull":
+      label = done ? resolve(msg("Pulled Git changes")) : resolve(msg("Tried to pull Git changes"));
+      break;
+    case "git-rewrite":
+      label = done ? resolve(msg("Rewrote commits")) : resolve(msg("Tried to rewrite commits"));
+      break;
+    case "git-stack":
+      label = done
+        ? resolve(msg("Managed a branch stack"))
+        : resolve(msg("Tried to manage a branch stack"));
+      break;
+    case "git-regenerate":
+      label = done
+        ? resolve(msg("Regenerated a change request description"))
+        : resolve(msg("Tried to regenerate a change request description"));
+      break;
+
     case "delegate": {
       const count = countEntities(entityIds("taskId"));
       label = done

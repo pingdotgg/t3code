@@ -1,3 +1,4 @@
+import * as VcsProjectConfig from "./VcsProjectConfig.ts";
 import { assert, it, describe } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";

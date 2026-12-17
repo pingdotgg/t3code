@@ -1,3 +1,4 @@
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { McpSchema, McpServer } from "effect/ai";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import { McpInvocationContext } from "./McpInvocationContext.ts";
@@ -163,6 +164,9 @@ const harness = Effect.fn("test.sourceControlHarness")(function* (
           dispatch: link,
         }),
         Layer.mock(ProjectStore.ProjectStoreV2)({}),
+        Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
+          resolve: () => Effect.succeed(null),
+        }),
         Layer.mock(PullRequests.PullRequestService)({ refreshAfterTurn: refreshReviews }),
         Layer.mock(VcsStatus.VcsStatusBroadcaster)({ refreshStatus: refresh }),
       ),

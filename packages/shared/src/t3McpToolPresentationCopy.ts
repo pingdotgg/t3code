@@ -5,6 +5,16 @@ import { resolveT3McpToolDefinition, type T3McpToolPresentation } from "./t3McpT
 
 // Same English as each tool's displayName; a name missing here shows as authored.
 const DISPLAY_NAMES: ReadonlyMap<string, string> = new Map([
+  ["Register an event wait", msg("Register an event wait")],
+  ["Signal an event", msg("Signal an event")],
+  ["Cancel an event wait", msg("Cancel an event wait")],
+  ["Run a Git action", msg("Run a Git action")],
+  ["Read Git status", msg("Read Git status")],
+  ["Pull Git changes", msg("Pull Git changes")],
+  ["Rewrite commits", msg("Rewrite commits")],
+  ["Manage a branch stack", msg("Manage a branch stack")],
+  ["Regenerate a change request description", msg("Regenerate a change request description")],
+  ["Hand off thread to an existing worktree", msg("Hand off thread to an existing worktree")],
   ["Link a pull request", msg("Link a pull request")],
   ["Link pull requests", msg("Link pull requests")],
   ["Unlink a pull request", msg("Unlink a pull request")],

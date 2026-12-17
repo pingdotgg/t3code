@@ -1,3 +1,6 @@
+import * as FileSystem from "effect/FileSystem";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as Context from "effect/Context";
 import { describe, expect, it, vi } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -84,6 +87,7 @@ interface ThreadFixture {
 }
 
 interface HarnessOptions {
+  readonly capabilities?: McpInvocationContext.McpInvocationScope["capabilities"];
   readonly workspaceRoot?: string;
   readonly git?: Partial<GitWorkflowService.GitWorkflowService["Service"]>;
   readonly thread?: ThreadFixture;
@@ -354,7 +358,7 @@ const makeHarness = (options: HarnessOptions = {}) => {
 
   return {
     layer,
-    scope,
+    scope: { ...scope, capabilities: options.capabilities ?? scope.capabilities },
     dispatch,
     refreshAfterCheckout,
     fetchWorktreeBaseCommit,
@@ -363,6 +367,11 @@ const makeHarness = (options: HarnessOptions = {}) => {
     runForThread,
   };
 };
+
+const resolveService = (harness: ReturnType<typeof makeHarness>) =>
+  Layer.build(harness.layer).pipe(
+    Effect.map((context) => Context.get(context, WorktreeMcpService.WorktreeMcpService)),
+  );
 
 const expectTypedFailure = (exit: Exit.Exit<unknown, unknown>, expected: object): void => {
   if (!Exit.isFailure(exit)) {
