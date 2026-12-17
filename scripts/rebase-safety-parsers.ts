@@ -58,9 +58,11 @@ export function substantiveAddedLines(diff: string): Record<string, number> {
 }
 
 export function parseMigrationEntries(source: string): ReadonlyArray<MigrationEntry> {
-  return [...source.matchAll(/\[\s*(\d+)\s*,\s*"([A-Za-z0-9_]+)"\s*,\s*[A-Za-z0-9_]+\s*\]/g)].map(
-    (match) => [Number(match[1]), match[2]!] as const,
-  );
+  return [
+    ...source.matchAll(
+      /\[\s*(\d+)\s*,\s*"([A-Za-z0-9_]+)"\s*,\s*(?:[A-Za-z0-9_]+|\(\)\s*=>\s*import\(\s*"[^"]+"\s*\))\s*,?\s*\]/g,
+    ),
+  ].map((match) => [Number(match[1]), match[2]!] as const);
 }
 
 /** Command symbols referenced in the CLI entry outside import statements. */
@@ -425,7 +427,9 @@ export function unlistedLedgerFiles(
   source: string,
 ): ReadonlyArray<string> {
   const registered = new Set(
-    [...source.matchAll(/from\s+"\.\/[A-Za-z]*Migrations\/([^"]+)"/g)].map((match) => match[1]!),
+    [...source.matchAll(/(?:from\s+|import\(\s*)"\.\/[A-Za-z]*Migrations\/([^"]+)"/g)].map(
+      (match) => match[1]!,
+    ),
   );
   return [...headFiles]
     .filter((file) => file.startsWith(dir) && /\/\d+_[^/]+\.ts$/.test(file))

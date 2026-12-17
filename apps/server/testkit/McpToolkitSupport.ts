@@ -187,7 +187,7 @@ export const makeMcpTestBaseLayer = (options?: {
 }) => {
   const descriptor = options?.environmentDescriptor ?? defaultEnvironmentDescriptor;
   const layerConfig = ServerConfig.layerTest(options?.baseDir ?? process.cwd(), {
-    prefix: options?.prefix ?? "t3-mcp-test-",
+    prefix: options?.prefix ?? "t2-mcp-test-",
   }).pipe(Layer.provide(NodeServices.layer));
   const layerDatabase =
     options?.databaseLayer ?? SqlitePersistence.layerMemory.pipe(Layer.provide(NodeServices.layer));

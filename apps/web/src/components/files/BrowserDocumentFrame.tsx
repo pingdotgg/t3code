@@ -282,9 +282,9 @@ function FileDocument(props: {
   // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- listens for the frames' scroll reports
   useEffect(() => {
     const onMessage = (event: MessageEvent) => onFrameMessage(event);
-    window.addEventListener("message", onMessage);
-    return () => window.removeEventListener("message", onMessage);
-  }, []);
+    view.addEventListener("message", onMessage);
+    return () => view.removeEventListener("message", onMessage);
+  }, [view]);
   // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- swaps in a revision whose load event never arrives
   useEffect(() => {
     if (next === null) return;

@@ -4,7 +4,7 @@ import * as HostProcess from "@t2code/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 
-const KERNEL32 = "t3-keep-awake-kernel32";
+const KERNEL32 = "t2-keep-awake-kernel32";
 
 export const ES_CONTINUOUS = 0x80000000;
 const ES_SYSTEM_REQUIRED = 0x00000001;

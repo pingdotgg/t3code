@@ -112,12 +112,7 @@ export function rejectRequestsUntilServing<T extends NodeHttp.Server>(
     const migration = migrationProgress();
     const html = request.headers.accept?.includes("text/html") === true;
     const status: ServerStartupStatus = { status: "starting", migration };
-    const message = migration
-      ? `Upgrading database (${migration.current} of ${migration.total})`
-      : "Starting T2 Code…";
-    const body = html
-      ? `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="1"><title>Starting T2 Code</title><style>:root{color-scheme:light dark}body{margin:0;min-height:100vh;display:grid;place-content:center;text-align:center;font:16px system-ui}h1{font-size:20px}p{opacity:.7}</style></head><body><h1>${message}</h1><p>The app will open when startup finishes.</p></body></html>`
-      : JSON.stringify(status);
+    const body = html ? startupPage(migration) : JSON.stringify(status);
     response
       .writeHead(503, {
         "retry-after": "1",

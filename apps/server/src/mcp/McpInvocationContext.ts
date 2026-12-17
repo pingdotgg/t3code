@@ -77,7 +77,7 @@ export const LINK_EXPIRES_AT_HEADER = "t2-link-expires-at";
 export const SENDER_THREAD_HEADER = "t2-sender-thread";
 
 /** A header because older peers reject unknown tool arguments. */
-export const QUESTION_CURSOR_HEADER = "t3-question-cursor";
+export const QUESTION_CURSOR_HEADER = "t2-question-cursor";
 
 /**
  * `T2-Link-Label: <URI-encoded name>`: a linked environment's current name. The
@@ -176,9 +176,9 @@ export interface McpInvocationScope {
    * see the URL they were configured with, so links they must fetch carry it. Unset in-process.
    */
   readonly origin?: string | undefined;
-  /** False when the calling thread's project is on no forge T3 reads; `/mcp` reads it per request. */
+  /** False when the calling thread's project is on no forge T2 reads; `/mcp` reads it per request. */
   readonly forge?: boolean;
-  /** Set from `t2-tool-exposure` when an ACP client defers optional T3 MCP tools. */
+  /** Set from `t2-tool-exposure` when an ACP client defers optional T2 MCP tools. */
   readonly toolExposure?: McpToolExposureMode | undefined;
 }
 
@@ -215,7 +215,7 @@ export const pendingUploadOwner = (scope: McpInvocationScope): string =>
 
 /**
  * `McpSchema.EnabledWhen` for tools a delegated child must not see or call.
- * EnabledWhen only receives the MCP client profile, so read the T3 caller from the request fiber.
+ * EnabledWhen only receives the MCP client profile, so read the T2 caller from the request fiber.
  */
 export const hiddenFromSubagents = (): boolean => {
   const fiber = Fiber.getCurrent();

@@ -1,5 +1,4 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/process-env-in-effect -- fixtures need real temp paths and the live environment.
-
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -13,14 +12,8 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t2code/shared/HostProcess";
-import * as SpawnWorker from "./SpawnWorker.ts";
-import { vi } from "vite-plus/test";
 
-const envChdir = vi.hoisted(() => ({ supported: true }));
-vi.mock("@t2code/shared/envTrampoline", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@t2code/shared/envTrampoline")>()),
-  supportsEnvChdir: () => Promise.resolve(envChdir.supported),
-}));
+import * as SpawnWorker from "./SpawnWorker.ts";
 
 const layer = SpawnWorker.layer.pipe(Layer.provide(NodeServices.layer));
 const text = <E>(stream: Stream.Stream<Uint8Array, E>) =>

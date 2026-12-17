@@ -95,6 +95,85 @@ it.layer(layerTest)("t3 uninstall command", (it) => {
     }),
   );
 
+  it.effect("leaves a service that serves another home by the time it is removed", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-uninstall-cli-test-" });
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t2-uninstall-service-home-" });
+      const unitPath = path.join(
+        home,
+        ".config",
+        "systemd",
+        "user",
+        BootService.BOOT_SERVICE_UNIT_FILE,
+      );
+      yield* fs.makeDirectory(path.dirname(unitPath), { recursive: true });
+      yield* fs.writeFileString(
+        unitPath,
+        BootService.renderBootServiceUnit({
+          program: [path.join(baseDir, "runtime", "versions", "1.0.0", "t2"), "__service-launcher"],
+          baseDir,
+          logPath: path.join(baseDir, "userdata", "logs", "boot-service.log"),
+          unitPath,
+        }),
+      );
+      const bootServiceLayer = BootService.layer({
+        baseDir,
+        logsDir: path.join(baseDir, "userdata", "logs"),
+        cliVersion: packageJson.version,
+      }).pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(ProcessRunner.ProcessRunner, makeSystemdProcessRunner()),
+            Layer.succeed(HostProcess.Platform, "linux"),
+            Layer.succeed(HostProcess.UserId, 1000),
+            ConfigProvider.layer(ConfigProvider.fromEnv({ env: { HOME: home } })),
+          ),
+        ),
+      );
+      const racingLayer = Layer.effect(
+        BootService.BootService,
+        Effect.gen(function* () {
+          const service = yield* BootService.BootService;
+          let reads = 0;
+          return BootService.BootService.of({
+            ...service,
+            status: Effect.suspend(() => {
+              reads += 1;
+              return reads >= 2
+                ? Effect.map(service.status, (status) => ({
+                    ...status,
+                    otherBaseDir: "/home/me/.t3",
+                  }))
+                : service.status;
+            }),
+          });
+        }),
+      ).pipe(Layer.provide(bootServiceLayer));
+
+      const output = yield* Command.runWith(uninstallCommand, { version: packageJson.version })([
+        "--base-dir",
+        baseDir,
+        "--yes",
+      ]).pipe(
+        Effect.andThen(TestConsole.logLines),
+        Effect.map((lines) => lines.join("\n")),
+        Effect.provide(racingLayer),
+        Effect.provideService(HostProcess.Environment, {}),
+        Effect.provideService(HostProcess.IsExecutable, false),
+        Effect.provide(
+          Layer.mergeAll(
+            ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
+            Layer.fresh(TestConsole.layer),
+          ),
+        ),
+      );
+      assert.include(output, "Left the background service: it now serves another T2 home.");
+      assert.notInclude(output, "Removed the background service.");
+    }),
+  );
+
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
     "removes a pre-recording install's command when run through npx",
     () =>

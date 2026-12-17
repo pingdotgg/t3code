@@ -1,7 +1,7 @@
 import type { PgClient } from "@effect/sql-pg/PgClient";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Drizzle from "@alchemy.run/drizzle";
-import * as Planetscale from "@alchemy.run/planetscale";
+import * as Neon from "@alchemy.run/neon";
 import * as Alchemy from "alchemy";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import type { EffectPgDatabase } from "drizzle-orm/effect-postgres";
@@ -35,7 +35,7 @@ export class RelayTransactions extends Context.Service<
   );
 }
 
-export const PlanetscaleDatabase = Effect.gen(function* () {
+export const RelayNeonDatabase = Effect.gen(function* () {
   const { stage } = yield* Alchemy.Stack;
   const schema = yield* Drizzle.Schema("RelaySchema", {
     schema: "./src/persistence/schema.ts",
@@ -44,47 +44,35 @@ export const PlanetscaleDatabase = Effect.gen(function* () {
   });
 
   const mode = relayDatabaseMode(stage);
-  const database =
+  const project =
     mode === "shared-database"
-      ? yield* Planetscale.PostgresDatabase("RelayPostgresDatabase", {
+      ? yield* Neon.Project("RelayNeonProject", {
+          // The prod project holds all relay state; keep its name stable.
           name: "t2coderelay",
-          region: { slug: "us-west" },
-          clusterSize: "PS_640",
+          region: "aws-us-west-2",
           migrations: { dir: schema.out, table: "relay_migrations" },
-          replicas: 2,
-        }).pipe(RemovalPolicy.protect())
-      : yield* Planetscale.PostgresDatabase.ref("RelayPostgresDatabase", {
+        }).pipe(RemovalPolicy.retain())
+      : yield* Neon.Project.ref("RelayNeonProject", {
           stage: "prod",
         });
   const branch =
     mode === "stage-branch"
-      ? yield* Planetscale.PostgresBranch("RelayPostgresBranch", {
-          database,
+      ? yield* Neon.Branch("RelayNeonBranch", {
+          project,
           migrations: { dir: schema.out, table: "relay_migrations" },
         })
       : undefined;
 
-  const runtimeRole = yield* Planetscale.PostgresRole("RelayPostgresRuntimeRole", {
-    database,
-    ...(branch ? { branch } : {}),
-    inheritedRoles: ["pg_read_all_data", "pg_write_all_data"],
-  });
-
-  return { branch, database, runtimeRole };
+  return { project, branch };
 });
 
 export const RelayHyperdrive = Effect.gen(function* () {
-  const { stage } = yield* Alchemy.Stack;
-  const { runtimeRole } = yield* PlanetscaleDatabase;
+  const { project, branch } = yield* RelayNeonDatabase;
   return yield* Cloudflare.Hyperdrive.Connection("RelayHyperdrive", {
-    // Hyperdrive pools connections itself, so a PgBouncer in front of Postgres only adds work.
-    // Hyperdrive opens every connection the limit allows, and Postgres burns more CPU per query
-    // as backends grow: 150 cost ~10 points of CPU on PS-320. Hyperdrive splits the limit across
-    // its regional pools, and at 80 the busiest pool (16) queued clients at peak on PS-640.
-    origin: runtimeRole.origin,
+    origin: (branch ?? project).origin,
     caching: {
       disabled: true,
     },
-    originConnectionLimit: relayDatabaseMode(stage) === "shared-database" ? 120 : 40,
+    originConnectionLimit: 20,
   });
 });

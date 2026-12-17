@@ -119,7 +119,7 @@ export function useSubmitAfterNativeImages(props: {
     if (generation === props.readResetGeneration() && queue.take(send))
       props.onSubmit(send.followUp);
   });
-  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- submits from the render where the native images joined the draft
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- submit from the render containing both the transcript and imported paste
   useEffect(() => {
     if (released && !props.blocked) sendReleased(released);
   }, [released, props.blocked]);

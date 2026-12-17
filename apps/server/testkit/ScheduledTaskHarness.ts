@@ -99,7 +99,7 @@ export interface ScheduledTaskDepsOptions {
 function makeScheduledTaskDepsLayer(options: ScheduledTaskDepsOptions = {}) {
   const layerNode = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
   const layerConfig = ServerConfig.layerTest("/repo", {
-    prefix: "t3-sched-test-",
+    prefix: "t2-sched-test-",
   }).pipe(Layer.provide(layerNode));
   const layerServerSettings = ServerSettings.layerTest();
   const layerWorkspacePaths = WorkspacePaths.layer.pipe(Layer.provide(NodeServices.layer));

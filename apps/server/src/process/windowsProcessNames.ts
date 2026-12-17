@@ -4,7 +4,7 @@ import * as HostProcess from "@t2code/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 
-const KERNEL32 = "t3-process-name-kernel32";
+const KERNEL32 = "t2-process-name-kernel32";
 const PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
 const IMAGE_NAME_MAX_CHARS = 32_768;
 

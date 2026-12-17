@@ -137,7 +137,7 @@ struct CheckAgentsIntent: AppIntent {
 }
 
 extension ISO8601DateFormatter {
-  nonisolated(unsafe) static let t3: ISO8601DateFormatter = {
+  nonisolated(unsafe) static let t2: ISO8601DateFormatter = {
     let formatter = ISO8601DateFormatter()
     formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
     return formatter

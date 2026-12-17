@@ -4,7 +4,7 @@ import * as Flag from "effect/cli/Flag";
 
 import type { RuntimeMode } from "../config.ts";
 
-// Copied rather than imported so `t3 --help` and subcommand dispatch skip contracts and server config.
+// Copied rather than imported so `t2 --help` and subcommand dispatch skip contracts and server config.
 const PortFlagSchema = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65535 }));
 
 const modeFlag = Flag.Literals("mode", [

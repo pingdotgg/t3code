@@ -11,7 +11,7 @@ it.effect("writes a BROWSER script that reaches this server's own state", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-browser-command-" });
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "t2-browser-command-" });
     const write = (input: {
       readonly stateDir: string;
       readonly devUrl?: URL;
@@ -31,7 +31,7 @@ it.effect("writes a BROWSER script that reaches this server's own state", () =>
       scriptPath === undefined ? Effect.undefined : fs.readFileString(scriptPath);
 
     const userdata = yield* write({ stateDir: "userdata", devUrl: new URL("http://x:5733") });
-    expect(userdata).toBe(path.join(root, "userdata", "bin", "t3-browser"));
+    expect(userdata).toBe(path.join(root, "userdata", "bin", "t2-browser"));
     expect(yield* script(userdata)).toBe(
       `#!/bin/sh\nELECTRON_RUN_AS_NODE=1 exec '/opt/T3 Code/node' '/opt/t3/bin.mjs' 'browser' 'open' '--base-dir' '${root}' "$@"\n`,
     );

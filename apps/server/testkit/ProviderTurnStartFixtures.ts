@@ -221,7 +221,7 @@ const isolateMemoMap = <A, E, R>(layer: Layer.Layer<A, E, R>): Layer.Layer<A, E,
 export const layerRealGit = isolateMemoMap(
   Layer.unwrap(
     Effect.sync(() => {
-      const support = makeIsolatedSupport("t3-recreate-");
+      const support = makeIsolatedSupport("t2-recreate-");
       return support.layerGitWorkflow.pipe(
         Layer.provideMerge(support.layerGitVcsDriver),
         Layer.provideMerge(support.layerVcsProcess),
@@ -234,7 +234,7 @@ export const layerRealGit = isolateMemoMap(
 
 // Real TaskFolders over an empty isolated SQLite store: no project tracks folders unless created.
 export const layerNoTaskFolders = isolateMemoMap(
-  Layer.unwrap(Effect.sync(() => makeIsolatedSupport("t3-task-folders-").layerTaskFolders)).pipe(
+  Layer.unwrap(Effect.sync(() => makeIsolatedSupport("t2-task-folders-").layerTaskFolders)).pipe(
     Layer.orDie,
   ),
 );
@@ -245,7 +245,7 @@ export const layer = Layer.mergeAll(
   isolateMemoMap(
     Layer.unwrap(
       Effect.sync(() => {
-        const support = makeIsolatedSupport("t3-turn-start-");
+        const support = makeIsolatedSupport("t2-turn-start-");
         return Layer.mergeAll(
           support.layerTaskFolders,
           support.layerGitWorkflow,

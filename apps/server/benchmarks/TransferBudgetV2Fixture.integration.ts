@@ -818,13 +818,13 @@ export function staleTodoListThreadBatches(
 
 const FLEET_PROJECT_ID = ProjectId.make("transfer-project");
 export const FLEET_PROJECT_IDENTITY: RepositoryIdentity = {
-  canonicalKey: "github.com/t3/transfer-budget",
+  canonicalKey: "github.com/t2/transfer-budget",
   locator: {
     source: "git-remote",
     remoteName: "origin",
-    remoteUrl: "git@github.com:t3/transfer-budget.git",
+    remoteUrl: "git@github.com:t2/transfer-budget.git",
   },
-  owner: "t3",
+  owner: "t2",
   name: "transfer-budget",
 };
 

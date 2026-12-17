@@ -73,7 +73,7 @@ PlanetScale + Clerk, hard-guarded against `prod`):
 
 ```sh
 RELAY_LIVE_URL=https://relay-dev-$USER.<your-zone> CLERK_SECRET_KEY=sk_test_... \
-  vp run --filter t3code-relay test:live
+  vp run --filter t2code-relay test:live
 ```
 
 Pass `RELAY_LIVE_CLERK_USER_ID` (required when `CLERK_SECRET_KEY` is a `sk_live_*` key, so live
