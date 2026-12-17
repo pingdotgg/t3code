@@ -2862,11 +2862,11 @@ function confirmWrittenAttachments(written: PersistedComposerDraftStoreState): v
 
 function hydratePersistedComposerImageAttachment(
   attachment: PersistedComposerImageAttachment,
-): File | null {
+): (() => File) | null {
   const commaIndex = attachment.dataUrl.indexOf(",");
   const header = commaIndex === -1 ? attachment.dataUrl : attachment.dataUrl.slice(0, commaIndex);
   const payload = commaIndex === -1 ? "" : attachment.dataUrl.slice(commaIndex + 1);
-  if (payload.length === 0) {
+  if (payload.length === 0 || typeof File === "undefined") {
     return null;
   }
   try {
@@ -2882,12 +2882,18 @@ function hydratePersistedComposerImageAttachment(
         type: inferredMimeType || attachment.mimeType,
       });
       rememberComposerImageBytes(textFile, textBytes);
-      return textFile;
+      return () => textFile;
     }
-    const bytes = base64Bytes(payload);
-    const file = new File([bytes], attachment.name, { type: attachment.mimeType });
-    rememberComposerImageBytes(file, bytes);
-    return file;
+    let contents: File | Uint8Array<ArrayBuffer> = base64Bytes(payload);
+    const options = { type: attachment.mimeType, lastModified: Date.now() };
+    return () => {
+      if (contents instanceof Uint8Array) {
+        const file = new File([contents], attachment.name, options);
+        rememberComposerImageBytes(file, contents);
+        contents = file;
+      }
+      return contents;
+    };
   } catch {
     return null;
   }
@@ -2897,8 +2903,8 @@ export function hydrateImagesFromPersisted(
   attachments: ReadonlyArray<PersistedComposerImageAttachment>,
 ): ComposerImageAttachment[] {
   return attachments.flatMap((attachment) => {
-    const file = hydratePersistedComposerImageAttachment(attachment);
-    if (!file) return [];
+    const getFile = hydratePersistedComposerImageAttachment(attachment);
+    if (!getFile) return [];
 
     return [
       {
@@ -2908,7 +2914,9 @@ export function hydrateImagesFromPersisted(
         mimeType: attachment.mimeType,
         sizeBytes: attachment.sizeBytes,
         previewUrl: attachment.dataUrl,
-        file,
+        get file() {
+          return getFile();
+        },
         ...(attachment.source ? { source: attachment.source } : {}),
       } satisfies ComposerImageAttachment,
     ];

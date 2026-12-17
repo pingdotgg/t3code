@@ -216,6 +216,43 @@ describe("composerDraftStore addImages", () => {
     URL.revokeObjectURL = originalRevokeObjectUrl;
   });
 
+  it("copies restored base64 images into files only once, on first use", async () => {
+    let materialized = 0;
+    vi.stubGlobal(
+      "File",
+      class extends File {
+        constructor(...args: ConstructorParameters<typeof File>) {
+          super(...args);
+          materialized++;
+        }
+      },
+    );
+    try {
+      const image = {
+        id: "restored",
+        name: "diagram.png",
+        mimeType: "image/png",
+        sizeBytes: 3,
+        dataUrl: "data:image/png;base64,AQID",
+      };
+      const restored = hydrateImagesFromPersisted([
+        image,
+        { ...image, id: "invalid", dataUrl: "data:image/png;base64,!" },
+        { ...image, id: "percent", dataUrl: "data:image/svg+xml;utf8,%3Csvg%2F%3E" },
+      ]);
+      expect(restored).toHaveLength(2);
+      expect(restored[0]?.previewUrl).toBe(image.dataUrl);
+      expect(materialized).toBe(1); // Non-base64 previews still use their existing path.
+      const file = restored[0]!.file;
+      expect(restored[0]?.file).toBe(file);
+      expect(restored[1]?.file.type).toBe("image/svg+xml");
+      expect(materialized).toBe(2);
+      expect(new Uint8Array(await file.arrayBuffer())).toEqual(Uint8Array.of(1, 2, 3));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("deduplicates byte-identical images across calls and keeps distinct bytes", () => {
     // Hydrated copies get fresh lastModified values, like a restored stash or draft.
     const persisted = (id: string, fill: number) => ({
