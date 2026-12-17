@@ -1564,7 +1564,14 @@ const UserMessageBody = memo(function UserMessageBody(props: {
   const renderReference = (reference: ChatMarkdownContextReference) => {
     if (reference.kind === "secret") {
       const secret = secrets[Number(reference.contextId)];
-      if (secret) return <SavedSecretChip name={secret.name} />;
+      if (secret) {
+        return (
+          <SavedSecretChip
+            name={secret.name}
+            copyMarkdown={props.text.slice(secret.start, secret.end)}
+          />
+        );
+      }
     }
     return props.renderContextReference ? props.renderContextReference(reference) : reference.label;
   };
