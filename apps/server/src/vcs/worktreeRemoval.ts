@@ -240,31 +240,30 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   // `--force`, which never removes a locked worktree. Anything but a
   // confirmed absence refuses.
   const lockFile = path.join(adminDir, "locked");
-  const locked = yield* fileSystem.stat(lockFile).pipe(
-    Effect.as(true),
-    Effect.catch((error) =>
-      error.reason._tag === "NotFound"
-        ? Effect.succeed(false)
-        : Effect.fail(refuse(`cannot inspect the lock of '${worktreePath}'`, error)),
-    ),
-  );
-  const lockReason = locked
-    ? (yield* fileSystem.readFileString(lockFile).pipe(Effect.option)).pipe(
-        Option.map((text) => text.trim()),
-        Option.getOrElse(() => ""),
-      )
-    : undefined;
-  // A server that stopped while creating the worktree never released its creation lock.
-  if (
-    lockReason !== undefined &&
-    !(yield* WorktreeCreationLock.isAbandoned(input.stateDir, lockReason))
-  ) {
-    return yield* refuse(
-      lockReason === ""
-        ? "cannot remove a locked working tree;\nuse 'remove -f -f' to override or unlock first"
-        : `cannot remove a locked working tree, lock reason: ${lockReason}\nuse 'remove -f -f' to override or unlock first`,
+  // The reason of a lock that may be released, or a refusal for any other lock.
+  const abandonedLock = Effect.gen(function* () {
+    const locked = yield* fileSystem.stat(lockFile).pipe(
+      Effect.as(true),
+      Effect.catch((error) =>
+        error.reason._tag === "NotFound"
+          ? Effect.succeed(false)
+          : Effect.fail(refuse(`cannot inspect the lock of '${worktreePath}'`, error)),
+      ),
     );
-  }
+    if (!locked) return undefined;
+    const reason = (yield* fileSystem.readFileString(lockFile).pipe(Effect.option)).pipe(
+      Option.map((text) => text.trim()),
+      Option.getOrElse(() => ""),
+    );
+    // A server that stopped while creating the worktree never released its creation lock.
+    if (yield* WorktreeCreationLock.isAbandoned(input.stateDir, reason)) return reason;
+    return yield* refuse(
+      reason === ""
+        ? "cannot remove a locked working tree;\nuse 'remove -f -f' to override or unlock first"
+        : `cannot remove a locked working tree, lock reason: ${reason}\nuse 'remove -f -f' to override or unlock first`,
+    );
+  });
+  const lockReason = yield* abandonedLock;
   if (!input.force) {
     // Bound like Git's own check, so `core.worktree` can't point it elsewhere.
     const boundEnv = { GIT_DIR: gitFile, GIT_WORK_TREE: worktreePath };
@@ -301,6 +300,9 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   }
 
   if (lockReason !== undefined) {
+    // Git unlocks by path, whatever lock is there now, and the checks above took time.
+    if ((yield* abandonedLock) !== lockReason)
+      return yield* refuse(`the lock of '${worktreePath}' changed while it was being removed`);
     yield* gitOutput(commonDir, [
       `--git-dir=${commonDir}`,
       "worktree",

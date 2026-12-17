@@ -47,6 +47,7 @@ import {
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as ServerConfig from "../config.ts";
 import * as WorktreeCreationLock from "./worktreeCreationLock.ts";
+import { removeLinkedWorktree } from "./worktreeRemoval.ts";
 import { isNonRepositoryGitStderr, makeGitVcsDriverCore } from "./GitVcsDriverCore.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
@@ -8691,6 +8692,74 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           yield* git(cwd, ["worktree", "list", "--porcelain"]),
           "locked t3-create-4598e130-3022-4e68-a0f7-2ac06f873e13",
         );
+      }),
+    );
+
+    it.effect("keeps a lock that replaces an abandoned creation lock during removal", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        const reason =
+          "t3-create-0b6a4a0e-6f0c-4f6e-9d0b-2f1c3a4b5c6d-4598e130-3022-4e68-a0f7-2ac06f873e13";
+        const worktreePath = path.join(yield* makeTmpDir("git-worktrees-"), "relocked");
+        yield* git(cwd, [
+          "worktree",
+          "add",
+          "--lock",
+          "--reason",
+          reason,
+          "-b",
+          "feature/relocked",
+          worktreePath,
+          initialBranch,
+        ]);
+        const marker = path.join(stateDir, "worktree-creations", reason);
+        yield* fs.makeDirectory(path.dirname(marker), { recursive: true });
+        yield* fs.writeFileString(marker, "");
+        let removed = false;
+
+        const result = yield* removeLinkedWorktree({
+          operation: "test",
+          cwd,
+          worktreePath,
+          stateDir,
+          force: false,
+          execute: (input) =>
+            driver.execute(input).pipe(
+              Effect.tap(() =>
+                input.args[0] === "status"
+                  ? driver
+                      .execute({
+                        operation: "test",
+                        cwd,
+                        args: ["worktree", "unlock", worktreePath],
+                      })
+                      .pipe(
+                        Effect.andThen(
+                          driver.execute({
+                            operation: "test",
+                            cwd,
+                            args: ["worktree", "lock", "--reason", "user-kept", worktreePath],
+                          }),
+                        ),
+                      )
+                  : Effect.void,
+              ),
+            ),
+          run: () =>
+            Effect.sync(() => {
+              removed = true;
+            }),
+        }).pipe(Effect.result);
+
+        assert.isTrue(Result.isFailure(result));
+        assert.isFalse(removed);
+        assert.isTrue(yield* fs.exists(path.join(worktreePath, ".git")));
+        assert.include(yield* git(cwd, ["worktree", "list", "--porcelain"]), "locked user-kept");
       }),
     );
 
