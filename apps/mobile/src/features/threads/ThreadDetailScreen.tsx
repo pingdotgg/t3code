@@ -156,6 +156,7 @@ import { assistantCitationDraftWithinLimit } from "../../lib/composerContext";
 import type { AttachPreviewFile } from "../../lib/mediaActionsSource";
 import type { ComposerMediaSource } from "../../lib/composerImages";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
+import { sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
 import type { AssistantCitation } from "@t3tools/contracts";
 import { RenderErrorBoundary, RenderFailureView } from "../../components/RenderErrorBoundary";
 import {
@@ -1095,7 +1096,11 @@ function ThreadDetailBody(
           if (item.type === "user_message" || item.type === "assistant_message") {
             return item.messageId === jumpMessageId;
           }
-          return item.type === "proposed_plan" && String(item.id) === String(jumpMessageId);
+          return (
+            String(item.id) === String(jumpMessageId) &&
+            (item.type === "proposed_plan" ||
+              (item.type === "dynamic_tool" && sentMessageFromToolItem(item) !== undefined))
+          );
         }));
   const historyForJump = props.historyControls;
   // History down to the message in one request; another page if it is not
