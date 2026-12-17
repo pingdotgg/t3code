@@ -47,6 +47,8 @@ const oauthServer = (
           readonly url: string;
           readonly grants: Array<string>;
           readonly tokenRequests: Array<TokenRequest>;
+          /** The RFC 8707 resource each token request named. */
+          readonly resources: Array<string>;
           /** What the next refresh answers; a normal grant when unset. */
           refresh: { readonly status: number; readonly body: unknown } | undefined;
           /** A refresh with a set answer says it arrived, and sends it once released. */
@@ -56,6 +58,7 @@ const oauthServer = (
           const discovery = options.discovery ?? "standard";
           const grants: Array<string> = [];
           const tokenRequests: Array<TokenRequest> = [];
+          const resources: Array<string> = [];
           const server = NodeHttp.createServer((request, response) => {
             let body = "";
             request.on("data", (chunk) => (body += chunk));
@@ -105,6 +108,7 @@ const oauthServer = (
               if (path === "/token") {
                 const form = new URLSearchParams(body);
                 grants.push(form.get("grant_type") ?? "");
+                resources.push(form.get("resource") ?? "");
                 tokenRequests.push({
                   grant: form.get("grant_type") ?? "",
                   basic: (request.headers.authorization ?? "").startsWith("Basic "),
@@ -132,6 +136,7 @@ const oauthServer = (
             url: "",
             grants,
             tokenRequests,
+            resources,
             refresh: undefined as { readonly status: number; readonly body: unknown } | undefined,
             held: undefined as
               | { readonly arrived: () => void; readonly release: Promise<void> }
@@ -523,6 +528,32 @@ it.effect(
       assert.strictEqual(yield* check("ECONNREFUSED"), "unreachable");
       assert.strictEqual(yield* check(), "noSignIn");
     }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("signs in a server whose metadata names its endpoint without the query", () =>
+  Effect.gen(function* () {
+    const mock = yield* oauthServer();
+    const oauth = yield* McpClientOAuth.McpClientOAuth;
+    const server: ResolvedMcpServer = {
+      name: "tools-query",
+      transport: { type: "http", url: `${mock.url}?tools=3p`, headers: [] },
+    };
+    assert.strictEqual(yield* oauth.status(server), "signedOut");
+    const { authorizationUrl } = yield* oauth.start(server);
+    assert.strictEqual(new URL(authorizationUrl).searchParams.get("resource"), mock.url);
+    yield* oauth.complete(server, approve(authorizationUrl).toString());
+    assert.strictEqual(yield* oauth.status(server), "signedIn");
+    // The code exchange and the refresh name the resource the authorization server knows.
+    assert.deepStrictEqual(mock.grants, ["authorization_code", "refresh_token"]);
+    assert.deepStrictEqual(mock.resources, [mock.url, mock.url]);
+
+    // A query alone doesn't make another path the same resource.
+    const elsewhere: ResolvedMcpServer = {
+      name: "other-path",
+      transport: { type: "http", url: `${mock.base}/other?tools=3p`, headers: [] },
+    };
+    assert.strictEqual(yield* oauth.status(elsewhere), "noSignIn");
+  }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
 it.effect("reads no metadata past its size limit", () =>

@@ -68,6 +68,8 @@ const encodeRegistration = Schema.encodeEffect(
 );
 
 interface Discovery {
+  /** The RFC 8707 resource indicator sent with authorization and token requests. */
+  readonly resource: string;
   readonly issuer: string;
   readonly authorizationEndpoint: string;
   readonly tokenEndpoint: string;
@@ -155,6 +157,18 @@ function parsePasted(text: string): URL | undefined {
 const sameIdentifier = (left: string, right: string) =>
   left.replace(/\/$/, "") === right.replace(/\/$/, "");
 
+/**
+ * The resource a metadata document names for `url`, or undefined when it names another server.
+ * Some servers (Atlassian's) name their endpoint without the query that selects its tools; that
+ * is still this endpoint, and the identifier their authorization server knows.
+ */
+const resourceNamedFor = (named: string | undefined, url: URL, configured: string) => {
+  if (named === undefined || sameIdentifier(named, configured)) return configured;
+  return url.search !== "" && sameIdentifier(named, `${url.origin}${url.pathname}`)
+    ? named
+    : undefined;
+};
+
 const configuredOAuth = (server: ResolvedMcpServer) =>
   server.transport.type === "http" ? server.transport.oauth : undefined;
 const configuredSecret = (server: ResolvedMcpServer) =>
@@ -205,6 +219,7 @@ const grantMatches = (
 };
 
 function discoveryFrom(
+  resource: string,
   issuer: string,
   protectedResource: Readonly<Record<string, unknown>> | undefined,
   authServer: Readonly<Record<string, unknown>> | undefined,
@@ -225,6 +240,7 @@ function discoveryFrom(
   const scopes = protectedResource?.scopes_supported;
   const methods = authServer?.token_endpoint_auth_methods_supported;
   return {
+    resource,
     issuer,
     authorizationEndpoint,
     tokenEndpoint,
@@ -370,13 +386,16 @@ const make = Effect.gen(function* () {
     const resource = parseCredentialDestination(url);
     if (resource === undefined) return null;
     const resourcePath = resource.pathname === "/" ? "" : resource.pathname;
+    const wellKnown = `${resource.origin}/.well-known/oauth-protected-resource${resourcePath}`;
     const protectedResource =
-      (yield* metadata(`${resource.origin}/.well-known/oauth-protected-resource${resourcePath}`)) ??
+      // RFC 9728 §3.1 keeps the query after the inserted suffix.
+      (resource.search === "" ? undefined : yield* metadata(`${wellKnown}${resource.search}`)) ??
+      (yield* metadata(wellKnown)) ??
       (yield* metadata(`${resource.origin}/.well-known/oauth-protected-resource`)) ??
       (yield* challengedMetadata(resource));
     // A resource document naming another resource describes some other server (RFC 9728 §3.3).
-    const named = stringOf(protectedResource?.resource);
-    if (named !== undefined && !sameIdentifier(named, url)) {
+    const named = resourceNamedFor(stringOf(protectedResource?.resource), resource, url);
+    if (named === undefined) {
       discovered.set(url, { at: now, value: null });
       return null;
     }
@@ -393,7 +412,7 @@ const make = Effect.gen(function* () {
       (issuerPath === ""
         ? undefined
         : yield* metadata(`${issuer.origin}${issuerPath}/.well-known/openid-configuration`));
-    const value = discoveryFrom(issuer.toString(), protectedResource, authServer);
+    const value = discoveryFrom(named, issuer.toString(), protectedResource, authServer);
     discovered.set(url, { at: now, value });
     return value;
   });
@@ -546,7 +565,7 @@ const make = Effect.gen(function* () {
     params.set("state", state);
     params.set("code_challenge", challenge);
     params.set("code_challenge_method", "S256");
-    params.set("resource", url);
+    params.set("resource", discovery.resource);
     if (discovery.scopes.length > 0) params.set("scope", discovery.scopes.join(" "));
     // Google issues a refresh token only when asked for offline access.
     if (authorization.hostname.endsWith("google.com")) {
@@ -628,7 +647,7 @@ const make = Effect.gen(function* () {
         code,
         redirect_uri: attempt.redirectUri,
         code_verifier: attempt.verifier,
-        resource: attempt.url,
+        resource: attempt.discovery.resource,
       },
       {
         id: attempt.clientId,
@@ -648,7 +667,7 @@ const make = Effect.gen(function* () {
       ...(attempt.issuedClientSecret === undefined
         ? {}
         : { issuedClientSecret: attempt.issuedClientSecret }),
-      resource: attempt.url,
+      resource: attempt.discovery.resource,
       url: attempt.url,
     };
     // Under the refresh lock: a refresh already running must not overwrite the new grant. The
