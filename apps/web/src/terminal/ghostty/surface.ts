@@ -1196,7 +1196,9 @@ export class GhosttyTerminalSurface {
       }
     });
     // Bound retained scrollback while typing; reflow and output already invalidate the cache.
-    this.findCache = { query, matches, source: text.length <= 1_048_576 ? source : null };
+    // An empty read can be a formatter allocation failure, so retry it on the next query.
+    const keep = text.length > 0 && text.length <= 1_048_576;
+    this.findCache = { query, matches, source: keep ? source : null };
     return matches;
   }
 
