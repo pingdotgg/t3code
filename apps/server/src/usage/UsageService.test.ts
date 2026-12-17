@@ -37,6 +37,7 @@ import * as Option from "effect/Option";
 import * as Scheduler from "effect/Scheduler";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
+import * as Tracer from "effect/Tracer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
@@ -1858,6 +1859,72 @@ describe("UsageService", () => {
   );
 
   it.effect(
+    "asks without waiting on remote pricing when nothing is allowed, then prices once allowed",
+    () =>
+      Effect.gen(function* () {
+        const { transcript, home } = yield* setup;
+        yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 5)));
+        const claude = {
+          driver: ProviderDriverKind.make("claudeAgent"),
+          config: { homePath: NodePath.join(home, "claude") },
+          enabled: true,
+        };
+        const disabledAllowed = {
+          driver: ProviderDriverKind.make("codex"),
+          enabled: false,
+          usageAccess: "allowed" as const,
+        };
+        const provisional = { ...WINDOW, provisional: true };
+        const ratePayload = () =>
+          Response.json({
+            "claude-fable-5": { input_cost_per_token: 1e-5, output_cost_per_token: 5e-5 },
+          });
+
+        let coldFetches = 0;
+        yield* Effect.gen(function* () {
+          const settingsService = yield* ServerSettings.ServerSettingsService;
+          const setInstances = (providerInstances: Record<string, ProviderInstanceConfig>) =>
+            settingsService.updateSettings({ providerInstances });
+          yield* setInstances({
+            [ProviderInstanceId.make("claudeAgent")]: claude,
+            [ProviderInstanceId.make("codex")]: disabledAllowed,
+          });
+          const service = yield* UsageService.make;
+          const asked = yield* service.readSummary(provisional);
+          assert.deepStrictEqual(asked.buckets, []);
+          assert.strictEqual(asked.pricing.status, "unavailable");
+          assert.isTrue(
+            asked.accessRequests?.some((request) => request.instanceId === "claudeAgent"),
+          );
+          assert.strictEqual(coldFetches, 0);
+
+          yield* setInstances({
+            [ProviderInstanceId.make("claudeAgent")]: { ...claude, usageAccess: "allowed" },
+            [ProviderInstanceId.make("codex")]: disabledAllowed,
+          });
+          const priced = yield* service.readSummary(provisional);
+          assert.strictEqual(coldFetches, 1);
+          assert.strictEqual(priced.pricing.status, "fresh");
+          assert.closeTo(priced.buckets[0]?.costUsd ?? -1, 0.00035, 1e-12);
+          assert.deepStrictEqual(priced.buckets, (yield* service.readSummary(WINDOW)).buckets);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            layerService({
+              prefix: "usage-service-ungranted-pricing",
+              home,
+              settings: { providerInstances: {} },
+              ratesResponse: () => {
+                coldFetches += 1;
+                return Effect.succeed(ratePayload());
+              },
+            }),
+          ),
+        );
+      }),
+  );
+
+  it.effect(
     "uses explicit account settings before environment and default homes, then refreshes them",
     () =>
       Effect.gen(function* () {
@@ -2772,6 +2839,80 @@ describe("UsageService", () => {
     }),
   );
 
+  it.effect(
+    "parses each cold transcript once across overlapping windows and keeps the settled summary cached",
+    () =>
+      Effect.gen(function* () {
+        const { transcript, settings, home } = yield* setup;
+        const paths = Array.from({ length: 12 }, (_, i) =>
+          NodePath.join(NodePath.dirname(transcript), `session-${i}.jsonl`),
+        );
+        yield* Effect.forEach(paths, (file, i) =>
+          Effect.promise(() =>
+            NodeFSP.writeFile(file, claudeLine(i, i + 1, "claude-fable-5", `session-${i % 5}`)),
+          ),
+        );
+        const windows = ["2026-07-01", "2026-07-20", "2026-07-31"].map(
+          (sinceDay): UsageSummaryInput => ({ ...WINDOW, sinceDay: UsageDay.make(sinceDay) }),
+        );
+        const serviceLayer = (prefix: string) =>
+          layerService({ prefix, home, settings, ratesDocument: COPY_RATES });
+        const sequential = yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          return yield* Effect.forEach(windows, (input) => service.readSummary(input));
+        }).pipe(Effect.provide(serviceLayer("overlap-sequential")));
+
+        const parsedFiles: unknown[] = [];
+        let dirScans = 0;
+        const parseTracer = Tracer.make({
+          span(options) {
+            const span = new Tracer.NativeSpan(options);
+            const end = span.end.bind(span);
+            span.end = (endTime, exit) => {
+              end(endTime, exit);
+              if (options.name === "UsageService.scanTranscriptDir") {
+                dirScans += 1;
+                const parsed = span.attributes.get("usage.files_parsed");
+                if (parsed !== undefined) parsedFiles.push(parsed);
+              }
+            };
+            return span;
+          },
+        });
+        const { overlapping, followUpDirScans } = yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          const overlapping = yield* Effect.forEach(
+            windows,
+            (input) => service.readSummary(input),
+            {
+              concurrency: "unbounded",
+            },
+          );
+          // Every overlapping window reused the settled cold cache entries, so a follow-up maxStaleMs read hits summaryCache.
+          const scansBefore = dirScans;
+          const cached = yield* Effect.forEach(windows, (input) =>
+            service.readSummary({ ...input, maxStaleMs: 60_000 }),
+          );
+          for (const [index, summary] of cached.entries()) {
+            assert.strictEqual(summary.revision, overlapping[index]!.revision);
+          }
+          return { overlapping, followUpDirScans: dirScans - scansBefore };
+        }).pipe(Effect.withTracer(parseTracer), Effect.provide(serviceLayer("overlap-concurrent")));
+
+        // Each window scans the same 12 cold transcripts; only one scan parses each.
+        assert.strictEqual(
+          parsedFiles.reduce((sum: number, count) => sum + Number(count), 0),
+          paths.length,
+        );
+        assert.strictEqual(followUpDirScans, 0);
+        for (const [index, summary] of overlapping.entries()) {
+          assert.strictEqual(totalOutputTokens(summary), 78);
+          assert.deepStrictEqual(summary.buckets, sequential[index]!.buckets);
+          assert.deepStrictEqual(summary.sources, sequential[index]!.sources);
+        }
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("persists only changed transcripts and restores their usage after deletion", () =>
     Effect.gen(function* () {
       const { transcript, settings, home } = yield* setup;
@@ -2986,6 +3127,86 @@ describe("UsageService", () => {
         const expired = yield* service.readSummary({ ...WINDOW, maxStaleMs: 60_000 });
         assert.strictEqual(totalOutputTokens(expired), 25);
       }),
+  );
+
+  it.effect("keeps daily rollups when a rates refresh returns the same prices", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-08-02T00:00:00Z"));
+      const { transcript, settings, home } = yield* setup;
+      const prefix = "usage-service-identical-rates";
+      yield* Effect.promise(() =>
+        NodeFSP.writeFile(transcript, claudeLine(1, 5) + claudeLine(2, 7)),
+      );
+      const fable = { input_cost_per_token: 1e-5, output_cost_per_token: 5e-5 };
+      const other = { input_cost_per_token: 1e-6, output_cost_per_token: 2e-6 };
+      // Same prices in a different key order, then a real price change.
+      const documents = [
+        { "claude-fable-5": fable, "other-model": other },
+        { "other-model": other, "claude-fable-5": fable },
+        { "claude-fable-5": { ...fable, output_cost_per_token: 1e-4 }, "other-model": other },
+      ];
+      let fetchCount = 0;
+      const scans: Tracer.NativeSpan[] = [];
+      const tracer = Tracer.make({
+        span: (options) => {
+          const span = new Tracer.NativeSpan(options);
+          if (options.name === "UsageService.scanSummary") scans.push(span);
+          return span;
+        },
+      });
+      const { service, stateDir } = yield* Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const service = yield* UsageService.make;
+        return { service, stateDir: config.stateDir };
+      }).pipe(
+        Effect.provide(
+          layerService({
+            prefix,
+            home,
+            settings,
+            ratesResponse: () => Effect.succeed(Response.json(documents[fetchCount++])),
+          }),
+        ),
+      );
+      const read = Effect.gen(function* () {
+        const summary = yield* service.readSummary(WINDOW).pipe(Effect.withTracer(tracer));
+        return { summary, rollupsBuilt: scans.at(-1)?.attributes.get("usage.rollups_built") };
+      });
+      const totalCost = (summary: UsageSummary) =>
+        summary.buckets.reduce((sum, bucket) => sum + bucket.costUsd, 0);
+      const refresh = Effect.gen(function* () {
+        yield* TestClock.adjust("61 seconds");
+        return yield* service.refreshRates;
+      });
+      const readSavedRates = Effect.promise(async () =>
+        JSON.parse(
+          await NodeFSP.readFile(NodePath.join(stateDir, "usage-model-rates.json"), "utf8"),
+        ),
+      );
+
+      assert.strictEqual((yield* read).rollupsBuilt, 1);
+      const { summary: warm, rollupsBuilt: warmBuilt } = yield* read;
+      assert.strictEqual(warmBuilt, 0);
+
+      const identicalPricing = yield* refresh;
+      assert.strictEqual(fetchCount, 2);
+      const { summary: identical, rollupsBuilt: identicalBuilt } = yield* read;
+      assert.strictEqual(identicalBuilt, 0);
+      assert.deepStrictEqual(identical.buckets, warm.buckets);
+      assert.strictEqual(identical.revision, warm.revision);
+      assert.deepStrictEqual(identical.pricing, identicalPricing);
+      assert.isAbove(Date.parse(identical.pricing.fetchedAt!), Date.parse(warm.pricing.fetchedAt!));
+      const savedIdentical = yield* readSavedRates;
+      assert.strictEqual(savedIdentical.fetchedAtMs, Date.parse(identicalPricing.fetchedAt!));
+      assert.deepStrictEqual(savedIdentical.document, documents[1]);
+
+      yield* refresh;
+      const { summary: changed, rollupsBuilt: changedBuilt } = yield* read;
+      assert.strictEqual(changedBuilt, 1);
+      assert.closeTo(totalCost(warm), 20 * 1e-5 + 12 * 5e-5, 1e-12);
+      assert.closeTo(totalCost(changed), 20 * 1e-5 + 12 * 1e-4, 1e-12);
+      assert.notStrictEqual(changed.revision, warm.revision);
+    }),
   );
 
   it.effect(
