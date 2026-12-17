@@ -38,6 +38,7 @@ const fixture = vi.hoisted(() => ({
   }>,
   messages: [] as string[],
   resets: [] as string[],
+  renderedOutput: "",
   sharedGrids: [] as Array<{ cols: number; rows: number } | null>,
   resetSessions: () => {},
   terminalMetadata: (
@@ -60,6 +61,8 @@ const fixture = vi.hoisted(() => ({
     _pid = 123,
     _options?: {
       readonly history?: string;
+      readonly status?: "running" | "exited";
+      readonly exitCode?: number | null;
       readonly incremental?: boolean;
       readonly sessionGeneration?: string;
       readonly sequence?: number;
@@ -97,8 +100,14 @@ const createFakeSurface = (options: GhosttyTerminalSurfaceOptions): object =>
       focus: () => {
         if (fixture.emitFocusInput) options.onData("\u001b[I");
       },
-      write: (data: string) => fixture.messages.push(data),
-      resetAndWrite: (data: string) => fixture.resets.push(data),
+      write: (data: string) => {
+        fixture.messages.push(data);
+        fixture.renderedOutput += data;
+      },
+      resetAndWrite: (data: string) => {
+        fixture.resets.push(data);
+        fixture.renderedOutput = data;
+      },
       setSharedGrid: (grid: { cols: number; rows: number } | null) =>
         fixture.sharedGrids.push(grid),
       // The real surface re-reports its measured grid.
@@ -224,7 +233,7 @@ vi.mock("../state/terminalSessions", async () => {
                   terminalId: "term-1",
                   cwd: "/repo",
                   worktreePath: null,
-                  status: "running",
+                  status: options.status ?? "running",
                   pid,
                   supportsConditionalWrites: fixture.supportsConditionalWrites,
                   history: options.history ?? "",
@@ -238,7 +247,7 @@ vi.mock("../state/terminalSessions", async () => {
                   ...(options.cols === undefined ? {} : { cols: options.cols }),
                   ...(options.rows === undefined ? {} : { rows: options.rows }),
                   ...(options.error === undefined ? {} : { error: options.error }),
-                  exitCode: null,
+                  exitCode: options.exitCode ?? null,
                   exitSignal: null,
                   label: "Terminal 1",
                   updatedAt: "2026-11-15T00:00:00.000Z",
@@ -400,6 +409,7 @@ function setup(originalStatus: "starting" | "running" | "exited" = "exited") {
   fixture.writeFramings = [];
   fixture.messages = [];
   fixture.resets = [];
+  fixture.renderedOutput = "";
   fixture.sharedGrids = [];
   fixture.surfaceOptions = [];
   fixture.surfaceMounts = [];
@@ -446,6 +456,32 @@ it("keeps a failed terminal open so its output can be inspected", async () => {
   });
   expect(fixture.messages).toContain("\r\n[terminal] Process exited (17)\r\n");
   expect(onCloseTerminal).not.toHaveBeenCalled();
+});
+
+it("restores the exit message after replaying a failed terminal snapshot", async () => {
+  const { other: threadRef } = setup();
+  await using _screen = await render(<Drawer threadRef={threadRef} onCloseTerminal={() => {}} />);
+  await act(async () => {
+    fixture.pendingSurfaces.shift()?.();
+  });
+  await act(async () => {
+    fixture.sessionEvent(threadRef, "snapshot", 123, {
+      status: "exited",
+      exitCode: 17,
+      history: "startup failed\r\n",
+      sessionGeneration: "gen-1",
+    });
+  });
+  expect(fixture.renderedOutput).toBe("startup failed\r\n\r\n[terminal] Process exited (17)\r\n");
+  await act(async () => {
+    fixture.sessionEvent(threadRef, "snapshot", 123, {
+      status: "exited",
+      exitCode: 17,
+      history: "startup failed\r\n",
+      sessionGeneration: "gen-2",
+    });
+  });
+  expect(fixture.renderedOutput).toBe("startup failed\r\n\r\n[terminal] Process exited (17)\r\n");
 });
 
 it("closes an exited terminal on its own thread after navigating to one reusing its ID", async () => {

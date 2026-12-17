@@ -202,6 +202,7 @@ export function synchronizeTerminalOutput(
   >,
   session: Pick<TerminalSessionState, "output" | "version">,
   cursor: TerminalOutputCursor,
+  onReset?: () => void,
 ): TerminalOutputCursor {
   if (session.version === 0) return cursor;
   const update = readTerminalOutputUpdate(session.output, cursor);
@@ -210,6 +211,7 @@ export function synchronizeTerminalOutput(
   const compared = cells <= MAX_COMPARED_SELECTION_CELLS;
   const selection = cells > 0 && compared ? terminal.getSelection() : "";
   writeTerminalOutputUpdate(terminal, update);
+  if (update.type === "reset") onReset?.();
   if (!compared || (cells > 0 && terminal.getSelection() !== selection)) {
     terminal.clearSelection({ source: "output" });
   }
@@ -223,11 +225,12 @@ export function synchronizeTerminalSession(
   session: Pick<TerminalSessionState, "output" | "version" | "error">,
   cursor: TerminalOutputCursor,
   resolve: M = mSource,
+  onReset?: () => void,
 ): TerminalOutputCursor {
   const nextCursor =
     session.version === previous.version && session.output === previous.output
       ? cursor
-      : synchronizeTerminalOutput(terminal, session, cursor);
+      : synchronizeTerminalOutput(terminal, session, cursor, onReset);
   // An attach failure can change only the error, keeping the last buffer.
   if (
     session.error !== null &&
@@ -721,11 +724,19 @@ function TerminalSessionViewport({
   // Null until a surface sees its first session, so one already closed while loading still closes.
   const synchronizedStatusRef = useRef<TerminalSessionState["status"] | null>(null);
   const synchronizeTerminalStatus = useEffectEvent(
-    (terminal: GhosttyTerminalSurface, status: TerminalSessionState["status"], version: number) => {
+    (
+      terminal: GhosttyTerminalSurface,
+      status: TerminalSessionState["status"],
+      version: number,
+      reset = false,
+    ) => {
       const synchronized = synchronizedStatusRef.current;
+      const restoreExit =
+        reset && hasHandledExitRef.current && (status === "closed" || status === "exited");
       if (version > 0 && status === "running") {
         hasHandledExitRef.current = false;
       } else if (
+        restoreExit ||
         shouldHandleTerminalExit(status, synchronized, hasHandledExitRef.current, version)
       ) {
         hasHandledExitRef.current = true;
@@ -739,7 +750,7 @@ function TerminalSessionViewport({
         );
         const failed =
           status === "exited" && (session.exitCode !== 0 || (session.exitSignal ?? 0) !== 0);
-        if (!keepFailedSessionOpen || !failed) {
+        if (!restoreExit && (!keepFailedSessionOpen || !failed)) {
           window.setTimeout(() => {
             if (hasHandledExitRef.current) {
               handleSessionExited();
@@ -857,7 +868,7 @@ function TerminalSessionViewport({
       if (latestSession.error !== null)
         writeSystemMessage(terminal, readMessages()(latestSession.error));
       synchronizedStatusRef.current = null;
-      synchronizeTerminalStatus(terminal, latestSession.status, latestSession.version);
+      synchronizeTerminalStatus(terminal, latestSession.status, latestSession.version, true);
       // Read and subscribe in one synchronous step so no output lands between them.
       let previousSession = latestSession;
       let resizeGeneration = writableSessionGeneration(latestSession, hasTerminalWriteAccess());
@@ -881,14 +892,18 @@ function TerminalSessionViewport({
           }
           previousSession = session;
           terminal.setSharedGrid(session.grid);
-          synchronizeTerminalStatus(terminal, session.status, session.version);
+          let reset = false;
           outputCursorRef.current = synchronizeTerminalSession(
             terminal,
             previous,
             session,
             outputCursorRef.current,
             readMessages(),
+            () => {
+              reset = true;
+            },
           );
+          synchronizeTerminalStatus(terminal, session.status, session.version, reset);
         }),
       );
       const clearSelectionAction = () => {
