@@ -449,6 +449,7 @@ const migrationEntries = [
     () => import("./Migrations/154_WorkflowRunsByWorkflowIndex.ts"),
   ],
   [155, "WorkflowExpiryIndexes", () => import("./Migrations/155_WorkflowExpiryIndexes.ts")],
+  [156, "WorkflowRunningStepIndex", () => import("./Migrations/156_WorkflowRunningStepIndex.ts")],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
