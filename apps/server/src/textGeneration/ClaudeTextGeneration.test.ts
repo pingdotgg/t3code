@@ -172,6 +172,34 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
     }),
   );
 
+  // regression: an unreadable user settings file must not launch an investigation without its denials
+  it.effect("does not start a review guide when the user's settings file cannot be read", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-claude-guide-" });
+      const home = path.join(root, "home");
+      yield* fs.makeDirectory(path.join(home, "settings.json"), { recursive: true });
+      const settingsLog = path.join(root, "settings.json");
+      const result = yield* withFakeClaudeEnv(
+        {
+          output: JSON.stringify({ structured_output: { stops: [] } }),
+          expectedTools: "Read,Grep,Glob,Bash",
+          settingsLog,
+          claudeConfig: { homePath: home },
+        },
+        (textGeneration) =>
+          textGeneration.generateReviewGuide({
+            ...reviewGuideInput,
+            cwd: process.cwd(),
+            projectCwd: process.cwd(),
+          }),
+      ).pipe(Effect.flip);
+      expect(result._tag).toBe("TextGenerationError");
+      expect(yield* fs.exists(settingsLog)).toBe(false);
+    }),
+  );
+
   it.effect(
     "generates thread titles outside the project with tools, skills, and hooks disabled",
     () =>

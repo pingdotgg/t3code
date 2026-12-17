@@ -14,7 +14,11 @@ import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 
 import { claudeAccountConfigPath, readClaudeOauthAccount } from "../claudeResetCredits.ts";
 import { parseGitfileTarget } from "../../project/worktreeContainer.ts";
-import { readOptionalClaudeFileString } from "./claudeSettingsFile.ts";
+import {
+  type ClaudeSettingsFileUnreadableError,
+  readClaudeFileString,
+  readOptionalClaudeFileString,
+} from "./claudeSettingsFile.ts";
 import { quoteColonPlainScalars } from "./skillFrontmatter.ts";
 
 type ClaudeSkillScope = "user" | "project";
@@ -836,15 +840,24 @@ const decodeSettingsRecord = Schema.decodeUnknownEffect(
   fromLenientJson(Schema.Record(Schema.String, Schema.Unknown)),
 );
 
-/** Claude's user settings file as written; undefined when it is missing or not a JSON object. */
+/**
+ * Claude's user settings file as written; undefined when it is missing or not a JSON object.
+ * Fails when the file exists but cannot be read in time, so its permission rules are never dropped.
+ */
 export const readClaudeUserSettings = Effect.fn("readClaudeUserSettings")(function* (
   config: Pick<ClaudeSettings, "homePath">,
   cwd: string | undefined,
   environment: NodeJS.ProcessEnv,
-): Effect.fn.Return<Record<string, unknown> | undefined, never, FileSystem.FileSystem | Path.Path> {
+): Effect.fn.Return<
+  Record<string, unknown> | undefined,
+  ClaudeSettingsFileUnreadableError,
+  FileSystem.FileSystem | Path.Path
+> {
   const path = yield* Path.Path;
   const configDirPath = yield* resolveClaudeConfigDirPath(config, environment, cwd);
-  const contents = yield* readOptionalClaudeFileString(path.join(configDirPath, "settings.json"));
+  const contents = yield* readClaudeFileString(path.join(configDirPath, "settings.json")).pipe(
+    Effect.catchTags({ PlatformError: () => Effect.undefined }),
+  );
   if (contents === undefined) return undefined;
   return yield* decodeSettingsRecord(contents).pipe(Effect.orElseSucceed(() => undefined));
 });

@@ -10,13 +10,17 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 // Reading a cloud-evicted or blocking file holds one of libuv's four default pool threads until
-// the OS answers; no timeout or interruption frees it. One lane leaves three threads free.
-const CLAUDE_SETTINGS_READ_LANES = 1;
+// the OS answers; no timeout or interruption frees it. One lane each for reads a launch or policy
+// needs and for optional discovery: a stalled skill cannot starve a launch, and two threads stay free.
 const CLAUDE_SETTINGS_READ_TIMEOUT = "5 seconds";
 
-const ClaudeSettingsReadLanes = Context.Reference<Semaphore.Semaphore>(
-  "t3/provider/ClaudeSettingsReadLanes",
-  { defaultValue: () => Semaphore.makeUnsafe(CLAUDE_SETTINGS_READ_LANES) },
+const ClaudeRequiredReadLane = Context.Reference<Semaphore.Semaphore>(
+  "t3/provider/ClaudeRequiredReadLane",
+  { defaultValue: () => Semaphore.makeUnsafe(1) },
+);
+const ClaudeOptionalReadLane = Context.Reference<Semaphore.Semaphore>(
+  "t3/provider/ClaudeOptionalReadLane",
+  { defaultValue: () => Semaphore.makeUnsafe(1) },
 );
 
 export class ClaudeSettingsFileUnreadableError extends Schema.TaggedError<ClaudeSettingsFileUnreadableError>()(
@@ -50,8 +54,10 @@ function isCloudPlaceholder(
 
 // The read runs detached, so one the caller stopped waiting for keeps its lane until the OS call returns.
 // Untraced: called inside already-traced settings and skill discovery operations.
-const inClaudeReadLane = Effect.fnUntraced(function* <A, E, R>(read: Effect.Effect<A, E, R>) {
-  const readLanes = yield* ClaudeSettingsReadLanes;
+const inClaudeReadLane = Effect.fnUntraced(function* <A, E, R>(
+  readLanes: Semaphore.Semaphore,
+  read: Effect.Effect<A, E, R>,
+) {
   return yield* Effect.uninterruptibleMask((restore) =>
     restore(readLanes.take(1)).pipe(
       Effect.andThen(Effect.forkDetach(Effect.ensuring(Effect.exit(read), readLanes.release(1)))),
@@ -66,20 +72,10 @@ const inClaudeReadLane = Effect.fnUntraced(function* <A, E, R>(read: Effect.Effe
 });
 
 // Untraced: called inside already-traced settings and skill discovery operations.
-const inspectClaudeFile = Effect.fnUntraced(function* (filePath: string) {
-  const fileSystem = yield* FileSystem.FileSystem;
-  const platform = yield* HostProcess.Platform;
-  const info = yield* fileSystem.stat(filePath).pipe(Effect.option);
-  if (Option.isNone(info)) return undefined;
-  if (info.value.type !== "File") return "not-regular-file" as const;
-  if (isCloudPlaceholder(platform, info.value.size, Option.getOrUndefined(info.value.blocks))) {
-    return "cloud-placeholder" as const;
-  }
-  return undefined;
-});
-
-// Untraced: called inside already-traced settings and skill discovery operations.
-export const readClaudeFileString = Effect.fnUntraced(function* (filePath: string) {
+const readThroughLane = Effect.fnUntraced(function* (
+  filePath: string,
+  lane: typeof ClaudeRequiredReadLane | typeof ClaudeOptionalReadLane,
+) {
   const fileSystem = yield* FileSystem.FileSystem;
   const platform = yield* HostProcess.Platform;
   const stat = yield* fileSystem.stat(filePath).pipe(
@@ -105,7 +101,7 @@ export const readClaudeFileString = Effect.fnUntraced(function* (filePath: strin
       reason: "cloud-placeholder",
     });
   }
-  const contents = yield* inClaudeReadLane(fileSystem.readFileString(filePath));
+  const contents = yield* inClaudeReadLane(yield* lane, fileSystem.readFileString(filePath));
   if (Option.isNone(contents)) {
     return yield* new ClaudeSettingsFileUnreadableError({
       path: filePath,
@@ -115,9 +111,14 @@ export const readClaudeFileString = Effect.fnUntraced(function* (filePath: strin
   return contents.value;
 });
 
+/** A file a launch or a permission policy depends on. */
+export const readClaudeFileString = (filePath: string) =>
+  readThroughLane(filePath, ClaudeRequiredReadLane);
+
+/** A file discovery can do without; any failure reads as absent. */
 // Untraced: called inside already-traced settings and skill discovery operations.
 export const readOptionalClaudeFileString = Effect.fnUntraced(function* (filePath: string) {
-  return yield* readClaudeFileString(filePath).pipe(
+  return yield* readThroughLane(filePath, ClaudeOptionalReadLane).pipe(
     Effect.tapError((error) =>
       error._tag === "ClaudeSettingsFileUnreadableError"
         ? Effect.logDebug("skipping unreadable claude file", {
@@ -131,8 +132,9 @@ export const readOptionalClaudeFileString = Effect.fnUntraced(function* (filePat
 });
 
 /**
- * Drops SDK setting sources whose backing file is a non-regular file or macOS cloud placeholder,
- * because the Claude Agent SDK reads them synchronously on the main thread.
+ * Drops SDK setting sources whose file cannot be read within the deadline, because the Claude
+ * Agent SDK reads them synchronously on the main thread. A file read here is in the OS cache by
+ * the time the SDK reads it again.
  */
 // Untraced: called inside already-traced settings resolution operations.
 export const readableClaudeSettingSources = Effect.fnUntraced(function* (input: {
@@ -162,20 +164,24 @@ export const readableClaudeSettingSources = Effect.fnUntraced(function* (input: 
     }
   };
   const readable: Array<SettingSource> = [];
-  let blockedFile:
-    | { readonly path: string; readonly reason: "not-regular-file" | "cloud-placeholder" }
-    | undefined;
+  let blockedFile: Pick<ClaudeSettingsFileUnreadableError, "path" | "reason"> | undefined;
   for (const source of input.settingSources) {
     let blocked = false;
     for (const filePath of candidatePaths(source)) {
-      const reason = yield* inspectClaudeFile(filePath);
-      if (reason !== undefined) {
+      const unreadable = yield* readClaudeFileString(filePath).pipe(
+        Effect.as(undefined),
+        Effect.catchTags({
+          PlatformError: () => Effect.undefined,
+          ClaudeSettingsFileUnreadableError: (error) => Effect.succeed(error),
+        }),
+      );
+      if (unreadable !== undefined) {
         yield* Effect.logDebug("skipping unreadable claude sdk setting source", {
           source,
           path: filePath,
-          reason,
+          reason: unreadable.reason,
         });
-        blockedFile ??= { path: filePath, reason };
+        blockedFile ??= { path: unreadable.path, reason: unreadable.reason };
         blocked = true;
         break;
       }
