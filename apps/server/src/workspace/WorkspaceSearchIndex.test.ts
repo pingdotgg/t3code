@@ -581,7 +581,7 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
     const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-capitals-" });
     yield* fileSystem.writeFileString(
       path.join(cwd, "notes.md"),
-      "Über alles\nÜBER\nCafé au lait\nη οδος εδω\nÉCOLE/X\nécole/x\nStraße\nSTRAẞE\n",
+      "Über alles\nÜBER?\nCafé au lait\nη οδος εδω\nÉCOLE/X\nécole/x\nStraße\nSTRAẞE\n",
     );
     yield* fileSystem.writeFileString(
       path.join(cwd, "words.md"),
@@ -609,6 +609,7 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
     expect(yield* search("Über")).toEqual(ueber);
     expect(yield* search("ÜBER")).toEqual(ueber);
     expect(yield* search("über")).toEqual(ueber);
+    expect(yield* search("ÜBER?")).toEqual([["notes.md", 2, [{ start: 0, end: 5 }]]]);
     expect(yield* search("café")).toEqual([["notes.md", 3, [{ start: 0, end: 4 }]]]);
     expect(yield* search("uber")).toEqual([]);
     expect(yield* search("über", false, true)).toEqual([]);
