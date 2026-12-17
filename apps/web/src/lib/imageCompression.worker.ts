@@ -14,12 +14,14 @@ export type ImageWorkerTask =
       quality: number;
     }
   | { kind: "fit"; file: Blob; mimeType: string; quality: number }
-  | { kind: "thumbnail"; file: Blob };
+  | { kind: "thumbnail"; file: Blob }
+  | { kind: "decode"; file: Blob };
 
 export interface ImageWorkerResults {
   encode: Blob | null;
   fit: { blob: Blob; imageSize: ImageSize } | null;
   thumbnail: string | null;
+  decode: boolean;
 }
 
 export type ImageWorkerResponse =
@@ -60,6 +62,11 @@ async function run(task: ImageWorkerTask): Promise<ImageWorkerResults[ImageWorke
       const blob = await renderThumbnail(task.file, encodeCanvasOnThisThread);
       return blob ? readAsDataUrl(blob) : null;
     }
+    case "decode":
+      return createImageBitmap(task.file).then(
+        (bitmap) => (bitmap.close(), true),
+        () => false,
+      );
   }
 }
 

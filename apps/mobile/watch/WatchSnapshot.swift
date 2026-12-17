@@ -30,10 +30,10 @@ struct WatchThread: Decodable, Hashable, Identifiable {
   }
 }
 
-/// `ThreadListV2Status` on the phone. Unknown values from a newer phone build
+/// `ThreadListStatus` on the phone. Unknown values from a newer phone build
 /// still decode so one new status cannot empty the list.
 enum WatchThreadStatus: String, Decodable {
-  case approval, input, request, working, waiting, connecting, reconnecting, offline
+  case approval, input, action, request, preparing, working, waiting, connecting, reconnecting, offline
   case failed, limited, ready, unknown
 
   init(from decoder: Decoder) throws {
@@ -46,6 +46,8 @@ enum WatchThreadStatus: String, Decodable {
     case .approval: "Needs approval"
     case .input: "Needs input"
     case .request: "Guest waiting"
+    case .action: "Needs action"
+    case .preparing: "Preparing"
     case .working: "Working"
     case .waiting: "Waiting"
     case .connecting: "Connecting"
@@ -62,6 +64,8 @@ enum WatchThreadStatus: String, Decodable {
     case .approval: "hand.raised.fill"
     case .input: "questionmark.bubble.fill"
     case .request: "person.fill.questionmark"
+    case .action: "iphone"
+    case .preparing: "hourglass"
     case .working: "circle.dotted"
     case .waiting: "hourglass"
     case .connecting, .reconnecting: "antenna.radiowaves.left.and.right"
@@ -76,8 +80,8 @@ enum WatchThreadStatus: String, Decodable {
   var tint: Color {
     switch self {
     case .approval: .orange
-    case .input, .request: .indigo
-    case .working, .waiting, .connecting, .reconnecting: .cyan
+    case .input, .action, .request: .indigo
+    case .preparing, .working, .waiting, .connecting, .reconnecting: .cyan
     case .offline: .secondary
     case .failed, .limited: .red
     case .ready, .unknown: .green
@@ -85,5 +89,5 @@ enum WatchThreadStatus: String, Decodable {
   }
 
   /// Approvals, questions and guest requests are answered on the iPhone.
-  var needsPhone: Bool { self == .approval || self == .input || self == .request }
+  var needsPhone: Bool { self == .approval || self == .input || self == .action || self == .request }
 }

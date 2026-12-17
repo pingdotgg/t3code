@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Executes the shipped Pi extension at its native JavaScript boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Executes the shipped Pi extension at its native JavaScript boundary.
 import * as NodeCrypto from "node:crypto";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
@@ -55,6 +55,7 @@ function activatesOnRegistration(tool: RegisteredTool) {
 export async function loadMcpBridge(
   options: {
     readonly modern?: boolean;
+    readonly browserToolsAvailable?: boolean;
     readonly result?: unknown;
     readonly toolSearchAvailable?: boolean;
     readonly toolSearchDisabled?: boolean;
@@ -103,6 +104,7 @@ export async function loadMcpBridge(
   await NodeVM.runInNewContext(`${source}\nt3McpExtension(pi)`, {
     process: {
       env: {
+        T3_MCP_BROWSER_TOOLS: options.browserToolsAvailable ? "1" : "0",
         T3_MCP_URL: "http://fixture.invalid/mcp",
         T3_MCP_BEARER_TOKEN: "fixture-token",
         T3_PI_MCP_EXTENSION_PATH: "/fixture/pi-t3-extension.ts",
@@ -190,7 +192,7 @@ export async function loadMcpBridge(
         ["codemode", "deferred"].includes(exposureOf(tool.name)) ||
         (exposureOf(tool.name) === "direct" && activeTools.includes(tool.name)),
     );
-  const declaredTools = () => {
+  const projectDeclarations = (names: readonly string[]) => {
     const active = modelTools();
     const loadout = {
       declared: active,
@@ -201,12 +203,13 @@ export async function loadMcpBridge(
     const hidden = new Set(
       active.flatMap((tool) => tool.prepareLoadout?.(loadout)?.hiddenDeclarations ?? []),
     );
-    return active.map((tool) => tool.name).filter((name) => !hidden.has(name));
+    return names.filter((name) => !hidden.has(name));
   };
   return {
     handlers,
     tools,
-    declaredTools,
+    declaredTools: () => projectDeclarations(modelTools().map((tool) => tool.name)),
+    projectDeclarations,
     callableTools: () => callableTools().map((tool) => tool.name),
     callModelTool: async (requestedName: string, args: Record<string, unknown>) => {
       // Pi executes the tool calls of the message its message_end handlers return.

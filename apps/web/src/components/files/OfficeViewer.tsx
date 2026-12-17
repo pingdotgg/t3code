@@ -1,13 +1,12 @@
 import { FilePasswordPrompt } from "./FilePasswordPrompt";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 /* oxlint-disable react/no-array-index-key -- Spreadsheet rows and columns retain their source positions. */
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import type { OfficePreviewKind } from "@t3tools/shared/filePreview";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
-import { lazy, Suspense, useContext, useEffect, useRef, useState } from "react";
-import { m } from "~/i18n/messages";
+import { useEffectEvent, lazy, Suspense, useContext, useEffect, useRef, useState } from "react";
+
 import { useStableCallback } from "~/hooks/useStableCallback";
 
 import VirtualTablePreview from "./VirtualTablePreview";
@@ -21,9 +20,20 @@ import {
   SelectValue,
 } from "~/components/ui/select";
 
-import { FileSurfaceAction, FileSurfaceLoading, FileSurfaceNotice } from "./fileSurfaceChrome";
-import { OFFICE_PREVIEW_MAX_BYTES, type OfficeWorkerResult } from "./officePreviewProtocol";
-import { previewFailureText } from "./previewFailureMessages";
+import {
+  FileSurfaceAction,
+  FileSurfaceFailure,
+  FileSurfaceLoading,
+  FileSurfaceNotice,
+} from "./fileSurfaceChrome";
+import {
+  officePreviewDownloadLimit,
+  type OfficeFileSource,
+  type OfficeWorkerResult,
+} from "./officePreviewProtocol";
+import { readBoundedDocument } from "./readBoundedDocument";
+import { previewDownloadFailure, type PreviewFailure } from "./previewFailure";
+import { previewErrorText, previewFailureText } from "./previewFailureMessages";
 
 const EpubViewer = lazy(() => import("./EpubViewer"));
 const DocumentPages = lazy(() => import("./DocumentPages"));
@@ -33,37 +43,11 @@ type Workbook = Extract<OfficeWorkerResult, { type: "ods" }>;
 
 const OpenXmlOfficeViewer = lazy(() => import("./OpenXmlOfficeViewer"));
 
-async function readOfficeFile(src: string, signal: AbortSignal) {
-  const response = await fetch(src, { signal });
-  if (!response.ok)
-    throw new Error(m(msg("The file could not be loaded. Close it and try again.")));
-  if (Number(response.headers.get("content-length")) > OFFICE_PREVIEW_MAX_BYTES)
-    throw new Error(m(msg("Preview limited to files under 50 MB.")));
-  const reader = response.body?.getReader();
-  if (!reader) throw new Error(m(msg("The file is unavailable.")));
-  const chunks: Uint8Array<ArrayBuffer>[] = [];
-  let size = 0;
-  try {
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      size += value.length;
-      if (size > OFFICE_PREVIEW_MAX_BYTES)
-        throw new Error(m(msg("Preview limited to files under 50 MB.")));
-      chunks.push(value);
-    }
-  } finally {
-    await reader.cancel();
-  }
-  return new Blob(chunks).arrayBuffer();
-}
-
-export default function OfficeViewer(props: {
-  readonly src: string;
-  readonly name: string;
-  readonly kind: OfficePreviewKind;
-  readonly sizeBytes?: number;
-}) {
+export default function OfficeViewer(
+  props: OfficeFileSource & {
+    readonly kind: OfficePreviewKind;
+  },
+) {
   if (props.kind === "docx" || props.kind === "xlsx" || props.kind === "pptx")
     return (
       <Suspense fallback={<FileSurfaceLoading />}>
@@ -73,14 +57,10 @@ export default function OfficeViewer(props: {
   return <ExtendedOfficeViewer {...props} />;
 }
 
-function ExtendedOfficeViewer(props: {
-  readonly src: string;
-  readonly name: string;
-  readonly kind: OfficePreviewKind;
-  readonly sizeBytes?: number;
-}) {
+function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficePreviewKind }) {
   const gt = useGT();
   const messages = useMessages();
+  const readMessages = useEffectEvent(() => messages);
   const locale = useFormattingLocale();
   const [epub, setEpub] = useState<Extract<OfficeWorkerResult, { type: "epub" }> | null>(null);
   const [epubPage, setEpubPage] = useState<Extract<
@@ -89,6 +69,7 @@ function ExtendedOfficeViewer(props: {
   > | null>(null);
   const [incorrectPassword, setIncorrectPassword] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [downloadTooLarge, setDownloadTooLarge] = useState<PreviewFailure | null>(null);
   const [sheetPages, setSheetPages] = useState(new Map<string, string[][]>());
   const pendingPages = useRef(new Set<string>());
   const [previewDocument, setDocument] = useState<Extract<
@@ -115,11 +96,6 @@ function ExtendedOfficeViewer(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Own the Office fetch, preparation worker, and timeout for this source and release them on cleanup.
   useEffect(() => {
     const controller = new AbortController();
-    if ((props.sizeBytes ?? 0) > OFFICE_PREVIEW_MAX_BYTES) {
-      // oxlint-disable-next-line react/set-state-in-effect -- The file metadata can reject the preview before loading bytes or engines.
-      setError(m(msg("Preview limited to files under 50 MB.")));
-      return;
-    }
     const worker = new Worker(new URL("./officePreview.worker.ts", import.meta.url), {
       type: "module",
     });
@@ -132,16 +108,19 @@ function ExtendedOfficeViewer(props: {
     };
     const startTimeout = () =>
       setTimeout(
-        () => fail(m(msg("This document took too long to preview. Open it in another app."))),
+        () =>
+          fail(
+            readMessages()(msg("This document took too long to preview. Open it in another app.")),
+          ),
         30_000,
       );
-    timerRef.current = startTimeout();
+    if (!props.allowLargeFile) timerRef.current = startTimeout();
     submitPassword.current = (password) => {
       timerRef.current = startTimeout();
       worker.postMessage({ type: "unlock", password }, []);
     };
     worker.addEventListener("error", () =>
-      fail(m(msg("Could not load the Office viewer. Close the file and try again."))),
+      fail(readMessages()(msg("Could not load the Office viewer. Close the file and try again."))),
     );
     worker.addEventListener("message", (event: MessageEvent<OfficeWorkerResult>) => {
       if (controller.signal.aborted) return;
@@ -149,7 +128,7 @@ function ExtendedOfficeViewer(props: {
       if (result.type === "password") {
         if (timerRef.current) clearTimeout(timerRef.current);
         setIncorrectPassword(result.incorrect);
-      } else if (result.type === "error") fail(previewFailureText(result));
+      } else if (result.type === "error") fail(previewFailureText(result, readMessages()));
       else if (result.type === "epub") {
         if (timerRef.current) clearTimeout(timerRef.current);
         setEpub(result);
@@ -166,7 +145,7 @@ function ExtendedOfficeViewer(props: {
         if (timerRef.current) clearTimeout(timerRef.current);
         setWorkbook(result);
         setCount(result.sheets.length);
-        worker.postMessage({ type: "sheet-copy", sheet: selectedSheet.current });
+        worker.postMessage({ type: "sheet-copy", sheet: selectedSheet.current }, []);
       } else if (result.type === "sheet-copy") {
         setSheetCopy(result);
       } else if (result.type === "sheet-page") {
@@ -180,16 +159,26 @@ function ExtendedOfficeViewer(props: {
         });
       }
     });
-    void readOfficeFile(props.src, controller.signal)
+    void readBoundedDocument(
+      props.src,
+      controller.signal,
+      props.allowLargeFile ? Infinity : officePreviewDownloadLimit(props.kind),
+      { sizeBytes: props.sizeBytes },
+    )
       .then((bytes) => {
         if (!controller.signal.aborted) {
+          if (props.allowLargeFile) timerRef.current = startTimeout();
           setFileSize(bytes.byteLength);
           worker.postMessage({ type: "open", kind: props.kind, bytes }, [bytes]);
         }
       })
-      .catch((cause: unknown) =>
-        fail(thrownErrorMessage(cause, m) ?? m(msg("Could not read this file."))),
-      );
+      .catch((cause: unknown) => {
+        if (controller.signal.aborted) return;
+        setDownloadTooLarge(previewDownloadFailure(cause));
+        fail(
+          previewErrorText(cause, readMessages()(msg("Could not read this file.")), readMessages()),
+        );
+      });
     return () => {
       submitPassword.current = null;
       controller.abort();
@@ -197,7 +186,7 @@ function ExtendedOfficeViewer(props: {
       workerRef.current = null;
       if (timerRef.current) clearTimeout(timerRef.current);
     };
-  }, [props.src, props.kind, props.sizeBytes]);
+  }, [props.src, props.kind, props.sizeBytes, props.allowLargeFile]);
   const selectPage = (index: number) => {
     if (workbook && index !== selectedSheet.current) {
       selectedSheet.current = index;
@@ -208,6 +197,14 @@ function ExtendedOfficeViewer(props: {
   const loadEpubPage = useStableCallback((index: number) =>
     workerRef.current?.postMessage({ type: "epub-page", index }),
   );
+  if (error && downloadTooLarge)
+    return (
+      <FileSurfaceFailure
+        message={error}
+        downloadSize={{ src: props.src, sizeBytes: downloadTooLarge?.sizeBytes }}
+        onLoadAnyway={props.allowLargeFile ? undefined : props.onLoadAnyway}
+      />
+    );
   if (error)
     return (
       <div
@@ -348,16 +345,16 @@ function ExtendedOfficeViewer(props: {
           {gt`${plural(
             { count: sheet.rowCount },
             {
-              one: part`${{ formatted: sheet.rowCount.toLocaleString() }} row`,
-              other: part`${{ formatted: sheet.rowCount.toLocaleString() }} rows`,
+              one: part`${{ formatted: sheet.rowCount.toLocaleString(locale) }} row`,
+              other: part`${{ formatted: sheet.rowCount.toLocaleString(locale) }} rows`,
             },
           )}`}{" "}
           ·{" "}
           {gt`${plural(
             { count: sheet.columns },
             {
-              one: part`${{ formatted: sheet.columns.toLocaleString() }} column`,
-              other: part`${{ formatted: sheet.columns.toLocaleString() }} columns`,
+              one: part`${{ formatted: sheet.columns.toLocaleString(locale) }} column`,
+              other: part`${{ formatted: sheet.columns.toLocaleString(locale) }} columns`,
             },
           )}`}
           {sizeDetails}

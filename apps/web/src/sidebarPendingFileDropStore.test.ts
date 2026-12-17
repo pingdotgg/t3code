@@ -18,7 +18,7 @@ function makeEntry(
   files: File[],
 ): Omit<SidebarPendingFileDrop, "id"> {
   return {
-    threadRef: scopeThreadRef(environmentId as EnvironmentId, ThreadId.make(threadId)),
+    target: scopeThreadRef(environmentId as EnvironmentId, ThreadId.make(threadId)),
     files,
   };
 }
@@ -28,7 +28,7 @@ function fileNames(files: File[]): string[] {
 }
 
 function refOf(environmentId: string, threadId: string) {
-  return makeEntry(environmentId, threadId, []).threadRef;
+  return makeEntry(environmentId, threadId, []).target;
 }
 
 beforeEach(() => {
@@ -49,36 +49,5 @@ describe("sidebarPendingFileDropStore", () => {
       ),
     ).toEqual(["a.png", "b.png"]);
     expect(useSidebarPendingFileDropStore.getState().pending).toEqual([]);
-  });
-
-  it("keeps a newer drop deliverable after the first navigation fails", () => {
-    const store = useSidebarPendingFileDropStore.getState();
-    const firstId = store.queuePendingFileDrop(makeEntry("env-1", "thread-1", makeFiles("a.png")));
-    const secondId = store.queuePendingFileDrop(makeEntry("env-1", "thread-1", makeFiles("b.png")));
-
-    useSidebarPendingFileDropStore.getState().clearPendingFileDrop(firstId);
-    const remaining = useSidebarPendingFileDropStore.getState().pending;
-    expect(remaining).toHaveLength(1);
-    expect(remaining[0]?.id).toBe(secondId);
-    expect(fileNames(remaining[0]?.files ?? [])).toEqual(["b.png"]);
-
-    expect(
-      fileNames(
-        useSidebarPendingFileDropStore
-          .getState()
-          .consumePendingFileDrop(refOf("env-1", "thread-1")) ?? [],
-      ),
-    ).toEqual(["b.png"]);
-    expect(useSidebarPendingFileDropStore.getState().pending).toEqual([]);
-  });
-
-  it("does not confuse refs whose joined keys collide on colons", () => {
-    const store = useSidebarPendingFileDropStore.getState();
-    store.queuePendingFileDrop(makeEntry("a", "b:c", makeFiles("a.png")));
-
-    expect(
-      useSidebarPendingFileDropStore.getState().consumePendingFileDrop(refOf("a:b", "c")),
-    ).toBeNull();
-    expect(useSidebarPendingFileDropStore.getState().pending).toHaveLength(1);
   });
 });

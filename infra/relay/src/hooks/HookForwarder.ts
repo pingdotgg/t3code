@@ -27,7 +27,6 @@ import * as HeldHooks from "./HeldHooks.ts";
 import * as HookInbox from "./HookInbox.ts";
 import { sendUpstream, TUNNEL_OFFLINE_STATUS } from "./upstream.ts";
 
-const RELAY_HOOK_PATH_PREFIX = "/v1/hooks/";
 export const RELAY_HOOK_MAX_BODY_BYTES = 1_048_576;
 export const RELAY_HOOK_RATE_LIMIT = { limit: 60, periodSeconds: 60 } as const;
 /** URL budgets alone are bypassable by minting URLs; cap each endpoint too. */
@@ -61,15 +60,37 @@ const DROPPED_REQUEST_HEADERS = new Set([
 ]);
 const DROPPED_REQUEST_HEADER_PREFIXES = ["proxy-", "cf-", "x-forwarded-", "x-b3-"];
 
-export const isRelayHookPath = (url: string): boolean => url.startsWith(RELAY_HOOK_PATH_PREFIX);
-
-export const redactRelayHookUrl = (url: string): string => {
-  const path = url.split("?", 1)[0] ?? url;
-  const segments = path.split("/");
-  if (segments.length >= 6) {
-    segments[5] = "redacted";
+/**
+ * The path's segments as the router sees them: it ends the path at `?`, `#` or `;`, decodes
+ * escapes other than reserved characters, ignores empty segments and matches static segments
+ * case-insensitively.
+ */
+const relayRoutedSegments = (url: string): Array<string> => {
+  const path = url.replace(/^https?:\/\/.*?\//, "/").split(/[?#;]/, 1)[0] ?? "";
+  let decoded = path;
+  try {
+    decoded = decodeURI(path.replaceAll("%25", "%2525"));
+  } catch {
+    // The router rejects a malformed escape; still redact by the undecoded segments.
   }
-  return segments.join("/");
+  return decoded.split("/").filter((segment) => segment !== "");
+};
+
+export const isRelayHookPath = (url: string): boolean => {
+  const [version, hooks] = relayRoutedSegments(url);
+  return version?.toLowerCase() === "v1" && hooks?.toLowerCase() === "hooks";
+};
+
+/**
+ * Keeps the endpoint key, and the hook id only when the path has the hook route's shape. Any
+ * other segment after the endpoint key may be a token, so it is redacted.
+ */
+export const redactRelayHookUrl = (url: string): string => {
+  const segments = relayRoutedSegments(url);
+  const redacted = segments.map((segment, index) =>
+    index < 3 || (index === 3 && segments.length === 5) ? segment : "redacted",
+  );
+  return `/${redacted.join("/")}`;
 };
 
 /** Budget decoded tokens so equivalent spellings share limits and wrong tokens cannot exhaust a real sender's budget. */

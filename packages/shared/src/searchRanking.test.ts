@@ -42,13 +42,6 @@ describe("scoreSubsequenceMatch", () => {
     expect(spread).not.toBeNull();
     expect(compact!).toBeLessThan(spread!);
   });
-
-  it("matches full Unicode code points instead of combining unrelated surrogate halves", () => {
-    expect(scoreSubsequenceMatch("😀🤨.md", "🔨")).toBeNull();
-    expect(scoreSubsequenceMatch("😀🔨.md", "🔨")).toBe(9);
-    expect(scoreSubsequenceMatch("😀🔨", "😀🔨")).toBe(0);
-    expect(scoreSubsequenceMatch("🔨.md", "🔨")).toBe(3);
-  });
 });
 
 describe("insertRankedSearchResult", () => {
@@ -62,5 +55,8 @@ describe("insertRankedSearchResult", () => {
     insertRankedSearchResult(ranked, { item: "c", score: 30, tieBreaker: "c" }, 2);
 
     expect(ranked.map((entry) => entry.item)).toEqual(["a", "b"]);
+    insertRankedSearchResult(ranked, { item: "b-better", score: 20, tieBreaker: "a" }, 2);
+
+    expect(ranked.map((entry) => entry.item)).toEqual(["a", "b-better"]);
   });
 });

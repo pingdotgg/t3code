@@ -20,6 +20,13 @@ final class WatchSessionStore: NSObject {
   private(set) var hasSnapshot = false
   private(set) var replyStates: [String: ReplyState] = [:]
 
+  private var latestReplyIDs: [String: String] = [:]
+
+  private func updateReply(_ id: String, for key: String, state: ReplyState) {
+    guard latestReplyIDs[key] == id else { return }
+    replyStates[key] = state
+  }
+
   func activate() {
     guard WCSession.isSupported() else { return }
     let session = WCSession.default
@@ -35,16 +42,18 @@ final class WatchSessionStore: NSObject {
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return }
     let session = WCSession.default
+    let replyID = UUID().uuidString
+    latestReplyIDs[thread.id] = replyID
     guard session.activationState == .activated else {
       replyStates[thread.id] = .failed("Not connected to iPhone")
       return
     }
     let threadKey = thread.id
-    let payload: [String: Any] = [
+    let payload: [String: String] = [
       "type": "reply",
       // Becomes the message and command id on the phone, so a reply that
       // arrives both live and from the queue is sent once.
-      "id": UUID().uuidString,
+      "id": replyID,
       "environmentId": thread.environmentId,
       "threadId": thread.threadId,
       "text": trimmed,
@@ -58,12 +67,14 @@ final class WatchSessionStore: NSObject {
     session.sendMessage(
       payload,
       replyHandler: { _ in
-        Task { @MainActor in self.replyStates[threadKey] = .sent }
+        Task { @MainActor in self.updateReply(replyID, for: threadKey, state: .sent) }
       },
       errorHandler: { _ in
         // The phone went away mid-send; queue it for the next connection.
-        session.transferUserInfo(payload)
-        Task { @MainActor in self.replyStates[threadKey] = .queued }
+        Task { @MainActor in
+          self.updateReply(replyID, for: threadKey, state: .queued)
+          session.transferUserInfo(payload)
+        }
       }
     )
   }
@@ -94,6 +105,21 @@ extension WatchSessionStore: WCSessionDelegate {
     didReceiveApplicationContext applicationContext: [String: Any]
   ) {
     receive(context: applicationContext)
+  }
+
+  nonisolated func session(
+    _ session: WCSession,
+    didFinish userInfoTransfer: WCSessionUserInfoTransfer,
+    error: Error?
+  ) {
+    let payload = userInfoTransfer.userInfo
+    guard let id = payload["id"] as? String,
+          let environment = payload["environmentId"] as? String,
+          let thread = payload["threadId"] as? String else { return }
+    let state: ReplyState = error == nil ? .sent : .failed("Could not send to iPhone")
+    Task { @MainActor in
+      self.updateReply(id, for: "\(environment):\(thread)", state: state)
+    }
   }
 
   nonisolated private func receive(context: [String: Any]) {

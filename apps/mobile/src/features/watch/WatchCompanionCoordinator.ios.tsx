@@ -78,15 +78,18 @@ function drainWatchReplies(module: WatchConnectivityModule): void {
 function publishLatestSnapshot(
   module: WatchConnectivityModule,
   lastSent: { json: string | null },
-): void {
+): boolean {
   const snapshot = buildWatchSnapshot({
     threads: appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
     projects: appAtomRegistry.get(environmentProjects.projectsAtom),
     now: new Date().toISOString(),
   });
-  if (snapshot.threads.length === 0 && !appAtomRegistry.get(watchInboxLoadedAtom)) return;
+  if (snapshot.threads.length === 0 && !appAtomRegistry.get(watchInboxLoadedAtom)) return true;
   const json = JSON.stringify(snapshot);
-  if (json !== lastSent.json && module.updateSnapshot(json)) lastSent.json = json;
+  if (json === lastSent.json) return true;
+  if (!module.updateSnapshot(json)) return false;
+  lastSent.json = json;
+  return true;
 }
 
 /**
@@ -111,12 +114,17 @@ function startSnapshotPublishing(module: WatchConnectivityModule): () => void {
       wakeTimer = setTimeout(schedule, Math.min(wakeMs - nowMs + 1_000, 2 ** 31 - 1));
     }
   };
+  let retries = 0;
   const schedule = () => {
     timer ??= setTimeout(() => {
       timer = null;
       armSnoozeWake();
-      // A rejected snapshot is not cached, so the next change retries it.
-      publishLatestSnapshot(module, lastSent);
+      if (!publishLatestSnapshot(module, lastSent) && retries < 2) {
+        retries++;
+        schedule();
+      } else {
+        retries = 0;
+      }
     }, PUBLISH_INTERVAL_MS);
   };
   const unsubscribers = [

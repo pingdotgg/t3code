@@ -1,13 +1,16 @@
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
-} from "@t3tools/client-runtime/state/shell";
+} from "@t3tools/client-runtime/state/models";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
+import {
+  resolveThreadListStatus,
+  type ThreadListStatus,
+} from "@t3tools/client-runtime/state/thread-status";
 import { CommandId, EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
-import { resolveThreadListV2Status, type ThreadListV2Status } from "../threads/threadListV2";
 
 // The Apple Watch app (apps/mobile/watch) decodes these shapes in
 // WatchSnapshot.swift. Bump WATCH_SNAPSHOT_VERSION on breaking changes; the
@@ -24,7 +27,7 @@ export interface WatchThread {
   readonly threadId: string;
   readonly title: string;
   readonly projectTitle: string;
-  readonly status: ThreadListV2Status;
+  readonly status: ThreadListStatus;
   /** The latest visible message, trimmed for the watch. */
   readonly preview: { readonly role: string; readonly text: string } | null;
 }
@@ -35,12 +38,14 @@ export interface WatchSnapshot {
 }
 
 // Rows that need the user come first, then running work, then the rest.
-const STATUS_RANK: Record<ThreadListV2Status, number> = {
+const STATUS_RANK: Record<ThreadListStatus, number> = {
   approval: 0,
+  action: 0,
   input: 0,
   request: 0,
   failed: 1,
   limited: 1,
+  preparing: 2,
   working: 2,
   waiting: 2,
   connecting: 2,
@@ -87,7 +92,7 @@ export function buildWatchSnapshot(input: {
         thread.settledOverride !== "settled" &&
         !effectiveSnoozed(thread, { now: input.now }),
     )
-    .map((thread) => ({ thread, status: resolveThreadListV2Status(thread) }))
+    .map((thread) => ({ thread, status: resolveThreadListStatus(thread) }))
     .sort(
       (left, right) =>
         STATUS_RANK[left.status] - STATUS_RANK[right.status] ||
