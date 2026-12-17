@@ -69,15 +69,15 @@ export function ThreadCommandSubtitle(props: {
         <ProjectFavicon project={props.project} className="size-3 shrink-0" />
       ) : null}
       {projectLabel ? (
-        <span className="max-w-max flex-1 truncate" dir={textDirection(projectLabel)}>
+        <bdi className="max-w-max flex-1 truncate" dir={textDirection(projectLabel)}>
           {projectLabel}
-        </span>
+        </bdi>
       ) : null}
       {projectLabel && environmentLabel ? <CommandPaletteMetaDot /> : null}
       {environmentLabel ? (
-        <span className="max-w-max flex-1 truncate" dir={textDirection(environmentLabel)}>
+        <bdi className="max-w-max flex-1 truncate" dir={textDirection(environmentLabel)}>
           {environmentLabel}
-        </span>
+        </bdi>
       ) : null}
 
       {branchLabel ? (
