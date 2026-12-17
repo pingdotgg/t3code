@@ -376,7 +376,8 @@ export function useComposerAttachmentIntake(input: {
       await pendingDraftWork.stageAttachment(attachmentTargetKey, async () => {
         const distinct: ComposerFileAttachment[] = [];
         for (const file of repeatedFiles) {
-          const held = [...(getComposerDraft(attachmentDraftTarget)?.files ?? []), ...distinct].filter(
+          const draftFiles = getComposerDraft(attachmentDraftTarget)?.files ?? [];
+          const held = [...draftFiles, ...distinct].filter(
             (candidate) => composerFileDedupKey(candidate) === composerFileDedupKey(file),
           );
           let drop = held.length === 0;
