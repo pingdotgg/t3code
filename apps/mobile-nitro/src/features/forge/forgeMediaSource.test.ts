@@ -33,6 +33,20 @@ describe("forgeMediaSource", () => {
     });
   });
 
+  it("loads protocol-relative forge media over https", () => {
+    const location = { environmentId: EnvironmentId.make("env-1"), cwd: "/repo" };
+    const url = "//github.com/user-attachments/assets/abc";
+    const source = forgeMediaSource(url, location);
+    expect("resource" in source).toBe(true);
+    expect(source).toEqual(forgeMediaSource(`https:${url}`, location));
+    expect(forgeMediaUri(url, false, { _tag: "Failure" }).uri).toBe(`https:${url}`);
+
+    expect(forgeMediaSource("///repo/pic.png", location)).toEqual({ url: "///repo/pic.png" });
+    expect(forgeMediaUri("///repo/pic.png", false, { _tag: "Failure" }).uri).toBe(
+      "///repo/pic.png",
+    );
+  });
+
   it("opens a tapped image that is not a gallery page on its own", () => {
     const first = "https://github.com/user-attachments/assets/first";
     const second = "https://github.com/user-attachments/assets/second";

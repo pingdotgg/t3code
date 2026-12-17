@@ -8,6 +8,7 @@ const PREPEND =
   /[\u0600-\u0605\u06DD\u070F\u0890\u0891\u08E2\u0D4E\u{110BD}\u{110CD}\u{111C2}\u{111C3}\u{113D1}\u{1193F}\u{11941}\u{11A84}-\u{11A89}\u{11D46}\u{11F02}]/u;
 const CONTROL = /^(?:[\p{Cc}\p{Zl}\p{Zp}\p{Cf}]|(?=\p{Cn})\p{Default_Ignorable_Code_Point})$/u;
 const ZWJ = "\u200d";
+const NON_ASCII = /[^\x00-\x7f]/;
 // UAX #29 GB9c: Linker and Consonant come from Unicode 17.0 DerivedCoreProperties.txt.
 const CONJUNCT_LINKER =
   /[\u094D\u09CD\u0ACD\u0B4D\u0C4D\u0D4D\u1039\u17D2\u1A60\u1B44\u1BAB\uA9C0\uAAF6\u{10A3F}\u{11133}\u{113D0}\u{1193E}\u{11A47}\u{11A99}\u{11F42}]/u;
@@ -50,6 +51,13 @@ export function trimCutPrefix(prefix: string, next: string): string {
 
 export function truncate(text: string, maxLength = 50): string {
   const trimmed = text.trim();
+  if (
+    Number.isInteger(maxLength) &&
+    maxLength >= 0 &&
+    !NON_ASCII.test(trimmed.slice(0, maxLength + 1))
+  ) {
+    return trimmed.length <= maxLength ? trimmed : trimmed.slice(0, maxLength).trimEnd() + "...";
+  }
   let end = Math.trunc(maxLength);
   const characters: string[] = [];
   for (const character of trimmed) {

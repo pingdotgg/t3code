@@ -2,14 +2,17 @@ import { groupBy } from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import type {
   ModelSelection,
+  NodeId,
   OrchestrationV2AppThread,
   OrchestrationV2Subagent,
   OrchestrationV2SubagentWorkflow,
   OrchestrationV2TurnItem,
+  RunId,
+  ThreadId,
 } from "@t3tools/contracts";
 import { isOrchestrationV2WorkActive, isProviderNativeSubagentThread } from "@t3tools/contracts";
 import { graphemeCutIndex } from "@t3tools/shared/String";
-import { mFallback, msg, plural, part } from "gt-i18n";
+import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 export type RuntimeSubagentStatus =
@@ -70,6 +73,8 @@ export interface RuntimeSubagent {
   readonly phaseIndex: number | null;
   readonly phaseTitle: string | null;
   readonly attempt: number | null;
+  /** A resumed workflow run reused this member's recorded answer; it did not run again. */
+  readonly cached?: boolean | undefined;
   readonly workflowName: string | null;
   readonly phases: ReadonlyArray<SubagentWorkflowPhase>;
   readonly runHandles: SubagentRunHandles | null;
@@ -100,7 +105,37 @@ export function isLiveSubagentTurnItem(item: OrchestrationV2TurnItem): boolean {
   return item.type === "subagent" && isOrchestrationV2WorkActive(item.status);
 }
 
-export function waitingOnSubagentsLabel(count: number, resolve: M = mFallback): string {
+/** A child can finish after another prompt. Only join a wake to a known launching turn. */
+export function createSubagentWakeMatcher() {
+  const tasks = new Map<NodeId, RunId>();
+  const threads = new Map<ThreadId, RunId>();
+  return {
+    record(item: OrchestrationV2TurnItem, runId: RunId) {
+      if (item.type !== "subagent") return;
+      tasks.set(item.subagentId, runId);
+      if (item.childThreadId != null) threads.set(item.childThreadId, runId);
+    },
+    matches(item: OrchestrationV2TurnItem | undefined, runId: RunId) {
+      if (
+        item?.type !== "notification" ||
+        item.outcome === "updated" ||
+        item.outcome === "unknown"
+      ) {
+        return false;
+      }
+      const { source } = item;
+      if (source.kind === "delegated_task") {
+        return source.taskIds.length > 0 && source.taskIds.every((id) => tasks.get(id) === runId);
+      }
+      return (
+        source.kind === "subagent" &&
+        (item.sourceRunId ?? (source.childThreadId && threads.get(source.childThreadId))) === runId
+      );
+    },
+  };
+}
+
+export function waitingOnSubagentsLabel(count: number, resolve: M = mSource): string {
   return resolve(
     msg`${plural(
       { count },
@@ -137,6 +172,13 @@ function workflowUsage(source: {
   };
 }
 
+/** Shown in place of a duration: a member whose answer a resumed run reused never ran in it. */
+export function workflowMemberCachedLabel(resolve: M = mSource): string {
+  return resolve(
+    msg({ context: "workflow agent whose answer was reused from an earlier run" })`Cached`,
+  );
+}
+
 function isoFromEpochMillis(value: number | undefined): string | null {
   return value === undefined ? null : DateTime.formatIso(DateTime.makeUnsafe(value));
 }
@@ -152,7 +194,9 @@ function workflowMembersToRuntime(
         ? coordinator.status
         : agent.state === "queued"
           ? "pending"
-          : agent.state;
+          : agent.stopped === true
+            ? "cancelled"
+            : agent.state;
     const failed = status === "failed";
     const startedAt = isoFromEpochMillis(agent.startedAt);
     const completedAt = isTerminalSubagentStatus(status)
@@ -180,6 +224,7 @@ function workflowMembersToRuntime(
       phaseIndex: agent.phaseIndex ?? null,
       phaseTitle: agent.phaseTitle ?? null,
       attempt: agent.attempt ?? null,
+      ...(agent.cached === true ? { cached: true } : {}),
       phases: [],
       childThreadId: agent.childThreadId ?? null,
       recentActivity: [],
@@ -194,7 +239,7 @@ function workflowMembersToRuntime(
 export function promptTitle(prompt: string): string {
   if (prompt.length <= 80) return prompt;
   // The limit counts UTF-16 units, so find the last code point that fits.
-  const characters = Array.from(prompt);
+  const characters = Array.from(prompt.slice(0, 79));
   let end = 0;
   for (let units = 0; units + characters[end]!.length <= 77; end++) {
     units += characters[end]!.length;
@@ -277,7 +322,7 @@ export function projectedSubagentsToRuntime(
 
 export function deriveWorkflowGroups(
   agents: ReadonlyArray<RuntimeSubagent>,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<SubagentWorkflowGroup> {
   const workflows = agents
     .filter((agent) => agent.kind === "workflow")
@@ -387,7 +432,7 @@ export function resolveWorkflowOpening(
     }>;
     readonly parentSubagents: ReadonlyArray<ProjectedSubagent> | null;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): WorkflowOpening | null {
   if (!isProviderNativeSubagentThread(input.thread)) return null;
   const first = input.messages.find((message) => message.role === "user");
@@ -437,7 +482,7 @@ const WORKFLOW_AGENT_COUNTS = {
 /** The opening block's heading: the workflow, what it does, and how its agents stand. */
 export function workflowOpeningHeadline(
   opening: WorkflowOpening,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): {
   readonly title: string;
   readonly description: string | null;
