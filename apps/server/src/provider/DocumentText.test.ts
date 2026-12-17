@@ -491,6 +491,7 @@ describe("DocumentText", () => {
               `<w:p><eq:oMath>${power(mathRun("10"), mathRun("3"))}${mathRun(" vs 103")}</eq:oMath></w:p>` +
               `<w:p><eq:oMath><eq:sSub><eq:e>${mathRun("y")}</eq:e><eq:sub>${mathRun("t+1")}</eq:sub></eq:sSub>${mathRun("=")}<eq:sSub><eq:e>${mathRun("y")}</eq:e><eq:sub>${mathRun("t")}</eq:sub></eq:sSub>${mathRun("+1")}</eq:oMath></w:p>` +
               `<w:p><eq:oMath>${matrix("1", "23")}</eq:oMath></w:p>` +
+              `<w:p><eq:oMath>${mathRun("2")}<eq:d><eq:e>${mathRun("3+4")}</eq:e></eq:d>${mathRun(" vs 23+4")}</eq:oMath></w:p>` +
               '<w:p><w:r><w:t>log</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="subscript"/></w:rPr><w:t>2</w:t></w:r>' +
               '<w:r><w:t>16 = 4; 10</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>-3</w:t></w:r></w:p>' +
               "</w:body></w:document>",
@@ -509,6 +510,7 @@ describe("DocumentText", () => {
             "10^3 vs 103",
             "y_(t+1)=y_t+1",
             "[[1, 23], [4, 5]]",
+            "2(3+4) vs 23+4",
             "log₂16 = 4; 10⁻³",
           ],
           absent: [
@@ -560,6 +562,8 @@ describe("DocumentText", () => {
               `<a:p><eq:oMath>${power(mathRun("2"), half)}${mathRun("x")}</eq:oMath></a:p>` +
               `<a:p><eq:oMath><eq:sSubSup><eq:e>${mathRun("x")}</eq:e><eq:sub>${mathRun("i")}</eq:sub><eq:sup>${mathRun("2")}</eq:sup></eq:sSubSup></eq:oMath></a:p>` +
               `<a:p><eq:oMath>${matrix("", "123")}</eq:oMath></a:p>` +
+              '<a:p><eq:oMath><eq:d><eq:dPr><eq:begChr eq:val="["/><eq:sepChr eq:val=","/><eq:endChr eq:val=")"/></eq:dPr>' +
+              `<eq:e>${mathRun("0")}</eq:e><eq:e>${mathRun("1")}</eq:e></eq:d></eq:oMath></a:p>` +
               `<a:p><eq:oMath><eq:rad><eq:deg>${mathRun("3")}</eq:deg><eq:e>${mathRun("125")}</eq:e></eq:rad></eq:oMath></a:p>` +
               `<a:p><eq:oMath>${fraction(mathRun("1"), mathRun("𝑥"))}${mathRun("𝑦 vs ")}${fraction(mathRun("1"), mathRun("𝑥𝑦"))}</eq:oMath></a:p></p:txBody></p:sp>` +
               '<p:pic><p:nvPicPr><p:cNvPr id="3" name="Delivery trend" descr="Weekly deliveries rose from 22 to 31"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr></p:pic>' +
@@ -572,7 +576,7 @@ describe("DocumentText", () => {
               '<p:notes xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="2" name="Notes"/><p:cNvSpPr/><p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>Confirm the due date.</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:notes>',
           },
           expected: [
-            "## Slide 1\nTitle One\nInvoice INV-0042\n10⁶ vs 106 requests\n10⁻³ vs 10−3\n10₂ vs 102\nScale by (a+b)/(2c)\n2^(1/2) x\nx_i^2\n[[, 123], [4, 5]]\nroot[3](125)\n1/𝑥 𝑦 vs 1/𝑥𝑦\nWeekly deliveries rose from 22 to 31\nNotes:\nConfirm the due date.",
+            "## Slide 1\nTitle One\nInvoice INV-0042\n10⁶ vs 106 requests\n10⁻³ vs 10−3\n10₂ vs 102\nScale by (a+b)/(2c)\n2^(1/2) x\nx_i^2\n[[, 123], [4, 5]]\n[0,1)\nroot[3](125)\n1/𝑥 𝑦 vs 1/𝑥𝑦\nWeekly deliveries rose from 22 to 31\nNotes:\nConfirm the due date.",
           ],
           absent: ["Hidden numbers", "Only decoration", "UnnamedImage.png"],
         },
@@ -649,7 +653,10 @@ describe("DocumentText", () => {
               "<mtr><mtd><mn>1</mn></mtd><mtd><mn>2</mn></mtd></mtr>" +
               "<mtr><mtd/><mtd><mn>3</mn></mtd></mtr></mtable><mo>)</mo></math></th>" +
               '<td><math xmlns="http://www.w3.org/1998/Math/MathML"><mtable>' +
-              "<mtr><mtd><mtext>1 2</mtext></mtd></mtr></mtable></math></td></tr></table>" +
+              "<mtr><mtd><mtext>1 2</mtext></mtd><mtd><mtext>1, 2</mtext></mtd></mtr>" +
+              "<mtr><mtd><mtext>&quot;1, 2&quot;</mtext></mtd>" +
+              "<mtd><mtext>A, </mtext><mtable><mtr><mtd><mtext>1, 2</mtext></mtd>" +
+              "<mtd><mn>3</mn></mtd></mtr></mtable></mtd></mtr></mtable></math></td></tr></table>" +
               '<p>Capacity: <math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mn>2</mn><mn>10</mn></msup></math> values.</p>' +
               '<p>Scale: <math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mn>2</mn><mfrac><mn>1</mn><mn>2</mn></mfrac></msup><mi>x</mi></math>.</p>' +
               '<p>Slope: <math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mi>f</mi><mo>′</mo></msup><mo>(</mo><mi>x</mi><mo>+</mo><mn>1</mn><msup><mo>)</mo><mn>2</mn></msup></math>.</p>' +
@@ -661,7 +668,9 @@ describe("DocumentText", () => {
             "OEBPS/a.xhtml":
               '<html><body><p>Last chapter</p><pre><code>payload = """A\n<span></span>\n\nB"""</code></pre><p>One\n\n\nTwo</p>' +
               '<p><math xmlns="http://www.w3.org/1998/Math/MathML"><mtable><mtr>' +
-              "<mtd><mn>1</mn></mtd><mtd><mn>23</mn></mtd></mtr>" +
+              "<mtd><mtext>1; 2</mtext></mtd><mtd><mo>[</mo><mi>empty</mi><mo>]</mo>" +
+              '<mtext><script xmlns="http://www.w3.org/1999/xhtml">x</script></mtext></mtd></mtr>' +
+              "<mtr><mtd><mn>1</mn></mtd><mtd><mn>23</mn></mtd></mtr>" +
               "<mtr><mtd><mn>4</mn></mtd><mtd/></mtr></mtable></math></p></body></html>",
           },
           expected: [
@@ -674,7 +683,7 @@ describe("DocumentText", () => {
             "Add 2 1/(x+4) kg.",
             "Choose (n, k) ways.",
             "10⁶ vs 106, 10⁻³, log₂16 = 4, Ca²⁺",
-            "A = (1, 2; [empty], 3)\t1 2",
+            'A = (1, 2; [empty], 3)\t1 2, "1, 2"; """1, 2""", "A, (""1, 2"", 3)"',
             "Capacity: 2^10 values.",
             "Scale: 2^(1/2) x.",
             "Slope: f′(x+1)^2.",
@@ -684,7 +693,7 @@ describe("DocumentText", () => {
             "Terms: x_i^2+x_(i^2).",
             "## Chapter 2",
             'Last chapter\npayload = """A\n\n\nB"""\nOne\n\nTwo',
-            "1\t23; 4\t[empty]",
+            '"1; 2"\t"[empty]"; 1\t23; 4\t[empty]',
           ],
           absent: ["My Novel", "Draft note", "Hidden styled", "Template text", "\\frac{1}{2}"],
         },
@@ -726,6 +735,7 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v6.txt", "Before ItemQ1");
             NodeFS.writeFileSync(path + "-v7.txt", "yt+1=yt+1");
             NodeFS.writeFileSync(path + "-v8.txt", "12345");
+            NodeFS.writeFileSync(path + "-v9.txt", "23+4 vs 23+4");
           }
           if (item.ext === "odt") {
             NodeFS.writeFileSync(path + ".txt", "103 L vs 103 L");
@@ -746,6 +756,7 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v6.txt", "102 vs 102");
             NodeFS.writeFileSync(path + "-v7.txt", "xi2");
             NodeFS.writeFileSync(path + "-v8.txt", "12345");
+            NodeFS.writeFileSync(path + "-v9.txt", "01");
           }
           if (item.ext === "epub") {
             NodeFS.writeFileSync(path + ".txt", 'payload = """A\n\nB"""');
@@ -755,13 +766,14 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v5.txt", "Sequence: ai+1=ai+1.");
             NodeFS.writeFileSync(path + "-v6.txt", "106 vs 106, 10−3, log216 = 4, Ca2+");
             NodeFS.writeFileSync(path + "-v7.txt", "A = (1235)");
+            NodeFS.writeFileSync(path + "-v8.txt", "1 2, 1, 2");
           }
           const sidecar =
-            item.ext === "epub"
-              ? path + "-v8.txt"
-              : item.ext === "odt"
-                ? path + "-v4.txt"
-                : item.ext === "docx" || item.ext === "pptx"
+            item.ext === "odt"
+              ? path + "-v4.txt"
+              : item.ext === "docx" || item.ext === "pptx"
+                ? path + "-v10.txt"
+                : item.ext === "epub"
                   ? path + "-v9.txt"
                   : extractedTextPath(path);
           expect(yield* documents.ensure(path)).toBe(sidecar);

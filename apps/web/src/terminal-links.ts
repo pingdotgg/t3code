@@ -119,6 +119,12 @@ const CPPLINT_LOCATION_PATTERN = new RegExp(
   String.raw`^(?!-:)${BARE_CHAR}+:\d+(?=: .*  \[[a-z]+\/[\w+]+\] \[[1-5]\]$)`,
   "u",
 );
+// pydocstyle names a Python file as given, with the definition after the line, e.g.
+// `bad.py:1 at module level:` and `bad.py:3 in public function \`f\` (skipping D103):`.
+const PYDOCSTYLE_LOCATION_PATTERN = new RegExp(
+  String.raw`^${BARE_CHAR}+\.pyi?:\d+(?= (?:at module level|in (?:public|private) [a-z ]+ \x60[^\x60]+\x60(?: \(skipping [^)]+\))?):$)`,
+  "u",
+);
 // macOS `assert` and Swift runtime errors name the source as compiled, e.g. `..., file main.c, line 12.`.
 const RUNTIME_ERROR_FILE = String.raw`(?<=[,:] file )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*`;
 const MACOS_ASSERT_LOCATION = String.raw`${RUNTIME_ERROR_FILE}(?=, line \d+\.)`;
@@ -632,6 +638,7 @@ export function extractTerminalLinks(
   const roffFile = ROFF_LOCATION_PATTERN.exec(separatedLine);
   const chktexFile = CHKTEX_FILE_PATTERN.exec(separatedLine);
   const cpplintFile = continues ? null : CPPLINT_LOCATION_PATTERN.exec(separatedLine);
+  const pydocstyleFile = continues ? null : PYDOCSTYLE_LOCATION_PATTERN.exec(separatedLine);
   const bareMatches = collectMatches(
     line,
     "path",
@@ -649,6 +656,7 @@ export function extractTerminalLinks(
       ...(roffFile ? [roffFile] : []),
       ...(chktexFile ? [chktexFile] : []),
       ...(cpplintFile ? [cpplintFile] : []),
+      ...(pydocstyleFile ? [pydocstyleFile] : []),
       ...separatedLine.matchAll(FILE_PATH_PATTERN),
     ],
     [...promptMatches, ...urlMatches, ...folderMatches],
