@@ -5,6 +5,7 @@ import {
   ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts";
+import { importedMessageEvents } from "../src/orchestration-v2/importedHistory.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
 describe("Spec: Provider Switch & Context Handoff", () => {
@@ -160,6 +161,54 @@ describe("Spec: Provider Switch & Context Handoff", () => {
           assert.isDefined(handoff);
           assert.notInclude(handoff.summaryText, "TOP_SECRET_EARLIER_CONTEXT");
         }),
+      );
+    },
+  );
+
+  it.effect(
+    "hands the other bot's completed work to the next prompt once without starting a turn",
+    () => {
+      const bot = ThreadId.make("bot-here");
+      const landed = (index: number, text: string, handoff = false) =>
+        importedMessageEvents({
+          prefix: handoff ? "bot-sync:handoff:bot-there" : "bot-sync:bot-there",
+          threadId: bot,
+          index,
+          message: {
+            role: handoff || index === 1 ? "assistant" : "user",
+            text,
+            createdAt: "2026-01-02T00:00:00.000Z",
+          },
+        });
+      return story(
+        Story.runningTurn(bot, "Remember local BLUE"),
+        Story.emit(Provider.turnCompleted(bot)),
+        {
+          _tag: "History",
+          events: [
+            ...landed(0, "Ship RED"),
+            ...landed(1, "RED shipped"),
+            ...landed(3, "Both bots agreed: wait for approval", true),
+          ],
+        },
+        Story.runs(bot, ["completed"]),
+        Story.projection(bot, (p) => assert.equal(p.turnItems.at(-1)?.type, "assistant_message")),
+        Story.when(Thread.send(bot, "Compare")),
+        Story.turnStarts(
+          bot,
+          /history only.*do not repeat[\s\S]*Both bots agreed: wait for approval[\s\S]*bot-there[\s\S]*Ship RED[\s\S]*RED shipped[\s\S]*User message:\nCompare$/,
+        ),
+        Story.emit(Provider.turnCompleted(bot)),
+        Story.when(Thread.send(bot, "Next")),
+        Story.turnStarts(bot, "Next"),
+        Story.emit(Provider.turnCompleted(bot)),
+        { _tag: "History", events: landed(2, "Before clear") },
+        Story.when(Thread.send(bot, "Clear", { freshContext: true })),
+        Story.turnStarts(bot, "Clear"),
+        Story.emit(Provider.turnCompleted(bot)),
+        Story.when(Thread.send(bot, "After clear")),
+        Story.turnStarts(bot, "After clear"),
+        Story.emit(Provider.turnCompleted(bot)),
       );
     },
   );

@@ -57,7 +57,9 @@ export function preparePosition(
   const run =
     runOrdinal !== undefined
       ? sql`${runOrdinal}`
-      : sql`(SELECT ordinal FROM orchestration_v2_projection_runs
+      : runId === null && turnItemId.startsWith("bot-sync:")
+        ? sql`(SELECT MAX(ordinal) FROM orchestration_v2_projection_runs WHERE thread_id = ${threadId})`
+        : sql`(SELECT ordinal FROM orchestration_v2_projection_runs
     WHERE thread_id = ${threadId} AND run_id = ${runId})`;
   const bounds = sql`WITH bounds AS (SELECT ${run} * 1000000 AS base)`;
   const position = sql<{

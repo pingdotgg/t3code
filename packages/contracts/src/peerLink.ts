@@ -113,6 +113,77 @@ export const PEER_LINK_THREAD_STREAM_ROUTE = `${PEER_LINK_THREAD_ROUTE_PREFIX}/s
 export const PEER_LINK_THREAD_HISTORY_ROUTE = `${PEER_LINK_THREAD_ROUTE_PREFIX}/history`;
 export const PEER_LINK_THREAD_ITEM_ROUTE = `${PEER_LINK_THREAD_ROUTE_PREFIX}/item`;
 
+export const BOT_SYNC_ROUTE = "/api/links/bot-sync/v1";
+const BotDigest = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/));
+const BotDocument = Schema.Struct({
+  path: Schema.String,
+  hash: BotDigest,
+  text: Schema.optionalKey(Schema.String),
+});
+export type BotDocument = typeof BotDocument.Type;
+const BotChange = Schema.Struct({
+  path: Schema.String,
+  expected: Schema.NullOr(BotDigest),
+  text: Schema.NullOr(Schema.String),
+});
+export type BotChange = typeof BotChange.Type;
+export const BotProposal = Schema.Struct({
+  accept: Schema.Boolean,
+  summary: Schema.String.check(Schema.isMaxLength(4096)),
+  question: Schema.String.check(Schema.isMaxLength(1024)),
+});
+export type BotProposal = typeof BotProposal.Type;
+export const BotBranch = Schema.Struct({
+  key: BotDigest,
+  source: Schema.Array(BotDigest),
+  target: Schema.Array(BotDigest),
+});
+export type BotBranch = typeof BotBranch.Type;
+const BotMessage = Schema.Struct({
+  handoff: Schema.optionalKey(Schema.Literal(true)),
+  key: BotDigest,
+  role: Schema.Literals(["user", "assistant"]),
+  text: Schema.String,
+  createdAt: Schema.String.check(Schema.isPattern(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/)),
+});
+export type BotMessage = typeof BotMessage.Type;
+const botAddresses = { from: EnvironmentId, to: EnvironmentId };
+export const BotSyncRequest = Schema.Union([
+  Schema.Struct({
+    ...botAddresses,
+    type: Schema.Literal("review"),
+    folderId: BotDigest,
+    key: BotDigest,
+    round: Schema.Literals([1, 2, 3]),
+    proposal: Schema.NullOr(BotProposal),
+  }),
+  Schema.Struct({
+    ...botAddresses,
+    type: Schema.Literal("compare"),
+    known: Schema.Array(BotDigest),
+    files: Schema.Array(BotDocument),
+  }),
+  Schema.Struct({
+    ...botAddresses,
+    type: Schema.Literal("apply"),
+    folderId: BotDigest,
+    messages: Schema.Array(BotMessage),
+    changes: Schema.Array(BotChange),
+  }),
+]);
+export type BotSyncRequest = typeof BotSyncRequest.Type;
+export const BotSyncResult = Schema.Struct({
+  branch: Schema.optionalKey(BotBranch),
+  counter: Schema.optionalKey(BotProposal),
+  ...botAddresses,
+  folderId: BotDigest,
+  blocked: Schema.Array(BotDigest),
+  known: Schema.Array(BotDigest),
+  messages: Schema.Array(BotMessage),
+  files: Schema.Array(BotDocument),
+});
+export type BotSyncResult = typeof BotSyncResult.Type;
+
 /** A thread on a linked environment, as a client of this environment names it. */
 export const PeerLinkThreadInput = Schema.Struct({
   /** The linked environment the thread lives in. */

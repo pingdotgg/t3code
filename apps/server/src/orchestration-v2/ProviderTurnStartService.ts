@@ -25,6 +25,7 @@ import {
   isCompactionCommandMessage,
   isDelegatedAppThread,
   isDeliveredProviderTurn,
+  isBotThreadId,
   parseGoalCommand,
   RunId,
   RunAttemptId,
@@ -1954,7 +1955,49 @@ export const layer: Layer.Layer<
             pullRequests: projection.thread.pullRequests,
             compactionMessageIds: compactionMessageIds(),
           });
+      let peerContext = "";
+      if (
+        isBotThreadId(threadId) &&
+        eligibleReply(providerMessage) &&
+        (!run.freshContext || botCarryOver)
+      ) {
+        const imported = (yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
+          turnItemRunIds: [null],
+          turnItemTypes: ["user_message", "assistant_message"],
+        })).turnItems;
+        if (imported.length) {
+          const rollovers = new Set(
+            projection.contextHandoffs
+              .filter(ContextHandoffService.isBotCarryOverHandoff)
+              .map((handoff) => handoff.targetRunId),
+          );
+          const prior = projection.runs.filter(
+            (source) =>
+              source.ordinal < run.ordinal &&
+              source.status !== "rolled_back" &&
+              ((source.freshContext &&
+                !rollovers.has(source.id) &&
+                !isScheduledFreshRun(source, projection.turnItems)) ||
+                (source.providerThreadId === run.providerThreadId &&
+                  deliveredRunIds().has(source.id) &&
+                  !slashCommandMessageIds.has(source.userMessageId))),
+          );
+          const prompts = (yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
+            turnItemRunIds: prior.map((source) => source.id),
+            turnItemTypes: ["user_message"],
+          })).turnItems;
+          const last = prompts.findLast(
+            (item) =>
+              item.type === "user_message" &&
+              item.createdBy === "user" &&
+              !item.scheduledTaskId &&
+              (item.freshContext || !isSlashCommandMessage({ role: "user", text: item.text })),
+          );
+          peerContext = ContextHandoffService.botPeerContext(imported, last?.ordinal ?? 0);
+        }
+      }
       const turnContext = [
+        peerContext,
         !compactionMessageIds().has(run.userMessageId) &&
         previousTurnInterruptedOnFailure({ run, runs: projection.runs, providerTurns })
           ? SERVER_FAILURE_INTERRUPT_NOTE
