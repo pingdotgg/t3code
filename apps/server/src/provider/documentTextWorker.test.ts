@@ -391,6 +391,8 @@ it("preserves MathML fractions in EPUB attachments", async () => {
           '<p>Slope: <math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mi>f</mi><mo>′</mo></msup><mo>(</mo><mi>x</mi><mo>+</mo><mn>1</mn><msup><mo>)</mo><mn>2</mn></msup></math>.</p>' +
           '<p>Length: <math xmlns="http://www.w3.org/1998/Math/MathML"><mn>2</mn><msqrt><mi>x</mi><mo>+</mo><mn>1</mn></msqrt></math>.</p>' +
           '<p>Side: <math xmlns="http://www.w3.org/1998/Math/MathML"><mroot><mn>125</mn><mn>3</mn></mroot></math>.</p>' +
+          '<p>Sequence: <math xmlns="http://www.w3.org/1998/Math/MathML"><msub><mi>a</mi><mrow><mi>i</mi><mo>+</mo><mn>1</mn></mrow></msub><mo>=</mo><msub><mi>a</mi><mi>i</mi></msub><mo>+</mo><mn>1</mn></math>.</p>' +
+          '<p>Terms: <math xmlns="http://www.w3.org/1998/Math/MathML"><msubsup><mi>x</mi><mi>i</mi><mn>2</mn></msubsup><mo>+</mo><msub><mi>x</mi><msup><mi>i</mi><mn>2</mn></msup></msub></math>.</p>' +
           "</body></html>",
       }),
     );
@@ -403,6 +405,8 @@ it("preserves MathML fractions in EPUB attachments", async () => {
     expect(extracted).toContain("Slope: f′(x+1)^2.");
     expect(extracted).toContain("Length: 2 sqrt(x+1).");
     expect(extracted).toContain("Side: root[3](125).");
+    expect(extracted).toContain("Sequence: a_(i+1)=a_i+1.");
+    expect(extracted).toContain("Terms: x_i^2+x_(i^2).");
     expect(extracted).not.toContain("\\frac{1}{2}");
   } finally {
     await NodeFSP.rm(folder, { recursive: true, force: true });

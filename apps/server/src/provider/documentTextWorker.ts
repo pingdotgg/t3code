@@ -83,7 +83,7 @@ const PPTX_DRAWING_PROPERTIES = new Map([
 const MARKUP_COMPATIBILITY_NS = "http://schemas.openxmlformats.org/markup-compatibility/2006";
 const EPUB_OPS_NS = "http://www.idpf.org/2007/ops";
 const MATHML_NS = "http://www.w3.org/1998/Math/MathML";
-const MATHML_EXPRESSIONS = new Set(["mfrac", "msup", "msqrt", "mroot"]);
+const MATHML_EXPRESSIONS = new Set(["mfrac", "msup", "msub", "msubsup", "msqrt", "mroot"]);
 const SVG_NS = "http://www.w3.org/2000/svg";
 const ODF_DRAW_NS = "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0";
 const ODF_DRAW_OOO_NS = "http://openoffice.org/2010/draw";
@@ -356,31 +356,39 @@ function formatMathmlExpression(node: XmlNode, thickness: string | undefined) {
     return;
   }
 
-  const [left, right, extra] = operands;
-  if (!left || !right || extra || !hasVisibleText(left) || !hasVisibleText(right)) return;
+  const [left, right, upper] = operands;
+  if (
+    !left ||
+    !right ||
+    operands.length !== (node.name === "msubsup" ? 3 : 2) ||
+    !operands.every(hasVisibleText)
+  )
+    return;
   if (node.name === "mroot") {
     node.mathExpression = true;
     node.children = ["root[", right, "](", left, ")"];
     return;
   }
 
-  const power = node.name === "msup";
-  if (power && isPrimeScript(right)) return;
+  const fraction = node.name === "mfrac";
+  if (node.name === "msup" && isPrimeScript(right)) return;
   node.mathExpression = true;
-  if (!power && /^[+-]?(?:0+(?:\.0+)?|\.0+)(?:[a-z]+|%)?$/i.test(thickness?.trim() ?? "")) {
+  if (fraction && /^[+-]?(?:0+(?:\.0+)?|\.0+)(?:[a-z]+|%)?$/i.test(thickness?.trim() ?? "")) {
     node.children = [left, ", ", right];
   } else {
     const group = (operand: XmlNode) => {
       let token: XmlNode | undefined = operand;
       while (token?.name === "mrow" && token.children.length === 1) token = children(token)[0];
       // In (x+1)^2 the base can be just the closing parenthesis.
-      if (power && token?.name === "mo") return [operand];
+      if (!fraction && token?.name === "mo") return [operand];
       return groupMathOperand(
         operand,
         token && ["mi", "mn", "mtext"].includes(token.name) ? token : undefined,
       );
     };
-    node.children = [...group(left), power ? "^" : "/", ...group(right)];
+    const operator = fraction ? "/" : node.name === "msup" ? "^" : "_";
+    node.children = [...group(left), operator, ...group(right)];
+    if (upper) node.children.push(...(isPrimeScript(upper) ? [upper] : ["^", ...group(upper)]));
   }
 }
 function odfAttribute(
