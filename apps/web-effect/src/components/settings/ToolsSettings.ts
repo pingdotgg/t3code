@@ -106,6 +106,8 @@ const Form = Schema.Struct({
   previous: Schema.NullOr(McpServerConfig),
   /** Settings an import leaves behind. */
   dropped: Schema.Array(Schema.String),
+  /** An import is off only when every agent that names it has it switched off. */
+  importEnabled: Schema.optionalKey(Schema.Boolean),
   draft: McpServerDraft,
   attempted: Schema.Boolean,
   saving: Schema.Boolean,
@@ -173,6 +175,8 @@ const ToolsSettingsMessage = UiSchema.TaggedEnum({
   PressedRetryAgents: {},
   PressedEdit: { server: Schema.String },
   PressedTurnOnAgentServer: { server: Schema.String },
+  /** A T3 server switched off, such as an import every agent had off, turned back on. */
+  PressedTurnOnServer: { server: Schema.String },
   CompletedTurnOnAgentServer: { server: Schema.String, error: Schema.NullOr(Schema.String) },
   PressedRemove: { server: Schema.String, source: RemoveSource },
   ClosedRemove: {},
@@ -1310,6 +1314,7 @@ export const ToolsSettings = Html.component({
             name,
             previous: null,
             dropped: server.dropped,
+            importEnabled: server.sources.some((source) => source.disabled !== true),
             draft: draftOf(name, server.transport),
             attempted: false,
             saving: false,
@@ -1373,7 +1378,12 @@ export const ToolsSettings = Html.component({
           return $.evolve({ form: attempted });
         }
         const name = form.draft.name.trim();
-        const config = configOf(form.draft, form.previous ?? undefined);
+        const config = configOf(
+          form.draft,
+          form.importEnabled === undefined
+            ? (form.previous ?? undefined)
+            : { enabled: form.importEnabled },
+        );
         const previous = form.previous?.transport;
         const moved =
           previous?.type === "http" &&
@@ -1529,6 +1539,28 @@ export const ToolsSettings = Html.component({
             }),
           ),
         ),
+      PressedTurnOnServer: ($, { server }) => {
+        const settings = Option.getOrNull(AsyncResult.value($.queries.settings));
+        const config = settings === null ? undefined : configOfName(settings.configs, server);
+        if (config === undefined) return $.model;
+        return $.run(
+          SaveServer.make({
+            name: server,
+            config: { ...config, enabled: true },
+            signOutFirst: false,
+          }).pipe(
+            Command.match({
+              onSuccess: () =>
+                ToolsSettingsMessage.CompletedTurnOnAgentServer({ server, error: null }),
+              onFailure: (error) =>
+                ToolsSettingsMessage.CompletedTurnOnAgentServer({
+                  server,
+                  error: errorText(error),
+                }),
+            }),
+          ),
+        );
+      },
       CompletedTurnOnAgentServer: ($, { server, error }) =>
         error === null
           ? $.model
@@ -1726,6 +1758,27 @@ export const ToolsSettings = Html.component({
             config === undefined
               ? h.span.attr("aria-hidden", "true").class("inline-block size-8 shrink-0 sm:size-7")
               : h.span.class("inline-flex items-center gap-1").children(
+                  project === null &&
+                    config.enabled === false &&
+                    EditControl(
+                      h,
+                      `turn-on-reason:${key}`,
+                      menuReason,
+                      Button(h, {
+                        variant: "outline",
+                        size: "sm",
+                        disabled: !rows.canEdit || locked,
+                        focusableWhenDisabled: menuReason !== undefined,
+                        onPress: ToolsSettingsMessage.PressedTurnOnServer({ server: server.name }),
+                      })
+                        .attr(
+                          "aria-label",
+                          m(msg`Turn ${{ server: server.name }} back on for agents in T3 Code`),
+                        )
+                        .children(
+                          m(msg({ context: "lets agents load an MCP server again" })`Turn on`),
+                        ),
+                    ),
                   project === null &&
                     EditControl(
                       h,
