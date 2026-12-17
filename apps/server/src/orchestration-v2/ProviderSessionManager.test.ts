@@ -790,6 +790,7 @@ function layerTest(input: {
   readonly scopeCloseGate?: Deferred.Deferred<void>;
   readonly eventStreamsEnded?: Queue.Queue<ProviderSessionId>;
   readonly retired?: Deferred.Deferred<void>;
+  readonly superseded?: Deferred.Deferred<void>;
   readonly releaseRecorded?: Deferred.Deferred<void>;
   readonly pauseReleaseStatusWrite?: {
     readonly paused: Deferred.Deferred<void>;
@@ -862,11 +863,11 @@ function layerTest(input: {
         : { eventStreamsEnded: input.eventStreamsEnded }),
     }).pipe(
       Effect.map((adapter) =>
-        ProviderAdapterRegistry.layerSingle(
-          input.retired === undefined
-            ? adapter
-            : { ...adapter, retired: Deferred.await(input.retired) },
-        ),
+        ProviderAdapterRegistry.layerSingle({
+          ...adapter,
+          ...(input.retired && { retired: Deferred.await(input.retired) }),
+          ...(input.superseded && { superseded: Deferred.await(input.superseded) }),
+        }),
       ),
     ),
   );
@@ -1548,6 +1549,66 @@ it.effect("ProviderSessionManagerV2 opens provider sessions inside the installat
       ),
     );
   }),
+);
+
+it.effect.each([false, true])(
+  "a superseded adapter's session finishes its turn, then the next turn reopens (dev server listening: %s)",
+  (listening) =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const superseded = yield* Deferred.make<void>();
+      const eventStreamsEnded = yield* Queue.unbounded<ProviderSessionId>();
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-superseded");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const input = { threadId, providerSessionId, modelSelection, runtimePolicy };
+        const runtime = yield* manager.open(input);
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          now,
+        });
+        yield* runtime.resumeThread({ providerThread });
+        yield* manager.holdForTurnStart(
+          { providerSessionId, providerThreadId: providerThread.id, runOrdinal: 1 },
+          Effect.gen(function* () {
+            yield* Deferred.succeed(superseded, undefined);
+            assert.isTrue(yield* manager.isLive(providerSessionId));
+          }),
+        );
+        if (!listening) {
+          assert.equal(yield* Queue.take(eventStreamsEnded), providerSessionId);
+          assert.isFalse(yield* manager.isLive(providerSessionId));
+        }
+        // A listening dev server pins the session, but the next turn still opens on the new catalog.
+        assert.notStrictEqual(yield* manager.open(input), runtime);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 60_000,
+            eventStreamsEnded,
+            superseded,
+            ...(listening && {
+              portDiscoveryLayer: Layer.mock(PortScanner.PortDiscovery)({
+                hasAgentServerForThreads: () => Effect.succeed(true),
+              }),
+            }),
+          }),
+        ),
+      );
+    }),
 );
 
 it.effect("ProviderSessionManagerV2 opens a duplicate session only once", () =>
