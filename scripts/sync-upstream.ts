@@ -183,16 +183,19 @@ function predictConflicts(startCommit: string) {
   return classifyConflicts(result.status === 1 ? parseMergeTreePaths(result.stdout) : []);
 }
 
+// Every file the fork changed since it last matched upstream: the merge-base diff of `head`.
+export function forkChangedFiles(head = "HEAD"): string[] {
+  const mergeBase = git(["merge-base", head, UPSTREAM]);
+  return git(["diff", "--name-only", mergeBase, head]).split("\n").filter(Boolean);
+}
+
 function dryRun(startCommit: string, count: number) {
   const { auto, manual } = predictConflicts(startCommit);
   console.log(`${count} upstream commits would merge.`);
   if (auto.length > 0) console.log(`Auto-resolvable catalog conflicts:\n  ${auto.join("\n  ")}`);
   if (manual.length > 0) console.log(`Conflicts needing a human:\n  ${manual.join("\n  ")}`);
   if (manual.length === 0) console.log("No manual conflicts.");
-  const mergeBase = git(["merge-base", startCommit, UPSTREAM]);
-  const forkFiles = git(["diff", "--name-only", mergeBase, startCommit])
-    .split("\n")
-    .filter(Boolean);
+  const forkFiles = forkChangedFiles(startCommit);
   const upstreamLog = git([
     "log",
     "--name-only",
