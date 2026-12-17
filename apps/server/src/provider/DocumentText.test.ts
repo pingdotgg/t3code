@@ -550,6 +550,7 @@ describe("DocumentText", () => {
               '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:eq="http://purl.oclc.org/ooxml/officeDocument/math"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Title One</a:t></a:r></a:p><a:p><a:r><a:t>Invoice INV-0042</a:t></a:r></a:p>' +
               '<a:p><a:r><a:t>10</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>6</a:t></a:r><a:r><a:t> vs 106 requests</a:t></a:r></a:p>' +
               '<a:p><a:r><a:t>10</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>−</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>3</a:t></a:r><a:r><a:t> vs 10−3</a:t></a:r></a:p>' +
+              '<a:p><a:r><a:t>10</a:t></a:r><a:r><a:rPr baseline="-25000"/><a:t>2</a:t></a:r><a:r><a:t> vs 102</a:t></a:r></a:p>' +
               `<a:p><a:r><a:t>Scale by </a:t></a:r><eq:oMath>${compound}</eq:oMath></a:p>` +
               `<a:p><eq:oMath>${power(mathRun("2"), half)}${mathRun("x")}</eq:oMath></a:p>` +
               `<a:p><eq:oMath><eq:sSubSup><eq:e>${mathRun("x")}</eq:e><eq:sub>${mathRun("i")}</eq:sub><eq:sup>${mathRun("2")}</eq:sup></eq:sSubSup></eq:oMath></a:p>` +
@@ -565,7 +566,7 @@ describe("DocumentText", () => {
               '<p:notes xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="2" name="Notes"/><p:cNvSpPr/><p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>Confirm the due date.</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:notes>',
           },
           expected: [
-            "## Slide 1\nTitle One\nInvoice INV-0042\n10⁶ vs 106 requests\n10⁻³ vs 10−3\nScale by (a+b)/(2c)\n2^(1/2) x\nx_i^2\nroot[3](125)\n1/𝑥 𝑦 vs 1/𝑥𝑦\nWeekly deliveries rose from 22 to 31\nNotes:\nConfirm the due date.",
+            "## Slide 1\nTitle One\nInvoice INV-0042\n10⁶ vs 106 requests\n10⁻³ vs 10−3\n10₂ vs 102\nScale by (a+b)/(2c)\n2^(1/2) x\nx_i^2\nroot[3](125)\n1/𝑥 𝑦 vs 1/𝑥𝑦\nWeekly deliveries rose from 22 to 31\nNotes:\nConfirm the due date.",
           ],
           absent: ["Hidden numbers", "Only decoration", "UnnamedImage.png"],
         },
@@ -723,7 +724,8 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v3.txt", "3125");
             NodeFS.writeFileSync(path + "-v4.txt", "Slide without a picture description.");
             NodeFS.writeFileSync(path + "-v5.txt", "2 1/2 x");
-            NodeFS.writeFileSync(path + "-v6.txt", "xi2");
+            NodeFS.writeFileSync(path + "-v6.txt", "102 vs 102");
+            NodeFS.writeFileSync(path + "-v7.txt", "xi2");
           }
           if (item.ext === "epub") {
             NodeFS.writeFileSync(path + ".txt", 'payload = """A\n\nB"""');
@@ -737,11 +739,9 @@ describe("DocumentText", () => {
               ? path + "-v6.txt"
               : item.ext === "odt"
                 ? path + "-v4.txt"
-                : item.ext === "docx"
+                : item.ext === "docx" || item.ext === "pptx"
                   ? path + "-v8.txt"
-                  : item.ext === "pptx"
-                    ? path + "-v7.txt"
-                    : extractedTextPath(path);
+                  : extractedTextPath(path);
           expect(yield* documents.ensure(path)).toBe(sidecar);
           expect(NodeFS.readFileSync(sidecar, "utf8")).toBe(extracted);
         }
