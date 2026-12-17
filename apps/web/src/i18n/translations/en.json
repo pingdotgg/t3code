@@ -17732,6 +17732,7 @@
   "ef17f1556922239b": "Notifications are unavailable in this browser. Sound only is still available.",
   "9ee6f063bf6f5ed6": "Allow notifications in your browser or system settings, then choose this option again. Sound only is still available.",
   "492e983fffbd2d95": "Thread notifications",
+  "15a409810f437444": "Enter the full address, starting with https://. http:// works only for this computer.",
   "ca34e4bfb3ab87dd": "Server that sends catch-up pushes to your phone when a thread finishes or needs you while this app is not in focus. Use your own ntfy server or the public one.",
   "6e6e8a95a7e8cf86": "Reset ntfy server to default",
   "18ab8983202b97d0": "ntfy server",

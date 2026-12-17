@@ -14,6 +14,7 @@ export function pushCatchUpToPhone(input: {
   readonly threadTitle: string;
   readonly sinceMs: number;
   readonly pending: boolean;
+  readonly dedupeKey: string;
 }): void {
   const summary = summarizeCatchUp({
     sinceMs: input.sinceMs,
@@ -36,7 +37,11 @@ export function pushCatchUpToPhone(input: {
     serverEnvironment.notifyPhone,
     {
       environmentId: input.threadRef.environmentId,
-      input: { title: PHONE_PUSH_TITLE, body: catchUpText(summary, input.threadTitle) },
+      input: {
+        title: PHONE_PUSH_TITLE,
+        body: catchUpText(summary, input.threadTitle),
+        dedupeKey: input.dedupeKey,
+      },
     },
     { reportFailure: false, reportDefect: false },
   );

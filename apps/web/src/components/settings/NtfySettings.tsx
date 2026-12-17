@@ -6,6 +6,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { PHONE_PUSH_TITLE } from "../phonePush";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { isAllowedNtfyServerUrl } from "./ntfyServerUrl";
 import { SettingResetButton, SettingsRow } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { useSearchableSetting } from "./settingsSearch";
@@ -27,6 +28,7 @@ export function NtfySettings() {
   const sendTest = useAtomCommand(serverEnvironment.notifyPhone, { reportFailure: false });
   const [status, setStatus] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const [urlInvalid, setUrlInvalid] = useState(false);
   const scopeKey = targets.map((target) => target.environmentId).join(",");
   const target = targets[0];
 
@@ -34,14 +36,21 @@ export function NtfySettings() {
     <>
       <SettingsRow
         {...setting("ntfy-server")}
-        description={gt`Server that sends catch-up pushes to your phone when a thread finishes or needs you while this app is not in focus. Use your own ntfy server or the public one.`}
+        description={
+          urlInvalid
+            ? gt`Enter the full address, starting with https://. http:// works only for this computer.`
+            : gt`Server that sends catch-up pushes to your phone when a thread finishes or needs you while this app is not in focus. Use your own ntfy server or the public one.`
+        }
         serverScoped
         settingKeys={["ntfyServerUrl"]}
         resetAction={
           mixed || settings.ntfyServerUrl !== DEFAULT_NTFY_SERVER_URL ? (
             <SettingResetButton
               ariaLabel={gt`Reset ntfy server to default`}
-              onClick={() => updateSettings({ ntfyServerUrl: DEFAULT_NTFY_SERVER_URL })}
+              onClick={() => {
+                setUrlInvalid(false);
+                updateSettings({ ntfyServerUrl: DEFAULT_NTFY_SERVER_URL });
+              }}
             />
           ) : null
         }
@@ -49,13 +58,16 @@ export function NtfySettings() {
           <Input
             key={`${scopeKey}:${mixed}:${settings.ntfyServerUrl}`}
             aria-label={gt`ntfy server`}
+            aria-invalid={urlInvalid || undefined}
             autoCapitalize="none"
             spellCheck={false}
             placeholder={mixed ? gt`Mixed` : DEFAULT_NTFY_SERVER_URL}
             defaultValue={mixed ? "" : settings.ntfyServerUrl}
             onBlur={(event) => {
               const value = event.target.value.trim();
-              if (value !== "" && (mixed || value !== settings.ntfyServerUrl))
+              const invalid = value !== "" && !isAllowedNtfyServerUrl(value);
+              setUrlInvalid(invalid);
+              if (value !== "" && !invalid && (mixed || value !== settings.ntfyServerUrl))
                 updateSettings({ ntfyServerUrl: value });
             }}
           />

@@ -12,7 +12,7 @@ import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@t3too
 import { monitorHoldsWakeCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
-import type { AtomRegistry } from "effect/reactivity";
+import { Atom, type AtomRegistry } from "effect/reactivity";
 import {
   CircleAlertIcon,
   CircleCheckIcon,
@@ -24,6 +24,7 @@ import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings
 import { isWindowsPlatform } from "../lib/utils";
 import { environmentSummaries } from "../state/presentation";
 import { environmentShell } from "../state/shell";
+import { serverEnvironment } from "../state/server";
 import { environmentThreadShells } from "../state/threads";
 import {
   hasDesktopNotifications,
@@ -71,6 +72,13 @@ interface WatchedEnvironment {
   reconnecting: boolean;
   readonly gate: ReturnType<typeof createThreadNotificationGate<ThreadId>>;
 }
+
+const ntfyEnvironmentIdsAtom = Atom.make((get) =>
+  get(environmentSummaries.environmentIdsAtom).filter(
+    (environmentId) =>
+      (get(serverEnvironment.configValueAtom(environmentId))?.settings.ntfyTopic ?? "") !== "",
+  ),
+).pipe(Atom.withLabel("web-ntfy-environment-ids"));
 
 /**
  * Turns thread status transitions in every connected environment into sounds, in-app toasts,
@@ -264,6 +272,10 @@ export function startThreadNotifications(
         threadTitle: thread.title,
         sinceMs: visitedAtMs(thread),
         pending: kind !== "completion",
+        dedupeKey:
+          kind === "completion"
+            ? `${thread.id}:${state.completedAt}`
+            : `${thread.id}:attention:${state.requestId ?? state.attention}`,
       });
     }
     if (
@@ -445,7 +457,10 @@ export function startThreadNotifications(
     const { notificationMode, inAppNotificationsEnabled } = getClientSettings();
     const enabled = notificationMode !== "off" || inAppNotificationsEnabled;
     if (!enabled) closeToasts(() => true);
-    const environmentIds = enabled ? registry.get(environmentSummaries.environmentIdsAtom) : [];
+    // With both off, present() reaches only the phone push, so a server with a topic is still watched.
+    const environmentIds = enabled
+      ? registry.get(environmentSummaries.environmentIdsAtom)
+      : registry.get(ntfyEnvironmentIdsAtom);
     const activeIds = new Set(environmentIds);
     for (const [environmentId, entry] of watched) {
       if (activeIds.has(environmentId)) continue;
@@ -536,6 +551,7 @@ export function startThreadNotifications(
     syncEnvironments();
   };
   const unsubscribeSettings = subscribeClientSettings(onSettings);
+  const unsubscribeNtfyTopics = registry.subscribe(ntfyEnvironmentIdsAtom, syncEnvironments);
   const unsubscribeEnvironmentIds = registry.subscribe(
     environmentSummaries.environmentIdsAtom,
     () => {
@@ -553,6 +569,7 @@ export function startThreadNotifications(
 
   return () => {
     unsubscribeSettings();
+    unsubscribeNtfyTopics();
     unsubscribeProjectScope();
     for (const unsubscribe of unsubscribeProjects) unsubscribe();
     unsubscribeEnvironmentIds();
