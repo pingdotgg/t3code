@@ -278,7 +278,7 @@ export interface ThreadGroupReferenceRun<Group> {
 
 /**
  * Two or more thread references in a row, apart only by spaces or tabs, whose threads share a
- * group. Clients show each run as one group chip; the text keeps every reference.
+ * group. The web client shows each run as one group chip; the text keeps every reference.
  */
 export function threadGroupReferenceRuns<Group extends { readonly id: string }>(
   text: string,

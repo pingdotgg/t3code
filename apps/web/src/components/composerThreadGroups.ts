@@ -118,7 +118,11 @@ export function setComposerThreadGroupResolver(editor: Editor, groupOf: GroupOf)
  */
 export function syncComposerThreadGroups(editor: Editor, groupOf: GroupOf): void {
   setComposerThreadGroupResolver(editor, groupOf);
-  if (editor.isDestroyed || editor.view.composing) return;
-  const tr = mergeThreadGroupRuns(editor.state, groupOf);
-  if (tr) editor.view.dispatch(tr.setMeta("addToHistory", false));
+  // A node view's flushSync can run this inside ProseMirror's own update, and a dispatch from
+  // there leaves the DOM showing the old chips.
+  queueMicrotask(() => {
+    if (editor.isDestroyed || editor.view.composing) return;
+    const tr = mergeThreadGroupRuns(editor.state, editor.storage["composer-thread-groups"].groupOf);
+    if (tr) editor.view.dispatch(tr.setMeta("addToHistory", false));
+  });
 }
