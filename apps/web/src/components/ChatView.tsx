@@ -693,6 +693,7 @@ export default function ChatView(props: ChatViewProps) {
   const promptRef = useRef("");
   const localComposerRef = useRef<ChatComposerHandle | null>(null);
   const composerRef = useComposerHandleContext() ?? localComposerRef;
+  const [shortcutChipsHost, setShortcutChipsHost] = useState<HTMLDivElement | null>(null);
   const queuedRunEdit = useQueuedRunEdit({
     environmentId,
     routeThreadRef,
@@ -4407,6 +4408,14 @@ export default function ChatView(props: ChatViewProps) {
                   >
                     <ChildThreadApprovals threadRef={activeThreadRef} />
                     <div className="relative">
+                      <div
+                        ref={setShortcutChipsHost}
+                        className={
+                          isDraftHeroState
+                            ? "empty:hidden"
+                            : "pointer-events-none absolute inset-x-0 bottom-full z-20 empty:hidden"
+                        }
+                      />
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                         <ComposerSurface.Host
                           inert={queuedRunEdit.isSaving}
@@ -4557,6 +4566,8 @@ export default function ChatView(props: ChatViewProps) {
                                 permissionsShownInStrip={
                                   showComposerContextStrip && !isServerThread
                                 }
+                                isDraftHeroState={isDraftHeroState}
+                                shortcutChipsHost={shortcutChipsHost}
                                 promptRef={promptRef}
                                 composerImagesRef={composerImagesRef}
                                 composerFilesRef={composerFilesRef}

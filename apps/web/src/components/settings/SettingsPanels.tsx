@@ -75,6 +75,8 @@ import { localSidebarRowLayoutSetAt } from "../../hooks/useDefaultTheme";
 import { scopedIdleCompaction } from "./scopedSettings";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { ThreadTitleInstructionsSettings } from "./ThreadTitleInstructionsSettings";
+import { ComposerShortcutsSettingsSection } from "./ComposerShortcutsSettings";
+import { sameComposerShortcuts } from "../chat/composerShortcutChips.logic";
 import { SnoozePresetsRow, sameSnoozePresets } from "./SnoozePresetsSettings";
 import { useDesktopUpdateState } from "../../state/desktopUpdate";
 import { managedTelemetryOffMessage, usePrimaryManagedPolicy } from "../../state/managedPolicy";
@@ -586,6 +588,21 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.showSkillsInSlashMenu !== DEFAULT_UNIFIED_SETTINGS.showSkillsInSlashMenu
       ? [gt`Show skills in slash menu`]
       : []),
+    ...(settings.composerShortcutDisplay !== DEFAULT_UNIFIED_SETTINGS.composerShortcutDisplay
+      ? [gt`Quick chips`]
+      : []),
+    ...(settings.composerShortcutAction !== DEFAULT_UNIFIED_SETTINGS.composerShortcutAction
+      ? [gt`Chip click behavior`]
+      : []),
+    ...(settings.composerShortcutLimit !== DEFAULT_UNIFIED_SETTINGS.composerShortcutLimit
+      ? [gt`Maximum chips`]
+      : []),
+    ...(!sameComposerShortcuts(
+      settings.composerShortcuts,
+      DEFAULT_UNIFIED_SETTINGS.composerShortcuts,
+    )
+      ? [gt`Pinned chips`]
+      : []),
     ...(settings.composerRichTextEnabled !== DEFAULT_UNIFIED_SETTINGS.composerRichTextEnabled
       ? [gt`Rich text composer`]
       : []),
@@ -734,6 +751,10 @@ export function useSettingsRestore(onRestored?: () => void) {
       diffLayout: DEFAULT_UNIFIED_SETTINGS.diffLayout,
       proactivePanelsEnabled: DEFAULT_UNIFIED_SETTINGS.proactivePanelsEnabled,
       showSkillsInSlashMenu: DEFAULT_UNIFIED_SETTINGS.showSkillsInSlashMenu,
+      composerShortcutDisplay: DEFAULT_UNIFIED_SETTINGS.composerShortcutDisplay,
+      composerShortcutAction: DEFAULT_UNIFIED_SETTINGS.composerShortcutAction,
+      composerShortcutLimit: DEFAULT_UNIFIED_SETTINGS.composerShortcutLimit,
+      composerShortcuts: DEFAULT_UNIFIED_SETTINGS.composerShortcuts,
       composerRichTextEnabled: DEFAULT_UNIFIED_SETTINGS.composerRichTextEnabled,
       sendShortcut: DEFAULT_UNIFIED_SETTINGS.sendShortcut,
       followUpBehavior: DEFAULT_UNIFIED_SETTINGS.followUpBehavior,
@@ -1419,6 +1440,8 @@ export function ChatSettingsPanel() {
           />
         </AdvancedSettings>
       </SettingsSection>
+
+      <ComposerShortcutsSettingsSection />
 
       <SettingsSection id="follow-ups" title={gt`Follow-ups`}>
         <SettingsRow

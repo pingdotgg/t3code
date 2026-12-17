@@ -9817,6 +9817,10 @@
   "71469d9788f25f92": "Klicken, um den vollständigen Verlauf zu behalten",
   "5ee0a4ddf93a60c6": "Behalten",
   "5f99025eb98f010d": "Komprimieren",
+  "dc09c18e34bcc95c": "Quick skill and prompt chips",
+  "6613e05df30e1914": "Click to insert",
+  "f40b5294a5d8bbe5": "Click to send · Shift-click to insert",
+  "b80168b7e076b5fc": "Click to insert · Shift-click to send",
   "10365074973908d6": "Spracheingabe fehlgeschlagen",
   "0c9a4cf1a81a384e": ["Modell wird heruntergeladen ", ["percent"], " %"],
   "b40f317a248dc666": "Aufnahme",
@@ -13775,7 +13779,17 @@
   "ec4bf0bce12d6b9c": "Wird verknüpft...",
   "3e42814d5a07cf27": "Verknüpfen",
   "2fa87a620c5db1e0": "Pull Request verknüpfen",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " möchte mergen in ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " möchte mergen in ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Maintainer-Zugriff konnte nicht gespeichert werden",
   "0132728080519974": [
     [
@@ -15354,7 +15368,14 @@
   "90084d8fffa782d8": "Von dir verknüpft",
   "d7ed527e069220cf": "Aus diesem Thread erstellt",
   "8f6d43742110dd63": "Vom Agenten verknüpft",
-  "a3d03da7c8b9912e": ["verknüpft", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "verknüpft",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Im Stack gefunden",
   "edd5611a96a67013": "Verworfen",
   "3d6039f3e56f6448": "Warte auf Status des Hosts",
@@ -15383,10 +15404,24 @@
   "5f029a6440de2840": "Verknüpfte Elemente nicht verfügbar",
   "f4c3f09d10b451b3": "Die Umgebung des Threads ist nicht verfügbar.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " verknüpft"], "other": [["count"], " verknüpft"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " verknüpft"],
+        "other": [["count"], " verknüpft"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " offen"], "other": [["count"], " offen"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " offen"],
+        "other": [["count"], " offen"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Beobachtet: Der Agent wird geweckt, wenn Checks fertig sind, jemand kommentiert oder der Branch Konflikte hat",
   "15a560968264b0ed": "Öffnen",
@@ -16086,7 +16121,16 @@
   "e05df18a60c4310e": "Gemeinsame Richtlinie",
   "1a242d5421628927": "Steuert, ob Hintergrundarbeit laufen darf, nachdem ein abonniertes Intervall ausgelöst wurde.",
   "77fdf9a4e5c0285d": "Status der Remote-Branches im Hintergrund aktualisieren.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "Sekunde", "other": "Sekunden" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Sekunde",
+        "other": "Sekunden"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervall für Anbieterzustand",
   "bae66b38e31db722": "Verfügbarkeit, Versionen und Anmeldestatus der Anbieter aktualisieren. Aktualisierungen des Modellkatalogs folgen den Update-Prüfungen der Anbieter.",
   "4105164e21ea3baf": "Energiemonitor des Hosts",
@@ -16528,6 +16572,37 @@
   "c4e68ca143d1cb28": "Konto wechseln",
   "d356add77d113720": "Trennen",
   "ad6392ce4488c5dc": "Vorhandene CLI verwenden",
+  "3ba9dbe1943863b9": "New and active threads",
+  "70e2210d46d4b9df": "New threads only",
+  "799afbe84c4914e5": "Off",
+  "a7151e5953cc2718": "Send immediately",
+  "c10d074c9a8b3ff0": "Insert into composer",
+  "febc4ec22146d080": "Default",
+  "16f2119f42e89616": "Send",
+  "0b49cd60aa0e112d": "Insert",
+  "a5c510be6394cee8": "All threads",
+  "4f2dc1f9cb66b98a": "New only",
+  "9a8fc9b3cd97e208": "Active only",
+  "81083c4f4060a7d5": "Skill",
+  "bcbf13de7a2bbf52": "Prompt",
+  "6a1e48bbd800a25f": "Cleared pinned quick chips",
+  "60e0409a52f8b8e8": "Undo",
+  "5d2b2b1af155f11f": "Quick chips",
+  "99b5ea92f48e8c1b": "Show one-click skill and prompt chips above the composer when the input is empty.",
+  "4cd33ec04248cb95": "Reset quick chips visibility to default",
+  "e25e757c199304a5": "Clicking a pinned or previously used chip sends immediately. Shift-click inserts into the composer instead.",
+  "125d8232ab54830e": "Clicking a chip inserts into the composer so you can add context. Shift-click sends immediately.",
+  "79c2932ec3b6b12c": "Reset quick chip click behavior to default",
+  "1a91feb59bc0b597": "Chip click behavior",
+  "d51b21b90d87140e": "Pinned chips appear first in fixed order. Remaining slots fill from your most-used skills on this device.",
+  "727f1af320afb789": "Reset maximum quick chips to default",
+  "7bb970d3b3d268ea": "Maximum chips",
+  "a40c2e679dcbf878": "Pin favorite skills or reusable prompts in a fixed order, with optional per-chip click behavior and thread scope.",
+  "a226dbb745310904": "Clear pinned quick chips",
+  "6b1c7882796fd0d9": ["Click action for ", ["label"]],
+  "6e63b92c340a65a4": ["Thread scope for ", ["label"]],
+  "95e7bb99ed0bf082": ["Move ", ["label"], " up"],
+  "180d3d48a8ebb733": ["Move ", ["label"], " down"],
   "a7c971fa72a5be93": "T3-Connect-Geräte",
   "9cadf972da80c2d7": [["name"], " widerrufen?"],
   "495adccdce09ec07": "Das Gerät konnte nicht widerrufen werden",
@@ -19221,6 +19296,7 @@
   "7ab7e47220db2448": "Standardzustand von Diff-Dateien",
   "705185649eb930eb": "Leerzeichenänderungen im Diff",
   "086390aaf8ac8864": "Skills im Slash-Menü anzeigen",
+  "4b163daa10fad49c": "Pinned chips",
   "a8b9148b7c375981": "Rich-Text-Eingabefeld",
   "707775b217e0ff0b": "Tastenkürzel zum Senden",
   "606a5e428d8689d7": "Verhalten bei Folgenachrichten",
@@ -20758,6 +20834,19 @@
   "8244be81de37ed4b": [["label"], " exportieren"],
   "e49961fa6e1aa29c": ["Designs aus ", ["collectionLabel"], " entfernen"],
   "17c9ab9aeaeaba26": [["label"], " entfernen"],
+  "2f0734e6a5c29607": "Pin an installed skill",
+  "274f9db0a88a8a0d": "Pin a skill…",
+  "3e008711f00b4f9b": "Skill name (for example catch-up)",
+  "c7326bc215c1abc1": "Skill name to pin",
+  "6c7874de5a6c9ecc": "Prompt label",
+  "92bf87a1bb248487": "Quick prompt label",
+  "e7a14fe1727149dd": "Reusable prompt text…",
+  "356df03039026fb0": "Quick prompt text",
+  "2816107edc41847e": "No pinned chips yet. Your most-used skills fill the row automatically until you pin favorites.",
+  "060e281a356f6556": "Pin skill",
+  "3f2f77a822e622d9": "Add prompt",
+  "b64ddf62a976aeaf": "Local usage ranking is stored only on this device.",
+  "0efcfb526c53ff5b": "Clear skill usage",
   "e150e5d592b88663": "Designs entfernen",
   "26e72b087b08e2e9": "Design entfernen",
   "f1e050b52ceeca5b": "Die ersten Varianten für hell und dunkel verwenden",
@@ -21377,6 +21466,10 @@
   "3d6868c98d7d9bc1": "eingeklappt ausgeklappt einklappen ausklappen dateien pull request pr code tab",
   "569646fa8c570d95": "untereinander nebeneinander geteilt vereinheitlicht inline ansicht",
   "4a474a930795b92a": "befehlsmenü dollar $ slash /",
+  "621d309c8d250bdb": "composer quick skills pills bubbles buttons shortcuts one click",
+  "afb8863169b58119": "send immediately insert composer shift click quick chips skills",
+  "ae68827a6ea2f8ca": "quick chips count limit most used skills composer",
+  "114c77435f20341e": "pin favorite skills reusable prompts quick prompts order scope",
   "6f260bda07e34519": "eingabefeld rich text tiptap fett kursiv markdown formatiert wysiwyg",
   "6aa85bf2d9d5f5e1": "enter return befehl strg ctrl mehrzeilig prompt neue zeile eingabefeld",
   "f4746c09bca05263": "warteschlange einreihen umlenken laufende runde senden standardverhalten eingabefeld",
@@ -23794,8 +23887,21 @@
   "a0a40e4f3b7652dd": [["label"], ": Einträge"],
   "6bfbb7478e35f0f6": "Wörterbuch",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" über ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " über ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Die Skill-Anweisungen konnten nicht eingefügt werden. Wähle eine vollständige, lesbare lokale Skill-Datei.",
   "c626556267b04869": "Das Diktat wurde nicht gesendet. Sichere oder entferne die Schlüssel im ursprünglichen Entwurf und sende ihn erneut.",

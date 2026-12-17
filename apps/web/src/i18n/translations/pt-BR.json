@@ -8432,7 +8432,11 @@
           [
             "term",
             "select",
-            { "cr": "solicitação de alteração", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "solicitação de alteração",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8441,7 +8445,11 @@
           [
             "term",
             "select",
-            { "cr": "solicitações de alteração", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "solicitações de alteração",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -9763,6 +9771,10 @@
   "71469d9788f25f92": "Clique para manter o histórico completo",
   "5ee0a4ddf93a60c6": "Manter",
   "5f99025eb98f010d": "Compactar",
+  "dc09c18e34bcc95c": "Quick skill and prompt chips",
+  "6613e05df30e1914": "Click to insert",
+  "f40b5294a5d8bbe5": "Click to send · Shift-click to insert",
+  "b80168b7e076b5fc": "Click to insert · Shift-click to send",
   "10365074973908d6": "Falha na entrada de voz",
   "0c9a4cf1a81a384e": ["Baixando o modelo ", ["percent"], "%"],
   "b40f317a248dc666": "Gravando",
@@ -13664,7 +13676,17 @@
   "ec4bf0bce12d6b9c": "Vinculando...",
   "3e42814d5a07cf27": "Vincular",
   "2fa87a620c5db1e0": "Vincular pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " quer mesclar em ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " quer mesclar em ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Não foi possível salvar o acesso dos mantenedores",
   "0132728080519974": [
     "Falha ao copiar o link ",
@@ -15323,7 +15345,14 @@
   "90084d8fffa782d8": "Vinculado por você",
   "d7ed527e069220cf": "Criado a partir desta thread",
   "8f6d43742110dd63": "Vinculado pelo agente",
-  "a3d03da7c8b9912e": ["vinculado", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "vinculado",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Encontrado na pilha",
   "edd5611a96a67013": "Dispensado",
   "3d6039f3e56f6448": "Aguardando o estado do host",
@@ -15356,10 +15385,24 @@
   "5f029a6440de2840": "Itens vinculados indisponíveis",
   "f4c3f09d10b451b3": "O ambiente da thread não está disponível.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " vinculado"], "other": [["count"], " vinculados"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " vinculado"],
+        "other": [["count"], " vinculados"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " aberto"], "other": [["count"], " abertos"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " aberto"],
+        "other": [["count"], " abertos"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Acompanhando: o agente é ativado quando as verificações terminam, alguém comenta ou o branch entra em conflito",
   "15a560968264b0ed": "Abrir",
@@ -16052,7 +16095,16 @@
   "e05df18a60c4310e": "Política compartilhada",
   "1a242d5421628927": "Controla se o trabalho em segundo plano pode rodar depois que um intervalo inscrito dispara.",
   "77fdf9a4e5c0285d": "Atualiza o status dos branches remotos em segundo plano.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "segundo", "other": "segundos" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "segundo",
+        "other": "segundos"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervalo de saúde dos provedores",
   "bae66b38e31db722": "Atualiza a disponibilidade, as versões e o estado de autenticação dos provedores. As atualizações do catálogo de modelos seguem as verificações de atualização dos provedores.",
   "4105164e21ea3baf": "Monitor de energia do host",
@@ -16484,6 +16536,37 @@
   "c4e68ca143d1cb28": "Trocar de conta",
   "d356add77d113720": "Desconectar",
   "ad6392ce4488c5dc": "Usar o CLI existente",
+  "3ba9dbe1943863b9": "New and active threads",
+  "70e2210d46d4b9df": "New threads only",
+  "799afbe84c4914e5": "Off",
+  "a7151e5953cc2718": "Send immediately",
+  "c10d074c9a8b3ff0": "Insert into composer",
+  "febc4ec22146d080": "Default",
+  "16f2119f42e89616": "Send",
+  "0b49cd60aa0e112d": "Insert",
+  "a5c510be6394cee8": "All threads",
+  "4f2dc1f9cb66b98a": "New only",
+  "9a8fc9b3cd97e208": "Active only",
+  "81083c4f4060a7d5": "Skill",
+  "bcbf13de7a2bbf52": "Prompt",
+  "6a1e48bbd800a25f": "Cleared pinned quick chips",
+  "60e0409a52f8b8e8": "Undo",
+  "5d2b2b1af155f11f": "Quick chips",
+  "99b5ea92f48e8c1b": "Show one-click skill and prompt chips above the composer when the input is empty.",
+  "4cd33ec04248cb95": "Reset quick chips visibility to default",
+  "e25e757c199304a5": "Clicking a pinned or previously used chip sends immediately. Shift-click inserts into the composer instead.",
+  "125d8232ab54830e": "Clicking a chip inserts into the composer so you can add context. Shift-click sends immediately.",
+  "79c2932ec3b6b12c": "Reset quick chip click behavior to default",
+  "1a91feb59bc0b597": "Chip click behavior",
+  "d51b21b90d87140e": "Pinned chips appear first in fixed order. Remaining slots fill from your most-used skills on this device.",
+  "727f1af320afb789": "Reset maximum quick chips to default",
+  "7bb970d3b3d268ea": "Maximum chips",
+  "a40c2e679dcbf878": "Pin favorite skills or reusable prompts in a fixed order, with optional per-chip click behavior and thread scope.",
+  "a226dbb745310904": "Clear pinned quick chips",
+  "6b1c7882796fd0d9": ["Click action for ", ["label"]],
+  "6e63b92c340a65a4": ["Thread scope for ", ["label"]],
+  "95e7bb99ed0bf082": ["Move ", ["label"], " up"],
+  "180d3d48a8ebb733": ["Move ", ["label"], " down"],
   "a7c971fa72a5be93": "Dispositivos do T3 Connect",
   "9cadf972da80c2d7": ["Revogar ", ["name"], "?"],
   "495adccdce09ec07": "Não foi possível revogar o dispositivo",
@@ -19182,6 +19265,7 @@
   "7ab7e47220db2448": "Estado padrão dos arquivos no diff",
   "705185649eb930eb": "Alterações de espaço em branco no diff",
   "086390aaf8ac8864": "Mostrar skills no menu de barra",
+  "4b163daa10fad49c": "Pinned chips",
   "a8b9148b7c375981": "Editor de texto formatado",
   "707775b217e0ff0b": "Atalho de envio",
   "606a5e428d8689d7": "Comportamento de mensagens de acompanhamento",
@@ -20704,6 +20788,19 @@
   "8244be81de37ed4b": ["Exportar ", ["label"]],
   "e49961fa6e1aa29c": ["Remover temas de ", ["collectionLabel"]],
   "17c9ab9aeaeaba26": ["Remover ", ["label"]],
+  "2f0734e6a5c29607": "Pin an installed skill",
+  "274f9db0a88a8a0d": "Pin a skill…",
+  "3e008711f00b4f9b": "Skill name (for example catch-up)",
+  "c7326bc215c1abc1": "Skill name to pin",
+  "6c7874de5a6c9ecc": "Prompt label",
+  "92bf87a1bb248487": "Quick prompt label",
+  "e7a14fe1727149dd": "Reusable prompt text…",
+  "356df03039026fb0": "Quick prompt text",
+  "2816107edc41847e": "No pinned chips yet. Your most-used skills fill the row automatically until you pin favorites.",
+  "060e281a356f6556": "Pin skill",
+  "3f2f77a822e622d9": "Add prompt",
+  "b64ddf62a976aeaf": "Local usage ranking is stored only on this device.",
+  "0efcfb526c53ff5b": "Clear skill usage",
   "e150e5d592b88663": "Remover temas",
   "26e72b087b08e2e9": "Remover tema",
   "f1e050b52ceeca5b": "Usar as primeiras variantes para claro e escuro",
@@ -21323,6 +21420,10 @@
   "3d6868c98d7d9bc1": "recolhido expandido recolher expandir arquivos pull request pr aba código",
   "569646fa8c570d95": "empilhado dividido lado a lado unificado inline visualização",
   "4a474a930795b92a": "menu de comandos cifrão $ barra /",
+  "621d309c8d250bdb": "composer quick skills pills bubbles buttons shortcuts one click",
+  "afb8863169b58119": "send immediately insert composer shift click quick chips skills",
+  "ae68827a6ea2f8ca": "quick chips count limit most used skills composer",
+  "114c77435f20341e": "pin favorite skills reusable prompts quick prompts order scope",
   "6f260bda07e34519": "editor de mensagens rich text tiptap negrito itálico markdown estilizado wysiwyg",
   "6aa85bf2d9d5f5e1": "enter return command ctrl várias linhas prompt nova linha editor de mensagens",
   "f4746c09bca05263": "fila enfileirar direcionar turno em execução enviar comportamento padrão editor de mensagens",
@@ -23732,8 +23833,21 @@
   "a0a40e4f3b7652dd": ["Entradas do ", ["label"]],
   "6bfbb7478e35f0f6": "dicionário",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" via ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " via ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Não foi possível inserir as instruções da habilidade. Escolha um arquivo de habilidade local completo e legível.",
   "c626556267b04869": "O ditado não foi enviado. Proteja ou remova as chaves do rascunho original e envie novamente.",

@@ -163,6 +163,12 @@ import {
   useRetainedContextPayloads,
 } from "./composerContextUndo";
 import { ComposerBanner } from "./ComposerBanner";
+import { ComposerSkillShortcuts } from "./ComposerSkillShortcuts";
+import {
+  resolveComposerShortcutChips,
+  type ResolvedComposerShortcutChip,
+} from "./composerShortcutChips.logic";
+import { recordUsedSkillsFromPrompt, useComposerSkillUsage } from "./composerSkillUsage";
 import { ReadAloudBar } from "./ReadAloudBar";
 import { composerMainSurfaceClassName } from "./ComposerSurface";
 import { CollapsedComposerPromptPreview } from "./CollapsedComposerPromptPreview";
@@ -572,6 +578,8 @@ export interface ChatComposerProps {
   onComposerOverlayHeightChange: (height: number) => void;
   /** The new-thread strip names the permissions, so the controls row hides its chip. */
   permissionsShownInStrip: boolean;
+  isDraftHeroState?: boolean;
+  shortcutChipsHost?: HTMLDivElement | null;
 
   promptRef: React.RefObject<string>;
   composerImagesRef: React.RefObject<ComposerImageAttachment[]>;
@@ -811,6 +819,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     onRestoreEditingQueuedAttachment,
     canMoveEditingQueuedMessageToStash,
     onMoveEditingQueuedMessageToStash,
+    isDraftHeroState = false,
+    shortcutChipsHost = null,
   } = props;
   const {
     activePendingProgress: incomingPendingProgress,
@@ -2911,7 +2921,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           liveTarget !== null
             ? useComposerDraftStore.getState().getComposerDraft(liveTarget)
             : null;
-        submitComposerDraft({
+        const detachedSubmission = submitComposerDraft({
           resolve: m,
           prompt: transcribedText,
           submissionTarget: capturedSubmissionTarget,
@@ -2938,6 +2948,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             return true;
           },
         });
+        if (detachedSubmission.didDispatch && capturedSubmissionTarget !== "pending-user-input") {
+          recordUsedSkillsFromPrompt(transcribedText, selectedProviderSkills);
+        }
       });
       return false;
     }
@@ -2992,9 +3005,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       onResume();
       return true;
     }
+    const submittedPrompt = promptRef.current;
     const submission = submitComposerDraft({
       resolve: m,
-      prompt: promptRef.current,
+      prompt: submittedPrompt,
       submissionTarget,
       event,
       onSend: (sendEvent) => {
@@ -3015,6 +3029,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     });
     setComposerSubmissionError(submission.validationMessage);
     if (!submission.didDispatch) return false;
+    if (activePendingProgress === null) {
+      recordUsedSkillsFromPrompt(submittedPrompt, selectedProviderSkills);
+    }
     onTypingGuardSend();
     if (shouldBlurMobileComposerOnSubmit()) {
       blurMobileComposerAfterSend();
@@ -4811,6 +4828,72 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     : shortcutLabelForCommand(keybindings, "thread.stop", {
         context: { composerEmpty: true, turnRunning: true },
       });
+  const composerSkillUsage = useComposerSkillUsage();
+  const isTurnActive = phase === "running" || phase === "connecting";
+  const shortcutSendDisabled =
+    !canOperateThread || isSendDisabled || isSendBusy || submissionBlocked || composerSendHeld;
+  const showShortcutChips =
+    shortcutChipsHost !== null &&
+    !isTurnActive &&
+    !isComposerCollapsedMobile &&
+    !projectSelectionRequired &&
+    !showProviderUnavailable &&
+    !isComposerApprovalState &&
+    activePendingProgress === null &&
+    !isEditingQueuedMessage &&
+    !voiceInputActive &&
+    !speechInput.freezesEditor &&
+    !composerSuggestionsVisible &&
+    !isStashMenuOpen &&
+    prompt.trim().length === 0 &&
+    !composerDraftHasUserContent(composerDraft);
+  const shortcutChips = showShortcutChips
+    ? resolveComposerShortcutChips({
+        display: settings.composerShortcutDisplay,
+        defaultAction: settings.composerShortcutAction,
+        limit: settings.composerShortcutLimit,
+        pinned: settings.composerShortcuts,
+        availableSkills: selectedProviderSkills,
+        usage: composerSkillUsage,
+        isNewThread: routeKind === "draft" || !threadHasStarted(activeThread),
+      })
+    : [];
+  const handleActivateShortcutChip = (
+    chip: ResolvedComposerShortcutChip,
+    mode: "send" | "insert",
+  ) => {
+    if (speechInput.freezesEditor) return;
+    if (mode === "insert" || shortcutSendDisabled) {
+      applyPromptReplacement(0, promptRef.current.length, chip.insertText);
+      return;
+    }
+    const applied = applyPromptReplacement(0, promptRef.current.length, chip.promptText, {
+      focusEditorAfterReplace: false,
+    });
+    if (!applied) return;
+    const didSubmit = submitComposer(
+      undefined,
+      resolveComposerDispatchMode({
+        running: false,
+        alternateModifier: false,
+        activeTurnDefault: followUpBehavior,
+        canSteer,
+      }),
+    );
+    if (!didSubmit) {
+      applyPromptReplacement(0, promptRef.current.length, chip.insertText);
+    }
+  };
+  const handleActivateShortcutChipStable = useStableCallback(handleActivateShortcutChip);
+  const shortcutChipsElement =
+    shortcutChips.length > 0 ? (
+      <ComposerSkillShortcuts
+        chips={shortcutChips}
+        centered={isDraftHeroState}
+        sendDisabled={shortcutSendDisabled}
+        onActivate={handleActivateShortcutChipStable}
+      />
+    ) : null;
   const composerForm = (
     <form
       ref={composerFormRef}
@@ -5381,6 +5464,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   );
   return (
     <>
+      {shortcutChipsElement !== null && shortcutChipsHost !== null
+        ? createPortal(shortcutChipsElement, shortcutChipsHost)
+        : null}
       {composerForm}
       {addProviderRequest ? (
         <Suspense fallback={null}>

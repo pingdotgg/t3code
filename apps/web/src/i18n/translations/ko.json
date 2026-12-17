@@ -7836,7 +7836,15 @@
       "plural",
       {
         "other": [
-          ["term", "select", { "cr": "변경 요청", "mr": "병합 요청", "other": "풀 리퀘스트" }],
+          [
+            "term",
+            "select",
+            {
+              "cr": "변경 요청",
+              "mr": "병합 요청",
+              "other": "풀 리퀘스트"
+            }
+          ],
           " ",
           ["count"],
           "개"
@@ -9118,6 +9126,10 @@
   "71469d9788f25f92": "클릭하면 전체 기록 유지",
   "5ee0a4ddf93a60c6": "유지",
   "5f99025eb98f010d": "압축",
+  "dc09c18e34bcc95c": "Quick skill and prompt chips",
+  "6613e05df30e1914": "Click to insert",
+  "f40b5294a5d8bbe5": "Click to send · Shift-click to insert",
+  "b80168b7e076b5fc": "Click to insert · Shift-click to send",
   "10365074973908d6": "음성 입력 실패",
   "0c9a4cf1a81a384e": ["모델 다운로드 중 ", ["percent"], "%"],
   "b40f317a248dc666": "녹음 중",
@@ -12888,9 +12900,15 @@
   "3e42814d5a07cf27": "연결",
   "2fa87a620c5db1e0": "풀 리퀘스트 연결",
   "d623762e04508b76": [
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " 님이 ",
-    { "i": 2, "v": "v" },
+    {
+      "i": 2,
+      "v": "v"
+    },
     "(으)로 병합하려고 합니다"
   ],
   "0c29d9cc83d6b7a4": "관리자 액세스를 저장할 수 없습니다",
@@ -14439,7 +14457,14 @@
   "90084d8fffa782d8": "내가 연결함",
   "d7ed527e069220cf": "이 스레드에서 생성됨",
   "8f6d43742110dd63": "에이전트가 연결함",
-  "a3d03da7c8b9912e": [{ "i": 1, "v": "v" }, " ", "연결됨"],
+  "a3d03da7c8b9912e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    "연결됨"
+  ],
   "3b86a20ad2f01d95": "스택에서 발견됨",
   "edd5611a96a67013": "무시됨",
   "3d6039f3e56f6448": "호스트 상태 대기 중",
@@ -14471,8 +14496,24 @@
   "4b45e056cfaefaf6": "스레드에서 제외",
   "5f029a6440de2840": "연결된 항목을 사용할 수 없음",
   "f4c3f09d10b451b3": "스레드의 환경을 사용할 수 없습니다.",
-  "d2645d42c8609ac7": [["count", "plural", { "other": [["count"], "개 연결됨"] }]],
-  "5b244ccb8a5d771e": [["count", "plural", { "other": [["count"], "개 열림"] }]],
+  "d2645d42c8609ac7": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], "개 연결됨"]
+      }
+    ]
+  ],
+  "5b244ccb8a5d771e": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], "개 열림"]
+      }
+    ]
+  ],
   "106c1bf3308a8c33": "지켜보는 중: 검사가 끝나거나, 누군가 댓글을 달거나, 브랜치가 충돌하면 에이전트가 깨어납니다",
   "15a560968264b0ed": "열기",
   "a4e0e1e0bad3dcd8": "연결된 풀 리퀘스트 없음",
@@ -15119,7 +15160,15 @@
   "e05df18a60c4310e": "공유 정책",
   "1a242d5421628927": "구독한 간격이 도래한 후 백그라운드 작업 실행 여부를 제어합니다.",
   "77fdf9a4e5c0285d": "백그라운드에서 원격 브랜치 상태를 새로 고칩니다.",
-  "f611fca39aa67e8f": [["count", "plural", { "other": "초" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "other": "초"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "제공자 상태 확인 간격",
   "bae66b38e31db722": "제공자 사용 가능 여부, 버전, 인증 상태를 새로 고칩니다. 모델 카탈로그 업데이트는 제공자 업데이트 확인을 따릅니다.",
   "4105164e21ea3baf": "호스트 전원 모니터",
@@ -15530,6 +15579,37 @@
   "c4e68ca143d1cb28": "계정 변경",
   "d356add77d113720": "연결 끊기",
   "ad6392ce4488c5dc": "기존 CLI 사용",
+  "3ba9dbe1943863b9": "New and active threads",
+  "70e2210d46d4b9df": "New threads only",
+  "799afbe84c4914e5": "Off",
+  "a7151e5953cc2718": "Send immediately",
+  "c10d074c9a8b3ff0": "Insert into composer",
+  "febc4ec22146d080": "Default",
+  "16f2119f42e89616": "Send",
+  "0b49cd60aa0e112d": "Insert",
+  "a5c510be6394cee8": "All threads",
+  "4f2dc1f9cb66b98a": "New only",
+  "9a8fc9b3cd97e208": "Active only",
+  "81083c4f4060a7d5": "Skill",
+  "bcbf13de7a2bbf52": "Prompt",
+  "6a1e48bbd800a25f": "Cleared pinned quick chips",
+  "60e0409a52f8b8e8": "Undo",
+  "5d2b2b1af155f11f": "Quick chips",
+  "99b5ea92f48e8c1b": "Show one-click skill and prompt chips above the composer when the input is empty.",
+  "4cd33ec04248cb95": "Reset quick chips visibility to default",
+  "e25e757c199304a5": "Clicking a pinned or previously used chip sends immediately. Shift-click inserts into the composer instead.",
+  "125d8232ab54830e": "Clicking a chip inserts into the composer so you can add context. Shift-click sends immediately.",
+  "79c2932ec3b6b12c": "Reset quick chip click behavior to default",
+  "1a91feb59bc0b597": "Chip click behavior",
+  "d51b21b90d87140e": "Pinned chips appear first in fixed order. Remaining slots fill from your most-used skills on this device.",
+  "727f1af320afb789": "Reset maximum quick chips to default",
+  "7bb970d3b3d268ea": "Maximum chips",
+  "a40c2e679dcbf878": "Pin favorite skills or reusable prompts in a fixed order, with optional per-chip click behavior and thread scope.",
+  "a226dbb745310904": "Clear pinned quick chips",
+  "6b1c7882796fd0d9": ["Click action for ", ["label"]],
+  "6e63b92c340a65a4": ["Thread scope for ", ["label"]],
+  "95e7bb99ed0bf082": ["Move ", ["label"], " up"],
+  "180d3d48a8ebb733": ["Move ", ["label"], " down"],
   "a7c971fa72a5be93": "T3 Connect 기기",
   "9cadf972da80c2d7": [["name"], "을(를) 취소할까요?"],
   "495adccdce09ec07": "기기를 취소할 수 없습니다",
@@ -18145,6 +18225,7 @@
   "7ab7e47220db2448": "기본 변경 파일 상태",
   "705185649eb930eb": "공백 변경 사항",
   "086390aaf8ac8864": "슬래시 메뉴에 스킬 표시",
+  "4b163daa10fad49c": "Pinned chips",
   "a8b9148b7c375981": "서식 있는 텍스트 입력창",
   "707775b217e0ff0b": "보내기 단축키",
   "606a5e428d8689d7": "후속 메시지 동작",
@@ -19635,6 +19716,19 @@
   "8244be81de37ed4b": [["label"], " 내보내기"],
   "e49961fa6e1aa29c": [["collectionLabel"], "에서 테마 제거"],
   "17c9ab9aeaeaba26": [["label"], " 제거"],
+  "2f0734e6a5c29607": "Pin an installed skill",
+  "274f9db0a88a8a0d": "Pin a skill…",
+  "3e008711f00b4f9b": "Skill name (for example catch-up)",
+  "c7326bc215c1abc1": "Skill name to pin",
+  "6c7874de5a6c9ecc": "Prompt label",
+  "92bf87a1bb248487": "Quick prompt label",
+  "e7a14fe1727149dd": "Reusable prompt text…",
+  "356df03039026fb0": "Quick prompt text",
+  "2816107edc41847e": "No pinned chips yet. Your most-used skills fill the row automatically until you pin favorites.",
+  "060e281a356f6556": "Pin skill",
+  "3f2f77a822e622d9": "Add prompt",
+  "b64ddf62a976aeaf": "Local usage ranking is stored only on this device.",
+  "0efcfb526c53ff5b": "Clear skill usage",
   "e150e5d592b88663": "테마 제거",
   "26e72b087b08e2e9": "테마 제거",
   "f1e050b52ceeca5b": "밝은 모드와 어두운 모드에 첫 번째 변형 사용",
@@ -20249,6 +20343,10 @@
   "3d6868c98d7d9bc1": "접힘 펼침 접기 펼치기 파일 풀 리퀘스트 PR 코드 탭",
   "569646fa8c570d95": "세로 분할 나란히 통합 인라인 보기",
   "4a474a930795b92a": "명령 메뉴 달러 $ 슬래시 /",
+  "621d309c8d250bdb": "composer quick skills pills bubbles buttons shortcuts one click",
+  "afb8863169b58119": "send immediately insert composer shift click quick chips skills",
+  "ae68827a6ea2f8ca": "quick chips count limit most used skills composer",
+  "114c77435f20341e": "pin favorite skills reusable prompts quick prompts order scope",
   "6f260bda07e34519": "입력창 서식 있는 텍스트 tiptap 굵게 기울임 마크다운 스타일 wysiwyg",
   "6aa85bf2d9d5f5e1": "enter return command ctrl 여러 줄 프롬프트 새 줄 입력창",
   "f4746c09bca05263": "대기열 방향 조정 실행 중 턴 보내기 기본 동작 입력창",
@@ -22377,8 +22475,24 @@
   "f98a3eced4876b0c": "취미와 생활",
   "99787fcc8906b220": "이모지",
   "9f218771174cc38d": "모노그램",
-  "d181b3bad4079daa": [["count", "plural", { "other": ["T3 피드백 ", ["count"], "건을 작성함"] }]],
-  "e7c9da1231bedb7a": [["count", "plural", { "other": ["T3 피드백 ", ["count"], "건 작성 시도"] }]],
+  "d181b3bad4079daa": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["T3 피드백 ", ["count"], "건을 작성함"]
+      }
+    ]
+  ],
+  "e7c9da1231bedb7a": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["T3 피드백 ", ["count"], "건 작성 시도"]
+      }
+    ]
+  ],
   "99d5c1ebf7b55fa5": [
     [
       "status",
@@ -22393,8 +22507,24 @@
       }
     ]
   ],
-  "7691b8f075264bbf": [["count", "plural", { "other": ["T3 도구 ", ["count"], "회 검색함"] }]],
-  "8da6d26f2524bdc3": [["count", "plural", { "other": ["T3 도구 검색 ", ["count"], "회 시도"] }]],
+  "7691b8f075264bbf": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["T3 도구 ", ["count"], "회 검색함"]
+      }
+    ]
+  ],
+  "8da6d26f2524bdc3": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["T3 도구 검색 ", ["count"], "회 시도"]
+      }
+    ]
+  ],
   "0bbbf11cb77ddc50": [
     [
       "status",
@@ -22468,8 +22598,21 @@
   "a0a40e4f3b7652dd": [["label"], " 항목"],
   "6bfbb7478e35f0f6": "사전",
   "08af79b31299d04c": [
-    { "t": "span", "i": 2, "c": [{ "i": 3, "v": "v" }, "을(를) 통한 "] },
-    { "i": 1, "v": "v" }
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        {
+          "i": 3,
+          "v": "v"
+        },
+        "을(를) 통한 "
+      ]
+    },
+    {
+      "i": 1,
+      "v": "v"
+    }
   ],
   "1d39176684bf17b3": "스킬 지침을 삽입하지 못했습니다. 완전하고 읽을 수 있는 로컬 스킬 파일을 선택하세요.",
   "c626556267b04869": "받아쓰기 내용이 전송되지 않았습니다. 원래 초안에서 키를 안전하게 저장하거나 삭제한 후 다시 보내세요.",
