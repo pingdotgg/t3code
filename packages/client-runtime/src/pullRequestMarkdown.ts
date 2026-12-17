@@ -73,6 +73,8 @@ const HTML_PRE_START_PATTERN = /^ {0,3}<pre(?=[ \t>]|\r?$)/iu;
 const HTML_PRE_END_PATTERN = /<\/pre>/iu;
 const DETAILS_START_PATTERN =
   /^ {0,3}<details(?:[ \t]+open(?:[ \t]*=[ \t]*(?:"[^"]*"|'[^']*'|[^\s>]+))?)?[ \t]*>(?:[ \t]*<summary>([^<>\r\n]*)<\/summary>)?[ \t]*\r?$/iu;
+const DETAILS_STRUCTURE_START_PATTERN =
+  /^ {0,3}<details(?=[ \t>])(?:[^<>"'\r\n]|"[^"\r\n]*"|'[^'\r\n]*')*>/iu;
 const DETAILS_END_PATTERN = /^ {0,3}<\/details>[ \t]*\r?$/iu;
 const DETAILS_SUMMARY_PATTERN = /^ {0,3}<summary>([^<>\r\n]*)<\/summary>[ \t]*\r?$/iu;
 const BARE_URL_PATTERN = /^<?(https?:\/\/\S+?)>?$/u;
@@ -307,7 +309,7 @@ function detailsAt(lines: ReadonlyArray<string>, start: number) {
       };
       continue;
     }
-    if (DETAILS_START_PATTERN.test(line)) {
+    if (DETAILS_STRUCTURE_START_PATTERN.test(line) && !/<\/details[ \t]*>/iu.test(line)) {
       // Bound recursive rendering for deeply nested, untrusted descriptions.
       if (++depth > 32) return null;
     } else if (DETAILS_END_PATTERN.test(line) && --depth === 0) {

@@ -114,6 +114,29 @@ describe("pull request body segmentation", () => {
     );
   });
 
+  it("keeps outer media inside details when a nested summary contains HTML", () => {
+    const body = [
+      "<details>",
+      "<summary>Outer</summary>",
+      "",
+      "<details><summary><b>Inner</b></summary>",
+      "",
+      "https://example.com/inner.mp4",
+      "",
+      "</details>",
+      "",
+      "https://example.com/outer.mp4",
+      "",
+      "</details>",
+    ].join("\n");
+    const segments = split(body);
+    expect(segments.map((segment) => segment.kind)).toEqual(["details"]);
+    const outer = segments[0];
+    expect(outer?.kind === "details" && outer.segments).toContainEqual(
+      expect.objectContaining({ kind: "attachment", url: "https://example.com/outer.mp4" }),
+    );
+  });
+
   it("leaves details without media and fenced examples unchanged", () => {
     const body = "<details>\n<summary>Notes</summary>\n\n```html\n</details>\n```\n\n</details>";
     expect(split(body)).toEqual([
