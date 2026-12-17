@@ -2066,6 +2066,27 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const project = members.find((member) => !member.archivedAt && !member.isScratch);
     return project ? { row, thread, projectId: project.id } : null;
   };
+  // Working rows cannot reorder, so a drop on a group heading only joins the group.
+  const resolveGroupMove = (point: { x: number; y: number }) => {
+    const key = contextDragKeyRef.current;
+    if (key === null || sectionByThreadKeyRef.current.get(key) !== "working") return null;
+    const row = document
+      .elementFromPoint(point.x, point.y)
+      ?.closest<HTMLElement>("[data-sidebar-row^='group:']");
+    const group = row ? groupOutlinesRef.current.get(row.dataset.sidebarRow!)?.group : undefined;
+    if (!row || !group) return null;
+    const threads = contextDragThreads().flatMap((ref) => {
+      const thread = threadByKeyRef.current.get(scopedThreadKey(ref));
+      return thread && thread.group?.id !== group.id ? [thread] : [];
+    });
+    if (
+      threads.length === 0 ||
+      !canOperateThreads(threads) ||
+      threads.some((thread) => !readEnvironmentThreadGroupsEnabled(thread.environmentId))
+    )
+      return null;
+    return { row, threads, group };
+  };
   const showFolderMoveTarget = (row: HTMLElement | null) => {
     if (folderMoveRowRef.current === row) return;
     folderMoveRowRef.current?.removeAttribute("data-thread-move-over");
@@ -2098,19 +2119,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (!contextDrag && scroll?.outside) flushSync(updateDragState);
     else updateDragState();
     const folderMove = contextDrag ? null : resolveFolderMove(point);
-    showFolderMoveTarget(folderMove?.row ?? null);
+    const groupMove = contextDrag || folderMove ? null : resolveGroupMove(point);
+    showFolderMoveTarget(folderMove?.row ?? groupMove?.row ?? null);
     if (!contextDrag) {
       if (scroll?.outside) {
         scroll.outside = false;
         scroll.viewport.scrollTop = scroll.top + scroll.labelHeight;
       }
-      if (folderMove === null) {
+      if (folderMove === null && groupMove === null) {
         endThreadContextDrag();
         return false;
       }
       moveThreadContextDragGhost(point, {
-        title: folderMove.thread.title.trim() || gt`Thread`,
-        count: 1,
+        title: (folderMove?.thread ?? groupMove?.threads[0])?.title.trim() || gt`Thread`,
+        count: folderMove ? 1 : (groupMove?.threads.length ?? 1),
       });
       return true;
     }
@@ -2136,6 +2158,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       );
       return true;
     }
+    const groupMove = resolveGroupMove(point);
+    if (groupMove) {
+      void setThreadGroups(groupMove.threads.map((thread) => ({ thread, group: groupMove.group })));
+      return true;
+    }
     if (!pointerOutsideThreadList(point)) return false;
     restoreDragScroll();
     dropThreadContext(point, contextDragThreads());
@@ -2152,9 +2179,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
   const dndSensors = useSensors(useSensor(SidebarPointerSensor, pointerSensorOptions));
   const sectionByThreadKeyRef = useRef(sectionByThreadKey);
+  const groupOutlinesRef = useRef(groupOutlines);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed list data to refs read by stable drag and sweep callbacks
   useLayoutEffect(() => {
     projectGroupsRef.current = projectGroups;
+    groupOutlinesRef.current = groupOutlines;
     orderedThreadKeysRef.current = orderedThreadKeys;
     threadByKeyRef.current = threadByKey;
     settledThreadKeysRef.current = settledThreadKeys;
