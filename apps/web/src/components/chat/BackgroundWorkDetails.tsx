@@ -224,7 +224,7 @@ export function BackgroundWorkDetailsTrigger(props: BackgroundWorkCommonProps) {
 }
 
 function BackgroundWorkDetailsContent(
-  props: BackgroundWorkDetailsProps & { readonly panelId: string; readonly onClose: () => void },
+  props: BackgroundWorkDetailsProps & { readonly panelId: string },
 ) {
   const gt = useGT();
   const subagentsId = useId();
@@ -369,7 +369,7 @@ function BackgroundWorkDetailsContent(
           ) : null}
           {watches.length > 0 ? (
             <div className="ps-6">
-              <WatchedPullRequests threadRef={parentRef} tasks={watches} onClose={props.onClose} />
+              <WatchedPullRequests threadRef={parentRef} tasks={watches} />
             </div>
           ) : null}
         </div>
@@ -379,9 +379,7 @@ function BackgroundWorkDetailsContent(
 }
 
 export function BackgroundWorkDetailsPanel(props: BackgroundWorkDetailsProps) {
-  const { open, setOpen, panelId } = useThreadNowDisclosure();
+  const { open, panelId } = useThreadNowDisclosure();
   if (!open) return null;
-  return (
-    <BackgroundWorkDetailsContent {...props} panelId={panelId} onClose={() => setOpen(false)} />
-  );
+  return <BackgroundWorkDetailsContent {...props} panelId={panelId} />;
 }
