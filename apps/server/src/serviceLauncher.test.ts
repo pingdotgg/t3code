@@ -1341,14 +1341,18 @@ if (context.update?.status === "pending") {
       const idle = \${JSON.stringify(paths.bystander === "idle")};
       if (!idle) db.prepare("SELECT count(*) FROM orchestration_events").get();
       process.stdout.write("ready");
-      setTimeout(() => process.exit(1), 60_000);
+      // A blocked pipe open keeps process.exit from finishing; a signal ends the process.
+      setTimeout(() => process.kill(process.pid, "SIGKILL"), 60_000);
       await readFile(\${JSON.stringify(paths.root)} + "/close-bystander");
       if (idle) db.exec("INSERT INTO orchestration_events (payload) VALUES ('from bystander')");
       db.close();
       await writeFile(\${JSON.stringify(paths.root)} + "/bystander-closed", "closed");
       process.exit(0);
     \`], { detached: true, stdio: ["ignore", "pipe", "ignore"] });
-    await new Promise((resolve) => bystander.stdout.once("data", resolve));
+    await new Promise((resolve, reject) => {
+      bystander.stdout.once("data", resolve);
+      bystander.once("exit", () => reject(new Error("The bystander exited before it was ready.")));
+    });
     bystander.stdout.destroy();
     bystander.unref();
   }
@@ -1388,8 +1392,9 @@ if (context.update?.status === "pending") {
 } else {
   if (paths.bystander) {
     // The bystander closes after the restore and before this server opens the database.
-    // A bystander that is gone never opens its end of the pipes; fail instead of hanging.
-    setTimeout(() => process.exit(1), 30_000);
+    // A bystander that is gone never opens its end of the pipes. A blocked pipe open keeps
+    // process.exit from finishing, so fail with a signal instead of hanging.
+    setTimeout(() => process.kill(process.pid, "SIGKILL"), 30_000);
     await writeFile(paths.root + "/close-bystander", "close");
     await readFile(paths.root + "/bystander-closed");
     const db = new DatabaseSync(paths.databasePath);

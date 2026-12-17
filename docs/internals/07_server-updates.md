@@ -28,9 +28,10 @@ restarts never depend on npm cache eviction or a moving tag.
    release activation gates and accept work. A failed or timed-out trial stops and restores the
    snapshot before booting the old version. Another process (a CLI command, a duplicate server, a
    `sqlite3` session) can have the database open, and copying over files it holds corrupts the
-   restore. Copy in place only under SQLite's exclusive lock, which proves no other connection
-   exists and makes new ones wait. If a process keeps the database open, restore into a new file
-   and rename it into place, so that process keeps the old files. Keep that snapshot through
+   restore. Copy in place only under SQLite's exclusive lock. SQLite grants it only when no other
+   connection holds state for the database, and a connection that opens or first reads later
+   waits. If a process keeps the database open, restore into a new file and rename it into
+   place, so that process keeps the old files. Keep that snapshot through
    service restarts in case the old version cannot open the restore. Mark it `.retained` only
    after recording the outcome.
    The next valid update request reclaims it even if a reinstall cleared the update record.

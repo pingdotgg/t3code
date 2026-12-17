@@ -739,31 +739,28 @@ async function restoreTarget(path: string): Promise<string> {
 }
 
 // SQLite lets a database leave WAL mode only when no other connection has it open, so success
-// proves this process is alone. The exclusive transaction then makes connections that open or
-// first read later wait on their busy timeout; they continue on the restored file. Returns
-// undefined when another process keeps the database open or SQLite cannot open the file.
+// proves this process is alone. Exclusive locking mode keeps that lock with no gap: connections
+// that open or first read later wait on their busy timeout and continue on the restored file.
+// Returns undefined when another process keeps the database open or SQLite cannot open it.
 async function lockDatabase(dbPath: string): Promise<(() => void) | undefined> {
-  // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone launcher has no Effect runtime.
-  if (process.platform === "win32" || !(await pathExists(dbPath))) return undefined;
+  if (!(await pathExists(dbPath))) return undefined;
   const NodeSqlite = await import("node:sqlite").catch(() => undefined);
   if (NodeSqlite === undefined) return undefined;
   const deadline = performance.now() + DATABASE_LOCK_WAIT_MS;
   for (;;) {
-    const db = new NodeSqlite.DatabaseSync(dbPath);
+    let db: InstanceType<typeof NodeSqlite.DatabaseSync> | undefined;
     try {
+      const opened = new NodeSqlite.DatabaseSync(dbPath);
+      db = opened;
+      db.exec("PRAGMA locking_mode = EXCLUSIVE");
       if (db.prepare("PRAGMA journal_mode = DELETE").get()?.journal_mode === "delete") {
+        // A database that was already in rollback-journal mode is not locked until here.
         db.exec("BEGIN EXCLUSIVE");
-        return () => {
-          try {
-            db.exec("ROLLBACK");
-          } finally {
-            db.close();
-          }
-        };
+        return () => opened.close();
       }
       db.close();
     } catch (error) {
-      db.close();
+      db?.close();
       // SQLITE_BUSY and SQLITE_LOCKED; node:sqlite reports extended codes whose low byte is the primary code.
       const code = (error as { readonly errcode?: unknown }).errcode;
       if (typeof code !== "number" || ((code & 0xff) !== 5 && (code & 0xff) !== 6))
@@ -774,12 +771,14 @@ async function lockDatabase(dbPath: string): Promise<(() => void) | undefined> {
   }
 }
 
-const stagedRestorePath = (target: string) => `${target}.restore`;
-
-async function removeStagedRestore(dbPath: string): Promise<void> {
-  const staged = stagedRestorePath(await restoreTarget(dbPath));
-  for (const suffix of DB_FILE_SUFFIXES) await NodeFSP.rm(`${staged}${suffix}`, { force: true });
+// The lock on the staged copy can leave a journal that SQLite would replay over the next copy.
+async function removeStagedRestore(staged: string): Promise<void> {
+  for (const suffix of [...DB_FILE_SUFFIXES, "-journal"]) {
+    await NodeFSP.rm(`${staged}${suffix}`, { force: true });
+  }
 }
+
+const stagedRestorePath = async (dbPath: string) => `${await restoreTarget(dbPath)}.restore`;
 
 // Fold the backup's WAL into the staged copy, so the restored database is one file. A process
 // that still has the old files open can delete `<db>-wal` by path when it closes.
@@ -831,40 +830,39 @@ async function restoreDatabaseBackup(
     }
   };
   const walBackup = databaseBackupFile(backupDir, "-wal");
-  await removeStagedRestore(pending.dbPath);
+  const staged = await stagedRestorePath(pending.dbPath);
+  await removeStagedRestore(staged);
 
-  const unlock = await lockDatabase(mainTarget);
+  // Windows file locks are mandatory, and this lock is untested there: copy in place as before.
+  // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone launcher has no Effect runtime.
+  const unlock = process.platform === "win32" ? () => {} : await lockDatabase(mainTarget);
   if (unlock !== undefined) {
     const hasWal = await pathExists(walBackup);
     try {
-      // Child-process copies into the same inodes: closing a descriptor this process opens on
-      // the database would drop the lock.
-      await copyWithoutOpening(mainBackup, mainTarget);
       await removeSidecars();
-      if (hasWal) await copyWithoutOpening(walBackup, `${mainTarget}-wal`);
+      if (hasWal) {
+        await copyDatabaseFile(walBackup, `${mainTarget}-wal`);
+        // Sync the WAL under the lock: once released, a process that writes and closes deletes it.
+        await syncFile(`${mainTarget}-wal`);
+      }
+      // The main file last: a copy that falls back to this process closes a descriptor on it,
+      // which drops the lock, and macOS `cp -c` replaces the file the lock is on.
+      await copyDatabaseFile(mainBackup, mainTarget);
     } finally {
       unlock();
     }
     await syncFile(mainTarget);
-    if (hasWal) await syncFile(`${mainTarget}-wal`);
     for (const directory of directories) await syncDirectory(directory);
     return;
   }
 
-  const staged = stagedRestorePath(mainTarget);
-  // Match the live file's mode and btrfs No_COW flag, which an in-place copy used to keep. A retry
-  // finds the live file gone; the backup was copied from it into a folder that keeps the flag.
+  // Match the live file's mode and btrfs No_COW flag, which a copy in place keeps. If the live
+  // file is missing, the backup was copied from it into a folder that keeps the flag.
   const live = await NodeFSP.stat(mainTarget).catch(() => undefined);
   const metadataSource = live === undefined ? mainBackup : mainTarget;
   const { mode } = live ?? (await NodeFSP.stat(mainBackup));
   await NodeFSP.writeFile(staged, "", { flag: "wx", mode: mode & 0o777 });
   await setNoCopyOnWrite(staged, await isNoCopyOnWrite(metadataSource));
-  // Free the trial's files before copying, so the restore needs no more space than a copy over
-  // them did. The marker and the kept backup let a crash here restore again.
-  await NodeFSP.rm(mainTarget, { force: true }).catch((error: unknown) => {
-    if (!heldOpenOnWindows(error)) throw error;
-  });
-  await removeSidecars();
   let separateWal = false;
   try {
     await copyDatabaseFile(mainBackup, staged);
@@ -881,43 +879,21 @@ async function restoreDatabaseBackup(
     // waits until the leftovers below are gone, so the cleanup cannot remove a WAL it started.
     const unlockStaged = separateWal ? undefined : await lockDatabase(staged);
     try {
-      // Rename into the symlink target; renaming over the link would replace it.
-      await replaceFile(staged, mainTarget);
-      // A process that opened the path during the copy created a database there with its own
-      // WAL or journal. The rename replaced that database; those would replay into this one.
+      // Rename into the symlink target; renaming over the link would replace it. The trial's
+      // database stays in place until here, so no process finds the path empty and creates one.
+      await NodeFSP.rename(staged, mainTarget);
+      // The trial's WAL and journal would replay into the restored database.
       await removeSidecars();
     } finally {
       unlockStaged?.();
     }
-    if (separateWal) await replaceFile(`${staged}-wal`, `${mainTarget}-wal`);
+    if (separateWal) await NodeFSP.rename(`${staged}-wal`, `${mainTarget}-wal`);
   } catch (error) {
     // A leftover copy would hold the free space the next start waits for. The retry starts over.
-    for (const suffix of DB_FILE_SUFFIXES) {
-      await NodeFSP.rm(`${staged}${suffix}`, { force: true }).catch(() => undefined);
-    }
+    await removeStagedRestore(staged).catch(() => undefined);
     throw error;
   }
   for (const directory of directories) await syncDirectory(directory);
-}
-
-// Windows refuses to remove or rename over a file another process holds open.
-function heldOpenOnWindows(error: unknown): boolean {
-  const code = (error as NodeJS.ErrnoException).code;
-  // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone launcher has no Effect runtime.
-  const windows = process.platform === "win32";
-  return windows && (code === "EPERM" || code === "EACCES" || code === "EBUSY");
-}
-
-// Where Windows refuses the rename, copy into the open file instead.
-async function replaceFile(source: string, target: string): Promise<void> {
-  try {
-    await NodeFSP.rename(source, target);
-  } catch (error) {
-    if (!heldOpenOnWindows(error)) throw error;
-    await NodeFSP.copyFile(source, target);
-    await syncFile(target);
-    await NodeFSP.rm(source, { force: true });
-  }
 }
 
 async function discardDatabaseBackup(
@@ -1988,7 +1964,9 @@ export class Launcher {
       await this.#terminate(child.process);
     }
     // A crash can leave a staged copy that holds the space the check below waits for.
-    await removeStagedRestore(pending.dbPath).catch(() => undefined);
+    await stagedRestorePath(pending.dbPath)
+      .then(removeStagedRestore)
+      .catch(() => undefined);
     if (await this.#deferForDiskSpace(() => this.#returnToPrevious(pending, status, reason)))
       return;
     await restoreDatabaseBackup(this.#baseDir, pending);
