@@ -390,6 +390,7 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
   const scheduledFinalizes = yield* Queue.unbounded<Duration.Input>();
   const promptSettledWithBackgroundWork = yield* Queue.unbounded<void>();
   const promptCallbacks = yield* Queue.unbounded<void>();
+  const promptFailureCallbacks = yield* Queue.unbounded<void>();
   const inactivityChecks = yield* Queue.unbounded<"done" | "rearm" | "retired">();
   const parkedPollerAsleep = yield* Latch.make(false);
   const controllers: Array<FakeAcpRuntimeController> = [];
@@ -457,6 +458,7 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
           : {}),
         testHooks: {
           afterPromptCallback: () => Queue.offer(promptCallbacks, undefined),
+          beforePromptFailureCallback: () => Queue.offer(promptFailureCallbacks, undefined),
           onDeferredFinalizeScheduled: (debounce) => Queue.offer(scheduledFinalizes, debounce),
           afterPromptSettledWithBackgroundWork: () =>
             Queue.offer(promptSettledWithBackgroundWork, undefined),
@@ -504,6 +506,7 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
     scheduledFinalizes,
     promptSettledWithBackgroundWork,
     promptCallbacks,
+    promptFailureCallbacks,
     inactivityChecks,
     /** Runs the parked-subagent poller's next read; advancing during a real file read would skip it. */
     pollParkedSubagents: Effect.andThen(parkedPollerAsleep.await, TestClock.adjust("3 seconds")),
@@ -1588,7 +1591,6 @@ describe("AntigravityAdapter work after the prompt ends", () => {
           EffectAcpSchema.PromptResponse,
           EffectAcpErrors.AcpError
         >();
-        const promptExited = yield* Deferred.make<void>();
         let promptCount = 0;
         const eventGates: Array<{
           readonly entered: Deferred.Deferred<void>;
@@ -1608,11 +1610,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
           runtime: {
             onPrompt: () => {
               promptCount += 1;
-              return promptCount === 1
-                ? Deferred.await(promptFail).pipe(
-                    Effect.ensuring(Deferred.succeed(promptExited, undefined)),
-                  )
-                : Effect.succeed(END_TURN);
+              return promptCount === 1 ? Deferred.await(promptFail) : Effect.succeed(END_TURN);
             },
           },
           flavorOverrides: {
@@ -1666,8 +1664,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
           promptFail,
           acpRequestError({ code: -32603, message: "Can't add this prompt" }),
         );
-        yield* Deferred.await(promptExited);
-        for (let tick = 0; tick < 20; tick++) yield* Effect.yieldNow;
+        yield* Queue.take(agy.promptFailureCallbacks);
         yield* Deferred.succeed(gate2.release, undefined);
 
         assert.deepEqual(yield* Fiber.join(permFiber), {

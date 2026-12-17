@@ -1074,6 +1074,7 @@ export interface AcpAdapterOptions {
     readonly afterPromptWireSettled?: () => Effect.Effect<void>;
     readonly afterPromptSettledWithBackgroundWork?: () => Effect.Effect<void>;
     readonly afterPromptCallback?: () => Effect.Effect<void>;
+    readonly beforePromptFailureCallback?: () => Effect.Effect<void>;
     /** The parked-subagent poller entered (`true`) or left (`false`) its sleep between reads. */
     readonly onParkedSubagentPollSleep?: (asleep: boolean) => Effect.Effect<void>;
     readonly onNativeResponseLifecycle?: (event: {
@@ -12671,62 +12672,67 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               ),
             ),
             Effect.catchCause((cause) =>
-              runRuntimeCallbackAtGeneration(
-                settle.generation,
-                Effect.gen(function* () {
-                  rollbackOfferedAppContext();
-                  if (context.finalized || superseded()) return;
-                  const error = Cause.findError(cause);
-                  // Native close rejects prompts cancelled before insertion with -32800.
-                  const interrupted =
-                    context.interrupted ||
-                    (pendingStopCloseTurn === context &&
-                      Result.isSuccess(error) &&
-                      error.success._tag === "AcpRequestError" &&
-                      error.success.code === -32800);
-                  const failure = Cause.squash(cause);
-                  // A resumed prompt stands in for an outcome failure, which always restarts.
-                  if (
-                    !interrupted &&
-                    (context.outcomeResumed ||
-                      flavor.restartRuntimeAfterPromptError?.(failure) === true)
-                  ) {
-                    yield* requireRuntimeRestart;
-                  }
-                  // An agent that answered with an error may still finish tools it started,
-                  // never pending ones; any other failure means its process or pipe is gone.
-                  const agentAnswered =
-                    Result.isSuccess(error) && error.success._tag === "AcpRequestError";
-                  if (!interrupted) {
-                    yield* terminalizeOpenForegroundTools(context, "failed", {
-                      unstartedOnly: agentAnswered,
-                    });
-                    if (!agentAnswered) {
-                      yield* terminalizeOpenSubagents(context, "failed");
-                      yield* clearTerminatedBackgroundWork();
-                    }
-                  }
-                  yield* finalizeTurn(
-                    context,
-                    interrupted ? "interrupted" : "failed",
-                    flavor.promptFailure?.(failure) ??
-                      makeProviderFailure({
-                        cause: failure,
-                        class: "provider_error",
-                      }),
-                  ).pipe(
-                    Effect.andThen(
-                      Effect.logWarning("orchestration-v2.acp-prompt-failed", {
-                        driver,
-                        providerSessionId: input.providerSessionId,
-                        providerThreadId: context.input.providerThread.id,
-                        providerTurnId: context.providerTurnId,
-                        cause,
-                      }),
-                    ),
-                  );
-                }),
-              ).pipe(Effect.asVoid),
+              (options.testHooks?.beforePromptFailureCallback?.() ?? Effect.void).pipe(
+                Effect.andThen(() =>
+                  runRuntimeCallbackAtGeneration(
+                    settle.generation,
+                    Effect.gen(function* () {
+                      rollbackOfferedAppContext();
+                      if (context.finalized || superseded()) return;
+                      const error = Cause.findError(cause);
+                      // Native close rejects prompts cancelled before insertion with -32800.
+                      const interrupted =
+                        context.interrupted ||
+                        (pendingStopCloseTurn === context &&
+                          Result.isSuccess(error) &&
+                          error.success._tag === "AcpRequestError" &&
+                          error.success.code === -32800);
+                      const failure = Cause.squash(cause);
+                      // A resumed prompt stands in for an outcome failure, which always restarts.
+                      if (
+                        !interrupted &&
+                        (context.outcomeResumed ||
+                          flavor.restartRuntimeAfterPromptError?.(failure) === true)
+                      ) {
+                        yield* requireRuntimeRestart;
+                      }
+                      // An agent that answered with an error may still finish tools it started,
+                      // never pending ones; any other failure means its process or pipe is gone.
+                      const agentAnswered =
+                        Result.isSuccess(error) && error.success._tag === "AcpRequestError";
+                      if (!interrupted) {
+                        yield* terminalizeOpenForegroundTools(context, "failed", {
+                          unstartedOnly: agentAnswered,
+                        });
+                        if (!agentAnswered) {
+                          yield* terminalizeOpenSubagents(context, "failed");
+                          yield* clearTerminatedBackgroundWork();
+                        }
+                      }
+                      yield* finalizeTurn(
+                        context,
+                        interrupted ? "interrupted" : "failed",
+                        flavor.promptFailure?.(failure) ??
+                          makeProviderFailure({
+                            cause: failure,
+                            class: "provider_error",
+                          }),
+                      ).pipe(
+                        Effect.andThen(
+                          Effect.logWarning("orchestration-v2.acp-prompt-failed", {
+                            driver,
+                            providerSessionId: input.providerSessionId,
+                            providerThreadId: context.input.providerThread.id,
+                            providerTurnId: context.providerTurnId,
+                            cause,
+                          }),
+                        ),
+                      );
+                    }),
+                  ),
+                ),
+                Effect.asVoid,
+              ),
             ),
           );
         };
