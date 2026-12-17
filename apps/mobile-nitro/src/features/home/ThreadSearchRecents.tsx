@@ -42,13 +42,13 @@ export function ThreadSearchRecents(props: {
         ))}
         <View
           layout={{
-            marginTop: 16,
+            marginTop: 8,
             paddingLeft: horizontalPadding,
             paddingRight: horizontalPadding,
             alignItems: "flex-start",
           }}
         >
-          <Pressable onPress={props.onClear} layout={{ minHeight: 44, justifyContent: "center" }}>
+          <Pressable onPress={props.onClear} layout={{ paddingTop: 6, paddingBottom: 10 }}>
             <Text fontSize={15} color={theme.secondary} style={{ opacity: 0.75 }}>
               {m(msg("Clear search history"))}
             </Text>
