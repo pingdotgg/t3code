@@ -127,7 +127,15 @@ describe("split drag controller", () => {
 
 describe("screenPointOutsideWindow", () => {
   beforeEach(() => {
-    vi.stubGlobal("window", { innerWidth: 1000, innerHeight: 800, screenX: 100, screenY: 50 });
+    // Windows counts 6px resize borders on the sides and bottom in the outer size.
+    vi.stubGlobal("window", {
+      innerWidth: 1000,
+      innerHeight: 800,
+      outerWidth: 1012,
+      outerHeight: 806,
+      screenX: 100,
+      screenY: 50,
+    });
   });
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -138,10 +146,10 @@ describe("screenPointOutsideWindow", () => {
   });
 
   it("gives the screen point past the right edge", () => {
-    expect(screenPointOutsideWindow({ x: 1000, y: 400 })).toEqual({ screenX: 1100, screenY: 450 });
+    expect(screenPointOutsideWindow({ x: 1000, y: 400 })).toEqual({ screenX: 1106, screenY: 450 });
   });
 
   it("gives the screen point past the left edge", () => {
-    expect(screenPointOutsideWindow({ x: -20, y: 10 })).toEqual({ screenX: 80, screenY: 60 });
+    expect(screenPointOutsideWindow({ x: -20, y: 10 })).toEqual({ screenX: 86, screenY: 60 });
   });
 });

@@ -6,10 +6,13 @@ import { use } from "react";
 
 import { toastManager } from "./components/ui/toast";
 import { useOwnerWindow } from "./lib/ownerWindow";
+import { popoutDropZoneAt } from "./splitView/splitDrag";
 import { SplitPaneContext } from "./splitView/splitPaneContext";
 import {
+  addThreadToPopoutWindow,
   closeThreadPopout,
   openThreadPopout,
+  revealThreadPopout,
   type ScreenPoint,
   useThreadPopoutStore,
 } from "./threadPopoutStore";
@@ -30,6 +33,19 @@ export function popOutThread(threadRef: ScopedThreadRef, m: M, at?: ScreenPoint)
     },
     reportFailure,
   );
+}
+
+/**
+ * For a thread dragged out of the main window: splits the pop-out window under the pointer to show
+ * it, or opens it in a window of its own there.
+ */
+export function dropThreadOutside(threadRef: ScopedThreadRef, m: M, at: ScreenPoint): void {
+  const zone = popoutDropZoneAt(at, { kind: "thread", threadRef });
+  if (zone && addThreadToPopoutWindow(zone.name, threadRef, zone)) {
+    revealThreadPopout(threadRef);
+    return;
+  }
+  popOutThread(threadRef, m, at);
 }
 
 /**

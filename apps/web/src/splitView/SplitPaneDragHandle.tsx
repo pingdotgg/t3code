@@ -5,11 +5,14 @@ import { use } from "react";
 import { Button } from "../components/ui/button";
 import { useOwnerWindow } from "../lib/ownerWindow";
 import { threadPopoutsSupported } from "../threadPopoutStore";
-import { popOutThread } from "../threadPopoutActions";
-import { screenPointOutsideWindow } from "./splitDrag";
+import { dropThreadOutside } from "../threadPopoutActions";
+import { endSplitDrag, previewPopoutDrop, screenPointOutsideWindow } from "./splitDrag";
 import { SplitPaneContext } from "./splitPaneContext";
 
-/** Drag past the window edge to move the pane's thread into its own window there. */
+/**
+ * Drag past the window edge to show the pane's thread beside a pane of a pop-out window, or in a
+ * window of its own there.
+ */
 export function SplitPaneDragHandle() {
   const gt = useGT();
   const m = useMessages();
@@ -26,10 +29,16 @@ export function SplitPaneDragHandle() {
       data-split-chrome
       aria-label={gt`Drag to a new window`}
       onPointerDown={(event) => event.currentTarget.setPointerCapture(event.pointerId)}
-      onPointerUp={(event) => {
-        const outside = screenPointOutsideWindow({ x: event.clientX, y: event.clientY });
-        if (outside) popOutThread(threadRef, m, outside);
+      onPointerMove={(event) => {
+        if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+        previewPopoutDrop({ x: event.clientX, y: event.clientY }, { kind: "thread", threadRef });
       }}
+      onPointerUp={(event) => {
+        endSplitDrag();
+        const outside = screenPointOutsideWindow({ x: event.clientX, y: event.clientY });
+        if (outside) dropThreadOutside(threadRef, m, outside);
+      }}
+      onPointerCancel={endSplitDrag}
     >
       <GripVerticalIcon />
     </Button>

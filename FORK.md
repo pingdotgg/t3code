@@ -98,7 +98,7 @@ apps/web/src/components/chat/DraftHeroHeadline.browser.test.tsx
 
 ## Pop-outs
 
-Why: drag a sidebar thread or a split pane out of the window into its own window, placed at the cursor on that display. Dragging New session out opens a fresh session in a pop-out window that holds several sessions side by side; + in a pane adds another.
+Why: drag a sidebar thread or a split pane out of the window into its own window, placed at the cursor on that display. Dragging New session out opens a fresh session in a pop-out window that holds several sessions side by side; + in a pane adds another, and a thread, New session or pane grip dragged onto a pane edge splits the window there.
 
 ```
 apps/web/src/threadPopoutActions.ts
