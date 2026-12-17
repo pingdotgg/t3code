@@ -42,6 +42,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.serverRefreshProviders]: "server",
   [WS_METHODS.toolsList]: "server",
   [WS_METHODS.toolsAgentMcpServers]: "server",
+  [WS_METHODS.pluginsList]: "server",
+  [WS_METHODS.pluginUpdate]: "server",
   [WS_METHODS.serverUpdateProvider]: "server",
   [WS_METHODS.providerAuthStart]: "provider",
   [WS_METHODS.providerConsumeResetCredit]: "provider",

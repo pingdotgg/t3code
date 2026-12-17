@@ -95,6 +95,7 @@ import type {
 import * as NodeChildProcess from "node:child_process";
 import * as NodeUtil from "node:util";
 import { parseCliArgs } from "@t3tools/shared/cliArgs";
+import { threadDisabledPlugins } from "@t3tools/shared/agentTools";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import {
   claudeMcpToolName,
@@ -3051,6 +3052,7 @@ export function claudeMcpQueryOverrides(input: {
   readonly mcpSession: McpProviderSession.McpProviderSessionConfig | undefined;
   readonly readOnlySandbox: boolean;
   readonly allowedTools?: ReadonlyArray<string>;
+  readonly disabledPlugins?: ReadonlyArray<string>;
 }): {
   readonly allowedTools?: ReadonlyArray<string>;
   readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
@@ -3058,7 +3060,13 @@ export function claudeMcpQueryOverrides(input: {
 } {
   const session = input.mcpSession;
   if (session === undefined) {
-    return input.allowedTools === undefined ? {} : { allowedTools: input.allowedTools };
+    return {
+      ...(input.allowedTools === undefined ? {} : { allowedTools: input.allowedTools }),
+      ...claudeToolSwitchSettings(
+        McpProviderSession.EMPTY_MCP_PROVIDER_SESSION_TOOLS,
+        input.disabledPlugins,
+      ),
+    };
   }
   const tools = session.tools ?? McpProviderSession.EMPTY_MCP_PROVIDER_SESSION_TOOLS;
   const mcpAllowedTools = input.readOnlySandbox
@@ -3079,15 +3087,24 @@ export function claudeMcpQueryOverrides(input: {
         timeout: CLAUDE_T3_MCP_TOOL_TIMEOUT_MS,
       },
     },
-    ...claudeToolSwitchSettings(tools),
+    ...claudeToolSwitchSettings(tools, input.disabledPlugins),
   };
 }
 
-function claudeToolSwitchSettings(tools: McpProviderSession.McpProviderSessionTools) {
+function claudeToolSwitchSettings(
+  tools: McpProviderSession.McpProviderSessionTools,
+  pluginsOff: ReadonlyArray<string> = [],
+) {
   const serversOff = tools.disabledAgentMcpServers ?? [];
-  if (tools.disabledSkills.length === 0 && serversOff.length === 0) return {};
+  if (tools.disabledSkills.length === 0 && serversOff.length === 0 && pluginsOff.length === 0) {
+    return {};
+  }
   return {
     sdkSettings: {
+      // Outranks the settings files for this session only; the user's files stay untouched.
+      ...(pluginsOff.length === 0
+        ? {}
+        : { enabledPlugins: Object.fromEntries(pluginsOff.map((id) => [id, false])) }),
       // The flag-settings layer outranks the user's and project's
       // settings files, so an "off" here hides the skill from both the
       // model and the slash menu whatever those files say.
@@ -4177,7 +4194,7 @@ function claudeSdkLaunchArgSettings(settings: ClaudeSdkSettings): ClaudeSdkSetti
 }
 
 /** --settings with the thread's skill switches on top: a skill either one turns off stays off. */
-function withThreadSkillSettings(
+export function withThreadSkillSettings(
   launch: ClaudeSdkSettings | undefined,
   thread: ClaudeSdkSettings | undefined,
 ): ClaudeSdkSettings | undefined {
@@ -4186,6 +4203,9 @@ function withThreadSkillSettings(
     ...launch,
     ...thread,
     skillOverrides: { ...launch.skillOverrides, ...thread.skillOverrides },
+    ...(launch.enabledPlugins === undefined && thread.enabledPlugins === undefined
+      ? {}
+      : { enabledPlugins: { ...launch.enabledPlugins, ...thread.enabledPlugins } }),
     ...(launch.deniedMcpServers === undefined && thread.deniedMcpServers === undefined
       ? {}
       : {
@@ -4296,6 +4316,22 @@ export function claudeEffectiveQueryPolicyKey(
     // Skill switches load at process start, so a change reopens the query.
     sdkSettings: mcpOverrides.sdkSettings,
   });
+}
+
+/**
+ * The key without what may wait for a later process: tracked folders and plugin switches. A
+ * change to only these keeps a process that runs background work.
+ */
+export function claudeDeferrableQueryPolicyKey(
+  queryPolicy: ClaudeRuntimeQueryPolicy,
+  mcpOverrides: Parameters<typeof claudeEffectiveQueryPolicyKey>[1],
+): string {
+  const { sdkSettings: _settings, ...rest } = mcpOverrides;
+  const { enabledPlugins: _plugins, ...sdkSettings } = mcpOverrides.sdkSettings ?? {};
+  return claudeEffectiveQueryPolicyKey(
+    queryPolicy,
+    Object.keys(sdkSettings).length === 0 ? rest : { ...rest, sdkSettings },
+  );
 }
 
 type ClaudeToolItemType = Extract<
@@ -15272,6 +15308,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             );
           const mcpOverrides = claudeMcpQueryOverrides({
             mcpSession,
+            disabledPlugins: threadDisabledPlugins(turnInput.appThread.toolOverrides),
             readOnlySandbox:
               sandboxPolicyKindForClaudeRuntimePolicy(turnInput.runtimePolicy) === "readOnly",
             ...(queryPolicy.allowedTools === undefined
@@ -15283,7 +15320,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             mcpOverrides,
             turnInput.runtimePolicy.workspace,
           );
-          const queryPolicyKeyWithoutWorkspace = claudeEffectiveQueryPolicyKey(
+          const queryPolicyKeyWithoutWorkspace = claudeDeferrableQueryPolicyKey(
             queryPolicy,
             mcpOverrides,
           );

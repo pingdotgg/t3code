@@ -543,6 +543,21 @@ it.effect("a change to a thread's tool overrides waits for its work and replaces
     const unchanged = CommandId.make("tool-overrides:unchanged");
     yield* setOverrides(unchanged);
     assert.deepEqual(yield* outbox.listByCommandId(unchanged), []);
+
+    // A plugin switch waits for the next turn instead: busy or idle, the session stays.
+    yield* request("pending");
+    const plugin = CommandId.make("tool-overrides:plugin");
+    yield* orchestrator.dispatch({
+      type: "thread.tool-overrides.set",
+      commandId: plugin,
+      threadId,
+      toolOverrides: { mcpServers: { github: true }, plugins: { "caveman@x": false } },
+    });
+    assert.deepEqual((yield* projections.getThreadProjection(threadId)).thread.toolOverrides, {
+      mcpServers: { github: true },
+      plugins: { "caveman@x": false },
+    });
+    assert.deepEqual(yield* outbox.listByCommandId(plugin), []);
   }).pipe(Effect.provide(layerTest)),
 );
 

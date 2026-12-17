@@ -1525,6 +1525,15 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:agent-mcp-servers",
       tag: WS_METHODS.toolsAgentMcpServers,
     }),
+    /** The agents' installed plugins, with versions and switches. */
+    pluginsList: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:plugins-list",
+      tag: WS_METHODS.pluginsList,
+    }),
+    pluginUpdate: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:plugin-update",
+      tag: WS_METHODS.pluginUpdate,
+    }),
     mcpGatewaySignInStart: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:mcp-gateway-sign-in-start",
       tag: WS_METHODS.mcpGatewaySignInStart,

@@ -1276,6 +1276,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const selectedProviderSkills = selectedProviderStatus
     ? resolveProviderSkillsForCwd(selectedProviderStatus, gitCwd)
     : NO_PROVIDER_SKILLS;
+  const projectSkillNames = selectedProviderSkills.flatMap((skill) =>
+    skill.scope === "project" && skill.enabled ? [skill.name] : [],
+  );
   const selectedProviderSlashCommands = selectedProviderStatus
     ? resolveProviderSlashCommandsForCwd(selectedProviderStatus, gitCwd)
     : NO_PROVIDER_SLASH_COMMANDS;
@@ -3769,6 +3772,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         onModelPickerOpenChange={setIsComposerModelPickerOpen}
         modelPickerIconClassName={composerProviderState.modelPickerIconClassName}
         getModelDisabledReason={getModelDisabledReason}
+        toolChipsThread={routeKind === "server" ? activeThread : undefined}
+        projectSkills={projectSkillNames}
       />
     </RuntimeModeLimitsTargetContext>
   );

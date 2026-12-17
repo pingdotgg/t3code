@@ -7,6 +7,8 @@ import { CircleAlertIcon } from "lucide-react";
 import { CompactComposerControlsMenu } from "./CompactComposerControlsMenu";
 import { ComposerGraphifyBadge } from "./ComposerGraphifyBadge";
 import { ComposerCheapModelChip } from "./ComposerCheapModelChip";
+import { ComposerToolChips } from "./ComposerToolChips";
+import type { Thread } from "../../types";
 import type { findCheapModelSuggestion } from "./cheapModelSuggestion";
 import { ComposerContextChip, type ComposerContextUsage } from "./ComposerContextChip";
 import { ComposerControl } from "./ComposerControl";
@@ -98,6 +100,9 @@ export function ComposerControlsBar(props: {
   onModelPickerOpenChange: (open: boolean) => void;
   modelPickerIconClassName: string | undefined;
   getModelDisabledReason: ChatComposerProps["getModelDisabledReason"];
+  /** The started thread the chips switch tools for; drafts have none. */
+  toolChipsThread: Thread | undefined;
+  projectSkills: ReadonlyArray<string>;
 }) {
   const {
     environmentId,
@@ -288,6 +293,15 @@ export function ComposerControlsBar(props: {
           environmentId={environmentId}
           projectId={props.projectId}
           threadId={routeKind === "server" ? routeThreadRef.threadId : undefined}
+          size={controlSize}
+        />
+      ) : null}
+      {props.toolChipsThread ? (
+        <ComposerToolChips
+          environmentId={environmentId}
+          thread={props.toolChipsThread}
+          projectSkills={props.projectSkills}
+          claude={selectedProvider === "claudeAgent"}
           size={controlSize}
         />
       ) : null}

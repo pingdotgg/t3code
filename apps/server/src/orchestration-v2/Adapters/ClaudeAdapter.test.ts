@@ -885,6 +885,49 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     assert.notEqual(clearedKey, initialKey);
   });
 
+  it("turns a thread's plugins off through session settings, deferring the reopen for background work", () => {
+    const queryPolicy = ClaudeAdapter.claudeRuntimeQueryPolicyForRuntimePolicy(
+      CLAUDE_TEST_RUNTIME_POLICY,
+    );
+    const plain = ClaudeAdapter.claudeMcpQueryOverrides({
+      mcpSession: makeMcpSession(ThreadId.make("thread-claude-plugins")),
+      readOnlySandbox: false,
+    });
+    const off = ClaudeAdapter.claudeMcpQueryOverrides({
+      mcpSession: makeMcpSession(ThreadId.make("thread-claude-plugins")),
+      readOnlySandbox: false,
+      disabledPlugins: ["caveman@x"],
+    });
+    assert.deepEqual(off.sdkSettings, { enabledPlugins: { "caveman@x": false } });
+    assert.deepEqual(
+      ClaudeAdapter.claudeMcpQueryOverrides({
+        mcpSession: undefined,
+        readOnlySandbox: false,
+        disabledPlugins: ["caveman@x"],
+      }).sdkSettings,
+      { enabledPlugins: { "caveman@x": false } },
+    );
+    // The next turn reopens the query, unless background work keeps the running process.
+    assert.notEqual(
+      ClaudeAdapter.claudeEffectiveQueryPolicyKey(queryPolicy, off),
+      ClaudeAdapter.claudeEffectiveQueryPolicyKey(queryPolicy, plain),
+    );
+    assert.equal(
+      ClaudeAdapter.claudeDeferrableQueryPolicyKey(queryPolicy, off),
+      ClaudeAdapter.claudeDeferrableQueryPolicyKey(queryPolicy, plain),
+    );
+    assert.deepEqual(
+      ClaudeAdapter.withThreadSkillSettings(
+        { enabledPlugins: { "graphify@y": false }, skillOverrides: { lint: "off" } },
+        off.sdkSettings,
+      ),
+      {
+        enabledPlugins: { "graphify@y": false, "caveman@x": false },
+        skillOverrides: { lint: "off" },
+      },
+    );
+  });
+
   it("redacts MCP credentials and --settings values in logged query options", () => {
     const overrides = ClaudeAdapter.claudeMcpQueryOverrides({
       mcpSession: makeMcpSession(ThreadId.make("thread-claude-mcp")),
@@ -1074,6 +1117,21 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
           docs: { type: "stdio", command: "npx", args: ["docs-mcp"], env: {} },
         });
         assert.isUndefined(merged.extraArgs?.["settings"]);
+
+        // A thread's plugin switch reaches the query from the turn's own thread record.
+        const pluginsOff = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const h = yield* makeClaudeHarness({
+              threadId: ThreadId.make("thread-claude-plugins-off"),
+              runtimePolicy: { cwd },
+            });
+            yield* h.startTurn("Hello", {
+              appThread: { toolOverrides: { plugins: { "caveman@x": false } } },
+            });
+            return h.claude.latestOptions()!;
+          }),
+        );
+        assert.deepInclude(pluginsOff.settings, { enabledPlugins: { "caveman@x": false } });
 
         // regression: #26631 `~/` launch argument paths resolve under HomeDirectory, not cwd
         const fromHome = yield* openWith("--settings ~/.claude/settings.json").pipe(

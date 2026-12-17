@@ -11,6 +11,9 @@ import {
   AgentToolsList,
   AgentToolsListError,
   AgentToolsListInput,
+  PluginInventoryError,
+  PluginRecord,
+  PluginUpdateInput,
 } from "./agentTools.ts";
 import {
   McpAppCallToolInput,
@@ -662,6 +665,8 @@ export const WS_METHODS = {
   serverRefreshProviders: "server.refreshProviders",
   toolsList: "tools.list",
   toolsAgentMcpServers: "tools.agentMcpServers",
+  pluginsList: "plugins.list",
+  pluginUpdate: "plugins.update",
   serverGetProviderRuntimeModeLimits: "server.getProviderRuntimeModeLimits",
   serverUpdateProvider: "server.updateProvider",
   serverUpdateServer: "server.updateServer",
@@ -1040,6 +1045,19 @@ const WsToolsListRpc = Rpc.make(WS_METHODS.toolsList, {
   payload: AgentToolsListInput,
   success: AgentToolsList,
   error: Schema.Union([AgentToolsListError, ServerSettingsError, EnvironmentAuthorizationError]),
+});
+
+const WsPluginsListRpc = Rpc.make(WS_METHODS.pluginsList, {
+  payload: Schema.Struct({}),
+  success: Schema.Array(PluginRecord),
+  error: Schema.Union([PluginInventoryError, EnvironmentAuthorizationError]),
+});
+
+/** Updates the plugin in every agent that has it; answers with the list after. */
+const WsPluginUpdateRpc = Rpc.make(WS_METHODS.pluginUpdate, {
+  payload: PluginUpdateInput,
+  success: Schema.Array(PluginRecord),
+  error: Schema.Union([PluginInventoryError, EnvironmentAuthorizationError]),
 });
 
 /** Servers the environment's agents load from their own configs, ready to add to T3's list. */
@@ -2856,6 +2874,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerRefreshProvidersRpc,
   WsToolsListRpc,
   WsToolsAgentMcpServersRpc,
+  WsPluginsListRpc,
+  WsPluginUpdateRpc,
   WsServerUpdateProviderRpc,
   WsProviderConsumeResetCreditRpc,
   WsProviderAuthStartRpc,

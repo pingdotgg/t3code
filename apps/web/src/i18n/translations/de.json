@@ -11554,6 +11554,9 @@
       }
     ]
   ],
+  "eb09c144c2a77554": ["Konnte ", ["name"], " nicht umschalten"],
+  "d45e41fbddac0061": [["name"], ": Skills lassen sich nach diesem Zug umschalten"],
+  "31eb14de6e9bc869": "gilt ab dem nächsten Zug",
   "e72703927086da32": "Das Kopieren von Snapshots erfordert eine sichere Browserverbindung.",
   "e23a337ce7f03a2c": "Im Systembrowser öffnen",
   "65f3b974446a77d7": "Link kopieren",
@@ -18078,6 +18081,20 @@
   "dfabc4c20ab78d41": "Keine Lizenzen entsprechen dieser Suche.",
   "a6f0345697704afa": "Open-Source-Hinweise werden geladen…",
   "b52370a0dcac31a2": "Vorschau der Panel-Animation erneut abspielen",
+  "3983f151b104bb51": ["Konnte ", ["plugin"], " nicht aktualisieren"],
+  "4b9ad59e6ad0acc6": "Skills & Plugins",
+  "5e22e131c304f50a": "unbekannte Version",
+  "709c52f644d0a54d": "aus",
+  "4986c3e8d6ae2279": "Modus",
+  "bc177db793dc1854": "kein Schalter pro Thread",
+  "29449f4dced32324": ["jetzt ", ["version"], ", Agent neu starten, um sie zu übernehmen"],
+  "9b8492f94319aa78": ["jetzt ", ["version"]],
+  "7ab09f8262fbc547": [["plugin"], " in jedem Agenten aktualisieren"],
+  "fc527355e3722629": "Plugins, die deine Agenten installiert haben. Schalte eines für einen einzelnen Thread über die Chips unter dem Eingabefeld aus.",
+  "964707f7b7f44433": "Plugins deiner Agenten werden gelesen…",
+  "2b3f1230f6b99277": "Plugins deiner Agenten konnten nicht gelesen werden",
+  "c4d804f8b70559a9": "Keine Plugins installiert",
+  "fbd491c4adb2f0f3": "Aktualisieren",
   "1ecf552066a9867c": [["signal"], " senden"],
   "7048eb1a797cac72": [
     {

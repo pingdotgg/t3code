@@ -9,7 +9,7 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { applyThreadToolOverrides } from "./agentTools.ts";
+import { applyThreadToolOverrides, threadToolOverridesEqual } from "./agentTools.ts";
 import { resolveProjectSettings } from "./projectSettings.ts";
 import { applyServerSettingsPatch } from "./serverSettings.ts";
 
@@ -108,6 +108,17 @@ describe("thread tool overrides", () => {
       disabledSkills: ["grill-me"],
       mcpServers: { linear, supabase: { ...supabase, enabled: false } },
     });
+  });
+
+  it("lists the plugins a thread switches off", () => {
+    expect(
+      applyThreadToolOverrides(effective, { plugins: { "caveman@x": false, "graphify@y": true } }),
+    ).toEqual({ ...effective, disabledPlugins: ["caveman@x"] });
+  });
+
+  it("reads overrides that differ only in plugins as different", () => {
+    expect(threadToolOverridesEqual({ plugins: { "caveman@x": false } }, {})).toBe(false);
+    expect(threadToolOverridesEqual({ plugins: {} }, undefined)).toBe(true);
   });
 });
 
