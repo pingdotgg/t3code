@@ -297,6 +297,10 @@ export async function startNewChat(input: {
     chips.restore();
     return { failure: mNow(msg("The task could not be saved to the outbox.")) };
   }
+  if (outcome.failure !== null) {
+    chips.restore();
+    return outcome;
+  }
   armLiveActivityForLocalWork({
     environmentId,
     threadTitle: title,
