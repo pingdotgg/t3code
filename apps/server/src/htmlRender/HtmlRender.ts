@@ -62,7 +62,7 @@ export class HtmlRenderFileError extends Schema.TaggedError<HtmlRenderFileError>
 
 export class HtmlRenderFileNotFoundError extends Schema.TaggedError<HtmlRenderFileNotFoundError>()(
   "HtmlRenderFileNotFoundError",
-  { path: Schema.String },
+  { path: Schema.String, cause: Schema.Defect() },
 ) {
   override get message(): string {
     return `${this.path} does not exist. Write the file first or fix the path, or pass html instead.`;
@@ -595,7 +595,7 @@ const make = Effect.gen(function* () {
       .pipe(
         Effect.mapError((cause) =>
           cause.reason._tag === "NotFound"
-            ? new HtmlRenderFileNotFoundError({ path: filePath })
+            ? new HtmlRenderFileNotFoundError({ path: filePath, cause })
             : new HtmlRenderFileError({ path: filePath, cause }),
         ),
       );
