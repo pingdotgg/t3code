@@ -836,8 +836,9 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
         stringToBytes(payload.environmentCredential),
       );
       yield* secrets.remove(CLOUD_LINK_REVOKED);
-      yield* secrets.remove(CLOUD_MINT_KEY_MANIFEST);
+      // Pin first: the followed manifest is bound to the old pin, so a failed write keeps it in force.
       yield* secrets.set(CLOUD_MINT_PUBLIC_KEY, stringToBytes(payload.cloudMintPublicKey));
+      yield* secrets.remove(CLOUD_MINT_KEY_MANIFEST);
       if (endpointRuntimeJson !== null) {
         yield* secrets.set(CLOUD_ENDPOINT_RUNTIME_CONFIG, stringToBytes(endpointRuntimeJson));
       }

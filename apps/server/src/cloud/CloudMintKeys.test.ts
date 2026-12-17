@@ -90,7 +90,9 @@ const makeHost = () => {
       secrets.set(CLOUD_MINT_PUBLIC_KEY, new TextEncoder().encode(publicKey)),
       secrets.set(RELAY_URL_SECRET, new TextEncoder().encode(ISSUER)),
     ]);
-  return { relay, store, layer, pin };
+  const corruptManifest = () =>
+    secrets.set(CLOUD_MINT_KEY_MANIFEST, new TextEncoder().encode("not a manifest"));
+  return { relay, store, layer, pin, corruptManifest, stored };
 };
 
 const accepts = (privateKey: string, kid: string | undefined) =>
@@ -165,6 +167,14 @@ describe("CloudMintKeys", () => {
         expect(yield* accepts(a.privateKey, undefined)).toBe(false);
         expect(yield* accepts(b.privateKey, keyB.kid)).toBe(false);
         host.store.failManifestReads = false;
+
+        // So does a readable manifest that no longer decodes.
+        const followed = host.stored.get(CLOUD_MINT_KEY_MANIFEST);
+        yield* host.corruptManifest();
+        expect(yield* accepts(a.privateKey, undefined)).toBe(false);
+        expect(yield* accepts(b.privateKey, keyB.kid)).toBe(false);
+        host.stored.set(CLOUD_MINT_KEY_MANIFEST, followed!);
+        expect(yield* accepts(b.privateKey, keyB.kid)).toBe(true);
       }).pipe(Effect.provide(host.layer()));
 
       // A relink pins another root; keys followed from the old one no longer count.
@@ -194,22 +204,29 @@ describe("CloudMintKeys", () => {
       expect(yield* accepts(rogue.privateKey, keyRogue.kid)).toBe(false);
       expect(host.relay.fetches).toBe(1);
 
+      // A signed manifest whose key does not match its kid is not followed, so the set stays usable.
+      yield* TestClock.adjust("5 minutes");
+      host.relay.manifests = [yield* manifest(a, keyA.kid, 1, [{ ...keyB, kid: keyA.kid }])];
+      expect(yield* accepts(b.privateKey, keyB.kid)).toBe(false);
+      expect(yield* accepts(a.privateKey, keyA.kid)).toBe(true);
+      expect(host.relay.fetches).toBe(2);
+
       yield* TestClock.adjust("5 minutes");
       host.relay.status = 503;
       host.relay.manifests = [yield* manifest(a, keyA.kid, 1, [keyA, keyB])];
       expect(yield* accepts(b.privateKey, keyB.kid)).toBe(false);
-      expect(host.relay.fetches).toBe(2);
+      expect(host.relay.fetches).toBe(3);
 
       // Failed fetches and failed writes both back off for seconds, not the full interval.
       host.relay.status = 200;
       host.store.failManifestWrites = true;
       yield* TestClock.adjust("2 seconds");
       expect(yield* accepts(b.privateKey, keyB.kid)).toBe(false);
-      expect(host.relay.fetches).toBe(3);
+      expect(host.relay.fetches).toBe(4);
       host.store.failManifestWrites = false;
       yield* TestClock.adjust("4 seconds");
       expect(yield* accepts(b.privateKey, keyB.kid)).toBe(true);
-      expect(host.relay.fetches).toBe(4);
+      expect(host.relay.fetches).toBe(5);
     }).pipe(Effect.provide(Layer.merge(host.layer(), crypto)));
   });
 });

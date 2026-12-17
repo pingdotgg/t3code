@@ -76,6 +76,12 @@ const initialRefreshState = (root: string | undefined): RefreshState => ({
   lastSuccessAt: undefined,
 });
 
+class CloudMintKeyStateInvalidError extends Schema.TaggedError<CloudMintKeyStateInvalidError>()(
+  "CloudMintKeyStateInvalidError",
+  {},
+) {}
+const isCloudMintKeyStateInvalidError = Schema.is(CloudMintKeyStateInvalidError);
+
 export class CloudMintKeys extends Context.Service<
   CloudMintKeys,
   {
@@ -151,11 +157,14 @@ const make = Effect.gen(function* () {
     pinnedPem: string,
     storedText: Option.Option<string>,
   ) {
-    const stored = storedText.pipe(
-      Option.flatMap(decodeStoredManifest),
-      Option.filter((manifest) => manifest.root === pinnedPem && manifest.generation >= 1),
-    );
-    if (Option.isSome(stored)) return stored.value satisfies KeySet;
+    if (Option.isSome(storedText)) {
+      const stored = decodeStoredManifest(storedText.value);
+      // Unreadable rotation state verifies nothing rather than reviving the pinned key.
+      if (Option.isNone(stored)) return yield* new CloudMintKeyStateInvalidError();
+      if (stored.value.root === pinnedPem && stored.value.generation >= 1) {
+        return stored.value satisfies KeySet;
+      }
+    }
     const key = yield* describePinned(pinnedPem).pipe(Effect.option);
     return { root: pinnedPem, generation: 0, keys: Option.toArray(key) } satisfies KeySet;
   });
@@ -226,6 +235,20 @@ const make = Effect.gen(function* () {
     );
   });
 
+  // A manifest whose implemented-algorithm keys do not import would leave nothing to verify with.
+  const allSupportedKeysValid = Effect.fn("CloudMintKeys.allSupportedKeysValid")(function* (
+    keys: ReadonlyArray<RelayMintKey>,
+  ) {
+    for (const key of keys) {
+      const imported = yield* importRelayMintKey(key).pipe(
+        Effect.provideService(Digest.Digest, digest),
+        Effect.result,
+      );
+      if (imported._tag === "Failure") return false;
+    }
+    return true;
+  });
+
   // Follows the relay's manifests from the current key set and persists the newest one reached.
   const refresh = (issuer: string) =>
     refreshLock.withPermits(1)(
@@ -248,7 +271,11 @@ const make = Effect.gen(function* () {
               issuer,
               trusted: yield* usableKeys(set),
             }).pipe(Effect.provideService(Signature.Signature, signature), Effect.option);
-            if (Option.isSome(next) && next.value.generation > set.generation) {
+            if (
+              Option.isSome(next) &&
+              next.value.generation > set.generation &&
+              (yield* allSupportedKeysValid(next.value.keys))
+            ) {
               set = { root: start.root, ...next.value };
             }
           }
@@ -262,11 +289,13 @@ const make = Effect.gen(function* () {
             : yield* persist(start, outcome.success).pipe(Effect.result);
         if (persisted._tag === "Failure") {
           yield* Effect.logWarning("Cloud mint key discovery failed", persisted.failure);
+          // Back off from when the attempt ended, not when it started, or a slow failure retries at once.
+          const failedAt = (yield* DateTime.now).epochMilliseconds;
           yield* Ref.update(refreshState, (current) => ({
             ...current,
             failures: current.failures + 1,
             nextAttemptAt:
-              now + Math.min(REFRESH_INTERVAL_MS, FAILURE_BACKOFF_MS * 2 ** current.failures),
+              failedAt + Math.min(REFRESH_INTERVAL_MS, FAILURE_BACKOFF_MS * 2 ** current.failures),
           }));
           return;
         }
@@ -294,10 +323,12 @@ const make = Effect.gen(function* () {
         }
         return Option.fromUndefinedOr(usable.get(kid.value));
       });
-      // An unreadable key store verifies nothing.
+      // An unreadable or undecodable key store verifies nothing.
       const lookup = findKey.pipe(
-        Effect.catchIf(ServerSecretStore.isSecretStoreError, () =>
-          Effect.succeed(Option.none<Jwk.PublicKey>()),
+        Effect.catchIf(
+          (error) =>
+            ServerSecretStore.isSecretStoreError(error) || isCloudMintKeyStateInvalidError(error),
+          () => Effect.succeed(Option.none<Jwk.PublicKey>()),
         ),
       );
       let publicKey = yield* lookup;
