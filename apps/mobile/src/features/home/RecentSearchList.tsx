@@ -87,12 +87,12 @@ export function RecentSearchList(props: {
             </View>
           </Pressable>
         ))}
-        <View style={{ marginTop: 16, paddingHorizontal: horizontalPadding }}>
+        <View style={{ marginTop: 8, paddingHorizontal: horizontalPadding }}>
           <Pressable
             accessibilityRole="button"
             onPress={clear}
-            className="self-start active:opacity-60"
-            style={{ minHeight: 44, justifyContent: "center" }}
+            hitSlop={{ top: 8, bottom: 12, left: 8, right: 16 }}
+            className="self-start py-1.5 active:opacity-60"
           >
             <AppText
               className={cn(
