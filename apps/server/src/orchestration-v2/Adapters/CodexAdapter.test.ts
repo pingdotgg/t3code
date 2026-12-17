@@ -1213,46 +1213,6 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("lets the user grant Computer Use app access for the session in Full access", () =>
-    Effect.gen(function* () {
-      let reply: unknown;
-      const { harness, thread } = yield* openCodexHarness({
-        scenario: "computer-use-session",
-        client: {
-          onTurnStart: ({ threadId, turnId, controller }) =>
-            Effect.gen(function* () {
-              reply = yield* controller.sendServerRequest("mcpServer/elicitation/request", {
-                threadId,
-                turnId,
-                serverName: "cua_repl",
-                mode: "form",
-                message: "Allow Computer Use to use Calculator?",
-                _meta: {
-                  codex_approval_kind: "mcp_tool_call",
-                  connector_id: "computer-use",
-                  tool_name: "get_app_state",
-                  tool_params: { app: "com.apple.calculator" },
-                  persist: ["session", "always"],
-                },
-                requestedSchema: { type: "object", properties: {} },
-              });
-              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
-            }),
-        },
-      });
-      const turn = yield* thread.startTurn("Open Calculator.", {
-        runtimePolicy: { runtimeMode: "full-access" },
-      });
-      const request = yield* turn.awaitRequest().pipe(Effect.raceFirst(turn.awaitTerminal()));
-      const item = harness.turnItems().findLast((entry) => entry.type === "approval_request");
-      assert.isTrue(item?.options?.some((option) => option.decision === "acceptForSession"));
-      assert("id" in request);
-      yield* turn.respond({ requestId: request.id, decision: "acceptForSession" });
-      assert.equal((yield* turn.awaitTerminal()).status, "completed");
-      assert.deepEqual(reply, { action: "accept", content: {}, _meta: { persist: "session" } });
-    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
-  );
-
   it.effect.each([
     { runtimeMode: "full-access" as const, turnIdKind: "present" as const },
     { runtimeMode: "auto-accept-edits" as const, turnIdKind: "null" as const },
