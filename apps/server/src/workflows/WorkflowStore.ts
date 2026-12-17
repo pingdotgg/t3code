@@ -1769,7 +1769,8 @@ export const make = Effect.gen(function* () {
         filter.status === undefined &&
         filter.subject === undefined &&
         filter.keyPrefix === undefined &&
-        filter.before === undefined
+        filter.before === undefined &&
+        filter.tag === undefined
           ? sql`r.run_id IN (SELECT w.run_id FROM workflow_waits w WHERE ${open(kind)})`
           : sql`EXISTS (SELECT 1 FROM workflow_waits w WHERE w.run_id = r.run_id AND ${open(kind)})`;
       // Only the filters given, so SQLite can use an index for them.
