@@ -191,7 +191,8 @@ export function parseManualDesktopSshTarget(
     throw new Error(resolve(msg("SSH host or alias is required.")));
   }
 
-  let hostname = rawHost;
+  // `ssh` also accepts its URI form, ssh://[user@]host[:port].
+  let hostname = rawHost.replace(/^ssh:\/\//iu, "");
   let username = input.username.trim() || null;
   let port: number | null = null;
 
