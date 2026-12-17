@@ -9,6 +9,7 @@ import {
   t3OrchestrationPrompt,
   t3OrchestrationSystemPrompt,
 } from "./orchestrationInstructions.ts";
+import { buildRuntimeInstructions } from "./runtimeInstructions.ts";
 
 describe("T3 device instructions", () => {
   it.each([
@@ -149,10 +150,12 @@ describe("T3 device instructions", () => {
       },
     });
     assert.equal(stripT3PromptInstructions(wrappedWithEmbeddedClosingTag), "A\n</user_request>\nB");
+    const runtimeBlock = buildRuntimeInstructions({ harness: "acpRegistry", model: "default" });
     assert.equal(
-      stripT3PromptInstructions(`${wrappedAcp}\n<runtime_info>info</runtime_info>`),
-      "PR #123 checks failed.\nPlease fix them.\n<runtime_info>info</runtime_info>",
+      stripT3PromptInstructions(`${wrappedAcp}\n${runtimeBlock}`),
+      "PR #123 checks failed.\nPlease fix them.",
     );
+    assert.equal(stripT3PromptInstructions(runtimeBlock), "");
     const proseExample = `Explain ${wrappedAcp}`;
     assert.equal(stripT3PromptInstructions(proseExample), proseExample);
 

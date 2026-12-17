@@ -147,15 +147,17 @@ export function t3AcpPromptWithInstructions(input: {
 }
 
 const T3_PROMPT_INSTRUCTIONS_ENVELOPE =
-  /^<t3_code(?:_orchestration)?_instructions>[\s\S]*?<\/t3_code(?:_orchestration)?_instructions>\s*<user_request>(?:\r?\n([\s\S]*)\r?\n|([\s\S]*))<\/user_request>(?=\s*$|\s*<(?:runtime_info|pull_request_linking)>)/;
+  /^<t3_code(?:_orchestration)?_instructions>[\s\S]*?<\/t3_code(?:_orchestration)?_instructions>\s*<user_request>(?:\r?\n([\s\S]*)\r?\n|([\s\S]*))<\/user_request>(?=\s*$|\s*<runtime_info>)/;
+// buildRuntimeInstructions' block always opens with this and is always the prompt's last block.
+const T3_RUNTIME_INSTRUCTIONS =
+  /^\s*<runtime_info>In case you're asked: you are running in T3 Code/;
 
-/** Unwraps T3 prompt-instruction envelopes when a provider echoes or replays a user prompt. */
+/** Unwraps T3's prompt envelope and drops its runtime block when a provider echoes or replays a user prompt. */
 export function stripT3PromptInstructions(text: string): string {
+  if (T3_RUNTIME_INSTRUCTIONS.test(text)) return "";
   const match = T3_PROMPT_INSTRUCTIONS_ENVELOPE.exec(text);
   if (match === null) return text;
-  const inner = match[1] ?? match[2] ?? "";
-  const after = text.slice(match[0].length);
-  return after.trim().length === 0 ? inner : `${inner}${after}`;
+  return match[1] ?? match[2] ?? "";
 }
 
 const orchestrationInstructions = (hasDeviceTools: boolean, hasBrowserTools: boolean) =>

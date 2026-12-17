@@ -29,10 +29,7 @@ import {
 } from "@t3tools/provider-acp/testing";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import {
-  stripT3PromptInstructions,
-  t3AcpPromptWithInstructions,
-} from "@t3tools/provider-core/server/orchestrationInstructions";
+import { t3AcpPromptWithInstructions } from "@t3tools/provider-core/server/orchestrationInstructions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type { ProviderContinuationRequest } from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
@@ -1144,7 +1141,7 @@ describe("AcpRegistryAdapter", () => {
             }),
           },
         });
-        for (const n of [1, 2]) {
+        for (const _turnOrdinal of [1, 2]) {
           const { turn } = yield* reg.thread.turn("test prompt");
           const msgs = reg.harness
             .eventsOf("message.updated")
@@ -1153,7 +1150,7 @@ describe("AcpRegistryAdapter", () => {
           const items = reg.harness.turnItems(turn).filter((i) => i.type === "user_message");
           assert.deepEqual(
             new Set(msgs.map((m) => m.text)),
-            new Set([stripT3PromptInstructions(textOf(n)), "Continue the review."]),
+            new Set(["test prompt", "Continue the review."]),
           );
           assert.equal(new Set(msgs.map((m) => m.id)).size, 3);
           assert.equal(items.length, 3);

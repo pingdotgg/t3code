@@ -8664,11 +8664,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 .flatMap((content) => {
                   const display = acpContentBlockDisplayText(content);
                   if (display === undefined) return [];
-                  return [
-                    update.sessionUpdate === "user_message"
-                      ? stripT3PromptInstructions(display)
-                      : display,
-                  ];
+                  if (update.sessionUpdate !== "user_message") return [display];
+                  const shown = stripT3PromptInstructions(display);
+                  return shown.length === 0 ? [] : [shown];
                 })
                 .join("\n");
               yield* replaceText(
