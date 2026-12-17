@@ -13,7 +13,10 @@ import { scopedProjectKey } from "../../lib/scopedEntities";
 import { connectionTone } from "../connection/connectionTone";
 import { runtimeConnectionErrorText } from "../connection/environmentStatusText";
 import { AppBar } from "../../components/ui/AppBar";
-import { ThreadId } from "@t3tools/contracts";
+import { CommandId, MessageId, ThreadId } from "@t3tools/contracts";
+import { sameModel } from "@t3tools/client-runtime/multiple-models";
+import { useNewTaskSandbox } from "../sandboxes/useNewTaskSandbox";
+import { sandboxOperationAtom, cancelSandboxOperation } from "../../state/sandbox";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomValue } from "@effect/atom-react";
@@ -101,8 +104,7 @@ import {
 import { idleShareFlagAtom, idleShareImportPhaseAtom } from "./incomingShareImport";
 import { newTaskFlowKey } from "./new-task-flow-state";
 import { NewTaskWorkspaceControl, NewTaskSandboxControl } from "./NewTaskWorkspaceControl";
-import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
-import { ConnectionStatusDot } from "../connection/ConnectionStatusDot";
+import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { mobilePreferencesAtom } from "../../state/preferences";
 
@@ -171,9 +173,19 @@ export function NewTaskDraftScreen(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
-  const [creationMetadata] = useState(makeTurnCommandMetadata);
+  const [creationMetadata, setCreationMetadata] = useState(makeTurnCommandMetadata);
+  const cancelledFreshSend = useRef(false);
   const projects = useProjects();
   const flow = useNewTaskFlow();
+  const sandbox = useNewTaskSandbox({ skipInsideSandbox: !flow.multipleModels });
+  const operation = useAtomValue(sandboxOperationAtom);
+  const freshSandboxes =
+    sandbox.draftInSandbox && flow.multipleModels?.freshSandboxPerModel === true;
+  const creatingFreshSandbox =
+    flow.submitting &&
+    freshSandboxes &&
+    operation?.kind === "create" &&
+    operation.phase === "running";
   const navigation = useNavigation();
   const isFocused = useIsFocused();
   const goBack = useWorkspaceBackNavigation();
@@ -700,18 +712,90 @@ export function NewTaskDraftScreen(props: {
       return null;
     }
 
+    const selections = draft.multipleModels?.selections ?? [modelSelection];
+    if (
+      draft.multipleModels &&
+      (!flow.supportsMultipleModels ||
+        workspaceMode !== "worktree" ||
+        selections.some(
+          (selection) =>
+            !flow.modelOptions.some(
+              (option) =>
+                sameModel(selection, option.selection) && !option.isUnavailable && !option.isHidden,
+            ),
+        ))
+    ) {
+      Dialog.alert(gt`Could not queue task`, gt`Choose available models and a Git project.`);
+      return null;
+    }
+    if (freshSandboxes && draft.context?.records.some((record) => record.kind === "thread")) {
+      Dialog.alert(
+        gt`Attached thread unavailable`,
+        gt`Remove thread references before sending to fresh sandboxes.`,
+      );
+      return null;
+    }
     const message = flow.buildPendingTaskMessage(creationMetadata, {
       currentCheckoutBranch: queuesInsteadOfStarting ? null : flow.currentCheckoutBranchName,
     });
-    if (!message) {
-      return null;
-    }
+    if (!message?.creation || !selections.length || (freshSandboxes && sandbox.busy)) return null;
+    // Snapshot the prompt once. A fresh machine can take minutes to become ready.
+    const messages = draft.multipleModels
+      ? selections.map((selection, index) => {
+          if (index === 0) return { ...message, modelSelection: selection };
+          const metadata = makeTurnCommandMetadata();
+          return {
+            ...message,
+            modelSelection: selection,
+            threadId: ThreadId.make(metadata.threadId),
+            messageId: MessageId.make(metadata.messageId),
+            commandId: CommandId.make(metadata.commandId),
+            createdAt: metadata.createdAt,
+          };
+        })
+      : [message];
     // Persist locally before clearing or leaving the draft; server setup runs on the thread.
     flow.setSubmitting(true);
-    const queued = await settlePromise(() => enqueueThreadOutboxMessage(message));
+    if (freshSandboxes) {
+      cancelledFreshSend.current = false;
+      const used = new Set([selectedProject.environmentId]);
+      for (const [index, item] of messages.entries()) {
+        const prepared = await sandbox.prepareFreshTask(item, used);
+        if (!prepared || cancelledFreshSend.current) {
+          flow.setSubmitting(false);
+          if (cancelledFreshSend.current) return null;
+          Dialog.alert(
+            gt`Sandbox failed`,
+            appAtomRegistry.get(sandboxOperationAtom)?.message ?? gt`Could not open the sandbox.`,
+          );
+          return null;
+        }
+        used.add(prepared.environmentId);
+        messages[index] = prepared;
+      }
+    }
+    const first = messages[0];
+    if (!first) {
+      flow.setSubmitting(false);
+      return null;
+    }
+    const results = await Promise.all(
+      messages.map((item) => settlePromise(() => enqueueThreadOutboxMessage(item))),
+    );
     flow.setSubmitting(false);
-    if (AsyncResult.isFailure(queued)) {
-      const error = squashAtomCommandFailure(queued);
+    const failed = results.find(AsyncResult.isFailure);
+    if (failed) {
+      if (draft.multipleModels) {
+        const remaining = selections.filter((_, index) => results[index]?._tag === "Failure");
+        if (remaining[0]) {
+          updateComposerDraftSettings(draftKey, {
+            modelSelection: remaining[0],
+            multipleModels: { ...draft.multipleModels, selections: remaining },
+          });
+          setCreationMetadata(makeTurnCommandMetadata());
+        }
+      }
+      const error = squashAtomCommandFailure(failed);
       Dialog.alert(
         gt`Could not queue task`,
         errorDisplayMessage(error, m) ?? gt`The task could not be saved to the outbox.`,
@@ -721,7 +805,7 @@ export function NewTaskDraftScreen(props: {
     promptInputRef.current?.blur();
     navigation.dispatch(
       CommonActions.setParams(
-        submittedThreadParams(String(message.environmentId), String(message.threadId)),
+        submittedThreadParams(String(first.environmentId), String(first.threadId)),
       ),
     );
     // The composer has moved to the submitted thread; a pick still converting
@@ -736,7 +820,7 @@ export function NewTaskDraftScreen(props: {
       deferAttachmentCleanup: true,
     });
     scheduleUnusedComposerAttachmentCleanup(draftSnapshot.attachments);
-    return message.messageId;
+    return first.messageId;
   }
 
   // Keep the current surface until the local draft selection is ready. Publishing
@@ -775,8 +859,10 @@ export function NewTaskDraftScreen(props: {
     else navigation.navigate(routeName);
   };
 
-  const environmentControl = (
+  const environmentControl = (compact = false) => (
     <DraftEnvironmentControl
+      compact={compact}
+      freshSandboxes={freshSandboxes}
       connectionState={connectionState}
       label={selectedEnvironmentLabel}
       machineKind={resolveEnvironmentMachineKind(selectedEnvironmentServerConfig)}
@@ -812,7 +898,7 @@ export function NewTaskDraftScreen(props: {
           label={gt`No project`}
           onPress={chooseProject}
         />
-        {environmentControl}
+        {environmentControl()}
       </View>
       {shareUnavailableNotice}
     </View>
@@ -847,7 +933,7 @@ export function NewTaskDraftScreen(props: {
         </View>
       </View>
 
-      {environmentControl}
+      {environmentControl()}
       {shareUnavailableNotice}
     </View>
   );
@@ -905,32 +991,7 @@ export function NewTaskDraftScreen(props: {
           onPress={chooseProject}
         />
       </View>
-      <View className="min-w-0 shrink">
-        <ComposerInlineControl
-          accessibilityLabel={
-            connectionState === "connected"
-              ? gt`Choose environment, ${{ label: selectedEnvironmentLabel }}, Connected`
-              : gt`Choose environment, ${{ label: selectedEnvironmentLabel }}, Offline`
-          }
-          chevronDirection="right"
-          disabled={isComposerInteractionLocked}
-          renderIcon={(size) => (
-            <EnvironmentMachineSymbol
-              kind={resolveEnvironmentMachineKind(selectedEnvironmentServerConfig)}
-              size={size}
-              tintColorClassName="accent-icon-muted"
-            />
-          )}
-          label={selectedEnvironmentLabel}
-          maxWidth="100%"
-          onPress={() => openContextPicker("NewTaskEnvironment")}
-          suffix={
-            connectionState === "connected" ? null : (
-              <ConnectionStatusDot state="error" pulse={false} size={6} />
-            )
-          }
-        />
-      </View>
+      <View className="min-w-0 shrink">{environmentControl(true)}</View>
     </View>
   );
 
@@ -942,6 +1003,8 @@ export function NewTaskDraftScreen(props: {
       <NewTaskWorkspaceControl
         label={workspaceLabel}
         disabled={isComposerInteractionLocked}
+        forceWorktree={Boolean(flow.multipleModels)}
+        sandbox={sandbox}
         canUseWorktree={flow.isGitRepo || flow.tracksGitRepositories}
         workspaceMode={flow.workspaceMode}
         renderIcon={(size) => (
@@ -1026,6 +1089,22 @@ export function NewTaskDraftScreen(props: {
         </View>
       ) : null}
       {viewportHeight < SHORT_DRAFT_VIEWPORT_HEIGHT ? contextControls : null}
+      {creatingFreshSandbox ? (
+        <Pressable
+          accessibilityRole="button"
+          className="mx-4 min-h-11 flex-row items-center gap-2 active:opacity-70"
+          onPress={() => {
+            cancelledFreshSend.current = true;
+            cancelSandboxOperation();
+          }}
+        >
+          <AppActivityIndicator size="small" />
+          <Text className="flex-1 text-sm text-foreground-muted">{operation.message}</Text>
+          <Text className="text-sm text-foreground">
+            <T>Cancel</T>
+          </Text>
+        </Pressable>
+      ) : null}
       {flow.canChooseWorkspace ? (
         workspaceControls
       ) : flow.isScratchDraft ? (
@@ -1044,7 +1123,7 @@ export function NewTaskDraftScreen(props: {
       <ThreadScreenFallback header={<AppBar title={gt`New thread`} onBack={goBack} />}>
         <KeyboardStickyView pointerEvents="box-none" style={{ flex: 1 }}>
           <View pointerEvents="box-none" className="flex-1 justify-end gap-3 p-4">
-            {environmentControl}
+            {environmentControl()}
             <Text className="text-foreground-muted">
               {environmentConnected && selectedEnvironmentServerConfig ? (
                 <T>

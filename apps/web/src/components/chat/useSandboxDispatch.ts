@@ -1,3 +1,4 @@
+import { normalizeSandboxCloneBranch } from "@t3tools/client-runtime/state/sandbox-logic";
 import {
   scopeProjectRef,
   scopeThreadRef,
@@ -19,6 +20,8 @@ import {
   AuthProvidersManageScope,
   PROVIDER_DISPLAY_NAMES,
   type EnvironmentId,
+  type ThreadId,
+  type ModelSelection,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
@@ -44,7 +47,7 @@ import {
 import { retargetDraftWorkspace } from "../../lib/retargetDraftWorkspace";
 import { seedDraftModelSelection } from "../../lib/seedDraftModelSelection";
 import { resolveSharedThreadContextsForEnvironment } from "../../lib/sharedThreadContextBridge";
-import { newMessageId, newThreadId } from "../../lib/utils";
+import { newMessageId, newThreadId, randomUUID } from "../../lib/utils";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { readProjects } from "../../state/entities";
 import { readEnvironmentProviders } from "../../state/environments";
@@ -74,7 +77,14 @@ import {
 } from "../BranchToolbarSandboxSelector.logic";
 import { boundAttachmentIds, withMessageContext } from "../ChatView.logic";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import { prepareTurnAttachments } from "./chatViewSend";
+import {
+  draftFanoutSelectionsAtom,
+  draftSendState,
+  offerFanoutRecovery,
+  reportFanoutStarts,
+  prepareTurnAttachments,
+  startFanoutThread,
+} from "./chatViewSend";
 import { fileAttachmentCapabilityBlockReason } from "./composerAttachmentFiles";
 import {
   canQueueSandboxPrompt,
@@ -92,10 +102,10 @@ import { IDLE_SANDBOX_DISPATCH_STATE, type SandboxDispatchMode } from "./Sandbox
 import {
   areSandboxProvidersSettled,
   findSandboxProviderNeedingSignIn,
-  normalizeSandboxCloneBranch,
   resolveSandboxModelSelection,
   resolveSandboxWorktreePlan,
 } from "./useSandboxDispatch.logic";
+import { carryFanoutSelections } from "./useDraftEnvironmentRouting";
 import { waitForEnvironmentProviderSignIn } from "./waitForProviderSignIn";
 
 const MAX_SANDBOX_LOG_LINES = 80;
@@ -531,16 +541,112 @@ async function ensureAndPrepareSandbox(input: {
   });
 }
 
-async function dispatchPreparedPromptToSandbox(input: {
+function sandboxRetryKey(payload: SandboxComposerSendPayload, selection: ModelSelection) {
+  return JSON.stringify([
+    "sandbox",
+    selection.instanceId,
+    selection.model,
+    payload.rawMessageText,
+    payload.buildOutgoingMessageContext([])?.records.map((record) => record.contextId) ?? [],
+  ]);
+}
+
+type PreparedSandboxDispatch = {
+  readonly resolve: MessageResolver;
+  readonly environmentId: EnvironmentId;
+  readonly sourceProject: EnvironmentProject | null;
+  readonly repoUrl: string | undefined;
+  readonly sandboxTarget: DraftSandboxTarget;
   readonly prepared: PreparedSandboxWorkspace;
   readonly ownerKey: string;
   readonly entry: SandboxDispatchEntry;
   readonly draftTarget: ComposerThreadTarget;
   readonly currentBranch: string | null;
-  readonly payload: SandboxComposerSendPayload;
   readonly controller: AbortController;
-  readonly resolve: MessageResolver;
-}): Promise<boolean> {
+};
+
+type PreparedPrompt = PreparedSandboxDispatch & { readonly payload: SandboxComposerSendPayload };
+
+async function dispatchPreparedPromptToSandbox(input: PreparedPrompt): Promise<boolean> {
+  const { payload, controller, entry, draftTarget, ownerKey, resolve } = input;
+  const batch = payload.multiple;
+  if (!batch) return dispatchSandboxModel(input);
+
+  // The sign-in dialog and attachment upload queue each have one owner per draft.
+  // Start the next thread after its predecessor is acknowledged, while both agents run in parallel.
+  const pending = new Set(batch.targets);
+  const used = new Set<EnvironmentId>();
+  for (const target of batch.targets) {
+    if (controller.signal.aborted) break;
+    try {
+      const prepared =
+        batch.fresh && (target !== batch.targets[0] || input.sandboxTarget.mode !== "new")
+          ? await ensureAndPrepareSandbox({
+              ...input,
+              sandboxTarget: { ...payload.sandboxTarget, nameSeed: randomUUID() },
+              dispatchMode: "new",
+            })
+          : input.prepared;
+      if (batch.fresh && used.has(prepared.environmentId)) {
+        throw new Error(resolve(msg("Could not open the sandbox.")));
+      }
+      used.add(prepared.environmentId);
+      const started = await dispatchSandboxModel({
+        ...input,
+        prepared,
+        payload: {
+          ...payload,
+          selectedModelSelection: target.selection,
+          selectedProviderDriverKind: target.driver,
+          outgoingMessageText: target.text,
+        },
+      });
+      if (started) pending.delete(target);
+    } catch (error) {
+      if (controller.signal.aborted) break;
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: resolve(msg`Could not start ${{ model: target.selection.model }}`),
+          description:
+            thrownErrorMessage(error, resolve) ??
+            resolve(msg("Could not start thread inside sandbox.")),
+        }),
+      );
+    }
+  }
+  entry.queuedPayload = null;
+  updateSandboxDispatchState(ownerKey, IDLE_SANDBOX_DISPATCH_STATE);
+  if (pending.size === 0) {
+    releaseDraftAttachments(payload.attachments);
+  } else {
+    const store = useComposerDraftStore.getState();
+    const restoreFailedDraft = () => {
+      appAtomRegistry.set(
+        draftFanoutSelectionsAtom(batch.routeKey),
+        Array.from(pending, (target) => target.selection),
+      );
+      payload.restoreDraft();
+    };
+    if (composerDraftHasUserContent(store.getComposerDraft(draftTarget))) {
+      offerFanoutRecovery({
+        m: resolve,
+        draftId: typeof draftTarget === "string" ? draftTarget : store.getDraftIdByRef(draftTarget),
+        composerDraftTarget: draftTarget,
+        sendInFlightRef: draftSendState(batch.routeKey).sendInFlight,
+        restoreFailedDraft,
+        openDraft: (draftId) =>
+          void entry.liveNavigate?.({ to: "/draft/$draftId", params: { draftId } }),
+      });
+    } else {
+      restoreFailedDraft();
+    }
+  }
+  reportFanoutStarts(batch.targets.length - pending.size, resolve);
+  return pending.size === 0;
+}
+
+async function dispatchSandboxModel(input: PreparedPrompt): Promise<boolean> {
   const { prepared, ownerKey, entry, draftTarget, currentBranch, payload, controller, resolve } =
     input;
 
@@ -552,6 +658,7 @@ async function dispatchPreparedPromptToSandbox(input: {
   const preferredProviderQuery = {
     preferredSelection: payload.selectedModelSelection,
     preferredDriver: payload.selectedProviderDriverKind,
+    requireExactModel: Boolean(payload.multiple),
   };
   if (!areSandboxProvidersSettled(providers, preferredProviderQuery)) {
     const stageLabel = resolve(
@@ -620,13 +727,17 @@ async function dispatchPreparedPromptToSandbox(input: {
     providers = readEnvironmentProviders(prepared.environmentId) ?? providers;
   }
 
-  const resolvedModel = resolveSandboxModelSelection({
-    providers,
-    preferredSelection: payload.selectedModelSelection,
-    preferredDriver: payload.selectedProviderDriverKind,
-    rawMessageText: payload.rawMessageText,
-    defaultOutgoingText: payload.outgoingMessageText,
-  });
+  const resolvedModel = resolveSandboxModelSelection(
+    {
+      providers,
+      preferredSelection: payload.selectedModelSelection,
+      preferredDriver: payload.selectedProviderDriverKind,
+      rawMessageText: payload.rawMessageText,
+      defaultOutgoingText: payload.outgoingMessageText,
+      requireExactModel: Boolean(payload.multiple),
+    },
+    resolve,
+  );
   if (!resolvedModel.ok) {
     throw new Error(resolvedModel.error);
   }
@@ -645,6 +756,9 @@ async function dispatchPreparedPromptToSandbox(input: {
 
   const sandboxConfig =
     appAtomRegistry.get(environmentServerConfigsAtom).get(prepared.environmentId) ?? null;
+  if (payload.multiple && !sandboxConfig?.environment.capabilities.requiredWorktreeBootstrap) {
+    throw new Error(resolve(msg("Update this server before starting multiple models.")));
+  }
   const fileBlockReason = fileAttachmentCapabilityBlockReason({
     files: payload.files,
     environmentId: prepared.environmentId,
@@ -698,7 +812,6 @@ async function dispatchPreparedPromptToSandbox(input: {
     controller.signal,
   );
 
-  const targetThreadId = newThreadId();
   const createdAt = new Date().toISOString();
   const messageContext = payload.buildOutgoingMessageContext(
     boundAttachmentIds(uploadedAttachments, payload.attachments),
@@ -711,6 +824,7 @@ async function dispatchPreparedPromptToSandbox(input: {
   let createThreadBranch: string | null = null;
   let prepareWorktree:
     | {
+        readonly requireWorktree?: boolean;
         readonly projectCwd: string;
         readonly baseBranch: string;
         readonly startFromOrigin?: boolean;
@@ -737,6 +851,7 @@ async function dispatchPreparedPromptToSandbox(input: {
     });
     createThreadBranch = worktreePlan.baseBranch;
     prepareWorktree = {
+      ...(payload.multiple ? { requireWorktree: true } : {}),
       projectCwd: prepared.project.workspaceRoot,
       baseBranch: worktreePlan.baseBranch,
       ...(worktreePlan.startFromOrigin ? { startFromOrigin: true } : {}),
@@ -754,7 +869,7 @@ async function dispatchPreparedPromptToSandbox(input: {
     throw new Error(resolve(msg("This connection cannot start threads in the sandbox.")));
   }
 
-  const startResult = await raceWithAbort(
+  const start = (targetThreadId: ThreadId) =>
     runAtomCommand(
       appAtomRegistry,
       threadEnvironment.startTurn,
@@ -801,10 +916,23 @@ async function dispatchPreparedPromptToSandbox(input: {
         label: threadEnvironment.startTurn.label,
         reportFailure: false,
       },
-    ),
-    controller.signal,
-  );
-
+    );
+  if (payload.multiple) {
+    const { routeKey } = payload.multiple;
+    return startFanoutThread({
+      retryKey: sandboxRetryKey(payload, payload.selectedModelSelection),
+      model: payload.selectedModelSelection.model,
+      uncertainSubmissions: draftSendState(routeKey).uncertainSubmissions.current,
+      start,
+      openThread: (id) =>
+        void entry.liveNavigate?.({
+          to: "/$environmentId/$threadId",
+          params: buildThreadRouteParams(scopeThreadRef(prepared.environmentId, id)),
+        }),
+    });
+  }
+  const targetThreadId = newThreadId();
+  const startResult = await raceWithAbort(start(targetThreadId), controller.signal);
   if (startResult._tag === "Failure") {
     throw new Error(
       thrownErrorMessage(squashAtomCommandFailure(startResult), resolve) ??
@@ -865,16 +993,7 @@ async function dispatchPreparedPromptToSandbox(input: {
   return true;
 }
 
-async function applyPreparedSandboxToDraft(input: {
-  readonly prepared: PreparedSandboxWorkspace;
-  readonly ownerKey: string;
-  readonly entry: SandboxDispatchEntry;
-  readonly draftTarget: ComposerThreadTarget;
-  readonly currentBranch: string | null;
-  readonly sandboxTarget: DraftSandboxTarget;
-  readonly controller: AbortController;
-  readonly resolve: MessageResolver;
-}): Promise<boolean> {
+async function applyPreparedSandboxToDraft(input: PreparedSandboxDispatch): Promise<boolean> {
   const {
     prepared,
     ownerKey,
@@ -889,16 +1008,7 @@ async function applyPreparedSandboxToDraft(input: {
   const initialQueued = entry.queuedPayload;
   if (initialQueued !== null) {
     entry.launchInFlight = false;
-    return await dispatchPreparedPromptToSandbox({
-      prepared,
-      ownerKey,
-      entry,
-      draftTarget,
-      currentBranch,
-      payload: initialQueued,
-      controller,
-      resolve,
-    });
+    return await dispatchPreparedPromptToSandbox({ ...input, payload: initialQueued });
   }
 
   const store = useComposerDraftStore.getState();
@@ -952,19 +1062,11 @@ async function applyPreparedSandboxToDraft(input: {
       sandboxName: prepared.sandboxName,
       ...(sandboxTarget.profile ? { profile: sandboxTarget.profile } : {}),
     });
-    return await dispatchPreparedPromptToSandbox({
-      prepared,
-      ownerKey,
-      entry,
-      draftTarget,
-      currentBranch,
-      payload: lateQueued,
-      controller,
-      resolve,
-    });
+    return await dispatchPreparedPromptToSandbox({ ...input, payload: lateQueued });
   }
 
   if (resolvedDraftId && currentDraft && !currentDraft.promotedTo) {
+    carryFanoutSelections(currentDraft, prepared.environmentId);
     store.setDraftThreadContext(resolvedDraftId, {
       projectRef,
       environmentSelection: "manual",
@@ -1076,40 +1178,27 @@ async function executePromptDispatchToSandbox(input: {
         sourceProject,
         currentBranch,
         repoUrl,
-        sandboxTarget: initialPayload.sandboxTarget,
+        sandboxTarget: initialPayload.multiple?.fresh
+          ? { ...initialPayload.sandboxTarget, nameSeed: randomUUID() }
+          : initialPayload.sandboxTarget,
         dispatchMode,
         controller,
         resolve,
       });
       entry.preparedByName.set(prepared.sandboxName, prepared);
-      promoteNewSandboxTargetToExisting({
-        draftTarget,
-        sandboxTarget: initialPayload.sandboxTarget,
-        sandboxName: prepared.sandboxName,
-      });
+      if (!initialPayload.multiple?.fresh) {
+        promoteNewSandboxTargetToExisting({
+          draftTarget,
+          sandboxTarget: initialPayload.sandboxTarget,
+          sandboxName: prepared.sandboxName,
+        });
+      }
     }
 
-    const activePayload = entry.queuedPayload;
-    if (activePayload === null) {
-      return await applyPreparedSandboxToDraft({
-        prepared,
-        ownerKey,
-        entry,
-        draftTarget,
-        currentBranch,
-        sandboxTarget: initialPayload.sandboxTarget,
-        controller,
-        resolve,
-      });
-    }
-
-    return await dispatchPreparedPromptToSandbox({
+    return await applyPreparedSandboxToDraft({
+      ...input,
       prepared,
-      ownerKey,
-      entry,
-      draftTarget,
-      currentBranch,
-      payload: activePayload,
+      sandboxTarget: initialPayload.sandboxTarget,
       controller,
       resolve,
     });
@@ -1235,12 +1324,8 @@ async function executeLaunchSandboxNow(input: {
     });
 
     return await applyPreparedSandboxToDraft({
+      ...input,
       prepared,
-      ownerKey,
-      entry,
-      draftTarget,
-      currentBranch,
-      sandboxTarget,
       controller,
       resolve,
     });
@@ -1288,6 +1373,10 @@ function cancelSandboxDispatch(ownerKey: string, draftTarget: ComposerThreadTarg
   const controller = entry.controller;
   const pendingPayload = entry.queuedPayload;
   const pendingWakePayload = entry.queuedWakePayload;
+  if (pendingPayload?.multiple) {
+    controller?.abort();
+    return;
+  }
   entry.controller = null;
   entry.inFlight = false;
   entry.launchInFlight = false;
@@ -1355,6 +1444,27 @@ function enqueueOrDispatchSandboxPrompt(input: {
 }): Promise<boolean> {
   const { ownerKey, payload, resolve } = input;
   const entry = getSandboxDispatchEntry(ownerKey);
+  // Check before provisioning a new machine. The original toast opens the uncertain thread
+  // on the sandbox where it may have started and lets the user explicitly allow a retry.
+  if (payload.multiple) {
+    const uncertain = draftSendState(payload.multiple.routeKey).uncertainSubmissions.current;
+    if (
+      uncertain.size &&
+      payload.multiple.targets.some(({ selection }) =>
+        uncertain.has(sandboxRetryKey(payload, selection)),
+      )
+    ) {
+      toastManager.add({
+        type: "error",
+        title: resolve(
+          msg(
+            "The previous request may have started. Open its thread to check before sending again.",
+          ),
+        ),
+      });
+      return Promise.resolve(false);
+    }
+  }
   if (entry.inFlight) {
     if (entry.launchInFlight && entry.queuedPayload === null) {
       payload.composerClearOnSuccess();
@@ -1473,13 +1583,16 @@ async function dispatchWakePromptToExistingThread(input: {
     providers = readEnvironmentProviders(sandboxEnvironmentId) ?? providers;
   }
 
-  const resolvedModel = resolveSandboxModelSelection({
-    providers,
-    preferredSelection: payload.selectedModelSelection,
-    preferredDriver: payload.selectedProviderDriverKind,
-    rawMessageText: payload.rawMessageText,
-    defaultOutgoingText: payload.outgoingMessageText,
-  });
+  const resolvedModel = resolveSandboxModelSelection(
+    {
+      providers,
+      preferredSelection: payload.selectedModelSelection,
+      preferredDriver: payload.selectedProviderDriverKind,
+      rawMessageText: payload.rawMessageText,
+      defaultOutgoingText: payload.outgoingMessageText,
+    },
+    resolve,
+  );
   if (!resolvedModel.ok) {
     throw new Error(resolvedModel.error);
   }
@@ -1758,7 +1871,10 @@ export function useSandboxDispatch(input: {
 
   const cancel = () => cancelSandboxDispatch(ownerKey, draftTarget);
   const dismiss = () => dismissSandboxDispatch(ownerKey);
-  const editQueuedPrompt = () => editQueuedSandboxPrompt(ownerKey, draftTarget);
+  const editQueuedPrompt = () => {
+    if (getSandboxDispatchEntry(ownerKey).queuedPayload?.multiple) cancel();
+    else editQueuedSandboxPrompt(ownerKey, draftTarget);
+  };
 
   const dispatchPromptToSandbox = (payload: SandboxComposerSendPayload): Promise<boolean> =>
     enqueueOrDispatchSandboxPrompt({

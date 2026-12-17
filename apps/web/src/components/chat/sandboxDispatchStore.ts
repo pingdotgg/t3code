@@ -16,11 +16,13 @@ import type {
   ComposerImageAttachment,
   ComposerThreadDraftState,
   DraftSandboxTarget,
+  DraftId,
   DraftThreadEnvMode,
 } from "../../composerDraftStore";
 import type { buildMessageContext } from "../../lib/composerContextRecords";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import type { PreparedSandboxWorkspace } from "../../state/sandbox";
+import type { MultipleModelTarget } from "./chatViewSend";
 import type { ProviderSignInRequest } from "./ProviderSignInDialog";
 
 export type SandboxDispatchPhase =
@@ -62,6 +64,11 @@ export const IDLE_SANDBOX_DISPATCH_STATE: SandboxDispatchState = {
 
 export interface SandboxComposerSendPayload {
   readonly sandboxTarget: DraftSandboxTarget;
+  readonly multiple?: {
+    readonly targets: ReadonlyArray<MultipleModelTarget>;
+    readonly fresh: boolean;
+    readonly routeKey: string;
+  };
   readonly draftBeforeSend: ComposerThreadDraftState | null;
   readonly rawMessageText: string;
   readonly outgoingMessageText: string;
@@ -115,11 +122,15 @@ export interface SandboxDispatchEntry {
   queuedWakePayload: SandboxWakeSendPayload | null;
   readonly preparedByName: Map<string, PreparedSandboxWorkspace>;
   liveNavigate:
-    | ((opts: {
-        to: "/$environmentId/$threadId";
-        params: { environmentId: EnvironmentId; threadId: ThreadId };
-        replace?: boolean;
-      }) => Promise<void>)
+    | ((
+        opts:
+          | { to: "/draft/$draftId"; params: { draftId: DraftId } }
+          | {
+              to: "/$environmentId/$threadId";
+              params: { environmentId: EnvironmentId; threadId: ThreadId };
+              replace?: boolean;
+            },
+      ) => Promise<void>)
     | null;
   isActiveOwner: () => boolean;
   ownerRegistrationToken: symbol | null;

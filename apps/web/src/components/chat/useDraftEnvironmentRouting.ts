@@ -46,7 +46,7 @@ import { trackPendingWorkspaceDefault } from "../../lib/draftWorkspaceDefaults";
 import { vcsEnvironment } from "../../state/vcs";
 import { resolveDefaultWorktreeBaseBranch } from "../BranchToolbar.logic";
 import { seedDraftModelSelection } from "../../lib/seedDraftModelSelection";
-import { draftFanoutSelectionsAtom } from "./chatViewSend";
+import { draftFanoutSelectionsAtom, draftFreshSandboxesAtom } from "./chatViewSend";
 
 interface DraftEnvironmentRoutingInput {
   readonly draftId: DraftId | null;
@@ -76,11 +76,15 @@ export function carryFanoutSelections(
   environmentId: EnvironmentId,
 ) {
   if (draft.environmentId === environmentId) return;
-  const selectionsOn = (id: EnvironmentId) =>
-    draftFanoutSelectionsAtom(scopedThreadKey(scopeThreadRef(id, draft.threadId)));
+  const from = scopedThreadKey(scopeThreadRef(draft.environmentId, draft.threadId));
+  const to = scopedThreadKey(scopeThreadRef(environmentId, draft.threadId));
   appAtomRegistry.set(
-    selectionsOn(environmentId),
-    appAtomRegistry.get(selectionsOn(draft.environmentId)),
+    draftFanoutSelectionsAtom(to),
+    appAtomRegistry.get(draftFanoutSelectionsAtom(from)),
+  );
+  appAtomRegistry.set(
+    draftFreshSandboxesAtom(to),
+    appAtomRegistry.get(draftFreshSandboxesAtom(from)),
   );
 }
 

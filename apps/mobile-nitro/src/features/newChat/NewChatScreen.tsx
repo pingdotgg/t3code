@@ -371,7 +371,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       <InlineControl
         icon={<WorkspaceIcon worktree={worktree} />}
         label={worktree ? m(msg("New worktree")) : m(msg("Current checkout"))}
-        {...(context.canWorktree
+        {...(context.canWorktree && !draft.multipleModels
           ? {
               onPress: () => updateNewChat({ workspaceMode: worktree ? "local" : "worktree" }),
             }
@@ -556,6 +556,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       {threadRef === null || project === null ? null : (
         <Composer
           threadRef={threadRef}
+          allowMultipleModels={isGitRepo && !draft.pullRequestReference}
           bottomInset={insets.bottom}
           placeholder={m(msg("Ask anything"))}
           accessory={accessory}

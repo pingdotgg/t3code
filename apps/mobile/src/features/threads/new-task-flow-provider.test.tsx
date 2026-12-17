@@ -7,6 +7,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   ProjectId,
+  ProviderInstanceId,
   type VcsListRefsResult,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -320,6 +321,7 @@ it("keeps the draft on a project the screen picks as it mounts", async () => {
 it("does not send a saved draft to another project after its project is removed", async () => {
   using screen = setup();
   mocks.serverConfig.mockReturnValue({
+    environment: { capabilities: { requiredWorktreeBootstrap: true } },
     settings: DEFAULT_SERVER_SETTINGS,
     providers: [
       {
@@ -369,6 +371,7 @@ it("does not send a saved draft to another project after its project is removed"
 it("keeps the first line's indentation in a multiline first message", async () => {
   using screen = setup();
   mocks.serverConfig.mockReturnValue({
+    environment: { capabilities: { requiredWorktreeBootstrap: true } },
     settings: DEFAULT_SERVER_SETTINGS,
     providers: [
       {
@@ -464,9 +467,34 @@ it("owns a status stream only while the draft is active, retaining draft choices
   expect(screen.snapshot(draftKey).workspaceSelection).toEqual(chosenWorkspace);
 });
 
+it("uses separate worktrees only while the draft has multiple models", async () => {
+  using screen = setup();
+  mocks.serverConfig.mockReturnValue({
+    environment: { capabilities: { requiredWorktreeBootstrap: true } },
+    settings: DEFAULT_SERVER_SETTINGS,
+    providers: [],
+  });
+  await screen.render(true);
+  act(() => screen.current.setWorkspaceMode("local"));
+  expect(screen.current.supportsMultipleModels).toBe(true);
+  const primary = { instanceId: ProviderInstanceId.make("codex"), model: "test-model" };
+  const second = { ...primary, model: "other-model", options: [{ id: "effort", value: "high" }] };
+  act(() => screen.current.setSelectedModels([primary, second]));
+  expect(screen.current.workspaceMode).toBe("worktree");
+  expect(screen.current.multipleModels).toEqual({
+    selections: [primary, second],
+    freshSandboxPerModel: false,
+  });
+  act(() => screen.current.setSelectedModels([second]));
+  expect(screen.current.workspaceMode).toBe("local");
+  expect(screen.current.multipleModels).toBeUndefined();
+  expect(screen.snapshot(screen.current.draftKey).modelSelection).toEqual(second);
+});
+
 it("saves the effort chosen in the picker over the previously remembered effort", async () => {
   using screen = setup();
   mocks.serverConfig.mockReturnValue({
+    environment: { capabilities: { requiredWorktreeBootstrap: true } },
     settings: DEFAULT_SERVER_SETTINGS,
     providers: [
       {

@@ -83,6 +83,10 @@
       "types": "./src/locales.ts",
       "default": "./src/locales.ts"
     },
+    "./multiple-models": {
+      "types": "./src/multipleModels.ts",
+      "default": "./src/multipleModels.ts"
+    },
     "./model-search": {
       "types": "./src/modelSearch.ts",
       "default": "./src/modelSearch.ts"

@@ -108,8 +108,21 @@ vi.mock("../ui/toast", () => ({
   stackedThreadToast: (toast: unknown) => toast,
   toastManager: { add: vi.fn() },
 }));
-vi.mock("../../state/entities", async (original) => ({
-  ...(await original<typeof import("../../state/entities")>()),
+vi.mock("../../state/server", async (original) => {
+  const { Atom } = await import("effect/reactivity");
+  const config = { environment: { capabilities: { requiredWorktreeBootstrap: true } } };
+  return {
+    ...(await original<typeof import("../../state/server")>()),
+    environmentServerConfigsAtom: Atom.make(
+      new Map([
+        ["sbx-env", config],
+        ["second-env", config],
+      ]),
+    ),
+  };
+});
+vi.mock("../../state/environments", async (original) => ({
+  ...(await original<typeof import("../../state/environments")>()),
   readEnvironmentProviders: (...args: unknown[]) => mocks.readEnvironmentProviders(...args),
 }));
 vi.mock("../../state/session", async (original) => ({
@@ -126,6 +139,7 @@ vi.mock("../../lib/composerDraftUploads", () => ({
   startAttachmentUpload: vi.fn(),
 }));
 
+import { draftFanoutSelectionsAtom } from "./chatViewSend";
 import { useSandboxDispatch } from "./useSandboxDispatch";
 
 const hostEnvironmentId = EnvironmentId.make("host-env");
@@ -189,6 +203,7 @@ describe("useSandboxDispatch sleeping sandbox wake queue", () => {
         instanceId: ProviderInstanceId.make("codex"),
         driver: "codex",
         displayName: "Codex",
+        enabled: true,
         status: "ready",
         models: [{ slug: "gpt-5.4", name: "GPT-5.4" }],
       },
@@ -403,6 +418,7 @@ describe("useSandboxDispatch manual launch warm-up and queueing", () => {
         instanceId: ProviderInstanceId.make("codex"),
         driver: "codex",
         displayName: "Codex",
+        enabled: true,
         status: "ready",
         models: [{ slug: "gpt-5.4", name: "GPT-5.4" }],
       },
@@ -416,6 +432,8 @@ describe("useSandboxDispatch manual launch warm-up and queueing", () => {
     mocks.getDraftIdByRef.mockReset().mockReturnValue(null);
     mocks.getDraftSession.mockReset().mockImplementation((id: string) => ({
       id,
+      environmentId: hostEnvironmentId,
+      threadId,
       envMode: "local",
       promotedTo: null,
     }));
@@ -430,6 +448,89 @@ describe("useSandboxDispatch manual launch warm-up and queueing", () => {
     mocks.retargetDraftWorkspace.mockReset().mockResolvedValue({});
     mocks.seedDraftModelSelection.mockReset();
   });
+
+  it.each([
+    { fresh: false, missing: false },
+    { fresh: true, missing: false },
+    { fresh: true, missing: true },
+  ])(
+    "starts one worktree per model and restores only unsent models (fresh=$fresh, missing=$missing)",
+    async ({ fresh, missing }) => {
+      const draftId = DraftId.make(`draft-batch-${fresh}-${missing}`);
+      const ensureGate = deferred<{ sandboxName: string; connection: Record<string, unknown> }>();
+      mocks.streamSandboxEnsure.mockReturnValueOnce(ensureGate.promise).mockResolvedValueOnce({
+        sandboxName: "second-box",
+        connection: {},
+      });
+      const secondId = EnvironmentId.make("second-env");
+      mocks.connectAndPrepareSandboxEnvironment
+        .mockResolvedValueOnce(preparedWorkspace)
+        .mockResolvedValueOnce({
+          ...preparedWorkspace,
+          environmentId: secondId,
+          sandboxName: "second-box",
+        });
+      mocks.runAtomCommand.mockResolvedValue(AsyncResult.success({ refs: [], refName: "main" }));
+      const models = ["gpt-5.4", "gpt-5.5"];
+      mocks.readEnvironmentProviders.mockReturnValue([
+        {
+          enabled: true,
+          driver: "codex",
+          instanceId: "sandbox-codex",
+          status: "ready",
+          models: models.slice(0, missing ? 1 : 2).map((slug) => ({ slug, name: slug })),
+        },
+      ]);
+      const targets = models.map((model) => ({
+        selection: { instanceId: ProviderInstanceId.make("codex"), model },
+        driver: ProviderDriverKind.make("codex"),
+        text: "compare these approaches",
+      }));
+      const payload = makeSendPayload({
+        envMode: "worktree",
+        multiple: { targets, fresh, routeKey: draftId },
+      });
+      const dispatch = useSandboxDispatch({
+        environmentId: hostEnvironmentId,
+        sourceProject: null,
+        draftTarget: draftId,
+        currentBranch: "main",
+        repoUrl: undefined,
+        isCurrentRouteOwner: () => true,
+      });
+      const launch = dispatch.launchSandboxNow({ mode: "new", profile: "default" });
+      await dispatch.dispatchPromptToSandbox(payload);
+      ensureGate.resolve({ sandboxName: "warm-box", connection: {} });
+      expect(await launch).toBe(!missing);
+      expect(mocks.streamSandboxEnsure).toHaveBeenCalledTimes(fresh ? 2 : 1);
+      if (fresh) {
+        const seeds = mocks.streamSandboxEnsure.mock.calls.map(
+          ([request]) => request.rpcInput.nameSeed,
+        );
+        expect(new Set(seeds).size).toBe(2);
+      }
+      const starts = mocks.runAtomCommand.mock.calls
+        .map((call) => call[2])
+        .filter((call) => call.input.message);
+      expect(starts).toHaveLength(missing ? 1 : 2);
+      expect(new Set(starts.map((call) => call.input.threadId)).size).toBe(starts.length);
+      for (const [index, start] of starts.entries()) {
+        expect(start).toMatchObject({
+          environmentId: fresh && index === 1 ? secondId : sandboxEnvironmentId,
+          input: {
+            modelSelection: { instanceId: "sandbox-codex", model: models[index] },
+            message: { text: "compare these approaches" },
+            bootstrap: { prepareWorktree: { requireWorktree: true, baseBranch: "main" } },
+          },
+        });
+      }
+      expect(payload.restoreSpy).toHaveBeenCalledTimes(missing ? 1 : 0);
+      if (missing)
+        expect(appAtomRegistry.get(draftFanoutSelectionsAtom(draftId))).toEqual([
+          targets[1]?.selection,
+        ]);
+    },
+  );
 
   it("warms up a sandbox without auto-sending and retargets the draft in-place when ready", async () => {
     const draftId = DraftId.make("draft-launch-idle");

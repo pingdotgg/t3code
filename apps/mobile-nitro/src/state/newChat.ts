@@ -29,7 +29,7 @@ import { readPreferences, savePreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { serverEnvironment } from "./server.ts";
 import { takeReviewComments } from "./reviewComments.ts";
-import { enqueueNewChat } from "./threadOutbox.ts";
+import { enqueueNewChat, type QueuedNewChat } from "./threadOutbox.ts";
 import { composerSettingsAtom, environmentProjects } from "./threads.ts";
 
 /**
@@ -41,6 +41,7 @@ export type NewChatDraft = {
   readonly threadId: ThreadId;
   readonly environmentId: EnvironmentId | null;
   readonly projectId: ProjectId | null;
+  readonly multipleModels?: ReadonlyArray<ModelSelection> | undefined;
   /** null follows the project's default (`defaultThreadEnvMode`). */
   readonly workspaceMode: "local" | "worktree" | null;
   /** The new worktree's base branch; null takes the checkout's current branch. */
@@ -118,13 +119,14 @@ export function beginNewChatFromPullRequest(input: {
 export function updateNewChat(patch: Partial<Omit<NewChatDraft, "threadId">>): void {
   const current = appAtomRegistry.get(newChatDraftAtom);
   if (current === null) return;
-  const { pullRequestReference, ...rest } = current;
+  const { pullRequestReference, multipleModels, ...rest } = current;
   // A pull request belongs to the project it was opened on.
   const sameProject =
     (patch.environmentId === undefined || patch.environmentId === current.environmentId) &&
     (patch.projectId === undefined || patch.projectId === current.projectId);
   appAtomRegistry.set(newChatDraftAtom, {
     ...rest,
+    ...(sameProject && multipleModels ? { multipleModels } : {}),
     ...(sameProject && pullRequestReference !== undefined ? { pullRequestReference } : {}),
     ...patch,
   });
@@ -225,9 +227,22 @@ export async function startNewChat(input: {
       ? settings.runtimeMode
       : defaultNewThreadRuntimeMode(config, project);
   const canWorktree = input.isGitRepo !== false || input.tracksGitRepositories;
-  const workspaceMode = canWorktree
-    ? (draft.workspaceMode ?? defaultWorkspaceMode(config, project))
-    : "local";
+  if (draft.multipleModels) {
+    const options = buildModelOptions(config, null, project.id);
+    if (
+      !config?.environment.capabilities.requiredWorktreeBootstrap ||
+      !input.isGitRepo ||
+      draft.pullRequestReference ||
+      draft.multipleModels.some((model) => !findModelOption(config, options, model))
+    ) {
+      return { failure: mNow(msg("Choose available models and a Git project.")) };
+    }
+  }
+  const workspaceMode = draft.multipleModels
+    ? "worktree"
+    : canWorktree
+      ? (draft.workspaceMode ?? defaultWorkspaceMode(config, project))
+      : "local";
   const branch =
     workspaceMode === "worktree" ? (draft.baseBranch ?? input.currentBranch) : input.currentBranch;
   const startFromOrigin =
@@ -248,7 +263,7 @@ export async function startNewChat(input: {
     },
     mNow,
   );
-  const outcome = await enqueueNewChat({
+  const chat: QueuedNewChat = {
     environmentId,
     threadId: draft.threadId,
     messageId: MessageId.make(randomUUID()),
@@ -260,7 +275,7 @@ export async function startNewChat(input: {
       : {}),
     attachments: input.attachments,
     title,
-    modelSelection,
+    modelSelection: draft.multipleModels?.[0] ?? modelSelection,
     runtimeMode,
     interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
     projectId: project.id,
@@ -273,7 +288,17 @@ export async function startNewChat(input: {
       ? { repositories: draft.repositories }
       : {}),
     createdAt: new Date().toISOString(),
-  });
+  };
+  const outcome = await enqueueNewChat(
+    chat,
+    draft.multipleModels?.slice(1).map((selection) => ({
+      ...chat,
+      modelSelection: selection,
+      threadId: ThreadId.make(randomUUID()),
+      messageId: MessageId.make(randomUUID()),
+      commandId: CommandId.make(randomUUID()),
+    })),
+  );
   if (outcome === null) {
     chips.restore();
     return { failure: mNow(msg("The task could not be saved to the outbox.")) };

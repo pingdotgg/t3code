@@ -2,6 +2,7 @@ import {
   CommandId,
   type EnvironmentId,
   type ModelSelection,
+  type ProviderDriverKind,
   type ScopedThreadRef,
   type ThreadId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
@@ -30,6 +31,7 @@ import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
   type ComposerThreadTarget,
+  composerDraftHasUserContent,
   terminalContextDedupKey,
   useComposerDraftStore,
   DraftId,
@@ -68,6 +70,9 @@ import { formatInlineContextReference } from "../../lib/composerContextReference
 export const draftFanoutSelectionsAtom = Atom.family((_routeKey: string) =>
   Atom.make<ReadonlyArray<ModelSelection> | null>(null).pipe(Atom.keepAlive),
 );
+export const draftFreshSandboxesAtom = Atom.family((_routeKey: string) =>
+  Atom.make(false).pipe(Atom.keepAlive),
+);
 const draftSendStateByRouteKey = new Map<
   string,
   {
@@ -82,6 +87,73 @@ export function draftSendState(routeKey: string) {
     draftSendStateByRouteKey.set(routeKey, state);
   }
   return state;
+}
+
+export function reportFanoutStarts(startedCount: number, m: M) {
+  if (startedCount > 0) {
+    toastManager.add(
+      stackedThreadToast({
+        type: "success",
+        title: m(
+          msg`${plural(
+            { count: startedCount },
+            {
+              one: part`Started ${{ count: startedCount }} thread in background`,
+              other: part`Started ${{ count: startedCount }} threads in background`,
+            },
+          )}`,
+        ),
+      }),
+    );
+  }
+}
+
+export function offerFanoutRecovery(input: {
+  readonly m: M;
+  readonly draftId: DraftId | null;
+  readonly composerDraftTarget: ComposerThreadTarget;
+  readonly sendInFlightRef: { readonly current: boolean };
+  readonly restoreFailedDraft: () => void;
+  readonly openDraft: (id: DraftId) => void;
+}) {
+  const { m, draftId, composerDraftTarget, sendInFlightRef, restoreFailedDraft, openDraft } = input;
+  const recoveryToastId = toastManager.add(
+    stackedThreadToast({
+      type: "error",
+      title: m(msg("A background prompt could not be sent")),
+      description: m(
+        msg(
+          "Your newer draft is unchanged. Restore the failed prompt when this composer is empty.",
+        ),
+      ),
+      timeout: 0,
+      actionProps: {
+        children: m(msg("Restore prompt")),
+        onClick: () => {
+          if (
+            !draftId ||
+            !useComposerDraftStore.getState().getDraftSession(draftId) ||
+            sendInFlightRef.current ||
+            composerDraftHasUserContent(
+              useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
+            )
+          ) {
+            toastManager.update(recoveryToastId, {
+              description: m(
+                msg(
+                  "Return to the original draft and send or clear its current prompt before restoring.",
+                ),
+              ),
+            });
+            return;
+          }
+          restoreFailedDraft();
+          openDraft(draftId);
+          toastManager.close(recoveryToastId);
+        },
+      },
+    }),
+  );
 }
 
 /**
@@ -437,6 +509,7 @@ export function restoreComposerDraft(
 }
 
 export interface MultipleModelTarget {
+  readonly driver: ProviderDriverKind;
   readonly selection: ModelSelection;
   readonly text: string;
 }
@@ -475,6 +548,7 @@ export function resolveMultipleModelTargets(
       promptInjectionState: getComposerPromptInjectionState(messageText),
     });
     return {
+      driver: provider.driverKind,
       selection: createModelSelection(
         selection.instanceId,
         selection.model,

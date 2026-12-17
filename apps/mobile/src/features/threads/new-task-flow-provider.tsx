@@ -50,6 +50,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
   appendComposerDraftAttachments,
+  type ComposerDraft,
   type ComposerDraftInsertion,
   type ComposerDraftWorkspaceSelection,
   composerDraftsLoadedAtom,
@@ -198,6 +199,9 @@ type NewTaskFlowContextValue = {
   readonly isScratchDraft: boolean;
   readonly modelOptions: ReadonlyArray<ModelOption>;
   readonly selectedModel: ModelSelection | null;
+  readonly multipleModels: ComposerDraft["multipleModels"];
+  readonly supportsMultipleModels: boolean;
+  readonly setSelectedModels: (selections: ReadonlyArray<ModelSelection>) => void;
   readonly selectedModelOption: ModelOption | null;
   readonly selectedProviderStatus: ServerProvider | null;
   readonly providerGroups: ReadonlyArray<ProviderGroup>;
@@ -441,9 +445,16 @@ export function NewTaskFlowProvider(
     Arr.filter((branch) => !branch.isRemote),
   );
 
+  const multipleModels = selectedProjectDraft.multipleModels;
+  const supportsMultipleModels =
+    canChooseWorkspace &&
+    isGitRepo &&
+    !selectedProjectDraft.workspaceSelection?.pullRequestReference &&
+    projectDefaults.serverConfig?.environment.capabilities.requiredWorktreeBootstrap === true;
   const resolveWorkspaceSelection = (selection: ComposerDraftWorkspaceSelection | undefined) =>
     resolveNewTaskDraftWorkspace({
       selection,
+      forceWorktree: Boolean(multipleModels),
       canChooseWorkspace,
       defaultMode: defaultWorkspaceMode,
       defaultModeSettled: projectDefaults.defaultWorkspaceModeSettled,
@@ -514,18 +525,20 @@ export function NewTaskFlowProvider(
     stickySelection: stickyModelSelection,
     modelOptions,
   });
-  const selectedModel = resolveNewThreadModelSelection({
-    defaultSelection: selectedDefaultModel,
-    explicitSelection:
-      draftModelSelection ?? (projectDefaultModelSelection ? null : stickyModelSelection),
-    fallbackSelection: selectedEnvironmentServerConfig?.settings.fallbackModelSelection ?? null,
-    providers: selectedEnvironmentServerConfig?.providers ?? [],
-    ...(selectedEnvironmentServerConfig
-      ? { settings: selectedEnvironmentServerConfig.settings }
-      : {}),
-    projectId: selectedProject?.id ?? null,
-    now: modelSelectionNow,
-  }).selection;
+  const selectedModel =
+    multipleModels?.selections[0] ??
+    resolveNewThreadModelSelection({
+      defaultSelection: selectedDefaultModel,
+      explicitSelection:
+        draftModelSelection ?? (projectDefaultModelSelection ? null : stickyModelSelection),
+      fallbackSelection: selectedEnvironmentServerConfig?.settings.fallbackModelSelection ?? null,
+      providers: selectedEnvironmentServerConfig?.providers ?? [],
+      ...(selectedEnvironmentServerConfig
+        ? { settings: selectedEnvironmentServerConfig.settings }
+        : {}),
+      projectId: selectedProject?.id ?? null,
+      now: modelSelectionNow,
+    }).selection;
   const selectedModelKey = selectedModel
     ? `${selectedModel.instanceId}:${selectedModel.model}`
     : null;
@@ -558,8 +571,25 @@ export function NewTaskFlowProvider(
       option.capabilities,
     );
     rememberModelOptions(selection.instanceId, selection.model, selection.options ?? []);
-    updateComposerDraftSettings(selectedProjectDraftKey, { modelSelection: selection });
+    updateComposerDraftSettings(selectedProjectDraftKey, {
+      modelSelection: selection,
+      multipleModels: undefined,
+    });
     setStickyComposerModelSelection(selection);
+  };
+  const setSelectedModels = (selections: ReadonlyArray<ModelSelection>) => {
+    const first = selections[0];
+    if (!first || !selectedProjectDraftKey) return;
+    updateComposerDraftSettings(selectedProjectDraftKey, {
+      modelSelection: first,
+      multipleModels:
+        selections.length > 1
+          ? {
+              selections,
+              freshSandboxPerModel: multipleModels?.freshSandboxPerModel ?? false,
+            }
+          : undefined,
+    });
   };
   const setSelectedModelOptions = (options: ReadonlyArray<ProviderOptionSelection> | undefined) => {
     if (!selectedModel || !selectedProjectDraftKey) {
@@ -1040,6 +1070,9 @@ export function NewTaskFlowProvider(
     isScratchDraft,
     modelOptions,
     selectedModel,
+    multipleModels,
+    supportsMultipleModels,
+    setSelectedModels,
     selectedModelOption,
     selectedProviderStatus,
     providerGroups,

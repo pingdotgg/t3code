@@ -2,6 +2,8 @@ import { useAtomValue } from "@effect/atom-react";
 import { displaySandboxName } from "@t3tools/shared/sandbox/sandboxNames";
 import { useGT, useMessages } from "gt-react-native";
 
+import { ListToggleRow } from "../../components/ui/ListToggleRow";
+import { updateComposerDraftSettings } from "../../state/use-composer-drafts";
 import { ListSection } from "../../components/ui/ListSection";
 import { sandboxNameScriptAtom } from "../../state/preferences";
 import { SelectionRow } from "../../components/ui/SelectionRow";
@@ -26,15 +28,34 @@ export function NewTaskSandboxSection(props: {
   const sandboxNameScript = useAtomValue(sandboxNameScriptAtom);
 
   const { sandboxes } = sandbox;
-  if (!sandboxes.length) return null;
+  const { draftKey, multipleModels } = flow;
+  const showFreshOption =
+    sandbox.draftInSandbox && draftKey !== null && multipleModels !== undefined;
+  if (!sandboxes.length && !showFreshOption) return null;
   return (
     <ListSection title={gt`Sandboxes`}>
+      {showFreshOption ? (
+        <ListToggleRow
+          icon="display.2"
+          label={gt`Fresh sandbox per model`}
+          value={multipleModels.freshSandboxPerModel}
+          disabled={
+            sandbox.busy ||
+            (!multipleModels.freshSandboxPerModel && (!sandbox.activeSandbox || !sandbox.canCreate))
+          }
+          onValueChange={(freshSandboxPerModel) =>
+            updateComposerDraftSettings(draftKey, {
+              multipleModels: { ...multipleModels, freshSandboxPerModel },
+            })
+          }
+        />
+      ) : null}
       {sandboxes.map((entry, index) => {
         const connection = connectionOf(entry);
         return (
           <SelectionRow
             key={entry.name}
-            isFirst={index === 0}
+            isFirst={!showFreshOption && index === 0}
             isLast={index === sandboxes.length - 1}
             icon="cube"
             title={displaySandboxName(entry.name, sandboxNameScript)}

@@ -1,4 +1,4 @@
-import { useMessages, msg, plural, part } from "gt-react";
+import { useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import {
@@ -15,7 +15,6 @@ import { newMessageId } from "~/lib/utils";
 import { collapseExpandedComposerCursor } from "../../composer-logic";
 import {
   type ComposerThreadTarget,
-  composerDraftHasUserContent,
   type DraftId,
   useComposerDraftStore,
 } from "../../composerDraftStore";
@@ -28,7 +27,6 @@ import { draftSendGroup } from "../../lib/draftThreadGroup";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { DEFAULT_INTERACTION_MODE } from "../../types";
-import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
   boundAttachmentIds,
   type ComposerSendSnapshot,
@@ -39,6 +37,8 @@ import {
 import {
   draftFanoutSelectionsAtom,
   draftSendState,
+  offerFanoutRecovery,
+  reportFanoutStarts,
   type MultipleModelTarget,
   type prepareTurnAttachments,
   restoreComposerDraft,
@@ -235,22 +235,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
       resetLocalDispatch();
       releasedComposer = true;
       await starts;
-      if (startedCount > 0) {
-        toastManager.add(
-          stackedThreadToast({
-            type: "success",
-            title: m(
-              msg`${plural(
-                { count: startedCount },
-                {
-                  one: part`Started ${{ count: startedCount }} thread in background`,
-                  other: part`Started ${{ count: startedCount }} threads in background`,
-                },
-              )}`,
-            ),
-          }),
-        );
-      }
+      reportFanoutStarts(startedCount, m);
       if (failedSelections.length === 0 && usesAttachmentUploads) {
         releaseDraftAttachments(attachmentsSnapshot);
       }
@@ -281,43 +266,14 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
       if (canRestoreDraft() && composerRef.current) {
         restoreFailedDraft();
       } else if (clearedDraft) {
-        const recoveryToastId = toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: m(msg("A background prompt could not be sent")),
-            description: m(
-              msg(
-                "Your newer draft is unchanged. Restore the failed prompt when this composer is empty.",
-              ),
-            ),
-            timeout: 0,
-            actionProps: {
-              children: m(msg("Restore prompt")),
-              onClick: () => {
-                if (
-                  !draftId ||
-                  !useComposerDraftStore.getState().getDraftSession(draftId) ||
-                  sendInFlightRef.current ||
-                  composerDraftHasUserContent(
-                    useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
-                  )
-                ) {
-                  toastManager.update(recoveryToastId, {
-                    description: m(
-                      msg(
-                        "Return to the original draft and send or clear its current prompt before restoring.",
-                      ),
-                    ),
-                  });
-                  return;
-                }
-                restoreFailedDraft();
-                void navigate({ to: "/draft/$draftId", params: { draftId } });
-                toastManager.close(recoveryToastId);
-              },
-            },
-          }),
-        );
+        offerFanoutRecovery({
+          m,
+          draftId,
+          composerDraftTarget,
+          sendInFlightRef,
+          restoreFailedDraft,
+          openDraft: (id) => void navigate({ to: "/draft/$draftId", params: { draftId: id } }),
+        });
       }
     }
     if (!releasedComposer) {

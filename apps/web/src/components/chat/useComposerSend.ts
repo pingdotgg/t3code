@@ -37,6 +37,7 @@ import {
   type ResponseContextRecord,
   type ScopedThreadRef,
   type ServerProvider,
+  type SandboxEntry,
   type ThreadContextRecord,
   type ThreadId,
   type UnknownContextRecord,
@@ -101,6 +102,7 @@ import {
   useComposerDraftStore,
   DraftId,
 } from "../../composerDraftStore";
+import { freshModelSandboxTarget } from "./useSandboxDispatch.logic";
 import type { SandboxComposerSendPayload, SandboxWakeSendPayload } from "./sandboxDispatchStore";
 import { isSandboxEnvironmentId } from "../../state/sandbox";
 import type { TerminalContextDraft } from "../../lib/terminalContext";
@@ -346,6 +348,8 @@ interface ComposerSendInput {
   readonly sandboxHostEnvironmentId?: EnvironmentId | undefined;
   readonly sandboxHostUnavailable?: boolean | undefined;
   readonly sandboxTarget?: DraftSandboxTarget | undefined;
+  readonly freshSandboxPerModel?: boolean;
+  readonly activeSandbox?: SandboxEntry;
   readonly sandboxCanQueuePrompt?: boolean | undefined;
   readonly onSendToSandbox?:
     | ((payload: SandboxComposerSendPayload) => Promise<boolean>)
@@ -445,6 +449,8 @@ export function useComposerSend(input: ComposerSendInput) {
     sandboxHostEnvironmentId,
     sandboxHostUnavailable,
     sandboxTarget,
+    freshSandboxPerModel,
+    activeSandbox,
     sandboxCanQueuePrompt = false,
     onSendToSandbox,
     ensureProviderSignedIn,
@@ -576,13 +582,27 @@ export function useComposerSend(input: ComposerSendInput) {
       );
       return;
     }
-    const liveSandboxTarget =
+    const selectedSandboxTarget =
       useComposerDraftStore.getState().getDraftThread(composerDraftTarget)?.sandboxTarget ??
       sandboxTarget;
+    // A sleeping draft needs the new-thread path for every selected model.
+    const liveSandboxTarget: DraftSandboxTarget | undefined =
+      sendCtx?.multipleModelSelections &&
+      onWakeSandboxForSend &&
+      activeSandbox &&
+      (!selectedSandboxTarget || selectedSandboxTarget.mode === "local")
+        ? {
+            mode: "existing",
+            sandboxName: activeSandbox.name,
+            profile: activeSandbox.profile,
+            ...(activeThreadBranch ? { branch: activeThreadBranch } : {}),
+          }
+        : selectedSandboxTarget;
     const sendingToSandboxTarget =
       !isServerThread &&
       onSendToSandbox !== undefined &&
-      (requestedNewSandbox ||
+      (freshSandboxPerModel ||
+        requestedNewSandbox ||
         sandboxCanQueuePrompt ||
         (liveSandboxTarget != null && liveSandboxTarget.mode !== "local"));
     const wakingSleepingSandbox =
@@ -893,7 +913,7 @@ export function useComposerSend(input: ComposerSendInput) {
         approval.supportsFeedback && approval.requestId === sendCtx.shownPendingApprovalIds[0],
     );
     const multipleModelBlock =
-      multipleModelSelections === null
+      multipleModelSelections === null || sendingToSandboxTarget
         ? null
         : multipleModelSendBlock({
             selectionCount: multipleModelSelections.length,
@@ -911,7 +931,10 @@ export function useComposerSend(input: ComposerSendInput) {
       );
       return;
     }
-    if (multipleModelBlock === "needs-new-git-thread") {
+    if (
+      multipleModelBlock === "needs-new-git-thread" ||
+      (multipleModelSelections && wakingSleepingSandbox)
+    ) {
       toastManager.add(
         stackedThreadToast({
           type: "warning",
@@ -1171,6 +1194,27 @@ export function useComposerSend(input: ComposerSendInput) {
       effort: ctxSelectedPromptEffort,
       text: rawMessageTextForSend,
     });
+    const multipleTargets: MultipleModelTarget[] = [];
+    for (const resolved of resolveMultipleModelTargets(
+      {
+        selections: multipleModelSelections ?? [],
+        providerInstanceEntries,
+        messageText: messageTextForSend,
+      },
+      m,
+    )) {
+      if ("error" in resolved) {
+        setThreadError(threadIdForSend, resolved.error);
+        return;
+      }
+      if (
+        isCurrentRouteThread() &&
+        composerRef.current?.validateProviderInput(resolved.text) === false
+      )
+        return;
+      multipleTargets.push(resolved);
+    }
+
     if (sendingToSandboxTarget && onSendToSandbox) {
       if (
         isCurrentRouteThread() &&
@@ -1201,13 +1245,21 @@ export function useComposerSend(input: ComposerSendInput) {
       const latestSandboxTarget = useComposerDraftStore
         .getState()
         .getDraftThread(composerDraftTarget)?.sandboxTarget;
-      const resolvedSandboxTarget: DraftSandboxTarget = requestedNewSandbox
+      const requestedTarget: DraftSandboxTarget = requestedNewSandbox
         ? latestSandboxTarget?.mode === "new"
           ? latestSandboxTarget
           : { mode: "new" }
         : latestSandboxTarget && latestSandboxTarget.mode !== "local"
           ? latestSandboxTarget
           : (liveSandboxTarget ?? { mode: "local" });
+      const fresh = Boolean(freshSandboxPerModel && multipleModelSelections);
+      const resolvedSandboxTarget = fresh
+        ? freshModelSandboxTarget(requestedTarget, activeSandbox, activeThreadBranch)
+        : requestedTarget;
+      if (!resolvedSandboxTarget) {
+        setThreadError(threadIdForSend, m(msg("No sandbox selected.")));
+        return;
+      }
       if (requestedNewSandbox && latestSandboxTarget?.mode !== "new") {
         useComposerDraftStore
           .getState()
@@ -1216,6 +1268,9 @@ export function useComposerSend(input: ComposerSendInput) {
       sendInFlightRef.current = true;
       const dispatched = await onSendToSandbox({
         sandboxTarget: resolvedSandboxTarget,
+        ...(multipleModelSelections
+          ? { multiple: { targets: multipleTargets, fresh, routeKey: routeThreadKey } }
+          : {}),
         draftBeforeSend,
         rawMessageText: rawMessageTextForSend,
         outgoingMessageText,
@@ -1229,7 +1284,7 @@ export function useComposerSend(input: ComposerSendInput) {
         selectedProviderDriverKind: ctxSelectedProvider,
         runtimeMode,
         interactionMode: DEFAULT_INTERACTION_MODE,
-        envMode: sendEnvMode,
+        envMode: multipleModelSelections ? "worktree" : sendEnvMode,
         startFromOrigin,
         sandboxBranch: resolvedSandboxTarget.branch?.trim() || null,
         composerClearOnSuccess: () => {
@@ -1487,27 +1542,6 @@ export function useComposerSend(input: ComposerSendInput) {
 
     const readLiveAttachmentCapabilities = () =>
       liveAttachmentCapabilities(environmentId, composerFilesSnapshot, m);
-
-    const multipleTargets: MultipleModelTarget[] = [];
-    for (const resolved of resolveMultipleModelTargets(
-      {
-        selections: multipleModelSelections ?? [],
-        providerInstanceEntries,
-        messageText: messageTextForSend,
-      },
-      m,
-    )) {
-      if ("error" in resolved) {
-        setThreadError(threadIdForSend, resolved.error);
-        return;
-      }
-      if (
-        isCurrentRouteThread() &&
-        composerRef.current?.validateProviderInput(resolved.text) === false
-      )
-        return;
-      multipleTargets.push(resolved);
-    }
 
     const draftBeforePreparation = useComposerDraftStore
       .getState()

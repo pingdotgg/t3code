@@ -12603,6 +12603,7 @@
   "de533f3b7a625f7b": "Modell nicht verfügbar",
   "a7a253c5faa4cd0d": "Richte diesen Anbieter im Web oder auf dem Desktop ein oder wähle ein anderes Modell.",
   "645c4ef157beeaf7": "Modelle konnten nicht aktualisiert werden",
+  "6981a79a41fb2188": "Speichern",
   "8f650c2c0ab967fd": "Reasoning wird per Prompt gesteuert",
   "0492d000917ad57f": "Dein Prompt enthält „ultrathink“ im Text. Entferne es, um diese Option zu ändern.",
   "cd31d4062208981f": "Alle Anbieter",
@@ -14851,5 +14852,21 @@
   "5255ab41d8e6980f": "Lateinische Buchstaben",
   "875a0f722eed59ed": "Namensstil für Sandboxes",
   "1d39176684bf17b3": "Die Skill-Anweisungen konnten nicht eingefügt werden. Wähle eine vollständige, lesbare lokale Skill-Datei.",
-  "184a922d82984a2b": "Diese Skill-Anweisungen würden die Nachricht zu lang zum Senden machen. Kürze den Entwurf oder wähle einen kürzeren Skill."
+  "184a922d82984a2b": "Diese Skill-Anweisungen würden die Nachricht zu lang zum Senden machen. Kürze den Entwurf oder wähle einen kürzeren Skill.",
+  "0b22b1c734847fe6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Modell"],
+        "other": [["count"], " Modelle"]
+      }
+    ]
+  ],
+  "1cf94276d5ca93c8": "Mehrere auswählen",
+  "607b6f882cffddea": "Entferne vor dem Senden an neue Sandboxes die Thread-Verweise.",
+  "2ddaa623d3856038": "Wähle verfügbare Modelle und ein Git-Projekt aus.",
+  "6fa638815c0e59ea": "Neue Sandbox pro Modell",
+  "d15d4ce9981708e9": "Abbrechen",
+  "c1432981b7df3abf": ["Der Anbieter für ", ["model"], " ist nicht verfügbar."]
 }

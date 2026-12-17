@@ -1,13 +1,20 @@
 import {
+  normalizeSandboxCloneBranch,
   rankSandboxesForProject,
+  repoMatchesSandbox,
   resolveEffectiveDefaultProfile,
   resolveEffectiveProfile,
   sandboxProfileMemoryKey,
 } from "@t3tools/client-runtime/state/sandbox-logic";
-import type { SandboxEnsureInput, SandboxEntry } from "@t3tools/contracts";
+import { matchSandboxModel } from "@t3tools/client-runtime/multiple-models";
+import type { EnvironmentId, SandboxEnsureInput, SandboxEntry } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Haptics from "expo-haptics";
 
+import { appAtomRegistry } from "../../state/atom-registry";
+import { serverEnvironment } from "../../state/server";
+import type { QueuedThreadMessage } from "../../state/thread-outbox";
+import { stripAttachmentUploadReference } from "../../state/use-composer-drafts";
 import { useEnvironmentServerConfig } from "../../state/entities";
 import {
   findLiveSandboxWorkspace,
@@ -34,8 +41,10 @@ export function useNewTaskSandbox(options: { readonly skipInsideSandbox?: boolea
   // The draft's own machine hosts when it can. With a control plane set, this device asks it
   // directly, and the machine only names the project.
   const direct = isControlPlaneSandboxHost(preferred.host?.environmentId);
-  const draftInSandbox =
-    flow.selectedEnvironmentId !== null && flow.selectedEnvironmentId in sandboxEnvironments;
+  const activeName = flow.selectedEnvironmentId
+    ? sandboxEnvironments[flow.selectedEnvironmentId]
+    : undefined;
+  const draftInSandbox = activeName !== undefined;
   const draftMachine = preferred.candidates.find(
     (candidate) =>
       candidate.environmentId === flow.selectedEnvironmentId &&
@@ -136,10 +145,63 @@ export function useNewTaskSandbox(options: { readonly skipInsideSandbox?: boolea
       findLiveSandboxWorkspace(sandbox),
     );
 
+  const activeSandbox = sandboxes.find((entry) => entry.name === activeName);
+  const prepareFreshTask = async (
+    message: QueuedThreadMessage,
+    used: ReadonlySet<EnvironmentId>,
+  ): Promise<QueuedThreadMessage | null> => {
+    const { creation, modelSelection: selection } = message;
+    if (!creation || !selection || !activeSandbox || !hostId || !canCreate) return null;
+    const driver = appAtomRegistry
+      .get(serverEnvironment.configValueAtom(message.environmentId))
+      ?.providers.find((provider) => provider.instanceId === selection.instanceId)?.driver;
+    const identity = flow.selectedProject?.repositoryIdentity;
+    const sourceRepo =
+      activeSandbox.repo ?? identity?.origin?.remoteUrl ?? identity?.locator.remoteUrl;
+    const defaultRepo = profiles.find(
+      (candidate) => candidate.name === activeSandbox.profile,
+    )?.defaultRepo;
+    if (!driver || !sourceRepo || (defaultRepo && !repoMatchesSandbox(defaultRepo, sourceRepo)))
+      return null;
+    const branch = normalizeSandboxCloneBranch(creation.branch);
+    const prepared = await openSandbox({
+      hostEnvironmentId: hostId,
+      rpcInput: {
+        mode: "new",
+        profile: activeSandbox.profile,
+        nameSeed: message.threadId,
+        ...(!defaultRepo ? { repo: sourceRepo } : {}),
+        ...(branch ? { branch } : {}),
+      },
+      model: { driver, selection },
+    });
+    if (!prepared || used.has(prepared.environmentId)) return null;
+    const config = appAtomRegistry.get(serverEnvironment.configValueAtom(prepared.environmentId));
+    if (!config?.environment.capabilities.requiredWorktreeBootstrap) return null;
+    const match = matchSandboxModel(config.providers, driver, selection);
+    if (!match) return null;
+    return {
+      ...message,
+      environmentId: prepared.environmentId,
+      modelSelection: match,
+      attachments: message.attachments.map(stripAttachmentUploadReference),
+      creation: {
+        projectId: prepared.project.id,
+        projectTitle: prepared.project.title,
+        projectCwd: prepared.project.workspaceRoot,
+        workspaceMode: "worktree",
+        branch,
+        worktreePath: null,
+      },
+    };
+  };
+
   return {
     available: data !== null,
     hostId,
     draftInSandbox,
+    activeSandbox,
+    prepareFreshTask,
     repo,
     profiles,
     /** The profile offered first. */

@@ -48,6 +48,21 @@ function draft(workspaceSelection?: ComposerDraftWorkspaceSelection): ComposerDr
 }
 
 describe("resolvePendingDraftBranch", () => {
+  it("shows the worktree base for a multi-model draft even when the project defaults to local", () => {
+    const comparison = {
+      ...draft(),
+      multipleModels: {
+        freshSandboxPerModel: false,
+        selections: ["a", "b"].map((model) => ({
+          instanceId: ProviderInstanceId.make("codex"),
+          model,
+        })),
+      },
+    };
+    expect(pendingDraftBranchNeedsRefs(comparison, localDefault)).toBe(true);
+    expect(resolve({ draft: comparison, branches, projectCwd })).toBe("origin/main");
+  });
+
   it("shows the project's default for a draft that never picked a mode", () => {
     const untouched = draft();
     expect(pendingDraftBranchNeedsRefs(untouched, worktreeDefault)).toBe(true);

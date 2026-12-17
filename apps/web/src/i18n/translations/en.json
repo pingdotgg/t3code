@@ -24149,5 +24149,9 @@
   "173fd40dfa216f55": "Thread: Next Turn",
   "1d39176684bf17b3": "Couldn't insert skill instructions. Choose a complete, readable local skill file.",
   "215ec8bfe5df602c": "Still inserting skill instructions into this message.",
-  "3f03e263cdc77407": "Send again once they appear in the draft."
+  "3f03e263cdc77407": "Send again once they appear in the draft.",
+  "1efc27b64e766b80": "Shift-click",
+  "7a2493dfdff37ce4": "Select multiple",
+  "6fa638815c0e59ea": "Fresh sandbox per model",
+  "6ca48c4f3f6c2a83": "Could not open the sandbox."
 }

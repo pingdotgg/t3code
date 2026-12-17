@@ -12567,6 +12567,7 @@
   "de533f3b7a625f7b": "Modelo no disponible",
   "a7a253c5faa4cd0d": "Configura este proveedor en la web o el escritorio, o selecciona otro modelo.",
   "645c4ef157beeaf7": "No se pudieron actualizar los modelos",
+  "6981a79a41fb2188": "Guardar",
   "8f650c2c0ab967fd": "Razonamiento controlado por el prompt",
   "0492d000917ad57f": "Tu prompt contiene \"ultrathink\" en el texto. Quítalo para cambiar esta opción.",
   "cd31d4062208981f": "Todos los proveedores",
@@ -14798,5 +14799,21 @@
   "5255ab41d8e6980f": "Letras latinas",
   "875a0f722eed59ed": "Estilo de nombre del sandbox",
   "1d39176684bf17b3": "No se pudieron insertar las instrucciones de la habilidad. Elige un archivo de habilidad local completo y legible.",
-  "184a922d82984a2b": "Estas instrucciones de la habilidad harían que el mensaje fuera demasiado largo para enviarlo. Acorta el borrador o elige una habilidad más corta."
+  "184a922d82984a2b": "Estas instrucciones de la habilidad harían que el mensaje fuera demasiado largo para enviarlo. Acorta el borrador o elige una habilidad más corta.",
+  "0b22b1c734847fe6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " modelo"],
+        "other": [["count"], " modelos"]
+      }
+    ]
+  ],
+  "1cf94276d5ca93c8": "Seleccionar varios",
+  "607b6f882cffddea": "Elimina las referencias a hilos antes de enviar a sandboxes nuevos.",
+  "2ddaa623d3856038": "Elige modelos disponibles y un proyecto de Git.",
+  "6fa638815c0e59ea": "Un sandbox nuevo por modelo",
+  "d15d4ce9981708e9": "Cancelar",
+  "c1432981b7df3abf": ["El proveedor de ", ["model"], " no está disponible."]
 }

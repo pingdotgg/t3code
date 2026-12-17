@@ -542,7 +542,11 @@ import {
 } from "./chat/useSystemComposerBanners";
 import { useDraftHeroLayoutTransition } from "./chat/useDraftHeroLayoutTransition";
 import { useLocalDispatchState } from "./chat/useLocalDispatchState";
-import { draftFanoutSelectionsAtom, draftSendState } from "./chat/chatViewSend";
+import {
+  draftFanoutSelectionsAtom,
+  draftFreshSandboxesAtom,
+  draftSendState,
+} from "./chat/chatViewSend";
 import {
   isCompactCommandMessage,
   type LocalThreadErrorEntry,
@@ -1071,12 +1075,17 @@ export default function ChatView(props: ChatViewProps) {
   const fanoutSelectionsAtom = draftFanoutSelectionsAtom(routeThreadKey);
   const { sendInFlight: sendInFlightRef } = draftSendState(routeThreadKey);
   const multipleModelSelections = useAtomValue(fanoutSelectionsAtom);
+  const freshSandboxesAtom = draftFreshSandboxesAtom(routeThreadKey);
+  const freshSandboxes = useAtomValue(freshSandboxesAtom);
   const setMultipleModelSelections = (
     selections: SetStateAction<ReadonlyArray<ModelSelection> | null>,
   ) => {
-    appAtomRegistry.update(fanoutSelectionsAtom, (current) =>
-      typeof selections === "function" ? selections(current) : selections,
-    );
+    const next =
+      typeof selections === "function"
+        ? selections(appAtomRegistry.get(fanoutSelectionsAtom))
+        : selections;
+    appAtomRegistry.set(fanoutSelectionsAtom, next);
+    if (next === null) appAtomRegistry.set(freshSandboxesAtom, false);
   };
   const setMultipleModelSelectionsStable = useStableCallback(setMultipleModelSelections);
   const feedbackUploadsInFlightRef = useRef(new Set<string>());
@@ -3513,7 +3522,10 @@ export default function ChatView(props: ChatViewProps) {
   const activeThreadMoveState = useThreadMoveState(activeServerThreadRef);
   const activeThreadMoveBusy = isThreadMoveBusy(activeThreadMoveState);
   const sandboxStatusForMove = useEnvironmentQueryData(
-    isServerThread && !isActiveSandboxEnvironment && sandboxHostEnvironmentId !== null
+    (isServerThread
+      ? !isActiveSandboxEnvironment
+      : isActiveSandboxEnvironment && multipleModelSelections !== null) &&
+      sandboxHostEnvironmentId !== null
       ? sandboxEnvironment.status({
           environmentId: sandboxHostEnvironmentId,
           input: EMPTY_SANDBOX_STATUS_INPUT,
@@ -3521,6 +3533,14 @@ export default function ChatView(props: ChatViewProps) {
       : null,
   );
   const sandboxDefaultProfileOverride = useSandboxDefaultProfileOverride();
+  const activeSandbox = sandboxStatusForMove?.sandboxes.find(
+    (sandbox) => sandbox.name === activeSandboxName,
+  );
+  const freshSandboxPerModel =
+    showSandboxContextControl &&
+    multipleModelSelections !== null &&
+    (sandboxTargetActive || (isActiveSandboxEnvironment && !automaticEnvironment)) &&
+    freshSandboxes;
   const moveAddTargets = useAddProjectTargets(activeProject, logicalProjectEnvironments);
   const operableMoveEnvironmentIds = useEnvironmentsWithScope(
     environments,
@@ -4146,11 +4166,11 @@ export default function ChatView(props: ChatViewProps) {
     canOperateSandboxHost &&
     !sandboxHostUnavailable;
   const effectiveSendEnvironmentUnavailable =
-    showSandboxContextControl && sandboxTargetActive
+    showSandboxContextControl && (sandboxTargetActive || freshSandboxPerModel)
       ? sandboxHostUnavailable
       : activeEnvironmentUnavailable;
   const effectiveComposerEnvironmentUnavailableState: EnvironmentUnavailableState | null =
-    showSandboxContextControl && sandboxTargetActive
+    showSandboxContextControl && (sandboxTargetActive || freshSandboxPerModel)
       ? sandboxHostUnavailable && sandboxHostEnvironment
         ? {
             environmentId: sandboxHostEnvironment.environmentId,
@@ -4240,6 +4260,8 @@ export default function ChatView(props: ChatViewProps) {
     persistThreadSettingsForNextTurn,
     linkCheckoutPullRequest,
     ...(sandboxTarget ? { sandboxTarget } : {}),
+    freshSandboxPerModel,
+    ...(isActiveSandboxEnvironment && activeSandbox ? { activeSandbox } : {}),
     ...(showSandboxContextControl || allowSendWhileSleeping
       ? {
           sandboxHostEnvironmentId,
@@ -5052,8 +5074,11 @@ export default function ChatView(props: ChatViewProps) {
                                 reportedModelSelection={reportedModelSelection}
                                 multipleModelSelections={multipleModelSelections}
                                 supportsMultipleModels={
-                                  serverConfig?.environment.capabilities
-                                    .requiredWorktreeBootstrap === true
+                                  multipleModelSelections !== null ||
+                                  (isGitRepo &&
+                                    !activeProjectIsScratch &&
+                                    serverConfig?.environment.capabilities
+                                      .requiredWorktreeBootstrap === true)
                                 }
                                 onMultipleModelSelectionsChange={setMultipleModelSelectionsStable}
                                 composerRef={composerRef}
@@ -5289,8 +5314,20 @@ export default function ChatView(props: ChatViewProps) {
                                   {...(showSandboxContextControl
                                     ? {
                                         sandboxTarget,
-                                        onSandboxTargetChange: (nextTarget) =>
-                                          setDraftSandboxTarget(composerDraftTarget, nextTarget),
+                                        onSandboxTargetChange: (nextTarget) => {
+                                          if (nextTarget.mode === "local") {
+                                            appAtomRegistry.set(freshSandboxesAtom, false);
+                                          }
+                                          setDraftSandboxTarget(composerDraftTarget, nextTarget);
+                                        },
+                                        freshSandboxOption: multipleModelSelections
+                                          ? {
+                                              checked: freshSandboxPerModel,
+                                              canUseActiveSandbox: Boolean(activeSandbox),
+                                              onCheckedChange: (checked) =>
+                                                appAtomRegistry.set(freshSandboxesAtom, checked),
+                                            }
+                                          : undefined,
                                         sandboxHostEnvironmentId,
                                         sandboxHostProjectId: sandboxHostProjectRef?.projectId,
                                         sandboxProjectCwd:

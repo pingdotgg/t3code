@@ -12459,6 +12459,7 @@
   "de533f3b7a625f7b": "Modellen är inte tillgänglig",
   "a7a253c5faa4cd0d": "Konfigurera leverantören på webben eller skrivbordet, eller välj en annan modell.",
   "645c4ef157beeaf7": "Kunde inte uppdatera modeller",
+  "6981a79a41fb2188": "Spara",
   "8f650c2c0ab967fd": "Resonerande styrs av prompten",
   "0492d000917ad57f": "Din prompt innehåller ”ultrathink” i texten. Ta bort det för att ändra det här alternativet.",
   "cd31d4062208981f": "Alla leverantörer",
@@ -14638,5 +14639,21 @@
   "5255ab41d8e6980f": "Latinska bokstäver",
   "875a0f722eed59ed": "Namnstil för sandlådor",
   "1d39176684bf17b3": "Det gick inte att infoga färdighetens instruktioner. Välj en fullständig, läsbar lokal färdighetsfil.",
-  "184a922d82984a2b": "Färdighetens instruktioner skulle göra meddelandet för långt att skicka. Korta ner utkastet eller välj en kortare färdighet."
+  "184a922d82984a2b": "Färdighetens instruktioner skulle göra meddelandet för långt att skicka. Korta ner utkastet eller välj en kortare färdighet.",
+  "0b22b1c734847fe6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " modell"],
+        "other": [["count"], " modeller"]
+      }
+    ]
+  ],
+  "1cf94276d5ca93c8": "Välj flera",
+  "607b6f882cffddea": "Ta bort trådreferenser innan du skickar till nya sandlådor.",
+  "2ddaa623d3856038": "Välj tillgängliga modeller och ett Git-projekt.",
+  "6fa638815c0e59ea": "Ny sandlåda per modell",
+  "d15d4ce9981708e9": "Avbryt",
+  "c1432981b7df3abf": ["Leverantören för ", ["model"], " är inte tillgänglig."]
 }

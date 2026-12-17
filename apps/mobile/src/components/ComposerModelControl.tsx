@@ -1,3 +1,4 @@
+import { modelCountLabel } from "@t3tools/client-runtime/multiple-models";
 import type { ModelSelection, ProviderDriverKind } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react-native";
 import {
@@ -11,6 +12,7 @@ import { ComposerInlineControl } from "./ComposerToolbar";
 import { ProviderIcon, ProviderInstanceIcon, providerInstanceNameLabel } from "./ProviderIcon";
 
 export function ComposerModelControl(props: {
+  readonly modelCount?: number;
   readonly modelOption: ModelOption | null;
   readonly selection: ModelSelection | null;
   readonly provider: ProviderDriverKind | undefined;
@@ -24,6 +26,20 @@ export function ComposerModelControl(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
+  if (props.modelCount && props.modelCount > 1) {
+    const label = m(modelCountLabel(props.modelCount));
+    return (
+      <ComposerInlineControl
+        accessibilityLabel={label}
+        label={props.iconOnly ? String(props.modelCount) : label}
+        icon="square.grid.2x2"
+        size={props.size}
+        emphasized
+        disabled={props.disabled}
+        onPress={props.onPress}
+      />
+    );
+  }
   const descriptors = resolveProviderOptionDescriptors({
     capabilities: props.modelOption?.capabilities,
     selections: props.selection?.options,

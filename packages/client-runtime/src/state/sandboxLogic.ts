@@ -40,6 +40,21 @@ export function sandboxNameProblem(name: string): "too-long" | "invalid" | null 
   return SANDBOX_NAME_PATTERN.test(trimmed) ? null : "invalid";
 }
 
+/**
+ * Normalizes a requested branch into the bare branch name expected by `sbx up --branch`.
+ */
+export function normalizeSandboxCloneBranch(branch: string | null | undefined): string | null {
+  const trimmed = branch?.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const stripped = trimmed
+    .replace(/^refs\/heads\//, "")
+    .replace(/^refs\/remotes\/origin\//, "")
+    .replace(/^origin\//, "");
+  return stripped.length > 0 ? stripped : null;
+}
+
 export function normalizeRepoIdentifier(raw: string | null | undefined): string | null {
   if (!raw) return null;
   const trimmed = raw.trim().replace(/\/+$/, "");

@@ -2,16 +2,37 @@ import type {
   ModelSelection,
   ProviderDriverKind,
   ServerProvider,
+  SandboxEntry,
   ServerProviderModel,
   VcsRef,
 } from "@t3tools/contracts";
+import { matchSandboxModel } from "@t3tools/client-runtime/multiple-models";
 import { createModelSelection } from "@t3tools/shared/model";
 import { msg, mSource } from "gt-react";
 
+import type { DraftSandboxTarget } from "../../composerDraftStore";
 import type { MessageResolver } from "../../i18n/messages";
 import { resolveDefaultWorktreeBaseBranch } from "../BranchToolbar.logic";
 import { formatOutgoingPrompt } from "../ChatView.logic";
 import { providerNeedsSignInBeforeSend } from "./providerSignIn.logic";
+
+/** A sandbox name would make every ensure reuse the same machine. */
+export function freshModelSandboxTarget(
+  target: DraftSandboxTarget,
+  active: SandboxEntry | undefined,
+  branch: string | null,
+): DraftSandboxTarget | null {
+  if (target.mode === "local") {
+    if (!active) return null;
+    return {
+      mode: "new",
+      profile: active.profile,
+      ...(branch ? { branch } : {}),
+    };
+  }
+  const { sandboxName: _name, nameSeed: _seed, ...settings } = target;
+  return { ...settings, mode: "new" };
+}
 
 export type ResolvedSandboxModelSelection =
   | {
@@ -39,10 +60,24 @@ export function areSandboxProvidersSettled(
   preferred?: {
     readonly preferredSelection?: ModelSelection;
     readonly preferredDriver?: ProviderDriverKind;
+    readonly requireExactModel?: boolean;
   },
 ): boolean {
   if (providers.length === 0) return false;
   if (preferred && (preferred.preferredSelection || preferred.preferredDriver)) {
+    if (
+      preferred.requireExactModel &&
+      providers.some(
+        (provider) =>
+          provider.driver === preferred.preferredDriver && hasPendingSandboxProviderProbe(provider),
+      )
+    ) {
+      return Boolean(
+        preferred.preferredSelection &&
+        preferred.preferredDriver &&
+        matchSandboxModel(providers, preferred.preferredDriver, preferred.preferredSelection),
+      );
+    }
     const matchesPreferred = (provider: ServerProvider) =>
       (preferred.preferredSelection !== undefined &&
         provider.instanceId === preferred.preferredSelection.instanceId) ||
@@ -173,12 +208,22 @@ export function resolveSandboxModelSelection(
     readonly preferredDriver: ProviderDriverKind;
     readonly rawMessageText: string;
     readonly defaultOutgoingText: string;
+    readonly requireExactModel?: boolean;
   },
   resolve: MessageResolver = mSource,
 ): ResolvedSandboxModelSelection {
   const { providers, preferredSelection, preferredDriver, rawMessageText, defaultOutgoingText } =
     input;
 
+  if (input.requireExactModel) {
+    const selection = matchSandboxModel(providers, preferredDriver, preferredSelection);
+    return selection
+      ? { ok: true, selection, text: defaultOutgoingText, fallbackNotice: null }
+      : {
+          ok: false,
+          error: resolve(msg`Provider for ${{ model: preferredSelection.model }} is unavailable.`),
+        };
+  }
   if (providers.length === 0) {
     return {
       ok: true,
@@ -274,21 +319,6 @@ export function resolveSandboxModelSelection(
       msg`No enabled AI provider was found in this sandbox. Enable [claude] or [codex] in ~/.config/sbx/config.toml or enable a provider in sandbox settings.`,
     ),
   };
-}
-
-/**
- * Normalizes a requested branch into the bare branch name expected by `sbx up --branch`.
- */
-export function normalizeSandboxCloneBranch(branch: string | null | undefined): string | null {
-  const trimmed = branch?.trim();
-  if (!trimmed) {
-    return null;
-  }
-  const stripped = trimmed
-    .replace(/^refs\/heads\//, "")
-    .replace(/^refs\/remotes\/origin\//, "")
-    .replace(/^origin\//, "");
-  return stripped.length > 0 ? stripped : null;
 }
 
 /**

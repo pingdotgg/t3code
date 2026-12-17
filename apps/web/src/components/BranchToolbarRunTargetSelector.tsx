@@ -87,7 +87,7 @@ import {
   validateDraftSandboxName,
 } from "./BranchToolbarSandboxSelector.logic";
 import { ComposerContextLabel } from "./ComposerContextLabel";
-import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
+import { EnvironmentMachineIcon, MultipleComputersIcon } from "./EnvironmentMachineIcon";
 import { ComposerControl, ComposerControlIcon } from "./chat/ComposerControl";
 import { ThreadDetailsControl } from "./chat/ThreadDetailsControl";
 import { composerFloatingLayerProps } from "./chat/composerEventScope";
@@ -124,6 +124,13 @@ export interface BranchToolbarRunTargetSelectorProps {
   readonly currentBranch: string | null;
   readonly repoUrl: string | undefined;
   readonly value: DraftSandboxTarget | undefined;
+  readonly freshSandboxOption?:
+    | {
+        readonly checked: boolean;
+        readonly canUseActiveSandbox: boolean;
+        readonly onCheckedChange: (checked: boolean) => void;
+      }
+    | undefined;
   readonly onChange: (next: DraftSandboxTarget) => void;
   readonly onLaunchNow?: ((targetOverride?: DraftSandboxTarget) => void) | undefined;
   readonly launchBusy?: boolean | undefined;
@@ -150,6 +157,7 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
   currentBranch,
   repoUrl,
   value,
+  freshSandboxOption,
   onChange,
   onLaunchNow,
   launchBusy = false,
@@ -332,9 +340,10 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
       : null;
   const explicitCloneBranch = resolveSandboxTargetExplicitBranch(target, currentBranch);
 
+  const freshSandboxes = freshSandboxOption?.checked === true;
   const triggerSummary = resolveRunTargetTriggerSummary(
     {
-      target,
+      target: freshSandboxes && target.mode === "new" ? { ...target, sandboxName: "" } : target,
       sandboxes,
       defaultProfile,
       activeEnvironment,
@@ -417,7 +426,7 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
   };
 
   const nameValidationMessage =
-    panelView === "new" && target.mode === "new"
+    panelView === "new" && target.mode === "new" && !freshSandboxes
       ? validateDraftSandboxName(target.sandboxName ?? "", messages)
       : null;
 
@@ -631,6 +640,37 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
       ? resolveSandboxLaunchTriggerLabel(launchState, sandboxNameScript, messages)
       : null;
 
+  const sandboxSelected =
+    triggerSummary.kind === "sandbox-new" || triggerSummary.kind === "sandbox-existing";
+  const freshLabel = gt`Fresh sandbox per model`;
+  const showMultipleComputers = sandboxSelected && freshSandboxes;
+  const freshCheckbox =
+    freshSandboxOption && (panelView === "new" || sandboxSelected) ? (
+      <label className="flex cursor-pointer items-center gap-2 rounded-md border border-border/50 bg-muted/20 px-2.5 py-1.5 text-xs">
+        <Checkbox
+          checked={freshSandboxes}
+          disabled={
+            disabled ||
+            launchBusy ||
+            (!freshSandboxes &&
+              (panelView === "new"
+                ? !effectiveProfile
+                : target.mode === "local" && !freshSandboxOption.canUseActiveSandbox))
+          }
+          onCheckedChange={(checked) => {
+            if (checked && panelView === "new" && target.mode !== "new")
+              onChange(buildNewSandboxTarget());
+            freshSandboxOption.onCheckedChange(checked);
+          }}
+        />
+        <span className="min-w-0 flex-1 text-foreground">{freshLabel}</span>
+        <MultipleComputersIcon
+          className="size-3.5 shrink-0 text-muted-foreground"
+          aria-hidden="true"
+        />
+      </label>
+    ) : null;
+
   const triggerGlyph =
     activeLaunchLabel !== null ? (
       <LoaderCircleIcon className="size-3 shrink-0 animate-spin text-primary" aria-hidden="true" />
@@ -647,7 +687,7 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
       ) : (
         <span aria-hidden="true" className="size-1.75 shrink-0 rounded-full bg-success" />
       )
-    ) : triggerSummary.kind === "sandbox-new" || triggerSummary.kind === "sandbox-existing" ? (
+    ) : sandboxSelected ? (
       isPanel ? (
         <BoxIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden="true" />
       ) : (
@@ -715,6 +755,7 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
               <>
                 {triggerSummary.label}
                 {triggerSleepLabel ? ` · ${triggerSleepLabel}` : null}
+                {showMultipleComputers ? ` · ${freshLabel}` : null}
                 {shortcutLabel ? ` · ${shortcutLabel}` : null}
               </>
             )
@@ -737,6 +778,7 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
               )
             }
             aria-label={gt`Run on`}
+            aria-description={showMultipleComputers ? freshLabel : undefined}
             data-composer-shortcut="composer.host"
             data-composer-context-control
             data-sandbox-selector-trigger
@@ -764,6 +806,12 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
               >
                 · {triggerSleepLabel}
               </span>
+            ) : null}
+            {showMultipleComputers ? (
+              <MultipleComputersIcon
+                className="size-3.5 shrink-0 text-primary"
+                aria-hidden="true"
+              />
             ) : null}
             {isPanel ? null : (
               <ChevronDownIcon
@@ -930,6 +978,7 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
                   </div>
 
                   {noticeBanner}
+                  {freshCheckbox}
 
                   {!noticeBanner || sandboxes.length > 0 ? (
                     <>
@@ -1086,7 +1135,10 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
                         </div>
                       )}
 
-                      {target.mode === "existing" && target.sandboxName && onLaunchNow ? (
+                      {target.mode === "existing" &&
+                      target.sandboxName &&
+                      onLaunchNow &&
+                      !freshSandboxes ? (
                         <div className="flex items-center justify-end">
                           <Button
                             size="xs"
@@ -1292,20 +1344,24 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
                       )}
                     </>
                   ) : null}
-                  <label htmlFor="sandbox-new-name" className="text-muted-foreground">
-                    <T>Name</T>
-                  </label>
-                  <SandboxNameInput
-                    id="sandbox-new-name"
-                    seed={target.nameSeed ?? nameSeed}
-                    sandboxes={sandboxes}
-                    value={target.mode === "new" ? (target.sandboxName ?? "") : ""}
-                    invalid={!!nameValidationMessage}
-                    disabled={launchBusy}
-                    onChange={(sandboxName, nameSeed) =>
-                      onChange(buildNewSandboxTarget({ sandboxName, nameSeed }))
-                    }
-                  />
+                  {!freshSandboxes && (
+                    <>
+                      <label htmlFor="sandbox-new-name" className="text-muted-foreground">
+                        <T>Name</T>
+                      </label>
+                      <SandboxNameInput
+                        id="sandbox-new-name"
+                        seed={target.nameSeed ?? nameSeed}
+                        sandboxes={sandboxes}
+                        value={target.mode === "new" ? (target.sandboxName ?? "") : ""}
+                        invalid={!!nameValidationMessage}
+                        disabled={launchBusy}
+                        onChange={(sandboxName, nameSeed) =>
+                          onChange(buildNewSandboxTarget({ sandboxName, nameSeed }))
+                        }
+                      />
+                    </>
+                  )}
                 </div>
                 {nameValidationMessage ? (
                   <p className="text-2xs text-destructive-foreground">{nameValidationMessage}</p>
@@ -1342,8 +1398,9 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
                   </label>
                 ) : null}
 
+                {freshCheckbox}
                 {onLaunchNow ? (
-                  <div className="grid grid-cols-2 gap-2 pt-0.5">
+                  <div className={cn("grid gap-2 pt-0.5", !freshSandboxes && "grid-cols-2")}>
                     <Button
                       size="compact"
                       variant="outline"
@@ -1357,20 +1414,22 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
                       {target.mode === "new" ? <CheckIcon aria-hidden /> : null}
                       <T>Use on send</T>
                     </Button>
-                    <Button
-                      size="compact"
-                      disabled={!canLaunchNew}
-                      onClick={() => {
-                        const nextTarget = buildNewSandboxTarget();
-                        onChange(nextTarget);
-                        setOpen(false);
-                        onLaunchNow(nextTarget);
-                        onComposerFocusRequest?.();
-                      }}
-                    >
-                      <PlayIcon className="size-3" aria-hidden="true" />
-                      {launchBusy ? gt`Launching…` : gt`Launch now`}
-                    </Button>
+                    {!freshSandboxes && (
+                      <Button
+                        size="compact"
+                        disabled={!canLaunchNew}
+                        onClick={() => {
+                          const nextTarget = buildNewSandboxTarget();
+                          onChange(nextTarget);
+                          setOpen(false);
+                          onLaunchNow(nextTarget);
+                          onComposerFocusRequest?.();
+                        }}
+                      >
+                        <PlayIcon className="size-3" aria-hidden="true" />
+                        {launchBusy ? gt`Launching…` : gt`Launch now`}
+                      </Button>
+                    )}
                   </div>
                 ) : null}
               </div>

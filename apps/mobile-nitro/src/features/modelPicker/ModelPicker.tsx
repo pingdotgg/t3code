@@ -1,4 +1,9 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import {
+  includesModel,
+  modelCountLabel,
+  toggleModelSelection,
+} from "@t3tools/client-runtime/multiple-models";
 import { rankModelPickerSearch } from "@t3tools/client-runtime/model-search";
 import { isReasoningSelect } from "@t3tools/client-runtime/model-traits";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -54,6 +59,7 @@ import {
   defaultNewThreadModel,
   defaultNewThreadRuntimeMode,
   newChatDraftAtom,
+  updateNewChat,
 } from "../../state/newChat.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import {
@@ -110,6 +116,10 @@ export const RUNTIME_MODE_CHOICES: ReadonlyArray<{
 
 // The picker is one native sheet, reused: these say which thread or draft it edits and what it shows.
 const targetAtom = Atom.make<PickerTarget | null>(null).pipe(Atom.keepAlive);
+// Undefined for a chat that cannot start multiple threads, null for single selection.
+const multipleAtom = Atom.make<ReadonlyArray<ModelSelection> | null | undefined>(undefined).pipe(
+  Atom.keepAlive,
+);
 const queryAtom = Atom.make("").pipe(Atom.keepAlive);
 /** The providers whose older models "Show more" has revealed, until the sheet opens again. */
 const expandedLegacyAtom = Atom.make<ReadonlySet<string>>(new Set<string>()).pipe(Atom.keepAlive);
@@ -143,6 +153,8 @@ export function useThreadPicks(ref: ThreadRef | null) {
   return {
     config,
     projectId,
+    multipleModels: draftProjectId ? draft?.multipleModels : undefined,
+
     options,
     selection,
     current,
@@ -159,12 +171,15 @@ const NO_SETTINGS = Atom.make<ComposerSettings>({});
 /** What the composer chip shows: the model's short name and its reasoning effort. */
 export function useModelSummary(ref: ThreadRef) {
   const m = useMessages();
-  const { current, selection } = useThreadPicks(ref);
+  const { current, selection, multipleModels } = useThreadPicks(ref);
   const effort = optionDescriptors(current, selection).find(isReasoningSelect);
   return {
     driver: current?.driver ?? null,
-    label: current?.shortName ?? selection?.model ?? m(msg("Model")),
-    effortLabel: getProviderOptionCurrentLabel(effort, selection),
+    modelCount: multipleModels?.length,
+    label: multipleModels
+      ? m(modelCountLabel(multipleModels.length))
+      : (current?.shortName ?? selection?.model ?? m(msg("Model"))),
+    effortLabel: multipleModels ? undefined : getProviderOptionCurrentLabel(effort, selection),
   };
 }
 
@@ -631,6 +646,18 @@ function ModelPickerContent() {
   const expandedLegacy = useAtomValue(expandedLegacyAtom);
   const railChoice = useAtomValue(railAtom);
   const threadTarget = isDraftTarget(target) ? null : target;
+  const multiple = useAtomValue(multipleAtom);
+  const saveModels = (models: ReadonlyArray<ModelSelection>) => {
+    const first = models[0];
+    if (
+      !first ||
+      !threadTarget ||
+      appAtomRegistry.get(newChatDraftAtom)?.threadId !== threadTarget.threadId
+    )
+      return;
+    selectThreadModel(threadTarget, first);
+    updateNewChat({ multipleModels: models.length > 1 ? models : undefined });
+  };
   const draftTarget = isDraftTarget(target) ? target : null;
   const threadPicks = useThreadPicks(threadTarget);
   const draftConfig = useAtomValue(
@@ -698,7 +725,7 @@ function ModelPickerContent() {
       }))
     : filtered;
 
-  const rawDescriptors = optionDescriptors(current, selection);
+  const rawDescriptors = multiple ? [] : optionDescriptors(current, selection);
   const descriptors = showRuntime
     ? rawDescriptors
     : rawDescriptors.map((descriptor) => {
@@ -712,10 +739,16 @@ function ModelPickerContent() {
           options: descriptor.options.filter((option) => !injected.has(option.id)),
         };
       });
+  const selectedOptions = multiple
+    ? multiple.map((model) => findModelOption(config, options, model))
+    : [current];
   const runtimeModes = RUNTIME_MODE_CHOICES.filter(
     (choice) =>
-      (current?.supportedRuntimeModes === undefined ||
-        current.supportedRuntimeModes.includes(choice.mode)) &&
+      selectedOptions.every(
+        (option) =>
+          option?.supportedRuntimeModes === undefined ||
+          option.supportedRuntimeModes.includes(choice.mode),
+      ) &&
       (managedRuntimeModeDenial(config?.managedPolicy, choice.mode) === undefined ||
         choice.mode === runtimeMode),
   );
@@ -743,6 +776,10 @@ function ModelPickerContent() {
       selectModel: (key) => {
         const option = options.find((candidate) => candidate.key === key);
         if (!option || target === null) return;
+        if (multiple) {
+          appAtomRegistry.set(multipleAtom, toggleModelSelection(multiple, option.selection));
+          return;
+        }
         if (key !== current?.key) applySelection(option.selection);
         uikit().dismissSheet();
       },
@@ -927,7 +964,9 @@ function ModelPickerContent() {
         key: `model:${option.key}`,
         data: {
           option,
-          selected: option.key === current?.key,
+          selected: multiple
+            ? includesModel(multiple, option.selection)
+            : option.key === current?.key,
           favorite: favoriteKeys.has(option.key),
           showProvider: showProviderOnRow,
         },
@@ -1022,6 +1061,46 @@ function ModelPickerContent() {
                 />
               ) : null}
             </View>
+            {multiple !== undefined && selection ? (
+              <View
+                layout={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  paddingBottom: pinsOptions ? 0 : insets.bottom,
+                }}
+              >
+                <View layout={{ flex: 1 }}>
+                  <OptionToggleRow
+                    label={
+                      multiple ? m(modelCountLabel(multiple.length)) : m(msg("Select multiple"))
+                    }
+                    value={multiple !== null}
+                    onChange={(enabled) => {
+                      if (!enabled && multiple?.[0]) saveModels([multiple[0]]);
+                      appAtomRegistry.set(
+                        multipleAtom,
+                        enabled
+                          ? [{ ...selection, model: current?.selection.model ?? selection.model }]
+                          : null,
+                      );
+                    }}
+                  />
+                </View>
+                {multiple ? (
+                  <Pressable
+                    layout={{ minHeight: 44, justifyContent: "center", paddingHorizontal: 14 }}
+                    onPress={() => {
+                      saveModels(multiple);
+                      uikit().dismissSheet();
+                    }}
+                  >
+                    <Text fontSize={16} fontWeight="semibold" color={theme.foreground}>
+                      {m(msg({ context: "verb, button" })`Save`)}
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            ) : null}
             {pinsOptions ? (
               <OptionsCardView state={optionsState} bottomInset={insets.bottom} />
             ) : null}
@@ -1064,8 +1143,18 @@ let native: T3UIKit | undefined;
 const uikit = () => (native ??= new T3UIKit());
 let sheet: ViewController | undefined;
 
-function presentModelSheet(target: PickerTarget): void {
+function presentModelSheet(target: PickerTarget, allowMultipleModels = false): void {
   appAtomRegistry.set(targetAtom, target);
+  const draft = appAtomRegistry.get(newChatDraftAtom);
+  const currentDraft = !isDraftTarget(target) && draft?.threadId === target.threadId ? draft : null;
+  const allowMultiple =
+    allowMultipleModels &&
+    appAtomRegistry.get(serverEnvironment.configValueAtom(target.environmentId))?.environment
+      .capabilities.requiredWorktreeBootstrap;
+  appAtomRegistry.set(
+    multipleAtom,
+    currentDraft?.multipleModels ?? (currentDraft && allowMultiple ? null : undefined),
+  );
   appAtomRegistry.set(queryAtom, "");
   appAtomRegistry.set(railAtom, null);
   appAtomRegistry.set(expandedLegacyAtom, new Set<string>());
@@ -1088,8 +1177,8 @@ function presentModelSheet(target: PickerTarget): void {
 }
 
 /** Opens the native model sheet for `ref`. Its React root is created once and reused. */
-export function openModelPicker(ref: ThreadRef): void {
-  presentModelSheet(ref);
+export function openModelPicker(ref: ThreadRef, allowMultipleModels = false): void {
+  presentModelSheet(ref, allowMultipleModels);
 }
 
 /** Opens the native model sheet for an external draft (e.g. a scheduled task). */

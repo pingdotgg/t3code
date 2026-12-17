@@ -13601,6 +13601,7 @@
   "de533f3b7a625f7b": "Model niedostępny",
   "a7a253c5faa4cd0d": "Skonfiguruj tego dostawcę na webie lub desktopie albo wybierz inny model.",
   "645c4ef157beeaf7": "Nie udało się odświeżyć modeli",
+  "6981a79a41fb2188": "Zapisz",
   "8f650c2c0ab967fd": "Rozumowanie sterowane przez prompt",
   "0492d000917ad57f": "Twój prompt zawiera w tekście „ultrathink”. Usuń to, aby zmienić tę opcję.",
   "cd31d4062208981f": "Wszyscy dostawcy",
@@ -15916,5 +15917,23 @@
   "5255ab41d8e6980f": "Litery łacińskie",
   "875a0f722eed59ed": "Styl nazw piaskownic",
   "1d39176684bf17b3": "Nie udało się wstawić instrukcji umiejętności. Wybierz kompletny, czytelny lokalny plik umiejętności.",
-  "184a922d82984a2b": "Te instrukcje umiejętności sprawiłyby, że wiadomość byłaby zbyt długa do wysłania. Skróć wersję roboczą lub wybierz krótszą umiejętność."
+  "184a922d82984a2b": "Te instrukcje umiejętności sprawiłyby, że wiadomość byłaby zbyt długa do wysłania. Skróć wersję roboczą lub wybierz krótszą umiejętność.",
+  "0b22b1c734847fe6": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " modele"],
+        "many": [["count"], " modeli"],
+        "one": [["count"], " model"],
+        "other": [["count"], " modeli"]
+      }
+    ]
+  ],
+  "1cf94276d5ca93c8": "Wybierz kilka",
+  "607b6f882cffddea": "Przed wysłaniem do nowych sandboxów usuń odwołania do wątków.",
+  "2ddaa623d3856038": "Wybierz dostępne modele i projekt Git.",
+  "6fa638815c0e59ea": "Nowy sandbox dla każdego modelu",
+  "d15d4ce9981708e9": "Anuluj",
+  "c1432981b7df3abf": ["Dostawca dla ", ["model"], " jest niedostępny."]
 }

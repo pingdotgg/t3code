@@ -2,6 +2,13 @@ import {
   getPromptControlledTraits,
   getTraitSelectChange,
 } from "@t3tools/client-runtime/model-traits";
+import {
+  includesModel,
+  sameModel,
+  toggleModelSelection,
+  modelCountLabel,
+} from "@t3tools/client-runtime/multiple-models";
+import { Button } from "../../components/ui/Button";
 import { Menu } from "../../components/ui/Menu";
 import { T, useGT, useLocale, useMessages, plural, part } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
@@ -110,6 +117,7 @@ import { useBarOverlap, useSearchToolbarInset } from "../../components/ui/useBar
 import type { AppBarSearch } from "../../components/ui/AppBar";
 import { ModelRow } from "./ThreadSettingsRows";
 import {
+  RUNTIME_MODE_CHOICES,
   compatibleRuntimeModeForChoices,
   runtimeModeChoicesForSupportedModes,
   withManagedRuntimeModeLimits,
@@ -298,6 +306,8 @@ type ThreadSettingsSessionProps = {
   readonly lockedProviderInstanceId?: ProviderInstanceId;
   readonly providerGroups: ReadonlyArray<ProviderGroup>;
   readonly selectedModel: ModelSelection | null;
+  readonly selectedModels?: ReadonlyArray<ModelSelection>;
+  readonly onSelectModels?: (selections: ReadonlyArray<ModelSelection>) => void;
   readonly prompt?: string;
   readonly onPromptChange?: (prompt: string) => void;
   readonly reportedModelSelection?: ModelSelection | null;
@@ -336,6 +346,9 @@ type ThreadSettingsSessionValue = {
   readonly selectRail: (key: string) => void;
   readonly searchQuery: string;
   readonly applyOptionChange: (id: string, value: string | boolean) => void;
+  readonly multiple: ReadonlyArray<ModelSelection> | null;
+  readonly setMultiple: ((enabled: boolean) => void) | undefined;
+  readonly saveMultiple: () => void;
   readonly isApplied: (option: ModelOption) => boolean;
   readonly pressModel: (option: ModelOption) => void;
   readonly setSearchQuery: (query: string) => void;
@@ -487,13 +500,19 @@ function ThreadSettingsSessionProvider(
   const [providerExpansionOverrides, setProviderExpansionOverrides] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
-  const appliedModel =
-    providerGroups.flatMap((group) => group.models).find((option) => isApplied(option)) ?? null;
+  const [multiple, setMultiple] = useState(props.selectedModels ?? null);
+  const models = providerGroups.flatMap((group) => group.models);
+  const appliedModel = models.find(isApplied) ?? null;
+  const selectedOptions = multiple?.map((selection) =>
+    models.find((option) => sameModel(selection, option.selection)),
+  );
   const currentPrompt = props.prompt ?? "";
-  const rawDisplayedDescriptors = resolveProviderOptionDescriptors({
-    capabilities: appliedModel?.capabilities,
-    selections: props.selectedModel?.options,
-  });
+  const rawDisplayedDescriptors = multiple
+    ? []
+    : resolveProviderOptionDescriptors({
+        capabilities: appliedModel?.capabilities,
+        selections: props.selectedModel?.options,
+      });
   const displayedDescriptors =
     props.onPromptChange === undefined
       ? rawDisplayedDescriptors.map((descriptor) => {
@@ -521,7 +540,15 @@ function ThreadSettingsSessionProvider(
     ?.limits;
   const runtimeModeChoices = withProviderRuntimeModeLimits(
     withManagedRuntimeModeLimits(
-      runtimeModeChoicesForSupportedModes(appliedModel?.supportedRuntimeModes),
+      selectedOptions
+        ? RUNTIME_MODE_CHOICES.filter((choice) =>
+            selectedOptions.every(
+              (option) =>
+                !option?.supportedRuntimeModes?.length ||
+                option.supportedRuntimeModes.includes(choice.mode),
+            ),
+          )
+        : runtimeModeChoicesForSupportedModes(appliedModel?.supportedRuntimeModes),
       [config?.managedPolicy],
       messages,
     ),
@@ -564,6 +591,24 @@ function ThreadSettingsSessionProvider(
     });
   };
 
+  const saveMultiple = () => {
+    if (!multiple || !props.onSelectModels) return;
+    if (
+      !multiple.length ||
+      selectedOptions?.some((option) => !option || option.isUnavailable || option.isHidden)
+    ) {
+      Dialog.alert(
+        gt`Model unavailable`,
+        gt`Set up this provider on web or desktop, or select another model.`,
+      );
+      return;
+    }
+    props.onSelectModels(multiple);
+    if (compatibleRuntimeMode && compatibleRuntimeMode !== props.runtimeMode)
+      props.onUpdateRuntimeMode?.(compatibleRuntimeMode);
+    props.onClose();
+  };
+
   const pressModel = (option: ModelOption) => {
     const selection = pendingModelAfterPress({
       pressed: option,
@@ -578,6 +623,11 @@ function ThreadSettingsSessionProvider(
       return;
     }
     void Haptics.selectionAsync();
+    if (multiple) {
+      const model = selection?.selection ?? props.selectedModel ?? option.selection;
+      setMultiple((current) => current && toggleModelSelection(current, model));
+      return;
+    }
     if (selection) {
       props.onSelectModel(selection);
       if (props.runtimeMode !== undefined && props.onUpdateRuntimeMode) {
@@ -616,7 +666,20 @@ function ThreadSettingsSessionProvider(
     providerExpansionOverrides,
     searchQuery,
     applyOptionChange,
-    isApplied,
+    multiple,
+    setMultiple: props.onSelectModels
+      ? (enabled) => {
+          if (enabled) {
+            setMultiple(props.selectedModel ? [props.selectedModel] : []);
+          } else {
+            if (multiple?.[0]) props.onSelectModels?.([multiple[0]]);
+            setMultiple(null);
+          }
+        }
+      : undefined,
+    saveMultiple,
+    isApplied: (option) =>
+      multiple ? includesModel(multiple, option.selection) : isApplied(option),
     pressModel,
     rail,
     selectRail: setRailChoice,
@@ -700,6 +763,7 @@ function ThreadSettingsModelListRow(props: {
 
   return (
     <ModelRow
+      multiple={session.multiple !== null}
       onPress={onPress}
       isFavorite={session.favoriteKeys.has(props.option.key)}
       favoritesLoaded={session.favoritesLoaded}
@@ -1250,6 +1314,29 @@ function ThreadSettingsMainContent(props: {
           {props.topInset > 0 ? <PickerFade edge="top" colorClassName="accent-screen" /> : null}
           {pinsOptions ? <PickerFade edge="bottom" colorClassName="accent-screen" /> : null}
         </View>
+        {session.setMultiple ? (
+          <View className="flex-row items-center">
+            <View className="flex-1">
+              <SwitchRow
+                label={
+                  session.multiple
+                    ? m(modelCountLabel(session.multiple.length))
+                    : gt`Select multiple`
+                }
+                value={session.multiple !== null}
+                onValueChange={session.setMultiple}
+              />
+            </View>
+            {session.multiple ? (
+              <Button
+                size="compact"
+                tone="text"
+                label={gt({ context: "verb, button" })`Save`}
+                onPress={session.saveMultiple}
+              />
+            ) : null}
+          </View>
+        ) : null}
         {pinsOptions ? options : null}
       </View>
     </View>
@@ -1394,6 +1481,10 @@ export function NewTaskThreadSettingsRouteScreen() {
       cwd={flow.workspaceCwd}
       providerGroups={flow.providerGroups}
       selectedModel={flow.selectedModel}
+      {...(flow.supportsMultipleModels || flow.multipleModels
+        ? { onSelectModels: flow.setSelectedModels }
+        : {})}
+      {...(flow.multipleModels ? { selectedModels: flow.multipleModels.selections } : {})}
       prompt={flow.prompt}
       onPromptChange={flow.setPrompt}
       onSelectModel={(option) => flow.setSelectedModelKey(option.key, option.selection.options)}

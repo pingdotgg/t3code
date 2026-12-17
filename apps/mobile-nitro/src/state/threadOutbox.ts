@@ -287,9 +287,21 @@ function pruneDelivered() {
   }
 }
 
+function releaseChatAttachments(chat: QueuedNewChat) {
+  if (chat.attachments.length === 0) return;
+  const retained = new Set(
+    readOutbox().flatMap((other) =>
+      other.messageId === chat.messageId
+        ? []
+        : other.attachments.map((attachment) => attachment.path),
+    ),
+  );
+  discardAttachmentFiles(chat.attachments.filter((attachment) => !retained.has(attachment.path)));
+}
+
 function finish(chat: QueuedNewChat, attachments: DeliveredChat["attachments"] = chat.attachments) {
   attempts.delete(chat.messageId);
-  discardAttachmentFiles(chat.attachments);
+  releaseChatAttachments(chat);
   releaseSavedModelPick(chat, chat.modelSelection);
   const { environmentId, threadId, messageId, text, createdAt } = chat;
   appAtomRegistry.set(deliveredChatsAtom, [
@@ -501,10 +513,11 @@ export function startThreadOutbox(): Promise<boolean> {
  */
 export async function enqueueNewChat(
   chat: QueuedNewChat,
+  siblings: ReadonlyArray<QueuedNewChat> = [],
 ): Promise<{ readonly queued: boolean } | null> {
   if (!(await startThreadOutbox())) return null;
   const queued = !readEnvironmentReady(chat.environmentId);
-  await setOutbox([...readOutbox(), chat]);
+  await setOutbox([...readOutbox(), chat, ...siblings]);
   return { queued };
 }
 
@@ -527,6 +540,6 @@ export async function removeQueuedChat(messageId: MessageId): Promise<boolean> {
   if (chat === undefined) return true;
   attempts.delete(messageId);
   await replaceChat(messageId, () => null);
-  discardAttachmentFiles(chat.attachments);
+  releaseChatAttachments(chat);
   return true;
 }

@@ -21,6 +21,16 @@ function LucideLike(props: SVGProps<SVGSVGElement>) {
   );
 }
 
+export function MultipleComputersIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <LucideLike {...props}>
+      <path d="M5 14H3a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v1" />
+      <rect width="15" height="10" x="8" y="9" rx="2" />
+      <path d="M15.5 19v3M12 22h7" />
+    </LucideLike>
+  );
+}
+
 function MacMiniIcon(props: SVGProps<SVGSVGElement>) {
   return (
     <LucideLike {...props}>

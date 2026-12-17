@@ -12,6 +12,7 @@ import {
   type AtomCommand,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
+import { matchSandboxModel } from "@t3tools/client-runtime/multiple-models";
 import {
   createSandboxEnvironmentAtoms,
   normalizeSandboxControlPlaneUrl,
@@ -29,6 +30,8 @@ import {
   AuthOrchestrationOperateScope,
   CommandId,
   type EnvironmentId,
+  type ModelSelection,
+  type ProviderDriverKind,
   ProjectId,
   type SandboxActionResult,
   type SandboxAddTeamMemberInput,
@@ -1298,6 +1301,7 @@ function failureText(error: unknown, fallback: string): string {
 export async function openSandbox(input: {
   readonly hostEnvironmentId: EnvironmentId;
   readonly rpcInput: SandboxEnsureInput;
+  readonly model?: { readonly driver: ProviderDriverKind; readonly selection: ModelSelection };
 }): Promise<PreparedSandboxWorkspace | null> {
   const creating = input.rpcInput.mode === "new";
   const name = input.rpcInput.name ?? null;
@@ -1326,6 +1330,19 @@ export async function openSandbox(input: {
       signal: operation.signal,
       onStage: operation.stage,
     });
+    if (input.model) {
+      const { selection, driver } = input.model;
+      const ready = Atom.make((get) => {
+        const providers =
+          get(serverEnvironment.configValueAtom(prepared.environmentId))?.providers ?? [];
+        return matchSandboxModel(providers, driver, selection) !== null;
+      });
+      if (
+        !(await raceWithAbort(waitForAtom(ready, SANDBOX_ENV_READY_TIMEOUT_MS), operation.signal))
+      ) {
+        throw new Error(m(msg`Provider for ${{ model: selection.model }} is unavailable.`));
+      }
+    }
     operation.finish();
     return prepared;
   } catch (error) {

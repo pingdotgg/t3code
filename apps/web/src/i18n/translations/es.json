@@ -24455,5 +24455,9 @@
   "173fd40dfa216f55": "Hilo: turno siguiente",
   "1d39176684bf17b3": "No se pudieron insertar las instrucciones de la habilidad. Elige un archivo de habilidad local completo y legible.",
   "215ec8bfe5df602c": "Aún se están insertando las instrucciones de la habilidad en este mensaje.",
-  "3f03e263cdc77407": "Vuelve a enviar cuando aparezcan en el borrador."
+  "3f03e263cdc77407": "Vuelve a enviar cuando aparezcan en el borrador.",
+  "1efc27b64e766b80": "Mayús + clic",
+  "7a2493dfdff37ce4": "Seleccionar varios",
+  "6fa638815c0e59ea": "Un sandbox nuevo por modelo",
+  "6ca48c4f3f6c2a83": "No se pudo abrir el sandbox."
 }

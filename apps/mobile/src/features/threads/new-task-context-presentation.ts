@@ -193,6 +193,7 @@ export function fillNewTaskWorkspaceBranch(input: {
  * this, so what each shows is what is sent.
  */
 export function resolveNewTaskDraftWorkspace(input: {
+  readonly forceWorktree: boolean;
   readonly selection: ComposerDraftWorkspaceSelection | undefined;
   readonly canChooseWorkspace: boolean;
   readonly defaultMode: WorkspaceMode;
@@ -202,7 +203,16 @@ export function resolveNewTaskDraftWorkspace(input: {
   readonly branches: Parameters<typeof fillNewTaskWorkspaceBranch>[0]["branches"];
   readonly projectCwd: string | null;
 }): ComposerDraftWorkspaceSelection {
-  const selection = input.canChooseWorkspace ? input.selection : undefined;
+  const selection = !input.canChooseWorkspace
+    ? undefined
+    : input.forceWorktree
+      ? {
+          ...input.selection,
+          mode: "worktree" as const,
+          branch: input.selection?.branch ?? null,
+          worktreePath: null,
+        }
+      : input.selection;
   return fillNewTaskWorkspaceBranch({
     selection: resolveNewTaskWorkspaceSelection({
       selection,

@@ -1,3 +1,4 @@
+import { normalizeSandboxCloneBranch } from "@t3tools/client-runtime/state/sandbox-logic";
 import {
   ProviderDriverKind,
   ProviderInstanceId,
@@ -12,8 +13,8 @@ import { IDLE_SANDBOX_DISPATCH_STATE } from "./SandboxSetupBanner";
 import {
   areSandboxProvidersSettled,
   findSandboxProviderNeedingSignIn,
+  freshModelSandboxTarget,
   hasPendingSandboxProviderProbe,
-  normalizeSandboxCloneBranch,
   resolveSandboxModelSelection,
   resolveSandboxWorktreePlan,
 } from "./useSandboxDispatch.logic";
@@ -57,6 +58,21 @@ function makeProvider(
 }
 
 describe("useSandboxDispatch.logic", () => {
+  it("retains checkout settings without reusing a named sandbox for fresh runs", () => {
+    const checkout = {
+      profile: "default",
+      waitSetup: true,
+      branch: "feature",
+    };
+    expect(
+      freshModelSandboxTarget(
+        { mode: "new", sandboxName: "working", nameSeed: "existing", ...checkout },
+        undefined,
+        null,
+      ),
+    ).toEqual({ mode: "new", ...checkout });
+  });
+
   it("detects pending startup provider probes", () => {
     const pendingClaude = makeProvider({
       driver: claudeDriver,

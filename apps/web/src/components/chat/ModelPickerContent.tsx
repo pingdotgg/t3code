@@ -67,6 +67,7 @@ import { cn } from "~/lib/utils";
 import { getVirtualizedScrollFadeClassName } from "../ui/scroll-area";
 import { TooltipProvider } from "../ui/tooltip";
 import { InlineButton } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
 import { Badge } from "../ui/badge";
 import {
   isProviderInstancePickerReady,
@@ -393,6 +394,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     onRequestClose,
     onOpenProviderSetup,
   } = props;
+  const [selectMultiple, setSelectMultiple] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const modelListRef = useRef<LegendListRef | null>(null);
   const pickerContentRef = useRef<HTMLDivElement>(null);
@@ -552,7 +554,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     }
     const resolvedModel = resolveSelectableModel(entry.driverKind, modelSlug, options);
     if (!resolvedModel) return null;
-    if (additive && onToggleModel) {
+    if ((additive || selectMultiple) && onToggleModel) {
       onToggleModel(instanceId, resolvedModel);
     } else {
       onInstanceModelChange(instanceId, resolvedModel);
@@ -1276,6 +1278,15 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               onRequestClose={onRequestClose}
               onOpenProviderSetup={onOpenProviderSetup}
             />
+            {onToggleModel && (
+              <label className="flex shrink-0 cursor-pointer items-center gap-2 border-t border-border/70 px-3 py-2 text-xs text-muted-foreground">
+                <Checkbox checked={selectMultiple} onCheckedChange={setSelectMultiple} />
+                <span className="flex-1">
+                  <T>Select multiple</T>
+                </span>
+                <span className="pointer-coarse:hidden">{gt`Shift-click`}</span>
+              </label>
+            )}
             {props.listFooter}
           </div>
         </Combobox>

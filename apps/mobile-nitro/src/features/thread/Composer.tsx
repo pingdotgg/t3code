@@ -474,12 +474,16 @@ function ComposerNotice(props: {
 }
 
 /** The model the next message runs on; opens the picker. Spelled out only on a multi-line draft. */
-function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compact: boolean }) {
+function ModelChip(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly compact: boolean;
+  readonly onPress: () => void;
+}) {
   const theme = useTheme();
   const summary = useModelSummary(props.threadRef);
   return (
     <Pressable
-      onPress={() => openModelPicker(props.threadRef)}
+      onPress={props.onPress}
       layout={{
         flexDirection: "row",
         alignItems: "center",
@@ -493,7 +497,7 @@ function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compac
       }}
     >
       {summary.driver === null ? null : <ProviderIcon driver={summary.driver} size={16} />}
-      {props.compact ? null : (
+      {props.compact && !summary.modelCount ? null : (
         <Text
           fontSize={13}
           color={theme.foreground}
@@ -502,7 +506,11 @@ function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compac
           ellipsizeMode="tail"
           layout={{ flexShrink: 1 }}
         >
-          {summary.effortLabel ? `${summary.label} · ${summary.effortLabel}` : summary.label}
+          {props.compact
+            ? String(summary.modelCount)
+            : summary.effortLabel
+              ? `${summary.label} · ${summary.effortLabel}`
+              : summary.label}
         </Text>
       )}
       <Icon name="chevron.down" size={10} color={theme.secondary} />
@@ -568,6 +576,7 @@ export function insertComposerCitation(ref: ScopedThreadRef, citation: Assistant
 /** The thread's glass composer: a growing multi-line draft, dictation and send. */
 export const Composer = memo(function Composer(props: {
   readonly threadRef: ScopedThreadRef;
+  readonly allowMultipleModels?: boolean;
   readonly bottomInset: number;
   /**
    * Sends somewhere other than the thread (a new-thread draft); resolves an error or null. The
@@ -662,6 +671,7 @@ export const Composer = memo(function Composer(props: {
   const savingEdit = useQueuedRunEditSaving(props.threadRef);
   // Resolved once and shared, so the command menu and its hooks don't each subscribe again.
   const picks = useThreadPicks(props.threadRef);
+  const showModelPicker = () => openModelPicker(props.threadRef, props.allowMultipleModels);
   const local = useComposerLocalCommands(props.threadRef, props.run !== undefined, picks);
   const { project, cwd } = useComposerWorkspace(props.threadRef, props.run !== undefined, picks);
   // What the draft's `$skill` and `model:` mentions chip as.
@@ -1485,7 +1495,7 @@ export const Composer = memo(function Composer(props: {
     <>
       {compactControl}
       {/* The expanded row spells out the model, as apps/mobile's expanded toolbar does. */}
-      <ModelChip threadRef={props.threadRef} compact={!expanded} />
+      <ModelChip threadRef={props.threadRef} compact={!expanded} onPress={showModelPicker} />
       {expanded ? <View layout={{ flex: 1 }} /> : null}
       {dictation.isAvailable || dictating ? (
         <RoundButton
@@ -1656,7 +1666,7 @@ export const Composer = memo(function Composer(props: {
       ) : null}
       {modelUnavailable ? (
         <Pressable
-          onPress={() => openModelPicker(props.threadRef)}
+          onPress={showModelPicker}
           layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 4, paddingBottom: 4 }}
         >
           <Text fontSize={13} fontWeight="medium" color={theme.primaryText}>

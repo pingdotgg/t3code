@@ -9,6 +9,7 @@ import type { ModelOption } from "../../lib/modelOptions";
 
 export type ModelRowProps = {
   readonly option: ModelOption;
+  readonly multiple?: boolean;
   readonly selected: boolean;
   readonly onPress: () => void;
   readonly isFavorite: boolean;
@@ -51,7 +52,7 @@ export function ModelRowContent(
         ]
           .filter(Boolean)
           .join(", ")}
-        accessibilityRole="radio"
+        accessibilityRole={props.multiple ? "checkbox" : "radio"}
         accessibilityState={{
           checked: props.selected,
           disabled,

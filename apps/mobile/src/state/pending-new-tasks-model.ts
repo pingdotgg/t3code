@@ -63,7 +63,10 @@ export function pendingDraftBranchNeedsRefs(
   defaults: PendingDraftProjectDefaults,
 ): boolean {
   const selection = defaults.canChooseWorkspace ? draft.workspaceSelection : undefined;
-  return selection === undefined ? defaults.defaultMode === "worktree" : selection.branch === null;
+  return selection === undefined
+    ? defaults.defaultMode === "worktree" ||
+        (defaults.canChooseWorkspace && Boolean(draft.multipleModels))
+    : selection.branch === null;
 }
 
 /** The branch a draft will start on, derived the same way the new-task flow and send path do. */
@@ -76,6 +79,7 @@ export function resolvePendingDraftBranch(input: {
 }): string | null {
   return resolveNewTaskDraftWorkspace({
     selection: input.draft.workspaceSelection,
+    forceWorktree: Boolean(input.draft.multipleModels),
     canChooseWorkspace: input.defaults.canChooseWorkspace,
     defaultMode: input.defaults.defaultMode,
     defaultModeSettled: input.defaults.defaultModeSettled,

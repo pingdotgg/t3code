@@ -54,7 +54,10 @@ import { displaySandboxName } from "@t3tools/shared/sandbox/sandboxNames";
 import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { shortcutLabelForCommand } from "../keybindings";
 import { primaryServerKeybindingsAtom } from "../state/server";
-import { BranchToolbarRunTargetSelector } from "./BranchToolbarRunTargetSelector";
+import {
+  BranchToolbarRunTargetSelector,
+  type BranchToolbarRunTargetSelectorProps,
+} from "./BranchToolbarRunTargetSelector";
 import type { SandboxLaunchTriggerState } from "./BranchToolbarSandboxSelector.logic";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { ProjectPinButton } from "./ProjectPinButton";
@@ -193,6 +196,7 @@ interface BranchToolbarProps {
   isSandboxEnvironment?: boolean | undefined;
   sandboxSleepState?: SandboxSleepState | null | undefined;
   sandboxTarget?: DraftSandboxTarget | undefined;
+  freshSandboxOption?: BranchToolbarRunTargetSelectorProps["freshSandboxOption"];
   onSandboxTargetChange?: ((target: DraftSandboxTarget) => void) | undefined;
   sandboxHostEnvironmentId?: EnvironmentId | undefined;
   sandboxHostProjectId?: ProjectId | undefined;
@@ -938,6 +942,7 @@ export const BranchToolbar = memo(function BranchToolbar({
   sandboxSleepState = null,
   trailing,
   sandboxTarget,
+  freshSandboxOption,
   onSandboxTargetChange,
   sandboxHostEnvironmentId,
   sandboxHostProjectId,
@@ -1143,6 +1148,7 @@ export const BranchToolbar = memo(function BranchToolbar({
               currentBranch={currentBranch}
               repoUrl={repoUrl}
               value={sandboxTarget}
+              freshSandboxOption={freshSandboxOption}
               onChange={onSandboxTargetChange}
               {...(onLaunchSandboxNow ? { onLaunchNow: onLaunchSandboxNow } : {})}
               launchBusy={sandboxLaunchBusy}
@@ -1225,6 +1231,7 @@ export const BranchToolbar = memo(function BranchToolbar({
             currentBranch={currentBranch}
             repoUrl={repoUrl}
             value={sandboxTarget}
+            freshSandboxOption={freshSandboxOption}
             onChange={onSandboxTargetChange}
             {...(onLaunchSandboxNow ? { onLaunchNow: onLaunchSandboxNow } : {})}
             launchBusy={sandboxLaunchBusy}

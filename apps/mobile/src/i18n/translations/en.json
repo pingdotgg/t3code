@@ -12364,6 +12364,7 @@
   "de533f3b7a625f7b": "Model unavailable",
   "a7a253c5faa4cd0d": "Set up this provider on web or desktop, or select another model.",
   "645c4ef157beeaf7": "Could not refresh models",
+  "6981a79a41fb2188": "Save",
   "8f650c2c0ab967fd": "Reasoning controlled by prompt",
   "0492d000917ad57f": "Your prompt contains \"ultrathink\" in the text. Remove it to change this option.",
   "cd31d4062208981f": "All providers",
@@ -14552,5 +14553,21 @@
   "5255ab41d8e6980f": "Latin letters",
   "875a0f722eed59ed": "Sandbox name style",
   "1d39176684bf17b3": "Couldn't insert skill instructions. Choose a complete, readable local skill file.",
-  "184a922d82984a2b": "These skill instructions would make the message too long to send. Shorten the draft or choose a shorter skill."
+  "184a922d82984a2b": "These skill instructions would make the message too long to send. Shorten the draft or choose a shorter skill.",
+  "0b22b1c734847fe6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " model"],
+        "other": [["count"], " models"]
+      }
+    ]
+  ],
+  "1cf94276d5ca93c8": "Select multiple",
+  "607b6f882cffddea": "Remove thread references before sending to fresh sandboxes.",
+  "2ddaa623d3856038": "Choose available models and a Git project.",
+  "6fa638815c0e59ea": "Fresh sandbox per model",
+  "d15d4ce9981708e9": "Cancel",
+  "c1432981b7df3abf": ["Provider for ", ["model"], " is unavailable."]
 }

@@ -1,5 +1,5 @@
 import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
@@ -9,8 +9,14 @@ const { enqueueNewChat } = vi.hoisted(() => ({
   })),
 }));
 
-vi.mock("../platform/native.ts", () => ({ randomUUID: () => "thread" }));
-vi.mock("../features/modelPicker/modelOptions.ts", () => ({}));
+vi.mock("../platform/native.ts", () => {
+  let id = 0;
+  return { randomUUID: () => `id-${++id}` };
+});
+vi.mock("../features/modelPicker/modelOptions.ts", () => ({
+  buildModelOptions: () => [],
+  findModelOption: () => ({}),
+}));
 vi.mock("../features/notifications/pushRegistration.ts", () => ({
   armLiveActivityForLocalWork: () => {},
 }));
@@ -19,7 +25,12 @@ vi.mock("./preferences.ts", () => ({
   readPreferences: () => ({ useLastProjectForNewThreads: false, lastThreadProject: null }),
   savePreferences: async () => {},
 }));
-vi.mock("./server.ts", () => ({ serverEnvironment: { configValueAtom: () => Atom.make(null) } }));
+vi.mock("./server.ts", () => ({
+  serverEnvironment: {
+    configValueAtom: () =>
+      Atom.make({ environment: { capabilities: { requiredWorktreeBootstrap: true } } }),
+  },
+}));
 vi.mock("./threadOutbox.ts", () => ({ enqueueNewChat }));
 vi.mock("./threads.ts", () => ({
   composerSettingsAtom: () =>
@@ -62,6 +73,37 @@ const send = (overrides: { readonly isGitRepo?: boolean } = {}) => {
     tracksGitRepositories: false,
   });
 };
+
+it("queues all selected models together with separate threads on the same base", async () => {
+  const selections = ["first", "second"].map((model) => ({
+    instanceId: ProviderInstanceId.make("codex"),
+    model,
+  }));
+  updateNewChat({
+    projectId: ProjectId.make("other"),
+    workspaceMode: "local",
+    multipleModels: selections,
+  });
+  await send();
+  expect(enqueueNewChat).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      threadId: "thread",
+      text: "hello",
+      workspaceMode: "worktree",
+      branch: "main",
+      modelSelection: selections[0],
+    }),
+    [
+      expect.objectContaining({
+        threadId: expect.not.stringMatching(/^thread$/),
+        text: "hello",
+        workspaceMode: "worktree",
+        branch: "main",
+        modelSelection: selections[1],
+      }),
+    ],
+  );
+});
 
 it("starts a pull request chat switched to the current checkout without the pull request", async () => {
   updateNewChat({ workspaceMode: "local" });

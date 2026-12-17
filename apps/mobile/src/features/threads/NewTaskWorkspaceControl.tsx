@@ -27,21 +27,27 @@ export function NewTaskWorkspaceControl(props: {
   readonly label: string;
   readonly renderIcon: (size: number) => ReactNode;
   readonly workspaceMode: "local" | "worktree";
+  readonly forceWorktree: boolean;
+  readonly sandbox: ReturnType<typeof useNewTaskSandbox>;
   readonly canUseWorktree: boolean;
   readonly disabled: boolean;
   readonly onSetWorkspaceMode: (mode: "local" | "worktree") => void;
   readonly onChooseSandbox: (tab: "new" | "connections") => void;
 }) {
   const gt = useGT();
-  const sandbox = useNewTaskSandbox({ skipInsideSandbox: true });
+  const { sandbox } = props;
   const offersSandbox = sandbox.available && !sandbox.draftInSandbox;
   const actions: MenuAction[] = [
-    {
-      id: "local",
-      title: gt`Current checkout`,
-      image: "folder",
-      state: props.workspaceMode === "local" ? "on" : "off",
-    },
+    ...(props.forceWorktree
+      ? []
+      : [
+          {
+            id: "local",
+            title: gt`Current checkout`,
+            image: "folder",
+            state: props.workspaceMode === "local" ? ("on" as const) : ("off" as const),
+          },
+        ]),
     ...(props.canUseWorktree
       ? [
           {
