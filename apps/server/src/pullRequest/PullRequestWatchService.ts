@@ -170,17 +170,15 @@ const make = Effect.gen(function* () {
     let checksPendingAtStart: boolean | undefined;
     let checksStateAtStart: PullRequestChecksState | undefined;
     if (watching && !wasWatching) {
+      const reference = {
+        projectId: thread.projectId,
+        host: target.host,
+        repository: target.repository,
+        number: target.number,
+        allowStale: false,
+      };
       const read = yield* pullRequests
-        .summary(
-          {
-            projectId: thread.projectId,
-            host: target.host,
-            repository: target.repository,
-            number: target.number,
-            allowStale: false,
-          },
-          { recoverTransientFailure: false, bypassCache: true },
-        )
+        .summary(reference, { recoverTransientFailure: false, bypassCache: true })
         .pipe(
           Effect.catchTags({
             // Host and transport errors can recover while the watch is active.
@@ -191,6 +189,17 @@ const make = Effect.gen(function* () {
       if (read?.state === "merged" || read?.state === "closed") return alreadyEnded(read.state);
       checksPendingAtStart = read === undefined ? undefined : read.checksState === "pending";
       checksStateAtStart = read?.checksState ?? undefined;
+      if (read?.checksState === "passing") {
+        // A host's summary can lag a run restarted on the same head, which the checks already
+        // list. A failed read leaves the summary's answer.
+        const current = yield* pullRequests
+          .checks(reference, { bypassCache: true })
+          .pipe(Effect.catchTags({ PullRequestOperationError: () => Effect.succeed(null) }));
+        if (current?.checks.some((check) => check.status === "pending") === true) {
+          checksPendingAtStart = true;
+          checksStateAtStart = "pending";
+        }
+      }
     }
     if (watching && (stoppedBy.get(callKey) ?? 0) > call) {
       const current = yield* requireThread(thread.id);

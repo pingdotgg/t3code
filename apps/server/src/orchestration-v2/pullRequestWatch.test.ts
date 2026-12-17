@@ -548,6 +548,35 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(green.next, botDone, noRemarks).changes, []);
   });
 
+  // regression: #56993 a queued run is listed by its workflow until its jobs replace it
+  it("wakes when a run queued at the start finishes a required check that had passed", () => {
+    const required = (status: PullRequestCheck["status"], id: number) => ({
+      ...check("test", status),
+      url: `${run(id)}/job/1`,
+      required: true,
+    });
+    const queued = detail({
+      checks: [required("success", 201), { ...check("CI", "pending"), url: run(202) }],
+    });
+    const running = detail({ checks: [required("pending", 202)] });
+    const green = detail({ checks: [required("success", 202)] });
+    for (const start of [
+      // Watching again while CI runs owes the pass the last watch told once more.
+      watch({ headSha: "aaaaaaaaaa", passed: true, passedChecks: ["test"], owedChecks: ["test"] }),
+      watch({ awaitingBaseline: "all", checksPending: true }),
+    ]) {
+      const first = evaluatePullRequestWatch(start, queued, noRemarks);
+      assert.deepEqual(first.changes, []);
+      const second = evaluatePullRequestWatch(first.next, running, noRemarks);
+      assert.deepEqual(second.changes, []);
+      const third = evaluatePullRequestWatch(second.next, green, noRemarks);
+      assert.deepEqual(third.changes, [{ kind: "checks-passed", count: 1, required: false }]);
+      assert.deepEqual(evaluatePullRequestWatch(third.next, green, noRemarks).changes, []);
+      // The run can also finish before the first read.
+      assert.lengthOf(evaluatePullRequestWatch(start, green, noRemarks).changes, 1);
+    }
+  });
+
   // regression: #30530 a failure told while other checks ran left the agent waiting for them forever
   it.each([true])(
     "wakes once when the other checks finish after one failed (required: %s)",

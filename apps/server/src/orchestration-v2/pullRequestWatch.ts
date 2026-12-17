@@ -154,13 +154,10 @@ export function evaluatePullRequestWatch(
     // Checks can start and finish between sweeps; a new name in the gate is news.
     const gateGrew = gateNames.some((name) => !told.includes(name));
     // Other checks still pending when required ones passed are owed one wake when all settle.
-    // Only those are owed, so later advisory churn never wakes. One turned required is gate news.
-    const owed =
-      !gateFailed && told.length > 0
-        ? checks
-            .filter((check) => check.required !== true && owedChecks.includes(check.name))
-            .map((check) => check.name)
-        : [];
+    // Only those are owed, so later advisory churn never wakes. One no longer listed stays owed:
+    // a queued run is listed by its workflow's name until its jobs replace it, and one of those
+    // can be a required check running again.
+    const owed = !gateFailed && told.length > 0 ? owedChecks : [];
     const settled =
       failed.length === 0 &&
       awaitingApproval.length === 0 &&

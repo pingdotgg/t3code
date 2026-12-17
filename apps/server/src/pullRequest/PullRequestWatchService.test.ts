@@ -8,6 +8,7 @@ import {
   type OrchestrationProjectShell,
   type OrchestrationV2AppThread,
   type OrchestrationV2ServerCommand as OrchestrationCommand,
+  type PullRequestCheck,
   type PullRequestSummary,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
@@ -129,6 +130,7 @@ interface HarnessOptions {
   readonly readFailure?: PullRequestProviderError;
   readonly readState?: PullRequestSummary["state"];
   readonly readChecksState?: PullRequestSummary["checksState"];
+  readonly readChecks?: ReadonlyArray<PullRequestCheck>;
   readonly snoozedUntil?: string;
 }
 
@@ -196,6 +198,10 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
                   ? {}
                   : { checksState: options.readChecksState }),
               }),
+        ...(options.readChecks !== undefined && {
+          getChangeRequestChecks: () =>
+            Effect.succeed({ state: "open" as const, checks: options.readChecks ?? [] }),
+        }),
       }),
     ],
   });
@@ -272,6 +278,42 @@ describe("PullRequestWatchService", () => {
           url: "https://github.com/t3tools/t3code/pull/9",
         });
         expect(result).toMatchObject({ wasWatching: false, checksState: "passing" });
+      }),
+    ),
+  );
+
+  // regression: #56993 a run restarted on a head that already passed was never reported
+  it.effect("waits for a run the checks list as running while the summary still passes", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const told = {
+          startedAt: "2026-08-19T00:00:00.000Z",
+          headSha: "aaaaaaaaaa",
+          failedChecks: [],
+          passed: true,
+          passedChecks: ["test"],
+          remarksThrough: "2026-08-19T00:00:00.000Z",
+          remarkIds: [],
+          conflicting: false,
+          wakes: 0,
+        };
+        const harness = yield* makeHarness({
+          thread: makeThread([makeLink(9, { endedWatch: told })]),
+          readChecksState: "passing",
+          readChecks: [
+            { name: "test", status: "success", description: null, url: null, required: true },
+            { name: "CI", status: "pending", description: null, url: null },
+          ],
+        });
+        const result = yield* harness.setWatching(true, { number: 9 });
+        expect(result).toMatchObject({ wasWatching: false, checksState: "pending" });
+        const watch = (yield* harness.getThread())?.pullRequests?.[0]?.watch;
+        expect(watch).toMatchObject({
+          headSha: "aaaaaaaaaa",
+          passedChecks: ["test"],
+          owedChecks: ["test"],
+          checksPending: true,
+        });
       }),
     ),
   );
