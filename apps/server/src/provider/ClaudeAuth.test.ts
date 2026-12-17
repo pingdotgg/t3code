@@ -11,7 +11,7 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { claudeSignInUrl, makeClaudeAuth } from "./ClaudeAuth.ts";
+import { claudeSignInUrl, claudeSignInUsesLoopbackCallback, makeClaudeAuth } from "./ClaudeAuth.ts";
 
 const testLayer = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
 const owner = "session-1";
@@ -185,5 +185,20 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude Code si
     ]) {
       assert.isUndefined(claudeSignInUrl(url));
     }
+  });
+
+  it("detects whether a Claude sign-in URL uses a loopback callback or a code page", () => {
+    assert.isTrue(claudeSignInUsesLoopbackCallback(OPENED_URL));
+    assert.isTrue(
+      claudeSignInUsesLoopbackCallback(
+        "https://claude.ai/oauth/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A54321%2Fcb",
+      ),
+    );
+    assert.isFalse(
+      claudeSignInUsesLoopbackCallback(
+        "https://claude.ai/oauth/authorize?redirect_uri=https%3A%2F%2Fconsole.anthropic.com%2Foauth%2Fcode%2Fcallback",
+      ),
+    );
+    assert.isFalse(claudeSignInUsesLoopbackCallback(PRINTED_URL));
   });
 });

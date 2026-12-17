@@ -68,6 +68,16 @@ export function claudeSignInUrl(value: string): string | undefined {
     : undefined;
 }
 
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+
+/** True when the sign-in URL redirects back to a local listener instead of showing a code to paste. */
+export function claudeSignInUsesLoopbackCallback(value: string): boolean {
+  const redirect = URL.parse(value)?.searchParams.get("redirect_uri");
+  if (!redirect) return false;
+  const parsed = URL.parse(redirect);
+  return parsed?.protocol === "http:" && LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase());
+}
+
 function quoteShellArgument(value: string): string {
   return `'${value.replaceAll("'", `'"'"'`)}'`;
 }
@@ -254,6 +264,7 @@ export const makeClaudeAuth = Effect.fn("ClaudeAuth.make")(function* (options: {
       Deferred.await(useOpenedUrl ? openedUrl : printedUrl),
       stoppedEarly,
     );
+    const acceptsCodeCallback = !useOpenedUrl || !claudeSignInUsesLoopbackCallback(url);
     let submitted = false;
     yield* context.setInteraction(
       {
@@ -261,14 +272,13 @@ export const makeClaudeAuth = Effect.fn("ClaudeAuth.make")(function* (options: {
         id: context.flowId,
         url,
         requiresConsent: false,
-        // The localhost link needs no code. claude.ai's code page shows one to paste back.
-        acceptsCallback: !useOpenedUrl,
+        // A localhost redirect completes automatically; claude.ai's code page shows a code to paste back.
+        acceptsCallback: acceptsCodeCallback,
         callbackKind: "code",
       },
       undefined,
-      useOpenedUrl
-        ? undefined
-        : // Untraced, and never logged: the argument is the one-time code.
+      acceptsCodeCallback
+        ? // Untraced, and never logged: the argument is the one-time code.
           Effect.fnUntraced(function* (pasted: string) {
             const code = pasted.trim();
             if (submitted) {
@@ -286,7 +296,8 @@ export const makeClaudeAuth = Effect.fn("ClaudeAuth.make")(function* (options: {
             submitted = true;
             yield* Queue.offer(stdin, `${code}\n`);
             yield* context.verifying;
-          }),
+          })
+        : undefined,
     );
 
     const exitCode = yield* Fiber.join(exited);
