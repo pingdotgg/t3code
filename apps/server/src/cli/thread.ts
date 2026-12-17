@@ -1,8 +1,11 @@
+import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
+
 import {
   ModelSelection,
   NonNegativeInt,
   OrchestratorMcpFailure,
   OrchestratorMcpThreadListResult,
+  OrchestratorMcpThreadPullRequest,
   OrchestratorMcpThreadReadResult,
   OrchestratorMcpThreadSendResult,
   OrchestratorMcpThreadWaitResult,
@@ -30,6 +33,7 @@ import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
 import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
+import * as Struct from "effect/Struct";
 import { Argument, Command, Flag, GlobalFlag } from "effect/cli";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
@@ -324,6 +328,41 @@ const readMessageArgument = Effect.fn("cli.thread.readMessage")(function* (argum
   return text;
 });
 
+const ThreadPullRequestPage = Schema.Struct({
+  pullRequests: Schema.Array(
+    OrchestratorMcpThreadPullRequest.mapFields(Struct.omit(["watchStartedAt"])),
+  ),
+  nextCursor: Schema.NullOr(Schema.String),
+});
+
+/** Thread results preview at most 5 open pull requests; --json prints every linked one. */
+const withAllPullRequests = Effect.fn("cli.thread.withAllPullRequests")(function* <
+  T extends Pick<OrchestratorMcpThreadListItem, "threadId" | "pullRequests" | "pullRequestCount">,
+>(tools: ThreadTools, thread: T) {
+  const preview = thread.pullRequests ?? [];
+  if ((thread.pullRequestCount ?? 0) <= preview.length) return thread;
+  const linked: Array<(typeof ThreadPullRequestPage.Type)["pullRequests"][number]> = [];
+  let cursor: string | null = null;
+  do {
+    const page: typeof ThreadPullRequestPage.Type = yield* tools.call(
+      "list_thread_pull_requests",
+      { threadId: thread.threadId, ...(cursor === null ? {} : { cursor }) },
+      ThreadPullRequestPage,
+    );
+    linked.push(...page.pullRequests);
+    cursor = page.nextCursor;
+  } while (cursor !== null);
+  const keyOf = (pr: { host: string; repository: string; number: number }) =>
+    `${pr.host}/${pr.repository}#${pr.number}`;
+  const previewByKey = new Map(preview.map((pr) => [keyOf(pr), pr]));
+  return {
+    ...thread,
+    pullRequests: linked.map(
+      (pr) => previewByKey.get(keyOf(pr)) ?? { ...pr, watchStartedAt: null },
+    ),
+  };
+});
+
 const listAllProjects = Effect.fn("cli.thread.listAllProjects")(function* (tools: ThreadTools) {
   const projects: Array<(typeof ProjectListResult.Type)["projects"][number]> = [];
   let cursor: number | null = 0;
@@ -368,6 +407,9 @@ const listGitCheckouts = Effect.fn("cli.thread.listGitCheckouts")(function* (dir
   });
 });
 
+const PROJECT_ID_PATTERN =
+  /^(?:[a-z][a-z0-9-]*:)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /**
  * A project id, or a path inside a project's folder (deepest project wins).
  * A path inside a git worktree resolves as the same path in the repository's
@@ -397,6 +439,10 @@ export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
       Effect.orElseSucceed(() => value),
     );
   const resolvedTarget = yield* resolveExisting(requestedPath);
+  // An unknown id would otherwise resolve as a not-yet-created path under the cwd's project.
+  if (resolvedTarget === undefined && PROJECT_ID_PATTERN.test(identifier)) {
+    return yield* new ThreadProjectNotFoundError({ identifier });
+  }
   const target = resolvedTarget ?? requestedPath;
   const roots = yield* Effect.forEach(projects, (project) =>
     Effect.map(resolveExisting(project.workspaceRoot), (resolved) => ({
@@ -850,8 +896,6 @@ const finishRun = Effect.fn("cli.thread.finishRun")(function* (
   }
 });
 
-const titleGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-
 const titleFromMessage = (message: string) => {
   const firstLine =
     message
@@ -862,7 +906,7 @@ const titleFromMessage = (message: string) => {
   const kept: string[] = [];
   let length = 0;
   let next = "";
-  for (const { segment } of titleGraphemes.segment(firstLine)) {
+  for (const { segment } of graphemeSegmenter().segment(firstLine)) {
     if (length + segment.length > TITLE_MAX_CHARS - 1) {
       next = segment;
       break;
@@ -1025,7 +1069,9 @@ const threadListCommand = Command.make("list", {
           cursor = page.nextCursor;
         }
         if (flags.json) {
-          return yield* printJson(threads);
+          return yield* printJson(
+            yield* Effect.forEach(threads, (thread) => withAllPullRequests(tools, thread)),
+          );
         }
         for (const thread of threads) {
           const status = thread.waitingForInput === true ? "needs input" : thread.status;
@@ -1304,7 +1350,11 @@ const threadShowCommand = Command.make("show", {
           );
           const error = yield* latestRunError(tools, thread);
           if (flags.json) {
-            return yield* printJson({ thread, messages, error });
+            return yield* printJson({
+              thread: yield* withAllPullRequests(tools, thread),
+              messages,
+              error,
+            });
           }
           yield* Console.log(thread.title);
           yield* Console.log(
