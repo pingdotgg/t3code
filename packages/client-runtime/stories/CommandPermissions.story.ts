@@ -14,9 +14,25 @@ import {
   WS_METHODS,
   type PeerLinkSummary,
 } from "@t3tools/contracts";
-import { describe, it } from "@effect/vitest";
+import { describe, expect, it } from "@effect/vitest";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as EnvironmentSupervisor from "../src/connection/supervisor.ts";
 
+import {
+  BearerConnectionCredential,
+  BearerConnectionProfile,
+  BearerConnectionRegistration,
+} from "../src/connection/catalog.ts";
+import { BearerConnectionTarget } from "../src/connection/model.ts";
+import * as EnvironmentSessions from "../src/state/environmentSessions.ts";
 import * as Story from "../testkit/story/Story.ts";
 
 const { Commands } = Story;
@@ -276,6 +292,150 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
           cwd: "/repo",
           action: "commit",
         }),
+      );
+    },
+  );
+
+  it.effect(
+    "single-flights concurrent EnvironmentSessions.authorize calls and invalidates cache on credential rotation",
+    () => {
+      const target = Commands.host("target-auth-service", { label: "Auth Service Host" });
+
+      const registration = (
+        host: {
+          readonly environmentId: EnvironmentId;
+          readonly httpBaseUrl: string;
+          readonly wsBaseUrl: string;
+          readonly descriptor: { readonly label: string };
+        },
+        token: string,
+      ) => {
+        const connectionId = `bearer:${host.environmentId}`;
+        return new BearerConnectionRegistration({
+          target: new BearerConnectionTarget({
+            environmentId: host.environmentId,
+            label: host.descriptor.label,
+            connectionId,
+          }),
+          profile: new BearerConnectionProfile({
+            connectionId,
+            environmentId: host.environmentId,
+            label: host.descriptor.label,
+            httpBaseUrl: host.httpBaseUrl,
+            wsBaseUrl: host.wsBaseUrl,
+          }),
+          credential: new BearerConnectionCredential({ token }),
+        });
+      };
+
+      return Story.make({
+        name: "permissions-sessions-single-flight-and-rotation",
+        hosts: [target],
+      })(
+        Story.do("register platform bearer v1 and wait until connected", (state) =>
+          Effect.gen(function* () {
+            yield* state.platform.setPlatformRegistrations([
+              registration(state.host(target), "token-v1"),
+            ]);
+            yield* state.awaitState(target.environmentId, (s) => s.phase === "connected");
+          }),
+        ),
+        Story.do(
+          "coalesce concurrent authorize requests and invalidate cached grants on token replacement",
+          (state) =>
+            Effect.gen(function* () {
+              const host = state.host(target);
+              const sessions = Context.get(
+                state.runtimeContext(),
+                EnvironmentSessions.EnvironmentSessions,
+              );
+              const started = yield* Deferred.make<void>();
+              const release = yield* Deferred.make<void>();
+              let sessionFetches = 0;
+
+              host.setHttpHandler("/api/auth/session", ({ headers }) =>
+                Effect.gen(function* () {
+                  sessionFetches += 1;
+                  const auth = headers.get("authorization");
+                  if (sessionFetches === 1) {
+                    yield* Deferred.succeed(started, undefined);
+                    yield* Deferred.await(release);
+                  }
+                  const scopes = auth === "Bearer token-v2" ? [AuthOrchestrationOperateScope] : [];
+                  return Response.json({
+                    authenticated: true,
+                    auth: host.serverConfig.auth,
+                    sessionMethod: "bearer-access-token",
+                    role: "owner",
+                    scopes,
+                  });
+                }),
+              );
+
+              // Three concurrent authorize calls must coalesce into one /api/auth/session request.
+              const pending = yield* Effect.all(
+                [
+                  Effect.exit(
+                    sessions.authorize(target.environmentId, WS_METHODS.scheduledTasksDelete),
+                  ),
+                  Effect.exit(
+                    sessions.authorize(target.environmentId, WS_METHODS.scheduledTasksDelete),
+                  ),
+                  Effect.exit(
+                    sessions.authorize(target.environmentId, WS_METHODS.scheduledTasksDelete),
+                  ),
+                ],
+                { concurrency: "unbounded" },
+              ).pipe(Effect.forkChild);
+              yield* Deferred.await(started);
+              yield* Deferred.succeed(release, undefined);
+              const results = yield* Fiber.join(pending);
+              expect(results.every(Exit.isFailure)).toBe(true);
+              expect(sessionFetches).toBe(1);
+
+              // Replacing the bearer credential on the same connected session must bust the 30s cache.
+              const sessionBefore = Option.flatten(
+                yield* sessions
+                  .transportSession(target.environmentId)
+                  .pipe(Stream.filter(Option.isSome), Stream.runHead),
+              );
+              yield* state.platform.setPlatformRegistrations([registration(host, "token-v2")]);
+              yield* sessions.preparedConnection(target.environmentId).pipe(
+                Stream.filter((prepared) =>
+                  Option.exists(
+                    prepared,
+                    (conn) =>
+                      conn.httpAuthorization?._tag === "Bearer" &&
+                      conn.httpAuthorization.token === "token-v2",
+                  ),
+                ),
+                Stream.runHead,
+              );
+              yield* sessions.authorize(target.environmentId, WS_METHODS.scheduledTasksDelete);
+              expect(sessionFetches).toBe(2);
+              const supervisorSessionAfter = yield* state
+                .registry()
+                .run(
+                  target.environmentId,
+                  EnvironmentSupervisor.EnvironmentSupervisor.pipe(
+                    Effect.flatMap((supervisor) => SubscriptionRef.get(supervisor.session)),
+                  ),
+                );
+              const sessionAfter = Option.flatten(
+                yield* sessions
+                  .transportSession(target.environmentId)
+                  .pipe(Stream.filter(Option.isSome), Stream.runHead),
+              );
+              const generationAfter = yield* Stream.runHead(
+                sessions.sessionGeneration(target.environmentId),
+              );
+              expect(Option.getOrNull(supervisorSessionAfter)).toBe(
+                Option.getOrNull(sessionBefore),
+              );
+              expect(Option.getOrNull(sessionAfter)).toBe(Option.getOrNull(sessionBefore));
+              expect(Option.getOrNull(generationAfter)).toBe(1);
+            }),
+        ),
       );
     },
   );
