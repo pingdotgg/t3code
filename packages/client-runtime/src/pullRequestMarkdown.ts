@@ -270,13 +270,16 @@ function detailsAt(lines: ReadonlyArray<string>, start: number) {
         fence = undefined;
       } else {
         const marker =
-          FENCE_PATTERN.exec(line) ??
-          (fence.itemIndent > 0 && indentColumns(line) <= fence.itemIndent + 3
-            ? FENCE_PATTERN.exec(line.trimStart())
-            : null);
+          fence.itemIndent === 0
+            ? INDENTED_CODE_PATTERN.test(line)
+              ? null
+              : FENCE_PATTERN.exec(line)
+            : indentColumns(line) <= fence.itemIndent + 3
+              ? FENCE_PATTERN.exec(line.trimStart())
+              : null;
         if (
           marker !== null &&
-          !LIST_ITEM_PATTERN.test(line) &&
+          !LIST_ITEM_PATTERN.test(line.trimStart()) &&
           marker[1]?.[0] === fence.marker[0] &&
           marker[1]!.length >= fence.marker.length &&
           !marker[2]!.trim()
@@ -301,7 +304,7 @@ function detailsAt(lines: ReadonlyArray<string>, start: number) {
       pre = !HTML_PRE_END_PATTERN.test(line);
       continue;
     }
-    const marker = FENCE_PATTERN.exec(line);
+    const marker = INDENTED_CODE_PATTERN.test(line) ? null : FENCE_PATTERN.exec(line);
     if (marker !== null && !(marker[1]![0] === "`" && marker[2]!.includes("`"))) {
       fence = {
         marker: marker[1]!,

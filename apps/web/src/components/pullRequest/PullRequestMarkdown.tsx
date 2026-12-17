@@ -120,7 +120,7 @@ function PullRequestBodySegmentView({
   const repository = context?.repository ?? undefined;
   if (segment.kind === "details") {
     return (
-      <MarkdownDetails open={segment.open}>
+      <MarkdownDetails key={JSON.stringify(segment)} open={segment.open}>
         {segment.summary === undefined ? null : (
           <summary>
             {context?.extensions.githubEmoji

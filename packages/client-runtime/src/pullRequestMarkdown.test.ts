@@ -152,6 +152,8 @@ describe("pull request body segmentation", () => {
   it.each([
     ["HTML comment", ["<!--", "</details>", "https://example.com/example.mp4", "-->"]],
     ["list fence", ["- ```html", "  </details>", "  https://example.com/example.mp4", "  ```"]],
+    ["tab-indented fence", ["```html", "\t```", "</details>", "```"]],
+    ["indented fence example", ["\t```", "ordinary text"]],
   ] as const)("ignores closing tags inside %s while finding the end of details", (_, example) => {
     const body = [
       "<details>",

@@ -1,6 +1,7 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { type AssetResource, EnvironmentId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import { PullRequestMarkdown, PullRequestMarkdownContext } from "./PullRequestMarkdown";
@@ -84,4 +85,23 @@ it("decodes a media link label's character references as the host does", async (
     text: "[Fix &amp; demo](https://example.com/shot.png)",
   });
   await expect.element(screen.getByRole("img", { name: "Fix & demo" })).toBeInTheDocument();
+});
+
+it("does not transfer an open disclosure to another section after the body changes", async () => {
+  const section = (summary: string, url: string) =>
+    ["<details>", "<summary>" + summary + "</summary>", "", url, "", "</details>"].join("\n");
+  const first = section("First", "https://example.com/first.mp4");
+  const second = section("Second", "https://example.com/second.mp4");
+  const body = (text: string) => (
+    <PullRequestMarkdown text={text} cwd="/repo" environmentId={EnvironmentId.make("local")} />
+  );
+  await using screen = await render(body(first + "\n\n" + second));
+  await userEvent.click(screen.getByRole("button", { name: "First" }));
+  await expect
+    .element(screen.getByRole("button", { name: "First" }))
+    .toHaveAttribute("aria-expanded", "true");
+  await screen.rerender(body(second));
+  await expect
+    .element(screen.getByRole("button", { name: "Second" }))
+    .toHaveAttribute("aria-expanded", "false");
 });

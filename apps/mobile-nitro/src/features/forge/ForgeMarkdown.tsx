@@ -351,7 +351,7 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
     list.map((segment) => {
       if (segment.kind === "details") {
         return (
-          <ForgeDetails key={segment.id} open={segment.open} summary={segment.summary}>
+          <ForgeDetails key={JSON.stringify(segment)} open={segment.open} summary={segment.summary}>
             {renderSegments(segment.segments)}
           </ForgeDetails>
         );
