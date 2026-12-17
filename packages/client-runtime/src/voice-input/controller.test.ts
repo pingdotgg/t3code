@@ -251,6 +251,8 @@ describe("resolveTranscriptCommit", () => {
     ["Cyrillic after the caret", "мир", 0, "Привет", "auto", "Привет мир"],
     ["Greek after the caret", "σου", 0, "Γεια", "auto", "Γεια σου"],
     ["Hebrew after the caret", "עולם", 0, "שלום", "auto", "שלום עולם"],
+    ["Hebrew after a maqaf", "רב־", 3, "לשוני", "auto", "רב־לשוני"],
+    ["Hebrew ending in a maqaf", "לשוני", 0, "רב־", "auto", "רב־לשוני"],
     ["Korean after the caret", "검토해 주세요", 0, "코드를", "auto", "코드를 검토해 주세요"],
     ["a non-ASCII word after the caret", "Änderungen", 0, "Weitere", "de_DE", "Weitere Änderungen"],
     ["Bangla after the caret", "কোডটা", 0, "আগে", "auto", "আগে কোডটা"],
