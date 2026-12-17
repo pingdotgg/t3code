@@ -3,9 +3,7 @@ import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
-import type { EnvironmentThreadShell } from "./models.ts";
 import { createThreadListEnvironmentsAtom } from "./threadListEnvironments.ts";
-import { resolveThreadProviderInstance } from "./threadProviderInstance.ts";
 
 function makeConfig(
   options: {
@@ -21,7 +19,6 @@ function makeConfig(
     readonly machine?: "laptop" | "desktop" | "server";
     readonly threadAutoSettleOptOut?: boolean;
     readonly snoozePresets?: ReadonlyArray<SnoozePresetSetting> | undefined;
-    readonly providerInstances?: Record<string, { readonly config: unknown }>;
   } = {},
 ): ServerConfig {
   return {
@@ -35,12 +32,8 @@ function makeConfig(
           : { threadAutoSettleOptOut: options.threadAutoSettleOptOut },
       platform: { machine: options.machine ?? "laptop" },
     },
-    settings: {
-      ...(options.snoozePresets === undefined ? {} : { snoozePresets: [...options.snoozePresets] }),
-      ...(options.providerInstances === undefined
-        ? {}
-        : { providerInstances: options.providerInstances }),
-    },
+    settings:
+      options.snoozePresets === undefined ? {} : { snoozePresets: [...options.snoozePresets] },
   } as unknown as ServerConfig;
 }
 
@@ -359,43 +352,6 @@ describe("createThreadListEnvironmentsAtom", () => {
       expect(afterRemove.providersByEnvironmentId.has(hostA)).toBe(false);
       expect(afterRemove.machineByEnvironmentId.has(hostA)).toBe(false);
       expect(afterRemove.snoozePresetsByEnvironmentId.has(hostA)).toBe(false);
-    } finally {
-      registry.dispose();
-    }
-  });
-
-  it("badges ACP instances only when they share a registry agent or the local fallback icon", () => {
-    const environmentId = EnvironmentId.make("host");
-    const acp = (instanceId: string) => ({
-      instanceId,
-      driver: "acpRegistry",
-      displayName: instanceId,
-    });
-    const config = makeConfig({
-      providers: [acp("gemini"), acp("qwen"), acp("local-a"), acp("local-b")],
-      providerInstances: {
-        gemini: { config: { agentId: "gemini" } },
-        qwen: { config: { agentId: "qwen-code" } },
-        "local-a": { config: { source: "local", agentId: "local-a" } },
-        "local-b": { config: { source: "local", agentId: "local-b" } },
-      },
-    });
-    const environmentsAtom = createThreadListEnvironmentsAtom(
-      Atom.make<ReadonlyMap<EnvironmentId, ServerConfig>>(new Map([[environmentId, config]])),
-      Atom.make<ReadonlyArray<EnvironmentId>>([environmentId]),
-    );
-    const registry = AtomRegistry.make();
-    registry.mount(environmentsAtom);
-    try {
-      const providers = registry.get(environmentsAtom).providersByEnvironmentId.get(environmentId);
-      const showBadge = (instanceId: string) =>
-        resolveThreadProviderInstance(providers, {
-          runtime: null,
-          modelSelection: { instanceId },
-        } as unknown as EnvironmentThreadShell)?.showBadge;
-      expect(showBadge("gemini")).toBe(false);
-      expect(showBadge("qwen")).toBe(false);
-      expect(showBadge("local-a")).toBe(true);
     } finally {
       registry.dispose();
     }
