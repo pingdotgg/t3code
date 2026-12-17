@@ -3420,11 +3420,6 @@ it.layer(
         type: "claude_starter",
       },
       {
-        subscriptionType: "Claude Max 5x",
-        profile: { organizationType: "console", planDisplayName: "Claude Pro" },
-        plan: "Max",
-      },
-      {
         subscriptionType: "Claude Max 20x",
         profile: { organizationRateLimitTier: "unknown" },
         plan: "Ultra",

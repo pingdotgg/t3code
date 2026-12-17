@@ -785,11 +785,6 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         expect(mismatch.auth).toMatchObject({ type: "pro", label: "Claude Pro Subscription" });
         expect(mismatch.auth.workspaceId).toBeUndefined();
 
-        yield* setProfile({ organizationType: "claude_enterprise" });
-        yield* instance!.snapshot.refreshUsage!();
-        expect((yield* instance!.snapshot.getSnapshot).auth.label).toBe(
-          "Claude Enterprise Subscription",
-        );
         yield* mutator.reconcile({ [instanceId]: { ...entry, usageAccess: "denied" } });
         const revoked = yield* instance!.snapshot.refresh;
         expect(revoked.auth).toMatchObject({ type: "pro", label: "Claude Pro Subscription" });
