@@ -177,9 +177,12 @@ export const make = Effect.gen(function* () {
           lookup: read,
         });
         const stored = yield* cache.get(request);
-        return (
-          request.matchesRevision(stored.revision) ? stored : yield* Cache.get(refreshes, request)
-        ).payload;
+        const result = request.matchesRevision(stored.revision)
+          ? stored
+          : yield* Cache.get(refreshes, request);
+        // A lookup that began a full TTL before this snapshot may predate an invalidation whose
+        // revision has since expired, so a read that joined it uses its own lookup instead.
+        return result.expiresAt > now ? result.payload : yield* read;
       }).pipe(
         Effect.catchTags({
           KeyValueStoreError: () => read,

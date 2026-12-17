@@ -155,6 +155,32 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PR filesystem ca
     }).pipe(Effect.provide(KeyValueStore.layerMemory)),
   );
 
+  it.effect("does not let a later read join a lookup that predates an expired invalidation", () =>
+    Effect.gen(function* () {
+      const cache = yield* PullRequestReadCache.make;
+      const started = yield* Deferred.make<void>();
+      const sweep = yield* cache
+        .get(
+          "summary",
+          Deferred.succeed(started, undefined).pipe(
+            Effect.andThen(Effect.sleep("65 seconds")),
+            Effect.as("old"),
+          ),
+          ["pr"],
+        )
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(started);
+      yield* cache.invalidate("pr");
+      yield* TestClock.adjust("61 seconds");
+      const later = yield* cache
+        .get("summary", Effect.succeed("new"), ["pr"])
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* TestClock.adjust("4 seconds");
+      yield* Fiber.join(sweep);
+      assert.strictEqual(yield* Fiber.join(later), "new");
+    }).pipe(Effect.provide(KeyValueStore.layerMemory)),
+  );
+
   it.effect("does not serve a stale read that lands while a refresh reloads", () =>
     Effect.gen(function* () {
       const removed = yield* Deferred.make<void>();
