@@ -257,16 +257,13 @@ const attr = (name: string, value: string | undefined) =>
   value === undefined ? "" : ` ${name}="${escape(value)}"`;
 const urlFragment = (href: string) => /#.*/s.exec(href.trim())?.[0] ?? "";
 const extension = (path: string) => path.split(".").at(-1)?.toLowerCase() ?? "";
-const maxTitleLength = 120;
-const titleTextLimit = maxTitleLength + 2;
 const normalizeTitleSpace = (value: string) => value.replace(/\s+/g, " ").trim();
-
 const shortTitle = (value: string) => {
-  const characters = Array.from(normalizeTitleSpace(value).slice(0, titleTextLimit));
+  const characters = Array.from(normalizeTitleSpace(value).slice(0, 122));
   let end = 0;
   for (let length = 0; end < characters.length; end++) {
     length += characters[end]!.length;
-    if (length > maxTitleLength) break;
+    if (length > 120) break;
   }
   return characters.slice(0, graphemeCutIndex(characters, end)).join("") || undefined;
 };
@@ -297,36 +294,32 @@ function navLabelText(node: XmlNode): string {
 
 // Resolve references once per navigation document, including labels after the table of contents.
 function navLinkTitles(root: XmlNode, links: XmlNode[]) {
-  const requested = new Set<string>();
-  for (const link of links) {
-    for (const id of link.attrs["aria-labelledby"]?.split(/\s+/) ?? []) {
-      if (id) requested.add(id);
-    }
-  }
+  const requested = new Set(
+    links.flatMap((link) => link.attrs["aria-labelledby"]?.split(/\s+/) ?? []),
+  );
+  requested.delete("");
   const titles = new Map<string, string>();
   function visit(node: XmlNode) {
     if (omitted.has(tagName(node))) return;
     const id = node.attrs.id;
     if (id && requested.delete(id)) {
-      const title = normalizeTitleSpace(navLabelText(node));
-      if (title) titles.set(id, title);
+      // A referenced element names itself by its own aria-label before its contents.
+      const title =
+        normalizeTitleSpace(node.attrs["aria-label"] ?? "") ||
+        normalizeTitleSpace(navLabelText(node));
+      if (title) titles.set(id, title.slice(0, 122));
     }
     if (requested.size) for (const child of node.children) visit(child);
   }
   if (requested.size) visit(root);
   return (link: XmlNode) => {
-    const refs = link.attrs["aria-labelledby"];
-    if (!refs) return;
-    // Keep the original grapheme and its lookahead until the whole name can be cut.
-    let title = "";
-    for (const id of new Set(refs.split(/\s+/))) {
-      const label = titles.get(id);
-      if (!label) continue;
-      if (title) title += " ";
-      title += label.slice(0, titleTextLimit - title.length);
-      if (title.length >= titleTextLimit) break;
-    }
-    return shortTitle(title);
+    const refs = link.attrs["aria-labelledby"]?.split(/\s+/) ?? [];
+    return shortTitle(
+      [...new Set(refs)]
+        .map((id) => titles.get(id))
+        .filter(Boolean)
+        .join(" "),
+    );
   };
 }
 

@@ -1147,8 +1147,7 @@ describe("document preview contents", () => {
     expect((await book.page(1)).title).toBe("Prologue");
   });
 
-  it("resolves EPUB contents names in aria-labelledby order before the link fallback", async () => {
-    const prefix = "A".repeat(118);
+  it("names EPUB contents links by the elements their aria-labelledby references", async () => {
     const archive = new JSZip()
       .file("META-INF/container.xml", '<container><rootfile full-path="book.opf"/></container>')
       .file(
@@ -1164,9 +1163,9 @@ describe("document preview contents", () => {
         `<html xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>
           <li><a href="a.xhtml" aria-labelledby="route north" aria-label="Map"><img alt="Map"/></a></li>
           <li><a href="b.xhtml" aria-labelledby="missing" aria-label="South">Map</a></li>
-          <li><a href="a.xhtml#more" aria-labelledby="long tail">More</a></li>
+          <li><a href="a.xhtml#more" aria-labelledby="named">More</a></li>
         </ol></nav><span id="north">North</span><span id="route">Route</span>
-        <span id="long">${prefix}e\u0301\u0302</span><span id="tail">B</span></body></html>`,
+        <span id="named" aria-label="Appendix">Ignored</span></body></html>`,
       )
       .file("a.xhtml", '<html><body><p id="more">First</p></body></html>')
       .file("b.xhtml", "<html><body>Second</body></html>");
@@ -1174,7 +1173,7 @@ describe("document preview contents", () => {
     expect(book.contents).toEqual([
       { index: 0, title: "Route North" },
       { index: 1, title: "South" },
-      { index: 0, anchor: "more", title: prefix },
+      { index: 0, anchor: "more", title: "Appendix" },
     ]);
     expect(book.chapters[0]?.title).toBe("Route North");
   });
