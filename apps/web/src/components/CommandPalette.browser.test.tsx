@@ -166,6 +166,76 @@ describe("CommandPalette open intents", () => {
     );
   });
 
+  it("searches everything from New thread in... when no project matches", async () => {
+    setup({
+      projects: [makeProject("server")],
+      threads: [
+        makeThreadFixture({
+          id: ThreadId.make("investigation"),
+          environmentId: EnvironmentId.make("local"),
+          projectId: ProjectId.make("server"),
+          title: "Flaky deploy investigation",
+        }),
+      ],
+    });
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({ open: "new-thread-in" });
+    await expect.element(page.getByRole("option", { name: /server/ })).toBeVisible();
+    await userEvent.fill(page.getByPlaceholder("Search..."), "Flaky deploy");
+
+    await expect.element(page.getByRole("combobox")).toHaveValue("Flaky deploy");
+    await userEvent.keyboard(" inv");
+
+    await expect.element(page.getByRole("combobox")).toHaveValue("Flaky deploy inv");
+    await expect
+      .element(page.getByRole("option", { name: /Flaky deploy investigation/ }))
+      .toBeVisible();
+  });
+
+  it("keeps the caret when New thread in... hands an edit to the full palette", async () => {
+    setup({ projects: [makeProject("server")] });
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({ open: "new-thread-in" });
+    await userEvent.fill(page.getByPlaceholder("Search..."), "server");
+    await expect.element(page.getByRole("option", { name: /server/ })).toBeVisible();
+    await userEvent.keyboard("{Home}>open ");
+
+    await expect.element(page.getByRole("combobox")).toHaveValue(">open server");
+  });
+
+  it("keeps New thread in... jump numbers when the picker hands off to the full palette", async () => {
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    const projects = [makeProject("alpha"), makeProject("bravo"), makeProject("charlie")];
+    setup({ projects });
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({ open: "new-thread-in" });
+    const titleOf = async (shortcut: RegExp) => {
+      const option = page.getByRole("option", { name: shortcut });
+      await expect.element(option).toBeVisible();
+      return projects.find((project) => option.element().textContent?.includes(project.title))
+        ?.title;
+    };
+    const secondTitle = await titleOf(/Ctrl2/);
+    const thirdTitle = await titleOf(/Ctrl3/);
+    // Pinning moves a project first in a fresh list; the open palette keeps its order.
+    entities.projects = projects.map((project) =>
+      project.title === thirdTitle ? { ...project, pinnedAt: "2026-03-02T00:00:00.000Z" } : project,
+    );
+    await userEvent.fill(page.getByPlaceholder("Search..."), ">");
+    await userEvent.clear(page.getByRole("combobox"));
+    await userEvent.keyboard("{Control>}2{/Control}");
+
+    await vi.waitFor(() =>
+      expect(entities.handleNewThread).toHaveBeenCalledWith({
+        environmentId: EnvironmentId.make("local"),
+        projectId: ProjectId.make(secondTitle ?? ""),
+      }),
+    );
+  });
+
   it("lets Shift+Home and Shift+End select text in the search input", async () => {
     setup({ projects: [makeProject("server"), makeProject("lima")] });
     await using _screen = await render(<CommandPalette>{null}</CommandPalette>);

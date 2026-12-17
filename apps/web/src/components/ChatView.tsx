@@ -2026,6 +2026,7 @@ export default function ChatView(props: ChatViewProps) {
     composerAnchorRef: draftHeroComposerAnchorRef,
     captureComposerRect: captureDraftHeroComposerRect,
   } = useDraftHeroLayoutTransition(
+    routeThreadKey,
     isDraftHeroState,
     panelAnimationsActive,
     panelAnimationDurationMs,
