@@ -12,7 +12,9 @@ vi.mock("../platform/native.ts", () => ({
       JSON.stringify({
         version: 1,
         drafts: {
-          "env:idle~queued-edit~run-1": { text: "Unsaved edit" },
+          "env:idle~queued-edit~run-1": {
+            text: "Unsaved edit [notes.txt](t3-context://v1/file/att-1)",
+          },
           "env:typing": { text: "Unsent draft" },
           "env:typing~queued-edit~run-2": { text: "Other unsaved edit" },
         },
@@ -66,7 +68,8 @@ it("keeps the follow-up typed while a failed send was pending", () => {
 it("returns an edit left open at quit to its thread's composer only when that is empty", async () => {
   await waitForComposerDraftsLoaded();
 
-  expect(readComposerDraft("env:idle").text).toBe("Unsaved edit");
+  // The queued message keeps its attachment, so its chip stays behind.
+  expect(readComposerDraft("env:idle").text).toBe("Unsaved edit ");
   expect(readComposerDraft("env:idle~queued-edit~run-1").text).toBe("");
   expect(readComposerDraft("env:typing").text).toBe("Unsent draft");
   expect(readComposerDraft("env:typing~queued-edit~run-2").text).toBe("");

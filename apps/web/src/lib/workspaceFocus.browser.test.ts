@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
+import { fakeTimers } from "../../test/render";
 import { createWorkspaceFocusController } from "./workspaceFocus";
 
 function setup() {
@@ -210,6 +211,29 @@ describe("workspace area focus", () => {
       fixture.controller.move(-1);
       expect(document.activeElement).toBe(expected);
     }
+  });
+
+  it("leaves lost focus to a requested panel that is still loading", async () => {
+    using _timers = fakeTimers();
+    using fixture = setup();
+    const composer = fixture.area("composer", 2);
+    const panel = fixture.area("panel", 3);
+    const surface = document.createElement("div");
+    surface.dataset.rightPanelSurfaceContent = "";
+    panel.element.append(surface);
+    const visited = vi.fn();
+    composer.button.addEventListener("focus", visited);
+
+    panel.button.focus();
+    fixture.controller.request({ area: "panel" });
+    panel.button.remove();
+    vi.advanceTimersByTime(100);
+    expect(visited).not.toHaveBeenCalled();
+
+    const loaded = document.createElement("button");
+    surface.append(loaded);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(document.activeElement).toBe(loaded);
   });
 
   it("waits for a requested area to mount", async () => {
