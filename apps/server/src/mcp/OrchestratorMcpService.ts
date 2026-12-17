@@ -3393,7 +3393,7 @@ const make = Effect.gen(function* () {
       );
       let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
       const childRepositories = Effect.fn("OrchestratorMcpService.childRepositories")(function* () {
-        return yield* threadLaunch
+        const repositories = yield* threadLaunch
           .childWorktreeRepositories({
             projectId: parent.thread.projectId,
             parentWorktreePath: parent.thread.worktreePath,
@@ -3406,6 +3406,12 @@ const make = Effect.gen(function* () {
               ),
             ),
           );
+        if (repositories === undefined) return {};
+        // At the project root these are every repository, picked because the agent cannot name
+        // them; a parent's task folder holds ones someone chose.
+        return parent.thread.worktreePath === null
+          ? { repositories, discoveredOptional: true }
+          : { repositories };
       });
       if (
         input.isolation === "worktree" &&

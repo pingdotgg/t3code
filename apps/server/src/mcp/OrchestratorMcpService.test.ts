@@ -2735,8 +2735,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                 ThreadLaunchService.ThreadLaunchService.of({
                   ...real,
                   isNonGitProject: () => Effect.succeed(true),
-                  childWorktreeRepositories: () =>
-                    Effect.succeed({ repositories: [{ path: `${workspaceRoot}/a` }] }),
+                  childWorktreeRepositories: () => Effect.succeed([{ path: `${workspaceRoot}/a` }]),
                 }),
               wrapGit: (real) =>
                 GitVcsDriver.GitVcsDriver.of({
@@ -2843,7 +2842,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                   ThreadLaunchService.ThreadLaunchService.of({
                     ...real,
                     isNonGitProject: () => Effect.succeed(false),
-                    childWorktreeRepositories: () => Effect.succeed({}),
+                    childWorktreeRepositories: () => Effect.undefined,
                   }),
               }),
             ),
@@ -2872,6 +2871,9 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           ]) {
             yield* git.execute({ operation: "delegate-nested-test", cwd: workspaceRoot, args });
           }
+          const nested = Array.from({ length: 9 }, (_, index) => ({
+            path: `${workspaceRoot}/nested${index + 1}`,
+          }));
           const commands: Array<OrchestrationV2ServerCommand> = [];
           const task = makeSubagent({
             id: taskId,
@@ -2897,7 +2899,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
               .workspaceStrategy;
             assert.deepInclude(
               workspaceStrategy,
-              { uncapped: true },
+              { repositories: nested, discoveredOptional: true },
               `the child launched without the project's nested repositories: ${JSON.stringify(workspaceStrategy)}`,
             );
           }).pipe(
@@ -2949,7 +2951,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                     ...real,
                     isNonGitProject: () => Effect.succeed(false),
                     // What the project's task-folder plan offers for its 9 tracked repositories.
-                    childWorktreeRepositories: () => Effect.succeed({ uncapped: true }),
+                    childWorktreeRepositories: () => Effect.succeed(nested),
                   }),
               }),
             ),
