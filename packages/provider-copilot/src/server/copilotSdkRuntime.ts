@@ -37,6 +37,7 @@ import {
   type CopilotSdkCommand,
   type CopilotSdkModelCatalog,
   type CopilotSdkSession,
+  type CopilotSdkTodo,
   type CopilotSdkSessionConfig,
 } from "./copilotSdkClient.ts";
 import {
@@ -57,6 +58,7 @@ import {
   copilotSdkInjectedSteerId,
   copilotSdkMcpServers,
   copilotSdkPrompt,
+  copilotDiscardedTodos,
   copilotSdkTodoPlan,
   copilotSessionApproval,
   copilotSlashCommand,
@@ -458,20 +460,36 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     );
   });
 
-  /** The last change wins: one read covers those that queued up behind it. */
-  let latestTodosChange: SessionEvent | undefined;
+  /** One read covers every change that came in before it. */
+  let todosChanged = false;
+  let discardedTodos: ReadonlyArray<CopilotSdkTodo> = [];
   /** Unknown after a resume or rewind: the thread can show an older list, so even none is news. */
   let shownTodos: AcpSchema.SessionUpdate | undefined;
-  const publishTodos = Effect.fnUntraced(function* (source: CopilotSdkSession) {
-    const todos = yield* sdk("plan/readSqlTodos", () => source.todos()).pipe(
+  const readTodos = (source: CopilotSdkSession) =>
+    sdk("plan/readSqlTodos", () => source.todos()).pipe(
       Effect.timeout(TODOS_TIMEOUT),
       Effect.option,
     );
+  const publishTodos = Effect.fnUntraced(function* (source: CopilotSdkSession) {
+    todosChanged = false;
+    const todos = yield* readTodos(source);
     if (session !== source || todos._tag === "None") return;
-    const plan = copilotSdkTodoPlan(todos.value);
+    // Once the model changes a discarded todo, it is working on it again.
+    const plan = copilotSdkTodoPlan(
+      todos.value.filter((todo) => !discardedTodos.some((old) => Equal.equals(old, todo))),
+    );
     if (Equal.equals(plan, shownTodos)) return;
     shownTodos = plan;
     yield* emit(source.sessionId, plan);
+  });
+  const discardTodosOutside = Effect.fnUntraced(function* (
+    source: CopilotSdkSession,
+    history: ReadonlyArray<SessionEvent>,
+  ) {
+    const todos = yield* readTodos(source);
+    if (session !== source) return;
+    discardedTodos = todos._tag === "None" ? [] : copilotDiscardedTodos(todos.value, history);
+    shownTodos = undefined;
   });
 
   const settlePrompt = (result: Effect.Effect<AcpSchema.PromptResponse, AcpErrors.AcpError>) => {
@@ -553,7 +571,12 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       signInNotices.delete(serverName);
     }
     // Between turns the thread would drop the list.
-    if (event === latestTodosChange && prompt !== undefined && prompt === activePrompt) {
+    if (
+      event.type === "session.todos_changed" &&
+      todosChanged &&
+      prompt !== undefined &&
+      prompt === activePrompt
+    ) {
       yield* publishTodos(source);
     }
     if (event.type === "session.model_change" || event.type === "session.auto_tier_switch_failed") {
@@ -729,7 +752,7 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     // Capture steered at arrival so a subsequent turn_start in the same tick cannot clobber it.
     const steered = activePrompt?.steered === true;
     if (event.type === "session.todos_changed" && event.agentId === undefined) {
-      latestTodosChange = event;
+      todosChanged = true;
     }
     // Subagent events carry agentId; only the root agent drives interrupt/steer state.
     if (event.agentId === undefined) {
@@ -1099,6 +1122,7 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       signInNotices.clear();
       unannouncedSignIns = [];
       shownTodos = undefined;
+      discardedTodos = [];
     }
     const off = next.on((event) => observe(next, event));
     unsubscribe = () => {
@@ -1186,7 +1210,9 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     const result = yield* adopt(next);
     const replay = makeCopilotSdkEventTranslator({ replay: true });
     const replayedSummary = makeCopilotAutopilotSummary();
-    for (const event of yield* boundedRpc("session/load", () => next.history())) {
+    const history = yield* boundedRpc("session/load", () => next.history());
+    yield* discardTodosOutside(next, history);
+    for (const event of history) {
       // History leaves out Autopilot's stop, so its turn ends where the next message begins.
       if (
         event.type === "user.message" &&
@@ -1470,7 +1496,8 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       // No later user message means the session already ends at this turn.
       if (boundary !== undefined) {
         yield* sdk("copilot/rollback", () => active.truncate(boundary));
-        shownTodos = undefined;
+        const cut = history.findIndex((event) => event.id === boundary);
+        yield* discardTodosOutside(active, history.slice(0, cut));
       }
     }),
     stopTask: Effect.fnUntraced(function* (taskId) {

@@ -1,6 +1,8 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The sign-in code may not go through a proxy, which `fetch` can be set to use.
+import * as NodeHttp from "node:http";
+
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
-import { FetchHttpClient, HttpClient } from "effect/http";
 
 import { ProviderMcpSignInError } from "@t3tools/contracts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
@@ -47,6 +49,20 @@ function callbackTarget(authorizationUrl: string) {
     ? { redirectUri, state }
     : undefined;
 }
+
+/**
+ * Opens the pasted address as the browser would have. The address carries the sign-in code, so it
+ * skips what `fetch` brings along: the proxy of NODE_USE_ENV_PROXY, redirects and traces.
+ */
+const deliver = (callback: URL) =>
+  Effect.callback<boolean>((resume) => {
+    const request = NodeHttp.get(callback, { agent: new NodeHttp.Agent() }, (response) => {
+      response.resume();
+      resume(Effect.succeed(true));
+    });
+    request.on("error", () => resume(Effect.succeed(false)));
+    return Effect.sync(() => request.destroy());
+  }).pipe(Effect.timeoutOrElse({ duration: "10 seconds", orElse: () => Effect.succeed(false) }));
 
 /**
  * Signs a server of the open session in. Copilot runs the flow, stores the credentials and
@@ -152,16 +168,7 @@ export function makeCopilotMcpSignIn(
       const denied = callback.searchParams.has("error");
       // A browser on this machine has already opened Copilot's callback page.
       if ((yield* status) === "connected" && !denied) return;
-      const delivered = yield* HttpClient.get(callback).pipe(
-        Effect.provide(FetchHttpClient.layer),
-        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
-        // The address carries the sign-in code, which must not reach a trace.
-        Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
-        Effect.provideService(HttpClient.TracerPropagationEnabled, false),
-        Effect.timeout("10 seconds"),
-        Effect.as(true),
-        Effect.orElseSucceed(() => false),
-      );
+      const delivered = yield* deliver(callback);
       if (denied) return yield* fail(`${server} didn't accept the sign-in. Start again.`);
       const connected = Effect.gen(function* () {
         while ((yield* status) !== "connected") yield* Effect.sleep("500 millis");

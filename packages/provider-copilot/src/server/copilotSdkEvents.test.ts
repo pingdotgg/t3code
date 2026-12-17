@@ -18,6 +18,7 @@ import {
   copilotSdkMcpAppDocument,
   copilotSdkMcpServers,
   copilotSdkProposedPlan,
+  copilotDiscardedTodos,
   copilotSdkTodoPlan,
   copilotSessionApproval,
   copilotSkillCommandNames,
@@ -488,11 +489,34 @@ it("keeps Autopilot's summary only when no reply says what it did", () => {
   assert.isTrue(summary(text, work, silent, finish, done()));
   assert.isTrue(summary(text, nudge, work, silent, finish, done()));
   assert.isFalse(summary(text, finish, done()));
+  assert.isFalse(summary(text, event("tool.execution_start", { toolName: "sql" }), finish, done()));
   assert.isFalse(summary(text, nudge, silent, finish, done()));
   assert.isFalse(summary(silent, finish, done(), text));
   assert.isFalse(summary(silent, finish, done(false)));
   assert.isFalse(summary(silent, finish, done(), event("abort")));
   assert.isFalse(summary(silent, { ...done(), agentId: "child" } as SessionEvent));
+});
+
+it("tells the todos of turns that a rewind or fork left out", () => {
+  const at = (seconds: string, type: string) =>
+    ({ ...event(type), timestamp: `2026-01-01T10:00:${seconds}Z` }) as SessionEvent;
+  const todo = (id: string, seconds: string) => ({ id, createdAt: `2026-01-01 10:00:${seconds}` });
+  const todos = [todo("kept", "02"), todo("discarded", "20"), { id: "undated" }];
+  const kept = [
+    at("01.500", "user.message"),
+    at("02.100", "tool.execution_start"),
+    at("02.200", "tool.execution_complete"),
+  ];
+  const discarded = (...history: ReadonlyArray<SessionEvent>) =>
+    copilotDiscardedTodos(todos, history).map(({ id }) => id);
+  assert.deepEqual(discarded(...kept), ["discarded"]);
+  assert.deepEqual(
+    discarded(...kept, at("25.000", "session.resume"), at("30.000", "user.message")),
+    ["discarded"],
+  );
+  // A long call records nothing while it runs.
+  assert.deepEqual(discarded(...kept, at("30.000", "tool.execution_complete")), []);
+  assert.deepEqual(discarded(...kept, at("20.900", "user.message")), []);
 });
 
 it("lists Copilot's todos as tasks", () => {
@@ -504,17 +528,13 @@ it("lists Copilot's todos as tasks", () => {
       {},
     ]),
     {
-      sessionUpdate: "plan_update",
-      plan: {
-        type: "items",
-        planId: "copilot-todos",
-        entries: [
-          { content: "Read", priority: "medium", status: "completed" },
-          { content: "Test (blocked)", priority: "medium", status: "pending" },
-          { content: "c", priority: "medium", status: "in_progress" },
-          { content: "Task", priority: "medium", status: "pending" },
-        ],
-      },
+      sessionUpdate: "plan",
+      entries: [
+        { content: "Read", priority: "medium", status: "completed" },
+        { content: "Test (blocked)", priority: "medium", status: "pending" },
+        { content: "c", priority: "medium", status: "in_progress" },
+        { content: "Task", priority: "medium", status: "pending" },
+      ],
     },
   );
 });

@@ -96,7 +96,7 @@ export function McpSignInAction({
           </span>
           {canDismiss ? (
             <InlineButton
-              aria-label={gt`Turn on ${{ server }} for agents in T3 Code`}
+              aria-label={gt`Turn ${{ server }} back on for agents in T3 Code`}
               onClick={(event) => {
                 event.stopPropagation();
                 setServerOff(false);

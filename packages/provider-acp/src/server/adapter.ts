@@ -4368,6 +4368,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           // The node carries no text, so it changes only when the segment
           // opens and when it completes.
           const emitsNode = completed || !segment.emitted;
+          // Text the agent took back: clients leave out an empty cancelled reply.
+          const closed = kind === "assistant" && segment.text === "" ? "cancelled" : "completed";
           segment.emitted = true;
           segment.dirty = false;
           // Read the text in the same step that clears `dirty`. Chunks keep
@@ -4394,7 +4396,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 parentNodeId: context.input.rootNodeId,
                 rootNodeId: context.input.rootNodeId,
                 kind: kind === "assistant" ? "assistant_message" : "reasoning",
-                status: completed ? "completed" : "running",
+                status: completed ? closed : "running",
                 countsForRun: false,
                 providerThreadId: context.input.providerThread.id,
                 providerTurnId: context.providerTurnId,
@@ -4466,8 +4468,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       nativeItemRef,
                       parentItemId: null,
                       ordinal,
-                      // Text the agent took back: clients leave out an empty cancelled reply.
-                      status: completed ? (text === "" ? "cancelled" : "completed") : "running",
+                      status: completed ? closed : "running",
                       title: null,
                       startedAt: segment.startedAt,
                       completedAt: completed ? now : null,
@@ -14194,7 +14195,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     );
                     if (rewound) {
                       yield* resetConversationCaches;
-                      plansBySessionId.delete(targetSession);
                       yield* Ref.set(snapshotReloadRequired, true);
                       return {
                         providerThread: {

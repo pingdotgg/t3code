@@ -1,3 +1,7 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A loopback listener stands in for Copilot's own.
+import * as NodeHttp from "node:http";
+import type * as NodeNet from "node:net";
+
 import type {
   CopilotClient,
   CopilotSession,
@@ -12,7 +16,6 @@ import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
 import * as Tracer from "effect/Tracer";
 import * as TestClock from "effect/testing/TestClock";
-import { FetchHttpClient } from "effect/http";
 import type * as AcpSchema from "effect-acp/compat";
 import * as AcpErrors from "effect-acp/errors";
 
@@ -754,17 +757,25 @@ it.effect("signs an MCP server in through Copilot's own listener and nowhere els
     const thread = (nativeId: string) =>
       ({ nativeThreadRef: { nativeId } }) as OrchestrationV2ProviderThread;
     const target = { providerThread: thread("session-1"), server: "tracker" };
-    const page = (redirect: string) =>
-      `https://auth.test/authorize?state=s1&redirect_uri=${encodeURIComponent(redirect)}`;
+    const page = (address: string) =>
+      `https://auth.test/authorize?state=s1&redirect_uri=${encodeURIComponent(address)}`;
     const requests: Array<string> = [];
+    const listener = NodeHttp.createServer((request, response) => {
+      requests.push(request.url ?? "");
+      fakes.setMcpServer("connected");
+      response.end();
+    });
+    yield* Effect.acquireRelease(
+      Effect.callback<void>((resume) => {
+        listener.listen(0, "127.0.0.1", () => resume(Effect.void));
+      }),
+      () => Effect.sync(() => listener.close()),
+    );
+    const { port } = listener.address() as NodeNet.AddressInfo;
+    const redirect = `http://127.0.0.1:${port}/`;
     const traced: Array<string> = [];
     const complete = (callbackUrl: string, input = target) =>
       signIn.complete({ ...input, callbackUrl }).pipe(
-        Effect.provideService(FetchHttpClient.Fetch, async (url) => {
-          requests.push(String(url));
-          fakes.setMcpServer("connected");
-          return new Response();
-        }),
         Effect.withTracer(
           Tracer.make({
             span: (options) => {
@@ -775,22 +786,22 @@ it.effect("signs an MCP server in through Copilot's own listener and nowhere els
         ),
         Effect.match({ onSuccess: () => "signed in", onFailure: ({ message }) => message }),
       );
-    const callback = "http://127.0.0.1:4100/?code=c1&state=s1";
+    const callback = `${redirect}?code=c1&state=s1`;
 
     for (const unusable of [
       page("https://elsewhere.test/callback"),
-      `${page("http://127.0.0.1:4100/")}&redirect_uri=${encodeURIComponent("http://127.0.0.1:1/")}`,
+      `${page(redirect)}&redirect_uri=${encodeURIComponent("http://127.0.0.1:1/")}`,
     ]) {
       fakes.setMcpServer("needs-auth", unusable);
       assert.include((yield* Effect.flip(signIn.start(target))).message, "can't finish");
     }
     assert.include(yield* complete(callback), "again");
 
-    fakes.setMcpServer("needs-auth", page("http://127.0.0.1:4100/"));
+    fakes.setMcpServer("needs-auth", page(redirect));
     yield* signIn.start(target);
     for (const other of [
-      "http://127.0.0.1:4101/?code=c1&state=s1",
-      "http://127.0.0.1:4100/?code=c1&state=s2",
+      "http://127.0.0.1:1/?code=c1&state=s1",
+      `${redirect}?code=c1&state=s2`,
       "http://elsewhere.test/?code=c1&state=s1",
     ]) {
       assert.include(yield* complete(other), "isn't from this sign-in");
@@ -816,17 +827,17 @@ it.effect("signs an MCP server in through Copilot's own listener and nowhere els
     });
     assert.strictEqual(first, "signed in");
     assert.include(second, "again");
-    assert.deepEqual(requests, [callback]);
+    assert.deepEqual(requests, ["/?code=c1&state=s1"]);
     assert.deepEqual(
       traced.filter((name) => !name.startsWith("CopilotMcpSignIn.")),
       [],
     );
     assert.deepEqual(yield* signIn.start(target), { authorizationUrl: null });
 
-    fakes.setMcpServer("needs-auth", page("http://127.0.0.1:4100/"));
+    fakes.setMcpServer("needs-auth", page(redirect));
     yield* signIn.start(target);
     fakes.setMcpServer("connected");
-    const denied = "http://127.0.0.1:4100/?error=access_denied&state=s1";
+    const denied = `${redirect}?error=access_denied&state=s1`;
     assert.include(yield* complete(denied), "didn't accept");
     fakes.setMcpServer(undefined);
     assert.include((yield* Effect.flip(signIn.start(target))).message, "does not load");
@@ -1163,31 +1174,40 @@ it.effect("clears a task list from before a resume or rewind once Copilot has no
       client: fakes.client,
       resumeSessionId: "session-1",
     });
-    const lists: Array<number> = [];
+    const lists: Array<string> = [];
     yield* runtime.handleSessionUpdate(({ update }) =>
       Effect.sync(() => {
-        if (update.sessionUpdate !== "plan_update" || !("entries" in update.plan)) return;
-        if (Array.isArray(update.plan.entries)) lists.push(update.plan.entries.length);
+        if (update.sessionUpdate === "plan") {
+          lists.push(update.entries.map(({ content }) => content).join());
+        }
       }),
     );
-    const change = Effect.fnUntraced(function* (count: number) {
+    const todo = (id: string, second: string) => ({
+      id,
+      createdAt: `2026-01-01 10:00:${second}`,
+    });
+    const change = Effect.fnUntraced(function* (...todos: ReadonlyArray<ReturnType<typeof todo>>) {
       const prompt = yield* startPrompt(runtime);
-      fakes.setTodos(Array.from({ length: count }, (_, id) => ({ id: String(id) })));
       fakes.emit(event("session.todos_changed"));
+      fakes.setTodos([...todos]);
       fakes.emit(event("session.idle"));
+      // A change that arrives behind the end of the turn still belongs to it.
+      fakes.emit(event("session.todos_changed"));
       yield* Fiber.join(prompt);
     });
-    yield* change(0);
-    yield* change(0);
-    assert.deepEqual(lists, [0]);
-    yield* change(2);
-    fakes.setHistory([
-      { ...event("user.message"), id: "u1" },
-      { ...event("user.message"), id: "u2" },
-    ] as ReadonlyArray<SessionEvent>);
+    yield* change();
+    yield* change();
+    assert.deepEqual(lists, [""]);
+    yield* change(todo("kept", "01"), todo("old", "20"));
+    const at = (id: string, second: string) => ({
+      ...event("user.message"),
+      id,
+      timestamp: `2026-01-01T10:00:${second}.500Z`,
+    });
+    fakes.setHistory([at("u1", "01"), at("u2", "19")] as ReadonlyArray<SessionEvent>);
     yield* runtime.copilotSdk.rollback("u1");
-    yield* change(2);
-    assert.deepEqual(lists, [0, 2, 2]);
+    yield* change(todo("kept", "01"), todo("old", "20"), todo("new", "40"));
+    assert.deepEqual(lists, ["", "kept,old", "kept,new"]);
   }).pipe(Effect.scoped),
 );
 

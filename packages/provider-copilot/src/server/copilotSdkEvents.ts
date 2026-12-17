@@ -600,6 +600,9 @@ export function makeCopilotSdkEventTranslator(options: { readonly replay?: boole
   };
 }
 
+/** Calls that come with an answer without being more work. */
+const BOOKKEEPING_TOOLS = new Set(["task_complete", "report_intent", "sql"]);
+
 /** Autopilot reports what it did in a summary, which is shown only when no reply says so. */
 export function makeCopilotAutopilotSummary() {
   let answered = false;
@@ -615,7 +618,7 @@ export function makeCopilotAutopilotSummary() {
           return;
         case "tool.execution_start":
           // Text ahead of more work is progress, not the answer.
-          if (event.data.toolName !== "task_complete") answered = false;
+          if (!BOOKKEEPING_TOOLS.has(event.data.toolName)) answered = false;
           return;
         case "user.message":
           summary = undefined;
@@ -758,30 +761,47 @@ export const copilotSdkMcpSignInServer = ({ update }: AcpSchema.SessionNotificat
     ? stringField(unknownRecord(update._meta?.[COPILOT_META_KEY]), "mcpSignIn")
     : undefined;
 
-const TODO_PLAN_ID = "copilot-todos";
-
 /** The model's todo table as a task list. Its columns are only a convention, so any may be absent. */
 export function copilotSdkTodoPlan(todos: ReadonlyArray<CopilotSdkTodo>): AcpSchema.SessionUpdate {
   return {
-    sessionUpdate: "plan_update",
-    plan: {
-      type: "items",
-      planId: TODO_PLAN_ID,
-      entries: todos.map(({ id, title, status }) => {
-        const name = title?.trim() || id || "Task";
-        return {
-          content: status === "blocked" ? `${name} (blocked)` : name,
-          priority: "medium",
-          status:
-            status === "done" || status === "completed"
-              ? "completed"
-              : status === "in_progress"
-                ? "in_progress"
-                : "pending",
-        };
-      }),
-    },
+    // Not `plan_update`, which would rewrite an earlier turn's list that a rewind goes back to.
+    sessionUpdate: "plan",
+    entries: todos.map(({ id, title, status }) => {
+      const name = title?.trim() || id || "Task";
+      return {
+        content: status === "blocked" ? `${name} (blocked)` : name,
+        priority: "medium",
+        status:
+          status === "done" || status === "completed"
+            ? "completed"
+            : status === "in_progress"
+              ? "in_progress"
+              : "pending",
+      };
+    }),
   };
+}
+
+/**
+ * Todos of turns a rewind or fork left out. Copilot cuts the history but not the table, so such a
+ * row was made in a gap: no work in that second, and next comes a new message or nothing.
+ */
+export function copilotDiscardedTodos(
+  todos: ReadonlyArray<CopilotSdkTodo>,
+  history: ReadonlyArray<SessionEvent>,
+): ReadonlyArray<CopilotSdkTodo> {
+  const work = history
+    .filter(({ type }) => /^(user|assistant|tool)\./.test(type))
+    .map((event) => ({
+      at: Date.parse(event.timestamp),
+      isMessage: event.type === "user.message" && isMainAgent(event),
+    }));
+  return todos.filter(({ createdAt }) => {
+    const second = Date.parse(`${createdAt?.replace(" ", "T")}Z`);
+    if (Number.isNaN(second)) return false;
+    const next = work.find(({ at }) => at >= second);
+    return next === undefined || (next.isMessage && next.at >= second + 1000);
+  });
 }
 
 /** The UI document a finished MCP tool returned, shaped for T3's app snapshot. */
