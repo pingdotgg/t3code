@@ -569,7 +569,7 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
     }),
   );
 
-  it.effect("refreshes sandbox grants without importing CLI credentials or command approvals", () =>
+  it.effect("refreshes sandbox and command grants without credentials or catch-alls", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -586,6 +586,12 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
           `read_file(${path.join(userHome, "profiles", "private-tools")})`,
           `write_file(${path.join(userHome, "cache")})`,
           "read_url(github.com)",
+          "command(gh pr create)",
+          "command(sudo apt update)",
+          "command(env CI=1 pnpm test)",
+          "command(CI=1 pnpm test)",
+          "command(regex:npm run (build.*))",
+          "command(regex:\\./gradlew build)",
         ],
         ask: ["command(git push)"],
         deny: ["read_file(.env)"],
@@ -600,6 +606,26 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
             allow: [
               ...permissions.allow,
               "command(*)",
+              "command( )",
+              "command(git *)",
+              "command(bash)",
+              "command(/usr/bin/sudo)",
+              "command(bash -c)",
+              "command(sudo bash)",
+              "command(env CI=1)",
+              "command(cmd /c)",
+              "command(CI=1 bash)",
+              "command(timeout 30)",
+              "command(source)",
+              "command(CI=1 .)",
+              "command(regex:CI=1 .*)",
+              "command(regex:\\. .*)",
+              "command(regex:.*)",
+              "command(regex:\\S+ \\S+)",
+              "command(regex:[a-z]+)",
+              "command(regex:(?i)git push)",
+              "command(regex:bash scripts/check\\.sh)",
+              "command( REGEX:.+)",
               "read_file(*)",
               "read_url(*)",
               `write_file(${path.parse(userHome).root})`,

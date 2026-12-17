@@ -46,6 +46,13 @@ API keys are stored outside `settings.json`, and ambient `GEMINI_API_KEY` / Goog
 - **Global MCP servers**: Servers in `~/.gemini/config/mcp_config.json` are available in Antigravity threads. A new session gives its profile MCP servers up to 10 seconds to finish starting before the first turn. While that file lists servers, Antigravity does not write titles or commit messages, so T3 Code uses another provider for them when one is ready.
 - **Attachments**: Images go directly to the model; PDFs and text files load as documents; videos and other files pass a saved file path (supported videos go natively to Gemini models). Audio goes directly when your Antigravity version accepts audio input and the file is AAC, FLAC, MP3, M4A or MP4 audio, OGG, WAV, or WebM. Each audio file can be up to 20 MiB, and images, audio, and documents in one message share a 50 MiB limit. Audio that does not meet these limits passes a saved file path.
 
+### Permission rules
+
+Antigravity threads use the `permissions` rules in `~/.gemini/antigravity-cli/settings.json`, including the `allow` rules the Antigravity CLI saves when you always allow a command.
+
+- A command an `allow` rule matches runs without asking in every access mode, including threads that require approval. Matching `deny` and `ask` rules take precedence.
+- T3 Code skips `allow` rules that would cover too much: wildcards, relative file paths, grants that cover Antigravity's own folders, `regex:` rules that do not start with a literal command name or that start with a shell or command runner, and rules that start with a shell, a command runner such as `sudo`, or `NAME=value` but end in a flag, a number, or another of those (for example `bash -c`, `sudo bash`, or `CI=1`).
+
 ## Multiple accounts and removal
 
 Add a separate Antigravity instance in **Settings → Providers** for each Google account (runtimes are shared on disk).

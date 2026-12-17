@@ -3,6 +3,7 @@
 #   sanucode           serve the web app (extra flags pass through, e.g. --share --built)
 #   sanucode app       open the desktop app (shares data with the web app; run one at a time)
 #   sanucode build     build the Mac app or the production Linux server
+#   sanucode update    install the Mac app sn build made and open it, quitting Sanu Code first
 #   sanucode import    replace Sanu Code's threads and preferences with a fresh copy of T3 Code's
 #   sanucode install   link `sanucode` and `sn` in ~/.local/bin to this checkout
 #   sanucode up        install and start the Linux server on the tailnet
@@ -14,6 +15,8 @@ set -eu
 repo=$(cd "$(dirname "$(realpath "$0")")/.." && pwd)
 home="$HOME/.sanucode"
 unit=sanucode.service
+app="/Applications/Sanu Code.app"
+staged="$repo/release/sanucode"
 
 # SQLite removes the -wal file on a clean shutdown, so its presence means Sanu Code is open.
 require_quit() {
@@ -21,6 +24,30 @@ require_quit() {
     echo "sanucode: Sanu Code is running. Quit it, then $1 again. If it crashed, open and quit it once." >&2
     exit 1
   fi
+}
+
+# Any live server on this data other than the installed app's runs from the checkout, whose
+# dependencies `vp i` replaces under it.
+require_no_source_run() {
+  runtime="$home/userdata/server-runtime.json"
+  [ -f "$runtime" ] || return 0
+  pid=$(sed -n 's/.*"pid": *\([0-9][0-9]*\).*/\1/p' "$runtime")
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || return 0
+  command=$(ps -ww -p "$pid" -o command= 2>/dev/null) || return 0
+  case "$command" in
+    "" | "$app/Contents/MacOS/"*) return 0 ;;
+  esac
+  # A crash leaves the record behind, so a PID that started after it belongs to something else.
+  recorded=$(sed -n 's/.*"startedAt": *"\([^"]*\)".*/\1/p' "$runtime")
+  started=$(LC_ALL=C TZ=UTC ps -p "$pid" -o lstart= 2>/dev/null) || started=
+  if [ -n "$recorded" ] && [ -n "$started" ] &&
+    recorded=$(LC_ALL=C date -ju -f "%Y-%m-%dT%H:%M:%S" "${recorded%.*}" +%s 2>/dev/null) &&
+    started=$(LC_ALL=C date -ju -f "%a %b %e %T %Y" "$started" +%s 2>/dev/null) &&
+    [ "$started" -gt $((recorded + 1)) ]; then
+    return 0
+  fi
+  echo "sanucode: Sanu Code is running from source (PID $pid). Stop it, then sn build again." >&2
+  exit 1
 }
 
 # A crashed server leaves the -wal file behind for good, so Linux checks the service and the
@@ -59,7 +86,7 @@ require_stopped_linux() {
 
 case "${1:-}" in
   help | -h | --help)
-    sed -n '2,11s/^# //p' "$repo/scripts/sanucode"
+    sed -n '2,12s/^# //p' "$repo/scripts/sanucode"
     exit 0
     ;;
   install)
@@ -72,6 +99,69 @@ case "${1:-}" in
       *":$bin:"*) ;;
       *) echo "Add $bin to your PATH to use them." ;;
     esac
+    exit 0
+    ;;
+  update)
+    if [ "$(uname)" != Darwin ]; then
+      echo "sanucode: update installs the Mac app. On Linux, run sn build, then sn up." >&2
+      exit 1
+    fi
+    log="$home/update.log"
+    mkdir -p "$home"
+    if [ "${SANUCODE_UPDATE_DETACHED:-}" = 1 ]; then exec >"$log" 2>&1; fi
+    set -- "$staged"/mac*/"Sanu Code.app"
+    if [ ! -d "$1" ]; then
+      echo "sanucode: there is no new build to install. Run sn build first." >&2
+      exit 1
+    fi
+    if [ "${SANUCODE_UPDATE_DETACHED:-}" != 1 ]; then
+      if ! command -v tmux >/dev/null 2>&1; then
+        echo "sanucode: update needs tmux. Install it with brew install tmux." >&2
+        exit 1
+      fi
+      # Quitting the app ends what it started, including an agent running this command, so the
+      # swap runs in tmux, whose server outlives the app. Its own server skips the user's config.
+      tmux -L sanucode-update -f /dev/null new-session -d -s update \
+        -e SANUCODE_UPDATE_DETACHED=1 -- "$repo/scripts/sanucode" update || {
+        echo "sanucode: could not start the update. If one is already running, wait for it." >&2
+        exit 1
+      }
+      echo "Sanu Code will quit, update, and open again. The log is in $log."
+      exit 0
+    fi
+    pid=$(lsappinfo info -only pid -app com.batchema.sanucode | sed -n 's/.*=\([0-9][0-9]*\).*/\1/p')
+    # The app treats SIGTERM like Quit: it stops its server, then exits.
+    if [ -n "$pid" ] && kill -TERM "$pid" 2>/dev/null; then
+      waited=0
+      while kill -0 "$pid" 2>/dev/null; do
+        if [ "$waited" -ge 60 ]; then
+          echo "sanucode: Sanu Code did not quit within a minute, so the installed app is untouched." >&2
+          exit 1
+        fi
+        sleep 1
+        waited=$((waited + 1))
+      done
+    fi
+    if [ ! -d "$1" ]; then
+      echo "sanucode: the build disappeared before it was installed, so the installed app is untouched." >&2
+      exit 1
+    fi
+    # Set the installed app aside rather than delete it, so a failed move can put it back.
+    # An .old left without an app is the previous app from an interrupted update, so keep it.
+    old="$app.old"
+    if [ -e "$app" ]; then
+      rm -rf "$old"
+      mv "$app" "$old"
+    fi
+    if ! mv "$1" "$app"; then
+      rm -rf "$app"
+      if [ -e "$old" ]; then mv "$old" "$app"; fi
+      echo "sanucode: could not install the build, so the installed app is unchanged." >&2
+      exit 1
+    fi
+    open "$app"
+    rm -rf "$old" "$staged"
+    echo "Installed and opened $app."
     exit 0
     ;;
 esac
@@ -144,30 +234,26 @@ case "${1:-}" in
       echo "sanucode: build requires macOS or Linux." >&2
       exit 1
     fi
-    # Replacing the app under a running copy crashes it, and `vp i` breaks a running `sn`.
-    require_quit build
+    require_no_source_run
 
-    out="$repo/release/sanucode"
-    app="/Applications/Sanu Code.app"
-    rm -rf "$out"
+    # Build beside the staged app, so sn update never installs an unfinished one.
+    building="$staged.building"
+    rm -rf "$building"
     vp env exec --node "$node_version" vp i
     # Either one adds an update feed, and T3 Code's would replace Sanu Code with T3 Code.
     unset GITHUB_REPOSITORY T3CODE_DESKTOP_UPDATE_REPOSITORY
     vp env exec --node "$node_version" vp run dist:desktop:artifact \
-      --platform mac --target dir --output-dir "$out" "$@"
+      --platform mac --target dir --output-dir "$building" "$@"
 
-    set -- "$out"/mac*/"Sanu Code.app"
+    set -- "$building"/mac*/"Sanu Code.app"
     if [ ! -d "$1" ]; then
-      echo "sanucode: the build made no Sanu Code.app, so the installed one is untouched." >&2
+      echo "sanucode: the build made no Sanu Code.app." >&2
       exit 1
     fi
-    # The build takes minutes, long enough to open the app again.
-    require_quit build
-    rm -rf "$app"
-    mv "$1" "$app"
-    rm -rf "$out"
+    rm -rf "$staged"
+    mv "$building" "$staged"
     echo
-    echo "Installed $app."
+    echo "Built Sanu Code. Run sn update to install it."
     exit 0
     ;;
   import)
