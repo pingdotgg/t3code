@@ -55,6 +55,7 @@ import { OrchestrationEffectRequestV2 } from "./EffectOutbox.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -2837,4 +2838,115 @@ it.effect("Stop reaches the provider while a steer on the same turn is still run
       );
     }).pipe(Effect.provide(layerLive));
   }),
+);
+
+it.effect(
+  "stopping a usage-limited delegated child with a queued agent follow-up settles the parent task",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const parentThreadId = ThreadId.make("thread:stop-limit-agent-parent");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create:stop-limit-agent-parent"),
+        threadId: parentThreadId,
+        projectId: ProjectId.make("project:thread-stop"),
+        title: "Parent",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* send(parentThreadId, "Delegate the work", "start_immediately");
+      const childThreadId = yield* delegate(parentThreadId, "Do the work");
+      const now = yield* DateTime.now;
+
+      const parentRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("parent-run-completed"),
+            type: "run.updated",
+            threadId: parentThreadId,
+            runId: parentRun.id,
+            occurredAt: now,
+            payload: { ...parentRun, status: "completed", startedAt: now, completedAt: now },
+          },
+        ],
+      });
+
+      const childRun = (yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!;
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("child-run-running"),
+            type: "run.updated",
+            threadId: childThreadId,
+            runId: childRun.id,
+            occurredAt: now,
+            payload: { ...childRun, status: "running", startedAt: now },
+          },
+        ],
+      });
+
+      // An agent follow-up (no delegatedTaskId) is queued while the child hits its usage limit.
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("queue:agent-followup"),
+        threadId: childThreadId,
+        messageId: MessageId.make("message:agent-followup"),
+        text: "Check one more case",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("child-run-failed"),
+            type: "run.updated",
+            threadId: childThreadId,
+            runId: childRun.id,
+            occurredAt: now,
+            payload: { ...childRun, status: "failed", startedAt: now, completedAt: now },
+          },
+        ],
+      });
+      yield* Effect.yieldNow;
+      assert.equal(
+        (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]?.status,
+        "running",
+      );
+
+      const parentSettled = yield* orchestrator.streamDomainEvents.pipe(
+        Stream.filter(
+          (event) =>
+            event.threadId === parentThreadId &&
+            event.type === "subagent.updated" &&
+            event.payload.status !== "running",
+        ),
+        Stream.take(1),
+        Stream.runDrain,
+        Effect.forkScoped,
+      );
+
+      // Stopping the child holds the queued agent run, which must settle the parent task.
+      yield* orchestrator.dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make("stop:child-with-queued-agent-run"),
+        threadId: childThreadId,
+      });
+      yield* Fiber.join(parentSettled);
+
+      const updatedParent = yield* orchestrator.getThreadProjection(parentThreadId);
+      const task = updatedParent.subagents[0];
+      assert.isDefined(task);
+      assert.isTrue(task.status === "failed" || task.status === "interrupted");
+    }).pipe(Effect.provide(layerTest)),
 );
