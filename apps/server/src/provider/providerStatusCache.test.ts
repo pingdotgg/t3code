@@ -11,6 +11,7 @@ import { hydrateCachedProvider } from "./providerStatusCache.ts";
 
 const emptyCapabilities = createModelCapabilities({ optionDescriptors: [] });
 const CODEX_DRIVER = ProviderDriverKind.make("codex");
+const ANTIGRAVITY_DRIVER = ProviderDriverKind.make("antigravity");
 
 const makeProvider = (
   provider: ProviderDriverKind,
@@ -89,6 +90,45 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
         skills: cachedCodex.skills,
         message: cachedCodex.message,
       },
+    );
+  });
+
+  it("strips stale supportsAudioInput from cached Antigravity third-party models", () => {
+    const cachedAntigravity = makeProvider(ANTIGRAVITY_DRIVER, {
+      models: [
+        {
+          slug: "gemini-4-neon",
+          name: "Gemini 4 Neon",
+          isCustom: false,
+          supportsAudioInput: true,
+          capabilities: emptyCapabilities,
+        },
+        {
+          slug: "claude-opus-5-5",
+          name: "Claude Opus 5.5",
+          isCustom: false,
+          supportsAudioInput: true,
+          capabilities: emptyCapabilities,
+        },
+      ],
+    });
+    const fallbackAntigravity = makeProvider(ANTIGRAVITY_DRIVER, {
+      status: "warning",
+      auth: { status: "unknown" },
+      models: [],
+    });
+
+    const hydrated = hydrateCachedProvider({
+      cachedProvider: cachedAntigravity,
+      fallbackProvider: fallbackAntigravity,
+    });
+
+    assert.deepStrictEqual(
+      hydrated.models.map((model) => [model.slug, model.supportsAudioInput]),
+      [
+        ["gemini-4-neon", true],
+        ["claude-opus-5-5", undefined],
+      ],
     );
   });
 });

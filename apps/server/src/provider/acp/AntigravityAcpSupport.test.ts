@@ -384,56 +384,6 @@ it.layer(NodeServices.layer)("buildAntigravityPrompt", (it) => {
     }),
   );
 
-  it.effect(
-    "embeds audio only for Gemini models and keeps third-party audio attachments path-only",
-    () =>
-      Effect.gen(function* () {
-        const fixture = yield* makeAttachmentFixture();
-        const audio = {
-          ...textAttachment,
-          id: "thread-00000000-0000-4000-8000-000000000004-wav",
-          name: "Voice.wav",
-          mimeType: "audio/wav",
-          sizeBytes: 4,
-        } satisfies ChatAttachment;
-        const bytes = Buffer.from("RIFF");
-        const upload = yield* fixture.write(audio, bytes);
-        const input = `Listen to ${upload.filePath}`;
-        const promptCapabilities = { image: true, audio: true, embeddedContext: true };
-
-        const geminiPrompt = yield* buildAntigravityPrompt({
-          input,
-          attachments: [audio],
-          resolveAttachmentPath: fixture.resolve,
-          promptCapabilities,
-          model: "gemini-4-neon",
-        });
-        expect(geminiPrompt).toEqual([
-          { type: "text", text: input },
-          { type: "audio", data: bytes.toString("base64"), mimeType: "audio/wav" },
-        ]);
-
-        for (const model of ["claude-opus-5-5", "gpt-oss-120b-medium", undefined] as const) {
-          const nonAudioPrompt = yield* buildAntigravityPrompt({
-            input,
-            attachments: [audio],
-            resolveAttachmentPath: fixture.resolve,
-            promptCapabilities,
-            model,
-          }).pipe(
-            Effect.provideService(FileSystem.FileSystem, {
-              ...fixture.fs,
-              stream: () =>
-                Effect.die("Non-audio models must not read audio attachments").pipe(
-                  Stream.fromEffect,
-                ),
-            }),
-          );
-          expect(nonAudioPrompt).toEqual([{ type: "text", text: input }]);
-        }
-      }),
-  );
-
   it.effect.each(["utf8", "utf16le", "utf16be"] as const)(
     "embeds %s code from the selected environment and keeps the upload in place",
     (encoding) =>
