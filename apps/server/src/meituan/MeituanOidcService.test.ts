@@ -356,22 +356,32 @@ it.effect(
       ).toEqual([]);
 
       yield* TestClock.adjust("4 minutes");
-      expect(yield* oidc.tokenExchange(MEITUAN_OIDC_AUDIENCE_CATPAW)).toBeNull();
-      expect(yield* oidc.tokenExchange(MEITUAN_OIDC_AUDIENCE_FRIDAY)).toBeNull();
+      expect(
+        yield* oidc.tokenExchange(MEITUAN_OIDC_AUDIENCE_CATPAW, { forceRefresh: true }),
+      ).toBeNull();
+      expect(
+        yield* oidc.tokenExchange(MEITUAN_OIDC_AUDIENCE_FRIDAY, { forceRefresh: true }),
+      ).toBeNull();
       expect(refreshCount).toBe(1);
 
       // A second consecutive 401 on the same credentials backs off to 10 minutes.
       yield* TestClock.adjust("1 minute");
-      expect(yield* oidc.tokenExchange(MEITUAN_OIDC_AUDIENCE_CATPAW)).toBeNull();
+      expect(
+        yield* oidc.tokenExchange(MEITUAN_OIDC_AUDIENCE_CATPAW, { forceRefresh: true }),
+      ).toBeNull();
       expect(refreshCount).toBe(2);
 
       yield* TestClock.adjust("9 minutes");
-      expect(yield* oidc.tokenExchange(MEITUAN_OIDC_AUDIENCE_CATPAW)).toBeNull();
+      expect(
+        yield* oidc.tokenExchange(MEITUAN_OIDC_AUDIENCE_CATPAW, { forceRefresh: true }),
+      ).toBeNull();
       expect(refreshCount).toBe(2);
 
       refreshMode = "succeed";
       yield* TestClock.adjust("1 minute");
-      expect(yield* oidc.tokenExchange(MEITUAN_OIDC_AUDIENCE_CATPAW)).toBe("exchanged-ok");
+      expect(yield* oidc.tokenExchange(MEITUAN_OIDC_AUDIENCE_CATPAW, { forceRefresh: true })).toBe(
+        "exchanged-ok",
+      );
       expect(refreshCount).toBe(3);
 
       // Trigger another 401 cooldown, then overwrite disk credentials to confirm immediate reset.
@@ -665,6 +675,155 @@ it.effect(
           NodeServices.layer,
           NodeCrypto.layer,
           FetchHttpClient.layer,
+          ServerSettings.ServerSettingsService.layerTest(),
+        ),
+      ),
+    ),
+);
+
+it.effect(
+  "caches failed audience token exchanges per audience and clears them on forceRefresh, invalidateAudience and root refresh",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      const storagePath = path.join(dir, "product_f29616e499.json");
+      yield* fs.writeFileString(
+        storagePath,
+        JSON.stringify({
+          access_token: "root-ok",
+          refresh_token: "refresh-ok",
+          token_exchange_attestation: "att-ok",
+        }),
+      );
+
+      yield* TestClock.setTime(1_000_000);
+      let exchangeCount = 0;
+      let refreshCount = 0;
+      let exchangeMode: "fail" | "succeed" = "fail";
+
+      const fakeHttp = HttpClient.make((request) =>
+        Effect.sync(() => {
+          const parsed = new URL(request.url);
+          if (parsed.pathname === "/websso/auth/token-exchange") {
+            exchangeCount += 1;
+            if (exchangeMode === "fail") {
+              return HttpClientResponse.fromWeb(
+                request,
+                new Response(JSON.stringify({ code: 500, msg: "exchange failed" }), {
+                  status: 200,
+                  headers: { "content-type": "application/json" },
+                }),
+              );
+            }
+            const body =
+              request.body._tag === "Uint8Array"
+                ? JSON.parse(new TextDecoder().decode(request.body.body))
+                : {};
+            const audience = Array.isArray(body.audience) ? body.audience[0] : "";
+            return HttpClientResponse.fromWeb(
+              request,
+              new Response(
+                JSON.stringify({ code: 200, data: { access_token: `tok-${audience}` } }),
+                { status: 200, headers: { "content-type": "application/json" } },
+              ),
+            );
+          }
+          if (parsed.pathname === "/websso/token/get") {
+            refreshCount += 1;
+            return HttpClientResponse.fromWeb(
+              request,
+              new Response(
+                JSON.stringify({
+                  code: 200,
+                  data: {
+                    access_token: "root-rotated",
+                    refresh_token: "refresh-rotated",
+                    token_exchange_attestation: "att-rotated",
+                  },
+                }),
+                { status: 200, headers: { "content-type": "application/json" } },
+              ),
+            );
+          }
+          return HttpClientResponse.fromWeb(request, new Response("not found", { status: 404 }));
+        }),
+      );
+
+      const oidc = yield* makeMeituanOidcService({
+        origin: "https://ssosv.test",
+        storagePath,
+      }).pipe(Effect.provideService(HttpClient.HttpClient, fakeHttp));
+
+      // First failure is cached per audience, so repeated polls skip the network round trip.
+      expect(yield* oidc.tokenExchange(MEITUAN_OIDC_AUDIENCE_CATPAW)).toBeNull();
+      expect(exchangeCount).toBe(1);
+      expect(yield* oidc.tokenExchange(MEITUAN_OIDC_AUDIENCE_CATPAW)).toBeNull();
+      expect(exchangeCount).toBe(1);
+      // Another audience has its own negative cache entry.
+      expect(yield* oidc.tokenExchange(MEITUAN_OIDC_AUDIENCE_FRIDAY)).toBeNull();
+      expect(exchangeCount).toBe(2);
+
+      yield* TestClock.adjust("14 minutes");
+      expect(yield* oidc.tokenExchange(MEITUAN_OIDC_AUDIENCE_CATPAW)).toBeNull();
+      expect(exchangeCount).toBe(2);
+
+      // forceRefresh bypasses and refreshes the negative cache entry.
+      exchangeMode = "succeed";
+      expect(yield* oidc.tokenExchange(MEITUAN_OIDC_AUDIENCE_CATPAW, { forceRefresh: true })).toBe(
+        `tok-${MEITUAN_OIDC_AUDIENCE_CATPAW}`,
+      );
+      expect(exchangeCount).toBe(3);
+      expect(refreshCount).toBe(0);
+
+      // The 15 minute cooldown expires and the next call attempts the exchange again.
+      exchangeMode = "fail";
+      expect(
+        yield* oidc.tokenExchange(MEITUAN_OIDC_AUDIENCE_FRIDAY, { forceRefresh: true }),
+      ).toBeNull();
+      expect(exchangeCount).toBe(4);
+      exchangeMode = "succeed";
+      yield* TestClock.adjust("15 minutes");
+      expect(yield* oidc.tokenExchange(MEITUAN_OIDC_AUDIENCE_FRIDAY)).toBe(
+        `tok-${MEITUAN_OIDC_AUDIENCE_FRIDAY}`,
+      );
+      expect(exchangeCount).toBe(5);
+
+      // invalidateAudience drops negative cache entries immediately.
+      exchangeMode = "fail";
+      expect(
+        yield* oidc.tokenExchange(MEITUAN_OIDC_AUDIENCE_CATPAW, { forceRefresh: true }),
+      ).toBeNull();
+      const beforeInvalidate = exchangeCount;
+      exchangeMode = "succeed";
+      yield* oidc.invalidateAudience(MEITUAN_OIDC_AUDIENCE_CATPAW);
+      expect(yield* oidc.tokenExchange(MEITUAN_OIDC_AUDIENCE_CATPAW)).toBe(
+        `tok-${MEITUAN_OIDC_AUDIENCE_CATPAW}`,
+      );
+      expect(exchangeCount).toBe(beforeInvalidate + 1);
+
+      // A successful root session refresh clears negative entries for every audience.
+      exchangeMode = "fail";
+      expect(
+        yield* oidc.tokenExchange(MEITUAN_OIDC_AUDIENCE_FRIDAY, { forceRefresh: true }),
+      ).toBeNull();
+      const beforeRefresh = exchangeCount;
+      expect(yield* oidc.refreshRootSession).toBe(true);
+      expect(refreshCount).toBe(1);
+      exchangeMode = "succeed";
+      expect(yield* oidc.tokenExchange(MEITUAN_OIDC_AUDIENCE_FRIDAY)).toBe(
+        `tok-${MEITUAN_OIDC_AUDIENCE_FRIDAY}`,
+      );
+      expect(exchangeCount).toBe(beforeRefresh + 1);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          FetchHttpClient.layer,
+          ProcessRunner.layer.pipe(Layer.provide(NodeServices.layer)),
           ServerSettings.ServerSettingsService.layerTest(),
         ),
       ),

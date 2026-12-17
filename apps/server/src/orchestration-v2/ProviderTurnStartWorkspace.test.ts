@@ -8,6 +8,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
+import { TestClock } from "effect/testing";
 
 import * as ServerConfig from "../config.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
@@ -271,6 +272,8 @@ it.effect(
             "feature/restore",
             expected.upstream ?? "",
           ]);
+          // Failed recreation attempts pause silent retries for a short cooldown.
+          yield* TestClock.adjust("5 minutes");
         }
         yield* restore.restore(thread);
         assert.equal(
@@ -540,6 +543,71 @@ it.effect("retries pending submodules with the owning project's policy", () =>
       ]);
     }).pipe(Effect.provide(Layer.fresh(layerSubmoduleRetry)));
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "cools down repeated missing worktree recreation failures until the cooldown expires",
+  () =>
+    Effect.gen(function* () {
+      const { fs, path, workspaceRoot, worktreePath, thread } = yield* fixture;
+      let createCalls = 0;
+      let failRecreation = true;
+      const layerRecreateFailure = WorktreeRestore.layerThreadWorktreeRestore.pipe(
+        Layer.provide(RuntimeLayer.layerProjectService.pipe(Layer.provide(layerProjectMetadata))),
+        Layer.provide(layerTaskFolders),
+        Layer.provide(
+          Layer.effect(
+            GitWorkflow.GitWorkflowService,
+            Effect.map(GitWorkflow.GitWorkflowService, (base) => ({
+              ...base,
+              createWorktree: (input, options) => {
+                createCalls += 1;
+                return failRecreation
+                  ? Effect.fail(
+                      new GitCommandError({
+                        operation: "test.recreate",
+                        command: "git worktree add",
+                        cwd: input.cwd,
+                        detail: "The worktree could not be recreated.",
+                      }),
+                    )
+                  : base.createWorktree(input, options);
+              },
+            })),
+          ),
+        ),
+        Layer.provideMerge(ProjectionStore.layer),
+      );
+      yield* Effect.gen(function* () {
+        const { restore } = yield* WorktreeRestore.ThreadWorktreeRestore;
+        const failed = yield* Effect.flip(restore(thread));
+        assert.equal(failed._tag, "WorktreeRecreateError");
+        assert.equal(createCalls, 1);
+        assert.isFalse(yield* fs.exists(worktreePath));
+
+        // A repeated restore inside the cooldown is a silent no-op instead of another failed attempt.
+        yield* restore(thread);
+        assert.equal(createCalls, 1);
+
+        // A directory appearing at the checkout path clears the cooldown.
+        yield* fs.makeDirectory(worktreePath, { recursive: true });
+        yield* fs.writeFileString(path.join(worktreePath, "notes.md"), "keep");
+        const metadataMissing = yield* Effect.flip(restore(thread));
+        assert.equal(metadataMissing._tag, "WorktreeMetadataMissingError");
+        yield* fs.remove(worktreePath, { recursive: true });
+        const retried = yield* Effect.flip(restore(thread));
+        assert.equal(retried._tag, "WorktreeRecreateError");
+        assert.equal(createCalls, 2);
+
+        // The cooldown expires after five minutes, and the next attempt runs again.
+        yield* TestClock.adjust("5 minutes");
+        failRecreation = false;
+        yield* restore(thread);
+        assert.equal(createCalls, 3);
+        assert.isTrue(yield* fs.exists(path.join(worktreePath, ".git")));
+      }).pipe(Effect.provide(Layer.fresh(layerRecreateFailure)));
+      assert.isTrue(yield* fs.exists(path.join(workspaceRoot, ".git")));
+    }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("records task-folder recreation only when a checkout was missing", () =>
@@ -871,6 +939,8 @@ it.effect(
           );
           assert.isFalse(yield* fileSystem.exists(worktreePath));
           assert.equal(yield* git(workspaceRoot, ["branch", "--list", "feature/restore"]), "");
+          // Let the failed-recreation cooldown expire before the next scenario retries.
+          yield* TestClock.adjust("5 minutes");
         } else {
           yield* restore.restore(thread);
           assert.equal(

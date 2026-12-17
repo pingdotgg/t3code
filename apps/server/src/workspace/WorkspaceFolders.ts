@@ -19,6 +19,7 @@ import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts";
 import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -397,46 +398,63 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
  * those the project's `t3.json` leaves out. A folder outside it is never found this way, since
  * tracking one grants agents a place they could not reach before.
  */
+const DISCOVER_FOLDERS_TIMEOUT = Duration.seconds(5);
+
 export const discoverFolders = Effect.fn("WorkspaceFolders.discover", {
   attributes: routineSpan,
 })(function* (
   workspaceRoot: string,
 ): Effect.fn.Return<ReadonlyArray<ProjectTrackedFolder>, never, FileSystem.FileSystem | Path.Path> {
-  const path = yield* Path.Path;
-  const { realPath, ownsHistory } = yield* folderProbes;
-  const root = path.resolve(expandHomePath(workspaceRoot.trim(), yield* HostProcess.HomeDirectory));
-  const ignored = (
-    parseT3ProjectFile(
-      yield* readRegularFile(path.join(root, T3_PROJECT_FILE_NAME)).pipe(
-        Effect.orElseSucceed(() => ""),
-      ),
-    )?.ignoreRepositories ?? []
-  ).map((entry) => path.resolve(root, entry));
-  // Everything the scan could find would be dropped, so skip the walk.
-  if (ignored.some((entry) => isWithinRoot(path, root, entry))) return [];
-  // Uncapped: the folders outside the project are dropped below, and must not use up the room.
-  const scan = yield* scanFolders({ workspaceRoot }, Number.POSITIVE_INFINITY, {
-    routine: true,
-  }).pipe(Effect.option);
-  if (Option.isNone(scan)) return [];
-  const realRoot = yield* realPath(root);
-  const inside = yield* Effect.filter(
-    scan.value.folders.filter(
-      (folder) =>
-        folder.isGitRepository &&
-        !ignored.some((entry) => folder.path === entry || isWithinRoot(path, folder.path, entry)),
-    ),
-    // A link to a repository elsewhere is not inside the project, whatever its name says, and a
-    // worktree a workspace file lists follows another repository.
-    (folder) =>
-      Effect.all([realPath(folder.path), ownsHistory(folder.path)]).pipe(
-        Effect.map(
-          ([real, owns]) => owns && real !== realRoot && isWithinRoot(path, real, realRoot),
+  const discovered = yield* Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const { realPath, ownsHistory } = yield* folderProbes;
+    const root = path.resolve(
+      expandHomePath(workspaceRoot.trim(), yield* HostProcess.HomeDirectory),
+    );
+    const ignored = (
+      parseT3ProjectFile(
+        yield* readRegularFile(path.join(root, T3_PROJECT_FILE_NAME)).pipe(
+          Effect.orElseSucceed(() => ""),
         ),
+      )?.ignoreRepositories ?? []
+    ).map((entry) => path.resolve(root, entry));
+    // Everything the scan could find would be dropped, so skip the walk.
+    if (ignored.some((entry) => isWithinRoot(path, root, entry))) return [];
+    // Uncapped: the folders outside the project are dropped below, and must not use up the room.
+    const scan = yield* scanFolders({ workspaceRoot }, Number.POSITIVE_INFINITY, {
+      routine: true,
+    }).pipe(Effect.option);
+    if (Option.isNone(scan)) return [];
+    const realRoot = yield* realPath(root);
+    const inside = yield* Effect.filter(
+      scan.value.folders.filter(
+        (folder) =>
+          folder.isGitRepository &&
+          !ignored.some((entry) => folder.path === entry || isWithinRoot(path, folder.path, entry)),
       ),
-    { concurrency: DETECTION_CONCURRENCY },
-  );
-  return inside.map((folder) => ({ path: folder.path, name: folder.name, discovered: true }));
+      // A link to a repository elsewhere is not inside the project, whatever its name says, and a
+      // worktree a workspace file lists follows another repository.
+      (folder) =>
+        Effect.all([realPath(folder.path), ownsHistory(folder.path)]).pipe(
+          Effect.map(
+            ([real, owns]) => owns && real !== realRoot && isWithinRoot(path, real, realRoot),
+          ),
+        ),
+      { concurrency: DETECTION_CONCURRENCY },
+    );
+    return inside.map((folder) => ({ path: folder.path, name: folder.name, discovered: true }));
+  }).pipe(Effect.timeoutOption(DISCOVER_FOLDERS_TIMEOUT));
+  if (Option.isNone(discovered)) {
+    yield* Effect.logWarning(
+      "Timed out discovering workspace folders; continuing without folders.",
+      {
+        workspaceRoot,
+        timeout: Duration.format(DISCOVER_FOLDERS_TIMEOUT),
+      },
+    );
+    return [];
+  }
+  return discovered.value;
 });
 
 /**

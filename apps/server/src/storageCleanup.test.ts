@@ -356,6 +356,7 @@ const cleanupFixture = (
   },
   settingsOverrides: Partial<import("@t3tools/contracts").ServerSettings> = {},
   sqlOverride?: SqlClient.SqlClient,
+  startupDelay: Duration.Duration = Duration.zero,
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -451,6 +452,7 @@ const cleanupFixture = (
     let beforeWorkspaceRemoval: Effect.Effect<void> = Effect.void;
     const activated = yield* Deferred.make<void>();
     const context = yield* Layer.build(StorageCleanup.layer).pipe(
+      Effect.provideService(StorageCleanup.StorageCleanupStartupDelay, startupDelay),
       Effect.provideService(
         ManagedWorktrees.ManagedWorktrees,
         ManagedWorktrees.ManagedWorktrees.of({
@@ -5880,6 +5882,50 @@ describe("orphan worktree reports", () => {
     ),
   );
 
+  it.live(
+    "materializes thread projections instead of rescanning threads for each cleanup query",
+    () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const queries: string[] = [];
+          const fixture = yield* cleanupFixture(
+            undefined,
+            {},
+            new Proxy(sql, {
+              apply(target, thisArg, args) {
+                const text = args[0].join("");
+                if (text.includes("thread_rows") || text.includes("live_threads"))
+                  queries.push(text);
+                return Reflect.apply(target, thisArg, args);
+              },
+            }),
+          );
+          fixture.setThreads([]);
+          const report = yield* fixture.service.runNow;
+          expect(report.counts.failed).toBe(0);
+          const orphanQuery = queries.find((query) => query.includes("thread_rows"));
+          expect(orphanQuery).toBeDefined();
+          expect(orphanQuery).toContain("AS MATERIALIZED");
+          const orphanPlan = (yield* sql.unsafe<{ detail: string }>(
+            `EXPLAIN QUERY PLAN ${orphanQuery}`,
+          ))
+            .map((row) => row.detail)
+            .join("\n");
+          expect(orphanPlan).toContain("MATERIALIZE thread_rows");
+          expect(orphanPlan.match(/^SCAN t$/gm)?.length ?? 0).toBe(1);
+          const artifactQuery = queries.find((query) => query.includes("live_threads"));
+          expect(artifactQuery).toBeDefined();
+          const artifactPlan = (yield* sql.unsafe<{ detail: string }>(
+            `EXPLAIN QUERY PLAN ${artifactQuery}`,
+          ))
+            .map((row) => row.detail)
+            .join("\n");
+          expect(artifactPlan).toContain("MATERIALIZE live_threads");
+        }).pipe(Effect.provide(Sqlite.layerMemory)),
+      ),
+  );
+
   it.live.each([
     { home: "an installed", worktreeHome: false, customFolderOutcome: "removed" },
     { home: "a git worktree's dev", worktreeHome: true, customFolderOutcome: "kept" },
@@ -10287,6 +10333,48 @@ it.effect(
         expect(yield* fs.exists(worktree)).toBe(false);
       }).pipe(Effect.provide(cleanupTestLayer), Effect.scoped),
     ),
+);
+
+it.effect("reads the thread snapshot once per sweep across branch and worktree cleanup", () =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const fixture = yield* cleanupFixture();
+      fixture.setSettings({ autoDeleteMergedBranches: true });
+      yield* fixture.command(fixture.repo, ["branch", "merged-unused"]);
+      const report = yield* fixture.service.runNow;
+      expect(report.counts.failed).toBe(0);
+      expect(fixture.snapshotReads()).toBe(1);
+    }).pipe(Effect.provide(cleanupTestLayer)),
+  ),
+);
+
+it.effect("delays the first automatic sweep after startup while manual sweeps still run", () =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      yield* TestClock.setTime(
+        NOW_MS - Duration.toMillis(StorageCleanup.AUTOMATIC_SWEEP_STARTUP_DELAY),
+      );
+      const fixture = yield* cleanupFixture(
+        disabledCleanup,
+        {},
+        undefined,
+        StorageCleanup.AUTOMATIC_SWEEP_STARTUP_DELAY,
+      );
+      fixture.disable();
+      fixture.setThreads([]);
+      yield* fixture.activate(Stream.empty);
+      yield* TestClock.adjust("74 seconds");
+      yield* Effect.yieldNow;
+      expect(yield* fixture.service.latestReport).toBeNull();
+
+      const manual = yield* fixture.service.runNow;
+      expect(manual.trigger).toBe("manual");
+      yield* TestClock.adjust("1 second");
+      yield* fixture.service.drain;
+      expect((yield* fixture.service.latestReport)?.trigger).toBe("automatic");
+    }).pipe(Effect.provide(cleanupTestLayer), Effect.scoped),
+  ),
 );
 
 it.effect(

@@ -39,6 +39,7 @@ function setup(
     issueListStalled?: boolean;
     issueReadStalled?: boolean;
     detail?: BranchIssueDetail;
+    onRead?: (url: string) => void;
   } = {},
 ) {
   const kind = SourceControlProviderKind.make(options.provider ?? "github");
@@ -51,6 +52,7 @@ function setup(
         ? { list: () => Effect.die("Unpublished branches must not query remote issues") }
         : {}),
     read: ({ cwd, issue }) => {
+      options.onRead?.(issue.url);
       if (options.issueReadStalled) return Effect.never;
       return issue.url === options.failUrl
         ? Effect.fail(
@@ -155,6 +157,7 @@ describe("branch issue associations", () => {
           state: "closed",
         });
         options.failUrl = first;
+        yield* TestClock.adjust("61 seconds");
         expect((yield* service.list(target)).issues[0]).toMatchObject({
           url: first,
           title: detail.title,
@@ -343,5 +346,49 @@ describe("branch issue associations", () => {
         expect(fixture.writes).toEqual([first, first]);
       }).pipe(Effect.provide(fixture.layer));
     }),
+  );
+
+  it.effect(
+    "caches list results for 60 seconds per cwd and branch and shares concurrent reads",
+    () => {
+      let reads = 0;
+      const options: Parameters<typeof setup>[0] = {
+        onRead: () => {
+          reads++;
+        },
+      };
+      const fixture = setup(options);
+      return Effect.gen(function* () {
+        const service = yield* Service.BranchIssueService;
+        yield* service.update({ ...target, action: "associate", urls: [first] });
+        reads = 0;
+
+        const concurrent = yield* Effect.all([service.list(target), service.list(target)], {
+          concurrency: "unbounded",
+        });
+        expect(concurrent.map((result) => result.issues.map((issue) => issue.url))).toEqual([
+          [first],
+          [first],
+        ]);
+        expect(reads).toBe(1);
+        yield* service.list(target);
+        expect(reads).toBe(1);
+
+        expect((yield* service.list({ ...target, cwd: "/worktree" })).issues[0]?.url).toBe(first);
+        expect(reads).toBe(2);
+        expect((yield* service.list({ ...target, branch: "another" })).issues).toEqual([]);
+        expect(reads).toBe(2);
+
+        yield* TestClock.adjust("59 seconds");
+        yield* service.list(target);
+        expect(reads).toBe(2);
+        yield* TestClock.adjust("2 seconds");
+        yield* service.list(target);
+        expect(reads).toBe(3);
+
+        yield* service.update({ ...target, action: "disassociate", urls: [first] });
+        expect((yield* service.list(target)).issues).toEqual([]);
+      }).pipe(Effect.provide(fixture.layer));
+    },
   );
 });

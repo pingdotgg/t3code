@@ -21,7 +21,11 @@ const DEFAULT_IDLE_TTL_MS = 5 * 60_000;
 const HOST_REQUESTS_POLL_MS = 10_000;
 // Allow for the host's two-minute provisioning timeout without starting a second timer.
 const HOST_LINK_FOLLOW_UP_POLLS = 120_000 / HOST_REQUESTS_POLL_MS;
+// Never hand callers a token within this window of expiry; it can expire in flight and 401.
 const CLERK_TOKEN_EXPIRY_SKEW_MS = 5_000;
+// Refresh in the background once a cached token is this close to expiry, while
+// still returning the valid token synchronously to callers.
+const CLERK_TOKEN_RENEWAL_SKEW_MS = 30_000;
 // Clerk retries a failed token request itself, but waits 3 s before the first
 // retry and longer before each next one. A fresh request usually answers at
 // once, so a slow read is replaced instead of waited out.
@@ -89,16 +93,13 @@ export function createManagedRelaySession(input: ManagedRelaySessionInput): Mana
   let readClerkToken = input.readClerkToken;
   let tokenProviderGeneration = 0;
 
-  const readCachedClerkToken = async (nowMillis: number): Promise<string | null> => {
-    if (cachedToken && cachedToken.expiresAtMillis > nowMillis + CLERK_TOKEN_EXPIRY_SKEW_MS) {
-      return cachedToken.token;
-    }
-    // A read that outlived its timeout is left running, since it still fills
-    // the cache, but later readers start a fresh one instead of joining it.
+  // Concurrent readers share one Clerk token request. A read that outlived its
+  // timeout is left running, since it still fills the cache, but later readers
+  // start a fresh one instead of joining it.
+  const startClerkTokenRead = (nowMillis: number): Promise<string | null> => {
     if (pendingToken && nowMillis - pendingToken.startedAtMillis < CLERK_TOKEN_READ_TIMEOUT_MS) {
-      return await pendingToken.operation;
+      return pendingToken.operation;
     }
-
     const operationGeneration = tokenProviderGeneration;
     const operation = readClerkToken().then((token) => {
       if (operationGeneration !== tokenProviderGeneration) {
@@ -122,13 +123,23 @@ export function createManagedRelaySession(input: ManagedRelaySessionInput): Mana
     });
     const pending = { operation, startedAtMillis: nowMillis };
     pendingToken = pending;
-    try {
-      return await operation;
-    } finally {
-      if (pendingToken === pending) {
-        pendingToken = null;
+    const clearPending = () => {
+      if (pendingToken === pending) pendingToken = null;
+    };
+    operation.then(clearPending, clearPending);
+    return operation;
+  };
+
+  const readCachedClerkToken = async (nowMillis: number): Promise<string | null> => {
+    if (cachedToken && cachedToken.expiresAtMillis > nowMillis + CLERK_TOKEN_EXPIRY_SKEW_MS) {
+      if (cachedToken.expiresAtMillis - nowMillis <= CLERK_TOKEN_RENEWAL_SKEW_MS) {
+        // Silently renew before expiry; a slow Clerk read must not stall callers
+        // while the cached token still has enough lifetime to survive transit.
+        void startClerkTokenRead(nowMillis).catch(() => undefined);
       }
+      return cachedToken.token;
     }
+    return await startClerkTokenRead(nowMillis);
   };
 
   const session: ManagedRelaySession = {

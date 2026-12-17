@@ -946,4 +946,117 @@ describe("RelayClient", () => {
       expect(yield* fileSystem.readDirectory(baseDir)).toEqual([]);
     }).pipe(Effect.scoped, Effect.provide(layerInstallRuntime("win32"))),
   );
+
+  describe("transport warning aggregation", () => {
+    it("classifies cloudflared transport warnings", () => {
+      expect(
+        RelayClient.classifyRelayClientTransportWarning(
+          '2026-11-27T15:56:10Z WRN Serve tunnel error error="connection with edge closed" connIndex=0 event=0',
+        ),
+      ).toBe("edge-disconnect");
+      expect(
+        RelayClient.classifyRelayClientTransportWarning(
+          '2026-11-27T15:56:10Z WRN Serve tunnel error error="TLS handshake with edge error: EOF" connIndex=1',
+        ),
+      ).toBe("tls-handshake-eof");
+      expect(
+        RelayClient.classifyRelayClientTransportWarning(
+          '2026-11-27T15:56:10Z WRN failed to accept QUIC stream error="timeout: no recent network activity"',
+        ),
+      ).toBe("quic-timeout");
+      expect(
+        RelayClient.classifyRelayClientTransportWarning("INF Registered tunnel connection"),
+      ).toBeNull();
+    });
+
+    it("emits the first warning, folds repeats, and aggregates once the interval elapses", () => {
+      const tracker = new RelayClient.RelayClientTransportWarningTracker({
+        aggregateIntervalMs: 30_000,
+      });
+      const line =
+        '2026-11-27T15:56:10Z WRN Serve tunnel error error="connection with edge closed" connIndex=0 event=0';
+
+      expect(tracker.record(line, 0)).toMatchObject({
+        kind: "edge-disconnect",
+        action: "emit",
+        occurrences: 1,
+        recommendation: null,
+        backoffMs: null,
+      });
+      expect(tracker.record(line, 1_000)).toMatchObject({ action: "suppress" });
+      expect(tracker.record(line, 2_000)).toMatchObject({ action: "suppress" });
+      expect(tracker.record(line, 30_000)).toMatchObject({
+        kind: "edge-disconnect",
+        action: "aggregate",
+        occurrences: 3,
+        recommendation: null,
+      });
+      expect(tracker.record(line, 31_000)).toMatchObject({ action: "suppress" });
+      expect(tracker.record("INF Registered tunnel connection", 32_000)).toBeNull();
+    });
+
+    it("recommends backoff and HTTP/2 fallback after consecutive TLS EOFs", () => {
+      const tracker = new RelayClient.RelayClientTransportWarningTracker({
+        tlsEofThreshold: 3,
+        tlsEofWindowMs: 60_000,
+        baseBackoffMs: 5_000,
+        maxBackoffMs: 20_000,
+      });
+      const line =
+        '2026-11-27T15:56:10Z WRN Serve tunnel error error="TLS handshake with edge error: EOF" connIndex=0';
+
+      expect(tracker.record(line, 0)).toMatchObject({
+        action: "emit",
+        tlsEofStreak: 1,
+        recommendation: null,
+      });
+      expect(tracker.record(line, 1_000)).toMatchObject({
+        action: "suppress",
+        tlsEofStreak: 2,
+      });
+
+      const third = tracker.record(line, 2_000);
+      expect(third).toMatchObject({
+        action: "aggregate",
+        occurrences: 2,
+        tlsEofStreak: 3,
+        backoffMs: 5_000,
+      });
+      expect(third?.recommendation).toContain("HTTP/2");
+
+      // A second streak escalates the backoff instead of repeating the same warning.
+      tracker.record(line, 3_000);
+      tracker.record(line, 4_000);
+      const escalated = tracker.record(line, 5_000);
+      expect(escalated).toMatchObject({ backoffMs: 10_000 });
+      expect(escalated?.recommendation).toContain("10000ms");
+    });
+
+    it("preserves TLS EOF streak across interleaved warnings and resets after the window", () => {
+      const tracker = new RelayClient.RelayClientTransportWarningTracker({
+        tlsEofThreshold: 2,
+        tlsEofWindowMs: 10_000,
+      });
+      const tlsEof =
+        '2026-11-27T15:56:10Z WRN Serve tunnel error error="TLS handshake with edge error: EOF"';
+      const edgeDisconnect =
+        '2026-11-27T15:56:10Z WRN Serve tunnel error error="connection with edge closed"';
+
+      expect(tracker.record(tlsEof, 0)).toMatchObject({ tlsEofStreak: 1 });
+      expect(tracker.record(edgeDisconnect, 1_000)).toMatchObject({ tlsEofStreak: 0 });
+      expect(tracker.record(tlsEof, 2_000)).toMatchObject({
+        action: "aggregate",
+        tlsEofStreak: 2,
+        backoffMs: 5_000,
+      });
+      expect(tracker.record(tlsEof, 20_000)).toMatchObject({
+        tlsEofStreak: 1,
+        backoffMs: null,
+      });
+      expect(tracker.record(tlsEof, 21_000)).toMatchObject({
+        tlsEofStreak: 2,
+        backoffMs: 10_000,
+      });
+    });
+  });
 });

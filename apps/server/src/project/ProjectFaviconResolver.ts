@@ -23,6 +23,8 @@ const FAVICON_CACHE_CAPACITY = 512;
 const ICON_SOURCE_SCAN_BYTES = 128 * 1024;
 const FAVICON_POSITIVE_CACHE_TTL = Duration.minutes(10);
 const FAVICON_NEGATIVE_CACHE_TTL = Duration.minutes(1);
+// A slow workspace mount must not hold favicon lookups open indefinitely.
+const FAVICON_RESOLUTION_TIMEOUT = Duration.seconds(5);
 
 function faviconCacheKey(cwd: string, faviconPath?: string): string {
   return `${faviconPath ?? ""}\0${cwd}`;
@@ -584,50 +586,60 @@ const make = Effect.gen(function* () {
     cwd: string,
     faviconPath?: string,
   ): Effect.fn.Return<string | null, ProjectFaviconResolutionError> {
-    const projectCwd = yield* workspacePaths.normalizeWorkspaceRoot(cwd).pipe(
-      Effect.mapError(
-        (cause) =>
-          new ProjectFaviconResolutionError({
-            operation: "normalize-workspace",
-            workspaceRoot: cwd,
-            cause,
-          }),
-      ),
-    );
-    if (faviconPath !== undefined) {
-      const existing = yield* findExistingFile(projectCwd, [faviconPath], "filesystem");
-      if (existing) {
-        return existing;
-      }
-    }
-
-    const projectFile = yield* projectFileLoader.load(projectCwd);
-    if (Option.isSome(projectFile) && projectFile.value.iconPath !== undefined) {
-      const existing = yield* findExistingFile(
-        projectCwd,
-        [projectFile.value.iconPath],
-        "workspace",
+    const resolved = yield* Effect.gen(function* () {
+      const projectCwd = yield* workspacePaths.normalizeWorkspaceRoot(cwd).pipe(
+        Effect.mapError(
+          (cause) =>
+            new ProjectFaviconResolutionError({
+              operation: "normalize-workspace",
+              workspaceRoot: cwd,
+              cause,
+            }),
+        ),
       );
-      if (existing) {
-        return existing;
+      if (faviconPath !== undefined) {
+        const existing = yield* findExistingFile(projectCwd, [faviconPath], "filesystem");
+        if (existing) {
+          return existing;
+        }
       }
-    }
 
-    const wellKnown = yield* firstInOrder(FAVICON_CANDIDATES, (candidate) =>
-      findExistingFile(projectCwd, [candidate], "workspace"),
-    );
-    if (wellKnown) {
-      return wellKnown;
-    }
+      const projectFile = yield* projectFileLoader.load(projectCwd);
+      if (Option.isSome(projectFile) && projectFile.value.iconPath !== undefined) {
+        const existing = yield* findExistingFile(
+          projectCwd,
+          [projectFile.value.iconPath],
+          "workspace",
+        );
+        if (existing) {
+          return existing;
+        }
+      }
 
-    const sourceDeclared = yield* firstInOrder(ICON_SOURCE_FILES, (sourceFile) =>
-      findIconFromSource(projectCwd, sourceFile),
-    );
-    if (sourceDeclared) {
-      return sourceDeclared;
-    }
+      const wellKnown = yield* firstInOrder(FAVICON_CANDIDATES, (candidate) =>
+        findExistingFile(projectCwd, [candidate], "workspace"),
+      );
+      if (wellKnown) {
+        return wellKnown;
+      }
 
-    return yield* findExistingFile(projectCwd, FALLBACK_FAVICON_CANDIDATES, "workspace");
+      const sourceDeclared = yield* firstInOrder(ICON_SOURCE_FILES, (sourceFile) =>
+        findIconFromSource(projectCwd, sourceFile),
+      );
+      if (sourceDeclared) {
+        return sourceDeclared;
+      }
+
+      return yield* findExistingFile(projectCwd, FALLBACK_FAVICON_CANDIDATES, "workspace");
+    }).pipe(Effect.timeoutOption(FAVICON_RESOLUTION_TIMEOUT));
+    if (Option.isNone(resolved)) {
+      yield* Effect.logWarning("Timed out resolving the project favicon; continuing without one.", {
+        workspaceRoot: cwd,
+        timeout: Duration.format(FAVICON_RESOLUTION_TIMEOUT),
+      });
+      return null;
+    }
+    return resolved.value;
   });
 
   const faviconCache = yield* Cache.makeWith<string, string | null, ProjectFaviconResolutionError>(
@@ -657,7 +669,7 @@ const make = Effect.gen(function* () {
       return null;
     }
 
-    const stats = yield* optionOnMissing(fileSystem.stat(cached)).pipe(
+    const statsOption = yield* optionOnMissing(fileSystem.stat(cached)).pipe(
       Effect.mapError(
         (cause) =>
           new ProjectFaviconResolutionError({
@@ -667,7 +679,20 @@ const make = Effect.gen(function* () {
             cause,
           }),
       ),
+      Effect.timeoutOption(FAVICON_RESOLUTION_TIMEOUT),
     );
+    if (Option.isNone(statsOption)) {
+      yield* Effect.logWarning(
+        "Timed out checking a cached project favicon; continuing without one.",
+        {
+          workspaceRoot: cwd,
+          filePath: cached,
+          timeout: Duration.format(FAVICON_RESOLUTION_TIMEOUT),
+        },
+      );
+      return null;
+    }
+    const stats = statsOption.value;
     if (Option.isSome(stats) && stats.value.type === "File") {
       return cached;
     }

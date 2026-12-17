@@ -40,9 +40,9 @@ const MAX_FORWARD_CONNECTIONS = 64;
 const CONNECT_TIMEOUT = "10 seconds";
 const OWNER_LOOKUP_TIMEOUT = "5 seconds";
 const EPHEMERAL_BIND_ATTEMPTS = 8;
-// Whether an environment shares this machine's loopback changes slowly, but a tunnel reconnect can
-// wobble; answer repeats from cache and probe again after the TTL.
-const SHARES_LOOPBACK_CACHE_TTL = Duration.minutes(5);
+// Whether an environment shares this machine's loopback changes slowly. Each miss costs a
+// multi-second tunnel probe, so keep a proven answer for half an hour before probing again.
+const SHARES_LOOPBACK_CACHE_TTL = Duration.minutes(30);
 const SHARES_LOOPBACK_CACHE_CAPACITY = 64;
 
 const REPLY_SUCCEEDED = 0;

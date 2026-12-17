@@ -1,9 +1,11 @@
 import { normalizeHost } from "@t3tools/source-control-core/server/pullRequestUtils";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import { dual } from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
@@ -19,6 +21,7 @@ import * as GitHubCredentials from "./GitHubCredentials.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 
 const DEFAULT_MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
+const TRANSIENT_QUERY_RETRY_DELAY = Duration.millis(300);
 /** Added to the answer, never sent: names the credential an errored answer was given to. */
 const CREDENTIAL_SOURCE_HEADER = "x-t3code-credential-source";
 const CREDENTIAL_ACCOUNT_HEADER = "x-t3code-credential-account";
@@ -108,6 +111,18 @@ export const describeErrors = (error: GraphQLClientError.GraphQLClientError) =>
       )
     : [];
 
+/**
+ * A query can be replayed safely after a network transport failure (no HTTP status). Answers
+ * GitHub actually sent—4xx, auth failures, rate limits and server errors—are left to their
+ * existing fallbacks instead of being replayed.
+ */
+const isTransientQueryTransportError = (error: unknown): boolean => {
+  if (!GraphQLClientError.isGraphQLClientError(error)) return false;
+  const reason = error.reason;
+  if (reason._tag !== "TransportError" || !reason.isRetryable) return false;
+  return reason.status === undefined;
+};
+
 /** Share REST's credentials/slots/quota/pause; leave non-rate-limit errors to each lookup. */
 export class GitHubGraphQlAuth extends GraphQLMiddleware.Service<
   GitHubGraphQlAuth,
@@ -141,8 +156,20 @@ export class GitHubGraphQlAuth extends GraphQLMiddleware.Service<
               resource: "graphql",
               allowReserve: target.allowReserve ?? (yield* SourceControlRateLimit.Interactive),
             },
-            (headers, held) =>
-              next({ ...request, query, headers: Headers.setAll(request.headers, headers) }).pipe(
+            (headers, held) => {
+              const send = () =>
+                next({ ...request, query, headers: Headers.setAll(request.headers, headers) });
+              const sent =
+                request.kind === "query"
+                  ? send().pipe(
+                      Effect.retry({
+                        times: 1,
+                        while: isTransientQueryTransportError,
+                        schedule: Schedule.spaced(TRANSIENT_QUERY_RETRY_DELAY),
+                      }),
+                    )
+                  : send();
+              return sent.pipe(
                 Effect.tap(({ data }) => {
                   if (request.kind !== "query" || !hasQueryCost(data)) return Effect.void;
                   cost += data.rateLimit.cost;
@@ -202,7 +229,8 @@ export class GitHubGraphQlAuth extends GraphQLMiddleware.Service<
                 Effect.catchIf(GraphQLClientError.isGraphQLClientError, (error) =>
                   refused(error, { host, operation: target.operation }),
                 ),
-              ),
+              );
+            },
           );
           if (target.onResponseDate) {
             const date = Date.parse(response.headers.date ?? "");

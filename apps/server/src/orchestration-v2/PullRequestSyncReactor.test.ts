@@ -785,6 +785,36 @@ describe("PullRequestSyncReactor", () => {
     }),
   );
 
+  it.effect("backs off closed pull requests whose sweeps keep returning the same answer", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse(NOW));
+      const closedAt = "2026-08-28T11:00:00.000Z";
+      const fixture = yield* makeHarness({
+        threads: [
+          makeThread("closed", {
+            pullRequests: [makeLink(5, { state: "closed", closedAt })],
+          }),
+        ],
+        summary: (input) => Effect.succeed(makeSummary(input, { state: "closed", closedAt })),
+      });
+
+      yield* Effect.gen(function* () {
+        const reactor = yield* startAndSweep(fixture);
+        assert.strictEqual((yield* Ref.get(fixture.summaryCalls)).length, 1);
+        for (let minute = 1; minute < 15; minute++) yield* sweepAgain(fixture, reactor);
+        assert.strictEqual((yield* Ref.get(fixture.summaryCalls)).length, 1);
+
+        yield* sweepAgain(fixture, reactor);
+        assert.strictEqual((yield* Ref.get(fixture.summaryCalls)).length, 2);
+        for (let minute = 0; minute < 29; minute++) yield* sweepAgain(fixture, reactor);
+        assert.strictEqual((yield* Ref.get(fixture.summaryCalls)).length, 2);
+
+        yield* sweepAgain(fixture, reactor);
+        assert.strictEqual((yield* Ref.get(fixture.summaryCalls)).length, 3);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
   it.effect("syncs a pull request a reader saw merge without waiting for the sweep", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse(NOW));

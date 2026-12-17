@@ -1632,6 +1632,161 @@ it.effect("reports Admin API key requirement when OpenAI costs returns 403", () 
   );
 });
 
+const makeOpenAiCostsClient = (state: {
+  fail: boolean;
+  requests: Array<{
+    readonly startSec: number;
+    readonly endSec: number;
+    readonly page: string | null;
+  }>;
+}) =>
+  HttpClient.make((request, url) =>
+    Effect.sync(() => {
+      state.requests.push({
+        startSec: Number(url.searchParams.get("start_time")),
+        endSec: Number(url.searchParams.get("end_time")),
+        page: url.searchParams.get("page"),
+      });
+      if (state.fail) {
+        return HttpClientResponse.fromWeb(request, new Response("failed", { status: 500 }));
+      }
+      expect(url.pathname).toBe("/v1/organization/costs");
+      expect(url.searchParams.get("bucket_width")).toBe("1d");
+      const startSec = Number(url.searchParams.get("start_time"));
+      const endSec = Number(url.searchParams.get("end_time"));
+      const data: Array<unknown> = [];
+      for (let daySec = startSec; daySec < endSec; daySec += 24 * 60 * 60) {
+        data.push({
+          start_time: daySec,
+          end_time: daySec + 24 * 60 * 60,
+          results: [{ amount: { value: 1, currency: "usd" } }],
+        });
+      }
+      return HttpClientResponse.fromWeb(request, Response.json({ data, has_more: false }));
+    }),
+  );
+
+const openAiCostsSettingsLayer = () =>
+  ServerSettings.layerTest({
+    usageLimitSources: {
+      [UsageLimitSourceId.make("http-codex")]: {
+        kind: "http",
+        format: "openaiCosts",
+        label: "Codex API",
+        url: "https://api.openai.com/v1/organization/costs",
+        managementKey: "sk-admin-test",
+        monthlyBudgetUsd: 100,
+        enabled: true,
+      },
+    },
+  });
+
+const openAiCostsTestLayer = (client: HttpClient.HttpClient) =>
+  Layer.mergeAll(
+    Layer.succeed(SecretResolver.SecretResolver, {
+      label: (provider) => Effect.succeed(provider),
+      read: (references) => Effect.succeed(references.map(() => undefined)),
+      invalidate: () => Effect.void,
+    }),
+    openAiCostsSettingsLayer(),
+    layerBackgroundPolicy,
+    Layer.succeed(HttpClient.HttpClient, client),
+    NodeCrypto.layer,
+  );
+
+it.effect(
+  "caches settled OpenAI cost days and only re-fetches the rolling window on later refreshes",
+  () => {
+    const state = {
+      fail: false,
+      requests: [] as Array<{ startSec: number; endSec: number; page: string | null }>,
+    };
+    const client = makeOpenAiCostsClient(state);
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(Date.UTC(2026, 11, 17, 10, 0, 0));
+      const sources = yield* UsageLimitSources.make;
+
+      yield* sources.refresh;
+      const first = yield* sources.current;
+      const monthStartSec = Date.UTC(2026, 11, 1) / 1000;
+      const frozenBoundarySec = Date.UTC(2026, 11, 15) / 1000;
+      expect(first[0]?.error).toBeUndefined();
+      expect(first[0]?.quotaAccounts?.[0]?.windows[0]?.usedPercent).toBe(17);
+      expect(state.requests.at(-1)?.startSec).toBe(monthStartSec);
+
+      const countAfterFirst = state.requests.length;
+      yield* sources.refresh;
+      const second = yield* sources.current;
+      expect(second[0]?.quotaAccounts?.[0]?.windows[0]?.usedPercent).toBe(17);
+      expect(state.requests.length).toBe(countAfterFirst + 1);
+      expect(state.requests.at(-1)).toMatchObject({
+        startSec: frozenBoundarySec,
+        page: null,
+      });
+
+      // The frozen boundary advances as UTC days roll over while total cost stays consistent.
+      yield* TestClock.adjust("1 day");
+      const countAfterRollover = state.requests.length;
+      yield* sources.refresh;
+      const third = yield* sources.current;
+      expect(third[0]?.quotaAccounts?.[0]?.windows[0]?.usedPercent).toBe(18);
+      expect(state.requests.length).toBe(countAfterRollover + 1);
+      expect(state.requests.at(-1)?.startSec).toBe(frozenBoundarySec);
+    }).pipe(Effect.provide(openAiCostsTestLayer(client)));
+  },
+);
+
+it.effect(
+  "rebuilds the OpenAI cost cache after errors, forced refreshes, and month rollover",
+  () => {
+    const state = {
+      fail: false,
+      requests: [] as Array<{ startSec: number; endSec: number; page: string | null }>,
+    };
+    const client = makeOpenAiCostsClient(state);
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(Date.UTC(2026, 11, 17, 10, 0, 0));
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const sources = yield* UsageLimitSources.make;
+      const sourceId = UsageLimitSourceId.make("http-codex");
+      const monthStartSec = Date.UTC(2026, 11, 1) / 1000;
+      const frozenBoundarySec = Date.UTC(2026, 11, 15) / 1000;
+
+      yield* sources.refresh;
+      yield* sources.refresh;
+      expect(state.requests.at(-1)?.startSec).toBe(frozenBoundarySec);
+
+      // A forced single-source refresh drops the cache and re-reads the whole month.
+      yield* sources.refreshSource(sourceId);
+      expect(state.requests.at(-1)?.startSec).toBe(monthStartSec);
+      yield* sources.refresh;
+      expect(state.requests.at(-1)?.startSec).toBe(frozenBoundarySec);
+
+      // An upstream failure evicts the cache so the next refresh rebuilds frozen history.
+      state.fail = true;
+      yield* sources.refresh;
+      const failed = yield* sources.current;
+      expect(failed[0]?.error).toBeDefined();
+      state.fail = false;
+      yield* sources.refresh;
+      expect(state.requests.at(-1)?.startSec).toBe(monthStartSec);
+      expect((yield* sources.current)[0]?.error).toBeUndefined();
+
+      // A new UTC month starts from that month's first day.
+      yield* TestClock.adjust("16 days");
+      yield* sources.refresh;
+      const rolled = state.requests.at(-1);
+      expect(rolled?.startSec).toBe(Date.UTC(2027, 0, 1) / 1000);
+      const snapshot = yield* sources.current;
+      expect(snapshot[0]?.error).toBeUndefined();
+      expect(snapshot[0]?.quotaAccounts?.[0]?.windows[0]?.resetsAt).toBe(
+        "2027-02-01T00:00:00.000Z",
+      );
+      expect(settings).toBeDefined();
+    }).pipe(Effect.provide(openAiCostsTestLayer(client)));
+  },
+);
+
 it.effect(
   "keeps checkedAt fresh for pooled multi-environment limits on unchanged polls while ignoring unrelated settings edits",
   () => {

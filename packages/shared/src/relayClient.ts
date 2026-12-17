@@ -246,6 +246,160 @@ const wrapInstallFailure =
       ),
     );
 
+export type RelayClientTransportWarningKind =
+  | "quic-timeout"
+  | "edge-disconnect"
+  | "tls-handshake-eof";
+
+/** Classifies the repetitive cloudflared transport warnings the connector supervisor aggregates. */
+export function classifyRelayClientTransportWarning(
+  line: string,
+): RelayClientTransportWarningKind | null {
+  if (/\bTLS handshake with edge error:\s*EOF\b/iu.test(line)) return "tls-handshake-eof";
+  if (/\btimeout: no recent network activity\b/u.test(line)) {
+    return "quic-timeout";
+  }
+  if (
+    /\berror="connection with edge closed"/u.test(line) ||
+    /\bconnection with edge closed\b/iu.test(line)
+  ) {
+    return "edge-disconnect";
+  }
+  return null;
+}
+
+export interface RelayClientTransportWarningEvent {
+  readonly kind: RelayClientTransportWarningKind;
+  /** `emit` logs the line, `aggregate` flushes a folded warning, `suppress` folds it silently. */
+  readonly action: "emit" | "aggregate" | "suppress";
+  /** Lines represented by this event: 1 for the first line, the folded count for an aggregate. */
+  readonly occurrences: number;
+  readonly tlsEofStreak: number;
+  /** Clear recovery guidance when consecutive edge TLS EOFs suggest backing off and using HTTP/2. */
+  readonly recommendation: string | null;
+  /** Suggested reconnect backoff when a TLS EOF streak trips the recovery threshold. */
+  readonly backoffMs: number | null;
+}
+
+export interface RelayClientTransportWarningTrackerOptions {
+  readonly aggregateIntervalMs?: number;
+  readonly tlsEofThreshold?: number;
+  readonly tlsEofWindowMs?: number;
+  readonly baseBackoffMs?: number;
+  readonly maxBackoffMs?: number;
+}
+
+const DEFAULT_TRANSPORT_WARNING_AGGREGATE_INTERVAL_MS = 30_000;
+const DEFAULT_TLS_EOF_THRESHOLD = 3;
+const DEFAULT_TLS_EOF_WINDOW_MS = 60_000;
+const DEFAULT_TLS_EOF_BASE_BACKOFF_MS = 5_000;
+const DEFAULT_TLS_EOF_MAX_BACKOFF_MS = 5 * 60_000;
+
+/**
+ * Aggregates high-frequency cloudflared transport warnings: the first line is emitted, repeats are
+ * folded until the interval elapses, and consecutive edge TLS EOFs escalate a backoff plus HTTP/2
+ * fallback recommendation instead of flooding logs.
+ */
+export class RelayClientTransportWarningTracker {
+  private readonly warnings = new Map<
+    RelayClientTransportWarningKind,
+    { at: number; pending: number }
+  >();
+  private readonly aggregateIntervalMs: number;
+  private readonly tlsEofThreshold: number;
+  private readonly tlsEofWindowMs: number;
+  private readonly baseBackoffMs: number;
+  private readonly maxBackoffMs: number;
+  private tlsEofStreak = 0;
+  private lastTlsEofAtMs: number | null = null;
+  private tlsEofEscalation = 0;
+
+  constructor(options: RelayClientTransportWarningTrackerOptions = {}) {
+    this.aggregateIntervalMs =
+      options.aggregateIntervalMs ?? DEFAULT_TRANSPORT_WARNING_AGGREGATE_INTERVAL_MS;
+    this.tlsEofThreshold = options.tlsEofThreshold ?? DEFAULT_TLS_EOF_THRESHOLD;
+    this.tlsEofWindowMs = options.tlsEofWindowMs ?? DEFAULT_TLS_EOF_WINDOW_MS;
+    this.baseBackoffMs = options.baseBackoffMs ?? DEFAULT_TLS_EOF_BASE_BACKOFF_MS;
+    this.maxBackoffMs = options.maxBackoffMs ?? DEFAULT_TLS_EOF_MAX_BACKOFF_MS;
+  }
+
+  record(line: string, nowMs: number): RelayClientTransportWarningEvent | null {
+    const kind = classifyRelayClientTransportWarning(line);
+    if (kind === null) return null;
+
+    let tlsEofStreak = 0;
+    let recommendation: string | null = null;
+    let backoffMs: number | null = null;
+    if (kind === "tls-handshake-eof") {
+      const continues =
+        this.lastTlsEofAtMs !== null && nowMs - this.lastTlsEofAtMs <= this.tlsEofWindowMs;
+      this.tlsEofStreak = continues ? this.tlsEofStreak + 1 : 1;
+      this.lastTlsEofAtMs = nowMs;
+      tlsEofStreak = this.tlsEofStreak;
+      if (this.tlsEofStreak >= this.tlsEofThreshold) {
+        this.tlsEofStreak = 0;
+        this.tlsEofEscalation += 1;
+        backoffMs = Math.min(
+          this.maxBackoffMs,
+          this.baseBackoffMs * 2 ** (this.tlsEofEscalation - 1),
+        );
+        recommendation = `Cloudflare edge TLS handshakes keep failing with EOF; back off reconnects for ${backoffMs}ms and keep the HTTP/2 protocol fallback ready.`;
+      }
+    }
+
+    const warning = this.warnings.get(kind);
+    if (warning === undefined) {
+      this.warnings.set(kind, { at: nowMs, pending: 0 });
+      return {
+        kind,
+        action: "emit",
+        occurrences: 1,
+        tlsEofStreak,
+        recommendation,
+        backoffMs,
+      };
+    }
+    warning.pending += 1;
+    if (nowMs - warning.at < this.aggregateIntervalMs && recommendation === null) {
+      return {
+        kind,
+        action: "suppress",
+        occurrences: warning.pending,
+        tlsEofStreak,
+        recommendation,
+        backoffMs,
+      };
+    }
+    const occurrences = warning.pending;
+    warning.at = nowMs;
+    warning.pending = 0;
+    return {
+      kind,
+      action: "aggregate",
+      occurrences,
+      tlsEofStreak,
+      recommendation,
+      backoffMs,
+    };
+  }
+
+  flushPending(): ReadonlyArray<{
+    readonly kind: RelayClientTransportWarningKind;
+    readonly occurrences: number;
+  }> {
+    const flushed: Array<{
+      readonly kind: RelayClientTransportWarningKind;
+      readonly occurrences: number;
+    }> = [];
+    for (const [kind, warning] of this.warnings) {
+      if (warning.pending === 0) continue;
+      flushed.push({ kind, occurrences: warning.pending });
+      warning.pending = 0;
+    }
+    return flushed;
+  }
+}
+
 export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function* (
   options: CloudflaredRelayClientOptions,
 ): Effect.fn.Return<

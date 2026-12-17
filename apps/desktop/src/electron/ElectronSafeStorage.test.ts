@@ -2,7 +2,8 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { vi } from "vite-plus/test";
+import * as TestClock from "effect/testing/TestClock";
+import { beforeEach, vi } from "vite-plus/test";
 
 const { safeStorage } = vi.hoisted(() => ({
   safeStorage: {
@@ -18,6 +19,10 @@ const { safeStorage } = vi.hoisted(() => ({
 vi.mock("electron", () => ({ safeStorage }));
 
 import * as ElectronSafeStorage from "./ElectronSafeStorage.ts";
+
+beforeEach(() => {
+  ElectronSafeStorage.resetEncryptionAvailabilityCacheForTests();
+});
 
 it.effect("yields while the OS initializes encryption and preserves async ciphertext results", () =>
   Effect.gen(function* () {
@@ -139,6 +144,38 @@ it.effect.each(["false", "error"] as const)("does not cache an unavailable probe
     }
     assert.isTrue(yield* storage.isEncryptionAvailable);
     assert.equal(safeStorage.isAsyncEncryptionAvailable.mock.calls.length, 2);
+  }),
+);
+
+it.effect("shares a cached positive answer across service instances in the process", () =>
+  Effect.gen(function* () {
+    safeStorage.isAsyncEncryptionAvailable.mockReset().mockResolvedValue(true);
+    const first = yield* ElectronSafeStorage.make.pipe(
+      Effect.provideService(HostProcess.Platform, "darwin"),
+    );
+    assert.isTrue(yield* first.isEncryptionAvailable);
+    const second = yield* ElectronSafeStorage.make.pipe(
+      Effect.provideService(HostProcess.Platform, "darwin"),
+    );
+    assert.isTrue(yield* second.isEncryptionAvailable);
+    assert.equal(safeStorage.isAsyncEncryptionAvailable.mock.calls.length, 1);
+  }),
+);
+
+it.effect("times out a stuck availability probe with a typed error", () =>
+  Effect.gen(function* () {
+    safeStorage.isAsyncEncryptionAvailable.mockReset().mockReturnValue(new Promise(() => {}));
+    const storage = yield* ElectronSafeStorage.make.pipe(
+      Effect.provideService(HostProcess.Platform, "darwin"),
+    );
+    const probe = yield* storage.isEncryptionAvailable.pipe(
+      Effect.flip,
+      Effect.forkChild({ startImmediately: true }),
+    );
+    yield* TestClock.adjust("5 seconds");
+    const error = yield* Fiber.join(probe);
+    assert.instanceOf(error, ElectronSafeStorage.ElectronSafeStorageAvailabilityError);
+    assert.equal(safeStorage.isAsyncEncryptionAvailable.mock.calls.length, 1);
   }),
 );
 

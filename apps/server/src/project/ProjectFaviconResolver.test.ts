@@ -1,10 +1,13 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it, describe, expect } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
@@ -401,3 +404,48 @@ export const Head = () => <head>{/* <link rel="icon" href="/old.svg" /> */}</hea
     );
   });
 });
+
+it.effect("returns null when favicon resolution times out", () =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const started = yield* Deferred.make<void>();
+    const hangingFileSystem = {
+      ...(yield* FileSystem.FileSystem),
+      stat: () => Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)),
+    };
+    const hangingLayer = ProjectFaviconResolver.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(WorkspacePaths.WorkspacePaths, {
+            normalizeWorkspaceRoot: (workspaceRoot: string) => Effect.succeed(workspaceRoot),
+            resolveRelativePathWithinRoot: ({
+              workspaceRoot,
+              relativePath,
+            }: {
+              readonly workspaceRoot: string;
+              readonly relativePath: string;
+            }) =>
+              Effect.succeed({
+                absolutePath: path.resolve(workspaceRoot, relativePath),
+                relativePath,
+              }),
+          }),
+          Layer.succeed(T3ProjectFileLoader.T3ProjectFileLoader, {
+            load: () => Effect.succeedNone,
+          }),
+        ),
+      ),
+      Layer.provide(Layer.succeed(FileSystem.FileSystem, hangingFileSystem)),
+      Layer.provide(Layer.succeed(Path.Path, path)),
+    );
+    yield* Effect.gen(function* () {
+      const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
+      const fiber = yield* resolver
+        .resolvePath("/workspace/root")
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(started);
+      yield* TestClock.adjust("5 seconds");
+      expect(yield* Fiber.join(fiber)).toBeNull();
+    }).pipe(Effect.provide(hangingLayer));
+  }).pipe(Effect.provide(NodeServices.layer)),
+);

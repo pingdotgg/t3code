@@ -43,6 +43,7 @@ import { routineSpan } from "@t3tools/shared/observability";
 import { MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH, toolOutputImages } from "@t3tools/shared/toolOutput";
 import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
@@ -84,6 +85,9 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 export const ASSET_ROUTE_PREFIX = "/api/assets";
 
 const ASSET_TOKEN_TTL_MS = 60 * 60 * 1000;
+// Favicon and workspace file probes must answer quickly even on a slow or unreachable mount.
+const PROJECT_FAVICON_INSPECTION_TIMEOUT = Duration.seconds(5);
+const ASSET_URL_ISSUE_TIMEOUT = Duration.seconds(10);
 const PROJECT_FAVICON_TOKEN_BUCKET_MS = 30 * 60 * 1000;
 const HTML_ATTACHMENT_TOKEN_BUCKET_MS = 30 * 60 * 1000;
 const PROJECT_FAVICON_VERSION_PREFIX = "v";
@@ -753,16 +757,16 @@ export function noiseAssetSigningContext(session: {
   return JSON.stringify([session.proofKeyThumbprint, [...session.scopes].sort()]);
 }
 
-export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl", {
-  attributes: routineSpan,
-})(function* (
-  input: {
-    readonly resource: AssetResource;
-    readonly workspaceRoot?: string;
-    readonly projectFaviconPath?: string;
-    /** Where a cloned project's checkout stands, while the clone tracker still knows it. */
-    readonly projectCheckout?: "pending" | "cloned";
-  },
+type IssueAssetUrlInput = {
+  readonly resource: AssetResource;
+  readonly workspaceRoot?: string;
+  readonly projectFaviconPath?: string;
+  /** Where a cloned project's checkout stands, while the clone tracker still knows it. */
+  readonly projectCheckout?: "pending" | "cloned";
+};
+
+const issueAssetUrlUncached = Effect.fn("AssetAccess.issueAssetUrl.uncached")(function* (
+  input: IssueAssetUrlInput,
   noiseDeviceKey?: string,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -935,41 +939,86 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl", {
         ),
       );
       const faviconResolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
-      // A lookup in a half-cloned checkout would cache a miss that outlives the clone.
-      // Once it lands, a miss cached before (by enrichment) is stale too.
-      if (input.projectCheckout === "cloned") yield* faviconResolver.invalidate(workspaceRoot);
-      const faviconPath =
-        input.projectCheckout === "pending"
-          ? null
-          : yield* faviconResolver
-              .resolvePath(workspaceRoot, input.projectFaviconPath ?? undefined)
-              .pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new AssetProjectFaviconResolutionError({
-                      resource: input.resource,
-                      cause,
-                    }),
+      const resolvedFavicon = yield* Effect.gen(function* () {
+        // A lookup in a half-cloned checkout would cache a miss that outlives the clone.
+        // Once it lands, a miss cached before (by enrichment) is stale too.
+        if (input.projectCheckout === "cloned") yield* faviconResolver.invalidate(workspaceRoot);
+        const faviconPath =
+          input.projectCheckout === "pending"
+            ? null
+            : yield* faviconResolver
+                .resolvePath(workspaceRoot, input.projectFaviconPath ?? undefined)
+                .pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new AssetProjectFaviconResolutionError({
+                        resource: input.resource,
+                        cause,
+                      }),
+                  ),
+                );
+        const isExternalOverride =
+          faviconPath !== null &&
+          input.projectFaviconPath !== undefined &&
+          path.isAbsolute(input.projectFaviconPath) &&
+          path.normalize(faviconPath) === path.normalize(input.projectFaviconPath);
+        const relativePath =
+          faviconPath && !isExternalOverride ? path.relative(workspaceRoot, faviconPath) : null;
+        const sourceFaviconPath = isExternalOverride ? faviconPath : relativePath;
+        if (sourceFaviconPath && !isProjectFaviconPath(sourceFaviconPath)) {
+          return yield* new AssetPreviewTypeValidationError({ resource: input.resource });
+        }
+        const canonicalFaviconPath = sourceFaviconPath
+          ? yield* (
+              isExternalOverride
+                ? resolveCanonicalFile(sourceFaviconPath)
+                : resolveCanonicalWorkspaceFile({ workspaceRoot, relativePath: sourceFaviconPath })
+            ).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new AssetProjectFaviconInspectionError({
+                    resource: input.resource,
+                    cause,
+                  }),
+              ),
+            )
+          : null;
+        if (sourceFaviconPath && !canonicalFaviconPath) {
+          return yield* new AssetProjectFaviconNotFoundError({
+            resource: input.resource,
+          });
+        }
+        // A favicon link must resolve to an image file.
+        if (canonicalFaviconPath && !isProjectFaviconPath(canonicalFaviconPath)) {
+          return yield* new AssetPreviewTypeValidationError({ resource: input.resource });
+        }
+        const resolvedClaims: AssetClaims =
+          isExternalOverride && canonicalFaviconPath
+            ? {
+                version: 1,
+                kind: "project-favicon-external",
+                filePath: canonicalFaviconPath,
+                expiresAt,
+              }
+            : {
+                version: 1,
+                kind: "project-favicon",
+                workspaceRoot: yield* canonicalPath(workspaceRoot).pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new AssetWorkspaceResolutionError({
+                        resource: input.resource,
+                        cause,
+                      }),
+                  ),
                 ),
-              );
-      const isExternalOverride =
-        faviconPath !== null &&
-        input.projectFaviconPath !== undefined &&
-        path.isAbsolute(input.projectFaviconPath) &&
-        path.normalize(faviconPath) === path.normalize(input.projectFaviconPath);
-      const relativePath =
-        faviconPath && !isExternalOverride ? path.relative(workspaceRoot, faviconPath) : null;
-      const sourceFaviconPath = isExternalOverride ? faviconPath : relativePath;
-      if (sourceFaviconPath && !isProjectFaviconPath(sourceFaviconPath)) {
-        return yield* new AssetPreviewTypeValidationError({ resource: input.resource });
-      }
-      sourcePath = sourceFaviconPath ?? undefined;
-      const canonicalFaviconPath = sourceFaviconPath
-        ? yield* (
-            isExternalOverride
-              ? resolveCanonicalFile(sourceFaviconPath)
-              : resolveCanonicalWorkspaceFile({ workspaceRoot, relativePath: sourceFaviconPath })
-          ).pipe(
+                relativePath,
+                expiresAt,
+              };
+        let resolvedFileName: string;
+        if (sourceFaviconPath && canonicalFaviconPath) {
+          const digest = yield* Digest.Digest;
+          const faviconBytes = yield* fileSystem.readFile(canonicalFaviconPath).pipe(
             Effect.mapError(
               (cause) =>
                 new AssetProjectFaviconInspectionError({
@@ -977,65 +1026,49 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl", {
                   cause,
                 }),
             ),
-          )
-        : null;
-      if (sourceFaviconPath && !canonicalFaviconPath) {
-        return yield* new AssetProjectFaviconNotFoundError({
-          resource: input.resource,
-        });
-      }
-      // A favicon link must resolve to an image file.
-      if (canonicalFaviconPath && !isProjectFaviconPath(canonicalFaviconPath)) {
-        return yield* new AssetPreviewTypeValidationError({ resource: input.resource });
-      }
-      claims =
-        isExternalOverride && canonicalFaviconPath
-          ? {
-              version: 1,
-              kind: "project-favicon-external",
-              filePath: canonicalFaviconPath,
-              expiresAt,
-            }
-          : {
-              version: 1,
-              kind: "project-favicon",
-              workspaceRoot: yield* canonicalPath(workspaceRoot).pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new AssetWorkspaceResolutionError({
-                      resource: input.resource,
-                      cause,
-                    }),
-                ),
-              ),
-              relativePath,
-              expiresAt,
-            };
-      if (sourceFaviconPath && canonicalFaviconPath) {
-        const digest = yield* Digest.Digest;
-        const faviconBytes = yield* fileSystem.readFile(canonicalFaviconPath).pipe(
-          Effect.mapError(
-            (cause) =>
-              new AssetProjectFaviconInspectionError({
-                resource: input.resource,
-                cause,
-              }),
-          ),
+          );
+          const revision = yield* digest.digest(Digest.sha256, faviconBytes).pipe(
+            Effect.map(Hex.encode),
+            Effect.mapError(
+              (cause) =>
+                new AssetProjectFaviconInspectionError({
+                  resource: input.resource,
+                  cause,
+                }),
+            ),
+          );
+          resolvedFileName = `${PROJECT_FAVICON_VERSION_PREFIX}${revision}-${path.basename(sourceFaviconPath)}`;
+        } else {
+          resolvedFileName = PROJECT_FAVICON_FALLBACK_MARKER;
+        }
+        return {
+          claims: resolvedClaims,
+          fileName: resolvedFileName,
+          sourcePath: sourceFaviconPath ?? undefined,
+        };
+      }).pipe(Effect.timeoutOption(PROJECT_FAVICON_INSPECTION_TIMEOUT));
+      if (Option.isNone(resolvedFavicon)) {
+        yield* Effect.logWarning(
+          "Timed out resolving the project favicon; serving the fallback icon.",
+          {
+            workspaceRoot,
+            timeout: Duration.format(PROJECT_FAVICON_INSPECTION_TIMEOUT),
+          },
         );
-        const revision = yield* digest.digest(Digest.sha256, faviconBytes).pipe(
-          Effect.map(Hex.encode),
-          Effect.mapError(
-            (cause) =>
-              new AssetProjectFaviconInspectionError({
-                resource: input.resource,
-                cause,
-              }),
-          ),
-        );
-        fileName = `${PROJECT_FAVICON_VERSION_PREFIX}${revision}-${path.basename(sourceFaviconPath)}`;
-      } else {
+        claims = {
+          version: 1,
+          kind: "project-favicon",
+          workspaceRoot,
+          relativePath: null,
+          expiresAt,
+        };
         fileName = PROJECT_FAVICON_FALLBACK_MARKER;
+        sourcePath = undefined;
+        break;
       }
+      claims = resolvedFavicon.value.claims;
+      fileName = resolvedFavicon.value.fileName;
+      sourcePath = resolvedFavicon.value.sourcePath;
       break;
     }
     case "tool-output-image": {
@@ -1140,6 +1173,26 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl", {
     ...(fileRevision !== undefined ? { fileRevision } : {}),
     ...(mcpAppDocumentProof !== undefined ? { mcpAppDocumentProof } : {}),
   };
+});
+
+export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl", {
+  attributes: routineSpan,
+})(function* (input: IssueAssetUrlInput, noiseDeviceKey?: string) {
+  const issued = yield* issueAssetUrlUncached(input, noiseDeviceKey).pipe(
+    Effect.timeoutOption(ASSET_URL_ISSUE_TIMEOUT),
+  );
+  if (Option.isNone(issued)) {
+    yield* Effect.logWarning("Timed out issuing an asset URL; returning an error.", {
+      resourceTag: input.resource._tag,
+      workspaceRoot: input.workspaceRoot,
+      timeout: Duration.format(ASSET_URL_ISSUE_TIMEOUT),
+    });
+    return yield* new AssetWorkspaceResolutionError({
+      resource: input.resource,
+      cause: `Timed out after ${Duration.format(ASSET_URL_ISSUE_TIMEOUT)}.`,
+    });
+  }
+  return issued.value;
 });
 
 const verifyAssetClaims = Effect.fn("AssetAccess.verifyClaims")(function* (

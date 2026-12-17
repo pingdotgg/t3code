@@ -42,7 +42,9 @@ const MEITUAN_OIDC_CALLBACK_PORTS = [9152, 19152, 19153, 19154] as const;
 const AUDIENCE_TOKEN_TTL_MS = 25 * 60_000;
 const ROOT_REFRESH_FAILURE_COOLDOWN_MS = 5 * 60_000;
 const ROOT_REFRESH_FAILURE_MAX_COOLDOWN_MS = 60 * 60_000;
+const AUDIENCE_EXCHANGE_FAILURE_COOLDOWN_MS = 15 * 60_000;
 const MTCURL_SDK_DIR_CACHE_TTL_MS = 5 * 60_000;
+const MTCURL_BIN_CACHE_TTL_MS = 5 * 60_000;
 const KEEPALIVE_INTERVAL = "6 hours" as const;
 const MAX_OIDC_RESPONSE_BYTES = 256 * 1024;
 const TOKEN_EXCHANGE_RETRY_CODES = new Set([401, 80002]);
@@ -229,7 +231,11 @@ export const makeMeituanOidcService = Effect.fn("MeituanOidcService.make")(funct
 
   const rootLock = yield* Semaphore.make(1);
   const mtcurlSdkDirLock = yield* Semaphore.make(1);
+  const mtcurlBinLock = yield* Semaphore.make(1);
   const audienceCache = new Map<string, { readonly token: string; readonly expiresAtMs: number }>();
+  // A failed audience exchange is cached briefly so refresh cycles that fall back to mtcurl do not
+  // pay for a doomed token-exchange round trip on every poll.
+  const failedAudienceExchanges = new Map<string, number>();
   let failedRootRefresh: {
     readonly fingerprint: string;
     readonly failedAtMs: number;
@@ -237,6 +243,7 @@ export const makeMeituanOidcService = Effect.fn("MeituanOidcService.make")(funct
   } | null = null;
   let cachedMtcurlSdkDir: { readonly dir: string | null; readonly checkedAtMs: number } | null =
     null;
+  let cachedMtcurlBin: { readonly path: string | null; readonly checkedAtMs: number } | null = null;
 
   const rootCredentialFingerprint = (
     accessToken: string,
@@ -275,6 +282,8 @@ export const makeMeituanOidcService = Effect.fn("MeituanOidcService.make")(funct
       Effect.onError(() => fs.remove(tempPath).pipe(Effect.ignore)),
     );
     failedRootRefresh = null;
+    // New root credentials may make previously rejected audiences exchange successfully.
+    failedAudienceExchanges.clear();
   });
 
   const readBoundedBody = (response: HttpClientResponse.HttpClientResponse) =>
@@ -436,6 +445,7 @@ export const makeMeituanOidcService = Effect.fn("MeituanOidcService.make")(funct
         yield* saveStored(merged).pipe(Effect.ignoreCause({ log: true }));
         audienceCache.clear();
       }
+      failedAudienceExchanges.clear();
       failedRootRefresh = null;
       return true;
     },
@@ -489,12 +499,27 @@ export const makeMeituanOidcService = Effect.fn("MeituanOidcService.make")(funct
     const target = audience.trim();
     if (!target) return null;
     const nowMs = yield* Clock.currentTimeMillis;
-    if (!opts?.forceRefresh) {
+    if (opts?.forceRefresh) {
+      failedAudienceExchanges.delete(target);
+    } else {
       const cached = audienceCache.get(target);
       if (cached && nowMs < cached.expiresAtMs) {
         return cached.token;
       }
+      const retryAtMs = failedAudienceExchanges.get(target);
+      if (retryAtMs !== undefined) {
+        if (nowMs < retryAtMs) return null;
+        failedAudienceExchanges.delete(target);
+      }
     }
+
+    const recordFailure = () =>
+      Clock.currentTimeMillis.pipe(
+        Effect.map((failedAtMs) => {
+          failedAudienceExchanges.set(target, failedAtMs + AUDIENCE_EXCHANGE_FAILURE_COOLDOWN_MS);
+          return null;
+        }),
+      );
 
     const initialSession = yield* readStored();
     if (!initialSession) return null;
@@ -504,14 +529,15 @@ export const makeMeituanOidcService = Effect.fn("MeituanOidcService.make")(funct
       const refreshed = yield* refreshRootSessionWithStaleCheck(
         initialSession.access_token?.trim() || undefined,
       );
-      if (!refreshed) return null;
+      if (!refreshed) return yield* recordFailure();
       const freshSession = yield* readStored();
-      if (!freshSession) return null;
+      if (!freshSession) return yield* recordFailure();
       exchanged = yield* exchangeOnce(target, freshSession);
     }
-    if (exchanged._tag !== "ok") return null;
+    if (exchanged._tag !== "ok") return yield* recordFailure();
 
     const updatedNowMs = yield* Clock.currentTimeMillis;
+    failedAudienceExchanges.delete(target);
     audienceCache.set(target, {
       token: exchanged.token,
       expiresAtMs: updatedNowMs + AUDIENCE_TOKEN_TTL_MS,
@@ -521,7 +547,9 @@ export const makeMeituanOidcService = Effect.fn("MeituanOidcService.make")(funct
 
   const invalidateAudience = (audience: string) =>
     Effect.sync(() => {
-      audienceCache.delete(audience.trim());
+      const target = audience.trim();
+      audienceCache.delete(target);
+      failedAudienceExchanges.delete(target);
     });
 
   const exchangeCodeForRootTokens = Effect.fn("MeituanOidcService.exchangeCodeForRootTokens")(
@@ -551,6 +579,7 @@ export const makeMeituanOidcService = Effect.fn("MeituanOidcService.make")(funct
         modified_at: nowMs,
       }).pipe(rootLock.withPermits(1));
       audienceCache.clear();
+      failedAudienceExchanges.clear();
       return true;
     },
   );
@@ -738,13 +767,38 @@ export const makeMeituanOidcService = Effect.fn("MeituanOidcService.make")(funct
     },
   );
 
+  const resolveMtcurlBin = Effect.fn("MeituanOidcService.resolveMtcurlBin")(function* () {
+    return yield* mtcurlBinLock.withPermits(1)(
+      Effect.gen(function* () {
+        const nowMs = yield* Clock.currentTimeMillis;
+        if (
+          cachedMtcurlBin !== null &&
+          nowMs >= cachedMtcurlBin.checkedAtMs &&
+          nowMs - cachedMtcurlBin.checkedAtMs < MTCURL_BIN_CACHE_TTL_MS
+        ) {
+          if (cachedMtcurlBin.path === null) return null;
+          const exists = yield* fs
+            .exists(cachedMtcurlBin.path)
+            .pipe(Effect.orElseSucceed(() => false));
+          if (exists) return cachedMtcurlBin.path;
+        }
+        const localBin = path.join(home, ".local", "bin");
+        const envPath = hostEnv.PATH ? `${localBin}:${hostEnv.PATH}` : localBin;
+        const resolved = yield* resolveCommandPath("mtcurl", {
+          env: { ...hostEnv, PATH: envPath },
+        }).pipe(Effect.orElseSucceed(() => null));
+        cachedMtcurlBin = {
+          path: resolved,
+          checkedAtMs: yield* Clock.currentTimeMillis,
+        };
+        return resolved;
+      }),
+    );
+  });
+
   const fetchWithMtcurl = Effect.fn("MeituanOidcService.fetchWithMtcurl")(
     function* (input: MeituanOidcMtcurlFetchInput) {
-      const localBin = path.join(home, ".local", "bin");
-      const envPath = hostEnv.PATH ? `${localBin}:${hostEnv.PATH}` : localBin;
-      const mtcurl = yield* resolveCommandPath("mtcurl", {
-        env: { ...hostEnv, PATH: envPath },
-      }).pipe(Effect.orElseSucceed(() => null));
+      const mtcurl = yield* resolveMtcurlBin();
       if (!mtcurl) return null;
 
       const sdkDir = yield* detectMtcurlOidcSdkDir();

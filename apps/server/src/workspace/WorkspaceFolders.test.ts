@@ -6,10 +6,13 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { EventId, ProjectId, type ProjectTrackedFolder } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 
 import * as ServerConfig from "../config.ts";
@@ -118,6 +121,28 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
           [repo],
         );
       }
+    }),
+  );
+
+  it.effect("returns no folders when discovery times out", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* makeTempDir;
+      const started = yield* Deferred.make<void>();
+      const hangingFs = {
+        ...fs,
+        readDirectoryEntries: (directory: string) =>
+          directory === root
+            ? Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never))
+            : fs.readDirectoryEntries(directory),
+      };
+      const fiber = yield* WorkspaceFolders.discoverFolders(root).pipe(
+        Effect.provideService(FileSystem.FileSystem, hangingFs),
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* Deferred.await(started);
+      yield* TestClock.adjust("5 seconds");
+      assert.deepEqual(yield* Fiber.join(fiber), []);
     }),
   );
 

@@ -55,6 +55,7 @@ function layer(
   },
   subscribePromptSuggestion: ProviderSessions.ProviderSessionManagerV2["Service"]["subscribePromptSuggestion"] = () =>
     Stream.empty,
+  onSnapshot: () => void = () => {},
 ) {
   const messages = Array.from({ length: 20 }, (_, index) => ({
     id: MessageId.make(`message-${index}`),
@@ -73,6 +74,7 @@ function layer(
           options: { readonly rowLimit: number; readonly userTurnLimit?: number },
         ) => {
           assert.deepEqual(options, { rowLimit: 32, userTurnLimit: 4 });
+          onSnapshot();
           return Effect.succeed({
             projection: { messages } as unknown as OrchestrationV2ThreadProjection,
           });
@@ -288,6 +290,85 @@ it.effect("falls back to the model after the native wait expires for the current
       yield* TestClock.adjust("4 seconds");
       assert.deepEqual(yield* Fiber.join(pending), { sourceRunId, text: "model" });
       assert.equal(modelCalls, 1);
+    }).pipe(Effect.provide(testLayer));
+  }),
+);
+
+it.effect("reuses a prediction within its short cache window and refreshes it afterwards", () =>
+  Effect.gen(function* () {
+    let generations = 0;
+    let snapshots = 0;
+    const testLayer = layer(
+      makeShell,
+      () =>
+        Effect.sync(() => {
+          generations++;
+          return { text: "next" };
+        }),
+      { enabled: true, source: "text-generation" },
+      () => Stream.empty,
+      () => {
+        snapshots++;
+      },
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ThreadPrediction.ThreadPrediction;
+      assert.deepEqual(yield* service.predict(input), { sourceRunId, text: "next" });
+      assert.deepEqual(yield* service.predict({ ...input }), { sourceRunId, text: "next" });
+      assert.equal(generations, 1);
+      assert.equal(snapshots, 1);
+      yield* TestClock.adjust("31 seconds");
+      assert.deepEqual(yield* service.predict({ ...input }), { sourceRunId, text: "next" });
+      assert.equal(generations, 2);
+      assert.equal(snapshots, 2);
+    }).pipe(Effect.provide(testLayer));
+  }),
+);
+
+it.effect("returns an empty prediction when model generation times out", () =>
+  Effect.gen(function* () {
+    const started = yield* Deferred.make<void>();
+    const testLayer = layer(makeShell, () =>
+      Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ThreadPrediction.ThreadPrediction;
+      const pending = yield* service
+        .predict(input)
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(started);
+      yield* TestClock.adjust("4 seconds");
+      assert.deepEqual(yield* Fiber.join(pending), { sourceRunId, text: null });
+    }).pipe(Effect.provide(testLayer));
+  }),
+);
+
+it.effect("bounds the whole prediction with a hard timeout across fallback sources", () =>
+  Effect.gen(function* () {
+    const nativeStarted = yield* Deferred.make<void>();
+    const modelStarted = yield* Deferred.make<void>();
+    let calls = 0;
+    const testLayer = layer(
+      makeShell,
+      () => {
+        calls++;
+        return Deferred.succeed(modelStarted, undefined).pipe(Effect.andThen(Effect.never));
+      },
+      { enabled: true, source: "native" },
+      () =>
+        Stream.fromEffect(Deferred.succeed(nativeStarted, undefined)).pipe(
+          Stream.flatMap(() => Stream.never),
+        ),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ThreadPrediction.ThreadPrediction;
+      const pending = yield* service
+        .predict(fallbackInput)
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(nativeStarted);
+      assert.equal(calls, 0);
+      yield* TestClock.adjust("5 seconds");
+      assert.deepEqual(yield* Fiber.join(pending), { sourceRunId, text: null });
     }).pipe(Effect.provide(testLayer));
   }),
 );

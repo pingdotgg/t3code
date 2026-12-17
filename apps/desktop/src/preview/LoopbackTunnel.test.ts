@@ -551,7 +551,7 @@ it.effect(
     }),
 );
 
-it.effect("reuses the sharesLoopback answer for five minutes, then probes again", () =>
+it.effect("reuses the sharesLoopback answer for thirty minutes, then probes again", () =>
   Effect.gen(function* () {
     const endpoint = yield* listenEndpoint;
     const tunnel = yield* makeTunnel(
@@ -565,7 +565,11 @@ it.effect("reuses the sharesLoopback answer for five minutes, then probes again"
     expect(yield* tunnel.sharesLoopback(environmentId)).toBe(false);
     expect(endpoint.requests.length).toBe(1);
 
-    yield* TestClock.adjust(Duration.minutes(5));
+    yield* TestClock.adjust(Duration.minutes(29));
+    expect(yield* tunnel.sharesLoopback(environmentId)).toBe(false);
+    expect(endpoint.requests.length).toBe(1);
+
+    yield* TestClock.adjust(Duration.minutes(1));
     expect(yield* tunnel.sharesLoopback(environmentId)).toBe(false);
     expect(endpoint.requests.length).toBe(2);
   }),
