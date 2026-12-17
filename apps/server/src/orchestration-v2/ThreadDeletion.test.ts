@@ -342,3 +342,50 @@ it.effect("ends the running provider turn of a run it cancels", () =>
     assert.deepEqual(providerTurn.completedAt, deletedAt);
   }).pipe(Effect.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)))),
 );
+
+it.effect("asks the provider to delete the thread's native session", () =>
+  Effect.gen(function* () {
+    const base = makeProjection();
+    const acpDriver = ProviderDriverKind.make("acpRegistry");
+    const acpInstanceId = ProviderInstanceId.make("local-acp");
+    const nativeSessionId = "ses_native_delete_plan";
+    const projection: OrchestrationV2ThreadProjection = {
+      ...base,
+      thread: { ...base.thread, providerInstanceId: acpInstanceId },
+      providerThreads: [
+        {
+          id: providerThreadId,
+          driver: acpDriver,
+          providerInstanceId: acpInstanceId,
+          providerSessionId: null,
+          appThreadId: threadId,
+          ownerNodeId: null,
+          nativeThreadRef: { driver: acpDriver, nativeId: nativeSessionId, strength: "strong" },
+          nativeConversationHeadRef: null,
+          status: "not_loaded",
+          firstRunOrdinal: 1,
+          lastRunOrdinal: 1,
+          handoffIds: [],
+          forkedFrom: null,
+          createdAt,
+          updatedAt: createdAt,
+        },
+      ],
+    };
+    const plan = yield* planThreadDeletion({
+      command,
+      projection,
+      attachmentIds: [],
+      now: deletedAt,
+      idAllocator: yield* IdAllocator.IdAllocatorV2,
+    });
+    // The runtime was already idle-released, so no detach reaches the agent; the plan itself
+    // must carry the native session id so the provider can be sent session/delete.
+    assert.isTrue(
+      plan.effects.some((effect) => JSON.stringify(effect.request).includes(nativeSessionId)),
+      `no deletion effect names native session ${nativeSessionId}: ${JSON.stringify(
+        plan.effects.map((effect) => effect.request.type),
+      )}`,
+    );
+  }).pipe(Effect.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)))),
+);
