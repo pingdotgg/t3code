@@ -6,7 +6,7 @@ import { useSearch } from "@tanstack/react-router";
 import { ChevronRightIcon, EllipsisIcon, PencilIcon, PinIcon, PinOffIcon } from "lucide-react";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { Fragment, type ReactNode, useState } from "react";
-import { T, useGT, useMessages, Var, plural, part } from "gt-react";
+import { T, msg, useGT, useMessages, Var, plural, part } from "gt-react";
 import {
   AuthAccessReadScope,
   AuthAccessWriteScope,
@@ -115,6 +115,7 @@ import {
 } from "~/state/desktopNetworkAccess";
 import { desktopWslAccessStateAtom, refreshDesktopWslState } from "~/state/desktopWslState";
 import { useDesktopUpdateState } from "~/state/desktopUpdate";
+import { useServedServerRelease } from "../sidebar/useUpdateEverything";
 import {
   type EnvironmentPresentation,
   useEnvironment,
@@ -173,10 +174,17 @@ const BACKEND_VALUE_DEFAULT_WSL = "backend:default-wsl";
 const BACKEND_VALUE_WSL_OFF = "backend:wsl-off";
 
 // Subscribes on its own so desktop download progress does not re-render the page.
-function LocalVersionStatusLabel() {
+// A browser has no desktop updater; its registry lookup is the only check that ran.
+function LocalVersionStatusLabel({
+  servedRelease,
+}: {
+  readonly servedRelease: string | null | undefined;
+}) {
   const m = useMessages();
   const updateState = useDesktopUpdateState();
-  const label = resolveLocalVersionStatusLabel(updateState, m);
+  const label =
+    resolveLocalVersionStatusLabel(updateState, m) ??
+    (servedRelease === null ? m(msg("Up to date")) : null);
   return label === null ? null : <span className="text-xs text-muted-foreground">{label}</span>;
 }
 
@@ -433,6 +441,8 @@ function ConnectionsSettingsContent({
     m,
   );
   const primaryVersionMismatch = resolveServerConfigVersionMismatch(primaryServerConfig, m);
+  const servedRelease = useServedServerRelease();
+  const primaryUpdateTarget = primaryVersionMismatch?.clientVersion ?? servedRelease ?? null;
   const primaryServerUpdateState = useAtomValue(
     serverEnvironment.updateStateAtom(primaryEnvironmentId),
   );
@@ -1395,7 +1405,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                   )
                 }
                 control={
-                  primaryVersionMismatch &&
+                  primaryUpdateTarget !== null &&
                   primaryEnvironmentId !== null &&
                   primaryServerUpdateState.status !== "running" ? (
                     <ServerUpdateAction
@@ -1411,15 +1421,15 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                         primaryServerConfig?.environment.capabilities.serverInstallation
                       }
                       desktopAppUpdate={supportsDesktopAppUpdate(primaryServerConfig)}
-                      targetVersion={primaryVersionMismatch.clientVersion}
+                      targetVersion={primaryUpdateTarget}
                       label={
                         primaryServerUpdateState.status === "failed"
                           ? gt`Retry update`
-                          : gt`Update to ${{ version: primaryVersionMismatch.clientVersion }}`
+                          : gt`Update to ${{ version: primaryUpdateTarget }}`
                       }
                     />
                   ) : primaryServerUpdateState.status === "idle" && primaryServerConfig ? (
-                    <LocalVersionStatusLabel />
+                    <LocalVersionStatusLabel servedRelease={servedRelease} />
                   ) : undefined
                 }
               />

@@ -11,6 +11,7 @@ import { isElectron } from "~/env";
 import { useEnvironments } from "~/state/environments";
 import { environmentIdsKey } from "~/state/environmentAtomList";
 import { npmReleaseAtom } from "~/state/npmRelease";
+import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import { environmentUpdateStatesAtom, serverEnvironment } from "~/state/server";
 import { environmentSessionStatesAtom } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -62,6 +63,27 @@ export type ReportLocalUpdateError = (title: string, description: string) => voi
 const noRegistryLookupAtom = Atom.make(AsyncResult.initial<null>());
 
 /**
+ * A browser page is its primary server's own bundle and reloads with it, so that server may move to
+ * the newest release on its track. `undefined` until the registry answers, `null` when it is current.
+ */
+export function useServedServerRelease(): string | null | undefined {
+  const primaryEnvironmentId = useAtomValue(primaryEnvironmentIdAtom);
+  const config = useAtomValue(serverEnvironment.configValueAtom(primaryEnvironmentId));
+  const serverVersion = config?.environment.serverVersion ?? null;
+  const registry = useAtomValue(
+    !isElectron &&
+      serverVersion !== null &&
+      config?.managedPolicy === undefined &&
+      cliReleaseChannelOf(serverVersion) !== "preview"
+      ? npmReleaseAtom(desktopUpdateChannelOf(serverVersion))
+      : noRegistryLookupAtom,
+  );
+  if (serverVersion === null || !AsyncResult.isSuccess(registry)) return undefined;
+  const target = resolveFleetTargetVersion(serverVersion, registry.value?.version ?? null);
+  return target === serverVersion ? null : target;
+}
+
+/**
  * `channelSwitch` makes the run move the fleet to that release's track instead of updating it.
  * `lookUpNewest` asks the registry for the newest release while the confirm dialog is open, so
  * servers get the build this app's download will resolve, not the one its last check found.
@@ -88,8 +110,9 @@ export function useUpdateEverything(
     updateState: updateStates[index]!,
   }));
   // Servers follow the registry only when this app updates in the same run, so they never move
-  // ahead of it. Preview builds have no registry track. A managed fleet can install from an update
-  // mirror that trails the registry, so it keeps the version this app found.
+  // ahead of it, or when this page is the primary server's bundle (see useServedServerRelease).
+  // Preview builds have no registry track. A managed fleet can install from an update mirror that
+  // trails the registry, so it keeps the version this app found.
   const registry = useAtomValue(
     lookUpNewest &&
       localUpdateVersion !== null &&
@@ -98,10 +121,13 @@ export function useUpdateEverything(
       ? npmReleaseAtom(desktopUpdateChannelOf(APP_VERSION))
       : noRegistryLookupAtom,
   );
-  const targetVersion = resolveFleetTargetVersion(
-    localUpdateVersion ?? APP_VERSION,
-    AsyncResult.isSuccess(registry) ? (registry.value?.version ?? null) : null,
-  );
+  const servedRelease = useServedServerRelease();
+  const targetVersion =
+    servedRelease ??
+    resolveFleetTargetVersion(
+      localUpdateVersion ?? APP_VERSION,
+      AsyncResult.isSuccess(registry) ? (registry.value?.version ?? null) : null,
+    );
   const { targets: servers, skipped } = channelSwitch
     ? collectChannelSwitchTargets(machines, channelSwitch, resolve)
     : collectServerUpdateTargets(machines, targetVersion, resolve);
