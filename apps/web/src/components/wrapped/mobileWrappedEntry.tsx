@@ -74,7 +74,6 @@ function mount() {
     .hz-transport { bottom: calc(${insets.bottom}px + 14px) !important; gap: 16px !important; }
     .hz-root .hz-tbtn { width: 52px !important; height: 52px !important; }
     .hz-ring-svg { width: 52px !important; height: 52px !important; }
-    .hz-fbar { bottom: calc(${insets.bottom}px + 14px) !important; }
   `;
   document.head.appendChild(style);
 
