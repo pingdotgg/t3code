@@ -591,6 +591,45 @@ export const ProjectGraphifyQueryResult = Schema.Struct({
 });
 export type ProjectGraphifyQueryResult = typeof ProjectGraphifyQueryResult.Type;
 
+export const PROJECT_MEMORY_MAX_CONTENT_LENGTH = 256 * 1024;
+
+export const ProjectMemoryTarget = Schema.Struct({
+  projectId: ProjectId,
+  name: TrimmedNonEmptyString.check(Schema.isMaxLength(255)),
+});
+export type ProjectMemoryTarget = typeof ProjectMemoryTarget.Type;
+
+export const ProjectMemoryListInput = Schema.Struct({ projectId: ProjectId });
+export type ProjectMemoryListInput = typeof ProjectMemoryListInput.Type;
+
+export const ProjectMemoryListResult = Schema.Struct({
+  files: Schema.Array(
+    Schema.Struct({ name: Schema.String, size: Schema.Number, modifiedAtMs: Schema.Number }),
+  ),
+});
+export type ProjectMemoryListResult = typeof ProjectMemoryListResult.Type;
+
+export const ProjectMemoryReadResult = Schema.Struct({ content: Schema.String });
+export type ProjectMemoryReadResult = typeof ProjectMemoryReadResult.Type;
+
+export const ProjectMemoryWriteInput = Schema.Struct({
+  ...ProjectMemoryTarget.fields,
+  content: Schema.String.check(Schema.isMaxLength(PROJECT_MEMORY_MAX_CONTENT_LENGTH)),
+});
+export type ProjectMemoryWriteInput = typeof ProjectMemoryWriteInput.Type;
+
+export const ProjectClaudeMemResult = Schema.Struct({
+  observations: Schema.Array(
+    Schema.Struct({
+      id: Schema.Number,
+      type: Schema.String,
+      title: Schema.String,
+      createdAtMs: Schema.Number,
+    }),
+  ),
+});
+export type ProjectClaudeMemResult = typeof ProjectClaudeMemResult.Type;
+
 export const ProjectCreateNewInput = Schema.Struct({
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
 });

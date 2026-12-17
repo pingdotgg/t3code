@@ -290,6 +290,7 @@ import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts
 import * as ProjectService from "./project/ProjectService.ts";
 import { threadWorkspaceRoot } from "./project/threadWorkspaceRoot.ts";
 import * as GraphifyContext from "./project/GraphifyContext.ts";
+import * as MemoryFiles from "./project/MemoryFiles.ts";
 import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
 import * as ThreadWorkspaceService from "./project/ThreadWorkspaceService.ts";
 import { mutateProjectWithClone } from "./project/ProjectMutation.ts";
@@ -3378,6 +3379,15 @@ const layerWsRpc = (
         const projectService = yield* ProjectService.ProjectService;
         const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
         const graphifyContext = yield* GraphifyContext.GraphifyContext;
+        const memoryFiles = yield* MemoryFiles.MemoryFiles;
+        const memoryRpc = <A>(
+          effect: Effect.Effect<A, MemoryFiles.MemoryFilesError | MemoryFiles.MemoryPathError>,
+        ) =>
+          effect.pipe(
+            Effect.mapError(
+              (cause) => new OrchestrationDispatchCommandError({ message: cause.message, cause }),
+            ),
+          );
         const threadWorkspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
         const threadSearch = yield* ThreadSearch.ThreadSearch;
 
@@ -4554,6 +4564,12 @@ const layerWsRpc = (
                     new OrchestrationDispatchCommandError({ message: cause.message, cause }),
                 ),
               ),
+          [WS_METHODS.projectsMemoryList]: (input) => memoryRpc(memoryFiles.list(input)),
+          [WS_METHODS.projectsMemoryRead]: (input) => memoryRpc(memoryFiles.read(input)),
+          [WS_METHODS.projectsMemoryWrite]: (input) => memoryRpc(memoryFiles.write(input)),
+          [WS_METHODS.projectsMemoryRemove]: (input) => memoryRpc(memoryFiles.remove(input)),
+          [WS_METHODS.projectsClaudeMemList]: (input) =>
+            memoryRpc(memoryFiles.claudeMemObservations(input)),
           [WS_METHODS.projectsCreateNew]: (input) =>
             managedFolders
               .createNamedProject(input)
