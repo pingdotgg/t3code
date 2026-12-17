@@ -72,6 +72,14 @@ describe("filterReviewParsedDiffToFolder", () => {
 });
 
 describe("buildReviewParsedDiff", () => {
+  it("keeps the shown version of each file, so a Viewed press can name it", () => {
+    const patch =
+      "diff --git a/app.txt b/app.txt\nindex e5c5c55..cbaf54b 100644\n--- a/app.txt\n+++ b/app.txt\n@@ -1 +1 @@\n-before\n+after\n";
+    const parsed = buildReviewParsedDiff(patch, "pr:1");
+    if (parsed.kind !== "files") throw new Error("expected files");
+    expect(parsed.files[0]).toMatchObject({ path: "app.txt", newObjectId: "cbaf54b" });
+  });
+
   it("keeps UI identities compact, stable, and isolated from parser cache keys", () => {
     const patch =
       "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-before\n+after\n";
