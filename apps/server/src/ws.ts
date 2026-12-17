@@ -3768,6 +3768,13 @@ const layerWsRpc = (
                           : undefined;
                       const workspaceStrategy =
                         yield* threadLaunch.resolveClientWorkspaceStrategy(input);
+                      if (input.checkWorktreeLayoutApproval === true) {
+                        yield* threadLaunch.checkWorktreeLayoutApproval({
+                          commandId: input.commandId,
+                          projectId: input.projectId,
+                          workspaceStrategy,
+                        });
+                      }
                       yield* threadLaunch.checkWorktreeBase({
                         commandId: input.commandId,
                         projectId: input.projectId,
@@ -3905,6 +3912,14 @@ const layerWsRpc = (
                           projectId: input.projectId,
                           message: cause.message,
                           cause,
+                        }),
+                      ThreadLaunchLayoutApprovalRequiredError: (cause) =>
+                        new OrchestrationV2ThreadLaunchError({
+                          commandId: input.commandId,
+                          projectId: input.projectId,
+                          message: ThreadLaunchService.LAYOUT_APPROVAL_REQUIRED_MESSAGE,
+                          cause,
+                          worktreeLayoutApprovalRequired: true as const,
                         }),
                       TaskFolderError: (cause) =>
                         new OrchestrationV2ThreadLaunchError({

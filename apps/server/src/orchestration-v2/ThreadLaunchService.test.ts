@@ -32,6 +32,7 @@ import * as TaskFolders from "../workspace/TaskFolders.ts";
 import {
   approveLayoutCommands,
   layerTaskFoldersWithGit,
+  taskFoldersTestProjectId,
   type TaskFoldersTestState,
 } from "../workspace/TaskFolders.testkit.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
@@ -647,6 +648,65 @@ it.live(
           );
           assert.notInclude(yield* git.listLocalBranchNames(repo), "generated-branch");
         }).pipe(Effect.provide(fixture.layer));
+      }),
+    ),
+);
+
+it.live(
+  "refuses a worktree launch that asks while the project's layout commands await approval",
+  () =>
+    withGitRepo("launch-layout-approval-", ({ repo }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const state: TaskFoldersTestState = {
+          workspaceRoot: repo,
+          trackedFolders: [],
+          thread: null,
+        };
+        const layerGit = GitVcsDriver.layer.pipe(
+          Layer.provideMerge(
+            ServerConfig.layerTest(repo, { prefix: "t3-launch-layout-approval-" }),
+          ),
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        );
+        yield* Effect.gen(function* () {
+          const fixture = makeLaunchFixture({
+            workspaceRoot: repo,
+            taskFolders: Layer.succeed(TaskFolders.TaskFolders, yield* TaskFolders.TaskFolders),
+          });
+          const check = (type: "worktree" | "root" = "worktree") =>
+            Effect.flatMap(ThreadLaunch.ThreadLaunchService, (launches) =>
+              launches.checkWorktreeLayoutApproval({
+                projectId: taskFoldersTestProjectId,
+                workspaceStrategy: type === "root" ? { type } : { type, baseRef: "main" },
+              }),
+            ).pipe(
+              Effect.match({
+                onSuccess: () => "accepted",
+                onFailure: (error) => `${error._tag}: ${error.message}`,
+              }),
+              Effect.provide(fixture.layer),
+            );
+          assert.equal(yield* check(), "accepted");
+
+          yield* fs.writeFileString(
+            path.join(repo, "t3.json"),
+            JSON.stringify({ worktreeLayout: { create: "./make-worktree.sh --secret" } }),
+          );
+          assert.equal(
+            yield* check(),
+            `ThreadLaunchLayoutApprovalRequiredError: ${ThreadLaunch.LAYOUT_APPROVAL_REQUIRED_MESSAGE}`,
+          );
+          assert.notInclude(ThreadLaunch.LAYOUT_APPROVAL_REQUIRED_MESSAGE, "make-worktree");
+          // A launch without a worktree runs no layout command.
+          assert.equal(yield* check("root"), "accepted");
+
+          yield* approveLayoutCommands;
+          assert.equal(yield* check(), "accepted");
+        }).pipe(
+          Effect.provide(layerTaskFoldersWithGit(state).pipe(Layer.provide(layerGit), Layer.orDie)),
+        );
       }),
     ),
 );

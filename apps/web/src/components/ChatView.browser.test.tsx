@@ -5,7 +5,9 @@ import {
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
 import {
+  CommandId,
   ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2ThreadLaunchError,
   ThreadId,
   WS_METHODS,
   type OrchestrationV2ThreadLaunchInput,
@@ -147,9 +149,11 @@ it("a new draft does not load its reserved thread before the server lists it", a
 
 it("a first New worktree send reaches launch while Git status is pending", async () => {
   using _environment = installFakeEnvironment([]);
-  using _layoutCommands = answerRpc(WS_METHODS.workspaceLayoutCommands, () =>
-    Effect.succeed({ commands: [] }),
-  );
+  let layoutCommandReads = 0;
+  using _layoutCommands = answerRpc(WS_METHODS.workspaceLayoutCommands, () => {
+    layoutCommandReads += 1;
+    return Effect.succeed({ commands: [] });
+  });
   using launch = holdRpc<OrchestrationV2ThreadLaunchInput>(
     ORCHESTRATION_V2_WS_METHODS.launchThread,
     Effect.fail(new LaunchRefused()),
@@ -177,6 +181,9 @@ it("a first New worktree send reaches launch while Git status is pending", async
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() => expect(launch.calls).toHaveLength(1));
   expect(launch.calls[0]?.workspaceStrategy).toEqual({ type: "worktree" });
+  // The server checks layout approval as part of the launch, so nothing is read first.
+  expect(launch.calls[0]?.checkWorktreeLayoutApproval).toBe(true);
+  expect(layoutCommandReads).toBe(0);
   const projectCheck = page.getByText("Check project and base branch", { exact: true }).first();
   await expect.element(projectCheck).toBeVisible();
   const setup = page.getByRole("region", { name: "Worktree setup" });
@@ -188,6 +195,173 @@ it("a first New worktree send reaches launch while Git status is pending", async
   await expect.element(projectCheck).not.toBeInTheDocument();
   await expect.element(editor).toHaveTextContent("Start without waiting for status");
 });
+
+const LAYOUT_COMMAND = {
+  kind: "create" as const,
+  command: "./scripts/setup-worktree.sh",
+  approved: false,
+};
+
+/** A New worktree draft in a project whose layout command nobody approved, open in the app. */
+async function openDraftAwaitingLayoutApproval(
+  name: string,
+  environment?: Parameters<typeof installFakeEnvironment>[1],
+) {
+  await using stack = new AsyncDisposableStack();
+  stack.use(installFakeEnvironment([], environment));
+  const reads = { count: 0 };
+  stack.use(
+    answerRpc(WS_METHODS.workspaceLayoutCommands, () => {
+      reads.count += 1;
+      return Effect.succeed({ commands: [LAYOUT_COMMAND] });
+    }),
+  );
+  stack.use(
+    answerRpc(WS_METHODS.workspaceApproveLayoutCommands, () =>
+      Effect.succeed({ commands: [{ ...LAYOUT_COMMAND, approved: true }] }),
+    ),
+  );
+  // Launches that ask are refused for approval; the rest fail like any other launch.
+  const launch = { calls: [] as OrchestrationV2ThreadLaunchInput[], hold: Promise.resolve() };
+  stack.use(
+    answerRpc(
+      ORCHESTRATION_V2_WS_METHODS.launchThread,
+      (input: OrchestrationV2ThreadLaunchInput) => {
+        launch.calls.push(input);
+        const held = launch.hold;
+        const refusal: LaunchRefused | OrchestrationV2ThreadLaunchError =
+          input.checkWorktreeLayoutApproval === true
+            ? new OrchestrationV2ThreadLaunchError({
+                commandId: input.commandId ?? CommandId.make("command-layout"),
+                projectId: input.projectId,
+                message: "Approval required.",
+                worktreeLayoutApprovalRequired: true,
+              })
+            : new LaunchRefused();
+        return Effect.promise(() => held).pipe(Effect.andThen(Effect.fail(refusal)));
+      },
+    ),
+  );
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const draftId = DraftId.make(`draft-${name}`);
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+      threadId: ThreadId.make(`thread-${name}`),
+      envMode: "worktree",
+      workspaceExplicit: true,
+    });
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
+  await router.load();
+  stack.use(await render(<AppRoot router={router} />, { router: false }));
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toBeVisible();
+  await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
+  await userEvent.click(editor);
+  const opened = stack.move();
+  return { draftId, editor, launch, reads, [Symbol.asyncDispose]: () => opened.disposeAsync() };
+}
+
+// Without index.css the unstyled dialog backdrop covers the buttons, so they are clicked directly.
+const answerLayoutApproval = (name: "Cancel" | "Approve and continue") =>
+  act(() => (page.getByRole("button", { name, exact: true }).element() as HTMLElement).click());
+
+it("a New worktree send the server refuses for layout approval asks, then sends again once", async () => {
+  await using draft = await openDraftAwaitingLayoutApproval("layout-approval");
+  const { editor, launch, reads } = draft;
+  const command = page.getByText(LAYOUT_COMMAND.command);
+
+  await insertText("Build in a custom worktree");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(command).toBeVisible();
+  expect(launch.calls.map((call) => call.checkWorktreeLayoutApproval)).toEqual([true]);
+  expect(reads.count).toBe(1);
+
+  // Declining leaves the draft as it was typed, with no failure and nothing left of the send.
+  await answerLayoutApproval("Cancel");
+  await expect.element(command).not.toBeInTheDocument();
+  await expect.element(editor).toHaveTextContent("Build in a custom worktree");
+  expect(page.getByText("Approval required.").query()).toBeNull();
+  expect(page.getByRole("region", { name: "Worktree setup" }).query()).toBeNull();
+  expect(launch.calls).toHaveLength(1);
+
+  // Approving sends the same draft again, this time without asking the server to check.
+  await userEvent.click(editor);
+  await userEvent.keyboard("{Enter}");
+  await expect.element(command).toBeVisible();
+  await answerLayoutApproval("Approve and continue");
+  await vi.waitFor(() => expect(launch.calls).toHaveLength(3));
+  expect(launch.calls[2]?.checkWorktreeLayoutApproval).toBeUndefined();
+  expect(launch.calls[2]?.initialMessage?.text).toContain("Build in a custom worktree");
+});
+
+it("a draft typed while a send is refused for layout approval stays, beside the failed message", async () => {
+  await using draft = await openDraftAwaitingLayoutApproval("layout-approval-typed");
+  const { editor, launch } = draft;
+  const gate = Promise.withResolvers<void>();
+  launch.hold = gate.promise;
+
+  await insertText("Build in a custom worktree");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(launch.calls).toHaveLength(1));
+  await insertText("next draft while waiting");
+  gate.resolve();
+
+  await expect.element(page.getByText("Message not sent")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Copy message" })).toBeVisible();
+  await expect.element(editor).toHaveTextContent("next draft while waiting");
+  expect(editor.element().textContent).not.toContain("Build in a custom worktree");
+  expect(page.getByText(LAYOUT_COMMAND.command).query()).toBeNull();
+  expect(launch.calls).toHaveLength(1);
+});
+
+it.each(["a server without the launch check", "a message with attachments"] as const)(
+  "a New worktree send to %s reads layout approval before it launches",
+  async (kind) => {
+    using _uploads = acceptAttachmentUploads();
+    await using draft = await openDraftAwaitingLayoutApproval(
+      "layout-approval-upfront",
+      kind === "a server without the launch check"
+        ? { capabilities: { worktreeLayoutApprovalCheck: false } }
+        : undefined,
+    );
+    const { draftId, launch, reads } = draft;
+    if (kind === "a message with attachments") {
+      // A refused launch hands its message back; attachments may not fit beside a newer draft.
+      await act(() =>
+        useComposerDraftStore.getState().addFiles(
+          draftId,
+          [
+            {
+              type: "file",
+              id: "file-notes",
+              name: "notes.txt",
+              mimeType: "text/plain",
+              sizeBytes: 1,
+              file: new File(["A"], "notes.txt", { type: "text/plain" }),
+            },
+          ],
+          { appendReference: true },
+        ),
+      );
+    }
+    await insertText("Build in a custom worktree");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByText(LAYOUT_COMMAND.command)).toBeVisible();
+    expect(reads.count).toBe(1);
+    expect(launch.calls).toHaveLength(0);
+
+    await answerLayoutApproval("Approve and continue");
+    await vi.waitFor(() => expect(launch.calls).toHaveLength(1));
+    expect(launch.calls[0]?.checkWorktreeLayoutApproval).toBeUndefined();
+    expect(launch.calls[0]?.initialMessage?.attachments).toHaveLength(
+      kind === "a message with attachments" ? 1 : 0,
+    );
+  },
+);
 
 it.each(["image only", "text with an image"] as const)(
   "a failed first send (%s) keeps the new draft and lets the user copy any failed message text",

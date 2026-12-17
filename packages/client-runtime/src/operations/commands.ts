@@ -215,6 +215,8 @@ interface StartThreadBootstrap {
     readonly startFromOrigin?: boolean;
     /** Tracked repositories to give a worktree; absent leaves the choice to the server. */
     readonly repositories?: ReadonlyArray<{ readonly path: string }>;
+    /** Have the server refuse while layout commands await approval, instead of reading them first. */
+    readonly checkLayoutApproval?: boolean;
   };
   readonly runSetupScript?: boolean;
 }
@@ -944,6 +946,9 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       runtimeMode: input.runtimeMode,
       interactionMode: input.interactionMode,
       workspaceStrategy,
+      ...(prepareWorktree?.checkLayoutApproval === true
+        ? { checkWorktreeLayoutApproval: true }
+        : {}),
       ...(bootstrap?.group === undefined ? {} : { group: bootstrap.group }),
       initialMessage: {
         messageId: input.message.messageId,

@@ -274,6 +274,20 @@ export class ThreadLaunchRepositoryUnusableError extends Schema.TaggedError<Thre
   }
 }
 
+export const LAYOUT_APPROVAL_REQUIRED_MESSAGE =
+  "This project sets up worktrees with its own command, which nobody has approved as it is written now.";
+
+export class ThreadLaunchLayoutApprovalRequiredError extends Schema.TaggedError<ThreadLaunchLayoutApprovalRequiredError>()(
+  "ThreadLaunchLayoutApprovalRequiredError",
+  {
+    projectId: ProjectId,
+  },
+) {
+  override get message(): string {
+    return LAYOUT_APPROVAL_REQUIRED_MESSAGE;
+  }
+}
+
 export class ThreadLaunchService extends Context.Service<
   ThreadLaunchService,
   {
@@ -298,6 +312,16 @@ export class ThreadLaunchService extends Context.Service<
       | ThreadLaunchRepositoryUnusableError
       | TaskFolderError
     >;
+    /**
+     * Refuses a new worktree while the project's layout commands await approval, for a caller
+     * that can ask for it and launch again. Launch otherwise accepts and reports it in the thread.
+     */
+    readonly checkWorktreeLayoutApproval: (
+      input: Pick<ThreadLaunchInput, "projectId" | "workspaceStrategy"> & {
+        /** Skips the check when this launch was already accepted, so its retry replays. */
+        readonly commandId?: CommandId;
+      },
+    ) => Effect.Effect<void, ThreadLaunchLayoutApprovalRequiredError>;
     /** True only when the project's folder is known not to be a Git repository. */
     readonly isNonGitProject: (projectId: ProjectId) => Effect.Effect<boolean>;
     /**
@@ -601,6 +625,33 @@ const make = Effect.gen(function* () {
         conflictingBranch,
       });
   });
+
+  const checkWorktreeLayoutApproval: ThreadLaunchService["Service"]["checkWorktreeLayoutApproval"] =
+    Effect.fn("ThreadLaunchService.checkWorktreeLayoutApproval")(function* (input) {
+      if (input.workspaceStrategy.type !== "worktree") return;
+      // Under a policy that turns the commands off, an approval changes nothing; launch names the policy.
+      if (serverSettings.managedPolicy?.limits?.worktreeLayoutCommands === false) return;
+      const commandId = input.commandId;
+      const [isScratch, receipt, layout] = yield* Effect.all(
+        [
+          managedFolders.isScratchProject(input.projectId),
+          commandId === undefined
+            ? Effect.succeedNone
+            : receipts.getByCommandId(commandId).pipe(Effect.orElseSucceed(() => Option.none())),
+          // Commands that cannot be read are left for launch to report.
+          taskFolders
+            .layoutCommands(input.projectId)
+            .pipe(Effect.orElseSucceed(() => ({ commands: [] }))),
+        ],
+        { concurrency: "unbounded" },
+      );
+      // launch() turns a Scratch worktree request into a root launch.
+      if (isScratch) return;
+      if (Option.isSome(receipt) && receipt.value.status === "accepted") return;
+      if (layout.commands.some((command) => !command.approved)) {
+        return yield* new ThreadLaunchLayoutApprovalRequiredError({ projectId: input.projectId });
+      }
+    });
 
   const isNonGitProject: ThreadLaunchService["Service"]["isNonGitProject"] = Effect.fn(
     "ThreadLaunchService.isNonGitProject",
@@ -2043,6 +2094,7 @@ const make = Effect.gen(function* () {
   return ThreadLaunchService.of({
     launch,
     checkWorktreeBase,
+    checkWorktreeLayoutApproval,
     isNonGitProject,
     childWorktreeRepositories,
     resolveClientWorkspaceStrategy,

@@ -23,6 +23,7 @@ import {
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
 import {
+  AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
   type ComposerContextRecord,
   DEFAULT_MODEL,
@@ -36,7 +37,11 @@ import {
   ProviderInteractionMode,
   RuntimeMode,
 } from "@t3tools/contracts";
-import { wasBootstrapThreadDeleted, wasLaunchThreadIdTaken } from "@t3tools/client-runtime/errors";
+import {
+  wasBootstrapThreadDeleted,
+  wasLaunchThreadIdTaken,
+  wasLaunchWorktreeLayoutApprovalRequired,
+} from "@t3tools/client-runtime/errors";
 import {
   declinePendingApprovals,
   sendApprovalFeedback,
@@ -455,7 +460,8 @@ export function useComposerSend(input: ComposerSendInput) {
     respondingRequestIdsRef.current = respondingRequestIds;
   }, [pendingApprovals, respondingRequestIds]);
 
-  const onSend = async (
+  /** Resolves true when the server wanted layout approval and the user gave it: send again. */
+  const sendOnce = async (
     e?: { preventDefault: () => void },
     dispatchMode: ComposerDispatchMode = "auto",
     submissionIntent: ComposerSubmissionIntent = "foreground",
@@ -467,6 +473,7 @@ export function useComposerSend(input: ComposerSendInput) {
       readonly prompt: string;
       readonly sendContext: ReturnType<NonNullable<ComposerHandleRef["current"]>["getSendContext"]>;
     },
+    layoutApproved = false,
   ) => {
     e?.preventDefault();
     // What the user pressed send on; uploads below can take a while, and a redirect must not
@@ -540,7 +547,8 @@ export function useComposerSend(input: ComposerSendInput) {
       notifyDirectAnnotationAttached();
       return;
     }
-    if ((isSendBusy && !sendQueuesBehindSetup) || sendInFlightRef.current) {
+    // The approval wait ends just before its send, so this render may still show it as busy.
+    if ((isSendBusy && !sendQueuesBehindSetup && !layoutApproved) || sendInFlightRef.current) {
       if (directAnnotation) {
         notifyDirectAnnotationAttached();
       } else if (
@@ -1123,7 +1131,7 @@ export function useComposerSend(input: ComposerSendInput) {
     // A project may set its worktrees up with its own commands, which run only once a person
     // has approved their text. Asking takes as long as the user does, so the draft is compared
     // across it like any other wait before a send.
-    if (prepareWorktree || multipleModelSelections !== null) {
+    const waitForLayoutApproval = async (): Promise<boolean> => {
       const draftBeforeApproval = useComposerDraftStore
         .getState()
         .getComposerDraft(composerDraftTarget);
@@ -1147,10 +1155,10 @@ export function useComposerSend(input: ComposerSendInput) {
         sendInFlightRef.current = false;
         if (showsWait && isCurrentRouteThread()) resetLocalDispatch();
       });
-      if (layoutApproval.status === "cancelled") return;
+      if (layoutApproval.status === "cancelled") return false;
       if (layoutApproval.status === "blocked") {
         setThreadError(threadIdForSend, layoutApproval.message);
-        return;
+        return false;
       }
       if (
         composerDraftContentChanged(
@@ -1162,8 +1170,36 @@ export function useComposerSend(input: ComposerSendInput) {
           threadIdForSend,
           m(msg("Draft changed while preparing this message. Review it and send again.")),
         );
-        return;
+        return false;
       }
+      return true;
+    };
+    // The common first send skips the read: the server refuses a launch that needs approval
+    // before creating anything, and the send asks then. Only a text-only send is left to the
+    // server: a refused one whose composer was typed over is offered back as text to copy, and
+    // attachments have no room beside a composer that filled up meanwhile.
+    const deferLayoutApproval =
+      !layoutApproved &&
+      prepareWorktree &&
+      multipleModelSelections === null &&
+      isLocalDraftThread &&
+      submissionIntent === "foreground" &&
+      detachedOverride === undefined &&
+      directAnnotation === undefined &&
+      !compactBeforeSend &&
+      !draftHasNonPromptContent(composerDraftTarget) &&
+      countPreparingComposerImages(composerTargetKey(composerDraftTarget)) === 0 &&
+      // Without this scope the commands are never read, so there is no round trip to save.
+      readEnvironmentScope(environmentId, AuthFilesystemReadScope) &&
+      readEnvironmentPresentation(environmentId)?.serverConfig?.environment.capabilities
+        .worktreeLayoutApprovalCheck === true;
+    if (
+      !layoutApproved &&
+      !deferLayoutApproval &&
+      (prepareWorktree || multipleModelSelections !== null) &&
+      !(await waitForLayoutApproval())
+    ) {
+      return;
     }
     // Records bind attachments by the id each side knows: the local id for the optimistic
     // row, the upload id (or local id on the data-URL path) on the wire; the server
@@ -1666,6 +1702,7 @@ export function useComposerSend(input: ComposerSendInput) {
                         : { baseBranch: baseBranchForWorktree }),
                       ...(startFromOrigin ? { startFromOrigin: true } : {}),
                       ...(worktreeRepositories ? { repositories: worktreeRepositories } : {}),
+                      ...(deferLayoutApproval ? { checkLayoutApproval: true } : {}),
                     },
                     runSetupScript: true,
                   }
@@ -1798,6 +1835,7 @@ export function useComposerSend(input: ComposerSendInput) {
       }
     }
 
+    let askLayoutApproval = false;
     if (failure !== null) {
       if (isLocalDraftThread && draftId && draftThread) {
         const failureError = squashAtomCommandFailure(failure);
@@ -1926,6 +1964,12 @@ export function useComposerSend(input: ComposerSendInput) {
           }),
         );
       } else {
+        // Only the untouched draft on screen asks. One typed over took the path above, and one
+        // the user left reports the refusal like any other failure.
+        askLayoutApproval =
+          deferLayoutApproval &&
+          isCurrentRouteThread() &&
+          wasLaunchWorktreeLayoutApprovalRequired(squashAtomCommandFailure(failure));
         const retryComposerImages = restoreComposerDraft(composerDraftTarget, sendSnapshot);
         if (currentRouteThreadKeyRef.current === routeThreadKey) {
           promptRef.current = sendSnapshot.draftText;
@@ -1942,7 +1986,7 @@ export function useComposerSend(input: ComposerSendInput) {
           });
         }
       }
-      if (!isAtomCommandInterrupted(failure)) {
+      if (!isAtomCommandInterrupted(failure) && !askLayoutApproval) {
         const error = squashAtomCommandFailure(failure);
         setThreadError(
           threadIdForSend,
@@ -1978,6 +2022,21 @@ export function useComposerSend(input: ComposerSendInput) {
         currentThreadKey === activeThreadKey ? null : currentThreadKey,
       );
       if (!sendQueuesBehindSetup && isCurrentRouteThread()) resetLocalDispatch();
+    }
+    return askLayoutApproval && (await waitForLayoutApproval()) && isCurrentRouteThread();
+  };
+  const sendOnceLatest = useStableCallback(sendOnce);
+  const onSend = async (
+    ...args: [
+      e?: { preventDefault: () => void },
+      dispatchMode?: ComposerDispatchMode,
+      submissionIntent?: ComposerSubmissionIntent,
+      directAnnotation?: Parameters<typeof sendOnce>[3],
+      detachedOverride?: Parameters<typeof sendOnce>[4],
+    ]
+  ) => {
+    if (await sendOnce(...args)) {
+      await sendOnceLatest(undefined, args[1], args[2], undefined, undefined, true);
     }
   };
 
