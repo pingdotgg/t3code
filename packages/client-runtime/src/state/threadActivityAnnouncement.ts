@@ -1,6 +1,6 @@
 import type { OrchestrationV2Run, OrchestrationV2RunStatus, RunId } from "@t3tools/contracts";
 import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 export type ThreadActivityStatus = "working" | "approval" | "input" | "idle";
@@ -51,7 +51,7 @@ const STARTING_RUN_STATUSES: ReadonlySet<OrchestrationV2RunStatus | null> = new 
 
 export function runOutcomeText(
   status: OrchestrationV2RunStatus | null,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | null {
   switch (status) {
     case "completed":
@@ -105,7 +105,7 @@ export function announcedRun(
 export function nextThreadAnnouncement(
   previous: ThreadAnnouncementMemory | null,
   next: ThreadActivitySnapshot,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): { readonly memory: ThreadAnnouncementMemory; readonly announcement: string | null } {
   const idle = next.status === "idle";
   // A run still starting up while the thread looks idle (a queued message,
@@ -182,25 +182,29 @@ export function nextThreadAnnouncement(
 }
 
 /**
- * The suggestion while the run that produced it is the thread's latest completed run. A message
- * promoted to Steer leaves its queued run cancelled before it started, still the latest run, so
- * the comparison skips to the last run that ran. Detail can lag the shell, so it skips only once
- * the runs include that cancelled run.
+ * The suggestion while its run is the thread's latest completed run. Steer leaves a never-started
+ * cancelled run and Edit from here leaves rolled-back runs as latest; both skip to the last kept
+ * run that ran, but only once detail (which can lag the shell) includes the skipped run.
  */
 export function offeredPromptSuggestion<Suggestion extends { readonly runId: RunId }>(
   suggestion: Suggestion | null | undefined,
   latestRun: (RunState & { readonly startedAt: string | null }) | null | undefined,
   runs: ReadonlyArray<OrchestrationV2Run>,
 ): Suggestion | null {
-  const run = announcedRun(latestRun ?? null, runs);
+  const latestExecutedKeptRun = () => {
+    const run = latestExecutedRun(runs.filter((candidate) => candidate.status !== "rolled_back"));
+    return run === null ? null : { runId: run.id, status: run.status };
+  };
+  const announced = announcedRun(latestRun ?? null, runs);
+  const run = announced?.status === "rolled_back" ? latestExecutedKeptRun() : announced;
   const skippedUnseenRun =
     latestRun != null &&
     run?.runId !== latestRun.runId &&
     !runs.some(
       (candidate) =>
         candidate.id === latestRun.runId &&
-        candidate.status === "cancelled" &&
-        candidate.startedAt === null,
+        (candidate.status === "rolled_back" ||
+          (candidate.status === "cancelled" && candidate.startedAt === null)),
     );
   return suggestion &&
     !skippedUnseenRun &&

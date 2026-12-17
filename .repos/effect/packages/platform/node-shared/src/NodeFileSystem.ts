@@ -92,6 +92,7 @@ const copy = ((): FileSystem.FileSystem["copy"] => {
     nodeCp(fromPath, toPath, {
       force: options?.overwrite ?? false,
       preserveTimestamps: options?.preserveTimestamps ?? false,
+      verbatimSymlinks: true,
       recursive: true
     })
 })()
@@ -177,18 +178,32 @@ const makeTempDirectory = makeTempDirectoryFactory("makeTempDirectory")
 
 // == remove
 
+const isEisdir = (error: Error.PlatformError) =>
+  (error.reason.cause as NodeJS.ErrnoException | undefined)?.code === "ERR_FS_EISDIR"
+
 const removeFactory = (method: string): FileSystem.FileSystem["remove"] => {
   const nodeRm = effectify(
     NFS.rm,
     handleErrnoException("FileSystem", method),
     handleBadArgument(method)
   )
-  return (path, options) =>
-    nodeRm(
-      path,
-      { recursive: options?.recursive ?? false, force: options?.force ?? false }
-    )
+  const nodeRmdir = effectify(
+    NFS.rmdir,
+    handleErrnoException("FileSystem", method),
+    handleBadArgument(method)
+  )
+  return (path, options) => {
+    const force = options?.force ?? false
+    const effect = nodeRm(path, { recursive: options?.recursive ?? false, force })
+    if (options?.recursive) return effect
+    // `rm` rejects all directories; `rmdir` atomically removes only empty ones
+    return Effect.catchIf(effect, isEisdir, () => {
+      const rmdir = nodeRmdir(path)
+      return force ? Effect.catchIf(rmdir, (error) => error.reason._tag === "NotFound", () => Effect.void) : rmdir
+    })
+  }
 }
+
 const remove = removeFactory("remove")
 
 // == makeTempDirectoryScoped

@@ -14,6 +14,7 @@ import { useGT, useMessages, plural, part } from "gt-react";
 import { useState, type MouseEvent } from "react";
 
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 import { useOpenPrLink } from "~/lib/openPullRequestLink";
 import { useProjects, useQuietThreadShell } from "~/state/entities";
 import {
@@ -130,7 +131,10 @@ function WatchedPullRequest({
         <state.Icon aria-hidden className={cn("size-4 shrink-0", state.toneClassName)} />
         <span className="flex min-w-0 flex-1 items-center gap-x-3 max-sm:flex-col max-sm:items-start max-sm:gap-y-0.5">
           <span className="flex min-w-0 items-baseline gap-2 max-sm:w-full sm:flex-1">
-            <span className="min-w-0 max-sm:line-clamp-2 max-sm:leading-4 max-sm:wrap-anywhere max-sm:whitespace-normal sm:truncate">
+            <span
+              className="min-w-0 max-sm:line-clamp-2 max-sm:leading-4 max-sm:wrap-anywhere max-sm:whitespace-normal sm:truncate"
+              dir={textDirection(title)}
+            >
               {title}
             </span>
             {showRepository && pr.title ? (
@@ -173,7 +177,7 @@ export function WatchedPullRequests({
 }: {
   threadRef: ScopedThreadRef;
   tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
-  onClose: () => void;
+  onClose?: () => void;
 }) {
   const gt = useGT();
   const [expanded, setExpanded] = useState(true);
@@ -247,7 +251,7 @@ export function WatchedPullRequests({
             pr={pr}
             showRepository={showRepository}
             onOpen={(event) => {
-              if (openLink(event, link.url)) onClose();
+              if (openLink(event, link.url)) onClose?.();
             }}
           />
         );
