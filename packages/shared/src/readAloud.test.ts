@@ -107,6 +107,9 @@ it("ends every heading, list item, and table row as its own sentence", () => {
   expect(readAloudText("- هل فشل الاختبار؟\n- ٹیسٹ ناکام ہوا۔", true)).toBe(
     "هل فشل الاختبار؟\nٹیسٹ ناکام ہوا۔",
   );
+  expect(readAloudText("- 「成功！」\n- 『完了。』」\n- （测试通过。）", true)).toBe(
+    "「成功！」\n『完了。』」\n（测试通过。）",
+  );
 });
 
 it("reads only cells within the table's header columns", () => {
@@ -436,6 +439,16 @@ it("splits long replies without losing content or cutting surrogate pairs", () =
     "我修复了这个错误。测试全部通过。",
     "现在可以合并了。",
   ]);
+  expect(splitReadAloudText("「『成功！』」次に進みます。", 10)).toEqual([
+    "「『成功！』」",
+    "次に進みます。",
+  ]);
+  expect(splitReadAloudText('"成功！""次に進みます。"', 10)).toEqual([
+    '"成功！"',
+    '"次に進みます。"',
+  ]);
+  const bn = readAloudText("টেস্ট শেষ। এবার কোড দেখো।", true);
+  expect(splitReadAloudText(bn, 18)).toEqual(["টেস্ট শেষ।", "এবার কোড দেখো।"]);
   const ar = "هل فشل الاختبار؟ هل كان المنفذ مشغولا الآن؟";
   expect(splitReadAloudText(ar, 30)).toEqual(["هل فشل الاختبار؟", "هل كان المنفذ مشغولا الآن؟"]);
 });
@@ -446,8 +459,14 @@ it("picks speech up from the start of a word's sentence, unless that runs too lo
   expect(readAloudSentenceStart(text, text.indexOf("manifest"))).toBe(text.indexOf("Reads"));
   expect(readAloudSentenceStart(text, 2)).toBe(0);
   for (const [spoken, word, sentence] of [
+    ['It says "Done." Restart the server.', "server", "Restart"],
+    ['It asks (“Ready?”) "Run the tests."', "tests", '"Run'],
+    ["测试通过了。现在可以合并。", "合并", "现在"],
+    ["「成功！」次に進みます。", "進み", "次に"],
     ["هل فشل الاختبار؟ نعم، كان المنفذ مشغولا.", "المنفذ", "نعم"],
     ["ٹیسٹ ناکام ہوا۔ سرور دوبارہ شروع کریں۔", "دوبارہ", "سرور"],
+    ["টেস্ট শেষ। এবার কোড দেখো।", "কোড", "এবার"],
+    ["श्लोक समाप्त॥ अब आगे पढ़ें॥", "आगे", "अब"],
   ] as const)
     expect(readAloudSentenceStart(spoken, spoken.indexOf(word))).toBe(spoken.indexOf(sentence));
   const long = `${"word ".repeat(100)}end`;

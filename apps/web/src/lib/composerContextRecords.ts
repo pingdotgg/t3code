@@ -32,7 +32,7 @@ import type {
   ThreadContextRecord,
   ThreadId,
 } from "@t3tools/contracts";
-import { mFallback, msg, plural as gtPlural, part, select } from "gt-react";
+import { mSource, msg, plural as gtPlural, part, select } from "gt-react";
 import { upgradeLegacyContextMessage } from "@t3tools/shared/composerContextLegacy";
 import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
@@ -41,6 +41,12 @@ import {
   sanitizeComposerContextLabel,
   toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
+import {
+  clampReviewCommentFenceLanguage,
+  clampReviewCommentSectionId,
+  clampReviewCommentShortString,
+  clampReviewCommentText,
+} from "@t3tools/shared/reviewCommentFormat";
 
 import {
   type ComposerContextReference,
@@ -62,6 +68,7 @@ import {
 } from "./terminalContext";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
 import type { MessageResolver } from "~/i18n/messages";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { changeRequestTermKind } from "~/components/pullRequest/changeRequestTerm";
 
 const PREVIEW_LABEL_MAX_CHARS = 48;
@@ -128,6 +135,7 @@ export function reviewCommentContextLabel(
 
 const REVIEW_SECTION_TITLES: ReadonlyMap<string, string> = new Map([
   ["File comment", msg("File comment")],
+  ["File excerpt", msg("File excerpt")],
   ["Review guide", msg("Review guide")],
 ]);
 
@@ -333,7 +341,7 @@ export function previewAnnotationContextLabel(
     return `${trimCutPrefix(characters.slice(0, end).join(""), characters[end] ?? "")}…`;
   }
   const fallback = msg("Preview annotation");
-  return annotation.pageTitle?.trim() || (resolve ?? mFallback)(fallback);
+  return annotation.pageTitle?.trim() || (resolve ?? mSource)(fallback);
 }
 
 export function terminalContextReference(context: TerminalContextDraft): ComposerContextReference {
@@ -466,15 +474,17 @@ export function reviewCommentContextRecord(
     contextId: reviewCommentContextId(comment.id),
     kind: "review-comment",
     label: sanitizeComposerContextLabel(reviewCommentContextLabel(comment), "review-comment"),
-    sectionId: comment.sectionId,
-    sectionTitle: comment.sectionTitle,
-    filePath: comment.filePath,
+    sectionId: clampReviewCommentSectionId(comment.sectionId),
+    sectionTitle: clampReviewCommentShortString(comment.sectionTitle),
+    filePath: clampReviewCommentShortString(comment.filePath),
     startIndex: comment.startIndex,
     endIndex: comment.endIndex,
-    rangeLabel: comment.rangeLabel,
-    text: clampContextText(comment.text, COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS),
-    diff: clampContextText(comment.diff, COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS),
-    ...(comment.fenceLanguage !== undefined ? { fenceLanguage: comment.fenceLanguage } : {}),
+    rangeLabel: clampReviewCommentShortString(comment.rangeLabel),
+    text: clampReviewCommentText(comment.text, COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS),
+    diff: clampReviewCommentText(comment.diff, COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS),
+    ...(comment.fenceLanguage !== undefined
+      ? { fenceLanguage: clampReviewCommentFenceLanguage(comment.fenceLanguage) }
+      : {}),
     ...(comment.pullRequest !== undefined ? { pullRequest: comment.pullRequest } : {}),
   };
 }
@@ -559,7 +569,7 @@ export function fileContextReference(file: ComposerFileAttachment): ComposerCont
   return {
     kind: "file",
     contextId: toKindScopedComposerContextId("file", file.id),
-    label: file.name,
+    label: voiceMessageDuration(file) === null ? file.name : mSource(msg("Voice")),
   };
 }
 

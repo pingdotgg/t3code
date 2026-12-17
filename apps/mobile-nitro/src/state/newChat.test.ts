@@ -1,15 +1,16 @@
+import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
+const readCacheFile = vi.fn(async (_file: string): Promise<string | undefined> => undefined);
 const writeCacheFile = vi.fn(async (_file: string, _contents: string) => {});
 const connected = Atom.make(false).pipe(Atom.keepAlive);
-const restore = vi.fn();
 let nextId = 0;
 
 vi.mock("../platform/native.ts", () => ({
   randomUUID: () => String(++nextId),
-  t3Platform: () => ({ readCacheFile: async () => undefined, writeCacheFile }),
+  t3Platform: () => ({ readCacheFile, writeCacheFile }),
 }));
 vi.mock("../features/modelPicker/modelOptions.ts", () => ({}));
 vi.mock("../features/notifications/pushRegistration.ts", () => ({
@@ -24,9 +25,6 @@ vi.mock("./server.ts", () => ({
   serverEnvironment: { configValueAtom: () => Atom.make(null) },
   environmentSession: { sessionStateAtom: () => Atom.make(null) },
   sessionHasScope: () => true,
-}));
-vi.mock("./reviewComments.ts", () => ({
-  takeReviewComments: (_key: unknown, text: string) => ({ text, restore }),
 }));
 vi.mock("./environments.ts", () => ({ environmentShell: { statusAtom: () => Atom.make("live") } }));
 vi.mock("./threadList.ts", () => ({
@@ -61,6 +59,7 @@ import {
   updateNewChat,
 } from "./newChat.ts";
 import { appAtomRegistry } from "./registry.ts";
+import { addPullRequestContext } from "./reviewComments.ts";
 import { readEnvironmentReady, removeQueuedChat, threadOutboxAtom } from "./threadOutbox.ts";
 import { undeliveredThreadKeysAtom } from "./threads.ts";
 
@@ -94,6 +93,30 @@ const send = (overrides: { readonly isGitRepo?: boolean; readonly text?: string 
     tracksGitRepositories: false,
   });
 };
+
+it("keeps the pull request chip for retry when the outbox could not be read", async () => {
+  const draft = appAtomRegistry.get(newChatDraftAtom);
+  if (draft === null) throw new Error("no draft");
+  const chip = pullRequestComposerContext(
+    {
+      number: 123,
+      title: "Fix the build",
+      url: pullRequestReference,
+      headBranch: "fix-build",
+      baseBranch: "main",
+      state: "open",
+      isDraft: false,
+    },
+    "pr-123",
+  );
+  addPullRequestContext({ environmentId, threadId: draft.threadId }, chip);
+  readCacheFile.mockRejectedValueOnce(new Error("read failed"));
+
+  expect((await send()).failure).toEqual(expect.any(String));
+  expect(appAtomRegistry.get(threadOutboxAtom)).toHaveLength(0);
+  expect(await send()).toEqual({ failure: null, queued: true });
+  expect(appAtomRegistry.get(threadOutboxAtom)[0]?.context?.records).toEqual([chip]);
+});
 
 it("starts a pull request chat switched to the current checkout without the pull request", async () => {
   updateNewChat({ workspaceMode: "local" });
@@ -145,7 +168,6 @@ it("never delivers a failed save on reconnect or includes it in the next save", 
   const second = send({ text: "second" });
   save.reject(new Error("disk full"));
   expect(await first).toEqual({ failure: "disk full" });
-  expect(restore).toHaveBeenCalledOnce();
   expect(await second).toEqual({ failure: null, queued: true });
   expect(uploadAttachmentsForSend).not.toHaveBeenCalled();
   expect(appAtomRegistry.get(newChatDraftAtom)).toBe(nextDraft);
