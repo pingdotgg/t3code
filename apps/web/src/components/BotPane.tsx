@@ -155,20 +155,13 @@ export function BotPaneView({ target }: { readonly target: BotTarget }) {
               // Composer shortcuts and type-to-focus treat a sheet as a layer the chat may live in.
               data-slot="sheet-popup"
               className={cn(
-                "absolute inset-0 flex min-h-0 min-w-0 flex-col overflow-clip bg-background surface-grain text-foreground outline-none md:inset-x-4 md:top-(--workspace-topbar-height) md:bottom-4 md:rounded-xl md:shadow-sm md:ring-1 md:ring-border",
-                joined && "md:rounded-tl-none",
+                "absolute inset-0 flex min-h-0 min-w-0 flex-col overflow-clip bg-background surface-grain text-foreground outline-none md:inset-x-4 md:top-(--workspace-topbar-height) md:bottom-4 md:rounded-xl md:shadow-bot-pane md:ring-1 md:ring-border",
+                joined && "md:left-0 md:rounded-tl-none",
               )}
             >
               <BotPaneHeader environmentId={target.environmentId} />
               <BotPaneBody target={target} />
             </DialogPrimitive.Popup>
-            {/* The sidebar's bot tab, carried across the gap to the sheet. */}
-            {joined ? (
-              <div
-                aria-hidden
-                className="absolute top-(--workspace-topbar-height) left-0 h-(--bot-tab-height) w-4 bg-background surface-grain shadow-bot-pane-bridge after:absolute after:top-full after:right-0 after:size-(--radius-xl) after:bg-bot-pane-corner"
-              />
-            ) : null}
           </DialogPrimitive.Portal>
         </DialogPrimitive.Root>
       )}

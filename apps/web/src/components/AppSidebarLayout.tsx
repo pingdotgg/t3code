@@ -45,6 +45,7 @@ import { BotPane } from "./BotPane";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 import { RecentThreadSwitcher } from "./recentThreads/RecentThreadSwitcher";
 import ThreadSidebar from "./Sidebar";
+import { SidebarBotPaneShade } from "./sidebar/SidebarBotBand";
 import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
 import { isAppModalPage } from "./sidebar/mainAppLocation";
 import type { SidebarRouteReveal } from "./sidebar/routeReveal";
@@ -511,8 +512,9 @@ export function AppSidebarLayout({
               style={windowControlsInsetStyle}
             >
               <ThreadSidebar routeReveal={sidebarRouteReveal} tabMemory={sidebarTabMemory} />
+              <SidebarBotPaneShade />
               <SidebarRail
-                className="group-has-data-[bot-pane-joined]:after:top-[calc(var(--workspace-topbar-height)+var(--bot-tab-height))]"
+                className="group-has-data-[bot-pane-joined]:after:top-[calc(var(--workspace-topbar-height)+var(--bot-tab-height)+var(--radius-xl))]"
                 onDoubleClick={resetSidebarWidth}
               />
             </Sidebar>

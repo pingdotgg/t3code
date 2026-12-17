@@ -52,6 +52,22 @@ export function useBotPaneJoined() {
   return paneOpen && !isMobile && state === "expanded";
 }
 
+/** The joined pane's left border, concave corner, and shadow cast onto the sidebar. */
+export function SidebarBotPaneShade() {
+  if (!useBotPaneJoined()) return null;
+  return (
+    <div
+      aria-hidden
+      data-slot="sidebar-bot-pane-shade"
+      className="pointer-events-none absolute top-[calc(var(--workspace-topbar-height)+var(--bot-tab-height))] -right-px bottom-0 z-[2] w-12 overflow-hidden"
+    >
+      {/* Mirrors the sheet edge so its shadow and border paint onto the sidebar without crossing the joined tab. */}
+      <div className="absolute -top-(--bot-tab-height) left-[calc(100%-1px)] bottom-4 w-16 rounded-bl-xl border-l border-border bg-background shadow-bot-pane" />
+      <div className="absolute top-0 right-0 size-(--radius-xl) bg-bot-pane-corner" />
+    </div>
+  );
+}
+
 export function BotBand({ target }: { readonly target: BotTarget }) {
   const gt = useGT();
   const messages = useMessages();
@@ -259,7 +275,7 @@ function BotBandShell({
       className={cn(
         "relative mb-1 flex items-center pointer-coarse:mb-4 md:-mt-(--sidebar-content-inset) md:h-(--bot-tab-height)",
         joined &&
-          "[--join-width:calc(var(--sidebar-content-inset)_+_1px)] -mr-(--join-width) rounded-l-xl bg-background pr-(--join-width) shadow-sm ring-1 ring-border surface-grain",
+          "[--join-width:calc(var(--sidebar-content-inset)_+_1px)] -mr-(--join-width) rounded-l-xl bg-background pr-(--join-width) shadow-bot-pane-tab ring-1 ring-border surface-grain",
       )}
     >
       <SharedTooltipTrigger
