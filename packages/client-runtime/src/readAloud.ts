@@ -341,7 +341,10 @@ export function createEnvironmentReadAloud(options: {
 }
 
 /** Where in the speech the word at or after markdown offset `from` starts. */
-function spokenWordStart(speech: ReadAloudSpeech, from: number) {
+function spokenWordStart(speech: ReadAloudSpeech, from: number, resumeAt?: number) {
+  // A hard chunk split can fall inside a word. Looking it up in the whole reply would
+  // replay the previous chunk. Reuse the boundary if it still maps to the same source.
+  if (resumeAt !== undefined && speech.sources[resumeAt] === from) return resumeAt;
   const at = speech.sources.findIndex((source) => source >= from);
   return at === -1 ? undefined : spokenWordAt(speech.text, at).start;
 }
@@ -469,7 +472,7 @@ export function createReadAloudController(
    * Reads `markdown` aloud from the top, or from the first block that ends after markdown offset
    * `from`, such as the paragraph a user picks.
    * Speech is made only from that block on, so a jump does not wait for what comes before it.
-   * With `keepPaused`, a reading paused when the new speech is ready stays paused.
+   * On a speed change, `resumeAt` keeps the spoken offset and preserves the current pause state.
    */
   const start = async (
     id: string,
@@ -477,7 +480,7 @@ export function createReadAloudController(
     settings: ReadAloudSettings,
     from?: number,
     fromWord = false,
-    keepPaused = false,
+    resumeAt?: number,
   ) => {
     const request = ++requests;
     // Only replies with formulas or emoji wait for their words, so others start in the same turn.
@@ -493,12 +496,12 @@ export function createReadAloudController(
       from === undefined
         ? 0
         : fromWord
-          ? spokenWordStart(speech, from)
+          ? spokenWordStart(speech, from, resumeAt)
           : readAloudBlockFrom(speech, from)?.spokenStart;
     // Nothing is read after `from`, such as in a skipped closing code block: keep reading.
     if (offset === undefined) return;
     // Read after the wait, so a pause or resume made meanwhile is kept.
-    const startPaused = keepPaused && paused;
+    const startPaused = resumeAt !== undefined && paused;
     release();
     if (settings.provider === "off") return;
     reading = { id, markdown, settings, words };
@@ -691,7 +694,7 @@ export function createReadAloudController(
       const from = speech.sources.slice(spokenAt).find((source) => source >= 0);
       return from === undefined
         ? null
-        : start(current.id, current.markdown, reading.settings, from, true, true);
+        : start(current.id, current.markdown, reading.settings, from, true, spokenAt);
     },
     /** How loud the reply being read is, from 0 to 1, while it plays. */
     subscribeLevel(listener: (level: number) => void) {
