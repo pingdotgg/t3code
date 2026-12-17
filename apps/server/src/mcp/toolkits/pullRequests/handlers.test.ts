@@ -203,6 +203,12 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
   const realWorkspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
   const commands = yield* Ref.make<ReadonlyArray<OrchestrationCommand>>([]);
   const guideRequests = yield* Ref.make<ReadonlyArray<PullRequestRef>>([]);
+  const guideReadCalls = yield* Ref.make<
+    ReadonlyArray<{
+      readonly reference: PullRequestRef;
+      readonly options: { readonly includeHeadShaWithoutGuide?: boolean } | undefined;
+    }>
+  >([]);
   const thread = options.thread ?? makeThread([]);
   const project = options.project ?? makeProject();
   const workspaceThread = { ...workspaceThreadFixture(options.workspace), id: THREAD_ID };
@@ -308,7 +314,11 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
     Layer.succeed(
       PullRequestReviewGuideService.PullRequestReviewGuideService,
       PullRequestReviewGuideService.PullRequestReviewGuideService.of({
-        get: () => Effect.succeed(NO_GUIDE),
+        get: (input, options) =>
+          Ref.update(guideReadCalls, (recorded) => [
+            ...recorded,
+            { reference: input, options },
+          ]).pipe(Effect.as(NO_GUIDE)),
         generate: (input) =>
           Ref.update(guideRequests, (recorded) => [...recorded, input]).pipe(
             Effect.as({
@@ -419,7 +429,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       Effect.provideService(McpInvocationContext.McpInvocationContext, invocation(capabilities)),
       Effect.provide(layerDependencies),
     );
-  return { commands, guideRequests, call };
+  return { commands, guideRequests, guideReadCalls, call };
 });
 
 it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
@@ -934,6 +944,21 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
             guide: null,
             currentHeadSha: "head-1",
           });
+          expect(yield* Ref.get(harness.guideReadCalls)).toEqual([
+            {
+              reference: {
+                projectId: PROJECT_ID,
+                host: "github.com",
+                repository: "acme/web",
+                number: 123,
+                target: {
+                  provider: SourceControlProviderKind.make("github"),
+                  origin: "https://github.com",
+                },
+              },
+              options: { includeHeadShaWithoutGuide: true },
+            },
+          ]);
         }),
     );
 

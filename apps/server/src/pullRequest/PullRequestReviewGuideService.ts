@@ -52,6 +52,7 @@ export class PullRequestReviewGuideService extends Context.Service<
   {
     readonly get: (
       input: PullRequestRef,
+      options?: { readonly includeHeadShaWithoutGuide?: boolean },
     ) => Effect.Effect<PullRequestReviewGuideResult, PullRequestService.PullRequestError>;
     readonly generate: (
       input: PullRequestRef,
@@ -156,15 +157,34 @@ const make = Effect.gen(function* () {
 
   const get: PullRequestReviewGuideService["Service"]["get"] = Effect.fn(
     "PullRequestReviewGuideService.get",
-  )(function* (input) {
+  )(function* (input, options) {
     const { key } = yield* keyFor(input);
-    const [guide, detail, current] = yield* Effect.all(
-      [readStored(key), pullRequests.detail({ ...input, target: key.target }), Ref.get(runs)],
-      { concurrency: "unbounded" },
-    );
+    if (options?.includeHeadShaWithoutGuide === true) {
+      const [guide, detail, current] = yield* Effect.all(
+        [readStored(key), pullRequests.detail({ ...input, target: key.target }), Ref.get(runs)],
+        { concurrency: "unbounded" },
+      );
+      return {
+        guide,
+        run: current.get(threadPullRequestKeyOf(key)) ?? null,
+        currentHeadSha: detail.headSha ?? null,
+      };
+    }
+    const [guide, current] = yield* Effect.all([readStored(key), Ref.get(runs)], {
+      concurrency: "unbounded",
+    });
+    const run = current.get(threadPullRequestKeyOf(key)) ?? null;
+    if (guide === null && run?._tag !== "Failed") {
+      return {
+        guide: null,
+        run,
+        currentHeadSha: null,
+      };
+    }
+    const detail = yield* pullRequests.detail({ ...input, target: key.target });
     return {
       guide,
-      run: current.get(threadPullRequestKeyOf(key)) ?? null,
+      run,
       currentHeadSha: detail.headSha ?? null,
     };
   });
