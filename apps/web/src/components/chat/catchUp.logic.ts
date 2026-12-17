@@ -58,3 +58,15 @@ export function summarizeCatchUp(input: {
     pending: input.pending,
   };
 }
+
+/** The phone push for a catch-up: plain text, since ntfy shows no markup. */
+export function catchUpText(summary: CatchUpSummary, threadTitle: string): string {
+  if (summary.pending) return `${threadTitle} needs you`;
+  const parts = [`Biscuit: ${threadTitle} finished`];
+  if (summary.fileCount > 0) {
+    const noun = summary.fileCount === 1 ? "file" : "files";
+    parts.push(`${summary.fileCount} ${noun} (+${summary.additions} −${summary.deletions})`);
+    if (summary.topPaths.length > 0) parts.push(summary.topPaths.join(", "));
+  }
+  return parts.join(" · ");
+}
