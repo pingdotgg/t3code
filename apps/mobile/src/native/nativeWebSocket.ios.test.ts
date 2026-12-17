@@ -79,6 +79,32 @@ describe("NativeWebSocket", () => {
     expect(emit("message", { id, text: "late" })).toBeUndefined();
   });
 
+  it("reports abnormal error before close(1006) and ignores errors after CLOSED", () => {
+    const { emit, socket, events, id } = setup();
+    emit("error", { id, message: "The Internet connection appears to be offline." });
+    emit("close", { id, code: 1006, reason: "", wasClean: false });
+    emit("error", { id, message: "late error" });
+    expect(socket.readyState).toBe(NativeWebSocket.Connection.CLOSED);
+    expect(events).toEqual([
+      { type: "error", message: "The Internet connection appears to be offline." },
+      { type: "close", code: 1006, reason: "", wasClean: false },
+    ]);
+  });
+
+  it("ignores late open events after close() is called while CONNECTING", () => {
+    const { native, emit, socket, events, id } = setup();
+    socket.close(1000, "cancelled");
+    expect(socket.readyState).toBe(NativeWebSocket.Connection.CLOSING);
+    expect(native.close).toHaveBeenCalledWith(id, 1000, "cancelled");
+
+    emit("open", { id });
+    expect(socket.readyState).toBe(NativeWebSocket.Connection.CLOSING);
+
+    emit("close", { id, code: 1000, reason: "", wasClean: true });
+    expect(socket.readyState).toBe(NativeWebSocket.Connection.CLOSED);
+    expect(events).toEqual([{ type: "close", code: 1000, reason: "", wasClean: true }]);
+  });
+
   it.effect("surfaces a server close through Effect's socket as SocketCloseError", () =>
     Effect.gen(function* () {
       const { emit, socket, id } = setup();

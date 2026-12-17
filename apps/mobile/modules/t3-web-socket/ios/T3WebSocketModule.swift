@@ -22,6 +22,7 @@ private final class Connection {
 public final class T3WebSocketModule: Module {
   private var connections: [Int: Connection] = [:]
   private var nextId = 1
+  private var destroyed = false
   private let lock = NSLock()
   private let delegateQueue: OperationQueue = {
     let queue = OperationQueue()
@@ -33,7 +34,7 @@ public final class T3WebSocketModule: Module {
     Name("T3WebSocket")
     Events("open", "message", "close", "error")
 
-    Function("connect") { (url: URL, protocols: [String]) -> Int in
+    Function("connect") { (url: URL, protocols: [String]) throws -> Int in
       let session = self.makeSession()
       let task = protocols.isEmpty
         ? session.webSocketTask(with: url)
@@ -41,11 +42,16 @@ public final class T3WebSocketModule: Module {
       // The app splits frames at 48 KiB, but older servers and the outdated-host probe send whole
       // messages, so stay well above URLSession's 1 MiB default.
       task.maximumMessageSize = 128 * 1024 * 1024
-      let id = self.withLock { () -> Int in
+      let id = self.withLock { () -> Int? in
+        guard !self.destroyed else { return nil }
         let connection = Connection(id: self.nextId, session: session, task: task)
         self.nextId += 1
         self.connections[connection.id] = connection
         return connection.id
+      }
+      guard let id else {
+        session.invalidateAndCancel()
+        throw NSError(domain: "T3WebSocket", code: 1, userInfo: [NSLocalizedDescriptionKey: "T3WebSocket module destroyed"])
       }
       task.resume()
       return id
@@ -81,6 +87,7 @@ public final class T3WebSocketModule: Module {
 
     OnDestroy {
       let sessions = self.withLock { () -> [URLSession] in
+        self.destroyed = true
         var active: [URLSession] = []
         for connection in self.connections.values {
           connection.finished = true
