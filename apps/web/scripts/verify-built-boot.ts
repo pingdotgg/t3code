@@ -50,7 +50,30 @@ try {
     for (const error of errors) console.error(error);
     process.exitCode = 1;
   } else {
-    console.log("The built web client booted and mounted React.");
+    // A build can mount React while tree-shaking away shares only a remote imports.
+    await page.evaluate(async () => {
+      type Host = {
+        name: string;
+        loadShare: (key: string) => Promise<false | (() => unknown)>;
+      };
+      const runtime = window as Window & { __FEDERATION__?: { __INSTANCES__: Host[] } };
+      const host = runtime.__FEDERATION__?.__INSTANCES__.find(
+        (entry) => entry.name === "t3_web_host",
+      );
+      if (!host) throw new Error("Missing Module Federation host");
+      for (const key of [
+        "react",
+        "react/jsx-runtime",
+        "react/jsx-dev-runtime",
+        "react-dom",
+        "effect/Effect",
+        "effect/Schema",
+      ]) {
+        const factory = await host.loadShare(key);
+        if (!factory || !factory()) throw new Error(`Missing host share ${key}`);
+      }
+    });
+    console.log("The built web client mounted React and resolved its federation shares.");
   }
 } finally {
   await browser.close();

@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/node-builtin-import -- Act as the Vite plugin with a real ML-DSA key.
+// oxlint-disable effecttsgo/node-builtin-import -- Act as the Rsbuild middleware with a real ML-DSA key.
 import * as NodeCrypto from "node:crypto";
 import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -194,7 +194,7 @@ describe("ElectronProtocol", () => {
         let stream = new TransformStream<Uint8Array, Uint8Array>();
         const { privateKey, publicKey } = NodeCrypto.generateKeyPairSync("ml-dsa-44");
         const pin = publicKey.export({ format: "der", type: "spki" }).toString("base64url");
-        let instance = "vite";
+        let instance = "dev";
         netFetchMock.mockImplementation((url: string, init: RequestInit) => {
           const challenge = new Headers(init.headers).get(DESKTOP_FRONTEND_HEADER)!;
           const headers = new Headers({
@@ -203,7 +203,7 @@ describe("ElectronProtocol", () => {
           });
           const path = new URL(url).pathname;
           const watch = path === DESKTOP_FRONTEND_WATCH_PATH;
-          const body = 'new URL(import.meta.url); const directSocketHost = "127.0.0.1:5733/";';
+          const body = "verified";
           const digest = NodeCrypto.createHash("sha256").update(body).digest("hex");
           const proof = watch
             ? frontendProof(challenge, instance)
@@ -235,26 +235,22 @@ describe("ElectronProtocol", () => {
         assert.isDefined(frontend.current());
         yield* frontend.choose({ server: "http://192.168.1.2:5733" }, () => Effect.succeed(false));
         assert.deepEqual((yield* settings.get).customFrontend, { server, publicKey: pin });
-        for (const path of ["/@vite/client", "/bundledDevClient.mjs"]) {
-          const client = yield* request(path);
-          const code = yield* Effect.promise(() => client.text());
-          assert.include(code, server + path);
-          assert.notInclude(code, "127.0.0.1");
-        }
+        const entry = yield* request("/index.js");
+        assert.equal(yield* Effect.promise(() => entry.text()), "verified");
         assert.equal((yield* request("/api/health")).status, 404);
         assert.equal((yield* request("/app.js")).status, 503);
         assert.equal(netFetchMock.mock.calls.at(-1)?.[1].redirect, "error");
 
-        // A Vite restart: the same checkout key answers with a new instance.
+        // A dev server restart: the same checkout key answers with a new instance.
         const closed = stream.writable;
         stream = new TransformStream<Uint8Array, Uint8Array>();
-        instance = "vite-2";
+        instance = "dev-2";
         changed = yield* Deferred.make<void>();
         yield* Effect.promise(() => closed.close());
         yield* Deferred.await(changed);
         assert.deepEqual((yield* settings.get).customFrontend, { server, publicKey: pin });
-        const client = yield* request("/@vite/client");
-        assert.include(yield* Effect.promise(() => client.text()), server + "/@vite/client");
+        const reloaded = yield* request("/index.js");
+        assert.equal(yield* Effect.promise(() => reloaded.text()), "verified");
       }).pipe(Effect.provide(frontendLayer())),
   );
 

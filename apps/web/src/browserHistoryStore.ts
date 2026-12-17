@@ -536,7 +536,7 @@ if (typeof window !== "undefined") {
     ({ history }) => hydrate(history),
     () => hydrate(readLegacyHistory().history),
   );
-  import.meta.hot?.dispose(() => {
+  import.meta.webpackHot?.dispose(() => {
     historyChannel?.close();
     historyChannel = undefined;
     void historyDatabase?.then(

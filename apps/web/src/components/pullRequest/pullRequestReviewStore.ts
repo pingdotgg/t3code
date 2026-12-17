@@ -136,7 +136,7 @@ if (typeof window !== "undefined" && storageKey) {
   const unsubscribe = subscribeLocalStorageKey(storageKey, () => {
     void usePullRequestReviewStore.persist?.rehydrate();
   });
-  import.meta.hot?.dispose(unsubscribe);
+  import.meta.webpackHot?.dispose(unsubscribe);
 }
 
 export function usePendingReviewComments(

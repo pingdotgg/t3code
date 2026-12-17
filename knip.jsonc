@@ -108,11 +108,10 @@
       "ignoreDependencies": ["playwright-core", "electron-builder"],
     },
     "apps/web": {
-      // Worktree setup (scripts/setup-worktree.ts) runs this directly, and evidence
-      // fixtures run under node.
+      // Rsbuild loads the HMR resolver by path. Evidence fixtures run under Node.
       "entry": [
         "src/epubPreviewMain.tsx!",
-        "scripts/warm-dep-cache.ts",
+        "rsbuild/hmrSocketUrl.ts!",
         "test/fixtures/**/*.mjs",
         "test/*.renders.tsx",
       ],

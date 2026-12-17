@@ -7,7 +7,6 @@ import { useEffect, useRef, useState } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { requestMicrophone } from "../../speech/requestMicrophone";
-import workletUrl from "../../speech/pcmWorklet.ts?worker&url";
 import { VoiceWaveform } from "../chat/VoiceInputPill";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
@@ -150,7 +149,8 @@ export function MicrophoneTest({
       }
       const context = new AudioContext();
       current.context = context;
-      await context.audioWorklet.addModule(workletUrl);
+      const { audioWorklet } = context;
+      await audioWorklet.addModule(new URL("../../speech/pcmWorklet.ts", import.meta.url));
       if (capture.current !== current) return;
       const worklet = new AudioWorkletNode(context, "t3-pcm-capture", {
         channelCount: 1,

@@ -95,7 +95,7 @@ if (typeof window !== "undefined" && typeof window.addEventListener === "functio
     notifyKey(event.key);
   };
   window.addEventListener("storage", handleStorage);
-  import.meta.hot?.dispose(() => window.removeEventListener("storage", handleStorage));
+  import.meta.webpackHot?.dispose(() => window.removeEventListener("storage", handleStorage));
 }
 
 export function useThreadDetailsExpanded(

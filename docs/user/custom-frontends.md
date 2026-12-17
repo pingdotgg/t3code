@@ -10,9 +10,9 @@ If your agent is editing T3 Code on the same machine as your desktop app, paste 
 
 ```text
 I want to see your UI edits live in my running T3 Code desktop app.
-Reuse the Vite server for the worktree you're editing, or start one
+Reuse the web dev server for the worktree you're editing, or start one
 with `vp run dev:web` from that worktree's root. Don't start a backend.
-Send me the exact Local URL as soon as Vite is ready, and keep Vite
+Send me the exact Local URL as soon as the web server is ready, and keep it
 running while you work.
 ```
 
@@ -25,7 +25,7 @@ Open **View → Use Custom Frontend…** in the desktop app. On Windows and Linu
 - **Live edits** — In a compatible T3 Code checkout, run `vp run dev:web` and paste the **Local** URL. React and CSS changes usually appear without a page reload. Changes outside a component can reload the whole window.
 - **Built files** — Paste the full path to the folder containing `index.html`, such as `~/projects/t3code/apps/web/dist`, or choose **Browse…**. T3 Code watches the folder and reloads when the build changes.
 
-Use a checkout compatible with your desktop app and servers. The URL option requires T3 Code’s Vite plugin. For other build tools, use a build folder.
+Use a checkout compatible with your desktop app and servers. The URL option requires T3 Code’s signed frontend middleware. For other build tools, use a build folder.
 
 ## Run your own fork
 
@@ -36,10 +36,10 @@ Follow the [development guide](../operations/00_development.md) to set up Vite+.
 ```sh
 vp i
 cd apps/web
-vp build --watch
+vp run dev:built
 ```
 
-After the first build, choose **View → Use Custom Frontend…** and browse to `apps/web/dist` or paste its absolute path. Leave the command running to rebuild on edits. For a one-off build, use `vp build` without `--watch`.
+After the first build, choose **View → Use Custom Frontend…** and browse to `apps/web/dist` or paste its absolute path. Leave the command running to rebuild on edits. For a one-off build, use `vp run build`.
 
 Keep these parts of the web app intact when customizing it.
 
@@ -64,7 +64,7 @@ conflicts you resolved before I reload.
 2. The release tag is `v` followed by the installed version, such as `v0.1.16-nightly.20261208.5905`. If no such tag exists, stop and tell the user. Their app may be a local or preview build.
 3. Commit or set aside uncommitted work, then rebase the fork’s branch onto the tag with `git rebase <tag>`. Resolve conflicts by keeping the fork’s intent while adopting upstream’s new APIs. Never push to `upstream`.
 4. Run `vp i`, then `vp run check`, and fix any errors the rebase introduced.
-5. Rebuild the way the user runs their fork. For a build folder, run `vp build` in `apps/web`, or restart `vp build --watch`. The window reloads when the new `index.html` lands. For `vp run dev:web`, restart Vite. The window reconnects on its own.
+5. Rebuild the way the user runs their fork. For a build folder, run `vp run build` in `apps/web`, or restart `vp run dev:built`. The window reloads when the new `index.html` lands. For `vp run dev:web`, restart the web dev server. The window reconnects on its own.
 6. Report the new tag, the conflicts you resolved and anything left for the user to check.
 
 ## Use your existing T3 Connect sign-in
@@ -75,7 +75,7 @@ If your fork configures its own deployment, supply the full set of Clerk and rel
 
 ## Connect over Tailscale or a LAN
 
-On the other machine, run `vp run dev:web --share` for Tailscale and use the HTTPS address of the shared web server. For a trusted LAN, run `vp dev --host <LAN-IP>` from `apps/web` and use the **Network** address. Only expose a development server to people you trust. Prefer HTTPS or Tailscale. Plain HTTP leaves source code and hot reload traffic visible to the network.
+On the other machine, run `vp run dev:web --share` for Tailscale and use the HTTPS address of the shared web server. For a trusted LAN, run `HOST=<LAN-IP> vp run dev` from `apps/web` and use the **Network** address. Only expose a development server to people you trust. Prefer HTTPS or Tailscale. Plain HTTP leaves source code and hot reload traffic visible to the network.
 
 Paste the server’s root URL, without a path, pairing code or query string. Compare the fingerprint shown by T3 Code with the one printed in the development server’s terminal. Cancel if they differ. A new identity at a saved address needs your approval again.
 
@@ -85,4 +85,4 @@ Paste the server’s root URL, without a path, pairing code or query string. Com
 
 If the current build disappears, the window reloads when `index.html` returns. You can also choose **Try again** after fixing a failed load. Both the load error page and the app’s crash screen offer **Use bundled frontend** to switch back.
 
-If the development server stops, the window keeps the last page it loaded. T3 Code reloads it when the same checkout's server is back. Restarting Vite therefore doesn't drop you back to the bundled frontend. If the saved source is missing or its identity changes at startup, the app also opens with the bundled frontend. The **View** menu still shows the saved source. Once it’s available, reopen **Use Custom Frontend…** and confirm the prefilled value, or restart T3 Code.
+If the development server stops, the window keeps the last page it loaded. T3 Code reloads it when the same checkout's server is back. Restarting the web dev server therefore doesn't drop you back to the bundled frontend. If the saved source is missing or its identity changes at startup, the app also opens with the bundled frontend. The **View** menu still shows the saved source. Once it’s available, reopen **Use Custom Frontend…** and confirm the prefilled value, or restart T3 Code.

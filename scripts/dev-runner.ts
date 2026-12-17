@@ -32,7 +32,7 @@ const BASE_WEB_PORT = 5733;
 const MAX_HASH_OFFSET = 3000;
 const MAX_PORT = 65535;
 const DESKTOP_DEV_LOOPBACK_HOST = "127.0.0.1";
-// Vite binds this numeric loopback (apps/web/vite.config.ts). Announcing `localhost` could send
+// The web server binds this numeric loopback (apps/web/rsbuild.config.ts). Announcing `localhost` could send
 // the browser, and its pairing token, to another account's listener on the other family.
 const DEV_WEB_LOOPBACK_HOST = "127.0.0.1";
 // Browsers block these ports before networking even when curl accepts them.
@@ -93,7 +93,7 @@ const MODE_ARGS = {
 } as const satisfies Record<string, ReadonlyArray<string>>;
 
 // `--built`: the web package rebuilds into apps/web/dist and the backend serves
-// it, so no Vite dev server runs.
+// it, so no web dev server runs.
 const BUILT_DEV_ARGS = [
   "run",
   "--filter=@t3tools/web",
@@ -331,8 +331,8 @@ export const createDevRunnerEnv = Effect.fn("dev-runner.createDevRunnerEnv")(fun
   const output: NodeJS.ProcessEnv = {
     ...baseEnv,
     PORT: String(webPort),
-    // Vite's loadRepoEnv can restore HOST, or this, from .env; set in every mode, it keeps
-    // Vite's bind on the announced URL.
+    // The web config's loadRepoEnv can restore HOST, or this, from .env; set in every mode, it keeps
+    // the web server's bind on the announced URL.
     T3CODE_DEV_WEB_HOST: DEV_WEB_LOOPBACK_HOST,
     VITE_DEV_SERVER_URL: devUrl?.toString() ?? `http://${DEV_WEB_LOOPBACK_HOST}:${webPort}`,
   };
@@ -358,16 +358,16 @@ export const createDevRunnerEnv = Effect.fn("dev-runner.createDevRunnerEnv")(fun
 
   if (!isDesktopMode) {
     output.T3CODE_PORT = String(serverPort);
-    // An inherited HOST pins Vite's HMR socket via explicitHost in apps/web/vite.config.ts.
+    // An inherited HOST can override the web server bind outside the dev runner.
     // Only desktop mode should set it.
     delete output.HOST;
     if (mode === "dev" || mode === "dev:web") {
       // Browser dev is single-origin: everything (including /ws) is proxied
-      // through Vite, so the client must resolve its backend from
+      // through the web server, so the client must resolve its backend from
       // window.location.origin rather than a baked-in localhost URL.
       delete output.VITE_HTTP_URL;
       delete output.VITE_WS_URL;
-      // Deleting is not enough on its own: vite.config.ts calls loadRepoEnv,
+      // Deleting is not enough on its own: the web config calls loadRepoEnv,
       // which merges `.env`/`.env.local` *under* this env, so a developer
       // with either URL in their `.env` would get it back and silently lose
       // single-origin mode.
@@ -382,7 +382,7 @@ export const createDevRunnerEnv = Effect.fn("dev-runner.createDevRunnerEnv")(fun
     output.VITE_HTTP_URL = `http://${DESKTOP_DEV_LOOPBACK_HOST}:${serverPort}`;
     output.VITE_WS_URL = `ws://${DESKTOP_DEV_LOOPBACK_HOST}:${serverPort}`;
     // Desktop pins the renderer to loopback on purpose; an ambient marker
-    // must not make Vite drop those URLs.
+    // must not make the web config drop those URLs.
     delete output.T3CODE_SINGLE_ORIGIN_DEV;
     delete output.T3CODE_MODE;
     delete output.T3CODE_NO_BROWSER;
@@ -737,13 +737,6 @@ const prepareFirstStart = Effect.fn("dev-runner.prepareFirstStart")(function* (i
       }
     }
   }
-
-  if (
-    input.mode !== "dev:server" &&
-    !(yield* exists(path.join(repoRoot, "apps/web/node_modules/.vite/deps/_metadata.json")))
-  ) {
-    yield* runRepoScript("apps/web/scripts/warm-dep-cache.ts", [], input.env);
-  }
 });
 
 interface DevRunnerCliInput {
@@ -909,7 +902,7 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
       );
 
       if (shared) {
-        // The app is reached from the tailnet origin. Vite already allows
+        // The app is reached from the tailnet origin. Rsbuild already allows
         // *.ts.net hosts; the backend needs the origin for credentialed
         // requests that bypass the proxy (desktop renderer, direct calls).
         env.T3CODE_DEV_ALLOWED_ORIGINS = [
@@ -924,23 +917,16 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
         if (input.built) {
           built = true;
           env.T3CODE_BUILT_DEV = "1";
-        } else if (env.T3CODE_BUNDLED_DEV === undefined) {
-          // A shared origin serves a remote browser, where unbundled dev's
-          // per-module requests each pay a tailnet round trip — a cold module
-          // graph takes minutes to first paint. Bundled dev collapses that to a
-          // few chunk requests.
-          env.T3CODE_BUNDLED_DEV = "1";
         }
         yield* Effect.logInfo(`[dev-runner] shared on tailnet: ${shared.url}`);
       } else if (input.built) {
         yield* Effect.logWarning(
-          "[dev-runner] --built needs the tailnet share; running the Vite dev server instead.",
+          "[dev-runner] --built needs the tailnet share; running the web dev server instead.",
         );
       }
     }
   }
 
-  // After sharing, so the warm step sees the same bundled-dev env as Vite.
   yield* prepareFirstStart({
     mode: input.mode,
     seed: input.seed !== false,
@@ -964,7 +950,7 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
     extendEnv: false,
     shell: spawnCommand.shell,
     // Its own process group: teardown signals the whole group, because vp
-    // does not pass SIGTERM on to Vite and the server. Windows tears down with
+    // does not pass SIGTERM on to the web and backend servers. Windows tears down with
     // taskkill /T instead, and a detached shell there leaves vp to open a
     // visible console of its own.
     detached: (yield* HostProcess.Platform) !== "win32",
@@ -1072,7 +1058,7 @@ const devRunnerCli = Command.make("dev-runner", {
   ),
   built: Flag.Boolean("built").pipe(
     Flag.withDescription(
-      "With --share: serve a production web build from the backend instead of the Vite dev server. Rebuilds on change, no HMR, much smaller remote loads.",
+      "With --share: serve a production web build from the backend instead of the web dev server. Rebuilds on change, no HMR, much smaller remote loads.",
     ),
     Flag.withDefault(false),
   ),

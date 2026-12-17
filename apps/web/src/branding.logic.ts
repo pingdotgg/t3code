@@ -17,7 +17,7 @@ export function resolveHostedAppChannelLabel(channel: string | null | undefined)
   return normalized === "nightly" ? "Nightly" : normalized === "latest" ? "Latest" : null;
 }
 
-/** Stage label of a web build. vite.config.ts stamps it into index.html's title too. */
+/** Stage label of a web build. rsbuild/html.ts stamps it into index.html's title too. */
 export function resolveWebAppStageLabel(input: {
   readonly hostedAppChannel: string | null | undefined;
   readonly development: boolean;

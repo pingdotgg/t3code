@@ -1,4 +1,4 @@
-/** Vite proxies the backend, so only the web port needs a share mapping. */
+/** Rsbuild proxies the backend, so only the web port needs a share mapping. */
 
 import {
   buildTailscaleHttpsBaseUrl,
@@ -187,7 +187,7 @@ export const shareDevServer = Effect.fn("devShare.shareDevServer")(function* (in
     });
   }
 
-  // Vite binds 127.0.0.1; a `localhost` target could reach another account's ::1 listener.
+  // Rsbuild binds 127.0.0.1; a `localhost` target could reach another account's ::1 listener.
   yield* ensureTailscaleServe({
     localPort: target.port,
     servePort: input.webPort,

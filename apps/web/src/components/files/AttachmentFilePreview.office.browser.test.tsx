@@ -42,6 +42,7 @@ vi.mock(import("./office/WordDocument"), async () => {
 
 import { AttachmentFilePreview } from "./AttachmentFilePreview";
 import { type OfficeWorkerResult } from "./officePreviewProtocol";
+import spreadsheetWorkerUrl from "./office/spreadsheet.worker.ts?worker&url";
 import { WORD_LIMITS } from "./officeArchive";
 import { previewFailureText } from "./previewFailureMessages";
 
@@ -385,10 +386,7 @@ it("keeps spreadsheet dates on their calendar day west of UTC", async () => {
     '<worksheet><sheetData><row r="1"><c r="A1" s="1"><v>46023</v></c></row></sheetData></worksheet>',
   );
   const bytes = await archive.generateAsync({ type: "arraybuffer" });
-  const workerModule = new URL(
-    "./office/spreadsheet.worker.ts?worker_file&type=module",
-    import.meta.url,
-  ).href;
+  const workerModule = new URL(spreadsheetWorkerUrl, location.href).href;
   // Give the worker a west-of-UTC default while preserving explicit format options.
   const bootstrap = URL.createObjectURL(
     new Blob(

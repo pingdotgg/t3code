@@ -11,10 +11,9 @@ import { isElectron } from "./env";
 import { startAppServices } from "./appInit";
 import { AppRoot } from "./AppRoot";
 import { whenLocaleReady } from "./i18n/runtime";
-import { chunkLoadState } from "./lib/chunkReloadGuard";
 
 const stopTrackingKeyboardLayout = trackKeyboardLayout();
-import.meta.hot?.dispose(stopTrackingKeyboardLayout);
+import.meta.webpackHot?.dispose(stopTrackingKeyboardLayout);
 
 const router = startAppServices();
 
@@ -44,21 +43,14 @@ export const startup = Promise.all([
   managedAuthShellModule?.then((module) => module.default) ?? null,
   // Chained so settings have usually hydrated; English resolves without a chunk load.
   initialRouteLoad.then(whenLocaleReady),
-])
-  .then(([ManagedAuthShell]) => {
-    // Route chunk failures resolve router.load() and surface later through the error boundary.
-    if (chunkLoadState.reloadScheduled) return;
-    ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
-      <React.StrictMode>
-        {ManagedAuthShell && clerkPublishableKey ? (
-          <ManagedAuthShell publishableKey={clerkPublishableKey}>{app}</ManagedAuthShell>
-        ) : (
-          app
-        )}
-      </React.StrictMode>,
-    );
-  })
-  .catch((error: unknown) => {
-    if (chunkLoadState.reloadScheduled) return;
-    throw error;
-  });
+]).then(([ManagedAuthShell]) => {
+  ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
+    <React.StrictMode>
+      {ManagedAuthShell && clerkPublishableKey ? (
+        <ManagedAuthShell publishableKey={clerkPublishableKey}>{app}</ManagedAuthShell>
+      ) : (
+        app
+      )}
+    </React.StrictMode>,
+  );
+});

@@ -73,6 +73,7 @@ catalog:
   "@tailwindcss/node": 4.3.3
   "@tailwindcss/oxide": 4.3.3
   "@tailwindcss/vite": 4.3.3
+  "@tailwindcss/webpack": 4.3.3
   "@types/node": 24.12.4
   "@types/plist": 3.0.5
   "@types/react": ~19.3.0
@@ -207,6 +208,7 @@ overrides:
   "@tailwindcss/node": "catalog:"
   "@tailwindcss/oxide": "catalog:"
   "@tailwindcss/vite": "catalog:"
+  "@tailwindcss/webpack": "catalog:"
   "@types/node": "catalog:"
   effect: "catalog:"
   # OpenCode 2's protocol and schema packages hard-pin an exact Effect version as a

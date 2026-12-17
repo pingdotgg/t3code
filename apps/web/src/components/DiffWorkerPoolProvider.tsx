@@ -1,6 +1,5 @@
 import { WorkerPoolContext, useWorkerPool } from "@pierre/diffs/react";
 import { WorkerPoolManager } from "@pierre/diffs/worker";
-import DiffsWorker from "@pierre/diffs/worker/worker.js?worker";
 import * as Schema from "effect/Schema";
 import { T } from "gt-react";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
@@ -57,7 +56,9 @@ function createDiffWorkerPool(poolSize: number) {
     {
       workerFactory: () => {
         try {
-          return new DiffsWorker();
+          return new Worker(new URL("@pierre/diffs/worker/worker.js", import.meta.url), {
+            type: "module",
+          });
         } catch (cause) {
           throw new DiffWorkerError({ operation: "create-worker", themeName, cause });
         }

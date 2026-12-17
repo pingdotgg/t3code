@@ -29,72 +29,27 @@ const CHUNK_LOAD_ERROR_PREFIXES = [
 ];
 
 export function isChunkLoadError(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : undefined;
   return (
-    message !== undefined && CHUNK_LOAD_ERROR_PREFIXES.some((prefix) => message.startsWith(prefix))
+    error instanceof Error &&
+    (error.name === "ChunkLoadError" ||
+      CHUNK_LOAD_ERROR_PREFIXES.some((prefix) => error.message.startsWith(prefix)))
   );
 }
 
-export const chunkLoadState = { reloadScheduled: false };
+export function reloadOnChunkLoadError(error: unknown): boolean {
+  return isChunkLoadError(error) && reloadOnceForChunkLoadError();
+}
 
-let pendingOptionalLoads = 0;
-const optionalChunkErrors = new WeakSet<object>();
-const requiredChunkLoadErrors = new WeakSet<object>();
+// Rspack rejects the import directly. Only a required consumer should trigger a reload.
+export function preloadChunk(load: () => Promise<unknown>): void {
+  void load().catch(() => {});
+}
 
-/** Lets callers with a fallback handle a missing chunk without reloading the app. */
-export async function loadOptionalChunk<T>(load: () => Promise<T>): Promise<T> {
-  pendingOptionalLoads += 1;
+export async function trackRequiredChunkLoad<T>(load: () => Promise<T>): Promise<T> {
   try {
     return await load();
   } catch (error) {
-    if (typeof error === "object" && error !== null) optionalChunkErrors.add(error);
-    throw error;
-  } finally {
-    pendingOptionalLoads -= 1;
-  }
-}
-
-export function preloadChunk(load: () => Promise<unknown>): void {
-  void loadOptionalChunk(load).catch(() => {});
-}
-
-/**
- * Marks errors from a user-initiated lazy chunk load as required so a concurrent
- * speculative preload of the same chunk cannot suppress the one-shot reload.
- */
-export function trackRequiredChunkLoad<T>(load: () => Promise<T>): Promise<T> {
-  let promise: Promise<T>;
-  try {
-    promise = load();
-  } catch (error) {
-    if (typeof error === "object" && error !== null) requiredChunkLoadErrors.add(error);
+    reloadOnChunkLoadError(error);
     throw error;
   }
-  return promise.catch((error: unknown) => {
-    if (typeof error === "object" && error !== null) requiredChunkLoadErrors.add(error);
-    throw error;
-  });
-}
-
-function scheduleChunkReload(): boolean {
-  if (!reloadOnceForChunkLoadError()) return false;
-  chunkLoadState.reloadScheduled = true;
-  return true;
-}
-
-// Registered from the entry before main loads, so main-chunk and route-chunk failures share one decision.
-export function handleChunkLoadErrors() {
-  window.addEventListener("vite:preloadError", (event) => {
-    const payload = (event as Event & { payload?: unknown }).payload;
-    if (pendingOptionalLoads > 0 && typeof payload === "object" && payload !== null) {
-      // Wait for the microtask checkpoint so the rejecting import's catch handler
-      // can tag `payload` before deciding whether the failed chunk was optional.
-      setTimeout(() => {
-        if (optionalChunkErrors.has(payload) && !requiredChunkLoadErrors.has(payload)) return;
-        scheduleChunkReload();
-      }, 0);
-      return;
-    }
-    if (scheduleChunkReload()) event.preventDefault();
-  });
 }

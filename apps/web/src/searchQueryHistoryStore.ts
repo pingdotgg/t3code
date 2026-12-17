@@ -52,5 +52,5 @@ if (typeof window !== "undefined") {
   const unsubscribe = subscribeLocalStorageKey(STORAGE_KEY, () => {
     useSearchQueryHistoryStore.setState((state) => ({ queries: readQueries(state.queries) }));
   });
-  import.meta.hot?.dispose(unsubscribe);
+  import.meta.webpackHot?.dispose(unsubscribe);
 }

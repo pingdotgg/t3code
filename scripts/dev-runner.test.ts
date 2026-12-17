@@ -222,16 +222,8 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
       }),
     );
 
-    // A shared origin means a remote browser, where unbundled dev's
-    // per-module waterfall pays a tailnet round trip per import level. The
-    // runner defaults bundled dev on for the spawned stack, but only
-    // defaults: an explicit T3CODE_BUNDLED_DEV (even "0") must pass through.
     describe("--share spawn wiring", () => {
-      const shareSpawned = (input: {
-        readonly ambientBundledDev?: string | undefined;
-        readonly built?: boolean;
-        readonly host?: string;
-      }) =>
+      const shareSpawned = (input: { readonly built?: boolean; readonly host?: string }) =>
         Effect.gen(function* () {
           let captured: Record<string, string | undefined> | undefined;
           let vpArgs: ReadonlyArray<string> = [];
@@ -288,12 +280,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
           }).pipe(
             Effect.provide(Layer.mergeAll(emptyConfigLayer, netServiceLayer, spawnerLayer)),
             Effect.provideService(HostProcess.Platform, "linux"),
-            Effect.provideService(
-              HostProcess.Environment,
-              input.ambientBundledDev === undefined
-                ? {}
-                : { T3CODE_BUNDLED_DEV: input.ambientBundledDev },
-            ),
+            Effect.provideService(HostProcess.Environment, {}),
           );
 
           return { env: captured, vpArgs, tailscaleCalls };

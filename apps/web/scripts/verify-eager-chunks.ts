@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Fails when the app's startup chunk graph grows past a budget. Every page downloads these chunks
-// before it renders, and Rolldown can silently scatter the main bundle into many of them.
+// before it renders, and Rspack can silently scatter the main bundle into many of them.
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Console from "effect/Console";
@@ -49,10 +49,6 @@ export class EagerChunkBudgetError extends Schema.TaggedError<EagerChunkBudgetEr
     return [
       `The app loads ${this.files.length} chunks at startup, over the budget of ${this.budget}:`,
       ...this.files.map((file) => `  ${file}`),
-      "",
-      "A common cause is an import() in a module that a second entry (epub-preview.html) also",
-      "bundles: Rolldown then moves the main bundle's modules into shared chunks. Compare these",
-      "chunks with main's build and move the import() into code only the main app reaches.",
     ].join("\n");
   }
 }

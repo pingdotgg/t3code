@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/node-builtin-import -- Electron verifies signed Vite responses with Node's ML-DSA implementation.
+// oxlint-disable effecttsgo/node-builtin-import -- Electron verifies signed dev server responses with Node's ML-DSA implementation.
 import * as NodeCrypto from "node:crypto";
 
 import {
@@ -9,7 +9,6 @@ import {
   DESKTOP_FRONTEND_MAX_BYTES,
   DESKTOP_FRONTEND_PROOF,
   DESKTOP_FRONTEND_WATCH_PATH,
-  desktopViteClient,
   frontendFingerprint,
   frontendProof,
   isDevProxiedPath,
@@ -195,13 +194,7 @@ const proxySigned = Effect.fnUntraced(function* (
   if (!NodeCrypto.verify(null, proof, key, Buffer.from(signature, "base64url"))) {
     return new Response(null, { status: 503 });
   }
-  const viteClient =
-    targetUrl.pathname === "/@vite/client" || targetUrl.pathname === "/bundledDevClient.mjs";
-  const body =
-    viteClient && response.ok
-      ? desktopViteClient(new TextDecoder().decode(bytes), targetUrl)
-      : bytes;
-  return new Response(response.body === null ? null : body, {
+  return new Response(response.body === null ? null : bytes, {
     status: response.status,
     headers: {
       "Content-Type": type,

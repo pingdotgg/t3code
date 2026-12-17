@@ -734,7 +734,7 @@
       const desktopDisplayName = window.desktopBridge?.getAppBranding?.()?.displayName;
       if (desktopDisplayName) document.title = desktopDisplayName;
     </script>
-    <!-- vite.config.ts stamps the web build's channel into this title. -->
+    <!-- rsbuild/html.ts stamps the web build's channel into this title. -->
     <title>T3 Code</title>
   </head>
   <body>
@@ -807,6 +807,5 @@
         void updateMigrationProgress();
       }
     </script>
-    <script type="module" src="/src/bootstrap.ts"></script>
   </body>
 </html>
