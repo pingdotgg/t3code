@@ -42,9 +42,9 @@ final class HybridT3WebSocket: HybridT3WebSocketSpec, @unchecked Sendable {
               guard !self.isClosed, !self.isOpened else { return }
               self.isOpened = true
               self.onOpened?.callAndForget(())
+              self.startReceiving()
             }
           }
-          queue.async { self.startReceiving() }
         }
       } else {
         queue.async { self.finish(errorMessage: "Preconnected WebSocket expired") }
@@ -64,7 +64,6 @@ final class HybridT3WebSocket: HybridT3WebSocketSpec, @unchecked Sendable {
     freshDelegate.socket = self
     task.delegate = freshDelegate
     task.resume()
-    queue.async { self.startReceiving() }
   }
 
   deinit {
@@ -133,6 +132,8 @@ final class HybridT3WebSocket: HybridT3WebSocketSpec, @unchecked Sendable {
       if self.onMessage != nil {
         self.flushPendingMessages()
       }
+      // A receive before open fails during network handoffs and would cancel the pending upgrade.
+      self.startReceiving()
     }
   }
 
