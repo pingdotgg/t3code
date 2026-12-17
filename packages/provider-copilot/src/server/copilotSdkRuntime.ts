@@ -565,7 +565,6 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     // Between turns the thread would drop the list, so the next message brings a late change.
     if (
       (event.type === "session.todos_changed" || event.type === "user.message") &&
-      event.agentId === undefined &&
       todosChanged &&
       prompt !== undefined &&
       prompt === activePrompt
@@ -744,9 +743,8 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     }
     // Capture steered at arrival so a subsequent turn_start in the same tick cannot clobber it.
     const steered = activePrompt?.steered === true;
-    if (event.type === "session.todos_changed" && event.agentId === undefined) {
-      todosChanged = true;
-    }
+    // Subagents share the main agent's todo table.
+    if (event.type === "session.todos_changed") todosChanged = true;
     // Subagent events carry agentId; only the root agent drives interrupt/steer state.
     if (event.agentId === undefined) {
       if (event.type === "assistant.turn_start") {
@@ -1409,6 +1407,25 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     return yield* resume(forked, activation, sessionId);
   });
 
+  /**
+   * Copilot keeps no record of a command's turn, so rewinding to it means the prompt before it, or
+   * the session's start. A new session in its place would lose what the command set.
+   */
+  const recordRewindPoint = Effect.fnUntraced(function* (active: CopilotSdkSession) {
+    const history = yield* boundedRpc("session/prompt", () => active.history()).pipe(
+      Effect.orElseSucceed(() => []),
+    );
+    const previous =
+      history.findLast(({ type, agentId }) => type === "user.message" && agentId === undefined) ??
+      history[0];
+    if (previous !== undefined) {
+      yield* emit(active.sessionId, {
+        sessionUpdate: "session_info_update",
+        _meta: { [COPILOT_META_KEY]: { eventId: previous.id } },
+      }).pipe(Effect.ignore);
+    }
+  });
+
   const controls: CopilotSdkControls = {
     steer: Effect.fnUntraced(function* (input) {
       const active = yield* requireSession;
@@ -1462,6 +1479,7 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     disconnected: () => !client.connected(),
     compact: Effect.gen(function* () {
       const active = yield* requireSession;
+      yield* recordRewindPoint(active);
       const result = yield* sdk("copilot/compact", () => active.compact()).pipe(
         Effect.catchIf(isNothingToCompact, () => Effect.succeed("nothing-to-compact" as const)),
       );
@@ -1663,20 +1681,7 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
           content: { type: "text", text },
         }).pipe(Effect.ignore);
       }
-      // Copilot keeps no record of this turn, so rewinding to it means the prompt before it, or the
-      // session's start. A new session in its place would lose what the command set.
-      const history = yield* boundedRpc("session/prompt", () => active.history()).pipe(
-        Effect.orElseSucceed(() => []),
-      );
-      const previous =
-        history.findLast(({ type, agentId }) => type === "user.message" && agentId === undefined) ??
-        history[0];
-      if (previous !== undefined) {
-        yield* emit(active.sessionId, {
-          sessionUpdate: "session_info_update",
-          _meta: { [COPILOT_META_KEY]: { eventId: previous.id } },
-        }).pipe(Effect.ignore);
-      }
+      yield* recordRewindPoint(active);
       if (promptOptions?.dispatched !== undefined) {
         yield* Deferred.succeed(promptOptions.dispatched, undefined);
       }

@@ -1234,6 +1234,13 @@ it.effect("clears a task list from before a resume or rewind once Copilot has no
     fakes.emit(event("session.idle"));
     yield* Fiber.join(prompt);
     assert.deepEqual(lists.slice(3), ["kept,old,new"]);
+    // A subagent works on the same list.
+    const delegated = yield* startPrompt(runtime);
+    fakes.setTodos(todos.slice(0, 1));
+    fakes.emit(event("session.todos_changed", {}, "child"));
+    fakes.emit(event("session.idle"));
+    yield* Fiber.join(delegated);
+    assert.deepEqual(lists.slice(4), ["kept"]);
   }).pipe(Effect.scoped),
 );
 

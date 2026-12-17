@@ -146,7 +146,7 @@ function makeFakeSdkClient() {
     setMode: async () => undefined,
     permissionMode: async () => sessionConfig?.permissions?.mode ?? "manual",
     setPermissionMode: async (mode) => ({ mode, success: true }),
-    history: async () => [],
+    history: async () => [{ ...event("session.start"), id: "start" }],
     disconnect: async () => undefined,
     truncate: async (eventId) => {
       calls.push(`truncate:${eventId}`);
@@ -600,8 +600,12 @@ it.layer(makeTestLayer(), { excludeTestServices: true })(
               ),
             );
             let compacted = false;
+            let rewindsTo: string | undefined;
             while (true) {
               const next = yield* Queue.take(received);
+              if (next.type === "provider_turn.updated") {
+                rewindsTo = next.providerTurn.nativeTurnRef?.strength;
+              }
               if (next.type === "turn_item.updated" && next.turnItem.type === "compaction") {
                 compacted = true;
               }
@@ -616,7 +620,11 @@ it.layer(makeTestLayer(), { excludeTestServices: true })(
                   providerTurnId: next.providerTurn.id,
                 });
               }
-              if (next.type === "turn.terminal") return { status: next.status, compacted };
+              if (next.type === "turn.terminal") {
+                // Without this, rewinding to the turn would replace the session.
+                assert.strictEqual(rewindsTo, "strong");
+                return { status: next.status, compacted };
+              }
             }
           });
           assert.deepEqual(yield* compact(2), { status: "completed", compacted: true });

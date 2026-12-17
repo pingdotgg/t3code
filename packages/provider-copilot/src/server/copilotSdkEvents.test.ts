@@ -476,8 +476,11 @@ it("takes a retried message back once its new output arrives", () => {
 it("keeps Autopilot's summary only when no reply says what it did", () => {
   const text = event("assistant.message", { content: "Text." });
   const silent = event("assistant.message", { content: "" });
-  const work = event("tool.execution_start", { toolName: "bash" });
-  const finish = event("tool.execution_start", { toolName: "task_complete" });
+  // Compaction keeps these requests and drops `tool.execution_start`.
+  const call = (name: string, query?: string, content = "") =>
+    event("assistant.message", { content, toolRequests: [{ name, arguments: { query } }] });
+  const work = call("bash");
+  const finish = call("task_complete");
   const nudge = event("user.message", { source: "autopilot" });
   const done = (success = true) => event("session.task_complete", { success, summary: "Did it." });
   const summary = (...events: ReadonlyArray<SessionEvent>) => {
@@ -489,10 +492,10 @@ it("keeps Autopilot's summary only when no reply says what it did", () => {
   assert.isTrue(summary(text, work, silent, finish, done()));
   assert.isTrue(summary(text, nudge, work, silent, finish, done()));
   assert.isFalse(summary(text, finish, done()));
-  const sql = (query: string) =>
-    event("tool.execution_start", { toolName: "sql", arguments: { query } });
+  assert.isTrue(summary(call("bash", undefined, "Progress."), finish, done()));
+  const sql = (query: string) => call("sql", query);
   assert.isFalse(summary(text, sql("UPDATE todos SET status = 'done'"), finish, done()));
-  assert.isTrue(summary(text, sql("SELECT count(*) FROM todos"), finish, done()));
+  assert.isTrue(summary(text, sql("-- open\nSELECT count(*) FROM todos"), finish, done()));
   assert.isTrue(summary(text, sql("INSERT INTO results VALUES (1)"), finish, done()));
   assert.isFalse(summary(text, nudge, silent, finish, done()));
   assert.isFalse(summary(silent, finish, done(), text));
@@ -526,13 +529,20 @@ it("keeps a todo from before a rewind or fork only when a call still in the hist
     shown(
       call("a", "01.900", "02.100", unnamed, "child"),
       [at("20.100", "tool.execution_start", { toolCallId: "x", toolName: "bash" })],
-      call("b", "20.100", "20.200", "SELECT * FROM todos WHERE id = 'old'"),
+      call("b", "20.100", "20.200", "-- look\nSELECT * FROM todos WHERE id = 'old'"),
     ),
     ["kept", "new", "undated"],
   );
   // A later turn took the discarded one up again.
   assert.deepEqual(
-    shown(call("c", "39.000", "39.100", "UPDATE todos SET status = 'done' WHERE id = 'old'")),
+    shown(
+      call(
+        "c",
+        "39.000",
+        "39.100",
+        "SELECT * FROM todos; UPDATE todos SET status = 'done' WHERE id = 'old'",
+      ),
+    ),
     ["old", "new", "undated"],
   );
 });

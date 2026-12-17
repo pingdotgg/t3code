@@ -612,15 +612,17 @@ export function makeCopilotAutopilotSummary() {
       if (!isMainAgent(event)) return;
       switch (event.type) {
         case "assistant.message":
-          if (event.data.content.trim() === "") return;
-          answered = true;
-          summary = undefined;
-          return;
-        case "tool.execution_start":
+          if (event.data.content.trim() !== "") {
+            answered = true;
+            summary = undefined;
+          }
           // Text ahead of more work is progress, not the answer.
           if (
-            !BOOKKEEPING_TOOLS.has(event.data.toolName) &&
-            todoWrite(event.data.toolName, event.data.arguments) === undefined
+            event.data.toolRequests?.some(
+              (call) =>
+                !BOOKKEEPING_TOOLS.has(call.name) &&
+                todoWrite(call.name, call.arguments) === undefined,
+            )
           ) {
             answered = false;
           }
@@ -787,11 +789,17 @@ export function copilotSdkTodoPlan(todos: ReadonlyArray<CopilotSdkTodo>): AcpSch
   };
 }
 
-/** The query of a call that changes the todo table; other SQL is work like any other. */
+/**
+ * The query of a call that changes the todo table; other SQL is work like any other. Copilot tells
+ * them apart by the same words when it reports a change.
+ */
 const todoWrite = (toolName: string, input: unknown) => {
   if (toolName !== "sql") return undefined;
   const query = stringField(unknownRecord(input), "query") ?? "";
-  return /\btodo(s|_deps)\b/i.test(query) && !/^\s*select\b/i.test(query) ? query : undefined;
+  return /\b(todos|todo_deps)\b/i.test(query) &&
+    /\b(insert|update|delete|replace|create|alter|drop)\b/i.test(query)
+    ? query
+    : undefined;
 };
 
 /**
