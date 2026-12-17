@@ -2522,6 +2522,11 @@ it.layer(
         yield* completeFallback("project");
         yield* Fiber.join(fallback);
         assert.deepEqual(yield* h.skillsOf("/workspace"), ["worktree"]);
+
+        const lateFallback = yield* Effect.forkChild(fallbackRefresh, { startImmediately: true });
+        assert.equal(yield* Queue.size(h.scans), 0);
+        yield* Fiber.join(lateFallback);
+        assert.deepEqual(yield* h.skillsOf("/workspace"), ["worktree"]);
       }),
     );
 
