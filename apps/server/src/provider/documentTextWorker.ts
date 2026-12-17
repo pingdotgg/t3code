@@ -481,7 +481,10 @@ function formatOfficeMathNary(node: XmlNode) {
 
 // A derivative's primes already read correctly inline, even when split across runs.
 function isPrimeScript(node: XmlNode) {
-  return text(node).every((part) => typeof part === "string" && /^[\s′″‴⁗']*$/u.test(part));
+  return text(node).every(
+    (part) =>
+      part === MATH_EXPRESSION_BOUNDARY || (typeof part === "string" && /^[\s′″‴⁗']*$/u.test(part)),
+  );
 }
 
 function formatOfficeMathScript(node: XmlNode) {
@@ -594,9 +597,13 @@ function formatMathmlExpression(node: XmlNode, thickness: string | undefined) {
     !left ||
     !right ||
     operands.length !== (node.name === "msubsup" ? 3 : 2) ||
-    !operands.every(hasVisibleText)
+    !hasVisibleText(left)
   )
     return;
+  // In msubsup either script can be a phantom that only reserves space for its sibling.
+  const showRight = hasVisibleText(right);
+  const showUpper = upper && hasVisibleText(upper);
+  if (!showRight && !showUpper) return;
   if (node.name === "mroot") {
     node.mathExpression = true;
     node.children = ["root[", right, "](", left, ")"];
@@ -620,8 +627,9 @@ function formatMathmlExpression(node: XmlNode, thickness: string | undefined) {
       );
     };
     const operator = fraction ? "/" : node.name === "msup" ? "^" : "_";
-    node.children = [...group(left), operator, ...group(right)];
-    if (upper) node.children.push(...(isPrimeScript(upper) ? [upper] : ["^", ...group(upper)]));
+    node.children = group(left);
+    if (showRight) node.children.push(operator, ...group(right));
+    if (showUpper) node.children.push(...(isPrimeScript(upper) ? [upper] : ["^", ...group(upper)]));
   }
 }
 
