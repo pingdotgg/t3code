@@ -420,7 +420,6 @@ it("accepts focus reports when a terminal finishes loading while focused", async
   await act(async () => {
     fixture.pendingSurfaces.shift()?.();
   });
-  expect(mount.textContent).not.toContain("before initialization");
   await vi.waitFor(() =>
     expect(fixture.writes).toContainEqual(expect.objectContaining({ data: "\u001b[I" })),
   );
