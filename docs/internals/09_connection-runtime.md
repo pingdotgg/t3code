@@ -75,5 +75,9 @@ active connections stay manageable without extending the credential's lifetime.
 - Commit cached state and replay cursor together only after an update completes. Cancellation must
   not advance the cursor past applied data, and an old scope must not overwrite a newer scope's
   cache.
+- Shell and thread reads can start beside the configuration request. A replacement reads ahead
+  without taking ownership from the live socket. Only after publication may it deliver buffered
+  results, and only if the subscription input still matches. A cursor advanced by the live socket
+  or different flags from a downgraded server require a fresh subscription.
 - Durable subscriptions follow replacement sessions automatically. Reconnection never auto-replays
   mutations—retry and idempotency belong to each operation.

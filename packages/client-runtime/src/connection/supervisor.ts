@@ -346,6 +346,10 @@ export class EnvironmentSupervisor extends Context.Service<
     readonly session: SubscriptionRef.SubscriptionRef<Option.Option<RpcSession.RpcSession>>;
     /** Socket that is synchronizing initial config; lets shell sync pipeline on open. */
     readonly openingSession?: SubscriptionRef.SubscriptionRef<Option.Option<RpcSession.RpcSession>>;
+    /** A replacement can read ahead while the active session still owns all projections. */
+    readonly replacementSession?: SubscriptionRef.SubscriptionRef<
+      Option.Option<RpcSession.RpcSession>
+    >;
     readonly prepared: SubscriptionRef.SubscriptionRef<Option.Option<PreparedConnection>>;
     readonly connect: Effect.Effect<void>;
     readonly disconnect: Effect.Effect<void>;
@@ -403,6 +407,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   );
   const session = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(Option.none());
   const openingSession = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(
+    Option.none(),
+  );
+  const replacementSession = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(
     Option.none(),
   );
   const prepared = yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(Option.none());
@@ -1049,13 +1056,25 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     ).pipe(Effect.ignore, Effect.timeoutOption(RESUME_HOST_CHECK_LIMIT));
     const scope = yield* Scope.make();
     const cooledDownRouteIds = yield* activeCooldownIds;
-    // Progress is not published, so the live session stays the one on screen.
+    // Only read-ahead subscriptions see this socket until it wins the probe.
     const dial = driver.connect(
       yield* Ref.get(currentEntry),
-      (progress) =>
-        progress.stage === "synchronizing"
-          ? Ref.update(replacementSynchronizedRoutes, (count) => count + 1)
-          : Effect.void,
+      Effect.fnUntraced(function* (progress) {
+        if (progress.stage !== "synchronizing")
+          return yield* setLease(replacementSession, Option.none());
+        yield* Ref.update(replacementSynchronizedRoutes, (count) => count + 1);
+        const candidate = progress.session;
+        if (!candidate) return;
+        yield* Scope.addFinalizer(
+          scope,
+          SubscriptionRef.updateSome(replacementSession, (current) =>
+            Option.getOrUndefined(current) === candidate
+              ? Option.some(Option.none())
+              : Option.none(),
+          ),
+        );
+        yield* setLease(replacementSession, Option.some(candidate));
+      }),
       cooledDownRouteIds === undefined ? undefined : { cooledDownRouteIds },
     );
     return yield* traceEstablishment(dial, 1, lease.generation + 1, Option.none()).pipe(
@@ -1654,6 +1673,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     yield* setLease(prepared, Option.some(connectedLease.prepared));
     yield* setLease(session, Option.some(connectedLease.session));
     yield* setLease(openingSession, Option.none());
+    yield* setLease(replacementSession, Option.none());
     if (learner !== undefined) {
       yield* learner.subscribe.pipe(Effect.forkScoped);
     }
@@ -2078,6 +2098,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     state,
     session,
     openingSession,
+    replacementSession,
     prepared,
     connect,
     disconnect,

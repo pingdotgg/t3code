@@ -1701,6 +1701,46 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     defectRetries += 1;
     return setStreamError(new ThreadSyncError()).pipe(Effect.andThen(Effect.sleep(retryDelay)));
   });
+  const subscriptionInput = Effect.gen(function* () {
+    const latest = yield* SubscriptionRef.get(state);
+    const sequence = yield* SubscriptionRef.get(lastSequence);
+    const canResume = Option.isSome(latest.data) && !(yield* Ref.get(forceSnapshot));
+
+    const acceptBoundedSnapshot = yield* Ref.get(acceptsBoundedSocketSnapshots);
+    const acceptTextDeltas = (yield* Ref.get(deltaResyncs)) < MAX_TEXT_DELTA_RESYNCS;
+    const acceptDeferredTurns = !(yield* Ref.get(deferTurnsDisabled));
+
+    return {
+      threadId,
+      ...(canResume ? { afterSequence: sequence } : {}),
+      requestCompletionMarker: true as const,
+      ...(acceptBoundedSnapshot
+        ? {
+            acceptBoundedSnapshot: true as const,
+            acceptDeferredWork: true as const,
+            ...(acceptDeferredTurns ? { acceptDeferredTurns: true as const } : {}),
+            acceptCompactTurnItems: true as const,
+            acceptCompactIds: true as const,
+            acceptPrunedOffWindowMessages: true as const,
+            ...(historyGap ? { acceptHistoryGap: true as const } : {}),
+          }
+        : {}),
+      acceptDedupedBodies: true as const,
+      ...(acceptTextDeltas ? { acceptTextDeltas: true as const } : {}),
+      acceptCompactItemBodies: true as const,
+    };
+  });
+  const preloadInput = applyLock.withPermits(1)(
+    Effect.gen(function* () {
+      const current = yield* SubscriptionRef.get(state);
+      if (
+        current.status === "deleted" ||
+        (Option.isNone(current.data) && (!canLoadHistory || (yield* Ref.get(socketOpenTried))))
+      )
+        return;
+      return yield* subscriptionInput;
+    }),
+  );
   const followThread = (): Effect.Effect<
     void,
     never,
@@ -1804,39 +1844,15 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
 
         return yield* applyLock.withPermits(1)(
           Effect.gen(function* () {
-            const latest = yield* SubscriptionRef.get(state);
-            const sequence = yield* SubscriptionRef.get(lastSequence);
-            const canResume = Option.isSome(latest.data) && !(yield* Ref.get(forceSnapshot));
-            yield* Ref.set(resuming, canResume);
-            const acceptBoundedSnapshot = yield* Ref.get(acceptsBoundedSocketSnapshots);
-            const acceptTextDeltas = (yield* Ref.get(deltaResyncs)) < MAX_TEXT_DELTA_RESYNCS;
-            const acceptDeferredTurns = !(yield* Ref.get(deferTurnsDisabled));
-
-            const input = {
-              threadId,
-              ...(canResume ? { afterSequence: sequence } : {}),
-              requestCompletionMarker: true as const,
-              ...(acceptBoundedSnapshot
-                ? {
-                    acceptBoundedSnapshot: true as const,
-                    acceptDeferredWork: true as const,
-                    ...(acceptDeferredTurns ? { acceptDeferredTurns: true as const } : {}),
-                    acceptCompactTurnItems: true as const,
-                    acceptCompactIds: true as const,
-                    acceptPrunedOffWindowMessages: true as const,
-                    ...(historyGap ? { acceptHistoryGap: true as const } : {}),
-                  }
-                : {}),
-              acceptDedupedBodies: true as const,
-              ...(acceptTextDeltas ? { acceptTextDeltas: true as const } : {}),
-              acceptCompactItemBodies: true as const,
-            };
+            const input = yield* subscriptionInput;
+            yield* Ref.set(resuming, input.afterSequence !== undefined);
             attempt = input;
             return input;
           }),
         );
       }),
       {
+        preloadInput,
         // A socket-only open that fails retries over HTTP, which tells a
         // missing thread apart from a failure, before showing an error.
         onDefect: Effect.fn("EnvironmentThreadState.onDefect")(function* (cause) {
