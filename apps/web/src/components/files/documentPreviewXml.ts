@@ -83,6 +83,9 @@ export function parseXml(source: string): XmlNode {
       if (++count > 100_000) throw new PreviewError({ code: "xml-too-much-content" });
       const name = Object.keys(item).find((key) => key !== ":@") ?? "#text";
       const value = item[name];
+      if (name === "#text" && typeof value === "string" && !item[":@"]) {
+        return { name, attrs: {}, children: [], text: decodeEntities(value) };
+      }
       if (name === "#cdata") {
         const literal = Array.isArray(value)
           ? value.map((part) => part["#text"] ?? "").join("")
@@ -98,10 +101,12 @@ export function parseXml(source: string): XmlNode {
           return [key, decodeEntities(value)];
         }),
       );
-      const namespaces = Object.create(inherited) as Record<string, string>;
+      let namespaces = inherited;
       for (const [key, value] of Object.entries(attrs)) {
-        if (key === "xmlns") namespaces[""] = value;
-        else if (key.startsWith("xmlns:")) namespaces[key.slice(6)] = value;
+        if (key !== "xmlns" && !key.startsWith("xmlns:")) continue;
+        if (namespaces === inherited)
+          namespaces = Object.create(inherited) as Record<string, string>;
+        namespaces[key === "xmlns" ? "" : key.slice(6)] = value;
       }
       const expanded = (name: string, attribute = false) => {
         if (name.startsWith("#")) return name;
