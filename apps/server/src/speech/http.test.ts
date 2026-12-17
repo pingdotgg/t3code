@@ -149,10 +149,15 @@ effectIt.effect(
         AuthOrchestrationOperateScope,
         AuthSettingsWriteScope,
       ]);
+      const configured = vi.fn();
       const save = vi.fn();
       const transcribe = vi.fn();
       const cloud = Layer.mock(CloudSpeech.CloudSpeech)({
-        configured: Effect.sync(() => ({ openai: stored, xai: false })),
+        configured: (warm) =>
+          Effect.sync(() => {
+            configured(warm);
+            return { openai: stored, xai: false };
+          }),
         models: Effect.succeed([{ id: "acme/transcribe-1", name: "Acme Transcribe" }]),
         setKey: (provider, key) =>
           Effect.sync(() => {
@@ -218,6 +223,10 @@ effectIt.effect(
         openai: true,
         xai: false,
       });
+      expect(configured).toHaveBeenLastCalledWith(undefined);
+      const warmKeys = yield* call("keys?warm=openrouter");
+      expect(warmKeys.status).toBe(200);
+      expect(configured).toHaveBeenLastCalledWith("openrouter");
       const setReference = (key: unknown) =>
         call("xai/key", {
           method: "POST",
