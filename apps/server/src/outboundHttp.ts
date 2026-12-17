@@ -41,15 +41,37 @@ export function installHttp1FetchDispatcher(): void {
   undici.setGlobalDispatcher(makeHttp1Dispatcher(undici));
 }
 
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+// Where Node's built-in fetch and undici 8 keep the global dispatcher.
+const GLOBAL_DISPATCHER = Symbol.for("undici.globalDispatcher.2");
+
 /**
  * Avoids uncaught idle-timeout errors on h2 streams (https://github.com/nodejs/undici/issues/5936).
- * Loading undici costs startup time, so the dispatcher goes in when the first fetch starts.
+ * Loading undici costs startup time, so the dispatcher goes in when the first request that could
+ * negotiate h2 starts.
  */
 export function keepOutboundFetchOnHttp1(): void {
   if (!builtinFetchUsesHttp2(process.versions.undici)) return;
   const builtinFetch = globalThis.fetch;
   let installed = false;
   const fetchOnHttp1: typeof fetch = async (input, init) => {
+    // h2 needs TLS, so a plain http request without a proxy agent stays on HTTP/1.1 unless it
+    // follows a redirect. On a redirect, install and send it again.
+    if (
+      !installed &&
+      [undefined, "Agent"].includes(
+        (globalThis as { [GLOBAL_DISPATCHER]?: object })[GLOBAL_DISPATCHER]?.constructor.name,
+      ) &&
+      (typeof input === "string" || input instanceof URL) &&
+      URL.parse(String(input))?.protocol === "http:" &&
+      !(init?.body instanceof ReadableStream)
+    ) {
+      const follows = (init?.redirect ?? "follow") === "follow";
+      // oxlint-disable-next-line effecttsgo/global-fetch -- This wrapper stands in for the global fetch.
+      const response = await builtinFetch(input, follows ? { ...init, redirect: "manual" } : init);
+      if (!follows || !REDIRECT_STATUSES.has(response.status)) return response;
+      await response.body?.cancel();
+    }
     if (!installed) {
       installHttp1FetchDispatcher();
       installed = true;

@@ -1,9 +1,11 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A plain HTTP fixture needs node:http.
+import * as NodeHttp from "node:http";
 import * as NodeHttp2 from "node:http2";
 import * as NodeNet from "node:net";
 import * as NodeTls from "node:tls";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { FetchHttpClient, HttpClient } from "effect/http";
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import * as Undici from "undici";
 import { afterAll, afterEach, beforeAll, describe, expect } from "vite-plus/test";
 
@@ -103,6 +105,42 @@ describe("installHttp1FetchDispatcher", () => {
         expect(yield* versionViaBuiltinFetch()).toBe("1.1");
         expect(globalThis.fetch).toBe(builtinFetch);
       }),
+  );
+
+  it.effect.runIf(builtinFetchUsesHttp2(process.versions.undici))(
+    "keepOutboundFetchOnHttp1 leaves plain http alone until it redirects",
+    () =>
+      Effect.gen(function* () {
+        const plain = yield* Effect.acquireRelease(
+          Effect.callback<NodeHttp.Server>((resume) => {
+            const httpServer = NodeHttp.createServer((request, response) => {
+              if (request.url === "/redirect") response.writeHead(307, { Location: origin });
+              response.end("plain");
+            });
+            httpServer.listen(0, "127.0.0.1", () => resume(Effect.succeed(httpServer)));
+          }),
+          (httpServer) =>
+            Effect.callback<void>((resume) => {
+              httpServer.closeAllConnections();
+              httpServer.close(() => resume(Effect.void));
+            }),
+        );
+        const plainOrigin = `http://127.0.0.1:${(plain.address() as NodeNet.AddressInfo).port}`;
+        const text = (request: HttpClientRequest.HttpClientRequest) =>
+          HttpClient.execute(request).pipe(
+            Effect.flatMap((response) => response.text),
+            Effect.provide(FetchHttpClient.layer),
+          );
+        keepOutboundFetchOnHttp1();
+
+        expect(
+          yield* text(HttpClientRequest.post(plainOrigin).pipe(HttpClientRequest.bodyText("{}"))),
+        ).toBe("plain");
+        expect(Undici.getGlobalDispatcher()).toBe(defaultDispatcher);
+
+        expect(yield* text(HttpClientRequest.get(`${plainOrigin}/redirect`))).toBe("1.1");
+        expect(globalThis.fetch).toBe(builtinFetch);
+      }).pipe(Effect.scoped),
   );
 });
 
