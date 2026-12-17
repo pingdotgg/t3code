@@ -33,9 +33,9 @@ export type PreparedVoiceTranscription = {
   /** Live capture streams words while recording; the controller owns the microphone otherwise. */
   readonly startStreaming?: (options: LiveVoiceOptions) => Promise<LiveVoiceSession>;
   /** Prepares record-then-transcribe capture when live capture cannot start. */
-  readonly prepareFileFallback?: (
-    options: VoiceTranscriptionOptions,
-  ) => Promise<PreparedVoiceTranscription>;
+  readonly prepareFileFallback?:
+    | ((options: VoiceTranscriptionOptions) => Promise<PreparedVoiceTranscription>)
+    | undefined;
   /**
    * Runs alongside capture once recording starts. Resolves with the transcript when it
    * transcribed live, or null when `transcribe` still runs after the recording stops.

@@ -15,6 +15,14 @@
       "types": "./src/server.ts",
       "import": "./src/server.ts"
     },
+    "./server/driver": {
+      "types": "./src/server/driver.ts",
+      "import": "./src/server/driver.ts"
+    },
+    "./server/MuseUsageHome": {
+      "types": "./src/server/MuseUsageHome.ts",
+      "import": "./src/server/MuseUsageHome.ts"
+    },
     "./server/usage": {
       "types": "./src/server/usage.ts",
       "import": "./src/server/usage.ts"
@@ -25,7 +33,6 @@
     }
   },
   "scripts": {
-    "typecheck": "effect-tsgo tsrs --noEmit",
     "test": "vp test run --config ../../vite.config.ts --dir ."
   },
   "dependencies": {

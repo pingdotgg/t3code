@@ -1,16 +1,21 @@
-import { T3UIKit } from "app-t3uikit";
+import { type ImageViewerItem, T3UIKit } from "app-t3uikit";
 import * as Base64 from "effect/encoding/Base64";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 
 import { m } from "../i18n/messages.ts";
-import { copyText as copyPlatformText } from "../platform/native.ts";
+import { copyText as copyPlatformText, t3Platform } from "../platform/native.ts";
 
 let native: T3UIKit | undefined;
 
 export function dismissKeyboard(): void {
   native ??= new T3UIKit();
   native.dismiss();
+}
+
+export function androidBottomChromeLine(): number {
+  native ??= new T3UIKit();
+  return native.androidBottomChromeLine();
 }
 
 export function isListScrolling(): boolean {
@@ -55,6 +60,45 @@ export function rasterizeSvg(svg: string, pixelSize: number): Promise<ArrayBuffe
   return native.rasterizeSvg(svg, pixelSize);
 }
 
+/** apps/mobile's native image gallery (iOS); `onDismiss` fires once it is gone. */
+export function presentImageViewer(
+  items: ImageViewerItem[],
+  selectedIndex: number,
+  onDismiss: () => void,
+): void {
+  native ??= new T3UIKit();
+  const position = "{position}";
+  const total = "{total}";
+  native.presentImageViewer(
+    items,
+    selectedIndex,
+    {
+      loadFailed: m(msg("This image could not be loaded.")),
+      tryAgain: m(msg("Try Again")),
+      save: m(msg("Save image")),
+      saved: m(msg("Saved to Photos")),
+      saveFailed: m(msg("Could not save image")),
+      saveFailedDetail: m(msg("Try again.")),
+      photosDenied: m(msg("Allow T3 Code to add photos in Settings.")),
+      ok: m(msg("OK")),
+      counter: m(msg`${{ position }} of ${{ total }}`),
+    },
+    onDismiss,
+  );
+}
+
+/** Delivers the open gallery a URL that was still resolving; an empty one marks the page failed. */
+export function updateImageViewer(index: number, url: string): void {
+  native ??= new T3UIKit();
+  native.updateImageViewer(index, url);
+}
+
+/** A video's first frame as JPEG bytes, for an inline player's poster. */
+export function videoPoster(url: string, maxEdge: number): Promise<ArrayBuffer> {
+  native ??= new T3UIKit();
+  return native.videoPoster(url, maxEdge);
+}
+
 export interface AlertAction {
   readonly title: string;
   readonly style?: "default" | "cancel" | "destructive";
@@ -88,6 +132,23 @@ export async function confirmAlert(input: {
   return index === 1;
 }
 
+export async function showCameraError(title: string, error: unknown): Promise<void> {
+  native ??= new T3UIKit();
+  const microphoneDenied = String(error).includes("Microphone access was denied.");
+  if (microphoneDenied || (Platform.OS === "ios" && native.cameraPermission() === "denied")) {
+    const open = await confirmAlert({
+      title: microphoneDenied ? m(msg("Microphone access")) : m(msg("Camera access needed")),
+      message: microphoneDenied
+        ? m(msg("Allow microphone access in Settings to record video with sound."))
+        : m(msg("Camera access was denied for this app. Open Settings to enable it.")),
+      confirmTitle: m(msg("Open Settings")),
+    });
+    if (open) t3Platform().openAppSettings();
+    return;
+  }
+  alert(title, m(msg("Could not open the camera.")));
+}
+
 /** An alert with only OK. */
 export function alert(title: string, message: string): void {
   void showAlert(title, message);
@@ -107,11 +168,19 @@ export function confirm(input: {
 /** Resolves the entered text, or undefined when cancelled. */
 export function prompt(input: {
   readonly title: string;
+  readonly message?: string;
+  readonly placeholder?: string;
   readonly initialValue: string;
   readonly confirmText: string;
 }): Promise<string | undefined> {
   native ??= new T3UIKit();
-  return native.prompt(input.title, input.initialValue, input.confirmText);
+  return native.prompt(
+    input.title,
+    input.message ?? "",
+    input.placeholder ?? "",
+    input.initialValue,
+    input.confirmText,
+  );
 }
 
 /**
@@ -173,6 +242,7 @@ let toastToken = 0;
 export function showToast(input: {
   readonly message: string;
   readonly actionTitle: string;
+  readonly inSidebar?: boolean;
   readonly onAction: () => void;
   readonly onDismiss: () => void;
 }): () => void {
@@ -181,6 +251,7 @@ export function showToast(input: {
   native.showToast(
     input.message,
     input.actionTitle,
+    input.inSidebar ?? false,
     () => {
       if (toastToken === token) toastToken += 1;
       input.onAction();
@@ -199,6 +270,14 @@ export function hideToast(): void {
   toastToken += 1;
   native ??= new T3UIKit();
   native.hideToast();
+}
+
+/** See T3UIKit.preloadSymbols. */
+export function preloadSymbols(
+  symbols: ReadonlyArray<{ readonly name: string; readonly size: number; readonly color: string }>,
+): void {
+  native ??= new T3UIKit();
+  native.preloadSymbols([...symbols]);
 }
 
 /** See T3UIKit's frame hitch recording: dropped frames and the list binds inside them. */
@@ -220,10 +299,14 @@ export function setFocusedTextSelection(start: number, end: number = start): voi
   native.setFocusedTextSelection(start, end);
 }
 
-/** See T3UIKit.setComposeTabHidden: hides the floating tab bar while a tab has a screen pushed. */
+/**
+ * See T3UIKit.setComposeTabHidden and setComposeFabShown: hides the tab bar while a tab has a
+ * screen pushed, and shows Android's compose FAB on every tab, like apps/mobile and iOS.
+ */
 export function setComposeTabHidden(hidden: boolean): void {
   native ??= new T3UIKit();
   native.setComposeTabHidden(hidden);
+  native.setComposeFabShown(true);
 }
 
 /** See T3UIKit.setAndroidNavigationStyle: syncs the native chrome palette. */

@@ -1,8 +1,8 @@
-import { sanitizeDocumentHtml } from "./DocumentPages";
+import DocumentPages, { sanitizeDocumentHtml } from "./DocumentPages";
 import { act, fakeTimers, render, stubGlobal, type Screen } from "../../../test/render";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
 // Prepare the real worker before tests; Vite's worker transform adds a large inline source map.
@@ -81,16 +81,18 @@ import LargeTextViewer from "./LargeTextViewer";
 import { MermaidFilePreview } from "./MermaidFilePreview";
 import JSZip from "jszip";
 import BinaryViewer from "./BinaryViewer";
+import demoDmgUrl from "../../../test/fixtures/disk-images/demo.dmg?url";
 import type { TextPreviewResult } from "./largeTextProtocol";
 import type { ReactElement } from "react";
 import type { OfficeWorkerRequest, OfficeWorkerResult } from "./officePreviewProtocol";
 import { ToastProvider } from "~/components/ui/toast";
+import { shouldTypeToFocusComposer } from "~/components/chat/composerFocusRedirect";
 
 // Real worker imports and WASM initialization can exceed waitFor's default second
 // when the full browser project runs concurrently on CI.
 describe("bounded binary previews", () => {
   it("names archive folders whose paths have leading slashes, repeated slashes or ./", async () => {
-    const bytes = new Uint8Array(3584);
+    const bytes = new Uint8Array(4608);
     const write = (offset: number, value: string) =>
       bytes.set(new TextEncoder().encode(value), offset);
     const member = (offset: number, name: string, content: string, type = "0") => {
@@ -111,9 +113,10 @@ describe("bounded binary previews", () => {
     member(0, "/a//hello.txt", "nested hello");
     member(1024, "a/hello.txt", "plain hello");
     // `tar cf x.tar .` names every member from "./"; `tar cf x.tar a/./dot.txt` keeps the inner one.
-    member(2048, "./a/./dot.txt", "dot hello");
+    member(2048, "./a/./dot.ipynb", "dot hello");
     // ...and starts with a directory member for the root itself, named ".".
     member(3072, ".", "", "5");
+    member(3584, "a/notes.rtf", "{\\rtf1 rtf hello}");
     const src = URL.createObjectURL(new Blob([bytes]));
     try {
       await using screen = await render(<BinaryViewer src={src} name="paths.tar" kind="archive" />);
@@ -126,7 +129,9 @@ describe("bounded binary previews", () => {
       const preview = () => screen.container.querySelector("pre")?.textContent;
       await vi.waitFor(() => expect(rows()).toEqual(["a"]), 10_000);
       await act(() => buttons()[0]!.click());
-      await vi.waitFor(() => expect(rows()).toEqual(["dot.txt", "hello.txt", "hello.txt"]));
+      await vi.waitFor(() =>
+        expect(rows()).toEqual(["dot.ipynb", "hello.txt", "hello.txt", "notes.rtf"]),
+      );
       await act(() => buttons()[1]!.click());
       await vi.waitFor(() => expect(preview()).toContain("nested hello"), 10_000);
       await act(() => back().click());
@@ -136,7 +141,12 @@ describe("bounded binary previews", () => {
       await act(() => buttons()[0]!.click());
       await vi.waitFor(() => expect(preview()).toContain("dot hello"), 10_000);
       await act(() => back().click());
-      await vi.waitFor(() => expect(rows()).toEqual(["dot.txt", "hello.txt", "hello.txt"]));
+      await act(() => buttons()[3]!.click());
+      await vi.waitFor(() => expect(preview()).toContain("rtf hello"), 10_000);
+      await act(() => back().click());
+      await vi.waitFor(() =>
+        expect(rows()).toEqual(["dot.ipynb", "hello.txt", "hello.txt", "notes.rtf"]),
+      );
       const parent = () =>
         screen.container.querySelector<HTMLButtonElement>('[aria-label="Parent folder"]')!;
       await act(() => parent().click());
@@ -144,6 +154,193 @@ describe("bounded binary previews", () => {
       expect(rows()).toEqual(["a"]);
     } finally {
       URL.revokeObjectURL(src);
+    }
+  });
+
+  it("lays out right-to-left archive entry names right to left", async () => {
+    const src = URL.createObjectURL(
+      await new JSZip()
+        .file("דוח שנתי מפורט לשנה הקודמת.txt", "שלום")
+        .file("readme.txt", "hello")
+        .generateAsync({ type: "blob" }),
+    );
+    try {
+      await using screen = await render(<BinaryViewer src={src} name="docs.zip" kind="archive" />);
+      const names = () => [
+        ...screen.container.querySelectorAll<HTMLSpanElement>("tbody button > span"),
+      ];
+      await vi.waitFor(() => expect(names()).toHaveLength(2), 10_000);
+      const hebrew = names().find((name) => name.textContent?.startsWith("דוח"))!;
+      expect(hebrew.getAttribute("dir")).toBe("rtl");
+      await act(() => hebrew.closest("button")!.click());
+      await vi.waitFor(() =>
+        expect(screen.container.querySelector("pre")?.textContent).toBe("שלום"),
+      );
+      const heading = [...screen.container.querySelectorAll("span")].find(
+        (span) => span.textContent === "דוח שנתי מפורט לשנה הקודמת.txt",
+      );
+      expect(heading?.getAttribute("dir")).toBe("rtl");
+    } finally {
+      URL.revokeObjectURL(src);
+    }
+  });
+
+  it("cancels an in-flight disk image member read when leaving it", async () => {
+    const transform = async (bytes: Uint8Array<ArrayBuffer>, stream: GenericTransformStream) =>
+      new Uint8Array(
+        await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer(),
+      );
+    const toBase64 = (bytes: Uint8Array) =>
+      btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(""));
+    const demo = new Uint8Array(await (await fetch(demoDmgUrl)).arrayBuffer());
+    const rawFiles = await transform(
+      demo.slice(5774, 5774 + 235),
+      new DecompressionStream("deflate"),
+    );
+    // Split demo.dmg's shared data chunk so Info.plist and Demo occupy separate uncached ranges.
+    const fileChunks = await Promise.all(
+      [0, 1, 2, 3].map((index) =>
+        transform(
+          rawFiles.slice(index * 4096, (index + 1) * 4096),
+          new CompressionStream("deflate"),
+        ),
+      ),
+    );
+    const parts = [demo.subarray(6402, 6402 + 5511), ...fileChunks];
+    const offsets: number[] = [];
+    let offset = 0;
+    for (const part of parts) {
+      offsets.push(offset);
+      offset += part.length;
+    }
+    const chunks = [
+      [0x80000005, 0, 2010, offsets[0]!, parts[0]!.length],
+      [0, 2010, 1686, 0, 0],
+      ...fileChunks.map(
+        (chunk, index) =>
+          [0x80000005, 3696 + index * 8, 8, offsets[index + 1]!, chunk.length] as const,
+      ),
+      [0xffffffff, 3728, 0, 0, 0],
+    ] as const;
+    const table = new Uint8Array(204 + chunks.length * 40);
+    const tableView = new DataView(table.buffer);
+    table.set(new TextEncoder().encode("mish"));
+    tableView.setUint32(4, 1);
+    tableView.setBigUint64(16, 3728n);
+    tableView.setUint32(200, chunks.length);
+    chunks.forEach(([type, start, count, chunkOffset, length], index) => {
+      const at = 204 + index * 40;
+      tableView.setUint32(at, type);
+      tableView.setBigUint64(at + 8, BigInt(start));
+      tableView.setBigUint64(at + 16, BigInt(count));
+      tableView.setBigUint64(at + 24, BigInt(chunkOffset));
+      tableView.setBigUint64(at + 32, BigInt(length));
+    });
+    const plist = new TextEncoder().encode(
+      `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>resource-fork</key><dict><key>blkx</key><array><dict><key>CFName</key><string>disk image (Apple_HFS : 0)</string><key>Data</key><data>${toBase64(table)}</data></dict></array></dict></dict></plist>`,
+    );
+    const trailer = new Uint8Array(512);
+    const trailerView = new DataView(trailer.buffer);
+    trailer.set(new TextEncoder().encode("koly"));
+    trailerView.setUint32(4, 4);
+    trailerView.setUint32(8, 512);
+    trailerView.setBigUint64(32, BigInt(offset));
+    trailerView.setBigUint64(216, BigInt(offset));
+    trailerView.setBigUint64(224, BigInt(plist.length));
+    trailerView.setBigUint64(492, 3728n);
+    const image = new Uint8Array(offset + plist.length + trailer.length);
+    let cursor = 0;
+    for (const part of [...parts, plist, trailer]) {
+      image.set(part, cursor);
+      cursor += part.length;
+    }
+    const infoRange = `bytes=${offsets[2]!}-${offsets[2]! + fileChunks[1]!.length - 1}`;
+
+    const session = cdp();
+    let heldNetworkId: string | undefined;
+    const failed = vi.fn();
+    const onAttached = (event: { sessionId: string }) => {
+      void session
+        .send("Target.sendMessageToTarget", {
+          sessionId: event.sessionId,
+          message: JSON.stringify({ id: 1, method: "Network.enable" }),
+        })
+        .catch(() => undefined);
+    };
+    const onTargetMessage = (event: { message: string }) => {
+      const parsed = JSON.parse(event.message) as { method?: string; params?: unknown };
+      if (parsed.method === "Network.loadingFailed") failed(parsed.params);
+    };
+    const onPaused = (event: {
+      requestId: string;
+      networkId?: string;
+      request: { headers: Record<string, string> };
+    }) => {
+      const range = event.request.headers.Range ?? event.request.headers.range ?? "";
+      if (range === infoRange) {
+        heldNetworkId = event.networkId;
+        return;
+      }
+      const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+      if (!match) return;
+      const start = match[1] ? Number(match[1]) : image.length - Number(match[2]);
+      const end = match[1] && match[2] ? Number(match[2]) : image.length - 1;
+      const slice = image.subarray(start, end + 1);
+      void session
+        .send("Fetch.fulfillRequest", {
+          requestId: event.requestId,
+          responseCode: 206,
+          responseHeaders: [
+            { name: "Content-Range", value: `bytes ${start}-${end}/${image.length}` },
+            { name: "Content-Length", value: String(slice.length) },
+          ],
+          body: toBase64(slice),
+        })
+        .catch(() => undefined);
+    };
+    session.on("Target.attachedToTarget", onAttached);
+    session.on("Target.receivedMessageFromTarget", onTargetMessage);
+    session.on("Fetch.requestPaused", onPaused);
+    try {
+      await session.send("Target.setAutoAttach", {
+        autoAttach: true,
+        waitForDebuggerOnStart: false,
+        flatten: false,
+      });
+      await session.send("Fetch.enable", { patterns: [{ urlPattern: "*/split-demo.dmg" }] });
+      await using screen = await render(
+        <BinaryViewer src="/split-demo.dmg" name="split-demo.dmg" kind="archive" />,
+      );
+      await vi.waitFor(
+        () => expect(screen.getByRole("button", { name: "Demo.app" }).query()).not.toBeNull(),
+        10_000,
+      );
+      await screen.getByRole("button", { name: "Demo.app" }).click();
+      await screen.getByRole("button", { name: "Contents" }).click();
+      await screen.getByRole("button", { name: "Info.plist" }).click();
+      await vi.waitFor(() => expect(heldNetworkId).toBeDefined());
+      await screen.getByRole("button", { name: "Back to archive" }).click();
+      await vi.waitFor(() =>
+        expect(failed).toHaveBeenCalledWith(
+          expect.objectContaining({ requestId: heldNetworkId, canceled: true }),
+        ),
+      );
+      await screen.getByRole("button", { name: "MacOS" }).click();
+      await screen.getByRole("button", { name: "Demo" }).click();
+      await vi.waitFor(
+        () => expect(screen.container.querySelector("pre")?.textContent).toContain("#!/bin/sh"),
+        10_000,
+      );
+    } finally {
+      session.off("Target.attachedToTarget", onAttached);
+      session.off("Target.receivedMessageFromTarget", onTargetMessage);
+      session.off("Fetch.requestPaused", onPaused);
+      await session.send("Fetch.disable");
+      await session.send("Target.setAutoAttach", {
+        autoAttach: false,
+        waitForDebuggerOnStart: false,
+        flatten: false,
+      });
     }
   });
 
@@ -390,13 +587,14 @@ describe("document output sanitization", () => {
   it("preserves table content and raster data while removing scripts and network resources", () => {
     const wrapped = "data:image/png;base64,iVBORw0K\nGgo=\n";
     const html = sanitizeDocumentHtml(
-      `<script>alert(1)</script><style>@import "https://example.com/style.css";</style><iframe src="https://example.com"></iframe><img src="https://example.com/tracker.png" onerror="alert(1)"><img src="data:image/svg+xml;base64,PHN2Zz4=\n"><img src="data:image/png;base64,iVBORw0KGgo\u00a0="><img src="data:image/png;base64,iVBORw0KGgo="><img src="${wrapped}"><table><tr><td>Research</td></tr></table><ol start="5" type="i"><li value="4">Step</li></ol><a href="https://example.com">Results</a>`,
+      `<script>alert(1)</script><style>@import "https://example.com/style.css";</style><iframe src="https://example.com"></iframe><img src="https://example.com/tracker.png" onerror="alert(1)"><img src="data:image/svg+xml;base64,PHN2Zz4=\n"><img src="data:image/png;base64,iVBORw0KGgo\u00a0="><img src="data:image/png;base64,iVBORw0KGgo="><img src="${wrapped}"><table><tr><td>Research</td></tr></table><ol start="5" reversed="" type="i"><li value="4">Step</li></ol><ul data-odf-unmarked><li>Note</li></ul><a href="https://example.com">Results</a>`,
     );
     const doc = new DOMParser().parseFromString(html, "text/html");
     expect(doc.querySelector("td")?.textContent).toBe("Research");
     expect(doc.querySelector("ol")?.outerHTML).toBe(
-      '<ol start="5" type="i"><li value="4">Step</li></ol>',
+      '<ol start="5" reversed="" type="i"><li value="4">Step</li></ol>',
     );
+    expect(doc.querySelector("ul[data-odf-unmarked] > li")?.textContent).toBe("Note");
     expect([...doc.images].map((image) => image.getAttribute("src"))).toEqual([
       "data:image/png;base64,iVBORw0KGgo=",
       wrapped.trim(),
@@ -405,6 +603,81 @@ describe("document output sanitization", () => {
     expect(html).not.toContain("https://");
   });
 });
+
+it("numbers a decimal ODT list in decimal inside a Roman-numbered item", async () => {
+  await using screen = await render(
+    <DocumentPages
+      html={`<ol type="i"><li data-odf-prefix="(" data-odf-suffix=")" data-odf-format="i"><p>Outer</p><ol><li data-odf-prefix="" data-odf-suffix=")" data-odf-format="1"><p>Inner</p></li></ol></li></ol>`}
+      name="Lists"
+      output
+    />,
+  );
+  const frame = screen.container.querySelector("iframe")!;
+  const item = (format: string) =>
+    frame.contentDocument?.querySelector(`li[data-odf-format="${format}"]`);
+  await vi.waitFor(() => expect(item("1")).toBeTruthy());
+  const counter = (format: string) =>
+    frame.contentWindow!.getComputedStyle(item(format)!).getPropertyValue("--odf-counter");
+  expect(counter("i")).toBe("lower-roman");
+  expect(counter("1")).toBe("decimal");
+});
+
+it("grows a wide output by the horizontal scrollbar its frame paints", async () => {
+  const cells = "<td>wide column</td>".repeat(60);
+  await using screen = await render(
+    <div style={{ width: 900 }}>
+      <DocumentPages html={`<table><tr>${cells}</tr></table>`} name="Output" output />
+    </div>,
+  );
+  const frame = screen.container.querySelector("iframe")!;
+  const body = () => frame.contentDocument!.body;
+  const height = (scrollbar: number) =>
+    `${Math.ceil(body().getBoundingClientRect().height) + scrollbar}px`;
+  await vi.waitFor(() => expect(body().querySelector("table")).not.toBeNull());
+  await vi.waitFor(() => expect(frame.style.height).toBe(height(0)));
+  // Headless Chromium hides scrollbars; stand in for a classic one taking 10px of the frame.
+  const view = frame.contentWindow!;
+  Object.defineProperty(frame.contentDocument!.documentElement, "clientHeight", {
+    get: () => view.innerHeight - 10,
+  });
+  // Wider than the body's 860px cap, so only the root element resizes.
+  frame.parentElement!.style.width = "1000px";
+  await vi.waitFor(() => expect(frame.style.height).toBe(height(10)));
+});
+
+it("cancels a sent video's pending download when its preview closes", async () => {
+  const session = cdp();
+  const paused = vi.fn<(event: { networkId?: string }) => void>();
+  const failed = vi.fn();
+  session.on("Fetch.requestPaused", paused);
+  session.on("Network.loadingFailed", failed);
+  await session.send("Network.enable");
+  refresh.mockReset().mockResolvedValue("/pending-attachment.mp4");
+  try {
+    await session.send("Fetch.enable", { patterns: [{ urlPattern: "*/pending-attachment.mp4" }] });
+    await using screen = await render(
+      <AttachmentFilePreview
+        name="clip.mp4"
+        mimeType="video/mp4"
+        sizeBytes={1_000_000}
+        asset={{ environmentId: EnvironmentId.make("test"), attachmentId: "clip" }}
+      />,
+    );
+    await vi.waitFor(() => expect(paused).toHaveBeenCalledTimes(1));
+    const requestId = paused.mock.calls[0]![0].networkId;
+    expect(requestId).toBeDefined();
+    await screen.unmount();
+    await vi.waitFor(() =>
+      expect(failed).toHaveBeenCalledWith(expect.objectContaining({ requestId, canceled: true })),
+    );
+  } finally {
+    session.off("Fetch.requestPaused", paused);
+    session.off("Network.loadingFailed", failed);
+    await session.send("Fetch.disable");
+    await session.send("Network.disable");
+  }
+});
+
 it("keeps an attachment URL when the parent passes a fresh asset object for the same attachment", async () => {
   const url = URL.createObjectURL(new Blob(["%PDF-1.4"], { type: "application/pdf" }));
   refresh.mockReset().mockResolvedValue(url);
@@ -458,6 +731,21 @@ it.each(["draft", "thread"] as const)(
     expect(screen.container.textContent).not.toContain("This file is empty.");
   },
 );
+
+it("lays a long right-to-left attachment name out right to left in the header", async () => {
+  const name = "تقرير المبيعات للربع الأول من السنة المالية الحالية مع ملاحظات الفريق.txt";
+  const file = new Blob(["hello\n"], { type: "text/plain" });
+  await using screen = await render(
+    <div style={{ display: "flex", width: 360 }}>
+      <AttachmentFilePreview name={name} mimeType="text/plain" sizeBytes={file.size} file={file} />
+    </div>,
+  );
+  const title = screen.container.querySelector<HTMLElement>('[aria-current="page"]')!;
+  expect(title.textContent).toBe(name);
+  // The name is cut, so its direction decides which end stays visible.
+  expect(title.scrollWidth).toBeGreaterThan(title.clientWidth);
+  expect(getComputedStyle(title).direction).toBe("rtl");
+});
 
 it("refreshes authorization and retries a failed streamed attachment", async () => {
   const bad = URL.createObjectURL(new Blob(["invalid\0text"]));
@@ -615,8 +903,10 @@ it("toggles a Mermaid attachment between diagram and source through the lazy pre
       file={file}
     />,
   );
-  await vi.waitFor(() =>
-    expect(screen.container.querySelector("[data-markdown-mermaid] svg path")).not.toBeNull(),
+  // The first laid-out diagram loads Mermaid's layout chunks, which can take over a second on a slow runner.
+  await vi.waitFor(
+    () => expect(screen.container.querySelector("[data-markdown-mermaid] svg path")).not.toBeNull(),
+    { timeout: 10_000 },
   );
   await screen.getByRole("button", { name: "Expand diagram" }).click();
   await vi.waitFor(() => {
@@ -633,6 +923,91 @@ it("toggles a Mermaid attachment between diagram and source through the lazy pre
     expect(screen.container.querySelector("[data-markdown-mermaid] svg path")).not.toBeNull(),
   );
   expect(screen.container.querySelector('[role="alert"]')).toBeNull();
+});
+
+it("finds text in a rendered Markdown attachment while focus is on the panel header", async () => {
+  const file = new Blob(
+    ["# Notes\n\nThe **quarter**master signs.\n\nA second quartermaster waits.\n"],
+    { type: "text/markdown" },
+  );
+  await using screen = await render(
+    <div data-preview-panel-mode="inline">
+      <AttachmentFilePreview
+        name="notes.md"
+        mimeType={file.type}
+        sizeBytes={file.size}
+        file={file}
+      />
+    </div>,
+  );
+  await expect.element(screen.getByText("A second quartermaster waits.")).toBeVisible();
+  // Where focus is after "Show rendered markdown": on the header, outside the rendered text.
+  (screen.getByRole("button", { name: "Show markdown source" }).element() as HTMLElement).focus();
+  await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
+  const find = screen.getByRole("searchbox", { name: "Find in file" });
+  await expect.element(find).toHaveFocus();
+  // The first match starts in bold text and ends outside it.
+  await userEvent.keyboard("quartermaster");
+  await expect.element(screen.getByRole("status")).toHaveTextContent("1/2");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(screen.getByRole("status")).toHaveTextContent("2/2");
+  // The match styles in index.css apply only under this marker.
+  const marked = () => document.querySelector("[data-file-find-highlights]");
+  expect(marked()?.textContent).toContain("A second quartermaster waits.");
+  // Finding again from a step button must not make that soon-unmounted button the return target.
+  await userEvent.click(screen.getByRole("button", { name: "Next match" }));
+  await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
+  await expect.element(find).toHaveFocus();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(find).not.toBeInTheDocument();
+  expect(marked()).toBeNull();
+  await expect.element(screen.getByRole("button", { name: "Show markdown source" })).toHaveFocus();
+});
+
+it("pages a rendered Markdown attachment with Space and Shift+Space instead of typing into the composer", async () => {
+  const file = new Blob(
+    [Array.from({ length: 40 }, (_, i) => `## Section ${i + 1}\n\nText.\n`).join("\n")],
+    { type: "text/markdown" },
+  );
+  const typed: string[] = [];
+  const redirect = (event: KeyboardEvent) => {
+    if (!shouldTypeToFocusComposer(event)) return;
+    event.preventDefault();
+    typed.push(event.key);
+  };
+  await using screen = await render(
+    <div data-preview-panel-mode="inline" className="flex h-[400px]">
+      <AttachmentFilePreview
+        name="long.md"
+        mimeType={file.type}
+        sizeBytes={file.size}
+        file={file}
+      />
+    </div>,
+  );
+  window.addEventListener("keydown", redirect, true);
+  using _redirect = {
+    [Symbol.dispose]: () => window.removeEventListener("keydown", redirect, true),
+  };
+  await expect.element(screen.getByText("Section 1", { exact: true })).toBeVisible();
+  const scroller = screen.container
+    .querySelector<HTMLElement>("[data-markdown-find-row]")!
+    .closest<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
+  await userEvent.click(screen.getByText("Section 1", { exact: true }));
+  // Space pages with a smooth scroll; a key pressed mid-animation stops short of the edge.
+  const settled = new Promise((resolve) =>
+    scroller.addEventListener("scrollend", resolve, { once: true }),
+  );
+  await userEvent.keyboard(" ");
+  expect(typed).toEqual([]);
+  await settled;
+  const paged = scroller.scrollTop;
+  expect(paged).toBeGreaterThan(0);
+  await userEvent.keyboard("{Shift>} {/Shift}");
+  await vi.waitFor(() => expect(scroller.scrollTop).toBeLessThan(paged));
+  // Only the paging keys stay with the preview; other text still goes to the composer.
+  await userEvent.keyboard("a");
+  expect(typed).toEqual(["a"]);
 });
 
 it("keeps a workspace PDF open across URL renewals and reloads it when the file changes", async () => {
@@ -894,119 +1269,125 @@ function officeWorkerReply(
   return response;
 }
 
-it.each(["epub", "odt", "ipynb", "html", "encoded-html", "wrapped-jpeg-html", "unquoted"] as const)(
-  "bounds %s image pixels before returning browser markup",
-  async (kind) => {
-    const isJpeg = kind === "wrapped-jpeg-html";
-    const bare = kind === "unquoted";
-    const isHtml = kind.endsWith("html") || bare;
-    const canvas = new OffscreenCanvas(2, 3);
-    canvas.getContext("2d");
-    const blob = await canvas.convertToBlob({ type: isJpeg ? "image/jpeg" : "image/png" });
-    for (const width of [2, 12000]) {
-      const image = await blob.arrayBuffer();
-      const view = new DataView(image);
-      if (isJpeg) {
-        let i = 2;
-        while (view.getUint8(i + 1) !== 0xc0) i += 2 + view.getUint16(i + 2);
-        view.setUint32(i + 5, ((width === 2 ? 3 : 12000) << 16) | width);
-      } else {
-        view.setUint32(16, width);
-        view.setUint32(20, width === 2 ? 3 : 12000);
-      }
-      const archive = new JSZip();
-      archive.file("cover.png", image);
-      if (kind === "epub") {
-        archive.file(
-          "META-INF/container.xml",
-          '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
-        );
-        archive.file(
-          "book.opf",
-          '<package><manifest><item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="chapter"/></spine></package>',
-        );
-        archive.file(
-          "chapter.xhtml",
-          '<html><body><p>retained caption</p><img src="cover.png"/></body></html>',
-        );
-      } else
-        archive.file(
-          "content.xml",
-          '<office:document><office:text><text:p>retained caption</text:p><draw:image xlink:href="cover.png"/></office:text></office:document>',
-        );
-      let base64 = btoa(String.fromCharCode(...new Uint8Array(image, 0, bare ? 24 : undefined)));
-      if (isJpeg) base64 = `${base64.replace(/.{76}/g, "$&\n")}\n`;
-      const bytes =
-        kind === "ipynb" || isHtml
-          ? new TextEncoder().encode(
-              JSON.stringify({
-                nbformat: 4,
-                cells: [
-                  {
-                    cell_type: "code",
-                    source: "plot()",
-                    outputs: [
-                      {
-                        data: {
-                          ...(isHtml
-                            ? {
-                                "text/html": `<table><tr><td>retained caption</td></tr></table>${bare ? `<p>"data:image/png;base64,${base64} chart</p>` : ""}<img src=${bare ? "" : '"'}${kind === "encoded-html" ? "&#100ata" : "data"}:image/${isJpeg ? "jpeg" : "png"};base64,${base64}${bare ? ` width=300 srcset="data:image/png;base64,${base64} 1.5x"` : '"'}>`,
-                              }
-                            : { "image/png": base64 }),
-                          "text/plain": "retained caption",
-                        },
-                      },
-                    ],
-                  },
-                ],
-              }),
-            ).buffer
-          : await archive.generateAsync({ type: "arraybuffer" });
-      const worker = new Worker(new URL("./officePreview.worker.ts", import.meta.url), {
-        type: "module",
-      });
-      try {
-        const result = await officeWorkerReply(
-          worker,
-          {
-            type: "open",
-            kind: kind === "epub" || kind === "odt" ? kind : "ipynb",
-            bytes,
-          },
-          [bytes],
-        );
-        if (result.type === "notebook") {
-          const output = result.cells[0]!.outputs[0]!;
-          expect(output.kind).toBe(width === 2 ? (isHtml ? "html" : "image") : "text");
-          if (output.kind === "html") {
-            const rendered = new DOMParser().parseFromString(
-              sanitizeDocumentHtml(output.text),
-              "text/html",
-            );
-            expect(rendered.images).toHaveLength(1);
-            expect(rendered.querySelector("td")!.textContent).toBe("retained caption");
-          }
-          if (width !== 2) expect(result.cells[0]!.outputs[0]!.text).toBe("retained caption");
-        } else {
-          let html: string;
-          if (result.type === "epub") {
-            const page = await officeWorkerReply(worker, {
-              type: "epub-page",
-              index: result.first,
-            });
-            if (page.type !== "epub-page" || !("html" in page.result))
-              throw new Error("Expected EPUB chapter");
-            html = page.result.html;
-          } else {
-            if (result.type !== "document") throw new Error("Expected document");
-            html = result.pages[0]!.html;
-          }
-          expect(html.includes("<img")).toBe(width === 2);
-          expect(html).toContain("retained caption");
-        }
-      } finally {
-        worker.terminate();
-      }
+it.each([
+  "epub",
+  "odt",
+  "ipynb",
+  "html",
+  "encoded-html",
+  "wrapped-jpeg-html",
+  "wrapped-jpg-html",
+  "unquoted",
+] as const)("bounds %s image pixels before returning browser markup", async (kind) => {
+  const isJpeg = kind.startsWith("wrapped-jp");
+  const bare = kind === "unquoted";
+  const isHtml = kind.endsWith("html") || bare;
+  const canvas = new OffscreenCanvas(2, 3);
+  canvas.getContext("2d");
+  const blob = await canvas.convertToBlob({ type: isJpeg ? "image/jpeg" : "image/png" });
+  for (const width of [2, 12000]) {
+    const image = await blob.arrayBuffer();
+    const view = new DataView(image);
+    if (isJpeg) {
+      let i = 2;
+      while (view.getUint8(i + 1) !== 0xc0) i += 2 + view.getUint16(i + 2);
+      view.setUint32(i + 5, ((width === 2 ? 3 : 12000) << 16) | width);
+    } else {
+      view.setUint32(16, width);
+      view.setUint32(20, width === 2 ? 3 : 12000);
     }
-  },
-);
+    const archive = new JSZip();
+    archive.file("cover.png", image);
+    if (kind === "epub") {
+      archive.file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      );
+      archive.file(
+        "book.opf",
+        '<package><manifest><item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="chapter"/></spine></package>',
+      );
+      archive.file(
+        "chapter.xhtml",
+        '<html><body><p>retained caption</p><img src="cover.png"/></body></html>',
+      );
+    } else
+      archive.file(
+        "content.xml",
+        '<office:document><office:text><text:p>retained caption</text:p><draw:image xlink:href="cover.png"/></office:text></office:document>',
+      );
+    let base64 = btoa(String.fromCharCode(...new Uint8Array(image, 0, bare ? 24 : undefined)));
+    if (isJpeg) base64 = `${base64.replace(/.{76}/g, "$&\n")}\n`;
+    const bytes =
+      kind === "ipynb" || isHtml
+        ? new TextEncoder().encode(
+            JSON.stringify({
+              nbformat: 4,
+              cells: [
+                {
+                  cell_type: "code",
+                  source: "plot()",
+                  outputs: [
+                    {
+                      data: {
+                        ...(isHtml
+                          ? {
+                              "text/html": `<table><tr><td>retained caption</td></tr></table>${bare ? `<p>"data:image/png;base64,${base64} chart</p>` : ""}<img src=${bare ? "" : '"'}${kind === "encoded-html" ? "&#100ata" : "data"}:image/${isJpeg ? (kind === "wrapped-jpg-html" ? "jpg" : "jpeg") : "png"};base64,${base64}${bare ? ` width=300 srcset="data:image/png;base64,${base64} 1.5x"` : '"'}>`,
+                            }
+                          : { "image/png": base64 }),
+                        "text/plain": "retained caption",
+                      },
+                    },
+                  ],
+                },
+              ],
+            }),
+          ).buffer
+        : await archive.generateAsync({ type: "arraybuffer" });
+    const worker = new Worker(new URL("./officePreview.worker.ts", import.meta.url), {
+      type: "module",
+    });
+    try {
+      const result = await officeWorkerReply(
+        worker,
+        {
+          type: "open",
+          kind: kind === "epub" || kind === "odt" ? kind : "ipynb",
+          bytes,
+        },
+        [bytes],
+      );
+      if (result.type === "notebook") {
+        const output = result.cells[0]!.outputs[0]!;
+        expect(output.kind).toBe(width === 2 ? (isHtml ? "html" : "image") : "text");
+        if (output.kind === "html") {
+          const rendered = new DOMParser().parseFromString(
+            sanitizeDocumentHtml(output.text),
+            "text/html",
+          );
+          expect(rendered.images).toHaveLength(1);
+          expect(rendered.querySelector("td")!.textContent).toBe("retained caption");
+        }
+        if (width !== 2) expect(result.cells[0]!.outputs[0]!.text).toBe("retained caption");
+      } else {
+        let html: string;
+        if (result.type === "epub") {
+          const page = await officeWorkerReply(worker, {
+            type: "epub-page",
+            index: result.first,
+          });
+          if (page.type !== "epub-page" || !("html" in page.result))
+            throw new Error("Expected EPUB chapter");
+          html = page.result.html;
+        } else {
+          if (result.type !== "document") throw new Error("Expected document");
+          html = result.pages[0]!.html;
+        }
+        expect(html.includes("<img")).toBe(width === 2);
+        expect(html).toContain("retained caption");
+      }
+    } finally {
+      worker.terminate();
+    }
+  }
+});

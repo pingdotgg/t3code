@@ -1,6 +1,8 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   foldSearchQuery,
+  isMessagePhraseMatch,
+  isWholeNameMatch,
   PALETTE_SECONDARY_LIMIT,
   PALETTE_THREAD_LIMIT,
   projectSearchPathTerm,
@@ -17,6 +19,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-search";
 import type { CommandPaletteLinkedThreads } from "../commandPaletteBus";
 import type { DraftId } from "../composerDraftStore";
+import type { ShortcutMatchContext } from "../keybindings";
 import {
   addProjectRemoteSourceLabel,
   addProjectRemoteSourcePathHint,
@@ -37,8 +40,8 @@ import {
 } from "@t3tools/contracts";
 import { filterFilesystemBrowseEntries } from "@t3tools/client-runtime/state/filesystem";
 import { type ReactNode } from "react";
-import { msg } from "gt-react";
-import { m, type MessageResolver } from "../i18n/messages";
+import { mSource, msg } from "gt-react";
+import type { MessageResolver } from "../i18n/messages";
 import { formatRelativeTimeLabel } from "../timestampFormat";
 import { type Project, type SidebarThreadSummary, type Thread } from "../types";
 
@@ -52,7 +55,7 @@ export function buildLinkedThreadActionItems(
     icon: ReactNode;
     runThread: (thread: Pick<SidebarThreadSummary, "environmentId" | "id">) => Promise<void>;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): CommandPaletteActionItem[] {
   return input.threads.map((thread) => ({
     kind: "action",
@@ -213,6 +216,7 @@ export interface CommandPaletteThreadContentMatch {
   readonly source: "user" | "assistant";
   readonly snippet: string;
   readonly query: string;
+  readonly quality?: number | undefined;
 }
 
 export interface CommandPaletteItem {
@@ -223,6 +227,8 @@ export interface CommandPaletteItem {
   /** The title as plain text, for searching, when `title` is styled. */
   readonly searchTitle?: string;
   readonly description?: ReactNode;
+  /** Keeps project paths and thread details on their own line. */
+  readonly descriptionBelow?: boolean;
   readonly threadContentMatch?: CommandPaletteThreadContentMatch;
   readonly timestamp?: string;
   /** Thread rows rank by this, with use history, instead of by `searchTerms`. */
@@ -235,6 +241,8 @@ export interface CommandPaletteItem {
   readonly titleLeadingContent?: ReactNode;
   readonly titleTrailingContent?: ReactNode;
   readonly shortcutCommand?: KeybindingCommand;
+  /** For a command bound only inside a focused panel, the context its shortcut applies in. */
+  readonly shortcutContext?: Partial<ShortcutMatchContext>;
   readonly secondary?: boolean;
 }
 
@@ -389,7 +397,7 @@ export function buildCommandPaletteProjectMetadata(
     readonly projects: ReadonlyArray<Pick<Project, "environmentId" | "title" | "workspaceRoot">>;
     readonly locationByEnvironmentId: ReadonlyMap<EnvironmentId, { readonly label: string }>;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   const searchTerms: string[] = [];
   const environmentLabels = new Set<string>();
@@ -430,6 +438,7 @@ export function buildProjectActionItems(input: {
       ],
       title: project.displayName,
       description: input.renderDescription?.(project) ?? project.workspaceRoot,
+      descriptionBelow: true,
       icon: input.icon(project),
       ...(input.shortcutCommand !== undefined ? { shortcutCommand: input.shortcutCommand } : {}),
       ...(pin ? { pin } : {}),
@@ -448,6 +457,7 @@ export type BuildThreadActionItemsThread = Pick<
   | "environmentId"
   | "id"
   | "lineage"
+  | "latestUserMessageAt"
   | "modelSelection"
   | "projectId"
   | "runtime"
@@ -461,7 +471,6 @@ export type BuildThreadActionItemsThread = Pick<
       | "linkedPullRequest"
       | "branchPullRequest"
       | "opens"
-      | "latestUserMessageAt"
       | "latestUserAuthoredMessageAt"
       | "delegatedFrom"
       | "handoff"
@@ -485,7 +494,7 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
     /** Makes the environment searchable; pass it only with two or more environments. */
     environmentLabelOf?: (thread: TThread) => string | null;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): CommandPaletteActionItem[] {
   // Callers order these: recents by last use, search results by rank.
   const visibleThreads = filterSearchableThreads(input.threads);
@@ -521,17 +530,15 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
         value: `thread:${thread.environmentId}:${thread.id}`,
         threadRef: { environmentId: thread.environmentId, threadId: thread.id },
         searchTerms: [thread.title],
+        // The shell itself keys the subject cache, so a copy would rebuild it every time.
         threadSearch: threadSearchSubject(
-          {
-            ...thread,
-            latestUserMessageAt: thread.latestUserMessageAt ?? null,
-            opens: thread.opens ?? null,
-          },
+          thread,
           searchableProjectTitle,
           input.environmentLabelOf?.(thread),
         ),
         title: thread.title,
         description,
+        descriptionBelow: true,
         timestamp: formatRelativeTimeLabel(
           thread.latestUserMessageAt ?? thread.updatedAt ?? thread.createdAt,
           undefined,
@@ -595,7 +602,7 @@ function scorePaletteItem(
 
 /**
  * Equal match classes put commands before threads, so "new" runs "New thread".
- * Server message matches stay in a final group so late results cannot move earlier rows.
+ * Exact message phrases go after whole names and before weaker matches.
  */
 export function filterCommandPaletteGroups(
   input: {
@@ -614,7 +621,7 @@ export function filterCommandPaletteGroups(
     threadMessageItems?: ReadonlyArray<CommandPaletteActionItem>;
     now?: number;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): CommandPaletteGroup[] {
   if (input.allOptions && input.isInSubmenu) {
     const { allOptions, ...submenuInput } = input;
@@ -683,46 +690,77 @@ export function filterCommandPaletteGroups(
     }
   }
 
+  const messageItems = searchesEverything ? (input.threadMessageItems ?? []) : [];
+  const currentQuery = searchQuery.trim();
+  const phraseItems = messageItems.filter(
+    (item) =>
+      item.threadContentMatch?.query === currentQuery &&
+      isMessagePhraseMatch(item.threadContentMatch.quality),
+  );
+  const phraseValues = new Set(phraseItems.map((item) => item.value));
   const now = input.now ?? Date.now();
   const ranked = rankSearchGroups(
-    searchableGroups.map((group) => ({ group, items: group.items })),
+    searchableGroups.map((group) => {
+      if (group.value !== "threads-search") return { group, items: group.items };
+      let secondaryCount = 0;
+      for (const item of group.items) {
+        if (item.secondary) secondaryCount += 1;
+      }
+      return {
+        group,
+        items: group.items,
+        limit: PALETTE_THREAD_LIMIT + secondaryCount + phraseValues.size,
+      };
+    }),
     (item, options) => rankPaletteItem(item, normalizedQuery, now, options),
   );
   const threadsMatch = ranked.some(({ group }) => group.value === "threads-search");
-  const groups = ranked.map(({ group, ranked }): CommandPaletteGroup => {
+  const wholeNames: CommandPaletteGroup[] = [];
+  const groups: CommandPaletteGroup[] = [];
+  for (const { group, ranked: entries } of ranked) {
     // Secondary items stay below the rest; the sort is stable, so score order holds.
     const limit =
       group.value === "threads-search"
         ? PALETTE_THREAD_LIMIT
         : group.value === "nested-search" || (searchesEverything && threadsMatch)
           ? PALETTE_SECONDARY_LIMIT
-          : ranked.length;
+          : entries.length;
     // Hints are built only for the rows shown.
-    const items = ranked
-      .toSorted(
-        (left, right) =>
-          Number(left.item.secondary ?? false) - Number(right.item.secondary ?? false),
-      )
-      .slice(0, limit)
-      .map(({ item, match }) => {
-        if (match.ranges.length > 0) return item;
-        // Built only for the rows shown.
-        const matchHint = match.explain?.();
-        return matchHint ? { ...item, matchHint } : item;
-      });
-    return { value: group.value, label: group.label, items };
-  });
+    const exactItems: Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> = [];
+    const items: Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> = [];
+    for (const { item, match } of entries.toSorted(
+      (left, right) => Number(left.item.secondary ?? false) - Number(right.item.secondary ?? false),
+    )) {
+      if (exactItems.length + items.length >= limit) break;
+      const wholeName = !item.secondary && phraseValues.size > 0 && isWholeNameMatch(match.quality);
+      if (!wholeName && phraseValues.has(item.value)) continue;
+      const matchHint = match.ranges.length === 0 ? match.explain?.() : undefined;
+      const result = matchHint ? { ...item, matchHint } : item;
+      (wholeName ? exactItems : items).push(result);
+    }
+    if (exactItems.length > 0) {
+      wholeNames.push({ ...group, value: `${group.value}-exact`, items: exactItems });
+    }
+    if (items.length > 0) groups.push({ ...group, items });
+  }
 
-  if (!searchesEverything) return groups;
-  const listed = new Set(groups.flatMap((group) => group.items.map((item) => item.value)));
-  // The items arrive cut to what the palette shows; see `nextShownOrder`.
-  const messageItems = (input.threadMessageItems ?? []).filter((item) => !listed.has(item.value));
-  return messageItems.length === 0
-    ? groups
-    : [
-        ...groups,
-        { value: "threads-messages", label: resolve(msg("In messages")), items: messageItems },
-      ];
+  if (messageItems.length === 0) return groups;
+  const listed = new Set(
+    [...wholeNames, ...groups].flatMap((group) => group.items.map((item) => item.value)),
+  );
+  const phrases = phraseItems.filter((item) => !listed.has(item.value));
+  const otherMessages = messageItems.filter(
+    (item) => !listed.has(item.value) && !phraseValues.has(item.value),
+  );
+  const label = resolve(msg("In messages"));
+  return [
+    ...wholeNames,
+    ...(phrases.length > 0 ? [{ value: "threads-message-phrases", label, items: phrases }] : []),
+    ...groups,
+    ...(otherMessages.length > 0
+      ? [{ value: "threads-messages", label, items: otherMessages }]
+      : []),
+  ];
 }
 
 /** Every option inside a submenu as one row, e.g. "New thread in t3code" or "Change theme: Dracula". */
@@ -764,7 +802,7 @@ export function buildBrowseGroups(
     browseUp: () => void | Promise<void>;
     browseTo: (name: string) => void | Promise<void>;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): CommandPaletteGroup[] {
   const items: CommandPaletteActionItem[] = [];
 
@@ -838,7 +876,7 @@ export function buildRootGroups(
     actionItems: ReadonlyArray<CommandPaletteActionItem | CommandPaletteSubmenuItem>;
     recentThreadItems: ReadonlyArray<CommandPaletteActionItem>;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): CommandPaletteGroup[] {
   const groups: CommandPaletteGroup[] = [];
   if (input.actionItems.length > 0) {
@@ -856,7 +894,7 @@ export function buildRootGroups(
 
 export function getCommandPaletteInputPlaceholder(
   mode: CommandPaletteMode,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   switch (mode) {
     case "root":
@@ -910,7 +948,7 @@ export type AddProjectCloneFlow =
 
 export function remoteProjectInputPlaceholder(
   flow: AddProjectCloneFlow | null,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   if (!flow) return null;
   if (flow.step === "confirm") return null;
@@ -924,12 +962,12 @@ export function remoteProjectInputPlaceholder(
 
 export function buildPaletteRemoteSourceReadiness(
   discovery: SourceControlDiscoveryResult | null,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): AddProjectRemoteSourceReadiness {
   return buildAddProjectRemoteSourceReadiness(discovery, resolve);
 }
 
-export function errorMessage(error: unknown, resolve: MessageResolver = m): string {
+export function errorMessage(error: unknown, resolve: MessageResolver = mSource): string {
   return (
     (error instanceof Error ? errorDisplayMessage(error, resolve) : null) ??
     resolve(msg("An error occurred."))

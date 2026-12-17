@@ -74,10 +74,10 @@ export const sourceControlMediaResponse = Effect.fn(
     "x-content-type-options": "nosniff",
   };
   const media = sourceControlDefinitions.mediaUrl(asset.url);
+  if (media === null) return HttpServerResponse.empty({ status: 404, headers });
   const drivers = yield* BuiltInDrivers.SourceControlDrivers;
-  const fetchMedia = drivers.find(({ driver }) => driver.kind === media?.definition.kind)?.instance
-    .fetchMedia;
-  if (media === null || fetchMedia === undefined) {
+  const fetchMedia = (yield* drivers.get(media.definition.kind))?.fetchMedia;
+  if (fetchMedia === undefined) {
     return HttpServerResponse.empty({ status: 404, headers });
   }
   const forwarded: Record<string, string> = {};
@@ -89,7 +89,7 @@ export const sourceControlMediaResponse = Effect.fn(
   let repository = asset.repository;
   if (repository === undefined) {
     const identities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
-    const identity = yield* identities.resolve(asset.cwd);
+    const identity = yield* identities.resolve(asset.cwd).pipe(Effect.orElseSucceed(() => null));
     if (identity?.provider === media.definition.kind && identity.owner && identity.name) {
       repository = `${identity.owner}/${identity.name}`;
     }

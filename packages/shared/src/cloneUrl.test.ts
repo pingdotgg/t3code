@@ -63,6 +63,24 @@ describe("cloneUrlForProtocol", () => {
     );
   });
 
+  it("switches legacy visualstudio.com remotes between Azure's SSH and HTTPS forms", () => {
+    expect(
+      cloneUrlForProtocol("https://Fabrikam.visualstudio.com/Project1/_git/fab_repo", "ssh"),
+    ).toBe("Fabrikam@vs-ssh.visualstudio.com:v3/Fabrikam/Project1/fab_repo");
+    expect(
+      cloneUrlForProtocol(
+        "https://Fabrikam.visualstudio.com/DefaultCollection/Project1/_git/fab_repo",
+        "ssh",
+      ),
+    ).toBe("Fabrikam@vs-ssh.visualstudio.com:v3/Fabrikam/Project1/fab_repo");
+    expect(
+      cloneUrlForProtocol(
+        "Fabrikam@vs-ssh.visualstudio.com:v3/Fabrikam/Project1/fab_repo",
+        "https",
+      ),
+    ).toBe("https://Fabrikam.visualstudio.com/Project1/_git/fab_repo");
+  });
+
   it("switches Bitbucket Cloud between its SSH and HTTPS hosts", () => {
     expect(cloneUrlForProtocol("https://bitbucket.org/workspace/repo.git", "ssh")).toBe(
       "git@ssh.bitbucket.org:workspace/repo.git",
@@ -107,6 +125,9 @@ describe("cloneUrlForProtocol", () => {
     }
     expect(cloneUrlForProtocol("ssh://git@host.example/team/repo%20name#1?.git", "https")).toBe(
       "https://host.example/team/repo%20name%231%3F.git",
+    );
+    expect(cloneUrlForProtocol("ssh://git@host.example/team/my spec#100%.git", "https")).toBe(
+      "https://host.example/team/my%20spec%23100%25.git",
     );
   });
 

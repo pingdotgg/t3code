@@ -9,6 +9,7 @@ import type {
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  applyIssueContinuations,
   continueIssuePage,
   groupIssues,
   holdIssuePages,
@@ -116,6 +117,23 @@ describe("holdIssuePages", () => {
       new Map([[environmentId, continued]]),
     ).get(environmentId)!;
     expect(held.entries.map((issue) => issue.key)).toContain("2");
+  });
+
+  it("keeps a continuation that answers after a refresh replaced its first page", () => {
+    const cursors = { "github.com acme/api": "page-2" };
+    const first = answer({ entries: [entry({ key: "3" })], nextCursors: cursors });
+    const page = hold(first);
+    const refreshed = answer({
+      entries: [entry({ key: "4" }), entry({ key: "3" })],
+      nextCursors: cursors,
+    });
+    const pages = holdIssuePages([[environmentId, refreshed]], new Map([[environmentId, page]]));
+    const continued = applyIssueContinuations(pages, [[environmentId, refreshed]], "", [
+      { environmentId, page, result: answer({ entries: [entry({ key: "2" })] }), cursors },
+    ]);
+    const held = holdIssuePages([[environmentId, refreshed]], continued).get(environmentId)!;
+    expect(held.entries.map((issue) => issue.key)).toEqual(["3", "2"]);
+    expect(held.rereading).toBe(refreshed);
   });
 
   it("starts over when the list's filters change", () => {

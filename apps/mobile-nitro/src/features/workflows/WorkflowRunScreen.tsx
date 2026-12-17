@@ -313,7 +313,7 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
     !(resultLines.length === 1 && answered !== null && resultLines[0]?.value === answered.choice);
 
   return (
-    <ScrollPage gap={12} paddingTop={12} paddingBottom={24} paddingHorizontal={16}>
+    <ScrollPage lazy gap={12} paddingTop={12} paddingBottom={24} paddingHorizontal={16}>
       <View key="header" layout={{ gap: 4, paddingLeft: 4, paddingRight: 4 }}>
         <View layout={{ flexDirection: "row", alignItems: "flex-start", gap: 12 }}>
           <Text fontSize={18} fontWeight="bold" color={theme.foreground} layout={{ flex: 1 }}>
@@ -325,7 +325,13 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
         </View>
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <WorkflowChip name={run.workflow} />
-          <Text fontSize={12} color={theme.muted} numberOfLines={1} layout={{ flexShrink: 1 }}>
+          <Text
+            fontSize={12}
+            color={theme.muted}
+            numberOfLines={1}
+            iosRenderer="label"
+            layout={{ flexShrink: 1 }}
+          >
             {m(msg`${{ workflow: run.workflow }} · started ${{ time: timeAgo(run.startedAt, m) }}`)}
           </Text>
         </View>
@@ -338,6 +344,7 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
               fontSize={14}
               color={openSubject === null ? theme.secondary : theme.primary}
               numberOfLines={1}
+              iosRenderer="label"
             >
               {workflowSubjectLine(run.subject)}
             </Text>
