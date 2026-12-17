@@ -735,6 +735,46 @@ it.effect("narrows the shell snapshot to candidate threads when SQL is available
 
     const { queries, trace } = traceSqlRouting();
 
+    const assertPlanUsesPartialIndexes = (
+      plan: ReadonlyArray<string>,
+      allowRestoreScan = false,
+    ) => {
+      assert.isFalse(plan.includes("SCAN i"), `unexpected SCAN i in:\n${plan.join("\n")}`);
+      assert.isFalse(
+        plan.some((detail) => /\bSCAN (?:t|pt)\b(?! USING (?:COVERING )?INDEX)/.test(detail)),
+        `unexpected table scan in:\n${plan.join("\n")}`,
+      );
+      if (!allowRestoreScan) {
+        assert.isFalse(
+          plan.some((detail) => detail.includes("SCAN orchestration_v2_projection_threads")),
+          `unexpected threads table scan in:\n${plan.join("\n")}`,
+        );
+      }
+      const planText = plan.join("\n");
+      assert.include(planText, "orchestration_v2_projection_runs_recovery_idx");
+      assert.include(planText, "orchestration_v2_projection_provider_threads_pending_tasks_idx");
+      assert.include(planText, "orchestration_v2_projection_turn_items_shell_pending_idx");
+      assert.include(planText, "orchestration_v2_projection_threads_pull_requests_idx");
+      assert.include(
+        planText,
+        "SEARCH t USING INDEX sqlite_autoindex_orchestration_v2_projection_threads_1",
+      );
+      const taskStep = plan.findIndex(
+        (detail) => detail.startsWith("SCAN task") || detail.startsWith("SEARCH task "),
+      );
+      assert.isAtLeast(taskStep, 0);
+      const [taskLookup, runLookup, itemLookup] = plan.slice(taskStep, taskStep + 3);
+      assert.include(taskLookup ?? "", "orchestration_v2_projection_subagents_owed_delivery_idx");
+      assert.include(
+        runLookup ?? "",
+        "SEARCH r USING INDEX sqlite_autoindex_orchestration_v2_projection_runs_1",
+      );
+      assert.include(
+        itemLookup ?? "",
+        "SEARCH i USING INDEX orchestration_v2_projection_turn_items_node_ordinal_idx",
+      );
+    };
+
     // No busy thread: the full 1,500-thread snapshot is never loaded.
     yield* trace(resolveWorkspaceThread());
     assert.deepEqual(narrowedSnapshotCalls, []);
@@ -747,21 +787,21 @@ it.effect("narrows the shell snapshot to candidate threads when SQL is available
       `EXPLAIN QUERY PLAN ${busyCandidateQuery}`,
       ["thread:runtime-policy"],
     )).map((row) => row.detail);
-    assert.isFalse(busyPlan.includes("SCAN i"));
-    const taskStep = busyPlan.findIndex(
-      (detail) => detail.startsWith("SCAN task") || detail.startsWith("SEARCH task "),
-    );
-    assert.isAtLeast(taskStep, 0);
-    const [taskLookup, runLookup, itemLookup] = busyPlan.slice(taskStep, taskStep + 3);
-    assert.include(taskLookup ?? "", "orchestration_v2_projection_subagents_owed_delivery_idx");
-    assert.include(
-      runLookup ?? "",
-      "SEARCH r USING INDEX sqlite_autoindex_orchestration_v2_projection_runs_1",
-    );
-    assert.include(
-      itemLookup ?? "",
-      "SEARCH i USING INDEX orchestration_v2_projection_turn_items_node_ordinal_idx",
-    );
+    assertPlanUsesPartialIndexes(busyPlan);
+
+    // Non-workspace thread resolution also avoids full table scans via the materialized CTE.
+    queries.length = 0;
+    yield* trace(resolveLegacyThread());
+    assert.deepEqual(narrowedSnapshotCalls, []);
+    const workspaceCandidateQuery = queries.find((entry) =>
+      entry.query.includes("$.workspace"),
+    )?.query;
+    assert.isDefined(workspaceCandidateQuery);
+    const workspacePlan = (yield* sql.unsafe<{ readonly detail: string }>(
+      `EXPLAIN QUERY PLAN ${workspaceCandidateQuery}`,
+      ["thread:runtime-policy"],
+    )).map((row) => row.detail);
+    assertPlanUsesPartialIndexes(workspacePlan);
 
     // An idle thread is not a candidate.
     yield* insertThread(busyThreadId, {});
@@ -828,6 +868,43 @@ it.effect("narrows the shell snapshot to candidate threads when SQL is available
     `;
     yield* resolveLegacyThread();
     assert.deepEqual(narrowedSnapshotCalls, [{ threadIds: [peerThreadId] }]);
+    narrowedSnapshotCalls.length = 0;
+
+    // A watched PR (not stack-dismissed) and a pending background task also surface as candidates.
+    const watchedPrThreadId = ThreadId.make("thread:watched-pr");
+    const dismissedPrThreadId = ThreadId.make("thread:dismissed-pr");
+    const bgTaskThreadId = ThreadId.make("thread:bg-task");
+    yield* insertThread(watchedPrThreadId, {
+      workspace: { id: "workspace:watched-pr" },
+      pullRequests: [{ number: 1, watch: { checksPending: true } }],
+    });
+    yield* insertThread(dismissedPrThreadId, {
+      workspace: { id: "workspace:dismissed-pr" },
+      pullRequests: [{ number: 2, source: "stack-dismissed", watch: { checksPending: true } }],
+    });
+    yield* insertThread(bgTaskThreadId, { workspace: { id: "workspace:bg-task" } });
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_provider_threads
+        (provider_thread_id, thread_id, owner_node_id, provider, provider_session_id,
+         status, updated_at, payload_json)
+      VALUES ('provider-thread:bg', ${bgTaskThreadId}, 'node:bg', 'codex', 'session:bg',
+        'idle', '2026-12-09T00:00:00.000Z',
+        ${JSON.stringify({ pendingBackgroundTasks: [{ id: "bg:1", kind: "background_task" }] })})
+    `;
+    yield* resolveWorkspaceThread();
+    assert.lengthOf(narrowedSnapshotCalls, 1);
+    assert.deepEqual(
+      [...(narrowedSnapshotCalls[0]?.threadIds ?? [])].toSorted(),
+      [bgTaskThreadId, busyThreadId, owedThreadId, peerThreadId, watchedPrThreadId].toSorted(),
+    );
+    narrowedSnapshotCalls.length = 0;
+
+    yield* resolveLegacyThread();
+    assert.lengthOf(narrowedSnapshotCalls, 1);
+    assert.deepEqual(
+      [...(narrowedSnapshotCalls[0]?.threadIds ?? [])].toSorted(),
+      [bgTaskThreadId, peerThreadId, watchedPrThreadId].toSorted(),
+    );
     narrowedSnapshotCalls.length = 0;
 
     // A real non-Git directory skips both SQL/snapshot hydration and inspect even with a busy peer.
@@ -947,8 +1024,28 @@ it.effect(
         });
 
       // Idle peer without any pending restore is skipped.
-      yield* resolveLegacyThread();
+      const { queries, trace } = traceSqlRouting();
+      yield* trace(resolveLegacyThread());
       assert.deepEqual(snapshotCalls, []);
+      const restoreCandidateQuery = queries.find((entry) =>
+        entry.query.includes("workspace_restores j"),
+      )?.query;
+      assert.isDefined(restoreCandidateQuery);
+      const restorePlan = (yield* sql.unsafe<{ readonly detail: string }>(
+        `EXPLAIN QUERY PLAN ${restoreCandidateQuery}`,
+        ["thread:runtime-policy"],
+      )).map((row) => row.detail);
+      const restorePlanText = restorePlan.join("\n");
+      assert.include(restorePlanText, "orchestration_v2_projection_runs_recovery_idx");
+      assert.include(restorePlanText, "orchestration_v2_projection_threads_pull_requests_idx");
+      assert.include(
+        restorePlanText,
+        "SEARCH t USING INDEX sqlite_autoindex_orchestration_v2_projection_threads_1",
+      );
+      const restoreJoinStep = restorePlan.findIndex((detail) => detail.startsWith("SCAN j"));
+      const restoreThreadStep = restorePlan.findIndex((detail) => detail.startsWith("SCAN wt"));
+      assert.isAtLeast(restoreJoinStep, 0);
+      assert.isAbove(restoreThreadStep, restoreJoinStep);
 
       // Direct thread_id match in workspace_restores includes the idle peer and blocks dispatch.
       yield* sql`
