@@ -342,10 +342,12 @@ diff --git a/dev/lib/math-tex-text.js b/dev/lib/math-tex-text.js
 diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
 --- a/dev/lib/math-text.js
 +++ b/dev/lib/math-text.js
-@@ -10 +10 @@
+@@ -10,2 +10,2 @@
 -import {markdownLineEnding} from 'micromark-util-character'
+-import {codes, types} from 'micromark-util-symbol'
 +import {markdownLineEnding, markdownLineEndingOrSpace} from 'micromark-util-character'
-@@ -42,6 +42,13 @@
++import {codes, constants, types} from 'micromark-util-symbol'
+@@ -42,6 +42,16 @@
      let size
      /** @type {Token} */
      let token
@@ -356,10 +358,13 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
 +    let slashes = 0
 +    let previousData
 +    let beforeData
++    let brackets = 0
++    let destination = 0
++    let labelEnd = false
  
      return start
  
-@@ -89,6 +96,16 @@
+@@ -89,6 +99,16 @@
        }
  
        effects.exit('mathTextSequence')
@@ -376,7 +381,7 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
        return between(code)
      }
  
-@@ -103,13 +120,14 @@
+@@ -103,13 +123,14 @@
       * @type {State}
       */
      function between(code) {
@@ -392,7 +397,7 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
          return sequenceClose(code)
        }
  
-@@ -144,6 +162,16 @@
+@@ -144,6 +165,31 @@
       * @type {State}
       */
      function data(code) {
@@ -403,13 +408,56 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
 +        return data
 +      }
 +      if (code === codes.slash && previousData === codes.slash && beforeData === codes.colon) return nok(code)
++      // A single-dollar span cannot cross out of a link label or close in
++      // its destination. Balanced expressions such as $[a,b](x)$ stay math.
++      if (sizeOpen === 1 && slashes % 2 === 0) {
++        if (code === codes.leftParenthesis && labelEnd) {
++          if (brackets === 0) return nok(code)
++          brackets--
++          destination++
++        } else {
++          if (labelEnd && brackets) brackets--
++          if (code === codes.leftSquareBracket) brackets++
++          if (destination && code === codes.leftParenthesis) destination++
++          if (destination && code === codes.rightParenthesis) destination--
++        }
++        labelEnd = code === codes.rightSquareBracket
++      }
 +      beforeData = previousData
 +      previousData = code
 +      slashes = code === codes.backslash ? slashes + 1 : 0
        if (
          code === codes.eof ||
          code === codes.space ||
-@@ -179,9 +207,29 @@
+@@ -161,3 +207,27 @@
++    function finish(code) {
++      effects.exit('mathTextSequence')
++      effects.exit('mathText')
++      return ok(code)
++    }
++
++    function labelTail(effects, ok, nok) {
++      let escaped = false
++      let remaining = constants.linkReferenceSizeMax
++      return inside
++
++      function inside(code) {
++        if (code === codes.eof || markdownLineEnding(code) || remaining-- === 0) return nok(code)
++        if (!escaped && code === codes.leftSquareBracket) return nok(code)
++        if (!escaped && code === codes.rightSquareBracket) {
++          effects.consume(code)
++          return next => next === codes.leftParenthesis ? ok(next) : nok(next)
++        }
++        escaped = !escaped && code === codes.backslash
++        effects.consume(code)
++        return inside
++      }
++    }
++
+     /**
+      * In closing sequence.
+      *
+@@ -179,9 +249,30 @@
  
        // Done!
        if (size === sizeOpen) {
@@ -433,9 +481,10 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
 +          charBeforeClose === codes.horizontalTab ||
 +          (charBeforeClose === codes.comma && openWhitespace)
 +        if (openWhitespace === closeWhitespace) {
-+          effects.exit('mathTextSequence')
-+          effects.exit('mathText')
-+          return ok(code)
++          if (destination) return nok(code)
++          // A price before [routes/$id](...) must not consume the label.
++          if (brackets) return effects.check({tokenize: labelTail, partial: true}, nok, finish)(code)
++          return finish(code)
 +        }
 +        // Whitespace mismatch: mark as data
 +        return nok(code)

@@ -125,7 +125,52 @@ describe("chat math parsing", () => {
     }
   });
 
-  it("keeps formulas in other link labels whole while escaping file links", () => {
+  it("keeps each skill label attached to its own file as the reply streams", () => {
+    const first = "[$verify-pr](/skills/verify-pr/SKILL.md:6)";
+    const second = "[$fixup-external](/skills/fixup-external/SKILL.md:6)";
+    const source = `Edit ${first} and ${second}.`;
+    for (let end = source.indexOf(second); end <= source.length; end++) {
+      const partial = source.slice(0, end);
+      expect(markdownMathRanges(partial), partial).toEqual([]);
+    }
+    expect(collect(parse(source)).filter((node) => node.type === "link")).toMatchObject([
+      { url: "/skills/verify-pr/SKILL.md:6", children: [{ type: "text", value: "$verify-pr" }] },
+      {
+        url: "/skills/fixup-external/SKILL.md:6",
+        children: [{ type: "text", value: "$fixup-external" }],
+      },
+    ]);
+  });
+
+  it.each([
+    ["$org-$repo.ts", "/r/$org-$repo.ts", "$org-$repo.ts"],
+    ["\\_app.$org.$repo.tsx", "/r/_app.%24org.%24repo.tsx:6", "_app.$org.$repo.tsx"],
+    ["$org/$repo.ts", "/r/$org/$repo.ts", "$org/$repo.ts"],
+  ])("keeps the original label range for %s and the formula after it", (label, url, value) => {
+    const source = `Pay $5 for [${label}](${url}) then $y$.`;
+    const tree = parse(source);
+    const start = source.indexOf(label);
+    expect(collect(tree).find((node) => node.type === "link")).toMatchObject({
+      url,
+      children: [
+        {
+          type: "text",
+          value,
+          position: { start: { offset: start }, end: { offset: start + label.length } },
+        },
+      ],
+    });
+    expect(markdownMathRanges(source, tree)).toMatchObject([
+      { source: "$y$", start: source.indexOf("$y$") },
+    ]);
+  });
+
+  it("keeps formulas inside link labels separate from file paths and prices", () => {
+    expect(formulas("Pay $5 for [$x^2$](/r/$id.ts) and $[0,1)$.")).toEqual([
+      ["inline", "x^2"],
+      ["inline", "[0,1)"],
+    ]);
+    expect(formulas("$[a,b](x)$")).toEqual([["inline", "[a,b](x)"]]);
     expect(formulas("Edit [$id.ts](/r/$id.ts). [f$$x$$](https://example.com)")).toEqual([
       ["display", "x"],
     ]);
