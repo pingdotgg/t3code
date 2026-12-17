@@ -219,18 +219,19 @@ function drawBoxGlyph(
   }
   const fill = ([x0, x1]: [number, number], [y0, y1]: [number, number]) =>
     context.fillRect(x0, y0, x1 - x0, y1 - y0);
-  // A straight line is one rect. Otherwise each arm reaches across the widest line through the
-  // center, so junctions close.
+  // A straight line is one rect. Otherwise each arm reaches across the widest line perpendicular
+  // to it (or, for half lines, through the center), so junctions close without a spur.
   const reach = Math.max(up, right, down, leftArm);
+  const [vertical, horizontal] = [Math.max(up, down) || reach, Math.max(leftArm, right) || reach];
   if (up && up === down) fill(across(up), [top, top + height]);
   else {
-    if (up) fill(across(up), [top, along(reach)[1]]);
-    if (down) fill(across(down), [along(reach)[0], top + height]);
+    if (up) fill(across(up), [top, along(horizontal)[1]]);
+    if (down) fill(across(down), [along(horizontal)[0], top + height]);
   }
   if (leftArm && leftArm === right) fill([cellLeft, cellRight], along(right));
   else {
-    if (leftArm) fill([cellLeft, across(reach)[1]], along(leftArm));
-    if (right) fill([across(reach)[0], cellRight], along(right));
+    if (leftArm) fill([cellLeft, across(vertical)[1]], along(leftArm));
+    if (right) fill([across(vertical)[0], cellRight], along(right));
   }
 }
 
