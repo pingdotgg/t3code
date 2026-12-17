@@ -2919,16 +2919,14 @@ it.effect("stopping a Git stream interrupts the push and refreshes after cleanup
   Effect.gen(function* () {
     const pushing = yield* Deferred.make<void>();
     const events: string[] = [];
+    const push = Deferred.succeed(pushing, undefined).pipe(
+      Effect.andThen(Effect.never),
+      Effect.onInterrupt(() => Effect.sync(() => events.push("interrupted"))),
+    );
     const fiber = yield* Ws.runGitStackedActionStream(
       { actionId: "action", cwd: "/repo", action: "commit_push" },
       {
-        gitWorkflow: {
-          runStackedAction: () =>
-            Deferred.succeed(pushing, undefined).pipe(
-              Effect.andThen(Effect.never),
-              Effect.onInterrupt(() => Effect.sync(() => events.push("interrupted"))),
-            ),
-        },
+        gitWorkflow: { runStackedAction: () => push },
         refreshStatus: (cwd) => Effect.sync(() => void events.push(cwd)),
         beforeCheckout: Effect.void,
         onSuccess: () => Effect.sync(() => void events.push("success")),

@@ -2812,20 +2812,17 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           Effect.provide(VcsDriverRegistry.layer.pipe(Layer.provide(VcsProjectConfig.layer))),
         );
 
-        let reportedBranch: string | undefined;
         const events: string[] = [];
-        const record = (name: string) => Effect.sync(() => events.push(name));
+        const record = (name: string) => Effect.sync(() => void events.push(name));
         const action = yield* workflow
           .runStackedAction(
             { cwd, actionId: "publish", action: "commit_push", featureBranch: true },
             {
               progressReporter: {
                 publish: (event) =>
-                  Effect.sync(() => {
-                    if (event.kind === "phase_started" && event.phase === "commit") {
-                      reportedBranch = event.createdBranch;
-                    }
-                  }),
+                  event.kind === "phase_started" && event.createdBranch
+                    ? record(`${event.phase} ${event.createdBranch}`)
+                    : Effect.void,
               },
               beforeCheckout: Effect.gen(function* () {
                 yield* withTurnStartLease(cwd, record("start")).pipe(
@@ -2837,7 +2834,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           )
           .pipe(Effect.forkChild);
         yield* Deferred.await(gate.reached);
-        const branchDuringPush = reportedBranch;
         const checkout = yield* withGitCheckoutLease(cwd, record("switch")).pipe(
           Effect.forkChild({ startImmediately: true }),
         );
@@ -2851,11 +2847,10 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         yield* Deferred.succeed(gate.release, undefined);
         const result = yield* Fiber.join(action);
         expect(result.push.status).toBe("pushed");
-        expect(branchDuringPush).toBe(result.branch.name);
         yield* Fiber.join(checkout);
         yield* Fiber.join(later);
         yield* Fiber.join(cleanup);
-        expect(duringPush).toEqual(["checkout", "start"]);
+        expect(duringPush).toEqual(["checkout", `commit ${result.branch.name}`, "start"]);
         expect(events.indexOf("switch")).toBeLessThan(events.indexOf("later"));
       }),
   );

@@ -2961,7 +2961,7 @@ export const make = Effect.gen(function* () {
     action: "commit" | "commit_push" | "commit_push_pr",
     branch: string | null,
     commitMessage?: string,
-    featureBranchSuggestion?: CommitAndBranchSuggestion,
+    preResolvedSuggestion?: CommitAndBranchSuggestion,
     filePaths?: readonly string[],
     progressReporter?: GitActionProgressReporter,
     actionId?: string,
@@ -2979,7 +2979,7 @@ export const make = Effect.gen(function* () {
 
     const customCommit = parseCustomCommitMessage(commitMessage ?? "");
     let suggestion: CommitAndBranchSuggestion | null | undefined =
-      featureBranchSuggestion ??
+      preResolvedSuggestion ??
       (customCommit && {
         ...customCommit,
         commitMessage: formatCommitMessage(customCommit.subject, customCommit.body),
@@ -3009,7 +3009,7 @@ export const make = Effect.gen(function* () {
       kind: "phase_started",
       phase: "commit",
       label: "Committing...",
-      ...(featureBranchSuggestion && branch ? { createdBranch: branch } : {}),
+      ...(preResolvedSuggestion && branch ? { createdBranch: branch } : {}),
     });
 
     let currentHookName: string | null = null;
@@ -3062,7 +3062,7 @@ export const make = Effect.gen(function* () {
         ...(expectedBranch !== undefined ? { expectedBranch } : {}),
         stage: {
           ...(filePaths ? { filePaths } : {}),
-          ...(!featureBranchSuggestion && customCommit ? { unverified: true } : {}),
+          ...(!preResolvedSuggestion && customCommit ? { unverified: true } : {}),
         },
         ...(commitProgress ? { progress: commitProgress } : {}),
       })

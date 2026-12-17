@@ -48,7 +48,7 @@ export type VcsActionOperation = typeof VcsActionOperation.Type;
 
 export interface VcsActionState {
   readonly isRunning: boolean;
-  readonly stop?: (() => void) | undefined;
+  readonly cancel?: (() => void) | undefined;
   readonly operation: VcsActionOperation | null;
   readonly actionId: string | null;
   readonly action: GitStackedAction | null;
@@ -80,7 +80,6 @@ export interface BeginVcsActionInput {
 export interface RunVcsStackedActionInput {
   readonly actionId: string;
   readonly action: GitStackedAction;
-  readonly stop?: () => void;
   readonly commitMessage?: string;
   readonly featureBranch?: boolean;
   readonly expectedBranch?: string;
@@ -453,24 +452,15 @@ export function applyVcsActionProgressEvent(
         error: null,
       };
     case "action_finished":
-      return {
-        ...current,
-        stop: undefined,
-        isRunning: true,
-        actionId: event.actionId,
-        action: event.action,
-        operation: "run_change_request",
-        error: null,
-      };
     case "action_failed":
       return {
         ...current,
-        stop: undefined,
+        cancel: undefined,
         isRunning: true,
         actionId: event.actionId,
         action: event.action,
         operation: "run_change_request",
-        error: event.message,
+        error: event.kind === "action_failed" ? event.message : null,
       };
   }
 }
@@ -519,13 +509,15 @@ export function createVcsActionManager<R, E>(
           });
         }
         const transportActionId = createVcsActionTransportId(target, input.actionId);
+        const fiber = yield* Effect.fiber;
+        const canCancel = input.action === "push" || input.action === "commit_push";
         registry.set(stateAtom, {
           ...beginVcsActionState({
             operation: "run_change_request",
             label: RUN_ACTION_LABEL,
             actionId: input.actionId,
           }),
-          stop: input.stop,
+          cancel: canCancel ? () => fiber.interruptUnsafe() : undefined,
         });
 
         const rpcInput: GitRunStackedActionInput = {

@@ -225,14 +225,7 @@ export function useGitStackedAction(scope: SourceControlActionScope) {
         ),
       );
     }
-    if (input.action !== "push" && input.action !== "commit_push") {
-      return runStackedAction(input);
-    }
-    const controller = new AbortController();
-    return runStackedAction(
-      { ...input, stop: () => controller.abort() },
-      { signal: controller.signal },
-    );
+    return runStackedAction(input);
   };
 
   return useAction({

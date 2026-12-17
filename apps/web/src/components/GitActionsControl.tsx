@@ -1317,10 +1317,8 @@ function CheckoutGitActionsControl({
       ...(owner?.threadId ? { threadId: owner.threadId } : {}),
       ...(owner?.projectId ? { projectId: owner.projectId } : {}),
       onProgress: (event) => {
-        if (event.kind === "action_failed") createdBranch = event.createdBranch;
-        if (event.kind === "phase_started" && event.createdBranch && action === "commit_push") {
-          createdBranch = event.createdBranch;
-        }
+        if (action !== "commit_push" && event.kind !== "action_failed") return;
+        if ("createdBranch" in event) createdBranch = event.createdBranch;
       },
     });
 
@@ -1350,7 +1348,6 @@ function CheckoutGitActionsControl({
             branchFollower.follow(createdBranch);
           }
         }
-        requestVcsStatusRefresh(refreshVcsStatus, activeEnvironmentId, gitCwd);
         return false;
       }
 
@@ -1756,7 +1753,7 @@ function CheckoutGitActionsControl({
               </span>
             </SharedTooltipTrigger>
           )}
-          {gitActionProgress && vcsActionState.stop ? (
+          {gitActionProgress && vcsActionState.cancel ? (
             <div className="flex h-8 shrink-0 items-center self-start pe-2">
               <ThreadDetailsControl
                 part="meta"
@@ -1764,7 +1761,7 @@ function CheckoutGitActionsControl({
                 size="xs"
                 variant="ghost"
                 aria-describedby={progressLabelId}
-                onClick={vcsActionState.stop}
+                onClick={vcsActionState.cancel}
               >
                 <T>Cancel</T>
               </ThreadDetailsControl>

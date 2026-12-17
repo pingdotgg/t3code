@@ -28,21 +28,15 @@ Install Git and authenticate on the machine running your T3 Code server (for rem
 
 ## Show Git actions
 
-On web and desktop, right-click the thread details card and turn on **Git actions**, or enable it in **Settings → Appearance → Thread details**. This shows **Initialize Git**, **Publish Repository**, **Pull**, **Commit**, **Push**, and pull request controls as they apply to your checkout.
+Web and desktop hide **Git actions** by default, even after an update if you have no saved preference. To show the row, turn on **Git actions** in the thread details card's right-click menu or in **Settings → Appearance → Thread details**.
 
-**Git actions** is hidden by default, even if you used it before updating. If you saved a preference for this row, T3 Code keeps it.
+Select **Cancel** during **Push** or **Commit & push** to stop the action. This keeps any completed commits and won't undo a push the remote already accepted.
 
 ## Start, clone, or publish a project
 
 - **New project**: Run **New project** from the command palette (`Cmd/Ctrl+K`) or **Add Project** to initialize a new Git repo in `~/.t3/projects/<slug>` with a README, icon, and first commit (optionally creating a private GitHub repo).
 - **Clone**: Use **Add Project** to pick a host (enable non-GitHub hosts in **Settings → Source control & issues**) or paste a Git URL or web page URL. Cloning runs in the background so you can draft your first prompt immediately; falls back to HTTPS if SSH auth fails, and to SSH if GitHub HTTPS auth fails. Enable **Clone into host folders** (**Settings → Threads**, or **Source control** on mobile) for `ghq`-style `<host>/<owner>/<repo>` paths.
 - **Publish**: For a local repo without a remote, choose **Publish Repository** in [Git actions](#show-git-actions) to create the remote, add `origin`, and push commits.
-
-## Commit and push
-
-On web and desktop, [turn on Git actions](#show-git-actions) to pull, commit, or push from thread details.
-
-During **Push** or **Commit & push**, select **Cancel** to interrupt the running action. Completed commits stay in your checkout. If the remote already accepted the push, canceling won't undo it.
 
 ## Review turn changes
 
