@@ -34,6 +34,13 @@ describe("gitHubReferenceAutolinks", () => {
     ).toEqual([]);
   });
 
+  it("leaves hex colors intact alongside issue and commit references", () => {
+    expect(linked("Use #ff00aa80 or #0a0b0cdd for #123 in deadbeef.")).toEqual([
+      ["#123", "https://github.com/team/repo/issues/123", "reference"],
+      ["deadbee", "https://github.com/team/repo/commit/deadbeef", "commit"],
+    ]);
+  });
+
   it("links commits followed by sentence punctuation", () => {
     expect(
       linked("Fixed in abcdef1. (see abcdef2). Fixed in abcdef3... other/project@abcdef7."),
