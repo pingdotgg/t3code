@@ -1051,7 +1051,7 @@ describe("DesktopWindow", () => {
       }),
   );
 
-  it.effect("notifies and conceals pop-out windows during hold-to-quit", () =>
+  it.effect("conceals pop-out windows with the main window during hold-to-quit", () =>
     Effect.gen(function* () {
       vi.useFakeTimers();
       const fakeWindow = makeFakeBrowserWindow();
@@ -1092,9 +1092,6 @@ describe("DesktopWindow", () => {
         yield* Effect.promise(() => Promise.resolve());
 
         assert.deepEqual(fakeWindow.send.mock.calls, [
-          [QUIT_SHORTCUT_CHANNEL, { state: "down", mode: "hold" }],
-        ]);
-        assert.deepEqual(popout.send.mock.calls, [
           [QUIT_SHORTCUT_CHANNEL, { state: "down", mode: "hold" }],
         ]);
 
