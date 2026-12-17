@@ -163,3 +163,17 @@ it.effect("refuses to branch a stack whose layer below already has one above it"
     expect(repository.posts).toEqual([]);
   }),
 );
+
+it.effect("leaves a feature PR alone when its base is a long-lived branch with a release PR", () =>
+  Effect.gen(function* () {
+    const repository = fakeRepository(
+      [
+        { number: 10, head: "develop", base: "main" },
+        { number: 11, head: "feature-a", base: "develop" },
+      ],
+      [],
+    );
+    expect(yield* link(11, repository)).toBeNull();
+    expect(repository.posts).toEqual([]);
+  }),
+);
