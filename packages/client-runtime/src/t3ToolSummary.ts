@@ -1136,6 +1136,29 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "desktop": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Used your screen ${{ count }} time`,
+                other: part`Used your screen ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to use your screen ${{ count }} time`,
+                other: part`Tried to use your screen ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "send-to-user": {
       const count = selected.length;
       label = done
