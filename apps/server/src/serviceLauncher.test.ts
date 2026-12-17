@@ -1274,6 +1274,7 @@ if (context.update?.status === "pending") {
     "wal-bad-copy",
     "wal-bad-header",
     "wal-bystander",
+    "wal-idle-connection",
   ] as const)("backs up a %s database and restores its final state", (scenario) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -1304,7 +1305,12 @@ if (context.update?.status === "pending") {
         crash,
         damageCopy: scenario === "wal-bad-copy",
         damageHeader: scenario === "wal-bad-header",
-        bystander: scenario === "wal-bystander",
+        bystander:
+          scenario === "wal-bystander"
+            ? "reader"
+            : scenario === "wal-idle-connection"
+              ? "idle"
+              : null,
       });
       const childSource = `
 import { spawn } from "node:child_process";
@@ -1322,18 +1328,21 @@ if (context.update?.status === "pending") {
   process.exit(1);
 } else if (context.update === undefined) {
   if (paths.bystander) {
-    // A CLI command or sqlite3 session that opened the database before the update and closes
-    // after the rollback. Its close used to checkpoint into and delete the restored files.
+    // A CLI command or sqlite3 session that opened the database before the update. The reader
+    // closes after the rollback, which used to checkpoint into and delete the restored files.
+    // The idle one first uses its connection after the rollback and must see the restored file.
     const bystander = spawn(process.execPath, ["--input-type=module", "-e", \`
       import { DatabaseSync } from "node:sqlite";
       import { existsSync, writeFileSync } from "node:fs";
       const db = new DatabaseSync(\${JSON.stringify(paths.databasePath)});
-      db.prepare("SELECT count(*) FROM orchestration_events").get();
+      const idle = \${JSON.stringify(paths.bystander === "idle")};
+      if (!idle) db.prepare("SELECT count(*) FROM orchestration_events").get();
       process.stdout.write("ready");
       setTimeout(() => process.exit(1), 60_000);
       const poll = setInterval(() => {
         if (!existsSync(\${JSON.stringify(paths.root)} + "/close-bystander")) return;
         clearInterval(poll);
+        if (idle) db.exec("INSERT INTO orchestration_events (payload) VALUES ('from bystander')");
         db.close();
         writeFileSync(\${JSON.stringify(paths.root)} + "/bystander-closed", "");
         process.exit(0);
@@ -1381,7 +1390,8 @@ if (context.update?.status === "pending") {
     // The bystander closes after the restore and before this server opens the database.
     writeFileSync(paths.root + "/close-bystander", "");
     const deadline = Date.now() + 30_000;
-    while (!existsSync(paths.root + "/bystander-closed") && Date.now() < deadline) {
+    while (!existsSync(paths.root + "/bystander-closed")) {
+      if (Date.now() > deadline) process.exit(1);
       await new Promise((r) => setTimeout(r, 5));
     }
     const db = new DatabaseSync(paths.databasePath);
@@ -1440,7 +1450,14 @@ if (context.update?.status === "pending") {
         assert.equal(restored.prepare("PRAGMA integrity_check").get()?.integrity_check, "ok");
         assert.equal(
           restored.prepare("SELECT count(*) AS n FROM orchestration_events").get()?.n,
-          observed.rows + (scenario === "wal-bystander" ? 1 : 0),
+          observed.rows +
+            (scenario === "wal-bystander" ? 1 : scenario === "wal-idle-connection" ? 2 : 0),
+        );
+        assert.equal(
+          restored
+            .prepare("SELECT count(*) AS n FROM orchestration_events WHERE payload = 'trial'")
+            .get()?.n,
+          0,
         );
         assert.equal(
           restored

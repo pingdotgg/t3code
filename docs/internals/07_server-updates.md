@@ -26,12 +26,13 @@ restarts never depend on npm cache eviction or a moving tag.
    HTTP, and hold long-running roots at the activation gate before reporting `prepared`.
 4. Only after the launcher commits the new version durably and replies `committed` may the child
    release activation gates and accept work. A failed or timed-out trial stops and restores the
-   snapshot before booting the old version. A CLI command or duplicate server can still hold the
-   old files, so remove the trial's files, restore into a new file with the WAL folded in, and
-   rename it into place. Never copy over the live files, except where Windows refuses the rename
-   of a held-open file. Until the rename there is no live database, and a crash relies on the
-   restore marker. Keep that snapshot through service restarts in case
-   the old version cannot open the restore. Mark it `.retained` only after recording the outcome.
+   snapshot before booting the old version. Another process (a CLI command, a duplicate server, a
+   `sqlite3` session) can have the database open, and copying over files it holds corrupts the
+   restore. Copy in place only under SQLite's exclusive lock, which proves no other connection
+   exists and makes new ones wait. If a process keeps the database open, restore into a new file
+   and rename it into place, so that process keeps the old files. Keep that snapshot through
+   service restarts in case the old version cannot open the restore. Mark it `.retained` only
+   after recording the outcome.
    The next valid update request reclaims it even if a reinstall cleared the update record.
 
 ## Client acknowledgement
