@@ -1146,6 +1146,65 @@ function shouldRemoveDraft(draft: ComposerThreadDraftState): boolean {
   );
 }
 
+/** Returns `base` itself when the sticky selection is already applied. */
+function withStickyModelSelection(
+  base: ComposerThreadDraftState,
+  stickyModelSelectionByProvider: Partial<Record<ProviderInstanceId, ModelSelection>>,
+  stickyActiveProvider: ProviderInstanceId | null,
+): ComposerThreadDraftState {
+  const nextMap = compactModelSelectionByProvider(stickyModelSelectionByProvider);
+  if (
+    Equal.equals(base.modelSelectionByProvider, nextMap) &&
+    base.activeProvider === stickyActiveProvider &&
+    base.modelSelectionExplicit === undefined
+  ) {
+    return base;
+  }
+  const { modelSelectionExplicit: _modelSelectionExplicit, ...retained } = base;
+  return {
+    ...retained,
+    modelSelectionByProvider: nextMap,
+    activeProvider: stickyActiveProvider,
+  };
+}
+
+/** Returns `base` itself when the selection is already applied. */
+function withModelSelection(
+  base: ComposerThreadDraftState,
+  normalized: ModelSelection | null,
+  opts?: { replaceOptions?: boolean; explicit?: boolean },
+): ComposerThreadDraftState {
+  const nextMap = { ...base.modelSelectionByProvider };
+  if (normalized) {
+    const current = nextMap[normalized.instanceId];
+    if (normalized.options !== undefined || opts?.replaceOptions) {
+      nextMap[normalized.instanceId] = normalized;
+    } else {
+      nextMap[normalized.instanceId] = createModelSelection(
+        normalized.instanceId,
+        normalized.model,
+        current?.options,
+      );
+    }
+  }
+  const nextActiveProvider = normalized?.instanceId ?? base.activeProvider;
+  if (
+    opts?.explicit !== true &&
+    Equal.equals(base.modelSelectionByProvider, nextMap) &&
+    base.activeProvider === nextActiveProvider &&
+    !base.modelSelectionExplicit
+  ) {
+    return base;
+  }
+  const { modelSelectionExplicit: _previousExplicit, ...restBase } = base;
+  return {
+    ...restBase,
+    modelSelectionByProvider: nextMap,
+    activeProvider: nextActiveProvider,
+    ...(opts?.explicit === true ? { modelSelectionExplicit: true as const } : {}),
+  };
+}
+
 function normalizeProviderDriverKind(value: unknown): ProviderDriverKind | null {
   return isProviderDriverKind(value) ? value : null;
 }
@@ -3234,81 +3293,33 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               }
             }
 
-            const existingComposerDraft = nextDraftsByThreadKey[draftId];
-            let nextComposerDraft = existingComposerDraft;
-            let composerDraftChanged = false;
-
+            const baseComposerDraft = nextDraftsByThreadKey[draftId] ?? createEmptyThreadDraft();
+            let nextComposerDraft = baseComposerDraft;
             if (options?.applySticky) {
-              const base = nextComposerDraft ?? createEmptyThreadDraft();
-              const stickyMap = compactModelSelectionByProvider(
+              nextComposerDraft = withStickyModelSelection(
+                nextComposerDraft,
                 state.stickyModelSelectionByProvider,
+                state.stickyActiveProvider,
               );
-              const stickyActiveProvider = state.stickyActiveProvider;
-              if (
-                !Equal.equals(base.modelSelectionByProvider, stickyMap) ||
-                base.activeProvider !== stickyActiveProvider ||
-                base.modelSelectionExplicit !== undefined
-              ) {
-                const { modelSelectionExplicit: _modelSelectionExplicit, ...retained } = base;
-                nextComposerDraft = {
-                  ...retained,
-                  modelSelectionByProvider: stickyMap,
-                  activeProvider: stickyActiveProvider,
-                };
-                composerDraftChanged = true;
-              }
             }
-
             if (normalizedModelSelection !== undefined) {
-              if (nextComposerDraft !== undefined || normalizedModelSelection !== null) {
-                const base = nextComposerDraft ?? createEmptyThreadDraft();
-                const nextMap = { ...base.modelSelectionByProvider };
-                if (normalizedModelSelection) {
-                  nextMap[normalizedModelSelection.instanceId] =
-                    normalizedModelSelection as ModelSelection;
-                }
-                const nextActiveProvider =
-                  normalizedModelSelection?.instanceId ?? base.activeProvider;
-                if (
-                  !Equal.equals(base.modelSelectionByProvider, nextMap) ||
-                  base.activeProvider !== nextActiveProvider ||
-                  base.modelSelectionExplicit
-                ) {
-                  const { modelSelectionExplicit: _previousExplicit, ...restBase } = base;
-                  nextComposerDraft = {
-                    ...restBase,
-                    modelSelectionByProvider: nextMap,
-                    activeProvider: nextActiveProvider,
-                  };
-                  composerDraftChanged = true;
-                }
-              }
+              nextComposerDraft = withModelSelection(nextComposerDraft, normalizedModelSelection, {
+                replaceOptions: true,
+              });
             }
-
             if (
               options?.seedPrompt !== undefined &&
               !composerDraftHasUserContent(nextComposerDraft) &&
-              (nextComposerDraft?.prompt ?? "") !== options.seedPrompt
+              nextComposerDraft.prompt !== options.seedPrompt
             ) {
-              const base = nextComposerDraft ?? createEmptyThreadDraft();
-              nextComposerDraft = {
-                ...base,
-                prompt: options.seedPrompt,
-              };
-              composerDraftChanged = true;
+              nextComposerDraft = { ...nextComposerDraft, prompt: options.seedPrompt };
             }
-
-            if (composerDraftChanged && nextComposerDraft !== undefined) {
+            if (nextComposerDraft !== baseComposerDraft) {
+              nextDraftsByThreadKey = { ...nextDraftsByThreadKey };
               if (shouldRemoveDraft(nextComposerDraft)) {
-                if (nextDraftsByThreadKey[draftId] !== undefined) {
-                  nextDraftsByThreadKey = { ...nextDraftsByThreadKey };
-                  delete nextDraftsByThreadKey[draftId];
-                }
+                delete nextDraftsByThreadKey[draftId];
               } else {
-                nextDraftsByThreadKey = {
-                  ...nextDraftsByThreadKey,
-                  [draftId]: nextComposerDraft,
-                };
+                nextDraftsByThreadKey[draftId] = nextComposerDraft;
               }
             }
 
@@ -3603,24 +3614,15 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             return;
           }
           set((state) => {
-            const stickyMap = state.stickyModelSelectionByProvider;
-            const stickyActiveProvider = state.stickyActiveProvider;
-            const existing = state.draftsByThreadKey[threadKey];
-            const base = existing ?? createEmptyThreadDraft();
-            const nextMap = compactModelSelectionByProvider(stickyMap);
-            if (
-              Equal.equals(base.modelSelectionByProvider, nextMap) &&
-              base.activeProvider === stickyActiveProvider &&
-              base.modelSelectionExplicit === undefined
-            ) {
+            const base = state.draftsByThreadKey[threadKey] ?? createEmptyThreadDraft();
+            const nextDraft = withStickyModelSelection(
+              base,
+              state.stickyModelSelectionByProvider,
+              state.stickyActiveProvider,
+            );
+            if (nextDraft === base) {
               return state;
             }
-            const { modelSelectionExplicit: _modelSelectionExplicit, ...retained } = base;
-            const nextDraft: ComposerThreadDraftState = {
-              ...retained,
-              modelSelectionByProvider: nextMap,
-              activeProvider: stickyActiveProvider,
-            };
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
             if (shouldRemoveDraft(nextDraft)) {
               delete nextDraftsByThreadKey[threadKey];
@@ -3698,35 +3700,10 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               return state;
             }
             const base = existing ?? createEmptyThreadDraft();
-            const nextMap = { ...base.modelSelectionByProvider };
-            if (normalized) {
-              const current = nextMap[normalized.instanceId];
-              if (normalized.options !== undefined || opts?.replaceOptions) {
-                nextMap[normalized.instanceId] = normalized as ModelSelection;
-              } else {
-                nextMap[normalized.instanceId] = createModelSelection(
-                  normalized.instanceId,
-                  normalized.model,
-                  current?.options,
-                );
-              }
-            }
-            const nextActiveProvider = normalized?.instanceId ?? base.activeProvider;
-            if (
-              opts?.explicit !== true &&
-              Equal.equals(base.modelSelectionByProvider, nextMap) &&
-              base.activeProvider === nextActiveProvider &&
-              !base.modelSelectionExplicit
-            ) {
+            const nextDraft = withModelSelection(base, normalized, opts);
+            if (nextDraft === base) {
               return state;
             }
-            const { modelSelectionExplicit: _previousExplicit, ...restBase } = base;
-            const nextDraft: ComposerThreadDraftState = {
-              ...restBase,
-              modelSelectionByProvider: nextMap,
-              activeProvider: nextActiveProvider,
-              ...(opts?.explicit === true ? { modelSelectionExplicit: true as const } : {}),
-            };
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
             if (shouldRemoveDraft(nextDraft)) {
               delete nextDraftsByThreadKey[threadKey];

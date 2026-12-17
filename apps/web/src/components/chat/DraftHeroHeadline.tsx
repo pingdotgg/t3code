@@ -153,11 +153,10 @@ export function DraftHeroHeadline({
   // a project clears the pending request, and the draft session is compared
   // against the store when the scratch project arrives.
   const pendingScratchRef = useRef<symbol | null>(null);
-  const latestDraftIdRef = useRef<DraftId | null>(draftId);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks the committed draft id so an in-flight scratch open cannot retarget a different draft
+  const latestDraftIdRef = useRef(draftId);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a reused view must not let a scratch open retarget the previous draft
   useLayoutEffect(() => {
     latestDraftIdRef.current = draftId;
-    pendingScratchRef.current = null;
   }, [draftId]);
   const draftTargetKey = () => {
     const session = draftId ? useComposerDraftStore.getState().getDraftSession(draftId) : null;
