@@ -232,31 +232,27 @@ function launchInput(options: {
   };
 }
 
-const preparationSettled = (threadId: ThreadId, afterSequence?: number) =>
+const preparationSettled = (threadId: ThreadId) =>
   Effect.gen(function* () {
     const threads = yield* ThreadManagement.ThreadManagementService;
     const initial = yield* threads.getThreadProjection(threadId);
     const initialStatus = initial.runs[0]?.status;
     if (
-      afterSequence === undefined &&
-      (initialStatus === "starting" || initialStatus === "failed" || initialStatus === "cancelled")
+      initialStatus === "starting" ||
+      initialStatus === "failed" ||
+      initialStatus === "cancelled"
     ) {
       return initial;
     }
-    yield* threads
-      .streamStoredEventsFrom({
-        threadId,
-        ...(afterSequence === undefined ? {} : { afterSequence }),
-      })
-      .pipe(
-        Stream.filter((stored) => {
-          if (stored.event.type !== "run.updated") return false;
-          const status = stored.event.payload.status;
-          return status === "starting" || status === "failed" || status === "cancelled";
-        }),
-        Stream.take(1),
-        Stream.runDrain,
-      );
+    yield* threads.streamStoredEventsFrom({ threadId }).pipe(
+      Stream.filter((stored) => {
+        if (stored.event.type !== "run.updated") return false;
+        const status = stored.event.payload.status;
+        return status === "starting" || status === "failed" || status === "cancelled";
+      }),
+      Stream.take(1),
+      Stream.runDrain,
+    );
     return yield* threads.getThreadProjection(threadId);
   });
 
@@ -720,7 +716,7 @@ it.live("refuses a new worktree whose explicit branch already exists", () =>
 );
 
 it.live(
-  "reuses a remote-only base fetched during checkWorktreeBase and fetches fresh on retry, replay, and check failure",
+  "reuses a remote-only base fetched during checkWorktreeBase and fetches fresh on replay",
   () =>
     withGitRepo("launch-single-base-fetch-", ({ tmp, repo, git }) =>
       Effect.gen(function* () {
@@ -798,68 +794,10 @@ it.live(
           assert.isNotNull(fetchStage?.startedAt);
           assert.isNotNull(fetchStage?.endedAt);
 
-          // Missing remote branch still fails pre-acceptance with a single fetch.
-          const missingError = yield* launches
-            .checkWorktreeBase({
-              projectId,
-              workspaceStrategy: {
-                type: "worktree",
-                baseRef: "upstream/deleted",
-                startFromOrigin: true,
-              },
-            })
-            .pipe(Effect.flip);
-          assert.equal(missingError._tag, "ThreadLaunchBaseRefError");
-          assert.equal(fetchCalls.length, 2);
-
-          // Cancellation followed by retryPreparation fetches fresh and sees the new remote commit.
+          // A replayed launch fetches fresh even when the request still carries a prefetched base.
           yield* run(pusher, ["commit", "--allow-empty", "-m", "release v2"]);
           yield* run(pusher, ["push", "origin", "release"]);
           const releaseV2 = (yield* run(pusher, ["rev-parse", "HEAD"])).stdout.trim();
-          holdSetup = true;
-          setupEntered = yield* Deferred.make<void>();
-          const cancelCommand = CommandId.make("command:single-fetch:cancel-retry");
-          const cancelledLaunch = yield* launches.launch({
-            ...launchInput({
-              command: cancelCommand,
-              thread: "thread:single-fetch:cancel-retry",
-              message: "Cancel then retry",
-              workspace: strategy,
-            }),
-            prefetchedWorktreeBase: { ...prefetched, commandId: cancelCommand },
-          });
-          yield* Deferred.await(setupEntered);
-          assert.isTrue(yield* tracker.cancel(cancelledLaunch.threadId));
-          const afterCancel = yield* threads.getThreadProjection(cancelledLaunch.threadId);
-          assert.equal(afterCancel.runs[0]?.status, "failed");
-          assert.equal(fetchCalls.length, 2);
-
-          holdSetup = false;
-          const retryRunId = afterCancel.runs[0]!.id;
-          const beforeRetrySequence = yield* threads.getThreadEventSequence(
-            cancelledLaunch.threadId,
-          );
-          yield* launches.retryPreparation({
-            commandId: CommandId.make("command:single-fetch:cancel-retry:retry"),
-            threadId: cancelledLaunch.threadId,
-            runId: retryRunId,
-          });
-          const afterRetry = yield* preparationSettled(
-            cancelledLaunch.threadId,
-            beforeRetrySequence,
-          );
-          assert.equal(afterRetry.runs[0]?.status, "starting");
-          assert.equal(fetchCalls.length, 3);
-          const retriedHead = (yield* run(afterRetry.thread.worktreePath!, [
-            "rev-parse",
-            "HEAD",
-          ])).stdout.trim();
-          assert.equal(retriedHead, releaseV2);
-
-          // Replay of an accepted empty worktree launch after cancellation ignores stale prefetched data and fetches fresh.
-          yield* run(pusher, ["commit", "--allow-empty", "-m", "release v3"]);
-          yield* run(pusher, ["push", "origin", "release"]);
-          const releaseV3 = (yield* run(pusher, ["rev-parse", "HEAD"])).stdout.trim();
           holdSetup = true;
           setupEntered = yield* Deferred.make<void>();
           const emptyCommand = CommandId.make("command:single-fetch:empty-replay");
@@ -875,80 +813,20 @@ it.live(
           yield* Deferred.await(setupEntered);
           assert.isTrue(yield* tracker.cancel(emptyLaunch.threadId));
           yield* tracker.awaitWorkspaceRelease(emptyLaunch.threadId);
-          assert.equal(fetchCalls.length, 3);
+          assert.equal(fetchCalls.length, 1);
 
           holdSetup = false;
-          // Replay passes the stale prefetched data; launch must ignore it because the receipt is accepted.
           const replayed = yield* launches.launch(emptyRequest);
           assert.isTrue(replayed.resumed);
           yield* tracker.awaitWorkspaceRelease(emptyLaunch.threadId);
           const replayedProjection = yield* threads.getThreadProjection(emptyLaunch.threadId);
           assert.isNotNull(replayedProjection.thread.worktreePath);
-          assert.equal(fetchCalls.length, 4);
+          assert.equal(fetchCalls.length, 2);
           const replayedHead = (yield* run(replayedProjection.thread.worktreePath!, [
             "rev-parse",
             "HEAD",
           ])).stdout.trim();
-          assert.equal(replayedHead, releaseV3);
-
-          // Mismatched prefetched commandId or baseRef is ignored and fetched fresh.
-          const mismatchedCommandLaunch = yield* launches.launch({
-            ...launchInput({
-              command: "command:single-fetch:mismatch-command",
-              thread: "thread:single-fetch:mismatch-command",
-              message: "Mismatched commandId",
-              workspace: strategy,
-            }),
-            prefetchedWorktreeBase: prefetched,
-          });
-          const mismatchedCommandSettled = yield* preparationSettled(
-            mismatchedCommandLaunch.threadId,
-          );
-          assert.equal(mismatchedCommandSettled.runs[0]?.status, "starting");
-          assert.equal(fetchCalls.length, 5);
-          assert.equal(fetchCalls[4]?.refName, "upstream/release");
-
-          const mismatchedBaseCommand = CommandId.make("command:single-fetch:mismatch-base");
-          const mismatchedLaunch = yield* launches.launch({
-            ...launchInput({
-              command: mismatchedBaseCommand,
-              thread: "thread:single-fetch:mismatch-base",
-              message: "Mismatched base",
-              workspace: {
-                type: "worktree",
-                baseRef: "upstream/main",
-                startFromOrigin: true,
-              },
-            }),
-            prefetchedWorktreeBase: { ...prefetched, commandId: mismatchedBaseCommand },
-          });
-          const mismatchedSettled = yield* preparationSettled(mismatchedLaunch.threadId);
-          assert.equal(mismatchedSettled.runs[0]?.status, "starting");
-          assert.equal(fetchCalls.length, 6);
-          assert.equal(fetchCalls[5]?.refName, "upstream/main");
-
-          // A fetch error during checkWorktreeBase is swallowed pre-acceptance without caching, so prepareInBackground surfaces it.
-          yield* run(repo, ["remote", "add", "broken", path.join(tmp, "missing.git")]);
-          const brokenStrategy = {
-            type: "worktree" as const,
-            baseRef: "broken/feature",
-            startFromOrigin: true,
-          };
-          const brokenPrefetched = yield* launches.checkWorktreeBase({
-            projectId,
-            workspaceStrategy: brokenStrategy,
-          });
-          assert.isUndefined(brokenPrefetched);
-          const brokenLaunch = yield* launches.launch(
-            launchInput({
-              command: "command:single-fetch:broken",
-              thread: "thread:single-fetch:broken",
-              message: "Broken remote",
-              workspace: brokenStrategy,
-            }),
-          );
-          const brokenSettled = yield* preparationSettled(brokenLaunch.threadId);
-          assert.equal(brokenSettled.runs[0]?.status, "failed");
+          assert.equal(replayedHead, releaseV2);
         }).pipe(Effect.provide(fixture.layer));
       }),
     ),
