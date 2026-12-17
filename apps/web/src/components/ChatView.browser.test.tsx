@@ -262,12 +262,28 @@ it("deferred worktree layout approval restores draft and attachments on cancel, 
     .element()
     .dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
   await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
+  // Same name, type and size but different bytes: intake accepts both, so a restore must too.
+  const sameNamedFiles = ["A", "B"].map((bytes, index) => ({
+    type: "file" as const,
+    id: `file-same-name-${index}`,
+    name: "a.txt",
+    mimeType: "text/plain",
+    sizeBytes: 1,
+    file: new File([bytes], "a.txt", { type: "text/plain" }),
+  }));
+  await act(() =>
+    useComposerDraftStore.getState().addFiles(draftId, sameNamedFiles, {
+      allowDuplicates: true,
+      appendReference: true,
+    }),
+  );
   await insertText("Build in a custom worktree");
   await userEvent.keyboard("{Enter}");
   await expect.element(page.getByText("./scripts/setup-worktree.sh")).toBeVisible();
   expect(launchCalls).toHaveLength(1);
   expect(launchCalls[0]?.checkWorktreeLayoutApproval).toBe(true);
   expect(layoutCommandReads).toBe(1);
+  expect(launchCalls[0]?.initialMessage?.attachments).toHaveLength(3);
 
   // Cancel closes the dialog and restores both text and image without approving or retrying.
   // Without index.css, the unstyled Base UI backdrop sits above the dialog popup in DOM order.
@@ -279,9 +295,15 @@ it("deferred worktree layout approval restores draft and attachments on cancel, 
   await expect.element(page.getByText("./scripts/setup-worktree.sh")).not.toBeInTheDocument();
   expect(approvedPayloads).toEqual([]);
   expect(launchCalls).toHaveLength(1);
-  expect(readComposerDraftPrompt(draftId)).toBe("Build in a custom worktree");
+  expect(readComposerDraftPrompt(draftId)).toContain("Build in a custom worktree");
   await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
   expect(page.getByText("Approval required.").query()).toBeNull();
+  const restoredFiles = useComposerDraftStore.getState().getComposerDraft(draftId)?.files ?? [];
+  expect(restoredFiles.map((file) => file.id)).toEqual(sameNamedFiles.map((file) => file.id));
+  await act(() => {
+    for (const file of sameNamedFiles)
+      useComposerDraftStore.getState().removeFile(draftId, file.id);
+  });
 
   // Sending again and editing the draft while the approval dialog is open stops the retry.
   await userEvent.click(editor);
