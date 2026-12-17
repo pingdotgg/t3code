@@ -118,7 +118,7 @@ const FENCE_OPEN = / {0,3}(`{3,}(?![^`\r\n]*`)|~{3,})/y;
 
 const decodeSearchText = (text: string) => {
   const base = assistantCitationsToPlainText(text);
-  if (!base.includes("[") && !base.includes("\\")) {
+  if (!base.includes("\\") && (!base.includes("[") || !base.includes("]("))) {
     return { plain: base, stored: base !== text ? base : null };
   }
 
