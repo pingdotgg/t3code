@@ -19,6 +19,7 @@ type ChipProject = NonNullable<ReturnType<typeof useProject>>;
 export function ThreadChipHoverCard(props: {
   threadRef: ScopedThreadRef;
   title: string;
+  wrapTitle?: boolean;
   project: ChipProject | null;
   iconFallbacks: ReadonlyArray<ChipProject>;
   unreadable: boolean;
@@ -46,6 +47,7 @@ export function ThreadChipHoverCard(props: {
   return (
     <ThreadHoverCard
       title={props.title}
+      wrapTitle={props.wrapTitle}
       footer={
         supportsMultiplePullRequests && shell && shell.pullRequests.length > 0 ? (
           <div className="border-t border-border/60 pt-2 pl-0.5 text-xs text-muted-foreground">

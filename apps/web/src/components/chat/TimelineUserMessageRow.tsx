@@ -10,6 +10,7 @@ import {
   isThreadMoveMessage,
   type MessageId,
   type ScheduledTaskId,
+  type ScopedThreadRef,
   type ServerProviderSkill,
   ThreadId,
 } from "@t3tools/contracts";
@@ -38,6 +39,8 @@ import {
   isVideoAttachment,
 } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
+import { ThreadSenderHoverCard } from "../ThreadContextChip";
+import { ThreadHoverCardTrigger } from "../ThreadHoverCard";
 import {
   ArrowRightIcon,
   CalendarClockIcon,
@@ -529,7 +532,7 @@ export function useScheduledTaskTitle(
 export function FoldedMessageHeader(props: {
   icon: LucideIcon;
   label: string;
-  onOpenLabel?: (() => void) | undefined;
+  sender?: { threadRef: ScopedThreadRef; onOpen: () => void } | undefined;
   /** A generic label (not a thread title) never truncates, whatever its length in the UI language. */
   fitLabel?: boolean;
   summary: string;
@@ -548,9 +551,9 @@ export function FoldedMessageHeader(props: {
       aria-label={props.summary ? undefined : props.label}
       data-scroll-anchor-ignore
       onClick={props.onToggle}
-      className={cn(buttonClassName, props.onOpenLabel ? "flex-1 ps-1.5 pe-3" : "w-full px-3")}
+      className={cn(buttonClassName, props.sender ? "flex-1 ps-1.5 pe-3" : "w-full px-3")}
     >
-      {props.onOpenLabel ? null : (
+      {props.sender ? null : (
         <>
           {icon}
           <span
@@ -573,24 +576,31 @@ export function FoldedMessageHeader(props: {
       />
     </button>
   );
-  if (!props.onOpenLabel) return toggle;
+  if (!props.sender) return toggle;
   return (
     <div className="flex w-full min-w-0">
-      <button
-        type="button"
-        aria-label={gt`Open ${{ title: props.label }}`}
-        data-scroll-anchor-ignore
-        onClick={props.onOpenLabel}
-        className={cn(
-          buttonClassName,
-          "shrink-0 cursor-pointer ps-3 text-muted-foreground hover:underline",
-          // The title still gets half the inner width, plus the icon and its gap.
-          !props.fitLabel && "max-w-[calc(50%+--spacing(5.5))]",
-        )}
-      >
-        {icon}
-        <span className="truncate">{props.label}</span>
-      </button>
+      <ThreadHoverCardTrigger
+        side="top"
+        align="center"
+        card={<ThreadSenderHoverCard record={{ ...props.sender.threadRef, title: props.label }} />}
+        render={
+          <button
+            type="button"
+            aria-label={gt`Open ${{ title: props.label }}`}
+            data-scroll-anchor-ignore
+            onClick={props.sender.onOpen}
+            className={cn(
+              buttonClassName,
+              "shrink-0 cursor-pointer ps-3 text-muted-foreground hover:underline",
+              // The title still gets half the inner width, plus the icon and its gap.
+              !props.fitLabel && "max-w-[calc(50%+--spacing(5.5))]",
+            )}
+          >
+            {icon}
+            <span className="truncate">{props.label}</span>
+          </button>
+        }
+      />
       {toggle}
     </div>
   );
@@ -672,9 +682,12 @@ function UserTimelineRow({
   const canOpenSender =
     senderRef !== null &&
     (row.message.linkedSender === undefined || linkedSenderEnvironment !== null);
-  const openSender =
+  const sender =
     folded && canOpenSender
-      ? () => ctx.onOpenThread(senderRef.threadId, senderRef.environmentId)
+      ? {
+          threadRef: senderRef,
+          onOpen: () => ctx.onOpenThread(senderRef.threadId, senderRef.environmentId),
+        }
       : undefined;
   const resolvedContext = resolveUserMessageContext({ ...row.message, text: userMessage.text });
   const body = splitUserMessageFileQuotes(resolvedContext.text, resolvedContext.records);
@@ -1044,8 +1057,8 @@ function UserTimelineRow({
         floatActions ? "flex-wrap" : "shrink-0",
       )}
     >
-      {openSender ? (
-        <InlineButton onClick={openSender} tone="muted">
+      {sender ? (
+        <InlineButton onClick={sender.onOpen} tone="muted">
           <T>Open thread</T>
         </InlineButton>
       ) : null}
@@ -1183,7 +1196,7 @@ function UserTimelineRow({
           <FoldedMessageHeader
             icon={MessagesSquareIcon}
             label={senderLabel}
-            onOpenLabel={openSender}
+            sender={sender}
             fitLabel={!senderTitle}
             summary={foldSummary}
             expanded={expanded}

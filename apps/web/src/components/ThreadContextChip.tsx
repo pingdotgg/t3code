@@ -28,20 +28,16 @@ const selectShellTitle = (shell: EnvironmentThreadShell | null) =>
 const selectShellProjectId = (shell: EnvironmentThreadShell | null) =>
   shell === null ? null : shell.projectId;
 
-export function ThreadContextChip(props: {
-  record: Pick<ThreadContextRecord, "environmentId" | "threadId" | "title">;
-  projectId?: ProjectId | null;
-  copyMarkdown?: string;
-  unreadable?: boolean;
-}) {
-  const gt = useGT();
-  const { environmentId, threadId } = props.record;
+type ThreadChipRecord = Pick<ThreadContextRecord, "environmentId" | "threadId" | "title">;
+
+function useThreadChipDetails(record: ThreadChipRecord, knownProjectId?: ProjectId | null) {
+  const { environmentId, threadId } = record;
   const threadRef = { environmentId, threadId };
   const shellAtom = environmentThreadShells.quietThreadShellAtom(threadRef);
   const shellTitle = useAtomValue(shellAtom, selectShellTitle);
   const shellProjectId = useAtomValue(shellAtom, selectShellProjectId);
   const lookup = useEnvironmentQuery(
-    shellTitle === null && props.projectId === undefined
+    shellTitle === null && knownProjectId === undefined
       ? orchestrationEnvironment.threadLinkMetadata({
           environmentId,
           input: { threadIds: [threadId] },
@@ -49,11 +45,28 @@ export function ThreadContextChip(props: {
       : null,
   );
   const metadata = lookup.data?.[threadId];
-  const projectId = shellProjectId ?? props.projectId ?? metadata?.projectId;
+  const projectId = shellProjectId ?? knownProjectId ?? metadata?.projectId;
   const project = useProject(projectId ? scopeProjectRef(environmentId, projectId) : null);
   const groupingSettings = useClientSettings(selectProjectGroupingSettings);
   const iconFallbacks = useProjectIconFallbacks(project, groupingSettings);
-  const title = shellTitle || metadata?.title.trim() || props.record.title;
+  const title = shellTitle || metadata?.title.trim() || record.title;
+  return { threadRef, title, project, iconFallbacks };
+}
+
+export function ThreadSenderHoverCard({ record }: { record: ThreadChipRecord }) {
+  const details = useThreadChipDetails(record);
+  return <ThreadChipHoverCard {...details} unreadable={false} wrapTitle />;
+}
+
+export function ThreadContextChip(props: {
+  record: ThreadChipRecord;
+  projectId?: ProjectId | null;
+  copyMarkdown?: string;
+  unreadable?: boolean;
+}) {
+  const gt = useGT();
+  const details = useThreadChipDetails(props.record, props.projectId);
+  const { threadRef, title, project, iconFallbacks } = details;
   const navigate = useNavigate();
   const view = useOwnerWindow();
   return (
@@ -66,7 +79,7 @@ export function ThreadContextChip(props: {
             render={
               <Link
                 to="/$environmentId/$threadId"
-                params={{ environmentId, threadId }}
+                params={threadRef}
                 onClick={(event) => {
                   const shell = readThreadShell(threadRef);
                   if (shell?.lineage.sideChat !== true || event.button !== 0) return;
@@ -101,13 +114,7 @@ export function ThreadContextChip(props: {
         }
       />
       <ThreadHoverCardPopup side="top">
-        <ThreadChipHoverCard
-          threadRef={threadRef}
-          title={title}
-          project={project}
-          iconFallbacks={iconFallbacks}
-          unreadable={props.unreadable === true}
-        />
+        <ThreadChipHoverCard {...details} unreadable={props.unreadable === true} />
       </ThreadHoverCardPopup>
     </Tooltip>
   );
