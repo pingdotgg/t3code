@@ -131,7 +131,8 @@ export function reviewCommentContextLabel(
     ? diffRangeLabel(diffRange[2]!, diffRange[3], diffRange[1] === "-", resolve)
     : comment.rangeLabel;
   const sectionPullRequest = /^pull-request:(\d+)$/u.exec(comment.sectionId)?.[1];
-  const sigil = comment.sectionTitle.startsWith("MR !") ? "!" : "#";
+  // Saved records keep no URL, so the title (`MR !42 review`) carries the host's sigil.
+  const sigil = /^\S+ ([#!])\d+(?:\s|$)/u.exec(comment.sectionTitle)?.[1] ?? "#";
   const prefix = sectionPullRequest === undefined ? "" : `${sigil}${sectionPullRequest} `;
   return `${prefix}${basename(comment.filePath)} ${rangeLabel}`;
 }
