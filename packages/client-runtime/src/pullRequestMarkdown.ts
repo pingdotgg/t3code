@@ -256,7 +256,11 @@ function attachmentFromLine(
 }
 
 /** Find a complete, standalone details block, leaving fenced examples untouched. */
-function detailsAt(lines: ReadonlyArray<string>, start: number) {
+function detailsAt(
+  lines: ReadonlyArray<string>,
+  start: number,
+  flowLine: ReturnType<typeof markdownFlowLineLookup>,
+) {
   const opening = DETAILS_START_PATTERN.exec(lines[start]!);
   if (opening === null) return null;
   let depth = 1;
@@ -306,6 +310,12 @@ function detailsAt(lines: ReadonlyArray<string>, start: number) {
     }
     const marker = INDENTED_CODE_PATTERN.test(line) ? null : FENCE_PATTERN.exec(line);
     if (marker !== null && !(marker[1]![0] === "`" && marker[2]!.includes("`"))) {
+      const ordered = LIST_ITEM_PATTERN.exec(line)?.[1];
+      const canBeProse = ordered !== undefined && ordered !== "1";
+      const canBeNested = !line.startsWith(marker[1]!);
+      const kind = canBeProse || canBeNested ? flowLine(end + 1) : undefined;
+      if ((canBeProse && (kind === "paragraph" || kind === "inline-code")) || kind === "code-end")
+        continue;
       fence = {
         marker: marker[1]!,
         itemIndent: LIST_ITEM_PATTERN.test(line) ? line.indexOf(marker[1]!) : 0,
@@ -571,6 +581,7 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
 
   const lines = body.replace(/\r(?!\n)/gu, "\n").split("\n");
   let flowLine: ReturnType<typeof markdownFlowLineLookup> | undefined;
+  let detailsFlowLine: ReturnType<typeof markdownFlowLineLookup> | undefined;
   let tableScannedThrough = -1;
   let detailsScannedThrough = -1;
   let lineStart = baseOffset;
@@ -678,7 +689,9 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
     }
 
     if (index > detailsScannedThrough && DETAILS_START_PATTERN.test(line)) {
-      const details = detailsAt(lines, index);
+      const details = detailsAt(lines, index, (lineNumber) =>
+        (detailsFlowLine ??= markdownFlowLineLookup(body))(lineNumber),
+      );
       if (details === null) {
         detailsScannedThrough = lines.length;
       } else if (!details.supported) {

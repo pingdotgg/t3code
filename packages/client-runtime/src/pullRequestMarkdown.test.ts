@@ -137,6 +137,32 @@ describe("pull request body segmentation", () => {
     );
   });
 
+  it("ends details at a numbered paragraph's apparent fence", () => {
+    const body = [
+      "<details>",
+      "<summary>Videos</summary>",
+      "",
+      "https://example.com/inside.mp4",
+      "",
+      "Paragraph",
+      "2. ```html",
+      "   </details>",
+      "",
+      "https://example.com/outside.mp4",
+    ].join("\n");
+    const segments = split(body);
+    expect(segments.map((segment) => segment.kind)).toEqual(["details", "attachment"]);
+    const details = segments[0];
+    if (details?.kind !== "details") throw new Error("Missing details");
+    expect(details.segments).toContainEqual(
+      expect.objectContaining({ kind: "attachment", url: "https://example.com/inside.mp4" }),
+    );
+    expect(segments[1]).toMatchObject({
+      kind: "attachment",
+      url: "https://example.com/outside.mp4",
+    });
+  });
+
   it("leaves details without media and fenced examples unchanged", () => {
     const body = "<details>\n<summary>Notes</summary>\n\n```html\n</details>\n```\n\n</details>";
     expect(split(body)).toEqual([
@@ -152,6 +178,7 @@ describe("pull request body segmentation", () => {
   it.each([
     ["HTML comment", ["<!--", "</details>", "https://example.com/example.mp4", "-->"]],
     ["list fence", ["- ```html", "  </details>", "  https://example.com/example.mp4", "  ```"]],
+    ["numbered list fence", ["1. ```html", "   </details>", "   ```"]],
     ["tab-indented fence", ["```html", "\t```", "</details>", "```"]],
     ["indented fence example", ["\t```", "ordinary text"]],
   ] as const)("ignores closing tags inside %s while finding the end of details", (_, example) => {
