@@ -8,6 +8,7 @@ import {
   type ThreadId,
   type TurnItemId,
 } from "@t3tools/contracts";
+import type { DefaultDiffScope } from "@t3tools/contracts/settings";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
@@ -37,10 +38,9 @@ export type DiffPanelSelection =
       repository?: string;
     };
 
-/** The scope picked last in the panel's menu; threads without their own pick open on it. */
-export type DiffPanelDefaultScope = "branch" | "unstaged" | "latest-turn";
+type DiffPanelScope = Exclude<DefaultDiffScope, "last-used">;
 
-const DEFAULT_SELECTIONS: Record<DiffPanelDefaultScope, DiffPanelSelection> = {
+const DEFAULT_SELECTIONS: Record<DiffPanelScope, DiffPanelSelection> = {
   branch: { kind: "branch", baseRef: null },
   unstaged: { kind: "unstaged" },
   "latest-turn": { kind: "latest-turn" },
@@ -48,13 +48,14 @@ const DEFAULT_SELECTIONS: Record<DiffPanelDefaultScope, DiffPanelSelection> = {
 
 interface DiffPanelStoreState {
   byThreadKey: Record<string, DiffPanelSelection>;
-  defaultScope: DiffPanelDefaultScope;
+  /** The last scope picked in the panel menu, used with the Last used preference. */
+  defaultScope: DiffPanelScope;
   branchBaseRefByThreadKey: Record<string, string | null>;
   /** A tracked repository the Git scopes read instead of the thread's folder. */
   gitRepositoryPathByThreadKey: Record<string, string>;
   selectGitScope: (ref: ScopedThreadRef, scope: "branch" | "unstaged") => void;
-  selectDefaultScope: (ref: ScopedThreadRef) => void;
-  setDefaultScope: (scope: DiffPanelDefaultScope) => void;
+  selectDefaultScope: (ref: ScopedThreadRef, preference: DefaultDiffScope) => void;
+  setDefaultScope: (scope: DiffPanelScope) => void;
   selectBranchBaseRef: (ref: ScopedThreadRef, baseRef: string | null) => void;
   selectToolCall: (ref: ScopedThreadRef, target: ToolCallDiffTarget) => void;
   selectTurn: (ref: ScopedThreadRef, turnId: RunId, filePath?: string) => void;
@@ -93,7 +94,7 @@ function withGitRepositoryPath(
 function withScope(
   state: Pick<DiffPanelStoreState, "byThreadKey" | "branchBaseRefByThreadKey">,
   ref: ScopedThreadRef,
-  scope: DiffPanelDefaultScope,
+  scope: DiffPanelScope,
 ): Pick<DiffPanelStoreState, "byThreadKey" | "branchBaseRefByThreadKey"> {
   const threadKey = scopedThreadKey(ref);
   const previous = state.byThreadKey[threadKey];
@@ -120,7 +121,8 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
       branchBaseRefByThreadKey: {},
       gitRepositoryPathByThreadKey: {},
       selectGitScope: (ref, scope) => set((state) => withScope(state, ref, scope)),
-      selectDefaultScope: (ref) => set((state) => withScope(state, ref, state.defaultScope)),
+      selectDefaultScope: (ref, preference) =>
+        set((state) => withScope(state, ref, resolveDefaultScope(state, preference))),
       setDefaultScope: (defaultScope) => set({ defaultScope }),
       selectBranchBaseRef: (ref, baseRef) =>
         set((state) => {
@@ -305,11 +307,20 @@ export const useDiffPanelSessionStore = create<DiffPanelSessionStoreState>()((se
   setIgnoreWhitespace: (ignoreWhitespace) => set({ ignoreWhitespace }),
 }));
 
+function resolveDefaultScope(
+  state: Pick<DiffPanelStoreState, "defaultScope">,
+  preference: DefaultDiffScope,
+): DiffPanelScope {
+  return preference === "last-used" ? state.defaultScope : preference;
+}
+
 export function selectThreadDiffPanelSelection(
   state: Pick<DiffPanelStoreState, "byThreadKey" | "defaultScope">,
   ref: ScopedThreadRef | null | undefined,
+  preference: DefaultDiffScope,
 ): DiffPanelSelection {
-  const fallback = DEFAULT_SELECTIONS[state.defaultScope] ?? DEFAULT_SELECTIONS.branch;
+  const fallback =
+    DEFAULT_SELECTIONS[resolveDefaultScope(state, preference)] ?? DEFAULT_SELECTIONS.branch;
   if (!ref) return fallback;
   return state.byThreadKey[scopedThreadKey(ref)] ?? fallback;
 }

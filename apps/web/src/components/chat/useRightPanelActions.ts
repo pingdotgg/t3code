@@ -135,6 +135,10 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
         "tool-call";
     if (!diffAvailable && !diffOpen && !retainsToolCallDiff) return false;
     if (diffOpen) return close(activeThreadRef);
+    const { defaultDiffScope } = getClientSettings();
+    if (diffAvailable && defaultDiffScope !== "last-used") {
+      useDiffPanelStore.getState().selectDefaultScope(activeThreadRef, defaultDiffScope);
+    }
     onDiffPanelOpen?.();
     open(activeThreadRef, "diff");
   };
@@ -169,7 +173,9 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   const createBrowserSurfaceStable = useStableCallback(createBrowserSurface);
   const addDiffSurface = () => {
     if (!activeThreadRef || !diffAvailable) return;
-    useDiffPanelStore.getState().selectDefaultScope(activeThreadRef);
+    useDiffPanelStore
+      .getState()
+      .selectDefaultScope(activeThreadRef, getClientSettings().defaultDiffScope);
     useRightPanelStore.getState().open(activeThreadRef, "diff");
     onDiffPanelOpen?.();
   };
