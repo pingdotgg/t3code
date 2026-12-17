@@ -9704,7 +9704,78 @@ it.live(
           )
         `;
 
-        fixture.setThreads([liveThread]);
+        // 3. Multi-hop deleted fork ancestry keeps workspace baseline refs alive.
+        const forkRootRevisionId = WorkspaceRevisionId.make("rev-fork-root");
+        const forkRootThread = shell({
+          id: ThreadId.make("fork-root"),
+          projectId,
+          workspace: {
+            ...workspaceFixture(),
+            id: forkRootRevisionId,
+            projectId,
+            resources: [
+              {
+                ...workspaceFixture().resources[0]!,
+                checkoutRoot: `${worktreesDir}/fork-root-wt`,
+                ownership: "managed",
+                identity: { ...detachedIdentity, checkoutRoot: `${worktreesDir}/fork-root-wt` },
+              },
+            ],
+            bindings: [
+              {
+                ...workspaceFixture().bindings[0]!,
+                sourcePathAtBind: repo,
+                executionPath: `${worktreesDir}/fork-root-wt`,
+                launchBranch: null,
+              },
+            ],
+          },
+          deletedAt: at(-DAY_MS),
+        });
+        const forkIntermediateThread = shell({
+          id: ThreadId.make("fork-intermediate"),
+          projectId,
+          forkedFrom: { type: "run", threadId: forkRootThread.id, runId: RunId.make("run-fork-1") },
+          deletedAt: at(-DAY_MS),
+        });
+        const forkChildThread = shell({
+          id: ThreadId.make("fork-child"),
+          projectId,
+          forkedFrom: {
+            type: "run",
+            threadId: forkIntermediateThread.id,
+            runId: RunId.make("run-fork-2"),
+          },
+        });
+        for (const row of [forkRootThread, forkIntermediateThread]) {
+          yield* sql`
+            INSERT INTO orchestration_v2_projection_threads (
+              thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+              created_at, updated_at, deleted_at, payload_json
+            ) VALUES (
+              ${row.id}, ${projectId}, ${row.title}, 'codex', 'full-access', 'default',
+              '2026-06-01T00:00:00.000Z', '2026-06-01T00:00:00.000Z', '2026-06-02T00:00:00.000Z',
+              ${JSON.stringify(row)}
+            )
+          `;
+        }
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_threads (
+            thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+            created_at, updated_at, deleted_at, payload_json
+          ) VALUES (
+            ${forkChildThread.id}, ${projectId}, ${forkChildThread.title}, 'codex', 'full-access', 'default',
+            '2026-06-01T00:00:00.000Z', '2026-06-01T00:00:00.000Z', NULL,
+            ${JSON.stringify(forkChildThread)}
+          )
+        `;
+        yield* command(repo, [
+          "update-ref",
+          `refs/t3/workspace-baselines/${forkRootRevisionId}/0`,
+          "HEAD",
+        ]);
+
+        fixture.setThreads([liveThread, forkChildThread]);
         const report = yield* service.runNow;
 
         expect(yield* fs.exists(detachedCheckout)).toBe(false);
@@ -9727,6 +9798,7 @@ it.live(
         expect(yield* refExists("refs/heads/shared-live-branch")).toBe(true);
         expect(yield* refExists("refs/heads/main")).toBe(true);
         expect(yield* refExists(`refs/t3/workspace-baselines/${detachedRevisionId}/0`)).toBe(false);
+        expect(yield* refExists(`refs/t3/workspace-baselines/${forkRootRevisionId}/0`)).toBe(true);
         expect(yield* refExists(deadCleanupRef)).toBe(false);
         expect(yield* refExists(liveCleanupRef)).toBe(true);
         expect(yield* sql`SELECT group_id FROM managed_worktree_snapshots`).toEqual([

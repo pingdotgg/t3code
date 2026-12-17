@@ -4839,30 +4839,44 @@ const make = Effect.gen(function* () {
       repositoryScope: number | null;
       hasWorkspaceResources: number | null;
     }>`
-      WITH RECURSIVE retained_checkpoint_threads(thread_id) AS (
-        SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL
+      WITH RECURSIVE deleted_candidates AS MATERIALIZED (
+        SELECT t.thread_id,
+          t.project_id,
+          CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.worktreePath') END
+            AS "worktreePath"
+        FROM orchestration_v2_projection_threads t
+        WHERE t.deleted_at IS NOT NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_effect_outbox e
+            WHERE e.thread_id = t.thread_id AND e.status IN ('pending', 'running')
+          )
+      ), retained_checkpoint_threads(thread_id) AS (
+        SELECT json_extract(t.payload_json, '$.forkedFrom.threadId')
+        FROM orchestration_v2_projection_threads t
+        WHERE EXISTS (SELECT 1 FROM deleted_candidates)
+          AND t.deleted_at IS NULL
+          AND json_valid(t.payload_json)
+          AND json_extract(t.payload_json, '$.forkedFrom.type') = 'run'
+          AND json_extract(t.payload_json, '$.forkedFrom.threadId') IS NOT NULL
         UNION
         SELECT json_extract(t.payload_json, '$.forkedFrom.threadId')
         FROM orchestration_v2_projection_threads t
         JOIN retained_checkpoint_threads retained ON retained.thread_id = t.thread_id
-        WHERE json_extract(t.payload_json, '$.forkedFrom.type') = 'run'
-      ), cleanup_scopes AS (
-      SELECT t.thread_id AS "threadId",
-        json_extract(t.payload_json, '$.worktreePath') AS "worktreePath",
+        WHERE json_valid(t.payload_json)
+          AND json_extract(t.payload_json, '$.forkedFrom.type') = 'run'
+          AND json_extract(t.payload_json, '$.forkedFrom.threadId') IS NOT NULL
+      ), cleanup_scopes AS MATERIALIZED (
+      SELECT d.thread_id AS "threadId",
+        d."worktreePath" AS "worktreePath",
         p.workspace_root AS "workspaceRoot", s.scope_id AS "scopeId",
         json_extract(s.payload_json, '$.cwd') AS cwd, s.payload_json AS scope_json,
         json_type(s.payload_json, '$.repositoryPath') = 'text' AS "repositoryScope",
         (json_type(s.payload_json, '$.workspace.resources') = 'array'
           AND json_array_length(s.payload_json, '$.workspace.resources') > 0) AS "hasWorkspaceResources"
-      FROM orchestration_v2_projection_threads t
-      LEFT JOIN projection_projects p ON p.project_id = t.project_id
-      LEFT JOIN orchestration_v2_projection_checkpoint_scopes s ON s.thread_id = t.thread_id
-      WHERE t.deleted_at IS NOT NULL
-        AND t.thread_id NOT IN (SELECT thread_id FROM retained_checkpoint_threads WHERE thread_id IS NOT NULL)
-        AND NOT EXISTS (
-          SELECT 1 FROM orchestration_v2_effect_outbox e
-          WHERE e.thread_id = t.thread_id AND e.status IN ('pending', 'running')
-        )
+      FROM deleted_candidates d
+      LEFT JOIN projection_projects p ON p.project_id = d.project_id
+      LEFT JOIN orchestration_v2_projection_checkpoint_scopes s ON s.thread_id = d.thread_id
+      WHERE d.thread_id NOT IN (SELECT thread_id FROM retained_checkpoint_threads)
       )
       SELECT threadId, worktreePath, workspaceRoot, scopeId AS "ownerScopeId", scopeId, cwd,
         NULL AS "repositoryPath", repositoryScope, hasWorkspaceResources
@@ -5582,30 +5596,15 @@ const make = Effect.gen(function* () {
         commonDir: string | null;
         workspaceRoot: string | null;
       }>`
-        WITH RECURSIVE live_threads(thread_id, revision_id) AS MATERIALIZED (
-          SELECT thread_id,
-            CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.workspace.id') END
-          FROM orchestration_v2_projection_threads
-          WHERE deleted_at IS NULL
-        ), retained_checkpoint_threads(thread_id) AS (
-          SELECT thread_id FROM live_threads
-          UNION
-          SELECT json_extract(t.payload_json, '$.forkedFrom.threadId')
+        WITH RECURSIVE deleted_candidates AS MATERIALIZED (
+          SELECT t.thread_id,
+            t.project_id,
+            json_extract(t.payload_json, '$.workspace.id') AS revision_id,
+            t.payload_json AS thread_json
           FROM orchestration_v2_projection_threads t
-          JOIN retained_checkpoint_threads retained ON retained.thread_id = t.thread_id
-          WHERE json_extract(t.payload_json, '$.forkedFrom.type') = 'run'
-        ), live_revisions(revision_id) AS (
-          SELECT revision_id FROM live_threads WHERE revision_id IS NOT NULL
-        ), deleted_revisions AS (
-          SELECT json_extract(t.payload_json, '$.workspace.id') AS revision_id,
-            t.payload_json AS thread_json,
-            p.workspace_root AS workspace_root
-          FROM orchestration_v2_projection_threads t
-          LEFT JOIN projection_projects p ON p.project_id = t.project_id
           WHERE t.deleted_at IS NOT NULL
             AND json_valid(t.payload_json)
             AND json_extract(t.payload_json, '$.workspace.id') IS NOT NULL
-            AND t.thread_id NOT IN (SELECT thread_id FROM retained_checkpoint_threads WHERE thread_id IS NOT NULL)
             AND NOT EXISTS (
               SELECT 1 FROM orchestration_v2_effect_outbox e
               WHERE e.thread_id = t.thread_id AND e.status NOT IN ('succeeded', 'cancelled')
@@ -5614,9 +5613,42 @@ const make = Effect.gen(function* () {
               SELECT 1 FROM workspace_restores wr
               WHERE wr.thread_id = t.thread_id AND wr.stage != 'complete'
             )
-            AND json_extract(t.payload_json, '$.workspace.id') NOT IN (
-              SELECT revision_id FROM live_revisions
+        ), live_threads(revision_id, forked_from_thread_id) AS MATERIALIZED (
+          SELECT
+            json_extract(live.payload_json, '$.workspace.id'),
+            CASE
+              WHEN json_extract(live.payload_json, '$.forkedFrom.type') = 'run'
+              THEN json_extract(live.payload_json, '$.forkedFrom.threadId')
+            END
+          FROM orchestration_v2_projection_threads live
+          WHERE EXISTS (SELECT 1 FROM deleted_candidates)
+            AND live.deleted_at IS NULL
+            AND json_valid(live.payload_json)
+            AND (
+              json_extract(live.payload_json, '$.workspace.id') IS NOT NULL
+              OR json_extract(live.payload_json, '$.forkedFrom.type') = 'run'
             )
+        ), retained_checkpoint_threads(thread_id) AS (
+          SELECT forked_from_thread_id
+          FROM live_threads
+          WHERE forked_from_thread_id IS NOT NULL
+          UNION
+          SELECT json_extract(t.payload_json, '$.forkedFrom.threadId')
+          FROM orchestration_v2_projection_threads t
+          JOIN retained_checkpoint_threads retained ON retained.thread_id = t.thread_id
+          WHERE json_valid(t.payload_json)
+            AND json_extract(t.payload_json, '$.forkedFrom.type') = 'run'
+            AND json_extract(t.payload_json, '$.forkedFrom.threadId') IS NOT NULL
+        ), live_revisions(revision_id) AS (
+          SELECT revision_id FROM live_threads WHERE revision_id IS NOT NULL
+        ), deleted_revisions AS (
+          SELECT d.revision_id,
+            d.thread_json,
+            p.workspace_root
+          FROM deleted_candidates d
+          LEFT JOIN projection_projects p ON p.project_id = d.project_id
+          WHERE d.thread_id NOT IN (SELECT thread_id FROM retained_checkpoint_threads)
+            AND d.revision_id NOT IN (SELECT revision_id FROM live_revisions)
         )
         SELECT d.revision_id AS "revisionId",
           json_extract(r.value, '$.identity.commonDir') AS "commonDir",
