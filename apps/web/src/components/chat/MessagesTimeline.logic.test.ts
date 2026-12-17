@@ -2996,8 +2996,9 @@ it.each([false, true])(
       expect(ids).not.toContain("ack-a");
       expect(ids).not.toContain("wake-b");
       expect(ids).toContain("summary");
+      // 4s + 5s + 5s of runs; the settled gaps before each wake do not count.
       expect(rows.find((row) => row.id === "turn-fold:initial")).toMatchObject({
-        label: "Worked for 44s",
+        label: "Worked for 14s",
       });
       const intervening = answer("question", "other", 30);
       const separated = present([

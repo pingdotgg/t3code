@@ -1341,10 +1341,10 @@ function groupAdjacentActivities(
   return grouped;
 }
 
-function computeElapsedMs(startIso: string, endIso: string): number | null {
+function computeElapsedMs(startIso: string, endIso: string, idleMs = 0): number | null {
   const start = Date.parse(startIso);
   const end = Date.parse(endIso);
-  return Number.isFinite(start) && Number.isFinite(end) ? Math.max(0, end - start) : null;
+  return Number.isFinite(start) && Number.isFinite(end) ? Math.max(0, end - start - idleMs) : null;
 }
 
 function maxIsoTimestamp(left: string | null, right: string | null): string | null {
@@ -1558,6 +1558,8 @@ interface FeedRunGroup {
   /** An imported V1 turn, keyed by its prompt instead of a run. */
   runless: boolean;
   startBoundary: string | null;
+  /** Time the run sat settled before each folded wake run started. */
+  idleMs: number;
   /** Each steer after the run has output starts a segment at this index into `entries`. */
   steerSegments: Array<{ startIndex: number; steer: ThreadFeedEntry }>;
 }
@@ -1600,6 +1602,7 @@ function groupFeedEntriesByRun(
   let pendingUserBoundary: string | null = null;
   const wakeTargetByRunId = new Map<RunId, RunId>();
   const wakeEntryIds = new Set<string>();
+  const startedWakeRunIds = new Set<RunId>();
   const wakes = createSubagentWakeMatcher();
   let previousKey: RunId | null = null;
   for (const [index, entry] of feed.entries()) {
@@ -1654,10 +1657,18 @@ function groupFeedEntriesByRun(
         entries: [],
         runless: runId === runlessKey,
         startBoundary: responseKey === runId ? pendingUserBoundary : null,
+        idleMs: 0,
         steerSegments: [],
       };
       pendingUserBoundary = null;
       groupsByRunId.set(runId, group);
+    }
+    if (runId !== resolvedRunId && !startedWakeRunIds.has(resolvedRunId)) {
+      startedWakeRunIds.add(resolvedRunId);
+      const idleSince = group.entries
+        .map(feedEntryEnd)
+        .reduce<string | null>(maxIsoTimestamp, null);
+      group.idleMs += idleSince === null ? 0 : (computeElapsedMs(idleSince, entry.createdAt) ?? 0);
     }
     group.entries.push(entry);
   }
@@ -1786,6 +1797,7 @@ function deriveThreadFeedRunFolds(
               terminalEntry?.type === "message" ? terminalEntry.message.updatedAt : null,
               lastEntryEnd,
             ) ?? lastEntryEnd,
+            group.idleMs,
           );
     const duration = elapsedMs === null ? null : formatDuration(elapsedMs, resolve);
     const interrupted =

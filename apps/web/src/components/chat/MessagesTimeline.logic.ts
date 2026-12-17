@@ -530,11 +530,11 @@ export function resolveTimelineMinimapNavigationInteractive(collapsedWidth: numb
   return collapsedWidth >= TIMELINE_MINIMAP_NAVIGATION_REACH;
 }
 
-function computeElapsedMs(startIso: string, endIso: string): number | null {
+function computeElapsedMs(startIso: string, endIso: string, idleMs = 0): number | null {
   const start = Date.parse(startIso);
   const end = Date.parse(endIso);
   if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
-  return Math.max(0, end - start);
+  return Math.max(0, end - start - idleMs);
 }
 
 function maxIsoTimestamp(a: string | null, b: string | null): string | null {
@@ -1212,6 +1212,8 @@ interface TurnGroup {
   runless: boolean;
   // Entry timestamps omit startup and can collapse steered turns to an instant.
   startBoundary: string | null;
+  /** Time the turn sat settled before each folded wake run started. */
+  idleMs: number;
   anchorEntryId: string;
   /**
    * Each steer after the turn has produced output starts a new segment at
@@ -1246,6 +1248,7 @@ function groupTimelineEntriesByTurn(
   let pendingBoundary: { createdAt: string; anchorEntryId: string } | null = null;
   const wakeTargetByRunId = new Map<RunId, RunId>();
   const completedWakeIds = new Set<string>();
+  const startedWakeRunIds = new Set<RunId>();
   const wakes = createSubagentWakeMatcher();
   let previousKey: RunId | null = null;
   for (const [index, entry] of timelineEntries.entries()) {
@@ -1311,11 +1314,19 @@ function groupTimelineEntriesByTurn(
         entries: [],
         runless: runId === runlessKey,
         startBoundary: pendingBoundary?.createdAt ?? null,
+        idleMs: 0,
         anchorEntryId: pendingBoundary?.anchorEntryId ?? entry.id,
         steerSegments: [],
       };
       pendingBoundary = null;
       groupsByRunId.set(runId, group);
+    }
+    if (runId !== resolvedRunId && !startedWakeRunIds.has(resolvedRunId)) {
+      startedWakeRunIds.add(resolvedRunId);
+      const idleSince = group.entries
+        .map(timelineEntryEnd)
+        .reduce<string | null>(maxIsoTimestamp, null);
+      group.idleMs += idleSince === null ? 0 : (computeElapsedMs(idleSince, entry.createdAt) ?? 0);
     }
     group.entries.push(entry);
   }
@@ -1534,6 +1545,7 @@ function deriveTurnFolds(input: {
         : computeElapsedMs(
             group.startBoundary ?? firstEntry.createdAt,
             maxIsoTimestamp(terminalEntry?.message.updatedAt ?? null, lastEntryEnd) ?? lastEntryEnd,
+            group.idleMs,
           );
     const { resolve } = input;
     const duration = elapsedMs !== null ? formatDuration(elapsedMs, resolve) : null;
