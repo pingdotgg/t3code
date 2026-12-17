@@ -14,6 +14,11 @@ export function hasPendingKeys(owner: string) {
   return useKeys.getState().has(owner);
 }
 
+// Discarding a draft can leave a save in flight and a new key with the same numeric id.
+export function isPendingKey(owner: string, key: PastedKey) {
+  return useKeys.getState().get(owner)?.keys.includes(key) ?? false;
+}
+
 export function usePendingKeys(draft: string, owner: string) {
   const keys = useKeys((state) => state.get(owner)?.keys ?? empty);
   const update = (change: (current: Keys) => Keys) => {

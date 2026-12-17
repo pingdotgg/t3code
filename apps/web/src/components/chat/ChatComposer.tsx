@@ -339,7 +339,7 @@ import {
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { Kbd } from "../ui/kbd";
 import { fillPendingSecretRequest } from "./SecretRequestCard";
-import { usePendingKeys } from "./pendingKeys";
+import { isPendingKey, usePendingKeys } from "./pendingKeys";
 import { PastedSecretChips } from "./PastedSecretChips";
 import { useAtomValue } from "@effect/atom-react";
 import { serverEnvironment } from "../../state/server";
@@ -3975,6 +3975,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         if (
           !composerMountedRef.current ||
           attachmentTargetKey !== attachmentTargetKeyRef.current ||
+          !isPendingKey(attachmentTargetKey, key) ||
           (draftId &&
             useComposerDraftStore.getState().getDraftSession(draftId)?.environmentId !==
               environmentId)
