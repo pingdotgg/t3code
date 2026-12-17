@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   pullRequestReviewKey,
   reviewDraftReplacement,
@@ -96,9 +97,17 @@ export function PullRequestDiffScreen() {
 
   const reload = () => {
     if (resetOnReload) navigation.setParams(resetOnReload);
-    diff.refresh();
-    appAtomRegistry.refresh(pullRequests.activity(pullRequest));
     setDiffHead({ scopeKey, sha: detail?.headSha ?? null });
+    // Drops the server's held file revisions, which can still answer a changed file as viewed.
+    void runAtomCommand(
+      appAtomRegistry,
+      pullRequests.invalidate,
+      { environmentId: pullRequest.environmentId, input: { reference: pullRequest.input } },
+      { reportFailure: false },
+    ).finally(() => {
+      diff.refresh();
+      appAtomRegistry.refresh(pullRequests.activity(pullRequest));
+    });
   };
   const commentOnLine = (rowId: string) => {
     const row = data.rows.find((entry) => entry.id === rowId);

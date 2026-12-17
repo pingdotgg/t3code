@@ -27,11 +27,12 @@ export type PullRequestParams = DetailRoutes["PullRequest"];
 export function pullRequestTarget(params: PullRequestParams) {
   return {
     environmentId: params.environmentId,
+    // Key order matches normalizePullRequestQuery: query keys are the serialized input.
     input: {
       projectId: params.projectId,
+      ...(params.host ? { host: params.host } : {}),
       repository: params.repository,
       number: params.number,
-      ...(params.host ? { host: params.host } : {}),
     },
   };
 }
