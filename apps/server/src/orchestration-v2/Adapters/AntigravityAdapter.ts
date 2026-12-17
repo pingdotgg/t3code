@@ -256,6 +256,10 @@ export function makeAntigravityAcpAdapterFlavor(
           .withPermit(Effect.forEach(leaks.flush(rootSessionId), deliver, { discard: true }))
           .pipe(Effect.ignore);
       });
+      const adoptRoot = (started: { readonly sessionId: string }) =>
+        Effect.sync(() => {
+          rootSessionId = started.sessionId;
+        });
       const flavored = {
         ...runtime,
         handleReadTextFile: (handler) =>
@@ -397,7 +401,7 @@ export function makeAntigravityAcpAdapterFlavor(
             }
             return yield* runtime.start();
           },
-          Effect.tap((started) => Effect.sync(() => (rootSessionId = started.sessionId))),
+          Effect.tap(adoptRoot),
           Effect.tap(
             (started) =>
               options.onSessionStarted?.(started, input.cwd, {
@@ -415,6 +419,11 @@ export function makeAntigravityAcpAdapterFlavor(
             promptsInFlight += 1;
             return flavored.prompt(payload, promptOptions);
           }).pipe(Effect.ensuring(releaseLeaks)),
+        // Session rollback and resume adopt a new root session on the same runtime.
+        newSession: (...args) => flavored.newSession(...args).pipe(Effect.tap(adoptRoot)),
+        loadSession: (...args) => flavored.loadSession(...args).pipe(Effect.tap(adoptRoot)),
+        resumeSession: (...args) => flavored.resumeSession(...args).pipe(Effect.tap(adoptRoot)),
+        forkSession: (...args) => flavored.forkSession(...args).pipe(Effect.tap(adoptRoot)),
       } satisfies typeof runtime;
     },
     Effect.mapError((cause): EffectAcpErrors.AcpError =>

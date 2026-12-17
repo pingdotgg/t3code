@@ -1253,6 +1253,7 @@ describe("Antigravity leaked system messages", () => {
         out.push(
           ...leaks({
             sessionId: "session-1",
+            _meta: { isReplay: true },
             update: {
               sessionUpdate: "agent_message_chunk",
               messageId: "message-1",
@@ -1285,6 +1286,8 @@ describe("Antigravity leaked system messages", () => {
         },
       ]);
       expect(updates.at(-1)?.sessionUpdate).toBe("current_mode_update");
+      // Replayed history stays replayed, notices included.
+      expect(out.slice(0, -1).every((n) => n._meta?.isReplay === true)).toBe(true);
     },
   );
 

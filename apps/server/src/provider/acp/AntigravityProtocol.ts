@@ -1017,7 +1017,7 @@ export function makeAntigravityLeakedSystemMessages() {
     if (state.pending.length === 0) return [];
     return [
       state.inBlock
-        ? { sessionId, update: leakedSystemMessageNotice(state.pending) }
+        ? { ...state.chunk, update: leakedSystemMessageNotice(state.pending) }
         : withText(state.chunk, state.pending),
     ];
   };
@@ -1056,8 +1056,9 @@ export function makeAntigravityLeakedSystemMessages() {
           break;
         }
         const span = text.slice(0, close);
+        // The notice keeps the chunk's `_meta`, so replayed history stays replayed.
         out.push({
-          sessionId,
+          ...chunk,
           update: leakedSystemMessageNotice(
             span.length <= LEAKED_SYSTEM_MESSAGE_MAX_LENGTH
               ? span
