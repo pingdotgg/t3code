@@ -242,7 +242,7 @@ export function evaluatePullRequestWatch(
       remark.author?.login.toLowerCase() !== own
     );
   });
-  const actionable = fresh.filter((remark) => !isReviewAcknowledgement(remark));
+  const actionable = fresh.filter((remark) => !isReviewAcknowledgement(remark) && !isReviewStartNotice(remark.body));
   if (actionable.length > 0) changes.push({ kind: "remarks", remarks: actionable });
   const latest = Math.max(through, ...fresh.map((remark) => Date.parse(activeAt(remark))));
   const atLatest = fresh.filter((remark) => Date.parse(activeAt(remark)) === latest);
@@ -391,6 +391,14 @@ function withoutMarkup(body: string): string {
   }
   if (prose.length > 0) parts.push(withoutTags(prose.join("\n")));
   return parts.join("\n");
+}
+
+function isReviewStartNotice(body: string): boolean {
+  const text = withoutMarkup(body).replaceAll(/\s+/g, " ").trim();
+  // Match the whole notice so an edit that adds findings still wakes the agent.
+  return /^✅ Codex mit ChatGPT has started\. You can view progress (?:here|\[here\]\(https?:\/\/[^\s)]+\))\s*\.$/.test(
+    text,
+  );
 }
 
 function snippet(body: string): string {

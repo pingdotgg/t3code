@@ -732,6 +732,51 @@ describe("evaluatePullRequestWatch", () => {
   });
 
   it.each([
+    "✅ Codex mit ChatGPT has started. You can view progress [here](https://git.example/session/737).",
+    '✅ Codex mit ChatGPT has started. You can view progress <a href="https://git.example/session/737">here</a>.',
+  ])("consumes the review-start notice without waking: %s", (body) => {
+    const notice = remark("ai-codex-mit-chatgpt-sewobe", "2026-10-02T12:06:00Z", body);
+    const watching = watch({ wakes: PULL_REQUEST_WATCH_WAKE_LIMIT - 1 });
+    const report = evaluatePullRequestWatch(watching, detail(), [notice]);
+    assert.deepEqual(report.changes, []);
+    assert.equal(report.next.remarksThrough, notice.createdAt);
+    assert.deepEqual(report.next.remarkIds, [notice.id]);
+    assert.equal(report.next.wakes, watching.wakes);
+    assert.isFalse(report.exhausted);
+    assert.deepEqual(evaluatePullRequestWatch(report.next, detail(), [notice]).changes, []);
+
+    const finding = { ...notice, body: `${body}\n\nPlease guard the empty list.` };
+    assert.deepEqual(evaluatePullRequestWatch(watching, detail(), [finding]).changes, [
+      { kind: "remarks", remarks: [finding] },
+    ]);
+    const edited = { ...finding, editedAt: "2026-10-02T12:07:00Z" };
+    assert.deepEqual(evaluatePullRequestWatch(report.next, detail(), [edited]).changes, [
+      { kind: "remarks", remarks: [edited] },
+    ]);
+    assert.deepEqual(
+      evaluatePullRequestWatch(watching, detail({ checks: [check("test", "failure")] }), [notice])
+        .changes,
+      [{ kind: "checks-failed", failed: [check("test", "failure")] }],
+    );
+  });
+
+  it("cuts a long remark in the wake message without splitting an emoji", () => {
+    const body = `${"x".repeat(196)}🚀 and more`;
+    const report = evaluatePullRequestWatch(watch(), detail(), [
+      remark("reviewer", "2026-10-02T12:06:00Z", body),
+    ]);
+    const { text } = pullRequestWatchMessage({
+      number: 1,
+      url: "https://github.com/o/r/pull/1",
+      baseBranch: "main",
+      headSha: null,
+      report,
+    });
+    assert.isTrue(text.isWellFormed());
+    assert.include(text, `"${"x".repeat(196)}..."`);
+  });
+
+  it.each([
     [
       "a bot's leading badge",
       '<a href="https://app.coderabbit.ai/change-stack/o/r/pull/1?cs_source=review_comment"><picture><source media="(prefers-color-scheme: dark)" srcset="https://coderabbit.ai/badge-dark.svg"><img alt="Severity > `Minor`" src="https://coderabbit.ai/badge.svg"></picture></a>\r\n\r\n_⚠️ Potential issue_ | _🟠 Major_\r\n\r\n**Guard the empty list.**',
