@@ -1088,8 +1088,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     },
     m,
   );
-  const secretOwner = `${attachmentTargetKey}\u0000${activePendingProgress?.activeQuestion?.id ?? ""}`;
-  const [keys, setPendingKeys] = usePendingKeys(composerDraftTargetKey, secretOwner);
+  const [keys, setPendingKeys] = usePendingKeys(composerDraftTargetKey, attachmentTargetKey);
   const savedNames = keys.length
     ? pastedSecretReferenceFiles(activePendingProgress?.customAnswer ?? prompt).map(
         (ref) => ref.name,
@@ -3898,9 +3897,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   const offerToStorePastedSecret = (
     clipboard: PastedComposerClipboard,
+    data: DataTransfer,
     selection: { readonly start: number; readonly end: number } | null,
   ): boolean => {
-    const paste = detectPastedSecrets(clipboard.text);
+    // Restoring HTML links can wrap a key in Markdown and defeat whole-line detection.
+    const paste = detectPastedSecrets(readPastedPlainText(data));
     if (!paste) return false;
     const [first] = paste.secrets;
     if (
@@ -3964,7 +3965,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       if (original && original.id !== id) removeKey(original.id);
     }
   });
-  const currentSecretOwner = useStableCallback(() => secretOwner);
   const saveKeys = async () => {
     try {
       const saved = [];
@@ -3973,7 +3973,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           environmentId,
           input: { threadId: activeThreadId ?? routeThreadRef.threadId, value: key.value },
         });
-        if (!composerMountedRef.current || secretOwner !== currentSecretOwner()) return;
+        if (!composerMountedRef.current || attachmentTargetKey !== attachmentTargetKeyRef.current)
+          return;
         if (result._tag !== "Success") {
           toastManager.add({ type: "error", title: gt`Could not secure all keys. Try again.` });
           break;
@@ -4090,7 +4091,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     const bypassAutoAttachment = consumePasteAsTextShortcut(pasteAsTextShortcutUntilRef);
     const routed = routeClipboardFiles(event.clipboardData, bypassAutoAttachment, readClipboard);
-    if (routed.handled || (!bypassAutoAttachment && offerToStorePastedSecret(routed.paste, readLiveComposerSelection()))) {
+    if (routed.handled || (!bypassAutoAttachment && offerToStorePastedSecret(routed.paste, event.clipboardData, readLiveComposerSelection()))) {
       event.preventDefault();
       event.stopPropagation();
       return;
@@ -4416,7 +4417,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         );
         if (routed.handled) return true;
         const paste = routed.paste;
-        if (!bypassAutoAttachment && offerToStorePastedSecretStable(paste, null)) return true;
+        if (!bypassAutoAttachment && offerToStorePastedSecretStable(paste, clipboardData, null)) return true;
         if (composerEditorRef.current?.pasteAtCodeBlockEnd(readPastedPlainText(clipboardData)))
           return true;
         if (paste.context?.records.length) {

@@ -6,6 +6,10 @@ const empty: Keys = [];
 // Pending values must survive composer remounts but never enter persisted drafts or undo history.
 const useKeys = create<ReadonlyMap<string, { draft: string; keys: Keys }>>(() => new Map());
 
+export function hasPendingKeys(owner: string) {
+  return useKeys.getState().has(owner);
+}
+
 export function usePendingKeys(draft: string, owner: string) {
   const keys = useKeys((state) => state.get(owner)?.keys ?? empty);
   const update = (change: (current: Keys) => Keys) => {
@@ -20,8 +24,11 @@ export function usePendingKeys(draft: string, owner: string) {
   return [keys, update] as const;
 }
 
-export function clearPendingKeysWhere(matches: (draft: string) => boolean) {
+export function clearPendingKeysWhere(matches: (draft: string, owner: string) => boolean) {
   const state = useKeys.getState();
   if (state.size)
-    useKeys.setState(new Map([...state].filter(([, entry]) => !matches(entry.draft))), true);
+    useKeys.setState(
+      new Map([...state].filter(([owner, entry]) => !matches(entry.draft, owner))),
+      true,
+    );
 }

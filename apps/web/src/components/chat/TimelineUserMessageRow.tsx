@@ -80,7 +80,7 @@ import {
   collectComposerContextReferences,
   formatComposerContextHref,
   formatComposerContextReference,
-  isInsideMarkdownCode,
+  markdownCodeRanges,
   toComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
 import {
@@ -1553,10 +1553,11 @@ const UserMessageBody = memo(function UserMessageBody(props: {
   }
   // Only the display copy uses context links. The actual prompt keeps its full file references.
   const secrets = pastedSecretReferenceFiles(props.text);
+  const code = secrets.length ? markdownCodeRanges(props.text) : [];
   let text = props.text;
   for (let index = secrets.length - 1; index >= 0; index--) {
     const { name, start, end } = secrets[index]!;
-    if (isInsideMarkdownCode(props.text, start)) continue;
+    if (code.some((range) => range.start < start && start < range.end)) continue;
     const href = formatComposerContextHref("secret", toComposerContextId(String(index)));
     text = text.slice(0, start) + `[${name}](${href})` + text.slice(end);
   }
