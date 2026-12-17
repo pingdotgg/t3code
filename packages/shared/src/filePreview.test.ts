@@ -299,6 +299,8 @@ describe("attachment preview classification", () => {
     ["Android.bp", "application/octet-stream", "text"],
     ["rules.MAK", "", "text"],
     ["config.jsonnet", "", "text"],
+    ["sequence.puml", "", "text"],
+    ["classes.plantuml", "application/octet-stream", "text"],
     ["top.sv", "application/octet-stream", "text"],
     ["boot.asm", "", "text"],
     ["solver.f90", "application/octet-stream", "text"],

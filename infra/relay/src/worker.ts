@@ -510,12 +510,21 @@ export const layer = Api.make(
         ManagedEndpointReleaseQueue.processBatch(stream).pipe(Effect.provide(layerRuntime)),
     );
 
+    // Tunnel cleanup lists a little every minute: deletions follow the 5 minute grace closely and
+    // each sweep stays short.
+    yield* Cloudflare.Workers.cron("* * * * *", () =>
+      RelayRuntime.runRelayCronTunnelReaper.pipe(
+        Effect.withSpan("relay.cron.tunnel_reaper"),
+        Observability.withSchemaErrorSpanAttributes,
+        Effect.provide(layerRuntime),
+      ),
+    );
+
     yield* Cloudflare.Workers.cron("*/5 * * * *", () =>
       Effect.all(
         [
           RelayRuntime.runRelayCronPrune,
           RelayRuntime.runRelayCronAccountDeletions,
-          RelayRuntime.runRelayCronTunnelReaper,
           Effect.gen(function* () {
             const planetscale =
               Option.isSome(planetscaleMetricsTokenId) && Option.isSome(planetscaleMetricsToken)
