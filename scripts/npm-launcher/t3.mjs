@@ -129,15 +129,20 @@ async function install(dir, key) {
   }
 }
 
+const executable = (dir) => path.join(dir, process.platform === "win32" ? "t3.exe" : "t3");
+
 const isComplete = (dir) => {
   try {
-    return fs.readFileSync(path.join(dir, ".install-complete"), "utf8").trim() === version;
+    return (
+      fs.readFileSync(path.join(dir, ".install-complete"), "utf8").trim() === version &&
+      fs.statSync(executable(dir)).isFile()
+    );
   } catch {
     return false;
   }
 };
 
-/** Preserve concurrently published complete installs; replace only incomplete folders without the completion marker. */
+/** Preserve concurrently published complete installs; replace only incomplete folders. */
 function publish(staging, dir) {
   try {
     fs.renameSync(staging, dir);
@@ -187,15 +192,11 @@ async function main() {
 
   // Service IPC and signals must reach the child; terminal Ctrl-C already does, so do not forward SIGINT twice.
   const ipc = process.send !== undefined;
-  const child = spawn(
-    path.join(dir, process.platform === "win32" ? "t3.exe" : "t3"),
-    process.argv.slice(2),
-    {
-      stdio: ipc ? ["inherit", "inherit", "inherit", "ipc"] : "inherit",
-      // The executable lives in the T3 home, so this is how it knows npm launched it.
-      env: { ...process.env, T3CODE_NPM_LAUNCHER_PATH: import.meta.filename },
-    },
-  );
+  const child = spawn(executable(dir), process.argv.slice(2), {
+    stdio: ipc ? ["inherit", "inherit", "inherit", "ipc"] : "inherit",
+    // The executable lives in the T3 home, so this is how it knows npm launched it.
+    env: { ...process.env, T3CODE_NPM_LAUNCHER_PATH: import.meta.filename },
+  });
   if (ipc) {
     process.on("message", (message) => child.connected && child.send(message));
     child.on("message", (message) => process.connected && process.send(message));
