@@ -400,39 +400,31 @@ export const layer: Layer.Layer<
     const workspaceLocks = yield* KeyedLock.make<string>();
     // Ephemeral handoff for equal initial baselines already queued on the workspace lock.
     interface QueuedInitialBaseline {
-      readonly cwd: string;
       sourceRef: CheckpointRef | null;
-      epoch: number;
+      sourceRestoreGeneration: number;
       waiters: number;
       copyRefused: boolean;
     }
     const queuedInitialBaselines = new Map<string, QueuedInitialBaseline>();
-    const activeInitialBaselines = new Set<QueuedInitialBaseline>();
-    // Any other locked operation may change the folder, and one on a parent folder (a rewind
-    // recursing into nested repositories) holds a different key, so it can overlap a capture.
-    const lockedCwds: Array<string> = [];
-    const invalidateInitialBaselines = (cwd: string) =>
-      Effect.sync(() => {
-        for (const cohort of activeInitialBaselines) {
-          if (!isWithinRoot(path, cohort.cwd, cwd)) continue;
-          cohort.sourceRef = null;
-          cohort.epoch += 1;
-        }
-      });
-    const withWorkspaceLock = <A, E, R>(cwd: string, effect: Effect.Effect<A, E, R>) =>
-      workspaceLocks.withLock(
-        cwd,
-        Effect.acquireUseRelease(
-          invalidateInitialBaselines(cwd).pipe(
-            Effect.andThen(Effect.sync(() => lockedCwds.push(cwd))),
-          ),
-          () => effect,
-          () =>
-            Effect.sync(() => lockedCwds.splice(lockedCwds.indexOf(cwd), 1)).pipe(
-              Effect.andThen(invalidateInitialBaselines(cwd)),
-            ),
-        ),
+    // A rewind can reach any folder (a parent, a child, a symlinked spelling) under another lock
+    // key, so no snapshot is handed on across one, wherever it ran.
+    let restoreGeneration = 0;
+    let restoresInFlight = 0;
+    const trackRestore = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      Effect.acquireUseRelease(
+        Effect.sync(() => {
+          restoresInFlight += 1;
+          restoreGeneration += 1;
+        }),
+        () => effect,
+        () =>
+          Effect.sync(() => {
+            restoresInFlight -= 1;
+            restoreGeneration += 1;
+          }),
       );
+    const withWorkspaceLock = <A, E, R>(cwd: string, effect: Effect.Effect<A, E, R>) =>
+      workspaceLocks.withLock(cwd, effect);
     const initialBaselineKey = (cwd: string, excludePaths: ReadonlyArray<string> | undefined) =>
       JSON.stringify([
         cwd,
@@ -600,14 +592,12 @@ export const layer: Layer.Layer<
           let cohort = queuedInitialBaselines.get(cohortKey);
           if (cohort === undefined) {
             cohort = {
-              cwd: input.scope.cwd,
               sourceRef: null,
-              epoch: 0,
+              sourceRestoreGeneration: 0,
               waiters: 0,
               copyRefused: false,
             };
             queuedInitialBaselines.set(cohortKey, cohort);
-            activeInitialBaselines.add(cohort);
           }
           cohort.waiters += 1;
           return cohort;
@@ -636,7 +626,11 @@ export const layer: Layer.Layer<
               return;
             }
             const sharedSourceRef =
-              cohort !== undefined && !cohort.copyRefused && cohort.sourceRef !== null
+              cohort !== undefined &&
+              !cohort.copyRefused &&
+              cohort.sourceRef !== null &&
+              cohort.sourceRestoreGeneration === restoreGeneration &&
+              restoresInFlight === 0
                 ? cohort.sourceRef
                 : undefined;
             const fromCheckpointRef =
@@ -673,7 +667,7 @@ export const layer: Layer.Layer<
 
             if (yield* skipBaselineAfterRepeatedTimeouts(input)) return;
 
-            const epochBeforeCapture = cohort?.epoch;
+            const generationBeforeCapture = restoreGeneration;
             let unsupported = false;
             yield* captureWorkspaceCheckpoint(
               {
@@ -694,15 +688,14 @@ export const layer: Layer.Layer<
               !unsupported &&
               cohort !== undefined &&
               !cohort.copyRefused &&
-              cohort.epoch === epochBeforeCapture &&
-              !lockedCwds.some((cwd) => isWithinRoot(path, cohort.cwd, cwd))
+              restoreGeneration === generationBeforeCapture &&
+              restoresInFlight === 0
             ) {
               cohort.sourceRef = checkpointRef;
+              cohort.sourceRestoreGeneration = generationBeforeCapture;
             }
           });
-          return shareable
-            ? workspaceLocks.withLock(input.scope.cwd, body)
-            : withWorkspaceLock(input.scope.cwd, body);
+          return withWorkspaceLock(input.scope.cwd, body);
         },
         (cohort) =>
           Effect.sync(() => {
@@ -712,7 +705,6 @@ export const layer: Layer.Layer<
             if (queuedInitialBaselines.get(cohortKey) === cohort) {
               queuedInitialBaselines.delete(cohortKey);
             }
-            activeInitialBaselines.delete(cohort);
           }),
       ).pipe(
         Effect.mapError(
@@ -1176,6 +1168,7 @@ export const layer: Layer.Layer<
           ),
         );
       },
+      trackRestore,
     );
 
     const repositoryScopesIfReadable: CheckpointServiceV2Shape["repositoryScopesIfReadable"] =

@@ -534,7 +534,7 @@ it.effect("shares a queued initial baseline only while nothing could have change
     >([]);
     const copies = yield* Ref.make<ReadonlyArray<string>>([]);
     const version = yield* Ref.make("v1");
-    const parentGate = yield* Ref.make<{
+    const restoreGate = yield* Ref.make<{
       readonly entered: Deferred.Deferred<void>;
       readonly release: Deferred.Deferred<void>;
     } | null>(null);
@@ -562,8 +562,10 @@ it.effect("shares a queued initial baseline only while nothing could have change
             resolveCleanHead: () => Effect.succeed("a".repeat(40)),
             hasCheckpointRef: ({ checkpointRef }) =>
               Ref.get(refs).pipe(Effect.map((current) => current.has(checkpointRef))),
-            captureCheckpoint: ({ checkpointRef, excludePaths }) =>
+            captureCheckpoint: ({ cwd: captureCwd, checkpointRef, excludePaths }) =>
               Effect.gen(function* () {
+                // The rewind's own pre-rewind snapshot of the other folder.
+                if (captureCwd !== cwd) return null;
                 const started = yield* Ref.get(captureStarted);
                 const release = yield* Ref.get(releaseCapture);
                 const snapshotVersion = yield* Ref.get(version);
@@ -581,12 +583,14 @@ it.effect("shares a queued initial baseline only while nothing could have change
                 );
                 return null;
               }),
-            deleteCheckpointRefs: () =>
+            restoreCheckpoint: () =>
               Effect.gen(function* () {
-                const gate = yield* Ref.get(parentGate);
-                if (gate === null) return;
-                yield* Deferred.succeed(gate.entered, undefined);
-                yield* Deferred.await(gate.release);
+                const gate = yield* Ref.get(restoreGate);
+                if (gate !== null) {
+                  yield* Deferred.succeed(gate.entered, undefined);
+                  yield* Deferred.await(gate.release);
+                }
+                return true;
               }),
             copyCheckpointRef: ({ fromCheckpointRef, toCheckpointRef }) =>
               Effect.gen(function* () {
@@ -676,13 +680,13 @@ it.effect("shares a queued initial baseline only while nothing could have change
       assert.lengthOf(yield* Ref.get(captures), 4);
       assert.deepEqual(yield* Ref.get(copies), [sharedBRef]);
 
-      // 2. A parent-folder operation (a rewind recursing into this repository) holds another
-      //    lock key; overlapping the leader's capture keeps its snapshot from being handed on.
+      // 2. A rewind elsewhere (here a nested folder, so under another lock key) overlapping the
+      //    leader's capture keeps its snapshot from being handed on.
       yield* resetGates;
       yield* Ref.set(copies, []);
-      const parentEntered = yield* Deferred.make<void>();
-      const releaseParent = yield* Deferred.make<void>();
-      yield* Ref.set(parentGate, { entered: parentEntered, release: releaseParent });
+      const restoreEntered = yield* Deferred.make<void>();
+      const releaseRestore = yield* Deferred.make<void>();
+      yield* Ref.set(restoreGate, { entered: restoreEntered, release: releaseRestore });
       const blocker = scopeFor("parent-blocker", cwd);
       const blockerFiber = yield* checkpoints
         .captureBaseline({ scope: blocker, ordinalWithinScope: 0 })
@@ -703,23 +707,38 @@ it.effect("shares a queued initial baseline only while nothing could have change
       yield* Fiber.join(blockerFiber);
 
       yield* Deferred.await(yield* Ref.get(captureStarted));
-      const parentFiber = yield* checkpoints
-        .deleteStaleRefs({ scope: scopeFor("parent", "/repo"), checkpoints: [] })
+      const child = scopeFor("child", `${cwd}/sub`);
+      const childRef = yield* refOf(child);
+      yield* Ref.update(refs, (current) => new Map([...current, [childRef, "child"]]));
+      const restoreFiber = yield* checkpoints
+        .restore({
+          targets: [
+            {
+              scope: child,
+              checkpoint: {
+                ordinalWithinScope: 0,
+                ref: childRef,
+                status: "ready",
+              },
+            },
+          ],
+          scopes: [child],
+        })
         .pipe(Effect.forkChild({ startImmediately: true }));
-      yield* Deferred.await(parentEntered);
+      yield* Deferred.await(restoreEntered);
       yield* Ref.set(version, "v3");
       const releaseFirst = yield* Ref.get(releaseCapture);
       yield* resetGates;
       yield* Deferred.succeed(releaseFirst, undefined);
       yield* Fiber.join(firstFiber);
-      // The parent operation is still running while the second waiter takes the lock.
+      // The rewind is still running while the second waiter takes the lock.
       yield* Effect.gen(function* () {
         yield* Deferred.await(yield* Ref.get(captureStarted));
         yield* Deferred.succeed(yield* Ref.get(releaseCapture), undefined);
       }).pipe(Effect.forkChild({ startImmediately: true }));
       yield* Fiber.join(secondFiber);
-      yield* Deferred.succeed(releaseParent, undefined);
-      yield* Fiber.join(parentFiber);
+      yield* Deferred.succeed(releaseRestore, undefined);
+      yield* Fiber.join(restoreFiber);
       assert.deepEqual(yield* Ref.get(copies), []);
       assert.strictEqual((yield* Ref.get(refs)).get(yield* refOf(second)), "v3");
     }).pipe(Effect.provide(layerTest));
