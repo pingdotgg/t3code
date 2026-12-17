@@ -347,6 +347,41 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ['fr.po:8: keyword "msgi" unknown', "fr.po:8"],
+    ["messages.pot:8: duplicate message definition...", "messages.pot:8"],
+  ])("opens the gettext catalog in %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
+  it("leaves a gettext catalog name without a line message unlinked", () => {
+    expect(extractTerminalLinks("see fr.po:8 for details")).toEqual([]);
+  });
+
+  it.each([
+    [
+      'README.md:3 error MD022/blanks-around-headings Headings should be surrounded by blank lines [Expected: 1; Actual: 0; Above] [Context: "## H"]',
+      "README.md:3",
+    ],
+    [
+      'guide.markdown:1 MD041/first-line-heading/first-line-h1 First line in a file should be a top-level heading [Context: "Text"]',
+      "guide.markdown:1",
+    ],
+  ])("opens the Markdown file in markdownlint's %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)[0]).toEqual({
+      kind: "path",
+      text,
+      start: 0,
+      end: text.length,
+    });
+  });
+
+  it("leaves a Markdown file name without a markdownlint rule unlinked", () => {
+    expect(extractTerminalLinks("see README.md:3 error in the docs")).toEqual([]);
+  });
+
+  it.each([
     ["lua: main.lua:12: attempt to call a nil value (global 'foo')", "main.lua:12"],
     ["\tmain.lua:12: in main chunk", "main.lua:12"],
   ])("opens the Lua file in %j at its line", (line, text) => {
@@ -563,6 +598,7 @@ describe("extractTerminalLinks", () => {
     ["    at main (", "file:///tmp/esm/boom.mjs#v1:2:9", ")", "file:///tmp/esm/boom.mjs#L2C9"],
     ["**", "file:///tmp/esm/boom.mjs:2:9", "**", "file:///tmp/esm/boom.mjs#L2C9"],
     ["render@", "file:///tmp/esm/boom.mjs:2:9", "", "file:///tmp/esm/boom.mjs#L2C9"],
+    ["+", "file:///tmp/esm/boom.mjs:2:9", "", "file:///tmp/esm/boom.mjs#L2C9"],
     [
       "    at main (",
       "file:///c%3A/my%20app/boom.mjs:10:15",
