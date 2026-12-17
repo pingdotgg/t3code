@@ -31,10 +31,12 @@ export function LocalPassword({
   item,
   invoke,
   onSend,
+  onInterrupted,
 }: {
   readonly environmentId: EnvironmentId;
   readonly item: SecretRequestItem;
   readonly invoke: Invoke;
+  readonly onInterrupted: () => void;
   readonly onSend: (password: string, generation: number) => void;
 }) {
   const registry = useContext(RegistryContext);
@@ -56,6 +58,7 @@ export function LocalPassword({
       key={JSON.stringify([current.generation, destination.key])}
       destination={destination}
       invoke={invoke}
+      onInterrupted={onInterrupted}
       onSend={(password) => {
         const live = registry.get(connectionAtom);
         if (
@@ -63,8 +66,10 @@ export function LocalPassword({
           live?.generation !== current.generation ||
           localPasswordDestination(item, live.connection, live.session, registry.get(shellAtom))
             ?.key !== destination.key
-        )
+        ) {
+          onInterrupted();
           return;
+        }
         onSend(password, live.generation);
       }}
     />
@@ -75,9 +80,11 @@ export function LoginChoice({
   destination,
   invoke,
   onSend,
+  onInterrupted,
 }: {
   readonly destination: LocalPasswordDestination;
   readonly invoke: Invoke;
+  readonly onInterrupted: () => void;
   readonly onSend: (password: string) => void;
 }) {
   const gt = useGT();
@@ -89,6 +96,7 @@ export function LoginChoice({
   const [error, setError] = useState<string | null>(null);
   const mounted = useRef(false);
   const pending = useRef(false);
+  const interrupted = useRef<(() => void) | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Read only the local label and invalidate outstanding native callbacks on card removal.
   useLayoutEffect(() => {
     mounted.current = true;
@@ -104,18 +112,22 @@ export function LoginChoice({
     return () => {
       mounted.current = false;
       ignore = true;
+      interrupted.current?.();
+      interrupted.current = null;
     };
   }, [environmentId, host, route, projectId, invoke]);
   const unavailable = gt`Couldn’t use this login. Check 1Password and Touch ID on this Mac.`;
   async function run(action: DesktopPasswordAction["action"]) {
     if (pending.current || busy || !document.hasFocus()) return;
     pending.current = true;
+    if (action.type === "send") interrupted.current = onInterrupted;
     setBusy(true);
     setError(null);
     const result = await invoke({ scope: { environmentId, projectId, host, route }, action }).catch(
       () => ({ type: "unavailable" }) as const,
     );
     pending.current = false;
+    interrupted.current = null;
     if (!mounted.current) return;
     setBusy(false);
     if (result.type === "filled" && action.type === "send" && document.hasFocus()) {

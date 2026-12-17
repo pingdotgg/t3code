@@ -1,13 +1,14 @@
 import type { DesktopPasswordResult } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import { LoginChoice } from "./LocalPassword";
 
 it("requires a click for each send and discards a result arriving after the card closes", async () => {
   const answers: string[] = [];
   const pending = Promise.withResolvers<DesktopPasswordResult>();
   let clicks = 0;
+  let interrupted = 0;
   const view = (
     <LoginChoice
       destination={
@@ -27,6 +28,7 @@ it("requires a click for each send and discards a result arriving after the card
         clicks++;
         return clicks === 1 ? { type: "filled", value: "demo-marker" } : pending.promise;
       }}
+      onInterrupted={() => interrupted++}
       onSend={(secret) => answers.push(secret)}
     />
   );
@@ -41,9 +43,14 @@ it("requires a click for each send and discards a result arriving after the card
   expect(screen.container.textContent).not.toContain("demo-marker");
   await button.click();
   await expect.element(button).toBeDisabled();
+  expect(interrupted).toBe(0);
   await screen.rerender(<div />);
-  pending.resolve({ type: "filled", value: "late-marker" });
-  await pending.promise;
+  expect(interrupted).toBe(1);
+  await act(async () => {
+    pending.resolve({ type: "filled", value: "late-marker" });
+    await pending.promise;
+  });
+  expect(interrupted).toBe(1);
   expect(answers).toEqual(["demo-marker"]);
 });
 

@@ -50,6 +50,26 @@ export function makeRequestChecks(
   let enabled = false;
   let current: { request: string; controller: AbortController } | undefined;
   const seen = new Set<string>();
+  const waiting = new Map<string, () => boolean>();
+  function drain() {
+    if (!enabled || current) return;
+    for (const [request, eligible] of waiting) {
+      waiting.delete(request);
+      if (!eligible()) continue;
+      if (seen.size >= 128) seen.delete(seen.values().next().value!);
+      seen.add(request);
+      const controller = new AbortController();
+      current = { request, controller };
+      void start(controller.signal)
+        .catch(() => {})
+        .finally(() => {
+          if (current?.controller !== controller) return;
+          current = undefined;
+          drain();
+        });
+      return;
+    }
+  }
   function stop() {
     const previous = current;
     current = undefined;
@@ -61,23 +81,18 @@ export function makeRequestChecks(
     },
     enable(value: boolean) {
       enabled = value;
-      if (!value) stop();
+      if (value) drain();
+      else stop();
     },
-    observe(request: string, pending: boolean) {
+    observe(request: string, pending: boolean, eligible: () => boolean = () => true) {
       if (!pending) {
+        waiting.delete(request);
         if (current?.request === request) stop();
-        return;
+      } else if (!seen.has(request)) {
+        if (waiting.size >= 128 && !waiting.has(request)) return;
+        waiting.set(request, eligible);
       }
-      if (!enabled || current || seen.has(request)) return;
-      if (seen.size >= 128) seen.delete(seen.values().next().value!);
-      seen.add(request);
-      const controller = new AbortController();
-      current = { request, controller };
-      void start(controller.signal)
-        .catch(() => {})
-        .finally(() => {
-          if (current?.controller === controller) current = undefined;
-        });
+      drain();
     },
   };
 }

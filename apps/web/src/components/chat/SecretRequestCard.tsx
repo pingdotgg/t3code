@@ -463,6 +463,7 @@ function PendingSecretRequestForm(props: {
             environmentId={props.environmentId}
             item={item}
             invoke={window.desktopBridge.localPassword}
+            onInterrupted={() => setError(secretRequestFailureMessage(undefined, messages))}
             onSend={(password, generation) =>
               void send({ type: "save", values: { "": password } }, generation)
             }

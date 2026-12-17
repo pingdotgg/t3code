@@ -81,3 +81,50 @@ it("cannot start another CLI command after cancellation", async () => {
   expect(result).toBe("incomplete");
   expect(calls).toEqual(["--verify", "signin"]);
 });
+
+it("rechecks eligibility on opt-in and starts only a still-open request", () => {
+  const signals: AbortSignal[] = [];
+  const checks = makeRequestChecks(async (signal) => {
+    signals.push(signal);
+    return "connected";
+  });
+  let trusted = true;
+  checks.observe("closed", true);
+  checks.observe("closed", false);
+  checks.observe("stale", true, () => trusted);
+  checks.observe("open", true);
+  checks.observe("open", true);
+  expect(signals).toHaveLength(0);
+  trusted = false;
+  checks.enable(true);
+  expect(signals).toHaveLength(1);
+  checks.observe("open", false);
+  expect(signals[0]?.aborted).toBe(true);
+  expect(signals).toHaveLength(1);
+});
+
+it("serializes checks and drops queued requests that close before their turn", async () => {
+  const first = Promise.withResolvers<void>();
+  const calls: AbortSignal[] = [];
+  const checks = makeRequestChecks(async (signal) => {
+    calls.push(signal);
+    if (calls.length === 1) await first.promise;
+    else
+      await new Promise<void>((resolve) =>
+        signal.addEventListener("abort", () => resolve(), { once: true }),
+      );
+    return "connected";
+  });
+  checks.enable(true);
+  checks.observe("one", true);
+  checks.observe("two", true);
+  checks.observe("two", false);
+  checks.observe("three", true);
+  expect(calls).toHaveLength(1);
+  first.resolve();
+  await expect.poll(() => calls.length).toBe(2);
+  checks.observe("three", false);
+  expect(calls[1]?.aborted).toBe(true);
+  checks.enable(false);
+  expect(calls).toHaveLength(2);
+});

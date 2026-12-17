@@ -94,7 +94,7 @@ export const passwordCheck = makeIpcMethod({
   result: Schema.Void,
   handler: Effect.fn("desktop.ipc.passwordCheck")(function* (input, event) {
     const env = yield* DesktopEnvironment;
-    if (!env.isDevelopment || env.platform !== "darwin" || !event || !requestChecks.enabled) return;
+    if (!env.isDevelopment || env.platform !== "darwin" || !event) return;
     const main = yield* (yield* ElectronWindow).main;
     if (Option.isNone(main)) return;
     const window = main.value;
@@ -104,12 +104,15 @@ export const passwordCheck = makeIpcMethod({
       event.senderFrame !== window.webContents.mainFrame
     )
       return;
-    if (
-      input.pending &&
-      ((yield* DesktopCustomFrontend).current() !== undefined ||
-        !window.webContents.getURL().startsWith(getDesktopUrl(true)))
-    )
-      return;
-    requestChecks.observe(input.request, input.pending);
+    const frontend = yield* DesktopCustomFrontend;
+    const frame = event.senderFrame;
+    const eligible = () =>
+      !window.isDestroyed() &&
+      !window.webContents.isDestroyed() &&
+      frame === window.webContents.mainFrame &&
+      frontend.current() === undefined &&
+      window.webContents.getURL().startsWith(getDesktopUrl(true));
+    if (input.pending && !eligible()) return;
+    requestChecks.observe(input.request, input.pending, eligible);
   }),
 });
