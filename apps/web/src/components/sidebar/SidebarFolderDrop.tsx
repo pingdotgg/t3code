@@ -112,7 +112,7 @@ export function SidebarFolderDrop(props: { children: ReactNode }) {
         setActive(false);
         const { files, folders, unreadyImages } = splitTransferredFiles(event.dataTransfer);
         if (folders.length > 0) void addFolders(folders);
-        if (unreadyImages > 0) {
+        if (unreadyImages > 0 && claimedByRow) {
           toastManager.add(
             stackedThreadToast({
               type: "error",
@@ -120,7 +120,7 @@ export function SidebarFolderDrop(props: { children: ReactNode }) {
             }),
           );
         }
-        if (files.length > 0 && !claimedByRow) {
+        if ((files.length > 0 || unreadyImages > 0) && !claimedByRow) {
           toastManager.add(
             stackedThreadToast({
               type: "info",
