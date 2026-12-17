@@ -110,9 +110,8 @@ export function useUpdateEverything(
     updateState: updateStates[index]!,
   }));
   // Servers follow the registry only when this app updates in the same run, so they never move
-  // ahead of it, or when this page is the primary server's bundle (see useServedServerRelease).
-  // Preview builds have no registry track. A managed fleet can install from an update mirror that
-  // trails the registry, so it keeps the version this app found.
+  // ahead of it. Preview builds have no registry track. A managed fleet can install from an update
+  // mirror that trails the registry, so it keeps the version this app found.
   const registry = useAtomValue(
     lookUpNewest &&
       localUpdateVersion !== null &&
@@ -121,16 +120,32 @@ export function useUpdateEverything(
       ? npmReleaseAtom(desktopUpdateChannelOf(APP_VERSION))
       : noRegistryLookupAtom,
   );
+  const targetVersion = resolveFleetTargetVersion(
+    localUpdateVersion ?? APP_VERSION,
+    AsyncResult.isSuccess(registry) ? (registry.value?.version ?? null) : null,
+  );
+  // Only the server that served this page takes its registry release; a managed remote may
+  // install from a mirror that does not have it.
   const servedRelease = useServedServerRelease();
-  const targetVersion =
-    servedRelease ??
-    resolveFleetTargetVersion(
-      localUpdateVersion ?? APP_VERSION,
-      AsyncResult.isSuccess(registry) ? (registry.value?.version ?? null) : null,
-    );
+  const primaryEnvironmentId = useAtomValue(primaryEnvironmentIdAtom);
+  const isServed = (machine: (typeof machines)[number]) =>
+    typeof servedRelease === "string" && machine.environmentId === primaryEnvironmentId;
+  const served = collectServerUpdateTargets(
+    machines.filter(isServed),
+    servedRelease ?? targetVersion,
+    resolve,
+  );
+  const rest = collectServerUpdateTargets(
+    machines.filter((machine) => !isServed(machine)),
+    targetVersion,
+    resolve,
+  );
   const { targets: servers, skipped } = channelSwitch
     ? collectChannelSwitchTargets(machines, channelSwitch, resolve)
-    : collectServerUpdateTargets(machines, targetVersion, resolve);
+    : {
+        targets: [...served.targets, ...rest.targets],
+        skipped: [...served.skipped, ...rest.skipped],
+      };
   // Track-only hosts save a setting and restart nothing, so they are neither listed nor counted.
   const moving = servers.filter((server) => server.trackOnly !== true);
   const restarts = collectRestartingMachines(machines, moving, localUpdateVersion !== null);
