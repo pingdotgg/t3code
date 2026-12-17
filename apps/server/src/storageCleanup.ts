@@ -2380,6 +2380,7 @@ const make = Effect.gen(function* () {
               operation: "StorageCleanup.cleanupGit",
               cwd: repository,
               worktreePath,
+              stateDir: config.stateDir,
               // Git requires force for submodules; recursive checks above cannot make removal atomic.
               force: submodules.force,
               allowUntracked: settings.worktreeKeepWhen === "tracked-changes",

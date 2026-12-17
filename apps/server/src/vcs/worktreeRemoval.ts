@@ -9,6 +9,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Stream from "effect/Stream";
 
 import type * as GitVcsDriver from "./GitVcsDriver.ts";
+import * as WorktreeCreationLock from "./worktreeCreationLock.ts";
 
 const INDEX_LIST_MAX_BYTES = 64 * 1024 * 1024;
 const STATUS_CHECK_MAX_BYTES = 64 * 1024;
@@ -105,6 +106,7 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   readonly operation: string;
   readonly cwd: string;
   readonly worktreePath: string;
+  readonly stateDir: string;
   readonly force: boolean;
   readonly allowUntracked?: boolean;
   readonly execute: GitVcsDriver.GitVcsDriver["Service"]["execute"];
@@ -246,15 +248,21 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
         : Effect.fail(refuse(`cannot inspect the lock of '${worktreePath}'`, error)),
     ),
   );
-  if (locked) {
-    const reason = (yield* fileSystem.readFileString(lockFile).pipe(Effect.option)).pipe(
-      Option.map((text) => text.trim()),
-      Option.getOrElse(() => ""),
-    );
+  const lockReason = locked
+    ? (yield* fileSystem.readFileString(lockFile).pipe(Effect.option)).pipe(
+        Option.map((text) => text.trim()),
+        Option.getOrElse(() => ""),
+      )
+    : undefined;
+  // A server that stopped while creating the worktree never released its creation lock.
+  if (
+    lockReason !== undefined &&
+    !(yield* WorktreeCreationLock.isAbandoned(input.stateDir, lockReason))
+  ) {
     return yield* refuse(
-      reason === ""
+      lockReason === ""
         ? "cannot remove a locked working tree;\nuse 'remove -f -f' to override or unlock first"
-        : `cannot remove a locked working tree, lock reason: ${reason}\nuse 'remove -f -f' to override or unlock first`,
+        : `cannot remove a locked working tree, lock reason: ${lockReason}\nuse 'remove -f -f' to override or unlock first`,
     );
   }
   if (!input.force) {
@@ -292,6 +300,16 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
       );
   }
 
+  if (lockReason !== undefined) {
+    yield* gitOutput(commonDir, [
+      `--git-dir=${commonDir}`,
+      "worktree",
+      "unlock",
+      "--",
+      worktreePath,
+    ]);
+    yield* WorktreeCreationLock.release(input.stateDir, lockReason);
+  }
   const failedToDelete = (cause: unknown) => refuse(`failed to delete '${worktreePath}'`, cause);
   const folderFailure = yield* removeFolder(worktreePath).pipe(
     Effect.mapError(failedToDelete),

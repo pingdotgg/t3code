@@ -28,6 +28,7 @@ import * as ServerConfig from "./config.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
+import * as WorktreeCreationLock from "./vcs/worktreeCreationLock.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
 import { approveLayoutCommands, layerTaskFoldersWithGit } from "./workspace/TaskFolders.testkit.ts";
 import * as GitManager from "./git/GitManager.ts";
@@ -1028,6 +1029,37 @@ it.live("removes a worktree whose t3-create lock outlived the creation that took
         outcome: "removed",
       });
       expect(yield* fs.exists(worktree)).toBe(false);
+    }),
+  ),
+);
+
+it.live("keeps a worktree whose creation lock is not an earlier run of this server's", () =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      const { service, fs, config, repo, worktree, command } = yield* cleanupFixture();
+      const markers = `${config.stateDir}/worktree-creations`;
+      yield* fs.makeDirectory(markers, { recursive: true });
+      const outcomeWith = Effect.fnUntraced(function* (runId: string, marker: boolean) {
+        const reason = `t3-create-${runId}-4598e130-3022-4e68-a0f7-2ac06f873e13`;
+        yield* command(repo, ["worktree", "lock", "--reason", reason, worktree]);
+        if (marker) yield* fs.writeFileString(`${markers}/${reason}`, "");
+        const report = yield* service.runNow;
+        if (yield* fs.exists(worktree)) yield* command(repo, ["worktree", "unlock", worktree]);
+        return report.entries.find((entry) => entry.path === worktree)?.outcome;
+      });
+      const earlierRun = "0b6a4a0e-6f0c-4f6e-9d0b-2f1c3a4b5c6d";
+
+      // A creation still running in this process.
+      expect(yield* outcomeWith(yield* WorktreeCreationLock.RunId, true)).toBe("failed");
+      // Another server's creation: same PID or not, nothing here says it has stopped.
+      expect(yield* outcomeWith(earlierRun, false)).toBe("failed");
+      expect(yield* fs.exists(worktree)).toBe(true);
+
+      expect(yield* outcomeWith(earlierRun, true)).toBe("removed");
+      expect(yield* fs.exists(worktree)).toBe(false);
+      expect(
+        (yield* fs.readDirectory(markers)).filter((name) => name.includes(earlierRun)),
+      ).toEqual([]);
     }),
   ),
 );

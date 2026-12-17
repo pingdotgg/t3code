@@ -46,6 +46,7 @@ import {
 } from "@t3tools/contracts";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as ServerConfig from "../config.ts";
+import * as WorktreeCreationLock from "./worktreeCreationLock.ts";
 import { isNonRepositoryGitStderr, makeGitVcsDriverCore } from "./GitVcsDriverCore.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
@@ -7763,6 +7764,43 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           newRefName: "feature/hook-locked",
         });
         assert.include(yield* git(cwd, ["worktree", "list", "--porcelain"]), "locked user-kept");
+      }),
+    );
+    // regression: #58025 a creation lock named no owner, so one left by a stopped server stayed
+    it.effect("marks a creation lock as this process's until the creation ends", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const markers = path.join(
+          (yield* ServerConfig.ServerConfig).stateDir,
+          "worktree-creations",
+        );
+        yield* writeTextFile(
+          cwd,
+          ".git/hooks/post-checkout",
+          `#!/bin/sh\ncat "$(git rev-parse --absolute-git-dir)/locked" > lock-reason\nls "${markers}" > markers\n`,
+        );
+        yield* fs.chmod(path.join(cwd, ".git/hooks/post-checkout"), 0o755);
+        const worktreePath = path.join(yield* makeTmpDir("git-worktrees-"), "owned");
+        const runId = "0b6a4a0e-6f0c-4f6e-9d0b-2f1c3a4b5c6d";
+
+        yield* driver
+          .createWorktree({
+            cwd,
+            path: worktreePath,
+            refName: initialBranch,
+            newRefName: "t3/owned",
+          })
+          .pipe(Effect.provideService(WorktreeCreationLock.RunId, runId));
+
+        const reason = (yield* fs.readFileString(path.join(worktreePath, "lock-reason"))).trim();
+        assert.match(reason, new RegExp(`^t3-create-${runId}-[0-9a-f-]{36}$`));
+        assert.equal(yield* fs.readFileString(path.join(worktreePath, "markers")), `${reason}\n`);
+        assert.deepEqual(yield* fs.readDirectory(markers), []);
+        assert.notInclude(yield* git(cwd, ["worktree", "list", "--porcelain"]), "locked");
       }),
     );
     // regression: #25367 a checkout that writes over 1 MB to stderr failed on the output cap
