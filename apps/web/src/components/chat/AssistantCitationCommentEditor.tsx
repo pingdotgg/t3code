@@ -1,14 +1,6 @@
 import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH, type AssistantCitation } from "@t3tools/contracts";
 import { T, useGT, Var } from "gt-react";
-import {
-  use,
-  useEffect,
-  useImperativeHandle,
-  useRef,
-  useState,
-  type Ref,
-  type KeyboardEvent,
-} from "react";
+import { use, useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { flushSync } from "react-dom";
 
 import { useFormattingLocale } from "~/i18n/I18nProvider";
@@ -181,19 +173,13 @@ export function AssistantCitationCommentEditor({
     setConfirmingDiscard(false);
     updateComment(value);
   };
-  const onFieldKeyDown = (event: KeyboardEvent) => {
-    if (
-      event.key !== "Enter" ||
-      event.shiftKey ||
-      event.nativeEvent.isComposing ||
-      event.keyCode === 229
-    )
-      return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (event.altKey) return;
+  // The editor calls this after its own IME, code-block and language-input Enter handling.
+  const onCommandKeyDown = (key: string, event: KeyboardEvent) => {
+    if (key !== "Enter" || event.shiftKey) return false;
+    if (event.altKey) return true;
     if (event.metaKey || event.ctrlKey) submitAndSend();
     else submit();
+    return true;
   };
 
   return (
@@ -218,7 +204,6 @@ export function AssistantCitationCommentEditor({
           onFocus={() => {
             if (confirmingDiscard) keepEditingRef.current?.focus();
           }}
-          onKeyDownCapture={onFieldKeyDown}
         >
           <Editor
             editorRef={inputRef}
@@ -239,6 +224,7 @@ export function AssistantCitationCommentEditor({
               if (changed) editComment(value);
             }}
             onPaste={() => {}}
+            onCommandKeyDown={onCommandKeyDown}
           />
         </div>
       </TextFieldDictationCover>

@@ -16,7 +16,6 @@ import {
   type VoiceInputPersistentDraft,
 } from "./useEnvironmentSpeechInput";
 
-/** Binds dictation to a plain textarea draft; the shortcut targets it only while it has focus. */
 type FieldSpeechOptions = {
   readonly environmentId: EnvironmentId;
   readonly projectId?: ProjectId | null | undefined;
@@ -26,6 +25,7 @@ type FieldSpeechOptions = {
   readonly disabled?: boolean | undefined;
 };
 
+/** Binds dictation to a plain textarea draft; the shortcut targets it only while it has focus. */
 export function useTextFieldSpeech(
   input: FieldSpeechOptions & {
     readonly text: string;
@@ -61,6 +61,7 @@ export function useTextFieldSpeech(
   });
 }
 
+/** Binds dictation to an editor-owned draft; the shortcut targets `targetRef` only while it has focus. */
 export function useDraftSpeech(
   input: FieldSpeechOptions &
     Pick<

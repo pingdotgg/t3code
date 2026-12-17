@@ -134,6 +134,7 @@ function mount(
   sourceAnchor: AssistantCitationSourceAnchor | undefined,
   onSave: () => boolean,
   chipCitation: AssistantCitation = citation,
+  richTextEnabled = false,
 ) {
   function Composer() {
     const [open, setOpen] = useState(true);
@@ -142,7 +143,7 @@ function mount(
         citation={chipCitation}
         commentEditor={{
           Editor: ComposerPromptEditorTiptap,
-          richTextEnabled: false,
+          richTextEnabled,
           open,
           sourceAnchor,
           onOpenChange: setOpen,
@@ -215,6 +216,15 @@ describe("citation comment Enter shortcuts", () => {
 
     await press({});
     expect(onSave).toHaveBeenCalledExactlyOnceWith("draft");
+  });
+
+  it("keeps Enter inside a rich-text code block instead of saving", async () => {
+    using source = setup();
+    const onSave = vi.fn(() => true);
+    await using _screen = await mount(source.sourceAnchor, onSave, citation, true);
+    await typeComment("```{Enter}a{Enter}b");
+    expect(onSave).not.toHaveBeenCalled();
+    expect(commentField()?.querySelector("pre")?.textContent).toBe("a\nb");
   });
 });
 
