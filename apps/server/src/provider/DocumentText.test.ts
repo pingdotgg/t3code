@@ -639,6 +639,8 @@ describe("DocumentText", () => {
               '<p>Slope: <math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mi>f</mi><mo>′</mo></msup><mo>(</mo><mi>x</mi><mo>+</mo><mn>1</mn><msup><mo>)</mo><mn>2</mn></msup></math>.</p>' +
               '<p>Length: <math xmlns="http://www.w3.org/1998/Math/MathML"><mn>2</mn><msqrt><mi>x</mi><mo>+</mo><mn>1</mn></msqrt></math>.</p>' +
               '<p>Side: <math xmlns="http://www.w3.org/1998/Math/MathML"><mroot><mn>125</mn><mn>3</mn></mroot></math>.</p>' +
+              '<p>Sequence: <math xmlns="http://www.w3.org/1998/Math/MathML"><msub><mi>a</mi><mrow><mi>i</mi><mo>+</mo><mn>1</mn></mrow></msub><mo>=</mo><msub><mi>a</mi><mi>i</mi></msub><mo>+</mo><mn>1</mn></math>.</p>' +
+              '<p>Terms: <math xmlns="http://www.w3.org/1998/Math/MathML"><msubsup><mi>x</mi><mi>i</mi><mn>2</mn></msubsup><mo>+</mo><msub><mi>x</mi><msup><mi>i</mi><mn>2</mn></msup></msub></math>.</p>' +
               "</body></html>",
             "OEBPS/a.xhtml":
               '<html><body><p>Last chapter</p><pre><code>payload = """A\n<span></span>\n\nB"""</code></pre><p>One\n\n\nTwo</p></body></html>',
@@ -657,6 +659,8 @@ describe("DocumentText", () => {
             "Slope: f′(x+1)^2.",
             "Length: 2 sqrt(x+1).",
             "Side: root[3](125).",
+            "Sequence: a_(i+1)=a_i+1.",
+            "Terms: x_i^2+x_(i^2).",
             "## Chapter 2",
             'Last chapter\npayload = """A\n\n\nB"""\nOne\n\nTwo',
           ],
@@ -721,17 +725,16 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v2.txt", "Use 12 cup per batch.");
             NodeFS.writeFileSync(path + "-v3.txt", "Capacity: 210 values.");
             NodeFS.writeFileSync(path + "-v4.txt", "Side: 1253.");
+            NodeFS.writeFileSync(path + "-v5.txt", "Sequence: ai+1=ai+1.");
           }
           const sidecar =
-            item.ext === "epub"
-              ? path + "-v5.txt"
-              : item.ext === "pptx"
-                ? path + "-v6.txt"
-                : item.ext === "odt"
-                  ? path + "-v4.txt"
-                  : item.ext === "docx"
-                    ? path + "-v7.txt"
-                    : extractedTextPath(path);
+            item.ext === "epub" || item.ext === "pptx"
+              ? path + "-v6.txt"
+              : item.ext === "odt"
+                ? path + "-v4.txt"
+                : item.ext === "docx"
+                  ? path + "-v7.txt"
+                  : extractedTextPath(path);
           expect(yield* documents.ensure(path)).toBe(sidecar);
           expect(NodeFS.readFileSync(sidecar, "utf8")).toBe(extracted);
         }
