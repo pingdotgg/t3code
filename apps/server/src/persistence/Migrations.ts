@@ -440,6 +440,7 @@ const migrationEntries = [
     () => import("./Migrations/149_HomeWidgetInlineWorkOutput.ts"),
   ],
   [150, "ActiveThreadGroupIndex", () => import("./Migrations/150_ActiveThreadGroupIndex.ts")],
+  [151, "WebhookTaskDueIndex", () => import("./Migrations/151_WebhookTaskDueIndex.ts")],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
