@@ -25,7 +25,7 @@ import {
   ScheduledTaskError,
 } from "@t3tools/contracts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import { CLOUD_MINT_PUBLIC_KEY, RELAY_ISSUER_SECRET } from "../cloud/config.ts";
+import { CLOUD_MINT_PUBLIC_KEY, RELAY_ISSUER_SECRET, RELAY_URL_SECRET } from "../cloud/config.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
@@ -51,6 +51,8 @@ const mintKeys = NodeCrypto.generateKeyPairSync("ed25519", {
 const linkedSecrets: ReadonlyMap<string, string> = new Map([
   [CLOUD_MINT_PUBLIC_KEY, mintKeys.publicKey],
   [RELAY_ISSUER_SECRET, relayIssuer],
+  // Nothing listens here, so mint key discovery fails.
+  [RELAY_URL_SECRET, "http://127.0.0.1:9"],
 ]);
 
 const relayProof = Effect.fn("relayProof")(function* (claims: {
@@ -59,11 +61,13 @@ const relayProof = Effect.fn("relayProof")(function* (claims: {
   readonly receivedAt: string;
   readonly hookId: string;
   readonly privateKey?: string;
+  readonly kid?: string;
 }) {
   const now = Math.floor((yield* Clock.currentTimeMillis) / 1_000);
   return yield* signRelayJwt({
     privateKey: claims.privateKey ?? mintKeys.privateKey,
     typ: RELAY_HOOK_DELIVERY_TYP,
+    kid: claims.kid,
     payload: {
       iss: relayIssuer,
       aud: `t3-env:${claims.environmentId}`,
@@ -259,6 +263,22 @@ describe("webhook route", () => {
         ]);
         expect(received[0]?.receivedAt).toBe(receivedAt);
         expect(received.slice(1).every((request) => request.receivedAt === undefined)).toBe(true);
+
+        // A proof from a key the host cannot look up yet is retried, not demoted to a direct call.
+        const rotatedProof = yield* relayProof({
+          environmentId,
+          deliveryId: "relay-1",
+          receivedAt,
+          hookId: "id",
+          privateKey: forged.privateKey,
+          kid: "successor-key",
+        });
+        const retried = yield* send("/api/hooks/id/tok", {
+          ...relayHeaders,
+          "x-t3-relay-delivery": rotatedProof,
+        });
+        expect(retried.status).toBe(503);
+        expect(received).toHaveLength(5);
       }),
     ),
   );

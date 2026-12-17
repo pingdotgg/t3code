@@ -1,9 +1,10 @@
 // Relay tokens are verified with the environment's current mint key set: the key pinned at link
 // time (generation 0), then the keys of the newest relay key manifest it has followed. Each
 // manifest is signed by a key of the set it replaces, and keys it omits are retired.
-import { RELAY_CLOUD_MINT_KEYS_PATH, RelayCloudMintKeysResponse } from "@t3tools/contracts/relay";
+import { RELAY_CLOUD_MINT_KEYS_PATH } from "@t3tools/contracts/relay";
 import {
   importRelayMintKey,
+  MAX_RELAY_MINT_KEYS,
   RelayMintKey,
   readRelayJwtKeyId,
   relayMintKeyFromPem,
@@ -30,31 +31,40 @@ import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { CLOUD_MINT_KEY_MANIFEST, CLOUD_MINT_PUBLIC_KEY, RELAY_URL_SECRET } from "./config.ts";
 
-// Unknown `kid`s are attacker-controlled on public routes, so discovery is rate limited. Failures
-// back off from FAILURE_BACKOFF_MS instead of waiting out the full interval.
-const REFRESH_INTERVAL_MS = 5 * 60 * 1_000;
+// Unknown `kid`s reach public routes, so discovery is rate limited. The interval after a success
+// also bounds how long a probe with a made-up `kid` can hold off discovery of a real successor.
+const REFRESH_INTERVAL_MS = 60 * 1_000;
 const FAILURE_BACKOFF_MS = 2_000;
-// Proactive refreshes pick up successors the relay publishes ahead of a signing cutover.
+// Proactive refreshes pick up successors and retirements published ahead of a signing cutover.
+// The first verified token after start counts, so hosts that restart daily still refresh.
 const PROACTIVE_REFRESH_MS = 24 * 60 * 60 * 1_000;
 // Below the relay's webhook (8 s) and mint (10 s) budgets, since a request may wait on discovery.
 const DISCOVERY_TIMEOUT = "3 seconds";
-const MAX_RESPONSE_BYTES = 64 * 1024;
-const MAX_MANIFESTS = 16;
+// Room for years of post-quantum manifests (~8-12 KB each); the relay trims with `after`.
+const MAX_RESPONSE_BYTES = 1024 * 1024;
+const MAX_MANIFESTS = 256;
 
 // The followed manifest, bound to the pinned key it descends from so a relink discards it.
 const StoredManifest = Schema.fromJsonString(
   Schema.Struct({
     root: Schema.String,
-    generation: Schema.Int,
-    keys: Schema.Array(RelayMintKey),
+    generation: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+    keys: Schema.Array(RelayMintKey).check(
+      Schema.isMinLength(1),
+      Schema.isMaxLength(MAX_RELAY_MINT_KEYS),
+    ),
   }),
 );
 const decodeStoredManifest = Schema.decodeUnknownOption(StoredManifest);
 const encodeStoredManifest = Schema.encodeEffect(StoredManifest);
 const encodeMintKey = Schema.encodeEffect(Schema.fromJsonString(RelayMintKey));
+// Entries in other formats are skipped rather than failing the whole list.
 const decodeKeysResponse = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(RelayCloudMintKeysResponse),
+  Schema.fromJsonString(Schema.Struct({ manifests: Schema.Array(Schema.Unknown) })),
 );
+
+const textDecoder = new TextDecoder();
+const textEncoder = new TextEncoder();
 
 interface KeySet {
   readonly root: string;
@@ -64,17 +74,33 @@ interface KeySet {
 
 interface RefreshState {
   readonly root: string | undefined;
+  readonly generation: number;
   readonly nextAttemptAt: number;
   readonly failures: number;
   readonly lastSuccessAt: number | undefined;
+  readonly inFlight: boolean;
 }
 
-const initialRefreshState = (root: string | undefined): RefreshState => ({
+const initialRefreshState = (root: string | undefined, generation: number): RefreshState => ({
   root,
+  generation,
   nextAttemptAt: 0,
   failures: 0,
   lastSuccessAt: undefined,
+  inFlight: false,
 });
+
+/** `Unavailable`: the token names a key this environment cannot check right now; retry later. */
+export type RelayProof<A> =
+  | { readonly _tag: "Verified"; readonly claims: A }
+  | { readonly _tag: "Rejected" }
+  | { readonly _tag: "Unavailable" };
+
+const rejected = { _tag: "Rejected" } as const;
+const unavailable = { _tag: "Unavailable" } as const;
+
+export const verifiedClaims = <A>(proof: RelayProof<A>): Option.Option<A> =>
+  proof._tag === "Verified" ? Option.some(proof.claims) : Option.none();
 
 class CloudMintKeyStateInvalidError extends Schema.TaggedError<CloudMintKeyStateInvalidError>()(
   "CloudMintKeyStateInvalidError",
@@ -86,8 +112,8 @@ export class CloudMintKeys extends Context.Service<
   CloudMintKeys,
   {
     /**
-     * Verifies a relay JWT with the linked environment's current mint keys. `None` means it did
-     * not verify; it fails only when no mint key is installed.
+     * Verifies a relay JWT with the linked environment's current mint keys. It fails only when no
+     * mint key is installed.
      */
     readonly verify: <A>(
       schema: Schema.ConstraintDecoder<A>,
@@ -98,12 +124,12 @@ export class CloudMintKeys extends Context.Service<
         readonly audience: string;
         readonly maxTokenAge?: Duration.Input;
       },
-    ) => Effect.Effect<Option.Option<A>, EnvironmentAuth.ServerAuthCloudMintPublicKeyMissingError>;
+    ) => Effect.Effect<RelayProof<A>, EnvironmentAuth.ServerAuthCloudMintPublicKeyMissingError>;
   }
 >()("t3/cloud/CloudMintKeys") {}
 
 const text = (bytes: Option.Option<Uint8Array>) =>
-  Option.map(bytes, (value) => new TextDecoder().decode(value));
+  Option.map(bytes, (value) => textDecoder.decode(value));
 
 const make = Effect.gen(function* () {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
@@ -111,8 +137,7 @@ const make = Effect.gen(function* () {
   const signature = yield* Signature.Signature;
   const digest = yield* Digest.Digest;
   const scope = yield* Effect.scope;
-  const startedAt = (yield* DateTime.now).epochMilliseconds;
-  const refreshState = yield* Ref.make(initialRefreshState(undefined));
+  const refreshState = yield* Ref.make(initialRefreshState(undefined, 0));
   const refreshLock = yield* Semaphore.make(1);
   // Parsed keys by their listing; a handful of entries, rebuilt only when the key set changes.
   const imported = new Map<string, Option.Option<Jwk.PublicKey>>();
@@ -135,12 +160,28 @@ const make = Effect.gen(function* () {
     | { readonly pinned: string; readonly stored: Option.Option<string>; readonly set: KeySet }
     | undefined;
 
+  const resolveKeys = Effect.fn("CloudMintKeys.resolveKeys")(function* (
+    pinnedPem: string,
+    storedText: Option.Option<string>,
+  ) {
+    if (Option.isSome(storedText)) {
+      const stored = decodeStoredManifest(storedText.value);
+      // Unreadable rotation state verifies nothing rather than reviving the pinned key.
+      if (Option.isNone(stored)) return yield* new CloudMintKeyStateInvalidError();
+      if (stored.value.root === pinnedPem) return stored.value satisfies KeySet;
+    }
+    const key = yield* describePinned(pinnedPem).pipe(Effect.option);
+    return { root: pinnedPem, generation: 0, keys: Option.toArray(key) } satisfies KeySet;
+  });
+
   const currentKeys = Effect.gen(function* () {
-    const pinned = yield* readSecret(CLOUD_MINT_PUBLIC_KEY);
+    const [pinned, storedText] = yield* Effect.all(
+      [readSecret(CLOUD_MINT_PUBLIC_KEY), readSecret(CLOUD_MINT_KEY_MANIFEST)],
+      { concurrency: 2 },
+    );
     if (Option.isNone(pinned)) {
       return yield* new EnvironmentAuth.ServerAuthCloudMintPublicKeyMissingError({});
     }
-    const storedText = yield* readSecret(CLOUD_MINT_KEY_MANIFEST);
     if (
       resolved !== undefined &&
       resolved.pinned === pinned.value &&
@@ -151,22 +192,6 @@ const make = Effect.gen(function* () {
     const set = yield* resolveKeys(pinned.value, storedText);
     resolved = { pinned: pinned.value, stored: storedText, set };
     return set;
-  });
-
-  const resolveKeys = Effect.fn("CloudMintKeys.resolveKeys")(function* (
-    pinnedPem: string,
-    storedText: Option.Option<string>,
-  ) {
-    if (Option.isSome(storedText)) {
-      const stored = decodeStoredManifest(storedText.value);
-      // Unreadable rotation state verifies nothing rather than reviving the pinned key.
-      if (Option.isNone(stored)) return yield* new CloudMintKeyStateInvalidError();
-      if (stored.value.root === pinnedPem && stored.value.generation >= 1) {
-        return stored.value satisfies KeySet;
-      }
-    }
-    const key = yield* describePinned(pinnedPem).pipe(Effect.option);
-    return { root: pinnedPem, generation: 0, keys: Option.toArray(key) } satisfies KeySet;
   });
 
   // Usable keys by `kid`; keys of algorithms this build does not implement are skipped.
@@ -192,16 +217,22 @@ const make = Effect.gen(function* () {
     return usable;
   });
 
-  const fetchManifests = Effect.fn("CloudMintKeys.fetchManifests")(function* (relayUrl: string) {
+  const fetchManifests = Effect.fn("CloudMintKeys.fetchManifests")(function* (
+    relayUrl: string,
+    after: number,
+  ) {
     const response = yield* HttpClientRequest.get(
       `${relayUrl.replace(/\/+$/u, "")}${RELAY_CLOUD_MINT_KEYS_PATH}`,
     ).pipe(
+      HttpClientRequest.setUrlParam("after", String(after)),
       httpClient.execute,
       Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
       Effect.flatMap(HttpClientResponse.filterStatusOk),
     );
     const declared = Number(response.headers["content-length"] ?? "0");
-    if (declared > MAX_RESPONSE_BYTES) return yield* Effect.fail("key list too large");
+    if (!Number.isFinite(declared) || declared > MAX_RESPONSE_BYTES) {
+      return yield* Effect.fail("key list too large");
+    }
     // Counted while streaming: a chunked body has no length to check up front.
     const chunks: Array<Uint8Array> = [];
     let received = 0;
@@ -219,9 +250,9 @@ const make = Effect.gen(function* () {
       body.set(chunk, offset);
       offset += chunk.byteLength;
     }
-    const decoded = yield* decodeKeysResponse(new TextDecoder().decode(body));
+    const decoded = yield* decodeKeysResponse(textDecoder.decode(body));
     if (decoded.manifests.length > MAX_MANIFESTS) return yield* Effect.fail("too many manifests");
-    return decoded.manifests;
+    return decoded.manifests.filter((entry): entry is string => typeof entry === "string");
   });
 
   const persist = Effect.fn("CloudMintKeys.persist")(function* (start: KeySet, reached: KeySet) {
@@ -231,7 +262,7 @@ const make = Effect.gen(function* () {
     if (current.root !== reached.root || current.generation >= reached.generation) return;
     yield* secrets.set(
       CLOUD_MINT_KEY_MANIFEST,
-      new TextEncoder().encode(yield* encodeStoredManifest(reached)),
+      textEncoder.encode(yield* encodeStoredManifest(reached)),
     );
   });
 
@@ -255,15 +286,18 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const now = (yield* DateTime.now).epochMilliseconds;
         const start = yield* currentKeys;
+        // A relink, even to the same key, starts discovery afresh.
         const state = yield* Ref.updateAndGet(refreshState, (current) =>
-          current.root === start.root ? current : initialRefreshState(start.root),
+          current.root === start.root && current.generation <= start.generation
+            ? { ...current, generation: start.generation }
+            : initialRefreshState(start.root, start.generation),
         );
         if (now < state.nextAttemptAt) return;
         const relayUrl = yield* readSecret(RELAY_URL_SECRET);
         if (Option.isNone(relayUrl)) return;
 
         const outcome = yield* Effect.gen(function* () {
-          const manifests = yield* fetchManifests(relayUrl.value);
+          const manifests = yield* fetchManifests(relayUrl.value, start.generation);
           let set: KeySet = start;
           for (const token of manifests) {
             const next = yield* verifyRelayKeyManifest({
@@ -289,7 +323,7 @@ const make = Effect.gen(function* () {
             : yield* persist(start, outcome.success).pipe(Effect.result);
         if (persisted._tag === "Failure") {
           yield* Effect.logWarning("Cloud mint key discovery failed", persisted.failure);
-          // Back off from when the attempt ended, not when it started, or a slow failure retries at once.
+          // Back off from when the attempt ended, or a slow failure would retry at once.
           const failedAt = (yield* DateTime.now).epochMilliseconds;
           yield* Ref.update(refreshState, (current) => ({
             ...current,
@@ -301,6 +335,7 @@ const make = Effect.gen(function* () {
         }
         yield* Ref.update(refreshState, (current) => ({
           ...current,
+          generation: outcome._tag === "Success" ? outcome.success.generation : current.generation,
           failures: 0,
           nextAttemptAt: now + REFRESH_INTERVAL_MS,
           lastSuccessAt: now,
@@ -308,10 +343,29 @@ const make = Effect.gen(function* () {
       }).pipe(Effect.ignore({ log: true })),
     );
 
+  const refreshInBackground = Effect.fn("CloudMintKeys.refreshInBackground")(function* (
+    issuer: string,
+  ) {
+    const now = (yield* DateTime.now).epochMilliseconds;
+    const start = yield* Ref.modify(refreshState, (current) =>
+      current.inFlight ||
+      (current.lastSuccessAt !== undefined && now - current.lastSuccessAt <= PROACTIVE_REFRESH_MS)
+        ? [false, current]
+        : [true, { ...current, inFlight: true }],
+    );
+    if (!start) return;
+    yield* Effect.forkIn(
+      refresh(issuer).pipe(
+        Effect.ensuring(Ref.update(refreshState, (current) => ({ ...current, inFlight: false }))),
+      ),
+      scope,
+    );
+  });
+
   const verify: CloudMintKeys["Service"]["verify"] = Effect.fn("CloudMintKeys.verify")(
     function* (schema, input) {
       const kid = yield* readRelayJwtKeyId(input.token).pipe(Effect.option);
-      if (Option.isNone(kid)) return Option.none();
+      if (Option.isNone(kid)) return rejected;
       const findKey = Effect.gen(function* () {
         const set = yield* currentKeys;
         const usable = yield* usableKeys(set);
@@ -323,31 +377,33 @@ const make = Effect.gen(function* () {
         }
         return Option.fromUndefinedOr(usable.get(kid.value));
       });
-      // An unreadable or undecodable key store verifies nothing.
+      // An unreadable or undecodable key store cannot check anything until it recovers.
       const lookup = findKey.pipe(
+        Effect.map((key) => ({ key, storeFailed: false })),
         Effect.catchIf(
           (error) =>
             ServerSecretStore.isSecretStoreError(error) || isCloudMintKeyStateInvalidError(error),
-          () => Effect.succeed(Option.none<Jwk.PublicKey>()),
+          () => Effect.succeed({ key: Option.none<Jwk.PublicKey>(), storeFailed: true }),
         ),
       );
-      let publicKey = yield* lookup;
-      if (Option.isNone(publicKey) && kid.value !== undefined) {
+      let found = yield* lookup;
+      if (Option.isNone(found.key) && !found.storeFailed && kid.value !== undefined) {
         yield* refresh(input.issuer);
-        publicKey = yield* lookup;
+        found = yield* lookup;
       }
-      const result = Option.isNone(publicKey)
-        ? Option.none()
-        : yield* verifyRelayJwt(schema, { ...input, publicKey: publicKey.value }).pipe(
-            Effect.provideService(Signature.Signature, signature),
-            Effect.option,
-          );
-      const { lastSuccessAt } = yield* Ref.get(refreshState);
-      const now = (yield* DateTime.now).epochMilliseconds;
-      if (Option.isSome(result) && now - (lastSuccessAt ?? startedAt) > PROACTIVE_REFRESH_MS) {
-        yield* Effect.forkIn(refresh(input.issuer), scope);
+      if (found.storeFailed) return unavailable;
+      if (Option.isNone(found.key)) {
+        // Unknown while discovery is failing means "cannot tell yet", not "forged".
+        const { failures } = yield* Ref.get(refreshState);
+        return kid.value !== undefined && failures > 0 ? unavailable : rejected;
       }
-      return result;
+      const claims = yield* verifyRelayJwt(schema, { ...input, publicKey: found.key.value }).pipe(
+        Effect.provideService(Signature.Signature, signature),
+        Effect.option,
+      );
+      if (Option.isNone(claims)) return rejected;
+      yield* refreshInBackground(input.issuer);
+      return { _tag: "Verified", claims: claims.value } as const;
     },
   );
 

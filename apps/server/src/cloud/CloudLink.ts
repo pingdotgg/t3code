@@ -1620,12 +1620,14 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       const linkedCloudUserId = yield* readInstalledCloudUserId;
       const now = yield* DateTime.now;
       const nowSeconds = Math.floor(now.epochMilliseconds / 1_000);
-      const proofOption = yield* mintKeys.verify(RelayCloudEnvironmentHealthProofPayload, {
-        token: request.proof,
-        typ: RELAY_HEALTH_REQUEST_TYP,
-        issuer: normalizeRelayIssuer(relayIssuer),
-        audience: `t3-env:${environmentId}`,
-      });
+      const proofOption = yield* mintKeys
+        .verify(RelayCloudEnvironmentHealthProofPayload, {
+          token: request.proof,
+          typ: RELAY_HEALTH_REQUEST_TYP,
+          issuer: normalizeRelayIssuer(relayIssuer),
+          audience: `t3-env:${environmentId}`,
+        })
+        .pipe(Effect.map(CloudMintKeys.verifiedClaims));
       if (
         Option.isNone(proofOption) ||
         proofOption.value.environmentId !== environmentId ||
@@ -1712,12 +1714,14 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       const linkedCloudUserId = yield* readInstalledCloudUserId;
       const now = yield* DateTime.now;
       const nowSeconds = Math.floor(now.epochMilliseconds / 1_000);
-      const proofOption = yield* mintKeys.verify(RelayCloudMintCredentialProofPayload, {
-        token: request.proof,
-        typ: RELAY_MINT_REQUEST_TYP,
-        issuer: normalizeRelayIssuer(relayIssuer),
-        audience: `t3-env:${environmentId}`,
-      });
+      const proofOption = yield* mintKeys
+        .verify(RelayCloudMintCredentialProofPayload, {
+          token: request.proof,
+          typ: RELAY_MINT_REQUEST_TYP,
+          issuer: normalizeRelayIssuer(relayIssuer),
+          audience: `t3-env:${environmentId}`,
+        })
+        .pipe(Effect.map(CloudMintKeys.verifiedClaims));
       if (
         Option.isNone(proofOption) ||
         proofOption.value.environmentId !== environmentId ||

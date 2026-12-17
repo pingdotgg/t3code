@@ -36,7 +36,7 @@ const keyPair = () => {
   return { ...pair, listed: relayMintKeyFromPem(pair.publicKey) };
 };
 
-// An ML-DSA key in RFC 9964's AKP form; this build carries it but cannot verify with it.
+// An ML-DSA key in the JOSE `AKP` key type; this build carries it but cannot verify with it.
 const postQuantumKey: RelayMintKey = {
   kid: "pq-key",
   alg: "ML-DSA-65",
@@ -111,7 +111,7 @@ const accepts = (privateKey: string, kid: string | undefined) =>
       issuer: ISSUER,
       audience: AUDIENCE,
     });
-    return Option.isSome(verified);
+    return verified._tag === "Verified";
   });
 
 const manifest = (
@@ -128,6 +128,10 @@ const manifest = (
     keys,
   });
 
+// Waits for the background refresh a verified token starts.
+const settle = (done: () => boolean) =>
+  Effect.promise(() => expect.poll(done, { timeout: 2_000, interval: 5 }).toBe(true));
+
 describe("CloudMintKeys", () => {
   it.effect("follows signed manifests and retires the keys they drop", () => {
     const host = makeHost();
@@ -137,29 +141,33 @@ describe("CloudMintKeys", () => {
       const keyA = yield* a.listed;
       const keyB = yield* b.listed;
       yield* host.pin(a.publicKey);
-      // Generation 1 adds B next to A; generation 2, signed by B, keeps B and a key this build
-      // cannot verify, and drops A.
-      host.relay.manifests = [
-        yield* manifest(a, keyA.kid, 1, [keyA, keyB]),
-        yield* manifest(b, keyB.kid, 2, [keyB, postQuantumKey]),
-      ];
-
       yield* Effect.gen(function* () {
+        // The pinned key verifies with and without its id; the first verified token checks once.
         expect(yield* accepts(a.privateKey, undefined)).toBe(true);
         expect(yield* accepts(a.privateKey, keyA.kid)).toBe(true);
-        expect(host.relay.fetches).toBe(0);
-
-        expect(yield* accepts(b.privateKey, keyB.kid)).toBe(true);
+        yield* settle(() => host.relay.fetches === 1);
         expect(host.relay.fetches).toBe(1);
+
+        // Generation 1 adds B next to A; generation 2, signed by B, keeps B and a key this build
+        // cannot verify, and drops A.
+        host.relay.manifests = [
+          yield* manifest(a, keyA.kid, 1, [keyA, keyB]),
+          yield* manifest(b, keyB.kid, 2, [keyB, postQuantumKey]),
+        ];
+        yield* TestClock.adjust("1 minute");
+        expect(yield* accepts(b.privateKey, keyB.kid)).toBe(true);
+        expect(host.relay.fetches).toBe(2);
         // A and the pinned key's id-less tokens are retired along with its authority.
         expect(yield* accepts(a.privateKey, keyA.kid)).toBe(false);
         expect(yield* accepts(a.privateKey, undefined)).toBe(false);
       }).pipe(Effect.provide(host.layer()));
 
-      // After a restart the followed generation still holds: B needs no refetch, A stays retired.
+      // After a restart the followed generation still holds: B verifies from storage and A stays
+      // retired. B's token starts the once-per-start check, which finds nothing new.
       yield* Effect.gen(function* () {
         expect(yield* accepts(b.privateKey, keyB.kid)).toBe(true);
-        expect(host.relay.fetches).toBe(1);
+        yield* settle(() => host.relay.fetches === 3);
+        expect(host.relay.fetches).toBe(3);
         expect(yield* accepts(a.privateKey, keyA.kid)).toBe(false);
 
         // An unreadable manifest fails closed instead of reviving the pinned key.
@@ -184,6 +192,36 @@ describe("CloudMintKeys", () => {
       }).pipe(Effect.provide(host.layer()));
     }).pipe(Effect.provide(crypto));
   });
+
+  it.effect(
+    "a restarted host picks up a published retirement from its first verified token",
+    () => {
+      const host = makeHost();
+      const a = keyPair();
+      const b = keyPair();
+      return Effect.gen(function* () {
+        const keyA = yield* a.listed;
+        const keyB = yield* b.listed;
+        yield* host.pin(a.publicKey);
+        host.relay.manifests = [yield* manifest(a, keyA.kid, 1, [keyA, keyB])];
+        yield* Effect.gen(function* () {
+          expect(yield* accepts(b.privateKey, keyB.kid)).toBe(true);
+        }).pipe(Effect.provide(host.layer()));
+
+        // The relay retires A while the host is down; it keeps using known keys after restarting.
+        host.relay.manifests = [...host.relay.manifests, yield* manifest(b, keyB.kid, 2, [keyB])];
+        const fetchesBefore = host.relay.fetches;
+        yield* Effect.gen(function* () {
+          const followed = host.stored.get(CLOUD_MINT_KEY_MANIFEST);
+          expect(yield* accepts(a.privateKey, keyA.kid)).toBe(true);
+          // That verification refreshes in the background, without waiting for an unknown kid.
+          yield* settle(() => host.stored.get(CLOUD_MINT_KEY_MANIFEST) !== followed);
+          expect(host.relay.fetches).toBe(fetchesBefore + 1);
+          expect(yield* accepts(a.privateKey, keyA.kid)).toBe(false);
+        }).pipe(Effect.provide(host.layer()));
+      }).pipe(Effect.provide(crypto));
+    },
+  );
 
   it.effect("ignores manifests no current key signed, and retries failed discovery", () => {
     const host = makeHost();

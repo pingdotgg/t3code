@@ -21,15 +21,25 @@ const MAX_PROOF_AGE = "25 hours";
 const text = (bytes: Option.Option<Uint8Array>) =>
   Option.map(bytes, (value) => new TextDecoder().decode(value));
 
+/**
+ * `Relay`: a delivery the relay signed. `Direct`: no valid relay proof, so the request is handled
+ * as a direct call. `Unavailable`: the proof names a key this environment cannot check yet, so the
+ * relay should deliver again rather than lose the delivery id and receive time.
+ */
+export type RelayDelivery =
+  | { readonly _tag: "Relay"; readonly deliveryId: string; readonly receivedAt: string }
+  | { readonly _tag: "Direct" }
+  | { readonly _tag: "Unavailable" };
+
+const direct = { _tag: "Direct" } as const;
+
 export class RelayDeliveryProof extends Context.Service<
   RelayDeliveryProof,
   {
     readonly verify: (input: {
       readonly headers: Readonly<Record<string, string>>;
       readonly hookId: string;
-    }) => Effect.Effect<
-      Option.Option<{ readonly deliveryId: string; readonly receivedAt: string }>
-    >;
+    }) => Effect.Effect<RelayDelivery>;
   }
 >()("t3/scheduledTasks/RelayDeliveryProof") {}
 
@@ -43,14 +53,14 @@ const make = Effect.gen(function* () {
       const deliveryId = input.headers["x-t3-relay-delivery-id"];
       const receivedAt = input.headers["x-t3-relay-received-at"];
       if (proof === undefined || deliveryId === undefined || receivedAt === undefined) {
-        return Option.none();
+        return direct;
       }
       const issuer = Option.orElse(text(yield* secrets.get(RELAY_ISSUER_SECRET)), () =>
         Option.none<string>(),
       );
       const relayUrl = text(yield* secrets.get(RELAY_URL_SECRET));
       const relayIssuer = Option.isSome(issuer) ? issuer : relayUrl;
-      if (Option.isNone(relayIssuer)) return Option.none();
+      if (Option.isNone(relayIssuer)) return direct;
       const environmentId = yield* environment.getEnvironmentId;
       const payload = yield* mintKeys.verify(RelayHookDeliveryProofPayload, {
         token: proof,
@@ -59,19 +69,20 @@ const make = Effect.gen(function* () {
         audience: `t3-env:${environmentId}`,
         maxTokenAge: MAX_PROOF_AGE,
       });
+      if (payload._tag === "Unavailable") return payload;
       // The proof must name exactly this delivery, so it cannot be lifted onto another one.
       if (
-        Option.isNone(payload) ||
-        payload.value.environmentId !== environmentId ||
-        payload.value.deliveryId !== deliveryId ||
-        payload.value.receivedAt !== receivedAt ||
-        payload.value.hookId !== input.hookId
+        payload._tag === "Rejected" ||
+        payload.claims.environmentId !== environmentId ||
+        payload.claims.deliveryId !== deliveryId ||
+        payload.claims.receivedAt !== receivedAt ||
+        payload.claims.hookId !== input.hookId
       ) {
-        return Option.none();
+        return direct;
       }
-      return Option.some({ deliveryId, receivedAt });
+      return { _tag: "Relay", deliveryId, receivedAt } as const;
     },
-    Effect.orElseSucceed(Option.none),
+    Effect.orElseSucceed((): RelayDelivery => direct),
   );
   return RelayDeliveryProof.of({ verify });
 });

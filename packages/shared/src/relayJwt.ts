@@ -8,6 +8,8 @@ import * as Jws from "effect/jose/Jws";
 import * as Jwt from "effect/jose/Jwt";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
+import * as Result from "effect/Result";
+import * as Base64Url from "effect/encoding/Base64Url";
 import * as Schema from "effect/Schema";
 
 export const RELAY_LINK_PROOF_TYP = "t3-env-link+jwt";
@@ -86,14 +88,24 @@ export const relayKeyId = (publicKey: string | Jwk.PublicKey) =>
     : Effect.succeed(publicKey)
   ).pipe(Effect.flatMap((key) => Jwk.thumbprint(key)));
 
-/** Reads the `kid` header without verifying the token. Never authorize on the result. */
+const decodeKeyIdHeader = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Struct({ kid: Schema.optional(Schema.String) })),
+);
+
+/**
+ * Reads the `kid` header without verifying the token. Never authorize on the result. Only the
+ * header segment is decoded, since the payload and signature are decoded again on verification.
+ */
 export const readRelayJwtKeyId = Effect.fn("relayJwt.readKeyId")(function* (
   token: string,
 ): Effect.fn.Return<string | undefined, RelayJwtError> {
-  const unverified = yield* Jwt.decodeUnverified(token).pipe(
-    Effect.mapError((cause) => new RelayJwtError({ operation: "decode", cause })),
-  );
-  return unverified.protectedHeader.kid;
+  const fail = (cause: unknown) => new RelayJwtError({ operation: "decode", cause });
+  const end = token.indexOf(".");
+  if (end < 1) return yield* fail("not a compact JWS");
+  const header = Base64Url.decodeString(token.slice(0, end));
+  if (Result.isFailure(header)) return yield* fail(header.failure);
+  const { kid } = yield* decodeKeyIdHeader(header.success).pipe(Effect.mapError(fail));
+  return kid;
 });
 
 export const signRelayJwt = Effect.fn("relayJwt.sign")(function* (input: {
@@ -168,7 +180,7 @@ export const RelayMintKey = Schema.Struct({
 });
 export type RelayMintKey = typeof RelayMintKey.Type;
 
-const MAX_RELAY_MINT_KEYS = 8;
+export const MAX_RELAY_MINT_KEYS = 8;
 
 const RelayKeyManifestClaims = Schema.Struct({
   iss: Schema.String,
@@ -191,19 +203,26 @@ export const relayMintKeyFromPem = Effect.fn("relayJwt.mintKeyFromPem")(function
 });
 
 /**
+ * Ed25519 keys may be listed under the polymorphic `EdDSA` or the fully specified `Ed25519`
+ * algorithm name; tokens are always signed with the `EdDSA` header `alg`.
+ */
+const ED25519_KEY_ALGORITHMS: ReadonlySet<string> = new Set(["EdDSA", "Ed25519"]);
+
+/**
  * Imports a listed key for verification. `None` means this verifier does not implement its
  * algorithm; a supported key whose `kid` is not its thumbprint fails.
  */
 export const importRelayMintKey = Effect.fn("relayJwt.importMintKey")(function* (
   key: RelayMintKey,
 ): Effect.fn.Return<Option.Option<Jwk.PublicKey>, RelayJwtError, Digest.Digest> {
-  if (key.alg !== "EdDSA") return Option.none();
+  if (!ED25519_KEY_ALGORITHMS.has(key.alg)) return Option.none();
   const fail = (cause: unknown) =>
     new RelayJwtError({ operation: "verify", typ: RELAY_KEY_MANIFEST_TYP, cause });
   const jwk = yield* decodePublicJwk(key.jwk).pipe(Effect.mapError(fail));
   const imported = yield* Jwk.importPublic(jwk, "EdDSA").pipe(Effect.mapError(fail));
   const kid = yield* Jwk.thumbprint(imported).pipe(Effect.mapError(fail));
   if (kid !== key.kid) return yield* fail("kid is not the key's thumbprint");
+  if (jwk.kid !== undefined && jwk.kid !== key.kid) return yield* fail("jwk kid disagrees");
   return Option.some(imported);
 });
 
@@ -259,5 +278,8 @@ export const verifyRelayKeyManifest = Effect.fn("relayJwt.verifyKeyManifest")(fu
     new TextDecoder().decode(verified.payload),
   ).pipe(Effect.mapError(fail));
   if (claims.iss !== normalizeRelayIssuer(input.issuer)) return yield* fail("issuer mismatch");
+  if (new Set(claims.keys.map((key) => key.kid)).size !== claims.keys.length) {
+    return yield* fail("duplicate kid");
+  }
   return { generation: claims.gen, keys: claims.keys };
 });

@@ -106,7 +106,8 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
   any key the relay's signed key manifests made current: an environment trusts
   the key it pinned at link time until a manifest signed by a current key
   replaces the set, and only the newest set it has followed. A stolen current
-  key can sign a manifest of its own, so recovery is relinking, not rotation.
+  key can sign manifests of its own; a retirement manifest served from the
+  relay origin limits it, and relinking removes it.
   It is a finding when a key the newest followed manifest omits still verifies,
   when a manifest not signed by a current key is followed, or when a relink
   leaves keys from the earlier link trusted.
