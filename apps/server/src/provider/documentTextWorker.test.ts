@@ -348,6 +348,9 @@ it("preserves MathML fractions in EPUB attachments", async () => {
           '<p>Use <math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mfrac><mn>1</mn><mn>2</mn></mfrac><annotation encoding="application/x-tex">\\frac{1}{2}</annotation></semantics></math> cup per batch.</p>' +
           '<p>Add <m:math xmlns:m="http://www.w3.org/1998/Math/MathML"><m:mn>2</m:mn><m:mfrac><m:mrow><m:mn>1</m:mn></m:mrow><m:mrow><m:mi>x</m:mi><m:mo>+</m:mo><m:mn>4</m:mn></m:mrow></m:mfrac><m:mtext>kg</m:mtext></m:math>.</p>' +
           '<p>Choose <math xmlns="http://www.w3.org/1998/Math/MathML"><mo>(</mo><mfrac linethickness="0"><mi>n</mi><mi>k</mi></mfrac><mo>)</mo></math> ways.</p>' +
+          '<p>Capacity: <math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mn>2</mn><mn>10</mn></msup></math> values.</p>' +
+          '<p>Scale: <math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mn>2</mn><mfrac><mn>1</mn><mn>2</mn></mfrac></msup><mi>x</mi></math>.</p>' +
+          '<p>Slope: <math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mi>f</mi><mo>′</mo></msup><mo>(</mo><mi>x</mi><mo>+</mo><mn>1</mn><msup><mo>)</mo><mn>2</mn></msup></math>.</p>' +
           "</body></html>",
       }),
     );
@@ -355,6 +358,9 @@ it("preserves MathML fractions in EPUB attachments", async () => {
     expect(extracted).toContain("Use 1/2 cup per batch.");
     expect(extracted).toContain("Add 2 1/(x+4) kg.");
     expect(extracted).toContain("Choose (n, k) ways.");
+    expect(extracted).toContain("Capacity: 2^10 values.");
+    expect(extracted).toContain("Scale: 2^(1/2) x.");
+    expect(extracted).toContain("Slope: f′(x+1)^2.");
     expect(extracted).not.toContain("\\frac{1}{2}");
   } finally {
     await NodeFSP.rm(folder, { recursive: true, force: true });
