@@ -4249,6 +4249,8 @@ describe("AcpAdapter", () => {
       const t1 = yield* acp.thread.startTurn("turn 1");
       const firstPrompt = yield* Queue.take(prompts);
       yield* reportForegroundWork!({ sessionId: SESSION_ID, state: "running" });
+      // The open turn's own prompt is foreground work; counting it blocks an in-turn worktree handoff.
+      assert.isFalse(yield* pendingWork);
       yield* reportForegroundWork!({ sessionId: SESSION_ID, state: "idle" });
       assert.equal((yield* t1.awaitTerminal()).status, "completed");
       assert.isTrue(yield* pendingWork);
