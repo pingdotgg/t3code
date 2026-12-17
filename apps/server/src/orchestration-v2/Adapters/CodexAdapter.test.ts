@@ -3078,6 +3078,56 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #58105 Codex resumes a thread on its stored model_provider, whatever the config says
+  it.effect("forks a thread onto the configured model provider instead of resuming it", () =>
+    Effect.gen(function* () {
+      let configuredProvider = "zero";
+      let storedThreadId = "";
+      const { thread, controller, nativeThreadId } = yield* openCodexHarness({
+        scenario: "codex-model-provider-switch",
+        client: {
+          onRequest: (method, params, _ctrl, fallback) => {
+            if (method === "config/read") {
+              return Effect.succeed({
+                config: { model_provider: configuredProvider },
+                origins: {},
+              });
+            }
+            if (method !== "thread/read") return fallback();
+            const threadId = (params as { readonly threadId: string }).threadId;
+            return fallback().pipe(
+              Effect.map((response) => ({
+                thread: {
+                  ...(response as { readonly thread: object }).thread,
+                  modelProvider: threadId === storedThreadId ? "zero" : "good",
+                },
+              })),
+            );
+          },
+        },
+      });
+      storedThreadId = nativeThreadId();
+      const sameProvider = yield* thread.resume();
+      assert.equal(sameProvider.nativeThreadRef?.nativeId, storedThreadId);
+      assert.isFalse(controller.requests().some((r) => r.method === "thread/fork"));
+
+      configuredProvider = "good";
+      const moved = yield* thread.resume();
+      const forks = controller.requests().filter((r) => r.method === "thread/fork");
+      assert.equal(forks.length, 1);
+      const fork = forks[0]?.params as {
+        readonly threadId: string;
+        readonly modelProvider: string;
+      };
+      assert.equal(fork.threadId, storedThreadId);
+      assert.equal(fork.modelProvider, "good");
+      const forkedThreadId = moved.nativeThreadRef?.nativeId;
+      assert.notEqual(forkedThreadId, storedThreadId);
+      const lastResume = controller.requests().findLast((r) => r.method === "thread/resume");
+      assert.deepInclude(lastResume?.params, { threadId: forkedThreadId });
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #15389 archived native Codex sessions resume via thread/unarchive
   it.effect.each([
     {
