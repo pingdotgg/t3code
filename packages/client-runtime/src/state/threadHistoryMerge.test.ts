@@ -90,6 +90,50 @@ describe("threadHistoryMerge", () => {
     ]);
   });
 
+  it("places out-of-order seams and reads each row's end ordinal once", () => {
+    const rows = [
+      { id: "a", endOrdinal: 5 },
+      { id: "b", endOrdinal: undefined },
+      { id: "c", endOrdinal: 25 },
+    ];
+    const seams = [20, 3, 30, 25].map((ordinal) => ({
+      seamItemId: `seam-${ordinal}`,
+      ordinal,
+    }));
+    const read: string[] = [];
+    const byRow = historyGapSeamsByRow(seams, rows, (row) => {
+      read.push(row.id);
+      return row.endOrdinal;
+    });
+    expect([...byRow]).toEqual([
+      ["c", ["seam-20", "seam-25"]],
+      ["a", ["seam-3"]],
+      [null, ["seam-30"]],
+    ]);
+    expect(read).toEqual(["a", "b", "c"]);
+  });
+
+  it("hides a gap inside one run while that run's fold is collapsed", () => {
+    const fold = (expanded: boolean) => [
+      { id: "prompt", endOrdinal: 10, run: undefined },
+      { id: "fold", endOrdinal: 90, run: expanded ? undefined : "run-1" },
+    ];
+    const seams = [
+      { seamItemId: "in-run", ordinal: 50, runId: "run-1" },
+      { seamItemId: "jump", ordinal: 60 },
+    ];
+    const place = (expanded: boolean) => [
+      ...historyGapSeamsByRow(
+        seams,
+        fold(expanded),
+        (row) => row.endOrdinal,
+        (row) => row.run,
+      ),
+    ];
+    expect(place(false)).toEqual([["fold", ["jump"]]]);
+    expect(place(true)).toEqual([["fold", ["in-run", "jump"]]]);
+  });
+
   it("fills activity around partial messages in canonical order and preserves live edits", () => {
     const initial = { ...v2Projection, turnItems: [row(4).item], visibleTurnItems: [row(4)] };
     const preview = [row(1), row(3)];

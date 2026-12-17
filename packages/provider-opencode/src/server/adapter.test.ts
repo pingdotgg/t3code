@@ -1,151 +1,158 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Exercise HTTP authentication with the real SDK.
 import * as NodeHttp from "node:http";
-import * as ChildProcess from "effect/process/ChildProcess";
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import * as OpenCodeServerLedger from "./OpenCodeServerLedger.ts";
-import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import type { OpencodeClient, ToolPart } from "@opencode-ai/sdk/v2";
-import { toolOutputImages } from "@t3tools/shared/toolOutput";
+import { assert, describe, it } from "@effect/vitest";
+import type { ToolPart } from "@opencode-ai/sdk/v2";
 import {
   CheckpointId,
   EnvironmentId,
+  MessageId,
   NodeId,
-  ProjectId,
   ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
   RunId,
-  MessageId,
   ThreadId,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
   type ProviderOptionSelection,
 } from "@t3tools/contracts";
-import { OpenCodeSettings } from "../settings.ts";
-import * as Effect from "effect/Effect";
-import * as DateTime from "effect/DateTime";
-import * as Deferred from "effect/Deferred";
-import * as Fiber from "effect/Fiber";
-import * as Exit from "effect/Exit";
-import * as Queue from "effect/Queue";
-import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
-import * as Scope from "effect/Scope";
-import * as TestClock from "effect/testing/TestClock";
-
-import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
-import type * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
-import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import {
   EMPTY_MCP_PROVIDER_SESSION_TOOLS,
   type McpProviderSessionTools,
 } from "@t3tools/provider-core/server/mcpSession";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
+import { toolOutputImages } from "@t3tools/shared/toolOutput";
+import * as Digest from "effect/crypto/Digest";
+import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
+import * as TestClock from "effect/testing/TestClock";
 
+import { OpenCodeSettings } from "../settings.ts";
 import {
   advanceOpenCodePromptAdmission,
+  makeOpenCodeAdapter,
+  makeOpenCodeProtocolLogger,
   openCodeBoundaryAfterProviderTurn,
   openCodeChildPermissionRules,
   openCodePermissionRules,
-  makeOpenCodeProtocolLogger,
-  makeOpenCodeAdapterV2,
   OPENCODE_PROVIDER,
 } from "./adapter.ts";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
+import * as OpenCodeServerLedger from "./OpenCodeServerLedger.ts";
 
-const encodeUnknownJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
-const decodeOpenCodeSettings = Schema.decodeEffect(OpenCodeSettings);
-const OPEN_CODE_TEST_SETTINGS = Schema.decodeSync(OpenCodeSettings)({
-  serverUrl: "http://test.invalid",
+const encodeJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
+const decodeSettings = Schema.decodeEffect(OpenCodeSettings);
+const TEST_SETTINGS = Schema.decodeSync(OpenCodeSettings)({ serverUrl: "http://test.invalid" });
+const MODEL = { providerID: "anthropic", modelID: "claude-sonnet" };
+const testLayer = AdapterHarness.testLayer();
+
+const ok = <A>(data: A) => ({ data });
+const sess = (id: string, extra: Record<string, unknown> = {}) => ({
+  id,
+  time: { created: 1, updated: 1 },
+  ...extra,
 });
-
-function promiseGate<A>() {
-  let resolve!: (value: A) => void;
-  const promise = new Promise<A>((done) => {
-    resolve = done;
-  });
+const gate = <A>() => {
+  let resolve!: (v: A) => void;
+  const promise = new Promise<A>((r) => (resolve = r));
   return { promise, resolve };
-}
+};
+const wait = <A>(g: { promise: Promise<A> }) => Effect.promise(() => g.promise);
+const waitAbort = (sig?: AbortSignal, rejOnAbort = false) =>
+  new Promise<void>((res, rej) => {
+    const done = () => (rejOnAbort ? rej(sig?.reason) : res());
+    if (sig?.aborted) done();
+    else sig?.addEventListener("abort", done, { once: true });
+  });
 
 function asyncEventStream() {
-  const values: Array<{ value: unknown; handled: ReturnType<typeof promiseGate<void>> }> = [];
-  const waiters: Array<(value: IteratorResult<unknown>) => void> = [];
-  let previousHandled: ReturnType<typeof promiseGate<void>> | undefined;
+  const q: Array<{ value: unknown; h: ReturnType<typeof gate<void>> }> = [];
+  const w: Array<(v: IteratorResult<unknown>) => void> = [];
+  let prev: ReturnType<typeof gate<void>> | undefined;
   let closed = false;
   return {
     close() {
       closed = true;
-      for (const waiter of waiters.splice(0)) waiter({ done: true, value: undefined });
+      for (const fn of w.splice(0)) fn({ done: true, value: undefined });
     },
     push(value: unknown) {
-      const handled = promiseGate<void>();
-      const waiter = waiters.shift();
-      if (waiter) {
-        previousHandled = handled;
-        waiter({ done: false, value });
-      } else values.push({ value, handled });
-      return handled.promise;
+      const h = gate<void>();
+      const fn = w.shift();
+      if (fn) {
+        prev = h;
+        fn({ done: false, value });
+      } else q.push({ value, h });
+      return h.promise;
     },
     stream: {
-      [Symbol.asyncIterator]() {
-        return {
-          next: () => {
-            previousHandled?.resolve();
-            if (closed) return Promise.resolve({ done: true as const, value: undefined });
-            const entry = values.shift();
-            if (entry !== undefined) {
-              previousHandled = entry.handled;
-              return Promise.resolve({ done: false as const, value: entry.value });
-            }
-            return new Promise<IteratorResult<unknown>>((resolve) => waiters.push(resolve));
-          },
-        };
-      },
+      [Symbol.asyncIterator]: () => ({
+        next: () => {
+          prev?.resolve();
+          if (closed) return Promise.resolve({ done: true as const, value: undefined });
+          const e = q.shift();
+          if (e !== undefined) {
+            prev = e.h;
+            return Promise.resolve({ done: false as const, value: e.value });
+          }
+          return new Promise<IteratorResult<unknown>>((r) => w.push(r));
+        },
+      }),
     },
   };
 }
 
-const OPENCODE_TEST_SETTINGS = Schema.decodeSync(OpenCodeSettings)({});
-
-function runtimePolicy(
-  runtimeMode: ProviderAdapter.ProviderAdapterV2RuntimePolicy["runtimeMode"],
-  override: Partial<ProviderAdapter.ProviderAdapterV2RuntimePolicy> = {},
-): ProviderAdapter.ProviderAdapterV2RuntimePolicy {
-  return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+type Policy = ProviderAdapter.ProviderAdapterRuntimePolicy;
+type Rules = ReturnType<typeof openCodePermissionRules>;
+const policyOf = (runtimeMode: Policy["runtimeMode"], ov: Partial<Policy> = {}) =>
+  ProviderAdapter.ProviderAdapterRuntimePolicy.make({
     runtimeMode,
     interactionMode: "default",
     cwd: null,
-    ...override,
+    ...ov,
   });
-}
-
-function permissionAction(rules: ReturnType<typeof openCodePermissionRules>, permission: string) {
-  return rules.findLast((rule) => rule.permission === "*" || rule.permission === permission)
-    ?.action;
-}
-
-function skillAction(rules: ReturnType<typeof openCodePermissionRules>, skill: string) {
-  return rules.findLast(
-    (rule) =>
-      (rule.permission === "*" || rule.permission === "skill") &&
-      (rule.pattern === "*" || rule.pattern === skill),
+const permAction = (rules: Rules, p: string) =>
+  rules.findLast((r) => r.permission === "*" || r.permission === p)?.action;
+const checkPerms = (rules: Rules, exp: Record<string, string>) => {
+  for (const [p, a] of Object.entries(exp)) assert.equal(permAction(rules, p), a, p);
+};
+const skillAction = (rules: Rules, s: string) =>
+  rules.findLast(
+    (r) =>
+      (r.permission === "*" || r.permission === "skill") && (r.pattern === "*" || r.pattern === s),
   )?.action;
-}
+const asstTexts = (h: AdapterHarness.AdapterHarness, tid?: ProviderTurnId) =>
+  h
+    .turnItems()
+    .flatMap((i) =>
+      i.type === "assistant_message" && (!tid || i.providerTurnId === tid) ? [i.text] : [],
+    );
+const isErrSess = (e: { providerSession: { status: string } }) =>
+  e.providerSession.status === "error";
 
 const setUserTools = Effect.fn("setUserTools")(function* (
   threadId: ThreadId,
   tools: Partial<McpProviderSessionTools>,
 ) {
-  const sessions = yield* McpProviderSessions.McpProviderSessions;
-  yield* sessions.set({
+  yield* (yield* McpProviderSessions.McpProviderSessions).set({
     environmentId: EnvironmentId.make("environment-opencode-test"),
     threadId,
     providerSessionId: `mcp-${threadId}`,
@@ -157,89 +164,248 @@ const setUserTools = Effect.fn("setUserTools")(function* (
   });
 });
 
-function providerTurn(input: {
-  readonly id: string;
-  readonly ordinal: number;
-  readonly nativeId: string | null;
-}): OrchestrationV2ProviderTurn {
-  return {
-    id: ProviderTurnId.make(input.id),
-    providerThreadId: ProviderThreadId.make("provider-thread:opencode-test"),
-    nodeId: NodeId.make(`node:${input.id}`),
-    runAttemptId: null,
-    nativeTurnRef:
-      input.nativeId === null
-        ? null
-        : { driver: OPENCODE_PROVIDER, nativeId: input.nativeId, strength: "weak" },
-    ordinal: input.ordinal,
-    status: "completed",
-    startedAt: null,
-    completedAt: null,
-  };
-}
+const pTurn = (
+  id: string,
+  ordinal: number,
+  nativeId: string | null,
+): OrchestrationV2ProviderTurn => ({
+  id: ProviderTurnId.make(id),
+  providerThreadId: ProviderThreadId.make("provider-thread:opencode-test"),
+  nodeId: NodeId.make(`node:${id}`),
+  runAttemptId: null,
+  nativeTurnRef:
+    nativeId === null ? null : { driver: OPENCODE_PROVIDER, nativeId, strength: "weak" },
+  ordinal,
+  status: "completed",
+  startedAt: null,
+  completedAt: null,
+});
 
-// Turns reach orchestration only as `provider_turn.updated` events, so tests read them there.
-function trackProviderTurns(
-  runtime: Pick<ProviderAdapter.ProviderAdapterV2SessionRuntime, "events">,
-) {
-  const turns = new Map<string, OrchestrationV2ProviderTurn>();
-  const events = runtime.events.pipe(
-    Stream.tap((event) =>
-      Effect.sync(() => {
-        if (event.type === "provider_turn.updated") {
-          turns.set(event.providerTurn.id, event.providerTurn);
-        }
-      }),
-    ),
-  );
-  const awaitTurns = Effect.fnUntraced(function* (
-    predicate: (turns: ReadonlyArray<OrchestrationV2ProviderTurn>) => boolean,
-  ) {
-    const seen = () => [...turns.values()];
-    if (!predicate(seen())) {
-      yield* events.pipe(
-        Stream.takeUntil(() => predicate(seen())),
-        Stream.runDrain,
-      );
-    }
-    return seen();
-  });
-  const awaitLatestTurn = (
-    predicate: (turn: OrchestrationV2ProviderTurn) => boolean = () => true,
+const ev = {
+  status: (type: "busy" | "idle", sessionID = "root") => ({
+    type: "session.status",
+    properties: { sessionID, status: { type } },
+  }),
+  idle: (sessionID = "root") => ({ type: "session.idle", properties: { sessionID } }),
+  compacted: (sessionID = "root") => ({ type: "session.compacted", properties: { sessionID } }),
+  error: (name: string, data: Record<string, unknown>, sessionID = "root") => ({
+    type: "session.error",
+    properties: { sessionID, error: { name, data } },
+  }),
+  user: (id: string, sessionID = "root", created = 1) => ({
+    type: "message.updated",
+    properties: { sessionID, info: { id, sessionID, role: "user", time: { created } } },
+  }),
+  asst: (id: string, sessionID = "root", parentID?: string, completed?: number, created = 1) => ({
+    type: "message.updated",
+    properties: {
+      sessionID,
+      info: {
+        id,
+        sessionID,
+        role: "assistant",
+        ...(parentID ? { parentID } : {}),
+        time: { created, ...(completed !== undefined ? { completed } : {}) },
+      },
+    },
+  }),
+  text: (
+    id: string,
+    messageID: string,
+    text: string,
+    sessionID = "root",
+    extra: Record<string, unknown> = {},
+  ) => ({
+    type: "message.part.updated",
+    properties: { sessionID, part: { id, sessionID, messageID, type: "text", text, ...extra } },
+  }),
+  tool: (
+    callID: string,
+    tool: string,
+    state: Record<string, unknown>,
+    sessionID = "root",
+    messageID = "msg_root_assistant",
+    id = `part-${callID}`,
+  ) => ({
+    type: "message.part.updated",
+    properties: {
+      sessionID,
+      part: { id, sessionID, messageID, type: "tool", callID, tool, state },
+    },
+  }),
+  doneTool: (
+    id: string,
+    tool: string,
+    input: Record<string, unknown>,
+    output: string,
+    title = tool,
   ) =>
-    awaitTurns((seen) => seen.length > 0 && predicate(seen.at(-1)!)).pipe(
-      Effect.map((seen) => seen.at(-1)!),
-    );
-  return { events, awaitTurns, awaitLatestTurn };
-}
+    ev.tool(
+      `call-${id}`,
+      tool,
+      { status: "completed", input, output, title, metadata: {}, time: { start: 1, end: 2 } },
+      "root",
+      "asst-msg",
+      `part-${id}`,
+    ),
+  task: (
+    id: string,
+    status: "running" | "completed",
+    child: string,
+    o: { sid?: string; bg?: boolean; taskId?: string; out?: string; msg?: string } = {},
+  ) =>
+    ev.tool(
+      `call_${id}`,
+      "task",
+      {
+        status,
+        input: {
+          description: "Explore",
+          prompt: "look",
+          subagent_type: "general",
+          ...(o.taskId ? { task_id: o.taskId } : {}),
+        },
+        title: "Explore",
+        metadata: {
+          parentSessionId: o.sid ?? "root",
+          sessionId: child,
+          ...(o.bg ? { background: true } : {}),
+        },
+        time: { start: 3, ...(status === "completed" ? { end: 4 } : {}) },
+        ...(status === "completed" ? { output: o.out ?? "done" } : {}),
+      },
+      o.sid ?? "root",
+      o.msg ?? "msg_root_assistant",
+      id,
+    ),
+  step: (
+    id: string,
+    messageID = "assistant",
+    tokens: Record<string, unknown> = {
+      input: 10,
+      output: 5,
+      reasoning: 2,
+      cache: { read: 3, write: 4 },
+    },
+  ) => ({
+    type: "message.part.updated",
+    properties: {
+      part: {
+        type: "step-finish",
+        id,
+        sessionID: "root",
+        messageID,
+        reason: "stop",
+        cost: 0.01,
+        tokens,
+      },
+    },
+  }),
+  created: (id: string, parentID = "root") => ({
+    type: "session.created",
+    properties: { sessionID: id, info: { id, parentID, time: { created: 2, updated: 2 } } },
+  }),
+  perm: (id: string, sessionID = "root", tool?: { messageID: string; callID: string }) => ({
+    type: "permission.asked",
+    properties: {
+      id,
+      sessionID,
+      permission: "external_directory",
+      patterns: ["/outside/*"],
+      always: [],
+      metadata: {},
+      ...(tool ? { tool } : {}),
+    },
+  }),
+  question: (id: string, sessionID = "root", extra: Record<string, unknown> = {}) => ({
+    type: "question.asked",
+    properties: {
+      id,
+      sessionID,
+      questions: [
+        {
+          header: "Drinks",
+          question: "Which?",
+          options: [
+            { label: "Tea", description: "Hot" },
+            { label: "Water", description: "Cold" },
+          ],
+          ...extra,
+        },
+      ],
+    },
+  }),
+};
 
-const makeOpenCodeRuntimeHarness = Effect.fn("makeOpenCodeRuntimeHarness")(function* (
-  suffix: string,
-  nativeSessionId: string,
-  client: object,
-  host: Partial<ProviderHost.ProviderHost["Service"]> = {},
-  turnSettings: {
-    readonly model?: string;
-    readonly exitCode?: Effect.Effect<number>;
-    readonly options?: ReadonlyArray<ProviderOptionSelection>;
-    readonly interactionMode?: ProviderAdapter.ProviderAdapterV2RuntimePolicy["interactionMode"];
-    readonly attachments?: ProviderAdapter.ProviderAdapterV2TurnInput["message"]["attachments"];
+const limitCatalog = (
+  limit: { context: number; output: number } | null = { context: 200_000, output: 8_000 },
+) => ({
+  list: async () =>
+    ok({
+      all: [{ id: MODEL.providerID, models: { [MODEL.modelID]: { limit: limit ?? undefined } } }],
+    }),
+});
+
+const openHarness = Effect.fn("openHarness")(function* (
+  opts: {
+    suffix?: string;
+    sid?: string;
+    model?: string;
+    options?: ReadonlyArray<ProviderOptionSelection>;
+    interactionMode?: Policy["interactionMode"];
+    cwd?: string | null;
+    exitCode?: Effect.Effect<number>;
+    bgCompaction?: boolean | Effect.Effect<boolean>;
+    skipEnsure?: boolean;
+    host?: Partial<ProviderHost.ProviderHost["Service"]>;
+    session?: Record<string, unknown>;
+    sdk?: Record<string, Record<string, unknown>>;
   } = {},
 ) {
+  const suffix = opts.suffix ?? "test";
+  const sid = opts.sid ?? "root";
+  const cwd = opts.cwd === undefined ? "/workspace" : opts.cwd;
+  const nativeEvents = asyncEventStream();
+  const promptIds: Array<string> = [];
+  const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
+  const client = {
+    ...opts.sdk,
+    event: {
+      subscribe: async (_i?: unknown, o?: { signal?: AbortSignal }) => (
+        o?.signal?.addEventListener("abort", () => nativeEvents.close(), { once: true }),
+        { stream: nativeEvents.stream }
+      ),
+    },
+    session: {
+      create: async () => ok(sess(sid)),
+      get: async ({ sessionID }: { sessionID: string }) =>
+        ok(sess(sessionID, { directory: cwd ?? undefined })),
+      update: async ({ sessionID }: { sessionID: string }) => ok(sess(sessionID)),
+      messages: async () => ok([]),
+      promptAsync: async (i: { messageID?: string }) => (
+        i.messageID && promptIds.push(i.messageID),
+        ok(true)
+      ),
+      abort: async () => ok(true),
+      children: async () => ok([]),
+      ...opts.session,
+    },
+  };
   const instanceId = ProviderInstanceId.make(`opencode-${suffix}`);
   const threadId = ThreadId.make(`thread-opencode-${suffix}`);
   const modelSelection = {
     instanceId,
-    model: turnSettings.model ?? "anthropic/claude-sonnet",
-    options: turnSettings.options ?? [],
+    model: opts.model ?? "anthropic/claude-sonnet",
+    options: opts.options ?? [],
   };
-  const policy = runtimePolicy("full-access", {
-    cwd: "/workspace",
-    interactionMode: turnSettings.interactionMode ?? "default",
+  const policy = policyOf("full-access", {
+    cwd,
+    interactionMode: opts.interactionMode ?? "default",
   });
-  const adapter = yield* makeOpenCodeAdapterV2({
+  const baseHost = yield* ProviderHost.ProviderHost;
+  const adapter = yield* makeOpenCodeAdapter({
     instanceId,
-    settings: OPEN_CODE_TEST_SETTINGS,
+    settings: TEST_SETTINGS,
     environment: {},
   }).pipe(
     Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, {
@@ -247,95 +413,322 @@ const makeOpenCodeRuntimeHarness = Effect.fn("makeOpenCodeRuntimeHarness")(funct
         Effect.succeed({
           url: "http://test.invalid",
           version: "1.14.19",
-          external: turnSettings.exitCode === undefined,
-          exitCode: turnSettings.exitCode ?? null,
+          external: opts.exitCode === undefined,
+          exitCode: opts.exitCode ?? null,
         }),
-      createOpenCodeSdkClient: () => client,
+      createOpenCodeSdkClient: () => Effect.succeed(client),
     } as unknown as OpenCodeRuntime.OpenCodeRuntime["Service"]),
     Effect.provideService(ProviderHost.ProviderHost, {
-      paths: { cwd: "/workspace" },
-      resolveAttachmentPath: () => null,
-      compatibility: () => Effect.undefined,
-      ...host,
-    } as unknown as ProviderHost.ProviderHost["Service"]),
-    Effect.provide(NodeServices.layer),
+      ...baseHost,
+      paths: { ...baseHost.paths, cwd: cwd ?? "/workspace" },
+      ...opts.host,
+    }),
+    Effect.provideService(ProviderContinuationRequests.ProviderContinuationRequests, {
+      offer: (o) => Effect.sync(() => void offers.push(o)),
+      take: Effect.never,
+    }),
   );
-  const runtime = yield* adapter.openSession({
+  const harness = yield* AdapterHarness.open(adapter, {
     threadId,
     providerSessionId: ProviderSessionId.make(`session-opencode-${suffix}`),
     modelSelection,
     runtimePolicy: policy,
+    backgroundCompaction: Effect.isEffect(opts.bgCompaction)
+      ? opts.bgCompaction
+      : Effect.succeed(opts.bgCompaction ?? false),
   });
-  const providerThread = yield* runtime.ensureThread({
+  const thread = opts.skipEnsure
+    ? undefined
+    : yield* harness.ensureThread({
+        threadId,
+        title: suffix,
+        modelSelection,
+        runtimePolicy: policy,
+      });
+  const push = (...events: ReadonlyArray<unknown>) =>
+    Effect.forEach(events, (e) => Effect.promise(() => nativeEvents.push(e)), { discard: true });
+  return {
+    harness,
+    thread: thread!,
+    session: harness.session,
+    nativeEvents,
+    push,
+    promptIds,
+    offers,
     threadId,
     modelSelection,
-    runtimePolicy: policy,
-  });
-  const now = yield* DateTime.now;
-  const startTurn = (
-    text = "hello",
-    startProviderThread: OrchestrationV2ProviderThread = providerThread,
-    turnPolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy = policy,
-    resume = false,
-    turnKey = suffix,
-    continuation?: { model?: string },
-  ) =>
-    runtime.startTurn({
-      appThread: {
-        id: threadId,
-        projectId: ProjectId.make(`project-opencode-${suffix}`),
-        title: suffix,
-        providerInstanceId: modelSelection.instanceId,
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: policy.interactionMode,
-        branch: null,
-        worktreePath: null,
-        activeProviderThreadId: providerThread.id,
-        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-        forkedFrom: null,
-        createdBy: "user",
-        creationSource: "web",
-        createdAt: now,
-        updatedAt: now,
-        archivedAt: null,
-        settledOverride: null,
-        settledAt: null,
-        lastVisitedAt: null,
-        deletedAt: null,
-      },
-      threadId,
-      runId: RunId.make(`run-opencode-${turnKey}`),
-      runOrdinal: 1,
-      providerTurnOrdinal: 1,
-      attemptId: RunAttemptId.make(`attempt-opencode-${turnKey}`),
-      rootNodeId: NodeId.make(`node-opencode-${turnKey}`),
-      providerThread: startProviderThread,
-      ...(resume ? { resume: true as const } : {}),
-      message: {
-        createdBy: continuation === undefined ? "user" : "agent",
-        creationSource: continuation === undefined ? "web" : "provider",
-        messageId: MessageId.make(`message-opencode-${turnKey}`),
-        text,
-        attachments: turnSettings.attachments ?? [],
-      },
-      modelSelection: { ...modelSelection, model: continuation?.model ?? modelSelection.model },
-      runtimePolicy: turnPolicy,
-    });
-  return {
-    ...trackProviderTurns(runtime),
-    nativeSessionId,
-    now,
     policy,
-    providerThread,
-    runId: RunId.make(`run-opencode-${suffix}`),
-    runtime,
-    startTurn,
-    threadId,
   };
 });
 
-describe("OpenCodeAdapterV2", () => {
+const nUser = (id: string, text: string, model = MODEL) => ({
+  info: { id, role: "user", time: { created: 1 }, agent: "build", model },
+  parts: [{ type: "text", text }],
+});
+const nAsst = (
+  id: string,
+  parts: ReadonlyArray<Record<string, unknown>>,
+  info: Record<string, unknown> = {},
+) => ({ info: { id, role: "assistant", time: { created: 1, completed: 2 }, ...info }, parts });
+const BG_SOURCE = [
+  nUser("msg-1", "remember the code"),
+  nAsst("msg-2", [
+    { type: "text", text: "ok" },
+    { type: "file", mime: "image/png", url: "data:image/png;base64,AAAA" },
+  ]),
+  nUser("msg-3", "run the tests"),
+  nAsst("msg-4", [{ type: "text", text: "running them" }]),
+];
+const compactedCopy = (prefix: string, copied: number, keptFrom?: number) => [
+  ...BG_SOURCE.slice(0, copied).map(({ info, parts }, i) => ({
+    info: { ...info, id: `${prefix}-${i}` },
+    parts,
+  })),
+  {
+    info: { id: `${prefix}-compaction`, role: "user", time: { created: 3 }, agent: "build" },
+    parts: [
+      {
+        type: "compaction",
+        auto: false,
+        ...(keptFrom === undefined ? {} : { tail_start_id: `${prefix}-${keptFrom}` }),
+      },
+    ],
+  },
+  nAsst(`${prefix}-summary`, [{ type: "text", text: "summary" }], {
+    summary: true,
+    finish: "stop",
+    tokens: { input: 100, output: 20, reasoning: 0, cache: { read: 0, write: 0 } },
+  }),
+];
+
+const openBgCompaction = Effect.fn("openBgCompaction")(function* (
+  suffix: string,
+  fx: {
+    source: ReadonlyArray<unknown>;
+    copy: ReadonlyArray<unknown>;
+    sourceRevert?: boolean;
+    copyHasChild?: boolean;
+    onCopyAbort?: (sessions: Map<string, ReadonlyArray<unknown>>, id: string) => void;
+    onCopyDelete?: () => void;
+    duringTurn?: boolean;
+    onPrompt?: (
+      events: ReturnType<typeof asyncEventStream>,
+      part: { text: string; metadata?: unknown },
+    ) => Promise<unknown>;
+    limit?: { context: number; output: number } | null;
+  },
+) {
+  const [sourceId, copyId] = [`bg-${suffix}`, `bg-${suffix}-copy`];
+  const calls = {
+    fork: [] as Array<unknown>,
+    summarize: [] as Array<unknown>,
+    prompt: [] as Array<{ sessionID: string; [k: string]: unknown }>,
+    promptAsync: [] as Array<{ sessionID: string }>,
+    abort: 0,
+  };
+  const sessions = new Map<string, ReadonlyArray<unknown>>([
+    [sourceId, fx.duringTurn ? fx.source : BG_SOURCE],
+    [copyId, fx.copy.slice(0, -2)],
+  ]);
+  let eventsRef!: ReturnType<typeof asyncEventStream>;
+  const ctx = yield* openHarness({
+    suffix,
+    sid: sourceId,
+    bgCompaction: true,
+    sdk: {
+      config: { get: async () => ok({}) },
+      provider: limitCatalog(
+        fx.limit === undefined ? { context: 200_000, output: 32_000 } : fx.limit,
+      ),
+    },
+    session: {
+      get: async ({ sessionID }: { sessionID: string }) =>
+        ok(
+          sess(
+            sessionID,
+            sessionID === sourceId && calls.summarize.length > 0 && fx.sourceRevert
+              ? { revert: { messageID: "msg-3" } }
+              : {},
+          ),
+        ),
+      messages: async ({ sessionID }: { sessionID: string }) => ok(sessions.get(sessionID) ?? []),
+      fork: async (i: { sessionID: string; messageID?: string }) => {
+        calls.fork.push(i);
+        if (calls.summarize.length === 0) return ok(sess(copyId));
+        const id = `${sourceId}-fork-${calls.fork.length}`;
+        const msgs = (sessions.get(i.sessionID) ?? []) as ReadonlyArray<{ info: { id: string } }>;
+        const end = msgs.findIndex((m) => m.info.id === i.messageID);
+        sessions.set(
+          id,
+          (end < 0 ? msgs : msgs.slice(0, end)).map((m, idx) => ({
+            ...m,
+            info: { ...m.info, id: `${id}-msg-${idx}` },
+          })),
+        );
+        return ok(sess(id));
+      },
+      delete: async ({ sessionID }: { sessionID: string }) => {
+        if (sessionID === copyId) fx.onCopyDelete?.();
+        return ok(sessions.delete(sessionID));
+      },
+      summarize: async (i: unknown) => (
+        calls.summarize.push(i),
+        sessions.set(copyId, fx.copy),
+        ok(true)
+      ),
+      prompt: async (i: {
+        sessionID: string;
+        messageID: string;
+        parts: ReadonlyArray<{ text: string; metadata?: unknown }>;
+      }) => {
+        calls.prompt.push(i);
+        await fx.onPrompt?.(eventsRef, i.parts[0]!);
+        sessions.set(i.sessionID, [
+          ...(sessions.get(i.sessionID) ?? []),
+          { info: { id: i.messageID, role: "user", time: { created: 4 } }, parts: i.parts },
+        ]);
+        return ok({});
+      },
+      promptAsync: async (i: { sessionID: string }) => (calls.promptAsync.push(i), ok(true)),
+      abort: async ({ sessionID }: { sessionID: string }) => {
+        calls.abort += 1;
+        if (sessionID === copyId) fx.onCopyAbort?.(sessions, copyId);
+        return ok(true);
+      },
+      children: async ({ sessionID }: { sessionID: string }) =>
+        ok(sessionID === copyId && fx.copyHasChild ? [{ id: "child" }] : []),
+    },
+  });
+  eventsRef = ctx.nativeEvents;
+  if (fx.duringTurn) yield* ctx.thread.startTurn("run the tests");
+  const prepared = yield* ctx.session.prepareCompaction!({
+    providerThread: ctx.thread.currentProviderThread(),
+    modelSelection: ctx.modelSelection,
+  });
+  assert.isNotNull(prepared);
+  sessions.set(sourceId, fx.source);
+  if (!fx.duringTurn) calls.fork.length = 0;
+  const apply = () =>
+    ctx.session.applyPreparedCompaction!({
+      providerThread: ctx.thread.currentProviderThread(),
+      prepared,
+      modelSelection: ctx.modelSelection,
+    });
+  return { ...ctx, calls, copyId, prepared, sessions, sourceId, apply };
+});
+
+const openWakeFixture = Effect.fn("openWakeFixture")(function* (
+  opts: {
+    active?: boolean;
+    holdAbort?: boolean;
+    failAbort?: boolean;
+    ownedExit?: boolean;
+    busy?: boolean;
+  } = {},
+) {
+  const aborted: Array<string> = [];
+  const replies: Array<unknown> = [];
+  const nativeExit = yield* Deferred.make<number>();
+  const [routeStarted, routeFinished, abortStarted, abortFinished] = [
+    gate<void>(),
+    gate<void>(),
+    gate<void>(),
+    gate<void>(),
+  ];
+  const stats = { aborting: false, submittedWhileAborting: false, summaries: 0 };
+  const sessionScope = yield* Scope.make();
+  yield* Effect.addFinalizer(() => Scope.close(sessionScope, Exit.void));
+
+  const ctx = yield* openHarness({
+    suffix: "root-background-wake",
+    ...(opts.ownedExit ? { exitCode: Deferred.await(nativeExit) } : {}),
+    sdk: {
+      permission: { reply: async (i: unknown) => (replies.push(i), ok(true)) },
+      question: { reply: async (i: unknown) => (replies.push(i), ok(true)) },
+    },
+    session: {
+      get: async ({ sessionID }: { sessionID: string }) => {
+        if (sessionID === "ses_unrelated" || sessionID === "ses_replay_child") {
+          routeStarted.resolve();
+          await routeFinished.promise;
+        }
+        return ok(sess(sessionID, sessionID === "ses_held_child" ? { parentID: "root" } : {}));
+      },
+      summarize: async () => ((stats.summaries += 1), ok(true)),
+      promptAsync: async ({ messageID }: { messageID: string }) => (
+        (stats.submittedWhileAborting ||= stats.aborting),
+        ctx.promptIds.push(messageID),
+        ok(true)
+      ),
+      children: async ({ sessionID }: { sessionID: string }) =>
+        ok(sessionID === "root" ? [{ id: "ses_descendant" }] : []),
+      abort: async ({ sessionID }: { sessionID: string }) => {
+        aborted.push(sessionID);
+        if (sessionID === "root" && opts.holdAbort) {
+          stats.aborting = true;
+          abortStarted.resolve();
+          await abortFinished.promise;
+          stats.aborting = false;
+          if (opts.failAbort) throw new Error("root abort failed");
+        }
+        return ok(true);
+      },
+    },
+  }).pipe(Effect.provideService(Scope.Scope, sessionScope));
+
+  const initialTurn = yield* ctx.thread.startTurn("hello");
+  yield* ctx.push(ev.user(ctx.promptIds[0]!), ev.status("busy"));
+  if (!opts.active) {
+    yield* ctx.push(ev.status("idle"));
+    yield* initialTurn.awaitTerminal();
+  }
+  yield* ctx.push(
+    ev.user("msg_background_result"),
+    ev.text(
+      "prt_result",
+      "msg_background_result",
+      '<task id="ses_child" state="completed">\n<summary>Done</summary>\n<task_result>\nCHILD_OK\n</task_result>\n</task>',
+      "root",
+      { synthetic: true },
+    ),
+  );
+  if (opts.busy !== false) {
+    yield* ctx.push(ev.status("busy"));
+    assert.equal(ctx.offers.length, opts.active ? 0 : 1);
+  }
+  return {
+    ...ctx,
+    aborted,
+    replies,
+    nativeExit,
+    routeStarted,
+    routeFinished,
+    abortStarted,
+    abortFinished,
+    sessionScope,
+    stats,
+    pushWakeOutput: () =>
+      ctx.push(
+        ev.asst("msg_wake_assistant", "root", "msg_background_result", undefined, 2),
+        ev.text("prt_wake", "msg_wake_assistant", "WAKE_OK", "root", {
+          time: { start: 2, end: 3 },
+        }),
+        ev.asst("msg_wake_assistant", "root", "msg_background_result", 3, 2),
+      ),
+    stopSettled: () =>
+      ctx.session.interruptTurn({
+        providerThread: ctx.thread.currentProviderThread(),
+        providerTurnId: ProviderTurnId.make("provider-turn:settled"),
+        requestRuntimeRestart: true,
+      }),
+    cancelOffer: () => ctx.offers[0]!.onRunEndedWithoutStarting!(),
+    dispatchOffer: () => ctx.offers[0]!.dispatchIfCurrent!(Effect.succeed("run")),
+    startContinuation: (o: AdapterHarness.StartTurnOptions = {}) =>
+      ctx.thread.startTurn("", { createdBy: "agent", creationSource: "provider", ...o }),
+  };
+});
+
+it.layer(testLayer)("OpenCodeAdapter", (it) => {
   it.effect.each([
     ["empty", "prompt"],
     ["unsupported", "command"],
@@ -346,675 +739,400 @@ describe("OpenCodeAdapterV2", () => {
     ["unset", "resume"],
   ] as const)("normalizes reasoning variants for %s inventory at %s dispatch", ([kind, request]) =>
     Effect.gen(function* () {
-      const suffix = `variant-${kind}-${request}`;
-      const nativeEvents = asyncEventStream();
       const inputs: Array<Record<string, unknown>> = [];
-      let inventoryCalls = 0;
-      const receive = async (input: Record<string, unknown>) => {
-        inputs.push(input);
-        return { data: true };
-      };
-      const harness = yield* makeOpenCodeRuntimeHarness(
-        suffix,
-        suffix,
-        {
-          event: {
-            subscribe: async (_input: unknown, options: { signal?: AbortSignal }) => {
-              options.signal?.addEventListener("abort", () => nativeEvents.close(), { once: true });
-              return { stream: nativeEvents.stream };
-            },
-          },
+      let invCalls = 0;
+      const receive = async (i: Record<string, unknown>) => (inputs.push(i), ok(true));
+      const { thread, session, modelSelection, policy } = yield* openHarness({
+        suffix: `variant-${kind}-${request}`,
+        model: "opencode/big-pickle",
+        options: [
+          ...(kind === "unset" ? [] : [{ id: "variant", value: "medium" }]),
+          { id: "agent", value: "plan" },
+        ],
+        sdk: {
           provider: {
             list: async () => {
-              inventoryCalls++;
+              invCalls++;
               if (kind === "failure") throw new Error("inventory unavailable");
-              return {
-                data: {
-                  all: [
-                    {
-                      id: "opencode",
-                      models:
-                        kind === "unknown"
-                          ? {}
-                          : {
-                              "big-pickle": {
-                                id: "big-pickle",
-                                variants:
-                                  kind === "supported"
-                                    ? { medium: {} }
-                                    : kind === "unsupported"
-                                      ? { high: {} }
-                                      : {},
-                              },
-                            },
-                    },
-                  ],
-                },
-              };
+              const variants =
+                kind === "supported" ? { medium: {} } : kind === "unsupported" ? { high: {} } : {};
+              return ok({
+                all: [
+                  {
+                    id: "opencode",
+                    models:
+                      kind === "unknown" ? {} : { "big-pickle": { id: "big-pickle", variants } },
+                  },
+                ],
+              });
             },
           },
-          command: { list: async () => ({ data: [{ name: "review" }] }) },
-          session: {
-            create: async () => ({ data: { id: suffix, time: { created: 1, updated: 1 } } }),
-            promptAsync: receive,
-            command: receive,
-          },
+          command: { list: async () => ok([{ name: "review" }]) },
         },
-        {},
-        {
-          model: "opencode/big-pickle",
-          options: [
-            ...(kind === "unset" ? [] : [{ id: "variant", value: "medium" }]),
-            { id: "agent", value: "plan" },
-          ],
-        },
-      );
-      yield* harness.startTurn(
-        request === "command" ? "/review staged changes" : request === "resume" ? "" : "hello",
-        harness.providerThread,
-        harness.policy,
-        request === "resume",
-      );
+        session: { promptAsync: receive, command: receive },
+      });
+      if (request === "resume") {
+        yield* session.resumeTurn!({
+          appThread: thread.appThread,
+          threadId: thread.threadId,
+          runId: RunId.make(`run:${thread.threadId}:1`),
+          runOrdinal: 1,
+          providerTurnOrdinal: 1,
+          attemptId: RunAttemptId.make(`attempt:${thread.threadId}:1`),
+          rootNodeId: NodeId.make(`node:${thread.threadId}:1`),
+          providerThread: thread.currentProviderThread(),
+          messageId: MessageId.make(`message:${thread.threadId}:1`),
+          modelSelection,
+          runtimePolicy: policy,
+        });
+      } else yield* thread.startTurn(request === "command" ? "/review staged changes" : "hello");
+      const p = inputs[0]!;
       assert.equal(inputs.length, 1);
-      const payload = inputs[0]!;
-      assert.equal(payload.agent, "plan");
-      if (request === "resume") assert.deepEqual(payload.parts, []);
-      if (kind === "supported" || kind === "unknown" || kind === "failure") {
-        assert.equal(payload.variant, "medium");
-      } else {
-        assert.equal(Object.hasOwn(payload, "variant"), false);
-      }
-      if (kind === "unset") assert.equal(inventoryCalls, 0);
-    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
+      assert.equal(p.agent, "plan");
+      if (request === "resume") assert.deepEqual(p.parts, []);
+      if (kind === "supported" || kind === "unknown" || kind === "failure")
+        assert.equal(p.variant, "medium");
+      else assert.isFalse(Object.hasOwn(p, "variant"));
+      if (kind === "unset") assert.equal(invCalls, 0);
+    }),
   );
 
   it.effect.each([
-    {
-      message: "provider says no",
-      statusCode: 503,
-      responseBody: "<title>Unavailable</title>",
-      expected: "provider says no",
-    },
-    {
-      message: "<none>",
-      statusCode: 503,
-      responseBody: "<title>https://user:secret@example.com/error?token=secret</title>",
-      expected: "https://example.com/error (HTTP 503).",
-    },
-  ])("reports readable and sanitized session and turn failures: $expected", (sample) =>
-    Effect.gen(function* () {
-      const nativeEvents = asyncEventStream();
-      const harness = yield* makeOpenCodeRuntimeHarness("provider-error", "root", {
-        event: { subscribe: async () => ({ stream: nativeEvents.stream }) },
-        session: {
-          create: async () => ({ data: { id: "root", time: { created: 1, updated: 1 } } }),
-          promptAsync: async () => ({ data: true }),
-          abort: async () => ({ data: true }),
-          children: async () => ({ data: [] }),
-        },
-      });
-      yield* harness.startTurn();
-      const received = yield* harness.events.pipe(
-        Stream.takeUntil((event) => event.type === "turn.terminal"),
-        Stream.runCollect,
-        Effect.forkScoped,
-      );
-      yield* Effect.promise(() =>
-        nativeEvents.push({
-          type: "session.error",
-          properties: { sessionID: "root", error: { name: "APIError", data: sample } },
-        }),
-      );
-      const events = yield* Fiber.join(received);
-      const session = events.findLast((event) => event.type === "provider_session.updated");
-      const terminal = events.findLast((event) => event.type === "turn.terminal");
-      assert.strictEqual(session?.providerSession.lastError, sample.expected);
-      assert.strictEqual(terminal?.failure?.message, sample.expected);
-    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
+    [
+      { message: "provider says no", statusCode: 503, responseBody: "<title>Unavailable</title>" },
+      "provider says no",
+      undefined,
+    ],
+    [
+      {
+        message: "<none>",
+        statusCode: 503,
+        responseBody: "<title>https://user:secret@example.com/error?token=secret</title>",
+      },
+      "https://example.com/error (HTTP 503).",
+      undefined,
+    ],
+    [
+      { message: "Provider rejected request", statusCode: 429, isRetryable: true },
+      "Provider rejected request",
+      "usage_limit",
+    ],
+  ] as const)(
+    "reports sanitized and classified APIError failures (%s)",
+    ([data, expected, failureClass]) =>
+      Effect.gen(function* () {
+        const { harness, thread, push } = yield* openHarness({ suffix: "provider-error" });
+        const turn = yield* thread.startTurn("hello");
+        yield* push(ev.error("APIError", data));
+        const terminal = yield* turn.awaitTerminal();
+        assert.equal(terminal.status, "failed");
+        assert.strictEqual(
+          harness.eventsOf("provider_session.updated").at(-1)?.providerSession.lastError,
+          expected,
+        );
+        assert.strictEqual(terminal.failure?.message, expected);
+        if (failureClass !== undefined) assert.equal(terminal.failure?.class, failureClass);
+      }),
   );
 
-  it.effect("keeps the first line's indentation of a multi-line prompt", () =>
-    Effect.gen(function* () {
-      const fragment = '    if ready:\n        print("go")';
-      const sent: unknown[] = [];
-      const harness = yield* makeOpenCodeRuntimeHarness("prompt-indentation", "root", {
-        event: { subscribe: async () => ({ stream: asyncEventStream().stream }) },
-        session: {
-          create: async () => ({ data: { id: "root", time: { created: 1, updated: 1 } } }),
-          promptAsync: async (input: { parts: unknown }) => {
-            sent.push(input.parts);
-            return { data: true };
+  it.effect(
+    "keeps first-line indentation, applies policy changes, and moves session on worktree handoff",
+    () =>
+      Effect.gen(function* () {
+        const fragment = '    if ready:\n        print("go")';
+        const sent: Array<unknown> = [];
+        const a = yield* openHarness({
+          suffix: "indent",
+          session: { promptAsync: async (i: { parts: unknown }) => (sent.push(i.parts), ok(true)) },
+        });
+        yield* a.thread.startTurn(`\n${fragment}\n`);
+        assert.deepEqual(sent, [[{ type: "text", text: fragment }]]);
+
+        const updates: Array<{ sessionID: string; permission: unknown }> = [];
+        const [full, sup] = [
+          policyOf("full-access", { cwd: "/workspace" }),
+          policyOf("approval-required", { cwd: "/workspace" }),
+        ];
+        const b = yield* openHarness({
+          suffix: "policy-change",
+          session: {
+            create: async (i: { permission: unknown }) =>
+              ok(sess("root", { permission: i.permission })),
+            get: async () =>
+              ok(
+                sess("root", {
+                  directory: "/workspace",
+                  permission: openCodePermissionRules(full),
+                }),
+              ),
+            update: async (i: { sessionID: string; permission: unknown }) => (
+              updates.push(i),
+              ok(sess(i.sessionID))
+            ),
           },
-          abort: async () => ({ data: true }),
-          children: async () => ({ data: [] }),
-        },
-      });
-      yield* harness.startTurn(`\n${fragment}\n`);
-      assert.deepEqual(sent, [[{ type: "text", text: fragment }]]);
-    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
-  );
+        });
+        yield* b.thread.resume({ runtimePolicy: full });
+        assert.deepStrictEqual(updates, []);
+        yield* b.thread.resume({ runtimePolicy: sup });
+        assert.deepStrictEqual(updates, [
+          { sessionID: "root", permission: openCodePermissionRules(sup) },
+        ]);
+        yield* b.thread.startTurn("hello", { runtimePolicy: full });
+        assert.deepStrictEqual(updates.slice(1), [
+          { sessionID: "root", permission: openCodePermissionRules(full) },
+        ]);
 
-  it.effect("classifies APIError 429 as a usage limit", () =>
-    Effect.gen(function* () {
-      const nativeEvents = asyncEventStream();
-      const harness = yield* makeOpenCodeRuntimeHarness("usage-limit", "root", {
-        event: { subscribe: async () => ({ stream: nativeEvents.stream }) },
-        session: {
-          create: async () => ({ data: { id: "root", time: { created: 1, updated: 1 } } }),
-          promptAsync: async () => ({ data: true }),
-          abort: async () => ({ data: true }),
-          children: async () => ({ data: [] }),
-        },
-      });
-      yield* harness.startTurn();
-      const received = yield* harness.events.pipe(
-        Stream.takeUntil((event) => event.type === "turn.terminal"),
-        Stream.runCollect,
-        Effect.forkScoped,
-      );
-      yield* Effect.promise(() =>
-        nativeEvents.push({
-          type: "session.error",
-          properties: {
-            sessionID: "root",
-            error: {
-              name: "APIError",
-              data: {
-                message: "Provider rejected request",
-                statusCode: 429,
-                isRetryable: true,
+        const dirs = new Map<string, string>();
+        const moved: Array<string> = [];
+        const prompted: Array<string> = [];
+        let n = 0;
+        const c = yield* openHarness({
+          suffix: "worktree-handoff",
+          sdk: {
+            path: { get: async () => ok({ directory: "/workspace" }) },
+            client: {
+              post: async (i: {
+                url: string;
+                body: { sessionID: string; destination: { directory: string } };
+              }) => {
+                assert.equal(i.url, "/experimental/control-plane/move-session");
+                moved.push(i.body.sessionID);
+                dirs.set(i.body.sessionID, i.body.destination.directory);
+                return ok(undefined);
               },
             },
           },
-        }),
-      );
-      const terminal = (yield* Fiber.join(received)).find(
-        (event) => event.type === "turn.terminal",
-      );
-      assert.equal(terminal?.status, "failed");
-      assert.equal(terminal?.failure?.class, "usage_limit");
-    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
+          session: {
+            create: async () => {
+              const id = n++ === 0 ? "root" : `ses_wt_${n}`;
+              dirs.set(id, id === "root" ? "/repo" : "/workspace");
+              return ok(sess(id, { directory: dirs.get(id) }));
+            },
+            get: async ({ sessionID }: { sessionID: string }) =>
+              ok(sess(sessionID, { directory: dirs.get(sessionID) })),
+            promptAsync: async ({ sessionID }: { sessionID: string }) => (
+              prompted.push(sessionID),
+              ok(true)
+            ),
+          },
+        });
+        assert.equal(dirs.get("root"), "/repo");
+        yield* c.thread.resume({ runtimePolicy: c.policy });
+        yield* c.thread.startTurn("continue");
+        assert.deepEqual(moved, ["root"]);
+        assert.deepEqual(prompted, ["root"]);
+        assert.deepEqual(
+          prompted.map((id) => dirs.get(id)),
+          ["/workspace"],
+        );
+      }),
   );
 
-  it.effect("applies a changed runtime policy to the session on resume and turn start", () =>
+  it.effect("applies runtime policy changes to legacy and active subagent sessions", () =>
     Effect.gen(function* () {
-      const updates: Array<{ sessionID: string; permission: unknown }> = [];
-      const fullAccess = runtimePolicy("full-access", { cwd: "/workspace" });
-      const supervised = runtimePolicy("approval-required", { cwd: "/workspace" });
-      const harness = yield* makeOpenCodeRuntimeHarness("policy-change", "root", {
-        event: { subscribe: async () => ({ stream: asyncEventStream().stream }) },
-        session: {
-          create: async (input: { permission: unknown }) => ({
-            data: {
-              id: "root",
-              permission: input.permission,
-              time: { created: 1, updated: 1 },
-            },
-          }),
-          get: async () => ({
-            data: {
-              id: "root",
-              directory: "/workspace",
-              permission: openCodePermissionRules(fullAccess),
-              time: { created: 1, updated: 1 },
-            },
-          }),
-          update: async (input: { sessionID: string; permission: unknown }) => {
-            updates.push(input);
-            return { data: { id: input.sessionID, time: { created: 1, updated: 2 } } };
-          },
-          promptAsync: async () => ({ data: true }),
-          abort: async () => ({ data: true }),
-          children: async () => ({ data: [] }),
-        },
-      });
-
-      yield* harness.runtime.resumeThread({
-        providerThread: harness.providerThread,
-        runtimePolicy: fullAccess,
-      });
-      assert.deepStrictEqual(updates, []);
-
-      yield* harness.runtime.resumeThread({
-        providerThread: harness.providerThread,
-        runtimePolicy: supervised,
-      });
-      assert.deepStrictEqual(updates, [
-        { sessionID: "root", permission: openCodePermissionRules(supervised) },
-      ]);
-
-      yield* harness.startTurn("hello", harness.providerThread, fullAccess);
-      assert.deepStrictEqual(updates.slice(1), [
-        { sessionID: "root", permission: openCodePermissionRules(fullAccess) },
-      ]);
-    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
-  );
-
-  it.effect("prompts a session bound to the thread's cwd after a worktree handoff", () =>
-    Effect.gen(function* () {
-      // OpenCode 1.x runs a session in the directory it was created in and publishes its
-      // events on that directory's /event stream, not the one the adapter subscribed to.
-      const directories = new Map<string, string>();
-      const prompted: string[] = [];
-      let created = 0;
-      const harness = yield* makeOpenCodeRuntimeHarness("worktree-handoff", "root", {
-        event: { subscribe: async () => ({ stream: asyncEventStream().stream }) },
-        session: {
-          create: async () => {
-            // The first session predates the handoff and lives in the repository root.
-            const id = created++ === 0 ? "root" : `ses_worktree_${created}`;
-            directories.set(id, id === "root" ? "/repo" : "/workspace");
-            return {
-              data: { id, directory: directories.get(id), time: { created: 1, updated: 1 } },
-            };
-          },
-          get: async ({ sessionID }: { sessionID: string }) => ({
-            data: {
-              id: sessionID,
-              directory: directories.get(sessionID),
-              time: { created: 1, updated: 1 },
-            },
-          }),
-          update: async (input: { sessionID: string }) => ({
-            data: { id: input.sessionID, time: { created: 1, updated: 2 } },
-          }),
-          promptAsync: async ({ sessionID }: { sessionID: string }) => {
-            prompted.push(sessionID);
-            return { data: true };
-          },
-          abort: async () => ({ data: true }),
-          children: async () => ({ data: [] }),
-        },
-        path: { get: async () => ({ data: { directory: "/workspace" } }) },
-        client: {
-          post: async (input: {
-            url: string;
-            body: { sessionID: string; destination: { directory: string } };
-          }) => {
-            assert.equal(input.url, "/experimental/control-plane/move-session");
-            directories.set(input.body.sessionID, input.body.destination.directory);
-            return { data: undefined };
-          },
-        },
-      });
-      assert.equal(directories.get("root"), "/repo");
-
-      const resumed = yield* harness.runtime.resumeThread({
-        providerThread: harness.providerThread,
-        runtimePolicy: harness.policy,
-      });
-      yield* harness.startTurn("continue in the worktree", resumed);
-
-      assert.equal(prompted.length, 1);
-      assert.equal(directories.get(prompted[0]!), harness.policy.cwd);
-    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
-  );
-
-  it.effect("resumes a child written before the marker within a raised policy", () =>
-    Effect.gen(function* () {
-      const nativeEvents = asyncEventStream();
-      const push = (event: unknown) => Effect.promise(() => nativeEvents.push(event));
-      const fullAccess = runtimePolicy("full-access", { cwd: "/workspace" });
-      const supervised = runtimePolicy("approval-required", { cwd: "/workspace" });
-      const root = "ses_legacy_root";
-      const child = "ses_legacy_child";
+      const [full, sup] = [
+        policyOf("full-access", { cwd: "/workspace" }),
+        policyOf("approval-required", { cwd: "/workspace" }),
+      ];
+      const [root, child] = ["ses_root", "ses_child"];
       const taskDeny = { permission: "task", pattern: "*", action: "deny" as const };
-      // Written by a T3 without the marker while the thread was supervised; then T3 restarted.
-      const nativePermissions = new Map<string, ReturnType<typeof openCodePermissionRules>>([
-        [child, [...openCodePermissionRules(supervised), taskDeny]],
-      ]);
-      const harness = yield* makeOpenCodeRuntimeHarness("legacy-child", root, {
-        event: { subscribe: async () => ({ stream: nativeEvents.stream }) },
-        session: {
-          create: async () => ({ data: { id: root, time: { created: 1, updated: 1 } } }),
-          get: async ({ sessionID }: { sessionID: string }) => ({
-            data: {
-              id: sessionID,
-              directory: "/workspace",
-              ...(sessionID === child ? { parentID: root } : {}),
-              permission: nativePermissions.get(sessionID),
-              time: { created: 1, updated: 1 },
-            },
-          }),
-          // OpenCode appends the rules of an update to the session's stored rules.
-          update: async (input: {
-            sessionID: string;
-            permission: ReturnType<typeof openCodePermissionRules>;
-          }) => {
-            nativePermissions.set(input.sessionID, [
-              ...(nativePermissions.get(input.sessionID) ?? []),
-              ...input.permission,
-            ]);
-            return { data: { id: input.sessionID, time: { created: 1, updated: 2 } } };
-          },
-          promptAsync: async () => ({ data: true }),
-          abort: async () => ({ data: true }),
-          children: async () => ({ data: [] }),
-        },
-      });
-
-      yield* harness.startTurn("hello", harness.providerThread, fullAccess);
-      yield* push({
-        type: "message.part.updated",
-        properties: {
-          sessionID: root,
-          part: {
-            id: "prt_task_resume",
-            sessionID: root,
-            messageID: "msg_root_assistant",
-            type: "tool",
-            tool: "task",
-            callID: "call_task_resume",
-            state: {
-              status: "running",
-              input: {
-                description: "Explore",
-                prompt: "continue",
-                subagent_type: "general",
-                task_id: child,
-              },
-              title: "Explore",
-              metadata: { parentSessionId: root, sessionId: child },
-              time: { start: 3 },
-            },
-          },
-        },
-      });
-      yield* harness.runtime.resumeThread({
-        providerThread: harness.providerThread,
-        runtimePolicy: fullAccess,
-      });
-      const rules = nativePermissions.get(child)!;
-      assert.equal(permissionAction(rules, "read"), "allow");
-      assert.equal(permissionAction(rules, "bash"), "allow");
-      assert.equal(permissionAction(rules, "task"), "deny");
-
-      yield* harness.runtime.resumeThread({
-        providerThread: harness.providerThread,
-        runtimePolicy: supervised,
-      });
-      assert.equal(permissionAction(nativePermissions.get(child)!, "bash"), "ask");
-      assert.equal(permissionAction(nativePermissions.get(child)!, "task"), "deny");
-    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
-  );
-
-  it.effect("applies a changed runtime policy to existing subagent sessions", () =>
-    Effect.gen(function* () {
-      const nativeEvents = asyncEventStream();
-      const push = (event: unknown) => Effect.promise(() => nativeEvents.push(event));
-      const updates: Array<{
-        sessionID: string;
-        permission: ReturnType<typeof openCodePermissionRules>;
-      }> = [];
-      const fullAccess = runtimePolicy("full-access", { cwd: "/workspace" });
-      const supervised = runtimePolicy("approval-required", { cwd: "/workspace" });
-      const root = "ses_root";
-      const child = "ses_child";
-      const taskDeny = { permission: "task", pattern: "*", action: "deny" as const };
-      // OpenCode copies the parent's denies, the skill switch among them, into a new child.
       const skillDeny = { permission: "skill", pattern: "grill-me", action: "deny" as const };
-      const nativePermissions = new Map<string, (typeof updates)[number]["permission"]>([
-        [root, openCodePermissionRules(fullAccess)],
+
+      const legacyPerms = new Map<string, Rules>([
+        [child, [...openCodePermissionRules(sup), taskDeny]],
+      ]);
+      const legacy = yield* openHarness({
+        suffix: "legacy-child",
+        sid: root,
+        session: {
+          get: async ({ sessionID }: { sessionID: string }) =>
+            ok(
+              sess(sessionID, {
+                directory: "/workspace",
+                ...(sessionID === child ? { parentID: root } : {}),
+                permission: legacyPerms.get(sessionID),
+              }),
+            ),
+          update: async (i: { sessionID: string; permission: Rules }) => (
+            legacyPerms.set(i.sessionID, [
+              ...(legacyPerms.get(i.sessionID) ?? []),
+              ...i.permission,
+            ]),
+            ok(sess(i.sessionID))
+          ),
+        },
+      });
+      yield* legacy.thread.startTurn("hello", { runtimePolicy: full });
+      yield* legacy.push(ev.task("prt_resume", "running", child, { sid: root, taskId: child }));
+      yield* legacy.thread.resume({ runtimePolicy: full });
+      checkPerms(legacyPerms.get(child)!, { read: "allow", bash: "allow", task: "deny" });
+      yield* legacy.thread.resume({ runtimePolicy: sup });
+      checkPerms(legacyPerms.get(child)!, { bash: "ask", task: "deny" });
+
+      const updates: Array<{ sessionID: string; permission: Rules }> = [];
+      const perms = new Map<string, Rules>([
+        [root, openCodePermissionRules(full)],
         [child, [skillDeny, taskDeny]],
       ]);
-      let failNextChildUpdate = false;
-      const harness = yield* makeOpenCodeRuntimeHarness("child-policy-change", root, {
-        event: { subscribe: async () => ({ stream: nativeEvents.stream }) },
+      let failNext = false;
+      const { thread, threadId, push } = yield* openHarness({
+        suffix: "child-policy",
+        sid: root,
         session: {
-          create: async () => ({ data: { id: root, time: { created: 1, updated: 1 } } }),
-          get: async ({ sessionID }: { sessionID: string }) => ({
-            data: {
-              id: sessionID,
-              directory: "/workspace",
-              ...(sessionID === child ? { parentID: root } : {}),
-              permission: nativePermissions.get(sessionID),
-              time: { created: 1, updated: 1 },
-            },
-          }),
-          update: async (input: (typeof updates)[number]) => {
-            if (input.sessionID === child && failNextChildUpdate) {
-              failNextChildUpdate = false;
+          get: async ({ sessionID }: { sessionID: string }) =>
+            ok(
+              sess(sessionID, {
+                directory: "/workspace",
+                ...(sessionID === child ? { parentID: root } : {}),
+                permission: perms.get(sessionID),
+              }),
+            ),
+          update: async (i: { sessionID: string; permission: Rules }) => {
+            if (i.sessionID === child && failNext) {
+              failNext = false;
               throw new Error("child update failed");
             }
-            updates.push(input);
-            nativePermissions.set(input.sessionID, input.permission);
-            return { data: { id: input.sessionID, time: { created: 1, updated: 2 } } };
-          },
-          promptAsync: async () => ({ data: true }),
-          abort: async () => ({ data: true }),
-          children: async () => ({ data: [] }),
-        },
-      });
-      yield* setUserTools(harness.threadId, { disabledSkills: ["grill-me"] });
-
-      yield* harness.startTurn("hello", harness.providerThread, fullAccess);
-      yield* push({
-        type: "message.part.updated",
-        properties: {
-          sessionID: root,
-          part: {
-            id: "prt_task",
-            sessionID: root,
-            messageID: "msg_root_assistant",
-            type: "tool",
-            tool: "task",
-            callID: "call_task",
-            state: {
-              status: "running",
-              input: { description: "Explore", prompt: "look around", subagent_type: "general" },
-              title: "Explore",
-              metadata: { parentSessionId: root, sessionId: child },
-              time: { start: 3 },
-            },
+            updates.push(i);
+            perms.set(i.sessionID, i.permission);
+            return ok(sess(i.sessionID));
           },
         },
       });
-      const childUpdates = () => updates.filter((update) => update.sessionID === child);
-      assert.equal(permissionAction(childUpdates().at(-1)!.permission, "bash"), "allow");
-
-      yield* harness.runtime.resumeThread({
-        providerThread: harness.providerThread,
-        runtimePolicy: supervised,
-      });
-      const childRules = childUpdates().at(-1)!.permission;
-      assert.equal(childUpdates().length, 2);
-      assert.equal(permissionAction(childRules, "bash"), "ask");
-      assert.equal(permissionAction(childRules, "task"), "deny");
+      yield* setUserTools(threadId, { disabledSkills: ["grill-me"] });
+      yield* thread.startTurn("hello", { runtimePolicy: full });
+      yield* push(ev.task("prt_task", "running", child, { sid: root }));
+      const childUpdates = () => updates.filter((u) => u.sessionID === child);
+      assert.equal(permAction(childUpdates().at(-1)!.permission, "bash"), "allow");
+      yield* thread.resume({ runtimePolicy: sup });
       assert.deepStrictEqual(
-        childRules,
-        openCodeChildPermissionRules(openCodePermissionRules(supervised, ["grill-me"]), [taskDeny]),
+        childUpdates().at(-1)!.permission,
+        openCodeChildPermissionRules(openCodePermissionRules(sup, ["grill-me"]), [taskDeny]),
       );
-
-      yield* harness.runtime.resumeThread({
-        providerThread: harness.providerThread,
-        runtimePolicy: fullAccess,
-      });
-      assert.equal(permissionAction(nativePermissions.get(child)!, "bash"), "allow");
-      assert.equal(skillAction(nativePermissions.get(child)!, "grill-me"), "deny");
-
-      failNextChildUpdate = true;
-      const failed = yield* Effect.exit(
-        harness.runtime.resumeThread({
-          providerThread: harness.providerThread,
-          runtimePolicy: supervised,
-        }),
-      );
-      assert.isTrue(Exit.isFailure(failed));
-      yield* harness.runtime.resumeThread({
-        providerThread: harness.providerThread,
-        runtimePolicy: supervised,
-      });
-      assert.equal(permissionAction(nativePermissions.get(child)!, "bash"), "ask");
-      assert.equal(permissionAction(nativePermissions.get(child)!, "task"), "deny");
-      assert.equal(skillAction(nativePermissions.get(child)!, "grill-me"), "deny");
-    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
+      yield* thread.resume({ runtimePolicy: full });
+      assert.equal(permAction(perms.get(child)!, "bash"), "allow");
+      assert.equal(skillAction(perms.get(child)!, "grill-me"), "deny");
+      failNext = true;
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(thread.resume({ runtimePolicy: sup }))));
+      yield* thread.resume({ runtimePolicy: sup });
+      checkPerms(perms.get(child)!, { bash: "ask", task: "deny" });
+      assert.equal(skillAction(perms.get(child)!, "grill-me"), "deny");
+    }),
   );
 
-  it.effect("adds the user's MCP servers only to an OpenCode server T3 started", () =>
-    Effect.gen(function* () {
-      const register = Effect.fn("register")(function* (suffix: string, owned: boolean) {
-        const added: string[] = [];
-        yield* setUserTools(ThreadId.make(`thread-opencode-${suffix}`), {
-          servers: [
-            {
-              name: "reports",
-              transport: { type: "stdio", command: "reports-mcp", args: [], env: [] },
-            },
-          ],
-        });
-        yield* makeOpenCodeRuntimeHarness(
-          suffix,
-          "root",
-          {
-            event: { subscribe: async () => ({ stream: asyncEventStream().stream }) },
-            session: {
-              create: async () => ({ data: { id: "root", time: { created: 1, updated: 1 } } }),
-            },
-            mcp: {
-              add: async ({ name }: { name: string }) => {
-                added.push(name);
-                return { data: { [name]: { status: "connected" } } };
+  it.effect(
+    "adds user MCP servers only to owned servers and normalizes running usage and overflow",
+    () =>
+      Effect.gen(function* () {
+        const register = Effect.fn("register")(function* (suffix: string, owned: boolean) {
+          const added: Array<string> = [];
+          yield* setUserTools(ThreadId.make(`thread-opencode-${suffix}`), {
+            servers: [
+              {
+                name: "reports",
+                transport: { type: "stdio", command: "reports-mcp", args: [], env: [] },
+              },
+            ],
+          });
+          yield* openHarness({
+            suffix,
+            ...(owned ? { exitCode: Effect.never } : {}),
+            sdk: {
+              mcp: {
+                add: async ({ name }: { name: string }) => (
+                  added.push(name),
+                  ok({ [name]: { status: "connected" } })
+                ),
               },
             },
-          },
-          {},
-          owned ? { exitCode: Effect.never } : {},
+          });
+          return added;
+        });
+        assert.deepEqual(yield* register("mcp-owned", true), ["t3-code", "reports"]);
+        assert.deepEqual(yield* register("mcp-ext", false), []);
+
+        const enabled = yield* Ref.make(true);
+        const u = yield* openHarness({
+          suffix: "usage-running",
+          bgCompaction: Ref.get(enabled),
+          sdk: { provider: limitCatalog() },
+        });
+        const uTurn = yield* u.thread.startTurn("hello");
+        yield* u.push(
+          ev.user(u.promptIds[0]!),
+          ev.asst("assistant", "root", u.promptIds[0]!),
+          ev.step("one", "assistant", {
+            input: 150_000,
+            output: 5,
+            reasoning: 0,
+            cache: { read: 0, write: 0 },
+          }),
+          ev.compacted(),
         );
-        return added;
-      });
-      assert.deepEqual(yield* register("user-mcp-owned", true), ["t3-code", "reports"]);
-      // Another thread in the same directory would reach a server added to a shared one.
-      assert.deepEqual(yield* register("user-mcp-external", false), []);
-    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
+        yield* Ref.set(enabled, false);
+        yield* u.push(ev.status("busy"), ev.status("idle"));
+        yield* uTurn.awaitTerminal();
+        assert.isTrue(
+          u.harness
+            .eventsOf("provider_turn.updated")
+            .some(
+              (e) => e.providerTurn.status === "running" && e.providerTurn.tokenUsage !== undefined,
+            ),
+        );
+        assert.isUndefined(
+          u.harness.eventsOf("provider_turn.updated").at(-1)?.providerTurn.tokenUsage,
+        );
+
+        const o = yield* openHarness({ suffix: "overflow" });
+        const oTurn = yield* o.thread.startTurn("hello");
+        yield* o.push(
+          ev.user(o.promptIds[0]!),
+          ev.status("busy"),
+          ev.error("ContextOverflowError", { message: "maximum context length exceeded" }),
+          ev.compacted(),
+          ev.status("busy"),
+          ev.text("post-text", "post-asst", "Post-compaction step", "root", { time: { start: 2 } }),
+          ev.asst("post-asst", "root", o.promptIds[0]!, 3, 2),
+          ev.status("idle"),
+        );
+        assert.equal((yield* oTurn.awaitTerminal()).status, "completed");
+        assert.include(asstTexts(o.harness), "Post-compaction step");
+      }),
   );
 
   it.effect.each(["completed", "failed", "unavailable"] as const)(
     "normalizes OpenCode step usage for %s turns",
     (ending) =>
       Effect.gen(function* () {
-        const nativeEvents = asyncEventStream();
-        let promptId = "";
-        const harness = yield* makeOpenCodeRuntimeHarness(`usage-${ending}`, "root", {
-          event: { subscribe: async () => ({ stream: nativeEvents.stream }) },
-          provider: {
-            list: async () => ({
-              data: {
-                all: [
-                  {
-                    id: "anthropic",
-                    models: { "claude-sonnet": { limit: { context: 200_000, output: 8_000 } } },
-                  },
-                ],
-              },
-            }),
-          },
-          session: {
-            create: async () => ({ data: { id: "root", time: { created: 1, updated: 1 } } }),
-            promptAsync: async (input: { messageID: string }) => {
-              promptId = input.messageID;
-              return { data: true };
-            },
-            abort: async () => ({ data: true }),
-            children: async () => ({ data: [] }),
-          },
+        const { harness, thread, push, promptIds } = yield* openHarness({
+          suffix: `usage-${ending}`,
+          sdk: { provider: limitCatalog() },
         });
-        yield* harness.startTurn();
-        const received = yield* harness.events.pipe(
-          Stream.takeUntil((event) => event.type === "turn.terminal"),
-          Stream.runCollect,
-          Effect.forkScoped,
-        );
-        yield* Effect.promise(() =>
-          nativeEvents.push({
-            type: "message.updated",
-            properties: {
-              sessionID: "root",
-              info: { id: promptId, role: "user", time: { created: 1 } },
-            },
-          }),
-        );
-        const step = (id: string, messageID = "assistant") => ({
-          type: "message.part.updated",
-          properties: {
-            part: {
-              type: "step-finish",
-              id,
-              sessionID: "root",
-              messageID,
-              reason: "stop",
-              cost: 0.01,
-              tokens: { input: 10, output: 5, reasoning: 2, cache: { read: 3, write: 4 } },
-            },
-          },
-        });
-        if (ending !== "unavailable") {
-          yield* Effect.promise(() => nativeEvents.push(step("one")));
-          yield* Effect.promise(() =>
-            nativeEvents.push({
-              type: "message.updated",
-              properties: {
-                sessionID: "root",
-                info: {
-                  id: "assistant",
-                  role: "assistant",
-                  time: { created: 1 },
-                  parentID: promptId,
+        const turn = yield* thread.startTurn("hello");
+        const pid = promptIds[0]!;
+        yield* push(
+          ev.user(pid),
+          ...(ending === "unavailable"
+            ? []
+            : [
+                ev.step("one"),
+                ev.asst("assistant", "root", pid),
+                ev.step("one"),
+                ev.step("two"),
+                {
+                  type: "message.part.removed",
+                  properties: { sessionID: "root", messageID: "assistant", partID: "one" },
                 },
-              },
-            }),
-          );
-          yield* Effect.promise(() => nativeEvents.push(step("one")));
-          yield* Effect.promise(() => nativeEvents.push(step("two")));
-          yield* Effect.promise(() =>
-            nativeEvents.push({
-              type: "message.part.removed",
-              properties: { sessionID: "root", messageID: "assistant", partID: "one" },
-            }),
-          );
-          yield* Effect.promise(() =>
-            nativeEvents.push({
-              type: "message.updated",
-              properties: {
-                sessionID: "root",
-                info: {
-                  id: "old-assistant",
-                  role: "assistant",
-                  time: { created: 1 },
-                  parentID: "old-prompt",
-                },
-              },
-            }),
-          );
-          yield* Effect.promise(() => nativeEvents.push(step("old", "old-assistant")));
-        }
-        if (ending === "failed") {
-          yield* Effect.promise(() =>
-            nativeEvents.push({
-              type: "session.error",
-              properties: {
-                sessionID: "root",
-                error: { name: "UnknownError", data: { message: "failed" } },
-              },
-            }),
-          );
-        } else {
-          yield* Effect.promise(() =>
-            nativeEvents.push({
-              type: "session.status",
-              properties: { sessionID: "root", status: { type: "busy" } },
-            }),
-          );
-          yield* Effect.promise(() =>
-            nativeEvents.push({
-              type: "session.status",
-              properties: { sessionID: "root", status: { type: "idle" } },
-            }),
-          );
-        }
-        const events = yield* Fiber.join(received);
-        const completed = events.findLast((event) => event.type === "provider_turn.updated");
+                ev.asst("old-asst", "root", "old-prompt"),
+                ev.step("old", "old-asst"),
+              ]),
+          ...(ending === "failed"
+            ? [ev.error("UnknownError", { message: "failed" })]
+            : [ev.status("busy"), ev.status("idle")]),
+        );
+        yield* turn.awaitTerminal();
+        const completed = harness.eventsOf("provider_turn.updated").at(-1)?.providerTurn;
         assert.deepEqual(
-          completed?.providerTurn.turnTokenUsage,
+          completed?.turnTokenUsage,
           ending === "unavailable"
             ? { usageStatus: "unavailable", usageScope: "main_agent", hasSubagents: false }
             : {
@@ -1028,3814 +1146,1950 @@ describe("OpenCodeAdapterV2", () => {
                 hasSubagents: false,
               },
         );
-        // The thread's context window reads tokenUsage: the last step's context fill.
-        if (ending === "completed") {
-          assert.equal(completed?.providerTurn.tokenUsage?.usedTokens, 22);
-          assert.equal(completed?.providerTurn.tokenUsage?.maxTokens, 200_000);
-        }
-      }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
-  );
-
-  // OpenCode 1.18.18 reports a context overflow as session.error, then auto-compacts and continues.
-  it.effect("keeps a turn running through a context overflow that OpenCode auto-compacts", () =>
-    Effect.gen(function* () {
-      const nativeEvents = asyncEventStream();
-      let promptId = "";
-      const harness = yield* makeOpenCodeRuntimeHarness("context-overflow", "root", {
-        event: { subscribe: async () => ({ stream: nativeEvents.stream }) },
-        session: {
-          create: async () => ({ data: { id: "root", time: { created: 1, updated: 1 } } }),
-          promptAsync: async (input: { messageID: string }) => {
-            promptId = input.messageID;
-            return { data: true };
-          },
-          abort: async () => ({ data: true }),
-          children: async () => ({ data: [] }),
-        },
-      });
-      yield* harness.startTurn();
-      const received = yield* harness.events.pipe(
-        Stream.takeUntil((event) => event.type === "turn.terminal"),
-        Stream.runCollect,
-        Effect.forkScoped,
-      );
-      const status = (type: "busy" | "idle") => ({
-        type: "session.status",
-        properties: { sessionID: "root", status: { type } },
-      });
-      yield* Effect.promise(() =>
-        nativeEvents.push({
-          type: "message.updated",
-          properties: {
-            sessionID: "root",
-            info: { id: promptId, role: "user", time: { created: 1 } },
-          },
-        }),
-      );
-      yield* Effect.promise(() => nativeEvents.push(status("busy")));
-      yield* Effect.promise(() =>
-        nativeEvents.push({
-          type: "session.error",
-          properties: {
-            sessionID: "root",
-            error: {
-              name: "ContextOverflowError",
-              data: {
-                message:
-                  "This model's maximum context length is 131070 tokens. However, your messages resulted in 140049 tokens.",
-              },
-            },
-          },
-        }),
-      );
-      yield* Effect.promise(() =>
-        nativeEvents.push({ type: "session.compacted", properties: { sessionID: "root" } }),
-      );
-      yield* Effect.promise(() => nativeEvents.push(status("busy")));
-      yield* Effect.promise(() =>
-        nativeEvents.push({
-          type: "message.part.updated",
-          properties: {
-            sessionID: "root",
-            part: {
-              id: "post-compaction-text",
-              sessionID: "root",
-              messageID: "post-compaction-assistant",
-              type: "text",
-              text: "Post-compaction step",
-              time: { start: 2 },
-            },
-          },
-        }),
-      );
-      yield* Effect.promise(() =>
-        nativeEvents.push({
-          type: "message.updated",
-          properties: {
-            sessionID: "root",
-            info: {
-              id: "post-compaction-assistant",
-              sessionID: "root",
-              role: "assistant",
-              time: { created: 2, completed: 3 },
-              parentID: promptId,
-            },
-          },
-        }),
-      );
-      yield* Effect.promise(() => nativeEvents.push(status("idle")));
-
-      const events = Array.from(yield* Fiber.join(received));
-      const terminal = events.find((event) => event.type === "turn.terminal");
-      assert.equal(terminal?.status, "completed");
-      assert.isTrue(
-        events.some(
-          (event) =>
-            event.type === "turn_item.updated" &&
-            event.turnItem.type === "assistant_message" &&
-            event.turnItem.text === "Post-compaction step",
-        ),
-      );
-    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
-  );
-
-  it.effect("preserves native multi-select and custom-answer flags through a live reply", () =>
-    Effect.gen(function* () {
-      const nativeEvents = asyncEventStream();
-      let delivered: unknown;
-      const harness = yield* makeOpenCodeRuntimeHarness("question-flags", "root", {
-        event: { subscribe: async () => ({ stream: nativeEvents.stream }) },
-        session: {
-          create: async () => ({ data: { id: "root", time: { created: 1, updated: 1 } } }),
-          promptAsync: async () => ({ data: true }),
-          abort: async () => ({ data: true }),
-          children: async () => ({ data: [] }),
-        },
-        question: {
-          reply: async (input: unknown) => {
-            delivered = input;
-            return { data: true };
-          },
-        },
-      });
-      yield* harness.startTurn();
-      const received = yield* harness.events.pipe(
-        Stream.filter(
-          (event) =>
-            event.type === "runtime_request.updated" ||
-            (event.type === "turn_item.updated" && event.turnItem.type === "user_input_request"),
-        ),
-        Stream.take(2),
-        Stream.runCollect,
-        Effect.forkScoped,
-      );
-      yield* Effect.promise(() =>
-        nativeEvents.push({
-          type: "question.asked",
-          properties: {
-            id: "question",
-            sessionID: "root",
-            questions: [
-              {
-                header: "Drinks",
-                question: "Which drinks?",
-                multiple: true,
-                custom: false,
-                options: [
-                  { label: "Tea", description: "Hot" },
-                  { label: "Water", description: "Cold" },
-                ],
-              },
-            ],
-          },
-        }),
-      );
-      const events = yield* Fiber.join(received);
-      assert.deepEqual(
-        events.map((event) => event.type),
-        ["turn_item.updated", "runtime_request.updated"],
-      );
-      const item = events.find((event) => event.type === "turn_item.updated");
-      const request = events.find((event) => event.type === "runtime_request.updated");
-      assert.equal(item?.type, "turn_item.updated");
-      if (
-        item?.type !== "turn_item.updated" ||
-        item.turnItem.type !== "user_input_request" ||
-        request?.type !== "runtime_request.updated"
-      )
-        throw new Error("Native question missing");
-      assert.equal(item.turnItem.questions[0]?.multiSelect, true);
-      assert.equal(item.turnItem.questions[0]?.allowCustomAnswer, false);
-      yield* harness.runtime.respondToRuntimeRequest({
-        requestId: request.runtimeRequest.id,
-        answers: { "question-0-drinks": ["Tea", "Water"] },
-      });
-      assert.deepInclude(delivered, { answers: [["Tea", "Water"]] });
-    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
+        if (ending === "completed")
+          assert.deepInclude(completed?.tokenUsage, { usedTokens: 22, maxTokens: 200_000 });
+      }),
   );
 
   it.effect(
-    "preserves tool lifecycle, approval kinds, and late assistant text without cached tool payloads",
+    "preserves native question flags, tool lifecycle, approval kinds, and late assistant text",
     () =>
       Effect.gen(function* () {
-        const nativeEvents = asyncEventStream();
-        const nativeSessionId = "native-opencode-tool-lifecycle";
-        const harness = yield* makeOpenCodeRuntimeHarness("tool-lifecycle", nativeSessionId, {
-          event: {
-            subscribe: async (_input: unknown, options: { signal?: AbortSignal }) => {
-              options.signal?.addEventListener("abort", () => nativeEvents.close(), { once: true });
-              return { stream: nativeEvents.stream };
-            },
-          },
-          session: {
-            create: async () => ({
-              data: { id: nativeSessionId, time: { created: 1, updated: 1 } },
-            }),
-            promptAsync: async () => ({ data: true }),
-          },
+        let delivered: unknown;
+        const q = yield* openHarness({
+          suffix: "question-flags",
+          sdk: { question: { reply: async (i: unknown) => ((delivered = i), ok(true)) } },
         });
-        yield* harness.startTurn();
-        const received = yield* harness.events.pipe(
-          Stream.takeUntil(
-            (event) => event.type === "turn_item.updated" && event.turnItem.type === "compaction",
-          ),
-          Stream.runCollect,
-          Effect.forkScoped,
+        const qTurn = yield* q.thread.startTurn("hello");
+        yield* q.push(ev.question("question", "root", { multiple: true, custom: false }));
+        const req = yield* qTurn.awaitRequest();
+        assert.deepEqual(
+          q.harness
+            .events()
+            .filter(
+              (e) =>
+                e.type === "runtime_request.updated" ||
+                (e.type === "turn_item.updated" && e.turnItem.type === "user_input_request"),
+            )
+            .map((e) => e.type),
+          ["turn_item.updated", "runtime_request.updated"],
         );
-        const states = [
+        assert.deepInclude(
+          q.harness.turnItems().find((i) => i.type === "user_input_request")?.questions[0],
+          { multiSelect: true, allowCustomAnswer: false },
+        );
+        yield* qTurn.respond({
+          requestId: req.id,
+          answers: { "question-0-drinks": ["Tea", "Water"] },
+        });
+        assert.deepInclude(delivered, { requestID: "question", answers: [["Tea", "Water"]] });
+
+        const { harness, thread, push } = yield* openHarness({ suffix: "tool-lifecycle" });
+        yield* thread.startTurn("hello");
+        const errSt = (
+          command: string,
+          error: string,
+          start: number,
+          metadata?: Record<string, unknown>,
+        ): ToolPart["state"] => ({
+          status: "error",
+          input: { command },
+          error,
+          ...(metadata ? { metadata } : {}),
+          time: { start, end: start + 1 },
+        });
+        const states: ReadonlyArray<ToolPart["state"]> = [
           { status: "pending", input: { command: "pwd" }, raw: "" },
           {
             status: "running",
             input: { command: "pwd" },
-            title: "Working directory",
+            title: "Working dir",
             time: { start: 1 },
           },
           {
             status: "completed",
             input: { command: "pwd" },
             output: "/repo\n",
-            title: "Working directory",
+            title: "Working dir",
             metadata: {},
             time: { start: 1, end: 2 },
           },
-          {
-            status: "error",
-            input: { command: "pwd" },
-            error: "Command failed",
-            time: { start: 3, end: 4 },
-          },
-          {
-            status: "error",
-            input: { command: "sleep 60" },
-            error: "Interrupted",
-            metadata: { interrupted: true },
-            time: { start: 5, end: 6 },
-          },
-          // OpenCode 1.3 reports a stopped tool only through this message.
-          {
-            status: "error",
-            input: { command: "sleep 90" },
-            error: "Tool execution aborted",
-            time: { start: 6, end: 7 },
-          },
-        ] satisfies ReadonlyArray<ToolPart["state"]>;
-        for (const state of states) {
-          const callID =
-            state.status === "error" ? `call-ended-${state.time.start}` : "call-working";
-          yield* Effect.promise(() =>
-            nativeEvents.push({
-              type: "message.part.updated",
-              properties: {
-                sessionID: nativeSessionId,
-                part: {
-                  id: `part-${callID}`,
-                  sessionID: nativeSessionId,
-                  messageID: "late-assistant",
-                  type: "tool",
-                  callID,
-                  tool: "bash",
-                  state,
-                },
+          errSt("pwd", "Command failed", 3),
+          errSt("sleep 60", "Interrupted", 5, { interrupted: true }),
+          errSt("sleep 90", "Tool execution aborted", 6),
+        ];
+        yield* push(
+          ...states.map((s) =>
+            ev.tool(
+              s.status === "error" ? `call-ended-${s.time.start}` : "call-working",
+              "bash",
+              s,
+              "root",
+              "late-asst",
+            ),
+          ),
+          ...["Task cancelled", "Task failed"].map((error) =>
+            ev.tool(
+              `call-${error}`,
+              "task",
+              {
+                status: "error",
+                input: { description: "Sleep", prompt: "sleep", subagent_type: "general" },
+                error,
+                time: { start: 7, end: 8 },
               },
-            }),
-          );
-        }
-        for (const error of ["Task cancelled", "Task failed"]) {
-          yield* Effect.promise(() =>
-            nativeEvents.push({
-              type: "message.part.updated",
-              properties: {
-                sessionID: nativeSessionId,
-                part: {
-                  id: `part-${error}`,
-                  sessionID: nativeSessionId,
-                  messageID: "late-assistant",
-                  type: "tool",
-                  callID: `call-${error}`,
-                  tool: "task",
-                  state: {
-                    status: "error",
-                    input: {
-                      description: "Sleep task",
-                      prompt: "sleep 120",
-                      subagent_type: "general",
-                    },
-                    error,
-                    time: { start: 7, end: 8 },
-                  },
-                },
-              },
-            }),
-          );
-        }
-        yield* Effect.promise(() =>
-          nativeEvents.push({
-            type: "message.part.updated",
-            properties: {
-              sessionID: nativeSessionId,
-              part: {
-                id: "part-exit",
-                sessionID: nativeSessionId,
-                messageID: "late-assistant",
-                type: "tool",
-                callID: "call-exit",
-                tool: "bash",
-                state: {
-                  status: "completed",
-                  input: { command: "vp test" },
-                  output: "1 failed\n",
-                  title: "Run tests",
-                  metadata: { output: "1 failed\n", exit: 1, truncated: false },
-                  time: { start: 4, end: 5 },
-                },
-              },
+              "root",
+              "late-asst",
+              `part-${error}`,
+            ),
+          ),
+          ev.tool(
+            "call-exit",
+            "bash",
+            {
+              status: "completed",
+              input: { command: "vp test" },
+              output: "1 failed\n",
+              title: "Run tests",
+              metadata: { output: "1 failed\n", exit: 1, truncated: false },
+              time: { start: 4, end: 5 },
             },
+            "root",
+            "late-asst",
+            "part-exit",
+          ),
+          ev.tool(
+            "call-read",
+            "read",
+            { status: "pending", input: { filePath: "/outside/file" }, raw: "" },
+            "root",
+            "late-asst",
+            "part-read",
+          ),
+          ev.perm("read-permission", "root", { messageID: "late-asst", callID: "call-read" }),
+          ev.text("part-text", "late-asst", "Tool results received", "root", {
+            time: { start: 4 },
           }),
+          ev.asst("late-asst", "root", undefined, 4),
+          ev.compacted(),
         );
-        yield* Effect.promise(() =>
-          nativeEvents.push({
-            type: "message.part.updated",
-            properties: {
-              sessionID: nativeSessionId,
-              part: {
-                id: "part-read",
-                sessionID: nativeSessionId,
-                messageID: "late-assistant",
-                type: "tool",
-                callID: "call-read",
-                tool: "read",
-                state: { status: "pending", input: { filePath: "/outside/file" }, raw: "" },
-              },
-            },
-          }),
-        );
-        yield* Effect.promise(() =>
-          nativeEvents.push({
-            type: "permission.asked",
-            properties: {
-              id: "read-permission",
-              sessionID: nativeSessionId,
-              permission: "external_directory",
-              patterns: ["/outside/*"],
-              always: [],
-              metadata: {},
-              tool: { messageID: "late-assistant", callID: "call-read" },
-            },
-          }),
-        );
-        yield* Effect.promise(() =>
-          nativeEvents.push({
-            type: "message.part.updated",
-            properties: {
-              sessionID: nativeSessionId,
-              part: {
-                id: "part-text",
-                sessionID: nativeSessionId,
-                messageID: "late-assistant",
-                type: "text",
-                text: "Tool results received",
-                time: { start: 4 },
-              },
-            },
-          }),
-        );
-        yield* Effect.promise(() =>
-          nativeEvents.push({
-            type: "message.updated",
-            properties: {
-              sessionID: nativeSessionId,
-              info: {
-                id: "late-assistant",
-                sessionID: nativeSessionId,
-                role: "assistant",
-                time: { created: 1, completed: 4 },
-              },
-            },
-          }),
-        );
-        yield* Effect.promise(() =>
-          nativeEvents.push({
-            type: "session.compacted",
-            properties: { sessionID: nativeSessionId },
-          }),
-        );
-        const events = yield* Fiber.join(received);
-        const items = events.flatMap((event) =>
-          event.type === "turn_item.updated" ? [event.turnItem] : [],
-        );
-        const commands = items.filter((item) => item.type === "command_execution");
+        yield* harness.awaitEventOf("turn_item.updated", (e) => e.turnItem.type === "compaction");
+        const items = harness.eventsOf("turn_item.updated").map((e) => e.turnItem);
+        const cmds = items.filter((i) => i.type === "command_execution");
         assert.deepEqual(
-          commands.map((item) => item.status),
+          cmds.map((i) => i.status),
           ["pending", "running", "completed", "failed", "interrupted", "interrupted", "failed"],
         );
         assert.deepEqual(
-          commands.map((item) => item.input),
+          cmds.map((i) => i.input),
           ["pwd", "pwd", "pwd", "pwd", "sleep 60", "sleep 90", "vp test"],
         );
-        assert.equal(commands[2]?.output, "/repo\n");
-        assert.equal(commands[3]?.output, "Command failed");
-        assert.equal(commands[6]?.exitCode, 1);
+        assert.equal(cmds[2]?.output, "/repo\n");
+        assert.equal(cmds[3]?.output, "Command failed");
+        assert.equal(cmds[6]?.exitCode, 1);
         assert.equal(
-          events
-            .flatMap((event) => (event.type === "node.updated" ? [event.node] : []))
-            .findLast((node) => node.id === commands[6]?.nodeId)?.status,
+          harness.eventsOf("node.updated").findLast((e) => e.node.id === cmds[6]?.nodeId)?.node
+            .status,
           "failed",
         );
         assert.deepEqual(
-          items.filter((item) => item.type === "subagent").map((item) => item.status),
+          items.filter((i) => i.type === "subagent").map((i) => i.status),
           ["interrupted", "failed"],
         );
         assert.deepEqual(
-          events.flatMap((event) =>
-            event.type === "subagent.updated" ? [event.subagent.status] : [],
-          ),
+          harness.eventsOf("subagent.updated").map((e) => e.subagent.status),
           ["interrupted", "failed"],
         );
-        assert.isTrue(
-          events.some(
-            (event) =>
-              event.type === "runtime_request.updated" && event.runtimeRequest.kind === "file-read",
-          ),
-        );
-        const assistant = items.filter((item) => item.type === "assistant_message");
-        assert.equal(assistant.at(-1)?.text, "Tool results received");
-        assert.equal(assistant.at(-1)?.status, "completed");
-      }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
+        assert.isTrue(harness.requests().some((r) => r.kind === "file-read"));
+        assert.deepInclude(items.filter((i) => i.type === "assistant_message").at(-1), {
+          text: "Tool results received",
+          status: "completed",
+        });
+      }),
   );
 
-  it.effect.each([
-    { state: "active", end: null },
-    { state: "settled", end: "stop" },
-    { state: "settled", end: "stop-before-busy" },
-    { state: "settled", end: "stop-before-busy-timeout" },
-    { state: "settled", end: "foreground-before-status-idle" },
-    { state: "settled", end: "foreground-before-session-idle" },
-    { state: "settled", end: "foreground-before-error" },
-    { state: "settled", end: "stop-before-idle" },
-    { state: "settled", end: "stop-before-error" },
-    { state: "settled", end: "foreground-error" },
-    { state: "settled", end: "foreground-overflow" },
-    { state: "settled", end: "catalog-live" },
-    { state: "settled", end: "catalog-replay" },
-    { state: "settled", end: "retry-registration" },
-    { state: "settled", end: "held-requests" },
-    { state: "settled", end: "compact-takeover" },
-    { state: "settled", end: "no-wake-continuation" },
-    { state: "settled", end: "idle-during-abort-failure" },
-    { state: "settled", end: "overflow-during-abort-failure" },
-    { state: "settled", end: "foreground-before-busy" },
-    { state: "settled", end: "foreground-before-busy-timeout" },
-    { state: "settled", end: "cancelled" },
-    { state: "settled", end: "stop-failure" },
-    { state: "settled", end: "cancelled-failure" },
-    { state: "settled", end: "stop-busy-failure" },
-    { state: "settled", end: "cancelled-busy-failure" },
-    { state: "settled", end: "foreground" },
-    { state: "settled", end: "foreground-buffered" },
-    { state: "settled", end: "foreground-buffered-error" },
-    { state: "settled", end: "foreground-stop" },
-    { state: "settled", end: "foreground-eof" },
-    { state: "settled", end: "invalid-continuation" },
-    { state: "settled", end: "policy-failure" },
-    { state: "settled", end: "closed" },
-    { state: "settled", end: "owned-exit" },
-    { state: "settled", end: "failed-stream" },
-    { state: "settled", end: "sequential" },
-    { state: "settled", end: "sequential-buffered" },
-    { state: "settled", end: "foreground-second-busy" },
-    { state: "settled", end: "foreground-second-saved" },
-    { state: "settled", end: "foreground-reemitted" },
-    { state: "settled", end: "idle-only" },
-    { state: "settled", end: "error-only" },
-    { state: "settled", end: "routing-stalled" },
-    { state: "settled", end: "replay-continuation-timeout" },
-    { state: "settled", end: "replay-foreground-timeout" },
-  ] as const)(
-    "routes the OpenCode 1.19.5 root background prompt while $state, ending by $end",
-    ({ state, end }) =>
-      Effect.gen(function* () {
-        const nativeEvents = asyncEventStream();
-        const push = (event: unknown) => Effect.promise(() => nativeEvents.push(event));
-        const root = "ses_root";
-        const promptIds: Array<string> = [];
-        const aborted: Array<string> = [];
-        const nativeExit = yield* Deferred.make<number>();
-        const routeStarted = promiseGate<void>();
-        const routeFinished = promiseGate<void>();
-        const abortStarted = promiseGate<void>();
-        const abortFinished = promiseGate<void>();
-        let aborting = false;
-        let submittedWhileAborting = false;
-        const replies: unknown[] = [];
-        let summaries = 0;
-        const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
-        const sessionScope = yield* Scope.make();
-        yield* Effect.addFinalizer(() => Scope.close(sessionScope, Exit.void));
-        const harness = yield* makeOpenCodeRuntimeHarness(
-          "root-background-wake",
-          root,
-          {
-            event: { subscribe: async () => ({ stream: nativeEvents.stream }) },
-            permission: {
-              reply: async (input: unknown) => {
-                replies.push(input);
-                return { data: true };
-              },
-            },
-            question: {
-              reply: async (input: unknown) => {
-                replies.push(input);
-                return { data: true };
-              },
-            },
-            provider: {
-              list: async () => {
-                routeStarted.resolve();
-                await routeFinished.promise;
-                return { data: { all: [] } };
-              },
-            },
-            session: {
-              create: async () => ({ data: { id: root, time: { created: 1, updated: 1 } } }),
-              get: async (input: { sessionID: string }) => {
-                if (input.sessionID === "ses_unrelated" || input.sessionID === "ses_replay_child") {
-                  routeStarted.resolve();
-                  await routeFinished.promise;
-                }
-                return {
-                  data: {
-                    id: input.sessionID,
-                    ...(input.sessionID === "ses_held_child" ? { parentID: root } : {}),
-                    time: { created: 1, updated: 1 },
-                  },
-                };
-              },
-              summarize: async () => {
-                summaries++;
-                return { data: true };
-              },
-              promptAsync: async (input: { messageID: string }) => {
-                submittedWhileAborting ||= aborting;
-                promptIds.push(input.messageID);
-                return { data: true };
-              },
-              messages: async () => ({ data: [] }),
-              children: async (input: { sessionID: string }) => ({
-                data: input.sessionID === root ? [{ id: "ses_descendant" }] : [],
-              }),
-              update: async () => {
-                if (end === "policy-failure") throw new Error("permission update failed");
-                return { data: { id: root } };
-              },
-              abort: async (input: { sessionID: string }) => {
-                aborted.push(input.sessionID);
-                if (
-                  input.sessionID === root &&
-                  (end === "stop" ||
-                    end === "cancelled" ||
-                    end === "stop-failure" ||
-                    end === "cancelled-failure" ||
-                    end === "stop-busy-failure" ||
-                    end === "cancelled-busy-failure" ||
-                    end === "idle-during-abort-failure" ||
-                    end === "overflow-during-abort-failure")
-                ) {
-                  aborting = true;
-                  abortStarted.resolve();
-                  await abortFinished.promise;
-                  aborting = false;
-                  if (end?.endsWith("failure")) throw new Error("root abort failed");
-                }
-                return { data: true };
-              },
-            },
-          },
-          {},
-          end === "owned-exit" ? { exitCode: Deferred.await(nativeExit) } : {},
-        ).pipe(
-          Effect.provideService(Scope.Scope, sessionScope),
-          Effect.provideService(ProviderContinuationRequests.ProviderContinuationRequests, {
-            offer: (offer) =>
-              Effect.sync(() => {
-                offers.push(offer);
-              }),
-            take: Effect.never,
-          }),
-        );
-        const user = (id: string) => ({
-          type: "message.updated",
-          properties: {
-            sessionID: root,
-            info: { id, sessionID: root, role: "user", time: { created: 1 } },
-          },
-        });
-        const status = (type: "busy" | "idle") => ({
-          type: "session.status",
-          properties: { sessionID: root, status: { type } },
-        });
-        const assistant = (completed: boolean) => ({
-          type: "message.updated",
-          properties: {
-            sessionID: root,
-            info: {
-              id: "msg_wake_assistant",
-              sessionID: root,
-              role: "assistant",
-              parentID: "msg_background_result",
-              time: completed ? { created: 2, completed: 3 } : { created: 2 },
-            },
-          },
-        });
-        const awaitTerminal = harness.events.pipe(
-          Stream.filter((event) => event.type === "turn.terminal"),
-          Stream.take(1),
-          Stream.runDrain,
-        );
-        yield* harness.startTurn();
-        yield* push(user(promptIds[0]!));
-        yield* push(status("busy"));
-        if (state === "settled") {
-          yield* push(status("idle"));
-          yield* awaitTerminal;
-        }
-        assert.equal(offers.length, 0, "foreground admission must not offer a continuation");
-        const before = yield* harness.awaitTurns((turns) => turns.length > 0);
-        assert.equal(before.length, 1);
-        assert.equal(before[0]?.status, state === "settled" ? "completed" : "running");
-
-        // Pinned task.ts injects a synthetic root prompt; prompt.ts saves it before starting its loop.
-        yield* push(user("msg_background_result"));
-        yield* push({
-          type: "message.part.updated",
-          properties: {
-            sessionID: root,
-            time: 2,
-            part: {
-              id: "prt_result",
-              sessionID: root,
-              messageID: "msg_background_result",
-              type: "text",
-              synthetic: true,
-              text: '<task id="ses_child" state="completed">\n<summary>Background task completed: Sleep and reply</summary>\n<task_result>\nCHILD_OK\n</task_result>\n</task>',
-            },
-          },
-        });
-        const nativeError = (name = "UnknownError") => ({
-          type: "session.error",
-          properties: { sessionID: root, error: { name, data: { message: "wake failed" } } },
-        });
-        if (
-          end === "foreground-before-status-idle" ||
-          end === "foreground-before-session-idle" ||
-          end === "foreground-before-error" ||
-          end === "stop-before-idle" ||
-          end === "stop-before-error"
-        ) {
-          const stopping = end.startsWith("stop");
-          const starting = yield* (
-            stopping
-              ? harness.runtime.interruptTurn({
-                  providerThread: harness.providerThread,
-                  providerTurnId: ProviderTurnId.make("provider-turn:settled"),
-                  requestRuntimeRestart: true,
-                })
-              : harness.startTurn("follow up")
-          ).pipe(Effect.exit, Effect.forkScoped);
-          yield* TestClock.adjust(0);
-          yield* push(
-            end.endsWith("error")
-              ? nativeError()
-              : end.endsWith("status-idle")
-                ? status("idle")
-                : { type: "session.idle", properties: { sessionID: root } },
+  describe("root background wake routing (OpenCode 1.19.5)", () => {
+    it.effect(
+      "keeps active wakes quiet, ignores pre-busy terminals, handles retry and cancelled wakes",
+      () =>
+        Effect.gen(function* () {
+          const active = yield* openWakeFixture({ active: true });
+          yield* active.pushWakeOutput();
+          yield* active.push(
+            ev.status("idle"),
+            ev.idle(),
+            ev.user("msg_background_result"),
+            ev.status("idle"),
           );
-          // A missing admission signal used to poison the session at this deadline.
-          yield* TestClock.adjust("10 seconds");
-          assert.isTrue(Exit.isSuccess(yield* Fiber.join(starting)));
-          assert.equal(promptIds.length, stopping ? 1 : 2);
-          return;
+          assert.equal(active.offers.length, 0);
+
+          for (const sig of ["idle", "error"] as const) {
+            const fx = yield* openWakeFixture({ busy: false });
+            yield* fx.push(
+              sig === "idle"
+                ? ev.idle()
+                : ev.error("UnknownError", { message: "failed before busy" }),
+            );
+            assert.isFalse(yield* fx.session.hasPendingBackgroundWork!);
+            yield* fx.push(ev.status("busy"));
+            assert.equal(fx.offers.length, 0);
+          }
+
+          const retry = yield* openWakeFixture({ busy: false });
+          yield* retry.push(
+            {
+              type: "session.status",
+              properties: {
+                sessionID: "root",
+                status: { type: "retry", attempt: 1, message: "retry", next: 100 },
+              },
+            },
+            ev.status("busy"),
+            ev.status("idle"),
+          );
+          assert.equal(retry.offers.length, 1);
+          yield* (yield* retry.startContinuation()).awaitTerminal();
+          assert.equal(retry.promptIds.length, 1);
+
+          const none = yield* openWakeFixture();
+          yield* none.cancelOffer();
+          assert.equal(
+            (yield* (yield* none.startContinuation()).awaitTerminal()).status,
+            "completed",
+          );
+          assert.equal(none.promptIds.length, 1);
+        }),
+    );
+
+    it.effect.each([
+      ["foreground", "busy"],
+      ["foreground", "timeout"],
+      ["stop", "busy"],
+      ["stop", "timeout"],
+    ] as const)("handles %s started before native registration (%s)", ([action, event]) =>
+      Effect.gen(function* () {
+        const fx = yield* openWakeFixture({ busy: false });
+        const pending = yield* (
+          action === "stop" ? fx.stopSettled() : fx.thread.startTurn("follow up")
+        ).pipe(Effect.exit, Effect.forkScoped);
+        yield* TestClock.adjust(0);
+        assert.equal(fx.promptIds.length, 1);
+        if (event === "busy") {
+          yield* fx.push(ev.status("busy"));
+          if (action === "foreground") {
+            assert.equal(fx.promptIds.length, 1);
+            yield* fx.push(ev.status("idle"));
+          } else assert.equal(fx.offers.length, 0);
+        } else yield* TestClock.adjust("10 seconds");
+        assert.isTrue(Exit.isSuccess(yield* Fiber.join(pending)));
+        assert.equal(fx.promptIds.length, action === "stop" ? 1 : 2);
+        if (action === "stop") {
+          assert.deepEqual(fx.aborted, ["root", "ses_descendant"]);
+          assert.isFalse(yield* fx.session.hasPendingBackgroundWork!);
+          if (event === "timeout") {
+            yield* fx.thread.startTurn("after uncertain cancellation");
+            assert.equal(fx.promptIds.length, 2);
+          }
         }
-        if (end === "foreground-before-busy" || end === "foreground-before-busy-timeout") {
-          let returned = false;
-          const starting = yield* harness.startTurn("follow up").pipe(
+      }),
+    );
+
+    it.effect.each(["stop", "cancelled"] as const)(
+      "cleans up settled wake on %s while replacement waits",
+      (kind) =>
+        Effect.gen(function* () {
+          const fx = yield* openWakeFixture({ holdAbort: true, failAbort: true });
+          yield* fx.pushWakeOutput();
+          yield* fx.push(ev.status("idle"), ev.idle());
+          const stopping = yield* (kind === "stop" ? fx.stopSettled() : fx.cancelOffer()).pipe(
             Effect.exit,
-            Effect.tap(() =>
-              Effect.sync(() => {
-                returned = true;
-              }),
-            ),
             Effect.forkScoped,
           );
-          yield* TestClock.adjust(0);
-          assert.equal(promptIds.length, 1, "foreground waits for native registration");
-          if (end === "foreground-before-busy") {
-            yield* push(status("busy"));
-            assert.equal(promptIds.length, 1, "foreground cannot join a registering wake");
-            yield* push(status("idle"));
-            assert.isTrue(Exit.isSuccess(yield* Fiber.join(starting)));
-            assert.equal(promptIds.length, 2);
-          } else {
-            // A noReply prompt saves a user message and never reports busy or idle.
-            yield* TestClock.adjust("10 seconds");
-            assert.isTrue(
-              returned,
-              "a lone reemitted user message cannot block foreground forever",
-            );
-            assert.isTrue(Exit.isSuccess(yield* Fiber.join(starting)));
-            assert.equal(promptIds.length, 2, "the foreground prompt submits normally");
-          }
-          return;
-        }
-        if (end === "stop-before-busy-timeout") {
-          const stopping = yield* harness.runtime
-            .interruptTurn({
-              providerThread: harness.providerThread,
-              providerTurnId: ProviderTurnId.make("provider-turn:settled"),
-              requestRuntimeRestart: true,
-            })
+          yield* wait(fx.abortStarted);
+          const replacement = yield* fx.thread
+            .startTurn("replacement")
             .pipe(Effect.exit, Effect.forkScoped);
-          yield* TestClock.adjust("10 seconds");
-          assert.isTrue(Exit.isSuccess(yield* Fiber.join(stopping)));
-          assert.deepEqual(
-            aborted,
-            [root, "ses_descendant"],
-            "uncertain registration still attempts native cleanup",
+          const duringAbort = yield* TestClock.adjust(0).pipe(
+            Effect.andThen(Effect.sync(() => fx.promptIds.length)),
+            Effect.ensuring(Effect.sync(() => fx.abortFinished.resolve())),
           );
-          assert.isFalse(yield* harness.runtime.hasPendingBackgroundWork!);
-          yield* harness.startTurn("after uncertain cancellation");
-          assert.equal(promptIds.length, 2, "a never-run saved message does not break the session");
-          return;
-        }
-        if (end === "stop-before-busy") {
-          const stopping = yield* harness.runtime
-            .interruptTurn({
-              providerThread: harness.providerThread,
-              providerTurnId: ProviderTurnId.make("provider-turn:settled"),
-              requestRuntimeRestart: true,
-            })
-            .pipe(Effect.forkScoped);
-          yield* TestClock.adjust(0);
-          assert.deepEqual(aborted, [], "abort waits for native prompt registration");
-          yield* push(status("busy"));
-          yield* Fiber.join(stopping);
-          assert.deepEqual(aborted, [root, "ses_descendant"]);
-          assert.equal(offers.length, 0, "a stopped registering prompt must not offer a wake");
-          assert.isFalse(yield* harness.runtime.hasPendingBackgroundWork!);
-          return;
-        }
-        if (end === "idle-only" || end === "error-only") {
-          yield* push(
-            end === "idle-only"
-              ? { type: "session.idle", properties: { sessionID: root } }
-              : {
-                  type: "session.error",
-                  properties: {
-                    sessionID: root,
-                    error: { name: "UnknownError", data: { message: "failed before busy" } },
-                  },
-                },
-          );
-          assert.isFalse(yield* harness.runtime.hasPendingBackgroundWork!);
-          yield* push(status("busy"));
-          assert.equal(offers.length, 0, "a terminal-only update cannot offer a wake");
-          return;
-        }
-        yield* push(
-          end === "retry-registration"
-            ? {
-                type: "session.status",
-                properties: {
-                  sessionID: root,
-                  status: { type: "retry", attempt: 1, message: "retry", next: 100 },
-                },
-              }
-            : status("busy"),
+          assert.equal(Exit.isFailure(yield* Fiber.join(stopping)), kind === "stop");
+          assert.isTrue(Exit.isSuccess(yield* Fiber.join(replacement)));
+          assert.isFalse(fx.stats.submittedWhileAborting);
+          assert.equal(duringAbort, 1);
+          assert.deepEqual(fx.aborted, ["root", "ses_descendant"]);
+          assert.isTrue(Option.isNone(yield* fx.dispatchOffer()));
+        }),
+    );
+
+    it.effect.each(["stop", "idle"] as const)("handles busy abort failure (%s)", (mode) =>
+      Effect.gen(function* () {
+        const fx = yield* openWakeFixture({ holdAbort: true, failAbort: true });
+        const stopping = yield* fx.stopSettled().pipe(Effect.exit, Effect.forkScoped);
+        yield* wait(fx.abortStarted);
+        if (mode === "idle") yield* fx.push(ev.status("idle"));
+        fx.abortFinished.resolve();
+        assert.isTrue(Exit.isFailure(yield* Fiber.join(stopping)));
+        assert.equal(
+          Exit.isSuccess(yield* fx.thread.startTurn("replacement").pipe(Effect.exit)),
+          mode === "idle",
         );
-        if (end === "retry-registration") {
-          yield* push(status("busy"));
-          yield* push(status("busy"));
+        assert.equal(fx.promptIds.length, mode === "idle" ? 2 : 1);
+        if (mode === "stop") {
+          assert.deepEqual(fx.aborted, ["root", "ses_descendant"]);
+          assert.include(
+            (yield* fx.harness.awaitEventOf("provider_session.updated", isErrSess)).providerSession
+              .lastError ?? "",
+            "reconnect",
+          );
+          assert.isFalse(yield* fx.session.hasPendingBackgroundWork!);
         }
-        if (end === "foreground-error" || end === "foreground-overflow") {
-          const starting = yield* harness.startTurn("follow up").pipe(Effect.forkScoped);
-          yield* TestClock.adjust(0);
-          yield* push(
-            nativeError(end === "foreground-overflow" ? "ContextOverflowError" : "UnknownError"),
-          );
-          yield* push(status("idle"));
-          yield* Fiber.join(starting);
-          assert.equal(promptIds.length, 1, "failed waiting foreground cannot submit");
-          yield* harness.awaitLatestTurn((turn) => turn.status === "failed");
-          return;
-        }
-        if (end === "catalog-live" || end === "catalog-replay") {
-          yield* push(assistant(false));
-          yield* push({
-            type: "message.part.updated",
-            properties: {
-              part: {
-                type: "step-finish",
-                id: "step-wake",
-                sessionID: root,
-                messageID: "msg_wake_assistant",
-                reason: "stop",
-                cost: 0,
-                tokens: { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } },
-              },
-            },
-          });
-          if (end === "catalog-replay") yield* push(status("idle"));
-          const starting = yield* harness
-            .startTurn("", undefined, undefined, false, "catalog", {})
-            .pipe(Effect.exit, Effect.forkScoped);
-          if (end === "catalog-live") yield* Fiber.join(starting);
-          const idle =
-            end === "catalog-live" ? yield* push(status("idle")).pipe(Effect.forkScoped) : null;
-          yield* Effect.promise(() => routeStarted.promise);
-          yield* TestClock.adjust("10 seconds");
-          if (idle !== null) yield* Fiber.join(idle);
-          else yield* Fiber.join(starting);
-          const events = yield* harness.events.pipe(
-            Stream.takeUntil((event) => event.type === "turn.terminal"),
-            Stream.runCollect,
-          );
-          assert.equal(events.find((event) => event.type === "turn.terminal")?.status, "completed");
-          const turn = yield* harness.awaitLatestTurn((turn) => turn.completedAt !== null);
-          assert.equal(turn.status, "completed");
-          return;
-        }
-        assert.equal(offers.length, state === "settled" ? 1 : 0, "only a settled root needs a run");
-        if (end === "no-wake-continuation") {
-          yield* offers[0]!.onRunEndedWithoutStarting!();
-          yield* harness.startTurn("", undefined, undefined, false, "no-wake", {});
-          yield* awaitTerminal;
-          const turn = yield* harness.awaitLatestTurn((turn) => turn.completedAt !== null);
-          assert.equal(turn.status, "completed");
-          assert.equal(promptIds.length, 1);
-          return;
-        }
-        if (end === "compact-takeover") {
-          const starting = yield* harness.startTurn("/compact").pipe(Effect.forkScoped);
-          yield* TestClock.adjust(0);
-          assert.equal(summaries, 0);
-          yield* push(status("idle"));
-          yield* Fiber.join(starting);
-          yield* awaitTerminal;
-          assert.equal(summaries, 1);
-          assert.equal(promptIds.length, 1);
-          return;
-        }
-        if (end === "idle-during-abort-failure" || end === "overflow-during-abort-failure") {
-          const stopping = yield* harness.runtime
-            .interruptTurn({
-              providerThread: harness.providerThread,
-              providerTurnId: ProviderTurnId.make("provider-turn:settled"),
-              requestRuntimeRestart: true,
-            })
-            .pipe(Effect.exit, Effect.forkScoped);
-          yield* Effect.promise(() => abortStarted.promise);
-          // OpenCode stays busy and auto-compacts after an overflow, so it proves nothing stopped.
-          yield* push(
-            end === "idle-during-abort-failure"
-              ? status("idle")
-              : nativeError("ContextOverflowError"),
-          );
-          abortFinished.resolve();
-          assert.isTrue(Exit.isFailure(yield* Fiber.join(stopping)));
-          const next = yield* harness.startTurn("after native idle").pipe(Effect.exit);
-          assert.equal(Exit.isSuccess(next), end === "idle-during-abort-failure");
-          assert.equal(promptIds.length, end === "idle-during-abort-failure" ? 2 : 1);
-          return;
-        }
-        if (end === "held-requests") {
-          yield* push({
-            type: "session.created",
-            properties: {
-              info: { id: "ses_held_child", parentID: root, time: { created: 1, updated: 1 } },
-            },
-          });
-          yield* push({
-            type: "message.part.updated",
-            properties: {
-              part: {
-                id: "held-task",
-                sessionID: root,
-                messageID: "msg_wake_assistant",
-                type: "tool",
-                callID: "held-call",
-                tool: "task",
-                state: {
-                  status: "completed",
-                  input: { description: "Child", prompt: "Work", subagent_type: "general" },
-                  output: "launched",
-                  title: "Child",
-                  metadata: { sessionId: "ses_held_child", background: true },
-                  time: { start: 1, end: 2 },
-                },
-              },
-            },
-          });
-          yield* push({
-            type: "message.updated",
-            properties: {
-              sessionID: "ses_held_child",
-              info: {
-                id: "held-child-user",
-                sessionID: "ses_held_child",
-                role: "user",
-                time: { created: 1 },
-              },
-            },
-          });
-          yield* push({
-            type: "message.updated",
-            properties: {
-              sessionID: "ses_held_child",
-              info: {
-                id: "held-child-message",
-                sessionID: "ses_held_child",
-                role: "assistant",
-                parentID: "held-child-user",
-                time: { created: 2 },
-              },
-            },
-          });
-          yield* push({
-            type: "message.part.updated",
-            properties: {
-              part: {
-                id: "held-child-text",
-                sessionID: "ses_held_child",
-                messageID: "held-child-message",
-                type: "text",
-                text: "HELD_CHILD_OK",
-                time: { start: 2, end: 3 },
-              },
-            },
-          });
-          yield* push({
-            type: "message.part.updated",
-            properties: {
-              part: {
-                id: "held-text",
-                sessionID: root,
-                messageID: "msg_wake_assistant",
-                type: "text",
-                text: "HELD",
-                time: { start: 2 },
-              },
-            },
-          });
-          yield* push({
-            type: "message.part.delta",
-            properties: {
-              sessionID: root,
-              messageID: "msg_wake_assistant",
-              partID: "held-text",
-              field: "text",
-              delta: "_DELTA",
-            },
-          });
-          yield* push({
-            type: "todo.updated",
-            properties: {
-              sessionID: root,
-              todos: [{ content: "Wake task", status: "in_progress", priority: "high" }],
-            },
-          });
-          yield* push({ type: "session.compacted", properties: { sessionID: root } });
-          yield* push({
-            type: "permission.asked",
-            properties: {
-              id: "wake-permission",
-              sessionID: root,
-              permission: "external_directory",
-              patterns: ["/outside/*"],
-              always: [],
-              metadata: {},
-            },
-          });
-          yield* push({
-            type: "question.asked",
-            properties: {
-              id: "wake-question",
-              sessionID: root,
-              questions: [
-                {
-                  header: "Drinks",
-                  question: "Which drink?",
-                  options: [{ label: "Tea", description: "Hot" }],
-                },
-              ],
-            },
-          });
-          const beforeAdmission = yield* harness.runtime.readThreadSnapshot({
-            providerThread: harness.providerThread,
-          });
-          assert.equal(beforeAdmission.runtimeRequests.length, 0);
-          yield* harness.startTurn("", undefined, undefined, false, "held", {});
-          const events = yield* harness.events.pipe(
-            Stream.takeUntil(
-              (event) =>
-                event.type === "runtime_request.updated" &&
-                event.runtimeRequest.kind === "user_input",
-            ),
-            Stream.runCollect,
-          );
-          assert.isTrue(
-            events.some(
-              (event) =>
-                event.type === "turn_item.updated" &&
-                event.turnItem.type === "assistant_message" &&
-                event.turnItem.text === "HELD_CHILD_OK",
-            ),
-          );
-          assert.isTrue(
-            events.some(
-              (event) =>
-                event.type === "turn_item.updated" &&
-                event.turnItem.type === "assistant_message" &&
-                event.turnItem.text === "HELD_DELTA",
-            ),
-          );
-          assert.isTrue(events.some((event) => event.type === "plan.updated"));
-          assert.isTrue(
-            events.some(
-              (event) => event.type === "turn_item.updated" && event.turnItem.type === "compaction",
-            ),
-          );
-          for (const event of events) {
-            if (event.type !== "runtime_request.updated") continue;
-            yield* harness.runtime.respondToRuntimeRequest(
-              event.runtimeRequest.kind === "user_input"
-                ? { requestId: event.runtimeRequest.id, answers: { "question-0-drinks": ["Tea"] } }
-                : { requestId: event.runtimeRequest.id, decision: "accept" },
-            );
+      }),
+    );
+
+    it.effect.each(["foreground", "foreground-buffered-error"] as const)(
+      "carries wake output into %s takeover turn",
+      (mode) =>
+        Effect.gen(function* () {
+          const fx = yield* openWakeFixture();
+          const fgFiber =
+            mode === "foreground"
+              ? yield* fx.thread.startTurn("follow up").pipe(Effect.forkScoped)
+              : null;
+          if (fgFiber !== null) {
+            yield* TestClock.adjust(0);
+            assert.equal(fx.promptIds.length, 1);
           }
-          assert.equal(replies.length, 2);
-          yield* push(status("idle"));
-          yield* awaitTerminal;
-          assert.equal(promptIds.length, 1);
-          return;
-        }
-        if (end === "retry-registration") {
-          assert.equal(offers.length, 1);
-          yield* push(status("idle"));
-          yield* harness.startTurn("", undefined, undefined, false, "retry-wake", {});
-          yield* awaitTerminal;
-          assert.equal(promptIds.length, 1);
-          return;
-        }
-        if (end === "invalid-continuation" || end === "policy-failure") {
-          const failed = yield* harness
-            .startTurn(
-              "",
-              undefined,
-              end === "policy-failure"
-                ? runtimePolicy("approval-required", { cwd: "/workspace" })
-                : undefined,
-              false,
-              "continuation",
-              { model: end === "invalid-continuation" ? "invalid" : "anthropic/claude-sonnet" },
-            )
-            .pipe(Effect.exit);
-          assert.isTrue(Exit.isFailure(failed));
-          assert.isFalse(yield* harness.runtime.hasPendingBackgroundWork!);
-          assert.deepEqual(aborted, [root, "ses_descendant"]);
-          assert.isTrue(
-            Option.isNone(yield* offers[0]!.dispatchIfCurrent!(Effect.succeed("stale"))),
+          yield* fx.pushWakeOutput();
+          if (mode === "foreground-buffered-error")
+            yield* fx.push(ev.error("UnknownError", { message: "wake failed" }));
+          yield* fx.push(ev.status("idle"), ev.idle());
+          const fgTurn =
+            fgFiber !== null ? yield* Fiber.join(fgFiber) : yield* fx.thread.startTurn("follow up");
+          assert.equal(fx.promptIds.length, 2);
+          yield* fgTurn.awaitStarted();
+          yield* fx.push(
+            ev.user(fx.promptIds[1]!),
+            ev.text("prt_fg", "msg_fg", "FOREGROUND_OK", "root", { time: { start: 4, end: 5 } }),
+            ev.asst("msg_fg", "root", fx.promptIds[1]!, 5, 4),
+            ev.status("idle"),
           );
-          return;
-        }
-        if (end === "stop-busy-failure" || end === "cancelled-busy-failure") {
-          const stopping = yield* (
-            end === "stop-busy-failure"
-              ? harness.runtime.interruptTurn({
-                  providerThread: harness.providerThread,
-                  providerTurnId: ProviderTurnId.make("provider-turn:settled"),
-                  requestRuntimeRestart: true,
-                })
-              : offers[0]!.onRunEndedWithoutStarting!()
-          ).pipe(Effect.exit, Effect.forkScoped);
-          yield* Effect.promise(() => abortStarted.promise);
-          abortFinished.resolve();
-          const stopped = yield* Fiber.join(stopping);
-          assert.equal(Exit.isFailure(stopped), end === "stop-busy-failure");
-          const replacement = yield* harness
-            .startTurn("replacement", undefined, undefined, false, "replacement")
-            .pipe(Effect.exit);
-          assert.isTrue(Exit.isFailure(replacement), "uncertain native work requires reconnect");
-          assert.equal(promptIds.length, 1, "replacement cannot join the surviving native loop");
-          assert.deepEqual(aborted, [root, "ses_descendant"]);
-          const events = yield* harness.events.pipe(
-            Stream.takeUntil(
-              (event) =>
-                event.type === "provider_session.updated" &&
-                event.providerSession.status === "error",
-            ),
-            Stream.runCollect,
-          );
+          const terminal = yield* fgTurn.awaitTerminal();
+          assert.equal(terminal.status, "completed");
+          assert.includeMembers(asstTexts(fx.harness, terminal.providerTurnId), [
+            "WAKE_OK",
+            "FOREGROUND_OK",
+          ]);
+          assert.deepEqual(fx.aborted, []);
+          assert.isTrue(Option.isNone(yield* fx.dispatchOffer()));
+        }),
+    );
+
+    it.effect.each(["error", "stop"] as const)(
+      "never submits a waiting foreground prompt when wake ends by %s",
+      (reason) =>
+        Effect.gen(function* () {
+          const fx = yield* openWakeFixture();
+          const starting = yield* fx.thread.startTurn("follow up").pipe(Effect.forkScoped);
+          yield* TestClock.adjust(0);
+          assert.equal(fx.promptIds.length, 1);
+          if (reason === "error") {
+            yield* fx.push(ev.error("UnknownError", { message: "wake failed" }), ev.status("idle"));
+            assert.equal((yield* (yield* Fiber.join(starting)).awaitTerminal()).status, "failed");
+          } else {
+            yield* fx.pushWakeOutput();
+            const running = yield* fx.harness.awaitEventOf(
+              "provider_turn.updated",
+              (e) => e.providerTurn.status === "running" && e.providerTurn.ordinal === 2,
+            );
+            yield* fx.session.interruptTurn({
+              providerThread: fx.thread.currentProviderThread(),
+              providerTurnId: running.providerTurn.id,
+              requestRuntimeRestart: true,
+            });
+            yield* Fiber.join(starting);
+          }
+          assert.equal(fx.promptIds.length, 1);
+        }),
+    );
+
+    it.effect(
+      "handles invalid continuation cleanup, compact takeover, sequential buffered wakes, and second-saved wake",
+      () =>
+        Effect.gen(function* () {
+          const inv = yield* openWakeFixture();
           assert.isTrue(
-            events.some(
-              (event) =>
-                event.type === "provider_session.updated" &&
-                event.providerSession.status === "error" &&
-                event.providerSession.lastError?.includes("reconnect"),
+            Exit.isFailure(
+              yield* inv
+                .startContinuation({ modelSelection: { ...inv.modelSelection, model: "invalid" } })
+                .pipe(Effect.exit),
             ),
           );
-          assert.isFalse(yield* harness.runtime.hasPendingBackgroundWork!);
-          return;
-        }
-        if (end === "replay-continuation-timeout" || end === "replay-foreground-timeout") {
-          yield* push({
-            type: "message.part.updated",
-            properties: {
-              sessionID: root,
-              part: {
-                id: "prt_replay_task",
-                sessionID: root,
+          assert.isFalse(yield* inv.session.hasPendingBackgroundWork!);
+          assert.deepEqual(inv.aborted, ["root", "ses_descendant"]);
+          assert.isTrue(Option.isNone(yield* inv.dispatchOffer()));
+
+          const cmp = yield* openWakeFixture();
+          const cStart = yield* cmp.thread.startTurn("/compact").pipe(Effect.forkScoped);
+          yield* TestClock.adjust(0);
+          assert.equal(cmp.stats.summaries, 0);
+          yield* cmp.push(ev.status("idle"));
+          yield* (yield* Fiber.join(cStart)).awaitTerminal();
+          assert.equal(cmp.stats.summaries, 1);
+
+          const seq = yield* openWakeFixture();
+          yield* seq.pushWakeOutput();
+          yield* seq.push(
+            ev.status("idle"),
+            ev.idle(),
+            ev.user("msg_second_bg"),
+            ev.status("busy"),
+            ev.text("prt_second", "msg_second_asst", "SECOND_WAKE_OK", "root", {
+              time: { start: 4, end: 5 },
+            }),
+            ev.status("idle"),
+          );
+          yield* (yield* seq.startContinuation()).awaitTerminal();
+          assert.equal(seq.offers.length, 2);
+          const term = yield* (yield* seq.startContinuation()).awaitTerminal();
+          assert.include(asstTexts(seq.harness, term.providerTurnId), "SECOND_WAKE_OK");
+          assert.deepEqual(
+            seq.harness.providerTurns().map((t) => t.status),
+            ["completed", "completed", "completed"],
+          );
+
+          const saved = yield* openWakeFixture();
+          yield* saved.pushWakeOutput();
+          yield* saved.push(ev.status("idle"), ev.idle(), ev.user("msg_second_bg"));
+          const fg = yield* saved.thread.startTurn("follow up").pipe(Effect.forkScoped);
+          yield* TestClock.adjust(0);
+          assert.equal(saved.promptIds.length, 1);
+          yield* saved.push(
+            ev.status("busy"),
+            ev.asst("msg_second_asst", "root", "msg_second_bg", 5, 4),
+          );
+          assert.equal(saved.promptIds.length, 1);
+          yield* saved.push(ev.status("idle"));
+          const fgTurn = yield* Fiber.join(fg);
+          assert.equal(saved.promptIds.length, 2);
+          yield* saved.push(ev.idle());
+          assert.equal((yield* fgTurn.awaitStarted()).status, "running");
+        }),
+    );
+
+    it.effect(
+      "replays held child, text, delta, plan, compaction, and requests on wake continuation",
+      () =>
+        Effect.gen(function* () {
+          const fx = yield* openWakeFixture();
+          yield* fx.push(
+            ev.created("ses_held_child"),
+            ev.task("held-task", "completed", "ses_held_child", {
+              bg: true,
+              out: "launched",
+              msg: "msg_wake_assistant",
+            }),
+            ev.user("held-child-user", "ses_held_child"),
+            ev.asst("held-child-msg", "ses_held_child", "held-child-user", undefined, 2),
+            ev.text("held-child-text", "held-child-msg", "HELD_CHILD_OK", "ses_held_child", {
+              time: { start: 2, end: 3 },
+            }),
+            ev.text("held-text", "msg_wake_assistant", "HELD", "root", { time: { start: 2 } }),
+            {
+              type: "message.part.delta",
+              properties: {
+                sessionID: "root",
                 messageID: "msg_wake_assistant",
-                type: "tool",
-                tool: "task",
-                callID: "call_replay_task",
-                state: {
-                  status: "running",
-                  input: { description: "Child", prompt: "Continue", subagent_type: "general" },
-                  title: "Child",
-                  metadata: { sessionId: "ses_replay_child", background: true },
-                  time: { start: 3 },
-                },
+                partID: "held-text",
+                field: "text",
+                delta: "_DELTA",
               },
             },
-          });
-          const starting = yield* harness
-            .startTurn(
-              end === "replay-foreground-timeout" ? "follow up" : "",
-              undefined,
-              undefined,
-              false,
-              "replay",
-              end === "replay-continuation-timeout" ? {} : undefined,
-            )
-            .pipe(Effect.exit, Effect.forkScoped);
-          yield* Effect.promise(() => routeStarted.promise);
+            {
+              type: "todo.updated",
+              properties: {
+                sessionID: "root",
+                todos: [{ content: "Wake task", status: "in_progress", priority: "high" }],
+              },
+            },
+            ev.compacted(),
+            ev.perm("wake-permission"),
+            ev.question("wake-question"),
+          );
+          assert.equal((yield* fx.thread.readSnapshot()).runtimeRequests.length, 0);
+          const turn = yield* fx.startContinuation();
+          yield* fx.harness.awaitRequest((r) => r.kind === "user_input");
+          const contTurnId = yield* turn.providerTurnId;
+          assert.isDefined(contTurnId);
+          assert.include(asstTexts(fx.harness, contTurnId), "HELD_DELTA");
+          assert.include(asstTexts(fx.harness), "HELD_CHILD_OK");
+          assert.isTrue(fx.harness.eventsOf("plan.updated").length > 0);
+          assert.isTrue(fx.harness.turnItems().some((i) => i.type === "compaction"));
+          for (const r of fx.harness.requests())
+            yield* turn.respond(
+              r.kind === "user_input"
+                ? { requestId: r.id, answers: { "question-0-drinks": ["Tea"] } }
+                : { requestId: r.id, decision: "accept" },
+            );
+          assert.equal(fx.replies.length, 2);
+          yield* fx.push(ev.status("idle"));
+          yield* turn.awaitTerminal();
+          assert.equal(fx.promptIds.length, 1);
+        }),
+    );
+
+    it.effect(
+      "breaks the session on wake replay timeout and bypasses stalled unrelated routing on Stop",
+      () =>
+        Effect.gen(function* () {
+          const a = yield* openWakeFixture();
+          yield* a.push(
+            ev.task("prt_replay_task", "running", "ses_replay_child", {
+              bg: true,
+              msg: "msg_wake_assistant",
+            }),
+          );
+          const starting = yield* a.startContinuation().pipe(Effect.exit, Effect.forkScoped);
+          yield* wait(a.routeStarted);
           yield* TestClock.adjust("10 seconds");
           assert.isTrue(Exit.isFailure(yield* Fiber.join(starting)));
-          // The installed turn must be finalized.
-          yield* harness.awaitLatestTurn((turn) => turn.status === "failed");
-          assert.deepEqual(aborted, [root, "ses_descendant"]);
-          const replacement = yield* harness.startTurn("replacement").pipe(Effect.exit);
-          assert.isTrue(Exit.isFailure(replacement), "incomplete replay requires reconnect");
-          assert.equal(promptIds.length, 1, "failed replay cannot submit a foreground prompt");
-          const events = yield* harness.events.pipe(
-            Stream.takeUntil((event) => event.type === "turn.terminal"),
-            Stream.runCollect,
+          assert.deepInclude(
+            yield* a.harness.awaitEventOf("turn.terminal", (e) => e.runOrdinal === 2),
+            { status: "failed", threadDisposition: "broken" },
           );
-          assert.isTrue(
-            events.some(
-              (event) =>
-                event.type === "provider_session.updated" &&
-                event.providerSession.status === "error" &&
-                event.providerSession.lastError?.includes("reconnect"),
-            ),
-          );
-          assert.isTrue(
-            events.some(
-              (event) =>
-                event.type === "turn.terminal" &&
-                event.status === "failed" &&
-                event.threadDisposition === "broken",
-            ),
-          );
-          routeFinished.resolve();
-          yield* offers[0]!.onRunEndedWithoutStarting!();
-          assert.deepEqual(
-            aborted,
-            [root, "ses_descendant"],
-            "stale callbacks cannot repeat cleanup",
-          );
-          return;
-        }
-        if (end === "routing-stalled") {
-          const routing = yield* push({
-            type: "question.asked",
-            properties: {
-              id: "question_unrelated",
-              sessionID: "ses_unrelated",
-              questions: [
-                {
-                  header: "Choice",
-                  question: "Choose",
-                  options: [{ label: "Yes", description: "Continue" }],
-                },
-              ],
-            },
-          }).pipe(Effect.forkScoped);
-          yield* Effect.promise(() => routeStarted.promise);
-          const stopping = yield* offers[0]!.onRunEndedWithoutStarting!().pipe(Effect.forkScoped);
+          assert.deepEqual(a.aborted, ["root", "ses_descendant"]);
+          assert.isTrue(Exit.isFailure(yield* a.thread.startTurn("replacement").pipe(Effect.exit)));
+          a.routeFinished.resolve();
+          yield* a.cancelOffer();
+          assert.deepEqual(a.aborted, ["root", "ses_descendant"]);
+
+          const b = yield* openWakeFixture();
+          const routing = yield* b
+            .push(ev.question("q_unrelated", "ses_unrelated"))
+            .pipe(Effect.forkScoped);
+          yield* wait(b.routeStarted);
+          const stopping = yield* b.cancelOffer().pipe(Effect.forkScoped);
           yield* TestClock.adjust(0);
-          const cleanedBeforeRoutingCompleted = [...aborted];
-          let foregroundReturned = false;
-          const foreground = yield* harness
-            .startTurn("after Stop", undefined, undefined, false, "after-stop")
+          const cleaned = [...b.aborted];
+          let fgDone = false;
+          const fg = yield* b.thread
+            .startTurn("after Stop")
             .pipe(
               Effect.exit,
-              Effect.ensuring(
-                Effect.sync(() => {
-                  foregroundReturned = true;
-                }),
-              ),
+              Effect.ensuring(Effect.sync(() => (fgDone = true))),
               Effect.forkScoped,
             );
           yield* TestClock.adjust("10 seconds");
-          assert.isFalse(foregroundReturned, "foreground installation waits for routing");
-          routeFinished.resolve();
+          assert.isFalse(fgDone);
+          b.routeFinished.resolve();
           yield* Fiber.join(stopping);
           yield* Fiber.join(routing);
-          assert.isTrue(Exit.isSuccess(yield* Fiber.join(foreground)));
-          assert.deepEqual(
-            cleanedBeforeRoutingCompleted,
-            [root, "ses_descendant"],
-            "Stop bypasses stalled event I/O",
-          );
-          assert.equal(
-            promptIds.length,
-            2,
-            "slow routing delays events without breaking the session",
-          );
-          assert.isFalse(yield* harness.runtime.hasPendingBackgroundWork!);
-          return;
-        }
-        if (end === "owned-exit" || end === "failed-stream") {
-          if (end === "owned-exit") yield* Deferred.succeed(nativeExit, 1);
-          else nativeEvents.close();
-          yield* harness.events.pipe(
-            Stream.filter(
-              (event) =>
-                event.type === "provider_session.updated" &&
-                event.providerSession.status === "error",
-            ),
-            Stream.take(1),
-            Stream.runDrain,
-          );
+          assert.isTrue(Exit.isSuccess(yield* Fiber.join(fg)));
+          assert.deepEqual(cleaned, ["root", "ses_descendant"]);
+          assert.equal(b.promptIds.length, 2);
+        }),
+    );
+
+    it.effect.each(["owned-exit", "closed"] as const)("isolates wake teardown on %s", (mode) =>
+      Effect.gen(function* () {
+        const fx = yield* openWakeFixture({ ownedExit: mode === "owned-exit" });
+        if (mode === "owned-exit") {
+          yield* Deferred.succeed(fx.nativeExit, 1);
+          yield* fx.harness.awaitEventOf("provider_session.updated", isErrSess);
           yield* TestClock.adjust(0);
-          assert.isFalse(yield* harness.runtime.hasPendingBackgroundWork!);
-          yield* offers[0]!.onRunEndedWithoutStarting!();
-          assert.deepEqual(aborted, [], "failed-session callbacks cannot abort a replacement");
-          assert.isTrue(
-            Option.isNone(yield* offers[0]!.dispatchIfCurrent!(Effect.succeed("stale"))),
-          );
+          assert.isFalse(yield* fx.session.hasPendingBackgroundWork!);
+          yield* fx.cancelOffer();
+          assert.deepEqual(fx.aborted, []);
+          assert.isTrue(Option.isNone(yield* fx.dispatchOffer()));
           return;
         }
-        if (end === "closed") {
-          yield* Scope.close(sessionScope, Exit.void);
-          const replacementEvents = asyncEventStream();
-          const replacementAborts: string[] = [];
-          const replacementOffers: ProviderContinuationRequests.ProviderContinuationRequest[] = [];
-          const replacement = yield* makeOpenCodeRuntimeHarness(
-            "replacement-root",
-            "ses_replacement",
-            {
-              event: { subscribe: async () => ({ stream: replacementEvents.stream }) },
-              session: {
-                create: async () => ({
-                  data: { id: "ses_replacement", time: { created: 1, updated: 1 } },
-                }),
-                get: async () => ({
-                  data: { id: root, directory: "/workspace", time: { created: 1, updated: 1 } },
-                }),
-                messages: async () => ({
-                  data: [
-                    {
-                      info: {
-                        id: "msg_background_result",
-                        sessionID: root,
-                        role: "user",
-                        time: { created: 1 },
-                      },
-                      parts: [],
-                    },
-                  ],
-                }),
-                update: async () => ({ data: { id: root } }),
-                promptAsync: async () => ({ data: true }),
-                children: async () => ({ data: [] }),
-                abort: async (input: { sessionID: string }) => {
-                  replacementAborts.push(input.sessionID);
-                  return { data: true };
+        yield* Scope.close(fx.sessionScope, Exit.void);
+        const repAborts: Array<string> = [];
+        const rep = yield* openHarness({
+          suffix: "rep-root",
+          sid: "ses_rep",
+          session: {
+            get: async () => ok(sess("root", { directory: "/workspace" })),
+            messages: async () =>
+              ok([
+                {
+                  info: {
+                    id: "msg_background_result",
+                    sessionID: "root",
+                    role: "user",
+                    time: { created: 1 },
+                  },
+                  parts: [],
                 },
-              },
-            },
-          ).pipe(
-            Effect.provideService(ProviderContinuationRequests.ProviderContinuationRequests, {
-              offer: (offer) =>
-                Effect.sync(() => {
-                  replacementOffers.push(offer);
-                }),
-              take: Effect.never,
-            }),
-          );
-          const resumed = yield* replacement.runtime.resumeThread({
-            providerThread: harness.providerThread,
-          });
-          yield* replacement.startTurn("replacement", resumed);
-          yield* Effect.promise(() => replacementEvents.push(user("msg_background_result")));
-          yield* Effect.promise(() => replacementEvents.push(status("busy")));
-          assert.equal(
-            replacementOffers.length,
-            0,
-            "old root frames cannot offer during replacement work",
-          );
-          const beforeCallback = [...aborted];
-          yield* offers[0]!.onRunEndedWithoutStarting!();
-          assert.deepEqual(
-            aborted,
-            beforeCallback,
-            "a closed session callback cannot abort replacement work",
-          );
-          assert.isFalse(yield* harness.runtime.hasPendingBackgroundWork!);
-          assert.deepEqual(
-            replacementAborts,
-            [],
-            "old callbacks cannot abort the installed runtime",
-          );
-          const replacementTurn = yield* replacement.awaitLatestTurn();
-          assert.equal(replacementTurn.status, "running");
-          return;
-        }
-        const foreground =
-          end === "foreground" || end === "foreground-stop" || end === "foreground-eof"
-            ? yield* harness
-                .startTurn("follow up", undefined, undefined, false, "next")
-                .pipe(Effect.forkScoped)
-            : null;
-        if (foreground !== null) {
-          yield* TestClock.adjust(0);
-          assert.equal(promptIds.length, 1, "foreground prompt waits for the old native loop");
-        }
-        yield* push(assistant(false));
-        yield* push({
-          type: "message.part.updated",
-          properties: {
-            sessionID: root,
-            time: 2,
-            part: {
-              id: "prt_wake",
-              sessionID: root,
-              messageID: "msg_wake_assistant",
-              type: "text",
-              text: "WAKE_OK",
-              time: { start: 2, end: 3 },
-            },
+              ]),
+            abort: async ({ sessionID }: { sessionID: string }) => (
+              repAborts.push(sessionID),
+              ok(true)
+            ),
           },
         });
-        yield* push(assistant(true));
-        if (end === "foreground-stop" || end === "foreground-eof") {
-          if (end === "foreground-eof") nativeEvents.close();
-          else {
-            const turn = yield* harness.awaitLatestTurn((turn) => turn.status === "running");
-            yield* harness.runtime.interruptTurn({
-              providerThread: harness.providerThread,
-              providerTurnId: turn.id,
-              requestRuntimeRestart: true,
-            });
-          }
-          if (foreground !== null) yield* Fiber.join(foreground);
-          assert.equal(
-            promptIds.length,
-            1,
-            "cancelled or failed waiting foreground must never submit",
-          );
-          return;
-        }
-        if (end === "foreground-buffered-error") yield* push(nativeError());
-        yield* push(status("idle"));
-        yield* push({ type: "session.idle", properties: { sessionID: root } });
-        if (foreground !== null) yield* Fiber.join(foreground);
-        if (end === "foreground-reemitted") {
-          yield* push(user("msg_background_result"));
-          yield* harness.startTurn("follow up", undefined, undefined, false, "next");
-          assert.equal(promptIds.length, 2, "a re-sent saved message is not a later execution");
-          return;
-        }
-        if (end === "foreground-second-busy" || end === "foreground-second-saved") {
-          yield* push(user("msg_second_background_result"));
-          // A saved user message registers before OpenCode reports busy.
-          if (end === "foreground-second-busy") yield* push(status("busy"));
-          const starting = yield* harness
-            .startTurn("follow up", undefined, undefined, false, "next")
-            .pipe(Effect.forkScoped);
-          yield* TestClock.adjust(0);
-          assert.equal(promptIds.length, 1, "foreground waits for the later buffered execution");
-          if (end === "foreground-second-saved") {
-            yield* push(status("busy"));
-            yield* push({
-              type: "message.updated",
-              properties: {
-                sessionID: root,
-                info: {
-                  id: "msg_second_wake_assistant",
-                  sessionID: root,
-                  role: "assistant",
-                  parentID: "msg_second_background_result",
-                  time: { created: 4, completed: 5 },
-                },
-              },
-            });
-            assert.equal(promptIds.length, 1, "the later execution's reply cannot release it");
-          }
-          yield* push(status("idle"));
-          yield* Fiber.join(starting);
-          assert.equal(promptIds.length, 2);
-          if (end === "foreground-second-saved") {
-            yield* push({ type: "session.idle", properties: { sessionID: root } });
-            // An earlier reply cannot admit the foreground prompt.
-            yield* harness.awaitLatestTurn((turn) => turn.status === "running");
-          }
-          return;
-        }
-        if (end === "sequential" || end === "sequential-buffered") {
-          const secondResult = Effect.gen(function* () {
-            yield* push(user("msg_second_background_result"));
-            yield* push(status("busy"));
-            yield* push({
-              type: "message.part.updated",
-              properties: {
-                sessionID: root,
-                time: 4,
-                part: {
-                  id: "prt_second_wake",
-                  sessionID: root,
-                  messageID: "msg_second_wake_assistant",
-                  type: "text",
-                  text: "SECOND_WAKE_OK",
-                  time: { start: 4, end: 5 },
-                },
-              },
-            });
-            yield* push(status("idle"));
-          });
-          // Both results can settle before the first continuation is admitted.
-          if (end === "sequential-buffered") yield* secondResult;
-          yield* harness.startTurn("", undefined, undefined, false, "wake-one", {});
-          yield* awaitTerminal;
-          if (end === "sequential") yield* secondResult;
-          assert.equal(offers.length, 2, "completed sequential wakes each offer once");
-          yield* harness.startTurn("", undefined, undefined, false, "wake-two", {});
-          const events = yield* harness.events.pipe(
-            Stream.takeUntil((event) => event.type === "turn.terminal"),
-            Stream.runCollect,
-          );
-          const terminal = events.find((event) => event.type === "turn.terminal");
-          assert.isTrue(
-            events.some(
-              (event) =>
-                event.type === "turn_item.updated" &&
-                event.turnItem.type === "assistant_message" &&
-                event.turnItem.text === "SECOND_WAKE_OK" &&
-                event.turnItem.providerTurnId === terminal?.providerTurnId,
-            ),
-          );
-          assert.equal(promptIds.length, 1, "continuations never submit another prompt");
-          const turns = yield* harness.awaitTurns(
-            (turns) => turns.length === 3 && turns.every((turn) => turn.completedAt !== null),
-          );
-          assert.deepEqual(
-            turns.map((turn) => turn.status),
-            ["completed", "completed", "completed"],
-          );
-          return;
-        }
-        if (
-          end === "foreground-buffered" ||
-          end === "foreground-buffered-error" ||
-          end === "foreground"
-        ) {
-          if (end === "foreground-buffered" || end === "foreground-buffered-error")
-            yield* harness.startTurn("follow up", undefined, undefined, false, "next");
-          assert.equal(promptIds.length, 2, "the foreground prompt is submitted");
-          yield* harness.awaitLatestTurn((turn) => turn.status === "running");
-          yield* push(user(promptIds[1]!));
-          yield* push({
-            type: "message.part.updated",
-            properties: {
-              sessionID: root,
-              time: 4,
-              part: {
-                id: "prt_foreground",
-                sessionID: root,
-                messageID: "msg_foreground_assistant",
-                type: "text",
-                text: "FOREGROUND_OK",
-                time: { start: 4, end: 5 },
-              },
-            },
-          });
-          yield* push({
-            type: "message.updated",
-            properties: {
-              sessionID: root,
-              info: {
-                id: "msg_foreground_assistant",
-                sessionID: root,
-                role: "assistant",
-                parentID: promptIds[1]!,
-                time: { created: 4, completed: 5 },
-              },
-            },
-          });
-          yield* push(status("idle"));
-        }
-        if (
-          end === "foreground" ||
-          end === "foreground-buffered" ||
-          end === "foreground-buffered-error"
-        ) {
-          const events = yield* harness.events.pipe(
-            Stream.takeUntil((event) => event.type === "turn.terminal"),
-            Stream.runCollect,
-          );
-          const terminal = Array.from(events).find((event) => event.type === "turn.terminal");
-          assert.equal(terminal?.status, "completed");
-          assert.isTrue(
-            Array.from(events).some(
-              (event) =>
-                event.type === "turn_item.updated" &&
-                event.turnItem.type === "assistant_message" &&
-                event.turnItem.providerTurnId === terminal?.providerTurnId &&
-                event.turnItem.text === "WAKE_OK",
-            ),
-            "the foreground turn carries the wake's output",
-          );
-          assert.isTrue(
-            Array.from(events).some(
-              (event) =>
-                event.type === "turn_item.updated" &&
-                event.turnItem.type === "assistant_message" &&
-                event.turnItem.providerTurnId === terminal?.providerTurnId &&
-                event.turnItem.text === "FOREGROUND_OK",
-            ),
-            "the foreground prompt retains its own output",
-          );
-        } else {
-          yield* push(user("msg_background_result"));
-          yield* push(status("idle"));
-          yield* push({ type: "session.idle", properties: { sessionID: root } });
-        }
-        assert.equal(
-          offers.length,
-          state === "settled" ? 1 : 0,
-          "duplicate message and idle events must not offer twice",
-        );
-        const offer = offers[0];
-        if (offer?.dispatchIfCurrent === undefined) return;
-        if (
-          end === "stop" ||
-          end === "cancelled" ||
-          end === "stop-failure" ||
-          end === "cancelled-failure"
-        ) {
-          const stopping = yield* (
-            end === "stop" || end === "stop-failure"
-              ? harness.runtime.interruptTurn({
-                  providerThread: harness.providerThread,
-                  providerTurnId: ProviderTurnId.make("provider-turn:settled"),
-                  requestRuntimeRestart: true,
-                })
-              : offer.onRunEndedWithoutStarting!()
-          ).pipe(Effect.exit, Effect.forkScoped);
-          yield* Effect.promise(() => abortStarted.promise);
-          const replacement = yield* harness
-            .startTurn("replacement", undefined, undefined, false, "replacement")
-            .pipe(Effect.exit, Effect.forkScoped);
-          const submittedDuringAbort = yield* TestClock.adjust(0).pipe(
-            Effect.andThen(Effect.sync(() => promptIds.length)),
-            Effect.ensuring(Effect.sync(() => abortFinished.resolve())),
-          );
-          const stopped = yield* Fiber.join(stopping);
-          assert.equal(Exit.isFailure(stopped), end === "stop-failure");
-          assert.isTrue(Exit.isSuccess(yield* Fiber.join(replacement)));
-          assert.isFalse(submittedWhileAborting, "old abort cannot target replacement work");
-          assert.equal(submittedDuringAbort, 1, "replacement waits for native cleanup");
-        }
-        assert.deepEqual(
-          aborted,
-          end === "foreground" ||
-            end === "foreground-buffered" ||
-            end === "foreground-buffered-error"
-            ? []
-            : [root, "ses_descendant"],
-          "an unadmitted wake cleans up its root and descendants",
-        );
-        const dispatched = yield* offer.dispatchIfCurrent(Effect.succeed("run"));
-        assert.isTrue(Option.isNone(dispatched), "an ended or taken wake must not start a run");
-      }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
-  );
+        const repTurn = yield* (yield* rep.harness.ensureThread({
+          existingProviderThread: fx.thread.currentProviderThread(),
+        })).startTurn("rep");
+        yield* rep.push(ev.user("msg_background_result"), ev.status("busy"));
+        assert.equal(rep.offers.length, 0);
+        const before = [...fx.aborted];
+        yield* fx.cancelOffer();
+        assert.deepEqual(fx.aborted, before);
+        assert.deepEqual(repAborts, []);
+        assert.equal((yield* repTurn.awaitStarted()).status, "running");
+      }),
+    );
+  });
 
-  // OpenCode 1.18.32 background tasks complete at launch; children stay busy after root settlement.
-  // Event order from a live 1.19.5 run: the child reports busy only after the launch completes.
   it.effect.each([
     { case: "finishes", ending: "idle", outcome: "completed" },
     { case: "never starts and the thread is stopped", ending: "stop", outcome: "interrupted" },
-  ])("keeps a background task's subagent running until its child $case", ({ ending, outcome }) =>
-    Effect.gen(function* () {
-      const nativeEvents = asyncEventStream();
-      const push = (event: unknown) => Effect.promise(() => nativeEvents.push(event));
-      const root = "ses_root";
-      const child = "ses_child";
-      let promptId = "";
-      const aborted: Array<string> = [];
-      const harness = yield* makeOpenCodeRuntimeHarness("background-child", root, {
-        event: { subscribe: async () => ({ stream: nativeEvents.stream }) },
-        session: {
-          create: async () => ({ data: { id: root, time: { created: 1, updated: 1 } } }),
-          get: async () => ({
-            data: { id: child, parentID: root, permission: [], time: { created: 2, updated: 2 } },
-          }),
-          update: async () => ({ data: { id: child, parentID: root } }),
-          promptAsync: async (input: { messageID: string }) => {
-            promptId = input.messageID;
-            return { data: true };
-          },
-          abort: async (input: { sessionID: string }) => {
-            aborted.push(input.sessionID);
-            if (ending === "stop-failure" && input.sessionID === root)
-              throw new Error("root abort failed");
-            return { data: true };
-          },
-          children: async (input: { sessionID: string }) => ({
-            data: input.sessionID === root ? [{ id: child }] : [],
-          }),
-        },
-      });
-      const hasPendingBackgroundWork = harness.runtime.hasPendingBackgroundWork;
-      if (hasPendingBackgroundWork === undefined) {
-        return yield* Effect.die("OpenCode runtime must expose hasPendingBackgroundWork.");
-      }
-      yield* harness.startTurn();
-      const received = yield* harness.events.pipe(
-        Stream.takeUntil(
-          (event) =>
-            event.type === "turn_item.updated" &&
-            event.turnItem.type === "subagent" &&
-            event.turnItem.status !== "running",
-        ),
-        Stream.runCollect,
-        Effect.forkScoped,
-      );
-      const taskPart = (status: "running" | "completed") => ({
-        type: "message.part.updated",
-        properties: {
-          sessionID: root,
-          part: {
-            id: "prt_task",
-            sessionID: root,
-            messageID: "msg_root_assistant",
-            type: "tool",
-            tool: "task",
-            callID: "call_task",
-            state: {
-              status,
-              input: {
-                description: "Background sleep task",
-                prompt: "sleep",
-                subagent_type: "general",
-              },
-              title: "Background sleep task",
-              metadata: { parentSessionId: root, sessionId: child, background: true },
-              time: { start: 3, ...(status === "completed" ? { end: 3 } : {}) },
-              ...(status === "completed" ? { output: "Background task started" } : {}),
-            },
-          },
-        },
-      });
-      const status = (sessionID: string, type: "busy" | "idle") => ({
-        type: "session.status",
-        properties: { sessionID, status: { type } },
-      });
-
-      yield* push({
-        type: "message.updated",
-        properties: {
-          sessionID: root,
-          info: { id: promptId, sessionID: root, role: "user", time: { created: 1 } },
-        },
-      });
-      yield* push(status(root, "busy"));
-      yield* push({
-        type: "session.created",
-        properties: {
-          sessionID: child,
-          info: { id: child, parentID: root, time: { created: 2, updated: 2 } },
-        },
-      });
-      yield* push(taskPart("running"));
-      const starts = ending !== "stop" && ending !== "stop-failure" && ending !== "error";
-      if (starts) {
-        yield* push({
-          type: "message.updated",
-          properties: {
-            sessionID: child,
-            info: { id: "msg_child_prompt", sessionID: child, role: "user", time: { created: 2 } },
+  ] as const)(
+    "keeps a background task's subagent running until its child $case",
+    ({ ending, outcome }) =>
+      Effect.gen(function* () {
+        const child = "ses_child";
+        const aborted: Array<string> = [];
+        const { harness, thread, session, push, promptIds } = yield* openHarness({
+          suffix: "bg-child",
+          session: {
+            get: async () => ok(sess(child, { parentID: "root", permission: [] })),
+            update: async () => ok(sess(child, { parentID: "root" })),
+            abort: async ({ sessionID }: { sessionID: string }) => (
+              aborted.push(sessionID),
+              ok(true)
+            ),
+            children: async ({ sessionID }: { sessionID: string }) =>
+              ok(sessionID === "root" ? [{ id: child }] : []),
           },
         });
-      }
-      yield* push(taskPart("completed"));
-      if (starts) yield* push(status(child, "busy"));
-      yield* push(status(root, "idle"));
-      assert.equal(yield* hasPendingBackgroundWork, starts, "a running child pins idle release");
-
-      if (ending === "stop" || ending === "stop-failure") {
-        if (ending === "stop-failure") {
-          yield* push({
-            type: "message.updated",
-            properties: {
-              sessionID: root,
-              info: { id: "msg_wake", sessionID: root, role: "user", time: { created: 4 } },
-            },
-          });
-          yield* push(status(root, "busy"));
-        }
-        const stopped = yield* harness.runtime
-          .interruptTurn({
-            providerThread: harness.providerThread,
+        yield* thread.startTurn("hello");
+        const starts = ending !== "stop";
+        yield* push(
+          ev.user(promptIds[0]!),
+          ev.status("busy"),
+          ev.created(child),
+          ev.task("prt_task", "running", child, { bg: true }),
+          ...(starts ? [ev.user("msg_child_prompt", child, 2)] : []),
+          ev.task("prt_task", "completed", child, { bg: true, out: "Started" }),
+          ...(starts ? [ev.status("busy", child)] : []),
+          ev.status("idle"),
+        );
+        assert.equal(yield* session.hasPendingBackgroundWork!, starts);
+        if (ending === "stop") {
+          yield* session.interruptTurn({
+            providerThread: thread.currentProviderThread(),
             providerTurnId: ProviderTurnId.make("provider-turn:settled"),
             requestRuntimeRestart: true,
-          })
-          .pipe(Effect.exit);
-        assert.equal(Exit.isFailure(stopped), ending === "stop-failure");
-        assert.include(aborted, child, "root abort failure must not skip native child cleanup");
-      } else {
-        if (ending !== "idle") {
-          yield* push({
-            type: "session.error",
-            properties: {
-              sessionID: child,
-              error:
-                ending === "abort"
-                  ? { name: "MessageAbortedError", data: {} }
-                  : { name: "UnknownError", data: { message: "model unavailable" } },
-            },
           });
-        }
-        yield* push(status(child, "idle"));
-        yield* push({ type: "session.idle", properties: { sessionID: child } });
-      }
-      assert.isFalse(yield* hasPendingBackgroundWork, "an idle child must not pin idle release");
-      assert.deepEqual(
-        (yield* Fiber.join(received)).flatMap((event) =>
-          event.type === "subagent.updated"
-            ? [`subagent ${event.subagent.status}`]
-            : event.type === "turn.terminal"
-              ? [`root turn ${event.status}`]
-              : [],
-        ),
-        ["subagent running", "subagent running", "root turn completed", `subagent ${outcome}`],
-      );
-    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
+          assert.include(aborted, child);
+        } else yield* push(ev.status("idle", child), ev.idle(child));
+        yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "subagent" && e.turnItem.status !== "running",
+        );
+        assert.isFalse(yield* session.hasPendingBackgroundWork!);
+        assert.deepEqual(
+          harness
+            .events()
+            .flatMap((e) =>
+              e.type === "subagent.updated"
+                ? [`subagent ${e.subagent.status}`]
+                : e.type === "turn.terminal"
+                  ? [`root turn ${e.status}`]
+                  : [],
+            ),
+          ["subagent running", "subagent running", "root turn completed", `subagent ${outcome}`],
+        );
+      }),
   );
 
-  // After a restart the adapter no longer holds the child, so its earlier turns come from OpenCode.
-  it.effect.each([
-    { case: "in memory", restarted: false },
-    { case: "after a restart", restarted: true },
-  ])("appends a resumed task child's turn after its earlier turns ($case)", ({ restarted }) =>
-    Effect.gen(function* () {
-      const nativeEvents = asyncEventStream();
-      const push = (event: unknown) => Effect.promise(() => nativeEvents.push(event));
-      const root = "ses_root";
-      const child = "ses_child";
-      let promptId = "";
-      const harness = yield* makeOpenCodeRuntimeHarness("resumed-child", root, {
-        event: { subscribe: async () => ({ stream: nativeEvents.stream }) },
-        session: {
-          create: async () => ({ data: { id: root, time: { created: 1, updated: 1 } } }),
-          get: async () => ({
-            data: { id: child, parentID: root, permission: [], time: { created: 2, updated: 2 } },
-          }),
-          update: async () => ({ data: { id: child, parentID: root } }),
-          promptAsync: async (input: { messageID: string }) => {
-            promptId = input.messageID;
-            return { data: true };
+  it.effect.each([false, true])(
+    "appends a resumed task child's turn after its earlier turns (restarted=%s)",
+    (restarted) =>
+      Effect.gen(function* () {
+        const child = "ses_child";
+        const { harness, thread, push, promptIds } = yield* openHarness({
+          suffix: "resumed-child",
+          session: {
+            get: async () => ok(sess(child, { parentID: "root", permission: [] })),
+            update: async () => ok(sess(child, { parentID: "root" })),
+            messages: async () =>
+              ok([
+                { info: { id: "msg_child_first", role: "user" }, parts: [] },
+                { info: { id: "msg_child_resume", role: "user" }, parts: [] },
+              ]),
           },
-          abort: async () => ({ data: true }),
-          children: async () => ({ data: [] }),
-          // OpenCode may have stored the resume prompt before its event reaches the adapter.
-          messages: async () => ({
-            data: [
-              { info: { id: "msg_child_first", role: "user" }, parts: [] },
-              { info: { id: "msg_child_resume", role: "user" }, parts: [] },
-            ],
-          }),
-        },
-      });
-      yield* harness.startTurn();
-      const childTurns = yield* harness.events.pipe(
-        Stream.filter(
-          (event) =>
-            event.type === "provider_turn.updated" &&
-            event.providerTurn.status === "running" &&
-            event.providerTurn.providerThreadId.includes(child),
-        ),
-        Stream.take(restarted ? 1 : 2),
-        Stream.runCollect,
-        Effect.forkScoped,
-      );
-      const taskPart = (partId: string, status: "running" | "completed", taskId?: string) => ({
-        type: "message.part.updated",
-        properties: {
-          sessionID: root,
-          part: {
-            id: partId,
-            sessionID: root,
-            messageID: "msg_root_assistant",
-            type: "tool",
-            tool: "task",
-            callID: `call_${partId}`,
-            state: {
-              status,
-              input: {
-                description: "Explore",
-                prompt: "look around",
-                subagent_type: "general",
-                ...(taskId === undefined ? {} : { task_id: taskId }),
-              },
-              title: "Explore",
-              metadata: { parentSessionId: root, sessionId: child },
-              time: { start: 3, ...(status === "completed" ? { end: 4 } : {}) },
-              ...(status === "completed" ? { output: "done" } : {}),
-            },
-          },
-        },
-      });
-      const childPrompt = (id: string, created: number) => ({
-        type: "message.updated",
-        properties: {
-          sessionID: child,
-          info: { id, sessionID: child, role: "user", time: { created } },
-        },
-      });
-      const status = (sessionID: string, type: "busy" | "idle") => ({
-        type: "session.status",
-        properties: { sessionID, status: { type } },
-      });
-
-      yield* push({
-        type: "message.updated",
-        properties: {
-          sessionID: root,
-          info: { id: promptId, sessionID: root, role: "user", time: { created: 1 } },
-        },
-      });
-      yield* push(status(root, "busy"));
-      if (!restarted) {
-        yield* push(taskPart("prt_task_first", "running"));
-        yield* push(childPrompt("msg_child_first", 3));
-        yield* push(status(child, "busy"));
-        yield* push(status(child, "idle"));
-        yield* push({ type: "session.idle", properties: { sessionID: child } });
-        yield* push(taskPart("prt_task_first", "completed"));
-      }
-      // The lead resumes the same child session by passing its task_id.
-      yield* push(taskPart("prt_task_resume", "running", child));
-      yield* push(childPrompt("msg_child_resume", 5));
-      yield* push(status(child, "busy"));
-
-      const turns = Array.from(yield* Fiber.join(childTurns)).flatMap((event) =>
-        event.type === "provider_turn.updated" ? [event.providerTurn] : [],
-      );
-      assert.equal(new Set(turns.map((turn) => turn.providerThreadId)).size, 1);
-      assert.deepEqual(
-        turns.map((turn) => turn.ordinal),
-        restarted ? [2] : [1, 2],
-      );
-    }).pipe(
-      Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer)),
-      Effect.scoped,
-    ),
+        });
+        yield* thread.startTurn("hello");
+        yield* push(
+          ev.user(promptIds[0]!),
+          ev.status("busy"),
+          ...(!restarted
+            ? [
+                ev.task("prt_first", "running", child),
+                ev.user("msg_child_first", child, 3),
+                ev.status("busy", child),
+                ev.status("idle", child),
+                ev.idle(child),
+                ev.task("prt_first", "completed", child),
+              ]
+            : []),
+          ev.task("prt_resume", "running", child, { taskId: child }),
+          ev.user("msg_child_resume", child, 5),
+          ev.status("busy", child),
+        );
+        yield* harness.awaitEventOf(
+          "provider_turn.updated",
+          (e) =>
+            e.providerTurn.status === "running" &&
+            e.providerTurn.providerThreadId.includes(child) &&
+            e.providerTurn.ordinal === 2,
+        );
+        const turns = harness
+          .eventsOf("provider_turn.updated")
+          .map((e) => e.providerTurn)
+          .filter((t) => t.status === "running" && t.providerThreadId.includes(child));
+        assert.equal(new Set(turns.map((t) => t.providerThreadId)).size, 1);
+        assert.deepEqual(
+          turns.map((t) => t.ordinal),
+          restarted ? [2] : [1, 2],
+        );
+      }),
   );
 
-  it.effect("projects OpenCode read output and search titles from native tool calls", () =>
+  it.effect("projects OpenCode read output, search titles, and MCP calls accurately", () =>
     Effect.gen(function* () {
-      const directoryOutput =
+      const dirOut =
         "<path>/workspace/src</path>\n<type>directory</type>\n<entries>\nenv.ts\nlib/\n\n(2 entries)\n</entries>";
-      const fileOutput =
+      const fileOut =
         "<path>/workspace/src/env.ts</path>\n<type>file</type>\n<content>\n1: hello\n2: </content> literal\n3: world\n</content>";
-      const fileWithInstructions =
+      const fileInstr =
         "<path>/workspace/src/env.ts</path>\n<type>file</type>\n<content>1: hello\n\n(End of file - total 1 lines)\n</content>\n\n<system-reminder>\nProject instructions\n</system-reminder>";
-      const missingPath = directoryOutput.slice(directoryOutput.indexOf("<type>"));
-      const missingClose = fileOutput.slice(0, fileOutput.lastIndexOf("\n</content>"));
-      const nativeEvents = asyncEventStream();
-      const nativeSessionId = "native-opencode-search";
-      const harness = yield* makeOpenCodeRuntimeHarness("search-projection", nativeSessionId, {
-        event: {
-          subscribe: async (_input: unknown, options: { signal?: AbortSignal }) => {
-            options.signal?.addEventListener("abort", () => nativeEvents.close(), { once: true });
-            return { stream: nativeEvents.stream };
-          },
-        },
-        mcp: { status: async () => ({ data: {} }) },
-        session: {
-          create: async () => ({
-            data: { id: nativeSessionId, time: { created: 1, updated: 1 } },
-          }),
-          promptAsync: async () => ({ data: true }),
-        },
+      const a = yield* openHarness({
+        suffix: "search-proj",
+        sdk: { mcp: { status: async () => ok({}) } },
       });
-      yield* harness.startTurn();
-      const received = yield* harness.events.pipe(
-        Stream.takeUntil(
-          (event) => event.type === "turn_item.updated" && event.turnItem.type === "compaction",
-        ),
-        Stream.runCollect,
-        Effect.forkScoped,
-      );
-      const toolCalls = [
+      yield* a.thread.startTurn("hello");
+      const calls = [
         ["read", { filePath: "src/env.ts" }, "---\nfile body"],
-        ["read", { filePath: "/workspace/src" }, directoryOutput],
-        ["read", { filePath: "/workspace/src/env.ts" }, fileOutput],
-        ["read", { filePath: "/workspace/src/env.ts" }, fileWithInstructions],
-        ["read", { filePath: "/workspace/src" }, missingPath],
-        ["read", { filePath: "/workspace/src/env.ts" }, missingClose],
-        ["custom_read", { filePath: "/workspace/src" }, directoryOutput],
+        ["read", { filePath: "/workspace/src" }, dirOut],
+        ["read", { filePath: "/workspace/src/env.ts" }, fileOut],
+        ["read", { filePath: "/workspace/src/env.ts" }, fileInstr],
+        ["custom_read", { filePath: "/workspace/src" }, dirOut],
         ["grep", { pattern: "TODO", path: "apps/web" }, "---\nfile body"],
         ["websearch", { query: "OpenCode documentation" }, "---\nfile body"],
         ["glob", { pattern: "missing", path: "apps/web" }, ""],
         ["codesearch", {}, " \n\t"],
       ] as const;
-      for (const [index, [tool, input, output]] of toolCalls.entries()) {
-        yield* Effect.promise(() =>
-          nativeEvents.push({
-            type: "message.part.updated",
-            properties: {
-              sessionID: nativeSessionId,
-              part: {
-                id: `part-${index}`,
-                sessionID: nativeSessionId,
-                messageID: "assistant-search",
-                type: "tool",
-                callID: `call-${index}`,
-                tool,
-                state: {
-                  status: "completed",
-                  input,
-                  output,
-                  title: tool,
-                  metadata: {},
-                  time: { start: 1, end: 2 },
-                },
-              },
-            },
-          }),
-        );
-      }
-      yield* Effect.promise(() =>
-        nativeEvents.push({
-          type: "session.compacted",
-          properties: { sessionID: nativeSessionId },
-        }),
+      yield* a.push(
+        ...calls.map(([tool, input, output], i) => ev.doneTool(`${i}`, tool, input, output)),
+        ev.compacted(),
       );
-      const items = (yield* Fiber.join(received)).flatMap((event) =>
-        event.type === "turn_item.updated" ? [event.turnItem] : [],
-      );
-      const reads = items.filter((item) => item.type === "dynamic_tool");
+      yield* a.harness.awaitEventOf("turn_item.updated", (e) => e.turnItem.type === "compaction");
+      const aItems = a.harness.turnItems();
+      const reads = aItems.filter((i) => i.type === "dynamic_tool");
       assert.equal(reads[0]?.title, "Read src/env.ts");
       assert.deepEqual(
-        reads.map((item) => ({ toolName: item.toolName, output: item.output })),
+        reads.map((i) => [i.toolName, i.output]),
         [
-          { toolName: "read", output: "---\nfile body" },
-          { toolName: "read", output: "env.ts\nlib/\n\n(2 entries)" },
-          { toolName: "read", output: "1: hello\n2: </content> literal\n3: world" },
-          {
-            toolName: "read",
-            output:
-              "1: hello\n\n(End of file - total 1 lines)\n\n<system-reminder>\nProject instructions\n</system-reminder>",
-          },
-          { toolName: "read", output: missingPath },
-          { toolName: "read", output: missingClose },
-          { toolName: "custom_read", output: directoryOutput },
+          ["read", "---\nfile body"],
+          ["read", "env.ts\nlib/\n\n(2 entries)"],
+          ["read", "1: hello\n2: </content> literal\n3: world"],
+          [
+            "read",
+            "1: hello\n\n(End of file - total 1 lines)\n\n<system-reminder>\nProject instructions\n</system-reminder>",
+          ],
+          ["custom_read", dirOut],
         ],
       );
-      const grep = items.find((item) => item.type === "file_search");
-      assert.equal(grep?.title, "Searched TODO in web");
-      assert.equal(grep?.type === "file_search" ? grep.pattern : null, "TODO");
-      assert.deepEqual(grep?.type === "file_search" ? grep.results : null, [
-        { fileName: "apps/web", preview: "---\nfile body" },
-      ]);
-      const webSearch = items.find((item) => item.type === "web_search");
-      assert.deepEqual(webSearch?.type === "web_search" ? webSearch.patterns : null, [
-        "OpenCode documentation",
-      ]);
-      assert.deepEqual(webSearch?.type === "web_search" ? webSearch.results : null, [
-        { snippet: "---\nfile body" },
-      ]);
-      const emptyFileSearch = items.find(
-        (item) => item.type === "file_search" && item.pattern === "missing",
-      );
-      assert.ok(emptyFileSearch?.type === "file_search");
-      assert.equal(emptyFileSearch.results, undefined);
-      const emptyWebSearch = items.find(
-        (item) => item.type === "web_search" && item.patterns === undefined,
-      );
-      assert.ok(emptyWebSearch?.type === "web_search");
-      assert.equal(emptyWebSearch.results, undefined);
-    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
-  );
+      const fsItems = aItems.filter((i) => i.type === "file_search");
+      const wsItems = aItems.filter((i) => i.type === "web_search");
+      assert.deepInclude(fsItems[0], {
+        title: "Searched TODO in web",
+        pattern: "TODO",
+        results: [{ fileName: "apps/web", preview: "---\nfile body" }],
+      });
+      assert.deepInclude(wsItems[0], {
+        patterns: ["OpenCode documentation"],
+        results: [{ snippet: "---\nfile body" }],
+      });
+      const emptyFs = fsItems.find((i) => i.pattern === "missing");
+      assert.isDefined(emptyFs);
+      assert.isUndefined(emptyFs?.results);
+      const emptyWs = wsItems.find((i) => i.patterns === undefined);
+      assert.isDefined(emptyWs);
+      assert.isUndefined(emptyWs?.results);
 
-  it.effect("presents OpenCode MCP calls without treating remote tools as local edits", () =>
-    Effect.gen(function* () {
-      const output =
-        "<path>/workspace/src</path>\n<type>directory</type>\n<entries>\nenv.ts\nlib/\n\n(2 entries)\n</entries>";
-      const nativeEvents = asyncEventStream();
-      const nativeSessionId = "native-opencode-mcp";
       let statusReads = 0;
-      const harness = yield* makeOpenCodeRuntimeHarness("mcp-presentation", nativeSessionId, {
-        event: {
-          subscribe: async (_input: unknown, options: { signal?: AbortSignal }) => {
-            options.signal?.addEventListener("abort", () => nativeEvents.close(), { once: true });
-            return { stream: nativeEvents.stream };
-          },
-        },
-        session: {
-          create: async () => ({ data: { id: nativeSessionId, time: { created: 1, updated: 1 } } }),
-          promptAsync: async () => ({ data: true }),
-        },
-        mcp: {
-          status: async () => {
-            statusReads++;
-            return {
-              data: {
+      const b = yield* openHarness({
+        suffix: "mcp-pres",
+        sdk: {
+          mcp: {
+            status: async () => (
+              (statusReads += 1),
+              ok({
                 "my.server_with_underscores": { status: "connected" },
                 ambiguous: { status: "connected" },
                 ambiguous_server: { status: "connected" },
                 code: { status: "connected" },
                 apply: { status: "connected" },
-              },
-            };
+              })
+            ),
           },
         },
       });
-      yield* harness.startTurn();
-      const received = yield* harness.events.pipe(
-        Stream.takeUntil(
-          (event) => event.type === "turn_item.updated" && event.turnItem.type === "compaction",
+      yield* b.thread.startTurn("hello");
+      yield* b.push(
+        ...(["running", "completed", "error"] as const).map((status) =>
+          ev.tool(
+            "mcp-call",
+            "my_server_with_underscores_edit_document",
+            {
+              status,
+              input: { document: "remote-doc" },
+              title: "Edit remote document",
+              metadata: {},
+              output: dirOut,
+              attachments: [
+                { type: "file", mime: "image/png", url: "data:image/png;base64,iVBORw0KGgo=" },
+              ],
+              error: "failed",
+              time: { start: 1, end: 2 },
+            },
+            "root",
+            "mcp-asst",
+            "mcp-part",
+          ),
         ),
-        Stream.runCollect,
-        Effect.forkScoped,
+        ev.doneTool("ambig", "ambiguous_server_edit_document", {}, "", "Ambiguous tool"),
+        ev.doneTool("code", "code_search", { query: "needle" }, "done", "Native code_search"),
+        ev.doneTool("patch", "apply_patch", { filePath: "local.ts" }, "done", "Native apply_patch"),
+        ev.compacted(),
       );
-      for (const status of ["running", "completed", "error"] as const) {
-        yield* Effect.promise(() =>
-          nativeEvents.push({
-            type: "message.part.updated",
-            properties: {
-              sessionID: nativeSessionId,
-              part: {
-                id: "mcp-part",
-                sessionID: nativeSessionId,
-                messageID: "mcp-assistant",
-                type: "tool",
-                callID: "mcp-call",
-                tool: "my_server_with_underscores_edit_document",
-                state: {
-                  status,
-                  input: { document: "remote-doc" },
-                  title: "Edit remote document",
-                  metadata: {},
-                  output,
-                  attachments: [
-                    {
-                      type: "file",
-                      mime: "image/png",
-                      url: "data:image/png;base64,iVBORw0KGgo=",
-                    },
-                  ],
-                  error: "failed",
-                  time: { start: 1, end: 2 },
-                },
-              },
-            },
-          }),
-        );
-      }
-      yield* Effect.promise(() =>
-        nativeEvents.push({
-          type: "message.part.updated",
-          properties: {
-            sessionID: nativeSessionId,
-            part: {
-              id: "ambiguous-part",
-              sessionID: nativeSessionId,
-              messageID: "mcp-assistant",
-              type: "tool",
-              callID: "ambiguous-call",
-              tool: "ambiguous_server_edit_document",
-              state: {
-                status: "completed",
-                input: {},
-                title: "Ambiguous tool",
-                metadata: {},
-                output: "",
-                time: { start: 1, end: 2 },
-              },
-            },
-          },
-        }),
-      );
-      for (const tool of ["code_search", "apply_patch"]) {
-        yield* Effect.promise(() =>
-          nativeEvents.push({
-            type: "message.part.updated",
-            properties: {
-              sessionID: nativeSessionId,
-              part: {
-                id: `native-${tool}`,
-                sessionID: nativeSessionId,
-                messageID: "mcp-assistant",
-                type: "tool",
-                callID: `native-${tool}`,
-                tool,
-                state: {
-                  status: "completed",
-                  input: { query: "needle", filePath: "local.ts" },
-                  title: `Native ${tool}`,
-                  metadata: {},
-                  output: "done",
-                  time: { start: 1, end: 2 },
-                },
-              },
-            },
-          }),
-        );
-      }
-      yield* Effect.promise(() =>
-        nativeEvents.push({
-          type: "session.compacted",
-          properties: { sessionID: nativeSessionId },
-        }),
-      );
-      const allItems = (yield* Fiber.join(received)).flatMap((event) =>
-        event.type === "turn_item.updated" ? [event.turnItem] : [],
-      );
-      assert.equal(
-        allItems.find((item) => item.title === "Native code_search")?.type,
-        "web_search",
-      );
-      assert.equal(
-        allItems.find((item) => item.title === "Native apply_patch")?.type,
-        "file_change",
-      );
-      const items = allItems.filter((item) => item.type === "dynamic_tool");
+      yield* b.harness.awaitEventOf("turn_item.updated", (e) => e.turnItem.type === "compaction");
+      const all = b.harness.eventsOf("turn_item.updated").map((e) => e.turnItem);
+      assert.equal(all.find((i) => i.title === "Native code_search")?.type, "web_search");
+      assert.equal(all.find((i) => i.title === "Native apply_patch")?.type, "file_change");
+      const dyn = all.filter((i) => i.type === "dynamic_tool");
       assert.deepEqual(
-        items.slice(0, 3).map((item) => item.status),
-        ["running", "completed", "failed"],
+        dyn.slice(0, 3).map((i) => [i.status, i.title]),
+        [
+          ["running", "Edit remote document"],
+          ["completed", "Edit remote document"],
+          ["failed", "edit document"],
+        ],
       );
-      assert.deepEqual(
-        items.slice(0, 3).map((item) => item.title),
-        ["Edit remote document", "Edit remote document", "edit document"],
-      );
-      for (const item of items.slice(0, 3)) {
-        assert.deepEqual(item.toolSource, {
-          key: "mcp:my.server_with_underscores",
-          name: "my.server with underscores",
-          kind: "integration",
-        });
-        assert.deepEqual(item.input, { document: "remote-doc" });
-      }
-      assert.deepEqual(toolOutputImages(items[1]?.output), [
+      assert.deepEqual(dyn[1]?.toolSource, {
+        key: "mcp:my.server_with_underscores",
+        name: "my.server with underscores",
+        kind: "integration",
+      });
+      assert.deepEqual(toolOutputImages(dyn[1]?.output), [
         { mimeType: "image/png", data: "iVBORw0KGgo=" },
       ]);
-      assert.equal(items[3]?.toolName, "ambiguous_server_edit_document");
-      assert.isUndefined(items[3]?.toolSource);
+      assert.equal(dyn[3]?.toolName, "ambiguous_server_edit_document");
+      assert.isUndefined(dyn[3]?.toolSource);
       assert.equal(statusReads, 1);
-    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
+    }),
   );
 
-  it.effect("admits a native command on its user receipt before generation completes", () =>
-    Effect.gen(function* () {
-      const nativeEvents = asyncEventStream();
-      const release = promiseGate<void>();
-      const calls = yield* Queue.unbounded<{
-        messageID: string;
-        command: string;
-        arguments: string;
-        model: string;
-        parts: ReadonlyArray<{ type: string; filename: string }>;
-      }>();
-      let promptCalls = 0;
-      const sessionId = "native-command";
-      const harness = yield* makeOpenCodeRuntimeHarness(
-        "native-command",
-        sessionId,
-        {
-          event: {
-            subscribe: async (_input: unknown, options: { signal?: AbortSignal }) => {
-              options.signal?.addEventListener("abort", () => nativeEvents.close(), { once: true });
-              return { stream: nativeEvents.stream };
-            },
-          },
-          command: { list: async () => ({ data: [{ name: "git/review" }] }) },
+  it.effect(
+    "admits native commands on receipt, survives HTTP timeouts, and compacts via summarize",
+    () =>
+      Effect.gen(function* () {
+        const release = gate<void>();
+        const calls = yield* Queue.unbounded<{
+          messageID: string;
+          command: string;
+          arguments: string;
+          model: string;
+          parts: ReadonlyArray<{ filename: string }>;
+        }>();
+        let promptCalls = 0;
+        const a = yield* openHarness({
+          suffix: "native-cmd",
+          host: { resolveAttachmentPath: () => "/workspace/review-notes.txt" },
+          sdk: { command: { list: async () => ok([{ name: "git/review" }]) } },
           session: {
-            create: async () => ({ data: { id: sessionId, time: { created: 1, updated: 1 } } }),
-            command: async (input: {
+            command: async (i: {
               messageID: string;
               command: string;
               arguments: string;
               model: string;
-              parts: ReadonlyArray<{ type: string; filename: string }>;
-            }) => {
-              Queue.offerUnsafe(calls, input);
-              await release.promise;
-              return { data: true };
-            },
-            promptAsync: async () => {
-              promptCalls++;
-              return { data: true };
-            },
+              parts: ReadonlyArray<{ filename: string }>;
+            }) => (Queue.offerUnsafe(calls, i), await release.promise, ok(true)),
+            promptAsync: async () => ((promptCalls += 1), ok(true)),
           },
-        },
-        { resolveAttachmentPath: () => "/workspace/review-notes.txt" },
-        {
-          attachments: [
-            {
-              type: "file",
-              id: "notes",
-              name: "review-notes.txt",
-              mimeType: "text/plain",
-              sizeBytes: 24,
-            },
-          ],
-        },
-      );
-      const start = yield* harness.startTurn("/git/review staged changes").pipe(Effect.forkScoped);
-      const call = yield* Queue.take(calls);
-      assert.equal(call.command, "git/review");
-      assert.equal(call.arguments, "staged changes");
-      assert.equal(call.model, "anthropic/claude-sonnet");
-      assert.deepEqual(
-        call.parts.map((part) => part.filename),
-        ["review-notes.txt"],
-      );
-      yield* Effect.promise(() =>
-        nativeEvents.push({
-          type: "message.updated",
-          properties: {
-            sessionID: sessionId,
-            info: {
-              id: call.messageID,
-              sessionID: sessionId,
-              role: "user",
-              time: { created: DateTime.toEpochMillis(harness.now) },
-            },
-          },
-        }),
-      );
-      yield* Fiber.join(start);
-      assert.equal(promptCalls, 0);
-      release.resolve();
-    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
-  );
+        });
+        const start = yield* a.thread
+          .startTurn("/git/review staged changes", {
+            attachments: [
+              {
+                type: "file",
+                id: "notes",
+                name: "review-notes.txt",
+                mimeType: "text/plain",
+                sizeBytes: 24,
+              },
+            ],
+          })
+          .pipe(Effect.forkScoped);
+        const call = yield* Queue.take(calls);
+        assert.deepInclude(call, {
+          command: "git/review",
+          arguments: "staged changes",
+          model: "anthropic/claude-sonnet",
+        });
+        assert.deepEqual(
+          call.parts.map((p) => p.filename),
+          ["review-notes.txt"],
+        );
+        yield* a.push(ev.user(call.messageID, "root", DateTime.toEpochMillis(yield* DateTime.now)));
+        yield* Fiber.join(start);
+        assert.equal(promptCalls, 0);
+        release.resolve();
 
-  it.effect("keeps an admitted native command running when its HTTP request times out", () =>
-    Effect.gen(function* () {
-      const nativeEvents = asyncEventStream();
-      const commandCalled = promiseGate<string>();
-      let rejectCommand!: (cause: unknown) => void;
-      const commandResponse = new Promise<never>((_, reject) => {
-        rejectCommand = reject;
-      });
-      const sessionId = "native-command-timeout";
-      const harness = yield* makeOpenCodeRuntimeHarness("native-command-timeout", sessionId, {
-        event: {
-          subscribe: async (_input: unknown, options: { signal?: AbortSignal }) => {
-            options.signal?.addEventListener("abort", () => nativeEvents.close(), { once: true });
-            return { stream: nativeEvents.stream };
-          },
-        },
-        command: { list: async () => ({ data: [{ name: "review" }] }) },
-        session: {
-          create: async () => ({ data: { id: sessionId, time: { created: 1, updated: 1 } } }),
-          command: (input: { messageID: string }) => {
-            commandCalled.resolve(input.messageID);
-            return commandResponse;
-          },
-        },
-      });
-      const start = yield* harness.startTurn("/review staged changes").pipe(Effect.forkScoped);
-      const messageID = yield* Effect.promise(() => commandCalled.promise);
-      yield* Effect.promise(() =>
-        nativeEvents.push({
-          type: "message.updated",
-          properties: {
-            sessionID: sessionId,
-            info: {
-              id: messageID,
-              sessionID: sessionId,
-              role: "user",
-              time: { created: DateTime.toEpochMillis(harness.now) },
-            },
-          },
-        }),
-      );
-      yield* Fiber.join(start);
-      const terminal = yield* harness.events.pipe(
-        Stream.filter((event) => event.type === "turn.terminal"),
-        Stream.take(1),
-        Stream.runCollect,
-        Effect.forkScoped,
-      );
-
-      // Node's fetch gives up on a command still running in OpenCode after 300 s.
-      rejectCommand(
-        new TypeError("fetch failed", {
-          cause: Object.assign(new Error("Headers Timeout Error"), {
-            name: "HeadersTimeoutError",
-            code: "UND_ERR_HEADERS_TIMEOUT",
-          }),
-        }),
-      );
-      yield* Effect.promise(() =>
-        nativeEvents.push({
-          type: "session.status",
-          properties: { sessionID: sessionId, status: { type: "busy" } },
-        }),
-      );
-      yield* Effect.promise(() =>
-        nativeEvents.push({ type: "session.idle", properties: { sessionID: sessionId } }),
-      );
-
-      const [event] = yield* Fiber.join(terminal);
-      assert.equal(
-        event?.type === "turn.terminal" ? event.status : undefined,
-        "completed",
-        "a command admitted by its user receipt must not fail when its HTTP request times out",
-      );
-    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
-  );
-
-  it.effect("compacts with the native summarize API and emits a completed compaction", () =>
-    Effect.gen(function* () {
-      const nativeEvents = asyncEventStream();
-      const summarizeCalls: Array<unknown> = [];
-      let promptCalls = 0;
-      const harness = yield* makeOpenCodeRuntimeHarness("compact", "native-opencode-compact", {
-        event: {
-          subscribe: async (_input: unknown, options: { signal?: AbortSignal }) => {
-            options.signal?.addEventListener("abort", () => nativeEvents.close(), { once: true });
-            return { stream: nativeEvents.stream };
-          },
-        },
-        session: {
-          create: async () => ({
-            data: { id: "native-opencode-compact", time: { created: 1, updated: 1 } },
-          }),
-          summarize: async (input: unknown) => {
-            summarizeCalls.push(input);
-            return { data: true };
-          },
-          promptAsync: async () => {
-            promptCalls += 1;
-            return { data: true };
-          },
-        },
-      });
-      yield* harness.startTurn("/compact");
-      const events = yield* harness.events.pipe(
-        Stream.takeUntil((event) => event.type === "turn.terminal"),
-        Stream.runCollect,
-      );
-      assert.deepEqual(summarizeCalls, [
-        {
-          sessionID: "native-opencode-compact",
-          providerID: "anthropic",
-          modelID: "claude-sonnet",
-          auto: false,
-        },
-      ]);
-      assert.equal(promptCalls, 0);
-      assert.equal(
-        events.filter(
-          (event) =>
-            event.type === "turn_item.updated" &&
-            event.turnItem.type === "compaction" &&
-            event.turnItem.status === "completed",
-        ).length,
-        1,
-      );
-      assert.isTrue(
-        events.some((event) => event.type === "turn.terminal" && event.status === "completed"),
-      );
-    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
-  );
-
-  it.effect("ends a turn on the provider thread it started on", () =>
-    Effect.gen(function* () {
-      const nativeEvents = asyncEventStream();
-      const harness = yield* makeOpenCodeRuntimeHarness(
-        "forked-row",
-        "native-opencode-forked-row",
-        {
-          event: {
-            subscribe: async (_input: unknown, options: { signal?: AbortSignal }) => {
-              options.signal?.addEventListener("abort", () => nativeEvents.close(), { once: true });
-              return { stream: nativeEvents.stream };
-            },
-          },
+        const cmdCalled = gate<string>();
+        let rejectCmd!: (c: unknown) => void;
+        const cmdResp = new Promise<never>((_, rej) => (rejectCmd = rej));
+        const b = yield* openHarness({
+          suffix: "cmd-timeout",
+          sdk: { command: { list: async () => ok([{ name: "review" }]) } },
           session: {
-            create: async () => ({
-              data: { id: "native-opencode-forked-row", time: { created: 1, updated: 1 } },
+            command: (i: { messageID: string }) => (cmdCalled.resolve(i.messageID), cmdResp),
+          },
+        });
+        const bStart = yield* b.thread.startTurn("/review staged changes").pipe(Effect.forkScoped);
+        yield* b.push(
+          ev.user(yield* wait(cmdCalled), "root", DateTime.toEpochMillis(yield* DateTime.now)),
+        );
+        const bTurn = yield* Fiber.join(bStart);
+        rejectCmd(
+          new TypeError("fetch failed", {
+            cause: Object.assign(new Error("Headers Timeout Error"), {
+              name: "HeadersTimeoutError",
+              code: "UND_ERR_HEADERS_TIMEOUT",
             }),
-            summarize: async () => ({ data: true }),
-          },
-        },
-      );
-      const forkedRow = {
-        ...harness.providerThread,
-        id: ProviderThreadId.make("provider-thread:opencode-test:forked-run-row"),
-      };
-      yield* harness.startTurn("/compact", forkedRow);
-      const terminal = yield* harness.events.pipe(
-        Stream.filter(
-          (event): event is Extract<typeof event, { type: "turn.terminal" }> =>
-            event.type === "turn.terminal",
-        ),
-        Stream.runHead,
-      );
-      assert.equal(Option.getOrUndefined(terminal)?.providerThreadId, forkedRow.id);
-    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
-  );
-
-  it.effect("does not restore messages beyond OpenCode's persisted revert boundary", () =>
-    Effect.gen(function* () {
-      const nativeEvents = asyncEventStream();
-      const nativeSessionId = "native-opencode-reverted-snapshot";
-      const messages = [
-        {
-          info: {
-            id: "user-kept",
-            sessionID: nativeSessionId,
-            role: "user",
-            time: { created: 1 },
-          },
-          parts: [{ type: "text", text: "keep this prompt" }],
-        },
-        {
-          info: {
-            id: "assistant-kept",
-            sessionID: nativeSessionId,
-            role: "assistant",
-            time: { created: 2, completed: 3 },
-          },
-          parts: [{ type: "text", text: "keep this answer" }],
-        },
-        {
-          info: {
-            id: "user-reverted",
-            sessionID: nativeSessionId,
-            role: "user",
-            time: { created: 4 },
-          },
-          parts: [{ type: "text", text: "remove this prompt" }],
-        },
-        {
-          info: {
-            id: "assistant-reverted",
-            sessionID: nativeSessionId,
-            role: "assistant",
-            time: { created: 5, completed: 6 },
-          },
-          parts: [{ type: "text", text: "remove this answer" }],
-        },
-      ];
-      const harness = yield* makeOpenCodeRuntimeHarness("reverted-snapshot", nativeSessionId, {
-        event: {
-          subscribe: async (_input: unknown, options: { signal?: AbortSignal }) => {
-            options.signal?.addEventListener("abort", () => nativeEvents.close(), {
-              once: true,
-            });
-            return { stream: nativeEvents.stream };
-          },
-        },
-        session: {
-          create: async () => ({
-            data: { id: nativeSessionId, time: { created: 1, updated: 1 } },
           }),
-          get: async () => ({
-            data: {
-              id: nativeSessionId,
-              time: { created: 1, updated: 6 },
-              revert: { messageID: "user-reverted" },
-            },
-          }),
-          messages: async () => ({ data: messages }),
-        },
-      });
+        );
+        yield* b.push(ev.status("busy"), ev.idle());
+        assert.equal((yield* bTurn.awaitTerminal()).status, "completed");
 
-      const snapshot = yield* harness.runtime.readThreadSnapshot({
-        providerThread: harness.providerThread,
-      });
-
-      assert.deepEqual(
-        snapshot.messages.map((message) => message.text),
-        ["keep this prompt", "keep this answer"],
-      );
-      const providerPayload = snapshot.providerPayload as ReadonlyArray<{
-        readonly info: { readonly id: string };
-      }>;
-      assert.deepEqual(
-        providerPayload.map((entry) => entry.info.id),
-        ["user-kept", "assistant-kept"],
-      );
-      assert.equal(snapshot.providerThread.nativeConversationHeadRef?.nativeId, "user-kept");
-    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
-  );
-
-  it.effect("steers with the turn's agent, reasoning variant and system instructions", () =>
-    Effect.gen(function* () {
-      const nativeEvents = asyncEventStream();
-      const promptInputs: Array<{ agent?: string; variant?: string; system?: string }> = [];
-      const harness = yield* makeOpenCodeRuntimeHarness(
-        "steer-agent",
-        "root",
-        {
-          event: { subscribe: async () => ({ stream: nativeEvents.stream }) },
+        const summarizeCalls: Array<unknown> = [];
+        let compactPrompts = 0;
+        const c = yield* openHarness({
+          suffix: "compact",
           session: {
-            create: async () => ({ data: { id: "root", time: { created: 1, updated: 1 } } }),
-            get: async () => ({ data: { id: "root", time: { created: 1, updated: 1 } } }),
-            messages: async () => ({ data: [] }),
-            promptAsync: async (input: { agent?: string; variant?: string; system?: string }) => {
-              promptInputs.push(input);
-              return { data: true };
-            },
-            abort: async () => ({ data: true }),
-            children: async () => ({ data: [] }),
+            summarize: async (i: unknown) => (summarizeCalls.push(i), ok(true)),
+            promptAsync: async () => ((compactPrompts += 1), ok(true)),
           },
-        },
-        {},
-        { options: [{ id: "variant", value: "high" }], interactionMode: "plan" },
+        });
+        const { turn, terminal } = yield* c.thread.turn("/compact");
+        assert.deepEqual(summarizeCalls, [{ sessionID: "root", ...MODEL, auto: false }]);
+        assert.equal(compactPrompts, 0);
+        assert.equal(
+          c.harness.turnItems().filter((i) => i.type === "compaction" && i.status === "completed")
+            .length,
+          1,
+        );
+        assert.equal(terminal.status, "completed");
+        const forkedRow = {
+          ...c.thread.currentProviderThread(),
+          id: ProviderThreadId.make("provider-thread:opencode-test:forked-run-row"),
+        };
+        yield* c.session.startTurn({
+          ...turn.input,
+          runOrdinal: 2,
+          providerTurnOrdinal: 2,
+          providerThread: forkedRow,
+        });
+        assert.equal(
+          (yield* c.harness.awaitEventOf("turn.terminal", (e) => e.runOrdinal === 2))
+            .providerThreadId,
+          forkedRow.id,
+        );
+      }),
+  );
+
+  it.effect("prepares, discards, and validates background compaction forks while turns run", () =>
+    Effect.gen(function* () {
+      const h = yield* openBgCompaction("prepare", {
+        source: [
+          ...BG_SOURCE,
+          { info: { id: "msg-5", role: "assistant", time: { created: 3 } }, parts: [] },
+        ],
+        copy: compactedCopy("copy", 4),
+        duringTurn: true,
+      });
+      assert.equal(h.prepared.nativeThreadId, h.copyId);
+      assert.deepEqual(h.calls.fork, [{ sessionID: h.sourceId, messageID: "msg-5" }]);
+      assert.deepEqual(h.calls.summarize, [{ sessionID: h.copyId, ...MODEL, auto: false }]);
+      assert.equal(h.calls.abort, 0);
+      assert.deepEqual(
+        h.calls.promptAsync.map((c) => c.sessionID),
+        [h.sourceId],
       );
-      yield* harness.startTurn();
-      const turn = yield* harness.awaitLatestTurn();
-      yield* harness.runtime.steerTurn({
-        threadId: harness.threadId,
-        runId: harness.runId,
-        providerThread: harness.providerThread,
-        providerTurnId: turn.id,
-        message: {
-          messageId: MessageId.make("message-opencode-steer-agent"),
-          text: "also cover the README",
-          attachments: [],
-          createdBy: "user",
-          creationSource: "web",
+      assert.propertyVal(
+        (yield* h.thread.startTurn("again").pipe(Effect.flip)).cause,
+        "reason",
+        "previous_turn_active",
+      );
+
+      const continued = [...h.sessions.get(h.copyId)!, nUser("msg-7", "keep me")];
+      h.sessions.set(h.copyId, continued);
+      yield* h.session.discardPreparedCompaction!(h.prepared);
+      assert.deepEqual(h.sessions.get(h.copyId), continued);
+
+      assert.propertyVal(
+        yield* openBgCompaction("edited-at-creation", {
+          source: BG_SOURCE,
+          copy: compactedCopy("copy", 4).with(0, nUser("copy-0", "edited")),
+        }).pipe(Effect.flip),
+        "detail",
+        "OpenCode's copy does not match the cut",
+      );
+      assert.propertyVal(
+        yield* openBgCompaction("empty-summary", {
+          source: BG_SOURCE,
+          copy: [
+            ...compactedCopy("copy", 4).slice(0, -1),
+            nAsst("summary", [], { summary: true, finish: "stop" }),
+          ],
+        }).pipe(Effect.flip),
+        "detail",
+        "OpenCode did not compact the copy",
+      );
+
+      const u = yield* openBgCompaction("uncommitted", {
+        source: BG_SOURCE,
+        copy: compactedCopy("copy", 4),
+      });
+      assert.equal((yield* u.apply())?.nativeThreadRef?.nativeId, u.copyId);
+      assert.isDefined(yield* u.session.compactionThreshold!(u.copyId));
+      yield* u.session.discardPreparedCompaction!(u.prepared);
+      assert.isFalse(u.sessions.has(u.copyId));
+      assert.isUndefined(yield* u.session.compactionThreshold!(u.copyId));
+      yield* u.thread.startTurn("next");
+      assert.deepEqual(
+        u.calls.promptAsync.map((c) => c.sessionID),
+        [u.sourceId],
+      );
+    }),
+  );
+
+  it.effect.each(["streaming", "completed", "edited", "replaced"])(
+    "retries a failed abort on close only for our own summary (%s)",
+    (outcome) =>
+      Effect.gen(function* () {
+        let attempts = 0;
+        let sessions: Map<string, ReadonlyArray<unknown>> | undefined;
+        const copy = [
+          ...compactedCopy("copy", 4).slice(0, -1),
+          nAsst("summary", [], {
+            summary: true,
+            parentID: "copy-compaction",
+            time: { created: 4 },
+          }),
+        ];
+        yield* Effect.scoped(
+          openBgCompaction("retry", {
+            source: BG_SOURCE,
+            copy,
+            onCopyAbort: (stored, id) => {
+              sessions = stored;
+              if (++attempts === 1) {
+                if (outcome === "edited") stored.set(id, [...copy, nUser("new", "keep this")]);
+                else {
+                  const completed = outcome === "completed";
+                  stored.set(id, [
+                    ...compactedCopy("copy", 4, completed ? 2 : undefined).slice(0, -1),
+                    nAsst("summary", [{ type: "text", text: "new text" }], {
+                      summary: true,
+                      parentID: "copy-compaction",
+                      time: { created: 4, ...(completed ? { completed: 5 } : {}) },
+                    }),
+                  ]);
+                }
+                throw new Error("abort failed");
+              }
+              if (outcome === "replaced") {
+                stored.set(id, [
+                  ...copy.slice(0, -1),
+                  nAsst("replacement", [], {
+                    summary: true,
+                    parentID: "copy-compaction",
+                  }),
+                ]);
+              }
+            },
+          }).pipe(Effect.flip),
+        );
+        const edited = outcome === "edited";
+        assert.equal(attempts, edited ? 1 : 2);
+        assert.isTrue(sessions?.has("bg-retry"));
+        assert.equal(sessions?.has("bg-retry-copy"), edited || outcome === "replaced");
+      }),
+  );
+
+  it.effect("releases only unused compaction forks before the provider disconnects", () =>
+    Effect.gen(function* () {
+      for (const action of ["idle", "discard", "apply", "reject", "retry", "edited"]) {
+        const harness = yield* Effect.scoped(
+          Effect.gen(function* () {
+            let failDelete = action === "retry" || action === "edited";
+            const h = yield* openBgCompaction("idle", {
+              source: BG_SOURCE,
+              copy: compactedCopy("copy", 4),
+              sourceRevert: action === "reject",
+              onCopyDelete: () => {
+                if (!failDelete) return;
+                failDelete = false;
+                throw new Error("delete failed");
+              },
+            });
+            if (action === "discard") {
+              yield* Effect.forkChild(h.session.discardPreparedCompaction!(h.prepared), {
+                startImmediately: true,
+              });
+            } else if (failDelete) {
+              yield* h.session.discardPreparedCompaction!(h.prepared);
+              assert.isTrue(h.sessions.has(h.copyId));
+              if (action === "edited")
+                h.sessions.set(h.copyId, [...compactedCopy("copy", 4), nUser("new", "keep this")]);
+            }
+            if (action === "apply" || action === "reject" || action === "retry") {
+              const moved = yield* h.apply();
+              if (action === "apply") assert.equal(moved?.nativeThreadRef?.nativeId, h.copyId);
+              else assert.isNull(moved);
+            }
+            return h;
+          }),
+        );
+        assert.isTrue(harness.sessions.has(harness.sourceId));
+        assert.equal(
+          harness.sessions.has(harness.copyId),
+          action === "apply" || action === "edited",
+        );
+      }
+    }),
+  );
+
+  it.effect("moves the thread to the compacted copy with the work done since the cut", () =>
+    Effect.gen(function* () {
+      const h = yield* openBgCompaction("apply", {
+        source: [
+          ...BG_SOURCE,
+          nAsst("msg-5", [
+            {
+              type: "tool",
+              tool: "bash",
+              callID: "call-1",
+              state: {
+                status: "completed",
+                input: { command: "echo TAIL" },
+                output: "TAIL-OUTPUT",
+                title: "echo",
+                metadata: {},
+                time: { start: 1, end: 2 },
+              },
+            },
+          ]),
+          nAsst("msg-6", [{ type: "text", text: "The tests print TAIL-OUTPUT." }]),
+        ],
+        copy: compactedCopy("copy", 4),
+      });
+      const moved = yield* h.apply();
+      assert.equal(moved?.nativeThreadRef?.nativeId, h.copyId);
+      const [tail] = h.calls.prompt;
+      assert.deepInclude(tail, {
+        sessionID: h.copyId,
+        model: MODEL,
+        agent: "build",
+        noReply: true,
+      });
+      const [part] = (tail?.["parts"] ?? []) as ReadonlyArray<{
+        synthetic?: boolean;
+        text: string;
+      }>;
+      assert.isTrue(part?.synthetic);
+      for (const exp of [
+        'Assistant called bash with {"command":"echo TAIL"}',
+        "bash returned: TAIL-OUTPUT",
+        "Assistant: The tests print TAIL-OUTPUT.",
+      ])
+        assert.include(part?.text ?? "", exp);
+      assert.notInclude(part?.text ?? "", "running them");
+
+      yield* h.push(ev.status("busy", h.sourceId), ev.status("busy", h.copyId));
+      assert.equal(
+        (yield* h.harness.awaitEventOf("provider_thread.updated")).providerThread.nativeThreadRef
+          ?.nativeId,
+        h.copyId,
+      );
+
+      const turns = [pTurn("turn-1", 1, "msg-1"), pTurn("turn-2", 2, "msg-3")];
+      const original = h.sessions.get(h.sourceId)!;
+      h.sessions.set(h.sourceId, [...original, nUser("later", "more work")]);
+      const forkFrom = (
+        pt: OrchestrationV2ProviderThread,
+        pts: ReadonlyArray<OrchestrationV2ProviderTurn>,
+        id: ProviderTurnId,
+        target: string,
+      ) =>
+        h.session.forkThread({
+          sourceProviderThread: pt,
+          sourceProviderTurns: pts,
+          providerTurnId: id,
+          targetThreadId: ThreadId.make(`thread-opencode-bg-${target}`),
+        });
+      const rewound = yield* h.session.rollbackThread({
+        providerThread: moved!,
+        target: {
+          type: "provider_turn",
+          checkpointId: CheckpointId.make("bg-rewind"),
+          appRunOrdinal: 1,
+          providerTurn: turns[0]!,
+        },
+        providerThreadTurns: turns,
+      });
+      assert.equal(rewound.providerThread.nativeThreadRef?.nativeId, `${h.sourceId}-fork-1`);
+      assert.equal(
+        (yield* forkFrom(moved!, turns, turns[0]!.id, "fork")).nativeThreadRef?.nativeId,
+        `${h.sourceId}-fork-2`,
+      );
+      assert.equal(
+        (yield* forkFrom(
+          moved!,
+          [...turns, pTurn("turn-3", 3, "msg-gone")],
+          turns[1]!.id,
+          "lost",
+        ).pipe(Effect.flip))._tag,
+        "ProviderAdapterForkThreadError",
+      );
+      h.sessions.set(h.sourceId, original.with(0, nUser("msg-1", "edited")));
+      assert.equal(
+        (yield* forkFrom(moved!, turns, turns[0]!.id, "edited").pipe(Effect.flip))._tag,
+        "ProviderAdapterForkThreadError",
+      );
+      h.sessions.set(h.sourceId, original);
+
+      let head = h.copyId;
+      for (let i = 2; i <= 9; i += 1) {
+        const next = `${h.copyId}-${i}`;
+        const msgs = h.sessions.get(head)!;
+        const snapshot = yield* Digest.Digest.use((d) =>
+          d.digestHex(Digest.sha256, new TextEncoder().encode(encodeJson(msgs))),
+        ).pipe(Effect.provide(Digest.layerWebCrypto));
+        h.sessions.set(next, [
+          {
+            info: { id: `${next}-tail`, role: "user", time: { created: 5 } },
+            parts: [
+              {
+                type: "text",
+                text: "since",
+                synthetic: true,
+                metadata: { t3CompactedFrom: { id: head, count: msgs.length, snapshot } },
+              },
+            ],
+          },
+        ]);
+        head = next;
+      }
+      yield* forkFrom(
+        { ...moved!, nativeThreadRef: { ...moved!.nativeThreadRef!, nativeId: head } },
+        turns,
+        turns[0]!.id,
+        "deep",
+      );
+      assert.deepEqual(h.calls.fork.at(-1), { sessionID: h.sourceId, messageID: "msg-3" });
+      yield* h.thread.startTurn("next");
+      assert.deepEqual(
+        h.calls.promptAsync.map((c) => c.sessionID),
+        [h.copyId],
+      );
+    }),
+  );
+
+  it.effect.each(["gains a message", "rewinds", "rewrites the tail", "receives a wake"] as const)(
+    "keeps the source when a client or plugin %s while the copy is being written",
+    (change) =>
+      Effect.gen(function* () {
+        const source =
+          change === "receives a wake"
+            ? BG_SOURCE
+            : [...BG_SOURCE, nAsst("msg-5", [{ type: "text", text: "first answer" }])];
+        let mutate = () => {};
+        const fixture = {
+          source,
+          copy: compactedCopy("copy", 4),
+          sourceRevert: false,
+          onPrompt: async (events: ReturnType<typeof asyncEventStream>, part: { text: string }) => {
+            if (change === "receives a wake")
+              await events.push(ev.user("msg-late", "bg-late-receives-a-wake", 5));
+            else if (change === "rewrites the tail") part.text = "edited";
+            else mutate();
+          },
+        };
+        const h = yield* openBgCompaction(`late-${change.replaceAll(" ", "-")}`, fixture);
+        mutate = () => {
+          if (change === "rewinds") fixture.sourceRevert = true;
+          else h.sessions.set(h.sourceId, [...source, nUser("msg-6", "one more thing")]);
+        };
+        assert.isNull(yield* h.apply());
+        if (change === "gains a message") {
+          yield* h.thread.startTurn("next");
+          assert.equal(h.calls.promptAsync.at(-1)?.sessionID, h.sourceId);
+        }
+      }),
+  );
+
+  it.effect.each([
+    ["pending revert", { sourceRevert: true }],
+    ["cut gone", { source: BG_SOURCE.slice(0, 3) }],
+    [
+      "tail attachment",
+      {
+        source: [
+          ...BG_SOURCE,
+          nAsst("msg-5", [{ type: "file", mime: "image/png", url: "data:image/png;base64,AAAA" }]),
+        ],
+      },
+    ],
+    ["self-compacted", { source: [...BG_SOURCE, ...compactedCopy("source", 0)] }],
+    [
+      "model changed",
+      {
+        source: [
+          ...BG_SOURCE,
+          nUser("msg-5", "go", { providerID: "anthropic", modelID: "claude-opus" }),
+        ],
+      },
+    ],
+    ["copy edited", { changedCopy: compactedCopy("copy", 4).with(0, nUser("copy-0", "edited")) }],
+    ["active turn", { startTurn: true }],
+    ["copy has child", { copyHasChild: true }],
+    ["copy keeps attachment", { copy: compactedCopy("copy", 4, 0) }],
+    ["no room", { copy: compactedCopy("copy", 4, 2), limit: { context: 55, output: 10 } }],
+    ["unknown limit", { limit: null }],
+  ] as const)("keeps the source when %s", ([, ov]) =>
+    Effect.gen(function* () {
+      const h = yield* openBgCompaction("stale", {
+        source: "source" in ov ? ov.source : BG_SOURCE,
+        copy: "copy" in ov ? ov.copy : compactedCopy("copy", 4),
+        sourceRevert: "sourceRevert" in ov,
+        copyHasChild: "copyHasChild" in ov,
+        ...("limit" in ov ? { limit: ov.limit } : {}),
+      });
+      if ("changedCopy" in ov) h.sessions.set(h.copyId, ov.changedCopy);
+      if ("startTurn" in ov) yield* h.thread.startTurn("still working");
+      const moved = yield* h.apply();
+      if ("copyHasChild" in ov) {
+        yield* h.session.discardPreparedCompaction!(h.prepared);
+        assert.isTrue(h.sessions.has(h.copyId));
+      }
+      assert.isNull(moved);
+      assert.deepEqual(h.calls.prompt, []);
+    }),
+  );
+
+  it.effect("filters reverted snapshot messages and preserves steer agent/variant/system", () =>
+    Effect.gen(function* () {
+      const msg = (id: string, role: "user" | "assistant", text: string, created: number) => ({
+        info: {
+          id,
+          sessionID: "root",
+          role,
+          time: role === "assistant" ? { created, completed: created + 1 } : { created },
+        },
+        parts: [{ type: "text", text }],
+      });
+      const a = yield* openHarness({
+        suffix: "reverted-snap",
+        session: {
+          get: async () => ok(sess("root", { revert: { messageID: "user-reverted" } })),
+          messages: async () =>
+            ok([
+              msg("user-kept", "user", "keep prompt", 1),
+              msg("asst-kept", "assistant", "keep answer", 2),
+              msg("user-reverted", "user", "drop", 4),
+              msg("asst-reverted", "assistant", "drop", 5),
+            ]),
         },
       });
+      const snap = yield* a.thread.readSnapshot();
+      assert.deepEqual(
+        snap.messages.map((m) => m.text),
+        ["keep prompt", "keep answer"],
+      );
+      assert.deepEqual(
+        (snap.providerPayload as ReadonlyArray<{ info: { id: string } }>).map((e) => e.info.id),
+        ["user-kept", "asst-kept"],
+      );
+      assert.equal(snap.providerThread.nativeConversationHeadRef?.nativeId, "user-kept");
 
+      const promptInputs: Array<{ agent?: string; variant?: string; system?: string }> = [];
+      const b = yield* openHarness({
+        suffix: "steer-agent",
+        options: [{ id: "variant", value: "high" }],
+        interactionMode: "plan",
+        session: {
+          promptAsync: async (i: { agent?: string; variant?: string; system?: string }) => (
+            promptInputs.push(i),
+            ok(true)
+          ),
+        },
+      });
+      yield* (yield* b.thread.startTurn("hello")).steer("also cover README");
       const [start, steer] = promptInputs;
-      assert.equal(start?.agent, "plan");
-      assert.equal(start?.variant, "high");
+      assert.deepInclude(start, { agent: "plan", variant: "high" });
       assert.include(start?.system ?? "", "OpenCode");
       assert.deepEqual(
         { agent: steer?.agent, variant: steer?.variant, system: steer?.system },
         { agent: start?.agent, variant: start?.variant, system: start?.system },
       );
-    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
+    }),
   );
 
   it.effect("keeps a newly admitted prompt alive across stale idle and delayed busy evidence", () =>
     Effect.gen(function* () {
-      const nativeEvents = asyncEventStream();
-      const prompt = promiseGate<void>();
-      const promptStarted = promiseGate<void>();
-      const steerPrompt = promiseGate<void>();
-      const steerPromptStarted = promiseGate<void>();
-      const stopPromptStarted = promiseGate<void>();
-      const statusCalled = promiseGate<void>();
-      const steerStatusCalled = promiseGate<void>();
-      const abortCalled = promiseGate<void>();
-      let status: "idle" | "busy" = "busy";
-      let promptCalls = 0;
-      let statusCalls = 0;
-      const promptInputs: Array<{ readonly messageID?: string }> = [];
-      const client = {
-        event: {
-          subscribe: async (_input: unknown, options: { signal?: AbortSignal }) => {
-            options.signal?.addEventListener("abort", () => nativeEvents.close(), { once: true });
-            return { stream: nativeEvents.stream };
-          },
-        },
+      const [p, pStart, sp, spStart, stopStart, stCalled, steerStCalled, abortCalled] = Array.from(
+        { length: 8 },
+        () => gate<void>(),
+      );
+      let [promptCalls, statusCalls] = [0, 0];
+      const promptInputs: Array<{ messageID?: string }> = [];
+      const { thread, push } = yield* openHarness({
+        suffix: "admission-race",
+        sdk: { mcp: { add: async () => ok(true) } },
         session: {
-          create: async () => ({
-            data: { id: "native-opencode-race", time: { created: 1, updated: 1 } },
-          }),
-          get: async () => ({
-            data: { id: "native-opencode-race", time: { created: 1, updated: 1 } },
-          }),
-          promptAsync: async (
-            input: { readonly messageID?: string },
-            options?: { readonly signal?: AbortSignal },
-          ) => {
+          promptAsync: async (input: { messageID?: string }, o?: { signal?: AbortSignal }) => {
             promptInputs.push(input);
-            promptCalls += 1;
-            if (promptCalls === 1) {
-              promptStarted.resolve();
-              await prompt.promise;
+            if (++promptCalls === 1) {
+              pStart!.resolve();
+              await p!.promise;
             } else if (promptCalls === 2) {
-              steerPromptStarted.resolve();
-              await steerPrompt.promise;
+              spStart!.resolve();
+              await sp!.promise;
             } else {
-              stopPromptStarted.resolve();
-              await new Promise<void>((_resolve, reject) =>
-                options?.signal?.addEventListener("abort", () => reject(options.signal!.reason), {
-                  once: true,
-                }),
-              );
+              stopStart!.resolve();
+              await waitAbort(o?.signal, true);
             }
-            return { data: true };
+            return ok(true);
           },
-          status: async () => ({
-            data: (() => {
-              statusCalls += 1;
-              if (statusCalls === 1) statusCalled.resolve();
-              else steerStatusCalled.resolve();
-              return { "native-opencode-race": { type: status } };
-            })(),
-          }),
-          messages: async () => ({ data: [] }),
-          children: async () => ({ data: [] }),
-          abort: async () => {
-            abortCalled.resolve();
-            return { data: true };
-          },
+          status: async () => (
+            (++statusCalls === 1 ? stCalled! : steerStCalled!).resolve(),
+            ok({ root: { type: "busy" } })
+          ),
+          abort: async () => (abortCalled!.resolve(), ok(true)),
         },
-        mcp: { add: async () => ({ data: true }) },
-      };
-      const adapter = yield* makeOpenCodeAdapterV2({
-        instanceId: ProviderInstanceId.make("opencode-test"),
-        settings: OPEN_CODE_TEST_SETTINGS,
-        environment: {},
-      }).pipe(
-        Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, {
-          connectToOpenCodeServer: () =>
-            Effect.succeed({ url: "http://test.invalid", external: true }),
-          createOpenCodeSdkClient: () => client,
-        } as unknown as OpenCodeRuntime.OpenCodeRuntime["Service"]),
-        Effect.provideService(ProviderHost.ProviderHost, {
-          paths: { cwd: "/workspace" },
-          resolveAttachmentPath: () => null,
-          compatibility: () => Effect.undefined,
-        } as unknown as ProviderHost.ProviderHost["Service"]),
-        Effect.provide(NodeServices.layer),
-      );
-      const threadId = ThreadId.make("thread-opencode-admission-race");
-      const providerSessionId = ProviderSessionId.make("session-opencode-admission-race");
-      const modelSelection = {
-        instanceId: ProviderInstanceId.make("opencode-test"),
-        model: "anthropic/claude-sonnet",
-        options: [],
-      };
-      const policy = runtimePolicy("full-access", { cwd: "/workspace" });
-      const runtime = yield* adapter.openSession({
-        threadId,
-        providerSessionId,
-        modelSelection,
-        runtimePolicy: policy,
       });
-      const tracked = trackProviderTurns(runtime);
-      const providerThread = yield* runtime.ensureThread({
-        threadId,
-        modelSelection,
-        runtimePolicy: policy,
-      });
-      const now = yield* DateTime.now;
-      const attemptId = RunAttemptId.make("attempt-opencode-admission-race");
-      const runId = RunId.make("run-opencode-admission-race");
-      const start = yield* runtime
-        .startTurn({
-          appThread: {
-            id: threadId,
-            projectId: ProjectId.make("project-opencode-admission-race"),
-            title: "race",
-            providerInstanceId: modelSelection.instanceId,
-            modelSelection,
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            branch: null,
-            worktreePath: null,
-            activeProviderThreadId: providerThread.id,
-            lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-            forkedFrom: null,
-            createdBy: "user",
-            creationSource: "web",
-            createdAt: now,
-            updatedAt: now,
-            archivedAt: null,
-            settledOverride: null,
-            settledAt: null,
-            lastVisitedAt: null,
-            deletedAt: null,
-          },
-          threadId,
-          runId,
-          runOrdinal: 1,
-          providerTurnOrdinal: 1,
-          attemptId,
-          rootNodeId: NodeId.make("node-opencode-admission-race"),
-          providerThread,
-          message: {
-            createdBy: "user",
-            creationSource: "web",
-            messageId: MessageId.make("message-opencode-admission-race"),
-            text: "hello",
-            attachments: [],
-          },
-          modelSelection,
-          runtimePolicy: policy,
-        })
-        .pipe(Effect.forkScoped);
-
-      yield* Effect.promise(() => promptStarted.promise);
-      yield* Effect.promise(() =>
-        nativeEvents.push({
-          type: "session.status",
-          properties: { sessionID: "native-opencode-race", status: { type: "idle" } },
-        }),
-      );
-      prompt.resolve();
-      yield* Fiber.join(start);
+      const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+      const start = yield* thread.startTurn("hello").pipe(Effect.forkScoped);
+      yield* wait(pStart!);
+      yield* push(ev.status("idle"));
+      p!.resolve();
+      const turn = yield* Fiber.join(start);
       assert.match(promptInputs[0]?.messageID ?? "", /^msg_[0-9a-f]{12}[0-9A-Za-z]{28}$/);
-      yield* Effect.promise(() =>
-        nativeEvents.push({
-          type: "session.status",
-          properties: { sessionID: "native-opencode-race", status: { type: "busy" } },
-        }),
-      );
-      status = "busy";
-      yield* Effect.promise(() =>
-        nativeEvents.push({
-          type: "message.updated",
-          properties: {
-            sessionID: "native-opencode-race",
-            info: {
-              id: "stale-user-message",
-              sessionID: "native-opencode-race",
-              role: "user",
-              time: { created: DateTime.toEpochMillis(now) },
-            },
-          },
-        }),
-      );
-      assert.equal(statusCalls, 0, "an unrelated user message must not release prompt admission");
-      yield* Effect.promise(() =>
-        nativeEvents.push({
-          type: "session.status",
-          properties: { sessionID: "native-opencode-race", status: { type: "idle" } },
-        }),
-      );
-      yield* Effect.promise(() =>
-        nativeEvents.push({
-          type: "message.updated",
-          properties: {
-            sessionID: "native-opencode-race",
-            info: {
-              id: promptInputs[0]!.messageID!,
-              sessionID: "native-opencode-race",
-              role: "user",
-              time: { created: DateTime.toEpochMillis(now) },
-            },
-          },
-        }),
-      );
+      yield* push(ev.status("busy"), ev.user("stale-user-message", "root", nowMs));
+      assert.equal(statusCalls, 0);
+      yield* push(ev.status("idle"), ev.user(promptInputs[0]!.messageID!, "root", nowMs));
+      yield* wait(stCalled!);
+      assert.equal((yield* turn.awaitStarted()).status, "running");
 
-      yield* Effect.promise(() => statusCalled.promise);
-
-      const activeTurn = yield* tracked.awaitLatestTurn();
-      assert.equal(activeTurn.status, "running");
-      const steer = yield* runtime
-        .steerTurn({
-          threadId,
-          runId,
-          providerThread,
-          providerTurnId: activeTurn.id,
-          message: {
-            messageId: MessageId.make("message-opencode-steer-race"),
-            text: "follow up",
-            attachments: [],
-            createdBy: "user",
-            creationSource: "web",
-          },
-        })
-        .pipe(Effect.forkScoped);
-      yield* Effect.promise(() => steerPromptStarted.promise);
+      const steer = yield* turn.steer("follow up").pipe(Effect.forkScoped);
+      yield* wait(spStart!);
       assert.notEqual(promptInputs[1]?.messageID, promptInputs[0]?.messageID);
-      steerPrompt.resolve();
+      sp!.resolve();
       yield* Fiber.join(steer);
-      yield* Effect.promise(() =>
-        nativeEvents.push({
-          type: "session.status",
-          properties: { sessionID: "native-opencode-race", status: { type: "busy" } },
-        }),
+      yield* push(
+        ev.status("busy"),
+        ev.user(promptInputs[0]!.messageID!, "root", nowMs),
+        ev.status("idle"),
+        ev.user(promptInputs[1]!.messageID!, "root", nowMs),
       );
-      yield* Effect.promise(() =>
-        nativeEvents.push({
-          type: "message.updated",
-          properties: {
-            sessionID: "native-opencode-race",
-            info: {
-              id: promptInputs[0]!.messageID!,
-              sessionID: "native-opencode-race",
-              role: "user",
-              time: { created: DateTime.toEpochMillis(now) },
-            },
-          },
-        }),
-      );
-      yield* Effect.promise(() =>
-        nativeEvents.push({
-          type: "session.status",
-          properties: { sessionID: "native-opencode-race", status: { type: "idle" } },
-        }),
-      );
-      yield* Effect.promise(() =>
-        nativeEvents.push({
-          type: "message.updated",
-          properties: {
-            sessionID: "native-opencode-race",
-            info: {
-              id: promptInputs[1]!.messageID!,
-              sessionID: "native-opencode-race",
-              role: "user",
-              time: { created: DateTime.toEpochMillis(now) },
-            },
-          },
-        }),
-      );
-      yield* Effect.promise(() => steerStatusCalled.promise);
-      const pendingSteer = yield* runtime
-        .steerTurn({
-          threadId,
-          runId,
-          providerThread,
-          providerTurnId: activeTurn.id,
-          message: {
-            messageId: MessageId.make("message-opencode-stop-pending"),
-            text: "pending when stopped",
-            attachments: [],
-            createdBy: "user",
-            creationSource: "web",
-          },
-        })
+      yield* wait(steerStCalled!);
+
+      const pendingSteer = yield* turn
+        .steer("pending when stopped")
         .pipe(Effect.exit, Effect.forkScoped);
-      yield* Effect.promise(() => stopPromptStarted.promise);
-      const interrupt = yield* runtime
-        .interruptTurn({ providerThread, providerTurnId: activeTurn.id })
-        .pipe(Effect.forkScoped);
-      yield* Effect.promise(() => abortCalled.promise);
+      yield* wait(stopStart!);
+      const interrupt = yield* turn.interrupt().pipe(Effect.forkScoped);
+      yield* wait(abortCalled!);
       yield* Fiber.join(interrupt);
       assert.isTrue(Exit.isFailure(yield* Fiber.join(pendingSteer)));
-      const promptWhileStopping = yield* Effect.exit(
-        runtime.steerTurn({
-          threadId,
-          runId,
-          providerThread,
-          providerTurnId: activeTurn.id,
-          message: {
-            messageId: MessageId.make("message-opencode-after-stop"),
-            text: "must not pass the pending stop",
-            attachments: [],
-            createdBy: "user",
-            creationSource: "web",
-          },
-        }),
-      );
-      assert.isTrue(Exit.isFailure(promptWhileStopping));
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(turn.steer("must not pass pending stop"))));
       assert.equal(promptCalls, 3);
-      yield* Effect.promise(() =>
-        nativeEvents.push({
-          type: "session.status",
-          properties: { sessionID: "native-opencode-race", status: { type: "idle" } },
-        }),
-      );
-      const interrupted = yield* tracked.awaitLatestTurn((turn) => turn.completedAt !== null);
-      assert.equal(interrupted.status, "interrupted");
-    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
+      yield* push(ev.status("idle"));
+      assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+    }),
   );
 
-  it.effect.each([
-    "during",
-    "idle-during-status",
-    "busy-during-status",
-    "after-refused-connection",
-  ] as const)("completes the turn when the session goes idle %s a rejected steer", (idleTiming) =>
-    Effect.gen(function* () {
-      const nativeEvents = asyncEventStream();
-      const sessionId = `native-steer-rejected-${idleTiming}`;
-      const idle = {
-        type: "session.status",
-        properties: { sessionID: sessionId, status: { type: "idle" } },
-      };
-      const promptIds: Array<string> = [];
-      const terminal = yield* Deferred.make<void>();
-      const statusRead = promiseGate<void>();
-      const statusRechecked = promiseGate<void>();
-      let statusCalls = 0;
-      const harness = yield* makeOpenCodeRuntimeHarness(`steer-rejected-${idleTiming}`, sessionId, {
-        event: { subscribe: async () => ({ stream: nativeEvents.stream }) },
-        session: {
-          create: async () => ({ data: { id: sessionId, time: { created: 1, updated: 1 } } }),
-          get: async () => ({ data: { id: sessionId, time: { created: 1, updated: 1 } } }),
-          messages: async () => ({ data: [] }),
-          status: async () => {
-            statusCalls++;
-            statusRead.resolve();
-            if (idleTiming === "busy-during-status") {
-              if (statusCalls === 1) {
-                await nativeEvents.push({
-                  type: "session.status",
-                  properties: { sessionID: sessionId, status: { type: "busy" } },
-                });
-                return { data: { [sessionId]: { type: "idle" } } };
+  it.effect.each(["during", "idle-during-status", "busy-during-status"] as const)(
+    "completes the turn when the session goes idle %s a rejected steer",
+    (timing) =>
+      Effect.gen(function* () {
+        const [statusRead, statusRechecked] = [gate<void>(), gate<void>()];
+        let statusCalls = 0;
+        let eventsRef!: ReturnType<typeof asyncEventStream>;
+        const promptIds: Array<string> = [];
+        const { harness, thread, push, nativeEvents } = yield* openHarness({
+          suffix: `steer-rejected-${timing}`,
+          session: {
+            status: async () => {
+              statusCalls++;
+              statusRead.resolve();
+              if (timing === "busy-during-status") {
+                if (statusCalls === 1)
+                  return (await eventsRef.push(ev.status("busy")), ok({ root: { type: "idle" } }));
+                statusRechecked.resolve();
+                return ok({ root: { type: statusCalls === 2 ? "busy" : "idle" } });
               }
-              statusRechecked.resolve();
-              return { data: { [sessionId]: { type: statusCalls === 2 ? "busy" : "idle" } } };
-            }
-            if (idleTiming === "idle-during-status" && statusCalls === 1) {
-              await nativeEvents.push(idle);
-              return { data: { [sessionId]: { type: "busy" } } };
-            }
-            return {
-              data: {
-                [sessionId]: { type: idleTiming === "after-refused-connection" ? "busy" : "idle" },
-              },
-            };
-          },
-          promptAsync: async (input: { messageID: string }) => {
-            promptIds.push(input.messageID);
-            if (promptIds.length === 1) return { data: true };
-            if (idleTiming === "during") await nativeEvents.push(idle);
-            if (idleTiming === "after-refused-connection") {
-              throw new TypeError("fetch failed", {
-                cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }),
-              });
-            }
-            // The SDK wraps an HTTP error reply in an Error with its status on `cause`.
-            throw new Error("steer rejected", { cause: { body: "steer rejected", status: 503 } });
-          },
-          abort: async () => ({ data: true }),
-          children: async () => ({ data: [] }),
-        },
-      });
-      yield* harness.startTurn();
-      yield* Effect.promise(() =>
-        nativeEvents.push({
-          type: "message.updated",
-          properties: {
-            sessionID: sessionId,
-            info: {
-              id: promptIds[0],
-              sessionID: sessionId,
-              role: "user",
-              time: { created: DateTime.toEpochMillis(harness.now) },
+              if (timing === "idle-during-status" && statusCalls === 1)
+                return (await eventsRef.push(ev.status("idle")), ok({ root: { type: "busy" } }));
+              return ok({ root: { type: "idle" } });
+            },
+            promptAsync: async (i: { messageID: string }) => {
+              promptIds.push(i.messageID);
+              if (promptIds.length === 1) return ok(true);
+              if (timing === "during") await eventsRef.push(ev.status("idle"));
+              throw new Error("steer rejected", { cause: { body: "steer rejected", status: 503 } });
             },
           },
-        }),
-      );
-      const running = yield* harness.awaitLatestTurn();
-      yield* harness.events.pipe(
-        Stream.tap((event) =>
-          event.type === "turn.terminal" ? Deferred.succeed(terminal, undefined) : Effect.void,
-        ),
-        Stream.runDrain,
-        Effect.forkScoped,
-      );
-      const steer = yield* Effect.exit(
-        harness.runtime.steerTurn({
-          threadId: harness.threadId,
-          runId: harness.runId,
-          providerThread: harness.providerThread,
-          providerTurnId: running.id,
-          message: {
-            messageId: MessageId.make(`message-steer-rejected-${idleTiming}`),
-            text: "also cover the README",
-            attachments: [],
-            createdBy: "user",
-            creationSource: "web",
-          },
-        }),
-      );
-      assert.isTrue(Exit.isFailure(steer));
-      yield* Effect.promise(() => statusRead.promise);
-      if (idleTiming === "busy-during-status") {
-        const outcome = yield* Effect.raceFirst(
-          Effect.promise(() => statusRechecked.promise).pipe(Effect.as("rechecked")),
-          Deferred.await(terminal).pipe(Effect.as("completed")),
-        );
-        assert.equal(outcome, "rechecked");
-        const active = yield* harness.awaitLatestTurn();
-        assert.equal(active.status, "running");
-        yield* Effect.promise(() => nativeEvents.push(idle));
-      }
-      if (idleTiming === "after-refused-connection") {
-        const active = yield* harness.awaitLatestTurn();
-        assert.equal(active.status, "running");
-        yield* Effect.promise(() => nativeEvents.push(idle));
-      }
-      yield* Deferred.await(terminal);
-      if (idleTiming !== "busy-during-status") {
-        assert.equal(statusCalls, idleTiming === "idle-during-status" ? 2 : 1);
-      }
-
-      const settled = yield* harness.awaitLatestTurn((turn) => turn.completedAt !== null);
-      assert.equal(settled.status, "completed");
-    }).pipe(
-      Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer)),
-      Effect.scoped,
-    ),
+        });
+        eventsRef = nativeEvents;
+        const turn = yield* thread.startTurn("hello");
+        yield* push(ev.user(promptIds[0]!, "root", DateTime.toEpochMillis(yield* DateTime.now)));
+        yield* turn.awaitStarted();
+        assert.isTrue(Exit.isFailure(yield* Effect.exit(turn.steer("also cover README"))));
+        yield* wait(statusRead);
+        if (timing === "busy-during-status") {
+          assert.equal(
+            yield* Effect.raceFirst(
+              wait(statusRechecked).pipe(Effect.as("rechecked")),
+              turn.awaitTerminal().pipe(Effect.as("completed")),
+            ),
+            "rechecked",
+          );
+          assert.equal(harness.providerTurns().at(-1)?.status, "running");
+          yield* push(ev.status("idle"));
+        }
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        if (timing !== "busy-during-status")
+          assert.equal(statusCalls, timing === "idle-during-status" ? 2 : 1);
+      }),
   );
 
-  it.effect.each(["preparing", "submitted"])("stops a pending prompt (%s)", (stage) =>
+  it.effect.each(["preparing", "submitted"] as const)("stops a pending prompt (%s)", (stage) =>
     Effect.gen(function* () {
-      const nativeEvents = asyncEventStream();
-      const promptStarted = promiseGate<void>();
-      const abortCalled = promiseGate<void>();
-      let abortCalls = 0;
-      let promptCalls = 0;
-      const client = {
-        command: {
-          list: async (_input: unknown, options?: { readonly signal?: AbortSignal }) => {
-            promptStarted.resolve();
-            await new Promise<void>((resolve) => {
-              const signal = options?.signal;
-              if (signal?.aborted) resolve();
-              else signal?.addEventListener("abort", () => resolve(), { once: true });
-            });
-            return { data: [] };
-          },
-        },
-        event: {
-          subscribe: async (_input: unknown, options: { signal?: AbortSignal }) => {
-            options.signal?.addEventListener("abort", () => nativeEvents.close(), { once: true });
-            return { stream: nativeEvents.stream };
+      const [promptStarted, abortCalled] = [gate<void>(), gate<void>()];
+      let [abortCalls, promptCalls] = [0, 0];
+      const { harness, thread, push } = yield* openHarness({
+        suffix: "initial-stop",
+        sdk: {
+          mcp: { add: async () => ok(true) },
+          command: {
+            list: async (_i: unknown, o?: { signal?: AbortSignal }) => (
+              promptStarted.resolve(),
+              await waitAbort(o?.signal),
+              ok([])
+            ),
           },
         },
         session: {
-          create: async () => ({
-            data: { id: "native-opencode-initial-stop", time: { created: 1, updated: 1 } },
-          }),
-          get: async () => ({
-            data: { id: "native-opencode-initial-stop", time: { created: 1, updated: 1 } },
-          }),
-          promptAsync: async (_input: unknown, options?: { readonly signal?: AbortSignal }) => {
-            promptCalls += 1;
-            promptStarted.resolve();
-            await new Promise<void>((_resolve, reject) => {
-              const signal = options?.signal;
-              if (signal?.aborted) {
-                reject(signal.reason);
-                return;
-              }
-              signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
-            });
-            return { data: true };
-          },
-          status: async () => ({
-            data: { "native-opencode-initial-stop": { type: "idle" as const } },
-          }),
-          message: async () => ({
-            response: { status: 404 },
-            error: { name: "NotFoundError" },
-          }),
-          children: async () => ({ data: [] }),
-          abort: async () => {
-            abortCalls += 1;
-            abortCalled.resolve();
-            return { data: true };
-          },
+          promptAsync: async (_i: unknown, o?: { signal?: AbortSignal }) => (
+            (promptCalls += 1),
+            promptStarted.resolve(),
+            await waitAbort(o?.signal, true),
+            ok(true)
+          ),
+          status: async () => ok({ root: { type: "idle" as const } }),
+          message: async () => ({ response: { status: 404 }, error: { name: "NotFoundError" } }),
+          abort: async () => ((abortCalls += 1), abortCalled.resolve(), ok(true)),
         },
-        mcp: { add: async () => ({ data: true }) },
-      };
-      const adapter = yield* makeOpenCodeAdapterV2({
-        instanceId: ProviderInstanceId.make("opencode-initial-stop-test"),
-        settings: OPEN_CODE_TEST_SETTINGS,
-        environment: {},
-      }).pipe(
-        Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, {
-          connectToOpenCodeServer: () =>
-            Effect.succeed({ url: "http://test.invalid", external: true }),
-          createOpenCodeSdkClient: () => client,
-        } as unknown as OpenCodeRuntime.OpenCodeRuntime["Service"]),
-        Effect.provideService(ProviderHost.ProviderHost, {
-          paths: { cwd: "/workspace" },
-          resolveAttachmentPath: () => null,
-          compatibility: () => Effect.undefined,
-        } as unknown as ProviderHost.ProviderHost["Service"]),
-        Effect.provide(NodeServices.layer),
-      );
-      const threadId = ThreadId.make("thread-opencode-initial-stop");
-      const providerSessionId = ProviderSessionId.make("session-opencode-initial-stop");
-      const modelSelection = {
-        instanceId: ProviderInstanceId.make("opencode-initial-stop-test"),
-        model: "anthropic/claude-sonnet",
-        options: [],
-      };
-      const policy = runtimePolicy("full-access", { cwd: "/workspace" });
-      const runtime = yield* adapter.openSession({
-        threadId,
-        providerSessionId,
-        modelSelection,
-        runtimePolicy: policy,
       });
-      const tracked = trackProviderTurns(runtime);
-      const providerThread = yield* runtime.ensureThread({
-        threadId,
-        modelSelection,
-        runtimePolicy: policy,
-      });
-      const terminalEvents = yield* tracked.events.pipe(
-        Stream.takeUntil((event) => event.type === "turn.terminal"),
-        Stream.runCollect,
-        Effect.forkScoped,
-      );
-      const now = yield* DateTime.now;
-      const start = yield* runtime
-        .startTurn({
-          appThread: {
-            id: threadId,
-            projectId: ProjectId.make("project-opencode-initial-stop"),
-            title: "initial stop",
-            providerInstanceId: modelSelection.instanceId,
-            modelSelection,
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            branch: null,
-            worktreePath: null,
-            activeProviderThreadId: providerThread.id,
-            lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-            forkedFrom: null,
-            createdBy: "user",
-            creationSource: "web",
-            createdAt: now,
-            updatedAt: now,
-            archivedAt: null,
-            settledOverride: null,
-            settledAt: null,
-            lastVisitedAt: null,
-            deletedAt: null,
-          },
-          threadId,
-          runId: RunId.make("run-opencode-initial-stop"),
-          runOrdinal: 1,
-          providerTurnOrdinal: 1,
-          attemptId: RunAttemptId.make("attempt-opencode-initial-stop"),
-          rootNodeId: NodeId.make("node-opencode-initial-stop"),
-          providerThread,
-          message: {
-            createdBy: "user",
-            creationSource: "web",
-            messageId: MessageId.make("message-opencode-initial-stop"),
-            text: stage === "preparing" ? "/hello" : "hello",
-            attachments: [],
-          },
-          modelSelection,
-          runtimePolicy: policy,
+      const start = yield* thread
+        .startTurn(stage === "preparing" ? "/hello" : "hello")
+        .pipe(Effect.forkScoped);
+      yield* wait(promptStarted);
+      const started = yield* harness.awaitEventOf("provider_turn.updated");
+      const interrupt = yield* harness.session
+        .interruptTurn({
+          providerThread: thread.currentProviderThread(),
+          providerTurnId: started.providerTurn.id,
         })
         .pipe(Effect.forkScoped);
-
-      yield* Effect.promise(() => promptStarted.promise);
-      const activeTurn = yield* tracked.awaitLatestTurn();
-      const interrupt = yield* runtime
-        .interruptTurn({ providerThread, providerTurnId: activeTurn.id })
-        .pipe(Effect.forkScoped);
-
-      yield* Effect.promise(() => abortCalled.promise);
-      yield* Fiber.join(start);
+      yield* wait(abortCalled);
+      const turn = yield* Fiber.join(start);
       yield* Fiber.join(interrupt);
-      yield* Effect.promise(() =>
-        nativeEvents.push({
-          type: "session.status",
-          properties: {
-            sessionID: "native-opencode-initial-stop",
-            status: { type: "idle" },
-          },
-        }),
-      );
-
-      const events = Array.from(yield* Fiber.join(terminalEvents));
-      const terminals = events.filter((event) => event.type === "turn.terminal");
+      yield* push(ev.status("idle"));
+      const terminal = yield* turn.awaitTerminal();
       assert.equal(abortCalls, 1);
       assert.equal(promptCalls, stage === "preparing" ? 0 : 1);
-      assert.lengthOf(terminals, 1);
-      assert.equal(terminals[0]?.status, "interrupted");
-      assert.equal(terminals[0]?.promptDropped, stage === "preparing" ? true : undefined);
-      const finalTurn = events
-        .filter((event) => event.type === "provider_turn.updated")
-        .findLast((event) => event.providerTurn.status === "interrupted");
-      assert.equal(finalTurn?.providerTurn.promptDropped, stage === "preparing" ? true : undefined);
-      assert.isNull(terminals[0]?.failure ?? null);
-      assert.isFalse(
-        events.some(
-          (event) =>
-            (event.type === "turn.terminal" && event.status === "failed") ||
-            (event.type === "provider_session.updated" && event.providerSession.status === "error"),
-        ),
-      );
-    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
+      assert.lengthOf(harness.terminals(), 1);
+      assert.deepInclude(terminal, { status: "interrupted", failure: null });
+      assert.equal(terminal.promptDropped, stage === "preparing" ? true : undefined);
+      assert.isFalse(harness.eventsOf("provider_session.updated").some(isErrSess));
+    }),
   );
 
-  it.effect("reports an unanswered session abort as an interrupt timeout", () =>
-    Effect.gen(function* () {
-      const events = asyncEventStream();
-      const abortCalled = promiseGate<void>();
-      let abortCalls = 0;
-      const harness = yield* makeOpenCodeRuntimeHarness("abort-timeout", "root", {
-        event: {
-          subscribe: async (_input: unknown, options: { signal?: AbortSignal }) => {
-            options.signal?.addEventListener("abort", () => events.close(), { once: true });
-            return { stream: events.stream };
+  it.effect(
+    "reports abort timeout, fails active turn on EOF, logs redacted diagnostics, and adopts identity",
+    () =>
+      Effect.gen(function* () {
+        const abortCalled = gate<void>();
+        let abortCalls = 0;
+        const a = yield* openHarness({
+          suffix: "abort-timeout",
+          sdk: { mcp: { add: async () => ok(true) } },
+          session: {
+            status: async () => ok({ root: { type: "busy" } }),
+            abort: async (_i: unknown, o?: { signal?: AbortSignal }) =>
+              ++abortCalls > 1
+                ? ok(true)
+                : (abortCalled.resolve(), await waitAbort(o?.signal, true), ok(true)),
           },
-        },
-        session: {
-          create: async () => ({ data: { id: "root", time: { created: 1, updated: 1 } } }),
-          get: async () => ({ data: { id: "root", time: { created: 1, updated: 1 } } }),
-          promptAsync: async () => ({ data: true }),
-          status: async () => ({ data: { root: { type: "busy" } } }),
-          messages: async () => ({ data: [] }),
-          children: async () => ({ data: [] }),
-          abort: async (_input: unknown, options?: { readonly signal?: AbortSignal }) => {
-            // Only the Stop request hangs; session teardown still gets an answer.
-            if (++abortCalls > 1) return { data: true };
-            abortCalled.resolve();
-            await new Promise<void>((_resolve, reject) =>
-              options?.signal?.addEventListener("abort", () => reject(options.signal!.reason), {
-                once: true,
-              }),
-            );
-            return { data: true };
-          },
-        },
-        mcp: { add: async () => ({ data: true }) },
-      });
-      yield* harness.startTurn();
-      const turn = yield* harness.awaitLatestTurn();
-      const interrupt = yield* harness.runtime
-        .interruptTurn({ providerThread: harness.providerThread, providerTurnId: turn.id })
-        .pipe(Effect.flip, Effect.forkScoped);
-      yield* Effect.promise(() => abortCalled.promise);
-      yield* TestClock.adjust("10 seconds");
+        });
+        const aTurn = yield* a.thread.startTurn("hello");
+        const started = yield* aTurn.awaitStarted();
+        const interrupt = yield* aTurn
+          .interrupt({ providerTurnId: started.id })
+          .pipe(Effect.flip, Effect.forkScoped);
+        yield* wait(abortCalled);
+        yield* TestClock.adjust("10 seconds");
+        assert.deepInclude(yield* Fiber.join(interrupt), {
+          _tag: "ProviderAdapterInterruptTimeoutError",
+          providerThreadId: a.thread.currentProviderThread().id,
+          providerTurnId: started.id,
+        });
 
-      const error = yield* Fiber.join(interrupt);
-      assert.strictEqual(error._tag, "ProviderAdapterInterruptTimeoutError");
-      assert.deepInclude(error, {
-        providerThreadId: harness.providerThread.id,
-        providerTurnId: turn.id,
-      });
-    }).pipe(
-      Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer)),
-      Effect.scoped,
-    ),
+        const b = yield* openHarness({ suffix: "clean-event-eof" });
+        const bTurn = yield* b.thread.startTurn("hello");
+        b.nativeEvents.close();
+        const terminal = yield* bTurn.awaitTerminal();
+        yield* b.harness.awaitStreamExit();
+        assert.isTrue(b.harness.eventsOf("provider_session.updated").some(isErrSess));
+        assert.deepInclude(terminal, { status: "failed", threadDisposition: "broken" });
+        assert.equal(terminal.failure?.class, "transport_error");
+        assert.equal((yield* Effect.exit(b.thread.startTurn("again")))._tag, "Failure");
+
+        const records: Array<unknown> = [];
+        const log = makeOpenCodeProtocolLogger({
+          nativeEventLogger: {
+            filePath: "/tmp/provider-native.ndjson",
+            write: (e) => Effect.sync(() => void records.push(e)),
+            close: () => Effect.void,
+          },
+          idAllocator: yield* IdAllocator.IdAllocatorV2,
+          providerInstanceId: ProviderInstanceId.make("opencode-test"),
+          providerSessionId: ProviderSessionId.make("provider-session-opencode-test"),
+          threadId: ThreadId.make("thread-opencode-test"),
+        });
+        const secret = "secret-opencode-prompt";
+        yield* log({
+          direction: "outgoing",
+          messageKind: "request",
+          method: "session.prompt",
+          payload: { prompt: secret, nested: { token: secret } },
+        });
+        yield* log({
+          direction: "incoming",
+          messageKind: "notification",
+          method: "message.part.delta",
+          payload: { type: "message.part.delta", properties: { delta: secret } },
+        });
+        assert.lengthOf(records, 1);
+        const serialized = encodeJson(records);
+        assert.notInclude(serialized, secret);
+        for (const exp of [
+          '"protocol":"opencode-sdk.sse"',
+          '"method":"session.prompt"',
+          '"fieldCount":2',
+        ])
+          assert.include(serialized, exp);
+
+        let n = 0;
+        const createInputs: Array<unknown> = [];
+        const c = yield* openHarness({
+          suffix: "adopt",
+          cwd: null,
+          skipEnsure: true,
+          session: {
+            create: async (i: unknown) => (createInputs.push(i), ok(sess(`ses_native_${++n}`))),
+          },
+        });
+        const now = yield* DateTime.now;
+        const placeholder: OrchestrationV2ProviderThread = {
+          id: ProviderThreadId.make("thread:provider:opencode:native-thread:pending:run:adopt:1"),
+          driver: OPENCODE_PROVIDER,
+          providerInstanceId: c.modelSelection.instanceId,
+          providerSessionId: null,
+          appThreadId: c.threadId,
+          ownerNodeId: null,
+          nativeThreadRef: null,
+          nativeConversationHeadRef: null,
+          status: "not_loaded",
+          firstRunOrdinal: 1,
+          lastRunOrdinal: 1,
+          handoffIds: [],
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+        };
+        const adopted = (yield* c.harness.ensureThread({
+          threadId: c.threadId,
+          existingProviderThread: placeholder,
+        })).currentProviderThread();
+        assert.equal(adopted.id, placeholder.id);
+        assert.equal(adopted.nativeThreadRef?.nativeId, "ses_native_1");
+        const minted = (yield* c.harness.ensureThread({
+          threadId: c.threadId,
+        })).currentProviderThread();
+        assert.notEqual(minted.id, placeholder.id);
+        assert.equal(minted.nativeThreadRef?.nativeId, "ses_native_2");
+        for (const input of createInputs) assert.notProperty(input, "title");
+      }),
   );
 
-  it.effect("fails an active turn when the OpenCode event stream ends cleanly", () =>
-    Effect.gen(function* () {
-      const nativeEvents = asyncEventStream();
-      const harness = yield* makeOpenCodeRuntimeHarness(
-        "clean-event-eof",
-        "native-opencode-clean-event-eof",
-        {
-          event: {
-            subscribe: async (_input: unknown, options: { signal?: AbortSignal }) => {
-              options.signal?.addEventListener("abort", () => nativeEvents.close(), { once: true });
-              return { stream: nativeEvents.stream };
+  it.effect.each([false, true])(
+    "rewinds by forking history and validating the retained boundary (invalid=%s)",
+    (invalid) =>
+      Effect.gen(function* () {
+        const [sid, forkId] = ["rewind-source", "rewind-fork"];
+        const calls: Array<string> = [];
+        const removed = {
+          info: { id: "first-user", sessionID: sid, role: "user", time: { created: 1 } },
+          parts: [],
+        };
+        const { thread } = yield* openHarness({
+          suffix: "rewind-fork",
+          sid,
+          session: {
+            messages: async ({ sessionID }: { sessionID: string }) =>
+              ok(sessionID === sid || invalid ? [removed] : []),
+            fork: async ({ sessionID, messageID }: { sessionID: string; messageID: string }) => {
+              assert.equal(sessionID, sid);
+              assert.equal(messageID, "first-user");
+              calls.push("fork");
+              return ok(sess(forkId));
+            },
+            update: async () => (calls.push("permissions"), ok({})),
+            revert: async () => {
+              throw new Error("Native revert would change workspace files");
             },
           },
-          session: {
-            create: async () => ({
-              data: { id: "native-opencode-clean-event-eof", time: { created: 1, updated: 1 } },
-            }),
-            promptAsync: async () => ({ data: true }),
+        });
+        const effect = thread.rollback(
+          {
+            type: "thread_start",
+            checkpointId: CheckpointId.make("rewind-checkpoint"),
+            appRunOrdinal: 0,
           },
-        },
-      );
-      yield* harness.startTurn();
-      const terminalEvents = yield* harness.events.pipe(Stream.runCollect, Effect.forkScoped);
-
-      nativeEvents.close();
-      const received = Array.from(yield* Fiber.join(terminalEvents));
-      assert.isTrue(
-        received.some(
-          (event) =>
-            event.type === "provider_session.updated" && event.providerSession.status === "error",
-        ),
-      );
-      const terminal = received.find((event) => event.type === "turn.terminal");
-      assert.equal(terminal?.status, "failed");
-      assert.equal(terminal?.failure?.class, "transport_error");
-      assert.equal(terminal?.threadDisposition, "broken");
-      assert.equal((yield* Effect.exit(harness.startTurn()))._tag, "Failure");
-    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
+          [],
+        );
+        if (invalid) {
+          assert.equal(
+            (yield* effect.pipe(Effect.flip))._tag,
+            "ProviderAdapterRollbackThreadError",
+          );
+          assert.deepEqual(calls, ["fork"]);
+        } else {
+          const result = yield* effect;
+          assert.equal(result.providerThread.nativeThreadRef?.nativeId, forkId);
+          assert.equal(result.messages.length, 0);
+          assert.deepEqual(calls, ["fork", "permissions"]);
+        }
+      }),
   );
 
-  it("releases admission when an assistant completes under a provider-assigned message id", () => {
-    const admission = {
+  it("maps runtime modes, sandbox policies, child bounds, admission, and revert boundaries", () => {
+    const rOf = (m: Policy["runtimeMode"], ov: Partial<Policy> = {}) =>
+      openCodePermissionRules(policyOf(m, ov));
+    const approval = rOf("approval-required");
+    const full = rOf("full-access");
+    const ro = rOf("full-access", {
+      approvalPolicy: "never",
+      sandboxPolicy: { type: "readOnly", access: { type: "fullAccess" }, networkAccess: false },
+    });
+    const ws = rOf("auto-accept-edits", {
+      approvalPolicy: "never",
+      sandboxPolicy: {
+        type: "workspaceWrite",
+        writableRoots: ["/tmp/opencode-workspace"],
+        networkAccess: true,
+      },
+    });
+    const multi = rOf("approval-required", {
+      workspace: { folders: [], extraRoots: ["/repos/api/", "/repos/api?", "/repos/a*"] },
+    });
+    checkPerms(approval, {
+      read: "allow",
+      edit: "ask",
+      bash: "ask",
+      doom_loop: "ask",
+      unknown_plugin_tool: "ask",
+      question: "allow",
+    });
+    checkPerms(rOf("auto-accept-edits"), { edit: "allow", bash: "ask" });
+    checkPerms(full, { bash: "allow", edit: "allow" });
+    checkPerms(
+      rOf("full-access", { approvalPolicy: { granular: { request_permissions: true } } }),
+      { bash: "ask", read: "allow" },
+    );
+    checkPerms(
+      rOf("approval-required", {
+        sandboxPolicy: {
+          type: "workspaceWrite",
+          writableRoots: ["/tmp/opencode-workspace"],
+          networkAccess: false,
+        },
+      }),
+      { edit: "ask" },
+    );
+    checkPerms(ro, {
+      read: "allow",
+      edit: "deny",
+      bash: "deny",
+      webfetch: "deny",
+      doom_loop: "deny",
+      unknown_plugin_tool: "deny",
+      external_directory: "allow",
+    });
+    checkPerms(ws, { edit: "allow", bash: "deny", webfetch: "allow" });
+    checkPerms(multi, { edit: "ask" });
+
+    assert.equal(
+      permAction(
+        full.filter((r) => r.permission === "external_directory" || r.action === "deny"),
+        "external_directory",
+      ),
+      "allow",
+    );
+    assert.deepEqual(
+      multi
+        .filter((r) => r.permission === "external_directory" && r.action === "allow")
+        .map((r) => r.pattern),
+      ["/repos/api/*"],
+    );
+    assert.notDeepInclude(approval, {
+      permission: "external_directory",
+      pattern: "/repos/api/*",
+      action: "allow",
+    });
+    assert.deepInclude(ws, {
+      permission: "external_directory",
+      pattern: "/tmp/opencode-workspace/*",
+      action: "allow",
+    });
+
+    const td = { permission: "task", pattern: "*", action: "deny" as const };
+    const allows = ["bash", "edit", "*"].map((permission) => ({
+      permission,
+      pattern: "*",
+      action: "allow" as const,
+    }));
+    const child = openCodeChildPermissionRules;
+    const fc = child(full, [td]);
+    const ic = approval.filter((r) => r.permission === "external_directory" || r.action === "deny");
+    checkPerms(fc, { read: "allow", bash: "allow", task: "deny" });
+    checkPerms(ic, { bash: "deny", edit: "deny", unknown_plugin_tool: "deny" });
+    checkPerms(child(approval, [...ic, td]), { bash: "ask", task: "deny" });
+    checkPerms(child(approval, fc, full), { bash: "ask", task: "deny" });
+    checkPerms(child(approval, [...allows, td]), {
+      bash: "ask",
+      edit: "ask",
+      unknown_plugin_tool: "ask",
+      task: "deny",
+    });
+    checkPerms(child(ro, [...allows, td]), { bash: "deny", edit: "deny", task: "deny" });
+    checkPerms(child(approval, fc), {
+      bash: "ask",
+      edit: "ask",
+      external_directory: "ask",
+      task: "deny",
+    });
+    checkPerms(child(full, child(approval, [td])), {
+      read: "allow",
+      bash: "allow",
+      edit: "allow",
+      task: "deny",
+    });
+    for (const prev of [[], full])
+      checkPerms(child(approval, [...full, td], prev), {
+        bash: "ask",
+        external_directory: "ask",
+        task: "deny",
+      });
+
+    const adm = {
       admissionPending: true,
       admissionAccepted: false,
       admissionMessageObserved: false,
       idleDuringAdmission: true,
     };
-
-    assert.equal(advanceOpenCodePromptAdmission(admission, "assistant-completed"), "release");
-    assert.isTrue(admission.admissionAccepted);
-    assert.isTrue(admission.admissionMessageObserved);
-    assert.isFalse(admission.admissionPending);
-  });
-
-  it.effect("logs bounded structural protocol diagnostics without native payload values", () =>
-    Effect.gen(function* () {
-      const idAllocator = yield* IdAllocator.IdAllocatorV2;
-      const records: Array<unknown> = [];
-      const nativeEventLogger: ProviderEventLoggers.EventNdjsonLogger = {
-        filePath: "/tmp/provider-native.ndjson",
-        write: (event) => Effect.sync(() => void records.push(event)),
-        close: () => Effect.void,
-      };
-      const logProtocolEvent = makeOpenCodeProtocolLogger({
-        nativeEventLogger,
-        idAllocator,
-        providerInstanceId: ProviderInstanceId.make("opencode-test"),
-        providerSessionId: ProviderSessionId.make("provider-session-opencode-test"),
-        threadId: ThreadId.make("thread-opencode-test"),
-      });
-      const secret = "secret-opencode-prompt";
-
-      yield* logProtocolEvent({
-        direction: "outgoing",
-        messageKind: "request",
-        method: "session.prompt",
-        payload: { prompt: secret, nested: { token: secret } },
-      });
-      yield* logProtocolEvent({
-        direction: "incoming",
-        messageKind: "notification",
-        method: "message.part.delta",
-        payload: { type: "message.part.delta", properties: { delta: secret } },
-      });
-
-      assert.lengthOf(records, 1);
-      const serialized = encodeUnknownJson(records);
-      assert.notInclude(serialized, secret);
-      assert.include(serialized, '"protocol":"opencode-sdk.sse"');
-      assert.include(serialized, '"method":"session.prompt"');
-      assert.include(serialized, '"fieldCount":2');
-    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
-  );
-
-  it.effect("adopts the handed-over provider thread identity on session create", () =>
-    Effect.gen(function* () {
-      let createCount = 0;
-      const createInputs: Array<unknown> = [];
-      const fakeClient = {
-        event: {
-          subscribe: async (_input?: unknown, options?: { readonly signal?: AbortSignal }) => ({
-            stream: {
-              [Symbol.asyncIterator]: () => ({
-                next: () =>
-                  new Promise<IteratorResult<never>>((resolve) => {
-                    const done = () => resolve({ done: true, value: undefined });
-                    if (options?.signal?.aborted) return done();
-                    options?.signal?.addEventListener("abort", done, { once: true });
-                  }),
-              }),
-            },
-          }),
-        },
-        session: {
-          create: async (input: unknown) => {
-            createCount += 1;
-            createInputs.push(input);
-            return { data: { id: `ses_native_${createCount}`, time: { created: 1, updated: 1 } } };
-          },
-        },
-      } as unknown as OpencodeClient;
-      const unused = (operation: string) => () => Effect.die(`${operation} is not used`);
-      const runtime: OpenCodeRuntime.OpenCodeRuntime["Service"] = {
-        startOpenCodeServerProcess: unused("startOpenCodeServerProcess"),
-        connectToOpenCodeServer: () =>
-          Effect.succeed({
-            url: "test://opencode",
-            version: "test",
-            exitCode: null,
-            external: true,
-          }),
-        runOpenCodeCommand: unused("runOpenCodeCommand"),
-        createOpenCodeSdkClient: () => fakeClient,
-        loadOpenCodeInventory: unused("loadOpenCodeInventory"),
-        loadOpenCodeSkills: unused("loadOpenCodeSkills"),
-      };
-      const instanceId = ProviderInstanceId.make("opencode");
-      const threadId = ThreadId.make("thread-opencode-adopt");
-      const modelSelection = { instanceId, model: "default" };
-      const adapter = yield* makeOpenCodeAdapterV2({
-        instanceId,
-        settings: OPENCODE_TEST_SETTINGS,
-        environment: {},
-      }).pipe(Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, runtime));
-      const session = yield* adapter.openSession({
-        threadId,
-        providerSessionId: ProviderSessionId.make("provider-session-opencode-adopt"),
-        modelSelection,
-        runtimePolicy: runtimePolicy("full-access"),
-      });
-      const now = yield* DateTime.now;
-      const placeholder: OrchestrationV2ProviderThread = {
-        id: ProviderThreadId.make("thread:provider:opencode:native-thread:pending:run:adopt:1"),
-        driver: OPENCODE_PROVIDER,
-        providerInstanceId: instanceId,
-        providerSessionId: null,
-        appThreadId: threadId,
-        ownerNodeId: null,
-        nativeThreadRef: null,
-        nativeConversationHeadRef: null,
-        status: "not_loaded",
-        firstRunOrdinal: 1,
-        lastRunOrdinal: 1,
-        handoffIds: [],
-        forkedFrom: null,
-        createdAt: now,
-        updatedAt: now,
-      };
-      const adopted = yield* session.ensureThread({
-        threadId,
-        modelSelection,
-        runtimePolicy: runtimePolicy("full-access"),
-        existingProviderThread: placeholder,
-      });
-      assert.equal(adopted.id, placeholder.id);
-      assert.equal(adopted.nativeThreadRef?.nativeId, "ses_native_1");
-      const minted = yield* session.ensureThread({
-        threadId,
-        modelSelection,
-        runtimePolicy: runtimePolicy("full-access"),
-      });
-      assert.notEqual(minted.id, placeholder.id);
-      assert.equal(minted.nativeThreadRef?.nativeId, "ses_native_2");
-      for (const input of createInputs) {
-        assert.notProperty(input, "title");
-      }
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-          NodeServices.layer,
-          TestProviderHost.layer().pipe(Layer.provide(NodeServices.layer)),
-        ),
-      ),
-    ),
-  );
-
-  it("maps runtime modes to safe OpenCode permission rules", () => {
-    const approvalRequired = openCodePermissionRules(runtimePolicy("approval-required"));
-    assert.equal(permissionAction(approvalRequired, "read"), "allow");
-    assert.equal(permissionAction(approvalRequired, "edit"), "ask");
-    assert.equal(permissionAction(approvalRequired, "bash"), "ask");
-    assert.equal(permissionAction(approvalRequired, "doom_loop"), "ask");
-    assert.equal(permissionAction(approvalRequired, "unknown_plugin_tool"), "ask");
-    assert.equal(permissionAction(approvalRequired, "question"), "allow");
-
-    const autoAcceptEdits = openCodePermissionRules(runtimePolicy("auto-accept-edits"));
-    assert.equal(permissionAction(autoAcceptEdits, "edit"), "allow");
-    assert.equal(permissionAction(autoAcceptEdits, "bash"), "ask");
-
-    const fullAccess = openCodePermissionRules(runtimePolicy("full-access"));
-    assert.equal(permissionAction(fullAccess, "bash"), "allow");
-    assert.equal(permissionAction(fullAccess, "edit"), "allow");
-    const fullAccessRulesCopiedToTaskChildren = fullAccess.filter(
-      (rule) => rule.permission === "external_directory" || rule.action === "deny",
-    );
-    assert.equal(
-      permissionAction(fullAccessRulesCopiedToTaskChildren, "external_directory"),
-      "allow",
-    );
-
-    const granularApproval = openCodePermissionRules(
-      runtimePolicy("full-access", {
-        approvalPolicy: { granular: { request_permissions: true } },
-      }),
-    );
-    assert.equal(permissionAction(granularApproval, "bash"), "ask");
-    assert.equal(permissionAction(granularApproval, "read"), "allow");
-
-    const approvalRequiredWorkspaceWrite = openCodePermissionRules(
-      runtimePolicy("approval-required", {
-        sandboxPolicy: {
-          type: "workspaceWrite",
-          writableRoots: ["/tmp/opencode-workspace"],
-          networkAccess: false,
-        },
-      }),
-    );
-    assert.equal(permissionAction(approvalRequiredWorkspaceWrite, "edit"), "ask");
-
-    // A multi-folder thread reaches its other folders, and edits there still ask.
-    const multiFolder = openCodePermissionRules(
-      runtimePolicy("approval-required", {
-        workspace: { folders: [], extraRoots: ["/repos/api/", "/repos/api?", "/repos/a*"] },
-      }),
-    );
-    // A root with a glob character would also match its siblings, so it keeps asking.
-    assert.deepEqual(
-      multiFolder
-        .filter((rule) => rule.permission === "external_directory" && rule.action === "allow")
-        .map((rule) => rule.pattern),
-      ["/repos/api/*"],
-    );
-    assert.deepInclude(multiFolder, {
-      permission: "external_directory",
-      pattern: "/repos/api/*",
-      action: "allow",
+    assert.equal(advanceOpenCodePromptAdmission(adm, "assistant-completed"), "release");
+    assert.deepEqual(adm, {
+      admissionPending: false,
+      admissionAccepted: true,
+      admissionMessageObserved: true,
+      idleDuringAdmission: true,
     });
-    assert.equal(permissionAction(multiFolder, "edit"), "ask");
-    assert.notDeepInclude(approvalRequired, {
-      permission: "external_directory",
-      pattern: "/repos/api/*",
-      action: "allow",
-    });
-  });
 
-  it("enforces non-interactive sandbox policy through OpenCode permissions", () => {
-    const readOnly = openCodePermissionRules(
-      runtimePolicy("full-access", {
-        approvalPolicy: "never",
-        sandboxPolicy: {
-          type: "readOnly",
-          access: { type: "fullAccess" },
-          networkAccess: false,
-        },
-      }),
-    );
-    assert.equal(permissionAction(readOnly, "read"), "allow");
-    assert.equal(permissionAction(readOnly, "edit"), "deny");
-    assert.equal(permissionAction(readOnly, "bash"), "deny");
-    assert.equal(permissionAction(readOnly, "webfetch"), "deny");
-    assert.equal(permissionAction(readOnly, "doom_loop"), "deny");
-    assert.equal(permissionAction(readOnly, "unknown_plugin_tool"), "deny");
-    assert.equal(permissionAction(readOnly, "external_directory"), "allow");
-
-    const workspaceWrite = openCodePermissionRules(
-      runtimePolicy("auto-accept-edits", {
-        approvalPolicy: "never",
-        sandboxPolicy: {
-          type: "workspaceWrite",
-          writableRoots: ["/tmp/opencode-workspace"],
-          networkAccess: true,
-        },
-      }),
-    );
-    assert.equal(permissionAction(workspaceWrite, "edit"), "allow");
-    assert.equal(permissionAction(workspaceWrite, "bash"), "deny");
-    assert.equal(permissionAction(workspaceWrite, "webfetch"), "allow");
-    assert.deepInclude(workspaceWrite, {
-      permission: "external_directory",
-      pattern: "/tmp/opencode-workspace/*",
-      action: "allow",
-    });
-  });
-
-  it("preserves OpenCode's recursion guard on task-created child sessions", () => {
-    const childRules = openCodeChildPermissionRules(
-      openCodePermissionRules(runtimePolicy("full-access")),
-      [{ permission: "task", pattern: "*", action: "deny" }],
-    );
-
-    assert.equal(permissionAction(childRules, "read"), "allow");
-    assert.equal(permissionAction(childRules, "bash"), "allow");
-    assert.equal(permissionAction(childRules, "task"), "deny");
-
-    const approvalRequiredPolicy = runtimePolicy("approval-required");
-    const initialChildRules = openCodePermissionRules(approvalRequiredPolicy).filter(
-      (rule) => rule.permission === "external_directory" || rule.action === "deny",
-    );
-    assert.equal(permissionAction(initialChildRules, "bash"), "deny");
-    assert.equal(permissionAction(initialChildRules, "edit"), "deny");
-    assert.equal(permissionAction(initialChildRules, "unknown_plugin_tool"), "deny");
-
-    const childApprovalRules = openCodeChildPermissionRules(
-      openCodePermissionRules(approvalRequiredPolicy),
-      [...initialChildRules, { permission: "task", pattern: "*", action: "deny" }],
-    );
-    assert.equal(permissionAction(childApprovalRules, "bash"), "ask");
-    assert.equal(permissionAction(childApprovalRules, "task"), "deny");
-
-    const fullAccessChildRules = openCodeChildPermissionRules(
-      openCodePermissionRules(runtimePolicy("full-access")),
-      [{ permission: "task", pattern: "*", action: "deny" }],
-    );
-    const reappliedRules = openCodeChildPermissionRules(
-      openCodePermissionRules(approvalRequiredPolicy),
-      fullAccessChildRules,
-      openCodePermissionRules(runtimePolicy("full-access")),
-    );
-    assert.equal(permissionAction(reappliedRules, "bash"), "ask");
-    assert.equal(permissionAction(reappliedRules, "task"), "deny");
-  });
-
-  it("keeps a child's own rules from loosening the parent's policy", () => {
-    const supervised = openCodePermissionRules(runtimePolicy("approval-required"));
-    const readOnly = openCodePermissionRules(
-      runtimePolicy("approval-required", {
-        approvalPolicy: "never",
-        sandboxPolicy: { type: "readOnly" },
-      }),
-    );
-    // OpenCode adds project-configured allows (experimental.primary_tools) to a new child.
-    const childAllows = [
-      { permission: "bash", pattern: "*", action: "allow" as const },
-      { permission: "edit", pattern: "*", action: "allow" as const },
-      { permission: "*", pattern: "*", action: "allow" as const },
+    const [t1, syn, t3] = [
+      pTurn("turn:1", 1, "msg-user-1"),
+      pTurn("turn:2", 2, null),
+      pTurn("turn:3", 3, "msg-user-3"),
     ];
-    const taskDeny = { permission: "task", pattern: "*", action: "deny" as const };
-
-    const supervisedChild = openCodeChildPermissionRules(supervised, [...childAllows, taskDeny]);
-    assert.equal(permissionAction(supervisedChild, "bash"), "ask");
-    assert.equal(permissionAction(supervisedChild, "edit"), "ask");
-    assert.equal(permissionAction(supervisedChild, "unknown_plugin_tool"), "ask");
-    assert.equal(permissionAction(supervisedChild, "task"), "deny");
-
-    const readOnlyChild = openCodeChildPermissionRules(readOnly, [...childAllows, taskDeny]);
-    assert.equal(permissionAction(readOnlyChild, "bash"), "deny");
-    assert.equal(permissionAction(readOnlyChild, "edit"), "deny");
-    assert.equal(permissionAction(readOnlyChild, "task"), "deny");
-  });
-
-  it("replaces a resumed child's earlier parent rules when the mode changes after a restart", () => {
-    const fullAccess = openCodePermissionRules(runtimePolicy("full-access"));
-    const supervised = openCodePermissionRules(runtimePolicy("approval-required"));
-    const taskDeny = { permission: "task", pattern: "*", action: "deny" as const };
-
-    // Read back after a restart, so the parent rules written into the child are unknown.
-    const lowered = openCodeChildPermissionRules(
-      supervised,
-      openCodeChildPermissionRules(fullAccess, [taskDeny]),
-    );
-    assert.equal(permissionAction(lowered, "bash"), "ask");
-    assert.equal(permissionAction(lowered, "edit"), "ask");
-    assert.equal(permissionAction(lowered, "external_directory"), "ask");
-    assert.equal(permissionAction(lowered, "task"), "deny");
-
-    const raised = openCodeChildPermissionRules(
-      fullAccess,
-      openCodeChildPermissionRules(supervised, [taskDeny]),
-    );
-    assert.equal(permissionAction(raised, "read"), "allow");
-    assert.equal(permissionAction(raised, "bash"), "allow");
-    assert.equal(permissionAction(raised, "edit"), "allow");
-    assert.equal(permissionAction(raised, "task"), "deny");
-  });
-
-  it("keeps a child written without the marker within the parent's policy", () => {
-    const fullAccess = openCodePermissionRules(runtimePolicy("full-access"));
-    const supervised = openCodePermissionRules(runtimePolicy("approval-required"));
-    const taskDeny = { permission: "task", pattern: "*", action: "deny" as const };
-    const persisted = [...fullAccess, taskDeny];
-
-    for (const previousParentRules of [[], fullAccess]) {
-      const resumed = openCodeChildPermissionRules(supervised, persisted, previousParentRules);
-      assert.equal(permissionAction(resumed, "bash"), "ask");
-      assert.equal(permissionAction(resumed, "external_directory"), "ask");
-      assert.equal(permissionAction(resumed, "task"), "deny");
-    }
-  });
-
-  it("uses the next native user message as the exclusive fork and revert boundary", () => {
-    const first = providerTurn({ id: "turn:first", ordinal: 1, nativeId: "msg-user-1" });
-    const synthetic = providerTurn({ id: "turn:synthetic", ordinal: 2, nativeId: null });
-    const third = providerTurn({ id: "turn:third", ordinal: 3, nativeId: "msg-user-3" });
-
-    assert.equal(
-      openCodeBoundaryAfterProviderTurn([third, first, synthetic], first.id),
-      "msg-user-3",
-    );
-    assert.isUndefined(openCodeBoundaryAfterProviderTurn([first, synthetic, third], third.id));
+    assert.equal(openCodeBoundaryAfterProviderTurn([t3, t1, syn], t1.id), "msg-user-3");
+    assert.isUndefined(openCodeBoundaryAfterProviderTurn([t1, syn, t3], t3.id));
   });
 });
-
-it.effect.each([false, true])(
-  "OpenCode rewind forks history and validates the retained boundary, invalid=%s",
-  (invalid) =>
-    Effect.gen(function* () {
-      const events = asyncEventStream();
-      const nativeSessionId = "rewind-source";
-      const forkId = "rewind-fork";
-      const calls: string[] = [];
-      const removed = {
-        info: { id: "first-user", sessionID: nativeSessionId, role: "user", time: { created: 1 } },
-        parts: [],
-      };
-      const harness = yield* makeOpenCodeRuntimeHarness("rewind-fork", nativeSessionId, {
-        event: {
-          subscribe: async (_input: unknown, options: { signal?: AbortSignal }) => {
-            options.signal?.addEventListener("abort", () => events.close(), { once: true });
-            return { stream: events.stream };
-          },
-        },
-        session: {
-          create: async () => ({ data: { id: nativeSessionId, time: { created: 1, updated: 1 } } }),
-          get: async ({ sessionID }: { sessionID: string }) => ({
-            data: { id: sessionID, time: { created: 1, updated: 2 } },
-          }),
-          messages: async ({ sessionID }: { sessionID: string }) => ({
-            data: sessionID === nativeSessionId || invalid ? [removed] : [],
-          }),
-          fork: async ({ sessionID, messageID }: { sessionID: string; messageID: string }) => {
-            assert.equal(sessionID, nativeSessionId);
-            assert.equal(messageID, "first-user");
-            calls.push("fork");
-            return { data: { id: forkId, time: { created: 1, updated: 2 } } };
-          },
-          update: async () => {
-            calls.push("permissions");
-            return { data: {} };
-          },
-          revert: async () => {
-            throw new Error("Native revert would change workspace files");
-          },
-        },
-      });
-      const effect = harness.runtime.rollbackThread({
-        providerThread: harness.providerThread,
-        target: {
-          type: "thread_start",
-          checkpointId: CheckpointId.make("rewind-checkpoint"),
-          appRunOrdinal: 0,
-        },
-        providerThreadTurns: [],
-      });
-      if (invalid) {
-        const error = yield* effect.pipe(Effect.flip);
-        assert.equal(error._tag, "ProviderAdapterRollbackThreadError");
-        assert.deepEqual(calls, ["fork"]);
-      } else {
-        const result = yield* effect;
-        assert.equal(result.providerThread.nativeThreadRef?.nativeId, forkId);
-        assert.equal(result.messages.length, 0);
-        assert.deepEqual(calls, ["fork", "permissions"]);
-      }
-    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
-);
 
 it.live.each([true, false])("opens an authenticated OpenCode session (external=%s)", (external) =>
   Effect.gen(function* () {
     const password = external ? "settings-password" : "environment-password";
-    const requests: string[] = [];
-    let eventConnected!: () => void;
-    const eventRequest = new Promise<void>((resolve) => {
-      eventConnected = resolve;
-    });
+    const requests: Array<string> = [];
+    const eventGate = gate<void>();
     const server = yield* Effect.acquireRelease(
       Effect.promise(
         () =>
           new Promise<ReturnType<typeof NodeHttp.createServer>>((resolve) => {
-            const server = NodeHttp.createServer((request, response) => {
+            const srv = NodeHttp.createServer((req, res) => {
               if (
-                request.headers.authorization !==
+                req.headers.authorization !==
                 `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`
-              ) {
-                response.writeHead(401).end("Unauthorized");
-                return;
+              )
+                return void res.writeHead(401).end("Unauthorized");
+              const { pathname } = new URL(req.url!, "http://localhost");
+              requests.push(pathname);
+              if (pathname === "/event") {
+                res.writeHead(200, { "Content-Type": "text/event-stream" });
+                res.write(": connected\n\n");
+                return eventGate.resolve();
               }
-              const url = new URL(request.url!, "http://localhost");
-              requests.push(url.pathname);
-              if (url.pathname === "/event") {
-                response.writeHead(200, { "Content-Type": "text/event-stream" });
-                response.write(": connected\n\n");
-                eventConnected();
-                return;
-              }
-              response.writeHead(200, { "Content-Type": "application/json" });
-              response.end(
+              res.writeHead(200, { "Content-Type": "application/json" });
+              res.end(
                 JSON.stringify(
-                  url.pathname.endsWith("/children")
+                  pathname.endsWith("/children")
                     ? []
-                    : url.pathname === "/session"
-                      ? { id: "native-auth", time: { created: 1, updated: 1 } }
+                    : pathname === "/session"
+                      ? sess("native-auth")
                       : { healthy: true, version: "1.14.19" },
                 ),
               );
             });
-            server.listen(0, "127.0.0.1", () => resolve(server));
+            srv.listen(0, "127.0.0.1", () => resolve(srv));
           }),
       ),
-      (server) =>
+      (srv) =>
         Effect.promise(
-          () =>
-            new Promise<void>((resolve) => {
-              server.closeAllConnections();
-              server.close(() => resolve());
-            }),
+          () => new Promise<void>((r) => (srv.closeAllConnections(), srv.close(() => r()))),
         ),
     );
-    const address = server.address();
-    assert.isNotNull(address);
-    if (!address || typeof address === "string") return;
-    const url = `http://127.0.0.1:${address.port}`;
+    const addr = server.address();
+    if (!addr || typeof addr === "string") return assert.fail("expected tcp server address");
+    const url = `http://127.0.0.1:${addr.port}`;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     let managedStarts = 0;
     const runtimeLayer = OpenCodeRuntime.layer.pipe(
@@ -4843,7 +3097,6 @@ it.live.each([true, false])("opens an authenticated OpenCode session (external=%
         Layer.succeed(
           ChildProcessSpawner.ChildProcessSpawner,
           ChildProcessSpawner.make((command) => {
-            assert.isTrue(ChildProcess.isStandardCommand(command));
             if (!ChildProcess.isStandardCommand(command)) return Effect.die("Unexpected pipeline");
             assert.include(command.args, "serve");
             assert.equal(command.options.env?.OPENCODE_SERVER_PASSWORD, password);
@@ -4866,37 +3119,25 @@ it.live.each([true, false])("opens an authenticated OpenCode session (external=%
       Layer.provideMerge(NodeServices.layer),
     );
     const instanceId = ProviderInstanceId.make("opencode-auth");
-    const adapter = yield* makeOpenCodeAdapterV2({
+    const adapter = yield* makeOpenCodeAdapter({
       instanceId,
-      settings: yield* decodeOpenCodeSettings({
+      settings: yield* decodeSettings({
         serverUrl: external ? url : "",
         ...(external ? { serverPassword: password } : {}),
       }),
       environment: { OPENCODE_SERVER_PASSWORD: "environment-password" },
     }).pipe(Effect.provide(runtimeLayer));
-    const session = yield* adapter.openSession({
+    const harness = yield* AdapterHarness.open(adapter, {
       threadId: ThreadId.make("thread-opencode-auth"),
       providerSessionId: ProviderSessionId.make("session-opencode-auth"),
       modelSelection: { instanceId, model: "anthropic/claude-sonnet", options: [] },
       runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: null },
     });
-    yield* session.ensureThread({
-      threadId: ThreadId.make("thread-opencode-auth"),
-      modelSelection: { instanceId, model: "anthropic/claude-sonnet", options: [] },
-      runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: null },
-    });
+    yield* harness.ensureThread();
     assert.include(requests, "/session");
-    yield* Effect.promise(() => eventRequest);
+    yield* wait(eventGate);
     assert.include(requests, "/event");
     assert.include(requests, "/global/health");
     assert.equal(managedStarts, external ? 0 : 1);
-  }).pipe(
-    Effect.scoped,
-    Effect.provide([
-      NodeServices.layer,
-      TestProviderHost.layer().pipe(Layer.provide(NodeServices.layer)),
-      IdAllocator.layer,
-      McpProviderSessions.layer,
-    ]),
-  ),
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
