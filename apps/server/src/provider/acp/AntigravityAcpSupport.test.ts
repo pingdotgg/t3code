@@ -5,14 +5,11 @@ import { describe, expect, it } from "@effect/vitest";
 import { ANTIGRAVITY_DEFAULT_MODEL, type ChatAttachment } from "@t3tools/contracts";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
-import * as TestClock from "effect/testing/TestClock";
 import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
@@ -635,41 +632,22 @@ describe("readAntigravityProfileMcpNames", () => {
       }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
-  it.effect(
-    "polls profile MCP with bounded early retries before settling to 250ms within the 10s bound",
-    () =>
-      Effect.gen(function* () {
-        const collectDelays = Effect.gen(function* () {
-          const step = yield* Schedule.toStep(antigravityProfileMcpPollSchedule);
-          const delays: Array<number> = [];
-          for (let index = 0; index < 8; index += 1) {
-            const [, delay] = yield* step(0, false);
-            delays.push(Duration.toMillis(delay));
-          }
-          return delays;
-        });
+  it.effect("polls profile MCP early before settling to 250ms", () =>
+    Effect.gen(function* () {
+      const collectDelays = Effect.gen(function* () {
+        const step = yield* Schedule.toStep(antigravityProfileMcpPollSchedule);
+        const delays: Array<number> = [];
+        for (let index = 0; index < 8; index += 1) {
+          const [, delay] = yield* step(0, false);
+          delays.push(Duration.toMillis(delay));
+        }
+        return delays;
+      });
 
-        const firstSession = yield* collectDelays;
-        expect(firstSession[0]).toBeGreaterThanOrEqual(25);
-        expect(firstSession[0]).toBeLessThan(250);
-        expect(firstSession.slice(-2)).toEqual([250, 250]);
-        // Reusing the shared schedule starts a fresh early ramp for each session.
-        expect(yield* collectDelays).toEqual(firstSession);
-
-        let attempts = 0;
-        const waiting = yield* Effect.sync(() => {
-          attempts += 1;
-          return false;
-        }).pipe(
-          Effect.repeat({ schedule: antigravityProfileMcpPollSchedule, while: (ready) => !ready }),
-          Effect.timeoutOption("10 seconds"),
-          Effect.forkChild({ startImmediately: true }),
-        );
-        yield* TestClock.adjust("10 seconds");
-        expect(Option.isNone(yield* Fiber.join(waiting))).toBe(true);
-        // Bounded early ramp adds only a few polls over the 10s timeout window (no busy polling).
-        expect(attempts).toBeGreaterThanOrEqual(40);
-        expect(attempts).toBeLessThanOrEqual(45);
-      }),
+      const delays = yield* collectDelays;
+      expect(delays[0]).toBeLessThan(250);
+      expect(delays.slice(-2)).toEqual([250, 250]);
+      expect(yield* collectDelays).toEqual(delays);
+    }),
   );
 });

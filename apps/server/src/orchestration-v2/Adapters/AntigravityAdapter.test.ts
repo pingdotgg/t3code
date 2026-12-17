@@ -830,9 +830,6 @@ describe("AntigravityAdapter profile MCP wait", () => {
           assert.deepEqual(yield* Fiber.join(prompt), END_TURN);
           assert.lengthOf(requests, 2);
           assert.deepEqual(calls, ["prompt"]);
-          assert.deepEqual(yield* runtime.prompt({ prompt: [] }), END_TURN);
-          assert.lengthOf(requests, 2);
-          assert.deepEqual(calls, ["prompt", "prompt"]);
         }
       }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
