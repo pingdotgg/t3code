@@ -271,16 +271,15 @@ function writeLine(
   insert: boolean,
 ): Line {
   const length = lineWidth(line);
-  if (col === length) {
+  if (col >= length) {
     const runs = line.slice();
+    if (col > length) pushRun(runs, { pen: "", text: " ".repeat(col - length) });
     pushRun(runs, { pen, text });
-    lineWidths.set(runs, length + width);
-    lineLengths.set(runs, lineLength(line) + text.length);
+    lineWidths.set(runs, col + width);
+    lineLengths.set(runs, lineLength(line) + (col - length) + text.length);
     return runs;
   }
-  const runs: Array<Run> = [];
-  for (const run of sliceLine(line, 0, Math.min(col, length), true)) pushRun(runs, run);
-  if (col > length) pushRun(runs, { pen: "", text: " ".repeat(col - length) });
+  const runs = sliceLine(line, 0, col, true);
   pushRun(runs, { pen, text });
   for (const run of sliceLine(line, insert ? col : col + width, length, false)) pushRun(runs, run);
   lineWidths.set(runs, insert ? length + width : Math.max(length, col + width));
@@ -782,6 +781,7 @@ class Terminal {
 
   private control(code: number): boolean {
     if (code === 0x0a || code === 0x0b || code === 0x0c) this.newline();
+    else if (code === 0x09) this.moveTo(this.row, nextTabStop(this.col));
     else if (code === 0x0d) this.col = 0;
     else if (code === 0x08) this.col = Math.max(0, this.col - 1);
     else return code === 0x07 || code === 0x00; // BEL and NUL padding have no screen effect.
@@ -816,7 +816,7 @@ class Terminal {
       this.row === this.lines.length - 1 &&
       input.includes("\n") &&
       // CR before LF is redundant. Leave lone CR and a pending high surrogate to the parser.
-      !/[^\t\n\r -~\xa0-\u{10ffff}]|\r(?!\n)|[\ud800-\udbff]$/u.test(input) &&
+      !/[^\n\r -~\xa0-\u{10ffff}]|\r(?!\n)|[\ud800-\udbff]$/u.test(input) &&
       this.feedPlainLines(input)
     ) {
       return "";
@@ -827,7 +827,7 @@ class Terminal {
     };
     for (let index = 0; index < input.length; index += 1) {
       const code = input.charCodeAt(index);
-      if (code === 0x09 || (code >= 0x20 && code !== 0x7f && (code < 0x80 || code > 0x9f))) {
+      if (code >= 0x20 && code !== 0x7f && (code < 0x80 || code > 0x9f)) {
         continue;
       }
       flush(index);
@@ -846,7 +846,7 @@ class Terminal {
         let sequence = ESC + (c1 ?? "") + rest;
         if (sequence[1] === "[") {
           // Apply controls now and leave them out of the CSI, including any pending fragment.
-          sequence = sequence.replace(/[\0\u0007\b\n\v\f\r]/gu, (control) => {
+          sequence = sequence.replace(/[\0\u0007\b\t\n\v\f\r]/gu, (control) => {
             this.control(control.charCodeAt(0));
             return "";
           });
@@ -1344,6 +1344,10 @@ const SAVED_STRING_END = /\u001b(?:\0*\\)?|\u009c|[\u0018\u001a]/gu;
 const SAVED_OSC_END = /\u001b(?:\0*\\)?|\u009c|[\u0007\u0018\u001a]/gu;
 const SAVED_TAB_WIDTH = 8;
 
+function nextTabStop(col: number) {
+  return col + SAVED_TAB_WIDTH - (col % SAVED_TAB_WIDTH);
+}
+
 /** Replays saved horizontal edits in original columns, without a terminal scrollback limit.
  * Undefined when erases would revisit too many columns, so hostile input stays linear. */
 export function terminalOutputReplayLineEdits(line: string): string | undefined {
@@ -1559,7 +1563,7 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
     }
     index += point > 0xffff ? 2 : 1;
     if (point === 0x09) {
-      moveTo(col + SAVED_TAB_WIDTH - (col % SAVED_TAB_WIDTH));
+      moveTo(nextTabStop(col));
       continue;
     }
     if (point < 0x20) {

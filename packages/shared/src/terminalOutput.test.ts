@@ -26,6 +26,7 @@ function feed(chunks: ReadonlyArray<string>, maxChars?: number): TerminalOutputS
 describe("terminalOutputCollapseRedraws", () => {
   it.each([
     ["12345\r进度", "进度5"],
+    ["Status: FAIL\r\tPASS", "Status: PASS"],
     ["a\r\nxy\rz\rw\nkeep\nb\rc\r", "a\nwy\nkeep\nc"],
   ])("uses terminal columns for a saved redraw: %j", (input, expected) => {
     expect(terminalOutputCollapseRedraws(input)).toBe(expected);
