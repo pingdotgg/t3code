@@ -230,4 +230,55 @@ describe("scheduledTaskDraft", () => {
       filters: [{ path: "body.action", op: "equals", value: "reopened" }],
     });
   });
+
+  it("sends reverted webhook fields after concurrent remote edits", () => {
+    const webhook = {
+      ...task,
+      schedule: {
+        type: "webhook",
+        signature: null,
+        filters: [{ path: "body.action", op: "equals", value: "opened" }],
+        dedupe: { replayKey: "{{headers.delivery-id}}" },
+      },
+    } satisfies ScheduledTask;
+    const opened = editorSession(webhook);
+    const local = {
+      ...opened,
+      draft: {
+        ...opened.draft,
+        schedule: {
+          ...opened.draft.schedule,
+          filters: opened.draft.schedule.filters.map((filter) => ({
+            ...filter,
+            value: "local",
+          })),
+          replayKey: "{{headers.local-id}}",
+        },
+      },
+    };
+    const remote = {
+      ...webhook,
+      schedule: {
+        ...webhook.schedule,
+        filters: [{ path: "body.action", op: "equals", value: "remote" }],
+        dedupe: { replayKey: "{{headers.remote-id}}" },
+      },
+    } satisfies ScheduledTask;
+    const rebased = rebaseScheduledTaskEditorSession(local, remote);
+    const reverted = {
+      ...rebased,
+      draft: {
+        ...rebased.draft,
+        schedule: {
+          ...rebased.draft.schedule,
+          filters: opened.draft.schedule.filters,
+          replayKey: opened.draft.schedule.replayKey,
+        },
+      },
+    };
+    expect(scheduleFromDraft(reverted.draft.schedule)).toMatchObject({
+      dedupe: { replayKey: "{{headers.delivery-id}}" },
+      filters: [{ path: "body.action", op: "equals", value: "opened" }],
+    });
+  });
 });
