@@ -9,6 +9,11 @@ describe("videoMimeType", () => {
     );
   });
 
+  it("falls back to the file extension when the MIME type is absent", () => {
+    expect(videoMimeType({ name: "clip.webm", mimeType: "" })).toBe("video/webm");
+    expect(videoMimeType({ name: "notes.txt", mimeType: "" })).toBeNull();
+  });
+
   it("recognizes MPEG transport-stream recordings without treating TypeScript files as video", () => {
     expect(videoMimeType({ name: "clamp.ts", mimeType: "video/mp2t" })).toBeNull();
     expect(videoMimeType({ name: "clamp.ts", mimeType: "video/vnd.dlna.mpeg-tts" })).toBeNull();
