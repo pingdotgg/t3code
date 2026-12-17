@@ -13,6 +13,7 @@ import * as DelegatedTaskQuestionReactor from "./orchestration-v2/DelegatedTaskQ
 import * as BotRuntime from "./botRuntime.ts";
 import * as RoutineImportService from "./bots/routineImport/RoutineImportService.ts";
 import * as BotGateway from "./bots/BotGateway.ts";
+import * as BotInstructions from "./bots/BotInstructions.ts";
 import * as BotSkills from "./bots/BotSkills.ts";
 import * as BotThreads from "./bots/BotThreads.ts";
 import * as BotWorkspace from "./bots/BotWorkspace.ts";
@@ -764,6 +765,8 @@ const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
   Layer.provide(layerTeamRelay),
   // Read where present: turn start loads a bot turn's accepted skills.
   Layer.provide(layerBotSkills),
+  // Read where present: turn start tells a live bot thread when its standing instructions changed.
+  Layer.provide(BotInstructions.layer),
   Layer.provide(
     WorkflowForge.layer.pipe(
       Layer.provide(layerIssueService),

@@ -97,6 +97,7 @@ import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2M
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as BotGateway from "../bots/BotGateway.ts";
 import * as BotSecretUse from "../bots/BotSecretUse.ts";
+import * as BotInstructions from "../bots/BotInstructions.ts";
 import * as BotSkills from "../bots/BotSkills.ts";
 import * as BotMemoryScope from "../bots/BotMemoryScope.ts";
 import * as BotThreads from "../bots/BotThreads.ts";
@@ -492,6 +493,7 @@ export const layer: Layer.Layer<
     const botSecretUse = yield* Effect.serviceOption(BotSecretUse.BotSecretUse);
     const botThreads = yield* Effect.serviceOption(BotThreads.BotThreads);
     const botSkills = yield* Effect.serviceOption(BotSkills.BotSkills);
+    const botInstructions = yield* Effect.serviceOption(BotInstructions.BotInstructions);
     const teamRelay = yield* Effect.serviceOption(TeamRelay.TeamRelay);
     if (Option.isSome(botThreads)) {
       yield* BotThreads.configureTeamRelay(botThreads.value, teamRelay);
@@ -2116,7 +2118,26 @@ export const layer: Layer.Layer<
                 { subagentRunIds: stoppedRunIds },
               )).subagents,
             });
+      // A live bot thread is told once, on its next prompted turn, that its owner changed its
+      // standing instructions; the system prompt alone does not reach a process kept alive.
+      const instructionsNotice =
+        resolvedRuntimePolicy.bot === undefined ||
+        Option.isNone(botInstructions) ||
+        projection.thread.lineage.relationshipToParent === "subagent" ||
+        compactionMessageIds().has(run.userMessageId)
+          ? ""
+          : yield* botInstructions.value
+              .turnNotice(projection.thread.id)
+              .pipe(
+                Effect.catch((cause) =>
+                  Effect.logWarning(
+                    "Could not check the bot's standing instructions; the turn runs without the note.",
+                    cause,
+                  ).pipe(Effect.as("")),
+                ),
+              );
       const turnContext = [
+        instructionsNotice,
         !compactionMessageIds().has(run.userMessageId) &&
         previousTurnInterruptedOnFailure({ run, runs: projection.runs, providerTurns })
           ? SERVER_FAILURE_INTERRUPT_NOTE

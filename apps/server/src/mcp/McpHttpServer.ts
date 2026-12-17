@@ -63,6 +63,7 @@ import {
 } from "../telemetry/ProviderDimensions.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import * as McpClientInput from "./McpClientInput.ts";
+import * as BotInstructions from "../bots/BotInstructions.ts";
 import * as BotMemory from "../bots/BotMemory.ts";
 import * as BotThreads from "../bots/BotThreads.ts";
 import {
@@ -1726,6 +1727,7 @@ const layerIssuesToolkit = servedToolkitRegistration(IssuesToolkit, IssuesHandle
 
 const layerBotMemoryToolkit = toolkitRegistration(BotMemoryToolkit, BotMemoryHandlers.layer).pipe(
   Layer.provide(BotMemory.layer.pipe(Layer.provide(ProjectionStore.layer))),
+  Layer.provide(BotInstructions.layer),
 );
 
 const layerBotSkillsToolkit = toolkitRegistration(BotSkillsToolkit, BotSkillsHandlers.layer);

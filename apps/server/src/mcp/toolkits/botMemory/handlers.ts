@@ -1,6 +1,7 @@
 import { type BotError, OrchestratorMcpFailure } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
+import * as BotInstructions from "../../../bots/BotInstructions.ts";
 import * as BotMemory from "../../../bots/BotMemory.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -41,6 +42,29 @@ export const layer = McpToolAccess.toLayer(BotMemoryToolkit, {
     Effect.gen(function* () {
       const { threadId, memory } = yield* caller;
       return { deleted: yield* memory.forget(threadId, key).pipe(Effect.mapError(toFailure)) };
+    }),
+  ),
+  t3_bot_instructions_read: McpToolAccess.readsAsCaller(() =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const { thread } = yield* McpInvocationContext.requireThreadScope(
+        scope,
+        "Standing instructions",
+      );
+      const store = yield* BotInstructions.BotInstructions;
+      const current = yield* store.read(thread.threadId).pipe(Effect.mapError(toFailure));
+      // Reading them is how a live thread refreshes, so the next turn carries no change note.
+      if (current.seenRevision !== current.revision) {
+        yield* store.markSeen(thread.threadId, current.revision).pipe(Effect.mapError(toFailure));
+      }
+      return {
+        instructions: current.instructions,
+        revision: current.revision,
+        rulesRev: current.rulesRev,
+        updatedAt: current.updatedAt,
+        changed: current.seenRevision !== null && current.seenRevision !== current.revision,
+        previousRevision: current.seenRevision,
+      };
     }),
   ),
 });

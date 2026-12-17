@@ -327,6 +327,7 @@ it.effect("tells a bot with blank instructions who it is, and about routines it 
     assert.include(instructions, "You are a team bot running in TruHub");
     assert.include(instructions, "bot_routines");
     assert.include(instructions, "t3_bot_list, t3_bot_create, t3_bot_message");
+    assert.include(instructions, "call t3_bot_instructions_read");
     assert.notInclude(instructions, "## Your standing instructions");
   }).pipe(
     Effect.provide(
