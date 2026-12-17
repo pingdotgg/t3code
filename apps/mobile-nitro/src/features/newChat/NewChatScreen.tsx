@@ -23,7 +23,12 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { type DraftAttachment, draftAttachmentsAtom } from "../../state/composerAttachments.ts";
-import { composerDraftsAtom, setNewChatTarget } from "../../state/composerDrafts.ts";
+import {
+  composerDraftsAtom,
+  forgetNewChatTarget,
+  setNewChatTarget,
+  useComposerDraftsReady,
+} from "../../state/composerDrafts.ts";
 import { readEnvironmentReady } from "../../state/threadOutbox.ts";
 import {
   type NewChatDraft,
@@ -176,11 +181,25 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       : composerSettingsAtom({ environmentId, threadId: draft.threadId }),
   );
   const hasContent = hasText || attachments.length > 0;
+  const draftsReady = useComposerDraftsReady();
   useEffect(() => {
-    if (hasContent && environmentId !== null && projectId !== undefined && !submitting) {
+    if (submitting || !draftsReady) return;
+    // An emptied draft leaves Unsent, so removed attachments do not return on relaunch.
+    if (!hasContent) forgetNewChatTarget(draftKey);
+    else if (environmentId !== null && projectId !== undefined) {
       setNewChatTarget({ ...draft, environmentId, projectId }, { ...settings, attachments });
     }
-  }, [draft, environmentId, projectId, submitting, hasContent, settings, attachments]);
+  }, [
+    draft,
+    draftKey,
+    draftsReady,
+    environmentId,
+    projectId,
+    submitting,
+    hasContent,
+    settings,
+    attachments,
+  ]);
 
   // Also while the first read is in flight: its answer may predate the repository.
   const awaitsRepositoryChoice =
