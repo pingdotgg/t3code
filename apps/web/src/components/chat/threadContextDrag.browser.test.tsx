@@ -1,11 +1,57 @@
 import { memo, useRef } from "react";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 
 import { act, render } from "../../../test/render";
-import { THREAD_CONTEXT_DROP_EVENT, useThreadContextDrop } from "./threadContextDrag";
+import { SPLIT_DROP_EVENT, SPLIT_PREVIEW_EVENT } from "../../splitWorkspace";
+import { type ThreadPopout, useThreadPopoutStore } from "../../threadPopoutStore";
+import {
+  dropThreadContext,
+  endThreadContextDrag,
+  moveThreadContextDrag,
+  THREAD_CONTEXT_DROP_EVENT,
+  useThreadContextDrop,
+} from "./threadContextDrag";
 
 const ENVIRONMENT_ID = "environment-local" as EnvironmentId;
+
+it("allows composer drops for popped-out threads while suppressing split previews and drops", async () => {
+  const threadRef = {
+    environmentId: ENVIRONMENT_ID,
+    threadId: "thread-popped-out" as ThreadId,
+  };
+  const { popouts } = useThreadPopoutStore.getState();
+  const popout = { key: scopedThreadKey(threadRef), threadRef } as ThreadPopout;
+  useThreadPopoutStore.setState({ popouts: [...popouts, popout] });
+  using _cleanup = {
+    [Symbol.dispose]: () => {
+      endThreadContextDrag();
+      useThreadPopoutStore.setState({ popouts });
+    },
+  };
+  await using screen = await render(
+    <section data-split-drop="">
+      <div data-thread-context-drop="" />
+    </section>,
+  );
+  const pane = screen.container.querySelector("[data-split-drop]")!;
+  const composer = pane.querySelector("[data-thread-context-drop]")!;
+  using hitTest = vi.spyOn(document, "elementFromPoint").mockReturnValue(pane);
+  const split = vi.fn();
+  const contextDrop = vi.fn();
+  pane.addEventListener(SPLIT_PREVIEW_EVENT, split);
+  pane.addEventListener(SPLIT_DROP_EVENT, split);
+  composer.addEventListener(THREAD_CONTEXT_DROP_EVENT, contextDrop);
+  const point = { x: 0, y: 0 };
+
+  moveThreadContextDrag(point, { title: "Popped-out thread", count: 1 }, threadRef);
+  expect(dropThreadContext(point, [threadRef])).toBe(false);
+  expect(split).not.toHaveBeenCalled();
+  hitTest.mockReturnValue(composer);
+  expect(dropThreadContext(point, [threadRef])).toBe(true);
+  expect(contextDrop).toHaveBeenCalledOnce();
+});
 
 // ChatComposer is memoized and reused across thread navigation; each render's
 // drop callback must write into the draft of the thread it last rendered.
