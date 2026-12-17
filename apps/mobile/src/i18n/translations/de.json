@@ -14456,5 +14456,10 @@
     "“."
   ],
   "1d39176684bf17b3": "Die Skill-Anweisungen konnten nicht eingefügt werden. Wähle eine vollständige, lesbare lokale Skill-Datei.",
-  "184a922d82984a2b": "Diese Skill-Anweisungen würden die Nachricht zu lang zum Senden machen. Kürze den Entwurf oder wähle einen kürzeren Skill."
+  "184a922d82984a2b": "Diese Skill-Anweisungen würden die Nachricht zu lang zum Senden machen. Kürze den Entwurf oder wähle einen kürzeren Skill.",
+  "0a0aefcbfebac904": [["hop"], " · Fehlgeschlagen"],
+  "1200e62a6d540c14": [["hop"], " · Nicht geprüft"],
+  "35191466396e93e0": ["+", ["percent"], " % jetzt"],
+  "eb1790e015a8b351": ["+", ["percent"], " % Wird gleich zurückgesetzt"],
+  "8e371011c030c973": ["+", ["percent"], " % in ", ["duration"]]
 }
