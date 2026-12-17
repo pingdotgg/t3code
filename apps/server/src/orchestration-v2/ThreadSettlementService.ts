@@ -273,11 +273,12 @@ export function resolveAutoSettlementAt(input: {
   const { thread } = input;
   let pullRequest = input.pullRequest;
   const links = settlementPullRequestLinks(thread.pullRequests ?? []);
-  if (links.some((link) => link.snapshot === null)) return null;
-  // An open link means the pull request has not finished, so only inactivity
-  // can settle the thread, never a merged or closed lookup.
-  const hasOpenLink = links.some((link) => link.snapshot?.state === "open");
-  if (hasOpenLink) {
+  // An open or never-synced link means the pull request may not have finished,
+  // so only inactivity can settle the thread, never a merged or closed lookup.
+  const hasUnfinishedLink = links.some(
+    (link) => link.snapshot === null || link.snapshot.state === "open",
+  );
+  if (hasUnfinishedLink) {
     pullRequest = null;
   } else if (links.length > 0) {
     pullRequest = latestOwnedPullRequest(thread, links) ?? input.pullRequest;
@@ -674,9 +675,9 @@ export const make = Effect.gen(function* () {
           );
           const project = projects.get(thread.projectId);
           if (current?.state === "open" && project !== undefined) {
-            const repositoryIdentity = yield* repositoryIdentities.resolve(project.workspaceRoot, {
-              refresh: true,
-            });
+            const repositoryIdentity = yield* repositoryIdentities
+              .resolve(project.workspaceRoot, { refresh: true })
+              .pipe(Effect.orElseSucceed(() => null));
             if (repositoryIdentity === null) return undefined;
             if (pullRequestMatchesProject(current, { repositoryIdentity })) {
               return current;

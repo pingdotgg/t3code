@@ -1,7 +1,7 @@
 import type { Nodes } from "mdast";
 import { describe, expect, it } from "vite-plus/test";
 
-import { mathKind } from "./markdownMath.ts";
+import { mathKind, mayContainMath } from "./markdownMath.ts";
 import { markdownMathRanges, parseMarkdownWithMath } from "./markdownMath.ts";
 
 const parse = parseMarkdownWithMath;
@@ -79,6 +79,13 @@ describe("chat math parsing", () => {
       expect(formulas(prose), prose).toEqual([]);
       expect(text(prose), prose).toBe(prose);
     }
+  });
+
+  it("only sends a `$` pair on one line, closed without a space, to the parser", () => {
+    expect(mayContainMath("Pay $5\n$10, or $5\r\n$10.")).toBe(false);
+    expect(mayContainMath("It costs $5 and $10.")).toBe(false);
+    expect(mayContainMath("Line\nthen $5 and $x$.")).toBe(true);
+    expect(mayContainMath("$$")).toBe(true);
   });
 
   it("leaves code, escapes, links, and citations alone", () => {
