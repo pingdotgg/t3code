@@ -59,6 +59,8 @@ export function filePreviewName(source: FilePreviewItem): string {
   const uriName =
     "uri" in source
       ? safeDecodeURIComponent(source.uri.split(/[?#]/)[0]?.split("/").pop() ?? "")
+          .split("/")
+          .pop()
       : undefined;
   const name =
     source.name ?? ("attachment" in source ? source.attachment.name : uriName) ?? "Preview";
