@@ -128,6 +128,10 @@
       "types": "./src/projectFaviconCache.ts",
       "default": "./src/projectFaviconCache.ts"
     },
+    "./project-content-search": {
+      "types": "./src/projectContentSearch.ts",
+      "default": "./src/projectContentSearch.ts"
+    },
     "./user-message": {
       "types": "./src/userMessage.ts",
       "default": "./src/userMessage.ts"
