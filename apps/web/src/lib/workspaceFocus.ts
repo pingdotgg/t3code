@@ -304,6 +304,8 @@ export function createWorkspaceFocusController(doc: Document) {
     const label = lost.getAttribute("aria-label");
     requestAnimationFrame(() => {
       if (
+        // A requested area is still loading. Focus parked elsewhere would read as the user's choice.
+        pending ||
         doc.activeElement !== doc.body ||
         !doc.hasFocus() ||
         // Scrolling swaps these out; focusing elsewhere would pull a screen reader's cursor along.
