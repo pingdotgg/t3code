@@ -74,10 +74,18 @@ export function MissionMiniStrip(props: {
               </TooltipPopup>
             </Tooltip>
             {group === "needs" && thread.hasPendingApprovals ? (
-              <MissionApprovals threadRef={threadRef} className={EXPANDED_PANEL} />
+              <MissionApprovals
+                threadRef={threadRef}
+                className={EXPANDED_PANEL}
+                onOpen={() => props.onOpen(thread)}
+              />
             ) : null}
             {group === "needs" && thread.hasPendingUserInput ? (
-              <MissionUserInputs threadRef={threadRef} className={EXPANDED_PANEL} />
+              <MissionUserInputs
+                threadRef={threadRef}
+                className={EXPANDED_PANEL}
+                onOpen={() => props.onOpen(thread)}
+              />
             ) : null}
           </li>
         );

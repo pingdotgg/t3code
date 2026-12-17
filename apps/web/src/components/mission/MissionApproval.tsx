@@ -17,10 +17,34 @@ import { ApprovalText } from "../chat/ApprovalText";
 import { ComposerPendingApprovalActions } from "../chat/ComposerPendingApprovalActions";
 import { Button } from "../ui/button";
 
+/** Opens the thread: through `onOpen` when the caller must reveal another window, else by route. */
+export function OpenThreadButton(props: { threadRef: ScopedThreadRef; onOpen?: () => void }) {
+  const { threadRef, onOpen } = props;
+  return (
+    <Button
+      variant="outline"
+      size="xs"
+      {...(onOpen === undefined
+        ? {
+            render: (
+              <Link
+                to="/$environmentId/$threadId"
+                params={{ environmentId: threadRef.environmentId, threadId: threadRef.threadId }}
+              />
+            ),
+          }
+        : { onClick: onOpen })}
+    >
+      <T>Open thread</T>
+    </Button>
+  );
+}
+
 export function MissionApproval(props: {
   threadRef: ScopedThreadRef;
   approval: ThreadPendingApproval;
   className?: string;
+  onOpen?: () => void;
 }) {
   const { threadRef, approval } = props;
   const gt = useGT();
@@ -65,18 +89,10 @@ export function MissionApproval(props: {
             }}
           />
         ) : (
-          <Button
-            variant="outline"
-            size="xs"
-            render={
-              <Link
-                to="/$environmentId/$threadId"
-                params={{ environmentId: threadRef.environmentId, threadId: threadRef.threadId }}
-              />
-            }
-          >
-            <T>Open thread</T>
-          </Button>
+          <OpenThreadButton
+            threadRef={threadRef}
+            {...(props.onOpen === undefined ? {} : { onOpen: props.onOpen })}
+          />
         )}
       </div>
       {error !== null ? (
@@ -92,9 +108,11 @@ export function MissionApproval(props: {
 export function MissionApprovals({
   threadRef,
   className,
+  onOpen,
 }: {
   threadRef: ScopedThreadRef;
   className?: string;
+  onOpen?: () => void;
 }) {
   const pending = useAtomValue(environmentThreadDetails.pendingRequestsAtom(threadRef));
   return pending?.approvals.map((approval) => (
@@ -103,6 +121,7 @@ export function MissionApprovals({
       threadRef={threadRef}
       approval={approval}
       {...(className === undefined ? {} : { className })}
+      {...(onOpen === undefined ? {} : { onOpen })}
     />
   ));
 }
