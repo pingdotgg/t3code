@@ -498,7 +498,7 @@ it("follows this tab's project filter without replaying suppressed alerts", asyn
     shell({ latestTurn: { turnId, state: "completed", completedAt } });
   const titles = () => TestNotification.sent.map(({ title }) => title);
 
-  useUiStateStore.setState({ sidebarProjectScopeKeys: ["one:/repo/other"] });
+  useUiStateStore.setState({ sidebarProjectScopeKeys: ["path:/repo/other"] });
   state.shells.set("one", completed("turn", "2026-09-13T07:00:01.000Z"));
   expect(titles()).toEqual([]);
   expect(state.sound).not.toHaveBeenCalled();
@@ -514,7 +514,7 @@ it("follows this tab's project filter without replaying suppressed alerts", asyn
   await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
   expect(titles()).toEqual(["Thread completed"]);
 
-  useUiStateStore.setState({ sidebarProjectScopeKeys: ["one:/repo/other"] });
+  useUiStateStore.setState({ sidebarProjectScopeKeys: ["path:/repo/other"] });
   expect(TestNotification.sent[0]!.close).toHaveBeenCalled();
   expect(state.badge).toHaveBeenLastCalledWith(0);
 });

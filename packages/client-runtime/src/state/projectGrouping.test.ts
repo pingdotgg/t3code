@@ -6,6 +6,7 @@ import type { EnvironmentProject } from "./models.ts";
 import { chooseLoadBalancedEnvironment } from "../load-balancing.ts";
 import {
   buildProjectGroups,
+  deriveLogicalProjectKeyFromSettings,
   derivePhysicalProjectKey,
   resolveGroupDefaultProject,
   resolveScratchProjectScopeKey,
@@ -319,6 +320,57 @@ describe("buildProjectGroups", () => {
       "t3code-3",
       "t3code-2",
     ]);
+  });
+
+  it("shares a folder outside git across machines that have it at the same path", () => {
+    const remoteEnvironmentId = EnvironmentId.make("remote");
+    const local = makeProject("local", "/work/clones", { repositoryIdentity: null });
+    const remote = makeProject("remote", "/work/clones/", {
+      environmentId: remoteEnvironmentId,
+      repositoryIdentity: null,
+    });
+    const elsewhere = makeProject("elsewhere", "/srv/clones", {
+      environmentId: remoteEnvironmentId,
+      repositoryIdentity: null,
+    });
+    const membersOf = (
+      projects: ReadonlyArray<EnvironmentProject>,
+      groupingSettings: ProjectGroupingSettings,
+    ) =>
+      buildProjectGroups({ projects, settings: groupingSettings }).map((group) =>
+        group.members.map((member) => member.project.id),
+      );
+
+    for (const mode of ["repository", "repository_path"] as const) {
+      expect(membersOf([local, remote, elsewhere], settings(mode))).toEqual([
+        ["local", "remote"],
+        ["elsewhere"],
+      ]);
+      // Load balancing offers every machine whose project has the same logical key.
+      expect(deriveLogicalProjectKeyFromSettings(remote, settings(mode))).toBe(
+        deriveLogicalProjectKeyFromSettings(local, settings(mode)),
+      );
+    }
+    expect(membersOf([local, remote], settings("separate"))).toEqual([["local"], ["remote"]]);
+    expect(
+      membersOf(
+        [local, remote],
+        settings("repository", { [derivePhysicalProjectKey(remote)]: "separate" }),
+      ),
+    ).toEqual([["local"], ["remote"]]);
+    expect(membersOf([{ ...local, repositoryIdentity }, remote], settings("repository"))).toEqual([
+      ["local"],
+      ["remote"],
+    ]);
+    expect(
+      membersOf(
+        [
+          { ...local, isScratch: true },
+          { ...remote, isScratch: true },
+        ],
+        settings("repository"),
+      ),
+    ).toEqual([["local"], ["remote"]]);
   });
 
   it("dedupes stale registrations at one physical path using the freshest project", () => {
