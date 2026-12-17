@@ -50,12 +50,15 @@ export function settleFileViewedOverlay(
   answered: ReadonlySet<string>,
 ): FileViewedOverlay {
   if (states === null || overlay.size === 0) return overlay;
-  const next = new Map(overlay);
+  let next: Map<string, boolean> | undefined;
   for (const [path, pressed] of overlay) {
     if (pending.has(path)) continue;
-    if (answered.has(path) || isViewedState(states.get(path)) === pressed) next.delete(path);
+    if (answered.has(path) || isViewedState(states.get(path)) === pressed) {
+      next ??= new Map(overlay);
+      next.delete(path);
+    }
   }
-  return next.size === overlay.size ? overlay : next;
+  return next ?? overlay;
 }
 
 /** Revert only owned paths; later presses belong to other requests. */

@@ -46,7 +46,18 @@ describe("settleFileViewedOverlay", () => {
   it("keeps a press the host cannot have heard yet", () => {
     const overlay = new Map([["a.ts", false]]);
     const settled = settleFileViewedOverlay(overlay, states, new Set(["a.ts"]), NOTHING_ANSWERED);
+    expect(settled).toBe(overlay);
     expect(settled.get("a.ts")).toBe(false);
+  });
+
+  it("settles only answered paths without changing the previous overlay", () => {
+    const overlay = new Map([
+      ["a.ts", false],
+      ["b.ts", true],
+    ]);
+    const settled = settleFileViewedOverlay(overlay, states, new Set(["b.ts"]), new Set(["a.ts"]));
+    expect([...settled]).toEqual([["b.ts", true]]);
+    expect(overlay.size).toBe(2);
   });
 });
 
