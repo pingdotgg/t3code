@@ -781,6 +781,8 @@ async function restoreDatabaseBackup(
   const metadataSource = live === undefined ? mainBackup : mainTarget;
   const { mode } = live ?? (await NodeFSP.stat(mainBackup));
   await NodeFSP.writeFile(staged, "", { flag: "wx", mode: mode & 0o777 });
+  // Creation applies the umask; an in-place copy kept the exact mode.
+  await NodeFSP.chmod(staged, mode & 0o777);
   await setNoCopyOnWrite(staged, await isNoCopyOnWrite(metadataSource));
   // Free the trial's files before copying, so the restore needs no more space than a copy over
   // them did. The marker and the kept backup let a crash here restore again.
