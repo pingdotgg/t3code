@@ -615,14 +615,20 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
           threadKey: routeThreadKey,
           parentThreadId:
             selectedThread.lineage.parentThreadId ??
-            (mountedSideChat?.threadKey === routeThreadKey ? mountedSideChat.parentThreadId : null),
+            (mountedSideChat !== null && mountedSideChat.threadKey === routeThreadKey
+              ? mountedSideChat.parentThreadId
+              : null),
         }
       : mountedSideChat !== null && mountedSideChat.threadKey === routeThreadKey
         ? mountedSideChat
         : null;
+  const currentSideChatKey = currentSideChat !== null ? currentSideChat.threadKey : null;
+  const currentSideChatParentId = currentSideChat !== null ? currentSideChat.parentThreadId : null;
+  const mountedSideChatKey = mountedSideChat !== null ? mountedSideChat.threadKey : null;
+  const mountedSideChatParentId = mountedSideChat !== null ? mountedSideChat.parentThreadId : null;
   if (
-    currentSideChat?.threadKey !== mountedSideChat?.threadKey ||
-    currentSideChat?.parentThreadId !== mountedSideChat?.parentThreadId
+    currentSideChatKey !== mountedSideChatKey ||
+    currentSideChatParentId !== mountedSideChatParentId
   ) {
     setMountedSideChat(currentSideChat);
   }
