@@ -323,6 +323,22 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(harness.onData.mock.calls.map(([data]) => data)).toEqual(["日本"]);
   });
 
+  it("does not send cancelled IME preedit to the shell", async () => {
+    const harness = createHarness();
+    const surface = await harness.create();
+    surface.input.dispatchEvent(new Event("compositionstart"));
+    surface.input.value = "にほ";
+    surface.input.dispatchEvent(new Event("input"));
+    surface.input.dispatchEvent(Object.assign(new Event("compositionend"), { data: "" }));
+    expect(surface.input.value).toBe("");
+    expect(harness.onData).not.toHaveBeenCalled();
+
+    surface.input.dispatchEvent(new Event("compositionstart"));
+    surface.input.value = "に";
+    surface.input.dispatchEvent(Object.assign(new Event("compositionend"), { data: "日本" }));
+    expect(harness.onData.mock.calls).toEqual([["日本"]]);
+  });
+
   it("copies on Ctrl+Shift+C when a non-Latin layout reports another letter on KeyC", async () => {
     vi.stubGlobal("navigator", { platform: "Linux x86_64" });
     const harness = createHarness();

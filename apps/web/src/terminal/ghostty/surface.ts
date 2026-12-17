@@ -1541,7 +1541,9 @@ export class GhosttyTerminalSurface {
     this.input.style.opacity = "0";
     this.input.style.width = "1px";
     this.input.style.transform = "";
-    const data = this.input.value || event.data;
+    // The textarea can still hold preedit text when composition ends, even
+    // after Escape. Only the event carries the committed (or cancelled) text.
+    const data = event.data;
     if (data.length > 0) this.options.onData(data);
     this.input.value = "";
     this.compositionInputToSuppress = data;
