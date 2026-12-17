@@ -1499,7 +1499,14 @@ export const layer = Layer.effect(
           const inFlight = yield* Ref.modify(workspaceRefreshesRef, (refreshes) => {
             const current = refreshes.get(instance);
             const running = current?.get(input.cwd);
-            if (!input.fresh && running?.scanCwd === scanCwd) return [running, refreshes] as const;
+            // A fallback resolved before restoration must not displace the actual workspace scan.
+            if (
+              !input.fresh &&
+              running &&
+              (running.scanCwd === scanCwd || running.scanCwd === input.cwd)
+            ) {
+              return [running, refreshes] as const;
+            }
             const next = new Map(refreshes);
             next.set(instance, new Map(current).set(input.cwd, claimForCwd));
             return [undefined, next] as const;

@@ -2499,21 +2499,26 @@ it.layer(
       }),
     );
 
-    it.effect("does not publish an in-flight fallback over a restored workspace", () =>
+    it.effect("keeps the restored workspace scan when fallback requests overlap it", () =>
       Effect.gen(function* () {
         const h = yield* makeWorkspaceRescanHarness;
-        const fallback = yield* h.registry
-          .refreshWorkspaceSnapshot({
-            instanceId: h.first.instance.instanceId,
-            cwd: "/workspace",
-            scanCwd: "/project",
-          })
-          .pipe(Effect.forkChild);
+        const fallbackRefresh = h.registry.refreshWorkspaceSnapshot({
+          instanceId: h.first.instance.instanceId,
+          cwd: "/workspace",
+          scanCwd: "/project",
+        });
+        const fallback = yield* Effect.forkChild(fallbackRefresh);
         const completeFallback = yield* h.nextScan("/project");
         const restored = yield* h.refresh("/workspace").pipe(Effect.forkChild);
         const completeRestored = yield* h.nextScan("/workspace");
+        const delayedFallback = yield* Effect.forkChild(fallbackRefresh, {
+          startImmediately: true,
+        });
+        assert.equal(yield* Queue.size(h.scans), 0);
         yield* completeRestored("worktree");
-        yield* Fiber.join(restored);
+        const restoredProviders = yield* Fiber.join(restored);
+        assert.deepEqual(yield* Fiber.join(delayedFallback), restoredProviders);
+        assert.deepEqual(yield* h.skillsOf("/workspace"), ["worktree"]);
         yield* completeFallback("project");
         yield* Fiber.join(fallback);
         assert.deepEqual(yield* h.skillsOf("/workspace"), ["worktree"]);
