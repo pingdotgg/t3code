@@ -1,4 +1,11 @@
-import { resolveThreadConnectionStatus, type EnvironmentThreadShell } from "./models.ts";
+import { mSource, type M } from "gt-i18n";
+
+import {
+  resolveThreadConnectionStatus,
+  threadRuntimeIsActive,
+  type EnvironmentThreadShell,
+} from "./models.ts";
+import { THREAD_STATUS_TEXT } from "./threadActivityAnnouncement.ts";
 import { hasUnseenRunFailure } from "./threadSettled.ts";
 
 export type ThreadListStatus =
@@ -80,6 +87,49 @@ export function resolveThreadRequest(thread: ThreadListStatusInput) {
     return "request";
   }
   return null;
+}
+
+export type SideChatStatus = "approval" | "action" | "input" | "request" | "running";
+
+export type SideChatAttention = "approval" | "input";
+
+export function resolveSideChatStatus(thread: ThreadListStatusInput): SideChatStatus | null {
+  const request = resolveThreadRequest(thread);
+  if (request !== null) return request;
+  if (threadRuntimeIsActive(thread.runtime) || thread.remoteWorking === true) {
+    return "running";
+  }
+  return null;
+}
+
+export function sideChatStatusLabel(
+  status: SideChatStatus | null,
+  resolve: M = mSource,
+): string | null {
+  switch (status) {
+    case "approval":
+      return resolve(THREAD_STATUS_TEXT.approval);
+    case "input":
+    case "action":
+    case "request":
+      return resolve(THREAD_STATUS_TEXT.input);
+    case "running":
+      return resolve(THREAD_STATUS_TEXT.working);
+    case null:
+      return null;
+  }
+}
+
+export function resolveSideChatsAttention(
+  sideChats: ReadonlyArray<ThreadListStatusInput>,
+): SideChatAttention | null {
+  let attention: SideChatAttention | null = null;
+  for (const sideChat of sideChats) {
+    const request = resolveThreadRequest(sideChat);
+    if (request === "approval") return "approval";
+    if (request !== null) attention = "input";
+  }
+  return attention;
 }
 
 export function resolveThreadListStatus(thread: ThreadListStatusInput): ThreadListStatus {
