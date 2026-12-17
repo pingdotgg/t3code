@@ -1,5 +1,5 @@
 {
-  "5935c848567bc6a9": "Båda kan lägga till och skriva över TXT-, MD-, SRT-, VTT- och CSV-filer i mappen och undermappar. Högst 20 filer på 32 KB var. Borttagning pausar synkroniseringen.",
+  "b6ddf25f6b7a757d": "Båda kan lägga till och skriva över TXT-, MD-, SRT-, VTT- och CSV-filer i mappen och undermappar. Högst 20 filer på 4 MB var. Borttagning pausar synkroniseringen.",
   "4cb69cff4e65c82c": "Synkronisera mapp",
   "a6066bec4f83097c": "Rummet förblir anslutet när du byter projekt tills du lämnar eller stänger fönstret.",
   "8ab63ef39cce605c": "Lämna rum i andra projekt",
@@ -8,7 +8,7 @@
   "d3c4fed7360b34b9": "Synk pausad. Jämför kopiorna, åtgärda skillnaderna och välj identiska filer igen.",
   "a62f2e12912207a1": "Väntar på matchande filer",
   "408e4822aa4854d6": "Stoppa synk",
-  "bf28d5534d55c47e": "Båda kan skriva över filerna under anslutningen. Välj identiska kopior med unika namn. Högst 20 filer på 32 KB var.",
+  "1568af7437f06a6a": "Båda kan skriva över filerna under anslutningen. Välj identiska kopior med unika namn. Högst 20 filer på 4 MB var.",
   "35ad10eea663036b": "Starta tvåvägssynk",
   "b0e9ef5685ae0168": "Välj filer att synkronisera",
   "fb49dd619c5e4b20": "Kopiera betrodda filer till ett nytt lokalt projekt. Ändringar sparas lokalt. Högst 100 filer på 4 MB var, totalt 16 MB.",

@@ -7,8 +7,15 @@ import * as Schema from "effect/Schema";
 
 const decode = Schema.decodeUnknownOption(json);
 const encode = Schema.encodeSync(json);
-const prefix = "tinfinity1";
-export type DirectState = "preparing" | "invite" | "answer" | "connecting" | "connected" | "ended";
+const prefix = "tinfinity2";
+export type DirectState =
+  | "preparing"
+  | "invite"
+  | "answer"
+  | "connecting"
+  | "reconnecting"
+  | "connected"
+  | "ended";
 
 function parseCode(code: string, kind: "offer" | "answer") {
   if (code.length > 32768) throw new Error("Oversized code");
@@ -52,12 +59,14 @@ export function directRoom(options: {
   );
   const files = createProjectLink(fileChannel, options.folder);
   let closed = false;
+  let recovery: number | undefined;
   let expiry = window.setTimeout(end, 300000);
   let gatherTimer: number | undefined;
   let finishGathering: (() => void) | undefined;
   function close() {
     if (closed) return;
     closed = true;
+    window.clearTimeout(recovery);
     window.clearTimeout(expiry);
     finishGathering?.();
     sync.close();
@@ -73,7 +82,20 @@ export function directRoom(options: {
   channel.onclose = end;
   channel.onerror = end;
   peer.onconnectionstatechange = () => {
-    if (peer.connectionState === "failed" || peer.connectionState === "disconnected") end();
+    if (closed) return;
+    if (peer.connectionState === "failed") return end();
+    if (
+      peer.connectionState === "disconnected" &&
+      channel.readyState === "open" &&
+      recovery === undefined
+    ) {
+      recovery = window.setTimeout(end, 45000);
+      options.status("reconnecting");
+    } else if (peer.connectionState === "connected" && recovery !== undefined) {
+      window.clearTimeout(recovery);
+      recovery = undefined;
+      options.status("connected");
+    }
   };
   channel.onopen = fileChannel.onopen = () => {
     if (closed || channel.readyState !== "open" || fileChannel.readyState !== "open") return;

@@ -77,7 +77,7 @@ export function MultiplayerRoom({ projectKey, importProject, latestReply, onQuot
   const [stun, setStun] = useState(false);
   const [invalid, setInvalid] = useState(false);
   const [copied, setCopied] = useState(false);
-  const connected = state === "connected";
+  const connected = state === "connected" || state === "reconnecting";
   const active = room || connected;
   function leave() {
     session.leave();
@@ -185,6 +185,7 @@ export function MultiplayerRoom({ projectKey, importProject, latestReply, onQuot
           onClick={() => setOpen(true)}
         >
           {shared || syncState.phase !== "off" ? <FolderIcon /> : <UsersIcon />}
+          {state === "reconnecting" && <span role="status">{gt`Reconnecting…`}</span>}
           {syncState.phase === "conflict" && <span role="alert">{gt`Sync paused`}</span>}
           {syncState.phase === "live" && <span>{gt`Syncing`}</span>}
           <span className="hidden lg:inline">{gt`Multiplayer`}</span>

@@ -9,14 +9,41 @@ const wire = Schema.fromJsonString(ProjectSyncPacket);
 const decode = Schema.decodeUnknownOption(wire);
 const encode = Schema.encodeSync(wire);
 type Start = Extract<ProjectSyncPacket, { kind: "start" }>;
-type Tracked = { handle: FileSystemFileHandle; hash: string };
+type Tracked = { handle: FileSystemFileHandle; hash: string; stamp?: string; checked?: number };
 export type SyncState = { phase: "off" | "waiting" | "live" | "conflict"; names: string[] };
-const limit = 32768;
+const limit = 4 * 1024 * 1024;
+const chunk = 32768;
+type Edit = Extract<ProjectSyncPacket, { kind: "edit" }>;
+async function drain(channel: RTCDataChannel) {
+  if (channel.bufferedAmount < 524288) return;
+  await new Promise<void>((resolve, reject) => {
+    const timer = window.setTimeout(fail, 45000);
+    function cleanup() {
+      window.clearTimeout(timer);
+      channel.removeEventListener("bufferedamountlow", ready);
+      channel.removeEventListener("close", fail);
+    }
+    function ready() {
+      cleanup();
+      resolve();
+    }
+    function fail() {
+      cleanup();
+      reject(new Error("Transfer interrupted"));
+    }
+    channel.bufferedAmountLowThreshold = 262144;
+    channel.addEventListener("bufferedamountlow", ready);
+    channel.addEventListener("close", fail);
+  });
+}
 async function digest(bytes: Uint8Array<ArrayBuffer>) {
   return Encoding.encode(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
 }
 async function read(handle: FileSystemFileHandle) {
   const file = await handle.getFile();
+  return readBytes(file);
+}
+async function readBytes(file: File) {
   if (file.size > limit) throw new Error("File too large");
   const bytes = new Uint8Array(await file.arrayBuffer());
   return { bytes, hash: await digest(bytes) };
@@ -29,6 +56,10 @@ export function createProjectSync(channel: RTCDataChannel, notify: (state: SyncS
   let peer: Start | undefined;
   let timer: number | undefined;
   let revision = 0;
+  let partial:
+    | { name: string; base: string; size: number; parts: Uint8Array<ArrayBuffer>[] }
+    | undefined;
+  let queuedBytes = 0;
   let queue = Promise.resolve();
   let queued = 0;
   function send(value: ProjectSyncPacket) {
@@ -38,6 +69,7 @@ export function createProjectSync(channel: RTCDataChannel, notify: (state: SyncS
   }
   function stop(conflict = false) {
     revision++;
+    partial = undefined;
     window.clearTimeout(timer);
     const previous = local;
     local = undefined;
@@ -53,13 +85,14 @@ export function createProjectSync(channel: RTCDataChannel, notify: (state: SyncS
       names: conflict && previous ? [...previous.files.keys()] : [],
     });
   }
-  function enqueue(action: () => Promise<void>) {
+  function enqueue(action: () => Promise<void>, size = 0) {
     const token = revision;
-    if (queued >= 40) {
+    if (queued >= 40 || queuedBytes + size > 2 * limit) {
       stop(true);
       return;
     }
     queued++;
+    queuedBytes += size;
     queue = queue.then(async () => {
       try {
         if (token === revision) await action();
@@ -67,6 +100,7 @@ export function createProjectSync(channel: RTCDataChannel, notify: (state: SyncS
         if (token === revision) stop(true);
       } finally {
         queued--;
+        queuedBytes -= size;
       }
     });
   }
@@ -84,21 +118,32 @@ export function createProjectSync(channel: RTCDataChannel, notify: (state: SyncS
               if (!found.has(name)) throw new Error("Deleted");
             for (const [name, handle] of found) {
               const old = current.files.get(name);
-              current.files.set(name, { handle, hash: old?.hash ?? "new" });
+              current.files.set(name, { ...old, handle, hash: old?.hash ?? "new" });
             }
           }
           for (const [name, file] of current.files) {
-            const next = await read(file.handle);
+            const source = await file.handle.getFile();
+            const stamp = source.lastModified + "-" + source.size;
+            if (file.stamp === stamp && performance.now() - (file.checked ?? 0) < 30000) continue;
+            const next = await readBytes(source);
+            file.stamp = stamp;
+            file.checked = performance.now();
             if (current !== local || target !== peer) return;
             if (next.hash === file.hash) continue;
-            send({
-              kind: "edit",
-              id: current.id,
-              target: target.id,
-              name,
-              base: file.hash,
-              data: Encoding.encode(next.bytes),
-            });
+            for (let offset = 0; offset < next.bytes.length || offset === 0; offset += chunk) {
+              await drain(channel);
+              if (current !== local || target !== peer) return;
+              send({
+                kind: "edit",
+                offset,
+                more: offset + chunk < next.bytes.length,
+                id: current.id,
+                target: target.id,
+                name,
+                base: file.hash,
+                data: Encoding.encode(next.bytes.subarray(offset, offset + chunk)),
+              });
+            }
             if (file.hash === "new") notify({ phase: "live", names: [...current.files.keys()] });
             file.hash = next.hash;
           }
@@ -206,15 +251,34 @@ export function createProjectSync(channel: RTCDataChannel, notify: (state: SyncS
       return;
     }
     if (msg.target !== local?.id) return;
+    receive(msg);
+  };
+  function receive(msg: Edit) {
+    const decoded = Encoding.decode(msg.data);
+    const offset = msg.offset ?? 0;
+    if (
+      decoded._tag === "Failure" ||
+      decoded.success.length > chunk ||
+      offset !== (partial?.size ?? 0) ||
+      offset + decoded.success.length > limit ||
+      (msg.more && decoded.success.length !== chunk) ||
+      (partial && (partial.name !== msg.name || partial.base !== msg.base))
+    )
+      return stop(true);
+    const parts = partial?.parts ?? [];
+    parts.push(new Uint8Array(decoded.success));
+    const size = offset + decoded.success.length;
+    if (msg.more) {
+      partial = { parts, size, name: msg.name, base: msg.base };
+      return;
+    }
+    partial = undefined;
     enqueue(async () => {
       const session = local;
       if (!session) return;
       let file = session.files.get(msg.name);
       const token = revision;
-      const decoded = Encoding.decode(msg.data);
-      if (decoded._tag === "Failure" || decoded.success.length > limit)
-        throw new Error("Invalid data");
-      const bytes = new Uint8Array(decoded.success);
+      const bytes = new Uint8Array(await new Blob(parts).arrayBuffer());
       const hash = await digest(bytes);
       if (token !== revision) return;
       const added = !file;
@@ -235,6 +299,7 @@ export function createProjectSync(channel: RTCDataChannel, notify: (state: SyncS
           throw new Error("Conflict");
         await writer.close();
         file.hash = hash;
+        delete file.stamp;
         if (added && session === local) {
           session.files.set(msg.name, file);
           notify({ phase: "live", names: [...session.files.keys()] });
@@ -243,8 +308,8 @@ export function createProjectSync(channel: RTCDataChannel, notify: (state: SyncS
         await writer.abort().catch(() => undefined);
         throw error;
       }
-    });
-  };
+    }, size);
+  }
   channel.onclose = () => stop();
   return {
     start,

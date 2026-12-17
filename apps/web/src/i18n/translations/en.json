@@ -1,5 +1,5 @@
 {
-  "5935c848567bc6a9": "Both people can add and overwrite TXT, MD, SRT, VTT and CSV files in this folder and subfolders. Up to 20 files, 32 KB each. Deletions pause sync.",
+  "b6ddf25f6b7a757d": "Both people can add and overwrite TXT, MD, SRT, VTT and CSV files in this folder and subfolders. Up to 20 files, 4 MB each. Deletions pause sync.",
   "4cb69cff4e65c82c": "Sync folder",
   "a6066bec4f83097c": "This room stays connected across projects until you leave or close this window.",
   "8ab63ef39cce605c": "Leave rooms in other projects",
@@ -8,7 +8,7 @@
   "d3c4fed7360b34b9": "Sync paused. Check both copies, reconcile any differences and select matching files again.",
   "a62f2e12912207a1": "Waiting for matching files",
   "408e4822aa4854d6": "Stop sync",
-  "bf28d5534d55c47e": "Both people can overwrite these files while connected. Choose identical copies with unique names. Up to 20 files, 32 KB each.",
+  "1568af7437f06a6a": "Both people can overwrite these files while connected. Choose identical copies with unique names. Up to 20 files, 4 MB each.",
   "35ad10eea663036b": "Start two-way sync",
   "b0e9ef5685ae0168": "Choose files to sync",
   "fb49dd619c5e4b20": "Copy trusted files into a new project on this machine. Edits stay local. Up to 100 files, 4 MB each, 16 MB total.",

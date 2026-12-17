@@ -1,4 +1,5 @@
 import type { SharedProjectItem } from "@t3tools/contracts";
+import { SharedVideo } from "./SharedVideo";
 import { formatBytes } from "@t3tools/shared/formatBytes";
 import { useGT } from "gt-react";
 import { FolderIcon, FileIcon } from "lucide-react";
@@ -115,6 +116,7 @@ function RemoteFiles({
   const [more, setMore] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
+  const [video, setVideo] = useState<{ item: SharedProjectItem; size: number; modified: number }>();
   const [preview, setPreview] = useState<{ name: string; size: number; text: string }>();
   const [progress, setProgress] = useState<number>();
   const active = useRef<AbortController | null>(null);
@@ -137,6 +139,7 @@ function RemoteFiles({
     setBusy(true);
     setError(false);
     setPreview(undefined);
+    setVideo(undefined);
     try {
       await action(operation.signal);
     } catch (e) {
@@ -165,6 +168,13 @@ function RemoteFiles({
       return;
     }
     void run(async (signal) => {
+      if (/\.(webm|mp4|m4v|mov)$/i.test(item.name)) {
+        const packet = await link.request(item.id, 0);
+        if (packet.kind !== "data" || !packet.size || signal.aborted)
+          throw new Error("Unavailable");
+        setVideo({ item, size: packet.size, modified: packet.modified });
+        return;
+      }
       const data = await readProjectFile(link, item.id, signal);
       if (data) setPreview({ ...data, name: item.name });
     });
@@ -272,6 +282,7 @@ function RemoteFiles({
           className="text-destructive"
         >{gt`File unavailable. Refresh and try again.`}</p>
       )}
+      {video && <SharedVideo link={link} video={video} />}
       {preview && (
         <div className="rounded-md bg-muted p-2 text-xs">
           <p className="truncate">

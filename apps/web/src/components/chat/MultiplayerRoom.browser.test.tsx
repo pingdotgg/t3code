@@ -252,7 +252,8 @@ it("isolates project rooms and syncs approved folders across thread changes", as
   const copy = await project.getDirectoryHandle("copy", { create: true });
   const captions = await source.getDirectoryHandle("captions", { create: true });
   const original = await captions.getFileHandle("intro.srt", { create: true });
-  await edit(original, "first");
+  const large = "12345678".repeat(140000);
+  await edit(original, large);
   await source.getFileHandle(".env.txt", { create: true });
   vi.stubGlobal(
     "showDirectoryPicker",
@@ -286,7 +287,7 @@ it("isolates project rooms and syncs approved folders across thread changes", as
       },
       { timeout: 8000 },
     )
-    .toBe("first");
+    .toBe(large);
   await expect(copy.getFileHandle(".env.txt")).rejects.toThrow();
   const added = await copy.getFileHandle("new.md", { create: true });
   await edit(added, "second");
@@ -328,11 +329,27 @@ it("revokes file handles between chunks and rejects peer paths", async ({ onTest
   const answer = Promise.withResolvers<string>();
   const ready = Promise.withResolvers<void>();
   const shared = Promise.withResolvers<string>();
+  const connections: RTCPeerConnection[] = [];
+  const NativePeer = RTCPeerConnection;
+  vi.stubGlobal(
+    "RTCPeerConnection",
+    class extends NativePeer {
+      constructor(config?: RTCConfiguration) {
+        super(config);
+        connections.push(this);
+      }
+    },
+  );
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  const states: string[] = [];
   const host = directRoom({
     stun: false,
     receive: vi.fn(),
     folder: vi.fn(),
     status(state, code) {
+      states.push(state);
       if (state === "invite" && code) invite.resolve(code);
       if (state === "connected") ready.resolve();
     },
@@ -352,6 +369,13 @@ it("revokes file handles between chunks and rejects peer paths", async ({ onTest
   onTestFinished(() => guest.close());
   await host.accept(await answer.promise);
   await ready.promise;
+  const connection = connections[0];
+  if (!connection) throw new Error("Missing peer");
+  for (const state of ["disconnected", "connected"]) {
+    Object.defineProperty(connection, "connectionState", { configurable: true, value: state });
+    connection.dispatchEvent(new Event("connectionstatechange"));
+  }
+  expect(states.slice(-2)).toEqual(["reconnecting", "connected"]);
   host.files.share(project);
   const id = await shared.promise;
   expect((await guest.files.request("../file.txt", 0)).kind).toBe("error");

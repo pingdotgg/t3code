@@ -78,12 +78,14 @@ export function createProjectLink(
   let handles = new Map<string, Handle>();
   const keys = new Map<string, string>();
   let listing: { id: string; items: SharedProjectItem[] } | undefined;
-  let serving = false;
-  let pending:
-    | { request: string; resolve: (value: Response) => void; reject: () => void }
-    | undefined;
+  let serving = 0;
+  let listingActive = false;
+  const pending = new Map<string, { resolve: (value: Response) => void; reject: () => void }>();
+  function cancel() {
+    for (const transfer of pending.values()) transfer.reject();
+  }
   function send(packet: ProjectPacket) {
-    if (channel.readyState !== "open" || channel.bufferedAmount > 262144)
+    if (channel.readyState !== "open" || channel.bufferedAmount > 2097152)
       throw new Error("Unavailable");
     channel.send(encode(packet));
   }
@@ -109,11 +111,12 @@ export function createProjectLink(
     const scope = handles;
     const base = root;
     const handle = scope.get(id);
-    if (!handle || !base || serving) {
+    if (!handle || !base || serving >= 24 || (handle.kind === "directory" && listingActive)) {
       send({ kind: "error", request });
       return;
     }
-    serving = true;
+    serving++;
+    if (handle.kind === "directory") listingActive = true;
     try {
       const relative = await base.resolve(handle);
       if (scope !== handles) return;
@@ -163,35 +166,35 @@ export function createProjectLink(
     } catch {
       if (scope === handles) send({ kind: "error", request });
     } finally {
-      serving = false;
+      serving--;
+      if (handle.kind === "directory") listingActive = false;
     }
   }
   function request(id: string, offset: number) {
     return new Promise<Response>((resolve, reject) => {
-      if (pending) throw new Error("Transfer in progress");
+      if (pending.size >= 24) throw new Error("Transfer in progress");
       const request = uuid();
       send({ kind: "get", id, offset, request });
       const timer = window.setTimeout(() => {
-        if (pending?.request === request) pending.reject();
+        pending.get(request)?.reject();
       }, 20000);
-      pending = {
-        request,
+      pending.set(request, {
         resolve(value) {
           window.clearTimeout(timer);
-          pending = undefined;
+          pending.delete(request);
           resolve(value);
         },
         reject() {
           window.clearTimeout(timer);
-          pending = undefined;
+          pending.delete(request);
           reject(new Error("Transfer interrupted"));
         },
-      };
+      });
     });
   }
   function close() {
     reset();
-    pending?.reject();
+    cancel();
     channel.onmessage = null;
     channel.onclose = null;
     channel.close();
@@ -202,18 +205,18 @@ export function createProjectLink(
     if (packet._tag === "None") return;
     const message = packet.value;
     if (message.kind === "share") {
-      pending?.reject();
+      cancel();
       changed(message.root);
     } else if (message.kind === "get") {
       void serve(message).catch(close);
-    } else if (pending?.request === message.request) pending.resolve(message);
+    } else pending.get(message.request)?.resolve(message);
   };
   channel.onclose = () => {
     reset();
-    pending?.reject();
+    cancel();
     changed(null);
   };
-  return { share, close, request, cancel: () => pending?.reject() };
+  return { share, close, request, cancel };
 }
 export type ProjectLink = ReturnType<typeof createProjectLink>;
 
@@ -227,21 +230,31 @@ export async function readProjectFile(
 ) {
   let offset = 0;
   let version: string | undefined;
+  let size = chunk;
   while (!signal.aborted) {
-    const packet = await link.request(id, offset);
-    if (packet.kind !== "data" || packet.size > limit || signal.aborted)
-      throw new Error("File unavailable");
-    const next = packet.size + "-" + packet.modified;
-    if (version && version !== next) throw new Error("File changed");
-    version = next;
-    const bytes = Encoding.decode(packet.data);
-    if (bytes._tag === "Failure" || bytes.success.length !== Math.min(chunk, packet.size - offset))
-      throw new Error("Invalid chunk");
-    if (!output) return { size: packet.size, text: new TextDecoder().decode(bytes.success) };
-    await output.write(new Uint8Array(bytes.success));
-    offset += bytes.success.length;
-    progress?.(packet.size ? Math.floor((offset * 100) / packet.size) : 100);
-    if (offset === packet.size) return;
+    const count = Math.min(8, Math.ceil((size - offset) / chunk));
+    const packets = await Promise.all(
+      Array.from({ length: count }, (_, i) => link.request(id, offset + i * chunk)),
+    );
+    for (const packet of packets) {
+      if (packet.kind !== "data" || packet.size > limit || signal.aborted)
+        throw new Error("File unavailable");
+      const next = packet.size + "-" + packet.modified;
+      if (version && version !== next) throw new Error("File changed");
+      version = next;
+      size = packet.size;
+      const bytes = Encoding.decode(packet.data);
+      if (
+        bytes._tag === "Failure" ||
+        bytes.success.length !== Math.min(chunk, packet.size - offset)
+      )
+        throw new Error("Invalid chunk");
+      if (!output) return { size: packet.size, text: new TextDecoder().decode(bytes.success) };
+      await output.write(new Uint8Array(bytes.success));
+      offset += bytes.success.length;
+      progress?.(packet.size ? Math.floor((offset * 100) / packet.size) : 100);
+      if (offset === packet.size) return;
+    }
   }
   throw new Error("Canceled");
 }

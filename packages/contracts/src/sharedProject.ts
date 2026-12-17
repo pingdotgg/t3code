@@ -35,6 +35,8 @@ export const ProjectSyncPacket = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("stop"), id, conflict: Schema.Boolean }),
   Schema.Struct({
     kind: Schema.Literal("edit"),
+    offset: Schema.optionalKey(offset),
+    more: Schema.optionalKey(Schema.Boolean),
     id,
     target: id,
     name,

@@ -1,5 +1,5 @@
 {
-  "5935c848567bc6a9": "Chacun peut ajouter et écraser les fichiers TXT, MD, SRT, VTT et CSV de ce dossier et de ses sous-dossiers. Maximum 20 fichiers de 32 Ko. Une suppression suspend la synchronisation.",
+  "b6ddf25f6b7a757d": "Chacun peut ajouter et écraser les fichiers TXT, MD, SRT, VTT et CSV de ce dossier et de ses sous-dossiers. Maximum 20 fichiers de 4 Mo. Une suppression suspend la synchronisation.",
   "4cb69cff4e65c82c": "Synchroniser le dossier",
   "a6066bec4f83097c": "La salle reste connectée entre projets tant que vous ne la quittez pas ou ne fermez pas cette fenêtre.",
   "8ab63ef39cce605c": "Quitter les salles des autres projets",
@@ -8,7 +8,7 @@
   "d3c4fed7360b34b9": "Synchronisation suspendue. Comparez les copies, corrigez les différences et sélectionnez à nouveau les fichiers identiques.",
   "a62f2e12912207a1": "En attente de fichiers identiques",
   "408e4822aa4854d6": "Arrêter la synchronisation",
-  "bf28d5534d55c47e": "Chacun peut écraser ces fichiers pendant la connexion. Choisissez des copies identiques aux noms uniques. Maximum 20 fichiers de 32 Ko.",
+  "1568af7437f06a6a": "Chacun peut écraser ces fichiers pendant la connexion. Choisissez des copies identiques aux noms uniques. Maximum 20 fichiers de 4 Mo.",
   "35ad10eea663036b": "Synchroniser dans les deux sens",
   "b0e9ef5685ae0168": "Choisir les fichiers à synchroniser",
   "fb49dd619c5e4b20": "Copiez des fichiers fiables dans un nouveau projet local. Les modifications restent locales. Maximum 100 fichiers de 4 Mo, 16 Mo au total.",

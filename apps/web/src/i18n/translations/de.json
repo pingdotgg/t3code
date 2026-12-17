@@ -1,5 +1,5 @@
 {
-  "5935c848567bc6a9": "Beide können TXT-, MD-, SRT-, VTT- und CSV-Dateien in diesem Ordner und Unterordnern hinzufügen und überschreiben. Bis zu 20 Dateien je 32 KB. Löschen pausiert den Sync.",
+  "b6ddf25f6b7a757d": "Beide können TXT-, MD-, SRT-, VTT- und CSV-Dateien in diesem Ordner und Unterordnern hinzufügen und überschreiben. Bis zu 20 Dateien je 4 MB. Löschen pausiert den Sync.",
   "4cb69cff4e65c82c": "Ordner synchronisieren",
   "a6066bec4f83097c": "Der Raum bleibt beim Projektwechsel verbunden, bis du ihn verlässt oder das Fenster schließt.",
   "8ab63ef39cce605c": "Räume anderer Projekte verlassen",
@@ -8,7 +8,7 @@
   "d3c4fed7360b34b9": "Sync pausiert. Prüfe beide Kopien, gleiche Unterschiede aus und wähle die gleichen Dateien erneut.",
   "a62f2e12912207a1": "Warten auf passende Dateien",
   "408e4822aa4854d6": "Sync beenden",
-  "bf28d5534d55c47e": "Beide können diese Dateien während der Verbindung überschreiben. Wählt identische Kopien mit eindeutigen Namen. Bis zu 20 Dateien, je 32 KB.",
+  "1568af7437f06a6a": "Beide können diese Dateien während der Verbindung überschreiben. Wählt identische Kopien mit eindeutigen Namen. Bis zu 20 Dateien, je 4 MB.",
   "35ad10eea663036b": "In beide Richtungen synchronisieren",
   "b0e9ef5685ae0168": "Dateien zum Synchronisieren wählen",
   "fb49dd619c5e4b20": "Vertraute Dateien in ein neues lokales Projekt kopieren. Änderungen bleiben lokal. Maximal 100 Dateien, je 4 MB, insgesamt 16 MB.",

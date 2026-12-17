@@ -89,10 +89,10 @@ export function SyncControls({
           {folder ? (
             <>
               <bdi>{folder.name}</bdi>
-              <p>{gt`Both people can add and overwrite TXT, MD, SRT, VTT and CSV files in this folder and subfolders. Up to 20 files, 32 KB each. Deletions pause sync.`}</p>
+              <p>{gt`Both people can add and overwrite TXT, MD, SRT, VTT and CSV files in this folder and subfolders. Up to 20 files, 4 MB each. Deletions pause sync.`}</p>
             </>
           ) : (
-            <p>{gt`Both people can overwrite these files while connected. Choose identical copies with unique names. Up to 20 files, 32 KB each.`}</p>
+            <p>{gt`Both people can overwrite these files while connected. Choose identical copies with unique names. Up to 20 files, 4 MB each.`}</p>
           )}
           <div className="flex gap-2">
             <Button

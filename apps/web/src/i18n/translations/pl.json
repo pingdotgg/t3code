@@ -1,5 +1,5 @@
 {
-  "5935c848567bc6a9": "Obie osoby mogą dodawać i nadpisywać pliki TXT, MD, SRT, VTT i CSV w folderze i podfolderach. Do 20 plików po 32 KB. Usunięcie wstrzymuje synchronizację.",
+  "b6ddf25f6b7a757d": "Obie osoby mogą dodawać i nadpisywać pliki TXT, MD, SRT, VTT i CSV w folderze i podfolderach. Do 20 plików po 4 MB. Usunięcie wstrzymuje synchronizację.",
   "4cb69cff4e65c82c": "Synchronizuj folder",
   "a6066bec4f83097c": "Połączenie trwa po zmianie projektu aż do opuszczenia pokoju lub zamknięcia okna.",
   "8ab63ef39cce605c": "Opuść pokoje w innych projektach",
@@ -8,7 +8,7 @@
   "d3c4fed7360b34b9": "Wstrzymano synchronizację. Porównaj kopie, usuń różnice i ponownie wybierz identyczne pliki.",
   "a62f2e12912207a1": "Oczekiwanie na zgodne pliki",
   "408e4822aa4854d6": "Zatrzymaj synchronizację",
-  "bf28d5534d55c47e": "Obie osoby mogą nadpisywać pliki podczas połączenia. Wybierz identyczne kopie o unikalnych nazwach. Do 20 plików po 32 KB.",
+  "1568af7437f06a6a": "Obie osoby mogą nadpisywać pliki podczas połączenia. Wybierz identyczne kopie o unikalnych nazwach. Do 20 plików po 4 MB.",
   "35ad10eea663036b": "Rozpocznij synchronizację dwukierunkową",
   "b0e9ef5685ae0168": "Wybierz pliki do synchronizacji",
   "fb49dd619c5e4b20": "Skopiuj zaufane pliki do nowego projektu lokalnego. Zmiany pozostaną lokalne. Do 100 plików po 4 MB, łącznie 16 MB.",

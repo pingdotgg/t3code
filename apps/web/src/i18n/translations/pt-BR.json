@@ -1,5 +1,5 @@
 {
-  "5935c848567bc6a9": "Ambos podem adicionar e sobrescrever arquivos TXT, MD, SRT, VTT e CSV nesta pasta e subpastas. Até 20 arquivos de 32 KB. Exclusões pausam a sincronização.",
+  "b6ddf25f6b7a757d": "Ambos podem adicionar e sobrescrever arquivos TXT, MD, SRT, VTT e CSV nesta pasta e subpastas. Até 20 arquivos de 4 MB. Exclusões pausam a sincronização.",
   "4cb69cff4e65c82c": "Sincronizar pasta",
   "a6066bec4f83097c": "A sala continua conectada ao trocar de projeto até você sair ou fechar a janela.",
   "8ab63ef39cce605c": "Sair das salas de outros projetos",
@@ -8,7 +8,7 @@
   "d3c4fed7360b34b9": "Sincronização pausada. Compare as cópias, resolva as diferenças e selecione arquivos idênticos novamente.",
   "a62f2e12912207a1": "Aguardando arquivos idênticos",
   "408e4822aa4854d6": "Parar sincronização",
-  "bf28d5534d55c47e": "Ambos podem sobrescrever os arquivos durante a conexão. Escolha cópias idênticas com nomes únicos. Até 20 arquivos de 32 KB.",
+  "1568af7437f06a6a": "Ambos podem sobrescrever os arquivos durante a conexão. Escolha cópias idênticas com nomes únicos. Até 20 arquivos de 4 MB.",
   "35ad10eea663036b": "Iniciar sincronização bidirecional",
   "b0e9ef5685ae0168": "Escolher arquivos para sincronizar",
   "fb49dd619c5e4b20": "Copie arquivos confiáveis para um novo projeto local. As edições ficam locais. Até 100 arquivos de 4 MB, 16 MB no total.",
