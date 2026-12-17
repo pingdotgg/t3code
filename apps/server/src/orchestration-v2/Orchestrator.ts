@@ -6235,16 +6235,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : linked;
           const existing = links.find(visible);
           if (existing === undefined) return thread;
-          // CI pending with no failure yet at the start may fail before the first read. A
-          // caller's fresh read beats the link's last sync; a finished-checks answer kept from
-          // the last watch may be an older head's.
-          const checksPendingAtStart =
-            command.type === "thread.pull-request.watch" && command.checksPending !== undefined
-              ? command.checksPending
-              : existing.snapshot?.checksState === "pending" ||
-                existing.endedWatch?.checksPending === true;
-          const restartedRun =
-            checksPendingAtStart && (existing.endedWatch?.owedChecks ?? []).length === 0;
           const watch =
             command.type === "thread.pull-request-watch.sync"
               ? existing.watch?.startedAt === command.startedAt
@@ -6261,14 +6251,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                       passedChecks: [],
                       conflicting: false,
                       // Watching again must not repeat check or conflict news the last watch told.
-                      // Checks pending again with nothing owed are a restarted run, though: the
-                      // pass the last watch told would silence its wake. Owed optional work keeps
-                      // the pass, so the owed wake still comes once.
                       ...(existing.endedWatch && {
                         headSha: existing.endedWatch.headSha,
                         failedChecks: existing.endedWatch.failedChecks,
-                        passed: restartedRun ? false : existing.endedWatch.passed,
-                        passedChecks: restartedRun ? [] : existing.endedWatch.passedChecks,
+                        passed: existing.endedWatch.passed,
+                        passedChecks: existing.endedWatch.passedChecks,
                         conflicting: existing.endedWatch.conflicting,
                         rebaseRequired: existing.endedWatch.rebaseRequired,
                       }),
@@ -6284,7 +6271,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                       ...(existing.endedWatch?.approvalAnnounced !== undefined && {
                         approvalAnnounced: existing.endedWatch.approvalAnnounced,
                       }),
-                      ...(checksPendingAtStart && { checksPending: true }),
+                      // CI pending with no failure yet at the start may fail before the first
+                      // read. A caller's fresh read beats the link's last sync; a finished-checks
+                      // answer kept from the last watch may be an older head's.
+                      ...((command.type === "thread.pull-request.watch" &&
+                      command.checksPending !== undefined
+                        ? command.checksPending
+                        : existing.snapshot?.checksState === "pending" ||
+                          existing.endedWatch?.checksPending === true) && { checksPending: true }),
                       ...(existing.endedWatch?.checksAwaitedSince !== undefined && {
                         checksAwaitedSince: existing.endedWatch.checksAwaitedSince,
                       }),

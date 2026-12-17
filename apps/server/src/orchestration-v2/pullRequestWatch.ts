@@ -148,8 +148,16 @@ export function evaluatePullRequestWatch(
     gate.every((check) => check.status !== "pending" && !isFailedCheck(check));
   if (checks.length > 0 && !(unread && passedNow)) {
     const gateNames = gate.map((check) => check.name);
-    // A pass told on this head stays told through reruns until a gate check fails.
-    const told = passed && passedChecks.length === 0 ? gateNames : passedChecks;
+    // A pass told on this head stays told through reruns until a gate check fails. A new watch's
+    // first read (no merge queue answer yet) forgets it for gate checks running again: a run
+    // restarted after the last watch ended, like draft -> ready, is news that watch never told.
+    const toldBefore = passed && passedChecks.length === 0 ? gateNames : passedChecks;
+    const told =
+      watch.mergeQueueRemovalId === undefined
+        ? toldBefore.filter(
+            (name) => !gate.some((check) => check.name === name && check.status === "pending"),
+          )
+        : toldBefore;
     const gateFailed = gate.some(isFailedCheck);
     // Checks can start and finish between sweeps; a new name in the gate is news.
     const gateGrew = gateNames.some((name) => !told.includes(name));
