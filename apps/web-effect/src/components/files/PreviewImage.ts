@@ -371,7 +371,7 @@ export const PreviewImageNoDeps = Html.component({
                     ? m(msg("Loading image…"))
                     : `${format.format(natural.width)} × ${format.format(natural.height)}`,
                 ),
-              h.div.class("flex items-center gap-1").children(
+              h.div.class("flex flex-wrap items-center gap-1").children(
                 IconButton(h, tips, {
                   id: "zoom-out",
                   label: m(msg("Zoom out")),
