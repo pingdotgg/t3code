@@ -35,7 +35,7 @@ import {
   type PendingBackgroundWorkTask,
   pullRequestWatchTaskId,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import { formatLiveDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import { formatDuration, formatLiveDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
 import * as DateTime from "effect/DateTime";
 import { AsyncResult } from "effect/reactivity";
@@ -166,14 +166,30 @@ function commandOutputTail(text: string, lines: number) {
 }
 
 /** Ticks alone, so a running row's clock re-renders nothing around it. */
-function Elapsed(props: { readonly startedAt: DateTime.Utc }) {
+function LiveElapsed(props: { readonly startedAtMs: number }) {
   const theme = useTheme();
   const m = useMessages();
-  const startedAtMs = DateTime.toEpochMillis(props.startedAt);
-  const nowMs = useElapsedClock(startedAtMs);
+  const nowMs = useElapsedClock(props.startedAtMs);
   return (
     <Text fontSize={12} color={theme.muted}>
-      {formatLiveDuration(Math.max(0, nowMs - startedAtMs), m)}
+      {formatLiveDuration(Math.max(0, nowMs - props.startedAtMs), m)}
+    </Text>
+  );
+}
+
+function Elapsed(props: {
+  readonly timing: Pick<ThreadStructureTurnItem, "status" | "startedAt" | "completedAt">;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const { status, startedAt, completedAt } = props.timing;
+  if (startedAt === null) return null;
+  const startedAtMs = DateTime.toEpochMillis(startedAt);
+  if (isOrchestrationV2WorkActive(status)) return <LiveElapsed startedAtMs={startedAtMs} />;
+  const durationMs = completedAt === null ? 0 : DateTime.toEpochMillis(completedAt) - startedAtMs;
+  return durationMs <= 0 ? null : (
+    <Text fontSize={12} color={theme.muted}>
+      {formatDuration(durationMs, m)}
     </Text>
   );
 }
@@ -230,9 +246,7 @@ function AgentRow(props: {
             {status}
           </Text>
         ) : null}
-        {agent?.startedAt && isOrchestrationV2WorkActive(agent.status) ? (
-          <Elapsed startedAt={agent.startedAt} />
-        ) : null}
+        {agent ? <Elapsed timing={agent} /> : null}
       </View>
       {progress && progress !== title ? (
         <Text fontSize={12} color={theme.muted} numberOfLines={1}>
@@ -311,10 +325,7 @@ function WorkRow(props: {
   const command = commandDisplayText(pending?.command ?? execution?.input ?? "");
   const title = command && (!pending?.description || command === item.label) ? null : item.label;
   const showHeader = title !== null || item.needsUserAction;
-  const elapsed =
-    execution?.startedAt && isOrchestrationV2WorkActive(execution.status) ? (
-      <Elapsed startedAt={execution.startedAt} />
-    ) : null;
+  const elapsed = execution ? <Elapsed timing={execution} /> : null;
   const clipped =
     command.length > COMMAND_CHARS || command.split("\n", COMMAND_LINES + 1).length > COMMAND_LINES;
   const mono = monoFont === undefined ? {} : { font: monoFont };
@@ -360,13 +371,13 @@ function WorkRow(props: {
                 paddingBottom: 8,
               }}
             >
-              <Text fontSize={11} lineHeight={16} color={theme.muted} {...mono}>
+              <Text fontSize={12} lineHeight={17} color={theme.muted} {...mono}>
                 $
               </Text>
               <View layout={{ flex: 1, gap: 4 }}>
                 <Text
-                  fontSize={11}
-                  lineHeight={16}
+                  fontSize={12}
+                  lineHeight={17}
                   color={theme.foreground}
                   numberOfLines={clipped && !expanded ? COMMAND_LINES : 0}
                   {...mono}
