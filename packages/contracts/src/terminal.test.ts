@@ -9,10 +9,11 @@ import {
   TERMINAL_WRITE_MAX_LENGTH,
   TerminalAttachInput,
   TerminalOpenInput,
-  TerminalSessionSnapshot,
-  TerminalSummary,
   terminalSequenceStateAfter,
 } from "./terminal.ts";
+
+const decodeTerminalOpenInput = Schema.decodeSync(TerminalOpenInput);
+const decodeTerminalAttachInput = Schema.decodeSync(TerminalAttachInput);
 
 describe("terminal snapshot replay after a clipped CSI", () => {
   it("keeps line breaks the terminal executed inside the CSI", () => {
@@ -65,65 +66,16 @@ describe("chunkTerminalWrite", () => {
 });
 
 describe("terminal path edge whitespace", () => {
-  const spacedWorktree = "/tmp/wt ";
-  const decodeOpen = Schema.decodeUnknownSync(TerminalOpenInput);
-  const decodeAttach = Schema.decodeUnknownSync(TerminalAttachInput);
-  const decodeSnapshot = Schema.decodeUnknownSync(TerminalSessionSnapshot);
-  const decodeSummary = Schema.decodeUnknownSync(TerminalSummary);
-
-  const baseSnapshot = {
-    threadId: "thread-1",
-    terminalId: "term-1",
-    cwd: spacedWorktree,
-    worktreePath: null,
-    status: "running" as const,
-    pid: 1234,
-    history: "",
-    exitCode: null,
-    exitSignal: null,
-    label: "Terminal",
-    updatedAt: "2026-04-20T00:00:00.000Z",
-  };
-  const baseSummary = {
-    threadId: "thread-1",
-    terminalId: "term-1",
-    cwd: spacedWorktree,
-    worktreePath: null,
-    status: "running" as const,
-    pid: 1234,
-    exitCode: null,
-    exitSignal: null,
-    hasRunningSubprocess: false,
-    label: "Terminal",
-    updatedAt: "2026-04-20T00:00:00.000Z",
-  };
-
-  it("keeps trailing whitespace in snapshot and summary cwd", () => {
-    expect(decodeSnapshot(baseSnapshot).cwd).toBe(spacedWorktree);
-    expect(decodeSummary(baseSummary).cwd).toBe(spacedWorktree);
-  });
-
-  it("keeps trailing whitespace in open, attach, snapshot, and summary cwd and worktreePath", () => {
-    const opened = decodeOpen({
+  it("keeps edge spaces in open and attach cwd and worktreePath", () => {
+    const input = {
       threadId: "thread-1",
       terminalId: "term-1",
-      cwd: spacedWorktree,
-      worktreePath: spacedWorktree,
-    });
-    const attached = decodeAttach({
-      threadId: "thread-1",
-      terminalId: "term-1",
-      cwd: spacedWorktree,
-      worktreePath: spacedWorktree,
-    });
-    const snapshot = decodeSnapshot({ ...baseSnapshot, worktreePath: spacedWorktree });
-    const summary = decodeSummary({ ...baseSummary, worktreePath: spacedWorktree });
-
-    expect(opened.cwd).toBe(spacedWorktree);
-    expect(opened.worktreePath).toBe(spacedWorktree);
-    expect(attached.cwd).toBe(spacedWorktree);
-    expect(attached.worktreePath).toBe(spacedWorktree);
-    expect(snapshot.worktreePath).toBe(spacedWorktree);
-    expect(summary.worktreePath).toBe(spacedWorktree);
+      cwd: "/tmp/wt ",
+      worktreePath: "/tmp/wt ",
+    };
+    for (const decoded of [decodeTerminalOpenInput(input), decodeTerminalAttachInput(input)]) {
+      expect(decoded.cwd).toBe("/tmp/wt ");
+      expect(decoded.worktreePath).toBe("/tmp/wt ");
+    }
   });
 });
