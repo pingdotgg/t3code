@@ -272,7 +272,6 @@ const clientLaunchHarness = (input: {
         "orchestration" as const,
         ...(input.pullRequests ? ["pull-requests" as const] : []),
       ]),
-      ...(input.threadGroups === undefined ? {} : { threadGroups: input.threadGroups }),
     }),
     DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer)),
   );
