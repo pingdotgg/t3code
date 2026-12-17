@@ -1156,34 +1156,57 @@ effectIt.effect(
         "",
       ].join("\0");
     const thread = `${PortScanner.AGENT_THREAD_ENV}=thread-a`;
-    // 4242 was started with `nohup … &`: its shell, which led group 4299, has exited.
-    const processes: Record<string, { readonly row: string; readonly kept: string }> = {
-      "4242": { row: "4242 1 4299 next-server (v16.4.6)", kept: kept("PATH=/usr/bin", thread) },
-      "4243": {
-        row: "4243 4301 4243 tool-server",
-        kept: kept(thread, `${PortScanner.AGENT_MCP_SERVER_ENV}=1`),
-      },
+    const marked = kept(thread, `${PortScanner.AGENT_MCP_SERVER_ENV}=1`);
+    // Each process's parent, group and title, and what the kernel keeps of its launch.
+    const processes: Record<string, readonly [number, number, string, string?]> = {
+      // Started with `nohup … &`: its shell, which led group 4299, has exited.
+      "4242": [1, 4299, "next-server (v16.4.6)", kept("PATH=/usr/bin", thread)],
+      // An MCP server of agent CLI 4301, which this server started.
+      "4243": [4301, 4243, "tool-server", marked],
       // Ruby erases the environment when the title is longer than the arguments, as Puma's is.
-      "4244": { row: "4244 1 4298 puma 8.0.2 (tcp://localhost:43130) [app]", kept: kept() },
+      "4244": [1, 4298, "puma 8.0.2 (tcp://localhost:43130) [app]", kept()],
+      // An MCP server of agent CLI 4310, which runs in the group of its npm launcher 4210.
+      "4245": [4310, 4245, "tool-server", marked],
+      "4310": [4210, 4210, "codex"],
+      "4210": [process.pid, 4210, "node codex"],
+      // A tool still in the group of its agent 4220, under a wrapper.
+      "4246": [4320, 4220, "tool-server", kept(thread)],
+      "4220": [process.pid, 4220, "agent"],
     };
-    const agentCli = { row: `4301 ${process.pid} 4301`, kept: "" };
+    const listeners = [4242, 4243, 4244, 4245, 4246];
+    let parentLookupsFail = true;
     const layer = layerScanner.pipe(
       Layer.provide(
         Layer.mergeAll(
           layerNoProc,
           Layer.succeed(ProcessRunner.ProcessRunner, {
-            run: (input) =>
-              Effect.succeed(
+            run: (input) => {
+              if (input.command === "lsof") {
+                return Effect.succeed(
+                  processOutput(
+                    listeners.map((pid, index) => `p${pid}\ncnode\nn*:${port + index}\n`).join(""),
+                  ),
+                );
+              }
+              const format = input.args[input.args.indexOf("-o") + 1]!;
+              if (format === "pid=,ppid=" && parentLookupsFail) return processProbeFailure(input);
+              return Effect.succeed(
                 processOutput(
-                  input.command === "lsof"
-                    ? `p4242\ncnode\nn*:${port}\np4243\ncnode\nn*:${port + 1}\np4244\ncruby\nn*:${port + 2}\n`
-                    : input.args
-                        .at(-1)!
-                        .split(",")
-                        .flatMap((pid) => processes[pid]?.row ?? [])
-                        .join("\n"),
+                  input.args
+                    .at(-1)!
+                    .split(",")
+                    .flatMap((pid) => {
+                      const row = processes[pid];
+                      if (row === undefined) return [];
+                      const [parent, group, title] = row;
+                      return format === "pid=,ppid="
+                        ? `${pid} ${parent}`
+                        : `${pid} ${parent} ${group}${format.endsWith("command=") ? ` ${title}` : ""}`;
+                    })
+                    .join("\n"),
                 ),
-              ),
+              );
+            },
           }),
           Layer.succeed(HostProcess.Platform, "darwin"),
           FetchHttpClient.layer,
@@ -1194,7 +1217,7 @@ effectIt.effect(
       DataType: { I32: 0, U32: 1, I64: 2, U8Array: 3 },
       load: ({ paramsValue }: { readonly paramsValue: ReadonlyArray<unknown> }) => {
         const [name, , output, size] = paramsValue as [Buffer, number, Buffer, Buffer];
-        const launch = processes[name.readInt32LE(8)]?.kept;
+        const launch = processes[name.readInt32LE(8)]?.[3];
         if (!launch) return -1;
         size.writeBigUInt64LE(BigInt(output.writeInt32LE(3, 0) + output.write(launch, 4)), 0);
         return 0;
@@ -1209,9 +1232,12 @@ effectIt.effect(
         .scan()
         .pipe(Effect.map((servers) => servers.filter((server) => server.agent !== null)));
       const expected = [{ pid: 4242, port, agent: { threadId: "thread-a" } }];
-      // The lookup of 4243's starter fails, so nothing yet says the agent CLI started it.
-      expect.soft(yield* owned, "starter lookup failed").toMatchObject(expected);
-      processes["4301"] = agentCli;
+      // No answer on who leads a group or started a starter, so no recovered listener is trusted.
+      expect.soft(yield* owned, "parent lookups failed").toEqual([]);
+      parentLookupsFail = false;
+      // 4243's starter is still missing, so nothing yet says the agent CLI started it.
+      expect.soft(yield* owned, "starter missing").toMatchObject(expected);
+      processes["4301"] = [process.pid, 4301, "claude"];
       expect(yield* owned).toMatchObject(expected);
     }).pipe(
       Effect.provideService(DarwinProcessArguments.NativeBinding, binding),

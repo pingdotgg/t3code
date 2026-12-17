@@ -733,12 +733,17 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
           mcpServer: variables.has(AGENT_MCP_SERVER_ENV),
         });
       }
+      // A failed lookup returns no rows, which is also what an exited process looks like.
+      let lookupFailed = false;
       const readParents = (pids: ReadonlyArray<number>) =>
         pids.length === 0
           ? Effect.succeed(new Map<number, number>())
           : ps(["-o", "pid=,ppid=", "-p", pids.join(",")]).pipe(
               Effect.map((result) => parsePsParents(result.stdout)),
-              Effect.orElseSucceed(() => new Map<number, number>()),
+              Effect.orElseSucceed(() => {
+                lookupFailed = true;
+                return new Map<number, number>();
+              }),
             );
       const leaderParents = yield* readParents([
         ...new Set(
@@ -761,20 +766,27 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
           ? new Map<number, ProcessTableRow>()
           : yield* ps(["-o", "pid=,ppid=,pgid=", "-p", starterPids.join(",")]).pipe(
               Effect.map((result) => parseProcessTable(result.stdout)),
-              Effect.orElseSucceed(() => new Map<number, ProcessTableRow>()),
+              Effect.orElseSucceed(() => {
+                lookupFailed = true;
+                return new Map<number, ProcessTableRow>();
+              }),
             );
-      // Without its starter, a recovered MCP mark cannot tell the CLI's own server from one that
-      // server launched. Left unread, as `ps` alone would have it, until a scan finds the starter.
+      const starterLeaderParents = yield* readParents([
+        ...new Set([...starters.values()].flatMap((row) => (row.pgid === row.pid ? [] : row.pgid))),
+      ]);
+      // A recovered listener is the agent's own tool unless these lookups say otherwise, so it is
+      // left unread, as `ps` alone would have it, until a scan gets every answer. A leader that
+      // exited is an answer; a starter that is missing is not.
       for (const pid of kept.keys()) {
         const row = rows.get(pid);
-        if (row?.threadId && row.mcpServer && row.group === pid && !starters.has(row.parent)) {
+        if (
+          row?.threadId &&
+          (lookupFailed || (row.mcpServer && row.group === pid && !starters.has(row.parent)))
+        ) {
           rows.delete(pid);
           requestedAgentScan += 1;
         }
       }
-      const starterLeaderParents = yield* readParents([
-        ...new Set([...starters.values()].flatMap((row) => (row.pgid === row.pid ? [] : row.pgid))),
-      ]);
       const startedByAgentCli = (parent: number) => {
         const starter = starters.get(parent);
         return (
