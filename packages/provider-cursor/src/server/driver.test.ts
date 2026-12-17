@@ -186,6 +186,49 @@ it.layer(layerTest)("CursorDriver", (it) => {
       }),
   );
 
+  it.effect("keeps the SDK session open after a turn start's own scope ends", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("cursor-turn-start-scope");
+      let closed = 0;
+      const instance = yield* CursorDriver.create({
+        instanceId,
+        displayName: "Grok Build",
+        enabled: true,
+        environment: [{ name: "CURSOR_API_KEY", value: "turn-start-scope-key", sensitive: true }],
+        config: CursorDriver.defaultConfig(),
+      }).pipe(
+        Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
+          assertComplete: Effect.void,
+          open: () =>
+            Effect.succeed({
+              agentId: "turn-start-scope-agent",
+              listMessages: Effect.succeed([]),
+              send: () => Effect.die("This test only opens a session"),
+              close: Effect.sync(() => {
+                closed += 1;
+              }),
+            }),
+        }),
+      );
+      const threadId = ThreadId.make("cursor-turn-start-scope-thread");
+      const modelSelection = { instanceId, model: "auto" };
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const runtime = yield* instance.orchestrationAdapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("cursor-turn-start-scope-session"),
+        modelSelection,
+        runtimePolicy,
+      });
+      // ProviderTurnStartService.start opens the thread inside a scope that ends once the turn starts.
+      yield* runtime.ensureThread({ threadId, modelSelection, runtimePolicy }).pipe(Effect.scoped);
+      expect(closed).toBe(0);
+    }),
+  );
+
   it.effect("budgets handoffs for the SDK model across catalog refreshes and option changes", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
