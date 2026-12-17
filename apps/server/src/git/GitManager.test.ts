@@ -1738,6 +1738,134 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  it.effect(
+    "branchPullRequest reuses remoteTrackingRefs and skips findPublishedBranchRemote for deleted local branches",
+    () =>
+      Effect.gen(function* () {
+        const repoDir = yield* makeTempDir("t3code-git-manager-");
+        yield* initRepo(repoDir);
+        const originDir = yield* createBareRemote();
+        const forkDir = yield* createBareRemote();
+        yield* runGit(repoDir, ["remote", "add", "origin", originDir]);
+        yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+        yield* runGit(repoDir, ["remote", "add", "fork", forkDir]);
+        yield* runGit(repoDir, ["checkout", "-b", "feature/deleted-1"]);
+        yield* runGit(repoDir, ["push", "-u", "origin", "feature/deleted-1"]);
+        yield* runGit(repoDir, ["checkout", "-b", "feature/a/child"]);
+        yield* runGit(repoDir, ["push", "-u", "fork", "feature/a/child"]);
+        yield* runGit(repoDir, ["checkout", "main"]);
+        yield* runGit(repoDir, ["branch", "-D", "feature/deleted-1", "feature/a/child"]);
+        yield* configureVisibleRemoteUrlWithLocalRewrite(
+          repoDir,
+          "origin",
+          "git@github.com:pingdotgg/t3code.git",
+          originDir,
+        );
+        yield* configureVisibleRemoteUrlWithLocalRewrite(
+          repoDir,
+          "fork",
+          "git@github.com:alice/t3code.git",
+          forkDir,
+        );
+
+        const { manager, providerCalls } = yield* makeManager({
+          providerScenario: {
+            prListByHeadSelector: {
+              "feature/deleted-1": [
+                {
+                  number: 101,
+                  title: "Deleted origin branch PR",
+                  url: "https://github.com/pingdotgg/t3code/pull/101",
+                  baseRefName: "main",
+                  headRefName: "feature/deleted-1",
+                  state: "open",
+                  updatedAt: "2026-04-04T15:00:00Z",
+                },
+              ],
+              "feature/a/child": [
+                {
+                  number: 102,
+                  title: "Deleted fork child PR",
+                  url: "https://github.com/pingdotgg/t3code/pull/102",
+                  baseRefName: "main",
+                  headRefName: "feature/a/child",
+                  state: "open",
+                  isCrossRepository: true,
+                  headRepositoryNameWithOwner: "alice/t3code",
+                  headRepositoryOwnerLogin: "alice",
+                  updatedAt: "2026-04-05T15:00:00Z",
+                },
+              ],
+              "feature/a": [
+                {
+                  number: 999,
+                  title: "Wrong prefix match PR",
+                  url: "https://github.com/pingdotgg/t3code/pull/999",
+                  baseRefName: "main",
+                  headRefName: "feature/a",
+                  state: "open",
+                  isCrossRepository: true,
+                  headRepositoryNameWithOwner: "alice/t3code",
+                  headRepositoryOwnerLogin: "alice",
+                  updatedAt: "2026-04-05T15:00:00Z",
+                },
+              ],
+            },
+          },
+        });
+
+        const { tracer, spanCount } = makeRoutineSpanRecorder();
+
+        expect(
+          yield* manager
+            .branchPullRequest({ cwd: repoDir, branch: "feature/deleted-1" })
+            .pipe(Effect.withTracer(tracer)),
+        ).toMatchObject({ number: 101, state: "open" });
+        expect(
+          yield* manager
+            .branchPullRequest({ cwd: repoDir, branch: "feature/a/child" })
+            .pipe(Effect.withTracer(tracer)),
+        ).toMatchObject({ number: 102, state: "open" });
+        expect(
+          yield* manager
+            .branchPullRequest({ cwd: repoDir, branch: "feature/a" })
+            .pipe(Effect.withTracer(tracer)),
+        ).toBeNull();
+        expect(
+          yield* manager
+            .branchPullRequest({ cwd: repoDir, branch: "feature/no-remote" })
+            .pipe(Effect.withTracer(tracer)),
+        ).toBeNull();
+
+        expect(listedSelectors(providerCalls)).toContain("feature/a/child");
+        expect(spanCount("GitManager.branchPullRequest.remoteTrackingRefs")).toBe(1);
+        expect(spanCount("GitManager.findPublishedBranchRemote")).toBe(0);
+        expect(spanCount("findPublishedBranchRemote")).toBe(0);
+
+        yield* manager.invalidateStatus(repoDir);
+        expect(
+          yield* manager
+            .branchPullRequest({ cwd: repoDir, branch: "feature/a" })
+            .pipe(Effect.withTracer(tracer)),
+        ).toBeNull();
+        expect(spanCount("GitManager.branchPullRequest.remoteTrackingRefs")).toBe(2);
+        expect(spanCount("GitManager.findPublishedBranchRemote")).toBe(0);
+        expect(spanCount("findPublishedBranchRemote")).toBe(0);
+
+        expect(
+          yield* manager
+            .branchPullRequest(
+              { cwd: repoDir, branch: "feature/no-remote" },
+              { freshGitState: true },
+            )
+            .pipe(Effect.withTracer(tracer)),
+        ).toBeNull();
+        expect(spanCount("GitManager.branchPullRequest.remoteTrackingRefs")).toBe(3);
+        expect(spanCount("GitManager.findPublishedBranchRemote")).toBe(0);
+        expect(spanCount("findPublishedBranchRemote")).toBe(0);
+      }),
+  );
+
   it.effect("reads a pull request again when this checkout pushed past its cached head", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");

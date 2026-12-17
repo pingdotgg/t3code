@@ -3015,11 +3015,15 @@ export const make = Effect.gen(function* () {
       branch: string;
       upstreamRef: string | null;
       defaultBranch: string | null;
+      localBranchExists?: boolean;
       remoteName?: string;
     },
   ) {
     const headContext = yield* resolveBranchHeadContext(cwd, details);
-    if (details.upstreamRef === null || headContext.remoteName === null) {
+    if (
+      details.localBranchExists !== false &&
+      (details.upstreamRef === null || headContext.remoteName === null)
+    ) {
       const remoteName = yield* findPublishedBranchRemote(cwd, details.branch).pipe(
         Effect.orElseSucceed(() => null),
       );
@@ -4674,8 +4678,8 @@ export const make = Effect.gen(function* () {
         upstreamRef = `${remoteName}/${upstreamBranch}`;
       }
     } else if (!localBranchExists) {
-      const trackingRemotes = yield* remember(
-        `trackingRemotes\u0000${branch}`,
+      const allRemoteTrackingRefs = yield* remember(
+        "remoteTrackingRefs",
         gitCore
           .execute({
             operation: "GitManager.branchPullRequest.remoteTrackingRefs",
@@ -4684,22 +4688,58 @@ export const make = Effect.gen(function* () {
             routine: true,
           })
           .pipe(
-            Effect.map((trackingRefs) => {
-              const refNames = new Set(
-                trackingRefs.stdout
-                  .split("\n")
-                  .map(trimAsciiWhitespace)
-                  .filter((remoteRef) => remoteRef.length > 0),
-              );
-              return remoteNames
-                .filter((candidate) => refNames.has(`refs/remotes/${candidate}/${branch}`))
-                .join("\n");
-            }),
+            Effect.map((trackingRefs) =>
+              trackingRefs.stdoutTruncated
+                ? null
+                : trackingRefs.stdout
+                    .split("\n")
+                    .map(trimAsciiWhitespace)
+                    .filter((remoteRef) => remoteRef.length > 0)
+                    .join("\n"),
+            ),
           ),
       );
-      const matchingRemoteNames = (trackingRemotes ?? "")
-        .split("\n")
-        .filter((candidate) => candidate.length > 0);
+      let matchingRemoteNames: ReadonlyArray<string>;
+      if (allRemoteTrackingRefs !== null) {
+        const wrappedTrackingRefs = `\n${allRemoteTrackingRefs}\n`;
+        matchingRemoteNames =
+          allRemoteTrackingRefs.length === 0
+            ? []
+            : remoteNames.filter((candidate) =>
+                wrappedTrackingRefs.includes(`\nrefs/remotes/${candidate}/${branch}\n`),
+              );
+      } else {
+        const trackingRemotes = yield* remember(
+          `trackingRemotes\u0000${branch}`,
+          gitCore
+            .execute({
+              operation: "GitManager.branchPullRequest.remoteTrackingRefs",
+              cwd: cacheCwd,
+              args: [
+                "for-each-ref",
+                "--format=%(refname)",
+                ...remoteNames.map((candidate) => `refs/remotes/${candidate}/${branch}`),
+              ],
+              routine: true,
+            })
+            .pipe(
+              Effect.map((trackingRefs) => {
+                const refNames = new Set(
+                  trackingRefs.stdout
+                    .split("\n")
+                    .map(trimAsciiWhitespace)
+                    .filter((remoteRef) => remoteRef.length > 0),
+                );
+                return remoteNames
+                  .filter((candidate) => refNames.has(`refs/remotes/${candidate}/${branch}`))
+                  .join("\n");
+              }),
+            ),
+        );
+        matchingRemoteNames = (trackingRemotes ?? "")
+          .split("\n")
+          .filter((candidate) => candidate.length > 0);
+      }
       if (matchingRemoteNames.length > 1) {
         return yield* new GitManagerError({
           operation: "branchPullRequest",
