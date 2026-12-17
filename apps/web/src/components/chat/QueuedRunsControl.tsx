@@ -677,7 +677,7 @@ function QueuedMessage(props: {
           <div
             className={cn(
               "flex flex-col gap-2",
-              fold !== null && cn("max-h-96 overflow-auto", FOLDED_BODY_INSET_CLASS_NAME),
+              fold !== null && [FOLDED_BODY_INSET_CLASS_NAME, "max-h-96 overflow-auto pb-0.5"],
             )}
           >
             {props.thumbnails.length > 0 ? (
