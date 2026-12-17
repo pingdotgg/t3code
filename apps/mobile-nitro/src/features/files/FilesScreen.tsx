@@ -40,6 +40,7 @@ import {
   ancestorDirectories,
   buildFileTree,
   flattenFileTree,
+  removedDirectoryBranches,
   type FileTreeNode,
 } from "./fileTree.logic.ts";
 import { useThreadWorkspace } from "./threadWorkspace.ts";
@@ -263,23 +264,11 @@ function ThreadFilesBrowser(props: {
     directory: string,
     listing: ProjectListEntriesResult,
   ) {
-    const paths = new Set([
-      ...current.directoryEntries.keys(),
-      ...current.expandedPaths,
-      ...current.loadingDirectories,
-    ]);
-    if (paths.size === 0) return current;
-
-    // buildFileTree infers parents from child paths, so a removed folder must lose its whole branch.
-    const prefix = directory === "" ? "" : `${directory}/`;
-    const children = new Map(listing.entries.map((entry) => [entry.path, entry.kind]));
-    const removed = new Set<string>();
-    for (const path of paths) {
-      if (!path.startsWith(prefix)) continue;
-      const end = path.indexOf("/", prefix.length);
-      const kind = children.get(end === -1 ? path : path.slice(0, end));
-      if (kind === "file" || (kind === undefined && !listing.truncated)) removed.add(path);
-    }
+    const removed = removedDirectoryBranches(
+      [...current.directoryEntries.keys(), ...current.expandedPaths, ...current.loadingDirectories],
+      directory,
+      listing,
+    );
     if (removed.size === 0) return current;
     return {
       ...current,
