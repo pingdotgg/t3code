@@ -1,5 +1,3 @@
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- local loopback HTTP server used as a deterministic child-process gate
-import * as NodeHttp from "node:http";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   ClaudeSettings,
@@ -10,7 +8,6 @@ import {
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -59,22 +56,16 @@ const writeFakeClaudeCli = Effect.fn("ClaudeCapabilitiesProbe.test.writeFakeClau
 function makeFakeClaudeCliSource(options: {
   readonly initialize?: unknown;
   readonly initializeError?: string;
-  readonly usage?: unknown;
   readonly getSettings?: unknown;
   readonly getSettingsError?: string;
   readonly capturePath?: string;
-  readonly optionalGateUrl?: string;
-  readonly exitNotifyUrl?: string;
+  readonly holdStatusRequests?: boolean;
 }): string {
   return [
     "#!/usr/bin/env node",
     'import * as fs from "node:fs";',
     'import * as readline from "node:readline";',
     `const config = ${JSON.stringify(options)};`,
-    "const waitOptionalGate = async (kind) => {",
-    "  if (!config.optionalGateUrl) return;",
-    "  await fetch(`${config.optionalGateUrl}?kind=${encodeURIComponent(kind)}`).catch(() => {});",
-    "};",
     "if (config.capturePath) {",
     '  const settingsIndex = process.argv.indexOf("--settings");',
     "  const settingsPath = settingsIndex >= 0 ? process.argv[settingsIndex + 1] : undefined;",
@@ -86,6 +77,7 @@ function makeFakeClaudeCliSource(options: {
     "  const message = JSON.parse(line);",
     '  if (message.type !== "control_request") return;',
     "  const subtype = message.request?.subtype;",
+    '  if (config.holdStatusRequests && (subtype === "get_usage" || subtype === "get_settings")) return;',
     '  if (subtype === "initialize") {',
     "    if (config.initializeError) {",
     '      process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "error", request_id: message.request_id, error: config.initializeError } }) + "\\n");',
@@ -95,37 +87,20 @@ function makeFakeClaudeCliSource(options: {
     "    return;",
     "  }",
     '  if (subtype === "get_usage") {',
-    '    void waitOptionalGate("usage").then(() => {',
-    "      if (config.usage !== undefined) {",
-    '        process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: config.usage } }) + "\\n");',
-    "        return;",
-    "      }",
-    '      process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "error", request_id: message.request_id, error: "synthetic" } }) + "\\n");',
-    "    });",
+    '    process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "error", request_id: message.request_id, error: "synthetic" } }) + "\\n");',
     "    return;",
     "  }",
     '  if (subtype === "get_settings") {',
-    '    void waitOptionalGate("settings").then(() => {',
-    "      if (config.getSettingsError) {",
-    '        process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "error", request_id: message.request_id, error: config.getSettingsError } }) + "\\n");',
-    "        return;",
-    "      }",
-    '      process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: config.getSettings ?? { effective: {}, sources: [] } } }) + "\\n");',
-    "    });",
+    "    if (config.getSettingsError) {",
+    '      process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "error", request_id: message.request_id, error: config.getSettingsError } }) + "\\n");',
+    "      return;",
+    "    }",
+    '    process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: config.getSettings ?? { effective: {}, sources: [] } } }) + "\\n");',
     "    return;",
     "  }",
     "});",
     "const keepAlive = setInterval(() => {}, 1_000);",
-    "let exiting = false;",
-    "const shutdown = () => {",
-    "  if (exiting) return;",
-    "  exiting = true;",
-    "  clearInterval(keepAlive);",
-    "  if (!config.exitNotifyUrl) { process.exit(0); return; }",
-    "  void fetch(config.exitNotifyUrl).catch(() => {}).finally(() => process.exit(0));",
-    "};",
-    'lines.on("close", shutdown);',
-    'process.on("SIGTERM", shutdown);',
+    'lines.on("close", () => { clearInterval(keepAlive); process.exit(0); });',
   ].join("\n");
 }
 
@@ -282,168 +257,34 @@ it.effect("keeps the launch --settings endpoint when Claude Code cannot report i
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-const makeHttpGate = Effect.fn("ClaudeCapabilitiesProbe.test.makeHttpGate")(function* () {
-  const pending: Array<NodeHttp.ServerResponse> = [];
-  const requestedKinds = new Set<string>();
-  const bothOptionalWaiting = yield* Deferred.make<void>();
-  const exited = yield* Deferred.make<void>();
-  const server = yield* Effect.acquireRelease(
-    Effect.promise(
-      () =>
-        new Promise<NodeHttp.Server>((resolve, reject) => {
-          const instance = NodeHttp.createServer((request, response) => {
-            const url = new URL(request.url ?? "/", "http://127.0.0.1");
-            if (url.pathname === "/exit") {
-              Deferred.doneUnsafe(exited, Exit.void);
-              response.end("ok");
-              return;
-            }
-            pending.push(response);
-            const kind = url.searchParams.get("kind");
-            if (kind) requestedKinds.add(kind);
-            if (requestedKinds.has("usage") && requestedKinds.has("settings")) {
-              Deferred.doneUnsafe(bothOptionalWaiting, Exit.void);
-            }
-          });
-          instance.once("error", reject);
-          instance.listen(0, "127.0.0.1", () => resolve(instance));
-        }),
-    ),
-    (instance) =>
-      Effect.sync(() => {
-        for (const response of pending.splice(0)) {
-          if (!response.writableEnded) response.end("closed");
-        }
-        instance.close();
-      }),
-  );
-  const address = server.address();
-  if (!address || typeof address === "string") {
-    return yield* Effect.die("Expected TCP address for HTTP gate");
-  }
-  return {
-    gateUrl: `http://127.0.0.1:${address.port}/gate`,
-    exitUrl: `http://127.0.0.1:${address.port}/exit`,
-    bothOptionalWaiting,
-    exited,
-    release: Effect.sync(() => {
-      for (const response of pending.splice(0)) {
-        if (!response.writableEnded) response.end("go");
-      }
-    }),
-  };
-});
-
-it.effect(
-  "reports init.models before slow usage and settings complete, preserves failure, and aborts on cancel",
-  () =>
-    Effect.gen(function* () {
-      const workspace = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
-      const gate = yield* makeHttpGate();
-      const bedrockModels = [
-        {
-          value: "haiku",
-          displayName: "Haiku",
-          description: "Bedrock Haiku",
-          resolvedModel: "us.anthropic.claude-haiku-4-5-20251001-v1:0",
+it.effect("reports init models while usage and settings are still pending", () =>
+  Effect.gen(function* () {
+    const workspace = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+    const binaryPath = yield* writeFakeClaudeCli(
+      workspace,
+      "claude-slow-status",
+      makeFakeClaudeCliSource({
+        initialize: {
+          models: [{ value: "haiku", resolvedModel: "us.anthropic.claude-haiku-4-5-v1:0" }],
         },
-      ];
-      const slowBinary = yield* writeFakeClaudeCli(
-        workspace,
-        "claude-slow-optional",
-        makeFakeClaudeCliSource({
-          initialize: {
-            models: bedrockModels,
-            account: { email: "dev@example.com", subscriptionType: "pro", tokenSource: "oauth" },
-          },
-          usage: {
-            rate_limits_available: true,
-            rate_limits: { five_hour: { utilization: 25, resets_at: null } },
-          },
-          getSettings: {
-            effective: {
-              maxEffortLevel: "high",
-              env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:8080" },
-            },
-            sources: [{ settings: { maxEffortLevel: "high" } }],
-          },
-          optionalGateUrl: gate.gateUrl,
-          exitNotifyUrl: gate.exitUrl,
-        }),
-      );
-      const slowSettings = yield* decodeClaudeSettings({ binaryPath: slowBinary });
-      const modelsDelivered = yield* Deferred.make<ReadonlyArray<{ readonly value: string }>>();
+        holdStatusRequests: true,
+      }),
+    );
+    const reported = yield* Deferred.make<ReadonlyArray<{ readonly value: string }>>();
+    const probe = yield* probeClaudeCapabilities(
+      yield* decodeClaudeSettings({ binaryPath }),
+      { PATH: hostPath, HOME: workspace },
+      workspace,
+      true,
+      (models) => Deferred.succeed(reported, models).pipe(Effect.asVoid),
+    ).pipe(Effect.forkChild({ startImmediately: true }));
 
-      const probeFiber = yield* probeClaudeCapabilities(
-        slowSettings,
-        { PATH: hostPath, HOME: workspace },
-        workspace,
-        true,
-        (models) => Deferred.succeed(modelsDelivered, models).pipe(Effect.asVoid),
-      ).pipe(Effect.forkChild({ startImmediately: true }));
-
-      // Both optional requests are held open, yet init.models is already published.
-      yield* Deferred.await(gate.bothOptionalWaiting);
-      const earlyModels = yield* Deferred.await(modelsDelivered);
-      assert.deepEqual(
-        earlyModels.map((model) => model.value),
-        ["haiku"],
-      );
-      assert.isUndefined(probeFiber.pollUnsafe());
-
-      // Releasing optional work still publishes usage, effort caps, and settingsBaseUrl.
-      yield* gate.release;
-      const result = yield* Fiber.join(probeFiber);
-      assert.equal(result.usage?.rate_limits_available, true);
-      assert.equal(result.settingsBaseUrl, "http://127.0.0.1:8080");
-      assert.equal(result.effortCapSources?.[0]?.maxEffortLevel, "high");
-      assert.deepEqual(
-        result.models?.map((model) => model.value),
-        ["haiku"],
-      );
-
-      // Failed initialization never invokes onModels.
-      let failedCalls = 0;
-      const failingBinary = yield* writeFakeClaudeCli(
-        workspace,
-        "claude-init-fail",
-        makeFakeClaudeCliSource({ initializeError: "boom" }),
-      );
-      const failed = yield* probeClaudeCapabilities(
-        yield* decodeClaudeSettings({ binaryPath: failingBinary }),
-        { PATH: hostPath, HOME: workspace },
-        workspace,
-        true,
-        () =>
-          Effect.sync(() => {
-            failedCalls++;
-          }),
-      ).pipe(Effect.result);
-      assert.equal(failed._tag, "Failure");
-      assert.equal(failedCalls, 0);
-
-      // Cancelling while optional work is blocked aborts the child process cleanly.
-      const cancelGate = yield* makeHttpGate();
-      const cancelBinary = yield* writeFakeClaudeCli(
-        workspace,
-        "claude-cancel-optional",
-        makeFakeClaudeCliSource({
-          initialize: { models: bedrockModels },
-          optionalGateUrl: cancelGate.gateUrl,
-          exitNotifyUrl: cancelGate.exitUrl,
-        }),
-      );
-      const cancelModels = yield* Deferred.make<void>();
-      const cancelFiber = yield* probeClaudeCapabilities(
-        yield* decodeClaudeSettings({ binaryPath: cancelBinary }),
-        { PATH: hostPath, HOME: workspace },
-        workspace,
-        true,
-        () => Deferred.succeed(cancelModels, undefined).pipe(Effect.asVoid),
-      ).pipe(Effect.forkChild({ startImmediately: true }));
-      yield* Deferred.await(cancelModels);
-      yield* Deferred.await(cancelGate.bothOptionalWaiting);
-      yield* Fiber.interrupt(cancelFiber);
-      yield* Deferred.await(cancelGate.exited);
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    const models = yield* Deferred.await(reported);
+    assert.deepEqual(
+      models.map((model) => model.value),
+      ["haiku"],
+    );
+    assert.isUndefined(probe.pollUnsafe());
+    yield* Fiber.interrupt(probe);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

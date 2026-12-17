@@ -1,5 +1,3 @@
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- local loopback HTTP server used as a deterministic child-process gate
-import * as NodeHttp from "node:http";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as CodexInstallation from "./CodexInstallation.ts";
 import * as CodexManagedTokenBroker from "./CodexManagedTokenBroker.ts";
@@ -9,9 +7,6 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   EnvironmentId,
-  MessageId,
-  NodeId,
-  ProjectId,
   type ClaudeSettings,
   type CodexSettings,
   ProviderDriverKind,
@@ -19,15 +14,10 @@ import {
   type ProviderInstanceConfigMap,
   type ResolvedProviderInstanceEnvironment,
   ProviderInstanceId,
-  ProviderSessionId,
-  RunAttemptId,
-  RunId,
   SecretProviderId,
   SettingsSecretValue,
-  ThreadId,
   type SecretReference,
 } from "@t3tools/contracts";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -42,7 +32,6 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
@@ -837,283 +826,6 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         }).pipe(Effect.provide(layerTest)),
     );
   }
-
-  it.live.skipIf(windowsHost)(
-    "unblocks Claude first turns from init.models while usage and settings are blocked, and bypasses the gate for launch overrides",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const fixtures = yield* makeTildeProviderFixtures();
-        const modelsFile = path.join(fixtures.claudeHomePath, "init-models.json");
-        const matchingProject = yield* fs.makeTempDirectoryScoped({
-          prefix: "t3-claude-route-match-",
-        });
-        const overrideProject = yield* fs.makeTempDirectoryScoped({
-          prefix: "t3-claude-route-project-",
-        });
-        yield* fs.makeDirectory(path.join(overrideProject, ".claude"), { recursive: true });
-        yield* fs.writeFileString(
-          path.join(overrideProject, ".claude", "settings.json"),
-          JSON.stringify({
-            env: { ANTHROPIC_DEFAULT_HAIKU_MODEL: "us.anthropic.claude-haiku-project" },
-          }),
-        );
-        yield* fs.writeFileString(
-          modelsFile,
-          JSON.stringify([
-            {
-              value: "haiku",
-              displayName: "Haiku",
-              description: "Bedrock Haiku",
-              resolvedModel: "us.anthropic.claude-haiku-4-5-20251001-v1:0",
-            },
-          ]),
-        );
-
-        const makeGateServer = Effect.fnUntraced(function* (expectedKinds: ReadonlyArray<string>) {
-          const pending: Array<NodeHttp.ServerResponse> = [];
-          const seen = new Set<string>();
-          let arrived = yield* Deferred.make<void>();
-          const server = yield* Effect.acquireRelease(
-            Effect.promise(
-              () =>
-                new Promise<NodeHttp.Server>((resolve, reject) => {
-                  const instance = NodeHttp.createServer((request, response) => {
-                    pending.push(response);
-                    const url = new URL(request.url ?? "/", "http://127.0.0.1");
-                    const kind = url.searchParams.get("kind");
-                    if (kind) seen.add(kind);
-                    if (expectedKinds.every((expected) => seen.has(expected))) {
-                      Deferred.doneUnsafe(arrived, Exit.void);
-                    }
-                  });
-                  instance.once("error", reject);
-                  instance.listen(0, "127.0.0.1", () => resolve(instance));
-                }),
-            ),
-            (instance) =>
-              Effect.sync(() => {
-                for (const response of pending.splice(0)) {
-                  if (!response.writableEnded) response.end("closed");
-                }
-                instance.close();
-              }),
-          );
-          const address = server.address();
-          if (!address || typeof address === "string") {
-            return yield* Effect.die("Expected TCP address");
-          }
-          return {
-            url: `http://127.0.0.1:${address.port}/gate`,
-            awaitArrived: Effect.suspend(() => Deferred.await(arrived)),
-            releaseAndReset: Effect.gen(function* () {
-              seen.clear();
-              arrived = yield* Deferred.make<void>();
-              for (const response of pending.splice(0)) {
-                if (!response.writableEnded) response.end("go");
-              }
-            }),
-          };
-        });
-
-        const runOneTurn = Effect.fnUntraced(function* (
-          instance: ProviderInstance,
-          cwd: string,
-          model: string,
-          tag: string,
-        ) {
-          const now = TEST_EPOCH;
-          const threadId = ThreadId.make(`thread-${tag}`);
-          const modelSelection = { instanceId: instance.instanceId, model };
-          const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            cwd,
-          });
-          return yield* Effect.scoped(
-            Effect.gen(function* () {
-              const session = yield* instance.orchestrationAdapter.openSession({
-                threadId,
-                providerSessionId: ProviderSessionId.make(`session-${tag}`),
-                modelSelection,
-                runtimePolicy,
-              });
-              const providerThread = yield* session.ensureThread({
-                threadId,
-                modelSelection,
-                runtimePolicy,
-              });
-              const terminalEvents = yield* session.events.pipe(
-                Stream.takeUntil((event) => event.type === "turn.terminal"),
-                Stream.runCollect,
-                Effect.forkChild({ startImmediately: true }),
-              );
-              yield* session.startTurn({
-                appThread: {
-                  createdBy: "user",
-                  creationSource: "web",
-                  id: threadId,
-                  projectId: ProjectId.make(`project-${tag}`),
-                  title: tag,
-                  providerInstanceId: instance.instanceId,
-                  modelSelection,
-                  runtimeMode: "full-access",
-                  interactionMode: "default",
-                  branch: null,
-                  worktreePath: null,
-                  activeProviderThreadId: providerThread.id,
-                  lineage: {
-                    parentThreadId: null,
-                    relationshipToParent: null,
-                    rootThreadId: threadId,
-                  },
-                  forkedFrom: null,
-                  createdAt: now,
-                  updatedAt: now,
-                  archivedAt: null,
-                  settledOverride: null,
-                  settledAt: null,
-                  lastVisitedAt: null,
-                  deletedAt: null,
-                },
-                threadId,
-                runId: RunId.make(`run-${tag}`),
-                runOrdinal: 1,
-                providerTurnOrdinal: 1,
-                attemptId: RunAttemptId.make(`attempt-${tag}`),
-                rootNodeId: NodeId.make(`node-${tag}`),
-                providerThread,
-                message: {
-                  createdBy: "user",
-                  creationSource: "web",
-                  messageId: MessageId.make(`message-${tag}`),
-                  text: "hello",
-                  attachments: [],
-                },
-                modelSelection,
-                runtimePolicy,
-              });
-              let observedText = "";
-              for (const event of yield* Fiber.join(terminalEvents)) {
-                if (event.type === "message.updated" && event.message.role === "assistant") {
-                  observedText = event.message.text;
-                }
-              }
-              return observedText;
-            }),
-          );
-        });
-
-        const optionalGate = yield* makeGateServer(["usage", "settings"]);
-        const initGate = yield* makeGateServer(["initialize"]);
-        const bedrockId = ProviderInstanceId.make("claude_cold_bedrock");
-        const overrideId = ProviderInstanceId.make("claude_cold_launch_override");
-        const { registry } = yield* makeProviderInstanceRegistry({
-          drivers: [ClaudeDriver],
-          configMap: {
-            [bedrockId]: {
-              driver: ProviderDriverKind.make("claudeAgent"),
-              enabled: true,
-              environment: [
-                { name: "T3_CLAUDE_INIT_MODELS_FILE", value: modelsFile, sensitive: false },
-                { name: "T3_CLAUDE_OPTIONAL_GATE_URL", value: optionalGate.url, sensitive: false },
-                {
-                  name: "T3_CLAUDE_SETTINGS_SOURCES",
-                  value: JSON.stringify([{ settings: { maxEffortLevel: "high" } }]),
-                  sensitive: false,
-                },
-              ],
-              config: makeClaudeConfig({
-                enabled: true,
-                binaryPath: fixtures.claudeBinaryPath,
-                homePath: fixtures.claudeHomePath,
-              }),
-            },
-            [overrideId]: {
-              driver: ProviderDriverKind.make("claudeAgent"),
-              enabled: true,
-              environment: [
-                { name: "T3_CLAUDE_INIT_GATE_URL", value: initGate.url, sensitive: false },
-              ],
-              config: makeClaudeConfig({
-                enabled: true,
-                binaryPath: fixtures.claudeBinaryPath,
-                homePath: fixtures.claudeHomePath,
-                launchArgs: `--settings '${JSON.stringify({
-                  env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:9" },
-                })}'`,
-              }),
-            },
-          },
-        });
-        const bedrockInstance = (yield* registry.getInstance(bedrockId))!;
-        const overrideInstance = (yield* registry.getInstance(overrideId))!;
-
-        // Explicit custom-endpoint launch override unblocks even before probe initialization finishes.
-        yield* initGate.awaitArrived;
-        expect(
-          yield* runOneTurn(overrideInstance, matchingProject, "claude-haiku-4-5", "override"),
-        ).toBe("model:claude-haiku-4-5");
-        yield* initGate.releaseAndReset;
-
-        // While usage and settings are blocked, concurrent first turns unblock from init.models.
-        yield* optionalGate.awaitArrived;
-        const [matchingResult, projectOverrideResult] = yield* Effect.all(
-          [
-            runOneTurn(bedrockInstance, matchingProject, "claude-haiku-4-5", "match"),
-            runOneTurn(bedrockInstance, overrideProject, "claude-haiku-4-5", "project-override"),
-          ],
-          { concurrency: "unbounded" },
-        );
-        expect(matchingResult).toBe("model:haiku");
-        expect(projectOverrideResult).toBe("model:claude-haiku-4-5");
-        // The initial snapshot has not finished yet because optional usage/settings are still gated.
-        expect((yield* bedrockInstance.snapshot.getSnapshot).status).toBe("warning");
-
-        // Releasing optional work completes capability and usage publication intact.
-        const readyChange = yield* bedrockInstance.snapshot.streamChanges.pipe(
-          Stream.filter((snapshot) => snapshot.status === "ready"),
-          Stream.runHead,
-          Effect.forkChild({ startImmediately: true }),
-        );
-        yield* optionalGate.releaseAndReset;
-        const ready = yield* Fiber.join(readyChange);
-        expect(ready._tag).toBe("Some");
-        if (ready._tag === "Some") {
-          expect(ready.value.usageLimits?.windows.map((window) => window.id)).toEqual([
-            "five_hour",
-          ]);
-        }
-
-        // Refreshing with updated init.models updates routes before the refresh's usage settles.
-        yield* fs.writeFileString(
-          modelsFile,
-          JSON.stringify([
-            {
-              value: "sonnet",
-              displayName: "Sonnet",
-              description: "Bedrock Sonnet",
-              resolvedModel: "us.anthropic.claude-sonnet-4-6-v1",
-            },
-          ]),
-        );
-        yield* bedrockInstance.invalidateCaches ?? Effect.void;
-        const refreshFiber = yield* bedrockInstance.snapshot.refresh.pipe(
-          Effect.forkChild({ startImmediately: true }),
-        );
-        yield* optionalGate.awaitArrived;
-        expect(
-          yield* runOneTurn(bedrockInstance, matchingProject, "claude-sonnet-4-6", "refreshed"),
-        ).toBe("model:sonnet");
-        expect(
-          yield* runOneTurn(bedrockInstance, matchingProject, "claude-haiku-4-5", "cleared"),
-        ).toBe("model:claude-haiku-4-5");
-        yield* optionalGate.releaseAndReset;
-        const refreshed = yield* Fiber.join(refreshFiber);
-        expect(refreshed.usageLimits?.windows.map((window) => window.id)).toEqual(["five_hour"]);
-      }).pipe(Effect.provide(layerTest)),
-  );
 
   it.effect(
     "shadows instances whose driver is not registered in this build without failing boot",

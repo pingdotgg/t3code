@@ -91,20 +91,19 @@ export const makeClaudeCodeModelRoutes = Effect.fn("makeClaudeCodeModelRoutes")(
   probeCwd: string,
 ) {
   const firstProbeSettled = yield* Deferred.make<void>();
-  const recordGeneration = yield* Ref.make(0);
-  const nextGeneration = Ref.updateAndGet(recordGeneration, (current) => current + 1);
+  const lastClaimed = yield* Ref.make(0);
   const reported = yield* Ref.make<{
     readonly generation: number;
     readonly models: ReadonlyArray<ReportedModel>;
     readonly settingsKey: string | undefined;
   }>({ generation: 0, models: [], settingsKey: undefined });
   return {
-    claim: nextGeneration,
+    /** Claimed when a probe starts, so a probe that reports late cannot replace a newer one. */
+    claim: Ref.updateAndGet(lastClaimed, (current) => current + 1),
     record: Effect.fn("ClaudeCodeModelRoutes.record")(function* (
       models: ReadonlyArray<ReportedModel>,
-      claimedGeneration?: number,
+      generation: number,
     ) {
-      const generation = claimedGeneration ?? (yield* nextGeneration);
       const probeKey = hasClaudeCodeModelRoutes(models) ? yield* settingsKey(probeCwd) : undefined;
       yield* Effect.uninterruptible(
         Ref.update(reported, (current) =>
