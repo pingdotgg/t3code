@@ -143,6 +143,7 @@ import {
 } from "../../state/threadRun.ts";
 import { pendingReviewCommentsAtom, takeReviewComments } from "../../state/reviewComments.ts";
 import { sendMessage } from "../../state/threads.ts";
+import { waitForChatDelivery } from "../../state/threadOutbox.ts";
 import {
   ComposerEditor,
   type ComposerEditorHandle,
@@ -1255,7 +1256,10 @@ export const Composer = memo(function Composer(props: {
   };
   const sendAfterDictation = useEffectEvent(() => {
     if (!attachmentsCurrent()) return;
-    void dictation.runQueuedSend(() => send(queuedFollowUp.current));
+    void dictation.runQueuedSend(async () => {
+      await send(queuedFollowUp.current);
+      if (props.onSend) await waitForChatDelivery(props.threadRef);
+    });
   });
   // Wait until the render includes both the voice result and any late imports.
   useEffect(() => {

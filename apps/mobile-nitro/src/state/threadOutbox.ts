@@ -21,6 +21,7 @@ import {
   ProjectId,
   ProviderInteractionMode,
   RuntimeMode,
+  type ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
@@ -234,7 +235,19 @@ function replaceChat(messageId: MessageId, change: (chat: QueuedNewChat) => Queu
 }
 
 const attempts = new Map<MessageId, number>();
-const inFlight = new Set<MessageId>();
+const inFlight = new Map<MessageId, Array<() => void>>();
+
+/** Wait only for the current attempt, never for an offline chat or a later retry. */
+export function waitForChatDelivery(ref: ScopedThreadRef): Promise<void> | undefined {
+  const chat = readOutbox().find(
+    (item) => item.environmentId === ref.environmentId && item.threadId === ref.threadId,
+  );
+  const waiters = chat && inFlight.get(chat.messageId);
+  if (!waiters) return undefined;
+  return new Promise<void>((resolve) => {
+    waiters.push(resolve);
+  });
+}
 
 /**
  * A delivered chat's first message, shown on its thread until the server's projection lists it,
@@ -323,7 +336,8 @@ function fail(chat: QueuedNewChat, message: string) {
  * as apps/mobile's outbox delivers a new task. A thread the server already has was delivered.
  */
 async function deliver(chat: QueuedNewChat) {
-  inFlight.add(chat.messageId);
+  const waiters: Array<() => void> = [];
+  inFlight.set(chat.messageId, waiters);
   try {
     const delivered = appAtomRegistry
       .get(environmentThreadShells.threadShellsAtom)
@@ -398,6 +412,7 @@ async function deliver(chat: QueuedNewChat) {
     await retryOrFail(chat, result.cause, mNow(msg("The thread could not be started.")));
   } finally {
     inFlight.delete(chat.messageId);
+    for (const resolve of waiters) resolve();
   }
 }
 
