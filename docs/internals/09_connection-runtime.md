@@ -12,10 +12,15 @@ consume the runtime. Keeping retry and session ownership here prevents competing
   offline and auth failures wait for an explicit wakeup.
 - Foregrounding, network changes, explicit retries, offline reports, and a request the socket
   leaves unanswered probe the established session rather than blindly reconnecting (OS offline
-  reports are often wrong, especially for loopback). Only a failed probe replaces the socket, with
-  one exception: a socket that died during suspension can give no close event. On mobile resume
-  or desktop system wake, a slow probe races a replacement connection. A successful probe keeps
-  the existing subscriptions because the socket has delivered all earlier updates. Desktop uses
+  reports are often wrong, especially for loopback). A socket that died during suspension or a
+  network change can give no close event. Race the probe against a replacement immediately on
+  network changes and long resumes. A brief app switch gives the probe a head start. Try the
+  last live route first without changing saved priorities, so the LAN can still take over.
+  If the replacement needs HTTP first, overlap public host checks so a dead pooled connection
+  cannot stall the only request. A successful probe keeps the subscriptions. Frames queued
+  during suspension can arrive after the wake, so only count unsolicited traffic on the old
+  socket as evidence of life after the replacement socket opens.
+  A failed setup requires a host check on retry, even if a wake reset the backoff. Desktop uses
   Electron's resume event because the window can stay visible across sleep. Ordinary visibility
   changes still give a busy host time to answer.
 - Android stops JS timers while the app is in the background (iOS runs them only during its short

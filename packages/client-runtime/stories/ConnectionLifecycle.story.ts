@@ -198,6 +198,30 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
     },
   );
 
+  it.effect("drains pre-suspension frames before deciding whether the old socket is alive", () => {
+    const box = Story.Host.define("env-resume-buffer", {
+      label: "Laptop",
+      httpBaseUrl: "https://laptop.example.test",
+      dpopEnabled: true,
+    });
+    return Story.make({
+      name: "resume-with-buffered-frames",
+      hosts: [box],
+      connection: { dpopWebSocketHeaders: true },
+    })(
+      Story.Client.pair(box),
+      Story.Client.awaitConnected(box),
+      Connection.setEndpoint(box, { socketOpenDelay: "100 millis" }),
+      Story.Host.setProbeBehavior(box, { mode: "silent" }),
+      Story.Network.wakeup("application-active-long"),
+      Story.settle(),
+      Story.advance("10 millis"),
+      Connection.pushDiscovery(box, { availableEditors: ["zed"] }),
+      Story.advance("300 millis"),
+      Story.Client.expectConnected(box, { generation: 2 }),
+    );
+  });
+
   it.effect(
     "switches from silent LAN HTTP origin to answering tailnet route on checkHttpOrigin",
     () => {
@@ -348,17 +372,18 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
   );
 
   it.effect(
-    "honors routeOrder: saved across restarts instead of racing to relay after 500ms",
+    "preserves saved route order on restart, resumes on the live relay and returns to LAN",
     () => {
       const box = Story.Host.define("env-route-order", {
         label: "Route Order Box",
+        dpopEnabled: true,
         httpBaseUrl: "http://192.168.1.50:3773",
         aliasOrigins: ["https://tunnel-routes.example.test"],
       });
 
       return Story.make({
         name: "saved-route-order-across-restart",
-        connection: { routeOrder: "saved" },
+        connection: { routeOrder: "saved", dpopWebSocketHeaders: true },
         initialCloudAccount: { accountId: "account-1" },
         hosts: [box],
       })(
@@ -380,6 +405,42 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.advance("700 millis"),
         Story.Client.awaitConnected(box, { minGeneration: 1 }),
         Connection.expectState(box, { prepared: { targetTag: "BearerConnectionTarget" } }),
+        Connection.setEndpoint(box, { httpDelay: null, httpSilent: true, socketSilent: true }),
+        Story.Network.wakeup("network-changed"),
+        Connection.stepUntil(box, {
+          step: "500 millis",
+          maxSteps: 20,
+          connected: true,
+          preparedUrlIncludes: "https://tunnel-routes.example.test",
+        }),
+        Connection.expectState(box, {
+          phase: "connected",
+          prepared: { targetTag: "RelayConnectionTarget" },
+        }),
+        Story.advance("12 seconds"),
+        Story.Host.setProbeBehavior(box, { mode: "silent" }),
+        Story.Network.wakeup("application-active-long"),
+        Story.advance("100 millis"),
+        Connection.expectTransport(box, { socketCount: 4 }),
+        Story.Client.awaitConnected(box, { minGeneration: 3 }),
+        Connection.expectState(box, {
+          phase: "connected",
+          generation: 3,
+          prepared: { targetTag: "RelayConnectionTarget" },
+        }),
+        Story.Host.setProbeBehavior(box, { mode: "ok" }),
+        Connection.setEndpoint(box, { httpSilent: false, socketSilent: false }),
+        Story.Network.wakeup("network-changed"),
+        Connection.stepUntil(box, {
+          step: "500 millis",
+          maxSteps: 20,
+          connected: true,
+          preparedUrlIncludes: "http://192.168.1.50:3773",
+        }),
+        Connection.expectState(box, {
+          phase: "connected",
+          prepared: { targetTag: "BearerConnectionTarget" },
+        }),
       );
     },
   );
@@ -840,6 +901,50 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Connection.pushDiscovery(relayLanBox, { directEndpoints: [] }),
         Story.settle(2),
         Connection.expectEntry(relayLanBox, { hasLearnedBearerRoute: false }),
+      );
+    },
+  );
+
+  it.effect(
+    "checks a silent host before dialing again across wakes while another host reconnects",
+    () => {
+      const offline = Story.Host.define("silent-phone", {
+        label: "Offline",
+        httpBaseUrl: "https://silent.example.test",
+        dpopEnabled: true,
+      });
+      const live = Story.Host.define("live-phone", {
+        label: "Online",
+        httpBaseUrl: "https://live.example.test",
+        dpopEnabled: true,
+      });
+      return Story.make({
+        name: "silent-upgrade-retry",
+        hosts: [offline, live],
+        connection: { dpopWebSocketHeaders: true },
+      })(
+        Story.Client.pair(offline),
+        Story.Client.pair(live),
+        Story.Client.awaitConnected(offline),
+        Story.Client.awaitConnected(live),
+        Connection.setEndpoint(offline, {
+          socketSilent: true,
+          socketOpenSilent: true,
+          httpSilent: true,
+        }),
+        Story.Host.setProbeBehavior(live, { mode: "silent" }),
+        Story.Network.wakeup("network-changed"),
+        Story.advance("1 second"),
+        Story.Client.expectConnected(live, { generation: 2 }),
+        Story.Network.wakeup("application-active-long"),
+        Story.advance("13 seconds"),
+        Story.Network.wakeup("application-active-long"),
+        Story.advance("3 seconds"),
+        Story.Client.expectConnected(live, { generation: 4 }),
+        Connection.expectTransport(offline, { socketCount: 2 }),
+        Story.Client.setEnabled(offline, false),
+        Story.advance("2 seconds"),
+        Connection.expectTransport(offline, { allSocketsClosed: true }),
       );
     },
   );

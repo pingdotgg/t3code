@@ -82,6 +82,8 @@ const ROUTE_CHECK_HEAD_START_MS = 500;
 
 export interface ConnectionConnectOptions {
   readonly retry?: boolean;
+  readonly replacing?: PreparedConnection;
+  readonly onSocketOpen?: Effect.Effect<void>;
   /** Cooled-down routes attempted only after every non-cooled route fails. */
   readonly cooledDownRouteIds?: ReadonlySet<string>;
   /** Zero-based retry offset rotating silent fallback attempts so no silent route starves. */
@@ -395,6 +397,21 @@ export const make = Effect.gen(function* () {
       }),
     );
 
+  // The HTTP pool can keep a silent connection across a network change. A
+  // second public request can open a fresh one while the first is stuck.
+  const checkResumeHost = (previous: PreparedConnection) =>
+    Effect.raceAll(
+      [0, 300, 600].map((delay) =>
+        checkHost(previous).pipe(
+          Effect.delay(delay),
+          Effect.filterOrFail((check) => check !== "silent"),
+        ),
+      ),
+    ).pipe(
+      Effect.timeout("1 second"),
+      Effect.orElseSucceed(() => "silent" as const),
+    );
+
   const probeDirectBearerHandshakeFailure = (
     prepared: PreparedConnection,
     bearerToken: string,
@@ -439,11 +456,23 @@ export const make = Effect.gen(function* () {
       "connection.route.count": connectionRoutes(entry).length,
     });
     yield* reportProgress({ stage: "preparing" });
+    const previous = options?.replacing;
+    const check =
+      previous && !remote.canResumeWithUpgrade(previous)
+        ? yield* Effect.cached(checkResumeHost(previous))
+        : undefined;
+    const resumeCheck = (route: ConnectionRoute) =>
+      previous && connectionRouteId(route.target) === connectionRouteId(previous.target)
+        ? check
+        : undefined;
     return yield* connectOverRoutes(
       entry,
-      (route) => checkRoute(entry, route),
+      (route) => resumeCheck(route) ?? checkRoute(entry, route),
       Effect.fnUntraced(function* (route) {
         yield* reportProgress({ stage: "preparing" });
+        // A single route skips the route race above.
+        const warm = resumeCheck(route);
+        if (warm) yield* warm;
         const routeCatalog = routeEntry(entry, route);
         const open = Effect.fnUntraced(function* (prepared: PreparedConnection) {
           const directBearerToken =
@@ -452,7 +481,7 @@ export const make = Effect.gen(function* () {
               : undefined;
           const session = yield* Effect.gen(function* () {
             yield* reportProgress({ stage: "opening", prepared });
-            const opened = yield* sessions.connect(prepared);
+            const opened = yield* sessions.connect(prepared, options?.onSocketOpen);
             yield* reportProgress({ stage: "synchronizing", prepared, session: opened });
             yield* opened.ready;
             return opened;

@@ -294,6 +294,7 @@ export class RpcSessionFactory extends Context.Service<
   {
     readonly connect: (
       connection: PreparedConnection,
+      onOpen?: Effect.Effect<void>,
     ) => Effect.Effect<RpcSession, ConnectionAttemptError, Scope.Scope>;
   }
 >()("@t3tools/client-runtime/rpc/session/RpcSessionFactory") {}
@@ -462,7 +463,10 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     return rest;
   };
 
-  const connect = Effect.fnUntraced(function* (connection: PreparedConnection) {
+  const connect = Effect.fnUntraced(function* (
+    connection: PreparedConnection,
+    onOpen = Effect.void,
+  ) {
     const serverConfigInput = serverConfigInputFor(connection.target);
     const sessionWireSubscriptionInput = normalizedSubscriptionInput(serverConfigInput);
     const via = connection.target._tag === "RelayConnectionTarget" ? "relay" : "direct";
@@ -498,7 +502,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     const byteWindowedRequests = new Set<string>();
     const ackedChunksByRequest = new Map<string, number>();
     const hooks = RpcClient.ConnectionHooks.of({
-      onConnect: Deferred.succeed(connected, undefined).pipe(Effect.asVoid),
+      onConnect: onOpen.pipe(Effect.andThen(Deferred.succeed(connected, undefined)), Effect.asVoid),
       onDisconnect: Effect.suspend(() => {
         byteWindowedRequests.clear();
         ackedChunksByRequest.clear();

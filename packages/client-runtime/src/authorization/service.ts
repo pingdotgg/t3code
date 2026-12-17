@@ -34,6 +34,7 @@ import {
   ConnectionTransientError,
   type ConnectionAttemptError,
   type DirectDpopConnection,
+  type PreparedConnection,
 } from "../connection/model.ts";
 import { orchestrationProtocolCompatibilityError } from "../connection/compatibility.ts";
 import { EnvironmentCacheStore } from "../platform/persistence.ts";
@@ -89,6 +90,8 @@ export interface AuthorizedRemoteHttpEnvironment {
 export class RemoteEnvironmentAuthorization extends Context.Service<
   RemoteEnvironmentAuthorization,
   {
+    /** Predicts whether to warm the HTTP pool. Authorization still checks the current credential. */
+    readonly canResumeWithUpgrade: (previous: PreparedConnection) => boolean;
     readonly authorizeBearer: (input: {
       readonly expectedEnvironmentId: EnvironmentId;
       readonly httpBaseUrl: string;
@@ -934,6 +937,9 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
 
   return RemoteEnvironmentAuthorization.of({
     authorizeBearer,
+    canResumeWithUpgrade: (previous) =>
+      previous.httpAuthorization?._tag === "Dpop" &&
+      knownHosts.get(previous.httpBaseUrl)?.environmentId === previous.environmentId,
     // Untraced: it runs on every route and host check.
     rememberCheckedDescriptor: Effect.fnUntraced(function* (httpBaseUrl, descriptor, keepsItsHost) {
       if (
