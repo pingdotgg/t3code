@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -78,6 +79,32 @@ it.effect("upgrades an existing database on a read-write worker connection", () 
       ),
     ).toBe(true);
   }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("syncs the writer on every commit only while Trogon can acknowledge deliveries", () =>
+  Effect.gen(function* () {
+    const settings = (env: Record<string, string>) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        return yield* sql`SELECT synchronous, fullfsync FROM pragma_synchronous, pragma_fullfsync`;
+      }).pipe(
+        Effect.provide(
+          SqlitePersistence.layerConfig.pipe(
+            Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
+          ),
+        ),
+      );
+    assert.deepStrictEqual(yield* settings({ T3CODE_TASK_CLOCK: "trogon" }), [
+      { synchronous: 2, fullfsync: 1 },
+    ]);
+    assert.deepStrictEqual(yield* settings({}), [{ synchronous: 1, fullfsync: 0 }]);
+  }).pipe(
+    Effect.provide(
+      ServerConfig.layerTest(process.cwd(), { prefix: "t3-sqlite-clock-" }).pipe(
+        Layer.provideMerge(NodeServices.layer),
+      ),
+    ),
+  ),
 );
 
 const ownT3Home = Effect.fn(function* () {

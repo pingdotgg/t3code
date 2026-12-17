@@ -5,6 +5,28 @@ run [the external scheduler](https://github.com/TrogonStack/trogonai/blob/50c851
 and opt in on the T3 Code server that owns the tasks. Clients need no configuration.
 The server still launches the work and records outcomes. Webhooks stay local.
 
+## Plan for database upgrades
+
+Starting this version adds scheduler tables to the shared database even when
+you use local timers. Older server and CLI builds that only know the previous
+fork migrations reject the upgraded database. Switching clocks leaves the
+database at the new version.
+
+Before upgrading, stop writers and take a consistent backup of the environment,
+including its SQLite database and any WAL files. Verify the backup in isolation
+with the current build and no access to production brokers or providers.
+
+If the upgraded server fails, keep the upgraded data intact. Start the same
+build with local timing if the broker is the problem, or deploy a corrected
+build that understands the new migrations. Use a matching CLI. This preserves
+writes made since the upgrade. Never remove entries from the migration ledger
+to force a downgrade.
+
+Restoring a pre-upgrade backup loses newer writes and can replay accepted
+work. If a restore is unavoidable, stop all writers, preserve the newer
+database separately, and reconcile later edits, dispatches and outstanding
+broker deliveries before allowing the restored environment to run tasks.
+
 ## Prepare an environment
 
 Use a persistent JetStream account per tenant. Give each T3 Code environment its own
@@ -46,8 +68,8 @@ Use the provider ID (the key under `secretProviders` in the environment's
 `settings.json`) and a reference in that provider's format. Keep credential
 contents out of the URL and environment.
 Use a `nats://` or `tls://` URL with a host and optional port. Omit paths,
-query parameters, and fragments. Remote connections require TLS and credentials. For an isolated loopback test
-with `nats://127.0.0.1:4222`, omit both credential variables.
+query parameters, and fragments. Remote connections require TLS and credentials.
+For an isolated loopback test with `nats://127.0.0.1:4222`, omit both credential variables.
 
 Restart the server. Enabled timers are registered automatically. Check the next
 run in Scheduled Tasks and check server logs for scheduler retries. A saved change
@@ -60,7 +82,11 @@ Intervals follow the scheduler's fixed cadence. Fixed times use the server's IAN
 time zone. A delivery more than ten minutes late is recorded as missed. Exactly
 ten minutes is still on time. On reconnection a backlog can contain several slots.
 
-## Switch back
+In Trogon mode the server synchronizes SQLite writes to disk on every commit
+before it can acknowledge a delivery. This can increase latency for all server
+writes. Use storage that honors flush requests.
+
+## Switch back to local timing
 
 Set `T3CODE_TASK_CLOCK=local` and restart. Keep the broker URL, provider,
 and secret reference available until cleanup completes. Local timers

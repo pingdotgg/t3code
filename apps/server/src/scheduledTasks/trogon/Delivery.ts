@@ -12,8 +12,11 @@ import * as Occurrence from "./Occurrence.ts";
 import { subjectFor, type Binding } from "./Reconcile.ts";
 import type { Delivery } from "./Transport.ts";
 
-const receiptError = () =>
-  new ScheduledTaskError({ message: "Could not record scheduler delivery." });
+const receiptError = (cause?: unknown) =>
+  new ScheduledTaskError({
+    message: "Could not record scheduler delivery.",
+    ...(cause === undefined ? {} : { cause }),
+  });
 
 const settle = (
   sql: SqlClient.SqlClient,
