@@ -661,6 +661,25 @@ async function startOnlineDatabaseBackup(
   };
 }
 
+// While this connection stays open, another process's last close cannot checkpoint and delete -wal.
+async function openDatabaseSnapshot(dbPath: string): Promise<{ close(): void } | undefined> {
+  const NodeSqlite = await import("node:sqlite").catch(() => undefined);
+  if (NodeSqlite === undefined) return undefined;
+  try {
+    const snapshot = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
+    try {
+      snapshot.exec("BEGIN");
+      snapshot.prepare("SELECT count(*) FROM sqlite_schema").get();
+      return snapshot;
+    } catch {
+      snapshot.close();
+      return undefined;
+    }
+  } catch {
+    return undefined;
+  }
+}
+
 // Preserve completed backups; restarted trials may already have changed the live database.
 async function backupDatabaseOnce(
   baseDir: string,
@@ -673,9 +692,11 @@ async function backupDatabaseOnce(
   const stagingDir = `${backupDir}.staging`;
   await NodeFSP.rm(stagingDir, { recursive: true, force: true });
   await NodeFSP.mkdir(stagingDir, { recursive: true, mode: 0o700 });
+  let snapshot: { close(): void } | undefined;
   try {
     // SQLite keeps -wal and -shm beside the resolved file, not beside a symlink to it.
     const dbPath = await NodeFSP.realpath(pending.dbPath);
+    snapshot = await openDatabaseSnapshot(dbPath);
     for (const suffix of DB_FILE_SUFFIXES) {
       signal.throwIfAborted();
       const source = `${dbPath}${suffix}`;
@@ -690,6 +711,8 @@ async function backupDatabaseOnce(
   } catch (cause) {
     await NodeFSP.rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
     throw cause;
+  } finally {
+    snapshot?.close();
   }
 }
 
@@ -1440,9 +1463,12 @@ export class Launcher {
     if (await this.#deferForDiskSpace(() => this.#startTrial(pending))) return;
     try {
       await backupDatabaseOnce(this.#baseDir, pending, this.#stopSignal.signal);
-    } catch {
+    } catch (cause) {
       // A stop aborts the copy and leaves the update pending for the next start.
       if (this.#stopRequested) return;
+      process.stderr.write(
+        `[service-launcher] Backing up the database before the update failed: ${cause instanceof Error ? cause.message : String(cause)}\n`,
+      );
       await this.#returnToPrevious(pending, "failed", "db-backup-failed");
       return;
     }
