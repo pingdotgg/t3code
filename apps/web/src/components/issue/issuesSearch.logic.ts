@@ -93,7 +93,7 @@ export function issueListTargets(
     const excludeProjectIds = (
       own.length > 0
         ? own.filter((project) => keys.has(projectKey(project))).map((project) => project.id)
-        : (hidden ?? [])
+        : hidden
             .filter(([environment]) => environment === environmentId)
             .map(([, projectId]) => projectId)
     ).slice(0, ISSUE_LIST_MAX_EXCLUDED_PROJECTS);
