@@ -438,8 +438,20 @@ export const makeHost = Effect.fnUntraced(function* (
             rpcHandlers: installedRunning.rpcHandlers,
             tools: [],
           });
-          // Whatever the add-on started stops with its access.
-          if (closing !== null) yield* Scope.close(closing.scope, Exit.void);
+          // Whatever the add-on started stops with its access. Its own cleanup failing does not
+          // bring the access back: it is already off above.
+          if (closing !== null) {
+            yield* Scope.close(closing.scope, Exit.void).pipe(
+              Effect.catchCauseIf(
+                (cause) => !Cause.hasInterrupts(cause),
+                (cause) =>
+                  Effect.logError("the add-on's cleanup failed as access was lost", {
+                    extension,
+                    cause,
+                  }),
+              ),
+            );
+          }
           yield* Effect.logInfo("the add-on is off: access was lost", { extension });
           return false;
         }

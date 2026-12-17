@@ -25,6 +25,7 @@ import { EXTENSION_API_VERSION, type ExtensionContracts } from "@t3tools/extensi
 import type { RegisterServerExtension } from "@t3tools/extension-api/server";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { compareAddonVersions } from "@t3tools/shared/semver";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -564,6 +565,14 @@ export type AddonResolution =
   /** No valid copy, from the channel or the cache, or the new floor could not be saved. */
   | { readonly _tag: "None" };
 
+/** Recovers from a failure or defect with `recover`; an interruption still interrupts. */
+const recoverUnlessInterrupted =
+  <B, E2, R2>(recover: (cause: Cause.Cause<unknown>) => Effect.Effect<B, E2, R2>) =>
+  <A, E, R>(self: Effect.Effect<A, E, R>): Effect.Effect<A | B, E2, R | R2> =>
+    Effect.catchCause(self, (cause) =>
+      Cause.hasInterrupts(cause) ? Effect.interrupt : recover(cause),
+    );
+
 /**
  * The verified add-on for this version: the channel's when it serves a valid one that is not older
  * than the last accepted (cached for next time), else the cache's, for the same account only.
@@ -651,7 +660,7 @@ export const resolveAddon = Effect.fn("AddonLoader.resolve")(function* (options:
         }
         const placed = yield* placeGeneration(options.expected, layout, addon).pipe(
           Effect.asSome,
-          Effect.catchCause((cause) =>
+          recoverUnlessInterrupted((cause) =>
             Effect.logWarning("the add-on could not be cached; it runs from memory", {
               cause,
             }).pipe(Effect.as(Option.none<string>())),
@@ -676,7 +685,7 @@ export const resolveAddon = Effect.fn("AddonLoader.resolve")(function* (options:
         }
         if (Option.isSome(placed)) {
           yield* publishGeneration(options.expected, layout, placed.value).pipe(
-            Effect.catchCause((cause) =>
+            recoverUnlessInterrupted((cause) =>
               Effect.logWarning("the cached add-on could not be made current", { cause }),
             ),
           );
@@ -973,13 +982,21 @@ export const makeLoader = Effect.fnUntraced(function* (expected: AddonExpectatio
   const setAvailable = Effect.fn("AddonLoader.setAvailable")(function* (available: boolean) {
     const current = yield* Ref.get(running);
     if (Option.isNone(current) || current.value.available === available) return;
-    const now = yield* host.setAvailable(available);
+    // A host that fails to switch leaves the add-on off here: the web route refuses its files.
+    const now = yield* host.setAvailable(available).pipe(
+      recoverUnlessInterrupted((cause) =>
+        Effect.logError("the add-on host failed to switch; it stays off", {
+          available,
+          cause,
+        }).pipe(Effect.as(false)),
+      ),
+    );
     yield* Ref.set(running, Option.some({ ...current.value, available: now }));
   });
 
   const revoke = revokeAddonCache(root).pipe(
     Effect.andThen(Ref.set(revokePending, false)),
-    Effect.catchCause((cause) =>
+    recoverUnlessInterrupted((cause) =>
       Ref.set(revokePending, true).pipe(
         Effect.andThen(
           Effect.logError("the add-on's cache could not be removed; it stays off", { cause }),
@@ -1018,8 +1035,7 @@ export const makeLoader = Effect.fnUntraced(function* (expected: AddonExpectatio
           // A refusal counts even if another person bound meanwhile: the refused account's cache
           // goes. Off first, in memory, whatever the disk does next.
           yield* Ref.set(revoked, true);
-          yield* setAvailable(false);
-          yield* revoke;
+          yield* setAvailable(false).pipe(Effect.ensuring(revoke));
           return;
         }
         if (!(yield* stillBound)) {
@@ -1094,7 +1110,7 @@ export const makeLoader = Effect.fnUntraced(function* (expected: AddonExpectatio
     )
     .pipe(
       Effect.provideContext(services),
-      Effect.catchCause((cause) =>
+      recoverUnlessInterrupted((cause) =>
         Effect.logError("the add-on could not be checked; nothing changed", { cause }),
       ),
     );

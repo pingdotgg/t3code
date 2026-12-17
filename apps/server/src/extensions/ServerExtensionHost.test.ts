@@ -185,6 +185,26 @@ describe.runIf(installedExtension() === null)("a runtime add-on in the host", ()
       ),
   );
 
+  it.effect("turns the add-on off even when its own cleanup throws", () =>
+    Effect.gen(function* () {
+      const extensionHost = yield* ServerExtensionHost.makeHost(null, noExtension);
+      const throwsOnCleanup: RegisterServerExtension = (ctx) =>
+        Effect.addFinalizer(() => Effect.die(new Error("the add-on's cleanup threw"))).pipe(
+          // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the example's registration, typed as any extension's
+          Effect.andThen(example(ctx)),
+        );
+      assert.isTrue(yield* extensionHost.install(contracts, throwsOnCleanup, ADDON));
+
+      assert.isFalse(yield* extensionHost.setAvailable(false));
+      assert.isFalse(isExtensionAvailable());
+      assert.isTrue(Option.isNone((yield* extensionHost.current).activeId));
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(services),
+      Effect.ensuring(Effect.sync(resetInstalledExtensionForTest)),
+    ),
+  );
+
   it.effect("tells sockets opened before an install or an access change to reconnect", () =>
     Effect.gen(function* () {
       const extensionHost = yield* ServerExtensionHost.makeHost(null, noExtension);

@@ -985,6 +985,42 @@ describe("the loader", () => {
     }).pipe(Effect.scoped, Effect.provide(testServices)),
   );
 
+  it.effect("an interruption during a check interrupts the check, not a logged failure", () =>
+    Effect.gen(function* () {
+      const keys = yield* Effect.promise(() => generateAddonKeyPair());
+      let interrupt = false;
+      const loader = yield* makeLoader({
+        id: "work",
+        truhubVersion: "0.4.0",
+        apiVersion: 1,
+        publicKey: keys.publicKey,
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.succeed(
+              ServerExtensionHost.ServerExtensionHost,
+              ServerExtensionHost.noExtensionHost,
+            ),
+            Layer.succeed(
+              WorkUpdateToken.WorkUpdateToken,
+              WorkUpdateToken.WorkUpdateToken.of({
+                issue: () =>
+                  Effect.suspend(() =>
+                    interrupt ? Effect.interrupt : Effect.succeed(refusedWith("not-connected")()),
+                  ),
+              }),
+            ),
+            binding(yield* Ref.make(Option.some("account-a"))),
+            FetchHttpClient.layer,
+          ),
+        ),
+      );
+      yield* loader.settled;
+      interrupt = true;
+      assert.isTrue(Exit.hasInterrupts(yield* Effect.exit(loader.recheck)));
+    }).pipe(Effect.scoped, Effect.provide(testServices)),
+  );
+
   it.effect("clears what a crash left in the cache when it starts", () =>
     Effect.gen(function* () {
       const root = yield* addonRoot;
@@ -1032,6 +1068,35 @@ describe("the loader", () => {
   );
 });
 
+/** The example extension, built and signed as an add-on, on a local channel. */
+const exampleChannel = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-addon-build-" });
+  const keys = yield* Effect.promise(() => generateAddonKeyPair());
+  yield* Effect.promise(async () => {
+    await buildAddon({
+      extensionDir: FIXTURE,
+      outDir: dir,
+      id: "example",
+      truhubVersion: VERSION,
+    });
+  });
+  const manifestBytes = yield* fs.readFile(path.join(dir, "manifest.json"));
+  yield* fs.writeFile(
+    path.join(dir, "manifest.sig"),
+    yield* Effect.promise(() => signAddonManifest(manifestBytes, keys.privateKey)),
+  );
+  const feedUrl = yield* serveChannel(dir);
+  const expected: AddonExpectation = {
+    id: "example",
+    truhubVersion: VERSION,
+    apiVersion: EXTENSION_API_VERSION,
+    publicKey: keys.publicKey,
+  };
+  return { dir, feedUrl, expected };
+});
+
 describe.runIf(installedExtension() === null)("the example extension as a runtime add-on", () => {
   afterAll(() => resetInstalledExtensionForTest());
 
@@ -1041,28 +1106,7 @@ describe.runIf(installedExtension() === null)("the example extension as a runtim
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-addon-build-" });
-        const keys = yield* Effect.promise(() => generateAddonKeyPair());
-        yield* Effect.promise(async () => {
-          await buildAddon({
-            extensionDir: FIXTURE,
-            outDir: dir,
-            id: "example",
-            truhubVersion: VERSION,
-          });
-        });
-        const manifestBytes = yield* fs.readFile(path.join(dir, "manifest.json"));
-        yield* fs.writeFile(
-          path.join(dir, "manifest.sig"),
-          yield* Effect.promise(() => signAddonManifest(manifestBytes, keys.privateKey)),
-        );
-        const feedUrl = yield* serveChannel(dir);
-        const expected: AddonExpectation = {
-          id: "example",
-          truhubVersion: VERSION,
-          apiVersion: EXTENSION_API_VERSION,
-          publicKey: keys.publicKey,
-        };
+        const { dir, feedUrl, expected } = yield* exampleChannel;
         const noop: RegisterServerExtension = () => Effect.void;
         const account = yield* Ref.make(Option.some("account-a"));
 
@@ -1249,5 +1293,54 @@ describe.runIf(installedExtension() === null)("the example extension as a runtim
           JSON.parse(yield* fs.readFileString(path.join(root, "state.json"))).account,
         );
       }).pipe(Effect.scoped, Effect.provide(hostServices)),
+  );
+
+  it.live(
+    "a refusal turns it off and removes its cache even when the add-on's cleanup throws",
+    () =>
+      Effect.gen(function* () {
+        resetInstalledExtensionForTest();
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { feedUrl, expected } = yield* exampleChannel;
+        const noop: RegisterServerExtension = () => Effect.void;
+        const host = yield* ServerExtensionHost.makeHost(null, noop);
+        // The host turns it off, then the add-on's own cleanup throws.
+        const throwingHost: ServerExtensionHost.ServerExtensionHost["Service"] = {
+          ...host,
+          setAvailable: (next) =>
+            next
+              ? host.setAvailable(true)
+              : host
+                  .setAvailable(false)
+                  .pipe(Effect.andThen(Effect.die(new Error("the add-on's cleanup threw")))),
+        };
+        let answer: (feedUrl: string) => TokenAnswer = granted;
+        const loader = yield* makeLoader(expected).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.succeed(ServerExtensionHost.ServerExtensionHost, throwingHost),
+              tokens([(url) => answer(url)], feedUrl),
+              binding(yield* Ref.make(Option.some("account-a"))),
+              FetchHttpClient.layer,
+            ),
+          ),
+        );
+        yield* loader.settled;
+        assert.isTrue(Option.getOrThrow(yield* loader.running).available);
+        const config = yield* ServerConfig.ServerConfig;
+        const root = path.join(config.stateDir, "addons", "example");
+        assert.isTrue(yield* fs.exists(path.join(root, VERSION)));
+
+        answer = refusedWith("disabled", 403);
+        yield* loader.recheck;
+        assert.isFalse(isExtensionAvailable());
+        assert.isFalse(Option.getOrThrow(yield* loader.running).available);
+        assert.isFalse(yield* fs.exists(path.join(root, VERSION)));
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(hostServices),
+        Effect.ensuring(Effect.sync(resetInstalledExtensionForTest)),
+      ),
   );
 });
