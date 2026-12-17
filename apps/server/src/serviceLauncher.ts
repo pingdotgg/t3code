@@ -872,18 +872,27 @@ async function restoreDatabaseBackup(
   // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone launcher has no Effect runtime.
   const lock = process.platform === "win32" ? undefined : await lockDatabase(mainTarget);
   if (lock !== "busy") {
-    // With no lock, SQLite could not take one (not a database, a full disk), and nothing shows
-    // another process: copy in place as before. The rename below needs room for a second copy.
+    const copyWal = async () => {
+      if (!(await pathExists(walBackup))) return;
+      await copyDatabaseFile(walBackup, `${mainTarget}-wal`);
+      // Sync the WAL under the lock: once released, a process that writes and closes deletes it.
+      await syncFile(`${mainTarget}-wal`);
+    };
     try {
       await removeSidecars();
-      if (await pathExists(walBackup)) {
-        await copyDatabaseFile(walBackup, `${mainTarget}-wal`);
-        // Sync the WAL under the lock: once released, a process that writes and closes deletes it.
-        await syncFile(`${mainTarget}-wal`);
+      if (lock === undefined) {
+        // SQLite could not take a lock (not a database, a full disk), and nothing shows another
+        // process: copy in place as before. The rename below needs room for a second copy.
+        await copyDatabaseFile(mainBackup, mainTarget);
+        await copyWal();
+      } else {
+        // The main file goes last: a copy that falls back to this process closes a descriptor
+        // on it, which drops the lock, and macOS `cp -c` replaces the file the lock is on.
+        // Empty the old file first, so the WAL has the space a main-file-first copy frees.
+        await runCp(["/dev/null", mainTarget]);
+        await copyWal();
+        await copyDatabaseFile(mainBackup, mainTarget);
       }
-      // The main file last: a copy that falls back to this process closes a descriptor on it,
-      // which drops the lock, and macOS `cp -c` replaces the file the lock is on.
-      await copyDatabaseFile(mainBackup, mainTarget);
     } finally {
       lock?.();
     }
