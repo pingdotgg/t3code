@@ -80,10 +80,10 @@ function SplitResizeHandle({
       aria-label={gt`Resize panes`}
       aria-orientation={orientation}
       className={cn(
-        "group relative z-40 shrink-0 touch-none bg-border select-none before:absolute focus-visible:bg-primary/60 hover:bg-primary/40 active:bg-primary/60",
+        "group relative z-40 shrink-0 touch-none select-none before:absolute after:absolute after:rounded-full after:bg-transparent after:transition-colors hover:after:bg-ring/50 focus-visible:after:bg-ring/60 active:after:bg-ring/60",
         columns
-          ? "w-px cursor-col-resize before:inset-y-0 before:-inset-x-1"
-          : "h-px cursor-row-resize before:inset-x-0 before:-inset-y-1",
+          ? "w-1.5 cursor-col-resize before:inset-y-0 before:-inset-x-0.5 after:inset-y-0 after:left-1/2 after:w-px"
+          : "h-1.5 cursor-row-resize before:inset-x-0 before:-inset-y-0.5 after:inset-x-0 after:top-1/2 after:h-px",
       )}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
@@ -124,7 +124,7 @@ export function SplitLayout({
       className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh"
       inert={background}
     >
-      <div className="flex min-h-0 min-w-0 flex-1">
+      <div className="flex min-h-0 min-w-0 flex-1 bg-background">
         {layout.columns.map((column, columnIndex) => (
           <Fragment key={column.id}>
             {columnIndex > 0 && !zoomedPaneId ? (

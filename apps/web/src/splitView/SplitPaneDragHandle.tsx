@@ -20,6 +20,7 @@ export function SplitPaneDragHandle() {
       variant="ghost"
       size="icon-xs"
       className="ml-1 shrink-0 cursor-grab [-webkit-app-region:no-drag]"
+      data-split-chrome
       aria-label={gt`Drag to a new window`}
       onPointerDown={(event) => event.currentTarget.setPointerCapture(event.pointerId)}
       onPointerUp={(event) => {

@@ -66,7 +66,7 @@ export function SplitPane({
       data-split-pane={pane.id}
       data-active={active}
       className={cn(
-        "relative flex min-h-0 min-w-0 flex-col overflow-hidden [contain:layout] data-[active=true]:ring-1 data-[active=true]:ring-primary/25 data-[active=true]:ring-inset",
+        "relative flex min-h-0 min-w-0 flex-col overflow-hidden bg-background [--background:var(--card)] [contain:layout] ring-1 ring-border/60 ring-inset data-[active=true]:ring-ring/40 dark:data-[active=true]:[--background:color-mix(in_oklab,var(--card),var(--foreground)_4%)]",
         hidden && "hidden",
       )}
       style={{ flex: zoomed ? "1 1 0%" : `${pane.size} 1 0%` }}

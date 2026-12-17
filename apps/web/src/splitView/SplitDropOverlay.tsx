@@ -18,7 +18,7 @@ export function SplitDropOverlay() {
     const top = side === "bottom" ? rect.top + rect.height - height : rect.top;
     zone = (
       <div
-        className="pointer-events-none fixed z-50 flex items-center justify-center rounded-md bg-primary/15 ring-2 ring-primary"
+        className="pointer-events-none fixed z-50 flex items-center justify-center rounded-lg bg-foreground/5 ring-1 ring-foreground/30"
         style={{ left, top, width, height }}
       >
         <span className="rounded-full bg-popover px-3 py-1 text-xs font-medium text-popover-foreground shadow-md">
