@@ -3900,8 +3900,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     data: DataTransfer,
     selection: { readonly start: number; readonly end: number } | null,
   ): boolean => {
-    // Restoring HTML links can wrap a key in Markdown and defeat whole-line detection.
-    const paste = detectPastedSecrets(readPastedPlainText(data));
+    const paste = detectPastedSecrets(readPastedPlainText(data), clipboard.text);
     if (!paste) return false;
     const [first] = paste.secrets;
     if (

@@ -482,14 +482,21 @@ export function detectPastedSecret(text: string): PastedSecret | null {
 }
 
 /** Keep detected lines out of draft text, retaining each original for an explicit plain paste. */
-export function detectPastedSecrets(text: string) {
+export function detectPastedSecrets(text: string, formatted = text) {
+  // Link restoration preserves line breaks. Detect on plain labels and retain formatting only on other lines.
+  const lines = formatted === text ? null : formatted.split(/\r\n?|\n/);
+  let index = 0;
   const secrets: Array<PastedSecret & { text: string }> = [];
-  const remaining = text.replace(/([^\r\n]+)(?:\r\n?|\n)?/g, (whole, line: string) => {
-    const secret = detectPastedSecret(line);
-    if (!secret) return whole;
-    secrets.push({ ...secret, text: line });
-    return "";
-  });
+  const remaining = text.replace(
+    /([^\r\n]*)(\r\n?|\n|$)/g,
+    (whole, line: string, ending: string) => {
+      const restored = lines?.[index++];
+      const secret = detectPastedSecret(line);
+      if (!secret) return restored === undefined ? whole : restored + ending;
+      secrets.push({ ...secret, text: line });
+      return "";
+    },
+  );
   return secrets.length === 0 ? null : { secrets, text: remaining.trim() ? remaining : "" };
 }
 
