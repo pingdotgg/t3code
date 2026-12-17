@@ -1118,6 +1118,21 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
         });
         assert.isUndefined(merged.extraArgs?.["settings"]);
 
+        // A thread's plugin switch reaches the query from the turn's own thread record.
+        const pluginsOff = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const h = yield* makeClaudeHarness({
+              threadId: ThreadId.make("thread-claude-plugins-off"),
+              runtimePolicy: { cwd },
+            });
+            yield* h.startTurn("Hello", {
+              appThread: { toolOverrides: { plugins: { "caveman@x": false } } },
+            });
+            return h.claude.latestOptions()!;
+          }),
+        );
+        assert.deepInclude(pluginsOff.settings, { enabledPlugins: { "caveman@x": false } });
+
         // regression: #26631 `~/` launch argument paths resolve under HomeDirectory, not cwd
         const fromHome = yield* openWith("--settings ~/.claude/settings.json").pipe(
           Effect.provideService(HostProcess.HomeDirectory, home),

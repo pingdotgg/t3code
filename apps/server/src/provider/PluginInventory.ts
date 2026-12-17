@@ -3,7 +3,9 @@ import {
   CodexSettings,
   PluginInventoryError,
   type PluginRecord,
+  ProviderDriverKind,
   ProviderInstanceId,
+  resolveProviderInstanceEnabled,
   type ServerSettings,
 } from "@t3tools/contracts";
 import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
@@ -125,11 +127,16 @@ const decodeCodexSettings = Schema.decodeUnknownOption(CodexSettings);
 
 // shortcut: reads only the default Claude and Codex instances; extra instances of either are skipped.
 function defaultInstanceConfigs(settings: ServerSettings) {
-  const config = (id: string) =>
-    settings.providerInstances[ProviderInstanceId.make(id)]?.config ?? {};
+  const instance = (id: string, driver: string) => {
+    const configured = settings.providerInstances[ProviderInstanceId.make(id)];
+    const resolved = configured ?? { driver: ProviderDriverKind.make(driver) };
+    return resolveProviderInstanceEnabled(resolved) ? (configured?.config ?? {}) : undefined;
+  };
+  const claude = instance("claudeAgent", "claudeAgent");
+  const codex = instance("codex", "codex");
   return {
-    claude: Option.getOrUndefined(decodeClaudeSettings(config("claudeAgent"))),
-    codex: Option.getOrUndefined(decodeCodexSettings(config("codex"))),
+    claude: claude === undefined ? undefined : Option.getOrUndefined(decodeClaudeSettings(claude)),
+    codex: codex === undefined ? undefined : Option.getOrUndefined(decodeCodexSettings(codex)),
   };
 }
 
@@ -178,10 +185,8 @@ const make = Effect.gen(function* () {
     const { claude, codex } = yield* configs;
     const [claudeRecords, codexRecords] = yield* Effect.all(
       [
-        claude?.enabled === false
-          ? Effect.succeed([])
-          : listClaudePlugins(claude ?? { homePath: "" }, environment),
-        codex === undefined || !codex.enabled ? Effect.succeed([]) : listCodex(codex),
+        claude === undefined ? Effect.succeed([]) : listClaudePlugins(claude, environment),
+        codex === undefined ? Effect.succeed([]) : listCodex(codex),
       ],
       { concurrency: "unbounded" },
     );
