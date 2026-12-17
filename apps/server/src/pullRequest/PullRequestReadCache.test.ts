@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as KeyValueStore from "effect/persistence/KeyValueStore";
+import * as TestClock from "effect/testing/TestClock";
 import * as PullRequestReadCache from "./PullRequestReadCache.ts";
 
 const cacheLayer = (directory: string) =>
@@ -88,6 +89,36 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PR filesystem ca
       const restarted = yield* cacheLayer(directory);
       assert.strictEqual(yield* restarted.get("summary", Effect.succeed("recovered")), "recovered");
     }),
+  );
+
+  // A write to a PR invalidates its scope first, so a slow background read of the
+  // same PR must not hold the write back, nor leave its now-stale answer behind.
+  it.effect("invalidates a PR without waiting for its in-flight read", () =>
+    Effect.gen(function* () {
+      const cache = yield* PullRequestReadCache.make;
+      const started = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const read = yield* cache
+        .get(
+          "summary",
+          Deferred.succeed(started, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.as("old"),
+          ),
+          ["pr"],
+        )
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(started);
+      const invalidating = yield* cache
+        .invalidate("pr")
+        .pipe(Effect.timeoutOption("2 seconds"), Effect.forkChild({ startImmediately: true }));
+      yield* TestClock.adjust("2 seconds");
+      const invalidated = yield* Fiber.join(invalidating);
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(read);
+      assert.isTrue(invalidated._tag === "Some", "invalidate waited for the in-flight read");
+      assert.strictEqual(yield* cache.get("summary", Effect.succeed("new"), ["pr"]), "new");
+    }).pipe(Effect.provide(KeyValueStore.layerMemory)),
   );
 
   it.effect("cancels abandoned reads without blocking invalidation", () =>
