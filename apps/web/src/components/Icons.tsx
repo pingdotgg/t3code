@@ -608,14 +608,7 @@ function FilledGlyphIcon({
           />
         ) : null}
       </mask>
-      {/* A filled shape reads heavier than an outline, so it draws a notch smaller. */}
-      <g
-        transform="translate(1.5 1.5) scale(0.875)"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      >
+      <g stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <g mask={`url(#${maskId})`}>{shape}</g>
         {accent ? <path d={accent} fill="none" /> : null}
       </g>

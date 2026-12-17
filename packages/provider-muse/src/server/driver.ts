@@ -14,17 +14,20 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import {
+  makeLazyProviderAdapter,
+  makeLazyProviderTextGeneration,
+} from "@t3tools/provider-core/server/lazyAdapter";
+import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import { makeMuseTextGeneration } from "./textGeneration.ts";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
-import { makeMuseAdapter } from "./adapter.ts";
+import { makeMuseEnvironment, MuseProviderCapabilities } from "./capabilities.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { checkMuseProviderStatus, makePendingMuseProvider } from "./status.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
 import { enrichMuseSnapshot, latestMuseVersion, museMaintenance } from "./maintenance.ts";
-import { makeMuseEnvironment } from "./sdk.ts";
 import type { MuseSubscriptionUsage } from "./protocol.ts";
 import {
   museUsageAccount,
@@ -216,56 +219,71 @@ export const MuseDriver: ProviderDriver<
       ),
     );
     const modelCatalog = snapshot.getSnapshot.pipe(Effect.map((current) => current.models));
-    const orchestrationAdapter = yield* makeMuseAdapter({
+    const orchestrationAdapter = yield* makeLazyProviderAdapter({
       instanceId,
-      settings: effectiveConfig,
-      environment: processEnvironment,
-      modelCatalog,
-      usageAccountGeneration: Ref.get(usageAccount).pipe(
-        Effect.map((account) => account.generation),
-      ),
-      // Per-notification work stays within the adapter's notification handling.
-      onSubscriptionUsage: Effect.fnUntraced(function* (
-        usage: MuseSubscriptionUsage,
-        hostGeneration: number,
-      ) {
-        const account = yield* Ref.get(usageAccount);
-        // A host from before a logout or another login reports for an account
-        // that is gone, and signed out there is no account to report for.
-        if (hostGeneration !== account.generation || account.identity === null) return;
-        // Every session's host reports; an older report arriving late must not win.
-        const newer = yield* Ref.modify(latestUsage, (previous) =>
-          previous && previous.usage.observedAtMs >= usage.observedAtMs
-            ? [false, previous]
-            : [true, { usage, generation: hostGeneration }],
-        );
-        const { auth } = yield* snapshot.getSnapshot;
-        // The probe may have advanced the generation before publishing its new account.
-        const publishedIdentity = museUsageAccount(auth);
-        if (
-          !newer ||
-          auth.type === "apiKey" ||
-          auth.status === "unauthenticated" ||
-          (publishedIdentity !== undefined && publishedIdentity !== account.identity)
-        )
-          return;
-        const now = yield* DateTime.now;
-        const authLabel = museUsageAuth(auth, usage.tier).label;
-        yield* snapshot.applyUsageLimits({
-          windows: museUsageWindows(usage, DateTime.toEpochMillis(now)),
-          checkedAt: DateTime.formatIso(DateTime.makeUnsafe(usage.observedAtMs)),
-          // A report is the account's whole state, so a window that has reset
-          // since loses its old reset time instead of keeping it.
-          complete: true,
-          ...(authLabel !== undefined ? { authLabel } : {}),
-        });
-      }, usagePermit.withPermits(1)),
-      ...(eventLoggers.native ? { nativeEventLogger: eventLoggers.native } : {}),
-      continuationRequests,
+      driver: DRIVER_KIND,
+      getCapabilities: () => Effect.succeed(MuseProviderCapabilities),
+      planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
+      loadModule: () => import("./adapter.ts"),
+      create: ({ makeMuseAdapter }) =>
+        makeMuseAdapter({
+          instanceId,
+          settings: effectiveConfig,
+          environment: processEnvironment,
+          modelCatalog,
+          ...(eventLoggers.native ? { nativeEventLogger: eventLoggers.native } : {}),
+          continuationRequests,
+          usageAccountGeneration: Ref.get(usageAccount).pipe(
+            Effect.map((account) => account.generation),
+          ),
+          // Per-notification work stays within the adapter's notification handling.
+          onSubscriptionUsage: Effect.fnUntraced(function* (
+            usage: MuseSubscriptionUsage,
+            hostGeneration: number,
+          ) {
+            const account = yield* Ref.get(usageAccount);
+            // A host from before a logout or another login reports for an account
+            // that is gone, and signed out there is no account to report for.
+            if (hostGeneration !== account.generation || account.identity === null) return;
+            // Every session's host reports; an older report arriving late must not win.
+            const newer = yield* Ref.modify(latestUsage, (previous) =>
+              previous && previous.usage.observedAtMs >= usage.observedAtMs
+                ? [false, previous]
+                : [true, { usage, generation: hostGeneration }],
+            );
+            const { auth } = yield* snapshot.getSnapshot;
+            // The probe may have advanced the generation before publishing its new account.
+            const publishedIdentity = museUsageAccount(auth);
+            if (
+              !newer ||
+              auth.type === "apiKey" ||
+              auth.status === "unauthenticated" ||
+              (publishedIdentity !== undefined && publishedIdentity !== account.identity)
+            )
+              return;
+            const now = yield* DateTime.now;
+            const authLabel = museUsageAuth(auth, usage.tier).label;
+            yield* snapshot.applyUsageLimits({
+              windows: museUsageWindows(usage, DateTime.toEpochMillis(now)),
+              checkedAt: DateTime.formatIso(DateTime.makeUnsafe(usage.observedAtMs)),
+              // A report is the account's whole state, so a window that has reset
+              // since loses its old reset time instead of keeping it.
+              complete: true,
+              ...(authLabel !== undefined ? { authLabel } : {}),
+            });
+          }, usagePermit.withPermits(1)),
+        }),
     });
-    const textGeneration = yield* makeMuseTextGeneration(effectiveConfig, {
-      environment: processEnvironment,
-      modelCatalog,
+    const textGeneration = yield* makeLazyProviderTextGeneration({
+      driver: DRIVER_KIND,
+      load: Effect.promise(() => import("./textGeneration.ts")).pipe(
+        Effect.flatMap(({ makeMuseTextGeneration }) =>
+          makeMuseTextGeneration(effectiveConfig, {
+            environment: processEnvironment,
+            modelCatalog,
+          }),
+        ),
+      ),
     });
     return {
       instanceId,

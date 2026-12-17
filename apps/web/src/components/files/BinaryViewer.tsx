@@ -8,6 +8,7 @@ import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { textDirection } from "~/textDirection";
 
 import {
   Select,
@@ -142,6 +143,7 @@ export default function BinaryViewer(props: {
   const activeEntryIdRef = useRef<number | null>(null);
   const archiveHeaderRef = useRef<HTMLDivElement | null>(null);
   const archiveListRef = useRef<HTMLDivElement | null>(null);
+  const archiveMemberScrollTopRef = useRef(0);
   const send = (request: BinaryWorkerRequest) => {
     setBusy(true);
     setError(null);
@@ -293,10 +295,11 @@ export default function BinaryViewer(props: {
         entryPath: item.path,
         directory,
         size: item.size,
-        modified: item.modified,
+        modified: slash < 0 ? item.modified : null,
         link: directory ? undefined : item.link,
       });
   }
+  const heading = selectedPath ?? (folder || archive?.volume || gt`Archive contents`);
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       {archive ? (
@@ -323,15 +326,16 @@ export default function BinaryViewer(props: {
                 if (selectedPath) setSelectedPath(null);
                 else setFolder(nextFolder);
               });
-              if (reachesRoot) {
-                archiveListRef.current?.focus({ preventScroll: true });
-              }
+              // The list unmounts while a member is open, so restore where the user left it.
+              const list = archiveListRef.current;
+              if (selectedPath && list) list.scrollTop = archiveMemberScrollTopRef.current;
+              if (reachesRoot) list?.focus({ preventScroll: true });
             }}
           >
             <ChevronLeftIcon className="size-3.5" />
           </FileSurfaceAction>
-          <span className="min-w-0 flex-1 truncate">
-            {selectedPath ?? (folder || archive.volume || gt`Archive contents`)}
+          <span className="min-w-0 flex-1 truncate" dir={textDirection(heading)}>
+            {heading}
           </span>
           <span className="shrink-0 text-muted-foreground">
             {entriesLabel(archive.entries.length, gt, numberFormat)}
@@ -465,6 +469,8 @@ export default function BinaryViewer(props: {
                         flushSync(() => {
                           if (item.directory) setFolder(`${item.path}/`);
                           else {
+                            archiveMemberScrollTopRef.current =
+                              archiveListRef.current?.scrollTop ?? 0;
                             const id = ++nextEntryIdRef.current;
                             activeEntryIdRef.current = id;
                             setSelectedPath(item.path);
@@ -482,7 +488,12 @@ export default function BinaryViewer(props: {
                       ) : (
                         <FileIcon className="size-4 shrink-0 text-muted-foreground" />
                       )}
-                      <span className="truncate">{item.path.slice(folder.length)}</span>
+                      <span
+                        className="truncate"
+                        dir={textDirection(item.path.slice(folder.length))}
+                      >
+                        {item.path.slice(folder.length)}
+                      </span>
                       {item.link ? (
                         <span className="min-w-0 shrink-[4] truncate text-muted-foreground">
                           → {item.link}

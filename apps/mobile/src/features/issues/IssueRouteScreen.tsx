@@ -607,7 +607,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
       : layout.usesSplitView
         ? CHAT_CONTENT_MAX_WIDTH
         : undefined;
-  const url = issue?.url;
+  const url = issue?.url ?? params.url;
   return (
     <PullRequestMarkdownRepository
       params={{
@@ -758,7 +758,6 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
                     ) : null}
                     <LinkedThreads params={params} host={detail.host} />
                     <WorkflowRunsAbout
-                      environmentId={issueTarget(params).environmentId}
                       item={{
                         subject: detail.url,
                         issue: {
