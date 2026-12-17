@@ -9,6 +9,7 @@ import {
   type ServerProvider,
   type ServerProviderUpdateState,
 } from "@t3tools/contracts";
+import type { ProviderDriverError } from "./Errors.ts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -1351,14 +1352,21 @@ export const layer = Layer.effect(
         Effect.map(([, nextProviders]) => nextProviders),
       );
 
-    const refreshWorkspaceSnapshot = Effect.fn("refreshWorkspaceSnapshot")(function* (input: {
+    interface WorkspaceSnapshotRefresh {
       readonly instanceId: ProviderInstanceId;
       readonly cwd: string;
       readonly scanCwd?: string;
       readonly fresh?: boolean;
       // Set by an instance's own report that its workspace skills changed.
       readonly rescan?: ProviderInstance;
-    }) {
+    }
+    const scanWorkspaceSnapshot = (
+      input: WorkspaceSnapshotRefresh,
+    ): Effect.Effect<ReadonlyArray<ServerProvider>, ProviderDriverError> =>
+      refreshWorkspaceSnapshot(input);
+    const refreshWorkspaceSnapshot = Effect.fn("refreshWorkspaceSnapshot")(function* (
+      input: WorkspaceSnapshotRefresh,
+    ) {
       const workspaceSnapshotOf = (candidate: ServerProvider | undefined) =>
         candidate?.workspaceSnapshots?.find((s) => s.cwd === input.cwd);
       const scanCwd = input.scanCwd ?? input.cwd;
@@ -1509,7 +1517,16 @@ export const layer = Layer.effect(
       );
       // Wait for the running scan: on-demand clients get its result only in this reply.
       if ("inFlight" in claim) {
-        return yield* Deferred.await(claim.inFlight).pipe(Effect.andThen(Ref.get(providersRef)));
+        const joined = yield* Deferred.await(claim.inFlight).pipe(
+          Effect.andThen(Ref.get(providersRef)),
+        );
+        const joinedFrom = workspaceSnapshotOf(
+          joined.find((candidate) => candidate.instanceId === input.instanceId),
+        )?.fallbackCwd;
+        // The joined scan read another directory in this cwd's place; this request scans its own.
+        return joinedFrom !== undefined && joinedFrom !== fallbackCwd
+          ? yield* scanWorkspaceSnapshot(input)
+          : joined;
       }
       return yield* Fiber.join(claim.scan);
     });
