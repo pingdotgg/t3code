@@ -6,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 
+import { hasPendingKeys } from "../components/chat/pendingKeys";
 import { carryFanoutSelections } from "../components/chat/useDraftEnvironmentRouting";
 import {
   composerDraftHasUserContent,
@@ -20,7 +21,7 @@ import { retargetDraftWorkspace } from "./retargetDraftWorkspace";
 import { seedDraftModelSelection } from "./seedDraftModelSelection";
 
 /**
- * Moves an unsent draft with content or active dictation to `project`. For an empty draft with
+ * Moves an unsent draft with content, pending keys or active dictation to `project`. For an empty draft with
  * no active dictation, the caller should open the project's own draft to avoid replacing it
  * and stranding browser tabs on it.
  */
@@ -33,7 +34,9 @@ export function moveDraftToProject(draftId: DraftId, project: EnvironmentProject
     session.promotedTo != null ||
     (session.environmentId !== project.environmentId &&
       pastedSecretReferenceFiles(draft?.prompt ?? "").length > 0) ||
-    (!composerDraftHasUserContent(draft) && !hasActiveVoiceInput(composerTargetKey(draftId)))
+    (!composerDraftHasUserContent(draft) &&
+      !hasPendingKeys(composerTargetKey(draftId)) &&
+      !hasActiveVoiceInput(composerTargetKey(draftId)))
   ) {
     return false;
   }
