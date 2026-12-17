@@ -130,6 +130,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --desktop-window-right-resize-inset: 0px;
   --workspace-topbar-height: 52px;
   --bot-tab-height: 2.5rem;
+  --bot-pane-shadow:
+    0 18px 40px -10px rgb(0 0 0 / 26%), 0 6px 16px -4px rgb(0 0 0 / 16%), 0 2px 4px rgb(0 0 0 / 10%);
+  --bot-pane-tab-shadow: -2px 8px 20px -4px rgb(0 0 0 / 22%), -1px 2px 6px -1px rgb(0 0 0 / 14%);
   --workspace-controls-top: 0px;
   --workspace-titlebar-control-size: 2rem;
   --workspace-titlebar-control-gap: 0.75rem;
@@ -164,6 +167,10 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     --app-scrollbar-thumb-hover: rgb(255 255 255 / 45%);
     --glass-blur: 16px;
     --glass-saturation: 1.08;
+    --bot-pane-shadow:
+      0 20px 48px -8px rgb(0 0 0 / 72%), 0 8px 20px -4px rgb(0 0 0 / 52%),
+      0 2px 6px rgb(0 0 0 / 38%);
+    --bot-pane-tab-shadow: -2px 10px 24px -4px rgb(0 0 0 / 62%), -1px 3px 8px -1px rgb(0 0 0 / 45%);
   }
 }
 
@@ -213,11 +220,13 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
      by the composer, its context strip and attached banners. */
   --shadow-composer: 0 1px 2px rgb(0 0 0 / 5%);
   --shadow-composer-dark: 0 14px 32px -18px rgb(0 0 0 / 75%);
-  --shadow-bot-pane-bridge: 0 -1px var(--contrast-border), 0 1px var(--contrast-border);
+  --shadow-bot-pane: var(--bot-pane-shadow);
+  --shadow-bot-pane-tab: var(--bot-pane-tab-shadow);
   --background-image-bot-pane-corner: radial-gradient(
     circle farthest-side at bottom left,
-    transparent calc(100% - 1.5px),
+    transparent calc(100% - 1.25px),
     var(--contrast-border) calc(100% - 1px),
+    var(--contrast-border) calc(100% - 0.25px),
     var(--background) 100%
   );
   /* Overlap the lower toolbar backdrop by one pixel to cover the composer seam. */
