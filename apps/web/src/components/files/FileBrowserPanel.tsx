@@ -14,7 +14,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
 import { T, useGT, useMessages } from "gt-react";
 import { ChevronsDownUpIcon, ChevronsUpDownIcon } from "lucide-react";
-import { type Ref, useEffect, useEffectEvent, useRef, useState } from "react";
+import { type Ref, use, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { Button } from "~/components/ui/button";
 import { InputGroup, InputGroupInput } from "~/components/ui/input-group";
@@ -52,6 +52,7 @@ import { useProjectPathSearch } from "~/state/queries";
 import type { FileTabMode } from "~/rightPanelStore";
 import { isMacPlatform } from "~/lib/utils";
 import { useOwnerWindow } from "~/lib/ownerWindow";
+import { SplitPaneContext } from "../chat/splitPaneContext";
 import { type PreviewAction, subscribePreviewAction } from "../preview/previewActionBus";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
@@ -191,6 +192,7 @@ export default function FileBrowserPanel({
   const messages = useMessages();
   const { resolvedTheme } = useTheme();
   const composerRef = useComposerHandleContext();
+  const ownsPreviewActions = use(SplitPaneContext)?.active ?? true;
   const fileContextMenu = useFileContextMenu(environmentId);
   const downloadFile = useFileDownload(environmentId);
   const {
@@ -420,9 +422,9 @@ export default function FileBrowserPanel({
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the panel find command, which fires while focus is anywhere in the right panel
   useEffect(() => {
-    if (!answersPanelFind) return;
+    if (!answersPanelFind || !ownsPreviewActions) return;
     return subscribePreviewAction(onPanelAction, view);
-  }, [answersPanelFind, view]);
+  }, [answersPanelFind, ownsPreviewActions, view]);
   const expandedPathsRef = useRef(new Set<string>());
   const expansionRoot = `${environmentId}:${cwd}`;
   // Folders expanded when the panel last unmounted; each reopens once lazy loading lists it.

@@ -2,6 +2,18 @@
 
 Use a separate thread for each task. Choose **New worktree** when a task needs its own Git branch and working directory; threads sharing a checkout share its branch, so T3 Code blocks branch switches while one is running.
 
+## Work in multiple threads on one screen
+
+In the web or desktop app, enable **Settings → Labs → Split Workspace**. On wide screens, right-click a sidebar thread and choose **Open to the side**, or drag the sidebar thread toward the edge of a conversation. The highlighted rectangle shows where the new panel will open. Dropping a thread directly onto a composer still attaches it as context.
+
+When creating a thread, choose whether to add a panel or use the active panel. Select **Don't ask again** to remember your choice on this device. To reset it, go to **Settings → Labs → Split Workspace** and choose **Ask again when creating a thread**. Drag **New thread** from the sidebar toward an edge to place a draft directly, or click **New thread in a split panel** in the chat header to add it beside the open conversations.
+
+You can view up to four conversations, including threads from different projects or worktrees. Choose an arrangement from **Choose panel layout** when three or four panels are open. You can line them up, stack them, or place one beside or above the others. Resize each split with its divider. Drag a panel by its grip toward an edge to split there, or toward the center of another panel to swap the two. You can also use arrow keys on the divider or grip. Click inside a panel to direct keyboard shortcuts to that conversation. To change how much the other panels fade, use **Dim inactive panels** in **Settings → Labs → Split Workspace**.
+
+Move to the panel beside, above, or below the current one with `Option+Cmd` and an arrow key on macOS, or `Ctrl+Alt` and an arrow key on Windows and Linux. A panel that spans the whole height or width also reaches the panels beside it: for example, the `Up` arrow goes to the upper one. The cursor moves to that conversation's message box, and going back returns you to the panel you came from. In the desktop app, holding `Cmd` also shows each panel's number shortcut, such as `Cmd+1`; with several panels open, the open conversations take the first numbers, in the sidebar too, and the other threads follow.
+
+Maximizing a panel temporarily hides the other conversations. Closing a panel leaves the conversation and any running turn available in the sidebar. The app remembers the layout across reloads. On narrow screens, it shows the active conversation until the window is wide enough for the layout again.
+
 ## Start a thread
 
 - **Web and desktop**: **New thread** opens the project picker when you have multiple open projects (unless the sidebar is filtered to one project). `Shift`-click to start in the current project. To reuse an existing worktree, choose **New thread in this worktree** from the branch toolbar.

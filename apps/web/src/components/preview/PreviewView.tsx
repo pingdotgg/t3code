@@ -32,7 +32,7 @@ import {
   resolveSearchUrlTemplate,
 } from "@t3tools/shared/preview";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { use, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import {
   BROWSER_HISTORY_MAX_ENTRIES_PER_PROJECT,
@@ -73,6 +73,7 @@ import { randomUUID } from "~/lib/utils";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { PreviewAnnotationSpeech } from "./PreviewAnnotationSpeech";
 import { previewBridge } from "./previewBridge";
+import { SplitPaneContext } from "../chat/splitPaneContext";
 import { subscribePreviewAction } from "./previewActionBus";
 import { closePreviewSession } from "./closePreviewSession";
 import { openPreviewSession } from "./openPreviewSession";
@@ -219,6 +220,8 @@ export function PreviewView({
   const addPreviewAnnotation = useComposerDraftStore((store) => store.addPreviewAnnotation);
   const addImage = useComposerDraftStore((store) => store.addImage);
   const composerRef = useComposerHandleContext();
+  const splitPane = use(SplitPaneContext);
+  const ownsPreviewActions = splitPane?.active ?? true;
   const environmentHttpBaseUrl = useEnvironmentHttpBaseUrl(threadRef.environmentId);
   const open = useAtomCommand(previewEnvironment.open);
   const closePreview = useAtomCommand(previewEnvironment.close, "preview close");
@@ -945,7 +948,7 @@ export function PreviewView({
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to preview and desktop menu actions while the view is visible
   useEffect(() => {
-    if (!visible) return;
+    if (!visible || !ownsPreviewActions) return;
     const unsubscribeAction = subscribePreviewAction((action) => onPreviewAction(action), view);
     // A focused page swallows its own keydowns, so the desktop forwards these
     // shortcuts from the guest as menu actions instead. The guest is in the main window.
@@ -962,11 +965,28 @@ export function PreviewView({
       unsubscribeAction();
       unsubscribeMenu?.();
     };
-  }, [visible, view]);
+  }, [ownsPreviewActions, visible, view]);
 
   const desktopSlotShown = Boolean(
     runtimeTabId && snapshot && !isServerTab && !showEmptyState && previewBridge,
   );
+  // HostedBrowserWebview replays guest presses and focus as pointerdowns outside the pane.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes the root-mounted desktop guest for this visible tab
+  useEffect(() => {
+    if (!visible || !desktopSlotShown || !splitPane || splitPane.active || view !== window) return;
+    const activateGuest = (event: PointerEvent) => {
+      if (
+        event.target instanceof Element &&
+        event.target.closest("[data-preview-viewport]")?.getAttribute("data-preview-viewport") ===
+          runtimeTabId
+      ) {
+        splitPane.activate();
+      }
+    };
+    view.addEventListener("pointerdown", activateGuest, true);
+    return () => view.removeEventListener("pointerdown", activateGuest, true);
+  }, [desktopSlotShown, runtimeTabId, splitPane, view, visible]);
+
   const pageOverlays = (
     <>
       {runtimeTabId &&

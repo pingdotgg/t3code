@@ -20,7 +20,7 @@ import { getTerminalFocusOwner, type TerminalFocusOwner } from "../../lib/termin
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import { isRightPanelShortcutBlockedByContextMenu } from "../../shortcuts/rightPanelShortcuts";
 import type { BranchToolbarHandle } from "../BranchToolbar";
-import { setThreadFindSelection } from "./threadFindStore";
+import { setThreadFindSelection, type useThreadFindStore } from "./threadFindStore";
 import { isInsideComposerFloatingLayer } from "./composerEventScope";
 import {
   ESCAPE_LAYER_SELECTOR,
@@ -120,6 +120,7 @@ function selectedThreadFindQuery(doc: Document, threadKey: string): string {
 
 interface ChatShortcutsInput {
   readonly enabled: boolean;
+  readonly workspacePane?: HTMLElement | null;
   /**
    * A side chat inside another chat handles its pane's find and queue, composer chords, and
    * the popups it portals out via a capture listener on `window`, while keeping Escape find
@@ -134,6 +135,7 @@ interface ChatShortcutsInput {
   };
   readonly threadFindActive: boolean;
   readonly threadFindKey?: string | null;
+  readonly threadFindStore?: typeof useThreadFindStore;
   /** Takes type-to-focus keys and the composer and branch toolbar chords. */
   readonly composerRef: ComposerHandleRef;
   readonly branchToolbarRef: { readonly current: BranchToolbarHandle | null };
@@ -199,13 +201,24 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       if (!input.threadFindKey) return false;
       const query = selectedThreadFindQuery(doc, input.threadFindKey);
       if (!query) return false;
-      setThreadFindSelection(input.threadFindKey, query);
+      setThreadFindSelection(input.threadFindKey, query, input.threadFindStore);
     }
     event.preventDefault();
     event.stopPropagation();
     return true;
   };
+  const outsideWorkspaceScope = (event: KeyboardEvent) => {
+    if (!input.workspacePane) return false;
+    const owner = isElementOfAnyWindow(event.target)
+      ? event.target.closest("[data-split-pane]")
+      : null;
+    return (
+      (!embedded && !input.enabled) ||
+      (owner !== null && owner !== input.workspacePane.closest("[data-split-pane]"))
+    );
+  };
   const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (outsideWorkspaceScope(event)) return;
     if (isElementOfAnyWindow(event.target) && event.target.closest("[data-keybinding-capture]")) {
       return;
     }
@@ -289,6 +302,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     event.stopPropagation();
   });
   const handleEscape = useEffectEvent((event: KeyboardEvent) => {
+    if (outsideWorkspaceScope(event)) return;
     if (
       event.key !== "Escape" ||
       (!embedded && !input.enabled) ||

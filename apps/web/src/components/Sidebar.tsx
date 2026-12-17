@@ -88,6 +88,7 @@ import {
   useSyncExternalStore,
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
+  type DragEvent as ReactDragEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
@@ -145,6 +146,14 @@ import { registerAdvanceToNextThread } from "../advanceToNextThread";
 import { registerSettleAndAdvance, registerSnoozeAndAdvance } from "../settleAndAdvance";
 import { resolveThreadActionProjectRef, startNewThreadFromContext } from "../lib/chatThreadActions";
 import { useClientSettings } from "../hooks/useSettings";
+import { useMediaQuery } from "../hooks/useMediaQuery";
+import {
+  SPLIT_JUMP_EVENT,
+  SPLIT_OPEN_EVENT,
+  SPLIT_WORKSPACE_QUERY,
+  startSplitDraftDrag,
+  useSplitPaneKeys,
+} from "../splitWorkspace";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import {
@@ -1097,7 +1106,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const folderRowsMultiline = useClientSettings((settings) => settings.boringSidebarMultilineRows);
   const groupTintEnabled = useClientSettings((settings) => settings.sidebarThreadGroupTint);
   const storedRowLayout = useClientSettings((settings) => settings.sidebarRowLayout);
-  const newThreadContext = useHandleNewThread();
+  const newThreadContext = useHandleNewThread(true);
   // Row callbacks capture only the handler; the rest of the context changes with the route.
   const { handleNewThread } = newThreadContext;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -1106,7 +1115,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const rangeSelectTo = useThreadSelectionStore((s) => s.rangeSelectTo);
   const acknowledgeWoke = useMarkThreadVisited();
   // A Settings or Usage modal keeps the thread behind it current.
-  const routeTarget = useShownThreadRouteTarget().shownTarget;
+  const { shownTarget: routeTarget, modalOpen } = useShownThreadRouteTarget();
+  const splitEnabled = useClientSettings((settings) => settings.splitWorkspaceEnabled);
+  const splitPaneKeys = useSplitPaneKeys();
+  const splitWide = useMediaQuery(SPLIT_WORKSPACE_QUERY);
+  const canSplit = splitEnabled && splitWide && routeTarget !== null && !modalOpen;
   // Read matches, not location, so this agrees with the params routeTarget reads.
   const routeUtilityPathname = useMatches({
     select: (matches) =>
@@ -1611,9 +1624,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const routeDraftRowKey = `draft:${routeDraftIdForRows}`;
   const routeRowKey = draftIdByRowKey.has(routeDraftRowKey) ? routeDraftRowKey : routeRowThreadKey;
 
+  // Threads open in split panels take the first numbers, in panel order, then the rest of the list.
+  const openKeys = splitEnabled && splitWide ? splitPaneKeys.split("\n") : [];
+  const jumpRowKeys =
+    openKeys.length > 1
+      ? [...openKeys, ...orderedRowKeys.filter((key) => !openKeys.includes(key))]
+      : orderedRowKeys;
   const jumpLabelByKey = (() => {
     const mapping = new Map<string, string>();
-    for (const [index, rowKey] of orderedRowKeys.entries()) {
+    for (const [index, rowKey] of jumpRowKeys.entries()) {
       const jumpCommand = threadJumpCommandForIndex(index);
       if (!jumpCommand) break;
       const label = shortcutLabelForCommand(keybindings, jumpCommand);
@@ -2138,7 +2157,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       groupDragThreads(dragKey)[0]?.group?.name ||
       (threadRef && readThreadShell(threadRef)?.title.trim()) ||
       gt`Thread`;
-    moveThreadContextDragGhost(point, { title, count: threads.length });
+    moveThreadContextDragGhost(
+      point,
+      { title, count: threads.length },
+      threads.length === 1 ? threads[0] : undefined,
+    );
     return true;
   };
   const dropThreadContextDrag = (point: { x: number; y: number }) => {
@@ -3363,6 +3386,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 // With Labs off, an open window still offers its way back.
                 canPopout: threadPopoutsSupported && (threadPopoutWindowsEnabled || wasPoppedOut),
                 isPoppedOut: wasPoppedOut,
+                canOpenToSide: canSplit && !wasPoppedOut,
                 ...(threadKey === routeThreadKey
                   ? { shortcutLabel: (command) => shortcutLabelForCommand(keybindings, command) }
                   : {}),
@@ -3408,6 +3432,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           case "ungroup":
             void setThreadGroups(ungrouped([thread]));
+            return;
+          case "open-to-side":
+            window.dispatchEvent(
+              new CustomEvent(SPLIT_OPEN_EVENT, {
+                detail: { kind: "server", threadRef },
+              }),
+            );
             return;
           case "popout":
             if (wasPoppedOut) closeThreadPopout(threadRef);
@@ -3602,6 +3633,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const jumpIndex = capture ? null : threadJumpIndexFromCommand(command ?? "");
       if (traversalDirection === null && jumpIndex === null) return;
       if (blockConfirmationShortcut(event)) return;
+      if (
+        jumpIndex !== null &&
+        splitEnabled &&
+        !modalOpen &&
+        !window.dispatchEvent(
+          new CustomEvent(SPLIT_JUMP_EVENT, { cancelable: true, detail: jumpIndex }),
+        )
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
       if (traversalDirection !== null) {
         navigateToRowKey(
           resolveAdjacentThreadId({
@@ -3613,7 +3656,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         return;
       }
       if (jumpIndex === null) return;
-      navigateToRowKey(orderedRowKeys[jumpIndex] ?? null);
+      navigateToRowKey(jumpRowKeys[jumpIndex] ?? null);
     };
     const onCaptureKeyDown = (event: KeyboardEvent) => onWindowKeyDown(event, true);
     const onBubbleKeyDown = (event: KeyboardEvent) => onWindowKeyDown(event, false);
@@ -3625,12 +3668,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     };
   }, [
     draftIdByRowKey,
+    jumpRowKeys,
     keybindings,
+    modalOpen,
     navigateToDraft,
     navigateToThread,
     orderedRowKeys,
     routeRowKey,
     routeThreadRef,
+    splitEnabled,
     threadByKey,
   ]);
 
@@ -3678,6 +3724,31 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (isMobile) setOpenMobile(false);
     openCommandPalette({ open: "new-thread-in" });
   };
+
+  const handleNewThreadDrag = useStableCallback((event: ReactDragEvent<HTMLButtonElement>) => {
+    const viewed = newThreadContext.activeThread ?? newThreadContext.activeDraftThread;
+    const scopedProjectRef = resolveScopedNewThreadProjectRef({
+      shiftKey: event.shiftKey,
+      scopedProjectGroups: boringSidebarEnabled ? [] : scopedProjectGroups,
+      viewed,
+    });
+    const projectRef =
+      scopedProjectRef ??
+      resolveThreadActionProjectRef({
+        ...newThreadContext,
+        activeThread: newThreadContext.activeThread ?? undefined,
+      });
+    if (
+      !projectRef ||
+      !readEnvironmentScope(projectRef.environmentId, AuthOrchestrationOperateScope)
+    ) {
+      event.preventDefault();
+      return;
+    }
+    startSplitDraftDrag(event.dataTransfer, (openInPane) => {
+      void handleNewThread(projectRef, { openInPane });
+    });
+  });
 
   const newThreadShortcutLabel =
     shortcutLabelForCommand(keybindings, "chat.new") ??
@@ -3733,6 +3804,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 />
               }
               onNewThread={handleNewThreadClick}
+              onNewThreadDrag={canSplit ? handleNewThreadDrag : undefined}
               newThreadDisabled={projects.length === 0}
               newThreadShortcutLabel={newThreadShortcutLabel}
               newThreadInProjectShortcutLabel={newThreadInProjectShortcutLabel}
