@@ -6,16 +6,14 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
-import { afterEach, vi } from "vite-plus/test";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
 import { serviceCommand } from "./service.ts";
-
-afterEach(() => vi.restoreAllMocks());
 
 const status = {
   supported: true,
@@ -59,7 +57,9 @@ function makeTestService(
   return { service, installOptions, restarts, uninstalls };
 }
 
-it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("service commands", (it) => {
+const layerTest = Layer.mergeAll(NodeServices.layer, NetService.layer, FetchHttpClient.layer);
+
+it.layer(layerTest)("service commands", (it) => {
   it.effect.each(
     (["install", "update"] as const).flatMap((command) => [
       {
@@ -87,15 +87,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("service commands
         const fs = yield* FileSystem.FileSystem;
         const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-cli-test-" });
         const { service, installOptions } = makeTestService(serviceStatus);
-        vi.spyOn(BootService, "layer").mockReturnValue(
-          Layer.succeed(BootService.BootService, service),
-        );
 
         const error = yield* Command.runWith(serviceCommand, { version: packageJson.version })([
           command,
           "--base-dir",
           baseDir,
         ]).pipe(
+          Effect.provideService(BootService.BootService, service),
           Effect.provideService(HostProcess.Environment, {}),
           Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))),
           Effect.flip,
@@ -126,9 +124,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("service commands
         installed: input.installed,
         current: false,
       });
-      vi.spyOn(BootService, "layer").mockReturnValue(
-        Layer.succeed(BootService.BootService, service),
-      );
 
       const [lines, up] = yield* Command.runWith(serviceCommand, { version: packageJson.version })([
         "install",
@@ -138,6 +133,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("service commands
         Effect.andThen(
           Effect.all([TestConsole.logLines, resolveHostCliCommand("up", ["--base-dir", baseDir])]),
         ),
+        Effect.provideService(BootService.BootService, service),
         Effect.provideService(HostProcess.Environment, {}),
         Effect.provide(
           Layer.mergeAll(
@@ -165,17 +161,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("service commands
         installedBaseDir: input.otherHome ? "/home/me/.t3" : baseDir,
         ...(input.otherHome ? { otherBaseDir: "/home/me/.t3" } : {}),
       });
-      vi.spyOn(BootService, "layer").mockReturnValue(
-        Layer.succeed(
-          BootService.BootService,
-          input.unreadable
-            ? {
-                ...service,
-                status: Effect.fail(new BootService.BootServiceInstallError({ cause: "EACCES" })),
-              }
-            : service,
-        ),
-      );
+      const bootService = input.unreadable
+        ? {
+            ...service,
+            status: Effect.fail(new BootService.BootServiceInstallError({ cause: "EACCES" })),
+          }
+        : service;
 
       const output = yield* Command.runWith(serviceCommand, { version: packageJson.version })([
         "uninstall",
@@ -184,6 +175,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("service commands
       ]).pipe(
         Effect.andThen(TestConsole.logLines),
         Effect.map((lines) => lines.join("\n")),
+        Effect.provideService(BootService.BootService, bootService),
         Effect.provideService(HostProcess.Environment, {}),
         Effect.provide(
           Layer.mergeAll(

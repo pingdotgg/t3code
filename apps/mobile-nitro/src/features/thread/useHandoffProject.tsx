@@ -41,9 +41,8 @@ function ProjectChoiceRow(props: {
   const theme = useTheme();
   return (
     <Pressable
-      onPress={() => {
-        if (!props.disabled) props.onPress();
-      }}
+      onPress={props.onPress}
+      disabled={props.disabled}
       layout={{
         flexDirection: "row",
         alignItems: "center",
@@ -70,7 +69,7 @@ function ProjectChoiceRow(props: {
           {props.description}
         </Text>
       </View>
-      {props.selected ? <Icon name="checkmark" size={16} color={theme.primary} /> : null}
+      {props.selected ? <Icon name="checkmark" size={16} color={theme.primaryText} /> : null}
     </Pressable>
   );
 }

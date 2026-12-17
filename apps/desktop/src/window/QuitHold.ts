@@ -1,6 +1,7 @@
-// @effect-diagnostics globalDate:off globalTimers:off -- Synchronous before-input-event handler; key events must be timed and the watchdog scheduled outside any Effect runtime.
+// oxlint-disable effecttsgo/global-date, effecttsgo/global-timers -- Synchronous before-input-event handler; key events must be timed and the watchdog scheduled outside any Effect runtime.
 
 import type { QuitConfirmationMode, QuitShortcutHintEvent } from "@t3tools/contracts";
+import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
 
 export const QUIT_HOLD_DURATION_MS = 1200;
 export const QUIT_DOUBLE_PRESS_MS = 500;
@@ -15,6 +16,7 @@ const QUIT_HOLD_REPEAT_CADENCE_MULTIPLIER = 2;
 export interface QuitHoldKeyInput {
   readonly type: string;
   readonly key: string;
+  readonly code: string;
   readonly meta: boolean;
   readonly control: boolean;
   readonly alt: boolean;
@@ -90,8 +92,20 @@ export function makeQuitShortcutHandler(
 
   return (event, input) => {
     const key = input.key.toLowerCase();
+    // A non-Latin letter falls back to its physical key, as the menu's quit accelerator does.
+    // Punctuation on the Q key (Dvorak's ') does not.
+    const isQ =
+      /^\p{L}$/u.test(input.key) &&
+      resolveEventKeys({
+        key: input.key,
+        code: input.code,
+        metaKey: input.meta,
+        ctrlKey: input.control,
+        shiftKey: input.shift,
+        altKey: input.alt,
+      }).has("q");
     if (input.type === "keyUp") {
-      if (key === "q") {
+      if (isQ) {
         const shouldQuit = quitOnRelease;
         release(false, true);
         if (shouldQuit) options.quit();
@@ -107,19 +121,21 @@ export function makeQuitShortcutHandler(
     if (input.type !== "keyDown") return;
 
     const modifierDown = options.platform === "darwin" ? input.meta : input.control;
-    if (input.isAutoRepeat && modifierDown && key === "q") {
+    const extraModifierDown =
+      (options.platform === "darwin" ? input.control : input.meta) || input.alt || input.shift;
+    if (input.isAutoRepeat && modifierDown && !extraModifierDown && isQ) {
       const now = Date.now();
       repeatCadenceMs = now - (lastRepeatAt === 0 ? heldSince : lastRepeatAt);
       lastRepeatAt = now;
     }
     if (quitOnRelease) {
       event.preventDefault();
-      if (key === "q") quitAfterQuietPeriod();
+      if (isQ) quitAfterQuietPeriod();
       return;
     }
 
-    if (!modifierDown || input.alt || input.shift || key !== "q") {
-      if (key === modifierKey && !input.alt && !input.shift) return;
+    if (!modifierDown || extraModifierDown || !isQ) {
+      if (key === modifierKey && !extraModifierDown) return;
 
       // release() also runs on fresh keydown after a missing macOS keyUp.
       if (!input.isAutoRepeat) {

@@ -1,4 +1,5 @@
 import { SettingsGroup } from "./SettingsGroup";
+import { textDirection } from "../../textDirection";
 import { AuthSettingsWriteScope } from "@t3tools/contracts";
 import { usePrimaryEnvironmentId, usePrimaryEnvironment } from "../../state/environments";
 import { useEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
@@ -7,7 +8,13 @@ import { InfoIcon, Undo2Icon } from "lucide-react";
 import { isManagedSettingPath, type ServerSettings } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
-import { createContext, type ComponentPropsWithoutRef, type ReactNode, useContext } from "react";
+import {
+  createContext,
+  type ComponentPropsWithoutRef,
+  type ReactNode,
+  useContext,
+  useId,
+} from "react";
 
 import {
   PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE,
@@ -221,8 +228,8 @@ export function SettingsSection({
   children,
   className,
   ...sectionProps
-}: ComponentPropsWithoutRef<"section"> & {
-  title: string;
+}: Omit<ComponentPropsWithoutRef<"section">, "title"> & {
+  title: ReactNode;
   hideTitle?: boolean;
   icon?: ReactNode;
   titleAction?: ReactNode;
@@ -251,7 +258,9 @@ export function SettingsSection({
           <div className="flex min-w-0 items-center gap-1">
             <h2 className="flex min-h-7 items-center gap-2 text-base font-semibold text-foreground">
               {icon}
-              {title}
+              <span dir={typeof title === "string" ? textDirection(title) : undefined}>
+                {title}
+              </span>
             </h2>
             {titleAction}
           </div>
@@ -356,42 +365,24 @@ export function SettingsRow({
 }) {
   const gt = useGT();
   const targetRef = useSettingsSearchTarget<HTMLDivElement>(rowProps.id);
-  const primarySettingsAvailable = usePrimarySettingsAvailable();
-  const context = useOptionalSettingsScope();
-  const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const primaryEnvironment = usePrimaryEnvironment();
-  const primaryCanWrite = useEnvironmentScope(primaryEnvironmentId, AuthSettingsWriteScope);
-  const writableIds = useEnvironmentsWithScope(
-    context?.connectedEnvironments ?? [],
-    AuthSettingsWriteScope,
-  );
-  const canWriteSettings = context
-    ? context.connectedEnvironments.length > 0 &&
-      context.connectedEnvironments.every((target) => writableIds.has(target.environmentId))
-    : primaryCanWrite;
-  const serverConfigs = useServerConfigs();
-  // An administrator's lock on any target wins over every other reason a control is inert.
-  const lockablePaths = [...settingKeys, ...managedPaths];
-  const managedBy =
-    lockablePaths.length === 0
-      ? undefined
-      : (context
-          ? context.connectedEnvironments.map((environment) => environment.serverConfig)
-          : [primaryEnvironmentId === null ? undefined : serverConfigs.get(primaryEnvironmentId)]
-        )
-          .map((config) => config?.managedPolicy)
-          .find(
-            (policy) =>
-              policy !== undefined &&
-              lockablePaths.some((path) => isManagedSettingPath(policy, path)),
-          )?.organization;
+  const titleId = useId();
+  const {
+    reason: inertReason,
+    unavailable,
+    writable,
+    context,
+    canWriteSettings,
+    isProjectScope,
+    scopedKeys,
+  } = useSettingsControlLock({
+    serverScoped,
+    devicePreference,
+    settingKeys,
+    managedPaths,
+    managed,
+  });
   const clearOverrides = useClearScopedSettings();
   const clearProjectOverrides = useClearProjectOverrides();
-  const isProjectScope =
-    context !== null && (context.scope.kind === "project" || context.scope.kind === "checkout");
-  const scopedKeys = settingKeys.filter(isProjectScopedSettingKey);
-  const environmentWide = isProjectScope && serverScoped && scopedKeys.length === 0;
-  const deviceReadOnly = isProjectScope && devicePreference;
   const mixed =
     mixedOverride ?? (context !== null && scopedSettingsAreMixed(context.targets, settingKeys));
   const environmentSettingsById = new Map(
@@ -423,10 +414,6 @@ export function SettingsRow({
           scopedKeys,
         )
       : null;
-  const unavailable =
-    serverScoped &&
-    (!canWriteSettings ||
-      !(context ? context.connectedEnvironments.length > 0 : primarySettingsAvailable));
   const inheritedFrom =
     source === "environment" && context?.scope.environmentIds.length === 1
       ? (context.environments.find(
@@ -436,76 +423,35 @@ export function SettingsRow({
   const overridingProjects = isProjectScope
     ? []
     : projectOverrides(context, scopedKeys, settingField);
-  const renderedReset =
-    unavailable ||
-    deviceReadOnly ||
-    managedBy !== undefined ||
-    managed !== undefined ? null : isProjectScope && scopedKeys.length > 0 ? (
-      source === "project" || source === "mixed" ? (
-        <SettingResetButton
-          ariaLabel={
-            typeof title === "string"
-              ? gt`Reset ${{ title }} to default`
-              : gt`Reset override to default`
-          }
-          tooltip={gt`Reset to inherited value`}
-          onClick={() =>
-            onResetOverride ? onResetOverride() : clearOverrides(scopedKeys, settingField)
-          }
-        />
-      ) : null
-    ) : (
-      resetAction
-    );
-  const inertControl = (message: string) => (
-    <SharedTooltipTrigger
-      render={
-        <span
-          tabIndex={0}
-          className="flex w-full items-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @min-[32rem]/settings-row:w-auto"
-        />
-      }
-      label={message}
-    >
-      <div
-        inert
-        className="flex w-full items-center gap-2 opacity-50 @min-[32rem]/settings-row:w-auto"
+  const renderedReset = !writable ? null : isProjectScope && scopedKeys.length > 0 ? (
+    source === "project" || source === "mixed" ? (
+      <SettingResetButton
+        ariaLabel={
+          typeof title === "string"
+            ? gt`Reset ${{ title }} to default`
+            : gt`Reset override to default`
+        }
+        tooltip={gt`Reset to inherited value`}
+        onClick={() =>
+          onResetOverride ? onResetOverride() : clearOverrides(scopedKeys, settingField)
+        }
+      />
+    ) : null
+  ) : (
+    resetAction
+  );
+  const renderedControl =
+    inertReason !== undefined && control ? (
+      <SettingsInertControl
+        reason={inertReason}
+        labelledBy={titleId}
+        className="w-full @min-[32rem]/settings-row:w-auto"
       >
         {control}
-      </div>
-    </SharedTooltipTrigger>
-  );
-  const lackingPermissionMessage = () => {
-    const environments = context
-      ? context.connectedEnvironments
-          .filter((target) => !writableIds.has(target.environmentId))
-          .map((target) => target.label)
-          .join(", ")
-      : primaryEnvironment?.label;
-    return environments
-      ? gt`This connection lacks permission to change settings on ${{ environments }}.`
-      : context
-        ? gt`This connection lacks permission to change settings on the selected environment.`
-        : gt`This connection lacks permission to change settings on the primary environment.`;
-  };
-  const renderedControl =
-    managed !== undefined && control
-      ? inertControl(managed)
-      : managedBy !== undefined && control
-        ? inertControl(gt`Managed by ${{ organization: managedBy }}.`)
-        : unavailable && control
-          ? inertControl(
-              !canWriteSettings
-                ? lackingPermissionMessage()
-                : context
-                  ? gt`Reconnect the selected environment to change this setting.`
-                  : PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE,
-            )
-          : environmentWide && control
-            ? inertControl(gt`Environment-wide setting. Select an environment to change it.`)
-            : deviceReadOnly && control
-              ? inertControl(gt`Saved on this device. Select All projects to change it.`)
-              : control;
+      </SettingsInertControl>
+    ) : (
+      control
+    );
   const customized =
     context !== null &&
     settingKeys.some((key) =>
@@ -569,7 +515,9 @@ export function SettingsRow({
       <div className="flex flex-col gap-3 @min-[32rem]/settings-row:grid @min-[32rem]/settings-row:grid-cols-[minmax(0,1fr)_auto] @min-[32rem]/settings-row:items-center @min-[32rem]/settings-row:gap-8">
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex min-h-5 items-center gap-1.5">
-            <h3 className="min-w-0 text-sm font-medium text-foreground">{title}</h3>
+            <h3 id={titleId} className="min-w-0 text-sm font-medium text-foreground">
+              {title}
+            </h3>
             {renderedReset ? (
               <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center">
                 {renderedReset}
@@ -612,6 +560,139 @@ export function SettingsRow({
         children
       )}
     </div>
+  );
+}
+
+/** Why a settings control can't act right now, or undefined when it can; shared with controls outside a `SettingsRow`. */
+export function useSettingsControlLock({
+  serverScoped = false,
+  devicePreference = false,
+  settingKeys = EMPTY_SETTING_KEYS,
+  managedPaths = EMPTY_MANAGED_PATHS,
+  managed,
+}: {
+  serverScoped?: boolean | undefined;
+  devicePreference?: boolean | undefined;
+  settingKeys?: readonly (keyof ServerSettings)[] | undefined;
+  managedPaths?: readonly string[] | undefined;
+  managed?: string | undefined;
+}) {
+  const gt = useGT();
+  const primarySettingsAvailable = usePrimarySettingsAvailable();
+  const context = useOptionalSettingsScope();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const primaryEnvironment = usePrimaryEnvironment();
+  const primaryCanWrite = useEnvironmentScope(primaryEnvironmentId, AuthSettingsWriteScope);
+  const writableIds = useEnvironmentsWithScope(
+    context?.connectedEnvironments ?? [],
+    AuthSettingsWriteScope,
+  );
+  const canWriteSettings = context
+    ? context.connectedEnvironments.length > 0 &&
+      context.connectedEnvironments.every((target) => writableIds.has(target.environmentId))
+    : primaryCanWrite;
+  const serverConfigs = useServerConfigs();
+  // An administrator's lock on any target wins over every other reason a control is inert.
+  const lockablePaths = [...settingKeys, ...managedPaths];
+  const managedBy =
+    lockablePaths.length === 0
+      ? undefined
+      : (context
+          ? context.connectedEnvironments.map((environment) => environment.serverConfig)
+          : [primaryEnvironmentId === null ? undefined : serverConfigs.get(primaryEnvironmentId)]
+        )
+          .map((config) => config?.managedPolicy)
+          .find(
+            (policy) =>
+              policy !== undefined &&
+              lockablePaths.some((path) => isManagedSettingPath(policy, path)),
+          )?.organization;
+  const isProjectScope =
+    context !== null && (context.scope.kind === "project" || context.scope.kind === "checkout");
+  const scopedKeys = settingKeys.filter(isProjectScopedSettingKey);
+  const environmentWide = isProjectScope && serverScoped && scopedKeys.length === 0;
+  const deviceReadOnly = isProjectScope && devicePreference;
+  const unavailable =
+    serverScoped &&
+    (!canWriteSettings ||
+      !(context ? context.connectedEnvironments.length > 0 : primarySettingsAvailable));
+  const lackingPermissionMessage = () => {
+    const environments = context
+      ? context.connectedEnvironments
+          .filter((target) => !writableIds.has(target.environmentId))
+          .map((target) => target.label)
+          .join(", ")
+      : primaryEnvironment?.label;
+    return environments
+      ? gt`This connection lacks permission to change settings on ${{ environments }}.`
+      : context
+        ? gt`This connection lacks permission to change settings on the selected environment.`
+        : gt`This connection lacks permission to change settings on the primary environment.`;
+  };
+  const reason =
+    managed ??
+    (managedBy !== undefined
+      ? gt`Managed by ${{ organization: managedBy }}.`
+      : unavailable
+        ? !(context ? context.connectedEnvironments.length > 0 : primarySettingsAvailable)
+          ? context && (context.environments.length > 0 || primarySettingsAvailable)
+            ? gt`Reconnect the selected environment to change this setting.`
+            : PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE
+          : lackingPermissionMessage()
+        : environmentWide
+          ? gt`Environment-wide setting. Select an environment to change it.`
+          : deviceReadOnly
+            ? gt`Saved on this device. Select All projects to change it.`
+            : undefined);
+  return {
+    reason,
+    unavailable,
+    writable:
+      !unavailable &&
+      !environmentWide &&
+      !deviceReadOnly &&
+      managedBy === undefined &&
+      managed === undefined,
+    context,
+    canWriteSettings,
+    isProjectScope,
+    scopedKeys,
+  };
+}
+
+/** Makes a locked settings control inert and shows why on hover and keyboard focus. */
+export function SettingsInertControl({
+  reason,
+  labelledBy,
+  className,
+  children,
+}: {
+  reason: string;
+  labelledBy?: string;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <SharedTooltipTrigger
+      render={
+        <span
+          tabIndex={0}
+          role="group"
+          aria-disabled="true"
+          aria-labelledby={labelledBy}
+          aria-description={reason}
+          className={cn(
+            "flex cursor-not-allowed items-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+            className,
+          )}
+        />
+      }
+      label={reason}
+    >
+      <div inert className={cn("flex items-center gap-2 opacity-50", className)}>
+        {children}
+      </div>
+    </SharedTooltipTrigger>
   );
 }
 

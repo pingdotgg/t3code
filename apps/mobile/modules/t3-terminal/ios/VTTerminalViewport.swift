@@ -281,10 +281,11 @@ final class VTTerminalViewport: UIView {
     setNeedsDisplay()
   }
 
-  func viewportText() -> String? {
-    var rows: [String] = []
-    guard visitRows({ _, cells in
-      var text = ""
+  func viewportText(unwrap: Bool = false) -> String? {
+    var text = ""
+    var wrapped = false
+    guard visitRows({ row, cells in
+      if row > 0 && !wrapped { text.append("\n") }
       while ghostty_render_state_row_cells_next(cells) {
         let grapheme = self.readGrapheme(cells)
         if grapheme.isEmpty {
@@ -293,10 +294,22 @@ final class VTTerminalViewport: UIView {
           text += grapheme
         }
       }
-      while text.last == " " { text.removeLast() }
-      rows.append(text)
+      wrapped = unwrap && self.currentRowWraps()
+      if !wrapped {
+        while text.last == " " { text.removeLast() }
+      }
     }) else { return nil }
-    return rows.joined(separator: "\n")
+    return text
+  }
+
+  private func currentRowWraps() -> Bool {
+    var raw = GhosttyRow()
+    var wraps = false
+    guard let iterator,
+      ghostty_render_state_row_get(iterator, GHOSTTY_RENDER_STATE_ROW_DATA_RAW, &raw) == GHOSTTY_SUCCESS,
+      ghostty_row_get(raw, GHOSTTY_ROW_DATA_WRAP, &wraps) == GHOSTTY_SUCCESS
+    else { return false }
+    return wraps
   }
 
   private struct Glyph {
