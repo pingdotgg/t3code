@@ -1265,6 +1265,12 @@ describe("CursorAdapter", () => {
           { toolCall: { readToolCall: { args: { path: "two.json" }, result: { success: {} } } } },
           { type: "toolCall", message: readTool("three.json", "{}") },
           { type: "toolCall", message: readTool("four.json", "{}") },
+          {
+            toolCall: {
+              toolCallId: "1",
+              readToolCall: { args: { path: "five.json" }, result: { success: {} } },
+            },
+          },
         ],
       );
       const itemIdsByTitle = new Map<string, string>();
@@ -1275,12 +1281,13 @@ describe("CursorAdapter", () => {
         }
       }
       assert.deepEqual([...itemIdsByTitle.keys()].toSorted(), [
+        "Read five.json",
         "Read four.json",
         "Read one.json",
         "Read three.json",
         "Read two.json",
       ]);
-      assert.equal(new Set(itemIdsByTitle.values()).size, 4);
+      assert.equal(new Set(itemIdsByTitle.values()).size, 5);
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
