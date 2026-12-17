@@ -7,6 +7,7 @@ import {
   retainTerminalSnapshotHistory,
   skipTerminalSnapshotContinuation,
   TERMINAL_WRITE_MAX_LENGTH,
+  TerminalAttachInput,
   TerminalError,
   TerminalOpenInput,
   TerminalProviderEnvironmentError,
@@ -16,6 +17,8 @@ import { ProviderInstanceId } from "./providerInstance.ts";
 
 const encodeTerminalError = Schema.encodeUnknownSync(TerminalError);
 const decodeTerminalError = Schema.decodeUnknownSync(TerminalError);
+const decodeTerminalOpenInput = Schema.decodeSync(TerminalOpenInput);
+const decodeTerminalAttachInput = Schema.decodeSync(TerminalAttachInput);
 
 describe("terminal snapshot replay after an omitted DCS", () => {
   const pendingDcs = "\u001bPz";
@@ -94,5 +97,20 @@ describe("chunkTerminalWrite", () => {
     expect(chunks[0]).toHaveLength(TERMINAL_WRITE_MAX_LENGTH - 1);
     expect(chunks[1]).toBe("😀tail");
     expect(chunks.join("")).toBe(data);
+  });
+});
+
+describe("terminal path edge whitespace", () => {
+  it("keeps edge spaces in open and attach cwd and worktreePath", () => {
+    const input = {
+      threadId: "thread-1",
+      terminalId: "term-1",
+      cwd: "/tmp/wt ",
+      worktreePath: "/tmp/wt ",
+    };
+    for (const decoded of [decodeTerminalOpenInput(input), decodeTerminalAttachInput(input)]) {
+      expect(decoded.cwd).toBe("/tmp/wt ");
+      expect(decoded.worktreePath).toBe("/tmp/wt ");
+    }
   });
 });
