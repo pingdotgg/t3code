@@ -169,6 +169,22 @@ describe("composer menu enter", () => {
     };
   }
 
+  it.each(["ctrlKey", "metaKey", "altKey"] as const)(
+    "leaves %s Tab shortcuts out of menu selection and list indentation",
+    (modifier) => {
+      const { onKey, onSelectComposerItem } = setupOpenMenu();
+      for (const shift of [false, true]) {
+        const event = { ...keyEvent("Tab", shift), [modifier]: true };
+        expect(onKey("Tab", event)).toBe(false);
+        const list = setup("  - item", true);
+        expect(list.onKey("Tab", event)).toBe(false);
+        expect(list.applyPromptReplacement).not.toHaveBeenCalled();
+      }
+      expect(onSelectComposerItem).not.toHaveBeenCalled();
+      expect(onKey("Tab", keyEvent("Tab", false))).toBe(true);
+      expect(onSelectComposerItem).toHaveBeenCalledOnce();
+    },
+  );
   it.each(["ctrlKey", "metaKey"] as const)(
     "sends on a %s Enter instead of picking the item when sending needs the modifier",
     (modifier) => {
