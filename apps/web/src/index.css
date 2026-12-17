@@ -988,7 +988,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     }
   }
 
-  html[data-theme-id="sonder"] {
+  :is(html[data-theme-id="sonder"], html[data-theme-id="sonder-black"]) {
     --stage-art-top: oklch(0.42 0 0);
     --stage-art-mid: oklch(0.3 0 0);
     --stage-art-bottom: oklch(0.17 0 0);
@@ -1043,7 +1043,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     html[data-theme-id="ocean"],
     html[data-theme-id="ember"],
     html[data-theme-id="iris"],
-    html[data-theme-id="sonder"]
+    html[data-theme-id="sonder"],
+    html[data-theme-id="sonder-black"]
   ) {
     --stage-art-celeste-highlight: var(--stage-art-highlight);
     --stage-art-celeste-secondary: var(--stage-art-secondary);

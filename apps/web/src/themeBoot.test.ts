@@ -9,6 +9,7 @@ import {
   resolveThemeAppearance,
   T3_CHAT_THEME,
   SONDER_THEME,
+  SONDER_BLACK_THEME,
   EMBER_THEME,
   GROVE_THEME,
   IRIS_THEME,
@@ -208,6 +209,7 @@ describe("index.html boot script", () => {
       EMBER_THEME,
       IRIS_THEME,
       SONDER_THEME,
+      SONDER_BLACK_THEME,
     ]) {
       expect(theme.appearance).toBe("light");
       for (const mode of ["light", "dark"] as const) {

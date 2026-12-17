@@ -289,6 +289,7 @@ apps/web/src/index.css
 apps/web/src/themePalette.ts
 apps/web/src/themePalette.test.ts
 apps/web/src/themeBoot.test.ts
+apps/web/src/components/settings/ThemeSettings.tsx
 apps/web/src/hooks/useTheme.ts
 apps/web/src/hooks/useTheme.test.ts
 apps/desktop/src/window/DesktopWindow.ts

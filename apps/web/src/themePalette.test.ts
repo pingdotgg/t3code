@@ -5,6 +5,7 @@ import {
   getThemeDefinition,
   getThemeModes,
   isReservedThemeId,
+  SONDER_BLACK_THEME,
   SONDER_THEME,
   THEME_COLOR_ROLES,
   getCustomThemes,
@@ -376,6 +377,48 @@ describe("theme files", () => {
 
     vi.unstubAllGlobals();
     invalidateCustomThemes();
+  });
+});
+
+describe("Sonder Black theme", () => {
+  const luminance = (hex: string) => {
+    const [r, g, b] = [1, 3, 5].map((index) => {
+      const channel = Number.parseInt(hex.slice(index, index + 2), 16) / 255;
+      return channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+  };
+  const contrast = (a: string, b: string) => {
+    const [hi, lo] = [luminance(a), luminance(b)].toSorted((x, y) => y - x);
+    return (hi! + 0.05) / (lo! + 0.05);
+  };
+
+  it("is Sonder with a pure black dark half and readable text", () => {
+    expect(getThemeDefinition("sonder-black")).toBe(SONDER_BLACK_THEME);
+    expect(isReservedThemeId("sonder-black")).toBe(true);
+    expect(getThemeModes(SONDER_BLACK_THEME)).toEqual(["light", "dark"]);
+    expect(getThemeColorsForMode(SONDER_BLACK_THEME, "light")).toBe(SONDER_THEME.colors);
+    const dark = getThemeColorsForMode(SONDER_BLACK_THEME, "dark")!;
+    for (const role of THEME_COLOR_ROLES) {
+      expect(toCanonicalThemeColor(dark[role]), role).not.toBeNull();
+    }
+    for (const role of [
+      "canvas",
+      "chrome",
+      "toolbar",
+      "sidebar",
+      "surface",
+      "terminalBackground",
+    ] as const) {
+      expect(asHex(dark[role]), role).toBe("#000000");
+    }
+    expect(contrast(asHex(dark.text), "#000000")).toBeGreaterThanOrEqual(7);
+    for (const role of ["textMuted", "mutedForeground", "sidebarMutedForeground"] as const) {
+      expect(contrast(asHex(dark[role]), "#000000"), role).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(asHex(dark[role]), asHex(dark.surfaceOverlay)), role).toBeGreaterThanOrEqual(
+        4.5,
+      );
+    }
   });
 });
 
