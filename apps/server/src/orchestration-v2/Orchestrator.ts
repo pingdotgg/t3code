@@ -2071,11 +2071,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
 
   // Detaching kills background work in the provider process, including native subagents that
-  // never reach pendingBackgroundTasks. The session-wide probe serves idle release and also counts
-  // schedules (crons, wakeups) the user can neither see nor stop, so it is only a fallback.
+  // never reach pendingBackgroundTasks. The session-wide probe also counts schedules (crons,
+  // wakeups) the user can neither see nor stop: it keeps an automatic release from ending them,
+  // but must not refuse a change the user asked for, which asks only about its threads' work.
   const sessionHasBackgroundWork = Effect.fn("Orchestrator.sessionHasBackgroundWork")(function* (
     detaching: OrchestrationV2ThreadProjection["providerSessions"][number],
     providerThreads: OrchestrationV2ThreadProjection["providerThreads"],
+    options?: { readonly sessionWide?: boolean },
   ) {
     const session = yield* providerSessions
       .get(detaching.id)
@@ -2083,15 +2085,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (Option.isNone(session)) return false;
     const runtime = session.value;
     const forThread = runtime.hasPendingBackgroundWorkForThread;
+    const sessionWide =
+      !detaching.capabilities.sessions.supportsMultipleProviderThreadsPerSession &&
+      runtime.hasPendingBackgroundWork !== undefined;
     const probes =
-      forThread !== undefined
+      forThread !== undefined && !(options?.sessionWide === true && sessionWide)
         ? providerThreads.flatMap((providerThread) =>
             providerThread.providerSessionId === detaching.id
               ? [forThread(providerThread, { includeSubagents: true })]
               : [],
           )
-        : !detaching.capabilities.sessions.supportsMultipleProviderThreadsPerSession &&
-            runtime.hasPendingBackgroundWork !== undefined
+        : sessionWide
           ? [runtime.hasPendingBackgroundWork]
           : [];
     for (const probe of probes) {
@@ -17213,8 +17217,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             )
               continue;
             // A native subagent that Claude resumed for its own finished background task is in
-            // no roster; closing now kills it mid-turn. The idle timer releases the process later.
-            if (yield* sessionHasBackgroundWork(session, child.providerThreads)) continue;
+            // no roster, nor is a session cron; closing now ends them. The idle timer releases later.
+            if (
+              yield* sessionHasBackgroundWork(session, child.providerThreads, { sessionWide: true })
+            )
+              continue;
             // A follow-up needs this process for its fork or installed summary. Idle expiry still applies.
             if (
               yield* backgroundCompactions.forFollowUp(

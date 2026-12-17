@@ -378,4 +378,37 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
       }),
     );
   });
+  // A per-thread process holds session-only work (Claude's session crons) its thread never shows.
+  it.effect.each([
+    { name: "keeps", session: true },
+    { name: "releases", session: false },
+  ])("$name a finished delegate's process by its session-wide background work", ({ session }) => {
+    const parent = Thread.ref(`release-parent-${session}`);
+    const child = Thread.ref(`release-child-${session}`);
+    return Story.make({
+      name: `delegated-release-session-work-${session}`,
+      providers: {
+        codex: {
+          driver: "codex",
+          capabilities: { sessions: { supportsMultipleProviderThreadsPerSession: false } },
+          pendingBackgroundWork: { session, thread: false },
+        },
+      },
+    })(
+      Story.runningTurn(parent, "delegate a schedule"),
+      Story.when(Thread.delegate(parent, "schedule it", { as: child, completionWake: "always" })),
+      Story.turnStarts(child, /schedule it/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.emit(Provider.assistantMessage(child, "SCHEDULED")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.turnStarts(parent, /SCHEDULED/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.projection(child, (p) => {
+        assert.lengthOf(
+          p.providerSessions.filter((providerSession) => providerSession.status !== "stopped"),
+          session ? 1 : 0,
+        );
+      }),
+    );
+  });
 });
