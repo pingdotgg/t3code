@@ -19,8 +19,9 @@ Send a follow-up while Copilot works, with or without images. It stops the tool 
 running and answers right away, while background agents keep working. A skill you pick waits in the
 queue until the turn ends, because Copilot runs skills only between turns.
 
-A steer uses the running turn's permissions. If you change **Permissions** while Copilot works, the
-change applies from the next turn. To apply it sooner, stop the turn first.
+A steer uses the running turn's permissions, even when it has to wait for that turn to end. If you
+change **Permissions** while Copilot works, the change applies from your next message that is not a
+steer. To apply it sooner, stop the turn first.
 
 ## Questions
 
@@ -51,9 +52,12 @@ run without asking. Stored **Auto-accept edits** selections fall back to **Super
 
 If you turned on Copilot's sandbox, threads use it with the rules you saved. `/sandbox enable` and
 `/sandbox disable` save the choice for all your Copilot sessions and apply it to the open thread
-right away; other open threads follow when they are reopened. Add `session` to change only the
-current thread, until T3 Code restarts. When Copilot wants to run something outside the sandbox, the
-approval says so, and you are asked even with **Full access**.
+right away; other open threads follow when they are reopened. When Copilot wants to run something
+outside the sandbox, the approval says so, and you are asked even with **Full access**.
+
+Add `session` to change only the current thread, until T3 Code restarts. Going back to before that
+command does not undo it. A fork normally keeps the choice, but can start with your saved setting
+when its source was rewound to before a `/compact`. Send `/sandbox` to see what applies.
 
 ## Plans
 

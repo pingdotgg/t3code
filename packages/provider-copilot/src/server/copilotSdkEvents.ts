@@ -754,6 +754,7 @@ export function copilotApprovalPresentation(
   if (escalation?.requestSandboxBypass !== true) return presentation;
   const reason = stringField(escalation, "requestSandboxBypassReason");
   const command = request.kind === "shell" ? request.fullCommandText : undefined;
+  const showsCommand = command !== undefined && `\n${presentation.prompt}`.endsWith(`\n${command}`);
   return {
     ...presentation,
     prompt: [
@@ -761,7 +762,7 @@ export function copilotApprovalPresentation(
         ? "Run with the sandbox's file and process limits lifted."
         : "Run outside the sandbox.",
       "",
-      ...(command === undefined || presentation.prompt?.includes(command) ? [] : [command, ""]),
+      ...(command === undefined || showsCommand ? [] : [command, ""]),
       presentation.prompt ??
         stringField(escalation, "fileName") ??
         stringField(escalation, "path") ??

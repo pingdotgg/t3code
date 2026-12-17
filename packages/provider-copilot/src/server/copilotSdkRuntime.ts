@@ -10,6 +10,7 @@ import type { AcpSessionRuntimeOptions } from "@t3tools/provider-acp/server/AcpS
 import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import { unknownRecord } from "@t3tools/provider-acp/server/clientPolicy";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { AgentScopeThreadId } from "@t3tools/shared/AgentScope";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -273,8 +274,8 @@ export type CopilotSdkRuntimeOptions = Pick<
 const CANCELLED_IDLE_GRACE = "250 millis";
 
 /**
- * Each session's last `/sandbox … session` choice. Copilot forgets it when the session is reopened,
- * which T3 Code does for a changed access mode, an idle thread or a rewind.
+ * The last `/sandbox … session` choice, by session and by thread. Copilot forgets it when a session
+ * is reopened, and a thread can get a new session: `/clear`, a rewind, or one that failed to load.
  */
 const sandboxChoices = new Map<string, "enable" | "disable">();
 
@@ -282,6 +283,13 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
   options: CopilotSdkRuntimeOptions,
 ): Effect.fn.Return<CopilotSdkSessionRuntime, never, Scope.Scope> {
   const scope = yield* Scope.Scope;
+  const threadId = yield* AgentScopeThreadId;
+  const rememberSandbox = (sessionId: string, choice: "enable" | "disable" | undefined) => {
+    for (const key of threadId === undefined ? [sessionId] : [sessionId, threadId]) {
+      if (choice === undefined) sandboxChoices.delete(key);
+      else sandboxChoices.set(key, choice);
+    }
+  };
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
   const client = options.client;
   const initializeResult = makeInitializeResult(options.systemInstructions !== undefined);
@@ -618,8 +626,10 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     if (source !== session) return;
     if (event.type === "session.sandbox_state_changed") {
       const { sessionOverride } = event.data;
-      if (sessionOverride === null) sandboxChoices.delete(source.sessionId);
-      else sandboxChoices.set(source.sessionId, sessionOverride ? "enable" : "disable");
+      rememberSandbox(
+        source.sessionId,
+        sessionOverride === null ? undefined : sessionOverride ? "enable" : "disable",
+      );
     }
     // Capture steered at arrival so a subsequent turn_start in the same tick cannot clobber it.
     const steered = activePrompt?.steered === true;
@@ -887,14 +897,16 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     if (sandbox?.enabled === false && !sessionChoice) {
       yield* boundedRpc(method, () => opened.applySandbox(sandbox));
     }
-    const choice = sandboxChoices.get(inheritFrom ?? opened.sessionId);
+    const choice =
+      sandboxChoices.get(inheritFrom ?? opened.sessionId) ??
+      (threadId === undefined ? undefined : sandboxChoices.get(threadId));
     if (choice !== undefined && !sessionChoice) {
       yield* boundedRpc(method, () => opened.invokeCommand("sandbox", `${choice} session`));
       const { enabled } = yield* boundedRpc(method, () => opened.sandboxState());
       if (choice === "enable" && !enabled) {
         return yield* requestError(method, "Copilot could not turn this thread's sandbox back on.");
       }
-      sandboxChoices.set(opened.sessionId, choice);
+      rememberSandbox(opened.sessionId, choice);
     }
     return opened;
   });
@@ -1605,16 +1617,8 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     configOptionChanges: SubscriptionRef.changes(configOptions),
     newSession: (activation) =>
       connect.pipe(
-        // A runtime serves one thread, so a new session in it replaces the thread's last one.
         Effect.andThen(
-          Effect.suspend(() =>
-            openSession(
-              "session/new",
-              activation,
-              (config) => client.createSession(config),
-              session?.sessionId,
-            ),
-          ),
+          openSession("session/new", activation, (config) => client.createSession(config)),
         ),
         Effect.flatMap(adopt),
       ),

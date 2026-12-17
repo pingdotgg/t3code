@@ -619,10 +619,10 @@ it("shows the action an approval runs, with secrets hidden", () => {
   );
   const escalation = copilotApprovalPresentation(
     shellRequest({ fullCommandText: command, requestSandboxBypass: true }),
-    { kind: "path", accessKind: "write", paths: ["/etc"] },
+    { kind: "path", accessKind: "write", paths: [`/logs/${command}.txt`] },
   ).prompt;
   assert.include(escalation, "outside the sandbox");
-  assert.include(escalation, command);
+  assert.include(escalation, `\n${command}\n`);
   assert.include(
     copilotApprovalPresentation(shellRequest({ fullCommandText: command }), {
       kind: "hook",

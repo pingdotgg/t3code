@@ -658,7 +658,7 @@ it.layer(makeTestLayer(), { excludeTestServices: true })(
                   requestId: next.runtimeRequest.id,
                   decision: "cancel",
                 });
-                yield* Effect.promise(() => answers[1]!);
+                for (const answer of answers) yield* Effect.promise(() => answer);
                 const late = yield* session
                   .steerTurn({
                     threadId,
@@ -673,9 +673,11 @@ it.layer(makeTestLayer(), { excludeTestServices: true })(
                 fake.emit(event("assistant.idle", { aborted: true }));
               }
             }
-            if (next.type === "turn.terminal") outcome = next.status;
+            if (next.type === "turn.terminal") {
+              outcome = next.status === "interrupted" ? next.reason : next.status;
+            }
           }
-          assert.strictEqual(outcome, "interrupted");
+          assert.strictEqual(outcome, "Stopped by user");
           assert.strictEqual([...cards.values()][0], "cancelled");
 
           // Copilot exiting between turns costs the next message nothing: a new process takes it.

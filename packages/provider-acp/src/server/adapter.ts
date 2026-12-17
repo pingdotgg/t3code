@@ -36,6 +36,7 @@ import {
   isRuntimeModeAbove,
   parseGoalCommand,
   type TurnTokenUsage,
+  RUN_STOPPED_BY_USER_REASON,
 } from "@t3tools/contracts";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { AgentScope, AgentScopeThreadId } from "@t3tools/shared/AgentScope";
@@ -9845,9 +9846,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   turnKey: String(context.providerTurnId),
                 });
               }
+              const stopsTurn =
+                decision === "cancel" &&
+                flavor.cancelledApprovalStopsTurn === true &&
+                !context.interrupted &&
+                !context.approvalCancelled;
+              if (stopsTurn) context.approvalCancelled = true;
               const response = (() => {
                 if (decision === "cancel") {
-                  context.approvalCancelled = flavor.cancelledApprovalStopsTurn === true;
                   return { outcome: { outcome: "cancelled" } } as const;
                 }
                 const optionId = selectPermissionOptionId(answerableParams, decision);
@@ -9860,7 +9866,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               })();
               const checked = yield* runRuntimeCallbackAtGeneration(
                 handlerGeneration,
-                Effect.succeed(response),
+                // A message sent while another card is open would be taken as the answer to it.
+                (stopsTurn ? cancelPendingRuntimeRequests() : Effect.void).pipe(
+                  Effect.as(response),
+                ),
               );
               if (Option.isNone(checked)) return yield* Effect.never;
               yield* acknowledgeNativeResponse(handlerGeneration, pendingTransportRequestId);
@@ -11276,6 +11285,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   providerTurnId: context.providerTurnId,
                   runOrdinal: context.input.runOrdinal,
                   status: settledStatus,
+                  ...(settledStatus === "interrupted" && context.approvalCancelled
+                    ? { reason: RUN_STOPPED_BY_USER_REASON }
+                    : {}),
                   failure: null,
                   threadDisposition,
                 },

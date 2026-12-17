@@ -62,7 +62,7 @@ the provider adds over upstream, diff that commit. Almost all of it is `packages
 - **A cost note on the Long context option** when Copilot charges more past the default window.
 - **Background requests** (titles, commit messages) start no hooks, skills or MCP servers.
 - **Copilot's sandbox applies in threads**, with the saved setting and a thread's own
-  `/sandbox … session` choice kept through resumes, rewinds and forks.
+  `/sandbox … session` choice kept through new sessions, rewinds and native forks.
 - **Approvals show the real action**, Decline lets the turn go on and Cancel stops it. T3 Code
   answers `/permissions`, `/plan`, `/fleet` and schedule commands itself.
 - **Live command output, file diffs, MCP questions and links, compaction, rewind and limits** are

@@ -16,6 +16,7 @@ import * as AcpErrors from "effect-acp/errors";
 
 import { parseElicitationForm } from "@t3tools/provider-acp/server/elicitationForm";
 import { isCopilotLostSessionError } from "@t3tools/provider-acp-registry/server/copilotAcp";
+import { AgentScopeThreadId } from "@t3tools/shared/AgentScope";
 
 import {
   copilotWindowsExecutable,
@@ -1492,7 +1493,10 @@ it.effect("runs threads in the sandbox the user saved, with their own rules", ()
         commands: async () => [{ name: "sandbox", description: "Sandbox" }],
       }),
     };
-    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client });
+    const open = makeCopilotSdkRuntime({ cwd: "/repo", client }).pipe(
+      Effect.provideService(AgentScopeThreadId, "sandbox-thread"),
+    );
+    const runtime = yield* open;
     yield* runtime.start();
     assert.isUndefined(fakes.sessionConfig().permissions?.sandbox);
 
@@ -1527,7 +1531,8 @@ it.effect("runs threads in the sandbox the user saved, with their own rules", ()
     assert.include(fakes.calls, "invoke:sandbox:disable session");
     fakes.emit(event("session.sandbox_state_changed", { sessionOverride: true }));
     fakes.forgetSandbox();
-    const replaced = yield* Effect.flip(runtime.newSession());
+    // As `/clear` does, or a session Copilot could not load.
+    const replaced = yield* Effect.flip((yield* open).newSession());
     assert.include(replaced.message, "could not turn this thread's sandbox back on");
     const failure = yield* Effect.flip(runtime.forkSession("session-2"));
     assert.include(failure.message, "could not turn this thread's sandbox back on");
