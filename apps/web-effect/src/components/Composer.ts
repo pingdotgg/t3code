@@ -593,12 +593,14 @@ class UploadFile extends Command.Service<UploadFile>()("t3/ComposerUploadFile", 
               : new File([job.file], job.name, { type: job.mimeType });
           }
           const file = yield* fitImageForUpload(source, core);
+          const type = isProviderSendTurnSupportedImageMimeType(file.type) ? "image" : "file";
           yield* uploads.start({
             id,
             owner,
             environmentId,
-            type: isProviderSendTurnSupportedImageMimeType(file.type) ? "image" : "file",
-            name: file.name || "pasted-image.png",
+            type,
+            // The server takes no blank name, so a name of only spaces uploads as the fallback.
+            name: file.name.trim() ? file.name : type === "image" ? "pasted-image.png" : "file",
             mimeType: file.type || "application/octet-stream",
             file,
           });
