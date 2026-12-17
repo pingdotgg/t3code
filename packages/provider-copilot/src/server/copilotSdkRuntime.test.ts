@@ -1544,7 +1544,15 @@ it.effect("runs threads in the sandbox the user saved, with their own rules", ()
 it.effect("stops the turn when the user cancels an approval, but not when they decline", () =>
   Effect.gen(function* () {
     const fakes = makeFakes();
-    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    const aborted = Promise.withResolvers<void>();
+    const client: CopilotSdkClient = {
+      ...fakes.client,
+      createSession: async (config) => {
+        const created = await fakes.client.createSession(config);
+        return { ...created, abort: () => created.abort().then(() => aborted.promise) };
+      },
+    };
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client });
     let cancels = false;
     yield* runtime.handleRequestPermission(() =>
       Effect.succeed({
@@ -1563,12 +1571,22 @@ it.effect("stops the turn when the user cancels an approval, but not when they d
     yield* ask;
     assert.notInclude(fakes.calls, "abort");
     cancels = true;
-    yield* ask;
-    assert.include(fakes.calls, "abort");
+    // Stop answers the open card as well; a second abort could end the next turn.
+    const stopping = yield* Effect.all([ask, runtime.cancel], { concurrency: "unbounded" }).pipe(
+      Effect.forkChild({ startImmediately: true }),
+    );
+    yield* Effect.yieldNow;
+    aborted.resolve();
+    yield* Fiber.join(stopping);
+    assert.deepEqual(
+      fakes.calls.filter((call) => call === "abort"),
+      ["abort"],
+    );
     // Copilot can still ask until it has stopped, even for a command that needs no approval.
     const { permissions, interaction } = fakes.sessionConfig();
     const late = { kind: "shell", toolCallId: "t2", readOnly: true } as PermissionRequest;
-    assert.deepEqual(permissions!.onRequest!(late, { sessionId: "session-1" }), { kind: "reject" });
+    const askLate = () => permissions!.onRequest!(late, { sessionId: "session-1" });
+    assert.deepEqual(askLate(), { kind: "reject" });
     yield* runtime.handleElicitation(() => Effect.die("a stopping turn asked a question"));
     const question = yield* Effect.promise(async () =>
       Promise.resolve(
@@ -1576,8 +1594,11 @@ it.effect("stops the turn when the user cancels an approval, but not when they d
       ).then(() => "answered", String),
     );
     assert.include(question, "declined");
+    fakes.emit(event("tool.execution_start", { toolCallId: "t2", toolName: "bash" }));
+    fakes.emit(event("assistant.idle", { aborted: true }));
     fakes.emit(event("session.idle", { aborted: true }));
     assert.strictEqual((yield* Fiber.join(turn)).stopReason, "cancelled");
+    assert.deepEqual(askLate(), { kind: "reject" });
   }).pipe(Effect.scoped),
 );
 

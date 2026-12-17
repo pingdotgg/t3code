@@ -57,7 +57,8 @@ outside the sandbox, the approval says so, and you are asked even with **Full ac
 
 Add `session` to change only the current thread, until T3 Code restarts. Going back to before that
 command does not undo it. A fork normally keeps the choice, but can start with your saved setting,
-for example when you fork a stopped turn or a message from before a `/clear`. Send `/sandbox` to see what applies.
+for example when you fork a stopped turn or a message from before a `/clear`. Send `/sandbox` to see
+what applies.
 
 ## Plans
 

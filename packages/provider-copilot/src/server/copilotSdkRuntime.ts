@@ -241,6 +241,7 @@ interface ActivePrompt {
   started: boolean;
   steered: boolean;
   userCancelled: boolean;
+  aborting?: Promise<void> | undefined;
 }
 
 interface QueuedEvent {
@@ -294,6 +295,8 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
   const client = options.client;
   const initializeResult = makeInitializeResult(options.systemInstructions !== undefined);
   const updates = yield* Queue.unbounded<QueuedEvent>();
+  /** Commands an abort ended. Copilot can still ask about one when the next turn has begun. */
+  const droppedTools = new Set<string>();
   const configOptions = yield* SubscriptionRef.make<ReadonlyArray<AcpSchema.SessionConfigOption>>(
     [],
   );
@@ -459,6 +462,12 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     }
     if (session !== source) return;
     for (const update of translate(event)) {
+      if (
+        (event.type === "abort" || event.type === "assistant.idle") &&
+        update.sessionUpdate === "tool_call_update"
+      ) {
+        droppedTools.add(update.toolCallId);
+      }
       yield* emit(sessionId, update);
     }
     if (session !== source) return;
@@ -661,7 +670,12 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
   const onPermissionRequest: NonNullable<
     NonNullable<SessionOptionsBase["permissions"]>["onRequest"]
   > = (request, invocation) => {
-    if (activePrompt?.userCancelled === true) return { kind: "reject" };
+    if (
+      activePrompt?.userCancelled === true ||
+      (request.toolCallId !== undefined && droppedTools.has(request.toolCallId))
+    ) {
+      return { kind: "reject" };
+    }
     const assessment = invocation.assistedApprovalAssessment;
     const assistedApproval =
       permissionMode === "assisted" &&
@@ -1070,6 +1084,17 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       : Effect.succeed(session),
   );
 
+  // Stop also answers the open cards, each of which cancels. A second abort could reach Copilot
+  // late and end the next turn.
+  const abortOnce = (active: CopilotSdkSession) => {
+    const prompt = activePrompt;
+    if (prompt === undefined) return active.abort();
+    prompt.aborting ??= active.abort().finally(() => {
+      prompt.aborting = undefined;
+    });
+    return prompt.aborting;
+  };
+
   const cancel = requireSession.pipe(
     Effect.tap(() =>
       Effect.sync(() => {
@@ -1083,7 +1108,7 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     Effect.flatMap((active) =>
       Effect.all(
         [
-          sdk("session/cancel", () => active.abort()).pipe(Effect.exit),
+          sdk("session/cancel", () => abortOnce(active)).pipe(Effect.exit),
           sdk("session/cancel", () => active.abortCompaction()).pipe(Effect.ignore),
         ],
         { concurrency: "unbounded" },
