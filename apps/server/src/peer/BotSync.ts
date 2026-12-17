@@ -9,6 +9,7 @@ import {
   PeerLinkError,
   botThreadId,
   type BotMessage,
+  type BotProposal,
 } from "@t3tools/contracts";
 import * as ByteSize from "effect/ByteSize";
 import * as Context from "effect/Context";
@@ -43,6 +44,8 @@ import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as PeerLinks from "./PeerLinks.ts";
+import * as TextGenerators from "../textGeneration/TextGenerators.ts";
+import * as Negotiation from "./BotNegotiation.ts";
 import * as Documents from "./botDocuments.ts";
 
 const budget = 8 * 1024 * 1024;
@@ -101,9 +104,11 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
   dir: string;
   root: string;
   ensureThread: Effect.Effect<void, Refused>;
+  negotiate: Negotiation.Negotiate;
 }) {
   const { id, dir, root } = input;
   const threadId = botThreadId(id);
+  const negotiation = yield* Negotiation.make(dir, id, input.negotiate);
   const folderId = Documents.digest(root);
   const path = yield* Path.Path;
   const store = yield* ProjectionStore.ProjectionStoreV2;
@@ -156,7 +161,15 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
       const key = item.id.startsWith("bot-sync:")
         ? item.id.slice(-64)
         : Documents.digest(JSON.stringify([sourceId, role, createdAt, item.text]));
-      return [{ key, role, createdAt, text: item.text }];
+      return [
+        {
+          key,
+          role,
+          createdAt,
+          text: item.text,
+          ...(item.id.startsWith("bot-sync:handoff:") ? { handoff: true as const } : {}),
+        },
+      ];
     });
   });
   const append = Effect.fn("BotSync.append")(function* (
@@ -180,7 +193,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
           if (existing.has(message.key)) return [];
           existing.add(message.key);
           return importedMessageEvents({
-            prefix: `bot-sync:${botThreadId(from)}`,
+            prefix: `bot-sync:${message.handoff ? "handoff:" : ""}${botThreadId(from)}`,
             threadId,
             index,
             stableKey: message.key,
@@ -191,9 +204,51 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
       }),
     );
   });
-  const receive = Effect.fn("BotSync.receive")(function* (request: BotSyncRequest) {
+  const receive = Effect.fn("BotSync.receive")(function* (
+    request: BotSyncRequest,
+  ): Effect.fn.Return<BotSyncResult, Error> {
     if (request.to !== id || request.from === id) return yield* new Refused();
     const address = { from: id, to: request.from, folderId };
+    const empty = { ...address, known: [], messages: [], files: [], blocked: [] };
+    if (request.type === "review") {
+      const { from, key, round, proposal } = request;
+      if (request.folderId !== folderId || (proposal && !Negotiation.safeProposal(proposal)))
+        return yield* new Refused();
+      const rows = yield* messages();
+      const completed = rows.find((row) => row.handoff && row.key === key);
+      if (completed) return { ...empty, messages: [completed] };
+      const branch = (yield* negotiation.pending(from))[0];
+      const known = new Set(rows.map((row) => row.key));
+      if (
+        !branch ||
+        branch.key !== key ||
+        ![...branch.source, ...branch.target].every((k) => known.has(k))
+      )
+        return yield* new Refused();
+      const last = round > 1 ? yield* negotiation.cached(key, round - 1) : undefined;
+      if ((round > 1 && (!last || last.accept)) || (proposal?.accept && !last))
+        return yield* new Refused();
+      const review =
+        proposal && !proposal.accept
+          ? yield* negotiation.decide({
+              source: from,
+              target: id,
+              branch,
+              rows,
+              round,
+              previous: proposal,
+            })
+          : null;
+      if (review && !review.accept && round < 3) return { ...empty, counter: review };
+      const agreed = proposal?.accept ? last : review?.accept ? proposal : null;
+      const result = Negotiation.handoff(branch, yield* DateTime.now, agreed ?? null, [
+        proposal?.question ?? "",
+        review?.question ?? "",
+        last?.question ?? "",
+      ]);
+      yield* append(from, [result]);
+      return { ...empty, messages: [result] };
+    }
     if (request.type === "apply") {
       if (request.folderId !== folderId) return yield* new Refused();
       yield* append(request.from, request.messages);
@@ -203,14 +258,16 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
           Effect.andThen(fileOperation(() => Documents.apply(root, dir, request.changes))),
         ),
       );
-      return { ...address, known: [], messages: [], files: [], blocked: [] };
+      return empty;
     }
     const rows = yield* messages();
+    const branch = yield* negotiation.observe(request.from, request.known, rows);
     const { files, blocked } = yield* fileOperation(() => Documents.scan(root));
     const hashes = new Map(request.files.map((file) => [file.path, file.hash]));
     let remaining = budget / 2;
     return {
       ...address,
+      ...(branch ? { branch } : {}),
       blocked,
       known: rows.map((row) => row.key),
       messages: page(rows, request.known),
@@ -251,7 +308,8 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
         return result;
       },
       Effect.scoped,
-      Effect.timeout("20 seconds"),
+      (effect, request) =>
+        effect.pipe(Effect.timeout(request.type === "review" ? "130 seconds" : "20 seconds")),
       Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(budget)),
     );
     const rows = yield* messages();
@@ -313,6 +371,44 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
         ),
       ),
     );
+    const branch = remote.branch;
+    if (!branch) return;
+    const combined = [...rows, ...remote.messages];
+    const shared = new Set([...remote.known, ...outgoing.map((row) => row.key)]);
+    const present = new Set(combined.map((row) => row.key));
+    if (![...branch.source, ...branch.target].every((key) => present.has(key) && shared.has(key)))
+      return;
+    let previous: BotProposal | undefined;
+    for (const round of [1, 2, 3] as const) {
+      yield* idle();
+      const proposal = yield* negotiation.decide({
+        source: id,
+        target: to,
+        branch,
+        rows: combined,
+        round,
+        previous,
+      });
+      const response = yield* post({
+        type: "review",
+        from: id,
+        to,
+        folderId: remote.folderId,
+        key: branch.key,
+        round,
+        proposal,
+      });
+      if (!response.counter) {
+        const result = response.messages[0];
+        if (!result?.handoff || result.key !== branch.key || result.role !== "assistant")
+          return yield* new Refused();
+        yield* append(to, [result]);
+        return;
+      }
+      if (!Negotiation.safeProposal(response.counter)) return yield* new Refused();
+      previous = response.counter;
+    }
+    return yield* new Refused();
   });
   return { receive, sync };
 });
@@ -321,6 +417,7 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
   stateDir: string;
   botFolder: Effect.Effect<Option.Option<string>>;
   ensureThread: Effect.Effect<void, Refused>;
+  negotiate: Negotiation.Negotiate;
 }) {
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const settings = yield* ServerSettings.ServerSettingsService;
@@ -328,6 +425,7 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
   const path = yield* Path.Path;
   const id = yield* environment.getEnvironmentId;
   const lock = yield* Semaphore.make(1);
+  const reviewing = yield* Semaphore.make(1);
   const policyFile = path.join(input.stateDir, "bot-sync.jsonc");
   const policy = Effect.gen(function* () {
     const limits = settings.managedPolicy?.limits;
@@ -362,12 +460,14 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
       root: folder,
       dir: input.stateDir,
       ensureThread: input.ensureThread,
+      negotiate: input.negotiate,
     });
   });
   const services = yield* Effect.context<
     | ProjectionStore.ProjectionStoreV2
     | EventSink.EventSinkV2
     | ThreadCommandExecutor.ThreadCommandExecutor
+    | FileSystem.FileSystem
     | Path.Path
   >();
   const accept = Effect.fn("BotSync.accept")(
@@ -388,7 +488,18 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
         ),
       );
     },
-    lock.withPermit,
+    (effect, _caller, request) =>
+      request.type === "review"
+        ? effect.pipe(
+            reviewing.withPermitsIfAvailable(1),
+            Effect.flatMap(
+              Option.match({
+                onNone: () => Effect.fail(new Refused({ cause: 409 })),
+                onSome: Effect.succeed,
+              }),
+            ),
+          )
+        : lock.withPermit(effect),
     Effect.mapError(refused),
   );
   const poll = Effect.gen(function* () {
@@ -412,6 +523,7 @@ export const layer = Layer.effect(
   BotSync,
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
+    const generators = yield* TextGenerators.TextGenerators;
     const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
     const threads = yield* ThreadManagement.ThreadManagementService;
     const settings = yield* ServerSettings.ServerSettingsService;
@@ -420,6 +532,7 @@ export const layer = Layer.effect(
     return yield* make({
       stateDir: config.stateDir,
       botFolder: folders.botFolder,
+      negotiate: generators.negotiateBotHandoff,
       ensureThread: Effect.gen(function* () {
         const { projectId } = yield* folders.ensureScratchProject;
         const current = yield* settings.getSettings;
@@ -445,7 +558,7 @@ export const layer = Layer.effect(
       }).pipe(Effect.mapError(refused)),
     });
   }),
-);
+).pipe(Layer.provide(TextGenerators.layer));
 
 export const route = Layer.unwrap(
   Effect.gen(function* () {

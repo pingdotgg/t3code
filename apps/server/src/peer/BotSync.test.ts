@@ -21,6 +21,7 @@ import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecuto
 import { importedMessageEvents } from "../orchestration-v2/importedHistory.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as Documents from "./botDocuments.ts";
+import type { Negotiate } from "./BotNegotiation.ts";
 import * as BotSync from "./BotSync.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "./PeerLinks.testkit.ts";
@@ -28,7 +29,11 @@ import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "./Peer
 const encodePolicy = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const a = descriptorOf("env-a", "Laptop");
 const b = descriptorOf("env-b", "Desktop");
-const open = Effect.fn("test.openBot")(function* (dir: string, id: EnvironmentId) {
+const open = Effect.fn("test.openBot")(function* (
+  dir: string,
+  id: EnvironmentId,
+  negotiate: Negotiate,
+) {
   const path = yield* Path.Path;
   const fs = yield* FileSystem.FileSystem;
   const root = path.join(dir, "bot");
@@ -101,6 +106,7 @@ const open = Effect.fn("test.openBot")(function* (dir: string, id: EnvironmentId
   const replica = yield* BotSync.makeReplica({
     id,
     dir: stateDir,
+    negotiate,
     root,
     ensureThread: Effect.die("unexpected launch"),
   }).pipe(Effect.provide(context));
@@ -114,11 +120,29 @@ it.live(
       const fs = yield* FileSystem.FileSystem;
       const dirA = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
       const dirB = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      const prompts: string[] = [];
+      let behavior: "accept" | "disagree" | "unavailable" = "accept";
+      const propose: Negotiate = (prompt) =>
+        Effect.gen(function* () {
+          prompts.push(prompt);
+          if (behavior === "unavailable") return yield* new BotSync.Refused();
+          return {
+            accept: behavior === "accept" && prompts.length > 2,
+            summary: "A done",
+            question: "",
+          };
+        });
+      const review: Negotiate = (prompt) =>
+        Effect.sync(() => {
+          prompts.push(prompt);
+          return { accept: false, summary: "A and B done", question: "Which color?" };
+        });
+      const lost = new Set([1, 2]);
       const round = (restart: boolean) =>
         Effect.scoped(
           Effect.gen(function* () {
-            const left = yield* open(dirA, a.environmentId);
-            const right = yield* open(dirB, b.environmentId);
+            const left = yield* open(dirA, a.environmentId, propose);
+            const right = yield* open(dirB, b.environmentId, review);
             const folder = right.file("");
             const peer = yield* servePeer(
               b,
@@ -130,8 +154,21 @@ it.live(
                     BotSync.make({
                       stateDir: (yield* Path.Path).join(dirB, "data"),
                       botFolder: Effect.succeedSome(folder),
+                      negotiate: review,
                       ensureThread: Effect.die("unexpected launch"),
-                    }),
+                    }).pipe(
+                      Effect.map((service) =>
+                        BotSync.BotSync.of({
+                          accept: (caller, request) =>
+                            service.accept(caller, request).pipe(
+                              Effect.filterOrFail(
+                                () => request.type !== "review" || !lost.delete(request.round),
+                                () => new BotSync.Refused(),
+                              ),
+                            ),
+                        }),
+                      ),
+                    ),
                   ).pipe(Layer.provide(Layer.succeedContext(right.context))),
                 ),
               ),
@@ -169,6 +206,7 @@ it.live(
               yield* sync;
               expect(yield* right.texts).toEqual(["before pairing", "common"]);
               expect(yield* left.texts).toEqual(yield* right.texts);
+              expect(prompts).toHaveLength(0);
               expect(yield* fs.readFileString(right.file("note.md"))).toBe("base");
               for (const name of [".env", "AGENTS.md", "key.txt", "outside"])
                 expect(yield* fs.exists(right.file(name))).toBe(false);
@@ -191,12 +229,23 @@ it.live(
               expect(yield* Effect.flip(sync)).toBeInstanceOf(BotSync.Refused);
               expect(yield* left.texts).not.toContain("offline B");
               yield* approve(sessionId);
+              expect(yield* Effect.flip(sync)).toBeInstanceOf(BotSync.Refused);
+              expect(prompts).toHaveLength(2);
+              return;
             }
+            expect(yield* Effect.flip(sync)).toBeInstanceOf(BotSync.Refused);
+            expect(prompts).toHaveLength(3);
             yield* sync;
             expect(yield* fs.readFileString(right.file("draft.txt"))).toBe("base");
             yield* sync;
+            expect(prompts).toHaveLength(3);
+            expect(prompts[0]).toContain("offline A");
+            expect(prompts[0]).toContain("offline B");
+            expect(prompts[1]).toContain("A done");
+            expect(prompts[2]).toContain("Which color?");
             for (const side of [left, right]) {
               expect(yield* side.texts).toEqual([
+                "Bot handoff: A and B done\nNeeds your decision: Which color?",
                 "before pairing",
                 "common",
                 "offline A",
@@ -213,6 +262,26 @@ it.live(
                 (yield* Effect.forEach(notes, (name) => fs.readFileString(side.file(name)))).sort(),
               ).toEqual(["left", "right"]);
             }
+            behavior = "disagree";
+            yield* left.say(5, "New choice A");
+            yield* right.say(5, "New choice B");
+            yield* sync;
+            yield* sync;
+            expect(prompts).toHaveLength(9);
+            for (const side of [left, right])
+              expect(
+                (yield* side.texts).filter((text) => text.includes("could not be reconciled")),
+              ).toHaveLength(1);
+            behavior = "unavailable";
+            yield* left.say(6, "A again");
+            yield* right.say(6, "B again");
+            yield* sync;
+            yield* sync;
+            expect(prompts).toHaveLength(10);
+            for (const side of [left, right])
+              expect(
+                (yield* side.texts).filter((text) => text.includes("could not be reconciled")),
+              ).toHaveLength(2);
           }).pipe(
             Effect.provide(
               Layer.merge(layerLinkingEnvironment(a), Layer.fresh(NodeHttpServer.layerTest)),

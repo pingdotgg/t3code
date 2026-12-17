@@ -1,4 +1,5 @@
 import {
+  BotProposal,
   type ListTextGeneratorModelsInput,
   type ListTextGeneratorModelsResult,
   type ProviderInstanceId,
@@ -15,6 +16,7 @@ import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 import { HttpClient } from "effect/http";
 
 import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
@@ -22,6 +24,7 @@ import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { SECRET_REDACTED } from "../settingsSecrets.ts";
 import {
+  generateChatCompletion,
   TEXT_GENERATOR_DRIVERS,
   type TextGeneratorConnection,
   TextGeneratorRequestError,
@@ -35,12 +38,16 @@ export class TextGenerators extends Context.Service<
     readonly runner: (
       id: ProviderInstanceId,
     ) => Effect.Effect<TextGenerationOperations.Runner | undefined>;
+    readonly negotiateBotHandoff: (
+      prompt: string,
+    ) => Effect.Effect<BotProposal, TextGeneratorRequestError>;
     readonly listModels: (
       input: ListTextGeneratorModelsInput,
     ) => Effect.Effect<ListTextGeneratorModelsResult, TextGeneratorError>;
   }
 >()("t3/textGeneration/TextGenerators") {}
 
+const decodeProposal = Schema.decodeEffect(Schema.fromJsonString(BotProposal));
 interface CachedModels {
   readonly config: TextGeneratorConfig;
   readonly models: ReadonlyArray<TextGeneratorModel>;
@@ -189,7 +196,43 @@ export const make = Effect.gen(function* () {
     Effect.mapError((error) => new TextGeneratorError({ detail: error.detail })),
   );
 
-  return TextGenerators.of({ runner, listModels });
+  const negotiateBotHandoff = Effect.fn("TextGenerators.negotiateBotHandoff")(function* (
+    prompt: string,
+  ) {
+    const settings = yield* settingsService.getSettings.pipe(
+      Effect.mapError(
+        (cause) =>
+          new TextGeneratorRequestError({
+            detail: "Cannot read the text generation settings.",
+            cause,
+          }),
+      ),
+    );
+    const selection = settings.textGenerationModelSelection;
+    const config = textGeneratorForSelection(settings, selection.instanceId);
+    if (
+      allowListed ||
+      !config?.enabled ||
+      config.kind !== "openaiCompatible" ||
+      config.baseUrl.replace(/\/$/, "") !== "https://openrouter.ai/api/v1"
+    )
+      return yield* new TextGeneratorRequestError({
+        detail: "Bot negotiation requires an enabled OpenRouter text generator.",
+      });
+    const connection = yield* connect(config);
+    const text = yield* generateChatCompletion(
+      connection,
+      selection.model,
+      prompt,
+      BotProposal,
+    ).pipe(Effect.provideService(HttpClient.HttpClient, http));
+    return yield* decodeProposal(text).pipe(
+      Effect.mapError(
+        (cause) => new TextGeneratorRequestError({ detail: "Invalid bot handoff.", cause }),
+      ),
+    );
+  });
+  return TextGenerators.of({ runner, listModels, negotiateBotHandoff });
 });
 
 export const layer = Layer.effect(TextGenerators, make).pipe(

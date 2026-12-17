@@ -127,7 +127,20 @@ const BotChange = Schema.Struct({
   text: Schema.NullOr(Schema.String),
 });
 export type BotChange = typeof BotChange.Type;
+export const BotProposal = Schema.Struct({
+  accept: Schema.Boolean,
+  summary: Schema.String.check(Schema.isMaxLength(4096)),
+  question: Schema.String.check(Schema.isMaxLength(1024)),
+});
+export type BotProposal = typeof BotProposal.Type;
+export const BotBranch = Schema.Struct({
+  key: BotDigest,
+  source: Schema.Array(BotDigest),
+  target: Schema.Array(BotDigest),
+});
+export type BotBranch = typeof BotBranch.Type;
 const BotMessage = Schema.Struct({
+  handoff: Schema.optionalKey(Schema.Literal(true)),
   key: BotDigest,
   role: Schema.Literals(["user", "assistant"]),
   text: Schema.String,
@@ -136,6 +149,14 @@ const BotMessage = Schema.Struct({
 export type BotMessage = typeof BotMessage.Type;
 const botAddresses = { from: EnvironmentId, to: EnvironmentId };
 export const BotSyncRequest = Schema.Union([
+  Schema.Struct({
+    ...botAddresses,
+    type: Schema.Literal("review"),
+    folderId: BotDigest,
+    key: BotDigest,
+    round: Schema.Literals([1, 2, 3]),
+    proposal: Schema.NullOr(BotProposal),
+  }),
   Schema.Struct({
     ...botAddresses,
     type: Schema.Literal("compare"),
@@ -152,6 +173,8 @@ export const BotSyncRequest = Schema.Union([
 ]);
 export type BotSyncRequest = typeof BotSyncRequest.Type;
 export const BotSyncResult = Schema.Struct({
+  branch: Schema.optionalKey(BotBranch),
+  counter: Schema.optionalKey(BotProposal),
   ...botAddresses,
   folderId: BotDigest,
   blocked: Schema.Array(BotDigest),

@@ -24,6 +24,7 @@ const layer = (generator: Partial<TextGeneratorConfig>, policy?: ManagedPolicySu
     Layer.provideMerge(
       ServerSettings.layerTest(
         {
+          textGenerationModelSelection: { instanceId: ID, model: "some/model" },
           textGenerators: {
             [ID]: { kind: "openaiCompatible", baseUrl: "https://api.test/v1", ...generator },
           },
@@ -189,4 +190,36 @@ it.effect("checks unsaved settings, keeping the saved key behind a redaction mar
     expect(refused.detail).toContain("policy");
     expect(seen).toHaveLength(requestsBefore);
   }),
+);
+
+it.effect(
+  "bot negotiation sends a structured text-only request to the chosen OpenRouter generator",
+  () =>
+    Effect.gen(function* () {
+      const proposal = { accept: false, summary: "Both tasks completed", question: "" };
+      const upstream = vi.fn<typeof fetch>(async (url, init) => {
+        expect(String(url)).toBe("https://openrouter.ai/api/v1/chat/completions");
+        const body = JSON.parse(String(init?.body));
+        expect(body.tools).toBeUndefined();
+        expect(body.response_format.json_schema.strict).toBe(true);
+        expect(body.provider.zdr).toBe(true);
+        expect(body.model).toBe("some/model");
+        return Response.json({ choices: [{ message: { content: JSON.stringify(proposal) } }] });
+      });
+      const request = (yield* TextGenerators.TextGenerators.pipe(
+        Effect.provide(layer({ apiKey: "secret", baseUrl: "https://openrouter.ai/api/v1" })),
+      )).negotiateBotHandoff;
+      expect(
+        yield* request("Reconcile").pipe(Effect.provideService(FetchHttpClient.Fetch, upstream)),
+      ).toEqual(proposal);
+      const other = yield* TextGenerators.TextGenerators.pipe(
+        Effect.provide(layer({ apiKey: "secret" })),
+      );
+      yield* Effect.flip(
+        other
+          .negotiateBotHandoff("Reconcile")
+          .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream)),
+      );
+      expect(upstream).toHaveBeenCalledTimes(1);
+    }),
 );

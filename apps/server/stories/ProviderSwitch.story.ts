@@ -169,13 +169,13 @@ describe("Spec: Provider Switch & Context Handoff", () => {
     "hands the other bot's completed work to the next prompt once without starting a turn",
     () => {
       const bot = ThreadId.make("bot-here");
-      const landed = (index: number, text: string) =>
+      const landed = (index: number, text: string, handoff = false) =>
         importedMessageEvents({
-          prefix: "bot-sync:bot-there",
+          prefix: handoff ? "bot-sync:handoff:bot-there" : "bot-sync:bot-there",
           threadId: bot,
           index,
           message: {
-            role: index === 1 ? "assistant" : "user",
+            role: handoff || index === 1 ? "assistant" : "user",
             text,
             createdAt: "2026-01-02T00:00:00.000Z",
           },
@@ -183,13 +183,20 @@ describe("Spec: Provider Switch & Context Handoff", () => {
       return story(
         Story.runningTurn(bot, "Remember local BLUE"),
         Story.emit(Provider.turnCompleted(bot)),
-        { _tag: "History", events: [...landed(0, "Ship RED"), ...landed(1, "RED shipped")] },
+        {
+          _tag: "History",
+          events: [
+            ...landed(0, "Ship RED"),
+            ...landed(1, "RED shipped"),
+            ...landed(3, "Both bots agreed: wait for approval", true),
+          ],
+        },
         Story.runs(bot, ["completed"]),
         Story.projection(bot, (p) => assert.equal(p.turnItems.at(-1)?.type, "assistant_message")),
         Story.when(Thread.send(bot, "Compare")),
         Story.turnStarts(
           bot,
-          /history only.*do not repeat[\s\S]*bot-there[\s\S]*Ship RED[\s\S]*RED shipped[\s\S]*User message:\nCompare$/,
+          /history only.*do not repeat[\s\S]*Both bots agreed: wait for approval[\s\S]*bot-there[\s\S]*Ship RED[\s\S]*RED shipped[\s\S]*User message:\nCompare$/,
         ),
         Story.emit(Provider.turnCompleted(bot)),
         Story.when(Thread.send(bot, "Next")),

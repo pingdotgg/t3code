@@ -147,30 +147,53 @@ const OpenAIModelList = Schema.Struct({
   data: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.optional(Schema.String) })),
 });
 
+export const generateChatCompletion = (
+  connection: TextGeneratorConnection,
+  model: string,
+  prompt: string,
+  outputSchema?: Schema.Top,
+) => {
+  const { label } = connection;
+  let request = HttpClientRequest.post(endpoint(connection, "/chat/completions")).pipe(
+    HttpClientRequest.bodyJsonUnsafe({
+      model,
+      messages: [{ role: "user", content: prompt }],
+      ...(outputSchema
+        ? {
+            provider: { zdr: true, require_parameters: true },
+            response_format: {
+              type: "json_schema",
+              json_schema: {
+                name: "bot_handoff",
+                strict: true,
+                schema: Schema.toJsonSchemaDocument(outputSchema, { onExcessProperty: "error" })
+                  .schema,
+              },
+            },
+          }
+        : {}),
+    }),
+  );
+  if (connection.apiKey) request = HttpClientRequest.bearerToken(request, connection.apiKey);
+  return sendJson(label, request, ChatCompletion).pipe(
+    Effect.flatMap((completion) => {
+      const choice = completion.choices[0];
+      const text = choice?.message.content?.trim();
+      if (choice?.finish_reason === "length") {
+        return Effect.fail(
+          new TextGeneratorRequestError({ detail: `${label} reached its output limit.` }),
+        );
+      }
+      return text
+        ? Effect.succeed(text)
+        : Effect.fail(new TextGeneratorRequestError({ detail: `${label} returned no text.` }));
+    }),
+    withTimeout(label, GENERATE_TIMEOUT),
+  );
+};
 const openAICompatible: TextGeneratorDriver = {
   kind: "openaiCompatible",
-  generate: (connection, model, prompt) => {
-    const { label } = connection;
-    let request = HttpClientRequest.post(endpoint(connection, "/chat/completions")).pipe(
-      HttpClientRequest.bodyJsonUnsafe({ model, messages: [{ role: "user", content: prompt }] }),
-    );
-    if (connection.apiKey) request = HttpClientRequest.bearerToken(request, connection.apiKey);
-    return sendJson(label, request, ChatCompletion).pipe(
-      Effect.flatMap((completion) => {
-        const choice = completion.choices[0];
-        const text = choice?.message.content?.trim();
-        if (choice?.finish_reason === "length") {
-          return Effect.fail(
-            new TextGeneratorRequestError({ detail: `${label} reached its output limit.` }),
-          );
-        }
-        return text
-          ? Effect.succeed(text)
-          : Effect.fail(new TextGeneratorRequestError({ detail: `${label} returned no text.` }));
-      }),
-      withTimeout(label, GENERATE_TIMEOUT),
-    );
-  },
+  generate: generateChatCompletion,
   listModels: (connection) => {
     const { label } = connection;
     let request = HttpClientRequest.get(endpoint(connection, "/models"));
