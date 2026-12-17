@@ -8,6 +8,8 @@ it.each([
   ["Status: waiting\r\u001b[9G\u001b[Kdone", "Status: done"],
   ["Result: FAIL\u001b[9`PASS", "Result: PASS"],
   ["Status: FAIL\r\u001b[8aPASS", "Status: PASS"],
+  ["FAIL\rPAS\u001b[1b", "PASS"],
+  ["=\u001b[79b\r\u001b[2C\u001b[KPASS", "==PASS"],
   ["10%\b\b\b20%\b\b\b30%", "30%"],
   ["10%\u001b[3D20%", "20%"],
   ["a\tBAD\u001b[ZOK!", "a       OK!"],
