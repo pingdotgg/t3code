@@ -50,8 +50,13 @@ function parseListMarker(line: string): ParsedListMarker | null {
     };
   }
   // The checkbox is item content, so a task's content starts after its bullet.
-  const task = rest.match(/^([-*+])(\s)\[[ xX]\]((?:[ \t]+)|\s*$)/);
-  if (task && task[1] !== undefined && task[2] !== undefined) {
+  const task = rest.match(/^([-*+])([ \t]{1,4})\[[ xX]\]((?:[ \t]+)|\s*$)/);
+  if (
+    task &&
+    task[1] !== undefined &&
+    task[2] !== undefined &&
+    indentWidth(task[2], indentWidth(indent) + 1) <= 4
+  ) {
     return {
       marker: { kind: "task", indent, bullet: task[1], space: task[3] ?? "" },
       markerEnd: indent.length + task[0].length,
@@ -333,6 +338,7 @@ function editSelectedLines(
   const roots: Array<{ index: number; width: number }> = [];
   const children: Array<{ index: number; width: number; parent: number; root: number }> = [];
   const open: Array<{ index: number; width: number; root: number }> = [];
+  let flatBullets = true;
   let endLine = 0;
   let endFromLineEnd = 0;
   let endAtLineStart = false;
@@ -347,6 +353,7 @@ function editSelectedLines(
     // A selection ending at the start of a line does not select that line.
     if (lineEnd >= start && lineStart < end) {
       const parsed = parseListMarker(value.slice(lineStart, lineEnd));
+      if (parsed && (parsed.marker.indent || parsed.marker.kind === "ordered")) flatBullets = false;
       if (!parsed || isInsideInlineToken(tokens, lineStart)) {
         open.length = 0;
       } else {
@@ -402,13 +409,28 @@ function editSelectedLines(
   // Children follow a root moved deeper at once, so a later sibling does not take one for
   // its previous sibling; after a root moves shallower they wait, so none looks like a parent.
   const movedDeeper = (root: number) => (shifts.get(root) ?? 0) > 0;
-  roots.sort((left, right) => left.width - right.width || left.index - right.index);
-  for (const root of roots) {
-    editAt(root.index);
-    if (!movedDeeper(root.index)) continue;
-    for (const child of children) if (child.root === root.index) moveChild(child);
+  // Each later top-level bullet finds the one above it already moved and takes its indent;
+  // after a non-list line it finds no sibling and takes two spaces. Only the first needs a scan.
+  const first = roots[0];
+  if (editLine === indentListLine && tokens.length === 0 && flatBullets && first) {
+    editAt(first.index);
+    const lines = next.split("\n");
+    let indent = lines[first.index]!.match(/^[ \t]*/)![0];
+    for (let root = 1; root < roots.length; root += 1) {
+      const { index } = roots[root]!;
+      if (index !== roots[root - 1]!.index + 1) indent = "  ";
+      lines[index] = indent + lines[index];
+    }
+    next = lines.join("\n");
+  } else {
+    roots.sort((left, right) => left.width - right.width || left.index - right.index);
+    for (const root of roots) {
+      editAt(root.index);
+      if (!movedDeeper(root.index)) continue;
+      for (const child of children) if (child.root === root.index) moveChild(child);
+    }
+    for (const child of children) if (!movedDeeper(child.root)) moveChild(child);
   }
-  for (const child of children) if (!movedDeeper(child.root)) moveChild(child);
   if (next === value) return null;
   let prefix = 0;
   while (prefix < value.length && value[prefix] === next[prefix]) prefix += 1;

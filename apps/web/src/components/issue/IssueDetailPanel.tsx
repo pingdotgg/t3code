@@ -353,8 +353,8 @@ function IssueAssigneePicker({
 }
 
 type TimelineItem =
-  | { kind: "comment"; at: string; comment: IssueComment }
-  | { kind: "event"; at: string; event: IssueEvent };
+  | { kind: "comment"; at: number; comment: IssueComment }
+  | { kind: "event"; at: number; event: IssueEvent };
 
 function LinkedPullRequestRow({
   link,
@@ -522,9 +522,17 @@ export function IssueDetailPanel({
   }
 
   const timeline: ReadonlyArray<TimelineItem> = [
-    ...comments.map((c): TimelineItem => ({ kind: "comment", at: c.createdAt, comment: c })),
-    ...detail.events.map((e): TimelineItem => ({ kind: "event", at: e.createdAt, event: e })),
-  ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+    ...comments.map((c): TimelineItem => ({
+      kind: "comment",
+      at: Date.parse(c.createdAt),
+      comment: c,
+    })),
+    ...detail.events.map((e): TimelineItem => ({
+      kind: "event",
+      at: Date.parse(e.createdAt),
+      event: e,
+    })),
+  ].sort((a, b) => a.at - b.at);
 
   const access = issueWriteAccess(detail, canWrite, messages);
   const { blocked } = access;
