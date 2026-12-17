@@ -16,7 +16,7 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Semaphore from "effect/Semaphore";
 import { definition } from "../shared/definition.ts";
-import { discovery as cliDiscovery, parseMCodeAuth } from "./MCodeCli.ts";
+import * as MCodeCli from "./MCodeCli.ts";
 
 const HOST = "git.sankuai.com";
 const MCODE_HOST = `http://${HOST}`;
@@ -29,6 +29,7 @@ const failure = (
 
 export const make = Effect.gen(function* () {
   const host = yield* SourceControlHost.SourceControlHost;
+  const cli = yield* Effect.serviceOption(MCodeCli.MCodeCli);
   const scope = yield* Effect.scope;
   const lock = yield* Semaphore.make(1);
   let current:
@@ -79,7 +80,7 @@ export const make = Effect.gen(function* () {
                   .run({
                     operation: "MCodeAuthorization.verify",
                     command: "code-cli",
-                    args: cliDiscovery.authArgs,
+                    args: MCodeCli.discovery.authArgs,
                     cwd: ".",
                     env: { MCODE_HOST, MCODE_SKIP_MOA: "1" },
                     allowNonZeroExit: true,
@@ -87,7 +88,7 @@ export const make = Effect.gen(function* () {
                     maxOutputBytes: 8_000,
                   })
                   .pipe(
-                    Effect.map(parseMCodeAuth),
+                    Effect.map(MCodeCli.parseMCodeAuth),
                     Effect.mapError(() => failure(loginFailed)),
                     Effect.flatMap((auth) =>
                       auth.status === "authenticated" && Option.isSome(auth.account)
@@ -100,11 +101,10 @@ export const make = Effect.gen(function* () {
         );
     const login = attempt(method).pipe(
       Effect.catch((error) => (method === "browser" ? Effect.fail(error) : attempt("browser"))),
-      Effect.tap(() =>
-        Effect.sync(() => {
-          state = { status: "succeeded" };
-        }),
-      ),
+      Effect.tap(() => {
+        state = { status: "succeeded" };
+        return Option.isSome(cli) ? cli.value.invalidate() : Effect.void;
+      }),
       Effect.tapError((error) =>
         Effect.sync(() => {
           state = { status: "failed", detail: error.detail };
@@ -142,11 +142,11 @@ export const make = Effect.gen(function* () {
   };
 
   const discovery: SourceControlManagedCliDiscoverySpec = {
-    ...cliDiscovery,
+    ...MCodeCli.discovery,
     type: "managed-cli",
     probe: Effect.fn("MCodeAuthorization.probe")(function* (cwd) {
       const item = yield* probeSourceControlProvider({
-        spec: cliDiscovery,
+        spec: MCodeCli.discovery,
         process: {
           run: (input) =>
             host.process.run({

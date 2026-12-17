@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Result from "effect/Result";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 import { VcsProcessExitError } from "@t3tools/contracts";
 import * as TestHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
@@ -459,5 +460,116 @@ describe("Meituan pull requests", () => {
       expect(page.cursorAdvance).toBe(2);
       expect(page.continues).toBe(true);
     }),
+  );
+
+  it.effect(
+    "caches verified viewer across cwds for 5 minutes and invalidates on global refresh or unauthenticated errors",
+    () =>
+      Effect.gen(function* () {
+        let authCalls = 0;
+        let repoViewCalls = 0;
+        let failViewWith401 = false;
+        const authResponses: Array<
+          | { readonly ok: true; readonly stdout: string }
+          | { readonly ok: false; readonly stderr: string }
+        > = [
+          { ok: false, stderr: "error: no token found. Run code-cli auth login" },
+          { ok: true, stdout: "Logged in to http://git.sankuai.com as author (via CLI, offline)" },
+          { ok: true, stdout: "Logged in to http://git.sankuai.com as author (via CLI)" },
+          { ok: true, stdout: "Logged in to http://git.sankuai.com as reviewer (via CLI)" },
+          { ok: true, stdout: "Logged in to http://git.sankuai.com as reauthed-viewer (via CLI)" },
+          { ok: true, stdout: "Logged in to http://git.sankuai.com as updated-viewer (via CLI)" },
+        ];
+        const provider = yield* Provider.make.pipe(
+          Effect.provide(
+            layerFor((input) => {
+              if (input.args[0] === "auth") {
+                const next = authResponses[authCalls]!;
+                authCalls++;
+                return next.ok
+                  ? Effect.succeed(TestHost.processOutput(next.stdout))
+                  : Effect.fail(
+                      new VcsProcessExitError({
+                        operation: input.operation,
+                        command: input.command,
+                        cwd: input.cwd,
+                        exitCode: 1,
+                        detail: "Authentication failed.",
+                        failureKind: input.classifyFailure?.(next.stderr) ?? "command-failed",
+                      }),
+                    );
+              }
+              if (input.args.includes("view")) {
+                if (failViewWith401)
+                  return Effect.fail(
+                    new VcsProcessExitError({
+                      operation: input.operation,
+                      command: input.command,
+                      cwd: input.cwd,
+                      exitCode: 1,
+                      detail: "Unauthorized",
+                      failureKind:
+                        input.classifyFailure?.("error: HTTP 401 Unauthorized") ?? "command-failed",
+                    }),
+                  );
+                if (input.args.includes(repositoryRef.repository)) repoViewCalls++;
+                return Effect.succeed(TestHost.processOutput(JSON.stringify(pullRequest)));
+              }
+              if (input.args.includes("diff"))
+                return Effect.succeed(TestHost.processOutput("src/one.ts\n"));
+              return Effect.succeed(
+                TestHost.processOutput(JSON.stringify({ statusChecks: [], mergeChecks: [] })),
+              );
+            }),
+          ),
+        );
+
+        // Initial unauthenticated and offline probes fail and are never cached, even within 15s.
+        expect((yield* Effect.flip(provider.getViewer({ cwd: "/repo-a" }))).reason).toBe(
+          "unauthenticated",
+        );
+        expect((yield* Effect.flip(provider.getViewer({ cwd: "/repo-a" }))).reason).toBe("failed");
+        expect(yield* provider.getViewer({ cwd: "/repo-a" })).toBe("author");
+        expect(authCalls).toBe(3);
+
+        // Within 5 minutes (and past MCodeCli's 15s ordinary read TTL), different cwds/repos reuse auth.
+        yield* TestClock.adjust("2 minutes");
+        expect(yield* provider.getViewer({ cwd: "/repo-b" })).toBe("author");
+        const detail = yield* provider.getChangeRequest({
+          ...repositoryRef,
+          cwd: "/repo-c",
+          repository: "other/repo",
+        });
+        expect(detail.viewerPermissions.verdicts).toEqual(["comment"]);
+        expect(authCalls).toBe(3);
+
+        // Repo-scoped invalidation clears repository reads without dropping auth; global refresh drops auth too.
+        yield* provider.getChangeRequestSummary!(repositoryRef);
+        yield* provider.getChangeRequestSummary!(repositoryRef);
+        expect(repoViewCalls).toBe(1);
+        yield* provider.forgetChangeRequestReads!({ repository: repositoryRef.repository });
+        yield* provider.getChangeRequestSummary!(repositoryRef);
+        expect(repoViewCalls).toBe(2);
+        expect(yield* provider.getViewer({ cwd: "/repo-d" })).toBe("author");
+        expect(authCalls).toBe(3);
+
+        yield* provider.forgetChangeRequestReads!();
+        expect(yield* provider.getViewer({ cwd: "/repo-d" })).toBe("reviewer");
+        expect(authCalls).toBe(4);
+
+        // A 401 from another operation invalidates auth immediately.
+        failViewWith401 = true;
+        expect(
+          (yield* Effect.flip(provider.getChangeRequestSummary!({ ...repositoryRef, number: 99 })))
+            .reason,
+        ).toBe("unauthenticated");
+        expect(yield* provider.getViewer({ cwd: "/repo-e" })).toBe("reauthed-viewer");
+        expect(authCalls).toBe(5);
+
+        // After the 5-minute TTL expires, getViewer probes code-cli auth status again.
+        yield* TestClock.adjust("301 seconds");
+        expect(yield* provider.getViewer({ cwd: "/repo-a" })).toBe("updated-viewer");
+        expect(authCalls).toBe(6);
+      }),
   );
 });
