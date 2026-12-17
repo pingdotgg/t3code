@@ -58,6 +58,7 @@ describe("useLiveRefresh", () => {
           <Probe refresh={popout} viewKey="popout-idle" intervalMs={null} />
         </OwnerWindowContext>
       </>,
+      // Both windows render bare hook probes; neither navigates.
       { router: false },
     );
 
