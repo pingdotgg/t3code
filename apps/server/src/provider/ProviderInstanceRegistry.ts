@@ -58,7 +58,7 @@ interface LiveEntry {
   readonly scope: Scope.Closeable;
   readonly entry: ProviderInstanceConfig;
   readonly secrets: InstanceSecrets;
-  readonly drain: (onClosed: () => void) => boolean;
+  readonly drain: (onClosed: () => void) => Effect.Effect<boolean>;
   readonly setPresentation: (entry: ProviderInstanceConfig) => void;
 }
 
@@ -441,6 +441,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
   const retired = yield* Deferred.make<void>();
   yield* Scope.addFinalizer(childScope, Deferred.done(retired, Exit.void));
   const created = createResult.success;
+  const superseded = yield* Deferred.make<void>();
   let sessions = 0;
   let onDrained: (() => void) | undefined;
   const lease = Effect.acquireRelease(
@@ -464,6 +465,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
       orchestrationAdapter: {
         ...created.orchestrationAdapter,
         retired: Deferred.await(retired),
+        superseded: Deferred.await(superseded),
         openSession: Effect.fn("ProviderInstanceRegistry.openSession")(function* (
           input: Parameters<typeof created.orchestrationAdapter.openSession>[0],
         ) {
@@ -493,10 +495,11 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
       entry,
       secrets,
       setPresentation: setLiveEntry,
-      drain(onClosed) {
-        onDrained = onClosed;
-        return sessions !== 0;
-      },
+      drain: (onClosed) =>
+        Effect.suspend(() => {
+          onDrained = onClosed;
+          return Deferred.succeed(superseded, undefined).pipe(Effect.as(sessions !== 0));
+        }),
     },
   };
 });
@@ -679,7 +682,7 @@ const makeReconcile = <R>(input: {
         // Stop admission on every old adapter before waiting for any driver's finalizers.
         const closing: Array<Scope.Closeable> = [];
         for (const live of catalogChanges.values()) {
-          if (live.drain(() => draining.delete(live))) draining.add(live);
+          if (yield* live.drain(() => draining.delete(live))) draining.add(live);
           else closing.push(live.scope);
         }
         // A secret can rotate behind the same reference even if driver creation fails.

@@ -427,6 +427,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       }
       yield* mutator.reconcile({ [instanceId]: next });
       expect((yield* registry.getInstance(instanceId))!.orchestrationAdapter).not.toBe(first);
+      yield* first.superseded!;
       yield* Fiber.interrupt(a);
       expect(ended.pollUnsafe()).toBeUndefined();
       expect(yield* Effect.flip(open("stale"))).toMatchObject({
