@@ -21,6 +21,7 @@ import {
   useSensors,
   type AutoScrollOptions,
   type DragEndEvent,
+  type DragMoveEvent,
   type DragOverEvent,
   type DragStartEvent,
   type Modifier,
@@ -372,6 +373,7 @@ function SidebarSortableContext({
   items,
   dragging,
   enabled,
+  nest,
   settledOrder,
   settledExpanded,
   settledVisibleCount,
@@ -387,6 +389,7 @@ function SidebarSortableContext({
     ? createSidebarSortingStrategy({
         items,
         enabled,
+        nest,
         settledOrder,
         settledExpanded,
         settledVisibleCount,
@@ -1167,6 +1170,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     readonly targetSection: SidebarSection | null;
     /** The group the dragged thread would join or stay in. */
     readonly targetGroup: string | null;
+    /** The drop lands under the row it is over, as the last thread of that row's group. */
+    readonly nest: boolean;
     readonly contextDrag: boolean;
     /** How far drop hints and a row turning into a card can reach past the list end. */
     readonly reach: number;
@@ -2388,6 +2393,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       activeSection,
       targetSection: activeSection,
       targetGroup: outlines.get(activeKey)?.group.id ?? null,
+      nest: false,
       contextDrag: false,
       // Two labels, the hints, and a slim row turning into a card, less the space above the shelves
       // and the room the list gains for the labels.
@@ -2555,18 +2561,29 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     listMotionRef.current?.update(listMotionPass.animate && shelvesUnchanged);
   }, [listMotionPass, shelfLayoutKey]);
   const handleThreadDragOver = (event: DragOverEvent) => {
-    const target = event.over
-      ? resolveSidebarDropTarget(sidebarListItems, String(event.active.id), String(event.over.id))
-      : null;
+    const hit = event.collisions?.[0];
+    const overId = hit?.id ?? event.over?.id;
+    const nest = hit?.data?.nest === true;
+    const target =
+      overId === undefined
+        ? null
+        : resolveSidebarDropTarget(sidebarListItems, String(event.active.id), String(overId), nest);
     const targetSection = target?.section ?? null;
     const targetGroup = target?.group ?? null;
     setDragState((current) =>
       current === null ||
       current.activeKey !== String(event.active.id) ||
-      (current.targetSection === targetSection && current.targetGroup === targetGroup)
+      (current.targetSection === targetSection &&
+        current.targetGroup === targetGroup &&
+        current.nest === nest)
         ? current
-        : { ...current, targetSection, targetGroup },
+        : { ...current, targetSection, targetGroup, nest },
     );
+  };
+  // The two halves of a group's last row are two slots, and dnd-kit reports no change between them.
+  const handleThreadDragMove = (event: DragMoveEvent) => {
+    if (dragState !== null && (event.collisions?.[0]?.data?.nest === true) !== dragState.nest)
+      handleThreadDragOver(event);
   };
 
   // Keep non-drag orders constant to preserve sorting strategy and row identity during streaming.
@@ -2592,8 +2609,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const draggedKey = dragState?.activeKey;
   const dragActivationY = dragState?.activationY;
   // What dropping the dragged row on `overId` does. Null when the drop changes nothing.
-  const planDrop = (activeKey: string, overId: string) => {
-    const target = resolveSidebarDropTarget(sidebarListItems, activeKey, overId);
+  const planDrop = (activeKey: string, overId: string, nest = false) => {
+    const target = resolveSidebarDropTarget(sidebarListItems, activeKey, overId, nest);
     if (target === null) return null;
     const outline = groupOutlines.get(activeKey);
     if (outline) {
@@ -2665,14 +2682,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         ? undefined
         : { from, to };
     if (plan.kind === "none") {
-      // No plan also means the order could not be written. Only a drop that keeps the order and
-      // leaves the group's first place alone can change the group with no key write.
+      // No plan also means the order could not be written. Only a drop that keeps the order, joins
+      // no group and leaves the group's first place alone can change the group with no key write.
       const order = target.section === "pinned" ? target.pinnedOrder : target.activeOrder;
       const current = target.section === "pinned" ? pinnedKeys : activeKeys;
       if (
         group === undefined ||
         target.section !== source ||
         target.heir !== undefined ||
+        target.above !== undefined ||
         order.length !== current.length ||
         order.some((key, index) => key !== current[index])
       )
@@ -2683,15 +2701,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const dndCollisionDetection =
     draggedKey === undefined
       ? createSidebarCollisionDetection(() => true)
-      : createSidebarCollisionDetection((id) => planDrop(draggedKey, id) !== null, {
+      : createSidebarCollisionDetection((id, nest) => planDrop(draggedKey, id, nest) !== null, {
           items: sidebarListItems,
           activationY: dragActivationY ?? null,
         });
   const handleThreadDragEnd = (event: DragEndEvent) => {
     if (projectFolders !== null) return;
     // dnd-kit publishes `over` in an effect, one commit behind the measured collisions.
-    const overId = event.collisions?.[0]?.id ?? event.over?.id;
-    const planned = overId === undefined ? null : planDrop(String(event.active.id), String(overId));
+    const hit = event.collisions?.[0];
+    const overId = hit?.id ?? event.over?.id;
+    const planned =
+      overId === undefined
+        ? null
+        : planDrop(String(event.active.id), String(overId), hit?.data?.nest === true);
     if (planned === null) return;
     const { plan, target, thread: activeThread, group } = planned;
     const activeKey = threadShellKey(activeThread);
@@ -3965,6 +3987,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               collisionDetection={dndCollisionDetection}
               modifiers={dndModifiers}
               onDragStart={handleThreadDragStart}
+              onDragMove={handleThreadDragMove}
               onDragOver={handleThreadDragOver}
               onDragEnd={handleThreadDragEnd}
             >
@@ -3972,6 +3995,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 items={sidebarListItems}
                 dragging={dragState !== null}
                 enabled={!isContextDrag}
+                nest={dragState?.nest === true}
                 settledOrder={draggedSettledOrder}
                 settledExpanded={settledShelfExpanded}
                 settledVisibleCount={settledVisibleCount}

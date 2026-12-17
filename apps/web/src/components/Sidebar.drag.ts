@@ -103,7 +103,7 @@ export function restrictCarriedRowsToScrollContent(
 }
 
 export function createSidebarCollisionDetection(
-  isValidTarget: (id: string) => boolean,
+  isValidTarget: (id: string, nest?: boolean) => boolean,
   options: {
     items?: readonly SidebarListItem[];
     activationY?: number | null;
@@ -128,9 +128,10 @@ export function createSidebarCollisionDetection(
       ?.node.current?.querySelector(".sidebar-drag-boundary-label")
       ?.getBoundingClientRect();
     let nearest: string | number | undefined;
-    const valid = (id: string) => {
-      const known = validity.get(id) ?? isValidTarget(id);
-      validity.set(id, known);
+    const valid = (id: string, nest = false) => {
+      const cached = nest ? `${id}\0nest` : id;
+      const known = validity.get(cached) ?? isValidTarget(id, nest);
+      validity.set(cached, known);
       return known;
     };
     if (items && source?.kind === "group")
@@ -173,6 +174,26 @@ export function createSidebarCollisionDetection(
     nearest ??= closestCenter(args)[0]?.id;
     if (nearest === undefined) return [];
     if (nearest === active.id) return [{ id: nearest }];
+    const hit = items?.findIndex((item) => sidebarListItemId(item) === nearest) ?? -1;
+    const member = items?.[hit];
+    const rect = rects.get(nearest);
+    if (
+      items &&
+      rect &&
+      source?.kind === "thread" &&
+      member?.kind === "thread" &&
+      member.group !== undefined &&
+      member.group !== source.group &&
+      (member.section === "pinned" || member.section === "active")
+    ) {
+      const next = items[hit + 1];
+      const last = !(next?.kind === "thread" && next.group === member.group);
+      // The half of a group's last member that faces the group's end is the slot under it, in
+      // the group. The row after it takes the same slot, outside the group.
+      const upper = collisionRect.top + collisionRect.height / 2 < rect.top + rect.height / 2;
+      if (last && upper === items.indexOf(source) < hit && valid(String(nearest), true))
+        return [{ id: nearest, data: { nest: true } }];
+    }
     return [{ id: valid(String(nearest)) ? nearest : active.id }];
   };
 }
@@ -180,6 +201,8 @@ export function createSidebarCollisionDetection(
 export function createSidebarSortingStrategy(input: {
   items: readonly SidebarListItem[];
   enabled?: boolean;
+  /** The drop lands under the row it is over, in that row's group. */
+  nest?: boolean;
   settledOrder: readonly string[];
   settledExpanded: boolean;
   settledVisibleCount?: number;
@@ -198,7 +221,7 @@ export function createSidebarSortingStrategy(input: {
     const active = items[activeIndex];
     const over = items[overIndex] ?? active;
     if (!active || active.kind === "marker" || !over || !rects[0]) return [];
-    const target = resolveSidebarDropTarget(items, active.key, sidebarListItemId(over));
+    const target = resolveSidebarDropTarget(items, active.key, sidebarListItemId(over), input.nest);
     if (!target) return [];
     // A heading drags its members with it.
     const block: Row[] = [active];

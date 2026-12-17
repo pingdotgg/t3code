@@ -703,6 +703,54 @@ describe("Working shelf (beta)", () => {
         const fromBelow = resolveSidebarDropTarget(open, "a", "heading:H")!;
         expect(fromBelow.activeOrder.join(" ")).toContain("g1 g2 a h1");
         expect(fromBelow.group).toBe("G");
+        // With no group between, the same slot is where the first ungrouped thread already lists.
+        // The half of the last member that faces it is the way in.
+        const first = open.filter((item) => item.kind === "marker" || item.group !== "H");
+        expect(resolveSidebarDropTarget(first, "a", "g2")).toMatchObject({
+          group: "G",
+          activeOrder: ["g1", "a", "g2"],
+        });
+        const under = resolveSidebarDropTarget(first, "a", "g2", true)!;
+        expect(under).toMatchObject({
+          group: "G",
+          activeOrder: ["g1", "g2", "a"],
+          above: ["g1", "g2"],
+        });
+        expect(under.stays).toBeUndefined();
+        // The thread keeps its row, and its key sorts above the members: the join writes a key.
+        const plan = planSidebarThreadDrop({
+          activeKey: "a",
+          activeSection: "active",
+          target: under,
+          pinnedOrder: [],
+          activeOrder: ["g1", "g2", "a"],
+          pinnedKeysById: new Map(),
+          activeKeysById: keysById,
+          reorderableKeys: writable,
+        });
+        const [written] = plan.kind === "move-active" ? plan.assignments : [];
+        expect(written?.id).toBe("a");
+        expect(written!.orderKey > keysById.get("g2")!).toBe(true);
+        expect(resolveSidebarDropTarget(first, "a", "a", true)).toMatchObject({
+          group: null,
+          stays: true,
+        });
+        // From above, in Pinned, the thread passes the slot on its way out under the group.
+        const pinned = [
+          marker("pinned-header"),
+          row("p1", "pinned"),
+          ...first.slice(2, 5).map((item) => ({ ...item, section: "pinned" as const })),
+          row("p2", "pinned"),
+          marker("pinned-divider"),
+        ];
+        expect(resolveSidebarDropTarget(pinned, "p1", "g2", true)).toMatchObject({
+          group: "G",
+          pinnedOrder: ["g1", "g2", "p1", "p2"],
+        });
+        expect(resolveSidebarDropTarget(pinned, "p1", "g2")).toMatchObject({
+          group: null,
+          pinnedOrder: ["g1", "g2", "p1", "p2"],
+        });
       });
 
       it("drops at the visible edges of a collapsed group that shows only the open thread", () => {

@@ -164,6 +164,62 @@ describe("sidebar collision detection", () => {
     expect(checked).not.toContain("g1");
   });
 
+  // regression: the slot under a group's last member is where the first ungrouped thread already
+  // lists, so no row stood for it and the thread could only join one place higher.
+  it("takes the lower half of a group's last member as the slot under it", () => {
+    const items: SidebarListItem[] = [
+      pinnedHeader,
+      divider,
+      { kind: "group", key: "heading", section: "active", group: "G" },
+      { kind: "thread", key: "g1", section: "active", group: "G" },
+      { kind: "thread", key: "g2", section: "active", group: "G" },
+      thread("a", "active"),
+      settledHeader,
+    ];
+    const { rects, activeIndex } = layout(items, "a", "a");
+    const home = rects[activeIndex]!;
+    const last = rects[activeIndex - 1]!;
+    const detect = createSidebarCollisionDetection(() => true, { items });
+    const drop = (center: number) => {
+      const collisionRect = {
+        ...home,
+        top: center - home.height / 2,
+        bottom: center + home.height / 2,
+      };
+      const [hit] = detect({
+        active: {
+          id: "a",
+          data: { current: {} },
+          rect: { current: { initial: home, translated: collisionRect } },
+        },
+        collisionRect,
+        droppableRects: new Map(
+          items.map((item, index) => [sidebarListItemId(item), rects[index]!]),
+        ),
+        droppableContainers: items.map((item, index) => ({
+          id: sidebarListItemId(item),
+          key: sidebarListItemId(item),
+          disabled: false,
+          data: { current: {} },
+          node: { current: null },
+          rect: { current: rects[index]! },
+        })),
+        pointerCoordinates: null,
+      });
+      const target = resolveSidebarDropTarget(
+        items,
+        "a",
+        String(hit!.id),
+        hit!.data?.nest === true,
+      )!;
+      return `${target.group} ${target.activeOrder.join(" ")}${target.stays ? " stays" : ""}`;
+    };
+    const middle = last.top + last.height / 2;
+    expect(drop(home.top + home.height / 2 - 10)).toBe("null g1 g2 a stays");
+    expect(drop(middle + 5)).toBe("G g1 g2 a");
+    expect(drop(middle - 5)).toBe("G g1 a g2");
+  });
+
   it.each([
     { sourceSection: "active", pins: 0 },
     { sourceSection: "active", pins: 1 },

@@ -300,6 +300,7 @@ export function resolveSidebarDropTarget(
   items: readonly SidebarListItem[],
   activeKey: string,
   overId: string,
+  nest = false,
 ): SidebarDropTarget | null {
   const activeIndex = items.findIndex((item) => sidebarListItemId(item) === activeKey);
   const overIndex = items.findIndex((item) => sidebarListItemId(item) === overId);
@@ -311,7 +312,15 @@ export function resolveSidebarDropTarget(
   const block = items.slice(activeIndex, end);
   const rest = [...items.slice(0, activeIndex), ...items.slice(end)];
   const down = overIndex > activeIndex;
-  let at = down ? Math.max(activeIndex, overIndex - block.length + 1) : overIndex;
+  // The slot under a group's last member is also the slot above the row that follows the group.
+  // With `nest`, the thread lands under `over`, a group member, and joins its group.
+  const under =
+    nest &&
+    active.kind === "thread" &&
+    over.kind === "thread" &&
+    over.group !== undefined &&
+    overIndex !== activeIndex;
+  let at = down ? Math.max(activeIndex, overIndex - block.length + 1) : overIndex + Number(under);
   const prior = rest[at - 1];
   if (active.kind === "group") {
     const host = prior?.kind === "marker" ? undefined : prior?.group;
@@ -358,15 +367,14 @@ export function resolveSidebarDropTarget(
   const before = moved[at - 1];
   const after = moved[at + block.length];
   const own = active.kind === "group" ? active.group : (active.group ?? null);
-  const group =
+  const host = before?.kind === "thread" ? before.group : undefined;
+  const landed =
     active.kind === "group" || section === "settled" || overIndex === activeIndex
       ? own
       : before?.kind === "group"
         ? before.group
-        : before?.kind === "thread" &&
-            before.group !== undefined &&
-            (inGroup(after, before.group) || before.group === own)
-          ? before.group
+        : host !== undefined && (inGroup(after, host) || host === own || under)
+          ? host
           : null;
   const loose = (item: SidebarListItem | undefined) =>
     item?.kind === "thread" && item.group === undefined;
@@ -378,11 +386,14 @@ export function resolveSidebarDropTarget(
         : item.kind === "thread" || inGroup(rest[index + 1], item.group),
     );
   // Active lists groups before ungrouped threads, so a row cannot land on the other side of that line.
-  const crosses =
+  const crosses = (group: string | null) =>
     group === null
       ? below?.kind === "group" || (below?.kind === "thread" && !loose(below))
       : loose(before);
-  if (section === "active" && crosses) return null;
+  // Between two Active groups there is no ungrouped slot, so the drop is the upper group's last.
+  const group =
+    landed === null && host !== undefined && section === "active" && crosses(null) ? host : landed;
+  if (section === "active" && crosses(group)) return null;
   // The first member of a row's unit: the row itself, or the first member of its group.
   const lead = (index: number, step: 1 | -1): string | null => {
     const item = moved[index];
@@ -605,7 +616,8 @@ export function planSidebarThreadDrop(input: {
   if (input.supportsSettlement === false && (target.section === "settled" || activeSettled)) {
     return { kind: "none" };
   }
-  // With an heir, a drop that keeps the thread order still writes keys: see `arrange`.
+  // With an heir, a drop that keeps the thread order still writes keys: see `arrange`. So does a
+  // thread that joins the group above it: its key can sort anywhere among the members.
   const arrange = (
     order: readonly string[],
     keysById: ReadonlyMap<string, string | null | undefined>,
@@ -714,6 +726,7 @@ export function planSidebarThreadDrop(input: {
       if (
         activeSection === "active" &&
         target.heir === undefined &&
+        target.above === undefined &&
         order.length === activeOrder.length &&
         order.every((key, index) => key === activeOrder[index])
       ) {
@@ -737,6 +750,7 @@ export function planSidebarThreadDrop(input: {
       if (
         activeSection === "pinned" &&
         target.heir === undefined &&
+        target.above === undefined &&
         order.length === pinnedOrder.length &&
         order.every((key, index) => key === pinnedOrder[index])
       ) {
