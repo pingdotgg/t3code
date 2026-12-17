@@ -9,6 +9,7 @@ import {
   derivePhysicalProjectKey,
   resolveGroupDefaultProject,
   resolveScratchProjectScopeKey,
+  sortProjectsByGroupOrder,
   type ProjectGroupingSettings,
 } from "./projectGrouping.ts";
 
@@ -354,4 +355,16 @@ describe("project pins and archives", () => {
     expect(partial).toMatchObject({ pinned: true, archived: false });
     expect(group({ ...local, archivedAt: at }, { ...other, archivedAt: at }).archived).toBe(true);
   });
+});
+
+it("preserves the input order within a group and after the last ranked project", () => {
+  const [a, b, c, d] = ["a", "b", "c", "d"].map((id) => makeProject(id, "/repo/" + id));
+  const projects = [d!, b!, c!, a!];
+  const group = {
+    memberProjectRefs: [a!, b!].map((p) => ({ environmentId: p.environmentId, projectId: p.id })),
+    pinned: false,
+    archived: false,
+  };
+  expect(sortProjectsByGroupOrder(projects, [group])).toEqual([b, a, d, c]);
+  expect(projects).toEqual([d, b, c, a]);
 });
