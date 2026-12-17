@@ -1,9 +1,27 @@
 import type { DeviceServiceState, EnvironmentId } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
+import { X } from "lucide-react";
 import { useState } from "react";
 import { Button } from "~/components/ui/button";
 import { deviceEnvironment } from "~/state/device";
 import { useAtomCommand } from "~/state/use-atom-command";
+
+type HostStatus = DeviceServiceState["hostStatuses"][string];
+type DismissedFailures = Readonly<Record<string, string>>;
+
+export const hostFailureKey = (status: HostStatus | undefined) =>
+  status?.status === "failed" ? (status.detail ?? "") : null;
+
+// A dismissal hides one failure; leaving the failed state or a new detail shows the card again.
+export function keepDismissedHostFailures(
+  dismissed: DismissedFailures,
+  statuses: DeviceServiceState["hostStatuses"],
+): DismissedFailures {
+  const kept = Object.entries(dismissed).filter(
+    ([hostId, key]) => hostFailureKey(statuses[hostId]) === key,
+  );
+  return kept.length === Object.keys(dismissed).length ? dismissed : Object.fromEntries(kept);
+}
 
 export function DeviceHostUpdates({
   state,
@@ -15,6 +33,9 @@ export function DeviceHostUpdates({
   const gt = useGT();
   const retry = useAtomCommand(deviceEnvironment.list);
   const [pending, setPending] = useState<string | null>(null);
+  const [dismissed, setDismissed] = useState<DismissedFailures>({});
+  const keptDismissed = keepDismissedHostFailures(dismissed, state.hostStatuses);
+  if (keptDismissed !== dismissed) setDismissed(keptDismissed);
   if (state.hostStatus === "disabled") return null;
   return (
     <div className="space-y-2">
@@ -22,6 +43,8 @@ export function DeviceHostUpdates({
         const status = state.hostStatuses[host.id];
         if (!status || !["installing", "starting", "failed"].includes(status.status)) return null;
         const failed = status.status === "failed";
+        const failureKey = hostFailureKey(status);
+        if (failureKey !== null && keptDismissed[host.id] === failureKey) return null;
         return (
           <div
             key={host.id}
@@ -60,6 +83,16 @@ export function DeviceHostUpdates({
                 }}
               >
                 {pending === host.id ? gt`Retrying…` : gt`Retry`}
+              </Button>
+            ) : null}
+            {failureKey !== null ? (
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                aria-label={gt`Dismiss device error`}
+                onClick={() => setDismissed({ ...keptDismissed, [host.id]: failureKey })}
+              >
+                <X />
               </Button>
             ) : null}
           </div>
