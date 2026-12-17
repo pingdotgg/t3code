@@ -113,21 +113,34 @@ export function inboxActiveOrder<T extends InboxThreadInput>(
   };
 }
 
-// The run a group's first thread last returned from before the group formed, by thread and
-// formation time. One entry per group seen, so it stays small.
+// Remember the return seen for each group and origin on this client, including
+// while the origin is still alone. A fresh client has only the latest run.
 const originReturns = new Map<string, number>();
 
 // The shell keeps only the latest run, so a run after the group formed hides the earlier return.
 // This client then uses the return it saw before. A client that never saw it uses the formation
 // time: the latest place the thread could have had, and exact when it opened the child mid-run.
 function inboxOriginAt(thread: InboxThreadInput, formedAt: number): number {
+  const key = `${thread.environmentId}:${thread.id}:${thread.group?.id}`;
+  const previous = originReturns.get(key);
+  if (previous !== undefined) return Math.min(previous, formedAt);
+
   const requestedAt = toSortableTimestamp(thread.latestRun?.requestedAt ?? undefined) ?? 0;
   const completedAt = toSortableTimestamp(thread.latestRun?.completedAt ?? undefined) ?? 0;
-  const key = `${thread.environmentId}:${thread.id}:${formedAt}`;
-  if (requestedAt > formedAt || completedAt > formedAt) return originReturns.get(key) ?? formedAt;
-  const returnedAt = requestedAt > completedAt ? requestedAt : completedAt;
-  if (formedAt !== Number.POSITIVE_INFINITY) originReturns.set(key, returnedAt);
-  return returnedAt;
+  // With no second thread to date the group, prefer its saved move. Otherwise keep
+  // the return we first saw, so running the only thread cannot move the group.
+  const movedAt =
+    formedAt === Number.POSITIVE_INFINITY && thread.activeOrderKey != null
+      ? toSortableTimestamp(thread.activeOrderAt ?? undefined)
+      : null;
+  const latestReturn = Math.max(requestedAt, completedAt);
+  // A filter can hide the second member. The move is only a stand-in for the
+  // return, so leave it out of the cache until the full group is visible.
+  if (movedAt !== null && latestReturn > movedAt) return movedAt;
+
+  const originAt = Math.min(latestReturn, formedAt);
+  originReturns.set(key, originAt);
+  return originAt;
 }
 
 export function sortInboxThreadsByReturn<T extends InboxThreadInput>(

@@ -190,6 +190,9 @@ describe("sortInboxThreadsByReturn", () => {
     const child = { ...thread("child", false), createdAt: at(12), group };
     const order = (threads: (typeof origin | typeof other)[]) =>
       sortInboxThreadsByReturn(threads).map((entry) => entry.id);
+    // Follow the same group as more members become visible on this client.
+    // Until a second member dates the group, a run cannot displace a saved move.
+    expect(order([origin, other])).toEqual(["other", "origin"]);
     expect(order([origin, other, child])).toEqual(["origin", "child", "other"]);
     // The origin's next run neither lifts it above a newer row nor drops it to its creation.
     const newer = { ...thread("newer", false), createdAt: at(13) };
@@ -201,6 +204,24 @@ describe("sortInboxThreadsByReturn", () => {
     ]);
     const idle = { ...origin, id: ThreadId.make("idle"), latestRun: null, activeOrderKey: null };
     expect(order([idle, other, child])).toEqual(["other", "idle", "child"]);
+
+    // Older threads reopened after the group was arranged join below its members.
+    const moved = { ...origin, activeOrderAt: at(13) };
+    const reopened = { ...thread("reopened", false), unsettledAt: at(14), group };
+    expect(sortInboxThreadsByReturn([reopened, child, other, moved])).toEqual([
+      other,
+      moved,
+      child,
+      reopened,
+    ]);
+    const another = { ...thread("another", false), unsettledAt: at(15), group };
+    expect(sortInboxThreadsByReturn([another, reopened, child, other, moved])).toEqual([
+      other,
+      moved,
+      child,
+      reopened,
+      another,
+    ]);
   });
 });
 
