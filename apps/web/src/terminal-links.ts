@@ -523,7 +523,9 @@ export function extractTerminalLinks(
     start: match.index + match[0].indexOf(":") + 1,
     end: match.index + match[0].length,
   }));
-  const fileMatches = schemes.flatMap(({ 0: raw, index: start }): TerminalLinkMatch[] => {
+  const fileMatches = schemes.flatMap(({ 0: scheme, index }): TerminalLinkMatch[] => {
+    const raw = scheme.replace(/^[+-]/u, "");
+    const start = index + scheme.length - raw.length;
     if (!/^file:\/\/(?:localhost)?\/(?![\\/])/iu.test(raw)) return [];
     const emphasis = raw.includes("*")
       ? (/(?<!\*)\*+$/u.exec(line.slice(0, start))?.[0] ?? openingEmphasisBefore(line, start))
