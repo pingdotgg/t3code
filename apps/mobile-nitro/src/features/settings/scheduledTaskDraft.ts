@@ -301,7 +301,13 @@ function rebaseFields<T extends object>(
 ): Rebased<T> {
   let rebased = { base, local };
   for (const keys of groups) {
-    if (keys.some((key) => !sameValue(base[key], local[key]))) continue;
+    if (keys.some((key) => !sameValue(base[key], local[key]))) {
+      const baseline = keys.find((key) => String(key).startsWith("saved"));
+      if (baseline !== undefined) {
+        rebased = { base: rebased.base, local: { ...rebased.local, [baseline]: remote[baseline] } };
+      }
+      continue;
+    }
     if (keys.every((key) => sameValue(base[key], remote[key]))) continue;
     for (const key of keys) {
       rebased = {
