@@ -43,7 +43,7 @@ it("reads Codex's passed-through variables and bearer token as references", () =
 [mcp_servers.notes]
 command = "notes-mcp"
 args = ["--stdio"]
-env_vars = ["NOTES_HOME", "NOTES_TEAM"]
+env_vars = ["NOTES_HOME", "NOTES_TEAM", { name = "NOTES_LOG", source = "local" }]
 cwd = "/srv"
 
 [mcp_servers.notes.env]
@@ -72,6 +72,7 @@ enabled = false
           env: [
             { name: "NOTES_TEAM", value: "${TEAM}", sensitive: false },
             { name: "NOTES_HOME", value: "${NOTES_HOME:-}", sensitive: false },
+            { name: "NOTES_LOG", value: "${NOTES_LOG:-}", sensitive: false },
           ],
         },
         dropped: ["cwd"],

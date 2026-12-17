@@ -170,10 +170,12 @@ export function parseCodexToml(text: string): ReadonlyArray<FoundMcpServer> {
     };
     // Names Codex passes through from its own environment, skipping unset ones: an empty default
     // keeps T3 from leaving the whole server out over one.
-    const passedThrough = (Array.isArray(entry.env_vars) ? entry.env_vars : []).flatMap(
-      (variable) =>
-        typeof variable === "string" ? [{ name: variable, value: `\${${variable}:-}` }] : [],
-    );
+    const passedThrough = (Array.isArray(entry.env_vars) ? entry.env_vars : []).flatMap((item) => {
+      // Codex also takes `{ name, source }`; T3 starts the server on its own host either way.
+      const variable =
+        typeof item === "string" ? item : isRecord(item) ? stringOf(item.name) : undefined;
+      return variable === undefined ? [] : [{ name: variable, value: `\${${variable}:-}` }];
+    });
     const command = stringOf(entry.command);
     if (command !== undefined) {
       const args = Array.isArray(entry.args)
