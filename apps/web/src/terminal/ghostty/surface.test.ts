@@ -332,9 +332,21 @@ describe("GhosttyTerminalSurface visibility", () => {
     Object.assign(document, { execCommand });
     surface.write("SELECTED_OUTPUT");
     surface.selectAll();
+    const format = vi.spyOn(GhosttyTerminalCore.prototype, "selectionText");
     // Russian layout: Cyrillic Es (U+0421) on the physical C key.
     key(surface, "С", "KeyC", { ctrlKey: true, shiftKey: true });
     expect(execCommand).toHaveBeenCalledWith("copy");
+    expect(format).toHaveBeenCalledTimes(1);
+
+    format.mockClear();
+    const setData = vi.fn();
+    surface.input.dispatchEvent(
+      Object.assign(new Event("copy", { cancelable: true }), {
+        clipboardData: { setData },
+      }),
+    );
+    expect(setData).toHaveBeenCalledWith("text/plain", "SELECTED_OUTPUT");
+    expect(format).toHaveBeenCalledTimes(1);
     expect(harness.onData).not.toHaveBeenCalled();
   });
 
@@ -469,6 +481,36 @@ describe("GhosttyTerminalSurface visibility", () => {
     },
   );
 
+  it.each(["hidden", "blurred"])(
+    "drops an unfinished paste shortcut when the terminal is %s",
+    async (leave) => {
+      const harness = createHarness();
+      let resolve!: (text: string) => void;
+      const clipboard = new Promise<string>((done) => {
+        resolve = done;
+      });
+      vi.stubGlobal("navigator", {
+        platform: "MacIntel",
+        clipboard: { readText: () => clipboard },
+      });
+      const surface = await harness.create({ beforeKey: () => true });
+      key(surface, "v", "KeyV", { metaKey: true });
+
+      if (leave === "hidden") {
+        surface.setVisible(false);
+        surface.setVisible(true);
+      } else {
+        surface.input.dispatchEvent(new Event("blur"));
+      }
+      resolve("old clipboard");
+      await clipboard;
+      expect(harness.onData).not.toHaveBeenCalled();
+
+      paste(surface, "new clipboard");
+      expect(harness.onData.mock.calls).toEqual([["new clipboard"]]);
+    },
+  );
+
   it("keeps a selection through redraws until the selected text changes", async () => {
     const harness = createHarness();
     const surface = await harness.create();
@@ -513,6 +555,24 @@ describe("GhosttyTerminalSurface visibility", () => {
     redraw("\r\x1b[2K* Working /");
     expect(surface.getSelection()).toBe("");
     expect(surface.getSelectionPosition()).toBeNull();
+  });
+
+  it("reuses terminal search across selections but refreshes it after output and reflow", async () => {
+    const harness = createHarness();
+    const surface = await harness.create();
+    const scan = vi.spyOn(GhosttyTerminalCore.prototype, "selectAll");
+    surface.write("build error\r\nerror");
+    const matches = surface.findMatches("error");
+    expect(matches).toHaveLength(2);
+    surface.revealMatch(matches[0]!, "error");
+    expect(surface.findMatches("error")).toEqual(matches);
+    expect(scan).toHaveBeenCalledTimes(1);
+    surface.write("\r\nerror");
+    expect(surface.findMatches("error")).toHaveLength(3);
+    surface.resetAndWrite("12345678error");
+    expect(surface.findMatches("error")).toHaveLength(1);
+    surface.setSharedGrid({ cols: 10, rows: 4 });
+    expect(surface.findMatches("error")).toHaveLength(0);
   });
 
   it("keeps a drag anchored to its text when output scrolls it mid-drag", async () => {

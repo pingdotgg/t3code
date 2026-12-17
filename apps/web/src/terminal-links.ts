@@ -52,28 +52,67 @@ const JOINER = /(?<=[\p{L}\p{M}])[\u200C\u200D](?=[\p{L}\p{M}])/u.source;
 // A bare path keeps ’ between letters or digits, as in `docs/team’s-notes.md`.
 const BARE_CHAR = String.raw`(?:[\p{L}\p{M}\p{N}._$+@-]|(?<=[\p{L}\p{N}])’(?=[\p{L}\p{N}])|${JOINER})`;
 // GNU Make starts a fatal diagnostic with the file and line, e.g. `Makefile:2: *** missing separator`.
-const MAKE_LOCATION = String.raw`^(?:GNUmakefile|[Mm]akefile|${BARE_CHAR}+\.mk):\d+(?=: \*{3} )`;
+// A failed recipe names it in brackets, e.g. `make: *** [Makefile:2: all] Error 1`; a sub-make's
+// `make[1]:` names a makefile in the folder it entered, so it stays unlinked.
+const MAKE_FILE = String.raw`(?:GNUmakefile|[Mm]akefile|${BARE_CHAR}+\.mk):\d+`;
+const MAKE_LOCATION = String.raw`(?:^${MAKE_FILE}(?=: \*{3} )|(?<=^g?make: (?:\*{3} )?\[)${MAKE_FILE}(?=: ))`;
 // Perl's `die` and `warn` name a script or module without a slash, e.g. `Died at app.pl line 3.`.
 const PERL_LOCATION = String.raw`(?<=\bat )${BARE_CHAR}+\.(?:p[lm]|t)(?= line \d+[.,])`;
 // GNU sed names a `-f` script as given, e.g. `sed: file fix.sed line 2: unknown option to s`.
 const SED_LOCATION = String.raw`(?<=^sed: file )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+:)`;
 // gawk and mawk name a `-f` program as given, e.g. `gawk: prog.awk:3:` and `awk: prog.awk: line 3:`.
 const AWK_LOCATION = String.raw`(?<=^[gm]?awk: )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?::\d+(?=: )|(?=: line \d+:))`;
+// Prettier names a file as given, e.g. `[error] bad.js: SyntaxError: Unexpected token (2:11)`.
+const PRETTIER_FILE = String.raw`(?<=^\[error\] )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: SyntaxError: )`;
 // glibc names a failed `assert`'s source as compiled, after the program, e.g. `app: main.c:12: main: Assertion `x' failed.`.
 const GLIBC_ASSERT_LOCATION = String.raw`(?<=^[^\s:]+: )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=: (?:[^\x60]+: )?Assertion \x60.+' failed\.$)`;
+// gcc and clang name each including file as compiled, e.g. `In file included from main.c:1:` and
+// gcc's `                 from main.c:1:` under it.
+const INCLUDE_LOCATION_PATTERN = new RegExp(
+  String.raw`(?<=^(?:In file included | {17})from )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=[:,]$)`,
+  "u",
+);
+// gdb names a frame's source as compiled after its arguments, e.g. `#0  f (p=0x0) at m.c:3`.
+const GDB_FRAME_LOCATION_PATTERN = new RegExp(
+  String.raw`(?<=\) at )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+$`,
+  "u",
+);
+// psql names a `-f` or `\i` script as given, e.g. `psql:setup.sql:2: ERROR:  syntax error`.
+const PSQL_LOCATION_PATTERN = new RegExp(
+  String.raw`(?<=^psql:)${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=: )`,
+  "u",
+);
+// libxml2's xmllint names a document as given, e.g. `bad.xml:3: parser error : Opening and ending tag`.
+const XMLLINT_LOCATION_PATTERN = new RegExp(
+  String.raw`^${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=: (?:element [^:]+: )?(?:parser|namespace|(?:Schemas )?validity) error : )`,
+  "u",
+);
 // macOS `assert` and Swift runtime errors name the source as compiled, e.g. `..., file main.c, line 12.`.
 const RUNTIME_ERROR_FILE = String.raw`(?<=[,:] file )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*`;
 const MACOS_ASSERT_LOCATION = String.raw`${RUNTIME_ERROR_FILE}(?=, line \d+\.)`;
 // Swift's ends at the line number, which a row cut off by the viewport may not show whole.
 const SWIFT_ERROR_FILE_PATTERN = new RegExp(String.raw`${RUNTIME_ERROR_FILE}(?=, line \d+$)`, "u");
-// The D compiler's `(12,5): Error:` and Free Pascal's `(12,5) Error:` after a path.
+// `php -l` names the file as given, e.g. `Parse error: syntax error, ... in bad.php on line 3`.
+// Anchored with the name in a group: a lookbehind over `.* in ` would rescan the row at every ` in `.
+const PHP_ERROR_PATTERN = new RegExp(
+  String.raw`^(?:PHP )?(?:Parse error|Fatal error|Warning|Notice|Deprecated): .* in (${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*) on line \d+$`,
+  "du",
+);
+// The D compiler's `(12,5): Error:`, Free Pascal's `(12,5) Error:` and Nim's `(12, 5) Error:` after a path.
 const D_PASCAL_SEVERITY = String.raw`:? (?:Error|Warning|Deprecation|Fatal|Hint|Note): `;
+// The go command names a module or workspace file it cannot parse as `go.mod:4: unknown directive: x`.
+const GO_CONFIG_LOCATION_PATTERN = /^go\.(?:mod|work):\d+(?=: )/u;
 // Bare paths start only at a segment boundary: hover detection runs this on
 // every frame, so separator-free output must not be rescanned at every suffix.
-// A parenthesized segment needs a slash after it (compiler locations), unless a Next.js `(..)` route prefix. A segment may hold a TanStack Router `{-$param}` or `{$}`, never `${dir}`.
-// A bare `name.ext` needs `:line:col`, a GHC `:(line,col)-(line,col)` span, a TS, C#, F#, VB, MSVC, D or Free Pascal location, a Sass ` 3:10  ` after `.scss` or `.sass`, an assembler, Go, Java, flex, Lua, Python or Ruby `:12: ` after `.asm`, `.s`, `.S`, `.go`, `.java`, `.l`, `.ll`, `.lua`, `.py`, `.rb` or `.rake`, a Ruby frame's `:12:in `, a CMake `:12 (` after `CMakeLists.txt` or `.cmake`, or at line start a Bash `: line N:`, Terraform `on ... line N,`, ShellCheck `In ... line N:`, GNU Make `:N: ***`, after `at ` a Perl ` line N.`, after `sed: file ` a sed ` line N:`, or after `awk: `, `gawk: ` or `mawk: ` a gawk `:N: ` or mawk `: line N:`.
+// A leading Expo group like `(home,search)` needs a location after the path. Inside a path,
+// the separator after the group distinguishes it from a compiler location like `(2,9)`.
+const ROUTE_GROUP = String.raw`\([\p{L}\p{M}\p{N}.,_-]+\)(?=[\\/])`;
+// Next.js `(..)` can prefix a segment. TanStack allows `{-$param}` and `{$}`, never `${dir}`.
+const PATH_SEGMENTS = String.raw`(?:[\\/](?:\(\.{1,3}\))*(?:${BARE_CHAR}|\[{1,2}[\p{L}\p{M}\p{N}._-]+(?:=[\p{L}\p{N}_]+)?\]{1,2}|(?<!\$)\{-?\$[\p{L}\p{M}\p{N}_]*\}|${ROUTE_GROUP})+)+`;
+const PATH_LOCATION = String.raw`(?:(?::\d+){1,2}|\(\d+(?:, ?\d+)?\)(?=:\s+(?:(?:fatal )?error|warning) (?:TS|CS|FS|BC|CA|IDE|SA|C)\d+:|${D_PASCAL_SEVERITY}))`;
+// A bare `name.ext` needs `:line:col`, a GHC `:(line,col)-(line,col)` span, a TS, C# (including CA, IDE and StyleCop SA analyzers), F#, VB, MSVC, D, Free Pascal or Nim location, a Sass ` 3:10  ` after `.scss` or `.sass`, an assembler, Autoconf, Automake, zsh, COBOL, Go, Haxe, Java, flex, Lua, M4, gettext, Python or Ruby `:12: ` after `.ac`, `.am`, `.asm`, `.s`, `.S`, `.sh`, `.bash`, `.zsh`, `.cob`, `.cbl`, `.go`, `.hx`, `.java`, `.l`, `.ll`, `.lua`, `.m4`, `.po`, `.pot`, `.py`, `.rb` or `.rake`, a Ruby frame's `:12:in `, a CMake `:12 (` after `CMakeLists.txt` or `.cmake`, a markdownlint `:12 MD` or `:12 error MD` after `.md` or `.markdown`, or at line start a Bash `: line N:` or JSHint `: line N,`, Terraform `on ... line N,`, ShellCheck `In ... line N:`, GNU Make `:N: ***`, after `at ` a Perl ` line N.`, after `sed: file ` a sed ` line N:`, or after `awk: `, `gawk: ` or `mawk: ` a gawk `:N: ` or mawk `: line N:`.
 const FILE_PATH_PATTERN = new RegExp(
-  String.raw`${MAKE_LOCATION}|${PERL_LOCATION}|${SED_LOCATION}|${AWK_LOCATION}|${GLIBC_ASSERT_LOCATION}|${MACOS_ASSERT_LOCATION}|(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)${LINK_CHAR}+|(?<![\p{L}\p{M}\p{N}._$+@-]|[\p{L}\p{N}]’|${JOINER})${BARE_CHAR}+(?:(?:[\\/](?:\(\.{1,3}\))*(?:${BARE_CHAR}|\[{1,2}[\p{L}\p{M}\p{N}._-]+(?:=[\p{L}\p{N}_]+)?\]{1,2}|(?<!\$)\{-?\$[\p{L}\p{M}\p{N}_]*\}|\([\p{L}\p{M}\p{N}._-]+\)(?=[\\/]))+)+|\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=:\d+:\d|:\(\d+,\d+\)-\(\d|\(\d+(?:,\d+)?\):\s+(?:(?:fatal )?error|warning) (?:TS|CS|FS|BC|C)\d+:|\(\d+(?:,\d+)?\)${D_PASCAL_SEVERITY}|(?<=\.s[ac]ss) \d+:\d+ {2}|(?<=\.(?:asm|go|java|ll?|lua|pyi?|rake|rb|[sS])):\d+: |(?<=\.(?:rake|rb)):\d+:in |(?<=CMakeLists\.txt|\.cmake):\d+ \())(?:(?::\d+){1,2}|\(\d+(?:,\d+)?\)(?=:\s+(?:(?:fatal )?error|warning) (?:TS|CS|FS|BC|C)\d+:|${D_PASCAL_SEVERITY}))?|^${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: line \d+:)|(?<=^[│ ]*on )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+[,:])|(?<=^In )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+:)`,
+  String.raw`${MAKE_LOCATION}|${PERL_LOCATION}|${SED_LOCATION}|${AWK_LOCATION}|${PRETTIER_FILE}|${GLIBC_ASSERT_LOCATION}|${MACOS_ASSERT_LOCATION}|(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)(?:(?!\(\d+, \d+\)${D_PASCAL_SEVERITY})${LINK_CHAR})+(?:\(\d+, \d+\)(?=${D_PASCAL_SEVERITY}))?|(?<![\p{L}\p{M}\p{N}._$+@-]|[\p{L}\p{N}]’|${JOINER})(?:${ROUTE_GROUP}${PATH_SEGMENTS}${PATH_LOCATION}|${BARE_CHAR}+(?:${PATH_SEGMENTS}|\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=:\d+:\d|:\(\d+,\d+\)-\(\d|\(\d+(?:,\d+)?\):\s+(?:(?:fatal )?error|warning) (?:TS|CS|FS|BC|CA|IDE|SA|C)\d+:|\(\d+(?:, ?\d+)?\)${D_PASCAL_SEVERITY}|(?<=\.s[ac]ss) \d+:\d+ {2}|(?<=\.(?:ac|am|asm|(?:ba|z)?sh|[cC][bB][lL]|[cC][oO][bB]|go|hx|java|ll?|lua|m4|pot?|pyi?|rake|rb|[sS])):\d+: |(?<=\.(?:rake|rb)):\d+:in |(?<=CMakeLists\.txt|\.cmake):\d+ \(|(?<=\.(?:md|markdown)):\d+ (?:(?:error|warning) )?MD\d+\/))${PATH_LOCATION}?)|^${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: line \d+[:,])|(?<=^[│ ]*on )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+[,:])|(?<=^In )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+:)`,
   "gu",
 );
 // Between its quotes a path may hold spaces: a root or `dir/` and the rest, or a spaced `name.ext`.
@@ -99,7 +138,7 @@ const POSITIONS_ONLY_PATTERN = /^(?::\d+)+$/u;
 const NAME_BEFORE_TEXT_PATTERN = /^(?:[A-Za-z]:)?[^:]+?\.[\p{L}\p{N}_-]+(?=:(?:[^\d\\/]|\/[/*]))/u;
 // The `(line)` or `(line,col)` that MSBuild, MSVC and PHP stack frames put right after a file name,
 // or the `(line:col)` of Odin.
-const PARENTHESIZED_POSITION_PATTERN = /(?<![\\/])\((\d+)(?:[,:](\d+))?\)$/u;
+const PARENTHESIZED_POSITION_PATTERN = /(?<![\\/])\((\d+)(?:[,:] ?(\d+))?\)$/u;
 // The `-12-` that `grep -C` and `rg -C` put after the file name on a context line.
 const CONTEXT_LINE_POSITION_PATTERN = /^(.*?\.[\p{L}\p{N}_]+)-(\d+)-/u;
 // The `:(10,5)-(12,3)` span that GHC puts after a path for an error over several lines: kept on
@@ -490,7 +529,9 @@ export function extractTerminalLinks(
     start: match.index + match[0].indexOf(":") + 1,
     end: match.index + match[0].length,
   }));
-  const fileMatches = schemes.flatMap(({ 0: raw, index: start }): TerminalLinkMatch[] => {
+  const fileMatches = schemes.flatMap(({ 0: scheme, index }): TerminalLinkMatch[] => {
+    const raw = scheme.replace(/^[+-]/u, "");
+    const start = index + scheme.length - raw.length;
     if (!/^file:\/\/(?:localhost)?\/(?![\\/])/iu.test(raw)) return [];
     const emphasis = raw.includes("*")
       ? (/(?<!\*)\*+$/u.exec(line.slice(0, start))?.[0] ?? openingEmphasisBefore(line, start))
@@ -528,15 +569,30 @@ export function extractTerminalLinks(
           continues,
         )
       : [];
+  const goConfigFile = GO_CONFIG_LOCATION_PATTERN.exec(separatedLine);
   // A line cut off by the viewport does not show where its message ends.
   const dashScript = continues ? null : DASH_SCRIPT_NAME_PATTERN.exec(separatedLine);
   const swiftFile = continues ? null : SWIFT_ERROR_FILE_PATTERN.exec(separatedLine);
+  const phpError = continues ? null : PHP_ERROR_PATTERN.exec(separatedLine);
+  const phpFile = phpError?.indices?.[1]
+    ? { 0: phpError[1] ?? "", index: phpError.indices[1][0] }
+    : null;
+  const includeFile = continues ? null : INCLUDE_LOCATION_PATTERN.exec(separatedLine);
+  const gdbFrameFile = continues ? null : GDB_FRAME_LOCATION_PATTERN.exec(separatedLine);
+  const psqlFile = continues ? null : PSQL_LOCATION_PATTERN.exec(separatedLine);
+  const xmllintFile = continues ? null : XMLLINT_LOCATION_PATTERN.exec(separatedLine);
   const bareMatches = collectMatches(
     line,
     "path",
     [
+      ...(goConfigFile ? [goConfigFile] : []),
       ...(dashScript ? [dashScript] : []),
       ...(swiftFile ? [swiftFile] : []),
+      ...(phpFile ? [phpFile] : []),
+      ...(includeFile ? [includeFile] : []),
+      ...(gdbFrameFile ? [gdbFrameFile] : []),
+      ...(psqlFile ? [psqlFile] : []),
+      ...(xmllintFile ? [xmllintFile] : []),
       ...separatedLine.matchAll(FILE_PATH_PATTERN),
     ],
     [...promptMatches, ...urlMatches, ...folderMatches],

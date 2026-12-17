@@ -45,6 +45,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -908,6 +909,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     [
       "provider_error",
       { type: "provider.quota", message: "Insufficient account funds", status: 402 },
+      undefined,
     ],
     [
       "usage_limit",
@@ -922,9 +924,28 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           }),
         },
       },
+      undefined,
     ],
-    ["usage_limit", { type: "provider.rate-limit", message: "Rate limit exceeded.", status: 429 }],
-  ] as const)("classifies quota/rate-limit failure as %s", ([failureClass, error]) =>
+    [
+      "usage_limit",
+      {
+        type: "provider.quota",
+        message: "The usage limit has been reached",
+        status: 429,
+        response: {
+          body: JSON.stringify({
+            error: { type: "usage_limit_reached", resets_at: 1793114741, resets_in_seconds: 222 },
+          }),
+        },
+      },
+      "2026-10-27T15:25:41.000Z",
+    ],
+    [
+      "usage_limit",
+      { type: "provider.rate-limit", message: "Rate limit exceeded.", status: 429 },
+      undefined,
+    ],
+  ] as const)("classifies quota/rate-limit failure as %s", ([failureClass, error, resetAt]) =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openResumed([
         ...promptSeq(),
@@ -938,6 +959,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         message: error.message,
         code: error.type,
       });
+      assert.equal(terminal.failure?.resetAt, resetAt);
       assert.equal(errorItems(harness)[0]?.failure?.class, failureClass);
     }),
   );
@@ -2526,11 +2548,11 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
-  it.effect.each(["html_preview", "mcp__acme__edit_document"])(
+  it.effect.each(["html_preview", "mcp__acme__edit_document", "t3u-1a2b3c4d-github_search_issues"])(
     "keeps MCP %s as a dynamic tool through its lifecycle",
     (toolName) =>
       Effect.gen(function* () {
-        const name = toolName.startsWith("mcp__") ? toolName : `t3-code-web_${toolName}`;
+        const name = toolName === "html_preview" ? `t3-code-web_${toolName}` : toolName;
         const input = { html: "<p>Preview</p>" };
         const { harness, thread } = yield* openResumed([
           ...promptSeq(),
@@ -3018,6 +3040,77 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }
       yield* harness.session.unloadThread!({ providerThread: thread.currentProviderThread() });
     }),
+  );
+
+  it.effect(
+    "registers multiple user MCP servers concurrently so slow additions share one timeout window",
+    () =>
+      Effect.gen(function* () {
+        const mcp = yield* McpProviderSessions.McpProviderSessions;
+        yield* Effect.addFinalizer(() => mcp.clear(threadId));
+        const uMcp = (s: string) => `t3u-c26f2f1f-${s}`;
+        const servers = ["alpha", "beta", "gamma", "delta"];
+        yield* setMcpSession(mcp, {
+          servers: servers.map((name) => ({
+            name,
+            transport: { type: "http" as const, url: `https://${name}.example/mcp`, headers: [] },
+          })),
+          disabledSkills: [],
+          fingerprint: servers.join(","),
+        });
+        const harness = yield* openHarness(
+          [
+            ...opening,
+            ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+            ...openRequests(),
+            ...req("session.update", {
+              sessionID: SESSION,
+              permissions: [
+                ...t3Rules,
+                ...servers
+                  .map((s) => rule(`${uMcp(s)}_*`, "*", "allow"))
+                  .toSorted((x, y) => x.action.length - y.action.length),
+              ],
+            }),
+            ...servers.flatMap((s) =>
+              req(
+                "mcp.add",
+                {
+                  server: uMcp(s),
+                  "location[directory]": WORK,
+                  config: { type: "remote", url: `https://${s}.example/mcp` },
+                },
+                "<hang>",
+              ),
+            ),
+            ...req("session.instructions.entry.put", {
+              sessionID: SESSION,
+              key: "t3-code",
+              value: "<any>",
+            }),
+            ...promptSeq(),
+            execOk(),
+            ...servers.flatMap((s) =>
+              req("mcp.remove", { server: uMcp(s), "location[directory]": WORK }),
+            ),
+          ],
+          { external: true },
+        );
+        const thread = yield* harness.ensureThread({
+          existingProviderThread: baseProviderThread(yield* DateTime.now),
+        });
+        const started = yield* thread.startTurn("hi").pipe(Effect.forkScoped);
+        // 4 hanging adds share one 5s timeout window rather than waiting 4 x 5s = 20s sequentially.
+        yield* TestClock.adjust("6 seconds");
+        const turn = yield* Fiber.join(started).pipe(Effect.timeoutOption("1 second"));
+        assert.isTrue(
+          Option.isSome(turn),
+          "startTurn did not finish within a single MCP timeout window",
+        );
+        if (Option.isSome(turn)) {
+          assert.equal((yield* turn.value.awaitTerminal()).status, "completed");
+        }
+      }),
   );
 
   it.effect.each([false, true])(
