@@ -6972,7 +6972,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (isSlashCommand(message)) {
       return (
         parseGoalCommand(message) === null ||
-        (yield* goalDriverFor(command, providerInstanceId)) === undefined
+        (yield* goalDriverFor(command, providerInstanceId).pipe(
+          Effect.orElseSucceed(() => undefined),
+        )) === undefined
       );
     }
     return yield* providerNeedsOwnTurn(runs.findLast(isLiveRun), message.text);
