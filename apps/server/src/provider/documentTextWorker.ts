@@ -404,6 +404,7 @@ function needsMathmlCellQuotes(cell: XmlNode, reserved: RegExp): boolean {
   let marker: string | undefined = EMPTY_MATHML_CELL;
   const visit = (part: XmlNode | string): boolean => {
     if (typeof part !== "string") {
+      if (HIDDEN.has(part.name)) return false;
       if (part.mathmlTablePart === "mtable") {
         marker = undefined;
         return false;

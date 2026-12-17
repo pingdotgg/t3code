@@ -664,7 +664,8 @@ describe("DocumentText", () => {
             "OEBPS/a.xhtml":
               '<html><body><p>Last chapter</p><pre><code>payload = """A\n<span></span>\n\nB"""</code></pre><p>One\n\n\nTwo</p>' +
               '<p><math xmlns="http://www.w3.org/1998/Math/MathML"><mtable><mtr>' +
-              "<mtd><mtext>1; 2</mtext></mtd><mtd><mo>[</mo><mi>empty</mi><mo>]</mo></mtd></mtr>" +
+              "<mtd><mtext>1; 2</mtext></mtd><mtd><mo>[</mo><mi>empty</mi><mo>]</mo>" +
+              '<mtext><script xmlns="http://www.w3.org/1999/xhtml">x</script></mtext></mtd></mtr>' +
               "<mtr><mtd><mn>1</mn></mtd><mtd><mn>23</mn></mtd></mtr>" +
               "<mtr><mtd><mn>4</mn></mtd><mtd/></mtr></mtable></math></p></body></html>",
           },
