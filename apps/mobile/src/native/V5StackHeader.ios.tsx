@@ -196,17 +196,19 @@ export function V5StackHeader(props: {
     return convertItems([item], `toolbar:${index}`);
   });
   if (mailSearch) {
-    if (mailSearch.filterMenu)
-      bottom.push({
-        type: "item",
-        id: mailSearch.filterButtonId ?? "filter",
-        title: mailSearch.filterMenu.title,
-        icon: {
-          type: "sfSymbol",
-          name: mailSearch.filterSystemImageName ?? "line.3.horizontal.decrease",
-        },
-        menu: convertMenu(mailSearch.filterMenu, "filter-menu"),
-      });
+    const filter: HeaderItem | undefined = mailSearch.filterMenu
+      ? {
+          type: "item",
+          id: mailSearch.filterButtonId ?? "filter",
+          title: mailSearch.filterMenu.title,
+          icon: {
+            type: "sfSymbol",
+            name: mailSearch.filterSystemImageName ?? "line.3.horizontal.decrease",
+          },
+          menu: convertMenu(mailSearch.filterMenu, "filter-menu"),
+        }
+      : undefined;
+    if (filter && !mailSearch.composeMenu) bottom.push(filter);
     if (bottomSearch) {
       if (spacesSearch && bottom.length)
         bottom.push({ type: "spacer", id: "before-search", sizing: "fixed", width: 8 });
@@ -219,6 +221,7 @@ export function V5StackHeader(props: {
       if (spacesSearch && (mailSearch.onComposePress || mailSearch.composeMenu))
         bottom.push({ type: "spacer", id: "after-search", sizing: "fixed", width: 8 });
     }
+    if (filter && mailSearch.composeMenu) bottom.push(filter);
     if (mailSearch.onComposePress || mailSearch.composeMenu)
       bottom.push({
         type: "item",

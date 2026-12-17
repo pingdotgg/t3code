@@ -118,7 +118,6 @@ export function AppBar(props: AppBarProps) {
   const { colors } = useControlTheme();
   const usesNativeMailSearchToolbar = useNativeMailSearchToolbar();
   const { search, menus } = props;
-  const menu = menus?.[0];
   const searchBarRef = useRef<SearchBarCommands>(null);
   const nativeSearchText = useRef(search?.value ?? "");
   const searchValue = search?.value;
@@ -136,8 +135,12 @@ export function AppBar(props: AppBarProps) {
     search !== undefined &&
     (search.compactToolbar ?? !layout.usesSplitView) &&
     usesNativeMailSearchToolbar;
-  const searchEndMenu = compactSearch && props.hideBarWithBottomSearch ? menus?.[1] : undefined;
-  const trailingMenus = compactSearch ? (menus?.slice(searchEndMenu ? 2 : 1) ?? []) : (menus ?? []);
+  const groupSearchMenus = compactSearch && props.hideBarWithBottomSearch;
+  const menu = groupSearchMenus && !menus?.[1] ? undefined : menus?.[0];
+  const searchEndMenu = groupSearchMenus ? (menus?.[1] ?? menus?.[0]) : undefined;
+  const trailingMenus = compactSearch
+    ? (menus?.slice(groupSearchMenus ? 2 : 1) ?? [])
+    : (menus ?? []);
   // The Duo's vertical bar never overflows: items that don't fit slide under the workspace tabs,
   // and a Live Activity pushes them down further. More than one tool shares one menu there.
   const groupTrailing =
