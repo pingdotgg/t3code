@@ -350,7 +350,8 @@ export function setComposerRuntimeMode(ref: ThreadRef, runtimeMode: RuntimeMode)
   updateComposerSettings(ref, (current) => ({ ...current, runtimeMode }));
 }
 
-function releaseRuntimeModePick(ref: ThreadRef, saved: RuntimeMode) {
+/** Drops the composer's permission pick once the thread holds it, so other clients' later changes show. */
+export function releaseSavedRuntimeModePick(ref: ThreadRef, saved: RuntimeMode) {
   updateComposerSettings(ref, ({ runtimeMode: current, ...rest }) =>
     current === undefined || current === saved ? rest : { ...rest, runtimeMode: current },
   );
@@ -470,7 +471,7 @@ export function sendMessage(
       }),
     run: (runtimeMode) => {
       // The thread now runs with the pick; drop it so later changes from other clients show.
-      if (runtimeModePick !== undefined) releaseRuntimeModePick(input, runtimeModePick);
+      if (runtimeModePick !== undefined) releaseSavedRuntimeModePick(input, runtimeModePick);
       const compaction = sendCompaction(runtimeMode);
       return compaction === null
         ? send(runtimeMode)
