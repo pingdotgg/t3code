@@ -1,6 +1,6 @@
 // oxlint-disable effecttsgo/global-date, effecttsgo/global-timers -- This isolated Electron preload does not run inside an Effect runtime.
 import { ipcRenderer } from "electron";
-import { matchesKeybindingShortcut } from "@t3tools/shared/keybindingMatching";
+import { matchesKeybindingShortcut, resolveEventKeys } from "@t3tools/shared/keybindingMatching";
 import type {
   DesktopPreviewAnnotationTheme,
   DesktopPreviewAnnotationVoiceConfig,
@@ -764,6 +764,10 @@ function startAnnotation(
   // Mirrors the app's VoiceLevelLine: one row of bars that scrolls the level, drawn only when a
   // level arrives.
   const levelHistory = Array<number>(512).fill(0);
+  const reducedMotionQuery =
+    typeof window.matchMedia === "function"
+      ? window.matchMedia("(prefers-reduced-motion: reduce)")
+      : null;
   const drawLevel = (level: number | null) => {
     const context = levelCanvas.getContext("2d");
     if (!context) return;
@@ -781,7 +785,7 @@ function startAnnotation(
     context.setTransform(scale, 0, 0, scale, 0, 0);
     context.clearRect(0, 0, width, height);
     context.fillStyle = getComputedStyle(levelCanvas).color;
-    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const reducedMotion = reducedMotionQuery?.matches ?? false;
     const bars = Math.max(1, Math.floor((width + 3) / 5));
     const current = levelHistory[levelHistory.length - 1] ?? 0;
     for (let bar = 0; bar < bars; bar++) {
@@ -1878,10 +1882,12 @@ function startAnnotation(
       return;
     }
     if (shadowRoot.activeElement?.matches("input, textarea, select")) return;
-    if (event.key === "v") tool = "select";
-    else if (event.key === "r") tool = "marquee";
-    else if (event.key === "d") tool = "draw";
-    else if (event.key === "e") tool = "erase";
+    // Only a letter falls back to its physical key; Dvorak's "." on KeyE is not E.
+    const keys = /^\p{L}$/u.test(event.key) ? resolveEventKeys(event) : new Set<string>();
+    if (keys.has("v")) tool = "select";
+    else if (keys.has("r")) tool = "marquee";
+    else if (keys.has("d")) tool = "draw";
+    else if (keys.has("e")) tool = "erase";
     else return;
     refreshToolButtons();
   };

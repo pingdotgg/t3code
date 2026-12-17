@@ -5,12 +5,13 @@ import {
 } from "@t3tools/client-runtime/connection";
 import type { MarkedText } from "@t3tools/client-runtime/errors";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import { mSource } from "gt-react-native";
+import type { MessageResolver } from "../../i18n/messages";
 
 /** Connection error text from runtime state, in the current language when the error is marked. */
 export function runtimeConnectionErrorText(
   state: { readonly connectionError: string | null; readonly i18nConnectionError?: MarkedText },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   return connectionErrorText(
     {
@@ -23,7 +24,7 @@ export function runtimeConnectionErrorText(
 
 export function environmentStatusText(
   connection: EnvironmentConnectionPresentation,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   const error = connectionErrorText(connection, resolve);
   return connection.phase === "unsupported" && error !== null
