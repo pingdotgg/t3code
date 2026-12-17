@@ -328,35 +328,16 @@ function GitQuickActionIcon({
   return <InfoIcon className={className} />;
 }
 
-function GitActionElapsedTime({
-  startedAtMs,
-  className,
-}: {
-  startedAtMs: number | null;
-  className?: string;
-}) {
-  return startedAtMs === null ? null : (
-    <RunningGitActionElapsedTime startedAtMs={startedAtMs} className={className} />
-  );
-}
-
-function RunningGitActionElapsedTime({
-  startedAtMs,
-  className,
-}: {
-  startedAtMs: number;
-  className: string | undefined;
-}) {
+function GitActionElapsedTime({ startedAtMs }: { startedAtMs: number }) {
   const messages = useMessages();
   const nowMs = useNowSecond();
-  const elapsed = formatGitActionElapsed(startedAtMs, nowMs, messages);
-  if (!elapsed) {
-    return null;
-  }
 
   return (
-    <p aria-live="off" className={className}>
-      {elapsed}
+    <p
+      aria-live="off"
+      className="col-start-3 row-start-1 text-2xs font-normal tabular-nums text-muted-foreground"
+    >
+      {formatGitActionElapsed(startedAtMs, nowMs, messages)}
     </p>
   );
 }
@@ -364,9 +345,11 @@ function RunningGitActionElapsedTime({
 function GitActionProgressButtonContent({
   progress,
   id,
+  showElapsed,
 }: {
   progress: GitActionProgressPresentation;
   id: string;
+  showElapsed: boolean;
 }) {
   const hasOutput = progress.output !== null;
 
@@ -385,10 +368,9 @@ function GitActionProgressButtonContent({
       <p className={cn("row-start-1 min-w-0 truncate text-left", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
         {progress.status}
       </p>
-      <GitActionElapsedTime
-        startedAtMs={progress.startedAtMs}
-        className="col-start-3 row-start-1 text-2xs font-normal tabular-nums text-muted-foreground"
-      />
+      {showElapsed && progress.startedAtMs !== null ? (
+        <GitActionElapsedTime startedAtMs={progress.startedAtMs} />
+      ) : null}
       <div
         className={cn(
           "col-start-2 grid min-w-0 transition-[grid-template-rows,opacity] duration-200 ease-out motion-reduce:transition-none",
@@ -1687,7 +1669,11 @@ function CheckoutGitActionsControl({
               size="xs"
               variant="ghost"
             >
-              <GitActionProgressButtonContent id={progressLabelId} progress={gitActionProgress} />
+              <GitActionProgressButtonContent
+                id={progressLabelId}
+                progress={gitActionProgress}
+                showElapsed={!vcsActionState.cancel}
+              />
             </ThreadDetailsControl>
           ) : visibleInlineSuccess ? (
             <ThreadDetailsControl part="primary" multiline disabled size="xs" variant="ghost">
