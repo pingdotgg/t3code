@@ -20,7 +20,9 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { IconButton } from "../../components/ui/IconButton";
+import { environmentCatalog } from "../../connection/catalog";
 import { cn } from "../../lib/cn";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { useWrapped, useWrappedMachines } from "../../state/wrapped";
 import { ConnectionStatusDot } from "../connection/ConnectionStatusDot";
 
@@ -441,6 +443,7 @@ function WrappedSlideBody({
 function WrappedLoadedRunner({ onClose }: { readonly onClose: () => void }) {
   const gt = useGT();
   const insets = useSafeAreaInsets();
+  const retryNow = useAtomCommand(environmentCatalog.retryNow, "environment retry");
   const live = useWrapped(WRAPPED_YEAR, resolveLocalTimeZone());
   const [ignoredOffline, setIgnoredOffline] = useState(false);
   const [index, setIndex] = useState(1);
@@ -487,7 +490,7 @@ function WrappedLoadedRunner({ onClose }: { readonly onClose: () => void }) {
               <Var>{readyCount}</Var> of <Var>{totalCount}</Var> machines ready.
             </T>
           </Text>
-          <View className="mt-4 flex-row gap-3">
+          <View className="mt-4 flex-row flex-wrap gap-3">
             {connectedCount > 0 ? (
               <Button
                 label={gt`View available stats`}
@@ -495,6 +498,17 @@ function WrappedLoadedRunner({ onClose }: { readonly onClose: () => void }) {
                 onPress={() => setIgnoredOffline(true)}
               />
             ) : null}
+            <Button
+              label={gt`Reconnect`}
+              tone={connectedCount > 0 ? "secondary" : "primary"}
+              onPress={() => {
+                for (const env of live.environments) {
+                  if (!env.isConnected || env.hasError) {
+                    void retryNow(env.environmentId);
+                  }
+                }
+              }}
+            />
           </View>
         </View>
         <View />

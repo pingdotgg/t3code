@@ -1,3 +1,4 @@
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { formatCount, formatPercent, formatTokens } from "@t3tools/shared/usageFormat";
 import {
   buildWrappedStoryModel,
@@ -16,6 +17,8 @@ import { useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
+import { environmentCatalog } from "../../state/environments.ts";
 import { useWrapped, useWrappedMachines } from "../../state/wrapped.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -532,15 +535,30 @@ function WrappedLoadedRunner() {
         <Text fontSize={16} color={theme.secondary}>
           {m(msg`${{ ready: readyCount }} of ${{ total: totalCount }} machines ready.`)}
         </Text>
-        {connectedCount > 0 ? (
-          <View layout={{ paddingTop: 12 }}>
+        <View layout={{ paddingTop: 12, gap: 10 }}>
+          {connectedCount > 0 ? (
             <Button
               label={m(msg("View available stats"))}
               tone="primary"
               onPress={() => setIgnoredOffline(true)}
             />
-          </View>
-        ) : null}
+          ) : null}
+          <Button
+            label={m(msg("Reconnect"))}
+            tone={connectedCount > 0 ? "secondary" : "primary"}
+            onPress={() => {
+              for (const env of live.environments) {
+                if (!env.isConnected || env.hasError) {
+                  void runAtomCommand(
+                    appAtomRegistry,
+                    environmentCatalog.retryNow,
+                    env.environmentId,
+                  );
+                }
+              }
+            }}
+          />
+        </View>
       </View>
     );
   }

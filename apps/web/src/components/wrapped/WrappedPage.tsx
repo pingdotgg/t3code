@@ -6,6 +6,8 @@ import { useState } from "react";
 import { isElectron } from "~/env";
 import { cn } from "~/lib/utils";
 
+import { environmentCatalog } from "../../connection/catalog";
+import { useAtomCommand } from "../../state/use-atom-command";
 import {
   type EnvironmentWrappedStatus,
   resolveWrappedTimeZone,
@@ -238,13 +240,18 @@ function WrappedLaunchScreen({
             <Button size="lg" variant="ghost" onClick={onClose}>
               <T>Back</T>
             </Button>
+            {offlineCount > 0 && readyCount > 0 ? (
+              <Button size="lg" variant="ghost" onClick={onRetry}>
+                <T>Reconnect</T>
+              </Button>
+            ) : null}
             <Button size="lg" variant="ghost" onClick={onOpenConnections}>
               <T>Connect devices</T>
             </Button>
           </div>
           {allFailedOrDenied || (offlineCount > 0 && readyCount === 0 && !isPulling) ? (
             <Button size="lg" variant="outline" className="w-full sm:w-auto" onClick={onRetry}>
-              <T>Retry</T>
+              <T>Reconnect</T>
             </Button>
           ) : (
             <Button size="lg" className="w-full sm:w-auto" disabled={!canStart} onClick={onStart}>
@@ -283,6 +290,7 @@ function NoPromptsScreen({ onNewThread }: { readonly onNewThread: () => void }) 
 
 export function WrappedPage() {
   const navigate = useNavigate();
+  const retryNow = useAtomCommand(environmentCatalog.retryNow);
   const live = useWrapped(WRAPPED_YEAR, resolveWrappedTimeZone());
   const [started, setStarted] = useState(false);
   const [beatIndex, setBeatIndex] = useState(1);
@@ -296,6 +304,16 @@ export function WrappedPage() {
   };
   const handleOpenConnections = () => {
     void navigate({ to: "/settings/connections" });
+  };
+  const handleReconnect = () => {
+    const targets = live.environments.filter((env) => !env.isConnected || env.hasError);
+    if (targets.length === 0) {
+      window.location.reload();
+      return;
+    }
+    for (const env of targets) {
+      void retryNow(env.environmentId);
+    }
   };
 
   const totalCount = live.environments.length;
@@ -316,7 +334,7 @@ export function WrappedPage() {
         canStart={live.storyModel !== null && readyCount > 0}
         allFailedOrDenied={allFailedOrDenied}
         onStart={() => setStarted(true)}
-        onRetry={() => window.location.reload()}
+        onRetry={handleReconnect}
         onOpenConnections={handleOpenConnections}
         onClose={handleClose}
       />
