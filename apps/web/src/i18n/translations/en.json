@@ -9545,6 +9545,13 @@
   "3f3fb47cac945d51": "Stopping",
   "e7bc4bcbd3a22324": "Stop generation",
   "5274e0fdc6fa45c5": "Stopping…",
+  "847a96bd8e91e8f9": [
+    "Interrupt. ",
+    ["shortcut"],
+    " sends your queued messages, ",
+    ["shortcut"],
+    " twice stops."
+  ],
   "54ecd49e45235577": "Interrupt",
   "b81daff902d87761": "Previous question",
   "786e36352b17e2bf": "Previous",

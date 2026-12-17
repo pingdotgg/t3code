@@ -280,6 +280,7 @@ import {
   ComposerPrimaryActions,
   type ComposerStopHandle,
 } from "./ComposerPrimaryActions";
+import type { StopRequest } from "./stopShortcut.logic";
 import { ComposerFooterPrimaryActions } from "./ComposerFooterControls";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
@@ -451,7 +452,7 @@ export interface ChatComposerHandle {
   isModelPickerOpen: () => boolean;
   isVoiceInputActive: () => boolean;
   /** Stops the running turn through the visible Stop button; false when none is mounted. */
-  requestStop: () => boolean;
+  requestStop: (request?: StopRequest) => boolean;
   isCaretAtStart: () => boolean;
   compactContext: () => void;
   readSnapshot: () => {
@@ -515,6 +516,8 @@ export interface ChatComposerProps {
 
   phase: SessionPhase;
   canInterrupt: boolean;
+  /** The stop shortcut sends the user's queued messages instead of holding them. */
+  stopShortcutSendsQueue: boolean;
   isSendBusy: boolean;
   canResume: boolean;
   isRevertingCheckpoint?: boolean;
@@ -615,7 +618,7 @@ export interface ChatComposerProps {
     },
   ) => void;
   onResume: () => void;
-  onInterrupt: () => void;
+  onInterrupt: (request?: StopRequest) => void;
   onSelectActivePendingUserInputOption: (questionId: string, optionValue: string) => boolean;
   onAdvanceActivePendingUserInput: () => void;
   onDismissActivePendingUserInput: (requestId: RuntimeRequestId) => void;
@@ -742,6 +745,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     projectSelectionRequired,
     phase,
     canInterrupt,
+    stopShortcutSendsQueue,
     isSendBusy,
     canResume,
     isRevertingCheckpoint = false,
@@ -4306,8 +4310,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     window.addEventListener("dragend", onWindowDragEnd);
     return () => window.removeEventListener("dragend", onWindowDragEnd);
   }, [isDragOverComposer]);
-  const handleInterruptPrimaryAction = () => {
-    void onInterrupt();
+  const handleInterruptPrimaryAction = (request?: StopRequest) => {
+    void onInterrupt(request);
   };
   const handleInterruptPrimaryActionStable = useStableCallback(handleInterruptPrimaryAction);
   const scheduleComposerCollapseCheck = () => {
@@ -4540,9 +4544,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       compactContext: compactThreadContextStable,
       isModelPickerOpen: () => isComposerModelPickerOpen,
       isVoiceInputActive: () => voiceInputActive,
-      requestStop: () => {
+      requestStop: (request) => {
         const stop = (isComposerCollapsedMobile ? collapsedStopRef : footerStopRef).current;
-        stop?.requestStop();
+        stop?.requestStop(request);
         return stop !== null;
       },
       isCaretAtStart: () => {
@@ -4977,6 +4981,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   canOperateThread={canOperateThread}
                   canInterrupt={canInterrupt}
                   stopShortcutLabel={stopShortcutLabel}
+                  stopShortcutSendsQueue={stopShortcutSendsQueue}
                   runId={activeThread?.runtime?.activeRunId ?? null}
                   hasSendableContent={hasMessageToSend}
                   isEditingQueuedMessage={isEditingQueuedMessage}
@@ -5322,6 +5327,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     canSteer={canSteer}
                     alternateShortcutLabel={alternateSendShortcutLabel}
                     stopShortcutLabel={stopShortcutLabel}
+                    stopShortcutSendsQueue={stopShortcutSendsQueue}
                     voiceInputActive={voiceInputActive}
                     isSendBusy={isSendBusy}
                     isSendHeld={composerSendHeld}

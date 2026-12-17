@@ -10674,6 +10674,13 @@
   "3f3fb47cac945d51": "Zatrzymywanie",
   "e7bc4bcbd3a22324": "Zatrzymaj generowanie",
   "5274e0fdc6fa45c5": "Zatrzymywanie…",
+  "847a96bd8e91e8f9": [
+    "Przerwij. ",
+    ["shortcut"],
+    " wysyła wiadomości z kolejki, ",
+    ["shortcut"],
+    " dwukrotnie zatrzymuje."
+  ],
   "54ecd49e45235577": "Przerwij",
   "b81daff902d87761": "Poprzednie pytanie",
   "786e36352b17e2bf": "Poprzednie",

@@ -16623,7 +16623,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             commandId: command.commandId,
             threadId: command.threadId,
             runId: target.id,
-            holdQueue: true,
+            holdQueue: command.holdQueue !== false,
             ...(command.reason === undefined ? {} : { reason: command.reason }),
           },
           interruptEvents,

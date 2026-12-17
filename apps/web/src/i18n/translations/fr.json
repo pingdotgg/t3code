@@ -9750,6 +9750,13 @@
   "3f3fb47cac945d51": "Arrêt",
   "e7bc4bcbd3a22324": "Arrêter la génération",
   "5274e0fdc6fa45c5": "Arrêt…",
+  "847a96bd8e91e8f9": [
+    "Interrompre. ",
+    ["shortcut"],
+    " envoie vos messages en file d’attente, ",
+    ["shortcut"],
+    " deux fois arrête tout."
+  ],
   "54ecd49e45235577": "Interrompre",
   "b81daff902d87761": "Question précédente",
   "786e36352b17e2bf": "Précédente",

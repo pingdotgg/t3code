@@ -9728,6 +9728,13 @@
   "3f3fb47cac945d51": "Parando",
   "e7bc4bcbd3a22324": "Parar a geração",
   "5274e0fdc6fa45c5": "Parando…",
+  "847a96bd8e91e8f9": [
+    "Interromper. ",
+    ["shortcut"],
+    " envia suas mensagens da fila, ",
+    ["shortcut"],
+    " duas vezes encerra tudo."
+  ],
   "54ecd49e45235577": "Interromper",
   "b81daff902d87761": "Pergunta anterior",
   "786e36352b17e2bf": "Anterior",

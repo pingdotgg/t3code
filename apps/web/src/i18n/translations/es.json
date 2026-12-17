@@ -9688,6 +9688,13 @@
   "3f3fb47cac945d51": "Deteniendo",
   "e7bc4bcbd3a22324": "Detener la generación",
   "5274e0fdc6fa45c5": "Deteniendo…",
+  "847a96bd8e91e8f9": [
+    "Interrumpir. ",
+    ["shortcut"],
+    " envía tus mensajes en cola, ",
+    ["shortcut"],
+    " dos veces detiene."
+  ],
   "54ecd49e45235577": "Interrumpir",
   "b81daff902d87761": "Pregunta anterior",
   "786e36352b17e2bf": "Anterior",

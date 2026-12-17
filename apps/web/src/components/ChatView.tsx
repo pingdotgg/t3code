@@ -478,6 +478,11 @@ import { useDraftHeroLayoutTransition } from "./chat/useDraftHeroLayoutTransitio
 import { useLocalDispatchState } from "./chat/useLocalDispatchState";
 import { draftFanoutSelectionsAtom, draftSendState } from "./chat/chatViewSend";
 import {
+  resolveStopShortcut,
+  type QueueSendingStop,
+  type StopRequest,
+} from "./chat/stopShortcut.logic";
+import {
   isCompactCommandMessage,
   type LocalThreadErrorEntry,
   makeThreadErrorSetter,
@@ -1099,6 +1104,10 @@ export default function ChatView(props: ChatViewProps) {
     isServerThread &&
     serverProjection?.runs.some((run) => run.status === "queued" && run.queueHeld === true) ===
       true;
+  const stopShortcutSendsQueue =
+    isServerThread &&
+    serverProjection !== null &&
+    getUserQueuedThreadRuns(serverProjection).some((run) => run.queueHeld !== true);
   const resumableRunId =
     !isServerThread || serverProjection === null
       ? null
@@ -2290,7 +2299,7 @@ export default function ChatView(props: ChatViewProps) {
     useComposerFocus(composerRef);
   const canInterruptRunningThread =
     canOperateThread && deriveCanInterruptRunningThread(activeThread !== undefined, activeRuntime);
-  const onInterrupt = async () => {
+  const onInterrupt = async (request?: StopRequest) => {
     if (
       !activeThread ||
       !readEnvironmentScope(activeThread.environmentId, AuthOrchestrationOperateScope)
@@ -2298,7 +2307,10 @@ export default function ChatView(props: ChatViewProps) {
       return;
     const result = await interruptThreadTurn({
       environmentId,
-      input: { threadId: activeThread.id },
+      input: {
+        threadId: activeThread.id,
+        ...(request?.holdQueue === false ? { holdQueue: false } : {}),
+      },
     });
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
@@ -2309,6 +2321,7 @@ export default function ChatView(props: ChatViewProps) {
     }
   };
   const onInterruptStable = useStableCallback(onInterrupt);
+  const queueSendingStopRef = useRef<QueueSendingStop | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window listener for the desktop snapshot event that focuses the composer
   useEffect(
     () => (embedded || poppedOut ? undefined : subscribeSnapShotComposerFocus(focusComposerStable)),
@@ -3416,7 +3429,6 @@ export default function ChatView(props: ChatViewProps) {
         composerRef.current?.isCaretAtStart() === true &&
         queuedRunsControlRef.current?.editLatest(event.repeat) === true,
       "thread.stop": ({ event }) => {
-        if (!canInterruptRunningThread) return false;
         // Leave Escape to dictation while it runs.
         if (
           event.key === "Escape" &&
@@ -3426,7 +3438,27 @@ export default function ChatView(props: ChatViewProps) {
         ) {
           return false;
         }
-        if (!event.repeat && composerRef.current?.requestStop() !== true) void onInterruptStable();
+        const threadKey = activeThreadKey ?? routeThreadKey;
+        const now = performance.now();
+        const action = resolveStopShortcut({
+          threadKey,
+          now,
+          hasQueuedMessages: stopShortcutSendsQueue,
+          previous: queueSendingStopRef.current,
+        });
+        if (action === "hold-queue") {
+          // The first press's stop can be pending or already landed, so this one skips the
+          // Stop button's pending state and holds whatever is still queued.
+          if (event.repeat) return;
+          queueSendingStopRef.current = null;
+          void onInterruptStable();
+          return;
+        }
+        if (!canInterruptRunningThread) return false;
+        if (event.repeat) return;
+        const request: StopRequest = { holdQueue: action !== "stop-and-send-queue" };
+        queueSendingStopRef.current = request.holdQueue ? null : { threadKey, at: now };
+        if (composerRef.current?.requestStop(request) !== true) void onInterruptStable(request);
       },
     },
     fallback: (command) => {
@@ -4470,6 +4502,7 @@ export default function ChatView(props: ChatViewProps) {
                                 phase={phase}
                                 canSteer={canSteer}
                                 canInterrupt={canInterruptRunningThread}
+                                stopShortcutSendsQueue={stopShortcutSendsQueue}
                                 isSendBusy={
                                   (isSendBusy && !sendQueuesBehindSetup) ||
                                   (setupQueueSendThreadKey !== null &&

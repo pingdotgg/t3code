@@ -305,6 +305,42 @@ describe("Spec: Thread Stop & Held Queues", () => {
     );
   });
 
+  it.effect("starts the next queued run when Stop does not hold the queue", () => {
+    const t1 = Thread.ref("stop-sends-queue");
+    return story(
+      Story.runningTurn(t1, "first"),
+      Story.when(Thread.queue(t1, "second")),
+      Story.when(Thread.queue(t1, "third")),
+
+      Story.when(Thread.stop(t1, { holdQueue: false })),
+      Story.turnInterrupts(t1),
+
+      Story.turnStarts(t1, "second"),
+      Story.runs(t1, ["interrupted", "running", "queued"]),
+    );
+  });
+
+  it.effect("a held Stop right after one that sends the queue keeps the queue held", () => {
+    const t1 = Thread.ref("stop-twice-holds-queue");
+    return story(
+      Story.runningTurn(t1, "first"),
+      Story.when(Thread.queue(t1, "second")),
+
+      Story.when(Thread.stop(t1, { holdQueue: false })),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      Story.when(Thread.stop(t1)),
+      Story.runs(t1, ["running", "queued:held"]),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnInterrupted(t1)),
+      Story.runs(t1, ["interrupted", "queued:held"]),
+
+      // The second Stop's interrupt reaches the provider after the first settles.
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      Story.succeed(Provider.interruptTurn),
+      Story.runs(t1, ["interrupted", "queued:held"]),
+    );
+  });
+
   it.effect(
     "settles an unconfirmed stop after the 2s bound and holds a provider wake that raced it",
     () => {
