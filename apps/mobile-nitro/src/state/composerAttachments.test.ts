@@ -6,29 +6,49 @@ import { expect, it, vi } from "vite-plus/test";
 
 import {
   addPastedTextAttachment,
+  clearDraftAttachments,
+  draftImportsPending,
+  pickDraftAttachments,
   readDraftAttachments,
   restoreDraftAttachments,
   takeDraftAttachments,
   uploadAttachmentsForSend,
 } from "./composerAttachments.ts";
 
-const { registry, phaseAtoms, configAtoms, runAttachmentUploadCycle, uploadCacheFile } = vi.hoisted(
-  () => ({
-    registry: { current: undefined as unknown },
-    phaseAtoms: new Map<string, unknown>(),
-    configAtoms: new Map<string, unknown>(),
-    runAttachmentUploadCycle: vi.fn(),
-    uploadCacheFile: vi.fn(),
-  }),
-);
+const {
+  registry,
+  phaseAtoms,
+  configAtoms,
+  runAttachmentUploadCycle,
+  uploadCacheFile,
+  pickMedia,
+  removeCacheFiles,
+} = vi.hoisted(() => ({
+  registry: { current: undefined as unknown },
+  phaseAtoms: new Map<string, unknown>(),
+  configAtoms: new Map<string, unknown>(),
+  runAttachmentUploadCycle: vi.fn(),
+  uploadCacheFile: vi.fn(),
+  pickMedia: vi.fn(),
+  removeCacheFiles: vi.fn(async () => {}),
+}));
 
-vi.mock("app-t3uikit", () => ({ T3UIKit: vi.fn() }));
+vi.mock("app-t3uikit", () => ({
+  T3UIKit: class {
+    pickMedia = pickMedia;
+  },
+}));
 vi.mock("./preferences.ts", () => ({
   readPreferences: () => ({ resizeImageAttachments: true }),
 }));
 vi.mock("../platform/native.ts", () => ({
   randomUUID: () => "id",
-  t3Platform: () => ({ writeCacheFile: async () => {}, uploadCacheFile, cancelUpload: () => {} }),
+  t3Platform: () => ({
+    writeCacheFile: async () => {},
+    uploadCacheFile,
+    removeCacheFiles,
+    cancelUpload: () => {},
+  }),
 }));
 vi.mock("../ui/uikit.ts", () => ({ showAlert: async () => {} }));
 vi.mock("../i18n/messages.ts", () => ({ m: String }));
@@ -223,4 +243,45 @@ it("keeps a refused send's finished upload when its attachments go back in the d
 
   expect(await uploadAttachmentsForSend(environmentId, [photo])).toMatchObject({ _tag: "Ready" });
   expect(runAttachmentUploadCycle).toHaveBeenCalledTimes(1);
+});
+
+it("drops a photo whose copy finishes after its queued edit was canceled and reopened", async () => {
+  const { environmentId } = environment("canceled-import", "connected", {
+    environment: { capabilities: {} },
+  });
+  runAttachmentUploadCycle.mockClear();
+  runAttachmentUploadCycle.mockReturnValue(
+    Effect.succeed({ status: "uploaded", attachmentId: "uploaded" }),
+  );
+  let finishCopy!: (result: unknown) => void;
+  pickMedia.mockReturnValueOnce(new Promise((resolve) => (finishCopy = resolve)));
+  const editKey = "canceled-import-edit";
+
+  // iOS dismisses the picker before it has copied the photo into the draft.
+  const pick = pickDraftAttachments({ key: editKey, environmentId, source: "media" });
+  // endQueuedRunEdit, then beginQueuedRunEdit for the same run, both clear the edit's draft.
+  clearDraftAttachments(editKey, environmentId);
+  clearDraftAttachments(editKey, environmentId);
+  expect(draftImportsPending(editKey)).toBe(false);
+
+  finishCopy({
+    attachments: [
+      {
+        kind: "image",
+        path: "composer-attachments/old.png",
+        name: "old.png",
+        mimeType: "image/png",
+        sizeBytes: 1,
+        width: 1,
+        height: 1,
+        thumbnailPath: "composer-attachments/old-thumb.png",
+      },
+    ],
+    failedNames: [],
+  });
+  await pick;
+
+  expect(readDraftAttachments(editKey)).toEqual([]);
+  expect(runAttachmentUploadCycle).not.toHaveBeenCalled();
+  expect(removeCacheFiles).toHaveBeenCalledWith("composer-attachments/old.png");
 });
