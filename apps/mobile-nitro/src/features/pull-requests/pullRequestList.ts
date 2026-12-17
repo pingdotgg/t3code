@@ -1,6 +1,7 @@
 import {
   pullRequestListKey,
   type PullRequestListControls,
+  pausedPullRequestListEntries,
 } from "@t3tools/client-runtime/pull-request-list";
 import {
   boundPullRequestFilters,
@@ -169,13 +170,14 @@ export interface PullRequestListPages {
 export function pullRequestListHead(
   previous: PullRequestListPages | null,
   head: PullRequestListResult,
+  held: ReadonlyArray<PullRequestListEntry> = previous?.entries ?? [],
 ): PullRequestListPages {
   if (previous?.head === head) return previous;
   return previous?.continued
     ? { ...previous, head, entries: mergePullRequestListEntries(previous.entries, head.entries) }
     : {
         head,
-        entries: head.entries,
+        entries: [...head.entries, ...pausedPullRequestListEntries(head, held)],
         nextCursors: head.nextCursors,
         truncated: head.truncated,
         limit: PR_LIST_PAGE_SIZE,

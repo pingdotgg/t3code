@@ -15,7 +15,9 @@ import {
   matchesPullRequestFilters,
   matchesPullRequestQuery,
   mergePullRequestLists,
+  pullRequestListAnsweredEmpty,
   pullRequestListPause,
+  withPausedPullRequests,
   samePullRequestListCursors,
   pullRequestEntryKey,
   groupPullRequestsByInvolvement,
@@ -307,6 +309,17 @@ describe("merging the environments' own listings", () => {
       entry({ number: 4, projectId: "other" as ProjectId }),
     ];
     expect(pullRequestListPause(merged, previous)?.entries).toEqual([fresh, held]);
+  });
+
+  it("keeps a paused project's authored rows instead of answering the partitions empty", () => {
+    const paused = mergePullRequestLists([[ENV_1, answer({ errors: [pause] })]])!;
+    expect(pullRequestListAnsweredEmpty({ data: paused, isPending: false, error: null })).toBe(
+      false,
+    );
+    const authored = [entry({ number: 1 }), entry({ number: 4, projectId: "other" as ProjectId })];
+    const kept = withPausedPullRequests(paused, authored);
+    expect(kept).toEqual([entry({ number: 1 })]);
+    expect(withPausedPullRequests(paused, kept)).toBe(kept);
   });
 
   it("tags every row with the environment that read it, newest first", () => {

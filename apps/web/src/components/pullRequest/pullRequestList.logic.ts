@@ -28,6 +28,7 @@ import type {
 
 import { isStalePullRequestReply } from "@t3tools/client-runtime/pull-request-reply";
 import { toSortableTimestamp } from "@t3tools/client-runtime/state/thread-sort";
+import { pausedPullRequestListEntries } from "@t3tools/client-runtime/pull-request-list";
 import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 import type { PullRequestListSort } from "./pullRequestListPreferences";
 
@@ -644,20 +645,17 @@ export function pullRequestListPause(
   const paused = list.errors.filter((error) => error.reason === "rate-limited");
   const error = paused[0];
   if (!error) return null;
+  return { error, entries: [...list.entries, ...pausedPullRequestListEntries(list, previous)] };
+}
 
-  const projects = new Set(
-    paused.map(({ environmentId, projectId }) =>
-      pullRequestProjectRefKey(environmentId, projectId),
-    ),
-  );
-  // Another environment may already have supplied a newer copy of the same pull request.
-  const fresh = new Set(list.entries.map((entry) => entry.url));
-  const held = previous.filter(
-    (entry) =>
-      projects.has(pullRequestProjectRefKey(entry.environmentId, entry.projectId)) &&
-      !fresh.has(entry.url),
-  );
-  return { error, entries: [...list.entries, ...held] };
+/** A priority partition's answer plus the paused projects' held rows; `held` itself when unchanged. */
+export function withPausedPullRequests(
+  answer: MergedPullRequestList,
+  held: ReadonlyArray<EnvironmentPullRequestEntry> | undefined,
+): ReadonlyArray<EnvironmentPullRequestEntry> {
+  const kept = held === undefined ? [] : pausedPullRequestListEntries(answer, held);
+  if (held === undefined || kept.length === 0) return answer.entries;
+  return reusePullRequestEntries(held, [...answer.entries, ...kept], pullRequestEntryKey);
 }
 
 export function mergePullRequestLists(
@@ -746,7 +744,12 @@ export function pullRequestListAnsweredEmpty(view: {
   readonly isPending: boolean;
   readonly error: unknown;
 }): boolean {
-  return view.data?.entries.length === 0 && !view.isPending && view.error === null;
+  return (
+    view.data?.entries.length === 0 &&
+    !view.data.errors.some((error) => error.reason === "rate-limited") &&
+    !view.isPending &&
+    view.error === null
+  );
 }
 
 export const pullRequestEnvironmentSetKey = (environmentIds: ReadonlyArray<string>): string =>

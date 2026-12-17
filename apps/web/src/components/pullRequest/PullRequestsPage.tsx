@@ -43,6 +43,7 @@ import {
   pullRequestEntryKey,
   pullRequestListAnsweredEmpty,
   pullRequestListPause,
+  withPausedPullRequests,
   rankPullRequestMatches,
   pullRequestStatsRefreshBatches,
   pullRequestStatsRequestBatches,
@@ -585,16 +586,34 @@ export function PullRequestsPage() {
     }
   }
   const settledList = listQuery.data !== null && !listQuery.isPending ? listQuery.data : null;
-  const answeredPartitions =
-    partitionsWanted && baselineEmpty
-      ? EMPTY_PARTITIONS
-      : partitionsWanted && authoredQuery.data !== null && reviewingQuery.data !== null
-        ? { authored: authoredQuery.data.entries, reviewing: reviewingQuery.data.entries }
-        : null;
   const heldPartitions =
     loaded !== null && loaded.environmentKey === environmentKey && loaded.scope === scopeKey
       ? loaded.partitions
       : undefined;
+  // A paused baseline with no rows asks for no partitions, so its answer stands in for theirs.
+  const pausedBaseline =
+    baselineQuery.data?.entries.length === 0 &&
+    pullRequestListPause(baselineQuery.data, []) !== null
+      ? baselineQuery.data
+      : null;
+  const partitionRows = (
+    answer: MergedPullRequestList | null,
+    held: ReadonlyArray<EnvironmentPullRequestEntry> | undefined,
+  ) => (!partitionsWanted || answer === null ? undefined : withPausedPullRequests(answer, held));
+  const authoredRows = partitionRows(
+    authoredQuery.data ?? pausedBaseline,
+    heldPartitions?.authored,
+  );
+  const reviewingRows = partitionRows(
+    reviewingQuery.data ?? pausedBaseline,
+    heldPartitions?.reviewing,
+  );
+  const answeredPartitions =
+    partitionsWanted && baselineEmpty
+      ? EMPTY_PARTITIONS
+      : authoredRows !== undefined && reviewingRows !== undefined
+        ? { authored: authoredRows, reviewing: reviewingRows }
+        : null;
   const nextPartitions = answeredPartitions ?? heldPartitions;
   const loadedEntries =
     settledList === null
@@ -804,14 +823,8 @@ export function PullRequestsPage() {
     overlayInput,
     typedParsed.filters.checks === undefined ? baselineQuery.data?.entries : undefined,
   );
-  const shownAuthored = usePendingListEntries(
-    overlayInput,
-    partitionsWanted ? authoredQuery.data?.entries : undefined,
-  );
-  const shownReviewing = usePendingListEntries(
-    overlayInput,
-    partitionsWanted ? reviewingQuery.data?.entries : undefined,
-  );
+  const shownAuthored = usePendingListEntries(overlayInput, authoredRows);
+  const shownReviewing = usePendingListEntries(overlayInput, reviewingRows);
   const shownHeldAuthored = usePendingListEntries(overlayInput, heldPartitions?.authored);
   const shownHeldReviewing = usePendingListEntries(overlayInput, heldPartitions?.reviewing);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -843,8 +856,8 @@ export function PullRequestsPage() {
             authored: shownHeldAuthored,
             reviewing: shownHeldReviewing,
           },
-    authored: partitionsWanted && authoredQuery.data !== null ? shownAuthored : undefined,
-    reviewing: partitionsWanted && reviewingQuery.data !== null ? shownReviewing : undefined,
+    authored: authoredRows === undefined ? undefined : shownAuthored,
+    reviewing: reviewingRows === undefined ? undefined : shownReviewing,
     partitionsWanted,
   });
 

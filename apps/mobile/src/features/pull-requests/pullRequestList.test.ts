@@ -112,6 +112,25 @@ describe("mobile PR list pagination", () => {
     expect(updated.nextCursors).toEqual({ repo: "second" });
     expect(pullRequestListHead(updated, updated.head)).toBe(updated);
   });
+  it("keeps a rate-limited project's rows through a pull-to-refresh", () => {
+    const other = entry(1, { projectId: "other" as PullRequestListEntry["projectId"] });
+    const shown = pullRequestListHead(null, page([entry(3), entry(2), other]));
+    const paused = {
+      ...page([entry(2, { title: "Fresh" })]),
+      errors: [
+        {
+          projectId: "project" as PullRequestListEntry["projectId"],
+          projectTitle: "Project",
+          message: "Reads of org/repo are paused due to a rate limit.",
+          reason: "rate-limited" as const,
+        },
+      ],
+    };
+    expect(pullRequestListHead(null, paused, shown.entries).entries).toEqual([
+      entry(2, { title: "Fresh" }),
+      entry(3),
+    ]);
+  });
 });
 
 describe("all-environment PR list", () => {

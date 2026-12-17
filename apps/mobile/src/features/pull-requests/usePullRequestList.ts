@@ -158,9 +158,10 @@ async function refreshHeads(
       );
       if (signal.aborted) return;
       if (response._tag === "Failure") throw squashAtomCommandFailure(response);
+      const pagesAtom = pullRequestListPagesFamily(pullRequestListPagesKey(target));
       registry.set(
-        pullRequestListPagesFamily(pullRequestListPagesKey(target)),
-        pullRequestListHead(null, response.value),
+        pagesAtom,
+        pullRequestListHead(null, response.value, registry.get(pagesAtom)?.entries),
       );
     }),
   );

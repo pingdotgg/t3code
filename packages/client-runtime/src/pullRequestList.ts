@@ -422,3 +422,28 @@ export function pullRequestListRowsAreEqual(
       ))
   );
 }
+
+type PausableProjectRow = { readonly projectId: string; readonly environmentId?: string };
+
+/**
+ * A rate-limited project answers with an error and no rows, not with "no pull requests", so the
+ * rows it last showed stay until it is read again. A copy the answer already has wins.
+ */
+export function pausedPullRequestListEntries<Entry extends PausableProjectRow & { url: string }>(
+  answer: {
+    readonly entries: ReadonlyArray<{ readonly url: string }>;
+    readonly errors: ReadonlyArray<
+      PausableProjectRow & { readonly reason?: PullRequestListResult["errors"][number]["reason"] }
+    >;
+  },
+  previous: ReadonlyArray<Entry>,
+): ReadonlyArray<Entry> {
+  const projectKey = (row: PausableProjectRow) =>
+    `${row.environmentId ?? ""}\u0000${row.projectId}`;
+  const paused = new Set(
+    answer.errors.filter((error) => error.reason === "rate-limited").map(projectKey),
+  );
+  if (paused.size === 0) return [];
+  const fresh = new Set(answer.entries.map((entry) => entry.url));
+  return previous.filter((entry) => paused.has(projectKey(entry)) && !fresh.has(entry.url));
+}
