@@ -196,6 +196,34 @@ it.effect.each([
     ),
 );
 
+it.effect("keeps a brace pattern with a wildcard alternative pending", () =>
+  Effect.gen(function* () {
+    const provider = yield* ForgejoPullRequestProvider.make;
+    const pattern = "ci/{required-*,gate}";
+    const { checks } = yield* provider.getChangeRequest(requiredChecksInput);
+    assert.deepStrictEqual(
+      checks.map((check) => [check.name, check.status, check.required, check.description]),
+      [
+        ["ci/required-build", "success", undefined, null],
+        ["ci/optional-lint", "success", undefined, null],
+        [pattern, "pending", undefined, "Required check pattern cannot be evaluated."],
+      ],
+    );
+  }).pipe(
+    Effect.provide(
+      requiredChecksLayer(
+        Effect.succeed({
+          name: "release/1.x",
+          protected: true,
+          enable_status_check: true,
+          status_check_contexts: ["ci/{required-*,gate}"],
+        }),
+        requiredChecksStatuses.map((status) => ({ ...status, status: "success" })),
+      ),
+    ),
+  ),
+);
+
 const forgejoMergeProvider = (repository: Effect.Effect<string, ForgejoCli.ForgejoCliError>) => {
   const writes: Array<ForgejoCli.ForgejoApiInput> = [];
   const provider = ForgejoPullRequestProvider.make.pipe(

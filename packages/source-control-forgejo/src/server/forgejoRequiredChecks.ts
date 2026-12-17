@@ -29,9 +29,10 @@ const literal = (expected: string): GlobNode => ({
 // not compile. `*` and `**` match any run of characters, `/` included, `?` one character, `[abc]`
 // or `[a-z]` one character of the class (`[!...]` negates it), `{a,b}` any alternative, and `\`
 // escapes the next character. `,` and `}` are literal outside braces.
-const parseGlob = (glob: string): ReadonlyArray<GlobNode> | null => {
+const parseGlob = (glob: string): ReadonlyArray<GlobNode> | "invalid" | "unsupported" => {
   const chars = Array.from(glob);
   let i = 0;
+  let supported = true;
   const charClass = (): GlobNode | null => {
     const negated = chars[i] === "!";
     if (negated) i++;
@@ -79,6 +80,8 @@ const parseGlob = (glob: string): ReadonlyArray<GlobNode> | null => {
         for (;;) {
           const option = sequence(true);
           if (option === null) return null;
+          // gobwas v0.2.3 mismatches these: `{Lint*,Build}` only matches names of Build's width.
+          if (option.length === 0 || option.includes(STAR)) supported = false;
           options.push(option);
           // gobwas closes braces still open at the end of the pattern.
           if (chars[i++] !== ",") break;
@@ -91,14 +94,15 @@ const parseGlob = (glob: string): ReadonlyArray<GlobNode> | null => {
     }
     return nodes;
   };
-  return sequence(false);
+  const nodes = sequence(false);
+  return nodes === null ? "invalid" : supported ? nodes : "unsupported";
 };
 
 // A state-set simulation rather than a regex, so a pattern full of `*` cannot backtrack and stall
 // the event loop.
-const compileGlob = (glob: string): ((name: string) => boolean) | null => {
+const compileGlob = (glob: string): ((name: string) => boolean) | "invalid" | "unsupported" => {
   const nodes = parseGlob(glob);
-  if (nodes === null) return null;
+  if (typeof nodes === "string") return nodes;
   const states: Array<GlobState> = [{ kind: "match" }];
   const add = (state: GlobState) => states.push(state) - 1;
   const compile = (sequence: ReadonlyArray<GlobNode>, next: number): number =>
@@ -143,10 +147,26 @@ export function markRequiredForgejoChecks(
   branch: typeof ForgejoBranchStatusChecks.Type,
 ): ReadonlyArray<PullRequestCheck> {
   const contexts = branch.enable_status_check ? (branch.status_check_contexts ?? []) : [];
-  const globs = [...new Set(contexts)].flatMap((pattern) => {
-    const matches = compileGlob(pattern);
-    return matches === null ? [] : [{ pattern, matches }];
-  });
+  const compiled = [...new Set(contexts)].map((pattern) => ({
+    pattern,
+    matches: compileGlob(pattern),
+  }));
+  const unsupported = compiled.filter(({ matches }) => matches === "unsupported");
+  if (unsupported.length > 0) {
+    // Keep all observed checks gating, but never pass a policy we cannot evaluate.
+    return [
+      ...checks,
+      ...unsupported.map(({ pattern }) => ({
+        name: pattern,
+        status: "pending" as const,
+        description: "Required check pattern cannot be evaluated.",
+        url: null,
+      })),
+    ];
+  }
+  const globs = compiled.flatMap(({ pattern, matches }) =>
+    typeof matches === "function" ? [{ pattern, matches }] : [],
+  );
   if (globs.length === 0) return checks;
   const marked = checks.map((check) =>
     globs.some(({ matches }) => matches(check.name)) ? { ...check, required: true } : check,
