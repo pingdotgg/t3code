@@ -75,8 +75,9 @@ export function canHideHostPressureUntilClear(targets: ReadonlyArray<HostPressur
 function tomorrowMorning(now: number): number {
   // oxlint-disable-next-line effecttsgo/global-date -- the device's local calendar, outside any Effect.
   const date = new Date(now);
-  date.setDate(date.getDate() + 1);
+  // Hour first: advancing a late time can land in a DST gap and roll into the day after.
   date.setHours(9, 0, 0, 0);
+  date.setDate(date.getDate() + 1);
   return date.getTime();
 }
 
