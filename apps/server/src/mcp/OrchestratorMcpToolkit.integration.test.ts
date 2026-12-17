@@ -5,6 +5,7 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   CommandId,
   EnvironmentId,
+  EventId,
   isProviderNativeSubagentThread,
   MessageId,
   type ModelSelection,
@@ -32,6 +33,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as Queue from "effect/Queue";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as Tracer from "effect/Tracer";
 import { McpSchema, McpServer } from "effect/ai";
 
@@ -149,6 +152,9 @@ describe("orchestrator MCP toolkit", () => {
     Effect.gen(function* () {
       const result = longFollowupResult;
       const cwd = yield* checkpointWorkspace("delegated-task-status");
+      const destinationId = ProjectId.make("project:local-destination");
+      const wakes =
+        yield* Queue.unbounded<ProviderContinuationRequests.ProviderContinuationRequest>();
       const rawTranscript = yield* readDelegatedTaskStatusTranscript(result);
       const transcript = yield* CodexOrchestratorReplayHarness.decodeTranscript(
         materializeReplayTranscriptWorkspace(rawTranscript, cwd),
@@ -178,12 +184,15 @@ describe("orchestrator MCP toolkit", () => {
           runtimePolicyOverride: { cwd },
         },
         CodexOrchestratorReplayHarness,
-        // The transcript ends before the parent's wake, so wakes are dropped.
+        // Record wakes without running beyond the recorded parent transcript.
         {
           databaseLayer: layerDatabase,
           continuationRequests: Layer.succeed(
             ProviderContinuationRequests.ProviderContinuationRequests,
-            { offer: () => Effect.void, take: Effect.never },
+            {
+              offer: (request) => Queue.offer(wakes, request).pipe(Effect.asVoid),
+              take: Effect.never,
+            },
           ),
         },
       );
@@ -238,6 +247,29 @@ describe("orchestrator MCP toolkit", () => {
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const server = yield* McpServer.McpServer;
+        const projects = yield* ProjectStore.ProjectStoreV2;
+        const at = "2026-11-03T00:00:00.000Z";
+        yield* projects.apply({
+          sequence: 1,
+          eventId: EventId.make("event:mcp-destination"),
+          aggregateKind: "project",
+          aggregateId: destinationId,
+          occurredAt: at,
+          commandId: null,
+          causationEventId: null,
+          correlationId: null,
+          metadata: {},
+          type: "project.created",
+          payload: {
+            projectId: destinationId,
+            title: "Destination",
+            workspaceRoot: cwd,
+            defaultModelSelection: null,
+            scripts: [],
+            createdAt: at,
+            updatedAt: at,
+          },
+        });
         const parentCreate = yield* orchestrator.dispatch({
           type: "thread.create",
           createdBy: "user",
@@ -308,6 +340,7 @@ describe("orchestrator MCP toolkit", () => {
         const delegatedCall = yield* invoke("delegate_task", {
           task: delegatedPrompt,
           target: {
+            projectId: destinationId,
             providerInstanceId: codexInstanceId,
             model: codexModel,
           },
@@ -339,6 +372,18 @@ describe("orchestrator MCP toolkit", () => {
               }),
             ),
           );
+        const wake = yield* Queue.take(wakes);
+        expect(wake.threadId).toBe(parentThreadId);
+        expect(wake.delivery).toBe("message_text");
+        const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+        const parentRun = parent.runs.find(
+          (run) => run.id === wake.delegatedCompletion?.parentRunId,
+        );
+        expect(parentRun?.delegatedCompletion?.delivery).toMatchObject({
+          messageId: wake.delegatedCompletion?.messageId,
+          generation: wake.delegatedCompletion?.generation,
+          taskIds: [delegatedStart.taskId],
+        });
         const delegatedStatusCall = yield* invoke("task_status", {
           taskId: delegatedStart.taskId,
         });
@@ -360,6 +405,9 @@ describe("orchestrator MCP toolkit", () => {
         const delegatedChild = yield* orchestrator.getThreadProjection(
           localChild(delegated.childThreadId),
         );
+        expect(delegatedChild.thread.projectId).toBe(destinationId);
+        expect(delegatedChild.thread.worktreePath).toBeNull();
+        expect(delegatedChild.thread.lineage.parentThreadId).toBe(parentThreadId);
         expect(delegatedChild.thread.lineage.relationshipToParent).toBe("subagent");
         expect(isProviderNativeSubagentThread(delegatedChild.thread)).toBe(false);
         const followupStartSequence = yield* orchestrator.getThreadEventSequence(
