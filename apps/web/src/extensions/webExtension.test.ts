@@ -6,14 +6,14 @@ import {
   matchExtensionRoute,
   parseExtensionPath,
   translateExtensionMessage,
-  WEB_EXTENSION,
+  webExtension,
 } from "./webExtension";
 
 const Page = () => null;
 
 describe("the web extension registry", () => {
   it("is empty in a build without an extension", () => {
-    expect(WEB_EXTENSION).toBeNull();
+    expect(webExtension()).toBeNull();
   });
 
   it("collects the example extension's mode, command and catalogs", () => {

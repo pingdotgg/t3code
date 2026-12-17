@@ -1,3 +1,4 @@
+import type { ExtensionTool } from "@t3tools/extension-api/server";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -1812,13 +1813,42 @@ export const layerMcpTransport = <RA, RE, RR>(registrations: Layer.Layer<RA, RE,
     registrations,
   }).pipe(Layer.provide(layerMcpAuthMiddleware));
 
-/** The build extension's tools, when it added any (docs/internals/18_extension-slot.md). */
-const layerExtensionToolkit = Layer.unwrap(
-  Effect.map(Effect.serviceOption(ServerExtensionHost.ServerExtensionHost), (host) => {
-    const tools = Option.match(host, { onNone: () => [], onSome: ({ tools }) => tools });
-    if (tools.length === 0) return Layer.empty;
-    const toolkit = extensionToolkit(tools);
-    return toolkitRegistration(toolkit, extensionHandlers(toolkit, tools));
+const extensionToolRegistration = (tools: ReadonlyArray<ExtensionTool>) => {
+  const toolkit = extensionToolkit(tools);
+  return toolkitRegistration(toolkit, extensionHandlers(toolkit, tools));
+};
+type ExtensionToolServices =
+  ReturnType<typeof extensionToolRegistration> extends Layer.Layer<infer _A, infer _E, infer R>
+    ? R
+    : never;
+
+/**
+ * The extension's tools, when it added any (docs/internals/18_extension-slot.md). A runtime add-on
+ * registers after startup, so its tools join the server when it installs; agent sessions that
+ * listed tools before then see them on their next session.
+ */
+const layerExtensionToolkit = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const host = yield* Effect.serviceOption(ServerExtensionHost.ServerExtensionHost);
+    if (Option.isNone(host)) return;
+    const services = yield* Effect.context<ExtensionToolServices>();
+    const scope = yield* Effect.scope;
+    const register = (tools: ReadonlyArray<ExtensionTool>) =>
+      tools.length === 0
+        ? Effect.void
+        : Layer.buildWithScope(extensionToolRegistration(tools), scope).pipe(
+            Effect.provideContext(services),
+            Effect.asVoid,
+          );
+    const running = yield* host.value.current;
+    if (Option.isSome(running.activeId)) return yield* register(running.tools);
+    yield* host.value.installedLater.pipe(
+      Effect.flatMap((later) => register(later.tools)),
+      Effect.catchCause((cause) =>
+        Effect.logError("the add-on's agent tools could not be registered", { cause }),
+      ),
+      Effect.forkIn(scope),
+    );
   }),
 );
 

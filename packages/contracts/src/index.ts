@@ -101,4 +101,5 @@ export * from "./clientRpcPermissions.ts";
 
 export * from "./readAloud.ts";
 export * from "./extension.ts";
+export * from "./addon.ts";
 export * from "./workUpdates.ts";

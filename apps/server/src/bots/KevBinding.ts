@@ -1,4 +1,5 @@
 import { schnorr } from "@noble/curves/secp256k1";
+import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex } from "@noble/hashes/utils";
 import * as NodeOS from "node:os";
 
@@ -75,6 +76,12 @@ export class KevBinding extends Context.Service<
     }) => Effect.Effect<Option.Option<Readonly<Record<string, string>>>>;
     /** Drops the binding TruSphere no longer accepts; the next sign-in binds again. */
     readonly forget: Effect.Effect<void>;
+    /**
+     * A fingerprint of the account this server is bound as, while the binding is usable (not
+     * expired): SHA-256 of the TruSphere, the relay key, and the Google account or relay-attested
+     * email that was bound. Changes when another person binds. None without a usable binding.
+     */
+    readonly account: Effect.Effect<Option.Option<string>>;
   }
 >()("t3/bots/KevBinding") {}
 
@@ -99,6 +106,11 @@ const StoredBinding = Schema.Struct({
   base: Schema.String,
   /** Absent on bindings stored before relay trust: those came from a Google sign-in. */
   source: Schema.optionalKey(Schema.Literals(["google", "relay"])),
+  /**
+   * Who was bound: the Google account (`sub`) of a Google sign-in, or `email:<address>` the relay
+   * attested. Absent on older bindings, whose account is then known by the bound key alone.
+   */
+  subject: Schema.optionalKey(Schema.String),
 });
 const decodeStored = Schema.decodeUnknownEffect(Schema.fromJsonString(StoredBinding));
 const encodeStored = Schema.encodeEffect(Schema.fromJsonString(StoredBinding));
@@ -158,6 +170,36 @@ export const truSphereKevEndpoint = (setting: string) => {
   return base === null ? null : `${base}${SYSTEM_ONE_PATH}`;
 };
 
+/** The `sub` claim of a Google ID token TruSphere accepted; undefined when it has none. */
+const googleSubject = (idToken: string): string | undefined => {
+  const payload = idToken.split(".")[1];
+  if (payload === undefined) return undefined;
+  try {
+    const claims: unknown = JSON.parse(
+      new TextDecoder().decode(
+        Uint8Array.from(atob(payload.replaceAll("-", "+").replaceAll("_", "/")), (c) =>
+          c.charCodeAt(0),
+        ),
+      ),
+    );
+    const sub = (claims as { readonly sub?: unknown } | null)?.sub;
+    return typeof sub === "string" && sub !== "" ? sub : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/** The verified email a relay attestation names (its `email` tag); undefined without one. */
+const attestedSubject = (attestation: unknown): string | undefined => {
+  const tags = (attestation as { readonly tags?: unknown } | null)?.tags;
+  if (!Array.isArray(tags)) return undefined;
+  const email = tags.find(
+    (tag): tag is [string, string] =>
+      Array.isArray(tag) && tag[0] === "email" && typeof tag[1] === "string" && tag[1] !== "",
+  );
+  return email === undefined ? undefined : `email:${email[1].toLowerCase()}`;
+};
+
 /** A bot's `X-Kev-Bot` label: TruSphere's own rate bucket per bot, `[A-Za-z0-9._:-]{1,64}`. */
 const kevBotLabel = (botId: string) =>
   botId.replaceAll(/[^A-Za-z0-9._:-]/gu, "-").slice(0, 64) || "default";
@@ -196,6 +238,7 @@ const make = Effect.gen(function* () {
     readonly body: Uint8Array;
     readonly renewing?: string;
     readonly source?: "relay";
+    readonly subject?: string | undefined;
   }) {
     const endpoint = `${input.base}${input.source === "relay" ? RELAY_BIND_PATH : BIND_PATH}`;
     const now = yield* Clock.currentTimeMillis;
@@ -233,6 +276,7 @@ const make = Effect.gen(function* () {
       readonly key: Uint8Array;
       readonly renewing?: string;
       readonly source?: "relay";
+      readonly subject?: string | undefined;
     },
   ) {
     const json = yield* response.json.pipe(Effect.orElseSucceed(() => null));
@@ -270,6 +314,7 @@ const make = Effect.gen(function* () {
         pubkey: bytesToHex(schnorr.getPublicKey(input.key)),
         base: input.base,
         source: input.source ?? "google",
+        ...(input.subject === undefined ? {} : { subject: input.subject }),
       },
     };
     return bound;
@@ -301,7 +346,14 @@ const make = Effect.gen(function* () {
         idToken,
         ...(labelled && device !== undefined ? { deviceLabel: device } : {}),
       }).pipe(
-        Effect.flatMap((body) => postBind({ base, key: key.value, body: encoder.encode(body) })),
+        Effect.flatMap((body) =>
+          postBind({
+            base,
+            key: key.value,
+            body: encoder.encode(body),
+            subject: googleSubject(idToken),
+          }),
+        ),
       );
     let result = yield* attempt(true);
     // A TruSphere that predates device labels refuses the unknown key; bind without it.
@@ -335,6 +387,7 @@ const make = Effect.gen(function* () {
         key: key.value,
         body: encoder.encode(body),
         source: "relay",
+        subject: attestedSubject(attestation.success),
       });
       if (result._tag === "failed") return result;
       yield* store(result.binding);
@@ -417,6 +470,7 @@ const make = Effect.gen(function* () {
           key: key.value,
           body: encoder.encode("{}"),
           renewing: binding.token,
+          subject: binding.subject,
         }).pipe(
           Effect.map((result) =>
             result._tag === "bound" ? Option.some(result.binding) : Option.none(),
@@ -452,6 +506,30 @@ const make = Effect.gen(function* () {
     Effect.withSpan("KevBinding.forget"),
   );
 
+  const account: KevBinding["Service"]["account"] = current.pipe(
+    Effect.map(({ binding }) =>
+      // An expired binding authorizes nothing, so it names no one until it is bound again.
+      binding === null || binding.state !== "bound"
+        ? Option.none<string>()
+        : Option.some(
+            bytesToHex(
+              sha256(
+                encoder.encode(
+                  [
+                    binding.base,
+                    binding.pubkey,
+                    binding.source ?? "google",
+                    binding.subject ?? "",
+                  ].join("\n"),
+                ),
+              ),
+            ),
+          ),
+    ),
+    Effect.orElseSucceed(() => Option.none<string>()),
+    Effect.withSpan("KevBinding.account"),
+  );
+
   return KevBinding.of({
     bind,
     bindRelay,
@@ -460,6 +538,7 @@ const make = Effect.gen(function* () {
     authorize,
     authorizeRequest,
     forget,
+    account,
   });
 });
 

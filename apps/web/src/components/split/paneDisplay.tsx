@@ -24,7 +24,7 @@ import { useTeamRelayChatEnvironmentId } from "../teamRelay/teamRelayAvailabilit
 import { channelTitle, displayName, parseConversationKey } from "../teamRelay/teamRelayChat.logic";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { IssueGlyph } from "../issue/issuePresentation";
-import { extensionPaneTitle, WEB_EXTENSION } from "../../extensions/webExtension";
+import { extensionPaneTitle, useWebExtension } from "../../extensions/webExtension";
 import type { PaneTarget } from "./paneTargets";
 
 export function PaneTargetIcon({
@@ -69,15 +69,14 @@ export function PaneTargetIcon({
         return <ChartNoAxesColumnIcon aria-hidden className={className} />;
       }
       return <WorkflowIcon aria-hidden className={className} />;
-    case "extension": {
-      const ExtensionIcon = WEB_EXTENSION?.mode?.icon ?? PuzzleIcon;
-      return <ExtensionIcon className={className} />;
-    }
+    case "extension":
+      return <ExtensionPaneIcon className={className} />;
   }
 }
 
 export function usePaneTargetTitle(target: PaneTarget): string {
   const gt = useGT();
+  const extension = useWebExtension();
   const threadRef =
     target.kind === "thread" ? scopeThreadRef(target.environmentId, target.threadId) : null;
   const threadShell = useQuietThreadShell(threadRef);
@@ -137,6 +136,11 @@ export function usePaneTargetTitle(target: PaneTarget): string {
       if (target.page === "usage") return gt`Usage`;
       return gt`Workflows`;
     case "extension":
-      return extensionPaneTitle(target.path);
+      return extensionPaneTitle(target.path, extension);
   }
+}
+
+function ExtensionPaneIcon({ className }: { readonly className: string }) {
+  const ExtensionIcon = useWebExtension()?.mode?.icon ?? PuzzleIcon;
+  return <ExtensionIcon className={className} />;
 }

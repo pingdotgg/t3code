@@ -1,10 +1,12 @@
 /**
- * The build's web extension, collected once at startup (docs/internals/18_extension-slot.md).
+ * The app's web extension, from the build or later from a runtime add-on. Read it through
+ * `webExtension()` or `useWebExtension()`, never a copy, so a late mode appears without a restart.
  * `@t3tools/extension/web` is the no-op default unless the build named an extension.
  */
-import { BUILD_EXTENSION } from "@t3tools/contracts";
+import { installedExtension, isBuildExtension } from "@t3tools/contracts";
 import { registerWebExtension } from "@t3tools/extension/web";
 import { extensionRoutePrefix } from "@t3tools/extension-api";
+import { useSyncExternalStore } from "react";
 import type {
   ExtensionCatalog,
   ExtensionCommand,
@@ -48,17 +50,43 @@ export function collectWebExtension(id: string, register: RegisterWebExtension):
   return { id, mode, commands, settingsSections, catalogs };
 }
 
-function loadWebExtension(): WebExtension | null {
-  if (BUILD_EXTENSION === null) return null;
+function loadBuildWebExtension(): WebExtension | null {
+  const contracts = isBuildExtension() ? installedExtension() : null;
+  if (contracts === null) return null;
   try {
-    return collectWebExtension(BUILD_EXTENSION.id, registerWebExtension);
+    return collectWebExtension(contracts.id, registerWebExtension);
   } catch (error) {
-    console.error(`The ${BUILD_EXTENSION.id} extension's web module failed to register.`, error);
+    console.error(`The ${contracts.id} extension's web module failed to register.`, error);
     return null;
   }
 }
 
-export const WEB_EXTENSION: WebExtension | null = loadWebExtension();
+let current: WebExtension | null = loadBuildWebExtension();
+const listeners = new Set<() => void>();
+
+/** The web extension now, or null. */
+export const webExtension = (): WebExtension | null => current;
+
+/** Calls `listener` when the web extension changes; returns the unsubscribe. */
+export function subscribeWebExtension(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+/** The web extension, re-rendering when a runtime add-on installs one. */
+export function useWebExtension(): WebExtension | null {
+  return useSyncExternalStore(subscribeWebExtension, webExtension, webExtension);
+}
+
+/** Sets the web extension once, from a runtime add-on; a second one is refused. */
+export function installWebExtension(extension: WebExtension): boolean {
+  if (current !== null) return current === extension;
+  current = extension;
+  for (const listener of listeners) listener();
+  return true;
+}
 
 /** The current locale's text for `key`, then English, then the key; `{name}` takes `values.name`. */
 export function translateExtensionMessage(
@@ -145,14 +173,17 @@ export function extensionHomePath(extension: WebExtension | null): string | null
   return extension?.mode === null || extension === null ? null : extensionRoutePrefix(extension.id);
 }
 
-/** The build extension's route for an app path, when the path is one of its routes. */
-export function extensionRouteForPath(pathname: string): ExtensionRouteMatch | null {
+/** The extension's route for an app path, when the path is one of its routes. */
+export function extensionRouteForPath(
+  pathname: string,
+  extension: WebExtension | null = current,
+): ExtensionRouteMatch | null {
   const parsed = parseExtensionPath(pathname);
-  if (parsed === null || WEB_EXTENSION?.mode == null || parsed.id !== WEB_EXTENSION.id) return null;
-  return matchExtensionRoute(WEB_EXTENSION.mode.routes, parsed.rest);
+  if (parsed === null || extension?.mode == null || parsed.id !== extension.id) return null;
+  return matchExtensionRoute(extension.mode.routes, parsed.rest);
 }
 
-/** Whether `pathname` is a route the build extension offers as a split pane. */
+/** Whether `pathname` is a route the extension offers as a split pane. */
 export function isExtensionPanePath(pathname: string): boolean {
   return extensionRouteForPath(pathname)?.route.pane === true;
 }
@@ -161,14 +192,13 @@ const documentLocale = () =>
   typeof document === "undefined" ? "en" : document.documentElement.lang || "en";
 
 /** A pane's label: the route's own title, else the mode's label. */
-export function extensionPaneTitle(pathname: string): string {
-  const match = extensionRouteForPath(pathname);
+export function extensionPaneTitle(
+  pathname: string,
+  extension: WebExtension | null = current,
+): string {
+  const match = extensionRouteForPath(pathname, extension);
   const title = match?.route.title?.(match.params);
   if (title !== undefined && title !== "") return title;
-  if (WEB_EXTENSION?.mode == null) return pathname;
-  return translateExtensionMessage(
-    WEB_EXTENSION.catalogs,
-    documentLocale(),
-    WEB_EXTENSION.mode.label,
-  );
+  if (extension?.mode == null) return pathname;
+  return translateExtensionMessage(extension.catalogs, documentLocale(), extension.mode.label);
 }

@@ -5,6 +5,7 @@ import { defineConfig, mergeConfig } from "vite-plus";
 
 import baseConfig from "../../vite.config.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
+import { addonPublicKeyFromEnv } from "../../scripts/lib/addon-public-key.ts";
 import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version.ts";
 import { teamRelayBuildDefines } from "../../scripts/lib/team-relay-build-defaults.ts";
 import { extensionSlotPlugin } from "../../scripts/lib/extension-slot.ts";
@@ -23,6 +24,7 @@ import {
 export { shouldBundleCliDependency };
 
 const repoEnv = loadRepoEnv();
+const addonPublicKey = addonPublicKeyFromEnv({ ...repoEnv, ...process.env });
 // The build-time extension, when TRUCODE_EXTENSION_DIR names one; tests resolve it the same way.
 const extensionSlot = extensionSlotPlugin({
   hostImporter: NodePath.join(import.meta.dirname, "src/bin.ts"),
@@ -160,6 +162,7 @@ export default mergeConfig(
       },
       define: {
         __T3CODE_BUILD_CHANNEL__: JSON.stringify(cliBuildChannel),
+        __TRUHUB_ADDON_PUBLIC_KEY__: JSON.stringify(addonPublicKey),
         __T3CODE_TELEMETRY_CHANNEL__: JSON.stringify(telemetryChannel),
         ...teamRelayBuildDefines(repoEnv),
         __T3CODE_BUILD_RELAY_URL__: JSON.stringify(repoEnv.T3CODE_RELAY_URL?.trim() ?? ""),

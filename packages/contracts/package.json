@@ -18,6 +18,10 @@
     "./relay": {
       "types": "./src/relay.ts",
       "import": "./src/relay.ts"
+    },
+    "./extensionHost": {
+      "types": "./src/extensionHost.ts",
+      "import": "./src/extensionHost.ts"
     }
   },
   "scripts": {

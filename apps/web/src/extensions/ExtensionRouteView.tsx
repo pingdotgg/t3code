@@ -2,9 +2,9 @@ import { useGT } from "gt-react";
 
 import { EmptyState } from "../components/ui/empty-state";
 import { ExtensionHostProvider, useExtensionAvailable } from "./ExtensionHostProvider";
-import { extensionRouteForPath } from "./webExtension";
+import { extensionRouteForPath, useWebExtension } from "./webExtension";
 
-/** One route of the build extension, as a page or in a split pane. */
+/** One route of the extension, as a page or in a split pane. */
 export function ExtensionRouteView({
   pathname,
   placement,
@@ -14,7 +14,7 @@ export function ExtensionRouteView({
 }) {
   const gt = useGT();
   const available = useExtensionAvailable();
-  const match = extensionRouteForPath(pathname);
+  const match = extensionRouteForPath(pathname, useWebExtension());
   if (!available || match === null) {
     return <EmptyState title={gt`This page isn't available here.`} />;
   }

@@ -5,6 +5,7 @@ import type { DesktopBridge } from "@t3tools/contracts";
 import { defaultInclude, defineConfig } from "vite-plus";
 import { Rolldown } from "vite-plus/pack";
 
+import { addonPublicKeyFromEnv } from "../../scripts/lib/addon-public-key.ts";
 import { isDesktopRuntimeExternalDependency } from "../../scripts/lib/desktop-external-packages.ts";
 import { resolveExtensionSlot } from "../../scripts/lib/extension-slot.ts";
 import { withInstallIdentityBranding } from "../../scripts/lib/install-identity-branding.ts";
@@ -36,6 +37,10 @@ const publicConfigDefine = {
   __T3CODE_BUILD_CONNECT_CONFIG__: JSON.stringify(connectConfig),
   // A build with an extension carries private code: it updates only from the Work channel.
   __TRUCODE_WORK_UPDATES__: JSON.stringify(resolveExtensionSlot() !== null),
+  // The renderer's CSP allows the add-on's verified blob module only in builds that can load one.
+  __TRUHUB_ADDON_PUBLIC_KEY__: JSON.stringify(
+    addonPublicKeyFromEnv({ ...repoEnv, ...process.env }),
+  ),
 };
 
 const PAGE_WORLD_MODULE = /[\\/]src[\\/]preview[\\/]PageWorld\.ts$/;

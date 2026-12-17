@@ -21,6 +21,7 @@ import * as KevBinding from "./bots/KevBinding.ts";
 import * as SignedHttpClient from "./signedHttp/SignedHttpClient.ts";
 import * as WorkUpdateToken from "./workUpdates/WorkUpdateToken.ts";
 import * as ServerExtensionHost from "./extensions/ServerExtensionHost.ts";
+import * as AddonLoader from "./extensions/addon/AddonLoader.ts";
 import * as TruSphereGateway from "./bots/TruSphereGateway.ts";
 import * as MilestoneHub from "./milestones/MilestoneHub.ts";
 import * as OrchestrationMilestones from "./milestones/OrchestrationMilestones.ts";
@@ -728,12 +729,18 @@ const layerTruSphereCredential = KevBinding.layerSignedHttpCredential.pipe(
 // The build's extension, signing its remote calls with the same binding.
 const layerServerExtensionHost = ServerExtensionHost.layerLive(layerTruSphereCredential);
 
-// Work builds' update feed tokens, fetched from TruSphere with the same binding.
+// Work feed tokens, fetched from TruSphere with the same binding.
+const layerWorkUpdateToken = WorkUpdateToken.layer.pipe(
+  Layer.provide(SignedHttpClient.layerLive.pipe(Layer.provide(layerTruSphereCredential))),
+);
 const layerWorkUpdateTokenRoute = WorkUpdateToken.routeLayer.pipe(
+  Layer.provide(layerWorkUpdateToken),
+);
+
+// The runtime add-on: downloaded with a Work feed token, verified, then installed in the host.
+const layerAddonRoute = AddonLoader.routeLayer.pipe(
   Layer.provide(
-    WorkUpdateToken.layer.pipe(
-      Layer.provide(SignedHttpClient.layerLive.pipe(Layer.provide(layerTruSphereCredential))),
-    ),
+    AddonLoader.layer.pipe(Layer.provide(Layer.merge(layerWorkUpdateToken, KevBinding.layerLive))),
   ),
 );
 
@@ -1083,6 +1090,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerOtlpTracesProxyRoute,
     ServerHttp.layerDesktopReadinessProofRoute,
     layerWorkUpdateTokenRoute,
+    layerAddonRoute,
     ServerHttp.layerAssetRoute,
     ServerHttp.layerAttachmentUploadRoute,
     GuestHttp.layer,

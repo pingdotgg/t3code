@@ -35,14 +35,15 @@ import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
-import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import type * as Rpc from "effect/rpc/Rpc";
+import * as Scope from "effect/Scope";
 import * as RpcClient from "effect/rpc/RpcClient";
 import * as RpcClientError from "effect/rpc/RpcClientError";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Socket from "effect/socket/Socket";
 
+import { withLateExtensionRpcs } from "./lateExtensionClient.ts";
 import { makeWsRpcProtocolClient, PING_TIMEOUT, type WsRpcProtocolClient } from "./protocol.ts";
 import { NETWORK_BLOCKING_HINT, UNRESPONSIVE_HOST_HINT } from "../errors/network.ts";
 import type {
@@ -554,7 +555,15 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       Effect.ignore,
       Effect.forkScoped,
     );
-    const protocolClient = yield* makeWsRpcProtocolClient.pipe(Effect.provide(protocolContext));
+    const sessionScope = yield* Effect.scope;
+    const protocolClient = withLateExtensionRpcs(
+      yield* makeWsRpcProtocolClient.pipe(Effect.provide(protocolContext)),
+      (group) =>
+        RpcClient.make(group).pipe(
+          Effect.provide(protocolContext),
+          Scope.provide(sessionScope),
+        ) as unknown as Effect.Effect<Readonly<Record<string, (payload: unknown) => unknown>>>,
+    );
     const initialConfigDeferred = yield* Deferred.make<ServerConfig>();
     const serverConfigExit = yield* Deferred.make<
       void,

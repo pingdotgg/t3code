@@ -253,3 +253,50 @@ it.effect("refuses paths that would leave the base URL", () =>
     }
   }),
 );
+
+/** A body that sends a little, then fails, as a connection dropped mid-answer does. */
+const brokenBody = () =>
+  new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('{"code":'));
+      controller.error(new Error("connection reset"));
+    },
+  });
+
+it.effect(
+  "reads the status before the body: a refusal whose body breaks is still that refusal",
+  () =>
+    Effect.gen(function* () {
+      const forbidden = yield* run(
+        newWorld(() => new Response(brokenBody(), { status: 403 })),
+        (client) => client.json({ method: "GET", path: "/api/me" }, Schema.Struct({})),
+      ).pipe(Effect.flip);
+      assert.strictEqual(forbidden.reason, "refused");
+      assert.strictEqual(forbidden.status, 403);
+
+      const unauthorized = yield* run(
+        newWorld(() => new Response(brokenBody(), { status: 401 })),
+        (client) => client.execute({ method: "GET", path: "/api/me" }),
+      ).pipe(Effect.flip);
+      assert.strictEqual(unauthorized.reason, "sign-in-required");
+      assert.strictEqual(unauthorized.status, 401);
+
+      // A success whose body breaks, or is larger than any answer may be, is an outage.
+      const broken = yield* run(
+        newWorld(() => new Response(brokenBody(), { status: 200 })),
+        (client) => client.execute({ method: "GET", path: "/api/me" }),
+      ).pipe(Effect.flip);
+      assert.strictEqual(broken.reason, "unreachable");
+      const huge = yield* run(
+        newWorld(
+          () =>
+            new Response(brokenBody(), {
+              status: 200,
+              headers: { "content-length": String(65 * 1024 * 1024) },
+            }),
+        ),
+        (client) => client.execute({ method: "GET", path: "/api/me" }),
+      ).pipe(Effect.flip);
+      assert.strictEqual(huge.reason, "unreachable");
+    }),
+);

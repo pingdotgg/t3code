@@ -119,3 +119,63 @@ describe("main app return location", () => {
     await vi.waitFor(() => expect(router.state.location.pathname).toBe(otherThreadPath));
   });
 });
+
+describe("a saved extension section", () => {
+  function availability() {
+    let available = false;
+    const listeners = new Set<() => void>();
+    return {
+      isExtensionAvailable: () => available,
+      subscribeExtension: (listener: () => void) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      arrive: () => {
+        available = true;
+        for (const listener of listeners) listener();
+      },
+    };
+  }
+
+  it("is kept while the add-on loads, then reopened", async () => {
+    localStorage.setItem("trucode:last-app-section:v1", "extension");
+    using _restore = {
+      [Symbol.dispose]: () => localStorage.removeItem("trucode:last-app-section:v1"),
+    };
+    await using screen = await render(<ReturnControls />, { router: "/" });
+    const router = screen.router!;
+    const extension = availability();
+    const opened: Array<string> = [];
+    using _tracking = {
+      [Symbol.dispose]: startMainAppLocationTracking(router, {
+        ...extension,
+        onInitialSection: (section) => opened.push(section),
+      }),
+    };
+    expect(localStorage.getItem("trucode:last-app-section:v1")).toBe("extension");
+
+    extension.arrive();
+    expect(opened).toEqual(["extension"]);
+  });
+
+  it("gives way when the person goes elsewhere before the add-on loads", async () => {
+    localStorage.setItem("trucode:last-app-section:v1", "extension");
+    using _restore = {
+      [Symbol.dispose]: () => localStorage.removeItem("trucode:last-app-section:v1"),
+    };
+    await using screen = await render(<ReturnControls />, { router: "/" });
+    const router = screen.router!;
+    const extension = availability();
+    const opened: Array<string> = [];
+    using _tracking = {
+      [Symbol.dispose]: startMainAppLocationTracking(router, {
+        ...extension,
+        onInitialSection: (section) => opened.push(section),
+      }),
+    };
+    await settled(router, router.navigate({ href: "/messaging/chat" }));
+    extension.arrive();
+    expect(opened).toEqual([]);
+    expect(localStorage.getItem("trucode:last-app-section:v1")).toBe("messaging");
+  });
+});

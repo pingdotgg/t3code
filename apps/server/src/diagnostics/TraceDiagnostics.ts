@@ -7,7 +7,7 @@ import type {
   ServerTraceDiagnosticsSpanOccurrence,
   ServerTraceDiagnosticsSpanSummary,
 } from "@t3tools/contracts";
-import { WsRpcGroup } from "@t3tools/contracts";
+import { WsRpcGroup, installedExtension } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -69,6 +69,15 @@ const STREAMING_RPC_METHODS: ReadonlySet<string> = new Set(
     .filter((rpc) => RpcSchema.isStreamSchema(rpc.successSchema))
     .map((rpc) => rpc._tag),
 );
+
+/** Built-in streams, and a runtime add-on's, which installs after `WsRpcGroup` was built. */
+export const isStreamingRpcMethod = (method: string): boolean => {
+  if (STREAMING_RPC_METHODS.has(method)) return true;
+  const rpc = installedExtension()?.rpcs.requests.get(method) as
+    | { readonly successSchema: Schema.Top }
+    | undefined;
+  return rpc !== undefined && RpcSchema.isStreamSchema(rpc.successSchema);
+};
 
 export function toRotatedTracePaths(
   traceFilePath: string,
@@ -275,7 +284,7 @@ export function makeTraceDiagnosticsAggregator(
     const spanItem = { name, durationMs, endedAt, traceId, spanId };
     // A subscription's span lasts until the client unsubscribes, so its duration is not latency.
     const isClosedSubscription =
-      isInterrupted && STREAMING_RPC_METHODS.has(toStringValue(attributes["rpc.method"]) ?? "");
+      isInterrupted && isStreamingRpcMethod(toStringValue(attributes["rpc.method"]) ?? "");
     if (!isClosedSubscription) {
       if (durationMs >= slowSpanThresholdMs) {
         slowSpanCount += 1;

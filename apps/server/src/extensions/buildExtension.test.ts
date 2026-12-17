@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
-  BUILD_EXTENSION,
+  installedExtension,
   clientRpcRequiredScopes,
   WsRpcGroup,
 } from "@t3tools/contracts";
@@ -13,14 +13,14 @@ const extensionTags = () => [...WsRpcGroup.requests.keys()].filter((tag) => tag.
 
 // CI builds without TRUCODE_EXTENSION_DIR; run this file again with it set to
 // packages/extension-api/fixtures/example to check the other half.
-describe.runIf(BUILD_EXTENSION === null)("a build without an extension", () => {
+describe.runIf(installedExtension() === null)("a build without an extension", () => {
   it("adds no RPCs and authorizes none", () => {
     expect(extensionTags()).toEqual([]);
     expect(() => requiredScopeForRpcMethod("ext.example.ping")).toThrow(/no declared/u);
   });
 });
 
-describe.runIf(BUILD_EXTENSION?.id === "example")("a build with the example extension", () => {
+describe.runIf(installedExtension()?.id === "example")("a build with the example extension", () => {
   it("merges its RPCs into the socket's group with their declared access", () => {
     expect(extensionTags().toSorted()).toEqual(["ext.example.ping", "ext.example.rename"]);
     expect(requiredScopeForRpcMethod("ext.example.ping")).toBe(AuthOrchestrationReadScope);

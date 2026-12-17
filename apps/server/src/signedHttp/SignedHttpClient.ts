@@ -6,12 +6,19 @@ import type {
   SignedHttpClient as SignedHttpClientShape,
 } from "@t3tools/extension-api/server";
 import { bytesToHex, randomBytes } from "@noble/hashes/utils";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import * as Stream from "effect/Stream";
+import {
+  FetchHttpClient,
+  HttpClient,
+  HttpClientRequest,
+  type HttpClientResponse,
+} from "effect/http";
 
 /**
  * The credential a signed request carries: auth headers for one exact request. Whoever holds the
@@ -127,6 +134,41 @@ const errorCode = (body: Uint8Array) =>
     ),
   );
 
+/** The most body a signed response may carry; past it the request is aborted. */
+const MAX_BODY_BYTES = 64 * 1024 * 1024;
+
+/** The response body, read up to `MAX_BODY_BYTES`. */
+const readCappedBody = Effect.fn("SignedHttpClient.readCappedBody")(function* (
+  response: HttpClientResponse.HttpClientResponse,
+) {
+  const declared = Number(response.headers["content-length"]);
+  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) {
+    return yield* Effect.fail("too-large" as const);
+  }
+  const chunks: Array<Uint8Array> = [];
+  let size = 0;
+  yield* response.stream.pipe(
+    Stream.runForEach((chunk) => {
+      size += chunk.byteLength;
+      if (size > MAX_BODY_BYTES) return Effect.fail("too-large" as const);
+      chunks.push(chunk);
+      return Effect.void;
+    }),
+    // A redirect or a 204 has no body at all.
+    Effect.catchIf(
+      (error) => error !== "too-large" && error.reason._tag === "EmptyBodyError",
+      () => Effect.void,
+    ),
+  );
+  const body = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    body.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return body;
+});
+
 const make = Effect.gen(function* () {
   const credential = yield* SignedHttpCredential;
   const http = yield* HttpClient.HttpClient;
@@ -156,19 +198,27 @@ const make = Effect.gen(function* () {
           ? (unchanged) => unchanged
           : HttpClientRequest.bodyUint8Array(encoded.body, encoded.contentType),
       );
-      const response = yield* http.execute(outgoing).pipe(
-        Effect.flatMap((answer) =>
-          Effect.map(answer.arrayBuffer, (buffer) => ({
-            status: answer.status,
-            headers: answer.headers,
-            body: new Uint8Array(buffer),
-          })),
-        ),
+      const timeoutMillis = request.timeoutMillis ?? DEFAULT_TIMEOUT_MILLIS;
+      const startedAt = yield* Clock.currentTimeMillis;
+      const unreachable = () => fail("unreachable", "The remote could not be reached.");
+      const answer = yield* http.execute(outgoing).pipe(
         // Redirects come back as answers: a presigned link is the caller's to hand on.
         Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
-        Effect.timeout(request.timeoutMillis ?? DEFAULT_TIMEOUT_MILLIS),
-        Effect.mapError(() => fail("unreachable", "The remote could not be reached.")),
+        Effect.timeout(timeoutMillis),
+        Effect.mapError(unreachable),
       );
+      // The status is settled by the headers: a refusal whose body never arrives is still one.
+      const elapsed = (yield* Clock.currentTimeMillis) - startedAt;
+      const body = yield* readCappedBody(answer).pipe(
+        Effect.timeout(Math.max(0, timeoutMillis - elapsed)),
+        Effect.result,
+      );
+      if (body._tag === "Failure" && answer.status < 400) return yield* unreachable();
+      const response = {
+        status: answer.status,
+        headers: answer.headers,
+        body: body._tag === "Success" ? body.success : new Uint8Array(),
+      };
       const code = response.status >= 400 ? errorCode(response.body) : undefined;
       const dead = code !== undefined && credential.isDeadCredentialCode(code);
       if (response.status === 401 || dead) {

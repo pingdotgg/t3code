@@ -96,6 +96,26 @@ function comparePrereleaseIdentifier(left: string, right: string): number {
   return left === right ? 0 : left < right ? -1 : 1;
 }
 
+/**
+ * Orders runtime add-on versions by semver, then by build metadata (`0.4.0+2` follows `0.4.0+1`),
+ * since add-ons for one app version usually differ only there.
+ */
+export function compareAddonVersions(left: string, right: string): number {
+  const bySemver = compareSemverVersions(left, right);
+  if (bySemver !== 0) return Math.sign(bySemver);
+  const leftBuild = left.split("+")[1]?.split(".") ?? [];
+  const rightBuild = right.split("+")[1]?.split(".") ?? [];
+  for (let index = 0; index < Math.max(leftBuild.length, rightBuild.length); index += 1) {
+    const l = leftBuild[index];
+    const r = rightBuild[index];
+    if (l === undefined) return -1;
+    if (r === undefined) return 1;
+    const order = comparePrereleaseIdentifier(l, r);
+    if (order !== 0) return Math.sign(order);
+  }
+  return 0;
+}
+
 export function compareSemverVersions(left: string, right: string): number {
   const parsedLeft = parseSemver(left);
   const parsedRight = parseSemver(right);

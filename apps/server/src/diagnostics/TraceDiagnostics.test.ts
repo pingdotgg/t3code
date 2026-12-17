@@ -1,9 +1,18 @@
 import { assert, describe, it } from "@effect/vitest";
+import { installedExtension } from "@t3tools/contracts";
+import {
+  installExtensionForTest,
+  resetInstalledExtensionForTest,
+} from "../../../../packages/contracts/src/testing/extension.ts";
+import { defineExtensionContracts, ExtensionError } from "@t3tools/extension-api";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Rpc from "effect/rpc/Rpc";
+import * as RpcGroup from "effect/rpc/RpcGroup";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as TraceDiagnostics from "./TraceDiagnostics.ts";
@@ -211,4 +220,28 @@ describe("TraceDiagnostics", () => {
       );
     }),
   );
+});
+
+describe.runIf(installedExtension() === null)("a runtime add-on's streaming RPCs", () => {
+  it("count as subscriptions once the add-on installs", () => {
+    const Watch = Rpc.make("ext.streamer.watch", {
+      success: Schema.String,
+      error: ExtensionError,
+      stream: true,
+    });
+    const Get = Rpc.make("ext.streamer.get", { success: Schema.String, error: ExtensionError });
+    const contracts = defineExtensionContracts({
+      id: "streamer",
+      rpcs: RpcGroup.make(Watch, Get),
+      access: { "ext.streamer.watch": "read", "ext.streamer.get": "read" },
+    });
+    assert.isFalse(TraceDiagnostics.isStreamingRpcMethod("ext.streamer.watch"));
+    installExtensionForTest(contracts as unknown as Parameters<typeof installExtensionForTest>[0]);
+    try {
+      assert.isTrue(TraceDiagnostics.isStreamingRpcMethod("ext.streamer.watch"));
+      assert.isFalse(TraceDiagnostics.isStreamingRpcMethod("ext.streamer.get"));
+    } finally {
+      resetInstalledExtensionForTest();
+    }
+  });
 });

@@ -18,6 +18,7 @@ import { loadRepoEnv } from "../../scripts/lib/public-config";
 import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version";
 import { teamRelayBuildDefines } from "../../scripts/lib/team-relay-build-defaults";
 import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses";
+import { addonPublicKeyFromEnv } from "../../scripts/lib/addon-public-key";
 import { extensionSlotPlugin } from "../../scripts/lib/extension-slot";
 import { desktopFrontendPlugin } from "./vite/desktopFrontend";
 import { installIdentityBrandingPlugin } from "./vite/installIdentityBranding";
@@ -458,6 +459,8 @@ export default defineConfig(({ command, mode }) => {
     },
     define: {
       ...teamRelayBuildDefines(repoEnv),
+      // The same add-on key as the server's: the renderer checks the add-on's signature itself.
+      __TRUHUB_ADDON_PUBLIC_KEY__: JSON.stringify(addonPublicKeyFromEnv(process.env)),
       "import.meta.env.VITE_WS_URL": JSON.stringify(configuredWsUrl ?? ""),
       // Override .env URLs with empty values in single-origin dev so clients use window.location.origin.
       "import.meta.env.VITE_HTTP_URL": JSON.stringify(configuredHttpUrl ?? ""),

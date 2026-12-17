@@ -258,6 +258,21 @@ describe("ElectronProtocol", () => {
       }).pipe(Effect.provide(frontendLayer())),
   );
 
+  it("allows blob scripts only in a build that can load the runtime add-on", () => {
+    const input = {
+      scheme: "t3code-dev",
+      custom: () => undefined,
+      targetOrigin: new URL("http://127.0.0.1:3773/"),
+      clerkFrontendApiHostname: undefined,
+    };
+    const scriptSrc = (loadsAddon: boolean) =>
+      ElectronProtocol.makeDesktopContentSecurityPolicy(input, loadsAddon)
+        .split("; ")
+        .find((directive) => directive.startsWith("script-src "));
+    assert.include(scriptSrc(true), " blob:");
+    assert.notInclude(scriptSrc(false), "blob:");
+  });
+
   it.effect("proxies the stable renderer origin to the current app server", () =>
     Effect.gen(function* () {
       let handler: ((request: Request) => Promise<Response>) | undefined;
@@ -292,6 +307,7 @@ describe("ElectronProtocol", () => {
           assert.equal(yield* Effect.promise(() => response.text()), "ok");
           assert.include(
             response.headers.get("content-security-policy") ?? "",
+            // A build without an add-on key never runs a blob module.
             "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://clerk.t3.codes https://challenges.cloudflare.com",
           );
           assert.include(

@@ -2,8 +2,9 @@
 
 A build can carry one extension: code that adds a sidebar mode, routes, RPCs, agent tools and
 settings without living in this repository. The build chooses it, not the user: there is no
-plugin loading at runtime, no marketplace and no sandbox. An extension runs with the server's and
-the web app's full privileges, so only build an extension you would merge.
+marketplace and no sandbox. An extension runs with the server's and the web app's full privileges,
+so only build an extension you would merge. The same extension can instead ship as a signed add-on
+that a public build installs after it starts; see [19_runtime-addon.md](19_runtime-addon.md).
 
 ## Boundaries
 
@@ -29,7 +30,7 @@ the web app's full privileges, so only build an extension you would merge.
 - **The RPC group's static type does not include extension RPCs.** `withExtensionRpcs` merges
   them at runtime only: the built-in group is near TypeScript's instantiation limit, and an
   extension's types are checked in its own build. Anything keyed by static tag (scopes, metric
-  labels, handler groups) must treat `ext.*` as its own case; see `EXTENSION_RPC_SCOPES`,
+  labels, handler groups) must treat `ext.*` as its own case; see `extensionRpcScope`,
   `RpcInstrumentation` and the extension group in `ws.ts`.
 - **The extension's `contracts` module is imported by `@t3tools/contracts`.** It may import
   `effect` and `@t3tools/extension-api` only; importing contracts back is a cycle.
@@ -39,7 +40,7 @@ the web app's full privileges, so only build an extension you would merge.
   (`bots/toolPolicy.ts`), and only the owner's threads see them.
 - **A failing extension never takes the server down.** A registration that fails, leaves an RPC
   without a handler or names a tool wrongly disables the extension and logs why; its RPCs then
-  fail. The server advertises the extension id in its capabilities from the build, and the web
+  fail. The server advertises the installed extension's id in its capabilities, and the web
   shows the mode only when the connected server reports the same id.
 - **Signing.** `SignedHttpClient` signs the exact URL it sends (sorted query) and, for bodies,
   the hash of the exact bytes it sends; it builds multipart bodies itself for that reason. A body-

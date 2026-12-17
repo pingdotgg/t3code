@@ -95,6 +95,7 @@ const harness = (world: World, truSphereUrl: string) =>
             needsRelayBind: Effect.succeed(false),
             status: Effect.succeed({ state: "bound", expiresAt: 0, lastFailure: null }),
             forget: Effect.void,
+            account: Effect.succeedNone,
             authorizeRequest: () => Effect.succeedNone,
             authorize: ({ bot }) =>
               Effect.succeed(

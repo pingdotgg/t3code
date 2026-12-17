@@ -1,58 +1,72 @@
 import { extensionContracts } from "@t3tools/extension/contracts";
-import {
-  extensionContractProblems,
-  extensionRpcPrefix,
-  type ExtensionAccess,
-} from "@t3tools/extension-api";
-import * as RpcGroup from "effect/rpc/RpcGroup";
+import { extensionRpcPrefix, type ExtensionContracts } from "@t3tools/extension-api";
+import type * as RpcGroup from "effect/rpc/RpcGroup";
 
 import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
-  type AuthEnvironmentScope,
-} from "./auth.ts";
+  extensionRpcScope,
+  installContracts,
+  registry,
+  type InstalledAddon,
+} from "./extensionRegistry.ts";
 
 /**
- * The build-time extension's contracts, or null when this build has none. Invalid contracts throw
- * here, at import, so a broken extension fails the build's first test rather than a user's session.
+ * The extension this process runs (docs/internals/19_runtime-addon.md): installed once, by the
+ * build-time slot or by the add-on host (`@t3tools/contracts/extensionHost`, the only writer).
+ * Readers consult it when they run, never a copy taken at import.
  */
-export const BUILD_EXTENSION = (() => {
-  if (extensionContracts === null) return null;
-  const problems = extensionContractProblems(extensionContracts);
-  if (problems.length > 0) {
-    throw new Error(`The build's extension is invalid: ${problems.join("; ")}.`);
-  }
-  return extensionContracts;
-})();
+export { extensionRpcScope, type InstalledAddon };
 
-/** The extension's RPCs; empty without one. Merged into `WsRpcGroup` at runtime only. */
-const ExtensionRpcGroup = BUILD_EXTENSION?.rpcs ?? RpcGroup.make();
+// The build-time slot. Invalid contracts throw here, at import, so a broken extension fails the
+// build's first test rather than a user's session.
+if (extensionContracts !== null) {
+  installContracts(extensionContracts, null);
+  registry.installedAtBuild = true;
+}
 
-const scopeFor = (access: ExtensionAccess): AuthEnvironmentScope =>
-  access === "write" ? AuthOrchestrationOperateScope : AuthOrchestrationReadScope;
+/** The installed extension's contracts, or null when this process runs none. */
+export const installedExtension = (): ExtensionContracts | null => registry.installed;
 
-/** The scope each extension RPC needs, by tag. */
-export const EXTENSION_RPC_SCOPES: Readonly<Record<string, AuthEnvironmentScope>> =
-  BUILD_EXTENSION === null
-    ? {}
-    : Object.fromEntries(
-        Object.entries(BUILD_EXTENSION.access as Record<string, ExtensionAccess>).map(
-          ([tag, access]) => [tag, scopeFor(access)],
-        ),
-      );
+/** Whether the installed extension came with the build rather than as a downloaded add-on. */
+export const isBuildExtension = (): boolean => registry.installedAtBuild;
 
-/** Whether `method` is one of this build's extension RPCs. */
-export const isExtensionRpcMethod = (method: string) =>
-  BUILD_EXTENSION !== null &&
-  method.startsWith(extensionRpcPrefix(BUILD_EXTENSION.id)) &&
-  Object.hasOwn(EXTENSION_RPC_SCOPES, method);
+/** The runtime add-on's manifest digest and app version, when the extension is one. */
+export const installedAddon = (): InstalledAddon | null => registry.addon;
 
 /**
- * Adds the extension's RPCs to a group without changing its static type: the built-in group is
- * already near TypeScript's instantiation limit, and an extension's types are checked in its own
- * build. Callers reach extension RPCs through the extension helpers, never by static tag.
+ * Whether the installed extension may be used now. A runtime add-on whose person lost access stays
+ * loaded (modules cannot be unloaded) but is unavailable: its entry points refuse and clients hide it.
+ */
+export const isExtensionAvailable = (): boolean =>
+  registry.installed !== null && registry.available;
+
+/** Whether `method` is one of the installed extension's RPCs. */
+export const isExtensionRpcMethod = (method: string) =>
+  registry.installed !== null &&
+  method.startsWith(extensionRpcPrefix(registry.installed.id)) &&
+  extensionRpcScope(method) !== undefined;
+
+/**
+ * Adds the installed extension's RPCs to a group without changing its static type: the built-in
+ * group is near TypeScript's instantiation limit. `WsRpcGroup` applies this when it is built, so a
+ * runtime add-on's RPCs arrive later through `lateExtensionRpcGroup`.
  */
 export const withExtensionRpcs = <G extends RpcGroup.Any>(group: G): G =>
-  BUILD_EXTENSION === null
+  registry.installed === null
     ? group
-    : ((group as unknown as RpcGroup.RpcGroup<never>).merge(ExtensionRpcGroup) as unknown as G);
+    : ((group as unknown as RpcGroup.RpcGroup<never>).merge(
+        registry.installed.rpcs as unknown as RpcGroup.RpcGroup<never>,
+      ) as unknown as G);
+
+/**
+ * The installed extension's RPCs when `group` was built without them (a runtime add-on, installed
+ * after the socket groups were made), else null. Sockets add these per connection.
+ */
+export const lateExtensionRpcGroup = (group: {
+  readonly requests: ReadonlyMap<string, unknown>;
+}): RpcGroup.RpcGroup<never> | null => {
+  const installed = registry.installed;
+  if (installed === null) return null;
+  const tags = [...installed.rpcs.requests.keys()];
+  if (tags.every((tag) => group.requests.has(tag))) return null;
+  return installed.rpcs as unknown as RpcGroup.RpcGroup<never>;
+};

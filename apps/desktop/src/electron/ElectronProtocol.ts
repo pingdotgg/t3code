@@ -71,7 +71,17 @@ export class ElectronProtocol extends Context.Service<
   }
 >()("@t3tools/desktop/electron/ElectronProtocol") {}
 
-function makeDesktopContentSecurityPolicy(input: DesktopProtocolRegistrationInput): string {
+// Set by apps/desktop/vite.config.ts from TRUHUB_ADDON_PUBLIC_KEY; absent when running from source.
+declare const __TRUHUB_ADDON_PUBLIC_KEY__: string | undefined;
+/** Whether this build can load the runtime add-on: the renderer checks it with this key. */
+const BUILD_LOADS_ADDON =
+  typeof __TRUHUB_ADDON_PUBLIC_KEY__ === "string" && __TRUHUB_ADDON_PUBLIC_KEY__.trim() !== "";
+
+/** Exported for tests. */
+export function makeDesktopContentSecurityPolicy(
+  input: DesktopProtocolRegistrationInput,
+  loadsAddon: boolean = BUILD_LOADS_ADDON,
+): string {
   const clerkOrigin = input.clerkFrontendApiHostname
     ? `https://${input.clerkFrontendApiHostname}`
     : undefined;
@@ -79,6 +89,9 @@ function makeDesktopContentSecurityPolicy(input: DesktopProtocolRegistrationInpu
     "'self'",
     "'unsafe-inline'",
     "'wasm-unsafe-eval'",
+    // The runtime add-on's web module: the renderer imports the bytes it verified itself, as a
+    // blob, so nothing is fetched between check and run (docs/internals/19_runtime-addon.md).
+    ...(loadsAddon ? ["blob:"] : []),
     ...(clerkOrigin ? [clerkOrigin] : []),
     "https://challenges.cloudflare.com",
   ];

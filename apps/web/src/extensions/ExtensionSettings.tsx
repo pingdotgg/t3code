@@ -5,7 +5,7 @@ import { cn } from "../lib/utils";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../components/ui/sidebar";
 import { ExtensionHostProvider } from "./ExtensionHostProvider";
 import { useExtensionModeLabel } from "./ExtensionSidebar";
-import { translateExtensionMessage, WEB_EXTENSION } from "./webExtension";
+import { translateExtensionMessage, useWebExtension } from "./webExtension";
 
 export const EXTENSION_SETTINGS_PATH = "/settings/extension";
 
@@ -20,8 +20,9 @@ export function ExtensionSettingsNavItem({
   readonly onSelect: () => void;
 }) {
   const label = useExtensionModeLabel();
-  if (label === null || (WEB_EXTENSION?.settingsSections.length ?? 0) === 0) return null;
-  const Icon = WEB_EXTENSION?.mode?.icon ?? PuzzleIcon;
+  const extension = useWebExtension();
+  if (label === null || (extension?.settingsSections.length ?? 0) === 0) return null;
+  const Icon = extension?.mode?.icon ?? PuzzleIcon;
   return (
     <SidebarMenu>
       <SidebarMenuItem>
@@ -43,13 +44,14 @@ export function ExtensionSettingsNavItem({
 export function ExtensionSettingsPage() {
   const locale = useLocale();
   const label = useExtensionModeLabel();
-  if (label === null || WEB_EXTENSION === null) return null;
-  const { catalogs } = WEB_EXTENSION;
+  const extension = useWebExtension();
+  if (label === null || extension === null) return null;
+  const { catalogs } = extension;
   return (
     <ExtensionHostProvider>
       <div className="flex flex-col gap-6 p-6">
         <h1 className="font-semibold text-lg">{label}</h1>
-        {WEB_EXTENSION.settingsSections.map((section) => {
+        {extension.settingsSections.map((section) => {
           const Section = section.component;
           return (
             <section key={section.id} className="flex flex-col gap-2">

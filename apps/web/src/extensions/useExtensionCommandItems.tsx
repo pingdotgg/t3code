@@ -6,19 +6,20 @@ import { ITEM_ICON_CLASS, type CommandPaletteActionItem } from "../components/Co
 import { openTargetBeside } from "../components/split/openInSplit";
 import { hrefToPaneTarget } from "../components/split/paneTargets";
 import { SIGN_IN_PATH, useExtensionAvailable } from "./ExtensionHostProvider";
-import { translateExtensionMessage, WEB_EXTENSION } from "./webExtension";
+import { translateExtensionMessage, useWebExtension } from "./webExtension";
 
 const NO_ITEMS: ReadonlyArray<CommandPaletteActionItem> = [];
 
-/** The build extension's commands as palette rows, while its server runs it. */
+/** The extension's commands as palette rows, while its server runs it. */
 export function useExtensionCommandItems(): ReadonlyArray<CommandPaletteActionItem> {
   const router = useRouter();
   const locale = useLocale();
   const available = useExtensionAvailable();
-  if (!available || WEB_EXTENSION === null || WEB_EXTENSION.commands.length === 0) {
+  const extension = useWebExtension();
+  if (!available || extension === null || extension.commands.length === 0) {
     return NO_ITEMS;
   }
-  const { catalogs, id } = WEB_EXTENSION;
+  const { catalogs, id } = extension;
   const navigate = (path: string) => router.history.push(path);
   const navigation = {
     navigate,
@@ -28,7 +29,7 @@ export function useExtensionCommandItems(): ReadonlyArray<CommandPaletteActionIt
     },
     openSignIn: () => navigate(SIGN_IN_PATH),
   };
-  return WEB_EXTENSION.commands.map((command) => {
+  return extension.commands.map((command) => {
     const title = translateExtensionMessage(catalogs, locale, command.label);
     const Icon = command.icon ?? PuzzleIcon;
     return {
