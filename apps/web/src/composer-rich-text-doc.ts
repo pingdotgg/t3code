@@ -950,7 +950,7 @@ export function buildTiptapContent(
   },
 ): Record<string, unknown>[] {
   const chips = { skill: skillLabelFor, model: options?.isKnownModel ?? NO_MODELS };
-  if (options?.literalText) {
+  if (options?.literalText && !options.styling) {
     return value.split("\n").map((line) => ({
       type: "paragraph",
       ...(line ? { content: [{ type: "text", text: line }] } : {}),
@@ -989,6 +989,7 @@ export function buildTiptapContent(
         atomSources.push(chunk.source);
         return sentinel;
       }
+      if (options?.literalText) return chunk.text;
       return splitPromptIntoComposerSegments(chunk.text)
         .map((segment) => {
           if (segment.type === "text") return segment.text;

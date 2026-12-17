@@ -64,7 +64,6 @@ function Composer({
   onChange,
   onCommandKeyDown = () => false,
   importContextFragment,
-  literalText = false,
   disabled = false,
   editorRef = createRef<ComposerPromptEditorHandle>(),
   placeholder = "",
@@ -76,7 +75,6 @@ function Composer({
   onChange?: ComposerPromptEditorProps["onChange"] | undefined;
   onCommandKeyDown?: ComposerPromptEditorProps["onCommandKeyDown"] | undefined;
   importContextFragment?: ComposerPromptEditorProps["importContextFragment"];
-  literalText?: boolean;
   disabled?: boolean;
   editorRef?: ComposerPromptEditorProps["editorRef"];
   placeholder?: string;
@@ -101,7 +99,6 @@ function Composer({
       onPaste={() => {}}
       onCommandKeyDown={onCommandKeyDown}
       importContextFragment={importContextFragment}
-      literalText={literalText}
     />
   );
 }

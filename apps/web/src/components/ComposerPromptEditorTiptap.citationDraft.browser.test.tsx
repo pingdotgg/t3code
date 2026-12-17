@@ -34,12 +34,14 @@ function Composer({
   disabled = false,
   send = "clears",
   initialPrompt = promptBefore,
+  richTextEnabled = false,
 }: {
   question: boolean;
   editorRef: React.RefObject<ComposerPromptEditorHandle | null>;
   disabled?: boolean;
   send?: "clears" | "blocked" | "refusedLater";
   initialPrompt?: string;
+  richTextEnabled?: boolean;
 }) {
   const [prompt, setPrompt] = useState(initialPrompt);
   const [cursor, setCursor] = useState(0);
@@ -77,6 +79,7 @@ function Composer({
       <output data-prompt={prompt} data-answer={answer} />
       <ComposerPromptEditor
         editorRef={editorRef}
+        richTextEnabled={richTextEnabled}
         value={question ? answer : prompt}
         cursor={question ? 0 : cursor}
         contextRecords={new Map()}
@@ -183,10 +186,10 @@ it("keeps the citation comment open and draft intact when undoing past the comme
     .toHaveAttribute("data-prompt", expectedCitedPrompt);
 
   await userEvent.keyboard("ab");
-  await expect.element(comment).toHaveValue("ab");
+  expect(comment.element().textContent).toBe("ab");
 
   await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
-  await expect.element(comment).toHaveValue("");
+  expect(comment.element().textContent).toBe("");
   await expect.element(comment).toHaveFocus();
 
   // Undoing past the comment field's own history must not undo the unfocused composer.
@@ -200,5 +203,45 @@ it("keeps the citation comment open and draft intact when undoing past the comme
 
   // Redo in the comment field still restores the undone comment text.
   await userEvent.keyboard("{ControlOrMeta>}{Shift>}z{/Shift}{/ControlOrMeta}");
-  await expect.element(comment).toHaveValue("ab");
+  expect(comment.element().textContent).toBe("ab");
 });
+
+it.each([true, false])(
+  "follows the rich text setting in Cite without changing the saved Markdown (rich=%s)",
+  async (richTextEnabled) => {
+    const editorRef = createRef<ComposerPromptEditorHandle>();
+    await using screen = await render(
+      <Composer
+        question={false}
+        editorRef={editorRef}
+        initialPrompt="Draft"
+        richTextEnabled={richTextEnabled}
+      />,
+    );
+    const source = "I would **eventually** add more.";
+    const comment = page.getByLabelText("Comment on selected text");
+    const checkComment = async () => {
+      await expect.element(comment).toHaveFocus();
+      if (richTextEnabled) {
+        await expect.element(comment.getByRole("strong")).toHaveTextContent("eventually");
+        await expect.element(comment).toHaveTextContent("I would eventually add more.");
+      } else {
+        await expect.element(comment).toHaveTextContent(source);
+      }
+    };
+    await userEvent.click(screen.getByRole("button", { name: "Cite" }));
+    await expect.element(comment).toHaveFocus();
+    await userEvent.keyboard(source);
+    await checkComment();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(comment).not.toBeInTheDocument();
+    await expect
+      .element(screen.getByRole("status"))
+      .toHaveAttribute(
+        "data-prompt",
+        `Draft ${serializeAssistantCitation(withAssistantCitationComment(citation, source))} `,
+      );
+    await userEvent.click(screen.getByRole("button", { name: "Edit citation comment" }));
+    await checkComment();
+  },
+);

@@ -1,3 +1,4 @@
+import { userEvent } from "vite-plus/test/browser";
 import { type AssistantCitation, EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
 import {
   serializeAssistantCitation,
@@ -139,7 +140,14 @@ function mount(
     return (
       <AssistantCitationChip
         citation={chipCitation}
-        commentEditor={{ open, sourceAnchor, onOpenChange: setOpen, onSave }}
+        commentEditor={{
+          Editor: ComposerPromptEditorTiptap,
+          richTextEnabled: false,
+          open,
+          sourceAnchor,
+          onOpenChange: setOpen,
+          onSave,
+        }}
       />
     );
   }
@@ -151,18 +159,11 @@ function mount(
   );
 }
 
-const textarea = () =>
-  document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Comment on selected text"]');
+const commentField = () =>
+  document.querySelector<HTMLElement>('[role="textbox"][aria-label="Comment on selected text"]');
 
 async function typeComment(value: string) {
-  const input = textarea()!;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(
-      input,
-      value,
-    );
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
+  await userEvent.keyboard(value);
 }
 
 async function removeSource() {
@@ -187,9 +188,9 @@ describe("citation comment source disappearance", () => {
     await removeSource();
 
     expect(onSave).not.toHaveBeenCalled();
-    expect(textarea()?.value).toBe("if it's a good bug rep");
+    expect(commentField()?.textContent).toBe("if it's a good bug rep");
 
-    await typeComment("if it's a good bug report");
+    await typeComment("ort");
     await clickButton("Save");
     expect(onSave).toHaveBeenCalledExactlyOnceWith("if it's a good bug report");
   });
@@ -204,7 +205,7 @@ describe("citation comment Enter shortcuts", () => {
 
     const press = (init: KeyboardEventInit) =>
       act(async () => {
-        textarea()!.dispatchEvent(
+        commentField()!.dispatchEvent(
           new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...init }),
         );
       });
@@ -230,24 +231,26 @@ describe("citation comment discard confirmation", () => {
     const onSave = vi.fn(() => true);
     await using _screen = await mount(source.sourceAnchor, onSave);
     await typeComment("Check the second source");
-    textarea()!.focus();
-    textarea()!.setSelectionRange(2, 8);
+    await userEvent.keyboard(
+      "{Home}{ArrowRight}{ArrowRight}{Shift>}{ArrowRight}{ArrowRight}{ArrowRight}{ArrowRight}{ArrowRight}{ArrowRight}{/Shift}",
+    );
+    expect(window.getSelection()?.toString()).toBe("eck th");
 
-    await pressEscape(textarea()!);
-    expect(textarea()?.value).toBe("Check the second source");
+    await pressEscape(commentField()!);
+    expect(commentField()?.textContent).toBe("Check the second source");
     expect(document.activeElement?.textContent).toBe("Keep editing");
 
     await pressEscape(document.activeElement!);
-    expect(document.activeElement).toBe(textarea());
-    expect([textarea()!.selectionStart, textarea()!.selectionEnd]).toEqual([2, 8]);
+    expect(document.activeElement).toBe(commentField());
+    expect(window.getSelection()?.toString()).toBe("eck th");
 
     await clickButton("Cancel");
     await clickButton("Keep editing");
-    expect(document.activeElement).toBe(textarea());
+    expect(document.activeElement).toBe(commentField());
 
     await clickButton("Cancel");
     await clickButton("Discard");
-    expect(textarea()).toBeNull();
+    expect(commentField()).toBeNull();
     expect(onSave).not.toHaveBeenCalled();
   });
 });
@@ -389,7 +392,7 @@ describe("citation comment voice persistence across thread switches", () => {
         editorRef={editorRef}
       />,
     );
-    expect(textarea()).toBeNull();
+    expect(commentField()).toBeNull();
     await vi.waitFor(() => expect(document.body.textContent).toContain("Thread A"));
 
     await finishTranscript("dictated comment");
@@ -443,7 +446,7 @@ describe("citation comment voice persistence across thread switches", () => {
         editorRef={editorRef}
       />,
     );
-    expect(textarea()).toBeNull();
+    expect(commentField()).toBeNull();
     await finishFirst("saved in background");
     await vi.waitFor(() => expect(storedPrompts["thread-keepalive"]).toBe(expectedSaved));
 
@@ -461,15 +464,15 @@ describe("citation comment voice persistence across thread switches", () => {
       'button[data-citation-comment-trigger="true"]',
     )!;
     await act(async () => editTrigger.click());
-    expect(textarea()?.value).toBe("Prefix saved in background");
+    expect(commentField()?.textContent).toBe("Prefix saved in background");
     await startDictation();
     await stopDictation();
     await clickButton("Cancel");
-    expect(textarea()).toBeNull();
+    expect(commentField()).toBeNull();
     await finishCancelled("must not be written");
     expect(storedPrompts["thread-keepalive"]).toBe(expectedSaved);
 
-    // Pressing Escape on the popover after focus leaves the textarea also cancels dictation.
+    // Pressing Escape on the popover after focus leaves the field also cancels dictation.
     const finishEscaped = deferTranscript();
     await act(async () => editTrigger.click());
     await startDictation();
@@ -485,7 +488,7 @@ describe("citation comment voice persistence across thread switches", () => {
         new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
       );
     });
-    expect(textarea()).toBeNull();
+    expect(commentField()).toBeNull();
     await finishEscaped("must not be written after escape");
     expect(storedPrompts["thread-keepalive"]).toBe(expectedSaved);
   });

@@ -26,6 +26,7 @@ import {
 } from "../../lib/assistantCitationNavigation";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { cn } from "~/lib/utils";
+import type { ComposerPromptEditorTiptap } from "../ComposerPromptEditorTiptap";
 import { ContextChip, ContextChipAction, ContextChipLabel } from "../ContextChip";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import {
@@ -197,6 +198,8 @@ export function AssistantCitationChip({
 }: {
   citation: AssistantCitation;
   commentEditor?: {
+    Editor: typeof ComposerPromptEditorTiptap;
+    richTextEnabled: boolean;
     open: boolean;
     sourceAnchor?: AssistantCitationSourceAnchor | undefined;
     speechTarget?: AssistantCitationSpeechTarget | undefined;
@@ -211,7 +214,6 @@ export function AssistantCitationChip({
   const gt = useGT();
   const view = useOwnerWindow();
   const sourceLinkProps = useCitationSourceLinkProps(citation);
-  const commentInputRef = useRef<HTMLTextAreaElement>(null);
   const commentPopupRef = useRef<HTMLDivElement>(null);
   const draftCommentRef = useRef<string | null>(null);
   const editorRef = useRef<AssistantCitationCommentEditorHandle>(null);
@@ -342,13 +344,7 @@ export function AssistantCitationChip({
               align="end"
               anchor={popupAnchor}
               initialFocus={() => {
-                const input = commentInputRef.current;
-                if (input) {
-                  input.focus({ preventScroll: true });
-                  input.setSelectionRange(input.value.length, input.value.length);
-                  // Moving the caret doesn't scroll a long comment to it.
-                  input.scrollTop = input.scrollHeight;
-                }
+                editorRef.current?.focusAtEnd();
                 return false;
               }}
               finalFocus={
@@ -374,7 +370,8 @@ export function AssistantCitationChip({
               <AssistantCitationCommentEditor
                 key={serializeAssistantCitation(citation)}
                 citation={citation}
-                inputRef={commentInputRef}
+                Editor={commentEditor.Editor}
+                richTextEnabled={commentEditor.richTextEnabled}
                 editorRef={editorRef}
                 speechTarget={commentEditor.speechTarget}
                 onVoiceSetupOpenChange={setVoiceSetupOpen}
