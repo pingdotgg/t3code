@@ -32,7 +32,7 @@ export function appendPendingKeys(current: Keys, incoming: readonly Omit<PastedK
 export function movePendingKeys(source: string, target: string) {
   const state = useKeys.getState();
   const entry = state.get(source);
-  if (!entry || source === target) return;
+  if (!entry || source === target) return false;
   const next = new Map(state);
   next.delete(source);
   next.set(target, {
@@ -40,6 +40,7 @@ export function movePendingKeys(source: string, target: string) {
     keys: appendPendingKeys(state.get(target)?.keys ?? empty, entry.keys),
   });
   useKeys.setState(next, true);
+  return true;
 }
 
 export function usePendingKeys(draft: string, owner: string) {
