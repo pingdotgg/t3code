@@ -273,7 +273,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
             <Button
               type="button"
               size="icon"
-              variant="media-close"
+              variant="media-action"
               onClick={cancelEdit}
               aria-label={gt("Cancel drawing")}
             >
@@ -319,26 +319,22 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                       onClick={() =>
                         setAccessibilityDetailsSrc(showingAccessibilityDetails ? null : item.src)
                       }
-                      size="icon-micro"
-                      variant="overlay"
+                      size="icon"
+                      variant="media-action"
                     />
                   }
                   label={contentsLabel}
                 >
                   {showingAccessibilityDetails ? (
-                    <ImageIcon className="size-3" aria-hidden="true" />
+                    <ImageIcon aria-hidden="true" />
                   ) : (
-                    <TextIcon className="size-3" aria-hidden="true" />
+                    <TextIcon aria-hidden="true" />
                   )}
                 </SharedTooltipTrigger>
               ) : item.source ? (
-                <SnapShotContentsButton source={item.source} side="top" />
+                <SnapShotContentsButton source={item.source} expanded />
               ) : null}
-              {item.onCopySnapshot && (
-                <div className="-my-1.5">
-                  <SnapShotCopyButton onCopy={item.onCopySnapshot} />
-                </div>
-              )}
+              {item.onCopySnapshot && <SnapShotCopyButton onCopy={item.onCopySnapshot} expanded />}
               {item.edit && !isVideo ? (
                 <SharedTooltipTrigger
                   render={
@@ -348,7 +344,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                       disabled={showingAccessibilityDetails || imageUnavailable}
                       onClick={() => setEditing(true)}
                       size="icon"
-                      variant="media-close"
+                      variant="media-action"
                     />
                   }
                   label={gt("Draw on image")}
@@ -360,7 +356,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                 type="button"
                 ref={closeButtonRef}
                 size="icon"
-                variant="media-close"
+                variant="media-action"
                 onClick={close}
                 aria-label={isVideo ? gt("Close video preview") : gt("Close image preview")}
               >
