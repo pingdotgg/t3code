@@ -53,11 +53,9 @@ import {
   homeProjectIconFallbacksByKey,
   resolveHomeProjectFilterScope,
   resolveProjectFolderNewThreadProject,
-  sortHomeProjectScopes,
   toProjectFolderGroups,
   type HomeProjectScope,
 } from "@t3tools/client-runtime/state/home-project-scopes";
-import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import { createThreadRowProviderInstanceResolver } from "@t3tools/client-runtime/state/thread-provider-instance";
 import {
   MOBILE_DEFAULT_STORED_LAYOUT,
@@ -677,18 +675,7 @@ function ChatsContent() {
       ),
     [projects, environmentFilter, projectGroupingMode, m],
   );
-  const projectOptions = useMemo(
-    () =>
-      pickableProjectGroups(
-        sortHomeProjectScopes({
-          scopes: projectScopes,
-          threads,
-          pendingTasks: [],
-          projectSortOrder: "updated_at",
-        }),
-      ),
-    [projectScopes, threads],
-  );
+  const hasProjectFilterOptions = projectScopes.some((scope) => !scope.archived);
   const projectScope = resolveHomeProjectFilterScope(projectScopes, projects, {
     selectedProjectKey: savedFilters.projectKey,
     projectGroupingMode,
@@ -702,46 +689,102 @@ function ChatsContent() {
       }),
     [],
   );
+  const openProjectFilter = useCallback(
+    () => stackNavigation.push("ThreadProjectFilter", undefined),
+    [stackNavigation],
+  );
   const machineByEnvironmentId = listEnvironments.machineByEnvironmentId;
-  const { chipGroups, chipsKey } = useMemo(() => {
-    const chipGroups = [
-      filterGroup(
-        m(msg({ context: "filter menu heading" })`Environment`),
-        [
-          { value: "all" as const, label: m(msg("All environments")) },
-          ...filterEnvironments.map((environment) => ({
-            value: environment.environmentId,
-            label: environment.environmentLabel,
-            systemImage:
-              ENVIRONMENT_MACHINE_SYMBOLS[
-                machineByEnvironmentId.get(environment.environmentId) ?? "server"
-              ],
-          })),
-        ],
-        environmentFilter,
-        (value) => saveFilters({ environmentId: value === "all" ? null : value }),
-      ),
-      filterGroup(
-        m(msg({ context: "filter menu heading" })`Project`),
-        [
-          { value: "all", label: m(msg("All projects")) },
-          ...projectOptions.map((scope) => ({ value: scope.key, label: scope.title })),
-        ],
-        projectFilter,
-        (value) => saveFilters({ projectKey: value === "all" ? null : value }),
-      ),
-    ];
-    return { chipGroups, chipsKey: JSON.stringify(chipGroups.map((group) => group.items)) };
+  const { listChips, androidFilterGroups, chipsKey } = useMemo(() => {
+    const environmentGroup = filterGroup(
+      m(msg({ context: "filter menu heading" })`Environment`),
+      [
+        { value: "all" as const, label: m(msg("All environments")) },
+        ...filterEnvironments.map((environment) => ({
+          value: environment.environmentId,
+          label: environment.environmentLabel,
+          systemImage:
+            ENVIRONMENT_MACHINE_SYMBOLS[
+              machineByEnvironmentId.get(environment.environmentId) ?? "server"
+            ],
+        })),
+      ],
+      environmentFilter,
+      (value) => saveFilters({ environmentId: value === "all" ? null : value }),
+    );
+    const projectGroupTitle = m(msg({ context: "filter menu heading" })`Project`);
+    const projectChip: ChipButton | null = hasProjectFilterOptions
+      ? {
+          id: "project",
+          label: projectScope?.title ?? m(msg("All projects")),
+          active: projectScope !== null,
+          onPress: openProjectFilter,
+        }
+      : null;
+    const androidProjectGroup: FilterGroup | null = hasProjectFilterOptions
+      ? {
+          items: [
+            {
+              id: "project:all",
+              title: m(msg("All projects")),
+              group: projectGroupTitle,
+              on: projectScope === null,
+            },
+            ...(projectScope !== null
+              ? [
+                  {
+                    id: "project:selected",
+                    title: projectScope.title,
+                    systemImage: "folder",
+                    group: projectGroupTitle,
+                    on: true,
+                  },
+                ]
+              : []),
+            {
+              id: "project:search",
+              title: m(msg("Search projects…")),
+              systemImage: "magnifyingglass",
+              group: projectGroupTitle,
+              on: false,
+            },
+          ],
+          select: (chosen) => {
+            if (chosen === "project:all") {
+              saveFilters({ projectKey: null });
+              return true;
+            }
+            if (chosen === "project:selected" || chosen === "project:search") {
+              openProjectFilter();
+              return true;
+            }
+            return false;
+          },
+        }
+      : null;
+    const listChips: ReadonlyArray<FilterGroup | ChipButton> = projectChip
+      ? [environmentGroup, projectChip]
+      : [environmentGroup];
+    const androidFilterGroups: ReadonlyArray<FilterGroup> = androidProjectGroup
+      ? [environmentGroup, androidProjectGroup]
+      : [environmentGroup];
+    return {
+      listChips,
+      androidFilterGroups,
+      chipsKey: JSON.stringify([
+        environmentGroup.items,
+        projectChip === null ? null : [projectChip.label, projectChip.active],
+      ]),
+    };
   }, [
     environmentFilter,
     filterEnvironments,
+    hasProjectFilterOptions,
     m,
     machineByEnvironmentId,
-    projectFilter,
-    projectOptions,
+    openProjectFilter,
+    projectScope,
     saveFilters,
   ]);
-  const listChips: ReadonlyArray<FilterGroup | ChipButton> = chipGroups;
 
   const searchEnvironmentIds =
     environmentFilter === "all"
@@ -1583,7 +1626,8 @@ function ChatsContent() {
     changeQuery(text);
   };
   // Android keeps Environment and Project in this menu; iOS shows them as chips above the list.
-  const headerFilterGroups = Platform.OS === "android" && environmentCount > 0 ? chipGroups : [];
+  const headerFilterGroups =
+    Platform.OS === "android" && environmentCount > 0 ? androidFilterGroups : [];
   const searchHistory = preferences.threadSearchHistory;
   const showSearchRecents = searchOpen && query === "" && searchHistory.length > 0;
   const openEnvironments = () =>

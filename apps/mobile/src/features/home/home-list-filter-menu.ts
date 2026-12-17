@@ -51,7 +51,7 @@ export function buildHomeListFilterMenuItems(
     readonly selectedEnvironmentId: EnvironmentId | null;
     readonly selectedProjectKey: string | null;
     readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
-    readonly onProjectChange: (projectKey: string | null) => void;
+    readonly onOpenProjectFilter: () => void;
     readonly onSelectThreads?: () => void;
     /** Offered in the No project tab only. */
     readonly agentStartedThreads?: {
@@ -94,23 +94,16 @@ export function buildHomeListFilterMenuItems(
   ];
 
   if (props.projects.length > 0) {
+    const selectedProject = props.projects.find(
+      (project) => project.key === props.selectedProjectKey,
+    );
     items.push({
       id: "project",
       title: resolve(msg({ context: "filter menu heading" })`Project`),
-      items: [
-        {
-          id: "project:all",
-          title: resolve(msg("All projects")),
-          selected: props.selectedProjectKey === null,
-          onPress: () => props.onProjectChange(null),
-        },
-        ...props.projects.map((project) => ({
-          id: `project:${project.key}`,
-          title: project.label,
-          selected: props.selectedProjectKey === project.key,
-          onPress: () => props.onProjectChange(project.key),
-        })),
-      ],
+      subtitle: selectedProject?.label ?? resolve(msg("All projects")),
+      icon: "folder",
+      selected: selectedProject !== undefined,
+      onPress: props.onOpenProjectFilter,
     });
   }
 

@@ -40,7 +40,6 @@ import {
   buildHomeProjectScopes,
   projectsTabFilterScopes,
   resolveProjectsTabFilterScope,
-  sortHomeProjectScopes,
 } from "./homeThreadList";
 import { useThreadListTab } from "./thread-list-tab";
 import { openNoProjectDraft } from "../threads/open-no-project-draft";
@@ -173,18 +172,11 @@ export function HomeRouteScreen() {
     () =>
       listTab.tab === "no-project"
         ? []
-        : projectsTabFilterScopes(
-            sortHomeProjectScopes({
-              scopes: projectScopes,
-              threads,
-              pendingTasks: [],
-              projectSortOrder: "updated_at",
-            }),
-          ).map((scope) => ({
+        : projectsTabFilterScopes(projectScopes).map((scope) => ({
             key: scope.key,
             label: scope.title,
           })),
-    [listTab.tab, projectScopes, threads],
+    [listTab.tab, projectScopes],
   );
   const selectedProjectKey = listTab.filterScope?.key ?? null;
   const agentStartedThreads =
@@ -239,7 +231,7 @@ export function HomeRouteScreen() {
               selectedEnvironmentId,
               selectedProjectKey,
               onEnvironmentChange: setSelectedEnvironmentId,
-              onProjectChange: setSelectedProjectKey,
+              onOpenProjectFilter: () => navigation.navigate("ThreadProjectFilter"),
               ...(hasSelectableThreads && !effectiveSelection.active
                 ? { onSelectThreads: () => setSelection(enterThreadSelection()) }
                 : {}),
@@ -269,6 +261,7 @@ export function HomeRouteScreen() {
         onRegenerateThreadTitle={regenerateThreadTitle}
         onEnvironmentChange={setSelectedEnvironmentId}
         onProjectChange={setSelectedProjectKey}
+        onOpenProjectFilter={() => navigation.navigate("ThreadProjectFilter")}
         onOpenSettings={() => selectTab("settings")}
         onOpenThread={selectThreadRoute}
         onSearchQueryChange={setSearchQuery}

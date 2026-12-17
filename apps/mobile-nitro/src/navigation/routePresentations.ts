@@ -23,6 +23,7 @@ const presentations: Partial<Record<keyof TabStackRoutes | keyof SettingsRoutes,
   IssueLabels: sheet(0.75),
   IssueAssignees: sheet(0.75),
   IssueFilterSearch: sheet(0.75),
+  ThreadProjectFilter: sheet(0.75),
   ThreadReviewComment: sheet(0.55),
   // apps/mobile draws this as a sheet over its terminal.
   ThreadTerminalOutput: sheet(0.75),

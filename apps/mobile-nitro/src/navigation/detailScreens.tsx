@@ -5,6 +5,7 @@ import { BrowserPreviewScreen } from "../features/browser/BrowserPreviewScreen.t
 import { LocalPreviewScreen } from "../features/browser/LocalPreviewScreen.tsx";
 import { DevicePreviewScreen } from "../features/devices/DevicePreviewScreen.tsx";
 import { ThreadArrangementSheet } from "../features/home/ThreadArrangementSheet.tsx";
+import { ThreadProjectFilterScreen } from "../features/home/ThreadProjectFilterScreen.tsx";
 import { ThreadAttachmentScreen } from "../features/files/AttachmentScreen.tsx";
 import { ImagePreviewScreen } from "../features/files/FilePreviews.tsx";
 import { ThreadFileScreen } from "../features/files/FileScreen.tsx";
@@ -336,6 +337,11 @@ export function detailScreens(m: MessageResolver) {
         name="ThreadArrangement"
         component={ThreadArrangementSheet}
         options={{ title: m(msg("Arrange threads")) }}
+      />
+      <DetailStack.Screen
+        name="ThreadProjectFilter"
+        component={ThreadProjectFilterScreen}
+        options={{ title: m(msg("Filter by project")) }}
       />
       <DetailStack.Screen
         name="LinkedThread"

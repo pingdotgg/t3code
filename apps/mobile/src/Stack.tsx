@@ -23,6 +23,7 @@ import { androidWorkspaceDestinationAnimation } from "./lib/android-workspace-na
 import { FILE_PATH_LINK_PARAM } from "./lib/appLinking";
 import { getCompactBrandHeaderOptions } from "./features/layout/workspace/brand-header-options";
 import { WorkspaceConnectionStatusProvider } from "./features/home/WorkspaceConnectionTitle";
+import { ThreadProjectFilterScreen } from "./features/home/ThreadProjectFilterScreen";
 import { WorkspaceRootScreen } from "./features/layout/workspace/WorkspaceRootScreen";
 import {
   recordHomeFocus,
@@ -233,6 +234,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   NewTaskRepositories: msg("Repositories"),
   AddProject: msg("Add project"),
   ThreadFiles: msg("Files"),
+  ThreadProjectFilter: msg("Filter by project"),
   WorkflowRun: msg({ context: "noun, page title for one workflow run" })`Run`,
   SettingsLegal: msg("Legal"),
   ConnectOnboarding: msg`Set up ${{ product: "T3 Connect" }}`,
@@ -687,6 +689,10 @@ const RootStackConfig = createWorkspaceStackNavigator({
     }),
     IssueFilterSearch: createNativeStackScreen({
       screen: IssueFilterSearchScreen,
+      options: SEARCH_SHEET_ROUTE,
+    }),
+    ThreadProjectFilter: createNativeStackScreen({
+      screen: ThreadProjectFilterScreen,
       options: SEARCH_SHEET_ROUTE,
     }),
     Thread: createNativeStackScreen({

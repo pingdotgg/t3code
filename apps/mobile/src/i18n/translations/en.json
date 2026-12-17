@@ -592,6 +592,7 @@
   "51bac5d7ec223674": "All environments",
   "e5680bbaf9f83c44": "Project",
   "b80b9f86f2172c46": "All projects",
+  "9c9acca28d90618a": "Search projects…",
   "265b5694c307f960": "Searching thread messages…",
   "0a92a01bc45dbf9e": ["Looking for \"", ["query"], "\" in messages."],
   "4fb8f22ba6bb3b31": "Search failed",
@@ -977,6 +978,8 @@
   "63c57b7d07576ea9": "Start without a project",
   "fb17f286078b53e1": "No matching projects",
   "494dc2579df043ac": "Try a different project name or workspace path.",
+  "aa98c8fd1a96f74e": "Pinned",
+  "ca4dac899e7cd15d": "Other projects",
   "57068f635a61dfa4": [
     [
       "count",
@@ -986,6 +989,9 @@
       }
     ]
   ],
+  "1f0b4e11d0f21fc5": "Failed to pin project",
+  "8f7b84b12d9832f2": "Failed to unpin project",
+  "12c17fc60b42a941": ["Connect ", ["environment"], " and try again."],
   "c06519791743846f": "Loading repositories…",
   "93d59b8f1587be26": "This project tracks no repositories",
   "327bba2f0381e93b": "Choose the repositories this thread works on.",
@@ -7929,7 +7935,13 @@
   "82aeb2358dc16045": ["Waiting on ", ["groups"]],
   "1bd9dfcadea4c554": ["Running ", ["groups"]],
   "5caab9cd43475707": ["Waiting on you · ", ["kind"]],
-  "ece450a743ee54dc": ["Waiting on you · ", { "i": 1, "v": "v" }],
+  "ece450a743ee54dc": [
+    "Waiting on you · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3e1325a7c4923f84": "Needs you",
   "94d9357656f20c22": ["Waiting on you · ", ["tasks"]],
   "d0a56145cb89b208": "Waiting on a subagent",
@@ -11915,6 +11927,8 @@
   "df2361ee48971150": "Project source",
   "29a061fbe49d10e2": "Failed to update project",
   "968bcc4426330d6d": "This connection can no longer change it.",
+  "aedff4fbb9fd0a34": "Clear project search",
+  "7b2dd546b6044777": "Close project filter",
   "0a024541e6199e37": ["Failed to update \"", ["project"], "\""],
   "fef3136e5ce500e1": ["This connection cannot change projects in ", ["environment"], "."],
   "df6cb24194da05fb": "This connection cannot change projects in this environment.",
@@ -13424,7 +13438,14 @@
   "9f93cd2411723c4a": "Long-press a thread. Choose More → Add to group, or More → Group if already grouped. Forks and agent-started threads join automatically. Subagents stay separate.",
   "3842b7c563d94e76": "Long-press a thread. Under More (then Organize if shown), choose Add to group or Move to group. Forks and agent-started threads join automatically. Subagents stay separate.",
   "47cd1f3aafc890ef": [
-    ["count", "plural", { "one": [["shown"], " thread"], "other": [["shown"], " threads"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " thread"],
+        "other": [["shown"], " threads"]
+      }
+    ]
   ],
   "5ca008b1629ffacb": ["Pull requests: ", ["count"]],
   "3e9a8eef15d24479": "Shows the group's threads.",
@@ -14241,6 +14262,8 @@
   "397f536e078e8437": ["Projects · ", ["count"]],
   "669aa60ad4e42933": "Projects",
   "ac4731a2e106c65b": ["No project · ", ["count"]],
+  "e201f553d62bbf4f": ["Unpin ", ["name"]],
+  "6f912b1f808787d4": ["Pin ", ["name"]],
   "e5e2176f7186dfa4": "Close bot",
   "8d7f717587d4fea0": "Open bot",
   "0cbf3fb2f9d45aad": "Bot",
