@@ -405,12 +405,13 @@ export const make = Effect.gen(function* () {
                 label: m(msg("Minimize", { $context: "Window menu item" })),
                 click: (_item, window) => window?.minimize(),
               },
-          {
-            role: "zoom",
-            label: m(msg("Zoom", { $context: "Window menu item, resizes the window" })),
-          },
+          // Electron's zoom role does nothing off macOS.
           ...(environment.platform === "darwin"
             ? [
+                {
+                  role: "zoom" as const,
+                  label: m(msg("Zoom", { $context: "Window menu item, resizes the window" })),
+                },
                 { type: "separator" as const },
                 { role: "front" as const, label: m(msg("Bring All to Front")) },
               ]
