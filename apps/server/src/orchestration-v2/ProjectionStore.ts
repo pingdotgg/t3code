@@ -916,6 +916,7 @@ export interface ProjectionStoreV2Shape {
   ) => Effect.Effect<number | null, ProjectionStoreV2Error>;
   readonly getSettlementCandidates: (
     threadId?: ThreadId,
+    options?: { readonly delegatedOnly?: boolean },
   ) => Effect.Effect<ReadonlyArray<ProjectionSettlementCandidate>, ProjectionStoreV2Error>;
   readonly getThreadsWithPullRequests: (
     threadId?: ThreadId,
@@ -12053,7 +12054,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       return { providerThreadsByThreadId, pendingTurnItemsByThreadId };
     });
 
-    const getSettlementCandidates: ProjectionStoreV2Shape["getSettlementCandidates"] = (threadId) =>
+    const getSettlementCandidates: ProjectionStoreV2Shape["getSettlementCandidates"] = (
+      threadId,
+      options,
+    ) =>
       sql
         .withTransaction(
           Effect.gen(function* () {
@@ -12100,6 +12104,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               AND t.archived_at IS NULL
               AND ${indexedField("$.settledOverride")} IS NULL
               AND ${indexedField("$.pinnedAt")} IS NULL
+              ${
+                options?.delegatedOnly === true
+                  ? sql`AND (
+                ${indexedField("$.lineage.relationshipToParent")} = 'subagent'
+                OR (
+                  ${indexedField("$.delegatedFrom.environmentId")} IS NOT NULL
+                  AND ${indexedField("$.delegatedFrom.threadId")} IS NOT NULL
+                )
+              )`
+                  : sql``
+              }
               AND json_extract(t.payload_json, '$.autoSettleDisabledAt') IS NULL
               AND (
                 ${indexedField("$.lineage.relationshipToParent")} IS NOT 'subagent'

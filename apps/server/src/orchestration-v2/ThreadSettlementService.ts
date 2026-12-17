@@ -483,9 +483,16 @@ export const make = Effect.gen(function* () {
       if (mergedPullRequest !== null) yield* pauseQuietReads();
       const settings = yield* settingsService.getSettings;
       const automaticSettlementEnabled = autoSettlementConfigured(settings);
-      const threads = yield* projections.getSettlementCandidates(threadId);
+      const delegatedOnly = !automaticSettlementEnabled && threadId === undefined;
+      const threads = yield* projections.getSettlementCandidates(
+        threadId,
+        delegatedOnly ? { delegatedOnly: true } : undefined,
+      );
       if (threads.length === 0) return;
-      let projectShells = threadId === undefined ? yield* projectStore.listShells() : [];
+      let projectShells =
+        threadId === undefined && automaticSettlementEnabled
+          ? yield* projectStore.listShells()
+          : [];
       const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
       const verifiedBranchRepository = Effect.fnUntraced(function* (
         thread: ProjectionStore.ProjectionSettlementCandidate,
