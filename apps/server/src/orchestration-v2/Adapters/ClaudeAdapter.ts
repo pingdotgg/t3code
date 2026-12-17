@@ -2991,7 +2991,7 @@ const readClaudeAppendSystemPromptFile = Effect.fnUntraced(function* (input: {
     input.cwd ?? ".",
     expandHomePath(file, yield* HostProcess.HomeDirectory),
   );
-  return yield* readClaudeFileString(input.fileSystem, filePath).pipe(
+  return yield* readClaudeFileString(input.fileSystem, filePath, { required: true }).pipe(
     Effect.mapError((cause) => new ClaudeAppendSystemPromptFileError({ path: filePath, cause })),
   );
 });

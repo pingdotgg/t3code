@@ -426,7 +426,7 @@ export const readClaudeLaunchArgSettings = Effect.fn("ClaudeAdapter.readLaunchAr
       input.cwd ?? ".",
       expandHomePath(trimmed, yield* HostProcess.HomeDirectory),
     );
-    return (yield* readClaudeFileString(input.fileSystem, filePath).pipe(
+    return (yield* readClaudeFileString(input.fileSystem, filePath, { required: true }).pipe(
       Effect.flatMap(decodeClaudeLaunchArgSettings),
       Effect.mapError((cause) => new ClaudeSettingsLaunchArgError({ path: filePath, cause })),
     )) as ClaudeSdkSettings;

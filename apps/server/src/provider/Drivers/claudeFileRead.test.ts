@@ -100,7 +100,7 @@ describe("readClaudeFileString", () => {
     }),
   );
 
-  it.effect("two files that never answer fail every other read at once", () =>
+  it.effect("two optional files that never answer leave required files readable", () =>
     Effect.gen(function* () {
       const read = makeClaudeFileReader();
       const { fileSystem, reads, release } = yield* makeFileSystem(["/a/one.json", "/a/two.json"]);
@@ -113,9 +113,14 @@ describe("readClaudeFileString", () => {
       yield* TestClock.adjust("5 seconds");
       assert.deepEqual(yield* Fiber.join(stalled), ["stalled", "stalled"]);
 
-      // Two of Node's four file threads are gone; the rest stay with the server.
+      // Other optional reads fail at once, without taking a third thread.
       assert.strictEqual(yield* reason(read(fileSystem, "/b/SKILL.md")), "stalled");
       assert.notInclude(reads, "/b/SKILL.md");
+      // A turn in a healthy project still gets the launch file it cannot start without.
+      assert.strictEqual(
+        yield* read(fileSystem, "/c/config.json", { required: true }),
+        "contents of /c/config.json",
+      );
       yield* release("/a/one.json");
       yield* release("/a/two.json");
     }),

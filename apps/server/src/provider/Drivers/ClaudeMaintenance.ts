@@ -16,6 +16,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import { readClaudeFileString } from "./claudeFileRead.ts";
 import { resolveClaudeHomePath } from "./ClaudeHome.ts";
 
 const NATIVE_RELEASES = "https://downloads.claude.ai/claude-code-releases";
@@ -68,7 +69,7 @@ const readUpdateChannel = Effect.fn("ClaudeMaintenance.readUpdateChannel")(funct
       .map((name) => path.join(dropInDirectory, name)),
   ];
   const channels = yield* Effect.forEach(settingsPaths, (settingsPath) =>
-    fs.readFileString(settingsPath).pipe(
+    readClaudeFileString(fs, settingsPath).pipe(
       Effect.flatMap(Schema.decodeUnknownEffect(UpdateChannelSettings)),
       Effect.map((settings) => settings.autoUpdatesChannel),
       Effect.orElseSucceed(() => undefined),

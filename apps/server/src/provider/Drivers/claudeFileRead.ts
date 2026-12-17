@@ -2,6 +2,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import { identity } from "effect/Function";
 import type * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import type { PlatformError } from "effect/PlatformError";
@@ -22,7 +23,8 @@ export class ClaudeFileUnreadableError extends Schema.TaggedError<ClaudeFileUnre
 
 type ReadResult = Deferred.Deferred<string, PlatformError | ClaudeFileUnreadableError>;
 
-const READ_LANES = 2;
+const READ_LANES = 3;
+const OPTIONAL_READ_LANES = 2;
 const STALLED_AFTER = "5 seconds";
 
 const readRegularFile = Effect.fnUntraced(function* (
@@ -46,21 +48,26 @@ const readRegularFile = Effect.fnUntraced(function* (
 });
 
 /**
- * A blocked read keeps its libuv thread until the OS answers; no timeout frees it. Node has four
- * such threads for the whole server, so a reader lets its reads take at most two of them, and at
- * most one per file. Unrelated files keep reading while one of them is stuck.
+ * A blocked read keeps its libuv thread until the OS answers, and Node has four for the whole
+ * server. Reads take at most three, one per file; optional reads share two, so stuck skills or
+ * settings elsewhere never fail a required read, whose failure stops a turn.
  */
 export const makeClaudeFileReader = () => {
   const lanes = Semaphore.makeUnsafe(READ_LANES);
+  const optionalLanes = Semaphore.makeUnsafe(OPTIONAL_READ_LANES);
+  // Keyed by kind as well, so a required read never waits behind an optional one of its file.
   const inFlight = new Map<string, ReadResult>();
   let stalledLanes = 0;
+  let stalledOptionalLanes = 0;
 
   const startRead = Effect.fnUntraced(function* (
     fileSystem: FileSystem.FileSystem,
     filePath: string,
+    required: boolean,
+    key: string,
   ) {
     const result: ReadResult = Deferred.makeUnsafe();
-    inFlight.set(filePath, result);
+    inFlight.set(key, result);
     yield* Effect.gen(function* () {
       const read = yield* Effect.forkDetach(readRegularFile(fileSystem, filePath));
       const settled = yield* Fiber.await(read).pipe(Effect.timeoutOption(STALLED_AFTER));
@@ -69,6 +76,7 @@ export const makeClaudeFileReader = () => {
         return;
       }
       stalledLanes += 1;
+      if (!required) stalledOptionalLanes += 1;
       yield* Deferred.fail(
         result,
         new ClaudeFileUnreadableError({ path: filePath, reason: "stalled" }),
@@ -76,19 +84,29 @@ export const makeClaudeFileReader = () => {
       // The lane stays taken for as long as the thread is.
       yield* Fiber.await(read);
       stalledLanes -= 1;
+      if (!required) stalledOptionalLanes -= 1;
     }).pipe(
-      Effect.ensuring(Effect.sync(() => inFlight.delete(filePath))),
+      Effect.ensuring(Effect.sync(() => inFlight.delete(key))),
       lanes.withPermits(1),
+      required ? identity : optionalLanes.withPermits(1),
       Effect.forkDetach,
     );
     return result;
   });
 
-  return Effect.fnUntraced(function* (fileSystem: FileSystem.FileSystem, filePath: string) {
+  return Effect.fnUntraced(function* (
+    fileSystem: FileSystem.FileSystem,
+    filePath: string,
+    options?: { readonly required: boolean },
+  ) {
+    const required = options?.required === true;
+    const key = `${required ? "required" : "optional"}:${filePath}`;
     const stalled = new ClaudeFileUnreadableError({ path: filePath, reason: "stalled" });
-    const pending = inFlight.get(filePath);
-    if (pending === undefined && stalledLanes >= READ_LANES) return yield* stalled;
-    const result = pending ?? (yield* startRead(fileSystem, filePath));
+    const pending = inFlight.get(key);
+    const noLane =
+      stalledLanes >= READ_LANES || (!required && stalledOptionalLanes >= OPTIONAL_READ_LANES);
+    if (pending === undefined && noLane) return yield* stalled;
+    const result = pending ?? (yield* startRead(fileSystem, filePath, required, key));
     // The wait covers a read queued behind lanes that stall after it was asked for.
     return yield* Deferred.await(result).pipe(
       Effect.timeoutOrElse({ duration: STALLED_AFTER, orElse: () => Effect.fail(stalled) }),
@@ -97,9 +115,8 @@ export const makeClaudeFileReader = () => {
 };
 
 /**
- * Reads a file Claude Code owns (settings, skills, plugin manifests, git pointers) that can sit on
- * storage which stops answering. Fails with `ClaudeFileUnreadableError` for anything but a regular
- * file, for an evicted iCloud file, and for a read that does not finish; a failed read of a file
- * that exists is never reported as `NotFound`. One reader for the process, as the thread pool is.
+ * Reads a file Claude Code owns that can sit on storage which stops answering. Fails with
+ * `ClaudeFileUnreadableError`, never `NotFound`, for a non-regular file, an evicted iCloud file,
+ * and a read that does not finish. Pass `required` where the caller fails without the file.
  */
 export const readClaudeFileString = makeClaudeFileReader();

@@ -99,7 +99,7 @@ export const resolveClaudeModeAvailability = Effect.fn("ClaudeAdapter.resolveMod
     const { fileSystem, path, homePath, customHome, cwd } = input;
     const resolveSettings = input.resolveSettings ?? resolveClaudeSettingsInWorker;
     const readBypassSettings = (filePath: string) =>
-      readClaudeFileString(fileSystem, filePath).pipe(
+      readClaudeFileString(fileSystem, filePath, { required: true }).pipe(
         Effect.flatMap(decodeClaudeBypassSettings),
         Effect.catchReason("PlatformError", "NotFound", () =>
           Effect.succeed({} as typeof ClaudeBypassSettings.Type),

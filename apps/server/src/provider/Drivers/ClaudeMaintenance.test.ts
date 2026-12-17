@@ -75,18 +75,28 @@ const fixture = Effect.fn("ClaudeMaintenance.test.fixture")(function* (
   }
   const npmProbes: Array<ReadonlyArray<string>> = [];
   let installationReads = 0;
+  const fifos = new Set<string>();
+  const opened: Array<string> = [];
   const testFs = FileSystem.makeNoop({
     ...fs,
+    stat: (file) =>
+      managed.has(file.replaceAll("\\", "/"))
+        ? fs.stat(realBinaryPath)
+        : fs
+            .stat(file)
+            .pipe(Effect.map((info) => (fifos.has(file) ? { ...info, type: "FIFO" } : info))),
     realPath: (file) => {
       if (file === binaryPath) installationReads++;
       return fs.realPath(file);
     },
-    readFileString: (file, ...args) =>
-      file.replaceAll("\\", "/").startsWith(`${managedDirectory}/`)
+    readFileString: (file, ...args) => {
+      opened.push(file);
+      return file.replaceAll("\\", "/").startsWith(`${managedDirectory}/`)
         ? managed.has(file.replaceAll("\\", "/"))
           ? Effect.succeed(managed.get(file.replaceAll("\\", "/"))!)
           : fs.readFileString(path.join(directory, "missing"))
-        : fs.readFileString(file, ...args),
+        : fs.readFileString(file, ...args);
+    },
     readDirectory: (file) =>
       file.replaceAll("\\", "/") === `${managedDirectory}/managed-settings.d`
         ? Effect.succeed(
@@ -102,6 +112,8 @@ const fixture = Effect.fn("ClaudeMaintenance.test.fixture")(function* (
     managed,
     managedDirectory,
     settingsPath,
+    fifos,
+    opened,
     npmProbes,
     installationReads: () => installationReads,
     makeResolution: makeClaudeMaintenanceResolution({
@@ -268,6 +280,22 @@ it.layer(NodeServices.layer)("ClaudeMaintenance", (it) => {
       yield* TestClock.adjust("4 seconds");
       expect((yield* Fiber.join(pending)).versionAdvisory?.status).toBe("unknown");
       expect(requests).toBe(1);
+    }),
+  );
+
+  it.effect("does not open a settings file that is not a regular file", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture();
+      yield* f.fs.writeFileString(f.settingsPath, '{"autoUpdatesChannel":"stable"}');
+      f.fifos.add(f.settingsPath);
+      const resolve = yield* f.makeResolution.pipe(
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make(() => Effect.die("no request expected")),
+        ),
+      );
+      expect((yield* resolve()).latestVersionCacheKey).toMatch(/\/latest$/);
+      expect(f.opened).not.toContain(f.settingsPath);
     }),
   );
 });
