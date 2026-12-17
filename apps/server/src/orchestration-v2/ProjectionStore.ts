@@ -5088,9 +5088,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         FROM orchestration_v2_projection_turn_items AS item
           INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
         JOIN orchestration_v2_projection_runs AS run ON run.run_id = item.run_id
+        JOIN orchestration_v2_projection_provider_threads AS provider_thread
+          ON provider_thread.provider_thread_id = item.provider_thread_id
         WHERE item.thread_id = ${threadId} AND item.type = 'compaction'
           AND item.status = 'completed'
+          AND run.status <> 'rolled_back'
           AND json_extract(run.payload_json, '$.freshContext') IS NOT 1
+          AND provider_thread.thread_id = ${threadId}
+          AND provider_thread.owner_node_id IS NULL
         ORDER BY item.ordinal DESC
         LIMIT 1
       `.pipe(Effect.flatMap(decodeRows(decodeTurnItemPayload, threadId)));

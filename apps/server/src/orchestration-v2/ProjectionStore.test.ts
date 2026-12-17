@@ -1503,16 +1503,12 @@ it.effect("command reads narrow records and prompts without compaction", () =>
       "USING INDEX orchestration_v2_projection_turn_items_fold_run_idx (run_id=?)",
     );
 
-    // Compaction items do not widen the working set back to every run since compaction. The
-    // latest completed compaction item itself is read: it retires older provider sessions.
+    // Compaction items do not widen the working set back to every run since compaction.
     yield* compaction(7, "completed");
-    assert.deepEqual(yield* read(), expected([2, 15], [2, 3, 7, 15]));
+    assert.deepEqual(yield* read(), expected([2, 15]));
 
     // A named run and the run that holds a re-sent message are read too.
-    assert.deepEqual(
-      yield* read([runId(3)], messageId(6)),
-      expected([2, 3, 6, 15], [2, 3, 6, 7, 15]),
-    );
+    assert.deepEqual(yield* read([runId(3)], messageId(6)), expected([2, 3, 6, 15]));
 
     // Only an unfiltered read with runs narrows its prompts; any other read keeps its filter.
     const itemRuns = (fields: ReadonlyArray<"runs" | "turnItems">, filter: object) =>
@@ -1753,7 +1749,7 @@ it.effect("command reads narrow records and prompts without compaction", () =>
 
     // A prompt that clients do not show cannot anchor a model switch. With the recent ones, and
     // run 4's, folded into async answers, the switch is measured from run 10, so its prompt is
-    // read, with run 9's from the same batch. Run 7 holds the compaction.
+    // read, with run 9's from the same batch.
     for (const ordinal of [4, 11, 12, 14, 15]) {
       yield* store.apply({
         id: EventId.make(`event:compacted:async-run-${ordinal}`),
@@ -1788,7 +1784,7 @@ it.effect("command reads narrow records and prompts without compaction", () =>
     }
     assert.deepEqual(
       (yield* read()).turnItems,
-      expected([2, 15], [2, 3, 4, 7, 9, 10, 11, 12, 14, 15]).turnItems,
+      expected([2, 15], [2, 3, 4, 9, 10, 11, 12, 14, 15]).turnItems,
     );
     yield* updatePlanningFixtures([movedQueue, endedRun], "hidden-prompt");
     assert.lengthOf((yield* readPlanning()).runs, 15);
