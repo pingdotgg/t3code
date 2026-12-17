@@ -429,6 +429,68 @@ it.effect.each([
     }).pipe(Effect.provide(layerTest)),
 );
 
+// Items of excluded runs between the cursor and the next visible row are rejected on the index.
+// Only rows that qualify read the table, and then only for their payload.
+it.effect("rejects side chat digest rows of excluded runs without reading the table", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = yield* addRolledBackRecoveryCandidate("side-gap");
+    const runId = RunId.make("run:side-gap:visible");
+    const source = yield* addSideChatCommands(
+      threadId,
+      Array.from({ length: 4 }, (_, i) => ({
+        id: `item:side-gap:${i}`,
+        runId,
+        ordinal: 100 + Math.floor(i / 2),
+        input: `command-${i}`,
+      })),
+    );
+    yield* sql`
+      WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200)
+      INSERT INTO orchestration_v2_projection_turn_items (
+        turn_item_id, thread_id, run_id, node_id, provider_thread_id, provider_turn_id,
+        parent_item_id, ordinal, type, status, updated_at, payload_json
+      )
+      SELECT 'item:side-gap:rolled:' || i, ${threadId}, 'run:side-gap:rolled', NULL, NULL, NULL,
+        NULL, 102 + i, 'command_execution', 'completed', updated_at, '{}'
+      FROM n, orchestration_v2_projection_turn_items WHERE turn_item_id = 'item:side-gap:0'`;
+    const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+    const digest = yield* ContextHandoffService.readSideChatDigest(store, source, [runId]).pipe(
+      Effect.provideService(Statement.CurrentTransformer, (statement) => {
+        statements.push(statement.compile());
+        return Effect.succeed(statement);
+      }),
+    );
+    assert.deepEqual(
+      digest.map(({ line }) => line),
+      [0, 1, 2, 3].map((i) => `- Command: command-${i}`),
+    );
+    const [table] = yield* sql<{ readonly rootpage: number }>`
+      SELECT rootpage FROM sqlite_schema WHERE name = 'orchestration_v2_projection_turn_items'`;
+    const columns = yield* sql<{ readonly cid: number; readonly name: string }>`
+      SELECT cid, name FROM pragma_table_info('orchestration_v2_projection_turn_items')`;
+    for (const [query, params] of statements) {
+      const program = yield* sql.unsafe<{
+        readonly opcode: string;
+        readonly p1: number;
+        readonly p2: number;
+      }>(`EXPLAIN ${query}`, params);
+      const cursors = new Set(
+        program
+          .filter((op) => op.opcode === "OpenRead" && op.p2 === table!.rootpage)
+          .map((op) => op.p1),
+      );
+      const tableReads = new Set(
+        program
+          .filter((op) => op.opcode === "Column" && cursors.has(op.p1))
+          .map((op) => columns.find((column) => column.cid === op.p2)?.name),
+      );
+      assert.deepEqual([...tableReads], ["payload_json"]);
+    }
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("loads a shell snapshot while the writer connection is occupied", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
