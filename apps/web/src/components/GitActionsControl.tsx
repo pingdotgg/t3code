@@ -2210,7 +2210,6 @@ export default function ThreadGitActionsControl({
   const activeServerThread =
     activeServerThreadShell ?? activeServerThreadProjection?.projection.thread ?? null;
   const isLocalDraftThread = activeDraftThread !== null && activeServerThread === null;
-  const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
   const changesBaseRef = useDiffPanelStore((state) =>
     selectThreadBranchBaseRef(state, activeThreadRef),
   );
@@ -2254,13 +2253,26 @@ export default function ThreadGitActionsControl({
       return;
     }
 
-    setDraftThreadContext(draftId ?? activeThreadRef, {
+    const target = draftId ?? activeThreadRef;
+    const drafts = useComposerDraftStore.getState();
+    const draft = drafts.getDraftThread(target);
+    if (
+      !draft ||
+      draft.promotedTo ||
+      draft.environmentId !== activeDraftThread.environmentId ||
+      draft.projectId !== activeDraftThread.projectId ||
+      draft.envMode !== activeDraftThread.envMode ||
+      draft.worktreePath !== activeDraftThread.worktreePath ||
+      draft.branch !== activeDraftThread.branch
+    ) {
+      return;
+    }
+
+    drafts.setDraftThreadContext(target, {
       branch,
-      worktreePath: activeDraftThread.worktreePath,
       environmentSelection: manualSelection
         ? "manual"
-        : (activeDraftThread.environmentSelection ??
-          (activeDraftThread.branch ? "manual" : "auto")),
+        : (draft.environmentSelection ?? (draft.branch ? "manual" : "auto")),
     });
   };
   const persistLiveThreadBranch = useEffectEvent((branch: string | null) => {
