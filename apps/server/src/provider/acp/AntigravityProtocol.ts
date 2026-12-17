@@ -989,7 +989,8 @@ function leakedSystemMessagePrefixLength(text: string): number {
 
 /**
  * agy sometimes streams a `<SYSTEM_MESSAGE>` it was handed mid-reply as reply text, behind a fake
- * `user` turn. Those spans become notices, and the reply streams on around them.
+ * `user` turn. Those spans become notices, and the reply streams on around them. `flush` releases
+ * what a session still holds once its prompt ends without a closing update.
  */
 export function makeAntigravityLeakedSystemMessages() {
   type AgentMessageChunk = EffectAcpSchema.SessionNotification & {
@@ -1020,16 +1021,16 @@ export function makeAntigravityLeakedSystemMessages() {
         : withText(state.chunk, state.pending),
     ];
   };
-  return (
+  const transform = (
     notification: EffectAcpSchema.SessionNotification,
   ): ReadonlyArray<EffectAcpSchema.SessionNotification> => {
     const { sessionId, update } = notification;
     if (update.sessionUpdate !== "agent_message_chunk" || update.content.type !== "text") {
-      // Tool and read updates can land inside an open span; only the reply's end closes it.
-      return sessions.get(sessionId)?.inBlock === true &&
-        !LEAKED_SYSTEM_MESSAGE_BOUNDARIES.has(update.sessionUpdate)
-        ? [notification]
-        : [...flush(sessionId), notification];
+      // Tool and read updates can land inside an open span or a split opener; only the reply's
+      // end releases them.
+      return LEAKED_SYSTEM_MESSAGE_BOUNDARIES.has(update.sessionUpdate)
+        ? [...flush(sessionId), notification]
+        : [notification];
     }
     const chunk = { ...notification, update };
     const previous = sessions.get(sessionId);
@@ -1082,6 +1083,7 @@ export function makeAntigravityLeakedSystemMessages() {
     sessions.set(sessionId, state);
     return out;
   };
+  return Object.assign(transform, { flush });
 }
 
 function localImagePath(imagePath: string | undefined): string | undefined {

@@ -203,7 +203,21 @@ export function makeAntigravityAcpAdapterFlavor(
       let startupDone = false;
       let cancels = 0;
       let projectUpdate: Parameters<typeof runtime.handleSessionUpdate>[0] | undefined;
-      return {
+      let deliverUpdate: Parameters<typeof runtime.handleSessionUpdate>[0] | undefined;
+      let rootSessionId: string | undefined;
+      let promptsInFlight = 0;
+      // A reply that ends without a closing update still releases its held text or open span.
+      const releaseLeaks = Effect.suspend(() => {
+        promptsInFlight -= 1;
+        const deliver = deliverUpdate;
+        if (promptsInFlight > 0 || rootSessionId === undefined || deliver === undefined) {
+          return Effect.void;
+        }
+        return updates
+          .withPermit(Effect.forEach(leaks.flush(rootSessionId), deliver, { discard: true }))
+          .pipe(Effect.ignore);
+      });
+      const flavored = {
         ...runtime,
         handleReadTextFile: (handler) =>
           runtime.handleReadTextFile((request, context) =>
@@ -302,6 +316,7 @@ export function makeAntigravityAcpAdapterFlavor(
           const project = (notification: Parameters<typeof handler>[0]) =>
             Effect.forEach(leaks(notification), handler, { discard: true });
           projectUpdate = project;
+          deliverUpdate = handler;
           return runtime.handleSessionUpdate((notification) => {
             const started =
               startupActivity !== undefined &&
@@ -321,6 +336,7 @@ export function makeAntigravityAcpAdapterFlavor(
         },
         start: () =>
           runtime.start().pipe(
+            Effect.tap((started) => Effect.sync(() => (rootSessionId = started.sessionId))),
             Effect.tap(
               (started) =>
                 options.onSessionStarted?.(started, input.cwd, {
@@ -330,6 +346,14 @@ export function makeAntigravityAcpAdapterFlavor(
                 }) ?? Effect.void,
             ),
           ),
+      } satisfies typeof runtime;
+      return {
+        ...flavored,
+        prompt: (payload, promptOptions) =>
+          Effect.suspend(() => {
+            promptsInFlight += 1;
+            return flavored.prompt(payload, promptOptions);
+          }).pipe(Effect.ensuring(releaseLeaks)),
       } satisfies typeof runtime;
     },
     Effect.provideService(SecureRandom.SecureRandom, options.random),
