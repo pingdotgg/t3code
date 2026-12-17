@@ -11,6 +11,7 @@ import {
   type OrchestrationMessageContext,
   ProjectId,
   type RuntimeMode,
+  type ScopedThreadRef,
   type ServerConfig,
   ThreadId,
 } from "@t3tools/contracts";
@@ -27,6 +28,8 @@ import {
   type DraftAttachment,
   draftAttachmentsAtom,
   moveDraftAttachments,
+  readDraftAttachments,
+  restoreDraftAttachments,
 } from "./composerAttachments.ts";
 import {
   type ComposerDraft,
@@ -34,6 +37,7 @@ import {
   forgetNewChatTarget,
   moveComposerDraft,
   readComposerDraft,
+  waitForComposerDraftsLoaded,
 } from "./composerDrafts.ts";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { readPreferences, savePreferences } from "./preferences.ts";
@@ -43,6 +47,7 @@ import { takeReviewComments } from "./reviewComments.ts";
 import {
   enqueueNewChat,
   pendingTasksAtom as queuedTasksAtom,
+  startThreadOutbox,
   threadPendingMessageAtom,
 } from "./threadOutbox.ts";
 import { composerSettingsAtom, environmentProjects, environmentThreadShells } from "./threads.ts";
@@ -105,6 +110,14 @@ function newChatTitle(text: string, attachments: ReadonlyArray<DraftAttachment>)
   );
 }
 
+const creationStartedAtom = Atom.family(({ environmentId, threadId }: ScopedThreadRef) =>
+  Atom.make(
+    (get) =>
+      get(threadPendingMessageAtom(`${environmentId}:${threadId}`)) !== null ||
+      get(environmentThreadShells.threadShellAtom({ environmentId, threadId })) !== null,
+  ),
+);
+
 export const pendingTasksAtom = Atom.family((activeDraftId: ThreadId | undefined) => {
   const saved = Atom.map(composerDraftsAtom, (drafts) =>
     Object.values(drafts).filter(
@@ -117,15 +130,8 @@ export const pendingTasksAtom = Atom.family((activeDraftId: ThreadId | undefined
   );
   return Atom.make((get) => {
     const drafts = get(saved).flatMap(({ text, newChat }) => {
-      if (!newChat) return [];
-      const { environmentId, threadId } = newChat;
-      const draftKey = `${environmentId}:${threadId}`;
-      if (
-        get(threadPendingMessageAtom(draftKey)) !== null ||
-        get(environmentThreadShells.threadShellAtom({ environmentId, threadId })) !== null
-      ) {
-        return [];
-      }
+      if (!newChat || get(creationStartedAtom(newChat))) return [];
+      const draftKey = `${newChat.environmentId}:${newChat.threadId}`;
       const attachments = get(draftAttachmentsAtom(draftKey));
       if (text.trim() === "" && attachments.length === 0) return [];
       return [
@@ -145,6 +151,24 @@ export const pendingTasksAtom = Atom.family((activeDraftId: ThreadId | undefined
 });
 
 export type PendingTask = Atom.Type<ReturnType<typeof pendingTasksAtom>>[number];
+
+/** Gives each unsent new chat back the model, permissions and files it was saved with. */
+export async function restoreUnsentNewChats(): Promise<void> {
+  await Promise.all([startThreadOutbox(), waitForComposerDraftsLoaded()]);
+  const drafts = appAtomRegistry.get(composerDraftsAtom);
+  for (const [key, { newChat, newChatPicks }] of Object.entries(drafts)) {
+    if (!newChat || !newChatPicks || appAtomRegistry.get(creationStartedAtom(newChat))) continue;
+    const { attachments, ...picks } = newChatPicks;
+    // A composer opened before the file was read keeps what was picked in it since.
+    const settings = composerSettingsAtom(newChat);
+    if (Object.keys(appAtomRegistry.get(settings)).length === 0) {
+      appAtomRegistry.set(settings, picks);
+    }
+    if (readDraftAttachments(key).length === 0) {
+      restoreDraftAttachments(key, newChat.environmentId, attachments);
+    }
+  }
+}
 
 const sending = new Map<ThreadId, Promise<unknown>>();
 

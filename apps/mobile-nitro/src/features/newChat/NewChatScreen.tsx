@@ -12,6 +12,7 @@ import {
   resolveEnvironmentMachineKind,
 } from "@t3tools/contracts";
 import { truncate } from "@t3tools/shared/String";
+import { Atom } from "effect/reactivity";
 import { msg, part, select } from "gt-i18n";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -22,7 +23,12 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { type DraftAttachment, draftAttachmentsAtom } from "../../state/composerAttachments.ts";
-import { composerDraftsAtom, setNewChatTarget } from "../../state/composerDrafts.ts";
+import {
+  composerDraftsAtom,
+  forgetNewChatTarget,
+  setNewChatTarget,
+  useComposerDraftsReady,
+} from "../../state/composerDrafts.ts";
 import { readEnvironmentReady } from "../../state/threadOutbox.ts";
 import {
   type NewChatDraft,
@@ -36,6 +42,7 @@ import { projectCloneAtom } from "../../state/projectClones.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
+import { type ComposerSettings, composerSettingsAtom } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
@@ -53,6 +60,7 @@ import { useDraftGitMenu } from "./useDraftGitMenu.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 // What RN's heading splits on to underline the project in the middle of its sentence.
+const NO_SETTINGS = Atom.make<ComposerSettings>({});
 const HEADING_PROJECT_SLOT = "\uE000";
 // The hero sits a third of the way down the space above the composer, like apps/mobile; measured
 // against it, the composer's own top margin adds a little to the third.
@@ -169,13 +177,32 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const hasText = useAtomValue(composerDraftsAtom, (drafts) =>
     Boolean(drafts[draftKey]?.text.trim()),
   );
-  const hasAttachments = useAtomValue(draftAttachmentsAtom(draftKey), (files) => files.length > 0);
-  const hasContent = hasText || hasAttachments;
+  const attachments = useAtomValue(draftAttachmentsAtom(draftKey));
+  const settings = useAtomValue(
+    environmentId === null
+      ? NO_SETTINGS
+      : composerSettingsAtom({ environmentId, threadId: draft.threadId }),
+  );
+  const hasContent = hasText || attachments.length > 0;
+  const draftsReady = useComposerDraftsReady();
   useEffect(() => {
-    if (hasContent && environmentId !== null && projectId !== undefined && !submitting) {
-      setNewChatTarget({ ...draft, environmentId, projectId });
+    if (submitting || !draftsReady) return;
+    // An emptied draft leaves Unsent, so removed attachments do not return on relaunch.
+    if (!hasContent) forgetNewChatTarget(draftKey);
+    else if (environmentId !== null && projectId !== undefined) {
+      setNewChatTarget({ ...draft, environmentId, projectId }, { ...settings, attachments });
     }
-  }, [draft, environmentId, projectId, submitting, hasContent]);
+  }, [
+    draft,
+    draftKey,
+    draftsReady,
+    environmentId,
+    projectId,
+    submitting,
+    hasContent,
+    settings,
+    attachments,
+  ]);
 
   // Also while the first read is in flight: its answer may predate the repository.
   const awaitsRepositoryChoice =
