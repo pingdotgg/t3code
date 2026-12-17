@@ -610,6 +610,8 @@ describe("DocumentText", () => {
               '<p>Capacity: <math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mn>2</mn><mn>10</mn></msup></math> values.</p>' +
               '<p>Scale: <math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mn>2</mn><mfrac><mn>1</mn><mn>2</mn></mfrac></msup><mi>x</mi></math>.</p>' +
               '<p>Slope: <math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mi>f</mi><mo>′</mo></msup><mo>(</mo><mi>x</mi><mo>+</mo><mn>1</mn><msup><mo>)</mo><mn>2</mn></msup></math>.</p>' +
+              '<p>Length: <math xmlns="http://www.w3.org/1998/Math/MathML"><mn>2</mn><msqrt><mi>x</mi><mo>+</mo><mn>1</mn></msqrt></math>.</p>' +
+              '<p>Side: <math xmlns="http://www.w3.org/1998/Math/MathML"><mroot><mn>125</mn><mn>3</mn></mroot></math>.</p>' +
               "</body></html>",
             "OEBPS/a.xhtml":
               '<html><body><p>Last chapter</p><pre><code>payload = """A\n<span></span>\n\nB"""</code></pre><p>One\n\n\nTwo</p></body></html>',
@@ -626,6 +628,8 @@ describe("DocumentText", () => {
             "Capacity: 2^10 values.",
             "Scale: 2^(1/2) x.",
             "Slope: f′(x+1)^2.",
+            "Length: 2 sqrt(x+1).",
+            "Side: root[3](125).",
             "## Chapter 2",
             'Last chapter\npayload = """A\n\n\nB"""\nOne\n\nTwo',
           ],
@@ -672,8 +676,9 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + ".txt", 'payload = """A\n\nB"""');
             NodeFS.writeFileSync(path + "-v2.txt", "Use 12 cup per batch.");
             NodeFS.writeFileSync(path + "-v3.txt", "Capacity: 210 values.");
+            NodeFS.writeFileSync(path + "-v4.txt", "Side: 1253.");
           }
-          const sidecar = item.ext === "epub" ? path + "-v4.txt" : extractedTextPath(path);
+          const sidecar = item.ext === "epub" ? path + "-v5.txt" : extractedTextPath(path);
           expect(yield* documents.ensure(path)).toBe(sidecar);
           expect(NodeFS.readFileSync(sidecar, "utf8")).toBe(extracted);
         }
