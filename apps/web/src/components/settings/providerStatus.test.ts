@@ -44,6 +44,24 @@ describe("getProviderSummary", () => {
       detail: "Run codex login.",
     });
   });
+
+  it("reads a first status check as checking, not as a missing CLI", () => {
+    const pending = {
+      ...provider,
+      installed: false,
+      version: null,
+      status: "warning",
+      auth: { status: "unknown" },
+      message: "Codex provider status has not been checked in this session yet.",
+    } satisfies ServerProvider;
+    expect(getProviderSummary(pending)).toEqual({
+      headline: "Checking provider status",
+      detail: "Codex provider status has not been checked in this session yet.",
+    });
+    expect(
+      getProviderSummary({ ...pending, driver: ProviderDriverKind.make("acpRegistry") }).headline,
+    ).toBe("Not found");
+  });
 });
 
 it("does not suggest copying a command that installs an incompatible latest version", () => {
