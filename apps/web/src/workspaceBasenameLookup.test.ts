@@ -105,6 +105,12 @@ describe("agentWorkingDirectories", () => {
     ]);
   });
 
+  it("finds the home directory after a bare cd but not a directory switch", () => {
+    expect(directories("cd /work/repo && cd && pwd")).toEqual(["/home/user", "/work/repo"]);
+    expect(directories("cd /tmp && cd --")).toEqual(["/home/user", "/tmp"]);
+    expect(directories("cd -", "cd -- -")).toEqual([]);
+  });
+
   it("reads cd ~ as the home folder, and cd ~\\folder only in a Windows workspace", () => {
     expect(directories("cd ~ && cd ~\\ignored")).toEqual(["/home/user"]);
     expect(

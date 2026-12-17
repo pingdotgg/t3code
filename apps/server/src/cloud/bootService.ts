@@ -24,6 +24,7 @@ import { acquireServiceSelectionLock } from "./serviceSelectionLock.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
 import {
   publishServiceLauncher,
+  restoreMarkerPath,
   serviceLauncherDir,
   serviceLauncherIsRunning,
   serviceLauncherLockPath,
@@ -1475,7 +1476,18 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
           const previousStateText = yield* fs.readFileString(statePath).pipe(Effect.option);
           if (Option.isSome(previousStateText)) {
             const installedVersion = serviceStateActiveVersion(previousStateText.value);
-            if (serviceStateHasPendingUpdate(previousStateText.value)) {
+            // Uninstall keeps the state file, so without a unit nothing can finish the update and
+            // this install's preflight vouches for the database. An interrupted rollback is the
+            // exception: only the old launcher finishes restoring the snapshot.
+            const pendingUpdate = serviceStateHasPendingUpdate(previousStateText.value)
+              ? (parseServiceState(previousStateText.value)?.update ?? null)
+              : undefined;
+            if (
+              pendingUpdate !== undefined &&
+              (currentlyInstalled ||
+                pendingUpdate === null ||
+                (yield* fs.exists(restoreMarkerPath(input.baseDir, pendingUpdate.id))))
+            ) {
               const windows = platform === "win32";
               const quote = (word: string) => `'${word.replaceAll("'", windows ? "''" : "'\\''")}'`;
               const launcher = (version: string) =>
