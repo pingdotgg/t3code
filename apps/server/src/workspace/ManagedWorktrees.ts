@@ -784,18 +784,19 @@ const make = Effect.gen(function* () {
     readonly targetGroupIds?: ReadonlySet<string>;
     readonly targetThreadIds?: ReadonlySet<string>;
     readonly targetPaths?: ReadonlyArray<string>;
+    readonly registrationTargets?: {
+      readonly threads: ReadonlyArray<CleanupThread>;
+      readonly paths: ReadonlyArray<string>;
+    };
   }) {
     const resolveCanonical = makeCanonicalCache();
     const projectRows = yield* projects.list({ includeDeleted: true });
+    const projectRawSources = (project: (typeof projectRows)[number]) => [
+      project.workspaceRoot,
+      ...(project.workspaceConfig?.roots.map((root) => root.sourcePath) ?? []),
+    ];
     const projectPaths = yield* Effect.forEach(
-      projectRows.flatMap((entry) =>
-        entry.deletedAt === null
-          ? [
-              entry.workspaceRoot,
-              ...(entry.workspaceConfig?.roots.map((root) => root.sourcePath) ?? []),
-            ]
-          : [],
-      ),
+      projectRows.flatMap((entry) => (entry.deletedAt === null ? projectRawSources(entry) : [])),
       resolveCanonical,
     );
     const history = yield* sql<{
@@ -820,21 +821,30 @@ const make = Effect.gen(function* () {
       }),
     );
     const threads = options?.threads ?? (yield* readThreads());
-    const rawSources = [
-      ...new Set([
-        ...projectRows.flatMap((project) => [
-          project.workspaceRoot,
-          ...(project.workspaceConfig?.roots.map((root) => root.sourcePath) ?? []),
-        ]),
-        ...threads.flatMap(
-          (thread) => thread.workspace?.bindings.map((binding) => binding.sourcePathAtBind) ?? [],
-        ),
-      ]),
+    const existsCache = new Map<string, boolean>();
+    const existsCached = (targetPath: string) =>
+      Effect.suspend(() => {
+        const cached = existsCache.get(targetPath);
+        if (cached !== undefined) return Effect.succeed(cached);
+        return fs.exists(targetPath).pipe(
+          Effect.tap((present) =>
+            Effect.sync(() => {
+              existsCache.set(targetPath, present);
+            }),
+          ),
+        );
+      });
+    const threadRawSources = (thread: CleanupThread) => [
+      ...(thread.workspace?.bindings.map((binding) => binding.sourcePathAtBind) ?? []),
+      ...(thread.workspace?.resources.map((resource) =>
+        path.basename(resource.identity.commonDir) === ".git"
+          ? path.dirname(resource.identity.commonDir)
+          : resource.identity.commonDir,
+      ) ?? []),
     ];
-    const sources = [
-      ...new Set(yield* Effect.forEach(rawSources, resolveCanonical, { concurrency: 16 })),
+    const collectAllRawSources = () => [
+      ...new Set([...projectRows.flatMap(projectRawSources), ...threads.flatMap(threadRawSources)]),
     ];
-    const gitSources = yield* Effect.filter(sources, hasGitDirectory, { concurrency: 8 });
     const registeredPaths = new Set<string>();
     let registrationsComplete = true;
     const matchPath =
@@ -853,26 +863,72 @@ const make = Effect.gen(function* () {
               targetPathSet.has(physical) ||
               targetContainers.some((container) => contains(container, physical));
           })();
-    yield* Effect.forEach(
-      gitSources,
-      (source) =>
-        Effect.gen(function* () {
-          // `git worktree list` returns every worktree of the repository, so skip sources
-          // already covered by an earlier repository scan in this same inspection pass.
-          if (registeredPaths.has(source)) return;
-          const entry = yield* git
-            .listWorktreePaths(source, matchPath ? { matchPath } : undefined)
-            .pipe(Effect.option);
-          if (Option.isNone(entry)) {
-            registrationsComplete = false;
-            return;
-          }
-          for (const worktreePath of entry.value) {
-            registeredPaths.add(worktreePath);
-          }
-        }),
-      { concurrency: 4 },
-    );
+    // Shares the enclosing ManagedWorktrees.inspectionContext span while scanning repository batches.
+    const scanSources = Effect.fnUntraced(function* (
+      rawSources: ReadonlyArray<string>,
+      scanned: Set<string>,
+    ) {
+      const candidates = [
+        ...new Set(
+          yield* Effect.forEach([...new Set(rawSources)], resolveCanonical, { concurrency: 16 }),
+        ),
+      ].filter((source) => !scanned.has(source));
+      if (candidates.length === 0) return;
+      for (const source of candidates) {
+        scanned.add(source);
+      }
+      const gitSources = yield* Effect.filter(candidates, hasGitDirectory, { concurrency: 8 });
+      yield* Effect.forEach(
+        gitSources,
+        (source) =>
+          Effect.gen(function* () {
+            // `git worktree list` returns every worktree of the repository, so skip sources
+            // already covered by an earlier repository scan in this same inspection pass.
+            if (registeredPaths.has(source)) return;
+            const entry = yield* git
+              .listWorktreePaths(source, matchPath ? { matchPath } : undefined)
+              .pipe(Effect.option);
+            if (Option.isNone(entry)) {
+              registrationsComplete = false;
+              return;
+            }
+            for (const worktreePath of entry.value) {
+              registeredPaths.add(worktreePath);
+            }
+          }),
+        { concurrency: 4 },
+      );
+    });
+    const scanned = new Set<string>();
+    if (options?.registrationTargets !== undefined) {
+      const targetProjectIds = new Set(
+        options.registrationTargets.threads.map((thread) => thread.projectId),
+      );
+      const preferredRawSources = [
+        ...new Set([
+          ...projectRows
+            .filter((project) => targetProjectIds.has(project.projectId))
+            .flatMap(projectRawSources),
+          ...options.registrationTargets.threads.flatMap(threadRawSources),
+        ]),
+      ];
+      yield* scanSources(preferredRawSources, scanned);
+      let hasUnregisteredExistingTarget = false;
+      for (const checkout of options.registrationTargets.paths) {
+        if (registeredPaths.has(checkout)) continue;
+        if (yield* existsCached(checkout)) {
+          hasUnregisteredExistingTarget = true;
+          break;
+        }
+      }
+      if (hasUnregisteredExistingTarget) {
+        yield* scanSources(collectAllRawSources(), scanned);
+      } else {
+        registrationsComplete = false;
+      }
+    } else {
+      yield* scanSources(collectAllRawSources(), scanned);
+    }
     const saved = yield* snapshots(options?.targetGroupIds);
     const commonDirs = [
       ...new Set(
@@ -891,19 +947,6 @@ const make = Effect.gen(function* () {
     for (const [commonDir, refs] of prefetchedRefs) {
       if (refs !== undefined) commitRefsByCommonDir.set(commonDir, refs);
     }
-    const existsCache = new Map<string, boolean>();
-    const existsCached = (targetPath: string) =>
-      Effect.suspend(() => {
-        const cached = existsCache.get(targetPath);
-        if (cached !== undefined) return Effect.succeed(cached);
-        return fs.exists(targetPath).pipe(
-          Effect.tap((present) =>
-            Effect.sync(() => {
-              existsCache.set(targetPath, present);
-            }),
-          ),
-        );
-      });
     const verifyRepositoryCache = new Map<
       string,
       Exit.Exit<void, WorkspaceRepositoryResolver.WorkspaceRepositoryError>
@@ -1334,6 +1377,10 @@ const make = Effect.gen(function* () {
       ...(input.projectIds !== undefined || input.threadIds !== undefined
         ? { targetPaths: filteredGroups.flatMap((group) => group.paths) }
         : {}),
+      registrationTargets: {
+        threads: filteredGroups.flatMap((group) => group.threads),
+        paths: filteredGroups.flatMap((group) => group.paths),
+      },
     });
     return yield* Effect.forEach(
       filteredGroups,

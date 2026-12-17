@@ -2314,3 +2314,113 @@ it.live(
       );
     }).pipe(Effect.provide(infrastructure), Effect.scoped),
 );
+
+it.live(
+  "scans only target-group repositories on list, falls back for cross-repo worktrees, and keeps full scans on remove",
+  () =>
+    Effect.gen(function* () {
+      const container = "workspace-00000000-0000-4000-8000-000000000005";
+      const context = yield* fixture(false, container);
+      const { fs, path, sql, git, workspace, thread, temp, persist } = context;
+      const targetRepos = new Set(workspace.bindings.map((binding) => binding.sourcePathAtBind));
+      const containerDir = path.join(temp, "worktrees", container);
+      const unrelatedRepo = path.join(temp, "unrelated-project-repo");
+      const unrelatedContainerSibling = path.join(containerDir, "unrelated-sibling");
+
+      yield* fs.makeDirectory(unrelatedRepo, { recursive: true });
+      yield* git.execute({ operation: "test", cwd: unrelatedRepo, args: ["init", "-b", "main"] });
+      yield* fs.writeFileString(path.join(unrelatedRepo, "file.txt"), "unrelated");
+      yield* git.execute({ operation: "test", cwd: unrelatedRepo, args: ["add", "."] });
+      yield* git.execute({
+        operation: "test",
+        cwd: unrelatedRepo,
+        args: [
+          "-c",
+          "user.name=Test",
+          "-c",
+          "user.email=test@example.com",
+          "commit",
+          "-m",
+          "initial",
+        ],
+      });
+      yield* git.execute({
+        operation: "test",
+        cwd: unrelatedRepo,
+        args: ["worktree", "add", "-b", "feature/unrelated-sibling", unrelatedContainerSibling],
+      });
+      yield* sql`INSERT INTO projection_projects (project_id, title, workspace_root, scripts_json, created_at, updated_at) VALUES ('unrelated-project', 'Unrelated project', ${unrelatedRepo}, '[]', '2026-10-28T00:00:00Z', '2026-10-28T00:00:00Z')`;
+
+      const recordedCalls: Array<{
+        cwd: string;
+        options: GitVcsDriver.ListWorktreePathsOptions | undefined;
+      }> = [];
+      const layer = context.layer.pipe(
+        Layer.provide(
+          Layer.succeed(GitVcsDriver.GitVcsDriver, {
+            ...git,
+            listWorktreePaths: (cwd, options) => {
+              recordedCalls.push({ cwd, options });
+              return git.listWorktreePaths(cwd, options);
+            },
+          }),
+        ),
+      );
+
+      yield* Effect.gen(function* () {
+        const service = yield* ManagedWorktrees.ManagedWorktrees;
+
+        // (a) Targeted and unfiltered lists skip unrelated project repositories when target worktrees match.
+        const targeted = yield* service.list({ threadIds: new Set([thread.id]) });
+        assert.strictEqual(targeted.length, 1);
+        assert.strictEqual(targeted[0]!.status, "ready");
+        assert.isTrue(recordedCalls.some((call) => targetRepos.has(call.cwd)));
+        assert.isFalse(recordedCalls.some((call) => call.cwd === unrelatedRepo));
+
+        recordedCalls.length = 0;
+        const listedAll = yield* service.list({});
+        assert.strictEqual(listedAll.length, 1);
+        assert.isTrue(recordedCalls.some((call) => targetRepos.has(call.cwd)));
+        assert.isFalse(recordedCalls.some((call) => call.cwd === unrelatedRepo));
+
+        // (b) Cross-project worktree under the target project triggers fallback scan and resolves as registered.
+        const crossCheckout = path.join(temp, "worktrees", "cross-project-worktree");
+        yield* git.execute({
+          operation: "test",
+          cwd: unrelatedRepo,
+          args: ["worktree", "add", "-b", "feature/cross-project", crossCheckout],
+        });
+        const { workspace: _omitWorkspace, ...threadWithoutWorkspace } = thread;
+        const crossThread = {
+          ...threadWithoutWorkspace,
+          id: ThreadId.make("thread-cross-project"),
+          title: "Cross-project thread",
+          worktreePath: crossCheckout,
+          branch: "feature/cross-project",
+        };
+        yield* persist(crossThread);
+
+        recordedCalls.length = 0;
+        const crossListed = yield* service.list({ threadIds: new Set([crossThread.id]) });
+        assert.strictEqual(crossListed.length, 1);
+        assert.strictEqual(crossListed[0]!.status, "ready");
+        assert.isNull(crossListed[0]!.reason);
+        assert.strictEqual(
+          recordedCalls.filter((call) => call.cwd === workspace.bindings[0]!.sourcePathAtBind)
+            .length,
+          1,
+        );
+        assert.strictEqual(recordedCalls.filter((call) => call.cwd === unrelatedRepo).length, 1);
+
+        // (c) Removal keeps scanning all repositories so container directory protection stays intact.
+        recordedCalls.length = 0;
+        const [removed] = yield* service.remove({
+          targets: [{ id: targeted[0]!.id, fingerprint: targeted[0]!.fingerprint }],
+          deleteIgnoredFiles: true,
+        });
+        assert.strictEqual(removed?.outcome, "removed");
+        assert.isTrue(recordedCalls.some((call) => call.cwd === unrelatedRepo));
+        assert.isTrue(yield* fs.exists(containerDir));
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(infrastructure), Effect.scoped),
+);
