@@ -618,16 +618,17 @@ describe("DocumentText", () => {
           ext: "odp",
           parts: {
             "content.xml":
-              '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0" xmlns:ooo="http://openoffice.org/2010/draw">' +
+              '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0" xmlns:ooo="http://openoffice.org/2010/draw" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0">' +
+              '<office:automatic-styles><style:style style:name="T1" style:family="text"><style:text-properties style:text-position="33% 58%"/></style:style></office:automatic-styles>' +
               '<office:body><office:presentation><draw:page draw:name="Q4 &amp; Results">' +
               '<draw:custom-shape><text:p><loext:page-name xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0">&lt;slide-name&gt;</loext:page-name> / <text:page-number>&lt;number&gt;</text:page-number></text:p></draw:custom-shape>' +
-              '<draw:custom-shape draw:name="Visible"><text:p>Visible slide text</text:p></draw:custom-shape>' +
+              '<draw:custom-shape draw:name="Visible"><text:p>Visible slide text</text:p><text:p>10<text:span text:style-name="T1">6</text:span> vs 106 users, 10<text:span text:style-name="T1">−3</text:span> s</text:p></draw:custom-shape>' +
               '<draw:custom-shape draw:name="Draft" ooo:display="none"><text:p>Hidden draft</text:p></draw:custom-shape>' +
               '<presentation:notes><draw:frame presentation:class="notes"><draw:text-box><text:p>Speaker notes</text:p></draw:text-box></draw:frame></presentation:notes>' +
               '</draw:page><draw:page draw:name="page2"><text:p><text:page-name>&lt;slide-name&gt;</text:page-name> / <text:page-name>Cached title</text:page-name></text:p></draw:page></office:presentation></office:body></office:document-content>',
           },
           expected: [
-            "## Slide 1\nQ4 & Results / 1\nVisible slide text\n\nNotes:\nSpeaker notes",
+            "## Slide 1\nQ4 & Results / 1\nVisible slide text\n10⁶ vs 106 users, 10⁻³ s\n\nNotes:\nSpeaker notes",
             "## Slide 2\nSlide 2 / Cached title",
           ],
           absent: ["Hidden draft"],
@@ -737,7 +738,10 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v2.txt", "Revenue100200");
             NodeFS.writeFileSync(path + "-v3.txt", "log216 = 4; H2O");
           }
-          if (item.ext === "odp") NodeFS.writeFileSync(path + ".txt", "<slide-name> / 1");
+          if (item.ext === "odp") {
+            NodeFS.writeFileSync(path + ".txt", "<slide-name> / 1");
+            NodeFS.writeFileSync(path + "-v2.txt", "106 vs 106 users");
+          }
           if (item.ext === "xlsx" || item.ext === "ods")
             NodeFS.writeFileSync(path + ".txt", "Stale text");
           if (item.ext === "xlsx")
