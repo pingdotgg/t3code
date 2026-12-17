@@ -3,8 +3,8 @@ import { describe, expect, it } from "vite-plus/test";
 import { bootStepToLit } from "./bootSteps";
 
 describe("bootStepToLit", () => {
-  it("lights one square per step up to the locale step", () => {
-    expect([1, 2, 3, 4, 5, 6].map((step) => bootStepToLit(step, null))).toEqual([1, 2, 3, 4, 5, 5]);
+  it("lights one square per step, and all eight once the locale is ready with no migration", () => {
+    expect([1, 2, 3, 4, 5, 6].map((step) => bootStepToLit(step, null))).toEqual([1, 2, 3, 4, 8, 8]);
   });
 
   it("lights squares 6 to 8 with migration progress", () => {
@@ -14,6 +14,6 @@ describe("bootStepToLit", () => {
   });
 
   it("ignores a migration with no steps", () => {
-    expect(bootStepToLit(5, { current: 0, total: 0 })).toBe(5);
+    expect(bootStepToLit(5, { current: 0, total: 0 })).toBe(8);
   });
 });

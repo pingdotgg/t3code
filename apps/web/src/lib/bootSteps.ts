@@ -12,7 +12,7 @@ export function bootStepToLit(
   if (migration && migration.total > 0) {
     return 5 + Math.round((3 * migration.current) / migration.total);
   }
-  return Math.min(step, 5);
+  return step >= BOOT_STEP_LOCALE ? 8 : step;
 }
 
 export const reportBootStep = (step: number) => window.__biscuitBootStep?.(step);

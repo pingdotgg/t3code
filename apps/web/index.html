@@ -813,7 +813,9 @@
           const squares =
             migration && migration.total > 0
               ? 5 + Math.round((3 * migration.current) / migration.total)
-              : Math.min(step, 5);
+              : step >= 5
+                ? 8
+                : step;
           const changed = squares > litCount || (step >= 9 && !diamond);
           litCount = Math.max(litCount, squares);
           diamond = step >= 9;
