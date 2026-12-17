@@ -97,7 +97,7 @@ import {
   managedRuntimeModeCeilingMessage,
 } from "@t3tools/contracts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
-import { threadToolOverridesDifferOnlyInPlugins } from "@t3tools/shared/agentTools";
+import { threadToolOverridesEqualIgnoringPlugins } from "@t3tools/shared/agentTools";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { countProjectMonogramGraphemes } from "@t3tools/shared/projectMonogram";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
@@ -5474,7 +5474,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // plugin-only change keeps the live session and any running turn.
     const toolOverridesChanged =
       command.type === "thread.tool-overrides.set" &&
-      !threadToolOverridesDifferOnlyInPlugins(command.toolOverrides, thread.toolOverrides);
+      !threadToolOverridesEqualIgnoringPlugins(command.toolOverrides, thread.toolOverrides);
     const needsProviderState =
       toolOverridesChanged ||
       command.type === "thread.runtime-mode.set" ||

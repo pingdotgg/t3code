@@ -60,8 +60,8 @@ export function threadToolOverridesEqual(
   );
 }
 
-/** Whether two overrides differ in nothing but their plugin switches. */
-export function threadToolOverridesDifferOnlyInPlugins(
+/** Whether two overrides are equal once plugin switches are ignored. */
+export function threadToolOverridesEqualIgnoringPlugins(
   left: ThreadToolOverrides | undefined,
   right: ThreadToolOverrides | undefined,
 ): boolean {

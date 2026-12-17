@@ -2,6 +2,7 @@ import {
   ClaudeSettings,
   CodexSettings,
   PluginInventoryError,
+  type PluginProvider,
   type PluginRecord,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -12,13 +13,16 @@ import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import type { V2PluginInstalledResponse } from "effect-codex-app-server/schema";
+import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as Settings from "../serverSettings.ts";
@@ -122,6 +126,43 @@ export const updatePluginEverywhere = Effect.fn("PluginInventory.updatePluginEve
   },
 );
 
+const PLUGIN_PROVIDERS: ReadonlyArray<PluginProvider> = ["claude", "codex"];
+
+/**
+ * Each agent's plugin list is loaded on its own and kept until an update or five minutes pass,
+ * so asking for Claude alone never waits on, or starts, Codex.
+ */
+export const makePluginListCache = Effect.fn("PluginInventory.makePluginListCache")(function* (
+  load: (
+    provider: PluginProvider,
+  ) => Effect.Effect<ReadonlyArray<PluginRecord>, PluginInventoryError>,
+) {
+  const cache = yield* Cache.make({ lookup: load, capacity: 2, timeToLive: "5 minutes" });
+  return {
+    list: (providers?: ReadonlyArray<PluginProvider>) =>
+      Effect.forEach(
+        PLUGIN_PROVIDERS.filter(
+          (provider) => providers === undefined || providers.includes(provider),
+        ),
+        (provider) =>
+          Cache.get(cache, provider).pipe(Effect.tapError(() => Cache.invalidate(cache, provider))),
+        { concurrency: "unbounded" },
+      ).pipe(Effect.map((lists) => lists.flat())),
+    invalidate: Cache.invalidateAll(cache),
+  };
+});
+
+/** Runs effects of one plugin name one at a time; other names don't wait. */
+export const makeUpdateLock = Effect.sync(() => {
+  const locks = new Map<string, Semaphore.Semaphore>();
+  return <A, E, R>(name: string, effect: Effect.Effect<A, E, R>) =>
+    Effect.suspend(() => {
+      const lock = locks.get(name) ?? Semaphore.makeUnsafe(1);
+      locks.set(name, lock);
+      return lock.withPermits(1)(effect);
+    });
+});
+
 const decodeClaudeSettings = Schema.decodeUnknownOption(ClaudeSettings);
 const decodeCodexSettings = Schema.decodeUnknownOption(CodexSettings);
 
@@ -143,7 +184,9 @@ function defaultInstanceConfigs(settings: ServerSettings) {
 export class PluginInventory extends Context.Service<
   PluginInventory,
   {
-    readonly list: Effect.Effect<ReadonlyArray<PluginRecord>, PluginInventoryError>;
+    readonly list: (
+      providers?: ReadonlyArray<PluginProvider>,
+    ) => Effect.Effect<ReadonlyArray<PluginRecord>, PluginInventoryError>;
     readonly update: (input: {
       readonly name: string;
     }) => Effect.Effect<ReadonlyArray<PluginRecord>, PluginInventoryError>;
@@ -181,22 +224,22 @@ const make = Effect.gen(function* () {
     Effect.orElseSucceed((): PluginRecord[] => []),
   );
 
-  const list = Effect.gen(function* () {
-    const { claude, codex } = yield* configs;
-    const [claudeRecords, codexRecords] = yield* Effect.all(
-      [
-        claude === undefined ? Effect.succeed([]) : listClaudePlugins(claude, environment),
-        codex === undefined ? Effect.succeed([]) : listCodex(codex),
-      ],
-      { concurrency: "unbounded" },
-    );
-    return [...claudeRecords, ...codexRecords];
-  }).pipe(
-    Effect.provideService(FileSystem.FileSystem, fileSystem),
-    Effect.provideService(Path.Path, path),
-    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-    Effect.withSpan("PluginInventory.list"),
+  const lists = yield* makePluginListCache((provider) =>
+    Effect.gen(function* () {
+      const { claude, codex } = yield* configs;
+      if (provider === "claude") {
+        return claude === undefined ? [] : yield* listClaudePlugins(claude, environment);
+      }
+      return codex === undefined ? [] : yield* listCodex(codex);
+    }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    ),
   );
+  const list = (providers?: ReadonlyArray<PluginProvider>) =>
+    lists.list(providers).pipe(Effect.withSpan("PluginInventory.list"));
+  const updateLock = yield* makeUpdateLock;
 
   const run: RunCli = Effect.fn("PluginInventory.run")(
     function* (provider, args) {
@@ -208,10 +251,17 @@ const make = Effect.gen(function* () {
           ? yield* makeClaudeEnvironment(claude ?? { homePath: "" }, environment)
           : yield* codexProcessEnvironment({ homePath: codex?.homePath, environment });
       const command = yield* resolveSpawnCommand(binaryPath, args, { env });
-      const result = yield* spawnAndCollect(
-        binaryPath,
-        ChildProcess.make(command.command, command.args, { env, shell: command.shell }),
-      ).pipe(Effect.timeout("3 minutes"));
+      // Once started, a half-run update would leave plugins mixed, so the caller leaving can't stop it.
+      const result = yield* Effect.uninterruptibleMask((restore) =>
+        Effect.forkDetach(
+          restore(
+            spawnAndCollect(
+              binaryPath,
+              ChildProcess.make(command.command, command.args, { env, shell: command.shell }),
+            ).pipe(Effect.timeout("3 minutes")),
+          ),
+        ).pipe(Effect.flatMap(Fiber.join)),
+      ).pipe(Effect.ensuring(lists.invalidate));
       if (result.code !== 0) {
         const output = (result.stderr || result.stdout).trim().slice(0, 500);
         return yield* new PluginInventoryError({
@@ -229,7 +279,7 @@ const make = Effect.gen(function* () {
   );
 
   const update = Effect.fn("PluginInventory.update")(function* (input: { readonly name: string }) {
-    return yield* updatePluginEverywhere(input.name, list, run);
+    return yield* updateLock(input.name, updatePluginEverywhere(input.name, list(), run));
   });
 
   return PluginInventory.of({ list, update });

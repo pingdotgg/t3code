@@ -13,6 +13,7 @@ import {
   AgentToolsListInput,
   PluginInventoryError,
   PluginRecord,
+  PluginsListInput,
   PluginUpdateInput,
 } from "./agentTools.ts";
 import {
@@ -1048,7 +1049,7 @@ const WsToolsListRpc = Rpc.make(WS_METHODS.toolsList, {
 });
 
 const WsPluginsListRpc = Rpc.make(WS_METHODS.pluginsList, {
-  payload: Schema.Struct({}),
+  payload: PluginsListInput,
   success: Schema.Array(PluginRecord),
   error: Schema.Union([PluginInventoryError, EnvironmentAuthorizationError]),
 });

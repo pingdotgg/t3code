@@ -4309,7 +4309,7 @@ const layerWsRpc = (
               Effect.andThen(peerLinkRequests.answer(input)),
             ),
           [WS_METHODS.toolsAgentMcpServers]: () => agentMcpServers.list,
-          [WS_METHODS.pluginsList]: () => pluginInventory.list,
+          [WS_METHODS.pluginsList]: (input) => pluginInventory.list(input.providers),
           [WS_METHODS.pluginUpdate]: (input) => pluginInventory.update(input),
           [WS_METHODS.toolsList]: Effect.fnUntraced(function* (input) {
             const thread =

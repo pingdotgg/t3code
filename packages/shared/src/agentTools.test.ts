@@ -9,7 +9,11 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { applyThreadToolOverrides, threadToolOverridesEqual } from "./agentTools.ts";
+import {
+  applyThreadToolOverrides,
+  threadToolOverridesEqual,
+  threadToolOverridesEqualIgnoringPlugins,
+} from "./agentTools.ts";
 import { resolveProjectSettings } from "./projectSettings.ts";
 import { applyServerSettingsPatch } from "./serverSettings.ts";
 
@@ -155,5 +159,19 @@ describe("mcpServers patches", () => {
     expect(requiredScopesForServerSettingsPatch({ disabledSkills: ["grill-me"] })).toEqual([
       AuthSettingsWriteScope,
     ]);
+  });
+});
+
+describe("threadToolOverridesEqualIgnoringPlugins", () => {
+  it("ignores plugin switches but not server or skill ones", () => {
+    expect(threadToolOverridesEqualIgnoringPlugins({ plugins: { "a@x": false } }, undefined)).toBe(
+      true,
+    );
+    expect(threadToolOverridesEqualIgnoringPlugins({ skills: { review: false } }, undefined)).toBe(
+      false,
+    );
+    expect(
+      threadToolOverridesEqualIgnoringPlugins({ mcpServers: { linear: false } }, undefined),
+    ).toBe(false);
   });
 });

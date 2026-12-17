@@ -232,8 +232,11 @@ export class AgentToolsListError extends Schema.TaggedError<AgentToolsListError>
 // ── Plugins ──────────────────────────────────────────────────────────
 
 /** An installed agent plugin; Claude ids read `name@marketplace`. */
+export const PluginProvider = Schema.Literals(["claude", "codex"]);
+export type PluginProvider = typeof PluginProvider.Type;
+
 export const PluginRecord = Schema.Struct({
-  provider: Schema.Literals(["claude", "codex"]),
+  provider: PluginProvider,
   id: Schema.String,
   name: Schema.String,
   version: Schema.NullOr(Schema.String),
@@ -243,6 +246,12 @@ export const PluginRecord = Schema.Struct({
   skills: Schema.Array(Schema.String),
 });
 export type PluginRecord = typeof PluginRecord.Type;
+
+/** Without `providers`, every agent is listed; the composer asks for Claude alone. */
+export const PluginsListInput = Schema.Struct({
+  providers: Schema.optionalKey(Schema.Array(PluginProvider)),
+});
+export type PluginsListInput = typeof PluginsListInput.Type;
 
 export const PluginUpdateInput = Schema.Struct({ name: TrimmedNonEmptyString });
 export type PluginUpdateInput = typeof PluginUpdateInput.Type;

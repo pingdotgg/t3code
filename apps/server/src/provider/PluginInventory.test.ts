@@ -2,13 +2,18 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { PluginInventoryError, type PluginRecord } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as TestClock from "effect/testing/TestClock";
 
 import {
   codexPluginRecords,
   listClaudePlugins,
+  makePluginListCache,
+  makeUpdateLock,
   updatePluginEverywhere,
 } from "./PluginInventory.ts";
 
@@ -120,5 +125,85 @@ it.effect("updates a plugin in every agent that has it, and refuses unknown name
     const unknown = yield* Effect.flip(updatePluginEverywhere("rm -rf", list, run));
     assert.instanceOf(unknown, PluginInventoryError);
     assert.lengthOf(calls, 3);
+  }),
+);
+
+const pluginRecord = (provider: PluginRecord["provider"], name: string): PluginRecord => ({
+  provider,
+  id: `${name}@x`,
+  name,
+  version: "1.0.0",
+  enabled: true,
+  hasHooks: false,
+  skills: [],
+});
+
+it.effect("lists only the asked agents and keeps each answer until an update or five minutes", () =>
+  Effect.gen(function* () {
+    const loads: string[] = [];
+    const cache = yield* makePluginListCache((provider) =>
+      Effect.sync(() => {
+        loads.push(provider);
+        return [pluginRecord(provider, provider)];
+      }),
+    );
+    assert.deepEqual(
+      (yield* cache.list(["claude"])).map((record) => record.provider),
+      ["claude"],
+    );
+    yield* cache.list(["claude"]);
+    assert.deepEqual(loads, ["claude"]);
+    assert.lengthOf(yield* cache.list(undefined), 2);
+    assert.deepEqual(loads, ["claude", "codex"]);
+    yield* cache.invalidate;
+    yield* cache.list(["claude"]);
+    assert.deepEqual(loads, ["claude", "codex", "claude"]);
+    yield* TestClock.adjust("5 minutes");
+    yield* cache.list(["claude"]);
+    assert.deepEqual(loads, ["claude", "codex", "claude", "claude"]);
+  }),
+);
+
+it.effect("answers Claude while Codex hangs", () =>
+  Effect.gen(function* () {
+    const cache = yield* makePluginListCache((provider) =>
+      provider === "codex" ? Effect.never : Effect.succeed([pluginRecord(provider, "a")]),
+    );
+    const claudeOnly = yield* cache.list(["claude"]);
+    assert.lengthOf(claudeOnly, 1);
+  }),
+);
+
+it.effect("runs updates of one plugin one at a time and different plugins together", () =>
+  Effect.gen(function* () {
+    const lock = yield* makeUpdateLock;
+    const events: string[] = [];
+    const release = yield* Deferred.make<void>();
+    const started = yield* Deferred.make<void>();
+    const slow = lock(
+      "caveman",
+      Effect.gen(function* () {
+        events.push("first start");
+        yield* Deferred.succeed(started, undefined);
+        yield* Deferred.await(release);
+        events.push("first end");
+      }),
+    );
+    const first = yield* Effect.forkChild(slow);
+    yield* Deferred.await(started);
+    const second = yield* Effect.forkChild(
+      lock(
+        "caveman",
+        Effect.sync(() => void events.push("second")),
+      ),
+    );
+    yield* lock(
+      "other",
+      Effect.sync(() => void events.push("other")),
+    );
+    assert.deepEqual(events, ["first start", "other"]);
+    yield* Deferred.succeed(release, undefined);
+    yield* Fiber.joinAll([first, second]);
+    assert.deepEqual(events, ["first start", "other", "first end", "second"]);
   }),
 );
