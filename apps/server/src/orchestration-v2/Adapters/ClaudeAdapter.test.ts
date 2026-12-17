@@ -5922,6 +5922,41 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("forwards context categories from getContextUsage", () =>
+    Effect.gen(function* () {
+      const categories = [
+        { id: "messages", name: "Messages", tokens: 137_200, kind: "used" },
+        { id: "skills", name: "Skills", tokens: 9_900, kind: "used" },
+        { id: "free_space", name: "Free space", tokens: 162_500, kind: "free" },
+      ] as const;
+      const h = yield* makeClaudeHarness({
+        query: { contextCategories: Effect.succeed(categories) },
+      });
+      const usage = {
+        input_tokens: 1_000,
+        output_tokens: 75,
+        cache_creation_input_tokens: 0,
+        cache_read_input_tokens: 0,
+      };
+      yield* h.startTurn("First.");
+      yield* h.claude.emitAll([
+        F.assistantText("One.", { messageId: "msg_one", usage }),
+        F.result({ result: "One." }),
+      ]);
+      yield* h.awaitTerminal(1);
+      yield* h.startTurn("Second.");
+      yield* h.claude.emitAll([
+        F.assistantText("Two.", { messageId: "msg_two", usage }),
+        F.result({ result: "Two." }),
+      ]);
+      yield* h.awaitTerminal(2);
+      const tokenUsages = h.harness
+        .eventsOf("provider_turn.updated")
+        .flatMap((e) => (e.providerTurn.tokenUsage ? [e.providerTurn.tokenUsage] : []));
+      assert.deepEqual(tokenUsages.at(-1)?.categories, categories);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect(
     "runs native compaction and keeps its context watermark separate from billed usage",
     () =>

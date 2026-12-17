@@ -138,6 +138,7 @@ import {
   type OrchestrationV2ProviderSession,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
+  type OrchestrationV2ProviderTurnTokenUsage,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2UserInputQuestion,
   type OrchestrationV2Subagent,
@@ -2301,6 +2302,19 @@ export const makeClaudeQueryRunner = (
         }).pipe(
           Effect.map((usage) =>
             usage.isAutoCompactEnabled ? usage.autoCompactThreshold : undefined,
+          ),
+        ),
+        contextCategories: Effect.tryPromise({
+          try: () => queryRuntime.getContextUsage({ detail: "summary" }),
+          catch: (cause) => queryRunnerError(cause, "getContextUsage"),
+        }).pipe(
+          // A newer CLI may add ids or kinds this wire doesn't know; those rows are skipped.
+          Effect.map(({ categories }) =>
+            categories.flatMap(({ id, name, tokens, kind }) =>
+              id !== undefined && ["used", "free", "buffer", "deferred"].includes(kind)
+                ? [{ id, name, tokens, kind }]
+                : [],
+            ),
           ),
         ),
         listPermissionRules: Effect.tryPromise({
@@ -7020,6 +7034,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         // session once per turn. Only background compaction uses it: token usage leaves it out.
         const autoCompactThresholds = new Map<string, number>();
         const autoCompactThresholdReads = new WeakSet<ActiveClaudeTurnContext>();
+        const contextCategories = new Map<
+          string,
+          NonNullable<OrchestrationV2ProviderTurnTokenUsage["categories"]>
+        >();
+        const contextCategoryReads = new WeakSet<ActiveClaudeTurnContext>();
         const goalCheckedTurns = new Set<string>();
         // Background subagents can finish after root settlement; retain their registry for wake evidence and hydration.
         const sessionSubagentsByTaskId = yield* Ref.make(new Map<string, ActiveClaudeSubagent>());
@@ -7596,6 +7615,20 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           });
         });
 
+        const refreshContextCategories = Effect.fnUntraced(function* (nativeThreadId: string) {
+          const live = yield* Ref.get(queryContext);
+          if (live?.nativeThreadId !== nativeThreadId || live.query.contextCategories === undefined)
+            return;
+          yield* live.query.contextCategories.pipe(
+            Effect.timeout("5 seconds"),
+            Effect.tap((categories) =>
+              Effect.sync(() => contextCategories.set(nativeThreadId, categories)),
+            ),
+            Effect.ignore,
+            Effect.forkIn(sessionScope),
+          );
+        });
+
         // Usage without input is a placeholder, not a context measurement.
         const emitContextUsage = Effect.fnUntraced(function* (
           context: ActiveClaudeTurnContext,
@@ -7676,6 +7709,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               );
             }
           }
+          const categories = contextCategories.get(context.nativeThreadId);
+          if (categories === undefined && !contextCategoryReads.has(context)) {
+            contextCategoryReads.add(context);
+            yield* refreshContextCategories(context.nativeThreadId);
+          }
           yield* emitProviderEvent({
             type: "provider_turn.updated",
             driver: CLAUDE_PROVIDER,
@@ -7694,7 +7732,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               status: "running",
               startedAt: context.startedAt,
               completedAt: null,
-              tokenUsage,
+              tokenUsage: categories === undefined ? tokenUsage : { ...tokenUsage, categories },
               ...(context.executedModel === undefined ? {} : { model: context.executedModel }),
             },
           });
@@ -11335,6 +11373,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
           }
 
+          yield* refreshContextCategories(input.context.nativeThreadId);
           const threadDisposition = input.threadDisposition ?? "reusable";
           const promptDropped = input.status !== "completed" && input.promptDropped === true;
           const terminalEvent: ProviderAdapter.ProviderAdapterEvent =
@@ -15577,6 +15616,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const closed = yield* Deferred.make<void, never>();
           // A new process reads its own compaction point; the old one's is not carried over.
           autoCompactThresholds.delete(nativeThreadId);
+          contextCategories.delete(nativeThreadId);
           const context: ClaudeLiveQueryContext = {
             options: queryOptions,
             queryPolicy,

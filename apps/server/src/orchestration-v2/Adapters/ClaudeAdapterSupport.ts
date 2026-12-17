@@ -15,6 +15,7 @@ import {
   type ClaudeSettings,
   type OrchestrationV2ProviderCapabilities,
   type OrchestrationV2ProviderSession,
+  type OrchestrationV2ProviderTurnTokenUsage,
   type ThreadId,
 } from "@t3tools/contracts";
 import type * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -234,6 +235,11 @@ export interface ClaudeAgentSdkQuerySession {
   }) => Effect.Effect<unknown, ClaudeAgentSdkQueryRunnerError>;
   /** Where Claude auto-compacts this session, or undefined with auto-compaction off. */
   readonly autoCompactThreshold?: Effect.Effect<number | undefined, ClaudeAgentSdkQueryRunnerError>;
+  /** Claude's local estimate of what fills the context window; no API call. */
+  readonly contextCategories?: Effect.Effect<
+    NonNullable<OrchestrationV2ProviderTurnTokenUsage["categories"]>,
+    ClaudeAgentSdkQueryRunnerError
+  >;
   readonly claimBackgroundCompaction?: Effect.Effect<boolean>;
   readonly listPermissionRules: Effect.Effect<
     ReadonlyArray<ClaudePermissionRule>,
