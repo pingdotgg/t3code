@@ -1,4 +1,5 @@
 import type { SharedProjectItem } from "@t3tools/contracts";
+import { createProjectSync, type SyncState } from "./projectSync";
 import { createProjectLink } from "./projectLink";
 import { json, type Entry } from "@t3tools/shared/roomEntry";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -33,6 +34,7 @@ function parseCode(code: string, kind: "offer" | "answer") {
 export function directRoom(options: {
   invite?: string;
   stun: boolean;
+  syncState?: (state: SyncState) => void;
   status: (state: DirectState, code?: string) => void;
   folder: (root: SharedProjectItem | null) => void;
   receive: (entry: Entry) => void;
@@ -44,6 +46,10 @@ export function directRoom(options: {
   });
   const channel = peer.createDataChannel("room", { negotiated: true, id: 0 });
   const fileChannel = peer.createDataChannel("files", { negotiated: true, id: 2 });
+  const sync = createProjectSync(
+    peer.createDataChannel("sync", { negotiated: true, id: 4 }),
+    (state) => options.syncState?.(state),
+  );
   const files = createProjectLink(fileChannel, options.folder);
   let closed = false;
   let expiry = window.setTimeout(end, 300000);
@@ -54,6 +60,7 @@ export function directRoom(options: {
     closed = true;
     window.clearTimeout(expiry);
     finishGathering?.();
+    sync.close();
     files.close();
     channel.close();
     peer.close();
@@ -108,6 +115,7 @@ export function directRoom(options: {
   void prepare().catch(end);
   return {
     files,
+    sync,
     close,
     async accept(code: string) {
       const answer = parseCode(code, "answer");

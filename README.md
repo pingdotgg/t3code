@@ -28,6 +28,14 @@ To work with your own agent, open a thread on your own machine, connect to the r
 
 **Stop sharing** revokes access for future reads. The peer may keep data already received. Hidden entries, dependencies and some common credential filenames are filtered, but ordinary files may contain secrets. Check all subfolders before sharing. Access does not include a remote shell, an agent, a writable mount or automatic project sync.
 
+### Two-way sync
+
+Open the imported project in a local thread and reconnect the direct room there. In Chrome or Edge, both people select **Choose files to sync**. One selects the originals, the other selects their copies under `shared/`. Review the files and select **Start two-way sync** on each machine. Grant write access only for files you trust your teammate to replace. This permission is separate from read-only folder sharing.
+
+Select up to 20 existing files with distinct filenames, each at most 32 KiB. Names and bytes must match on both sides to begin. Saved changes from either person or their local agent are checked about every 1.2 seconds. Closing the dialog keeps sync running. **Stop sync**, leaving the room or switching threads ends it. New files, deletions, renames and unsaved editor changes do not propagate.
+
+If sync pauses, keep both versions, compare and reconcile them manually, then select matching files again. Changes are checked before replacing each file, but an external editor can still save during the final replacement. Keep backups. There is no automatic merge or offline queue.
+
 ### Folder room
 
 Choose the same private synced folder as your teammate. Enter a display name and post a message. The open room follows the latest 80 posts. Rejoin after changing threads or reloading.

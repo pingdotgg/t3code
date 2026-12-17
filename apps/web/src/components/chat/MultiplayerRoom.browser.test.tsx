@@ -48,6 +48,8 @@ it("keeps agent drafts private and allows revocable, read-only project access", 
   onTestFinished,
 }) => {
   const quote = vi.fn(() => true);
+  const pick = vi.fn<() => Promise<FileSystemFileHandle[]>>();
+  vi.stubGlobal("showOpenFilePicker", pick);
   const add = vi.fn(async () => "/projects/Project");
   await using screen = await render(
     <>
@@ -144,6 +146,46 @@ it("keeps agent drafts private and allows revocable, read-only project access", 
   await expect.element(page.getByRole("button", { name: "notes.txt" })).not.toBeInTheDocument();
   await userEvent.keyboard("{Escape}");
   await open(0);
+  const left = await project.getFileHandle("sync.txt", { create: true });
+  const right = await nested.getFileHandle("sync.txt", { create: true });
+  async function edit(handle: FileSystemFileHandle, text: string) {
+    const stream = await handle.createWritable();
+    await stream.write(text);
+    await stream.close();
+  }
+  const read = async (handle: FileSystemFileHandle) => (await handle.getFile()).text();
+  pick.mockResolvedValueOnce([left]).mockResolvedValueOnce([right]);
+  await click("Choose files to sync");
+  await click("Start two-way sync");
+  await expect.element(page.getByText("Waiting for matching files")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await open(1);
+  await click("Choose files to sync");
+  await click("Start two-way sync");
+  await expect.element(page.getByRole("dialog").getByText("Syncing")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await edit(left, "hello");
+  await expect.poll(() => read(right), { timeout: 6000 }).toBe("hello");
+  await edit(right, "world");
+  await expect.poll(() => read(left), { timeout: 6000 }).toBe("world");
+  await Promise.all([edit(left, "left"), edit(right, "right")]);
+  await open(0);
+  await expect.element(page.getByText(/Sync paused. Check/), { timeout: 6000 }).toBeVisible();
+  expect(await read(left)).toBe("left");
+  expect(await read(right)).toBe("right");
+  await edit(right, "left");
+  pick.mockResolvedValueOnce([left]).mockResolvedValueOnce([right]);
+  await click("Choose files to sync");
+  await click("Start two-way sync");
+  await userEvent.keyboard("{Escape}");
+  await open(1);
+  await click("Choose files to sync");
+  await click("Start two-way sync");
+  await expect.element(page.getByRole("dialog").getByText("Syncing")).toBeVisible();
+  await click("Stop sync");
+  await userEvent.keyboard("{Escape}");
+  await open(0);
+  await expect.element(page.getByRole("button", { name: "Choose files to sync" })).toBeVisible();
   await click("Leave room");
   await userEvent.keyboard("{Escape}");
   await open(1);

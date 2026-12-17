@@ -1,4 +1,12 @@
 {
+  "4ce28654dc6b9eed": "Sincronización pausada",
+  "1d095d46a6d14ca4": "Sincronizando",
+  "d3c4fed7360b34b9": "Sincronización pausada. Revisa ambas copias, resuelve las diferencias y vuelve a seleccionar archivos idénticos.",
+  "a62f2e12912207a1": "Esperando archivos idénticos",
+  "408e4822aa4854d6": "Detener sincronización",
+  "bf28d5534d55c47e": "Ambos pueden sobrescribir estos archivos durante la conexión. Elige copias idénticas con nombres únicos. Hasta 20 archivos de 32 KB.",
+  "35ad10eea663036b": "Iniciar sincronización bidireccional",
+  "b0e9ef5685ae0168": "Elegir archivos para sincronizar",
   "fb49dd619c5e4b20": "Copia archivos fiables a un proyecto nuevo en este equipo. Los cambios son locales. Hasta 100 archivos de 4 MB, 16 MB en total.",
   "369aef1fac300ff4": "Archivos seleccionados",
   "737ee16a193d8d77": "Añadir como proyecto",

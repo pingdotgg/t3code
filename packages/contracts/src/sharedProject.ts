@@ -24,3 +24,21 @@ export const ProjectPacket = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("error"), request: id }),
 ]);
 export type ProjectPacket = typeof ProjectPacket.Type;
+
+export const ProjectSyncPacket = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("start"),
+    id,
+    files: Schema.Array(Schema.Struct({ name, hash: id })).check(Schema.isMaxLength(20)),
+  }),
+  Schema.Struct({ kind: Schema.Literal("stop"), id, conflict: Schema.Boolean }),
+  Schema.Struct({
+    kind: Schema.Literal("edit"),
+    id,
+    target: id,
+    name,
+    base: id,
+    data: Schema.String.check(Schema.isMaxLength(44000)),
+  }),
+]);
+export type ProjectSyncPacket = typeof ProjectSyncPacket.Type;

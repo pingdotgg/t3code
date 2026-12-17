@@ -1,4 +1,12 @@
 {
+  "4ce28654dc6b9eed": "Synchronizacja wstrzymana",
+  "1d095d46a6d14ca4": "Synchronizowanie",
+  "d3c4fed7360b34b9": "Wstrzymano synchronizację. Porównaj kopie, usuń różnice i ponownie wybierz identyczne pliki.",
+  "a62f2e12912207a1": "Oczekiwanie na zgodne pliki",
+  "408e4822aa4854d6": "Zatrzymaj synchronizację",
+  "bf28d5534d55c47e": "Obie osoby mogą nadpisywać pliki podczas połączenia. Wybierz identyczne kopie o unikalnych nazwach. Do 20 plików po 32 KB.",
+  "35ad10eea663036b": "Rozpocznij synchronizację dwukierunkową",
+  "b0e9ef5685ae0168": "Wybierz pliki do synchronizacji",
   "fb49dd619c5e4b20": "Skopiuj zaufane pliki do nowego projektu lokalnego. Zmiany pozostaną lokalne. Do 100 plików po 4 MB, łącznie 16 MB.",
   "369aef1fac300ff4": "Wybrane pliki",
   "737ee16a193d8d77": "Dodaj jako projekt",

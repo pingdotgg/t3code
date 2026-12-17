@@ -1,4 +1,12 @@
 {
+  "4ce28654dc6b9eed": "Synk pausad",
+  "1d095d46a6d14ca4": "Synkroniserar",
+  "d3c4fed7360b34b9": "Synk pausad. Jämför kopiorna, åtgärda skillnaderna och välj identiska filer igen.",
+  "a62f2e12912207a1": "Väntar på matchande filer",
+  "408e4822aa4854d6": "Stoppa synk",
+  "bf28d5534d55c47e": "Båda kan skriva över filerna under anslutningen. Välj identiska kopior med unika namn. Högst 20 filer på 32 KB var.",
+  "35ad10eea663036b": "Starta tvåvägssynk",
+  "b0e9ef5685ae0168": "Välj filer att synkronisera",
   "fb49dd619c5e4b20": "Kopiera betrodda filer till ett nytt lokalt projekt. Ändringar sparas lokalt. Högst 100 filer på 4 MB var, totalt 16 MB.",
   "369aef1fac300ff4": "Valda filer",
   "737ee16a193d8d77": "Lägg till som projekt",

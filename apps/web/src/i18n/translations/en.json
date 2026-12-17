@@ -1,4 +1,12 @@
 {
+  "4ce28654dc6b9eed": "Sync paused",
+  "1d095d46a6d14ca4": "Syncing",
+  "d3c4fed7360b34b9": "Sync paused. Check both copies, reconcile any differences and select matching files again.",
+  "a62f2e12912207a1": "Waiting for matching files",
+  "408e4822aa4854d6": "Stop sync",
+  "bf28d5534d55c47e": "Both people can overwrite these files while connected. Choose identical copies with unique names. Up to 20 files, 32 KB each.",
+  "35ad10eea663036b": "Start two-way sync",
+  "b0e9ef5685ae0168": "Choose files to sync",
   "fb49dd619c5e4b20": "Copy trusted files into a new project on this machine. Edits stay local. Up to 100 files, 4 MB each, 16 MB total.",
   "369aef1fac300ff4": "Selected files",
   "737ee16a193d8d77": "Add as project",

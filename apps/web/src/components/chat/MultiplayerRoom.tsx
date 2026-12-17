@@ -1,4 +1,6 @@
 import type { SharedProjectItem } from "@t3tools/contracts";
+import { SyncControls } from "./SyncControls";
+import type { SyncState } from "./projectSync";
 import { ProjectShare } from "./ProjectShare";
 import type { ImportProject, ProjectLink } from "./projectLink";
 import { json, pattern, type Entry } from "@t3tools/shared/roomEntry";
@@ -69,6 +71,7 @@ export function MultiplayerRoom({ importProject, latestReply, onQuote }: Props) 
   const [incoming, setIncoming] = useState("");
   const [stun, setStun] = useState(false);
   const [invalid, setInvalid] = useState(false);
+  const [syncState, setSyncState] = useState<SyncState>({ phase: "off", names: [] });
   const [files, setFiles] = useState<ProjectLink>();
   const [shared, setShared] = useState<string>();
   const [remote, setRemote] = useState<SharedProjectItem | null>(null);
@@ -118,6 +121,7 @@ export function MultiplayerRoom({ importProject, latestReply, onQuote }: Props) 
             setDraft("");
           }
         },
+        syncState: setSyncState,
         folder: setRemote,
         receive: append,
       });
@@ -214,7 +218,9 @@ export function MultiplayerRoom({ importProject, latestReply, onQuote }: Props) 
           aria-label={gt`Multiplayer`}
           onClick={() => setOpen(true)}
         >
-          {shared ? <FolderIcon /> : <UsersIcon />}
+          {shared || syncState.phase !== "off" ? <FolderIcon /> : <UsersIcon />}
+          {syncState.phase === "conflict" && <span role="alert">{gt`Sync paused`}</span>}
+          {syncState.phase === "live" && <span>{gt`Syncing`}</span>}
           <span className="hidden lg:inline">{gt`Multiplayer`}</span>
         </Button>
       </div>
@@ -249,12 +255,18 @@ export function MultiplayerRoom({ importProject, latestReply, onQuote }: Props) 
                       onClick={leave}
                     >{gt`Leave room`}</Button>
                   </div>
+                  {connected && (
+                    <SyncControls state={syncState} getSync={() => peer.current?.sync} />
+                  )}
                   {connected && files && (
                     <ProjectShare
                       importProject={importProject}
                       link={files}
                       shared={shared}
-                      onShare={setShared}
+                      onShare={(name) => {
+                        if (!name) peer.current?.sync.stop();
+                        setShared(name);
+                      }}
                       remote={remote}
                     />
                   )}
