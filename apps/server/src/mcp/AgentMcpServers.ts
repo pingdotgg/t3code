@@ -102,6 +102,8 @@ function jsonEntry(name: string, entry: unknown, project?: string): FoundMcpServ
   const url = stringOf(entry.url) ?? stringOf(entry.serverUrl) ?? stringOf(entry.httpUrl);
   if (url === undefined) return undefined;
   if (entry.type === "sse") return found(name, undefined, { ...common, unsupported: "sse" });
+  // Claude's WebSocket servers aren't HTTP ones, and T3 has no transport for them.
+  if (entry.type === "ws") return undefined;
   const headers = variables(entry.headers, valuesToEnter, (header) => `${header} header`);
   return found(name, { type: "http", url, headers }, common);
 }
