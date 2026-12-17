@@ -37,6 +37,7 @@ export const BUTTON_SIZES = [
   "sm-touch",
   "sm-multiline",
   "default",
+  "multiline",
   "lg",
   "xl",
   "sm-pill",
@@ -114,6 +115,8 @@ const SIZES: Record<ButtonSize, string> = {
   "sm-multiline":
     "min-h-8 gap-1.5 px-[calc(--spacing(2.5)-1px)] py-[calc(--spacing(1)-1px)] whitespace-normal sm:min-h-7",
   default: "h-9 px-[calc(--spacing(3)-1px)] sm:h-8",
+  multiline:
+    "min-h-9 px-[calc(--spacing(3)-1px)] py-[calc(--spacing(1.5)-1px)] whitespace-normal sm:min-h-8",
   lg: "h-10 px-[calc(--spacing(3.5)-1px)] sm:h-9",
   xl: "h-11 px-[calc(--spacing(4)-1px)] text-lg sm:h-10 sm:text-base [&_svg:not([class*='size-'])]:size-5 sm:[&_svg:not([class*='size-'])]:size-4.5",
   "sm-pill": "h-8 gap-1.5 rounded-full px-2.5 sm:h-7",

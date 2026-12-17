@@ -399,6 +399,7 @@ export const CustomSnoozeDialog = Html.component({
                 Dialog.Footer(h).children(
                   Button(h, {
                     variant: "ghost-muted",
+                    size: "multiline",
                     onPress: CustomSnoozeDialogMessage.PressedSnoozeOptions(),
                   })
                     .class("sm:mr-auto")
