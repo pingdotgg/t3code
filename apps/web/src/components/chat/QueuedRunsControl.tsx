@@ -1,3 +1,13 @@
+import {
+  DndContext,
+  PointerSensor,
+  pointerWithin,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from "@dnd-kit/core";
+import { restrictToVerticalAxis } from "@dnd-kit/modifiers";
+import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
@@ -42,7 +52,15 @@ import {
 import * as DateTime from "effect/DateTime";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
+import {
+  useId,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type ComponentPropsWithoutRef,
+  type ReactNode,
+  type Ref,
+} from "react";
 
 import { useAssetUrls } from "../../assets/assetUrls";
 import { threadEnvironment } from "../../state/threads";
@@ -305,6 +323,18 @@ export function QueuedRunsControl({
     }
   };
 
+  const canReorder = props.canOperateThread && busyRunId === null && queued.length > 1;
+  const handleDrop = ({ active, over }: DragEndEvent) => {
+    if (!canReorder || !over || active.id === over.id || active.id === props.editingRunId) return;
+    const from = visibleItems.findIndex((item) => item.runId === active.id);
+    const to = visibleItems.findIndex((item) => item.runId === over.id);
+    const runId = visibleItems[from]?.runId;
+    if (!runId || to < 0) return;
+    // A downward move lands after the target. Its successor can be hidden behind Show all.
+    const beforeRunId = queued[to + (from < to ? 1 : 0)]?.run.id ?? null;
+    void move(runId, beforeRunId, false);
+  };
+
   return (
     <section
       aria-label={gt`${plural(
@@ -327,7 +357,11 @@ export function QueuedRunsControl({
           },
         )}`}
       </span>
-      <ol className="flex flex-col items-end gap-3" id={queueListId}>
+      <QueueList
+        id={queueListId}
+        onDragEnd={handleDrop}
+        items={visibleItems.flatMap((item) => (item.runId === null ? [] : [item.runId]))}
+      >
         {visibleItems.map((item, position) => {
           const previewText = isAttachmentOnlyBootstrapPrompt(item.text)
             ? ""
@@ -342,7 +376,10 @@ export function QueuedRunsControl({
           const sentText = { text: item.message?.text ?? item.text, attachments: item.attachments };
           const movesCommandFirst = isSlashCommand(sentText) && parseGoalCommand(sentText) === null;
           return (
-            <li
+            <QueueRow
+              itemId={item.key}
+              movable={canReorder && !isEditing && !item.pending}
+              pending={item.pending}
               key={item.key}
               aria-label={gt`Queued message ${{ position: position + 1 }} of ${{ total: items.length }}, not sent`}
               aria-posinset={position + 1}
@@ -523,10 +560,10 @@ export function QueuedRunsControl({
                   </>
                 )}
               </QueuedMessage>
-            </li>
+            </QueueRow>
           );
         })}
-      </ol>
+      </QueueList>
       {collapsible ? (
         <div className="self-end pe-1 text-xs pointer-coarse:[&_[data-slot=inline-button]]:relative pointer-coarse:[&_[data-slot=inline-button]]:after:absolute pointer-coarse:[&_[data-slot=inline-button]]:after:-inset-x-1.5 pointer-coarse:[&_[data-slot=inline-button]]:after:-inset-y-3.5">
           <InlineButton
@@ -557,6 +594,76 @@ export function QueuedRunsControl({
         </div>
       ) : null}
     </section>
+  );
+}
+
+function QueueList({
+  id,
+  onDragEnd,
+  items,
+  children,
+}: {
+  id: string;
+  onDragEnd: (event: DragEndEvent) => void;
+  items: RunId[];
+  children: ReactNode;
+}) {
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
+  return (
+    <DndContext
+      sensors={sensors}
+      modifiers={[restrictToVerticalAxis]}
+      collisionDetection={pointerWithin}
+      onDragEnd={onDragEnd}
+    >
+      <SortableContext items={items} strategy={verticalListSortingStrategy}>
+        <ol className="flex flex-col items-end gap-3" id={id}>
+          {children}
+        </ol>
+      </SortableContext>
+    </DndContext>
+  );
+}
+
+function QueueRow({
+  itemId,
+  movable,
+  pending,
+  className,
+  ...props
+}: ComponentPropsWithoutRef<"li"> & {
+  itemId: string;
+  movable: boolean;
+  pending: boolean;
+}) {
+  const { setNodeRef, listeners, transform, transition, isDragging } = useSortable({
+    id: itemId,
+    disabled: { draggable: !movable, droppable: pending },
+  });
+  return (
+    <li
+      {...props}
+      ref={setNodeRef}
+      className={cn(
+        className,
+        movable && "[&_[data-queue-bubble]]:cursor-grab [&_[data-queue-bubble]]:select-none",
+        isDragging &&
+          "pointer-events-none relative z-10 [&_[data-queue-bubble]]:border-primary [&_[data-queue-bubble]]:bg-popover [&_[data-queue-bubble]]:shadow-md",
+      )}
+      style={{ transform: transform ? `translateY(${transform.y}px)` : undefined, transition }}
+      onPointerDown={(event) => {
+        const target = event.target;
+        if (
+          !movable ||
+          event.pointerType === "touch" ||
+          !(target instanceof Element) ||
+          !target.closest("[data-queue-bubble]") ||
+          target.closest("button, a, input, [role=button], [contenteditable=true]")
+        )
+          return;
+        listeners?.onPointerDown?.(event);
+      }}
+    />
   );
 }
 
@@ -648,6 +755,7 @@ function QueuedMessage(props: {
       )}
       {/* Dashed and unfilled: a turn that has not been sent yet. */}
       <div
+        data-queue-bubble
         className={cn(
           "flex min-w-0 max-w-[80%] flex-col rounded-2xl border border-dashed text-sm",
           props.isEditing
