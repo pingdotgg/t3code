@@ -78,16 +78,23 @@ function SoftKeyboardShowing() {
   return <output>{String(useSoftKeyboardShowing())}</output>;
 }
 
-// Android tab bars and the compose button hide while this reports the keyboard showing.
-it("reports the soft keyboard hidden after Android repairs the IME inset without keyboardWillHide", () => {
-  using _keyboard = setup();
+function renderSoftKeyboardShowing() {
   const container = document.createElement("div");
   const root = createRoot(container);
   act(() => root.render(<SoftKeyboardShowing />));
-  using _screen = { [Symbol.dispose]: () => act(() => root.unmount()) };
+  return { container, [Symbol.dispose]: () => act(() => root.unmount()) };
+}
+
+// The Android tab bar and the compose button each hide while this reports the keyboard showing.
+it("reports the soft keyboard hidden after Android repairs the IME inset without keyboardWillHide", () => {
+  using _keyboard = setup();
+  using tabBar = renderSoftKeyboardShowing();
+  using composeButton = renderSoftKeyboardShowing();
+
+  const shown = () => [tabBar.container.textContent, composeButton.container.textContent];
 
   emit("keyboardWillShow", 376);
+  expect(shown()).toEqual(["true", "true"]);
   emit("keyboardDidHide", 0);
-
-  expect(container.textContent).toBe("false");
+  expect(shown()).toEqual(["false", "false"]);
 });

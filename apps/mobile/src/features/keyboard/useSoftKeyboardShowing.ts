@@ -9,7 +9,6 @@ let keyboardShowing = KeyboardController.isVisible();
 function subscribeKeyboardShowing(onChange: () => void) {
   keyboardShowing = KeyboardController.isVisible();
   const set = (showing: boolean) => () => {
-    if (keyboardShowing === showing) return;
     keyboardShowing = showing;
     onChange();
   };
