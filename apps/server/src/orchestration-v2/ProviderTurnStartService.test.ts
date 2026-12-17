@@ -60,6 +60,7 @@ import {
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import {
   layerThreadWorktreeRestore,
+  makeFindRemovedWorktree,
   ThreadWorktreeRestore,
 } from "../workspace/restoreMissingWorktree.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -2351,10 +2352,30 @@ effectIt.effect("leaves a managed worktree folder without .git that holds user f
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+    const findRemovedWorktree = yield* makeFindRemovedWorktree().pipe(
+      Effect.provide(layerNoTaskFolders),
+    );
     const worktreesDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-leftover-" });
     const worktreePath = path.join(worktreesDir, "project", "restore");
     yield* fileSystem.makeDirectory(path.join(worktreePath, "node_modules"), { recursive: true });
+    expect(yield* findRemovedWorktree({ worktreePath, branch: "feature/restore" })).toEqual(
+      Option.some(worktreePath),
+    );
+    const compactHarness = makeLocalCommandHarness({
+      text: "/compact",
+      previousMessages: ["Summarize the change"],
+      worktreePath,
+      worktreesDir,
+      fileSystem,
+    });
+    yield* compactHarness.start;
+    expect(compactHarness.createWorktree).not.toHaveBeenCalled();
+    expect(compactHarness.projection().runs.at(-1)?.status).toBe("failed");
+
     yield* fileSystem.writeFileString(path.join(worktreePath, "notes.md"), "keep me");
+    expect(
+      Option.isNone(yield* findRemovedWorktree({ worktreePath, branch: "feature/restore" })),
+    ).toBe(true);
     const harness = makeLocalCommandHarness({
       text: "Continue",
       worktreePath,
