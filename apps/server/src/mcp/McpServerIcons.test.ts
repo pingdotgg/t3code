@@ -55,62 +55,78 @@ const PIXEL =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
 
 /** An MCP server that advertises its icon only to a signed-in client, and serves a favicon. */
-const iconServer = Effect.acquireRelease(
-  Effect.promise(
-    () =>
-      new Promise<{ readonly url: string; readonly close: () => void }>((resolve) => {
-        const server = NodeHttp.createServer((request, response) => {
-          let body = "";
-          request.on("data", (chunk) => (body += chunk));
-          request.on("end", () => {
-            if (request.url === "/favicon.ico") {
-              response.writeHead(200, { "content-type": "image/x-icon" });
-              return response.end("ico");
-            }
-            if (request.headers.authorization !== "Bearer t3-token") {
-              response.writeHead(401);
-              return response.end();
-            }
-            if (request.method !== "POST") {
-              response.writeHead(405);
-              return response.end();
-            }
-            const message = JSON.parse(body) as { id?: number; method: string };
-            if (message.id === undefined) {
-              response.writeHead(202);
-              return response.end();
-            }
-            response.writeHead(200, { "content-type": "application/json" });
-            response.end(
-              JSON.stringify({
-                jsonrpc: "2.0",
-                id: message.id,
-                result: {
-                  protocolVersion: "2025-11-25",
-                  capabilities: {},
-                  serverInfo: { name: "notes", version: "1", icons: [{ src: PIXEL }] },
-                },
-              }),
-            );
+const iconServer = (faviconPath = "/favicon.ico") =>
+  Effect.acquireRelease(
+    Effect.promise(
+      () =>
+        new Promise<{ readonly url: string; readonly close: () => void }>((resolve) => {
+          const server = NodeHttp.createServer((request, response) => {
+            let body = "";
+            request.on("data", (chunk) => (body += chunk));
+            request.on("end", () => {
+              if (request.url === faviconPath) {
+                const type = faviconPath.endsWith(".png") ? "image/png" : "image/x-icon";
+                response.writeHead(200, { "content-type": type });
+                return response.end("icon");
+              }
+              if (request.headers.authorization !== "Bearer t3-token") {
+                response.writeHead(401);
+                return response.end();
+              }
+              if (request.method !== "POST") {
+                response.writeHead(405);
+                return response.end();
+              }
+              const message = JSON.parse(body) as { id?: number; method: string };
+              if (message.id === undefined) {
+                response.writeHead(202);
+                return response.end();
+              }
+              response.writeHead(200, { "content-type": "application/json" });
+              response.end(
+                JSON.stringify({
+                  jsonrpc: "2.0",
+                  id: message.id,
+                  result: {
+                    protocolVersion: "2025-11-25",
+                    capabilities: {},
+                    serverInfo: { name: "notes", version: "1", icons: [{ src: PIXEL }] },
+                  },
+                }),
+              );
+            });
           });
-        });
-        server.listen(0, "127.0.0.1", () => {
-          const { port } = server.address() as { port: number };
-          resolve({ url: `http://127.0.0.1:${port}/mcp`, close: () => server.close() });
-        });
-      }),
-  ),
-  (server) => Effect.sync(server.close),
-);
+          server.listen(0, "127.0.0.1", () => {
+            const { port } = server.address() as { port: number };
+            resolve({ url: `http://127.0.0.1:${port}/mcp`, close: () => server.close() });
+          });
+        }),
+    ),
+    (server) => Effect.sync(server.close),
+  );
 
 it.effect("asks a signed-in server for its advertised icon, and falls back to its favicon", () =>
   Effect.gen(function* () {
-    const { url } = yield* iconServer;
+    const { url } = yield* iconServer();
     const icons = yield* McpServerIcons.McpServerIcons;
     assert.strictEqual(yield* icons.iconFor(url, { authorization: "Bearer t3-token" }), PIXEL);
     assert.strictEqual(
       yield* icons.iconFor(url),
-      `data:image/x-icon;base64,${Buffer.from("ico").toString("base64")}`,
+      `data:image/x-icon;base64,${Buffer.from("icon").toString("base64")}`,
+    );
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(McpServerIcons.layer.pipe(Layer.provide(FetchHttpClient.layer))),
+  ),
+);
+
+it.effect("falls back to a PNG favicon when the server has no favicon.ico", () =>
+  Effect.gen(function* () {
+    const { url } = yield* iconServer("/apple-touch-icon.png");
+    const icons = yield* McpServerIcons.McpServerIcons;
+    assert.strictEqual(
+      yield* icons.iconFor(url),
+      `data:image/png;base64,${Buffer.from("icon").toString("base64")}`,
     );
   }).pipe(
     Effect.scoped,
