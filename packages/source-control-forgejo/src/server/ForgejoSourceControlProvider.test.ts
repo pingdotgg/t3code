@@ -160,9 +160,12 @@ const requiredChecksLayer = (
     },
   });
 
-it.effect.each([["ci/required-deploy", true]] as const)(
-  "keeps missing required pattern %s pending (supported: %s)",
-  ([missing, supported]) =>
+it.effect.each([
+  ["ci/required-*", "ci/required-deploy"],
+  ["ci/{required,gated}-[a-z]*", "ci/{deploy,release}"],
+] as const)(
+  "marks checks matching %s required and keeps missing %s pending",
+  ([pattern, missing]) =>
     Effect.gen(function* () {
       const provider = yield* ForgejoPullRequestProvider.make;
       const readChecks = provider.getChangeRequestChecks;
@@ -172,24 +175,12 @@ it.effect.each([["ci/required-deploy", true]] as const)(
       for (const checks of [summary.checks, detail.checks]) {
         assert.deepStrictEqual(
           checks.map((check) => [check.name, check.status, check.required]),
-          supported
-            ? [
-                ["ci/optional-lint", "failure", undefined],
-                ["ci/required-build", "success", true],
-                [missing, "pending", true],
-              ]
-            : [
-                ["ci/required-build", "success", undefined],
-                ["ci/optional-lint", "success", undefined],
-                [missing, "pending", undefined],
-              ],
+          [
+            ["ci/optional-lint", "failure", undefined],
+            ["ci/required-build", "success", true],
+            [missing, "pending", true],
+          ],
         );
-        if (!supported) {
-          assert.strictEqual(
-            checks.at(-1)?.description,
-            "Required check pattern cannot be evaluated.",
-          );
-        }
       }
     }).pipe(
       Effect.provide(
@@ -198,11 +189,8 @@ it.effect.each([["ci/required-deploy", true]] as const)(
             name: "release/1.x",
             protected: true,
             enable_status_check: true,
-            status_check_contexts: ["ci/required-*", missing, missing],
+            status_check_contexts: [pattern, missing, missing],
           }),
-          supported
-            ? requiredChecksStatuses
-            : requiredChecksStatuses.map((status) => ({ ...status, status: "success" })),
         ),
       ),
     ),
