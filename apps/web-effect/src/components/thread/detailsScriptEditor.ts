@@ -336,6 +336,7 @@ function form(h: H, m: M, draft: ScriptDraft, iconPickerOpen: boolean, error: st
               ProjectScriptIcon.literals.map((icon) =>
                 PlainButton(h, { onPress: DetailsScriptEditorMessage.SelectedIcon({ icon }) })
                   .key(icon)
+                  .attr("aria-pressed", icon === draft.icon ? "true" : "false")
                   .class(
                     "relative flex flex-col items-center gap-2 rounded-md border px-2 py-2 text-xs dark:border-transparent",
                     icon === draft.icon
