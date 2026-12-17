@@ -14662,98 +14662,110 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
-  it.effect("keeps a WebFetch snippet valid Unicode when cut", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeWakeHarness;
-      yield* harness.runtime.startTurn(
-        makeClaudeTestTurnInput({
-          threadId: harness.threadId,
-          providerThread: harness.providerThread,
-          now: yield* DateTime.now,
-          attemptId: RunAttemptId.make("attempt-webfetch-unicode"),
-          text: "Fetch the page",
-          attachments: [],
-        }),
-      );
-      yield* Queue.offer(
-        harness.sdkMessages,
-        claudeSdkFrame({
-          type: "assistant",
-          uuid: "00000000-0000-4000-8000-000000000704",
-          session_id: WAKE_NATIVE_SESSION,
-          parent_tool_use_id: null,
-          message: {
-            id: "msg_webfetch",
-            model: "claude-sonnet-4-6",
-            type: "message",
-            role: "assistant",
-            content: [
-              {
-                type: "tool_use",
-                id: "fetch1",
-                name: "WebFetch",
-                input: { url: "https://acme.test/page", prompt: "Summarize" },
+  it.effect(
+    "shows the fetched summary as a WebFetch snippet and keeps it valid Unicode when cut",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarness;
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("attempt-webfetch-unicode"),
+            text: "Fetch the page",
+            attachments: [],
+          }),
+        );
+        yield* Queue.offer(
+          harness.sdkMessages,
+          claudeSdkFrame({
+            type: "assistant",
+            uuid: "00000000-0000-4000-8000-000000000704",
+            session_id: WAKE_NATIVE_SESSION,
+            parent_tool_use_id: null,
+            message: {
+              id: "msg_webfetch",
+              model: "claude-sonnet-4-6",
+              type: "message",
+              role: "assistant",
+              content: [
+                {
+                  type: "tool_use",
+                  id: "fetch1",
+                  name: "WebFetch",
+                  input: { url: "https://acme.test/page", prompt: "Summarize" },
+                },
+              ],
+              stop_reason: "tool_use",
+              stop_sequence: null,
+              usage: {
+                input_tokens: 1,
+                output_tokens: 1,
+                cache_creation_input_tokens: 0,
+                cache_read_input_tokens: 0,
               },
-            ],
-            stop_reason: "tool_use",
-            stop_sequence: null,
-            usage: {
-              input_tokens: 1,
-              output_tokens: 1,
-              cache_creation_input_tokens: 0,
-              cache_read_input_tokens: 0,
             },
-          },
-        }),
-      );
-      // The 8,000-unit snippet cut lands between the rocket's two surrogates.
-      yield* Queue.offer(
-        harness.sdkMessages,
-        claudeSdkFrame({
-          type: "user",
-          uuid: "00000000-0000-4000-8000-000000000705",
-          session_id: WAKE_NATIVE_SESSION,
-          parent_tool_use_id: null,
-          message: {
-            role: "user",
-            content: [
-              {
-                type: "tool_result",
-                tool_use_id: "fetch1",
-                content: `${"x".repeat(7999)}\u{1F680} page body`,
-              },
-            ],
-          },
-        }),
-      );
-      yield* Queue.offer(
-        harness.sdkMessages,
-        makeResultFrame({ uuid: "00000000-0000-4000-8000-000000000706", result: "Done" }),
-      );
-      yield* Queue.take(harness.terminalReceipts);
-      const item = harness.events
-        .flatMap((event) =>
-          event.type === "turn_item.updated" && event.turnItem.nativeItemRef?.nativeId === "fetch1"
-            ? [event.turnItem]
-            : [],
-        )
-        .at(-1);
-      assert.equal(item?.type, "web_search");
-      if (item?.type !== "web_search") return;
-      assert.deepEqual(item.results, [
-        { url: "https://acme.test/page", snippet: "x".repeat(7999) },
-      ]);
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(
-          NodeServices.layer,
-          NodeCrypto.layer,
-          IdAllocator.layer,
-          McpProviderSessions.layer,
+          }),
+        );
+        // The 8,000-unit snippet cut lands between the rocket's two surrogates.
+        const pageSummary = `${"x".repeat(7999)}\u{1F680} page body`;
+        yield* Queue.offer(
+          harness.sdkMessages,
+          claudeSdkFrame({
+            type: "user",
+            uuid: "00000000-0000-4000-8000-000000000705",
+            session_id: WAKE_NATIVE_SESSION,
+            parent_tool_use_id: null,
+            message: {
+              role: "user",
+              content: [
+                {
+                  type: "tool_result",
+                  tool_use_id: "fetch1",
+                  content: pageSummary,
+                },
+              ],
+            },
+            tool_use_result: {
+              url: "https://acme.test/page",
+              code: 200,
+              codeText: "OK",
+              bytes: 9000,
+              durationMs: 12,
+              result: pageSummary,
+            },
+          }),
+        );
+        yield* Queue.offer(
+          harness.sdkMessages,
+          makeResultFrame({ uuid: "00000000-0000-4000-8000-000000000706", result: "Done" }),
+        );
+        yield* Queue.take(harness.terminalReceipts);
+        const item = harness.events
+          .flatMap((event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === "fetch1"
+              ? [event.turnItem]
+              : [],
+          )
+          .at(-1);
+        assert.equal(item?.type, "web_search");
+        if (item?.type !== "web_search") return;
+        assert.deepEqual(item.results, [
+          { url: "https://acme.test/page", snippet: "x".repeat(7999) },
+        ]);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+          ),
         ),
       ),
-    ),
   );
 
   it.effect.each(["claude-haiku-4-5-20251001", "claude-sonnet-4-6"])(
