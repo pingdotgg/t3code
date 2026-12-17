@@ -5,6 +5,7 @@ import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments"
 import { ChevronLeftIcon, ChevronRightIcon, FileIcon, FolderIcon } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { m } from "~/i18n/messages";
 import { textDirection } from "~/textDirection";
@@ -123,6 +124,8 @@ export default function BinaryViewer(props: {
   const [error, setError] = useState<string | null>(null);
   const workerRef = useRef<Worker | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const archiveListRef = useRef<HTMLDivElement | null>(null);
+  const archiveMemberScrollTopRef = useRef(0);
   const send = (request: BinaryWorkerRequest) => {
     setBusy(true);
     setError(null);
@@ -242,10 +245,16 @@ export default function BinaryViewer(props: {
             label={selectedPath ? gt("Back to archive") : gt("Parent folder")}
             disabled={!selectedPath && !folder}
             onPress={() => {
-              setError(null);
-              setEntry(null);
-              if (selectedPath) setSelectedPath(null);
-              else setFolder(folder.replace(/(?:[^/]+)?\/$/, ""));
+              const nextFolder = selectedPath ? folder : folder.replace(/(?:[^/]+)?\/$/, "");
+              flushSync(() => {
+                setError(null);
+                setEntry(null);
+                if (selectedPath) setSelectedPath(null);
+                else setFolder(nextFolder);
+              });
+              // The list unmounts while a member is open, so restore where the user left it.
+              const list = archiveListRef.current;
+              if (selectedPath && list) list.scrollTop = archiveMemberScrollTopRef.current;
             }}
           >
             <ChevronLeftIcon className="size-3.5" />
@@ -348,6 +357,7 @@ export default function BinaryViewer(props: {
         ) : null
       ) : archive ? (
         <div
+          ref={archiveListRef}
           tabIndex={-1}
           onKeyDown={selectRenderedContentOnSelectAll}
           className="scrollbar-gutter-both min-h-0 flex-1 overflow-auto outline-none"
@@ -382,6 +392,8 @@ export default function BinaryViewer(props: {
                       onClick={() => {
                         if (item.directory) setFolder(`${item.path}/`);
                         else {
+                          archiveMemberScrollTopRef.current =
+                            archiveListRef.current?.scrollTop ?? 0;
                           setSelectedPath(item.path);
                           setEntry(null);
                           send({ type: "entry", path: item.entryPath });
