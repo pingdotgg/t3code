@@ -378,6 +378,7 @@ interface LiveSessionEntry {
   /** Increases with every open, so a late release can tell a replacement took its session id. */
   readonly openGeneration: number;
   readonly requestIdleRelease: Deferred.Deferred<void> | undefined;
+  readonly superseded: Deferred.Deferred<void> | undefined;
   readonly busyTurns: ReadonlySet<string>;
   readonly idleFiber: Fiber.Fiber<unknown, unknown> | null;
   readonly pinnedSinceMs: number | null;
@@ -3688,7 +3689,17 @@ export const layerWithOptions = (
                 }
               }
               const key = sessionKey(input.providerSessionId);
-              const existing = (yield* Ref.get(sessions)).get(key);
+              let existing = (yield* Ref.get(sessions)).get(key);
+              if (existing?.superseded && (yield* Deferred.isDone(existing.superseded))) {
+                // Pins such as a listening dev server must not keep a new turn on a stale catalog.
+                yield* releaseEntry({
+                  providerSessionId: input.providerSessionId,
+                  reason: "manual_shutdown",
+                  detail: `Provider instance ${existing.runtime.instanceId} was reconfigured.`,
+                  keepIfBusyOtherThan: { providerThreadIds: [], throughRunOrdinal: 0 },
+                });
+                existing = (yield* Ref.get(sessions)).get(key);
+              }
               const target = {
                 providerSessionId: input.providerSessionId,
                 instanceId: input.modelSelection.instanceId,
@@ -3743,9 +3754,12 @@ export const layerWithOptions = (
                 adapter.requiresInstallationWhileRunning || adapter.superseded !== undefined
                   ? yield* Deferred.make<void>()
                   : undefined;
-              if (requestIdleRelease && adapter.superseded !== undefined) {
+              const superseded =
+                adapter.superseded === undefined ? undefined : yield* Deferred.make<void>();
+              if (requestIdleRelease && adapter.superseded && superseded) {
                 // A model-list edit lets the running turn finish, then reopens on the new catalog.
                 yield* adapter.superseded.pipe(
+                  Effect.andThen(Deferred.succeed(superseded, undefined)),
                   Effect.andThen(Deferred.succeed(requestIdleRelease, undefined)),
                   Effect.forkIn(sessionScope),
                 );
@@ -3840,6 +3854,7 @@ export const layerWithOptions = (
                 scope: sessionScope,
                 openGeneration: yield* Ref.updateAndGet(openGenerations, (last) => last + 1),
                 requestIdleRelease,
+                superseded,
                 busyTurns: new Set(),
                 idleFiber: null,
                 pinnedSinceMs: null,
