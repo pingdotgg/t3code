@@ -10,7 +10,6 @@ import { useRouter, useRouterState } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { T, useGT } from "gt-react";
 import { ArchiveIcon, LayersIcon, PlusIcon, SlidersHorizontalIcon } from "lucide-react";
-import { useState } from "react";
 
 import { SidebarCompactTooltip } from "~/adaptiveSidebar/adaptiveSidebar";
 import { ProjectFavicon } from "~/components/ProjectFavicon";
@@ -40,7 +39,6 @@ import { useProjects, useVisibleThreadShells } from "~/state/entities";
 import { projectEnvironment } from "~/state/projects";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { buildThreadRouteParams } from "~/threadRoutes";
-import { NewStudioDialog } from "./NewStudioDialog";
 
 const SIDEBAR_STUDIOS_OPEN_STORAGE_KEY = "cue:sidebar-studios-open";
 
@@ -52,7 +50,6 @@ export function SidebarStudiosSection({ loaded }: { readonly loaded: boolean }) 
   const handleNewThread = useNewThreadHandler();
   const updateProject = useAtomCommand(projectEnvironment.update);
   const [open, setOpen] = useLocalStorage(SIDEBAR_STUDIOS_OPEN_STORAGE_KEY, true, Schema.Boolean);
-  const [createOpen, setCreateOpen] = useState(false);
 
   const projects = useProjects();
   const threads = useVisibleThreadShells();
@@ -60,6 +57,14 @@ export function SidebarStudiosSection({ loaded }: { readonly loaded: boolean }) 
   const studios = projects
     .filter((project) => project.archivedAt == null && isStudioProject(project))
     .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+
+  const openStudiosHome = (create = false) => {
+    if (isMobile) setOpenMobile(false);
+    void router.navigate({
+      to: "/studios",
+      search: create ? { create: true } : {},
+    });
+  };
 
   const openStudio = (
     environmentId: EnvironmentId,
@@ -86,133 +91,145 @@ export function SidebarStudiosSection({ loaded }: { readonly loaded: boolean }) 
   };
 
   return (
-    <>
-      <Collapsible
-        open={open}
-        onOpenChange={setOpen}
-        data-testid="sidebar-studios-section"
-        data-sidebar-section-open={open}
-      >
-        <div className={SIDEBAR_SECTION_GAP}>
-          <SidebarSectionHeader
-            title={gt`Studios`}
-            open={open}
-            onToggle={() => setOpen((current) => !current)}
-            testId="sidebar-studios-toggle"
-            action={
-              <SidebarSectionHeaderAction
-                label={gt`New Studio`}
-                track="sidebar.studios.new"
-                onClick={() => setCreateOpen(true)}
-              >
-                <PlusIcon />
-              </SidebarSectionHeaderAction>
-            }
-          />
-        </div>
-        {!loaded ? null : (
-          <CollapsiblePanel>
-            <div className={cn(SIDEBAR_SECTION_HEADER_GAP, SIDEBAR_MENU_SCOPE)}>
-              <SidebarMenu>
-                {studios.map((studio) => {
-                  const mainThreadId = studio.studioMainThreadId;
-                  if (mainThreadId == null) return null;
-                  const studioThreads = threads.filter(
-                    (thread) =>
-                      thread.environmentId === studio.environmentId &&
-                      thread.projectId === studio.id,
-                  );
-                  const activeCount = studioThreads.filter((thread) =>
-                    threadRuntimeIsActive(thread.runtime),
-                  ).length;
-                  const needsInputCount = studioThreads.filter(
-                    (thread) => thread.hasPendingApprovals || thread.hasPendingUserInput,
-                  ).length;
-                  const isActive = studioThreads.some(
-                    (thread) => pathname === `/${thread.environmentId}/${thread.id}`,
-                  );
+    <Collapsible
+      open={open}
+      onOpenChange={setOpen}
+      data-testid="sidebar-studios-section"
+      data-sidebar-section-open={open}
+    >
+      <div className={SIDEBAR_SECTION_GAP}>
+        <SidebarSectionHeader
+          title={gt`Studios`}
+          open={open}
+          onToggle={() => setOpen((current) => !current)}
+          testId="sidebar-studios-toggle"
+          action={
+            <SidebarSectionHeaderAction
+              label={gt`New Studio`}
+              track="sidebar.studios.new"
+              onClick={() => openStudiosHome(true)}
+            >
+              <PlusIcon />
+            </SidebarSectionHeaderAction>
+          }
+        />
+      </div>
+      {!loaded ? null : (
+        <CollapsiblePanel>
+          <div className={cn(SIDEBAR_SECTION_HEADER_GAP, SIDEBAR_MENU_SCOPE)}>
+            <SidebarMenu>
+              {studios.length > 0 ? (
+                <SidebarMenuItem>
+                  <SidebarCompactTooltip label={gt`All studios`}>
+                    <SidebarMenuButton
+                      isActive={pathname === "/studios"}
+                      onClick={() => openStudiosHome(false)}
+                    >
+                      <LayersIcon className="size-3.5 text-muted-foreground" />
+                      <span className="flex-1 truncate">
+                        <T>All studios</T>
+                      </span>
+                    </SidebarMenuButton>
+                  </SidebarCompactTooltip>
+                </SidebarMenuItem>
+              ) : null}
 
-                  const badge =
-                    needsInputCount > 0 ? (
-                      <span
-                        aria-label={gt`${{ count: needsInputCount }} waiting on you`}
-                        className="size-1.5 shrink-0 rounded-full bg-warning"
-                      />
-                    ) : activeCount > 0 ? (
-                      <span
-                        aria-label={gt`${{ count: activeCount }} active`}
-                        className="size-1.5 shrink-0 rounded-full bg-info"
-                      />
-                    ) : null;
+              {studios.map((studio) => {
+                const mainThreadId = studio.studioMainThreadId;
+                if (mainThreadId == null) return null;
+                const studioThreads = threads.filter(
+                  (thread) =>
+                    thread.environmentId === studio.environmentId && thread.projectId === studio.id,
+                );
+                const activeCount = studioThreads.filter((thread) =>
+                  threadRuntimeIsActive(thread.runtime),
+                ).length;
+                const needsInputCount = studioThreads.filter(
+                  (thread) => thread.hasPendingApprovals || thread.hasPendingUserInput,
+                ).length;
+                const isActive = studioThreads.some(
+                  (thread) => pathname === `/${thread.environmentId}/${thread.id}`,
+                );
 
-                  const icon = (
-                    <span className="relative flex size-4 shrink-0 items-center justify-center">
-                      {studio.projectIcon || studio.faviconPath ? (
-                        <ProjectFavicon project={studio} className="size-4" />
-                      ) : (
-                        <LayersIcon className="size-3.5 text-muted-foreground" />
-                      )}
-                      {badge ? (
-                        <span className="absolute -top-0.5 -right-0.5 flex">{badge}</span>
-                      ) : null}
-                    </span>
-                  );
+                const badge =
+                  needsInputCount > 0 ? (
+                    <span
+                      aria-label={gt`${{ count: needsInputCount }} waiting on you`}
+                      className="size-1.5 shrink-0 rounded-full bg-warning"
+                    />
+                  ) : activeCount > 0 ? (
+                    <span
+                      aria-label={gt`${{ count: activeCount }} active`}
+                      className="size-1.5 shrink-0 rounded-full bg-info"
+                    />
+                  ) : null;
 
-                  return (
-                    <SidebarMenuItem key={`${studio.environmentId}:${studio.id}`}>
-                      <SidebarProjectRow
-                        label={studio.title}
-                        icon={icon}
-                        isActive={isActive}
-                        newChatLabel={gt`New thread in ${{ studio: studio.title }}`}
-                        onSelect={() => openStudio(studio.environmentId, mainThreadId)}
-                        onNewChat={() => {
-                          if (isMobile) setOpenMobile(false);
-                          void handleNewThread(scopeProjectRef(studio.environmentId, studio.id));
-                        }}
-                        menuLabel={gt`Actions for ${{ studio: studio.title }}`}
-                        menuItems={
-                          <>
-                            <MenuItem
-                              onClick={() =>
-                                openStudio(studio.environmentId, mainThreadId, "studio-context")
-                              }
-                            >
-                              <SlidersHorizontalIcon className="size-4" />
-                              <T>Context &amp; instructions</T>
-                            </MenuItem>
-                            <MenuItem
-                              onClick={() => archiveStudio(studio.environmentId, studio.id)}
-                            >
-                              <ArchiveIcon className="size-4" />
-                              <T>Archive Studio</T>
-                            </MenuItem>
-                          </>
-                        }
-                      />
-                    </SidebarMenuItem>
-                  );
-                })}
+                const icon = (
+                  <span className="relative flex size-4 shrink-0 items-center justify-center">
+                    {studio.projectIcon || studio.faviconPath ? (
+                      <ProjectFavicon project={studio} className="size-4" />
+                    ) : (
+                      <LayersIcon className="size-3.5 text-muted-foreground" />
+                    )}
+                    {badge ? (
+                      <span className="absolute -top-0.5 -right-0.5 flex">{badge}</span>
+                    ) : null}
+                  </span>
+                );
 
-                {studios.length === 0 ? (
-                  <SidebarMenuItem>
-                    <SidebarCompactTooltip label={gt`New Studio`}>
-                      <SidebarMenuButton onClick={() => setCreateOpen(true)}>
-                        <PlusIcon className="size-3.5 text-muted-foreground" />
-                        <span className="flex-1 truncate text-muted-foreground">
-                          <T>New Studio</T>
-                        </span>
-                      </SidebarMenuButton>
-                    </SidebarCompactTooltip>
+                return (
+                  <SidebarMenuItem key={`${studio.environmentId}:${studio.id}`}>
+                    <SidebarProjectRow
+                      label={studio.title}
+                      icon={icon}
+                      isActive={isActive}
+                      newChatLabel={gt`New thread in ${{ studio: studio.title }}`}
+                      onSelect={() => openStudio(studio.environmentId, mainThreadId)}
+                      onNewChat={() => {
+                        if (isMobile) setOpenMobile(false);
+                        void handleNewThread(scopeProjectRef(studio.environmentId, studio.id));
+                      }}
+                      menuLabel={gt`Actions for ${{ studio: studio.title }}`}
+                      menuItems={
+                        <>
+                          <MenuItem
+                            onClick={() =>
+                              openStudio(studio.environmentId, mainThreadId, "studio-context")
+                            }
+                          >
+                            <SlidersHorizontalIcon className="size-4" />
+                            <T>Context &amp; instructions</T>
+                          </MenuItem>
+                          <MenuItem onClick={() => archiveStudio(studio.environmentId, studio.id)}>
+                            <ArchiveIcon className="size-4" />
+                            <T>Archive Studio</T>
+                          </MenuItem>
+                        </>
+                      }
+                    />
                   </SidebarMenuItem>
-                ) : null}
-              </SidebarMenu>
-            </div>
-          </CollapsiblePanel>
-        )}
-      </Collapsible>
+                );
+              })}
 
-      <NewStudioDialog open={createOpen} onOpenChange={setCreateOpen} />
-    </>
+              {studios.length === 0 ? (
+                <SidebarMenuItem>
+                  <SidebarCompactTooltip label={gt`New Studio`}>
+                    <SidebarMenuButton
+                      isActive={pathname === "/studios"}
+                      onClick={() => openStudiosHome(true)}
+                    >
+                      <PlusIcon className="size-3.5 text-muted-foreground" />
+                      <span className="flex-1 truncate text-muted-foreground">
+                        <T>New Studio</T>
+                      </span>
+                    </SidebarMenuButton>
+                  </SidebarCompactTooltip>
+                </SidebarMenuItem>
+              ) : null}
+            </SidebarMenu>
+          </div>
+        </CollapsiblePanel>
+      )}
+    </Collapsible>
   );
 }

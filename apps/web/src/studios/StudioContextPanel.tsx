@@ -5,22 +5,15 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  isStudioProject,
-  type EnvironmentId,
-  type ProjectId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { type EnvironmentId, type ProjectId, type ScopedThreadRef } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
 import { AsyncResult } from "effect/reactivity";
 import { T, useGT } from "gt-react";
 import {
   CalendarClockIcon,
-  CheckIcon,
   FileTextIcon,
   FolderIcon,
   FolderOpenIcon,
-  GitBranchIcon,
   SaveIcon,
 } from "lucide-react";
 import { useState } from "react";
@@ -31,12 +24,12 @@ import { ScrollArea } from "~/components/ui/scroll-area";
 import { Textarea } from "~/components/ui/textarea";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { useClientSettings } from "~/hooks/useSettings";
-import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
-import { useProject, useProjects } from "~/state/entities";
+import { useProject } from "~/state/entities";
 import { projectEnvironment } from "~/state/projects";
 import { serverEnvironment } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { LinkedProjectsPicker } from "./LinkedProjectsPicker";
 
 const STUDIO_INSTRUCTIONS_PATH = "INSTRUCTIONS.md";
 const STUDIO_FILES_DIR = "files";
@@ -54,7 +47,6 @@ export function StudioContextPanel({
   const router = useRouter();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const studio = useProject(projectId ? scopeProjectRef(environmentId, projectId) : null);
-  const allProjects = useProjects();
 
   const instructionsResult = useAtomValue(
     studio
@@ -137,13 +129,6 @@ export function StudioContextPanel({
     );
   };
 
-  const codingProjects = allProjects.filter(
-    (project) =>
-      project.environmentId === environmentId &&
-      project.archivedAt == null &&
-      !project.isScratch &&
-      !isStudioProject(project),
-  );
   const linkedIds = studio?.linkedProjectIds ?? [];
 
   const toggleLinkedProject = (targetId: ProjectId) => {
@@ -235,38 +220,12 @@ export function StudioContextPanel({
                 {linkedIds.length + (studio.trackedFolders?.length ?? 0)}
               </span>
             </div>
-            {codingProjects.length > 0 ? (
-              <div className="flex flex-wrap gap-1.5">
-                {codingProjects.map((project) => {
-                  const linked = linkedIds.includes(project.id);
-                  return (
-                    <button
-                      key={project.id}
-                      type="button"
-                      aria-pressed={linked}
-                      onClick={() => toggleLinkedProject(project.id)}
-                      className={cn(
-                        "inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1 text-2xs transition-colors",
-                        linked
-                          ? "border-primary/70 bg-primary/10 font-medium text-foreground"
-                          : "border-border/70 bg-background text-muted-foreground hover:text-foreground",
-                      )}
-                    >
-                      {linked ? (
-                        <CheckIcon className="size-3 shrink-0 text-primary" />
-                      ) : (
-                        <GitBranchIcon className="size-3 shrink-0 opacity-60" />
-                      )}
-                      <span className="max-w-40 truncate">{project.title}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            ) : (
-              <p className="text-2xs text-muted-foreground">
-                <T>No coding projects added yet.</T>
-              </p>
-            )}
+            <LinkedProjectsPicker
+              environmentId={environmentId}
+              selectedIds={linkedIds}
+              onToggle={toggleLinkedProject}
+              size="sm"
+            />
             {(studio.trackedFolders?.length ?? 0) > 0 ? (
               <div className="mt-1 flex flex-col gap-1 border-t border-border/50 pt-2">
                 {studio.trackedFolders?.map((folder) => (
