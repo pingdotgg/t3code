@@ -423,22 +423,33 @@ describe("GhosttyTerminalSurface visibility", () => {
   it.each([
     { first: "native", platform: "MacIntel", chord: { metaKey: true } },
     { first: "clipboard", platform: "MacIntel", chord: { metaKey: true } },
+    { first: "unsupported permission", platform: "MacIntel", chord: { metaKey: true } },
     { first: "native", platform: "Win32", chord: { ctrlKey: true } },
   ])("pastes once when $first arrives first on $platform", async ({ first, platform, chord }) => {
     const harness = createHarness();
     const read = Promise.resolve("echo hi");
+    const readText = vi.fn(() => read);
     vi.stubGlobal("navigator", {
       platform,
-      clipboard: { readText: () => read },
+      clipboard: { readText },
+      permissions: {
+        query: () =>
+          first === "unsupported permission"
+            ? Promise.reject(new TypeError("Unsupported permission"))
+            : Promise.resolve({ state: "granted" }),
+      },
     });
     const surface = await harness.create({ beforeKey: () => true });
 
     key(surface, "v", "KeyV", chord);
     if (first === "native") paste(surface, "echo hi");
+    await vi.advanceTimersByTimeAsync(0);
     await read;
-    if (first === "clipboard") paste(surface, "echo hi");
+    if (first !== "native") paste(surface, "echo hi");
 
     expect(harness.onData.mock.calls).toEqual([["echo hi"]]);
+    // Firefox and Safari answer a read with a focus-stealing Paste prompt.
+    expect(readText).toHaveBeenCalledTimes(first === "clipboard" ? 1 : 0);
   });
 
   it("leaves Ctrl+Alt+V on Windows and Ctrl+V on Linux to the terminal program", async () => {
@@ -465,10 +476,12 @@ describe("GhosttyTerminalSurface visibility", () => {
       vi.stubGlobal("navigator", {
         platform: "MacIntel",
         clipboard: { readText: () => read },
+        permissions: { query: () => Promise.resolve({ state: "granted" }) },
       });
       const surface = await harness.create({ beforeKey: () => true });
 
       key(surface, "v", "KeyV", { metaKey: true });
+      await vi.advanceTimersByTimeAsync(0);
       await read;
       expect(harness.onData.mock.calls).toEqual([["echo hi"]]);
       if (end === "blur") surface.input.dispatchEvent(new Event("blur"));
