@@ -898,3 +898,59 @@ it.live("restricts warmup regex ranges to matched literal paths and skips empty 
     expect(calls[0]?.slice(-2)).toEqual(["--", ":(literal)[a].txt"]);
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
+
+it.live("interrupts a capped literal grep, retaining complete records split across chunks", () =>
+  Effect.gen(function* () {
+    if (yield* HostProcess.isWindows) return;
+    const fs = yield* FileSystem.FileSystem;
+    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-grep-limit-" });
+    const vcs = yield* VcsProcess.VcsProcess;
+    yield* vcs.run({ operation: "test.gitInit", command: "git", args: ["init"], cwd });
+    const finder = {
+      destroy: () => undefined,
+      getScanProgressAsync: async () => ({ ok: true, value: { isScanning: true } }),
+      watchAsync: async () => ({ ok: true, value: () => undefined }),
+    } as unknown as FileFinder;
+    let interrupted = false;
+    const index = yield* WorkspaceSearchIndex.make(cwd, "content").pipe(
+      Effect.provideService(WorkspaceSearchIndex.FileFinderCreate, () => ({
+        ok: true,
+        value: finder,
+      })),
+      Effect.provideService(
+        VcsProcess.VcsProcess,
+        VcsProcess.VcsProcess.of({
+          run: (input) => {
+            if (input.operation !== "WorkspaceSearchIndex.gitGrep") return vcs.run(input);
+            return Effect.gen(function* () {
+              const prefix = Buffer.from("é.txt\u00001\u0000needle\nnext.txt\u00002\u0000needle");
+              input.onStdoutChunk?.(prefix.subarray(0, 1));
+              input.onStdoutChunk?.(prefix.subarray(1));
+              input.onStdoutChunk?.(Buffer.alloc(4 * 1024 * 1024 - prefix.length, " "));
+              input.onStdoutChunk?.(Buffer.from("\n"));
+              return yield* Effect.never;
+            }).pipe(
+              Effect.onInterrupt(() =>
+                Effect.sync(() => {
+                  interrupted = true;
+                }),
+              ),
+            );
+          },
+        }),
+      ),
+    );
+    const result = yield* index
+      .searchContents({
+        query: "needle",
+        caseSensitive: true,
+        wholeWord: false,
+        useRegex: false,
+        limit: 10,
+      })
+      .pipe(Effect.timeout("3 seconds"));
+    expect(interrupted).toBe(true);
+    expect(result.truncated).toBe(true);
+    expect(result.matches.map((match) => match.path)).toEqual(["é.txt"]);
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);

@@ -25,6 +25,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import { ChildProcessSpawner } from "effect/process";
 
 import type {
   ProjectEntry,
@@ -1717,8 +1718,30 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     },
     passes: GitGrepPasses,
   ) {
-    const grep = ({ extraArgs, pathspecs }: GitGrepPass) =>
-      vcsProcess.run({
+    const grep = Effect.fnUntraced(function* ({ extraArgs, pathspecs }: GitGrepPass) {
+      // Keep the regular drain for regex ranges and on Windows, where cancellation uses taskkill.
+      const capped = Deferred.makeUnsafe<VcsProcess.VcsProcessOutput>();
+      const stopAtCap = !hostIsWindows && !options.regexMode;
+      const chunks: Uint8Array[] = [];
+      let remaining = GIT_GREP_MAX_OUTPUT_BYTES;
+      const onStdoutChunk = (chunk: Uint8Array) => {
+        if (remaining < 0) return;
+        chunks.push(chunk.subarray(0, remaining));
+        remaining -= chunk.length;
+        if (remaining >= 0) return;
+        Deferred.doneUnsafe(
+          capped,
+          Effect.succeed({
+            exitCode: ChildProcessSpawner.ExitCode(0),
+            stdout: Buffer.concat(chunks).toString("utf8"),
+            stdoutTruncated: true,
+            stderr: "",
+            stderrTruncated: false,
+          }),
+        );
+      };
+      const search = vcsProcess.run({
+        ...(stopAtCap ? { onStdoutChunk } : {}),
         operation: "WorkspaceSearchIndex.gitGrep",
         command: "git",
         args: [
@@ -1762,6 +1785,8 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
         // Each git grep holds up to four files in memory, so the server runs four at a time.
         concurrency: { key: "WorkspaceSearchIndex.gitGrep", limit: 4 },
       });
+      return yield* stopAtCap ? Effect.raceFirst(search, Deferred.await(capped)) : search;
+    });
     return yield* Effect.gen(function* () {
       const main = yield* grep(passes.main);
       // A truncated first pass ends mid-record, so nothing can follow it.
