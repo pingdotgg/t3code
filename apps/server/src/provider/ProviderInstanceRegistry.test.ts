@@ -531,7 +531,8 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
           "    return;",
           "  }",
           '  if (subtype === "get_usage") {',
-          '    process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: { session: {}, subscription_type: "pro", rate_limits_available: true, rate_limits: { five_hour: { utilization: 12, resets_at: "2026-07-18T14:39:00Z" } } } } }) + "\\n");',
+          '    const state = JSON.parse(fs.readFileSync(statePath, "utf8"));',
+          '    process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: { session: {}, subscription_type: "pro", rate_limits_available: true, rate_limits: { five_hour: { utilization: state.utilization ?? 12, resets_at: "2026-07-18T14:39:00Z" } } } } }) + "\\n");',
           "    return;",
           "  }",
           '  if (subtype === "get_settings") {',
@@ -548,6 +549,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         readonly fail: boolean;
         readonly command: string;
         readonly email: string;
+        readonly utilization?: number;
       }) => fs.writeFileString(probeStatePath, JSON.stringify(state));
       const readProbeCount = fs.readFileString(probeLogPath).pipe(
         Effect.map((content) => content.trim().split("\n").filter(Boolean).length),
@@ -656,6 +658,33 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         expect.arrayContaining([expect.objectContaining({ name: "recovered" })]),
       );
       expect(yield* readProbeCount).toBeGreaterThan(sameAccountFailureProbeCount);
+
+      yield* TestClock.adjust("1 second");
+      yield* setProbeState({
+        fail: false,
+        command: "recovered",
+        email: "account-b@example.com",
+        utilization: 100,
+      });
+      const fullUsage = yield* claude!.snapshot.refresh;
+      expect(fullUsage.usageLimits?.windows[0]?.usedPercent).toBe(100);
+      const fullUsageProbeCount = yield* readProbeCount;
+
+      // A warm cache still holds org-b's usage when the CLI switches to another organization.
+      yield* fs.writeFileString(
+        accountConfigPath,
+        JSON.stringify({ oauthAccount: { organizationUuid: "org-c" } }),
+      );
+      yield* setProbeState({
+        fail: false,
+        command: "recovered",
+        email: "account-b@example.com",
+        utilization: 10,
+      });
+      const warmSwitch = yield* claude!.snapshot.refresh;
+      expect(warmSwitch.auth.workspaceId).toBe("org-c");
+      expect(warmSwitch.usageLimits?.windows[0]?.usedPercent).toBe(10);
+      expect(yield* readProbeCount).toBe(fullUsageProbeCount + 1);
     }).pipe(Effect.provide(layerTest)),
   );
 

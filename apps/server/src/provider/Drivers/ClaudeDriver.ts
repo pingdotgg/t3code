@@ -239,19 +239,25 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     const resolveAuth = (capabilities: ClaudeCapabilitiesProbe) =>
       resolveClaudeAuth(capabilities, effectiveConfig, processEnv, stateDir, readAccount);
 
-    // Cache only the SDK response. Claude Code can refresh its profile without issuing a new token.
+    // Claude Code can refresh its profile without issuing a new token, so the plan is read on every
+    // check. The cached usage belongs to the organization it was probed under.
     const capabilitiesProbeCache = yield* Cache.makeWith(
       () =>
         probeClaudeCapabilities(effectiveConfig, processEnv, stateDir).pipe(
           Effect.tap((capabilities) => modelRoutes.record(capabilities.models ?? [])),
           Effect.ensuring(modelRoutes.settle),
+          Effect.flatMap((capabilities) =>
+            resolveAuth(capabilities).pipe(
+              Effect.map(({ auth }) => ({ capabilities, workspaceId: auth.workspaceId })),
+            ),
+          ),
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),
         ),
       {
         capacity: 1,
         timeToLive: (exit) =>
-          Exit.isSuccess(exit) && exit.value.usage !== undefined
+          Exit.isSuccess(exit) && exit.value.capabilities.usage !== undefined
             ? CAPABILITIES_PROBE_TTL
             : Duration.zero,
       },
@@ -269,12 +275,26 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         }
       | undefined
     >(undefined);
+    const probeCurrentWorkspace = Effect.fn("ClaudeDriver.probeCurrentWorkspace")(function* (
+      key: string,
+    ) {
+      const cached = yield* Cache.get(capabilitiesProbeCache, key);
+      const resolvedAuth = yield* resolveAuth(cached.capabilities);
+      if (resolvedAuth.auth.workspaceId === cached.workspaceId) {
+        return { capabilities: cached.capabilities, resolvedAuth };
+      }
+      yield* Cache.invalidate(capabilitiesProbeCache, key);
+      const fresh = yield* Cache.get(capabilitiesProbeCache, key);
+      return {
+        capabilities: fresh.capabilities,
+        resolvedAuth: yield* resolveAuth(fresh.capabilities),
+      };
+    });
     const resolveCapabilities = Effect.gen(function* () {
       const allowed = yield* usageAccess;
-      const result = yield* Cache.get(
-        capabilitiesProbeCache,
-        `${capabilitiesCacheKey}\0${allowed}`,
-      ).pipe(Effect.result);
+      const result = yield* probeCurrentWorkspace(`${capabilitiesCacheKey}\0${allowed}`).pipe(
+        Effect.result,
+      );
       if (result._tag === "Failure") {
         const previous = yield* Ref.getAndSet(lastGoodCapabilities, undefined);
         if (!previous) return yield* result.failure;
@@ -284,12 +304,12 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         }
         return { ...withoutUsage(previous.capabilities), resolvedAuth };
       }
-      const resolvedAuth = yield* resolveAuth(result.success);
+      const { capabilities, resolvedAuth } = result.success;
       yield* Ref.set(lastGoodCapabilities, {
-        capabilities: result.success,
+        capabilities,
         workspaceId: resolvedAuth.auth.workspaceId,
       });
-      return { ...result.success, resolvedAuth };
+      return { ...capabilities, resolvedAuth };
     }).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
