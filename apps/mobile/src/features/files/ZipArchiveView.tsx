@@ -229,7 +229,8 @@ function useZipArchive(input: {
   const [loadAnyway, setLoadAnyway] = useState(false);
   const controller = useRef<AbortController | null>(null);
   const { uri, isLocal, sizeBytes } = input;
-  const limit = isLocal || loadAnyway ? Infinity : ARCHIVE_MAX_BYTES;
+  // A draft file can be as large as the upload limit, and a local archive is read whole.
+  const limit = loadAnyway ? Infinity : ARCHIVE_MAX_BYTES;
   // The parent mints a new refresh callback on every render; it must not reload the archive.
   const refresh = useEffectEvent(input.refresh);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Load archive bytes and cancel the stream on cleanup.

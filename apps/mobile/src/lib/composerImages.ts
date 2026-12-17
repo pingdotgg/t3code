@@ -1,7 +1,4 @@
-import {
-  clampFileAttachmentUploadBytes,
-  fileAttachmentTooLargeMessage,
-} from "@t3tools/client-runtime/state/attachments";
+import { fileAttachmentTooLargeMessage } from "@t3tools/client-runtime/state/attachments";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   isProviderSendTurnSupportedImageMimeType,
@@ -406,9 +403,7 @@ export async function pickComposerFiles(input: {
       return { files: [], error: null };
     }
 
-    const maxBytes = clampFileAttachmentUploadBytes(
-      input.maxBytes ?? PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-    );
+    const maxBytes = input.maxBytes ?? PROVIDER_SEND_TURN_MAX_FILE_BYTES;
     const attachments: DraftComposerAttachment[] = [];
     let error: string | null = null;
     let exceededAttachmentLimit = false;
@@ -540,7 +535,7 @@ export async function pickComposerMedia(input: {
   let result: ImagePickerResult | null;
   try {
     if (source !== "library") {
-      result = await source.captureMedia(clampFileAttachmentUploadBytes(input.maxVideoBytes ?? 0));
+      result = await source.captureMedia(input.maxVideoBytes ?? 0);
     } else {
       const imagePicker = await loadImagePicker();
       result = await imagePicker.launchImageLibraryAsync({
@@ -613,7 +608,7 @@ async function prepareComposerMedia(
             name: asset.fileName?.trim() || file.name || "video",
             mimeType: mimeType || file.type || "application/octet-stream",
             sizeBytes: asset.fileSize ?? null,
-            maxBytes: clampFileAttachmentUploadBytes(maxVideoBytes),
+            maxBytes: maxVideoBytes,
           }),
         );
       } catch (cause) {

@@ -54,7 +54,9 @@ import {
   createEnvironmentSubscriptionAtomFamily,
   createRuntimeCommand,
 } from "./runtime.ts";
+import type { PreparedConnection } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
+import { isDirectUploadConnection } from "../connection/routes.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
@@ -82,6 +84,7 @@ import type { RpcSession } from "../rpc/session.ts";
 import { mSource, msg, select, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { bumpMcpGatewayRevision, mcpGatewayRevision } from "./mcpGatewayRevision.ts";
+import { directFileAttachmentUploadBytes } from "./attachments.ts";
 
 import * as EnvironmentServers from "./environmentServers.ts";
 import {
@@ -1006,6 +1009,22 @@ export async function writeAgentMcpServerOff<A>(
   }
 }
 
+function withRouteFileUploadBytes(
+  config: ServerConfig,
+  connection: PreparedConnection | null,
+): ServerConfig {
+  const advertised = config.environment.capabilities.fileAttachments;
+  if (advertised === undefined) return config;
+  const maxUploadBytes = directFileAttachmentUploadBytes(
+    advertised.maxUploadBytes,
+    isDirectUploadConnection(connection, advertised.tailscalePeer),
+  );
+  if (maxUploadBytes === advertised.maxUploadBytes) return config;
+  const fileAttachments = { ...advertised, maxUploadBytes };
+  const capabilities = { ...config.environment.capabilities, fileAttachments };
+  return { ...config, environment: { ...config.environment, capabilities } };
+}
+
 /**
  * The config subscription's options come from `EnvironmentServers.layer`, which takes the
  * session's own options so only one config subscription opens per environment.
@@ -1024,6 +1043,10 @@ export function createServerEnvironmentAtoms<R, E>(
     ) => Atom.Atom<ServerConfig | null>;
     /** Machine refresh replies carry no providers; the config stream already delivers them. */
     readonly omitRefreshedProviders?: boolean;
+    /** Mobile reads its upload limit from config, so config carries what the current route allows. */
+    readonly fileUploadConnectionAtom?: (
+      environmentId: EnvironmentId,
+    ) => Atom.Atom<Option.Option<PreparedConnection>>;
   },
 ) {
   const configScheduler = createAtomCommandScheduler();
@@ -1097,13 +1120,17 @@ export function createServerEnvironmentAtoms<R, E>(
       return emptyConfigAtom;
     }
     const resolve = makeServerConfigValueResolver();
-    return Atom.make((get): ServerConfig | null =>
-      resolve(
+    const connectionAtom = options.fileUploadConnectionAtom?.(environmentId);
+    return Atom.make((get): ServerConfig | null => {
+      const config = resolve(
         AsyncResult.getOrElse(get(configProjection({ environmentId, input: {} })), () => null),
         get(options.initialConfigValueAtom(environmentId)),
         get(fetchedWorkspaceSnapshotsAtom(environmentId)),
-      ),
-    ).pipe(Atom.withLabel(`environment-data:server:config:${environmentId}`));
+      );
+      return config === null || connectionAtom === undefined
+        ? config
+        : withRouteFileUploadBytes(config, Option.getOrNull(get(connectionAtom)));
+    }).pipe(Atom.withLabel(`environment-data:server:config:${environmentId}`));
   });
   const updateStateValueAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) =>
