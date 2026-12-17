@@ -674,7 +674,7 @@ function useLabelsOverflow(): readonly [
       let groups = 0;
       for (const child of current.children) {
         if (!(child instanceof HTMLElement)) continue;
-        const width = contentWidth(child);
+        const width = child instanceof HTMLButtonElement ? child.offsetWidth : contentWidth(child);
         if (width <= 1) continue;
         groups += 1;
         needed += width;
@@ -841,6 +841,7 @@ export const BranchToolbar = memo(function BranchToolbar({
 
   const startsNewWorktree =
     showGitControls && effectiveEnvMode === "worktree" && activeWorktreePath === null;
+  const showBaseBranchHint = startsNewWorktree && !showBranchControls;
   const offersRepositoryChoice =
     startsNewWorktree &&
     !isServerThread &&
@@ -920,7 +921,10 @@ export const BranchToolbar = memo(function BranchToolbar({
     <ComposerSurface.ContextStrip
       ref={attachStrip}
       data-compact={labelsOverflow ? "" : undefined}
-      className={cn("gap-1 text-xs font-normal text-foreground/70 dark:text-muted-foreground")}
+      className={cn(
+        "gap-1 text-xs font-normal text-foreground/70 dark:text-muted-foreground",
+        showBaseBranchHint && "flex-wrap",
+      )}
     >
       {showGitControls ? (
         <div className="contents @xl/composer-surface:hidden">
@@ -932,7 +936,7 @@ export const BranchToolbar = memo(function BranchToolbar({
           className={cn(
             "min-h-7 min-w-10 items-center gap-1 sm:min-h-6",
             showGitControls ? "hidden @xl/composer-surface:flex" : "flex",
-            "flex-1",
+            showBaseBranchHint ? "shrink-0" : "flex-1",
           )}
         >
           {showEnvironmentIndicator && availableEnvironments && (
@@ -980,7 +984,7 @@ export const BranchToolbar = memo(function BranchToolbar({
       {!showGitControls ? null : !showBranchControls ? (
         startsNewWorktree ? (
           <span
-            className="min-w-0 flex-initial truncate px-1.75 @xl/composer-surface:ml-auto"
+            className="order-last line-clamp-2 min-w-0 basis-full px-1.75 text-center text-balance wrap-anywhere"
             data-composer-context-control
           >
             {plainProjectBaseBranch === ""
