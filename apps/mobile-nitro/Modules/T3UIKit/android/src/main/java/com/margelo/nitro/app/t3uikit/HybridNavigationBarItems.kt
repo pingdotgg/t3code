@@ -277,9 +277,18 @@ private constructor(
         checked = row.on,
       )
     }
-    buttonMenu = T3Menu.show(anchor, listOf(T3MenuSection(items = items)), title = action.title, gravity = Gravity.END) { id ->
+    buttonMenu?.dismiss()
+    var shown: T3Menu? = null
+    shown = T3Menu.show(
+      anchor,
+      listOf(T3MenuSection(items = items)),
+      title = action.title,
+      gravity = Gravity.END,
+      onDismiss = { if (buttonMenu === shown) buttonMenu = null },
+    ) { id ->
       onActionSelected?.callAndForget(id)
     }
+    buttonMenu = shown
   }
 
   private fun removeCustomTitleView(toolbar: Toolbar) {
@@ -536,6 +545,7 @@ private constructor(
 
   private fun clearToolbar() {
     buttonMenu?.dismiss()
+    buttonMenu = null
     val toolbar = configuredToolbar ?: return
     configuredToolbar = null
     lastSignature = null
@@ -572,7 +582,12 @@ private constructor(
       append(statusTitle ?: "").append('|').append(statusProgress).append('|')
       append(leadingTitleBrand).append('|').append(leadingTitle ?: "").append('|')
       append(leadingSubtitle ?: "").append('|')
-      titleMenu.forEach { append(it.id).append(':').append(it.on).append(',') }
+      titleMenu.forEach {
+        append(it.id).append(':').append(it.title).append(':').append(it.group).append(':')
+        append(it.subtitle ?: "").append(':').append(it.systemImage ?: "").append(':')
+        append(it.on).append(':').append(it.destructive == true).append(':')
+        append(it.disabled == true).append(':').append(it.keepsMenuOpen == true).append(',')
+      }
     }
     if (titleSig != lastTitleSignature) {
       lastTitleSignature = titleSig
@@ -628,23 +643,25 @@ private constructor(
 
     val iconTint = palette.headerFg
     val filterCustomized = isFilterCustomized()
+    val hasFilters = filters.isNotEmpty()
+    val hasOverflow = menuItems.any { !it.id.startsWith(BUTTON_MENU_PREFIX) }
+    // Only structural toolbar changes rebuild SplitButtonGroup and dismiss an open popup menu;
+    // live subtitle updates inside menuItems keep an open popup in place and are read fresh on open.
     val signature = buildString {
       append(iconTint).append('|').append(palette.headerBg).append('|')
+      append(palette.screenBg).append('|').append(palette.dark).append('|')
       append(searchPlaceholder ?: "").append('|')
-      append(filterCustomized).append('|')
-      filters.forEach { append(it.id).append(':').append(it.on).append(',') }
-      append('|')
-      actions.forEach { append(it.id).append(':').append(it.title).append(':').append(it.systemImage).append(',') }
-      append('|')
-      menuItems.forEach {
-        append(it.id).append(':').append(it.title).append(':').append(it.subtitle ?: "").append(':')
-        append(it.on).append(':').append(it.disabled).append(',')
+      append(hasFilters).append('|').append(filterCustomized).append('|')
+      actions.forEach {
+        append(it.id).append(':').append(it.title).append(':').append(it.systemImage).append(':')
+        append(it.tintColor ?: "").append(':').append(it.accessibilityLabel ?: "").append(',')
       }
+      append('|').append(hasOverflow)
     }
     if (signature == lastSignature) return
     lastSignature = signature
-    // An open button menu shows the rows it opened with; a row could then run a newer action.
     buttonMenu?.dismiss()
+    buttonMenu = null
 
     val menu = toolbar.menu
     menu.clear()
@@ -667,11 +684,21 @@ private constructor(
           onActionSelected?.callAndForget(action.id)
         }
       }
-      val icon = actionIconName(action.systemImage)?.let { tintedIcon(context, it, iconTint) }
-      if (icon != null) group.addIcon(icon, action.title, onPress) else group.addText(action.title, onPress)
+      val actionTint = parseCssColor(action.tintColor) ?: iconTint
+      val label = action.accessibilityLabel?.takeIf { it.isNotEmpty() } ?: action.title
+      val icon = actionIconName(action.systemImage)?.let { tintedIcon(context, it, actionTint) }
+      if (icon != null) {
+        group.addIcon(icon, label, onPress)
+      } else {
+        val segment = group.addText(action.title, onPress)
+        segment.contentDescription = label
+        if (actionTint != iconTint) {
+          ((segment as? ViewGroup)?.getChildAt(0) as? TextView)?.setTextColor(actionTint)
+        }
+      }
     }
     leading.forEach(::addAction)
-    if (filters.isNotEmpty()) {
+    if (hasFilters) {
       val filterIconName = if (filterCustomized) "ic_t3_filter_filled" else "ic_t3_filter"
       tintedIcon(context, filterIconName, iconTint)?.let { icon ->
         group.addIcon(icon, "Filter") { segment ->
@@ -683,10 +710,11 @@ private constructor(
     }
     closing.forEach(::addAction)
     // A button menu's rows open from its own button, not the overflow.
-    val overflow = menuItems.filter { !it.id.startsWith(BUTTON_MENU_PREFIX) }
-    if (overflow.isNotEmpty()) {
+    if (hasOverflow) {
       tintedIcon(context, "ic_t3_more", iconTint)?.let { icon ->
         group.addIcon(icon, "More options") { segment ->
+          val overflow = menuItems.filter { !it.id.startsWith(BUTTON_MENU_PREFIX) }
+          if (overflow.isEmpty()) return@addIcon
           val items = overflow.map { entry ->
             T3MenuItem(
               id = entry.id,
@@ -733,7 +761,36 @@ private constructor(
     "arrow.triangle.branch" -> "ic_t3_git_branch"
     "point.topleft.down.curvedto.point.bottomright.up" -> "ic_t3_git_merge"
     "exclamationmark.triangle" -> "ic_t3_warning"
+    "bubble.left.and.bubble.right" -> "ic_t3_comment"
     else -> null
+  }
+
+  private fun parseCssColor(raw: String?): Int? {
+    if (raw.isNullOrBlank()) return null
+    val text = raw.trim()
+    return try {
+      when {
+        text.length == 9 && text.startsWith("#") ->
+          Color.parseColor("#${text.substring(7, 9)}${text.substring(1, 7)}")
+        text.length == 4 && text.startsWith("#") ->
+          Color.parseColor("#${text[1]}${text[1]}${text[2]}${text[2]}${text[3]}${text[3]}")
+        text.startsWith("#") -> Color.parseColor(text)
+        text.startsWith("rgb", ignoreCase = true) -> {
+          val inner = text.substringAfter("(").substringBefore(")").split(",")
+          if (inner.size < 3) null
+          else {
+            val r = inner[0].trim().toDouble().toInt().coerceIn(0, 255)
+            val g = inner[1].trim().toDouble().toInt().coerceIn(0, 255)
+            val b = inner[2].trim().toDouble().toInt().coerceIn(0, 255)
+            val a = if (inner.size >= 4) (inner[3].trim().toDouble() * 255.0).toInt().coerceIn(0, 255) else 255
+            Color.argb(a, r, g, b)
+          }
+        }
+        else -> Color.parseColor(text)
+      }
+    } catch (_: Throwable) {
+      null
+    }
   }
 
   init {

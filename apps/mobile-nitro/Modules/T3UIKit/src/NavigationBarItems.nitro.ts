@@ -24,6 +24,12 @@ export interface NavigationAction {
   readonly id: string;
   readonly title: string;
   readonly systemImage: string;
+  /** Optional CSS tint color for semantic emphasis on the header button. */
+  readonly tintColor?: string;
+  /** Optional accessibility label overriding `title` on native controls. */
+  readonly accessibilityLabel?: string;
+  /** Keeps this action pinned outside iPhone Duo's collapsed More actions menu when room allows. */
+  readonly pinOutsideDuoMore?: boolean;
 }
 
 /** A row in the bar's "more" menu, reported by id through `setOnActionSelected`. */
