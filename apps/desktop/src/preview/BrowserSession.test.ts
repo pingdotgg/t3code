@@ -22,6 +22,7 @@ const { fromPartition, sessions } = vi.hoisted(() => ({
       readonly setPermissionRequestHandler: ReturnType<typeof vi.fn>;
       readonly setPermissionCheckHandler: ReturnType<typeof vi.fn>;
       readonly setUserAgent: ReturnType<typeof vi.fn>;
+      readonly registerPreloadScript: ReturnType<typeof vi.fn>;
       readonly getSpellCheckerLanguages: ReturnType<typeof vi.fn<() => string[]>>;
       readonly availableSpellCheckerLanguages: string[];
       readonly setSpellCheckerLanguages: ReturnType<typeof vi.fn>;
@@ -75,6 +76,7 @@ vi.mock("electron", () => ({
   systemPreferences: { getMediaAccessStatus, askForMediaAccess },
 }));
 
+import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as BrowserSession from "./BrowserSession.ts";
@@ -99,9 +101,21 @@ const layerDialog = Layer.succeed(ElectronDialog.ElectronDialog, {
   showMessageBoxSync: () => Effect.die("unused"),
   showErrorBox: (title, content) => Effect.sync(() => showErrorBox(title, content)),
 });
+const layerEnvironment = Layer.succeed(
+  DesktopEnvironment.DesktopEnvironment,
+  DesktopEnvironment.DesktopEnvironment.of({
+    previewSessionPreloadPath: "/app/preview-session-preload.cjs",
+  } as DesktopEnvironment.DesktopEnvironment["Service"]),
+);
 const layer = BrowserSession.layer.pipe(
   Layer.provide(
-    Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, layerDialog, ElectronApp.layer),
+    Layer.mergeAll(
+      NodeServices.layer,
+      NodeCrypto.layer,
+      layerDialog,
+      layerEnvironment,
+      ElectronApp.layer,
+    ),
   ),
 );
 
@@ -111,6 +125,7 @@ const layerDarwin = BrowserSession.layer.pipe(
       NodeServices.layer,
       NodeCrypto.layer,
       layerDialog,
+      layerEnvironment,
       ElectronApp.layer,
       Layer.succeed(HostProcess.Platform, "darwin"),
     ),
@@ -186,6 +201,7 @@ describe("BrowserSession", () => {
         setPermissionRequestHandler: vi.fn(),
         setPermissionCheckHandler: vi.fn(),
         setUserAgent: vi.fn(),
+        registerPreloadScript: vi.fn(),
         // Like Electron, a new session starts on the packaged en-US dictionary.
         getSpellCheckerLanguages: vi.fn(() => ["en-US"]),
         availableSpellCheckerLanguages: ["de-DE", "en-GB", "en-US", "fr-FR"],
@@ -249,6 +265,7 @@ describe("BrowserSession", () => {
           setPermissionRequestHandler: vi.fn(),
           setPermissionCheckHandler: vi.fn(),
           setUserAgent: vi.fn(),
+          registerPreloadScript: vi.fn(),
           getSpellCheckerLanguages: vi.fn(() => ["en-US"]),
           availableSpellCheckerLanguages: ["en-US"],
           setSpellCheckerLanguages: vi.fn(),

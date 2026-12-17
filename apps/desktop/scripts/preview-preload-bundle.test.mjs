@@ -8,13 +8,13 @@ import { assert, it } from "vite-plus/test";
 
 import desktopConfig from "../vite.config.ts";
 
-it("gives the page's world a function that runs without the preload's scope", async () => {
+/** Builds one preload and returns what it hands to `contextBridge.executeInMainWorld`. */
+const pageWorldExecution = async (name) => {
   const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-preview-preload-"));
   try {
     assert.ok(Array.isArray(desktopConfig.pack));
     const packConfig = desktopConfig.pack.find(
-      (config) =>
-        Array.isArray(config.entry) && config.entry.includes("src/preview-pick-preload.ts"),
+      (config) => Array.isArray(config.entry) && config.entry.includes(`src/${name}.ts`),
     );
     assert.ok(packConfig);
     await build({
@@ -25,10 +25,7 @@ it("gives the page's world a function that runs without the preload's scope", as
       sourcemap: false,
       logLevel: "silent",
     });
-    const source = await NodeFSP.readFile(
-      NodePath.join(directory, "preview-pick-preload.cjs"),
-      "utf8",
-    );
+    const source = await NodeFSP.readFile(NodePath.join(directory, `${name}.cjs`), "utf8");
 
     const executions = [];
     const electron = {
@@ -52,19 +49,34 @@ it("gives the page's world a function that runs without the preload's scope", as
       }),
     );
     assert.equal(executions.length, 1);
-
-    // Electron compiles the function's source text in the page, where nothing of the preload exists.
-    const page = new JSDOM('<!doctype html><button id="target">Pay</button>', {
-      runScripts: "outside-only",
-      // React Grab binds requestAnimationFrame while it loads.
-      pretendToBeVisual: true,
-    });
-    const install = NodeVM.runInContext(`(${executions[0].func})`, page.getInternalVMContext());
-    const context = await install(...executions[0].args).elementContext(
-      page.window.document.getElementById("target"),
-    );
-    assert.equal(context.selector, "#target");
+    return executions[0];
   } finally {
     await NodeFSP.rm(directory, { recursive: true, force: true });
   }
+};
+
+it("gives the page's world a function that runs without the preload's scope", async () => {
+  const execution = await pageWorldExecution("preview-pick-preload");
+
+  // Electron compiles the function's source text in the page, where nothing of the preload exists.
+  const page = new JSDOM('<!doctype html><button id="target">Pay</button>', {
+    runScripts: "outside-only",
+    // React Grab binds requestAnimationFrame while it loads.
+    pretendToBeVisual: true,
+  });
+  const install = NodeVM.runInContext(`(${execution.func})`, page.getInternalVMContext());
+  const context = await install(...execution.args).elementContext(
+    page.window.document.getElementById("target"),
+  );
+  assert.equal(context.selector, "#target");
+});
+
+it("gives the page's world the chrome object Google's sign-in expects of Chrome", async () => {
+  const execution = await pageWorldExecution("preview-session-preload");
+
+  const page = new JSDOM("<!doctype html>", { runScripts: "outside-only" });
+  NodeVM.runInContext(`(${execution.func})()`, page.getInternalVMContext());
+  const { chrome } = page.window;
+  assert.deepEqual(Object.keys(chrome), ["loadTimes", "csi", "app"]);
+  assert.equal(chrome.app.runningState(), "cannot_run");
 });
