@@ -41,6 +41,7 @@ import {
 import { useId, useRef, useState, type FormEvent } from "react";
 import { flushSync } from "react-dom";
 
+import { useOwnerWindow } from "../../lib/ownerWindow";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -377,7 +378,8 @@ function SecretRequestField(props: {
   const [revealed, setRevealed] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const masked = input.secret && !revealed;
-  const showPasswordAutofillMenu = window.desktopBridge?.showPasswordAutofillMenu;
+  const showPasswordAutofillMenu =
+    useOwnerWindow() === window ? window.desktopBridge?.showPasswordAutofillMenu : undefined;
   const openPasswordAutofill = () => {
     const field = inputRef.current;
     if (field === null || showPasswordAutofillMenu === undefined) return;
