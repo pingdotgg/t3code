@@ -1,4 +1,6 @@
 import { useGT, useMessages } from "gt-react";
+import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 
 import { useVoiceTranscriptionDestination } from "../../speech/useEnvironmentSpeechInput";
 import {
@@ -12,6 +14,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { resolveSpeechPresentation, StopGlyph, useQuietNoSpeech } from "./ComposerSpeechButton";
 import { VoiceInputErrorPill } from "./VoiceInputErrorPill";
+import { VOICE_LEVEL_PILL_METER, VOICE_LEVEL_PILL_SURFACE } from "./VoiceInputPill";
 import { VoiceLevelLine } from "./VoiceLevelLine";
 
 /**
@@ -39,7 +42,14 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
 
   return (
     <div className="pointer-events-none fixed inset-x-0 top-3 z-100 flex justify-center px-4">
-      <div className="pointer-events-auto flex max-w-full items-center gap-1 rounded-full bg-popover p-0.5 shadow-lg/5 ring-1 ring-border [-webkit-app-region:no-drag]">
+      <div
+        className={cn(
+          VOICE_LEVEL_PILL_SURFACE,
+          "pointer-events-auto flex max-w-full items-center gap-1 rounded-full p-0.5 [-webkit-app-region:no-drag]",
+          // Drops into place from the top of the window, as the composer's capsule rises.
+          "origin-top transition-[opacity,translate,scale] duration-260 ease-out starting:-translate-y-[3px] starting:scale-94 starting:opacity-0 motion-reduce:transition-none",
+        )}
+      >
         {state.phase === "error" ? (
           <Button
             type="button"
@@ -49,10 +59,13 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
             onClick={() => target.open?.()}
             className="min-w-0 shrink"
           >
-            <span className="truncate">{threadLabel}</span>
+            <span className="truncate" dir={textDirection(threadLabel)}>
+              {threadLabel}
+            </span>
           </Button>
         ) : (
-          // The level is the whole face of the pill; the thread it records into is its tooltip.
+          // The level is the whole face of the pill, drawn as the composer's but shorter, so it
+          // clears the header; the thread it records into is its tooltip.
           <SharedTooltipTrigger
             render={
               <Button
@@ -70,7 +83,8 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
             <VoiceLevelLine
               subscribe={session.subscribeLevel}
               history={session.getLevelHistory()}
-              className="h-4 w-16 shrink-0 text-foreground"
+              fadeEdges="symmetric"
+              className={cn(VOICE_LEVEL_PILL_METER, "w-28 text-foreground")}
             />
           </SharedTooltipTrigger>
         )}

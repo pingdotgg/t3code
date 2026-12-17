@@ -395,6 +395,7 @@ export const GitCommandFailureReason = Schema.Literals([
   "host_key_unverified",
   "not_a_repository",
   "path_already_exists",
+  "push_hook_failed",
   "push_rejected_by_remote",
   "push_rejected_non_fast_forward",
   "ref_name_conflict",
@@ -507,6 +508,7 @@ const GitActionPhaseStartedEvent = Schema.Struct({
   kind: Schema.Literal("phase_started"),
   phase: GitActionProgressPhase,
   label: TrimmedNonEmptyStringSchema,
+  createdBranch: Schema.optional(GitRefName),
 });
 const GitActionHookStartedEvent = Schema.Struct({
   ...GitActionProgressBase.fields,

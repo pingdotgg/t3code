@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderInstanceId, ScheduledTaskId } from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId, ScheduledTaskId } from "@t3tools/contracts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
 describe("Spec: Provider Switch & Context Handoff", () => {
@@ -284,6 +284,358 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
 
         Story.emit(Provider.turnCompleted(t1)),
         Story.runs(t1, ["completed"]),
+      );
+    },
+  );
+
+  it.effect(
+    "[#58695] a provider another one compacted past starts a new session from the full handoff",
+    () => {
+      const t1 = Thread.ref("switch-back-after-compaction");
+      return story(
+        Story.runningTurn(t1, "read the big file"),
+        Story.emit(Provider.assistantMessage(t1, "CODEX_FIRST_ANSWER")),
+        Story.emit(Provider.turnCompleted(t1)),
+
+        Story.when(Thread.switchProvider(t1, claudeModel)),
+        Story.when(Thread.send(t1, "continue on claude")),
+        Story.call(codex.unloadThread, { threadId: t1 }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(t1, /CODEX_FIRST_ANSWER[\s\S]*continue on claude/, { provider: claude }),
+        Story.emit(
+          Provider.turnItem(t1, {
+            id: "compaction-claude",
+            type: "compaction",
+            driver: ProviderDriverKind.make("claudeAgent"),
+            status: "completed",
+          }),
+        ),
+        Story.emit(Provider.assistantMessage(t1, "CLAUDE_AFTER_COMPACTION")),
+        Story.emit(Provider.turnCompleted(t1)),
+
+        // Codex's own session still holds what Claude compacted away, so it is not resumed.
+        Story.when(Thread.switchProvider(t1, codexModel)),
+        Story.when(Thread.send(t1, "back on codex")),
+        Story.call(claude.unloadThread, { threadId: t1 }),
+        Story.succeed(claude.unloadThread),
+        Story.turnStarts(
+          t1,
+          /CODEX_FIRST_ANSWER[\s\S]*CLAUDE_AFTER_COMPACTION[\s\S]*back on codex/,
+          {
+            provider: codex,
+          },
+        ),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.projection(t1, (p) => {
+          const runs = p.runs.toSorted((left, right) => left.ordinal - right.ordinal);
+          assert.notEqual(runs[2]?.providerThreadId, runs[0]?.providerThreadId);
+          assert.equal(p.contextHandoffs.at(-1)?.strategy, "full_thread_summary");
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "[#58695] a compaction inside a fresh-session schedule run leaves the other provider's session resumable",
+    () => {
+      const t1 = Thread.ref("scheduled-compaction-switch-back");
+      return story(
+        Story.runningTurn(t1, "read the big file"),
+        Story.emit(Provider.assistantMessage(t1, "CODEX_FIRST_ANSWER")),
+        Story.emit(Provider.turnCompleted(t1)),
+
+        Story.when(Thread.switchProvider(t1, claudeModel)),
+        Story.when(Thread.send(t1, "continue on claude")),
+        Story.call(codex.unloadThread, { threadId: t1 }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(t1, /CODEX_FIRST_ANSWER[\s\S]*continue on claude/, { provider: claude }),
+        Story.emit(Provider.assistantMessage(t1, "CLAUDE_ANSWER")),
+        Story.emit(Provider.turnCompleted(t1)),
+
+        // The schedule's side conversation compacts; neither ordinary session did.
+        Story.when(
+          Thread.send(t1, "Check the build", {
+            freshContext: true,
+            scheduledTaskId: ScheduledTaskId.make("task:build"),
+          }),
+        ),
+        Story.turnStarts(t1, /Check the build/, { provider: claude }),
+        Story.emit(
+          Provider.turnItem(t1, {
+            id: "compaction-scheduled",
+            type: "compaction",
+            driver: ProviderDriverKind.make("claudeAgent"),
+            status: "completed",
+          }),
+        ),
+        Story.emit(Provider.turnCompleted(t1)),
+
+        Story.when(Thread.switchProvider(t1, codexModel)),
+        Story.when(Thread.send(t1, "back on codex")),
+        Story.call(claude.unloadThread, { threadId: t1 }),
+        Story.succeed(claude.unloadThread),
+        Story.call(claude.unloadThread, { threadId: t1 }),
+        Story.succeed(claude.unloadThread),
+        Story.turnStarts(t1, /back on codex/, { provider: codex }),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.projection(t1, (p) => {
+          const runs = p.runs.toSorted((left, right) => left.ordinal - right.ordinal);
+          assert.equal(runs[3]?.providerThreadId, runs[0]?.providerThreadId);
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "[#58695] queued turns reserved before and after another provider's compaction share one new session",
+    () => {
+      const t1 = Thread.ref("queued-across-compaction");
+      return story(
+        Story.runningTurn(t1, "first on codex"),
+        Story.emit(Provider.assistantMessage(t1, "CODEX_FIRST_ANSWER")),
+        Story.emit(Provider.turnCompleted(t1)),
+
+        Story.when(Thread.switchProvider(t1, claudeModel)),
+        Story.when(Thread.send(t1, "long claude turn")),
+        Story.call(codex.unloadThread, { threadId: t1 }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(t1, /long claude turn/, { provider: claude }),
+
+        // Reserved on Codex's old session, then Claude compacts, then a second Codex turn queues.
+        Story.when(Thread.queue(t1, "remember code 7319", { modelSelection: codexModel })),
+        Story.emit(
+          Provider.turnItem(t1, {
+            id: "compaction-claude",
+            type: "compaction",
+            driver: ProviderDriverKind.make("claudeAgent"),
+            status: "completed",
+          }),
+        ),
+        Story.when(Thread.queue(t1, "what was the code", { modelSelection: codexModel })),
+        Story.emit(Provider.assistantMessage(t1, "CLAUDE_AFTER_COMPACTION")),
+        Story.emit(Provider.turnCompleted(t1)),
+
+        Story.call(claude.unloadThread, { threadId: t1 }),
+        Story.succeed(claude.unloadThread),
+        Story.turnStarts(
+          t1,
+          /CODEX_FIRST_ANSWER[\s\S]*CLAUDE_AFTER_COMPACTION[\s\S]*remember code 7319/,
+          {
+            provider: codex,
+          },
+        ),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "what was the code", { provider: codex }),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.projection(t1, (p) => {
+          const runs = p.runs.toSorted((left, right) => left.ordinal - right.ordinal);
+          assert.notEqual(runs[2]?.providerThreadId, runs[0]?.providerThreadId);
+          assert.equal(runs[3]?.providerThreadId, runs[2]?.providerThreadId);
+          assert.lengthOf(
+            p.contextHandoffs.filter((handoff) => handoff.targetRunId === runs[3]?.id),
+            0,
+          );
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "preserves inherited parent history and side-chat context across provider switches, parent rewinds, dropped prompts, forks, and /clear",
+    () => {
+      const parent = Thread.ref("side-chat-switch-parent");
+      const side = Thread.ref("side-chat-switch-child");
+      const promoted = Thread.ref("side-chat-switch-promoted");
+      return story(
+        Story.runningTurn(parent, "gather constraints"),
+        Story.emit(Provider.assistantMessage(parent, "PARENT_DECISION_ALPHA")),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        Story.when(Thread.send(parent, "second parent step")),
+        Story.turnStarts(parent, "second parent step"),
+        Story.emit(Provider.assistantMessage(parent, "PARENT_TURN_TWO")),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        // Side chat forks natively on Codex and keeps parent rows out of its own timeline.
+        Story.when(Thread.fork(parent, side, { sideChat: true })),
+        Story.when(Thread.send(side, "check side detail")),
+        Story.call(codex.forkThread, { threadId: side }),
+        Story.succeed(codex.forkThread),
+        Story.turnStarts(
+          side,
+          /You are in a side chat beside the main thread\.[\s\S]*check side detail/,
+        ),
+        Story.emit(Provider.assistantMessage(side, "SIDE_ANSWER_BETA")),
+        Story.emit(Provider.turnCompleted(side)),
+        Story.projection(side, (p) => {
+          assert.isFalse(p.visibleTurnItems.some((row) => row.visibility === "inherited"));
+        }),
+
+        // Rewinding the parent after the side chat forked must not drop the inherited parent run.
+        Story.when(Thread.rollback(parent, 1, { restoreFiles: false })),
+        Story.call(codex.rollbackThread, { threadId: parent }),
+        Story.succeed(codex.rollbackThread),
+
+        // A scheduled fresh-session run must not act as a /clear boundary or block side-chat
+        // handoff redelivery when the side chat later switches providers.
+        Story.when(
+          Thread.send(side, "scheduled side check", {
+            freshContext: true,
+            scheduledTaskId: ScheduledTaskId.make("task:side-check"),
+          }),
+        ),
+        Story.turnStarts(side, /scheduled side check/),
+        Story.emit(Provider.assistantMessage(side, "SCHEDULED_SIDE_OK")),
+        Story.emit(Provider.turnCompleted(side)),
+
+        // Switching the side chat to Claude defers side-chat framing across a leading slash command
+        // and hands over parent history, side chat turns, and framing on the first real prompt.
+        Story.when(Thread.switchProvider(side, claudeModel)),
+        Story.when(Thread.send(side, "/status")),
+        Story.call(codex.unloadThread, { threadId: side }),
+        Story.succeed(codex.unloadThread),
+        Story.call(codex.unloadThread, { threadId: side }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(side, "/status", { provider: claude }),
+        Story.emit(Provider.turnCompleted(side)),
+        Story.projection(side, (p) => {
+          const manual = p.contextHandoffs.find((h) => h.strategy === "manual_context");
+          assert.isDefined(manual);
+          assert.isUndefined(manual!.delivery);
+        }),
+
+        Story.when(Thread.send(side, "follow up on claude")),
+        Story.turnStarts(
+          side,
+          /PARENT_DECISION_ALPHA[\s\S]*PARENT_TURN_TWO[\s\S]*SIDE_ANSWER_BETA[\s\S]*You are in a side chat beside the main thread\.[\s\S]*follow up on claude/,
+          { provider: claude },
+        ),
+        // Dropping the switched prompt restores the side-chat context as pending for the next turn.
+        Story.emit(Provider.turnInterrupted(side, { promptDropped: true })),
+        Story.projection(side, (p) => {
+          const manual = p.contextHandoffs.find((h) => h.strategy === "manual_context");
+          assert.isDefined(manual);
+          assert.isUndefined(manual!.delivery);
+        }),
+
+        Story.when(Thread.send(side, "retry on claude")),
+        Story.turnStarts(
+          side,
+          /PARENT_DECISION_ALPHA[\s\S]*PARENT_TURN_TWO[\s\S]*SIDE_ANSWER_BETA[\s\S]*You are in a side chat beside the main thread\.[\s\S]*retry on claude/,
+          { provider: claude },
+        ),
+        Story.emit(Provider.turnCompleted(side)),
+
+        // Forking the side chat into a regular thread on another provider also keeps parent history.
+        Story.when(Thread.fork(side, promoted, { title: "Promoted side chat" })),
+        Story.when(Thread.switchProvider(promoted, codexModel)),
+        Story.when(Thread.send(promoted, "continue as main thread")),
+        Story.turnStarts(
+          promoted,
+          /PARENT_DECISION_ALPHA[\s\S]*PARENT_TURN_TWO[\s\S]*SIDE_ANSWER_BETA[\s\S]*continue as main thread/,
+          { provider: codex },
+        ),
+        Story.emit(Provider.turnCompleted(promoted)),
+
+        // /clear retires the active side-chat handoff so fresh context starts cleanly.
+        Story.when(Thread.send(side, "fresh start", { freshContext: true })),
+        Story.turnStarts(side, "fresh start", { provider: claude }),
+        Story.emit(Provider.turnCompleted(side)),
+        Story.projection(side, (p) => {
+          const manual = p.contextHandoffs.find((h) => h.strategy === "manual_context");
+          assert.equal(manual?.status, "superseded");
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "preserves inherited parent history when a natively forked side chat rewinds all local turns before switching providers",
+    () => {
+      const parent = Thread.ref("side-chat-rewind-switch-parent");
+      const side = Thread.ref("side-chat-rewind-switch-child");
+      return story(
+        Story.runningTurn(parent, "gather constraints"),
+        Story.emit(Provider.assistantMessage(parent, "PARENT_DECISION_ALPHA")),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        Story.when(Thread.fork(parent, side, { sideChat: true })),
+        Story.when(Thread.send(side, "first side question")),
+        Story.call(codex.forkThread, { threadId: side }),
+        Story.succeed(codex.forkThread),
+        Story.turnStarts(
+          side,
+          /You are in a side chat beside the main thread\.[\s\S]*first side question/,
+        ),
+        Story.emit(Provider.assistantMessage(side, "SIDE_ANSWER_ROLLED_BACK")),
+        Story.emit(Provider.turnCompleted(side)),
+
+        // Rewinding the first side-chat message leaves zero non-rolled-back local runs.
+        Story.when(Thread.rollback(side, 0, { restoreFiles: false })),
+        Story.call(codex.rollbackThread, { threadId: side }),
+        Story.succeed(codex.rollbackThread),
+
+        // Switching providers before re-sending must still hand over parent history and side-chat
+        // framing without replaying the rolled-back local turn.
+        Story.when(Thread.switchProvider(side, claudeModel)),
+        Story.when(Thread.send(side, "edited first question on claude")),
+        Story.call(codex.unloadThread, { threadId: side }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(
+          side,
+          /^(?![\s\S]*SIDE_ANSWER_ROLLED_BACK)[\s\S]*PARENT_DECISION_ALPHA[\s\S]*You are in a side chat beside the main thread\.[\s\S]*edited first question on claude/,
+          { provider: claude },
+        ),
+        Story.emit(Provider.turnCompleted(side)),
+      );
+    },
+  );
+
+  it.effect(
+    "preserves inherited parent history when a queued explicit-model provider switch starts after rewinding all local side-chat turns",
+    () => {
+      const parent = Thread.ref("side-chat-queued-rewind-parent");
+      const side = Thread.ref("side-chat-queued-rewind-child");
+      return story(
+        Story.runningTurn(parent, "gather constraints"),
+        Story.emit(Provider.assistantMessage(parent, "PARENT_DECISION_ALPHA")),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        Story.when(Thread.fork(parent, side, { sideChat: true })),
+        Story.when(Thread.send(side, "first side question")),
+        Story.call(codex.forkThread, { threadId: side }),
+        Story.succeed(codex.forkThread),
+        Story.turnStarts(
+          side,
+          /You are in a side chat beside the main thread\.[\s\S]*first side question/,
+        ),
+
+        // Queue a follow-up with an explicit Claude model selection while Codex is still running.
+        Story.when(
+          Thread.queue(side, "queued explicit claude question", { modelSelection: claudeModel }),
+        ),
+
+        // Stop Codex (holding the queue) and rewind all local turns, leaving the explicit-model
+        // queued run intact.
+        Story.when(Thread.stop(side)),
+        Story.call(codex.interruptTurn, { threadId: side }),
+        Story.succeed(codex.interruptTurn),
+        Story.emit(Provider.turnInterrupted(side)),
+        Story.when(Thread.rollback(side, 0, { restoreFiles: false })),
+        Story.call(codex.rollbackThread, { threadId: side }),
+        Story.succeed(codex.rollbackThread),
+
+        // Starting the held explicit-model queued run must still hand over inherited parent history
+        // and side-chat framing.
+        Story.when(Thread.startQueued(side)),
+        Story.call(codex.unloadThread, { threadId: side }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(
+          side,
+          /PARENT_DECISION_ALPHA[\s\S]*You are in a side chat beside the main thread\.[\s\S]*queued explicit claude question/,
+          { provider: claude },
+        ),
+        Story.emit(Provider.turnCompleted(side)),
       );
     },
   );

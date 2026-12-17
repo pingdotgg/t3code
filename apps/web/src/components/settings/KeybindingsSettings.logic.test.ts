@@ -70,20 +70,32 @@ describe("KeybindingsSettings.logic", () => {
     ).toBe("mod+shift+k");
   });
 
-  it("waits for a key when only a modifier, a bare dead key or an AltGr dead key is pressed", () => {
+  it("captures Insert like the other named keys", () => {
+    expect(
+      keybindingFromKeyboardEvent(
+        {
+          key: "Insert",
+          code: "Insert",
+          metaKey: false,
+          ctrlKey: true,
+          altKey: false,
+          shiftKey: false,
+        },
+        "Linux x86_64",
+        { layoutCharacter: true },
+      ),
+    ).toBe("mod+insert");
+  });
+
+  it("keeps recording after a modifier, a bare dead key or AltGr text input", () => {
     const released = { metaKey: false, ctrlKey: false, altKey: false, shiftKey: false };
+    const altGraph = { ...released, getModifierState: (key: string) => key === "AltGraph" };
     for (const { platform, ...pressed } of [
       { ...released, key: "Meta", code: "MetaLeft", metaKey: true, platform: "MacIntel" },
       { ...released, key: "Dead", code: "KeyE", platform: "MacIntel" },
-      {
-        ...released,
-        key: "Dead",
-        code: "KeyE",
-        ctrlKey: true,
-        altKey: true,
-        getModifierState: (key: string) => key === "AltGraph",
-        platform: "Win32",
-      },
+      { ...altGraph, key: "Dead", code: "KeyE", ctrlKey: true, altKey: true, platform: "Win32" },
+      { ...altGraph, key: "@", code: "KeyQ", ctrlKey: true, altKey: true, platform: "Win32" },
+      { ...altGraph, key: "l", code: "KeyL", platform: "Linux" },
     ]) {
       expect(keybindingFromKeyboardEvent(pressed, platform)).toBeNull();
       expect(keybindingFromKeyboardEvent(pressed, platform, { layoutCharacter: true })).toBeNull();
