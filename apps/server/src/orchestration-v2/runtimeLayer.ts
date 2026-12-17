@@ -20,6 +20,7 @@ import * as AgentSessionScanner from "../project/AgentSessionScanner.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as GraphifyContext from "../project/GraphifyContext.ts";
+import * as MemoryFiles from "../project/MemoryFiles.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ThreadWorkspaceService from "../project/ThreadWorkspaceService.ts";
 import * as BackgroundCompactionService from "./BackgroundCompactionService.ts";
@@ -444,6 +445,7 @@ export const layerProduction = Layer.mergeAll(
   layerCore,
   layerManagedProjectFoldersProvided,
   GraphifyContext.layer.pipe(Layer.provide(layerProjectService)),
+  MemoryFiles.layer.pipe(Layer.provide(layerProjectService)),
   layerThreadLaunchProvided,
   layerThreadImportProvided,
   layerScheduledTaskProvided,

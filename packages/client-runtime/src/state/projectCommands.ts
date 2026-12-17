@@ -127,6 +127,12 @@ export function createProjectEnvironmentAtoms<R, E>(
           : fileMetadata.rememberFile(input.cwd, result, isCurrent),
       ),
   });
+  const memoryList = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:projects:memory-list",
+    tag: WS_METHODS.projectsMemoryList,
+    staleTimeMs: 0,
+    idleTtlMs: 60_000,
+  });
   const projectConcurrency = {
     mode: "serial" as const,
     key: ({ environmentId, input }: { environmentId: string; input: { projectId: string } }) =>
@@ -228,6 +234,39 @@ export function createProjectEnvironmentAtoms<R, E>(
       tag: WS_METHODS.projectsGraphifyQuery,
       scheduler: projectScheduler,
       concurrency: { mode: "serial", key: ({ environmentId }) => `${environmentId}:graphify` },
+    }),
+    memoryList,
+    claudeMemList: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:projects:claude-mem-list",
+      tag: WS_METHODS.projectsClaudeMemList,
+      staleTimeMs: 0,
+      idleTtlMs: 60_000,
+    }),
+    memoryRead: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:projects:memory-read",
+      tag: WS_METHODS.projectsMemoryRead,
+      scheduler: projectScheduler,
+      concurrency: { mode: "serial", key: ({ environmentId }) => `${environmentId}:memory-read` },
+    }),
+    memoryWrite: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:projects:memory-write",
+      tag: WS_METHODS.projectsMemoryWrite,
+      scheduler: projectScheduler,
+      concurrency: { mode: "serial", key: ({ environmentId }) => `${environmentId}:memory` },
+      onSuccess: ({ environmentId, input }, registry) =>
+        Effect.sync(() =>
+          registry.refresh(memoryList({ environmentId, input: { projectId: input.projectId } })),
+        ),
+    }),
+    memoryRemove: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:projects:memory-remove",
+      tag: WS_METHODS.projectsMemoryRemove,
+      scheduler: projectScheduler,
+      concurrency: { mode: "serial", key: ({ environmentId }) => `${environmentId}:memory` },
+      onSuccess: ({ environmentId, input }, registry) =>
+        Effect.sync(() =>
+          registry.refresh(memoryList({ environmentId, input: { projectId: input.projectId } })),
+        ),
     }),
     createNew: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:projects:create-new",

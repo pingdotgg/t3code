@@ -38,6 +38,7 @@ model.
   `settings:write`, whether it arrives in a settings patch or a project update. A scheduled
   task's gate script is the same kind of host command and rides on the task's
   `orchestration:operate` save; agents cannot set one because MCP `schedule_task` omits it.
+- **Memory files need `orchestration:operate` to change.** Claude's project memory lives under the server's Claude config directory, outside the workspace root, and steers every later agent turn in that project, so `filesystem:write` (workspace-bound) is the wrong bar. Reads need `filesystem:read`. [`MemoryFiles`](../../apps/server/src/project/MemoryFiles.ts) accepts only plain `*.md` names that resolve inside the project's memory directory. claude-mem's database is opened read-only and never written.
 - **Backward-compatible scope evolution.** Token exchange intersects requested scopes with the
   pairing grant, dropping retired/unknown names and failing before consuming a link if none remain.
   Stored grants are never expanded when scopes split. Auth responses preserve legacy `scopes`

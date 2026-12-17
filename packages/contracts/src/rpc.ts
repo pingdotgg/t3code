@@ -323,6 +323,12 @@ import {
   ProjectCreateNewInput,
   ProjectGraphifyQueryInput,
   ProjectGraphifyQueryResult,
+  ProjectClaudeMemResult,
+  ProjectMemoryListInput,
+  ProjectMemoryListResult,
+  ProjectMemoryReadResult,
+  ProjectMemoryTarget,
+  ProjectMemoryWriteInput,
   ProjectCreateNewResult,
   ProjectCreateFromThreadInput,
   ProjectCreateFromThreadResult,
@@ -545,6 +551,11 @@ export const WS_METHODS = {
   projectsEnsureScratch: "projects.ensureScratch",
   projectsCreateNew: "projects.createNew",
   projectsGraphifyQuery: "projects.graphifyQuery",
+  projectsMemoryList: "projects.memoryList",
+  projectsMemoryRead: "projects.memoryRead",
+  projectsMemoryWrite: "projects.memoryWrite",
+  projectsMemoryRemove: "projects.memoryRemove",
+  projectsClaudeMemList: "projects.claudeMemList",
   projectsCreateFromThread: "projects.createFromThread",
   threadsMoveWorkspace: "threads.moveWorkspace",
 
@@ -1860,6 +1871,36 @@ const WsProjectsGraphifyQueryRpc = Rpc.make(WS_METHODS.projectsGraphifyQuery, {
   error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
 });
 
+const memoryRpcError = Schema.Union([
+  OrchestrationDispatchCommandError,
+  EnvironmentAuthorizationError,
+]);
+const WsProjectsMemoryListRpc = Rpc.make(WS_METHODS.projectsMemoryList, {
+  payload: ProjectMemoryListInput,
+  success: ProjectMemoryListResult,
+  error: memoryRpcError,
+});
+const WsProjectsMemoryReadRpc = Rpc.make(WS_METHODS.projectsMemoryRead, {
+  payload: ProjectMemoryTarget,
+  success: ProjectMemoryReadResult,
+  error: memoryRpcError,
+});
+const WsProjectsMemoryWriteRpc = Rpc.make(WS_METHODS.projectsMemoryWrite, {
+  payload: ProjectMemoryWriteInput,
+  success: Schema.Struct({}),
+  error: memoryRpcError,
+});
+const WsProjectsMemoryRemoveRpc = Rpc.make(WS_METHODS.projectsMemoryRemove, {
+  payload: ProjectMemoryTarget,
+  success: Schema.Struct({}),
+  error: memoryRpcError,
+});
+const WsProjectsClaudeMemListRpc = Rpc.make(WS_METHODS.projectsClaudeMemList, {
+  payload: ProjectMemoryListInput,
+  success: ProjectClaudeMemResult,
+  error: memoryRpcError,
+});
+
 const WsProjectsCreateNewRpc = Rpc.make(WS_METHODS.projectsCreateNew, {
   payload: ProjectCreateNewInput,
   success: ProjectCreateNewResult,
@@ -2936,6 +2977,11 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectsSearchEntriesRpc,
   WsProjectsEnsureScratchRpc,
   WsProjectsGraphifyQueryRpc,
+  WsProjectsMemoryListRpc,
+  WsProjectsMemoryReadRpc,
+  WsProjectsMemoryWriteRpc,
+  WsProjectsMemoryRemoveRpc,
+  WsProjectsClaudeMemListRpc,
   WsProjectsCreateNewRpc,
   WsProjectsCreateFromThreadRpc,
   WsThreadsMoveWorkspaceRpc,

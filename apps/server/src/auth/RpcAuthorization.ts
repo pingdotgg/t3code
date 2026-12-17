@@ -206,6 +206,12 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.projectsCreateNew]: AuthOrchestrationOperateScope,
   // Runs a process in the project folder, as a terminal does.
   [WS_METHODS.projectsGraphifyQuery]: AuthTerminalOperateScope,
+  [WS_METHODS.projectsMemoryList]: AuthFilesystemReadScope,
+  [WS_METHODS.projectsMemoryRead]: AuthFilesystemReadScope,
+  [WS_METHODS.projectsClaudeMemList]: AuthFilesystemReadScope,
+  // Memory files steer every later agent turn in the project, outside the workspace root.
+  [WS_METHODS.projectsMemoryWrite]: AuthOrchestrationOperateScope,
+  [WS_METHODS.projectsMemoryRemove]: AuthOrchestrationOperateScope,
   [WS_METHODS.shellOpenInEditor]: AuthOrchestrationOperateScope,
   [WS_METHODS.filesystemBrowse]: AuthFilesystemReadScope,
   [WS_METHODS.workspaceListFolders]: AuthFilesystemReadScope,
