@@ -468,6 +468,14 @@ function filterBranchesForListQuery(
     return refs;
   }
 
+  // An ASCII name and query are unchanged by NFD and have no final sigma.
+  const ascii = /^[\x00-\x7f]+$/;
+  if (ascii.test(query)) {
+    const folded = query.toLowerCase();
+    return refs.filter(({ name }) =>
+      ascii.test(name) ? name.toLowerCase().includes(folded) : refSearchMatches(name, query),
+    );
+  }
   return refs.filter((refName) => refSearchMatches(refName.name, query));
 }
 
