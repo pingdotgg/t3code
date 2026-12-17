@@ -1655,7 +1655,11 @@ const make = Effect.gen(function* () {
     const readActiveSessions = Effect.fn("StorageCleanup.readActiveSessions")(function* () {
       const sessionRows = yield* sql<{ payload_json: string }>`
         SELECT payload_json FROM orchestration_v2_projection_provider_sessions
-        WHERE status != 'stopped'
+        WHERE rowid IN (
+          SELECT rowid FROM orchestration_v2_projection_provider_sessions
+            INDEXED BY orchestration_v2_projection_provider_sessions_instance_status_idx
+          WHERE status <> 'stopped'
+        )
       `.pipe(NodeSqliteClient.readOnly);
       return yield* Effect.forEach(sessionRows, (row) => decodeCleanupSession(row.payload_json));
     });

@@ -46,6 +46,7 @@ import * as CloudflareApiPause from "../../src/environments/CloudflareApiPause.t
 import * as EnvironmentCredentials from "../../src/environments/EnvironmentCredentials.ts";
 import * as HostRequests from "../../src/environments/HostRequests.ts";
 import * as ManagedEndpointProvider from "../../src/environments/ManagedEndpointProvider.ts";
+import * as ManagedEndpointReleaseQueue from "../../src/environments/ManagedEndpointReleaseQueue.ts";
 import * as HookForwarder from "../../src/hooks/HookForwarder.ts";
 import * as HookInbox from "../../src/hooks/HookInbox.ts";
 import * as HookInboxStore from "../../src/hooks/HookInboxStore.ts";
@@ -909,6 +910,7 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
 
   const apnsJobs: Array<unknown> = [];
   const fcmJobs: Array<unknown> = [];
+  const tunnelReleaseJobs: Array<unknown> = [];
   const sentEmails: Array<AccountEmails.AccountEmailMessage> = [];
   let emailFailNext: Error | null = null;
   const sourceMaps = new Map<string, string>();
@@ -935,7 +937,16 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
       }),
   });
 
-  const layerQueues = Layer.merge(
+  const layerQueues = Layer.mergeAll(
+    Layer.succeed(
+      ManagedEndpointReleaseQueue.ManagedEndpointReleaseQueueSender,
+      ManagedEndpointReleaseQueue.ManagedEndpointReleaseQueueSender.of({
+        sendBatch: (jobs) =>
+          Effect.sync(() => {
+            tunnelReleaseJobs.push(...jobs);
+          }),
+      }),
+    ),
     Layer.succeed(
       ApnsDeliveryQueue.ApnsDeliveryQueueSender,
       ApnsDeliveryQueue.ApnsDeliveryQueueSender.of({
@@ -1093,10 +1104,33 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
     return { processed: batch.length, acked, retried };
   });
 
+  /** Runs queued tunnel releases through the real consumer; retried jobs go back on the queue. */
+  const drainTunnelReleaseQueue = Effect.fn("RelayStory.drainTunnelReleaseQueue")(function* () {
+    const batch = tunnelReleaseJobs.splice(0, tunnelReleaseJobs.length);
+    let retried = 0;
+    const nowDate = DateTime.toDateUtc(yield* DateTime.now);
+    const messages: Array<Cloudflare.Queues.Message<unknown>> = batch.map((body, idx) => ({
+      id: `tunnel-release-msg-${idx + 1}`,
+      timestamp: nowDate,
+      body,
+      attempts: 1,
+      ack: () => {},
+      retry: () => {
+        retried++;
+        tunnelReleaseJobs.push(body);
+      },
+    }));
+    const result = yield* run(
+      ManagedEndpointReleaseQueue.processBatch(Stream.fromIterable(messages)),
+    );
+    return { ...result, retried };
+  });
+
   const runCron = Effect.fn("RelayStory.runCron")(function* () {
     yield* run(RelayRuntime.runRelayCronPrune);
     yield* run(RelayRuntime.runRelayCronAccountDeletions);
     yield* run(RelayRuntime.runRelayCronTunnelReaper);
+    yield* drainTunnelReleaseQueue();
     yield* run(RelayRuntime.runRelayCronIdleLiveActivities);
   });
 
@@ -1108,7 +1142,7 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
     cloudflare: cloudflare.state,
     http,
     hookInbox,
-    queues: { apnsJobs, fcmJobs },
+    queues: { apnsJobs, fcmJobs, tunnelReleaseJobs },
     emails: {
       sent: sentEmails,
       failNext: (error: Error) => {
@@ -1125,6 +1159,7 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
     runCron,
     drainApnsQueue,
     drainFcmQueue,
+    drainTunnelReleaseQueue,
     drainHookInbox: hookInbox.drain,
   };
 });

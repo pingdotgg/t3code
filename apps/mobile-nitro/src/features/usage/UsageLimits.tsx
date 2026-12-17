@@ -307,6 +307,9 @@ function PoolWindowRow(props: {
       </View>
       {resetDetail || pool.pace ? (
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          {refill === null ? null : (
+            <Icon name="arrow.clockwise" size={12} color={theme.secondary} />
+          )}
           <Text fontSize={12} color={theme.secondary} layout={{ flex: 1 }} numberOfLines={0}>
             {resetDetail ?? ""}
           </Text>

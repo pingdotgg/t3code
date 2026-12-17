@@ -8,7 +8,7 @@ Vite+ 1.3 includes an experimental remote client even though its TypeScript conf
 
 ## Deploy
 
-Install dependencies with `vp install`, then authenticate with Alchemy's Cloudflare profile. Alternatively, provide `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` through your environment. Alchemy stores deployment state remotely with `Cloudflare.state()`.
+Install dependencies with `vp install`, then authenticate with Alchemy's Cloudflare profile. Alternatively, provide `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` through your environment. Alchemy stores deployment state remotely with `Cloudflare.state()`. Its secrets are sealed with the KMS key from [`infra/state-key`](../state-key/README.md), so deploying also needs AWS credentials for that key (`aws sso login`).
 
 ```sh
 cd infra/task-cache

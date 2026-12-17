@@ -94,8 +94,10 @@ function codeSpanLines(markdown: string) {
   const listIndents: number[] = [];
   let paragraphDepth: number | undefined;
   let start = 0;
-  for (const rawLine of markdown.split(/(?<=\n)|(?<=\r)(?!\n)/u)) {
-    const line = rawLine.replace(/[\r\n]+$/u, "");
+  const endings = /\r\n?|\n/g;
+  while (start < markdown.length) {
+    const ending = endings.exec(markdown);
+    const line = markdown.slice(start, ending?.index);
     let offset = 0;
     let depth = 0;
     let hasList = false;
@@ -144,7 +146,7 @@ function codeSpanLines(markdown: string) {
     const effectiveDepth = endsParagraph || hasList ? depth : Math.max(depth, paragraphDepth ?? 0);
     lines.push({ start, depth: effectiveDepth, breaksSpan });
     paragraphDepth = endsParagraph ? undefined : effectiveDepth;
-    start += rawLine.length;
+    start = ending ? endings.lastIndex : markdown.length;
   }
   return lines;
 }
