@@ -175,10 +175,10 @@ const make = Effect.gen(function* () {
   });
 
   const currentKeys = Effect.gen(function* () {
-    const [pinned, storedText] = yield* Effect.all(
-      [readSecret(CLOUD_MINT_PUBLIC_KEY), readSecret(CLOUD_MINT_KEY_MANIFEST)],
-      { concurrency: 2 },
-    );
+    // Manifest first, then pin: linking writes the new pin before clearing the manifest, and
+    // unlinking removes the pin first, so this order never pairs an old pin with no manifest.
+    const storedText = yield* readSecret(CLOUD_MINT_KEY_MANIFEST);
+    const pinned = yield* readSecret(CLOUD_MINT_PUBLIC_KEY);
     if (Option.isNone(pinned)) {
       return yield* new EnvironmentAuth.ServerAuthCloudMintPublicKeyMissingError({});
     }
