@@ -2,8 +2,16 @@ import {
   type EnvironmentId,
   isProviderSendTurnSupportedImageMimeType,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  type ServerConfig,
 } from "@t3tools/contracts";
-import { fileAttachmentTooLargeMessage } from "@t3tools/client-runtime/state/attachments";
+import {
+  isDirectUploadConnection,
+  type PreparedConnection,
+} from "@t3tools/client-runtime/connection";
+import {
+  directFileAttachmentUploadBytes,
+  fileAttachmentTooLargeMessage,
+} from "@t3tools/client-runtime/state/attachments";
 import { mSource, msg } from "gt-react";
 
 import type { ComposerFileAttachment, ComposerImageAttachment } from "../../composerDraftStore";
@@ -20,6 +28,20 @@ interface FileAttachmentCapabilityState {
   readonly supportsAttachmentUploads: boolean;
   /** From `environmentFileAttachmentBytes`, so it already reflects the route. */
   readonly maxFileAttachmentBytes: number | null;
+}
+
+/** The largest file this client may upload to the environment now; null when its server takes none. */
+export function environmentFileAttachmentBytes(
+  config: Pick<ServerConfig, "environment"> | null,
+  connection: Pick<PreparedConnection, "target" | "httpBaseUrl"> | null,
+): number | null {
+  const advertised = config?.environment.capabilities.fileAttachments;
+  return advertised === undefined
+    ? null
+    : directFileAttachmentUploadBytes(
+        advertised.maxUploadBytes,
+        isDirectUploadConnection(connection, advertised.tailscalePeer),
+      );
 }
 
 /**

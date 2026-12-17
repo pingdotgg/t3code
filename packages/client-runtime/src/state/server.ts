@@ -56,6 +56,7 @@ import {
 } from "./runtime.ts";
 import type { PreparedConnection } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
+import { isDirectUploadConnection } from "../connection/routes.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
@@ -83,7 +84,7 @@ import type { RpcSession } from "../rpc/session.ts";
 import { mSource, msg, select, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { bumpMcpGatewayRevision, mcpGatewayRevision } from "./mcpGatewayRevision.ts";
-import { environmentFileAttachmentBytes } from "./attachments.ts";
+import { directFileAttachmentUploadBytes } from "./attachments.ts";
 
 import * as EnvironmentServers from "./environmentServers.ts";
 import {
@@ -1008,23 +1009,26 @@ export async function writeAgentMcpServerOff<A>(
   }
 }
 
-/**
- * The config subscription's options come from `EnvironmentServers.layer`, which takes the
- * session's own options so only one config subscription opens per environment.
- */
 function withRouteFileUploadBytes(
   config: ServerConfig,
   connection: PreparedConnection | null,
 ): ServerConfig {
   const advertised = config.environment.capabilities.fileAttachments;
-  const maxUploadBytes = environmentFileAttachmentBytes(config, connection);
-  if (advertised === undefined || maxUploadBytes === null) return config;
+  if (advertised === undefined) return config;
+  const maxUploadBytes = directFileAttachmentUploadBytes(
+    advertised.maxUploadBytes,
+    isDirectUploadConnection(connection, advertised.tailscalePeer),
+  );
   if (maxUploadBytes === advertised.maxUploadBytes) return config;
   const fileAttachments = { ...advertised, maxUploadBytes };
   const capabilities = { ...config.environment.capabilities, fileAttachments };
   return { ...config, environment: { ...config.environment, capabilities } };
 }
 
+/**
+ * The config subscription's options come from `EnvironmentServers.layer`, which takes the
+ * session's own options so only one config subscription opens per environment.
+ */
 export function createServerEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<
     | EnvironmentRegistry.EnvironmentRegistry
