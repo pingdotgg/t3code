@@ -333,6 +333,7 @@ function rebaseSchedule(
     return rebaseFields(SCHEDULE_FIELD_GROUPS, base, local, remote);
   }
   // Fields of different schedule types do not combine, so a type change moves the schedule whole.
+  // A kept draft's `saved*` fields still follow the server: they decide what the save sends.
   if (sameValue(base, local)) return { base: remote, local: remote };
   const { savedReplayKey, savedCoalesceKey, savedCoalesceWindowSeconds, savedFilters } = remote;
   return {
