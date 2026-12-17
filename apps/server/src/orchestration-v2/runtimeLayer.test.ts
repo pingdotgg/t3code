@@ -2594,6 +2594,130 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
+  it.effect("does not resume a provider's session from before another provider compacted", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const threadId = ThreadId.make("runtime-compaction-switch-back");
+      yield* settings.updateProviderInstance({
+        operation: "upsert",
+        instanceId: alternateInstanceId,
+        instance: { driver, enabled: true },
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("runtime-compaction-switch-back-create"),
+        createdBy: "user",
+        creationSource: "web",
+        threadId,
+        projectId: ProjectId.make("runtime-compaction-switch-back-project"),
+        title: "Compaction, then switch back",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      const alternate = { instanceId: alternateInstanceId, model: "gpt-5.5" };
+      const runOf = Effect.fn(function* (key: string) {
+        const projection = yield* orchestrator.getThreadProjection(threadId);
+        const run = projection.runs.find(
+          (candidate) =>
+            candidate.userMessageId === MessageId.make(`runtime-compaction-switch-back-${key}`),
+        )!;
+        const providerThread = projection.providerThreads.find(
+          (candidate) => candidate.id === run.providerThreadId,
+        )!;
+        return { run, providerThread };
+      });
+      const send = (key: string, selection: ModelSelection) =>
+        orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`runtime-compaction-switch-back-${key}`),
+          threadId,
+          messageId: MessageId.make(`runtime-compaction-switch-back-${key}`),
+          text: key,
+          attachments: [],
+          modelSelection: selection,
+          dispatchMode: { type: "start_immediately" },
+        });
+      // The provider ran the turn in a native session and finished it.
+      const complete = Effect.fn(function* (key: string, nativeId: string, compacted = false) {
+        const { run, providerThread } = yield* runOf(key);
+        const now = yield* DateTime.now;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make(`${threadId}-${key}-native`),
+              type: "provider-thread.updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                ...providerThread,
+                nativeThreadRef: { driver, nativeId, strength: "strong" },
+                status: "idle",
+                firstRunOrdinal: providerThread.firstRunOrdinal ?? run.ordinal,
+                lastRunOrdinal: run.ordinal,
+              },
+            },
+            ...(compacted
+              ? [
+                  {
+                    id: EventId.make(`${threadId}-${key}-compaction`),
+                    type: "turn-item.updated" as const,
+                    threadId,
+                    occurredAt: now,
+                    payload: {
+                      id: TurnItemId.make(`${threadId}-${key}-compaction`),
+                      threadId,
+                      runId: run.id,
+                      nodeId: run.rootNodeId,
+                      providerThreadId: providerThread.id,
+                      providerTurnId: null,
+                      nativeItemRef: null,
+                      parentItemId: null,
+                      ordinal: 1,
+                      status: "completed" as const,
+                      title: "Context compacted",
+                      startedAt: now,
+                      completedAt: now,
+                      updatedAt: now,
+                      type: "compaction" as const,
+                      driver,
+                    },
+                  },
+                ]
+              : []),
+            {
+              id: EventId.make(`${threadId}-${key}-completed`),
+              type: "run.updated",
+              threadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+            },
+          ],
+        });
+      });
+
+      // Instance B carries the thread first, then A takes over and compacts it.
+      yield* send("b-first", modelSelection);
+      yield* complete("b-first", "native-b-before-compaction");
+      yield* send("a-work", alternate);
+      yield* complete("a-work", "native-a");
+      yield* send("a-compact", alternate);
+      yield* complete("a-compact", "native-a", true);
+
+      // Back on B, the next turn must start from the compacted conversation, not B's old session.
+      yield* send("b-after", modelSelection);
+      const { providerThread } = yield* runOf("b-after");
+      assert.notStrictEqual(providerThread.nativeThreadRef?.nativeId, "native-b-before-compaction");
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+
   it.effect("dismisses message-capable questions directly and while settling", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
