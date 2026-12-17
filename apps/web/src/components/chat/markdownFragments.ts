@@ -41,10 +41,11 @@ function findMarkdownFragmentTarget(anchor: HTMLAnchorElement, href: string): HT
     if (localTarget) return localTarget;
   }
 
+  const doc = anchor.ownerDocument;
   return (
-    document.getElementById(sanitizedId) ??
-    document.getElementById(decodedId) ??
-    Array.from(document.querySelectorAll<HTMLElement>("[id]")).find(matchesFragment) ??
+    doc.getElementById(sanitizedId) ??
+    doc.getElementById(decodedId) ??
+    Array.from(doc.querySelectorAll<HTMLElement>("[id]")).find(matchesFragment) ??
     null
   );
 }
