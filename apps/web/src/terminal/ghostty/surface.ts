@@ -1772,8 +1772,17 @@ export class GhosttyTerminalSurface {
     const bounds = this.canvas.getBoundingClientRect();
     const top = Math.max(bounds.top, 0) + CONTENT_PADDING;
     const bottom = Math.min(bounds.bottom, this.view.innerHeight) - CONTENT_PADDING;
-    this.setSelectionAutoscroll(terminalSelectionAutoscrollRows(event.clientY, top, bottom));
+    const autoscrollRows = terminalSelectionAutoscrollRows(event.clientY, top, bottom);
+    this.setSelectionAutoscroll(autoscrollRows);
     const cell = this.cellAt(event.clientX, event.clientY);
+    // Jitter inside the pressed cell keeps a double-click able to become a triple-click.
+    if (
+      autoscrollRows !== 0 ||
+      cell.x !== this.selectionPressCell?.x ||
+      cell.y !== this.selectionPressCell.y
+    ) {
+      this.selectionClickSequence = null;
+    }
     if (cell.x === this.selectionEnd?.x && cell.y === this.selectionEnd.y) return;
     this.extendSelectionTo(event.clientX, event.clientY);
   };
@@ -1792,10 +1801,6 @@ export class GhosttyTerminalSurface {
       };
     }
     const cell = this.cellAt(clientX, clientY);
-    // Jitter inside the pressed cell keeps a double-click able to become a triple-click.
-    if (cell.x !== this.selectionPressCell?.x || cell.y !== this.selectionPressCell.y) {
-      this.selectionClickSequence = null;
-    }
     this.selectionMoved = true;
     this.selectionEnd = cell;
     const range =
