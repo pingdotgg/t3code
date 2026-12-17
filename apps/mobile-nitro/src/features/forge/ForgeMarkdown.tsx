@@ -21,6 +21,7 @@ import { useAssetUrlState } from "../../state/assets.ts";
 import { projectAtomOrNone } from "../../state/threads.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { Icon } from "../../ui/Icon.tsx";
 import { imageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import type { ImageGalleryItem } from "../files/FilePreviews.tsx";
@@ -263,6 +264,10 @@ function collectGalleryItems(
   return { items, indexByUrl };
 }
 
+const DETAILS_FALLBACK_SUMMARY = msg({
+  context: "fallback summary of a collapsed section",
+})`Details`;
+
 function ForgeDetails(props: {
   readonly open: boolean;
   readonly summary: string | undefined;
@@ -273,10 +278,17 @@ function ForgeDetails(props: {
   const m = useMessages();
   return (
     <View layout={{ gap: 8 }}>
-      <Pressable onPress={() => setExpanded((value) => !value)} layout={{ paddingVertical: 8 }}>
+      <Pressable
+        onPress={() => setExpanded((value) => !value)}
+        layout={{ flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 8 }}
+      >
+        <Icon
+          name={expanded ? "chevron.down" : "chevron.right"}
+          size={12}
+          color={theme.iconSubtle}
+        />
         <Text fontSize={14} color={theme.primary} iosRenderer="label">
-          {expanded ? "▾ " : "▸ "}
-          {props.summary ?? m(msg("Details"))}
+          {props.summary ?? m(DETAILS_FALLBACK_SUMMARY)}
         </Text>
       </Pressable>
       {expanded ? props.children : null}

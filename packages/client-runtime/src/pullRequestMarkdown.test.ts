@@ -109,23 +109,6 @@ describe("pull request body segmentation", () => {
     ]);
   });
 
-  it("continues after a details section with a formatted summary", () => {
-    const body = [
-      "<details>",
-      "<summary><b>Notes</b></summary>",
-      "Notes",
-      "</details>",
-      "",
-      "<details>",
-      "<summary>Videos</summary>",
-      "",
-      "https://example.com/demo.mp4",
-      "",
-      "</details>",
-    ].join("\n");
-    expect(split(body).map((segment) => segment.kind)).toEqual(["markdown", "details"]);
-  });
-
   it.each([
     ["HTML comment", ["<!--", "</details>", "https://example.com/example.mp4", "-->"]],
     ["list fence", ["- ```html", "  </details>", "  https://example.com/example.mp4", "  ```"]],

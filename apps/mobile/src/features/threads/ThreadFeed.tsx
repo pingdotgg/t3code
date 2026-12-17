@@ -408,6 +408,7 @@ import {
 } from "./ThreadMarkdownImage";
 import { INLINE_SVG_DATA_URL } from "../../lib/svgDataUrl";
 import { ZoomableImagePressable } from "./ZoomableImagePressable";
+import { MarkdownDetailsFold } from "./MarkdownDetailsFold";
 import { openSettings } from "../settings/settings-navigation";
 import { loopbackUrlForDevice } from "../browser/browserTabs";
 import { useOpenLocalPreview } from "../browser/useOpenLocalPreview";
@@ -1674,41 +1675,6 @@ function AssistantMarkdownBlocks(props: {
       );
     });
   });
-}
-
-function MarkdownDetailsFold(props: {
-  readonly summary: string;
-  readonly initiallyOpen: boolean;
-  readonly children: ReactNode;
-}) {
-  const [expanded, setExpanded] = useState(props.initiallyOpen);
-  const iconSubtleColor = useUniwindTheme()["--color-icon-subtle"];
-  return (
-    <View className="my-2 border-y border-border">
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={props.summary}
-        accessibilityState={{ expanded }}
-        hitSlop={4}
-        className="min-h-10 flex-row items-center gap-2 py-2"
-        onPress={() => {
-          void Haptics.selectionAsync();
-          setExpanded((value) => !value);
-        }}
-      >
-        <ThreadDisclosureChevron
-          expanded={expanded}
-          collapsedDirection="right"
-          size={12}
-          tintColor={iconSubtleColor}
-        />
-        <Text className="min-w-0 shrink font-t3-medium text-sm text-foreground">
-          {props.summary}
-        </Text>
-      </Pressable>
-      {expanded ? <View className="pb-3 pl-5">{props.children}</View> : null}
-    </View>
-  );
 }
 
 function useMarkdownStyles(): MarkdownStyleSets {

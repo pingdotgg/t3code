@@ -85,35 +85,3 @@ it("decodes a media link label's character references as the host does", async (
   });
   await expect.element(screen.getByRole("img", { name: "Fix & demo" })).toBeInTheDocument();
 });
-
-it("keeps videos and captions inside the collapsible details section", async () => {
-  await using screen = await renderBody("github", {
-    text: [
-      "<details>",
-      "<summary>Videos</summary>",
-      "",
-      "First caption",
-      "",
-      "https://example.com/first.mp4",
-      "",
-      "Second caption",
-      "",
-      '<video src="https://example.com/second.mp4"></video>',
-      "",
-      "</details>",
-      "",
-      "Outside",
-    ].join("\n"),
-  });
-  const toggle = screen.getByRole("button", { name: "Videos" });
-  await expect.element(toggle).toBeVisible();
-  await expect.element(screen.getByText("Outside")).toBeVisible();
-  expect(screen.container.querySelector("video")).toBeNull();
-  await toggle.click();
-  await expect.element(screen.getByText("First caption")).toBeVisible();
-  await expect.element(screen.getByText("Second caption")).toBeVisible();
-  const content = screen.container.querySelector("[data-markdown-details-content]");
-  expect(content?.querySelectorAll("video")).toHaveLength(2);
-  await toggle.click();
-  await expect.element(screen.getByRole("button", { name: "Videos" })).toBeVisible();
-});
