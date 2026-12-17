@@ -129,9 +129,13 @@ const make = Effect.gen(function* () {
             }
           }
         }
-        // A relink during the fetch pins another key; never attach this chain to it.
+        // A relink during the fetch resets trust, even when it pins the same key; keep its reset.
         const current = yield* readTrusted;
-        if (current.pinned === pinned && trusted.length - 1 > endorsed.length) {
+        const unchanged =
+          current.pinned === pinned &&
+          current.endorsed.length === endorsed.length &&
+          current.endorsed.every((key, index) => key.kid === endorsed[index]?.kid);
+        if (unchanged && trusted.length - 1 > endorsed.length) {
           yield* secrets.set(
             CLOUD_MINT_ENDORSED_KEYS,
             new TextEncoder().encode(yield* encodeEndorsedKeys(trusted.slice(1))),
