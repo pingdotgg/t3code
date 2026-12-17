@@ -6,9 +6,11 @@ Each `##` heading is one area: a `Why:` line, then a fenced list of globs. A fil
 
 ## Branding and icons
 
-Why: the fork has its own name, data folder, icons, wordmark and an unofficial-fork notice, so it installs beside T3 Code and is never mistaken for it.
+Why: the fork has its own name, data folder, icons, wordmark and an unofficial-fork notice, so it installs beside T3 Code and is never mistaken for it. The README describes the fork, with its own screenshots.
 
 ```
+README.md
+.github/readme/biscuit/**
 assets/prod/**
 apps/web/public/**
 apps/web/index.html
@@ -235,7 +237,7 @@ packages/shared/src/projectScripts.ts
 
 ## Context, handoff and quota
 
-Why: show how full the context is and what fills it (Claude only), hand the whole session to a new model on a model switch, offer a cheaper model for small prompts, offer to continue on another provider when a usage limit is hit, and warn when two agents edit one folder.
+Why: show how full the context is and what fills it (Claude only), hand the whole session to a new model on a model switch, offer to continue on another provider when a usage limit is hit, and warn when two agents edit one folder.
 
 ```
 apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts
@@ -260,9 +262,6 @@ apps/web/src/components/chat/ComposerContextChip.tsx
 apps/web/src/components/chat/ContextBreakdownPopup.tsx
 apps/web/src/components/chat/contextBreakdown.logic.ts
 apps/web/src/components/chat/contextBreakdown.logic.test.ts
-apps/web/src/components/chat/ComposerCheapModelChip.tsx
-apps/web/src/components/chat/cheapModelSuggestion.ts
-apps/web/src/components/chat/cheapModelSuggestion.test.ts
 apps/web/src/components/chat/ComposerEditClash.tsx
 apps/web/src/components/chat/ComposerEditClash.test.ts
 apps/web/src/components/chat/UsageLimitRecoveryBanner.tsx
