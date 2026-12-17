@@ -577,6 +577,9 @@ function xml(
     }
     if (odfTextStyles) {
       if (parent.odfSpanHidden) node.odfSpanHidden = true;
+      // A raised span covers its links and nested spans, but not paragraphs in notes it holds.
+      if (parent.odfSuperscript && node.name !== "p" && node.name !== "h")
+        node.odfSuperscript = true;
       const styles = odfTextStyles[node.name === "span" ? "text" : "paragraph"];
       if (
         (node.name === "span" || node.name === "p" || node.name === "h") &&
@@ -586,11 +589,9 @@ function xml(
         const style = odfAttribute(tag.attributes, "style-name", stack);
         const hidden = odfTextProperty(styles, style, "hidden");
         if (hidden !== undefined) node.odfSpanHidden = hidden;
-        if (
-          node.name === "span" &&
-          (odfTextProperty(styles, style, "superscript") ?? parent.odfSuperscript)
-        )
-          node.odfSuperscript = true;
+        const superscript =
+          node.name === "span" ? odfTextProperty(styles, style, "superscript") : undefined;
+        if (superscript !== undefined) node.odfSuperscript = superscript;
       }
       if (
         node.name === "text-properties" &&
@@ -1025,7 +1026,8 @@ function xml(
     const node = stack.at(-1)!;
     if (node.odfSpanHidden) return;
     // Keep raised numbers distinct from adjacent digits without interpreting them as powers.
-    if (node.odfSuperscript && value.length <= MAX_OUTPUT && /^[+−-]?\d+$/.test(value))
+    // A sign can arrive in its own callback (separate span or CDATA), so it converts alone too.
+    if (node.odfSuperscript && value.length <= MAX_OUTPUT && /^(?:[+−-]?\d+|[+−-])$/.test(value))
       value = value
         .replaceAll(/\d/g, (digit) => "⁰¹²³⁴⁵⁶⁷⁸⁹"[Number(digit)]!)
         .replace(/^[−-]/, "⁻")

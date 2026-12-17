@@ -555,10 +555,14 @@ describe("DocumentText", () => {
               "<office:body><office:text>" +
               "<text:tracked-changes><text:changed-region><text:deletion><text:p>$500</text:p></text:deletion></text:changed-region></text:tracked-changes>" +
               '<text:p>Fee <office:annotation><text:p>Reviewer note</text:p></office:annotation>$700<text:note text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body><text:p>Includes freight.</text:p></text:note-body></text:note></text:p>' +
-              '<text:p>10<text:span text:style-name="Raised">3</text:span><text:span text:style-name="Hidden">4</text:span> L vs 103 L and 10<text:span text:style-name="Shift">−12</text:span> L</text:p>' +
+              '<text:p>10<text:span text:style-name="Raised">3</text:span><text:span text:style-name="Hidden">4</text:span> L vs 103 L and 10<text:span text:style-name="Shift">−12</text:span> L, ' +
+              '10<text:span text:style-name="Raised"><text:a>2</text:a></text:span> m and 10<text:span text:style-name="Raised">−</text:span><text:span text:style-name="Raised">6</text:span> m</text:p>' +
               "</office:text></office:body></office:document-content>",
           },
-          expected: ["Fee $700[1: Includes freight.]", "10³ L vs 103 L and 10⁻¹² L"],
+          expected: [
+            "Fee $700[1: Includes freight.]",
+            "10³ L vs 103 L and 10⁻¹² L, 10² m and 10⁻⁶ m",
+          ],
           absent: ["$500", "Reviewer note"],
         },
         {
