@@ -1393,7 +1393,9 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "browser-link-target",
     title: msg("Open links in"),
     to: "/settings/browser",
-    searchTerms: [msg("links default browser in-app browser external open")],
+    searchTerms: [
+      msg("links default browser in-app browser external open local localhost dev server"),
+    ],
   },
   {
     id: "browser-search-engine",
