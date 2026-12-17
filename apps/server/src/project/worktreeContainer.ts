@@ -4,7 +4,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import * as ProcessRunner from "../processRunner.ts";
-import { explicitBareRepositoryEnv, unsetInheritedRepositoryEnv } from "../vcs/VcsProcess.ts";
+import { unsetInheritedRepositoryEnv } from "../vcs/VcsProcess.ts";
 
 export const parseGitfileTarget = (contents: string): string | undefined => {
   const prefix = "gitdir: ";
@@ -25,11 +25,7 @@ export const makeIsWorktreeContainer = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const processRunner = yield* ProcessRunner.ProcessRunner;
-  const platform = yield* HostProcess.Platform;
-  const env = {
-    ...unsetInheritedRepositoryEnv(process.env, platform),
-    ...explicitBareRepositoryEnv(process.env, platform),
-  };
+  const env = unsetInheritedRepositoryEnv(process.env, yield* HostProcess.Platform);
 
   const realPath = (target: string) => fileSystem.realPath(target).pipe(Effect.option);
   const isInside = (parent: string, child: string) => {

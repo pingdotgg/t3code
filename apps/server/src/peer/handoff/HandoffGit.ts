@@ -18,6 +18,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import { branchNameFromHeadRef } from "../../vcs/gitRefs.ts";
+import { gitConfigEnv } from "../../vcs/gitConfigEnv.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
 
 /** A bundle larger than one upload can carry is refused; push the branch first. */
@@ -354,7 +355,7 @@ const withGitConfigs = (
 ): NodeJS.ProcessEnv => {
   const env: NodeJS.ProcessEnv = { ...baseEnv };
   for (const [key, value] of entries) {
-    Object.assign(env, VcsProcess.gitConfigEnv({ ...process.env, ...env }, key, value, platform));
+    Object.assign(env, gitConfigEnv({ ...process.env, ...env }, key, value, platform));
   }
   return env;
 };

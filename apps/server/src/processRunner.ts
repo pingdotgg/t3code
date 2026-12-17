@@ -11,12 +11,14 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import {
   collectUint8StreamText,
   decodeUtf8,
   type CollectedUint8StreamText,
 } from "@t3tools/provider-core/server/collectStreamText";
+import { serverGitConfigEnv } from "./vcs/gitConfigEnv.ts";
 
 export interface ProcessRunInput {
   readonly command: string;
@@ -298,12 +300,15 @@ const runProcessCore = Effect.fn("processRunner.runProcessCore")(function* (
   const maxOutputBytes = input.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
   const outputMode = input.outputMode ?? "error";
   const truncatedMarker = input.truncatedMarker ?? "";
-  const extendEnv = input.env !== undefined;
-  const spawnCommand = yield* resolveSpawnCommand(
-    input.command,
-    input.args,
-    input.env === undefined ? {} : { env: input.env, extendEnv },
-  );
+  const env =
+    input.command === "git"
+      ? {
+          ...input.env,
+          ...serverGitConfigEnv({ ...process.env, ...input.env }, yield* HostProcess.Platform),
+        }
+      : input.env;
+  const envOptions = env === undefined ? {} : { env, extendEnv: true };
+  const spawnCommand = yield* resolveSpawnCommand(input.command, input.args, envOptions);
 
   const toSpawnError = (cause: unknown) =>
     new ProcessSpawnError({
@@ -319,12 +324,7 @@ const runProcessCore = Effect.fn("processRunner.runProcessCore")(function* (
 
   const options = {
     ...((input.spawnCwd ?? input.cwd) ? { cwd: input.spawnCwd ?? input.cwd } : {}),
-    ...(input.env !== undefined
-      ? {
-          env: input.env,
-          extendEnv,
-        }
-      : {}),
+    ...envOptions,
     forceKillAfter: FORCE_KILL_AFTER,
   } satisfies ChildProcess.CommandOptions;
   const spawn = spawner
