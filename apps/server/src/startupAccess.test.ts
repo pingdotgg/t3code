@@ -33,6 +33,7 @@ import {
   loopbackUrlHostForAddress,
   resolveHeadlessConnectionString,
   resolveLocalOrigin,
+  resolveLocalBrowserOrigin,
 } from "./startupAccess.ts";
 
 const ipv4 = (address: string, internal = false): NodeOS.NetworkInterfaceInfo => ({
@@ -133,7 +134,7 @@ it("pairs over 198.18.0.0/15 TUN addresses only when no other external IPv4 exis
   ).toBe("http://198.18.0.1:3773");
 });
 
-it("names the bound loopback address instead of localhost", () => {
+it("keeps numeric connection addresses and uses localhost for local browsers", () => {
   const options = { interfaces: {}, platform: "linux" as const };
   expect(resolveHeadlessConnectionString(undefined, 3773, options)).toBe("http://127.0.0.1:3773");
   expect(resolveHeadlessConnectionString("::", 3773, options)).toBe("http://[::1]:3773");
@@ -141,6 +142,9 @@ it("names the bound loopback address instead of localhost", () => {
   expect(resolveLocalOrigin("0.0.0.0", 3773)).toBe("http://127.0.0.1:3773");
   expect(resolveLocalOrigin("[::]", 3773)).toBe("http://[::1]:3773");
   expect(resolveLocalOrigin("192.168.1.42", 3773)).toBe("http://192.168.1.42:3773");
+  expect(resolveLocalBrowserOrigin(undefined, 3773)).toBe("http://localhost:3773");
+  expect(resolveLocalBrowserOrigin("::", 3773)).toBe("http://localhost:3773");
+  expect(resolveLocalBrowserOrigin("192.168.1.42", 3773)).toBe("http://192.168.1.42:3773");
 });
 
 it("targets the bound interface when the listener binds a specific address", () => {

@@ -7,7 +7,6 @@ import {
   EnvironmentId,
   GitCommandError,
   ProjectId,
-  ProviderDriverKind,
   ProviderInstanceId,
   TrimmedNonEmptyString,
   VcsProcessSpawnError,
@@ -448,112 +447,82 @@ const layerStartupDependencies = (options: {
   );
 };
 
-it.effect.each([
-  "disabled-codex",
-  "disabled-default",
-  "launch-failure",
-  "project-failure",
-  "project-refused",
-] as const)("keeps bootstrap launch failures separate from project failures: %s", (scenario) =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const workspaceRoot = yield* fs.makeTempDirectoryScoped({
-      prefix: "t3code-startup-bootstrap-",
-    });
-    const instanceId = ProviderInstanceId.make(
-      scenario === "disabled-default" ? "custom" : "codex",
-    );
-    let bootstrappedProjectId: ProjectId | undefined;
+it.effect.each(["ready", "project-failure", "project-refused"] as const)(
+  "bootstraps projects without creating a thread during startup: %s",
+  (scenario) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const workspaceRoot = yield* fs.makeTempDirectoryScoped({
+        prefix: "t3code-startup-bootstrap-",
+      });
+      let bootstrappedProjectId: ProjectId | undefined;
+      let threadLaunches = 0;
 
-    const dependencies = layerStartupDependencies({
-      cwd: workspaceRoot,
-      config: { autoBootstrapProjectFromCwd: true },
-      settings: {
-        defaultModelSelection:
-          scenario === "disabled-default" ? { instanceId, model: "custom-model" } : null,
-        providerInstances: {
-          [instanceId]: {
-            driver: ProviderDriverKind.make("codex"),
-            enabled: false,
-            config: {},
-          },
-        },
-      },
-      wrapProjectService: (base) =>
-        Effect.succeed(
-          ProjectService.ProjectService.of({
-            ...base,
-            bootstrap: (input) =>
-              scenario === "project-failure"
-                ? Effect.die("project bootstrap failed")
-                : scenario === "project-refused"
-                  ? Effect.fail(
-                      new ProjectService.ProjectInvalidError({
-                        projectId: input.projectId,
-                        detail: "refused folder",
-                      }),
-                    )
-                  : base.bootstrap(input).pipe(
-                      Effect.tap(({ project }) =>
-                        Effect.sync(() => {
-                          bootstrappedProjectId = project.id;
+      const dependencies = layerStartupDependencies({
+        cwd: workspaceRoot,
+        config: { autoBootstrapProjectFromCwd: true },
+        wrapProjectService: (base) =>
+          Effect.succeed(
+            ProjectService.ProjectService.of({
+              ...base,
+              bootstrap: (input) =>
+                scenario === "project-failure"
+                  ? Effect.die("project bootstrap failed")
+                  : scenario === "project-refused"
+                    ? Effect.fail(
+                        new ProjectService.ProjectInvalidError({
+                          projectId: input.projectId,
+                          detail: "refused folder",
                         }),
+                      )
+                    : base.bootstrap(input).pipe(
+                        Effect.tap(({ project }) =>
+                          Effect.sync(() => {
+                            bootstrappedProjectId = project.id;
+                          }),
+                        ),
                       ),
-                    ),
-          }),
-        ),
-      launchThread: (input) => {
-        assert.equal(input.modelSelection.instanceId, instanceId);
-        return scenario === "launch-failure"
-          ? Effect.fail(
-              new ThreadLaunch.ThreadLaunchError({
-                operation: "create-thread",
-                commandId: CommandId.make("bootstrap-command"),
-                projectId: input.projectId,
-                cause: "test launch failure",
-              }),
-            )
-          : Effect.fail(
-              new ThreadManagement.ThreadManagementProviderInstanceDisabledError({
-                projectId: input.projectId,
-                instanceId,
-              }),
-            );
-      },
-    });
+            }),
+          ),
+        launchThread: () => {
+          threadLaunches += 1;
+          return Effect.die("Startup must not create a thread");
+        },
+      });
 
-    yield* Effect.gen(function* () {
-      const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
-      const lifecycleEvents = yield* ServerLifecycleEvents.ServerLifecycleEvents;
-      yield* startup.markHttpListening;
-      const ready = yield* Effect.exit(startup.awaitCommandReady);
-      assert.equal(Exit.isSuccess(ready), scenario !== "project-failure");
-      const { events } = yield* lifecycleEvents.snapshot;
-      const welcome = events.find((event) => event.type === "welcome");
-      if (scenario === "project-failure") {
-        assert.isUndefined(welcome);
-      } else {
-        assert.isDefined(welcome);
-        if (welcome?.type === "welcome") {
-          assert.equal(
-            welcome.payload.bootstrapProjectId,
-            scenario === "project-refused" ? undefined : bootstrappedProjectId,
-          );
-          assert.isUndefined(welcome.payload.bootstrapThreadId);
-          // The web first-run gate needs this to open the Welcome page on a new install.
-          assert.equal(
-            welcome.payload.bootstrapProjectCreated,
-            scenario === "project-refused" ? undefined : true,
-          );
+      yield* Effect.gen(function* () {
+        const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
+        const lifecycleEvents = yield* ServerLifecycleEvents.ServerLifecycleEvents;
+        yield* startup.markHttpListening;
+        const ready = yield* Effect.exit(startup.awaitCommandReady);
+        assert.equal(Exit.isSuccess(ready), scenario !== "project-failure");
+        assert.equal(threadLaunches, 0);
+        const { events } = yield* lifecycleEvents.snapshot;
+        const welcome = events.find((event) => event.type === "welcome");
+        if (scenario === "project-failure") {
+          assert.isUndefined(welcome);
+        } else {
+          assert.isDefined(welcome);
+          if (welcome?.type === "welcome") {
+            assert.equal(
+              welcome.payload.bootstrapProjectId,
+              scenario === "project-refused" ? undefined : bootstrappedProjectId,
+            );
+            assert.isUndefined(welcome.payload.bootstrapThreadId);
+            assert.isUndefined(welcome.payload.bootstrapThreadCreated);
+            assert.equal(
+              welcome.payload.bootstrapProjectCreated,
+              scenario === "project-refused" ? undefined : true,
+            );
+          }
         }
-      }
-    }).pipe(
-      Effect.provide(
-        ServerRuntimeStartup.layerWithOptions().pipe(Layer.provideMerge(dependencies)),
-      ),
-      Effect.provideService(ServerActivation, Effect.never),
-    );
-  }).pipe(Effect.provide(NodeServices.layer)),
+      }).pipe(
+        Effect.provide(
+          ServerRuntimeStartup.layerWithOptions().pipe(Layer.provideMerge(dependencies)),
+        ),
+        Effect.provideService(ServerActivation, Effect.never),
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it.effect("parks automatic pull until activation without delaying command readiness", () =>

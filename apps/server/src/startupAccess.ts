@@ -141,14 +141,22 @@ const isIpv4Family = (family: string | number): boolean => family === "IPv4" || 
 
 const isIpv6Family = (family: string | number): boolean => family === "IPv6" || family === 6;
 
-// A startup URL names the address the server bound; `localhost` can resolve to the other
+// Internal connections use the address the server bound; `localhost` can resolve to the other
 // address family, where this server is not listening.
 const loopbackAddressFor = (host: string | undefined): string =>
   host !== undefined && normalizeHost(host) === "::" ? "::1" : "127.0.0.1";
 
-/** The origin a browser on this machine uses to reach a server bound to `host`. */
+/** The local origin using the listener’s address family. */
 export const resolveLocalOrigin = (host: string | undefined, port: number): string =>
   `http://${formatHostForUrl(host && !isWildcardHost(host) ? normalizeHost(host) : loopbackAddressFor(host))}:${port}`;
+
+export const resolveLocalBrowserOrigin = (host: string | undefined, port: number): string => {
+  const origin = new URL(resolveLocalOrigin(host, port));
+  if (origin.hostname === "127.0.0.1" || origin.hostname === "[::1]") {
+    origin.hostname = "localhost";
+  }
+  return origin.origin;
+};
 
 const resolveHeadlessConnectionHost = (
   host: string | undefined,

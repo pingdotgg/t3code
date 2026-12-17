@@ -1,14 +1,9 @@
 import {
   CommandId,
   DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL,
-  DEFAULT_MODEL,
-  DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_SERVER_SETTINGS,
-  type ModelSelection,
   type Project,
   ProjectId,
-  ProviderInstanceId,
-  ThreadId,
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
@@ -40,14 +35,12 @@ import * as LegacyV1ThreadImporter from "./orchestration-v2/legacy/LegacyV1Threa
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as ProviderRuntimeRecovery from "./orchestration-v2/ProviderRuntimeRecoveryService.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
-import * as ThreadLaunch from "./orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import { VcsAutomaticFetchInterval } from "./vcs/VcsAutomaticFetchInterval.ts";
 import { remoteRefreshFailureDelay } from "./vcs/VcsStatusBroadcaster.ts";
-import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as AgentAwarenessRelay from "./relay/AgentAwarenessRelay.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
@@ -57,7 +50,7 @@ import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import { getServerOwners } from "./telemetry/Identify.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
-import { headlessServeOutput, resolveLocalOrigin } from "./startupAccess.ts";
+import { headlessServeOutput, resolveLocalBrowserOrigin } from "./startupAccess.ts";
 
 export class ServerRuntimeStartupError extends Schema.TaggedError<ServerRuntimeStartupError>()(
   "ServerRuntimeStartupError",
@@ -182,18 +175,9 @@ const recordStartupHeartbeat = Effect.gen(function* () {
   yield* analytics.recordOwners(yield* getServerOwners, "server");
 });
 
-const getAutoBootstrapThreadModelSelection = (): ModelSelection => ({
-  instanceId: ProviderInstanceId.make("codex"),
-  model: DEFAULT_MODEL,
-});
-
 interface AutoBootstrapWelcomeTargets {
   readonly bootstrapProjectId?: ProjectId;
-  readonly bootstrapThreadId?: ThreadId;
-  // True when this start made the project or thread. The web first-run gate opens the Welcome
-  // page only for a workspace whose one project and thread it can prove are that new.
   readonly bootstrapProjectCreated?: boolean;
-  readonly bootstrapThreadCreated?: boolean;
 }
 
 // A slow scan that succeeds (e.g. a dirty checkout that stays behind) waits this many times its own
@@ -304,83 +288,29 @@ const resolveAutoBootstrapWelcomeTargets = Effect.gen(function* () {
   const randomUUID = random.uuidV4();
   const serverConfig = yield* ServerConfig.ServerConfig;
   const projects = yield* ProjectService.ProjectService;
-  const threads = yield* ProjectionStore.ProjectionStoreV2;
-  const threadLaunch = yield* ThreadLaunch.ThreadLaunchService;
   const path = yield* Path.Path;
 
-  let bootstrapProjectId: ProjectId | undefined;
-  let bootstrapThreadId: ThreadId | undefined;
-  let bootstrapProjectCreated = false;
-  let bootstrapThreadCreated = false;
-
-  if (serverConfig.autoBootstrapProjectFromCwd) {
-    const threadModelSelection = getAutoBootstrapThreadModelSelection();
-    const bootstrapped = yield* projects
-      .bootstrap({
-        commandId: CommandId.make(yield* randomUUID),
-        projectId: ProjectId.make(yield* randomUUID),
-        title: path.basename(serverConfig.cwd) || "project",
-        workspaceRoot: serverConfig.cwd,
-      })
-      .pipe(
-        // A folder the project rules refuse must not stop the server from starting there.
-        Effect.catchTags({
-          ProjectInvalidError: (error) =>
-            Effect.logWarning("Skipped bootstrap project", { detail: error.detail }).pipe(
-              Effect.as(undefined),
-            ),
-        }),
-      );
-    if (bootstrapped === undefined) return {} satisfies AutoBootstrapWelcomeTargets;
-    const { project } = bootstrapped;
-    bootstrapProjectCreated = bootstrapped.created;
-    const existingThreadId = yield* threads.findWelcomeThreadId(project.id);
-    if (existingThreadId === null) {
-      const serverSettings = yield* ServerSettings.ServerSettingsService;
-      const settings = yield* serverSettings.getSettings;
-      const launched = yield* threadLaunch
-        .launch({
-          commandId: CommandId.make(yield* randomUUID),
-          projectId: project.id,
-          title: "New thread",
-          modelSelection:
-            resolveProjectSettings(settings, project.id, project).settings.defaultModelSelection ??
-            threadModelSelection,
-          interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
-          runtimeMode: resolveProjectSettings(settings, project.id, project).settings
-            .defaultRuntimeMode,
-          workspaceStrategy: { type: "root" },
-          createdBy: "system",
-          creationSource: "server",
-        })
-        .pipe(
-          // The bootstrap thread is optional; its launch must not prevent opening the app.
-          Effect.catchTags({
-            ThreadManagementProviderInstanceDisabledError: (error) =>
-              Effect.logInfo("Skipped bootstrap thread because its provider instance is disabled", {
-                projectId: project.id,
-                instanceId: error.instanceId,
-              }).pipe(Effect.as(undefined)),
-            ThreadLaunchError: (error) =>
-              Effect.logWarning("Failed to launch bootstrap thread", {
-                projectId: project.id,
-                operation: error.operation,
-              }).pipe(Effect.as(undefined)),
-          }),
-        );
-      bootstrapProjectId = project.id;
-      bootstrapThreadId = launched?.threadId;
-      bootstrapThreadCreated = launched !== undefined;
-    } else {
-      bootstrapProjectId = project.id;
-      bootstrapThreadId = existingThreadId;
-    }
-  }
-
-  return {
-    ...(bootstrapProjectId ? { bootstrapProjectId, bootstrapProjectCreated } : {}),
-    ...(bootstrapThreadId ? { bootstrapThreadId, bootstrapThreadCreated } : {}),
-  } satisfies AutoBootstrapWelcomeTargets;
+  const bootstrapped = yield* projects
+    .bootstrap({
+      commandId: CommandId.make(yield* randomUUID),
+      projectId: ProjectId.make(yield* randomUUID),
+      title: path.basename(serverConfig.cwd) || "project",
+      workspaceRoot: serverConfig.cwd,
+    })
+    .pipe(
+      Effect.catchTags({
+        ProjectInvalidError: (error) =>
+          Effect.logWarning("Skipped bootstrap project", { detail: error.detail }).pipe(
+            Effect.as(undefined),
+          ),
+      }),
+    );
+  return bootstrapped === undefined
+    ? {}
+    : ({
+        bootstrapProjectId: bootstrapped.project.id,
+        bootstrapProjectCreated: bootstrapped.created,
+      } satisfies AutoBootstrapWelcomeTargets);
 });
 
 /** Prints the one-time admin pairing URL to stdout only; logger records reach trace files and collectors. */
@@ -423,7 +353,8 @@ const runStartupPhase = <A, E, R>(phase: string, effect: Effect.Effect<A, E, R>)
 export const openStartupBrowser = Effect.gen(function* () {
   const serverConfig = yield* ServerConfig.ServerConfig;
   const target =
-    serverConfig.devUrl?.toString() ?? resolveLocalOrigin(serverConfig.host, serverConfig.port);
+    serverConfig.devUrl?.toString() ??
+    resolveLocalBrowserOrigin(serverConfig.host, serverConfig.port);
   if (serverConfig.mode !== "desktop") {
     const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
     yield* announceStartupPairingUrl(yield* serverAuth.issueStartupPairingUrl(target));
@@ -722,7 +653,6 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
       cwd: welcomeBase.cwd,
       projectName: welcomeBase.projectName,
       bootstrapProjectId: bootstrapTargets.bootstrapProjectId,
-      bootstrapThreadId: bootstrapTargets.bootstrapThreadId,
     });
     yield* runStartupPhase(
       "welcome.publish",
