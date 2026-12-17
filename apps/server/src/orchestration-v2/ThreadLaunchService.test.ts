@@ -40,8 +40,8 @@ import {
 } from "../workspace/TaskFolders.testkit.ts";
 import backfillProjectCoordinatorWorkers from "../persistence/ForkMigrations/003_ProjectCoordinatorWorkers.ts";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
-import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapter.ts";
-import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
+import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapterSupport.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadLaunch from "./ThreadLaunchService.ts";

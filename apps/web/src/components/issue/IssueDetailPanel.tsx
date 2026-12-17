@@ -355,8 +355,8 @@ function IssueAssigneePicker({
 }
 
 type TimelineItem =
-  | { kind: "comment"; at: string; comment: IssueComment }
-  | { kind: "event"; at: string; event: IssueEvent };
+  | { kind: "comment"; at: number; comment: IssueComment }
+  | { kind: "event"; at: number; event: IssueEvent };
 
 function LinkedPullRequestRow({
   link,
@@ -514,13 +514,17 @@ export function IssueDetailPanel({
   }, [scrollKey]);
 
   const timeline: ReadonlyArray<TimelineItem> = [
-    ...comments.map((c): TimelineItem => ({ kind: "comment", at: c.createdAt, comment: c })),
+    ...comments.map((c): TimelineItem => ({
+      kind: "comment",
+      at: Date.parse(c.createdAt),
+      comment: c,
+    })),
     ...(detail?.events ?? []).map((e): TimelineItem => ({
       kind: "event",
-      at: e.createdAt,
+      at: Date.parse(e.createdAt),
       event: e,
     })),
-  ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  ].sort((a, b) => a.at - b.at);
 
   const activity = useInboxActivity(
     environmentId,
@@ -532,8 +536,10 @@ export function IssueDetailPanel({
     const isNew = newActivityFilter(activity);
     timeline.forEach((item, index) => {
       if (item.kind === "comment") {
-        if (isNew(item.at, item.comment.author?.login)) unread.set(`c:${item.comment.id}`, index);
-      } else if (isNew(item.at, item.event.actor?.login)) unread.set(`e:${item.event.id}`, index);
+        if (isNew(item.comment.createdAt, item.comment.author?.login))
+          unread.set(`c:${item.comment.id}`, index);
+      } else if (isNew(item.event.createdAt, item.event.actor?.login))
+        unread.set(`e:${item.event.id}`, index);
     });
   }
   const jump = useInboxNavigation(
@@ -853,7 +859,6 @@ export function IssueDetailPanel({
           </PullRequestMetaLine>
 
           <WorkflowRunsAbout
-            environmentId={environmentId}
             item={{
               subject: detail.url,
               issue: { ...reference, host: reference.host ?? detail.host },

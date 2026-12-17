@@ -21,6 +21,7 @@ function effectiveIntervalMs(everyMs: number): number {
 export function nextScheduledRunAt(
   schedule: ScheduledTaskSchedule,
   from: DateTime.DateTime,
+  intervalDueAt?: DateTime.DateTime,
 ): DateTime.DateTime | null {
   if (schedule.type === "webhook") return null;
   if (schedule.type === "once") {
@@ -32,7 +33,13 @@ export function nextScheduledRunAt(
   }
   if (schedule.type === "interval") {
     // Intervals advance elapsed time, including across daylight-saving changes.
-    return DateTime.addDuration(from, effectiveIntervalMs(schedule.everyMs));
+    const interval = effectiveIntervalMs(schedule.everyMs);
+    if (intervalDueAt === undefined) return DateTime.addDuration(from, interval);
+    // Count from the slot that was due, so a late poll or a slow dispatch does not push
+    // every later occurrence back; slots that already passed are skipped.
+    const elapsed = DateTime.toEpochMillis(from) - DateTime.toEpochMillis(intervalDueAt);
+    if (elapsed < 0) return intervalDueAt;
+    return DateTime.addDuration(from, interval - (elapsed % interval));
   }
 
   const time = parseTimeOfDay(schedule.timeOfDay);
@@ -113,11 +120,17 @@ export function currentFixedTimeSlot(
 export function nextRunAt(
   task: Pick<ScheduledTask, "enabled" | "schedule">,
   from: DateTime.DateTime,
+  intervalDueAt?: string | null,
 ): string | null {
   if (!task.enabled) return null;
   // Decoded intervals can overflow DateTime; unrepresentable occurrences have no next run.
   try {
-    const next = nextScheduledRunAt(task.schedule, from);
+    // An interval keeps the cadence of the slot that was due.
+    const dueAt =
+      task.schedule.type === "interval" && intervalDueAt != null
+        ? Option.getOrUndefined(DateTime.make(intervalDueAt))
+        : undefined;
+    const next = nextScheduledRunAt(task.schedule, from, dueAt);
     return next !== null && Number.isFinite(DateTime.toEpochMillis(next))
       ? DateTime.formatIso(next)
       : null;
@@ -135,14 +148,16 @@ export function nextRunAt(
 export function nextRunAfterRun(
   task: Pick<ScheduledTask, "enabled" | "schedule" | "lastRunAt">,
   now: DateTime.Zoned,
+  intervalDueAt?: string | null,
 ): string | null {
   const startedAt = task.lastRunAt === null ? Option.none() : DateTime.make(task.lastRunAt);
-  if (Option.isNone(startedAt)) return nextRunAt(task, now);
+  if (Option.isNone(startedAt)) return nextRunAt(task, now, intervalDueAt);
   return nextRunAt(
     task,
     task.schedule.type === "once"
       ? startedAt.value
       : DateTime.max(DateTime.setZone(startedAt.value, now.zone), now),
+    intervalDueAt,
   );
 }
 

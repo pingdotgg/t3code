@@ -275,7 +275,7 @@ it.layer(layerTest)("ThreadSearch", (it) => {
     }),
   );
 
-  it.effect("returns one finished user or assistant match per active thread", () =>
+  it.effect("returns the newest equally strong finished match per active thread", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const search = yield* ThreadSearch.ThreadSearch;
@@ -307,7 +307,7 @@ it.layer(layerTest)("ThreadSearch", (it) => {
         message(both, "both-user-old", "user", "older needle question", { minute: 1 }),
         message(both, "both-user-new", "user", "newer needle question", { minute: 2 }),
         thread(assistantOnly, project),
-        message(assistantOnly, "assistant-only", "assistant", "needle in an answer"),
+        message(assistantOnly, "assistant-only", "assistant", "needle in an answer", { minute: 4 }),
         message(assistantOnly, "assistant-streaming", "user", "needle still typing", {
           streaming: true,
         }),
@@ -323,15 +323,23 @@ it.layer(layerTest)("ThreadSearch", (it) => {
 
       const result = yield* search.search({ query: "NEEDLE", limit: 20 });
       assert.deepEqual(
-        result.matches
-          .map((match) => [match.threadId, match.source, match.snippet, match.messageId])
-          .toSorted(([left], [right]) => String(left).localeCompare(String(right))),
+        result.matches.map((match) => [
+          match.threadId,
+          match.source,
+          match.snippet,
+          match.messageId,
+        ]),
         [
           [assistantOnly, "assistant", "needle in an answer", "assistant-only"],
-          [both, "user", "newer needle question", "both-user-new"],
+          [both, "assistant", "needle from the answer", "both-assistant"],
         ],
       );
-      assert.lengthOf((yield* search.search({ query: "needle", limit: 1 })).matches, 1);
+      assert.deepEqual(
+        (yield* search.search({ query: "needle", limit: 1 })).matches.map(
+          (match) => match.threadId,
+        ),
+        [assistantOnly],
+      );
       assert.deepEqual((yield* search.search({ query: "ne%le" })).matches, []);
     }),
   );
@@ -451,7 +459,7 @@ it.layer(layerTest)("ThreadSearch", (it) => {
       }),
   );
 
-  it.effect("demotes untouched user-created scheduled threads below normal threads", () =>
+  it.effect("demotes untouched user-created scheduled threads when message times tie", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const search = yield* ThreadSearch.ThreadSearch;
@@ -463,7 +471,7 @@ it.layer(layerTest)("ThreadSearch", (it) => {
         [
           thread(regular, project),
           message(regular, "regular-plover", "assistant", "We updated plover routing.", {
-            minute: 2,
+            minute: 6,
           }),
           // User-created scheduled task stamps createdBy: "user" + scheduledTaskId on prompt.
           thread(scheduled, project, { createdBy: "user" }),

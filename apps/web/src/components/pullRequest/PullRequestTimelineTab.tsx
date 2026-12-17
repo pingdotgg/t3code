@@ -35,7 +35,9 @@ import {
 } from "react";
 
 import { useOpenLink } from "~/browser/useOpenLink";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { RelativeTime } from "~/components/RelativeTime";
 
@@ -448,6 +450,7 @@ function ConversationGroup({
       events.some((event) => pullRequestAnchorMatchesUrl(revealAnchor, event.url)),
   );
   const gt = useGT();
+  const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const actors = uniqueConversationActors(events);
   const first = events[0];
   if (first === undefined) return null;
@@ -476,8 +479,8 @@ function ConversationGroup({
                 {gt`${plural(
                   { count: events.length },
                   {
-                    one: part`${{ formatted: events.length.toLocaleString() }} comment`,
-                    other: part`${{ formatted: events.length.toLocaleString() }} comments`,
+                    one: part`${{ formatted: formatCount(events.length) }} comment`,
+                    other: part`${{ formatted: formatCount(events.length) }} comments`,
                   },
                 )}`}
               </span>
@@ -485,8 +488,8 @@ function ConversationGroup({
                 {gt`${plural(
                   { count: actors.length },
                   {
-                    one: part`${{ formatted: actors.length.toLocaleString() }} author`,
-                    other: part`${{ formatted: actors.length.toLocaleString() }} authors`,
+                    one: part`${{ formatted: formatCount(actors.length) }} author`,
+                    other: part`${{ formatted: formatCount(actors.length) }} authors`,
                   },
                 )}`}{" "}
                 · <RelativeTime timestamp={first.at} />
@@ -545,6 +548,7 @@ function ReviewThreadEvent({
   reactions: ReactionSurface;
 }) {
   const gt = useGT();
+  const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const dismissed = pullRequestReviewOutcome(event.reviewState) === "dismissed";
   const [expanded, setExpanded] = useDisclosure(
     disclosure,
@@ -613,8 +617,8 @@ function ReviewThreadEvent({
                 {gt`${plural(
                   { count: replyCount },
                   {
-                    one: part`${{ formatted: replyCount.toLocaleString() }} reply`,
-                    other: part`${{ formatted: replyCount.toLocaleString() }} replies`,
+                    one: part`${{ formatted: formatCount(replyCount) }} reply`,
+                    other: part`${{ formatted: formatCount(replyCount) }} replies`,
                   },
                 )}`}
               </>
@@ -696,7 +700,10 @@ function CommitEvent({
       <div className="flex min-w-0 items-center gap-2.5 py-1.5">
         {unread ? <InboxActivityDot id={event.id} /> : null}
         <div className="min-w-0 flex-1">
-          <div className="truncate text-xs font-semibold text-foreground transition-colors group-hover:text-primary">
+          <div
+            className="truncate text-xs font-semibold text-foreground transition-colors group-hover:text-primary"
+            dir={event.body ? textDirection(event.body) : undefined}
+          >
             {event.body ?? gt`Untitled commit`}
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-3xs text-muted-foreground">

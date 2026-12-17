@@ -124,7 +124,7 @@ it.effect.each([true, false])(
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const first = yield* seed.pipe(Effect.provide((yield* setup).layer));
-      yield* TestClock.setTime(60_000);
+      yield* TestClock.setTime(75_000);
       yield* sql`UPDATE trogon_task_schedules SET running_sequence='1', running_at=${at}`;
       yield* sql`UPDATE scheduled_tasks SET last_run_status='running',last_run_at=${at}`;
       if (accepted)
@@ -138,7 +138,9 @@ it.effect.each([true, false])(
         assert.isTrue(yield* send(first));
         assert.equal(launches.length, accepted ? 0 : 1);
         const service = yield* Service.ScheduledTaskService;
-        assert.equal((yield* service.list()).tasks[0]?.runCount, 1);
+        const [task] = (yield* service.list()).tasks;
+        assert.equal(task?.runCount, 1);
+        assert.equal(task?.nextRunAt, "1970-01-01T00:02:00.000Z");
       }).pipe(Effect.provide(layer));
     }).pipe(
       Effect.provide(Sqlite.layerMemory),

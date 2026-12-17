@@ -9,3 +9,4 @@ packages/issue-tracker-linear/schema/** linguist-generated
 apps/server/schema/** linguist-generated
 **/*.graphql.ts linguist-generated
 apps/server/src/_generated/** linguist-generated
+packages/shared/src/htmlRender/assets.generated.ts linguist-generated

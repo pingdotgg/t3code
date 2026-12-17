@@ -186,7 +186,10 @@ export function appendAcceptedThreadMessages(
   acknowledged: ReadonlyArray<QueuedThreadMessage>,
   creation: QueuedThreadMessage | null,
 ): ReadonlyArray<PendingThreadFeedEntry> {
-  const accepted = creation === null ? acknowledged : [...acknowledged, creation];
+  const accepted =
+    creation === null || acknowledged.some((message) => message.messageId === creation.messageId)
+      ? acknowledged
+      : [...acknowledged, creation];
   if (accepted.length === 0) return feed;
   return appendPendingThreadMessages(feed, feed, accepted).map((entry) =>
     entry.pendingMessage ? { ...entry, acknowledged: true } : entry,

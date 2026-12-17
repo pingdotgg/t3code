@@ -11,6 +11,7 @@ import type {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
@@ -22,6 +23,7 @@ import type { SqlError } from "effect/sql/SqlError";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as CheckpointStore from "../src/checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../src/config.ts";
 import * as McpSessionRegistryTestkit from "../src/mcp/McpSessionRegistry.testkit.ts";
@@ -30,12 +32,17 @@ import * as ManagedPolicy from "../src/policy/ManagedPolicy.ts";
 import * as PreviewAgentActivity from "../src/preview/PreviewAgentActivity.ts";
 import * as ProjectSetupScriptRunner from "../src/project/ProjectSetupScriptRunner.ts";
 import * as WorktreeSetupTracker from "../src/project/WorktreeSetupTracker.ts";
+import * as ProviderInstallationGate from "../src/provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../src/provider/ProviderInstanceRegistry.ts";
 import * as ServerSettings from "../src/serverSettings.ts";
+import * as SourceControlProviderRegistry from "../src/sourceControl/SourceControlProviderRegistry.ts";
 import * as TextGeneration from "../src/textGeneration/TextGeneration.ts";
 import * as VcsDriverRegistry from "../src/vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../src/vcs/VcsProcess.ts";
-import { ThreadWorktreeRestore } from "../src/workspace/restoreMissingWorktree.ts";
+import {
+  layerThreadWorktreeRestore,
+  ThreadWorktreeRestore,
+} from "../src/workspace/restoreMissingWorktree.ts";
 import * as EffectOutbox from "../src/orchestration-v2/EffectOutbox.ts";
 import * as EffectWorker from "../src/orchestration-v2/EffectWorker.ts";
 import type * as EventSink from "../src/orchestration-v2/EventSink.ts";
@@ -366,15 +373,46 @@ export function layerWithRegistry<Error>(
     CommandOutputRecorder.layer.pipe(
       Layer.provide(Layer.merge(RuntimeLayer.layerEventSink, ProjectionStore.layer)),
     ),
-    Layer.mock(TextGeneration.TextGeneration)(options.textGeneration ?? {}),
-    Layer.mock(ThreadWorktreeRestore)({
-      restore: () => Effect.void,
-      restoreLeased: () => Effect.void,
-      markSetupPending: () => Effect.void,
-      pendingSetup: options.worktreeSetup?.pending ?? (() => Effect.undefined),
-      setupDone: () => Effect.void,
-      runSetupOnce: (_worktreePath, setup) => setup,
-    }),
+    (options.textGeneration === undefined
+      ? TextGeneration.layer
+      : Layer.effect(
+          TextGeneration.TextGeneration,
+          Effect.map(TextGeneration.TextGeneration, (real) =>
+            TextGeneration.TextGeneration.of({ ...real, ...options.textGeneration }),
+          ),
+        ).pipe(Layer.provide(TextGeneration.layer))
+    ).pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          ProviderInstanceRegistry.layerEmpty,
+          Layer.effect(
+            SourceControlProviderRegistry.SourceControlProviderRegistry,
+            SourceControlProviderRegistry.makeWithProviders([]),
+          ).pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                VcsDriverRegistry.layer.pipe(Layer.provide(VcsProcess.layer)),
+                TestSourceControlHost.layer(),
+              ),
+            ),
+          ),
+          ProviderInstallationGate.layer,
+          FetchHttpClient.layer,
+        ),
+      ),
+    ),
+    options.worktreeSetup?.pending === undefined
+      ? layerThreadWorktreeRestore
+      : Layer.effect(
+          ThreadWorktreeRestore,
+          Effect.map(ThreadWorktreeRestore, (real) =>
+            ThreadWorktreeRestore.of({
+              ...real,
+              pendingSetup: options.worktreeSetup!.pending,
+              runSetupOnce: (_worktreePath, setup) => setup,
+            }),
+          ),
+        ).pipe(Layer.provide(layerThreadWorktreeRestore)),
   );
   const layerReplayRuntime = Layer.mergeAll(
     RuntimeLayer.layerCore,
@@ -393,16 +431,28 @@ export function layerWithRegistry<Error>(
       ),
     ),
     Layer.provide(
-      Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({
-        runForThread: options.worktreeSetup?.run ?? (() => Effect.succeed({ status: "no-script" })),
-      }),
+      Layer.succeed(
+        ProjectSetupScriptRunner.ProjectSetupScriptRunner,
+        ProjectSetupScriptRunner.ProjectSetupScriptRunner.of({
+          runForThread:
+            options.worktreeSetup?.run ?? (() => Effect.succeed({ status: "no-script" as const })),
+        }),
+      ),
     ),
     Layer.provide(ProviderTurnStartServiceTestkit.layer),
     Layer.provide(
       Layer.mergeAll(
-        Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)(
-          options.providerInstances ?? { getInstance: () => Effect.undefined },
-        ),
+        options.providerInstances === undefined
+          ? ProviderInstanceRegistry.layerEmpty
+          : Layer.effect(
+              ProviderInstanceRegistry.ProviderInstanceRegistry,
+              Effect.map(ProviderInstanceRegistry.ProviderInstanceRegistry, (empty) =>
+                ProviderInstanceRegistry.ProviderInstanceRegistry.of({
+                  ...empty,
+                  ...options.providerInstances,
+                }),
+              ),
+            ).pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
         layerMcpProviderSessions,
         McpSessionRegistryTestkit.layer,
         layerServerSettings,

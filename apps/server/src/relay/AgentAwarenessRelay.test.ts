@@ -362,12 +362,31 @@ describe("AgentAwarenessRelay", () => {
       assert.equal(publications[2]?.state?.threadTitle, "Renamed thread");
       assert.equal(publications[2]?.state?.updatedAt, publications[1]?.state?.updatedAt);
 
+      // A second child's approval temporarily takes over the parent's alert.
+      const later = DateTime.makeUnsafe("2026-09-04T12:02:00.000Z");
+      const sibling = waitingChild({
+        id: SECOND_THREAD_ID,
+        updatedAt: later,
+        pendingRuntimeRequest: {
+          id: RuntimeRequestId.make("sibling-request"),
+          kind: "command",
+          createdAt: later,
+        },
+      });
+      yield* setShell(sibling);
+      yield* relay.publishThread(SECOND_THREAD_ID);
+      assert.equal(publications[3]?.state?.updatedAt, DateTime.formatIso(later));
+      yield* setShell({ ...sibling, activityRunStatus: null, pendingRuntimeRequest: null });
+      yield* relay.publishThread(SECOND_THREAD_ID);
+      assert.equal(publications[4]?.state?.phase, "waiting_for_approval");
+      assert.equal(publications[4]?.state?.updatedAt, publications[1]?.state?.updatedAt);
+
       yield* setShell(waitingChild({ pendingRuntimeRequest: null }));
       yield* relay.publishThread(CHILD_THREAD_ID);
       yield* TestClock.adjust("5 seconds");
       yield* relay.drain;
-      assert.equal(publications.length, 4);
-      assert.equal(publications[3]?.state?.phase, "completed");
+      assert.equal(publications.length, 6);
+      assert.equal(publications[5]?.state?.phase, "completed");
     }),
   );
 
@@ -1014,6 +1033,92 @@ it.effect("sends a deleted thread's failed removal after a restart", () =>
     yield* again.relay.drain;
     assert.equal(again.publications.length, 0);
   }),
+);
+
+const runTerminalRestartCase = (phase: "completed" | "failed") =>
+  Effect.gen(function* () {
+    let relayReachable = true;
+    const respond = () =>
+      relayReachable
+        ? Response.json({ ok: true, deliveries: [] })
+        : new Response("unavailable", { status: 503 });
+    const sharedConfigContext = yield* Layer.build(
+      ServerConfig.layerTest(process.cwd(), {
+        prefix: `t3code-agent-awareness-${phase}-restart-test-`,
+      }).pipe(Layer.provide(NodeServices.layer)),
+    );
+    const sharedSecrets = yield* ServerSecretStore.ServerSecretStore.pipe(
+      Effect.provide(
+        ServerSecretStore.layer.pipe(
+          Layer.provide(Layer.succeedContext(sharedConfigContext)),
+          Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
+    );
+    yield* sharedSecrets.set(PUBLISH_AGENT_ACTIVITY_SECRET, new TextEncoder().encode("true"));
+    yield* sharedSecrets.set(
+      RELAY_URL_SECRET,
+      new TextEncoder().encode("https://relay.example.test"),
+    );
+    yield* sharedSecrets.set(
+      RELAY_ISSUER_SECRET,
+      new TextEncoder().encode("https://relay.example.test"),
+    );
+    yield* sharedSecrets.set(
+      RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+      new TextEncoder().encode("credential-1"),
+    );
+    const completedAt = yield* DateTime.now;
+    const terminalShell = shell({
+      status: phase,
+      latestRunId: RunId.make("run-1"),
+      latestRunCompletedAt: completedAt,
+      updatedAt: completedAt,
+    });
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const before = yield* makeTestRelay({ respond, sharedSecrets });
+        yield* before.relay.publishThread(THREAD_ID);
+        relayReachable = false;
+        yield* Ref.set(before.currentShell, terminalShell);
+        yield* before.relay.publishThread(THREAD_ID);
+        yield* TestClock.adjust("5 seconds");
+        yield* before.relay.drain;
+        assert.equal(before.publications[0]?.state?.phase, "running");
+        assert.equal(before.publications.at(-1)?.state?.phase, phase);
+      }),
+    );
+
+    // Ensure the restarted relay initializes with startedAt > completedAt so startup
+    // cannot rely on terminalWorkSinceStart and must reconcile from persisted state.
+    yield* TestClock.adjust("1 second");
+    relayReachable = true;
+    const after = yield* makeTestRelay({ respond, sharedSecrets });
+    yield* Ref.set(after.currentShell, terminalShell);
+    yield* after.relay.start();
+    yield* TestClock.adjust("1 second");
+    yield* after.relay.drain;
+    yield* TestClock.adjust("5 seconds");
+    yield* after.relay.drain;
+    assert.deepEqual(
+      after.publications.map((publication) => publication.state?.phase ?? null),
+      [phase],
+    );
+
+    const again = yield* makeTestRelay({ respond, sharedSecrets });
+    yield* Ref.set(again.currentShell, terminalShell);
+    yield* again.relay.start();
+    yield* TestClock.adjust("6 seconds");
+    yield* again.relay.drain;
+    assert.equal(again.publications.length, 0);
+  });
+
+it.effect("sends an unconfirmed completed update after a restart", () =>
+  runTerminalRestartCase("completed"),
+);
+
+it.effect("sends an unconfirmed failed update after a restart", () =>
+  runTerminalRestartCase("failed"),
 );
 
 it.effect("catches up after startup without polling after success", () =>

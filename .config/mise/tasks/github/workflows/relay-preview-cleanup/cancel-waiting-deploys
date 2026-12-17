@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+#MISE description="Cancel unapproved preview deploys that would hold a pull request's teardown lock"
+set -euo pipefail
+
+: "${NUMBERS:?NUMBERS is required}"
+: "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
+
+# A preview deploy waiting for approval holds the relay-preview-<n> concurrency slot for up to 30
+# days, so a teardown queued behind it never runs. With SKIP_OPEN=true, open pull requests are left
+# alone because the scheduled sweep would otherwise cancel a deploy someone still wants.
+waiting=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/relay-preview.yml/runs?status=waiting&per_page=100" \
+  | jq -s '[.[].workflow_runs[] | {id, head_branch, head_sha, pr_numbers: [.pull_requests[]?.number]}]')
+[ "$(echo "$waiting" | jq 'length')" -gt 0 ] || exit 0
+
+for pr in $(echo "$NUMBERS" | jq -r '.[]'); do
+  pr_meta=$(gh pr view "$pr" --repo "$GITHUB_REPOSITORY" --json state,headRefName,headRefOid) || continue
+  if [ "${SKIP_OPEN:-false}" = true ] && [ "$(echo "$pr_meta" | jq -r '.state')" = OPEN ]; then
+    continue
+  fi
+  head_ref=$(echo "$pr_meta" | jq -r '.headRefName')
+  head_sha=$(echo "$pr_meta" | jq -r '.headRefOid')
+  ids=$(echo "$waiting" | jq -r --argjson pr "$pr" --arg head_ref "$head_ref" --arg head_sha "$head_sha" '
+    .[]
+    | select(
+        any(.pr_numbers[]; . == $pr)
+        or ((.pr_numbers | length) == 0 and (.head_branch == $head_ref or .head_sha == $head_sha))
+      )
+    | .id
+  ')
+  for id in $ids; do
+    echo "Cancelling waiting Deploy relay preview run $id for PR #$pr"
+    gh api --method POST "repos/$GITHUB_REPOSITORY/actions/runs/$id/cancel" || true
+  done
+done

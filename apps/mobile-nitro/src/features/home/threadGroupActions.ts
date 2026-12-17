@@ -106,6 +106,8 @@ export async function addThreadToNewGroup(input: Thread) {
   if (!canChange([thread])) return;
   const entered = await prompt({
     title: m(msg("New group")),
+    message: m(msg("Threads in a group list together, also across projects and machines.")),
+    placeholder: m(msg("Group name")),
     initialValue: "",
     confirmText: m(msg({ context: "verb, creates a thread group" })`Create`),
   });

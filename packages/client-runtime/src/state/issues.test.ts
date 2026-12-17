@@ -12,6 +12,7 @@ import * as Layer from "effect/Layer";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentRegistry } from "../connection/registry.ts";
+import { PullRequestRefreshes } from "./pullRequestRefreshes.ts";
 import {
   createIssueCommentPager,
   createIssueEnvironmentAtoms,
@@ -74,7 +75,10 @@ const comment = (id: string): IssueComment => ({
 
 it("shares issue detail across inbox reads and mutation refreshes only for the same account", () => {
   const runtime = Atom.runtime(
-    Layer.effect(EnvironmentRegistry, Effect.die("Unexpected connection")),
+    Layer.mergeAll(
+      Layer.effect(EnvironmentRegistry, Effect.die("Unexpected connection")),
+      Layer.effect(PullRequestRefreshes, Effect.die("Unexpected refresh")),
+    ),
   );
   const issues = createIssueEnvironmentAtoms(runtime);
   const environmentId = EnvironmentId.make("host");
