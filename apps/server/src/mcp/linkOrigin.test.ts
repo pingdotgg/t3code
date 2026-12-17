@@ -623,6 +623,17 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
         "environment:laptop:thread:old-peer",
       );
       assert.isNull(unsupported);
+      // A lost reply may follow a join that landed: it reports no outcome and keeps the parent's group.
+      const lost = yield* SpawnGroup.groupSpawnedThread(
+        agent(true),
+        threads,
+        parent,
+        () => Effect.fail(PeerMcpClient.transportFailure.replyLost),
+        "environment:laptop:thread:reply-lost",
+      );
+      assert.isUndefined(lost);
+      assert.isNotNull(yield* groupOf(parent));
+      yield* setGroup(parent, null);
       assert.equal(yield* groupOf(parent), null);
       // A launch that joins the new group while the refusal is on its way keeps the parent in it.
       const asked = yield* Deferred.make<void>();

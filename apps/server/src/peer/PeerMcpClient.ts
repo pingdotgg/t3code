@@ -110,6 +110,11 @@ export const transportFailure = {
     }),
 };
 
+/** A failure after the tool request left: the call may have run there. */
+const isOrchestratorMcpFailure = Schema.is(OrchestratorMcpFailure);
+export const outcomeUnknown = (error: unknown) =>
+  isOrchestratorMcpFailure(error) && error.message.endsWith(OUTCOME_UNKNOWN);
+
 /** The handshake's own transport failure, kept apart from one after the tool request left. */
 class PeerSessionNotStarted extends Schema.TaggedError<PeerSessionNotStarted>()(
   "PeerSessionNotStarted",

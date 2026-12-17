@@ -218,7 +218,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     group: Schema.optional(
       Schema.NullOr(ThreadGroup).annotate({
         description:
-          "Set when your launch tried to group it: the group it joined, or null when it stayed ungrouped (e.g. Thread groups off on its machine).",
+          "The group it joined, or null when it stayed ungrouped (e.g. Thread groups off on its machine). Absent when no group was tried or the outcome is unknown.",
       }),
     ),
   }),
