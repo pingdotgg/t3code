@@ -721,6 +721,21 @@ describe("extractTerminalLinks", () => {
     },
   );
 
+  it.each([
+    ["src/my file.ts:3:7 - error TS2322: Type mismatch", "src/my file.ts:3:7", 18],
+    ["src/my file.ts(3,7): error TS2322: Type mismatch", "src/my file.ts:3:7", 19],
+  ])("keeps a path with spaces whole in the tsc error %j", (line, text, end) => {
+    expect(extractTerminalLinks(line)).toEqual([{ kind: "path", text, start: 0, end }]);
+  });
+
+  it("offers the path under the pointer when a tsc path may start with a build prefix", () => {
+    expect(
+      extractTerminalLinks("web typecheck src/a.ts(3,7): error TS2322: Type mismatch").map(
+        (link) => [link.text, (link.inner ?? []).map((inner) => inner.text)],
+      ),
+    ).toEqual([["web typecheck src/a.ts:3:7", ["src/a.ts:3:7"]]]);
+  });
+
   it.each(["app/(home,search)/[user].tsx:3:5", "(home,search)/[user].tsx:3:5"])(
     "keeps the Expo Router shared route %s whole in a tsc error",
     (text) => {
