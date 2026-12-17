@@ -1742,6 +1742,134 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  it.effect(
+    "branchPullRequest reuses remoteTrackingRefs and skips findPublishedBranchRemote for deleted local branches",
+    () =>
+      Effect.gen(function* () {
+        const repoDir = yield* makeTempDir("t3code-git-manager-");
+        yield* initRepo(repoDir);
+        const originDir = yield* createBareRemote();
+        const forkDir = yield* createBareRemote();
+        yield* runGit(repoDir, ["remote", "add", "origin", originDir]);
+        yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+        yield* runGit(repoDir, ["remote", "add", "fork", forkDir]);
+        yield* runGit(repoDir, ["checkout", "-b", "feature/deleted-1"]);
+        yield* runGit(repoDir, ["push", "-u", "origin", "feature/deleted-1"]);
+        yield* runGit(repoDir, ["checkout", "-b", "feature/a/child"]);
+        yield* runGit(repoDir, ["push", "-u", "fork", "feature/a/child"]);
+        yield* runGit(repoDir, ["checkout", "main"]);
+        yield* runGit(repoDir, ["branch", "-D", "feature/deleted-1", "feature/a/child"]);
+        yield* configureVisibleRemoteUrlWithLocalRewrite(
+          repoDir,
+          "origin",
+          "git@github.com:pingdotgg/t3code.git",
+          originDir,
+        );
+        yield* configureVisibleRemoteUrlWithLocalRewrite(
+          repoDir,
+          "fork",
+          "git@github.com:alice/t3code.git",
+          forkDir,
+        );
+
+        const { manager, providerCalls } = yield* makeManager({
+          providerScenario: {
+            prListByHeadSelector: {
+              "feature/deleted-1": [
+                {
+                  number: 101,
+                  title: "Deleted origin branch PR",
+                  url: "https://github.com/pingdotgg/t3code/pull/101",
+                  baseRefName: "main",
+                  headRefName: "feature/deleted-1",
+                  state: "open",
+                  updatedAt: "2026-04-04T15:00:00Z",
+                },
+              ],
+              "feature/a/child": [
+                {
+                  number: 102,
+                  title: "Deleted fork child PR",
+                  url: "https://github.com/pingdotgg/t3code/pull/102",
+                  baseRefName: "main",
+                  headRefName: "feature/a/child",
+                  state: "open",
+                  isCrossRepository: true,
+                  headRepositoryNameWithOwner: "alice/t3code",
+                  headRepositoryOwnerLogin: "alice",
+                  updatedAt: "2026-04-05T15:00:00Z",
+                },
+              ],
+              "feature/a": [
+                {
+                  number: 999,
+                  title: "Wrong prefix match PR",
+                  url: "https://github.com/pingdotgg/t3code/pull/999",
+                  baseRefName: "main",
+                  headRefName: "feature/a",
+                  state: "open",
+                  isCrossRepository: true,
+                  headRepositoryNameWithOwner: "alice/t3code",
+                  headRepositoryOwnerLogin: "alice",
+                  updatedAt: "2026-04-05T15:00:00Z",
+                },
+              ],
+            },
+          },
+        });
+
+        const { tracer, spanCount } = makeRoutineSpanRecorder();
+
+        expect(
+          yield* manager
+            .branchPullRequest({ cwd: repoDir, branch: "feature/deleted-1" })
+            .pipe(Effect.withTracer(tracer)),
+        ).toMatchObject({ number: 101, state: "open" });
+        expect(
+          yield* manager
+            .branchPullRequest({ cwd: repoDir, branch: "feature/a/child" })
+            .pipe(Effect.withTracer(tracer)),
+        ).toMatchObject({ number: 102, state: "open" });
+        expect(
+          yield* manager
+            .branchPullRequest({ cwd: repoDir, branch: "feature/a" })
+            .pipe(Effect.withTracer(tracer)),
+        ).toBeNull();
+        expect(
+          yield* manager
+            .branchPullRequest({ cwd: repoDir, branch: "feature/no-remote" })
+            .pipe(Effect.withTracer(tracer)),
+        ).toBeNull();
+
+        expect(listedSelectors(providerCalls)).toContain("feature/a/child");
+        expect(spanCount("GitManager.branchPullRequest.remoteTrackingRefs")).toBe(1);
+        expect(spanCount("GitManager.findPublishedBranchRemote")).toBe(0);
+        expect(spanCount("findPublishedBranchRemote")).toBe(0);
+
+        yield* manager.invalidateStatus(repoDir);
+        expect(
+          yield* manager
+            .branchPullRequest({ cwd: repoDir, branch: "feature/a" })
+            .pipe(Effect.withTracer(tracer)),
+        ).toBeNull();
+        expect(spanCount("GitManager.branchPullRequest.remoteTrackingRefs")).toBe(2);
+        expect(spanCount("GitManager.findPublishedBranchRemote")).toBe(0);
+        expect(spanCount("findPublishedBranchRemote")).toBe(0);
+
+        expect(
+          yield* manager
+            .branchPullRequest(
+              { cwd: repoDir, branch: "feature/no-remote" },
+              { freshGitState: true },
+            )
+            .pipe(Effect.withTracer(tracer)),
+        ).toBeNull();
+        expect(spanCount("GitManager.branchPullRequest.remoteTrackingRefs")).toBe(3);
+        expect(spanCount("GitManager.findPublishedBranchRemote")).toBe(0);
+        expect(spanCount("findPublishedBranchRemote")).toBe(0);
+      }),
+  );
+
   it.effect("reads a pull request again when this checkout pushed past its cached head", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
@@ -1876,6 +2004,271 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       yield* Deferred.succeed(release, undefined);
       yield* Fiber.join(sweep);
     }),
+  );
+
+  it.effect(
+    "branchPullRequest single-flights repository-level git reads across concurrent background lookups",
+    () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTempDir("t3code-git-manager-");
+        yield* initRepo(cwd);
+        yield* runGit(cwd, ["remote", "add", "origin", "git@github.com:owner/repo.git"]);
+        const branches = [
+          "feature/concurrent-1",
+          "feature/concurrent-2",
+          "feature/concurrent-3",
+          "feature/concurrent-4",
+        ] as const;
+        for (const branch of branches) {
+          yield* runGit(cwd, ["update-ref", `refs/remotes/origin/${branch}`, "HEAD"]);
+        }
+
+        const { manager } = yield* makeManager({
+          providerScenario: {
+            prListByHeadSelector: Object.fromEntries(
+              branches.map((branch, index) => [
+                branch,
+                [
+                  {
+                    number: 401 + index,
+                    title: `Concurrent PR ${index + 1}`,
+                    url: `https://github.com/owner/repo/pull/${401 + index}`,
+                    baseRefName: "main",
+                    headRefName: branch,
+                    state: "open" as const,
+                    updatedAt: "2026-04-06T12:00:00Z",
+                  },
+                ],
+              ]),
+            ),
+          },
+        });
+
+        const { tracer, spanCount } = makeRoutineSpanRecorder();
+        const results = yield* Effect.forEach(
+          branches,
+          (branch) => manager.branchPullRequest({ cwd, branch }),
+          { concurrency: "unbounded" },
+        ).pipe(
+          Effect.provideService(GitVcsDriver.BackgroundGitWork, true),
+          Effect.withTracer(tracer),
+        );
+
+        expect(results.map((pullRequest) => pullRequest?.number)).toEqual([401, 402, 403, 404]);
+        expect(spanCount("GitManager.branchPullRequest.remotes")).toBe(1);
+        expect(spanCount("GitManager.branchPullRequest.remoteTrackingRefs")).toBe(1);
+        expect(spanCount("GitVcsDriver.resolveDefaultBranchName")).toBe(1);
+      }),
+  );
+
+  it.effect(
+    "branchPullRequest single-flight completes waiting callers when the leader is interrupted",
+    () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTempDir("t3code-git-manager-");
+        yield* initRepo(cwd);
+        yield* runGit(cwd, ["remote", "add", "origin", "git@github.com:owner/repo.git"]);
+        yield* runGit(cwd, ["update-ref", "refs/remotes/origin/feature/leader", "HEAD"]);
+        yield* runGit(cwd, ["update-ref", "refs/remotes/origin/feature/waiter", "HEAD"]);
+
+        let gated = false;
+        const reached = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const { manager } = yield* makeManager({
+          gitSpawnGate: {
+            matches: (args) => {
+              if (args.length === 1 && args[0] === "remote" && !gated) {
+                gated = true;
+                return true;
+              }
+              return false;
+            },
+            reached,
+            release,
+            beforeSpawn: true,
+          },
+          providerScenario: {
+            prListByHeadSelector: {
+              "feature/waiter": [
+                {
+                  number: 502,
+                  title: "Waiter PR",
+                  url: "https://github.com/owner/repo/pull/502",
+                  baseRefName: "main",
+                  headRefName: "feature/waiter",
+                  state: "open",
+                  updatedAt: "2026-04-06T12:00:00Z",
+                },
+              ],
+            },
+          },
+        });
+
+        const waiterEntered = yield* Deferred.make<void>();
+        const waiterTracer = Tracer.make({
+          span: (options) => {
+            if (options.name === "GitManager.rememberPrLookupGitState") {
+              Deferred.doneUnsafe(waiterEntered, Effect.void);
+            }
+            return new Tracer.NativeSpan(options);
+          },
+        });
+
+        const leader = yield* manager
+          .branchPullRequest({ cwd, branch: "feature/leader" })
+          .pipe(Effect.provideService(GitVcsDriver.BackgroundGitWork, true), Effect.forkChild);
+        yield* Deferred.await(reached);
+
+        const waiter = yield* manager
+          .branchPullRequest({ cwd, branch: "feature/waiter" })
+          .pipe(
+            Effect.provideService(GitVcsDriver.BackgroundGitWork, true),
+            Effect.withTracer(waiterTracer),
+            Effect.forkChild,
+          );
+        yield* Deferred.await(waiterEntered);
+        yield* Effect.yieldNow;
+
+        yield* Fiber.interrupt(leader);
+        yield* Deferred.succeed(release, undefined);
+        expect((yield* Fiber.join(waiter))?.number).toBe(502);
+      }),
+  );
+
+  it.effect(
+    "foreground branchPullRequest permit holders do not deadlock with a concurrent background lookup",
+    () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTempDir("t3code-git-manager-");
+        yield* initRepo(cwd);
+        const remoteDir = yield* createBareRemote();
+        yield* runGit(cwd, ["remote", "add", "origin", remoteDir]);
+        yield* runGit(cwd, ["push", "-u", "origin", "main"]);
+        yield* runGit(cwd, ["remote", "set-head", "origin", "main"]);
+        yield* runGit(cwd, ["checkout", "-b", "feature/cached-bg"]);
+        yield* runGit(cwd, ["push", "-u", "origin", "feature/cached-bg"]);
+        yield* configureVisibleRemoteUrlWithLocalRewrite(
+          cwd,
+          "origin",
+          "git@github.com:owner/repo.git",
+          remoteDir,
+        );
+        const foregroundBranches = ["fg-1", "fg-2", "fg-3", "fg-4"] as const;
+        for (const branch of foregroundBranches) {
+          yield* runGit(cwd, ["update-ref", `refs/remotes/origin/${branch}`, "HEAD"]);
+        }
+
+        let gatedCachedBgPrep = false;
+        const prepReached = yield* Deferred.make<void>();
+        const started = yield* Queue.unbounded<string>();
+        const releaseFirst = yield* Deferred.make<void>();
+        const releaseRest = yield* Deferred.make<void>();
+        const { manager } = yield* makeManager({
+          providerScenario: {
+            prListGate: (head) => {
+              if (head === "feature/cached-bg") {
+                if (!gatedCachedBgPrep) {
+                  gatedCachedBgPrep = true;
+                  return Deferred.succeed(prepReached, undefined).pipe(
+                    Effect.andThen(Effect.never),
+                  );
+                }
+                return Effect.void;
+              }
+              return Queue.offer(started, head).pipe(
+                Effect.andThen(
+                  head === "fg-1" ? Deferred.await(releaseFirst) : Deferred.await(releaseRest),
+                ),
+              );
+            },
+            prListByHeadSelector: {
+              "feature/cached-bg": [
+                {
+                  number: 600,
+                  title: "PR cached-bg",
+                  url: "https://github.com/owner/repo/pull/600",
+                  baseRefName: "main",
+                  headRefName: "feature/cached-bg",
+                  state: "open",
+                  updatedAt: "2026-04-06T12:00:00Z",
+                },
+              ],
+              ...Object.fromEntries(
+                foregroundBranches.map((branch, index) => [
+                  branch,
+                  [
+                    {
+                      number: 601 + index,
+                      title: `PR ${branch}`,
+                      url: `https://github.com/owner/repo/pull/${601 + index}`,
+                      baseRefName: "main",
+                      headRefName: branch,
+                      state: "open" as const,
+                      updatedAt: "2026-04-06T12:00:00Z",
+                    },
+                  ],
+                ]),
+              ),
+            },
+          },
+        });
+
+        // Warm remotes, branchRef, and defaultBranch without populating remoteUrl\0origin.
+        const bgPrep = yield* manager
+          .branchPullRequest({ cwd, branch: "feature/cached-bg" }, { confirmTerminal: false })
+          .pipe(Effect.provideService(GitVcsDriver.BackgroundGitWork, true), Effect.forkChild);
+        yield* Deferred.await(prepReached);
+        yield* Fiber.interrupt(bgPrep);
+
+        // Warm prLookupCache via remoteStatus, which also leaves remoteUrl\0origin uncached.
+        expect((yield* manager.remoteStatus({ cwd }, { refreshUpstream: false }))?.pr?.number).toBe(
+          600,
+        );
+
+        const fgFibers = yield* Effect.forEach(foregroundBranches, (branch) =>
+          manager
+            .branchPullRequest({ cwd, branch }, { confirmTerminal: false })
+            .pipe(Effect.forkChild),
+        );
+        expect((yield* Queue.takeN(started, foregroundBranches.length)).toSorted()).toEqual([
+          ...foregroundBranches,
+        ]);
+
+        // bgLookup blocks on branchPrLookups as the background flight leader for remoteUrl\0origin
+        // while fgFibers hold all four permits.
+        const bgBlockedOnRemoteUrl = yield* Deferred.make<void>();
+        let enteredIdentity = false;
+        const bgTracer = Tracer.make({
+          span: (options) => {
+            if (options.name === "resolvePrLookupRepositoryIdentity") {
+              enteredIdentity = true;
+            } else if (enteredIdentity && options.name === "GitManager.rememberPrLookupGitState") {
+              Deferred.doneUnsafe(bgBlockedOnRemoteUrl, Effect.void);
+            }
+            return new Tracer.NativeSpan(options);
+          },
+        });
+        const bgLookup = yield* manager
+          .branchPullRequest({ cwd, branch: "feature/cached-bg" }, { confirmTerminal: false })
+          .pipe(
+            Effect.provideService(GitVcsDriver.BackgroundGitWork, true),
+            Effect.withTracer(bgTracer),
+            Effect.forkChild,
+          );
+        yield* Deferred.await(bgBlockedOnRemoteUrl);
+        yield* Effect.yieldNow;
+        expect(bgLookup.pollUnsafe()).toBeUndefined();
+
+        yield* Deferred.succeed(releaseFirst, undefined);
+        expect((yield* Fiber.join(fgFibers[0]!))?.number).toBe(601);
+        expect((yield* Fiber.join(bgLookup))?.number).toBe(600);
+
+        yield* Deferred.succeed(releaseRest, undefined);
+        const restNumbers = yield* Effect.forEach(fgFibers.slice(1), (fiber) =>
+          Fiber.join(fiber).pipe(Effect.map((pr) => pr?.number)),
+        );
+        expect(restNumbers).toEqual([602, 603, 604]);
+      }),
   );
 
   function makeRepointedLookup(

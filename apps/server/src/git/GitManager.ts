@@ -8,6 +8,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as ByteSize from "effect/ByteSize";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
@@ -2151,6 +2152,30 @@ export const make = Effect.gen(function* () {
       background ? branchPrLookups.withPermit(read) : read,
     );
   const prLookupGitStateByKey = new Map<string, RememberedPrLookupValue>();
+  const inFlightPrLookupGitStateByKey = new Map<
+    string,
+    Deferred.Deferred<Option.Option<string | null>>
+  >();
+  const storeRememberedPrLookupGitState = (
+    entryKey: string,
+    cwd: string,
+    epoch: number,
+    readAtMs: number,
+    value: string | null,
+  ) => {
+    // invalidateStatus bumps the epoch. A read that started before a T3 git
+    // action, or before a newer read finished, must not replace their state.
+    const latest = prLookupGitStateByKey.get(entryKey);
+    if (prLookupEpoch(cwd) !== epoch || (latest !== undefined && latest.readAtMs > readAtMs)) {
+      return;
+    }
+    prLookupGitStateByKey.delete(entryKey);
+    if (prLookupGitStateByKey.size >= PR_LOOKUP_CACHE_CAPACITY) {
+      const oldestKey = prLookupGitStateByKey.keys().next().value;
+      if (oldestKey !== undefined) prLookupGitStateByKey.delete(oldestKey);
+    }
+    prLookupGitStateByKey.set(entryKey, { readAtMs, value });
+  };
   const rememberPrLookupGitState = Effect.fn("GitManager.rememberPrLookupGitState", {
     attributes: routineSpan,
   })(function* <E>(
@@ -2161,36 +2186,74 @@ export const make = Effect.gen(function* () {
     getMemoized?: () => RememberedPrLookupValue | undefined,
   ) {
     const entryKey = `${cwd}\u0000${key}`;
-    const now = yield* Clock.currentTimeMillis;
-    const remembered = prLookupGitStateByKey.get(entryKey);
-    if (
-      !fresh &&
-      remembered !== undefined &&
-      now - remembered.readAtMs < Duration.toMillis(PR_LOOKUP_GIT_STATE_TTL)
-    ) {
-      return remembered.value;
-    }
-    // invalidateStatus bumps the epoch. A read that started before a T3 git
-    // action, or before a newer read finished, must not replace their state.
-    const epoch = prLookupEpoch(cwd);
-    const memoized = getMemoized?.();
-    const useMemoized =
-      memoized !== undefined &&
-      (remembered === undefined || remembered.readAtMs <= memoized.readAtMs);
-    const readAtMs = useMemoized ? memoized.readAtMs : now;
-    const value = useMemoized ? memoized.value : yield* read;
-    const latest = prLookupGitStateByKey.get(entryKey);
-    if (prLookupEpoch(cwd) !== epoch || (latest !== undefined && latest.readAtMs > readAtMs)) {
+    while (true) {
+      const now = yield* Clock.currentTimeMillis;
+      const remembered = prLookupGitStateByKey.get(entryKey);
+      if (
+        !fresh &&
+        remembered !== undefined &&
+        now - remembered.readAtMs < Duration.toMillis(PR_LOOKUP_GIT_STATE_TTL)
+      ) {
+        return remembered.value;
+      }
+      const epoch = prLookupEpoch(cwd);
+      const memoized = getMemoized?.();
+      const useMemoized =
+        memoized !== undefined &&
+        (remembered === undefined || remembered.readAtMs <= memoized.readAtMs);
+      if (useMemoized) {
+        storeRememberedPrLookupGitState(entryKey, cwd, epoch, memoized.readAtMs, memoized.value);
+        return memoized.value;
+      }
+      if (!fresh) {
+        const background = yield* GitVcsDriver.BackgroundGitWork;
+        // Partition flights by permit lane so withCleanupPermit holders never await a background
+        // fiber blocked on branchPrLookups.
+        const flightKey = `${entryKey}\u0000${epoch}\u0000${background ? "1" : "0"}`;
+        const outcome = yield* Effect.uninterruptibleMask((restore) =>
+          Effect.gen(function* () {
+            const existingFlight = inFlightPrLookupGitStateByKey.get(flightKey);
+            if (existingFlight !== undefined) {
+              return {
+                _tag: "joined" as const,
+                value: yield* restore(Deferred.await(existingFlight)),
+              };
+            }
+            const flight = Deferred.makeUnsafe<Option.Option<string | null>>();
+            inFlightPrLookupGitStateByKey.set(flightKey, flight);
+            let completedValue: Option.Option<string | null> = Option.none();
+            const value = yield* restore(withBackgroundPermit(read)).pipe(
+              Effect.tap((loaded) =>
+                Effect.sync(() => {
+                  completedValue = Option.some(loaded);
+                  storeRememberedPrLookupGitState(entryKey, cwd, epoch, now, loaded);
+                }),
+              ),
+              Effect.ensuring(
+                Effect.suspend(() => {
+                  if (inFlightPrLookupGitStateByKey.get(flightKey) === flight) {
+                    inFlightPrLookupGitStateByKey.delete(flightKey);
+                  }
+                  return Deferred.succeed(flight, completedValue).pipe(Effect.asVoid);
+                }),
+              ),
+            );
+            return { _tag: "loaded" as const, value };
+          }),
+        );
+        if (outcome._tag === "loaded") {
+          return outcome.value;
+        }
+        if (Option.isSome(outcome.value)) {
+          return outcome.value.value;
+        }
+        continue;
+      }
+      const value = yield* withBackgroundPermit(read);
+      storeRememberedPrLookupGitState(entryKey, cwd, epoch, now, value);
       return value;
     }
-    prLookupGitStateByKey.delete(entryKey);
-    if (prLookupGitStateByKey.size >= PR_LOOKUP_CACHE_CAPACITY) {
-      const oldestKey = prLookupGitStateByKey.keys().next().value;
-      if (oldestKey !== undefined) prLookupGitStateByKey.delete(oldestKey);
-    }
-    prLookupGitStateByKey.set(entryKey, { readAtMs, value });
-    return value;
-  }, withBackgroundPermit);
+  });
   const prLookupCacheKey = (
     cwd: string,
     details: {
@@ -2279,14 +2342,14 @@ export const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const { headContext, lookup } = yield* resolveLookupHeadContext(cwd, details);
           if (!lookup) {
-            return { latest: null, headContext };
+            return { latest: null, headContext, queriedProvider: false };
           }
           if (
             details.localBranchExists &&
             (details.upstreamRef === null || headContext.remoteName === null) &&
             (yield* isUnpublishedBranch(cwd, headContext))
           ) {
-            return { latest: null, headContext };
+            return { latest: null, headContext, queriedProvider: false };
           }
           const shared = yield* prLookupGitReads;
           if (isActivePrLookupGitReads(shared, cwd)) {
@@ -2294,7 +2357,7 @@ export const make = Effect.gen(function* () {
           }
           const latest = yield* findLatestPrForHeadContext(cwd, headContext, details.defaultBranch);
           if (latest !== null) yield* noteLookupState(latest);
-          return { latest, headContext };
+          return { latest, headContext, queriedProvider: true };
         }),
       );
     },
@@ -2317,7 +2380,22 @@ export const make = Effect.gen(function* () {
       },
     },
   );
-  const getPrLookup = (key: string) => detachStackFrame(Cache.get(prLookupCache, key));
+  const getPrLookup = (key: string) =>
+    detachStackFrame(
+      Cache.get(prLookupCache, key).pipe(
+        Effect.tap((entry) =>
+          entry.queriedProvider
+            ? Effect.flatMap(prLookupGitReads, (shared) =>
+                Effect.sync(() => {
+                  if (shared !== null && isActivePrLookupGitReads(shared, shared.cwd)) {
+                    shared.queriedProvider = true;
+                  }
+                }),
+              )
+            : Effect.void,
+        ),
+      ),
+    );
   const commitPullRequestRemoteRefsCache = yield* Cache.makeWith(
     (key: string) =>
       Effect.gen(function* () {
@@ -3015,11 +3093,15 @@ export const make = Effect.gen(function* () {
       branch: string;
       upstreamRef: string | null;
       defaultBranch: string | null;
+      localBranchExists?: boolean;
       remoteName?: string;
     },
   ) {
     const headContext = yield* resolveBranchHeadContext(cwd, details);
-    if (details.upstreamRef === null || headContext.remoteName === null) {
+    if (
+      details.localBranchExists !== false &&
+      (details.upstreamRef === null || headContext.remoteName === null)
+    ) {
       const remoteName = yield* findPublishedBranchRemote(cwd, details.branch).pipe(
         Effect.orElseSucceed(() => null),
       );
@@ -4676,8 +4758,8 @@ export const make = Effect.gen(function* () {
         upstreamRef = `${remoteName}/${upstreamBranch}`;
       }
     } else if (!localBranchExists) {
-      const trackingRemotes = yield* remember(
-        `trackingRemotes\u0000${branch}`,
+      const allRemoteTrackingRefs = yield* remember(
+        "remoteTrackingRefs",
         gitCore
           .execute({
             operation: "GitManager.branchPullRequest.remoteTrackingRefs",
@@ -4686,22 +4768,58 @@ export const make = Effect.gen(function* () {
             routine: true,
           })
           .pipe(
-            Effect.map((trackingRefs) => {
-              const refNames = new Set(
-                trackingRefs.stdout
-                  .split("\n")
-                  .map(trimAsciiWhitespace)
-                  .filter((remoteRef) => remoteRef.length > 0),
-              );
-              return remoteNames
-                .filter((candidate) => refNames.has(`refs/remotes/${candidate}/${branch}`))
-                .join("\n");
-            }),
+            Effect.map((trackingRefs) =>
+              trackingRefs.stdoutTruncated
+                ? null
+                : trackingRefs.stdout
+                    .split("\n")
+                    .map(trimAsciiWhitespace)
+                    .filter((remoteRef) => remoteRef.length > 0)
+                    .join("\n"),
+            ),
           ),
       );
-      const matchingRemoteNames = (trackingRemotes ?? "")
-        .split("\n")
-        .filter((candidate) => candidate.length > 0);
+      let matchingRemoteNames: ReadonlyArray<string>;
+      if (allRemoteTrackingRefs !== null) {
+        const wrappedTrackingRefs = `\n${allRemoteTrackingRefs}\n`;
+        matchingRemoteNames =
+          allRemoteTrackingRefs.length === 0
+            ? []
+            : remoteNames.filter((candidate) =>
+                wrappedTrackingRefs.includes(`\nrefs/remotes/${candidate}/${branch}\n`),
+              );
+      } else {
+        const trackingRemotes = yield* remember(
+          `trackingRemotes\u0000${branch}`,
+          gitCore
+            .execute({
+              operation: "GitManager.branchPullRequest.remoteTrackingRefs",
+              cwd: cacheCwd,
+              args: [
+                "for-each-ref",
+                "--format=%(refname)",
+                ...remoteNames.map((candidate) => `refs/remotes/${candidate}/${branch}`),
+              ],
+              routine: true,
+            })
+            .pipe(
+              Effect.map((trackingRefs) => {
+                const refNames = new Set(
+                  trackingRefs.stdout
+                    .split("\n")
+                    .map(trimAsciiWhitespace)
+                    .filter((remoteRef) => remoteRef.length > 0),
+                );
+                return remoteNames
+                  .filter((candidate) => refNames.has(`refs/remotes/${candidate}/${branch}`))
+                  .join("\n");
+              }),
+            ),
+        );
+        matchingRemoteNames = (trackingRemotes ?? "")
+          .split("\n")
+          .filter((candidate) => candidate.length > 0);
+      }
       if (matchingRemoteNames.length > 1) {
         return yield* new GitManagerError({
           operation: "branchPullRequest",

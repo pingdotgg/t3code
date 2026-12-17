@@ -1,4 +1,7 @@
+import * as Cache from "effect/Cache";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { GraphQLClient, GraphQLClientError, GraphQLGroup } from "effect/graphql";
@@ -16,6 +19,7 @@ import {
   type IssueTrackerApi,
 } from "@t3tools/source-control-core/server/IssueTracker";
 
+import * as GitHubCredentials from "./GitHubCredentials.ts";
 import * as GitHubRest from "./GitHubRest.ts";
 import { readIssueTemplates } from "./gitHubIssueTemplates.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
@@ -36,6 +40,8 @@ import {
 } from "./gitHubIssueJson.ts";
 
 const KIND = IssueTrackerKind.make("github");
+const VIEWER_CACHE_CAPACITY = 16;
+const VIEWER_CACHE_TTL = Duration.minutes(10);
 
 const CAPABILITIES: IssueCapabilities = {
   create: true,
@@ -194,6 +200,20 @@ export const make = Effect.gen(function* () {
     ) =>
       effect.pipe(GitHubGraphQlClient.call({ host, operation }), Effect.mapError(fail(operation)));
 
+  const viewerLoginByCredential = yield* Cache.makeWith(
+    (key: string) => {
+      const host = key.slice(0, key.indexOf("\0"));
+      return client.IssueViewer({}).pipe(
+        graphql(host, "getViewer"),
+        Effect.map(({ viewer }) => viewer.login),
+      );
+    },
+    {
+      capacity: VIEWER_CACHE_CAPACITY,
+      timeToLive: (exit) => (Exit.isSuccess(exit) ? VIEWER_CACHE_TTL : Duration.zero),
+    },
+  );
+
   const verifiedIssue = Effect.fn("GitHubIssueTracker.verifiedIssue")(function* (
     input: { readonly host: string; readonly scope: string; readonly key: string },
     operation: string,
@@ -237,11 +257,19 @@ export const make = Effect.gen(function* () {
     kind: KIND,
     capabilities: CAPABILITIES,
 
-    getViewer: (input) =>
-      client.IssueViewer({}).pipe(
-        graphql(input.host, "getViewer"),
-        Effect.map(({ viewer }) => viewer.login),
-      ),
+    getViewer: Effect.fn("GitHubIssueTracker.getViewer")(function* (input) {
+      const host = GitHubCredentials.normalizeGitHubHost(input.host);
+      const credential = yield* policy.credential(host).pipe(Effect.mapError(fail("getViewer")));
+      return yield* Cache.get(viewerLoginByCredential, `${host}\0${credential.fingerprint}`).pipe(
+        Effect.provideService(GitHubRequestPolicy.PinnedGitHubCredential, {
+          host,
+          token: credential.token,
+          credentialFingerprint: credential.fingerprint,
+          ...(credential.source === undefined ? {} : { source: credential.source }),
+          ...(credential.account === undefined ? {} : { account: credential.account }),
+        }),
+      );
+    }),
 
     listIssues: (input) =>
       repository(input.scope, "listIssues").pipe(

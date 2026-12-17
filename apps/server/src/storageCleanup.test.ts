@@ -2201,6 +2201,62 @@ describe("merged local branch cleanup", () => {
   );
 
   it.effect(
+    "skips thread snapshot reads when no merged branches exist and caches one read during protection",
+    () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(NOW_MS);
+          const fixture = yield* cleanupFixture(disabledCleanup, {
+            autoDeleteMergedBranches: true,
+          });
+          yield* fixture.fs.writeFileString(`${fixture.worktree}/feature.txt`, "unmerged work\n");
+          yield* fixture.command(fixture.worktree, ["add", "."]);
+          yield* fixture.command(fixture.worktree, ["commit", "-m", "feature work"]);
+
+          const unmergedReport = yield* fixture.service.runNow;
+          expect(unmergedReport.counts.failed).toBe(0);
+          expect(fixture.snapshotReads()).toBe(0);
+
+          yield* fixture.command(fixture.repo, [
+            "merge",
+            "--no-ff",
+            "feature",
+            "-m",
+            "merge feature",
+          ]);
+          yield* fixture.command(fixture.repo, ["worktree", "remove", fixture.worktree]);
+          yield* fixture.command(fixture.repo, ["branch", "merged-unused"]);
+          fixture.setThreads([shell({ branch: "feature", status: "running" })]);
+
+          const mergedReport = yield* fixture.service.runNow;
+          expect(mergedReport.counts.failed).toBe(0);
+          expect(fixture.snapshotReads()).toBe(1);
+          expect(
+            (yield* fixture.command(fixture.repo, ["branch", "--list", "feature"])).stdout,
+          ).toContain("feature");
+          expect(
+            (yield* fixture.command(fixture.repo, ["branch", "--list", "merged-unused"])).stdout,
+          ).toBe("");
+          expect(mergedReport.entries).toContainEqual(
+            expect.objectContaining({
+              kind: "branch",
+              outcome: "kept",
+              path: "feature",
+              reason: "Thread is running or has pending work",
+            }),
+          );
+          expect(mergedReport.entries).toContainEqual(
+            expect.objectContaining({
+              kind: "branch",
+              outcome: "removed",
+              path: "merged-unused",
+            }),
+          );
+        }),
+      ),
+  );
+
+  it.effect(
     "keeps deterministic repository order and one workspace reference query across concurrent repos",
     () =>
       runCleanupTest(
