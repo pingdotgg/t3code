@@ -472,7 +472,7 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
           id: "legacy-recent",
           suffix: "1111111111111111",
           status: "down",
-          timestamp: "2026-08-20T12:00:00.000Z",
+          timestamp: "2026-08-24T12:00:00.000Z",
           recoveryEnabled: false,
         }),
         Story.Cloudflare.seedManagedTunnel({
@@ -582,11 +582,11 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
   it.effect("deletes expired tunnels when Cloudflare lists slowly over a large backlog", () => {
     const limit = ManagedEndpointReaper.MANAGED_ENDPOINT_SWEEP_ATTEMPT_LIMIT;
     // Prod listed 10 pages one at a time at 10-17 s each, used up the 90 s delete budget, and
-    // deleted nothing while 120k down tunnels piled up.
+    // deleted nothing while 120k down tunnels piled up. Five pages per status fill a sweep's listing.
     return story(
       Story.Cloudflare.seedManagedTunnels(
         (["down", "inactive"] as const).flatMap((status) =>
-          Array.from({ length: limit }, (_, idx) => ({
+          Array.from({ length: 500 }, (_, idx) => ({
             id: `${status}-${idx}`,
             suffix: `${status === "down" ? "c" : "d"}${idx.toString(16).padStart(15, "0")}`,
             status,

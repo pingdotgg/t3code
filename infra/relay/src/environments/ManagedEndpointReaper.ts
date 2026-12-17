@@ -19,8 +19,10 @@ const MANAGED_ENDPOINT_GRACE_PERIOD_MINUTES = 5;
 // Never-connected tunnels may still be pairing; allow an hour.
 const MANAGED_ENDPOINT_INACTIVE_GRACE_PERIOD_MINUTES = 60;
 const MANAGED_ENDPOINT_SWEEP_PAGE_SIZE = 100;
-// A sweep queues at most this many deletions, about 6k an hour, against ~2k down tunnels an hour.
-export const MANAGED_ENDPOINT_SWEEP_ATTEMPT_LIMIT = 500;
+// Sweeps run every minute. Each queues at most this many deletions, about 15k an hour, against
+// 3-5k down tunnels an hour at peak.
+export const MANAGED_ENDPOINT_SWEEP_ATTEMPT_LIMIT = 250;
+const MANAGED_ENDPOINT_SWEEP_INTERVAL_MINUTES = 1;
 const MANAGED_ENDPOINT_SWEEP_LIST_REQUEST_LIMIT = 10;
 // A Worker opens at most six connections at once and queues the rest, and queued time counts
 // against the list timeout; leave room for the cron's other requests.
@@ -28,8 +30,9 @@ const MANAGED_ENDPOINT_SWEEP_LIST_CONCURRENCY = 4;
 // Cloudflare's filtered list over a large backlog can outlast the 8 s limit request paths use.
 const MANAGED_ENDPOINT_SWEEP_LIST_TIMEOUT = "30 seconds";
 const MANAGED_ENDPOINT_LEGACY_AGE_BUCKET_DAYS = [7, 30, 90] as const;
-// Hosts without recovery cannot replace deleted tunnels; allow a longer absence.
-const MANAGED_ENDPOINT_LEGACY_GRACE_PERIOD_DAYS = 7;
+// Hosts without recovery (T3 Code 0.0.42 and older) cannot replace deleted tunnels; allow a longer
+// absence. Clients then tell people to update that host.
+const MANAGED_ENDPOINT_LEGACY_GRACE_PERIOD_DAYS = 2;
 
 export interface ManagedEndpointSweepResult {
   readonly mode: RelayConfiguration.ManagedEndpointCleanupMode;
@@ -120,7 +123,8 @@ function rotatedPages(input: {
   );
   if (laterPageCount === 0) return [];
   const count = Math.min(input.limit, laterPageCount);
-  const start = input.slot % laterPageCount;
+  // Consecutive sweeps read consecutive runs of pages rather than overlapping ones.
+  const start = (input.slot * count) % laterPageCount;
   return Array.from({ length: count }, (_, index) => 2 + ((start + index) % laterPageCount));
 }
 
@@ -177,7 +181,7 @@ const make = Effect.gen(function* () {
       });
     const prefix = managedEndpointTunnelNamePrefix(namespace);
     const slot = Math.floor(
-      now.epochMilliseconds / (MANAGED_ENDPOINT_GRACE_PERIOD_MINUTES * 60 * 1_000),
+      now.epochMilliseconds / (MANAGED_ENDPOINT_SWEEP_INTERVAL_MINUTES * 60 * 1_000),
     );
     let listRequests = 0;
     let truncated = false;
