@@ -355,7 +355,7 @@ const THEME_VARIANT_PREFIX =
 const THEME_PAINT_WIDTH_UTILITY = /^(ring|outline)(?:-[1-9]\d*|-\[\d[^\]]*\])?$/;
 // Palette, keyword and arbitrary colors; widths, sides and clips (ring-2, border-l, bg-clip-*) are not.
 const THEME_NON_ROLE_COLOR =
-  /^(?:transparent|current|inherit|black|white|[a-z]+-\d{2,3}|\[(?:color:)?(?![a-z-]+:|(?:calc|clamp|min|max|url)\()[^\d\]][^\]]*\]|\((?:--|color:--).*\))(?:\/.*)?$/;
+  /^(?:transparent|current|inherit|black|white|[a-z]+-\d{2,3}|\[(?!(?:calc|clamp|min|max|url)\()[^\d\]][^\]]*\]|\(--.*\))(?:\/.*)?$/;
 
 function isColorUtility(className: string, prefix: string): boolean {
   if (!className.startsWith(prefix)) return false;
