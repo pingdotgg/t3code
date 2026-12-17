@@ -340,7 +340,7 @@ const make = Effect.gen(function* () {
             // oxlint-disable-next-line t3code/require-error-cause -- MCP wire failure with no cause field; the peer's malformed answer is not relayed to the agent
             new OrchestratorMcpFailure({
               code: "orchestration_error",
-              message: "The linked environment answered in an unexpected shape.",
+              message: `The linked environment answered in an unexpected shape. ${OUTCOME_UNKNOWN}`,
             }),
         ),
       );
@@ -352,7 +352,7 @@ const make = Effect.gen(function* () {
       if (body.result === undefined) {
         return yield* new OrchestratorMcpFailure({
           code: "orchestration_error",
-          message: "The linked environment returned no result.",
+          message: `The linked environment returned no result. ${OUTCOME_UNKNOWN}`,
         });
       }
       const text = body.result.content.map((part) => part.text ?? "").join("");
@@ -379,8 +379,7 @@ const make = Effect.gen(function* () {
             // oxlint-disable-next-line t3code/require-error-cause -- MCP wire failure with no cause field; the peer's malformed answer is not relayed to the agent
             new OrchestratorMcpFailure({
               code: "orchestration_error",
-              message:
-                "The linked environment's answer did not match this version. Update both environments.",
+              message: `The linked environment's answer did not match this version. Update both environments. ${OUTCOME_UNKNOWN}`,
             }),
         ),
       );
