@@ -14,6 +14,7 @@ import {
   RunId,
   ScheduledTaskId,
   ThreadId,
+  TurnItemId,
   type OrchestrationV2DomainEvent,
   type ScheduledTask,
 } from "@t3tools/contracts";
@@ -619,6 +620,95 @@ describe("IdleCompactionService", () => {
             },
           ],
         });
+        yield* Deferred.await(done);
+      }).pipe(Effect.provide(runtimeLayer), Effect.withTracer(tracer));
+      expect(dispatches).toBe(test.dispatches);
+    }),
+  );
+  // Claude's compact_boundary may omit post_tokens; the adapter then emits no newer usage.
+  it.effect.each([
+    { label: "has no newer usage after a completed compaction", compacted: true, dispatches: 0 },
+    { label: "has not compacted", compacted: false, dispatches: 1 },
+  ] as const)("does not compact again when the provider thread $label", (test) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const data = records({ cacheExpiresInMs: 5 * MINUTE_MS });
+      let dispatches = 0;
+      const done = yield* Deferred.make<void>();
+      const tracer = Tracer.make({
+        span(options) {
+          const span = new Tracer.NativeSpan(options);
+          const end = span.end.bind(span);
+          span.end = (...args) => {
+            end(...args);
+            if (span.name === "IdleCompactionService.compactWhenDue") {
+              Deferred.doneUnsafe(done, Effect.void);
+            }
+          };
+          return span;
+        },
+      });
+      const runtimeLayer = makeIdleCompactionRuntime({
+        settings: { idleCompaction: "beforeCacheExpires" },
+        onDispatch: () => {
+          dispatches++;
+        },
+      });
+      yield* Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        yield* sink.write({ events: seedEventsFromRecords(data, "native-compaction") });
+        if (test.compacted) {
+          const compactedAt = at(1_000);
+          yield* sink.write({
+            events: [
+              {
+                id: EventId.make("native-compaction:cut"),
+                type: "turn-item.updated",
+                threadId,
+                runId,
+                nodeId: NodeId.make("root-node"),
+                occurredAt: compactedAt,
+                payload: {
+                  id: TurnItemId.make("native-compaction-cut"),
+                  threadId,
+                  runId,
+                  nodeId: NodeId.make("root-node"),
+                  providerThreadId,
+                  providerTurnId: data.providerTurns[0]!.id,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: 1,
+                  type: "compaction",
+                  driver: ProviderDriverKind.make("claudeAgent"),
+                  status: "completed",
+                  title: "Context compacted",
+                  beforeTokenCount: 250_000,
+                  startedAt: compactedAt,
+                  completedAt: compactedAt,
+                  updatedAt: compactedAt,
+                },
+              },
+            ],
+          });
+        }
+        const service = yield* IdleCompactionService.make;
+        yield* service.start();
+        yield* Effect.yieldNow;
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("native-compaction-completed"),
+              type: "run.updated",
+              threadId,
+              runId,
+              occurredAt: at(),
+              payload: data.runs[0]!,
+            },
+          ],
+        });
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
+        yield* TestClock.adjust(4 * MINUTE_MS);
         yield* Deferred.await(done);
       }).pipe(Effect.provide(runtimeLayer), Effect.withTracer(tracer));
       expect(dispatches).toBe(test.dispatches);
