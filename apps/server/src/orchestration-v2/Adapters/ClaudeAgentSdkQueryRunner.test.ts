@@ -29,7 +29,6 @@ import {
   type ClaudeAgentSdkBindings,
   type ClaudeAgentSdkQueryOpenInput,
   layerQueryRunner,
-  isClaudeUserDaemonExecutable,
   makeClaudeDescendantPoll,
   makeLayerQueryRunner,
   selectKillableClaudeDescendants,
@@ -719,19 +718,12 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
 
   it.effect("spares GnuPG user daemons but still stops other leftovers", () =>
     Effect.gen(function* () {
-      assert.isTrue(isClaudeUserDaemonExecutable("gpg-agent"));
-      assert.isTrue(isClaudeUserDaemonExecutable("/usr/bin/gpg-agent"));
-      assert.isTrue(isClaudeUserDaemonExecutable("/opt/homebrew/bin/dirmngr"));
-      assert.isTrue(isClaudeUserDaemonExecutable("keyboxd"));
-      assert.isTrue(isClaudeUserDaemonExecutable("C:\\Program Files\\GnuPG\\bin\\gpg-agent.exe"));
-      assert.isFalse(isClaudeUserDaemonExecutable("/usr/bin/node"));
-      assert.isFalse(isClaudeUserDaemonExecutable("gpg"));
-
       const rows = [
         processRow(3100, 1, 10),
         processRow(3200, 1, 10),
         processRow(3300, 3100, 11),
         processRow(3400, 1, 10),
+        processRow(3600, 1, 10),
       ];
       const killable = yield* selectKillableClaudeDescendants(rows, () =>
         Effect.succeed(
@@ -740,12 +732,13 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
             " 3200 /usr/local/bin/node",
             " 3300 scdaemon",
             " 3400 /opt/homebrew/bin/keyboxd",
+            " 3600 /usr/bin/gpg",
           ].join("\n"),
         ),
       );
       assert.deepStrictEqual(
         killable.map((row) => row.pid),
-        [3200],
+        [3200, 3600],
       );
       // An unknown executable stays killable so orphan cleanup does not spare unmarked jobs.
       const unknown = yield* selectKillableClaudeDescendants([processRow(3500, 1, 10)], () =>
