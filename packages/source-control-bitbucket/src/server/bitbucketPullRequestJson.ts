@@ -672,7 +672,7 @@ export function decodePipelineJson(raw: string): Result.Result<BitbucketPipeline
 export interface BitbucketPipelineStep {
   readonly uuid: string;
   readonly name: string;
-  /** False for a step that is waiting, or that an earlier failure skipped. */
+  /** False for a step that is waiting, or that Bitbucket passed over. */
   readonly ran: boolean;
   readonly failed: boolean;
 }
@@ -690,13 +690,14 @@ export function decodePipelineStepsJson(
     if (Exit.isFailure(decodedStep)) continue;
     const step = decodedStep.value;
     const result = trimmed(step.state?.result?.name)?.toUpperCase() ?? null;
-    // Bitbucket dates a skipped step too, and reports it as NOT_RUN.
-    const ran = trimmed(step.started_on) !== null && result !== "NOT_RUN";
+    // Bitbucket dates a step it passed over too: NOT_RUN after a failure, SKIPPED by its condition.
+    const ran = trimmed(step.started_on) !== null && result !== "NOT_RUN" && result !== "SKIPPED";
     steps.push({
       uuid: step.uuid,
       name: trimmed(step.name) ?? "Unnamed step",
       ran,
-      failed: ran && result !== null && result !== "SUCCESSFUL",
+      // Bitbucket sends results its API reference leaves out, so only its failures count as one.
+      failed: ran && (result === "FAILED" || result === "ERROR"),
     });
   }
   return Result.succeed({ items: steps, next: trimmed(decoded.success.next) });

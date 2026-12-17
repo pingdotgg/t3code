@@ -461,9 +461,11 @@ layer("BitbucketPullRequestApi.layer", (it) => {
         "/repositories/acme/web/pipelines/185": 403,
         "/repositories/acme/web/pipelines/186": 429,
         [`${steps}?pagelen=100`]: valuePage([
+          step("Changes", "SKIPPED"),
           step("Build", "SUCCESSFUL"),
           step("Lint", "FAILED"),
           step("Test", "FAILED"),
+          step("Types", "FAILED"),
           step("Deploy", "NOT_RUN"),
         ]),
         [`${steps}/%7BLint%7D/log`]: "+ vp lint\n2 problems\n",
@@ -486,7 +488,11 @@ layer("BitbucketPullRequestApi.layer", (it) => {
       const limited = yield* Effect.flip(read([pipelineCheck("Limited", 186)]));
 
       expect(logs.map(({ name, log, detail }) => [name, log, detail])).toEqual([
-        ["Pipeline", "Step: Lint\n2 problems\n\nStep: Test\n1 failed", null],
+        [
+          "Pipeline",
+          "Step: Lint\n2 problems\n\nStep: Test\n1 failed",
+          "Failed steps not shown: Types.",
+        ],
         ["Elsewhere", null, expect.stringContaining("does not link")],
         ["Stale", null, expect.stringContaining("built another commit")],
         ["Denied", null, expect.stringContaining("read:pipeline:bitbucket")],
@@ -507,14 +513,21 @@ layer("BitbucketPullRequestApi.layer", (it) => {
         repository: "acme/web",
         checks: [
           pipelineCheck("Pipeline", 183),
-          pipelineCheck("Pipeline, listed twice", 183),
-          { name: "Preview", url: "https://ci.example.com/builds/9", nativeId: headSha },
+          {
+            ...pipelineCheck("Pipeline, by its older link", 183),
+            url: "https://bitbucket.org/acme/web/addon/pipelines/home#!/results/183",
+          },
+          {
+            name: "Preview",
+            url: "https://ci.example.com/acme/web/pipelines/results/183",
+            nativeId: headSha,
+          },
         ],
       });
 
       expect(reruns.map(({ name, rerun }) => [name, rerun])).toEqual([
         ["Pipeline", true],
-        ["Pipeline, listed twice", true],
+        ["Pipeline, by its older link", true],
         ["Preview", false],
       ]);
       const posts = mockedRequest.mock.calls.flatMap(([call]) =>

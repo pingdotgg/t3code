@@ -149,7 +149,10 @@ const PIPELINE_STEPS_PAGE_SIZE = 100;
 /** A pipeline keeps one log per step; these many failed ones fit a reply. */
 const MAX_STEP_LOGS = 3;
 const CHECK_LOG_MAX_BYTES = 16 * 1024 * 1024;
-const PIPELINE_RESULT_PATH = /^\/([^/]+)\/([^/]+)\/pipelines\/results\/([1-9]\d*)(?:\/|$)/u;
+const PIPELINE_RESULT_ORIGIN = "https://bitbucket.org";
+/** Bitbucket links a run by its path, or in the fragment of `addon/pipelines/home`. */
+const PIPELINE_RESULT_LINK =
+  /^\/([^/]+)\/([^/]+)\/(?:pipelines|addon\/pipelines\/home#!)\/results\/([1-9]\d*)(?:[/#]|$)/u;
 const NOT_A_PIPELINE = "This check does not link to a Bitbucket Pipelines run in this repository.";
 const NO_STEP_LOG = "Bitbucket holds no log for this step.";
 const PIPELINES_READ_DENIED =
@@ -416,9 +419,10 @@ function pipelineRunOf(
   slug: string,
 ): PipelineRun | null {
   const commit = check.nativeId;
-  if (check.url === null || commit === undefined) return null;
+  const link = check.url === null ? null : URL.parse(check.url);
+  if (link?.origin !== PIPELINE_RESULT_ORIGIN || commit === undefined) return null;
   const [, linkWorkspace, linkSlug, buildNumber] =
-    PIPELINE_RESULT_PATH.exec(URL.parse(check.url)?.pathname ?? "") ?? [];
+    PIPELINE_RESULT_LINK.exec(`${link.pathname}${link.hash}`) ?? [];
   const here =
     linkWorkspace?.toLowerCase() === workspace.toLowerCase() &&
     linkSlug?.toLowerCase() === slug.toLowerCase();
@@ -429,6 +433,19 @@ function pipelineRunOf(
 
 function noLog(detail: string): Omit<ProviderCheckLog, "name" | "url"> {
   return { log: null, truncated: false, detail };
+}
+
+/** Bitbucket answers a log request that carries no credential with 404, as if the log were gone. */
+function logNeedsCredential(error: BitbucketApi.BitbucketApiError): BitbucketApi.BitbucketApiError {
+  return error._tag === "BitbucketResponseError" &&
+    error.status === 404 &&
+    error.credentialed === false
+    ? new BitbucketApi.BitbucketAuthenticationError({
+        operation: error.operation,
+        status: 401,
+        credentialed: false,
+      })
+    : error;
 }
 
 /** @public */
@@ -711,13 +728,14 @@ export const make = Effect.gen(function* () {
     );
     if (!Result.isSuccess(listed)) return noLog(listed.failure);
     const failed = listed.success.filter((step) => step.failed);
-    // A check that is not failing has no failed step, so its last step stands for it.
+    // A check that is not failing has no failed step, so its last step stands for it. A failed
+    // step is shown only while the tail has a line for it.
     const shown =
       failed.length > 0
-        ? failed.slice(0, MAX_STEP_LOGS)
+        ? failed.slice(0, Math.min(MAX_STEP_LOGS, tailLines))
         : listed.success.filter((step) => step.ran).slice(-1);
     if (shown.length === 0) return noLog("No step of this pipeline has run.");
-    const lines = Math.max(1, Math.floor(tailLines / shown.length));
+    const lines = Math.floor(tailLines / shown.length);
     const logs: Array<string> = [];
     const notes: Array<string> = [];
     let truncated = false;
@@ -725,11 +743,13 @@ export const make = Effect.gen(function* () {
       // A finished step's log is a redirect to storage; fetch drops the credential when it
       // leaves Bitbucket.
       const read = yield* orCheckDetail(
-        bitbucket.request({
-          method: "GET",
-          url: `${steps}/${encodeURIComponent(step.uuid)}/log`,
-          maxBytes: CHECK_LOG_MAX_BYTES,
-        }),
+        bitbucket
+          .request({
+            method: "GET",
+            url: `${steps}/${encodeURIComponent(step.uuid)}/log`,
+            maxBytes: CHECK_LOG_MAX_BYTES,
+          })
+          .pipe(Effect.mapError(logNeedsCredential)),
         { denied: PIPELINES_READ_DENIED, notFound: NO_STEP_LOG },
       );
       if (!Result.isSuccess(read) || read.success.body === "") {
