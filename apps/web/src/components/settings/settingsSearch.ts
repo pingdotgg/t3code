@@ -1343,6 +1343,13 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("device hub simulator emulator ios android install start version")],
   },
   {
+    id: "local-device-host",
+    title: msg("This machine as a device host"),
+    to: "/settings/devices",
+    targetId: "devices",
+    searchTerms: [msg("local simulator emulator ios android off remote only memory")],
+  },
+  {
     id: "device-platform-support",
     title: msg("Local simulators"),
     to: "/settings/devices",

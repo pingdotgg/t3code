@@ -23653,5 +23653,8 @@
   "c1686e1830394685": "Profils",
   "95b9b6a1920371ac": "Profils de placement",
   "2e6eb08ec0f16c16": "comptes ordre utilisation limite changer déplacer quota planificateur rotation placement",
-  "d77588ea7765c64b": ["Impossible de cloner sur ", ["machine"], " ; envoi ici"]
+  "d77588ea7765c64b": ["Impossible de cloner sur ", ["machine"], " ; envoi ici"],
+  "62026da48b02429a": "Cette machine comme hôte d'appareils",
+  "264845e31d505bd9": "Exécuter les simulateurs et émulateurs sur cette machine. Désactivé, le panneau Appareils et les agents n'utilisent que vos autres hôtes d'appareils.",
+  "677d9e4a1fe541da": "local simulateur émulateur ios android désactivé distant uniquement mémoire"
 }

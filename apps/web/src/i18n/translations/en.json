@@ -23239,5 +23239,8 @@
   "c1686e1830394685": "Profiles",
   "95b9b6a1920371ac": "Placement profiles",
   "2e6eb08ec0f16c16": "accounts order usage limit switch move quota scheduler rotate",
-  "d77588ea7765c64b": ["Could not clone to ", ["machine"], "; sending here"]
+  "d77588ea7765c64b": ["Could not clone to ", ["machine"], "; sending here"],
+  "62026da48b02429a": "This machine as a device host",
+  "264845e31d505bd9": "Run simulators and emulators on this machine. Off, the Device panel and agents use only your other device hosts.",
+  "677d9e4a1fe541da": "local simulator emulator ios android off remote only memory"
 }

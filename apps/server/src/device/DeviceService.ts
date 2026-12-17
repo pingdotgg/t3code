@@ -87,6 +87,39 @@ import * as LocalDeviceHost from "./LocalDeviceHost.ts";
 
 export const DEVICE_HUB_ROUTE_PREFIX = "/api/device-hub";
 
+export const LOCAL_DEVICE_HOST_OFF_REASON =
+  "This machine is turned off as a device host (Settings → Devices). Use another device host.";
+
+/** This machine with its host turned off: no platform, and no hub or agent daemon starts. */
+export const localDeviceHostOff = (
+  host: DeviceHost.DeviceHost["Service"],
+): DeviceHost.DeviceHost["Service"] => {
+  const off = (summary: DeviceHostSummary): DeviceHostSummary => ({
+    ...summary,
+    platforms: summary.platforms.map(({ platform }) => ({
+      platform,
+      available: false,
+      reason: LOCAL_DEVICE_HOST_OFF_REASON,
+    })),
+  });
+  const refuse = Effect.fail(
+    new DeviceHost.DeviceHostError({
+      hostId: host.id,
+      step: "starting",
+      cause: new Error(LOCAL_DEVICE_HOST_OFF_REASON),
+    }),
+  );
+  return {
+    ...host,
+    summary: host.summary.pipe(Effect.map(off)),
+    ...(host.inspect ? { inspect: host.inspect.pipe(Effect.map(off)) } : {}),
+    platformAvailability: (platform) =>
+      Effect.succeed({ platform, available: false, reason: LOCAL_DEVICE_HOST_OFF_REASON }),
+    ensureReady: () => refuse,
+    ensureAgentReady: () => refuse,
+  };
+};
+
 const isSshCommandError = Schema.is(SshCommandError);
 
 // Only these lines, printed by the bootstrap script itself, are safe to expose from stderr.
@@ -360,6 +393,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       enabled: value.enableDeviceSupport,
       agentAccessEnabled: value.enableAgentDeviceAccess,
       onboardingCompleted: value.deviceOnboardingCompleted,
+      localHostEnabled: value.localDeviceHostEnabled,
     })),
     Effect.mapError(
       (cause) =>
@@ -538,12 +572,20 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
   const readiness: DeviceService["Service"]["readiness"] = Effect.fn("DeviceService.readiness")(
     function* (hostId) {
       const host = yield* resolveHost(hostId);
-      if (!(yield* readDeviceSettings).enabled) {
+      const deviceSettings = yield* readDeviceSettings;
+      if (!deviceSettings.enabled) {
         return yield* new DeviceHostUnavailableError({
           hostId: host.id,
           hostLabel: host.label,
           reason:
             "Device support is off. Enable it in the Device panel before installing or starting device tools.",
+        });
+      }
+      if (host.id === LOCAL_DEVICE_HOST_ID && !deviceSettings.localHostEnabled) {
+        return yield* new DeviceHostUnavailableError({
+          hostId: host.id,
+          hostLabel: host.label,
+          reason: LOCAL_DEVICE_HOST_OFF_REASON,
         });
       }
       const ready = yield* host
@@ -1572,8 +1614,15 @@ export const make = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
   const secrets = yield* SecretResolver.SecretResolver;
   const scope = yield* Scope.Scope;
+  let localHostEnabled = yield* settings.getSettings.pipe(
+    Effect.map((value) => value.localDeviceHostEnabled),
+    Effect.orElseSucceed(() => true),
+  );
+  // A fresh entry on each change makes refreshHosts drop the local host's devices, sessions and status.
+  const localHostEntry = (enabled: boolean) =>
+    enabled ? { ...localHost } : localDeviceHostOff(localHost);
   const hosts = new Map<DeviceHostId, DeviceHost.DeviceHost["Service"]>([
-    [localHost.id, localHost],
+    [localHost.id, localHostEnabled ? localHost : localDeviceHostOff(localHost)],
   ]);
   const digest = yield* Digest.Digest;
   const configPath = (hostId: DeviceHostId, deviceId?: DeviceId) =>
@@ -1886,9 +1935,25 @@ export const make = Effect.gen(function* () {
     }
     return hosts;
   };
+  const applyLocalHost = Effect.fn("DeviceService.applyLocalHost")(function* (enabled: boolean) {
+    if (enabled === localHostEnabled) return;
+    localHostEnabled = enabled;
+    yield* service.withLifecycleLock(
+      Effect.gen(function* () {
+        // Turning the host off stops its hub and agent daemon; running devices stay the user's.
+        if (!enabled) yield* localHost.stop;
+        hosts.set(localHost.id, localHostEntry(enabled));
+        yield* service.refreshHosts;
+      }),
+    );
+  });
   yield* reconcile(configuredHosts(yield* settings.getSettings));
   yield* changes.pipe(
-    Stream.runForEach((value) => reconcile(configuredHosts(value))),
+    Stream.runForEach((value) =>
+      reconcile(configuredHosts(value)).pipe(
+        Effect.andThen(applyLocalHost(value.localDeviceHostEnabled)),
+      ),
+    ),
     Effect.forkIn(scope),
   );
   yield* Effect.addFinalizer(() =>
