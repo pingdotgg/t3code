@@ -113,11 +113,22 @@ export const makeFindRemovedWorktree = Effect.fn("makeFindRemovedWorktree")(func
   ) {
     const { worktreePath } = thread;
     if (worktreePath === null || thread.branch === null) return Option.none<string>();
-    if (yield* isRemoved(worktreePath)) return Option.some(worktreePath);
     const taskFolder = yield* taskFolders.find(worktreePath).pipe(Effect.orElseSucceed(() => null));
-    if (taskFolder === null) return Option.none<string>();
+    if (taskFolder === null) {
+      return (yield* isRemoved(worktreePath)) ? Option.some(worktreePath) : Option.none<string>();
+    }
+    // A project folder that is not a checkout itself may hold nothing but its repositories' links.
+    if (
+      !taskFolder.projectIsWorktree &&
+      !(yield* fileSystem.exists(taskFolder.projectPath).pipe(Effect.orElseSucceed(() => true)))
+    ) {
+      return Option.some(taskFolder.projectPath);
+    }
     return yield* Effect.findFirst(
-      [taskFolder.projectPath, ...taskFolder.repositories.map((entry) => entry.worktreePath)],
+      [
+        ...(taskFolder.projectIsWorktree ? [taskFolder.projectPath] : []),
+        ...taskFolder.repositories.map((entry) => entry.worktreePath),
+      ],
       isRemoved,
     );
   });
