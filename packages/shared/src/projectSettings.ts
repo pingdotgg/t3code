@@ -223,19 +223,25 @@ function mergeProjectMcpServers(
   return merged as McpServers;
 }
 
+/** Skill names match ignoring case and Unicode form; lowercasing can leave decomposed text, so NFC comes last. */
+export function skillNameKey(name: string): string {
+  return name.toLowerCase().normalize("NFC");
+}
+
 /**
  * The environment's disabled skills with a project's per-name switches
- * applied. Names match ignoring case, as agents and the composer match them.
+ * applied. Names match as agents and the composer match them.
  */
 export function mergeProjectDisabledSkills(
   environment: DisabledSkills,
   project: DisabledSkillsProjectOverride | undefined,
 ): DisabledSkills {
   if (project === undefined) return environment;
-  const disabled = new Map(environment.map((name) => [name.toLowerCase(), name]));
+  const disabled = new Map(environment.map((name) => [skillNameKey(name), name]));
   for (const [name, off] of Object.entries(project)) {
-    if (off) disabled.set(name.toLowerCase(), disabled.get(name.toLowerCase()) ?? name);
-    else disabled.delete(name.toLowerCase());
+    const key = skillNameKey(name);
+    if (off) disabled.set(key, disabled.get(key) ?? name);
+    else disabled.delete(key);
   }
   return [...disabled.values()].sort();
 }

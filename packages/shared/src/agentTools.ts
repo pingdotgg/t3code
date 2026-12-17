@@ -1,12 +1,12 @@
 import type { ServerSettings, ThreadToolOverrides } from "@t3tools/contracts";
 
-import { mergeProjectDisabledSkills } from "./projectSettings.ts";
+import { mergeProjectDisabledSkills, skillNameKey } from "./projectSettings.ts";
 
 type EffectiveTools = Pick<ServerSettings, "disabledSkills" | "mcpServers">;
 
 export function isSkillDisabled(disabledSkills: ReadonlyArray<string>, name: string): boolean {
-  const lowered = name.toLowerCase();
-  return disabledSkills.some((entry) => entry.toLowerCase() === lowered);
+  const key = skillNameKey(name);
+  return disabledSkills.some((entry) => skillNameKey(entry) === key);
 }
 
 /** Whether T3 itself gives agents a server named `name`, on the environment or in any project. */
@@ -60,7 +60,7 @@ export function threadToolOverridesEqual(
 
 /**
  * Settings' tools with a thread's overrides applied: the thread wins. A server
- * the settings don't define is skipped; skill names match ignoring case.
+ * the settings don't define is skipped; skill names match as `skillNameKey` does.
  */
 export function applyThreadToolOverrides<Tools extends EffectiveTools>(
   effective: Tools,
