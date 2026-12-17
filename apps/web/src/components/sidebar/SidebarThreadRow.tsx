@@ -1051,15 +1051,46 @@ function createQuickDeleteHover() {
   };
 }
 
-function QuickDeleteSlot({
+function QuickDeleteButton({
   hover,
-  render,
+  threadRef,
+  title,
+  onDelete,
+  gt,
 }: {
   hover: ReturnType<typeof createQuickDeleteHover>;
-  render: () => ReactNode;
+  threadRef: ScopedThreadRef;
+  title: string;
+  onDelete: (threadRef: ScopedThreadRef) => void;
+  gt: ReturnType<typeof useGT>;
 }) {
   const visible = useSyncExternalStore(hover.subscribe, hover.getSnapshot);
-  return visible ? render() : null;
+  if (!visible) return null;
+  return (
+    <SharedTooltipTrigger
+      side="right"
+      label={gt`This permanently clears conversation history for this thread.`}
+      render={
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-label={gt`Delete ${{ title }}`}
+          onPointerDown={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+          }}
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            if (isQuickDeleteModifier(event)) onDelete(threadRef);
+          }}
+          className="-mr-1 inline-flex h-5 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-destructive hover:bg-destructive/15"
+        />
+      }
+    >
+      <Trash2Icon aria-hidden className="size-3.5" />
+    </SharedTooltipTrigger>
+  );
 }
 
 export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowProps) {
@@ -1903,33 +1934,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const shows = (id: SidebarRowItemId) => !props.layout.hidden.some((token) => token.id === id);
   const deleteButton =
     onDelete && canOperateThread && !isRenaming && !snoozeMenuOpen && !sortable?.isDragging ? (
-      <QuickDeleteSlot
+      <QuickDeleteButton
         hover={quickDelete}
-        render={() => (
-          <SharedTooltipTrigger
-            side="right"
-            label={gt`This permanently clears conversation history for this thread.`}
-            render={
-              <button
-                type="button"
-                tabIndex={-1}
-                aria-label={gt`Delete ${{ title: thread.title }}`}
-                onPointerDown={(event) => {
-                  event.preventDefault();
-                  event.stopPropagation();
-                }}
-                onClick={(event) => {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  if (isQuickDeleteModifier(event)) onDelete(threadRef);
-                }}
-                className="-mr-1 inline-flex h-5 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-destructive hover:bg-destructive/15"
-              />
-            }
-          >
-            <Trash2Icon aria-hidden className="size-3.5" />
-          </SharedTooltipTrigger>
-        )}
+        threadRef={threadRef}
+        title={thread.title}
+        onDelete={onDelete}
+        gt={gt}
       />
     ) : null;
 
