@@ -752,13 +752,12 @@ export const make = Effect.gen(function* () {
           .pipe(Effect.mapError(logNeedsCredential)),
         { denied: PIPELINES_READ_DENIED, notFound: NO_STEP_LOG },
       );
-      // Bitbucket ends a finished step's log with a blank line, which would take a line of the tail.
-      const body = Result.isSuccess(read) ? read.success.body.trimEnd() : "";
-      if (!Result.isSuccess(read) || body === "") {
+      if (!Result.isSuccess(read) || read.success.body === "") {
         notes.push(`${step.name}: ${Result.isSuccess(read) ? NO_STEP_LOG : read.failure}`);
         continue;
       }
-      const tail = tailLogLines(body, lines);
+      // Bitbucket ends a finished step's log with a blank line, which would take a line of the tail.
+      const tail = tailLogLines(read.success.body.trimEnd(), lines);
       logs.push(`Step: ${step.name}\n${tail.log}`);
       truncated ||= tail.truncated || read.success.truncated;
       if (read.success.truncated) {
