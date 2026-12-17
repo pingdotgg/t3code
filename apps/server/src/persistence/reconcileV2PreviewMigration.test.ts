@@ -136,6 +136,7 @@ describe("V2 preview upgrade", () => {
         [155, "WorkflowExpiryIndexes"],
         [156, "WorkflowRunningStepIndex"],
         [157, "FreshContextRunIndex"],
+        [158, "WorkflowRunsParentWaitIndex"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
