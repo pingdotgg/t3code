@@ -299,8 +299,8 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     return status === "broken" || status === "unsupported";
   });
 
-  // Active.json can change outside this process (for example a host-side updater). Keep the
-  // in-memory state used by setup and version advisories aligned with what resolves on disk.
+  // active.json can change outside this process (another server or a manual rollback). Keep the
+  // in-memory state behind setup and version advisories aligned with what resolves on disk.
   const syncManagedState = Effect.fn("AntigravityInstallation.syncManagedState")(function* (
     installed: AntigravityExecutable | null,
   ) {
@@ -884,11 +884,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   );
 
   const resolveManaged = Effect.fn("AntigravityInstallation.resolveManaged")(function* () {
-    if (!(yield* fs.exists(managedDirectory))) {
-      yield* syncManagedState(null);
-      return null;
-    }
-    if (!(yield* fs.exists(activePath))) {
+    if (!(yield* fs.exists(managedDirectory)) || !(yield* fs.exists(activePath))) {
       yield* syncManagedState(null);
       return null;
     }
