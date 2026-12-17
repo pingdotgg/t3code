@@ -57,4 +57,27 @@ describe("transcript JSON projection", () => {
       TranscriptJsonLimitError,
     );
   });
+
+  it("does not charge keys in unselected objects", () => {
+    const unselected = Object.fromEntries(
+      Array.from({ length: 80 }, (_, index) => [`key-${index}-${"x".repeat(80)}`, null]),
+    );
+    const text = JSON.stringify({ cwd: "/tmp/project", drop: unselected });
+    const limited = (
+      limit: number,
+      select: (path: ReadonlyArray<string | number | null>) => boolean,
+    ) => {
+      let used = 0;
+      const reader = createTranscriptJsonReader((bytes) => {
+        used += bytes;
+        if (used > limit) throw new TranscriptJsonLimitError({ message: "budget" });
+      }, select);
+      reader.write(text);
+      return reader.finish();
+    };
+    expect(limited(10_000, (path) => path.length === 0 || path[0] === "cwd")).toEqual({
+      cwd: "/tmp/project",
+    });
+    expect(() => limited(100, () => true)).toThrow(TranscriptJsonLimitError);
+  });
 });
