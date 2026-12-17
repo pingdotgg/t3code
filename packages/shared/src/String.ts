@@ -31,13 +31,16 @@ function hangulSyllableType(character: string): string {
   return HANGUL_T.test(character) ? "T" : "";
 }
 
+const isBreakControl = (c: string) =>
+  CONTROL.test(c) && !PREPEND.test(c) && !EXTENDER.test(c) && c !== ZWJ;
+
 /** Trims a cut prefix, also dropping trailing Prepend characters that would join `next` (UAX #29 GB9b). */
 export function trimCutPrefix(prefix: string, next: string): string {
   const trimmed = prefix.trimEnd();
   const after = trimmed.length < prefix.length ? prefix.slice(trimmed.length) : next;
   const cp = after.codePointAt(0);
   const c = cp === undefined ? "" : String.fromCodePoint(cp);
-  if (!c || (CONTROL.test(c) && !PREPEND.test(c) && !EXTENDER.test(c) && c !== ZWJ)) return trimmed;
+  if (!c || isBreakControl(c)) return trimmed;
   let end = trimmed.length;
   while (end > 0) {
     const ch = Array.from(trimmed.slice(Math.max(0, end - 2), end)).at(-1) ?? "";
@@ -73,8 +76,11 @@ export function truncate(text: string, maxLength = 50): string {
 
 /** Moves a cut before `characters[end]` back so it does not split a grapheme cluster (UAX #29). */
 export function graphemeCutIndex(characters: readonly string[], end: number): number {
+  if (characters[end - 1] === "\r" && characters[end] === "\n") return end - 1;
+  if (isBreakControl(characters[end] ?? "")) return end;
   // GB9: a joiner always belongs to the character before it.
   while (end > 0 && (EXTENDER.test(characters[end] ?? "") || characters[end] === ZWJ)) {
+    if (isBreakControl(characters[end - 1] ?? "")) break;
     end -= 1;
   }
   while (
@@ -119,6 +125,7 @@ export function graphemeCutIndex(characters: readonly string[], end: number): nu
     }
     end -= pairedIndicators % 2;
   }
+  while (end > 0 && end < characters.length && PREPEND.test(characters[end - 1] ?? "")) end -= 1;
   return end;
 }
 
