@@ -391,6 +391,15 @@ describe("MuseAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
+  it.effect("records the session model on provider turns", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeMuse();
+      const { thread } = yield* openMuse(fake);
+      const { providerTurn } = yield* startTurn(thread, fake);
+      assert.strictEqual(providerTurn.model, MODEL);
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
   it.effect("settles partial messages and pending approvals before a provider failure", () =>
     Effect.gen(function* () {
       const fake = yield* makeMuse();
