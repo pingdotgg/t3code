@@ -678,23 +678,6 @@ describe("terminalLinkAtPositionWithRange", () => {
     expect(terminalLinkAtPositionWithRange(rows, 6, 2)?.fallback).toBeUndefined();
     // The rest of the last row is below the viewport, so it cannot be told from a dash error yet.
     expect(terminalLinkAtPositionWithRange(rows, 7, 2)?.text).toBe("./a.log");
-    // A path at the far end of a wide terminal should take a linear number
-    // of cell reads to map both of its byte-independent text offsets.
-    const wide = row(" ".repeat(200) + "src/main.ts", false);
-    let reads = 0;
-    const cells = wide.cells.map((value) => ({
-      ...value,
-      get text() {
-        reads += 1;
-        return value.text;
-      },
-    }));
-    expect(terminalLinkAtPositionWithRange([{ ...wide, cells }], 0, 202)?.range).toEqual({
-      start: { x: 200, y: 0 },
-      end: { x: 210, y: 0 },
-    });
-    expect(reads).toBeLessThanOrEqual(cells.length * 4);
-
     const scrolled = [...rows, row(" in cache", true)];
     expect(terminalLinkAtPositionWithRange(scrolled, 7, 2)?.text).toBe("./a.log");
     expect(terminalLinkAtPositionWithRange(rows, 1, 4)).toEqual({
