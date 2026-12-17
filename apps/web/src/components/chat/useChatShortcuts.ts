@@ -329,7 +329,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     else if (
       command &&
       (isInsideComposerFloatingLayer(event.target) ||
-        (event.target instanceof Node && composerElement?.contains(event.target)))
+        (isElementOfAnyWindow(event.target) && composerElement?.contains(event.target)))
     ) {
       run = composerShortcutCommands(input.composerRef, input.branchToolbarRef)[command];
     }

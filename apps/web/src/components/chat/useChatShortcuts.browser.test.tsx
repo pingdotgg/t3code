@@ -693,3 +693,32 @@ it("stops the run on bare Escape from an empty ProseMirror composer", async () =
   await userEvent.keyboard("{Escape}");
   expect(stops).toEqual(["main"]);
 });
+
+it("opens the model picker from a side-chat composer in a pop-out", async () => {
+  const toggles: string[] = [];
+  function PopOut() {
+    const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
+    const view = frame?.contentWindow;
+    return (
+      <>
+        <iframe title="Side chat pop-out" sandbox="allow-same-origin" ref={setFrame} />
+        {view &&
+          createPortal(
+            <OwnerWindowContext value={view}>
+              <SideChat toggles={toggles} stops={[]} />
+            </OwnerWindowContext>,
+            view.document.body,
+          )}
+      </>
+    );
+  }
+  await using screen = await render(<PopOut />, options);
+  const frame = screen.getByTitle("Side chat pop-out").element() as HTMLIFrameElement;
+  const doc = frame.contentDocument!;
+  doc.querySelector<HTMLElement>("[aria-label='Side chat composer']")!.focus();
+  await userEvent.keyboard("{Control>}{Shift>}M{/Shift}{/Control}");
+  expect(toggles).toEqual(["model"]);
+  doc.querySelector<HTMLElement>("[aria-label='Side chat timeline']")!.focus();
+  await userEvent.keyboard("{Control>}{Shift>}M{/Shift}{/Control}");
+  expect(toggles).toEqual(["model"]);
+});
