@@ -343,9 +343,10 @@ function buildContentSearchQuery(input: Omit<ProjectSearchContentsInput, "cwd">)
     : { searchQuery: input.query.toLowerCase(), regexMode: false };
 }
 
-// fff's plain search only folds ASCII, so accented letters need an explicit pattern.
-// fff strips the backslash from a leading `\*`, leaving a bare regex quantifier. Elsewhere
-// a wildcard can be literal text (`Öffnen?`), so check for filter words before skipping the pattern.
+// fff's plain search only folds ASCII, so accented letters need an explicit pattern. Words starting
+// with `!` or `*` stay plain (fff strips the `\` from a leading `\*`, leaving a bare quantifier); a
+// wildcard elsewhere is text (`ÜBER?`) unless it is in a filter word. A query that lowercasing cannot
+// break also leaves `src/` and `type:` words to fff.
 function foldsCase(query: string): boolean {
   if (/(?:^|[\s\u0085])[!*]/.test(query)) return false;
   if (/[*?{]/.test(query) && query.split(/[\s\u0085]+/).some(isGrepFilterWord)) return false;
