@@ -1,5 +1,6 @@
 import {
   CommandId,
+  isListedThreadLineage,
   type OrchestrationProjectShell,
   PROJECT_TRACKED_FOLDERS_MAX,
   ProjectId,
@@ -75,6 +76,8 @@ export interface ProjectDeleteInput {
   readonly commandId: CommandId;
   readonly projectId: ProjectId;
   readonly force?: boolean;
+  readonly expectedThreadIds?: ReadonlyArray<ThreadId>;
+  readonly snapshotSequence?: number;
 }
 
 export class ProjectNotFoundError extends Schema.TaggedError<ProjectNotFoundError>()(
@@ -157,6 +160,15 @@ export class ProjectService extends Context.Service<
       ProjectServiceError
     >;
     readonly update: (input: ProjectUpdateInput) => Effect.Effect<Project, ProjectServiceError>;
+    /**
+     * Settles a freshly cloned project on its folder: `subdirectory` when the checkout has it,
+     * the checkout itself otherwise.
+     */
+    readonly finishClone: (input: {
+      readonly projectId: ProjectId;
+      readonly workspaceRoot: string;
+      readonly subdirectory: string | null;
+    }) => Effect.Effect<Project, ProjectServiceError>;
     readonly delete: (input: ProjectDeleteInput) => Effect.Effect<Project, ProjectServiceError>;
     readonly getById: (
       projectId: ProjectId,
@@ -243,7 +255,7 @@ export const make = Effect.gen(function* () {
   // with the disk when a project is read, at most this often. Server work reads the disk itself.
   const folderSyncDue = new Map<ProjectId, number>();
   const scanningRoots = new Set<string>();
-  // Listing forks one sync per project: unbounded, a large catalog starves every other request.
+  // A snapshot forks one sync per project. Run them one at a time to bound filesystem work.
   const folderScans = yield* Semaphore.make(1);
   const syncFolders = Effect.fn("ProjectService.syncFolders")(function* (
     row: ProjectStore.ProjectRow,
@@ -306,7 +318,8 @@ export const make = Effect.gen(function* () {
     readonly createIfMissing?: boolean;
   }) =>
     workspacePaths
-      .normalizeWorkspaceRoot(input.workspaceRoot, {
+      // Project roots are stored trimmed (TrimmedNonEmptyString), so lookups and creates must match.
+      .normalizeWorkspaceRoot(input.workspaceRoot.trim(), {
         createIfMissing: input.createIfMissing ?? false,
       })
       .pipe(
@@ -774,6 +787,32 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  const finishClone: ProjectService["Service"]["finishClone"] = Effect.fn(
+    "ProjectService.finishClone",
+  )(function* (input) {
+    const nested =
+      input.subdirectory === null ? null : path.join(input.workspaceRoot, input.subdirectory);
+    const inside =
+      nested !== null &&
+      isWithinRoot(path, nested, input.workspaceRoot) &&
+      (yield* fileSystem.stat(nested).pipe(
+        Effect.map((stat) => stat.type === "Directory"),
+        Effect.orElseSucceed(() => false),
+      ));
+    const workspaceRoot = inside ? nested : input.workspaceRoot;
+    yield* projectEnrichment.refreshRepositoryIdentity(workspaceRoot);
+    const project = yield* update({
+      commandId: CommandId.make(`project-clone-done:${input.projectId}`),
+      projectId: input.projectId,
+      workspaceRoot,
+    });
+    // The folder was empty when the project was created, so the cached
+    // enrichment says "no repository" and clients cannot group it yet.
+    yield* projectEnrichment.invalidate([workspaceRoot]);
+    yield* projectEnrichment.request(workspaceRoot);
+    return project;
+  });
+
   const bootstrap: ProjectService["Service"]["bootstrap"] = Effect.fn("ProjectService.bootstrap")(
     function* (input) {
       const existing = yield* getByWorkspaceRoot(input.workspaceRoot);
@@ -789,7 +828,15 @@ export const make = Effect.gen(function* () {
     yield* legacyImporter.ensureTranscript(threadId);
     const projection = yield* threadProjections.getThreadRecords(
       threadId,
-      ["runs", "attempts", "nodes", "runtimeRequests", "subagents", "providerSessions"],
+      [
+        "runs",
+        "attempts",
+        "nodes",
+        "providerTurns",
+        "runtimeRequests",
+        "subagents",
+        "providerSessions",
+      ],
       // The plan cancels only active runs' work, so finished runs' history stays unread.
       { recentCommandRuns: { keepRunIds: [] }, runtimeRequestStatuses: ["pending"] },
     );
@@ -847,6 +894,28 @@ export const make = Effect.gen(function* () {
     );
     if (projectThreads.length > 0 && input.force !== true) {
       return yield* new ProjectNotEmptyError({ projectId });
+    }
+    // A thread the client did not list was either counted unloaded at its snapshot or changed since.
+    // Subagent and side-chat threads are left out: clients neither hold nor count them.
+    if (input.expectedThreadIds !== undefined && input.snapshotSequence !== undefined) {
+      const expected = new Set(input.expectedThreadIds);
+      for (const thread of snapshot.threads) {
+        if (expected.has(thread.id) || !isListedThreadLineage(thread.lineage)) continue;
+        const sequence = yield* eventSink
+          .latestSequence({ threadId: thread.id })
+          .pipe(
+            Effect.mapError(
+              (cause) => new ProjectOperationError({ operation: "list-threads", projectId, cause }),
+            ),
+          );
+        if (sequence > input.snapshotSequence) {
+          return yield* new ProjectInvalidError({
+            projectId,
+            detail:
+              "The project has new threads since removal was confirmed. Review them and try again.",
+          });
+        }
+      }
     }
     // Delete children durably before the project so a failed cascade can be retried.
     yield* Effect.forEach(
@@ -960,7 +1029,10 @@ export const make = Effect.gen(function* () {
       const projects = yield* Effect.forEach(
         rows.slice(cursor, cursor + limit),
         (row) =>
-          hydrate(row).pipe(
+          // A catalog lookup needs repository identities. Refreshing every project's folders
+          // here competes with turn startup for the same filesystem workers.
+          projectEnrichment.getAvailable(row.workspaceRoot).pipe(
+            Effect.map((enrichment) => toProject(row, enrichment)),
             Effect.filterOrElse(
               (project) => project.repositoryIdentity !== null,
               (project) =>
@@ -979,6 +1051,7 @@ export const make = Effect.gen(function* () {
     create,
     bootstrap,
     update,
+    finishClone,
     delete: deleteProject,
     getById,
     getByWorkspaceRoot,

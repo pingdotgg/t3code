@@ -152,7 +152,7 @@ function EnvironmentChoices(props: {
           disabled={props.disabled === true || environment.status !== null}
           accessory={
             environment.environmentId === props.selected ? (
-              <Icon name="checkmark" size={17} color={theme.primary} />
+              <Icon name="checkmark" size={17} color={theme.icon} />
             ) : undefined
           }
           onPress={() => props.onSelect(environment.environmentId)}
@@ -198,7 +198,7 @@ export function AddProjectScreen() {
         ];
 
   return (
-    <SettingsPage>
+    <SettingsPage lazy>
       {selected === null ? <EmptyEnvironmentState key="empty" /> : null}
       {environments.length > 1 || (selected !== null && !connected) ? (
         <EnvironmentChoices
@@ -335,7 +335,7 @@ export function AddProjectRepositoryScreen() {
   };
 
   return (
-    <SettingsPage>
+    <SettingsPage lazy>
       {error === null ? null : (
         <Note key="error" tone="danger">
           {error}
@@ -620,7 +620,7 @@ function LocalFolderScreen(props: {
   };
 
   return (
-    <SettingsPage>
+    <SettingsPage lazy>
       {error === null ? null : (
         <Note key="error" tone="danger">
           {error}
@@ -797,6 +797,7 @@ export function AddProjectDestinationScreen() {
           createdAt: new Date().toISOString(),
           remoteUrl,
           destinationPath: resolved.path,
+          ...(params.subdirectory ? { subdirectory: params.subdirectory } : {}),
         },
       },
       { reportFailure: false },
@@ -834,7 +835,7 @@ export function AddProjectDestinationScreen() {
   };
 
   return (
-    <SettingsPage>
+    <SettingsPage lazy>
       {error === null ? null : (
         <Note key="error" tone="danger">
           {error}
@@ -999,7 +1000,7 @@ export function AddProjectNewScreen() {
   ) : null;
 
   return (
-    <SettingsPage>
+    <SettingsPage lazy>
       {error === null ? null : (
         <Note key="error" tone="danger">
           {error}
@@ -1058,7 +1059,7 @@ export function AddProjectNewScreen() {
                       disabled={submitting}
                       accessory={
                         target.definition.kind === publishTarget.definition.kind ? (
-                          <Icon name="checkmark" size={17} color={theme.primary} />
+                          <Icon name="checkmark" size={17} color={theme.icon} />
                         ) : undefined
                       }
                       onPress={() => setPublishKind(target.definition.kind)}

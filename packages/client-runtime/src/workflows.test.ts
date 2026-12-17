@@ -288,6 +288,11 @@ describe("workflowSaidStart", () => {
     expect(workflowSaidStart(`${first}\r\n\r\n${rest}`, 30)).toBe(first);
     expect(workflowSaidStart(`${first}\r\r${rest}`, 30)).toBe(first);
   });
+
+  it("keeps a skin tone just past the limit with its emoji", () => {
+    const said = `${"字".repeat(8)}👍🏽${"字".repeat(40)}`;
+    expect(workflowSaidStart(said, 10)).toBe(`${"字".repeat(8)}…`);
+  });
 });
 
 describe("buildWorkflowTimeline", () => {
@@ -471,5 +476,8 @@ describe("workflowOneLine", () => {
     expect(workflowOneLine('I set the flag to "on." Tests pass.')).toBe('I set the flag to "on."');
     expect(workflowOneLine("He asked “Why?” She smiled.")).toBe("He asked “Why?”");
     expect(workflowOneLine("Renamed it to ‘draft.’ Tests pass.")).toBe("Renamed it to ‘draft.’");
+    expect(workflowOneLine('Split on "." and "?" only. Tests pass.')).toBe(
+      'Split on "." and "?" only.',
+    );
   });
 });

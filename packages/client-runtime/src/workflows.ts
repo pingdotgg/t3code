@@ -1,4 +1,4 @@
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg, part, plural } from "gt-i18n";
 import type { M } from "gt-i18n";
 import {
   type IssueRef,
@@ -280,7 +280,7 @@ export function defaultWorkflowRunId(groups: WorkflowRunGroups): string | null {
 }
 
 /** What starts a workflow, in words. */
-export function workflowTriggerLine(section: WorkflowSection, resolve: M = mFallback): string {
+export function workflowTriggerLine(section: WorkflowSection, resolve: M = mSource): string {
   if (section.triggers === null) return resolve(msg("No longer registered on this server"));
   if (section.invokedOnly) return resolve(msg("Runs as part of other workflows"));
   return section.triggers.length === 0
@@ -451,7 +451,7 @@ export type WorkflowRunTone = "input" | "failed" | "working" | "quiet" | "done";
 /** A run's state as the one word the thread list would use for it. */
 export function workflowRunState(
   node: WorkflowRunNode,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): {
   readonly word: string;
   readonly tone: WorkflowRunTone;
@@ -510,7 +510,7 @@ export function workflowRunState(
 const firstLine = (text: string) => text.trim().split("\n", 1)[0]!.trim();
 
 /** What a run is at right now, as the line under its title. */
-export function workflowRunNow(node: WorkflowRunNode, resolve: M = mFallback): string {
+export function workflowRunNow(node: WorkflowRunNode, resolve: M = mSource): string {
   const { run } = node;
   const detail = run.detail?.trim() ?? "";
   const asked = node.questions[0];
@@ -547,7 +547,15 @@ export function workflowRunNow(node: WorkflowRunNode, resolve: M = mFallback): s
         const open = below.filter((child) => child.run.endedAt === null);
         return open.length === 1
           ? resolve(msg`Runs ${{ run: open[0]!.run.title }}`)
-          : resolve(msg`${{ count: open.length }} runs under way`);
+          : resolve(
+              msg`${plural(
+                { count: open.length },
+                {
+                  one: part`${{ count: open.length }} run under way`,
+                  other: part`${{ count: open.length }} runs under way`,
+                },
+              )}`,
+            );
       }
       return detail === ""
         ? resolve(msg({ context: "what a workflow run is doing now" })`Waiting`)
@@ -952,7 +960,7 @@ export function workflowSaidStart(said: string, limit: number): string | null {
     if (space > 0) {
       kept = `${kept.slice(0, space)}…`;
     } else {
-      const characters = Array.from(kept);
+      const characters = Array.from(kept.slice(0, Math.max(0, Math.ceil(limit)) + 2));
       let end = 0;
       for (let units = 0; units + characters[end]!.length <= limit; end++) {
         units += characters[end]!.length;
@@ -1018,7 +1026,7 @@ const tenthFormats = new Map<string | undefined, Intl.NumberFormat>();
  */
 export function workflowStepTime(
   ms: number,
-  resolve: M = mFallback,
+  resolve: M = mSource,
   locale: string | undefined,
 ): string {
   if (ms < 9_950 && ms % 1000 !== 0) {
@@ -1150,7 +1158,7 @@ export function workflowOneLine(text: string): string {
     );
   // CJK sentences end in full-width marks with no space after them, before any closing quote.
   // Code is still a placeholder here, so its punctuation never ends the sentence.
-  const end = /[.!?]["'”’]?(?=\s|$)|[。！？]["'”’）」』]?/.exec(plain);
+  const end = /(?<!(?:^|\s)["'“‘])[.!?]["'”’]?(?=\s|$)|[。！？]["'”’）」』]?/.exec(plain);
   const sentence = end === null ? plain : plain.slice(0, end.index + end[0].length);
   return sentence.replace(/\0(\d+)\0/g, (match, index: string) => code[Number(index)] ?? match);
 }
