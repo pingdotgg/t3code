@@ -197,6 +197,98 @@ it.effect("status is failed when the last build log line exits non-zero", () =>
   ),
 );
 
+it.effect("status reads only the last 4 KB of the build log", () =>
+  withGraphRoot(idleRun, ({ write, graphify }) =>
+    Effect.gen(function* () {
+      yield* write("graph.json", "{}");
+      yield* write(
+        ".autoupdate.log",
+        `=== 2026-12-17 01:00 exit 1\n${"noise line\n".repeat(2000)}`,
+      );
+      assert.strictEqual((yield* graphify.status({ projectId })).state, "fresh");
+      yield* write(
+        ".autoupdate.log",
+        `${"noise line\n".repeat(2000)}=== 2026-12-17 02:00 exit 2\n`,
+      );
+      assert.strictEqual((yield* graphify.status({ projectId })).state, "failed");
+    }),
+  ),
+);
+
+const BASE_SECONDS = 1_800_000_000;
+const atSeconds = (offset: number) => BASE_SECONDS + offset;
+
+it.effect("status ignores an autoupdate lock older than 3 hours", () =>
+  withGraphRoot(idleRun, ({ out, write, graphify }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      yield* write("graph.json", "{}");
+      yield* write(".autoupdate.lock", "");
+      yield* fs.utimes(path.join(out, ".autoupdate.lock"), BASE_SECONDS, BASE_SECONDS);
+      yield* TestClock.setTime((BASE_SECONDS + 2 * 60 * 60) * 1000);
+      assert.strictEqual((yield* graphify.status({ projectId })).state, "rebuilding");
+      yield* TestClock.setTime((BASE_SECONDS + 4 * 60 * 60) * 1000);
+      assert.strictEqual((yield* graphify.status({ projectId })).state, "fresh");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  ),
+);
+
+const failedOutput = {
+  ...runOutput(""),
+  code: 1 as ProcessRunner.ProcessRunOutput["code"],
+};
+
+it.effect("a failed rebuild keeps status failed until a newer graph or good build log", () =>
+  Effect.gen(function* () {
+    const ran = yield* Deferred.make<void>();
+    yield* withGraphRoot(
+      () => Deferred.succeed(ran, undefined).pipe(Effect.as(failedOutput)),
+      ({ out, write, graphify }) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const graph = path.join(out, "graph.json");
+          yield* write("graph.json", "{}");
+          yield* fs.utimes(graph, atSeconds(0), atSeconds(0));
+          yield* TestClock.setTime(atSeconds(100) * 1000);
+          yield* graphify.rebuild({ projectId });
+          yield* Deferred.await(ran);
+          yield* Effect.yieldNow;
+          assert.strictEqual((yield* graphify.status({ projectId })).state, "failed");
+
+          const log = path.join(out, ".autoupdate.log");
+          yield* write(".autoupdate.log", "=== 2026-12-17 02:00 exit 0\n");
+          yield* fs.utimes(log, atSeconds(200), atSeconds(200));
+          assert.strictEqual((yield* graphify.status({ projectId })).state, "fresh");
+
+          yield* fs.remove(log);
+          assert.strictEqual((yield* graphify.status({ projectId })).state, "failed");
+
+          yield* fs.utimes(graph, atSeconds(300), atSeconds(300));
+          assert.strictEqual((yield* graphify.status({ projectId })).state, "fresh");
+        }).pipe(Effect.provide(NodeServices.layer)),
+    );
+  }),
+);
+
+it.effect("two rebuild calls start one graphify run", () =>
+  withGraphRoot(
+    () => {
+      runs.count += 1;
+      return Effect.never;
+    },
+    ({ graphify }) =>
+      Effect.gen(function* () {
+        yield* Effect.all([graphify.rebuild({ projectId }), graphify.rebuild({ projectId })], {
+          concurrency: "unbounded",
+        });
+        yield* Effect.yieldNow;
+        assert.strictEqual(runs.count, 1);
+      }),
+  ),
+);
+
 it.effect("status is rebuilding while the autoupdate lock exists", () =>
   withGraphRoot(idleRun, ({ write, graphify }) =>
     Effect.gen(function* () {
@@ -305,6 +397,22 @@ it.effect("turnContext skips graphify for 10 minutes after a timeout", () =>
         },
       }),
     ),
+  ),
+);
+
+it.effect("status is slow after a turn query times out", () =>
+  withGraphRoot(idleRun, ({ write, graphify }) =>
+    Effect.gen(function* () {
+      yield* write("graph.json", "{}");
+      const fiber = yield* Effect.forkChild(
+        graphify.turnContext({ projectId, threadId, query: "q" }),
+      );
+      yield* TestClock.adjust("5 seconds");
+      assert.strictEqual(yield* Fiber.join(fiber), null);
+      assert.strictEqual((yield* graphify.status({ projectId })).state, "slow");
+      yield* TestClock.adjust("10 minutes");
+      assert.strictEqual((yield* graphify.status({ projectId })).state, "fresh");
+    }),
   ),
 );
 
