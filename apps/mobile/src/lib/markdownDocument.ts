@@ -162,6 +162,37 @@ function anchorMarkdown(tags: readonly string[]): AnchorState {
   return { pending: replacements, open: 0 };
 }
 
+const RUBY_TAG = /^<\/?(?:ruby|rt|rp)[\s/>]/i;
+
+/**
+ * Brackets each `<rt>` reading of a `<ruby>` that has no `<rp>` fallback, so the reading stays
+ * apart from its base text. An `<rp>` already supplies its own brackets as kept text.
+ */
+function rubyMarkdown(tags: readonly string[]): string[] {
+  const replacements = tags.map(() => "");
+  let ruby: { readings: number[]; fallback: boolean; reading?: number } | undefined;
+  tags.forEach((tag, index) => {
+    const name = /^<\/?([a-z]+)/i.exec(tag)![1]!.toLowerCase();
+    const closing = tag[1] === "/";
+    if (name === "ruby" && !closing) ruby = { readings: [], fallback: false };
+    if (!ruby) return;
+    if (name === "rp") ruby.fallback = true;
+    if (name === "rt" && !closing) ruby.reading = index;
+    // `</ruby>` also ends a reading whose `</rt>` was omitted.
+    if (closing && name !== "rp" && ruby.reading !== undefined) {
+      ruby.readings.push(ruby.reading, index);
+      ruby.reading = undefined;
+    }
+    if (name !== "ruby" || !closing) return;
+    if (!ruby.fallback)
+      ruby.readings.forEach((tagIndex, position) => {
+        replacements[tagIndex] = position % 2 ? ") " : " (";
+      });
+    ruby = undefined;
+  });
+  return replacements;
+}
+
 const REST_OF_LINE_BLANK = /[^\S\r\n]*(?:\r|\n|$)/y;
 const BACKTICK_FENCE_INFO = /[^`\r\n]*(?:\r|\n|$)/y;
 
@@ -244,18 +275,24 @@ export function markdownHtmlTags(content: string): RegExpExecArray[] {
  */
 export function markdownHtmlContent(
   content: string,
-  options: { readonly anchors?: AnchorState; readonly inTableCell?: boolean } = {},
+  options: {
+    readonly anchors?: AnchorState;
+    readonly ruby?: string[];
+    readonly inTableCell?: boolean;
+  } = {},
 ): string {
   const tags = markdownHtmlTags(content);
   const anchors =
     options.anchors ??
     anchorMarkdown(tags.map((tag) => tag[0]).filter((tag) => ANCHOR_TAG.test(tag)));
+  const ruby =
+    options.ruby ?? rubyMarkdown(tags.map((tag) => tag[0]).filter((tag) => RUBY_TAG.test(tag)));
   let result = "";
   let end = 0;
   for (const match of tags) {
     const text = content.slice(end, match.index);
     result += anchors.open > 0 ? labelOutput(escapeLinkLabel(text), anchors) : text;
-    const replacement = htmlTagMarkdown(match[0], anchors, options);
+    const replacement = htmlTagMarkdown(match[0], anchors, ruby, options);
     if (replacement === "[" && bangBefore(result, result.length))
       result = `${result.slice(0, -1)}\\!`;
     result +=
@@ -275,9 +312,11 @@ export function markdownHtmlContent(
 function htmlTagMarkdown(
   tag: string,
   anchors: AnchorState,
+  ruby: string[],
   options: { readonly inTableCell?: boolean },
 ): string {
   if (tag.startsWith("<!--")) return "";
+  if (RUBY_TAG.test(tag)) return ruby.shift() ?? "";
   if (ANCHOR_TAG.test(tag)) {
     const replacement = anchors.pending.shift() ?? "";
     if (replacement === "[") anchors.open += 1;
@@ -311,19 +350,23 @@ export function markdownWithHtml(markdown: string): string {
     if (!("children" in node)) return;
     inTableCell ||= node.type === "tableCell";
     const children: readonly MarkdownNode[] = node.children;
-    // Inline HTML arrives one tag per node, so anchors pair across phrasing siblings.
-    const anchors =
-      node.type === "root" || node.type === "blockquote" || node.type === "listItem"
-        ? undefined
-        : anchorMarkdown(
-            children.flatMap((child) =>
-              child.type === "html"
-                ? markdownHtmlTags(child.value)
-                    .map((tag) => tag[0])
-                    .filter((tag) => ANCHOR_TAG.test(tag))
-                : [],
-            ),
-          );
+    // Inline HTML arrives one tag per node, so anchors and ruby parts pair across phrasing siblings.
+    const phrasing = !(
+      node.type === "root" ||
+      node.type === "blockquote" ||
+      node.type === "listItem"
+    );
+    const siblingTags = phrasing
+      ? children.flatMap((child) =>
+          child.type === "html" ? markdownHtmlTags(child.value).map((tag) => tag[0]) : [],
+        )
+      : [];
+    const anchors = phrasing
+      ? anchorMarkdown(siblingTags.filter((tag) => ANCHOR_TAG.test(tag)))
+      : undefined;
+    const ruby = phrasing
+      ? rubyMarkdown(siblingTags.filter((tag) => RUBY_TAG.test(tag)))
+      : undefined;
     for (const child of children) {
       const start = child.position?.start.offset;
       const end = child.position?.end.offset;
@@ -341,7 +384,7 @@ export function markdownWithHtml(markdown: string): string {
         visit(child, inTableCell, linkLabel);
         continue;
       }
-      const content = markdownHtmlContent(child.value, { anchors, inTableCell });
+      const content = markdownHtmlContent(child.value, { anchors, ruby, inTableCell });
       if (start === undefined || end === undefined) continue;
       // Text before an outermost link is never edited, so this edit cannot overlap another.
       if (content.startsWith("[") && !linkLabel && bangBefore(source, start))
