@@ -41,7 +41,7 @@ import {
   removeWebhookFilterDraft,
   WEBHOOK_FILTER_OPS,
   type WebhookFilterDraft,
-  withoutWebhookBaselines,
+  withLiveWebhookBaselines,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
 import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
 import {
@@ -826,12 +826,15 @@ function TaskForm({
       return;
     // Preserve signatures edited on other clients by sending the task's current value.
     const liveTask = tasks.data?.tasks.find((task) => task.id === draft.task?.id);
+    const scheduleDraft = withLiveWebhookBaselines(
+      draft.schedule,
+      draft.task?.schedule,
+      liveTask?.schedule,
+    );
     const schedule = scheduleFromDraft(
       draft.schedule.mode === "webhook" && liveTask?.schedule.type === "webhook"
-        ? { ...draft.schedule, signature: liveTask.schedule.signature }
-        : liveTask
-          ? withoutWebhookBaselines(draft.schedule)
-          : draft.schedule,
+        ? { ...scheduleDraft, signature: liveTask.schedule.signature }
+        : scheduleDraft,
     );
     if (
       draft.schedule.mode === "webhook" &&

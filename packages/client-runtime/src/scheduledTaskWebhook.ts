@@ -176,17 +176,23 @@ export function webhookFilterDraftsChanged(
 }
 
 /**
- * A task the server no longer holds as a webhook has no filters or dedupe to keep, so saving a
- * webhook draft over it must send what the form shows rather than leave unedited fields out.
+ * Puts the server's current webhook settings under a draft that opened on another schedule type,
+ * or whose task the server no longer holds as a webhook. The server cannot keep omitted fields
+ * across such a change, so the save must send whatever differs from what the server holds now.
  */
-export function withoutWebhookBaselines<
+export function withLiveWebhookBaselines<
   T extends WebhookDedupeDraft & { readonly savedFilters: ReadonlyArray<WebhookFilterDraft> },
->(draft: T): T {
+>(draft: T, opened: ScheduledTaskSchedule | undefined, live: ScheduledTaskSchedule | undefined): T {
+  if (live === undefined || (opened?.type === "webhook" && live.type === "webhook")) return draft;
+  const webhook = live.type === "webhook" ? live : undefined;
+  const { savedReplayKey, savedCoalesceKey, savedCoalesceWindowSeconds } = webhookDedupeDraft(
+    webhook?.dedupe,
+  );
   return {
     ...draft,
-    savedReplayKey: "",
-    savedCoalesceKey: "",
-    savedCoalesceWindowSeconds: "",
-    savedFilters: [],
+    savedReplayKey,
+    savedCoalesceKey,
+    savedCoalesceWindowSeconds,
+    savedFilters: webhookFilterDrafts(webhook?.filters),
   };
 }

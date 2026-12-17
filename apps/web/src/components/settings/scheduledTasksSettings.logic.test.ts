@@ -6,7 +6,7 @@ import {
   ThreadId,
   type ScheduledTask,
 } from "@t3tools/contracts";
-import { withoutWebhookBaselines } from "@t3tools/client-runtime/scheduled-task-webhook";
+import { withLiveWebhookBaselines } from "@t3tools/client-runtime/scheduled-task-webhook";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type {
@@ -258,13 +258,31 @@ describe("webhook scheduled tasks", () => {
     ).toBeNull();
   });
 
-  it("sends untouched filters and dedupe when the server task is no longer a webhook", () => {
+  it("compares filters and dedupe with the live webhook after a concurrent type change", () => {
     const filters = [{ path: "body.action", op: "equals", value: "opened" }] as const;
     const dedupe = { replayKey: "{{headers.delivery-id}}" };
-    const draft = taskToDraft({
-      ...webhookTask,
-      schedule: { type: "webhook", signature, filters, dedupe },
-    });
-    expect(scheduleFromDraft(withoutWebhookBaselines(draft))).toMatchObject({ filters, dedupe });
+    const populated = { type: "webhook", signature: null, filters, dedupe } as const;
+    const interval = { type: "interval", everyMs: 60_000 } as const;
+
+    // Opened on a webhook that another device turned into an interval: the shown values are sent.
+    const openedWebhook = taskToDraft({ ...webhookTask, schedule: populated });
+    expect(
+      scheduleFromDraft(withLiveWebhookBaselines(openedWebhook, populated, interval)),
+    ).toMatchObject({ filters, dedupe });
+
+    // Opened on an interval and left blank while another device saved a webhook: blanks clear it.
+    const openedInterval = {
+      ...taskToDraft({ ...webhookTask, schedule: interval }),
+      scheduleMode: "webhook" as const,
+      signatureEnabled: false,
+    };
+    expect(
+      scheduleFromDraft(withLiveWebhookBaselines(openedInterval, interval, populated)),
+    ).toMatchObject({ filters: [], dedupe: {} });
+
+    // Both webhooks: untouched fields stay out so the other device's edit survives.
+    expect(
+      scheduleFromDraft(withLiveWebhookBaselines(openedWebhook, populated, populated)),
+    ).not.toHaveProperty("filters");
   });
 });

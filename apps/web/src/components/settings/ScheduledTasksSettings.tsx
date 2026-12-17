@@ -43,7 +43,7 @@ import {
   removeWebhookFilterDraft,
   WEBHOOK_FILTER_OPS,
   type WebhookFilterDraft,
-  withoutWebhookBaselines,
+  withLiveWebhookBaselines,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
 import {
   nextLocalHour,
@@ -1807,7 +1807,7 @@ function ScheduledTaskEditorForm({
       return;
     }
     const schedule = scheduleFromDraft(
-      liveTask && liveTask.schedule.type !== "webhook" ? withoutWebhookBaselines(draft) : draft,
+      withLiveWebhookBaselines(draft, task?.schedule, liveTask?.schedule),
       messages,
     );
     if (schedule === null) {
