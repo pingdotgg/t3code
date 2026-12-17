@@ -10121,12 +10121,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             if (!existing.streamed && !addsPresentation) {
               return existing;
             }
-            const nextStreamed = input.streamed === true && existing.streamed === true;
             const updated: ActiveClaudeToolCall = {
               ...existing,
               input: input.toolInput,
               ...(nextPresentation === undefined ? {} : { presentation: nextPresentation }),
-              ...(nextStreamed ? { streamed: true } : { streamed: false }),
+              streamed: input.streamed === true && existing.streamed === true,
             };
             toolCallsFor(input.context, updated).set(input.nativeItemId, updated);
             const updatedAt = yield* DateTime.now;

@@ -311,7 +311,7 @@ interface ActivePiTurn {
   readonly streamItems: Map<string, PiStreamItemState>;
   readonly toolArgs: Map<string, unknown>;
   readonly toolStartedAt: Map<string, DateTime.Utc>;
-  readonly streamedToolCalls: Map<string, { readonly toolName: string; target: string }>;
+  readonly streamedToolCalls: Map<string, string>;
   readonly streamToolBlocks: Map<
     number,
     { readonly toolCallId: string; readonly toolName: string; partialJson: string }
@@ -2251,12 +2251,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         const interrupted = turn.interrupted || turn.nativeAborted;
         const completedAt = yield* DateTime.now;
         yield* completeOpenStreamItems(turn);
-        for (const [toolCallId, streamed] of turn.streamedToolCalls) {
-          yield* emitToolItem(
-            turn,
-            { toolCallId, toolName: streamed.toolName, isError: true },
-            "end",
-          );
+        for (const [toolCallId, toolName] of turn.streamedToolCalls) {
+          yield* emitToolItem(turn, { toolCallId, toolName, isError: true }, "end");
         }
         turn.streamedToolCalls.clear();
         turn.streamToolBlocks.clear();
@@ -2623,7 +2619,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               const toolName = recordString(delta, "toolName");
               if (!toolCallId || !toolName || toolName === "subagent") return;
               turn.streamToolBlocks.set(contentIndex, { toolCallId, toolName, partialJson: "" });
-              turn.streamedToolCalls.set(toolCallId, { toolName, target: "" });
+              turn.streamedToolCalls.set(toolCallId, toolName);
               yield* emitToolItem(turn, { toolCallId, toolName, args: {} }, "stream");
               return;
             }
@@ -2634,8 +2630,6 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               const fields = extractPiStreamedToolField(block.partialJson);
               if (fields !== null) {
                 turn.streamToolBlocks.delete(contentIndex);
-                const target = Object.values(fields)[0] ?? "";
-                turn.streamedToolCalls.set(block.toolCallId, { toolName: block.toolName, target });
                 yield* emitToolItem(
                   turn,
                   { toolCallId: block.toolCallId, toolName: block.toolName, args: fields },
@@ -2653,7 +2647,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               const toolName = recordString(toolCall, "name");
               if (!toolCallId || !toolName || toolName === "subagent") return;
               const args = recordField(toolCall, "arguments") ?? {};
-              turn.streamedToolCalls.set(toolCallId, { toolName, target: "done" });
+              turn.streamedToolCalls.set(toolCallId, toolName);
               yield* emitToolItem(turn, { toolCallId, toolName, args }, "stream");
               return;
             }
