@@ -125,6 +125,7 @@ class GoogleVoiceTranscriberTest {
   }
 
   @Test
+  @Config(sdk = [31, 36]) // ICU on newer Android versions infers Hans for cmn.
   fun prefersExactRegionsAndFallsBackWithinTheSameLanguageAndScript() = runBlocking {
     val basic = SpeechRecognizerOptions.Mode.MODE_BASIC
     val models = setOf(
@@ -152,7 +153,13 @@ class GoogleVoiceTranscriberTest {
       assertEquals(requested, Locale.forLanguageTag(expected) to basic, model)
     }
     assertFalse(isGoogleVoiceTranscriptionSupported(Locale.forLanguageTag("hi-Latn-IN"), ::client))
-    assertFalse(isGoogleVoiceTranscriptionSupported(Locale.forLanguageTag("ka-GE"), ::client))
+    for (tag in listOf("ka-GE", "cmn-Hans-CN")) {
+      val locale = Locale.forLanguageTag(tag)
+      assertFalse(isGoogleVoiceTranscriptionSupported(locale) { candidate, mode ->
+        assertEquals(locale, candidate)
+        client(candidate, mode)
+      })
+    }
   }
 
   @Test

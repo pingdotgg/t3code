@@ -43,8 +43,9 @@ private fun fallbackSpeechLocale(locale: Locale): Locale? {
   if (locale.language.isEmpty()) return null
   val script = ULocale.addLikelySubtags(ULocale.forLocale(locale)).script
   if (script.isEmpty()) return null
-  // Keep non-default scripts explicit (zh-Hant-HK → zh-Hant-TW, never zh-CN).
-  val language = if (script == ULocale.addLikelySubtags(ULocale(locale.language)).script) {
+  // Keep non-default scripts explicit. ML Kit also requires Hans in cmn-Hans-CN.
+  val defaultScript = ULocale.addLikelySubtags(ULocale(locale.language)).script
+  val language = if (script == defaultScript && locale.language != "cmn") {
     locale.language
   } else {
     "${locale.language}-$script"
