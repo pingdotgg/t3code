@@ -1,4 +1,5 @@
 import type {
+  BrowserVerificationMode,
   EnvironmentId,
   ProjectId,
   ProviderInstanceId,
@@ -65,6 +66,8 @@ export interface McpProviderSessionConfig {
   readonly authorizationHeader: string;
   /** Omit preview_* instructions when the user withholds agent browser access. */
   readonly browserToolsAvailable: boolean;
+  /** Repo opt-in from `t3.json` controlling proactive `preview_*` UI verification. */
+  readonly browserVerification?: BrowserVerificationMode;
   readonly capabilities?: ReadonlySet<string>;
   readonly agentDeviceEnvironment?: Readonly<Record<string, string>>;
   /** True while a delegated task this thread started will wake it with its result. */

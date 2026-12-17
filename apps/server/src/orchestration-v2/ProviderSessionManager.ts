@@ -59,6 +59,7 @@ import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import {
   EMPTY_MCP_PROVIDER_SESSION_TOOLS,
@@ -510,6 +511,7 @@ export const layerWithOptions = (
   | ProviderEventIngestor.ProviderEventIngestorV2
   | ProviderAdapterRegistry.ProviderAdapterRegistryV2
   | ProviderInstallationGate.ProviderInstallationGate
+  | T3ProjectFileLoader.T3ProjectFileLoader
   | ThreadCommandExecutor.ThreadCommandExecutor
   | ThreadViewers.ThreadViewers
 > =>
@@ -524,6 +526,35 @@ export const layerWithOptions = (
       /** Unreadable settings must preserve explicit browser-access opt-outs. */
       const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
       const projectService = yield* Effect.serviceOption(ProjectService.ProjectService);
+      const t3ProjectFileLoader = yield* T3ProjectFileLoader.T3ProjectFileLoader;
+      const resolveBrowserVerification = Effect.fn(
+        "ProviderSessionManagerV2.resolveBrowserVerification",
+      )(function* (thread: {
+        readonly projectId: import("@t3tools/contracts").ProjectId;
+        readonly worktreePath: string | null;
+      }) {
+        if (thread.worktreePath !== null) {
+          const worktreeFile = yield* t3ProjectFileLoader
+            .load(thread.worktreePath)
+            .pipe(Effect.orElseSucceed(() => Option.none()));
+          if (Option.isSome(worktreeFile)) {
+            return worktreeFile.value.browserVerification ?? "on-request";
+          }
+        }
+        if (Option.isNone(projectService)) {
+          return "on-request" as const;
+        }
+        const project = yield* projectService.value
+          .getById(thread.projectId)
+          .pipe(Effect.orElseSucceed(() => Option.none()));
+        if (Option.isNone(project)) return "on-request" as const;
+        const file = yield* t3ProjectFileLoader
+          .load(project.value.workspaceRoot)
+          .pipe(Effect.orElseSucceed(() => Option.none()));
+        return Option.isSome(file)
+          ? (file.value.browserVerification ?? "on-request")
+          : "on-request";
+      });
       const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
       const withEnvironmentReferences = Effect.fn(
         "ProviderSessionManagerV2.withEnvironmentReferences",
@@ -598,6 +629,7 @@ export const layerWithOptions = (
             return {
               mcpProject: undefined,
               browser: true,
+              browserVerification: "on-request" as const,
               device: false,
               tools: EMPTY_MCP_PROVIDER_SESSION_TOOLS,
             };
@@ -625,10 +657,14 @@ export const layerWithOptions = (
               const project = Option.isSome(projectService)
                 ? yield* projectService.value.getById(thread.projectId)
                 : Option.none();
-              if (Option.isNone(project))
+              if (Option.isNone(project)) {
+                const browser = browserOverridden ? false : settings.enableAgentBrowserAccess;
                 return {
                   mcpProject,
-                  browser: browserOverridden ? false : settings.enableAgentBrowserAccess,
+                  browser,
+                  browserVerification: browser
+                    ? yield* resolveBrowserVerification(thread)
+                    : ("on-request" as const),
                   device:
                     settings.enableDeviceSupport &&
                     !deviceOverridden &&
@@ -639,11 +675,17 @@ export const layerWithOptions = (
                     resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
                   ),
                 };
+              }
             }
             const effective = resolveProjectSettings(settings, thread.projectId).settings;
+            const browser = effective.enableAgentBrowserAccess;
+            const browserVerification = browser
+              ? yield* resolveBrowserVerification(thread)
+              : ("on-request" as const);
             return {
               mcpProject,
-              browser: effective.enableAgentBrowserAccess,
+              browser,
+              browserVerification,
               device: settings.enableDeviceSupport && effective.enableAgentDeviceAccess,
               tools: yield* withEnvironmentReferences(
                 threadId,
@@ -676,6 +718,7 @@ export const layerWithOptions = (
                 );
                 return {
                   browser: false,
+                  browserVerification: "on-request" as const,
                   device: false,
                   mcpProject: undefined,
                   tools: agentTools([], [...lastKnown, ...threadOff], serversOff),
@@ -849,6 +892,7 @@ export const layerWithOptions = (
             const {
               mcpProject,
               browser: browserToolsAvailable,
+              browserVerification,
               device: deviceToolsAvailable,
               tools,
             } = yield* agentAccessSettings(threadId);
@@ -906,6 +950,7 @@ export const layerWithOptions = (
                 yield* Effect.gen(function* () {
                   yield* mcpSessions.set({
                     ...existing,
+                    browserVerification,
                     mcpProject,
                     ...gatewaySignInRequiredFor(threadId),
                     tools: yield* routeThroughGateway(
@@ -946,6 +991,7 @@ export const layerWithOptions = (
             yield* mcpSessions.set({
               ...credential.config,
               subagent,
+              browserVerification,
               mcpProject,
               ...gatewaySignInRequiredFor(threadId),
               tools: yield* routeThroughGateway(

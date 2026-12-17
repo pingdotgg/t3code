@@ -125,4 +125,30 @@ describe("T3 device instructions", () => {
     assert.include(withProxy, "tool_call({ name, arguments })");
     assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_call(");
   });
+
+  it("switches preview verification guidance only when browserVerification is always and browser tools are available", () => {
+    const systemPrompt = t3OrchestrationSystemPrompt(true, false, true, "always");
+    assert.isDefined(systemPrompt);
+    assert.notInclude(systemPrompt!, "Never use `preview_*` unasked");
+    assert.include(systemPrompt!, "This repository enables browser verification");
+    assert.include(systemPrompt!, "`preview_snapshot` with `includeImage: true`");
+
+    const systemPromptNoBrowser = t3OrchestrationSystemPrompt(true, false, false, "always");
+    assert.isDefined(systemPromptNoBrowser);
+    assert.include(systemPromptNoBrowser!, "Never use `preview_*` unasked");
+    assert.notInclude(systemPromptNoBrowser!, "This repository enables browser verification");
+
+    const acpNoBrowser = t3AcpPromptWithInstructions({
+      prompt: "Update the button.",
+      state: {
+        interactionMode: "default",
+        hasT3Mcp: true,
+        hasDeviceTools: false,
+        hasBrowserTools: false,
+        browserVerification: "always",
+      },
+    });
+    assert.include(acpNoBrowser, "Never use `preview_*` unasked");
+    assert.notInclude(acpNoBrowser, "This repository enables browser verification");
+  });
 });
