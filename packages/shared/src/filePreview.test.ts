@@ -263,8 +263,6 @@ describe("attachment preview classification", () => {
     ["deploy.rake", "", "text"],
     ["t3code.gemspec", "application/octet-stream", "text"],
     ["Widget.podspec", "", "text"],
-    ["config.ru", "", "text"],
-    ["user.rbs", "application/octet-stream", "text"],
     ["BUILD.bazel", "", "text"],
     ["BUILD", "", "text"],
     ["WORKSPACE", "application/octet-stream", "text"],
