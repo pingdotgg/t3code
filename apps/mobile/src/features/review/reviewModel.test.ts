@@ -194,6 +194,8 @@ describe("buildReviewParsedDiff", () => {
       path: "apps/mobile/src/a.ts",
       additions: 2,
       deletions: 1,
+      // The new side's blob id, which a viewed mark sends as its revision.
+      newObjectId: "2222222",
     });
     expect(parsed.files[0]?.rows).toEqual([
       expect.objectContaining({ kind: "hunk", header: "@@ -1,2 +1,3 @@" }),

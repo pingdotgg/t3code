@@ -75,6 +75,8 @@ export function usePullRequestDiff(params: PullRequestParams) {
   return useMemo(
     () => ({
       parsed,
+      /** The head the shown diff was read at, when the host names it. */
+      headSha: pages[0]?.result.headSha ?? null,
       /** Each loaded page's raw patch, for code excerpts. */
       pages,
       pending,
@@ -104,7 +106,8 @@ export function usePullRequestFilesViewed(params: PullRequestParams, pr: PullReq
     [presses, server],
   );
   const toggle = useCallback(
-    async (path: string) => {
+    /** `revision` is the shown file's blob id, so a push after the read is not marked viewed. */
+    async (path: string, revision?: string) => {
       if (!supported || !allowed || server === null) return;
       const viewed = !isViewed(path);
       setPresses((current) => ({ ...current, [path]: viewed }));
@@ -112,7 +115,13 @@ export function usePullRequestFilesViewed(params: PullRequestParams, pr: PullReq
       const response = await runAtomCommand(
         appAtomRegistry,
         pullRequests.setFilesViewed,
-        { ...target, input: { ...target.input, files: [{ path, viewed }] } },
+        {
+          ...target,
+          input: {
+            ...target.input,
+            files: [{ path, viewed, ...(revision ? { revision } : {}) }],
+          },
+        },
         { reportFailure: false },
       );
       const failure = commandError(response);

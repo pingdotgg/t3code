@@ -36,7 +36,7 @@ describe("EntirePullRequestProvider", () => {
     }).pipe(Effect.provide(server.layer));
   });
 
-  it.effect("merges against the head Entire reports at the moment of the merge", () => {
+  it.effect("merges against the head Entire reports when the caller pins none", () => {
     const heads = ["aaaa", Fixtures.HEAD_SHA];
     const server = fakeEntire({
       // The page loaded an older head; the provider reads the trail again before merging.
@@ -48,6 +48,37 @@ describe("EntirePullRequestProvider", () => {
       yield* provider.getChangeRequest(target);
       yield* provider.runAction({ ...target, action: "merge" });
       assert.deepStrictEqual(server.writes(), ["POST /trails/7/merge"]);
+      assert.deepStrictEqual(server.sent.at(-1)?.body, { expectedHeadSha: Fixtures.HEAD_SHA });
+    }).pipe(Effect.provide(server.layer));
+  });
+
+  it.effect("refuses a merge when the trail moved past the reviewed head, without a write", () => {
+    const reviewed = "f".repeat(40);
+    const server = fakeEntire({
+      "GET /trails/7": Fixtures.detail,
+      "POST /trails/7/merge": { ok: true, mergeCommitSha: "m", branchDeleted: true },
+    });
+    return Effect.gen(function* () {
+      const provider = yield* EntirePullRequestProvider.make;
+      const error = yield* provider
+        .runAction({ ...target, action: "merge", expectedHeadSha: reviewed })
+        .pipe(Effect.flip);
+      assert.strictEqual(error.reason, "conflict");
+      assert.include(error.detail, Fixtures.HEAD_SHA);
+      assert.include(error.detail, reviewed);
+      assert.deepStrictEqual(server.writes(), []);
+    }).pipe(Effect.provide(server.layer));
+  });
+
+  it.effect("merges the reviewed head when Entire still reports it", () => {
+    const server = fakeEntire({
+      "GET /trails/7": Fixtures.detail,
+      "POST /trails/7/merge": { ok: true, mergeCommitSha: "m", branchDeleted: true },
+    });
+    return Effect.gen(function* () {
+      const provider = yield* EntirePullRequestProvider.make;
+      const reviewed = Fixtures.HEAD_SHA.toUpperCase();
+      yield* provider.runAction({ ...target, action: "merge", expectedHeadSha: reviewed });
       assert.deepStrictEqual(server.sent.at(-1)?.body, { expectedHeadSha: Fixtures.HEAD_SHA });
     }).pipe(Effect.provide(server.layer));
   });
@@ -437,6 +468,13 @@ describe("EntirePullRequestProvider", () => {
           error.detail,
           "The description changed elsewhere since you started editing.",
         );
+        assert.deepStrictEqual(server.writes(), []);
+
+        const unpinned = yield* Effect.flip(
+          provider.updateChangeRequest!({ ...target, body: `${link}\n\nNew intent` }),
+        );
+        assert.strictEqual(unpinned.reason, "failed");
+        assert.include(unpinned.detail, "expectedBody");
         assert.deepStrictEqual(server.writes(), []);
 
         assert.include((yield* provider.getChangeRequest(target)).body, "Edited elsewhere");

@@ -348,4 +348,64 @@ describe("Entire trail diffs", () => {
       assert.notInclude(run(checkout, "branch", "--remotes"), "feature");
     }).pipe(Effect.provide(server.layer), Effect.ensuring(repository.cleanup));
   });
+
+  it.effect("shows the trail's new head after a push, without waiting out the cache", () => {
+    const repository = makeTrailRepository();
+    const checkout = repository.clone();
+    let head = repository.head;
+    const server = fakeEntire(
+      { "GET /trails/7": () => ({ ...Fixtures.detail, head_sha: head }) },
+      { git: realGit },
+    );
+    return Effect.gen(function* () {
+      const provider = yield* EntirePullRequestProvider.make;
+      const input = { ...target, cwd: checkout };
+      const before = yield* provider.getDiff(input);
+      assert.deepStrictEqual(changedPaths(before.patch), ["a.txt", "b.txt"]);
+
+      run(repository.work, "switch", "--quiet", "feature");
+      head = commit(repository.work, { "d.txt": "pushed\n" }, "pushed after the read");
+      run(repository.work, "push", "--quiet", "origin", "feature");
+
+      const after = yield* provider.getDiff(input);
+      assert.strictEqual(after.headSha, head);
+      assert.deepStrictEqual(changedPaths(after.patch), ["a.txt", "b.txt", "d.txt"]);
+      const detail = yield* provider.getChangeRequest(input);
+      assert.strictEqual(detail.changedFiles, 3);
+    }).pipe(Effect.provide(server.layer), Effect.ensuring(repository.cleanup));
+  });
+
+  it.effect("forgets the trail's revisions when the service drops its reads", () => {
+    const repository = makeTrailRepository();
+    const checkout = repository.clone();
+    let head = repository.head;
+    const server = fakeEntire(
+      { "GET /trails/7": () => ({ ...Fixtures.detail, head_sha: head }) },
+      { git: realGit },
+    );
+    return Effect.gen(function* () {
+      const provider = yield* EntirePullRequestProvider.make;
+      const input = { ...target, cwd: checkout, paths: ["a.txt"] };
+      const blob = (sha: string) => run(checkout, "rev-parse", `${sha}:a.txt`);
+      yield* provider.getDiff(input);
+
+      run(repository.work, "switch", "--quiet", "feature");
+      head = commit(repository.work, { "a.txt": "three\n" }, "pushed after the read");
+      run(repository.work, "push", "--quiet", "origin", "feature");
+      const old = (yield* provider.getFileRevisions!(input)).revisions.get("a.txt");
+      assert.strictEqual(old, blob(repository.head));
+
+      // Another trail's refresh leaves this one's range alone.
+      yield* provider.forgetChangeRequestReads!({ repository: "gh/acme/web", number: 8 });
+      assert.strictEqual(
+        (yield* provider.getFileRevisions!(input)).revisions.get("a.txt"),
+        blob(repository.head),
+      );
+      yield* provider.forgetChangeRequestReads!({ repository: "GH/acme/web", number: 7 });
+      assert.strictEqual(
+        (yield* provider.getFileRevisions!(input)).revisions.get("a.txt"),
+        blob(head),
+      );
+    }).pipe(Effect.provide(server.layer), Effect.ensuring(repository.cleanup));
+  });
 });

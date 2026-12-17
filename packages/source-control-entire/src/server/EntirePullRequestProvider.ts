@@ -418,13 +418,30 @@ export const make = Effect.gen(function* () {
     timeToLive: REVISIONS_TTL,
   });
 
+  /** The cached range, unless the trail has moved past its head since it was cached. */
+  const cachedRevisionsAt = (input: TrailRef, trail: Json.EntireTrailDetail) =>
+    Cache.getOption(revisions, trailKey(input)).pipe(
+      Effect.orElseSucceed(() => Option.none<TrailRevisions>()),
+      Effect.map(Option.filter(({ head }) => head === Json.headSha(trail)?.toLowerCase())),
+    );
+
+  /** The range at the trail's current head, cached for the reads that follow. */
+  const revisionsAt = Effect.fn("EntirePullRequestProvider.revisionsAt")(function* (
+    input: TrailRef,
+    trail: Json.EntireTrailDetail,
+  ) {
+    const cached = yield* cachedRevisionsAt(input, trail);
+    if (Option.isSome(cached)) return cached.value;
+    const fresh = yield* resolveRevisions(input, trail, true);
+    yield* Cache.set(revisions, trailKey(input), fresh);
+    return fresh;
+  });
+
   const detailRevisions = Effect.fn("EntirePullRequestProvider.detailRevisions")(function* (
     input: TrailRef,
     trail: Json.EntireTrailDetail,
   ) {
-    const cached = yield* Cache.getOption(revisions, trailKey(input)).pipe(
-      Effect.orElseSucceed(() => Option.none<TrailRevisions>()),
-    );
+    const cached = yield* cachedRevisionsAt(input, trail);
     if (Option.isSome(cached)) return cached.value;
     const head = [input.cwd, input.repository, input.number, Json.headSha(trail)].join("\0");
     if (yield* Cache.has(unresolved, head))
@@ -560,12 +577,10 @@ export const make = Effect.gen(function* () {
         "submitReview",
         `Entire publishes at most ${MAX_REVIEW_COMMENTS} comments in one review.`,
       );
-    const { base, head } = yield* trailRevisions(input);
+    // One fresh read decides the range, so a cached diff cannot vouch for an older head.
     const current = yield* readTrail("submitReview", input);
-    if (
-      Json.headSha(current) !== head ||
-      input.comments.some((comment) => comment.headSha !== head)
-    )
+    const { base, head } = yield* revisionsAt(input, current);
+    if (input.comments.some((comment) => comment.headSha?.toLowerCase() !== head))
       return yield* failure(
         "submitReview",
         "The trail changed. Refresh the diff before submitting these comments.",
@@ -621,7 +636,7 @@ export const make = Effect.gen(function* () {
   ) {
     if (input.mergeMethod !== undefined && input.mergeMethod !== "merge")
       return yield* failure("merge", "Entire merges trails with a merge commit only.");
-    // Read fresh: the merge is fenced on the head Entire reports now, not the one a page saw.
+    // Read fresh for the gates and the head; the merge stays pinned to the head the caller reviewed.
     const trail = yield* readTrail("merge", input);
     if (trail.status === "merged") return;
     // A writer is offered Merge before the gates pass, so the gate is checked on this fresh read.
@@ -646,6 +661,15 @@ export const make = Effect.gen(function* () {
         "merge",
         "Entire has not reported the trail's head yet. Refresh and try again.",
       );
+    const reviewed = input.expectedHeadSha;
+    if (reviewed !== undefined && reviewed.toLowerCase() !== head.toLowerCase())
+      return yield* new PullRequestProviderError({
+        provider: KIND,
+        operation: "merge",
+        reason: "conflict",
+        detail: `The head is now ${head}, not ${reviewed}. Review the new commits first.`,
+      });
+    // Past the check the reviewed head and Entire's are the same commit.
     const outcome = yield* read(
       "merge",
       input,
@@ -720,8 +744,13 @@ export const make = Effect.gen(function* () {
         `This description has formatting T3 Code can't preserve; edit it on ${ENTIRE_WEB_HOST} (${lost}).`,
       );
     if (route && projectTrail) {
-      if (input.expectedBody === undefined || input.expectedBody !== current)
-        return yield* changedElsewhere();
+      // Without the description the edit started from, a concurrent edit cannot be ruled out.
+      if (input.expectedBody === undefined)
+        return yield* failure(
+          "updateChangeRequest",
+          "Entire saves a description only with the one the edit replaced (expectedBody).",
+        );
+      if (input.expectedBody !== current) return yield* changedElsewhere();
       if (projectTrail.etag === null)
         return yield* failure(
           "updateChangeRequest",
@@ -904,9 +933,30 @@ export const make = Effect.gen(function* () {
     };
   });
 
+  /** Drops the cached ranges, so a refresh or finished turn reads the trail's head again. */
+  const forgetChangeRequestReads = (scope?: {
+    readonly repository: string;
+    readonly number?: number;
+  }) =>
+    Cache.keys(revisions).pipe(
+      Effect.flatMap((keys) =>
+        Effect.forEach(
+          Array.from(keys).filter(
+            (key) =>
+              scope === undefined ||
+              (key.repository.toLowerCase() === scope.repository.toLowerCase() &&
+                (scope.number === undefined || key.number === scope.number)),
+          ),
+          (key) => Cache.invalidate(revisions, key),
+          { discard: true },
+        ),
+      ),
+    );
+
   const provider: PullRequestProviderApi = {
     kind: KIND,
     capabilities: CAPABILITIES,
+    forgetChangeRequestReads,
     getViewer: () =>
       cli.viewer.pipe(
         Effect.mapError(
@@ -999,7 +1049,14 @@ export const make = Effect.gen(function* () {
         Effect.map((trail) => Json.toViewerPermissions(trail, input.repository)),
       ),
     getDiff: Effect.fn("EntirePullRequestProvider.getDiff")(function* (input) {
-      const { from, to } = yield* diffRange(input);
+      // Read the trail each time: a push since the last read must show, not wait out the cache.
+      const { from, to } =
+        input.commit === undefined
+          ? yield* readTrail("getDiff", input).pipe(
+              Effect.flatMap((trail) => revisionsAt(input, trail)),
+              Effect.map(({ base, head }) => ({ from: base, to: head })),
+            )
+          : yield* diffRange(input);
       const result = yield* runGit(
         "getDiff",
         input.cwd,
@@ -1040,7 +1097,7 @@ export const make = Effect.gen(function* () {
       },
     ),
     getFileRevisions: Effect.fn("EntirePullRequestProvider.getFileRevisions")(function* (input) {
-      // The range the diff was shown at, so a mark matches what the reader saw.
+      // The cached range, normally the one the diff was shown at; a mark's revision pins the blob.
       const { base, head } = yield* trailRevisions(input);
       const result = yield* runGit(
         "getFileRevisions",

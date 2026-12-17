@@ -805,6 +805,12 @@ const UpdatePullRequestTool = Tool.make("pull_request_update", {
     ...ThreadPullRequestInput.fields,
     title: Schema.optional(TrimmedNonEmptyString),
     body: Schema.optional(Schema.String),
+    expectedBody: Schema.optional(
+      Schema.String.annotate({
+        description:
+          "With body: the body pull_request_read returned, exactly as returned. Hosts that guard against concurrent edits need it.",
+      }),
+    ),
     ready: Schema.optional(Schema.Boolean),
     state: Schema.optional(Schema.Literals(["open", "closed"])),
     addLabels: Schema.optional(UpdateNames),

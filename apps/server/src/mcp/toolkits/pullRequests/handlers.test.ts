@@ -1157,6 +1157,25 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       }),
     );
 
+    it.effect("passes the body a description edit replaces, only with a body", () =>
+      Effect.gen(function* () {
+        const updates: Array<Record<string, unknown>> = [];
+        const harness = yield* makeHarness({
+          thread: branchThread,
+          pullRequests: {
+            update: (input) => Effect.sync(() => void updates.push({ ...input })),
+          },
+        });
+        yield* harness.call("pull_request_update", { body: "New", expectedBody: "Old\r\n" });
+        yield* harness.call("pull_request_update", { title: "Renamed", expectedBody: "Old" });
+        expect(updates).toMatchObject([
+          { body: "New", expectedBody: "Old\r\n" },
+          { title: "Renamed" },
+        ]);
+        expect(updates[1]).not.toHaveProperty("expectedBody");
+      }),
+    );
+
     it.effect("merges pinned to the head the agent checked", () =>
       Effect.gen(function* () {
         const actions: Array<PullRequestActionInput> = [];
@@ -1825,6 +1844,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           first: {
             patch:
               "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1,2 +1,2 @@\n-old\n+new\n same\n",
+            headSha: "abc123",
             truncated: false,
             nextCursor: "second",
           },
@@ -1832,6 +1852,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
             patch:
               "diff --git a/b.ts b/b.ts\n--- a/b.ts\n+++ b/b.ts\n@@ -9,1 +9,2 @@\n kept\n+added\n" +
               "diff --git a/old.ts b/renamed.ts\n--- a/old.ts\n+++ b/renamed.ts\n@@ -1,2 +1,2 @@\n kept\n-before\n+after\n",
+            headSha: "abc123",
             truncated: false,
             nextCursor: null,
           },
@@ -1875,6 +1896,12 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         ]);
         expect(reviews[0]!.comments[0]).not.toHaveProperty("oldPath");
         expect(reviews[0]!.comments[1]).not.toHaveProperty("oldPath");
+        // Each comment names the head of the diff it was placed on, so a host can refuse a moved one.
+        expect(reviews[0]!.comments.map((comment) => comment.headSha)).toEqual([
+          "abc123",
+          "abc123",
+          "abc123",
+        ]);
 
         // A line the diff never shows fails before anything is posted.
         const error = yield* harness
