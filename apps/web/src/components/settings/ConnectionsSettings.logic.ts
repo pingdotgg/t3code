@@ -132,6 +132,11 @@ export function resolveLocalVersionStatusLabel(
       ? resolve(msg("Update {version} available", { version: state.availableVersion }))
       : resolve(msg("Update available"));
   }
+  if (state.status === "error") {
+    return state.errorContext === "check"
+      ? resolve(msg("Could not check for updates"))
+      : resolve(msg("Update failed"));
+  }
   return resolve(msg("Up to date"));
 }
 
