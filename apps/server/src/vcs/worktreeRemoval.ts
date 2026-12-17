@@ -54,8 +54,16 @@ export const isLinkedWorktree = Effect.fn("WorktreeRemoval.isLinkedWorktree")(fu
 
 /** `removeWorktreeContents` names its aside `<worktree>.removing-` plus `mkdtemp`'s 6 characters. */
 export const REMOVAL_ASIDE_NAME = /^.+\.removing-[A-Za-z0-9]{6}$/;
+const REMOVAL_ASIDE_PATH = /^(.+)\.removing-[A-Za-z0-9]{6}$/;
 /** Under the state folder: one record per aside whose files all moved and that is not yet deleted. */
 export const REMOVAL_RECORDS_FOLDER = "worktree-removals";
+
+const activeRemovals = new Map<string, number>();
+
+export const isRemovalActiveForAside = (asidePath: string, path: Path.Path) => {
+  const match = REMOVAL_ASIDE_PATH.exec(path.resolve(asidePath));
+  return match !== null && activeRemovals.has(match[1]!);
+};
 
 /**
  * Removing a worktree with `node_modules` in the server process would stall its other file I/O
@@ -95,8 +103,25 @@ const runRemovalWorker = Effect.fn("WorktreeRemoval.runRemovalWorker")(function*
     : stderr.trim().slice(-STDERR_TAIL_CHARS) || `exited with code ${exitCode}`;
 }, Effect.scoped);
 
-const removeFolder = (worktreePath: string, removalRecords: string) =>
-  runRemovalWorker("__remove-worktree-contents", [worktreePath, removalRecords]);
+const removeFolder = Effect.fn("WorktreeRemoval.removeFolder")(function* (
+  worktreePath: string,
+  removalRecords: string,
+) {
+  const path = yield* Path.Path;
+  const key = path.resolve(worktreePath);
+  return yield* Effect.acquireUseRelease(
+    Effect.sync(() => {
+      activeRemovals.set(key, (activeRemovals.get(key) ?? 0) + 1);
+    }),
+    () => runRemovalWorker("__remove-worktree-contents", [worktreePath, removalRecords]),
+    () =>
+      Effect.sync(() => {
+        const next = (activeRemovals.get(key) ?? 1) - 1;
+        if (next <= 0) activeRemovals.delete(key);
+        else activeRemovals.set(key, next);
+      }),
+  );
+});
 
 /** Deletes a `.removing-*` folder a removal left behind; returns why it could not. */
 export const removeLeftoverFolder = (folder: string) =>

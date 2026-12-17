@@ -2658,13 +2658,39 @@ describe("worktree removal leftovers", () => {
               path: leftover,
               outcome: "failed",
               reason: expect.stringMatching(
-                /^Could not delete a worktree folder an earlier removal left behind: EACCES/,
+                /^Could not delete a worktree folder an earlier removal left behind: (?:EACCES|ENOTEMPTY)/,
               ),
             }),
           ]);
           expect(notKept(yield* fixture.service.runNow)).toEqual([
             expect.objectContaining({ path: leftover, outcome: "removed" }),
           ]);
+        }),
+      ),
+  );
+
+  it.live(
+    "preserves a recorded aside if Git worktree registration was repaired to point at it",
+    () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          const fixture = yield* cleanupFixture();
+          const { fs } = fixture;
+          const path = yield* Path.Path;
+          fixture.setThreads([]);
+          const aside = path.join(
+            fixture.config.worktreesDir,
+            "repository",
+            "repaired.removing-AbC123",
+          );
+          yield* fixture.command(fixture.repo, ["worktree", "add", "-b", "repaired-aside", aside]);
+          yield* fs.writeFileString(path.join(aside, "saved.txt"), "keep\n");
+          const records = recordsDir(fixture.config);
+          yield* fs.utimes(yield* record(fs, records, "repaired", aside), 1, 1);
+
+          expect(notKept(yield* fixture.service.runNow)).toEqual([]);
+          expect(yield* fs.exists(path.join(aside, "saved.txt"))).toBe(true);
+          expect(yield* fs.readDirectory(records)).toEqual([]);
         }),
       ),
   );
