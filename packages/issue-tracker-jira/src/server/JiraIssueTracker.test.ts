@@ -11,6 +11,7 @@ import * as IssueTrackerHost from "@t3tools/source-control-core/server/IssueTrac
 
 import * as JiraApi from "./JiraApi.ts";
 import * as JiraIssueTracker from "./JiraIssueTracker.ts";
+import { markdownToAdf } from "./adf.ts";
 
 const STORED: IssueTrackerCredential = {
   token: "tok_stored",
@@ -211,6 +212,14 @@ describe("JiraIssueTracker", () => {
 
   it.effect("reads an issue with the moves its workflow offers and what the account may do", () =>
     Effect.gen(function* () {
+      const bold = [{ type: "strong" }];
+      const code = [{ type: "code" }];
+      const link = (href: string) => [{ type: "link", attrs: { href } }];
+      const text = (text: string, marks: ReadonlyArray<{ type: string }> = []) => ({
+        type: "text",
+        text,
+        ...(marks.length ? { marks } : {}),
+      });
       const { tracker } = fakeJira({
         "GET /rest/api/3/myself": () => JULIUS,
         "GET /rest/api/3/issue/ENG-7": ({ query }) => {
@@ -220,7 +229,25 @@ describe("JiraIssueTracker", () => {
             {
               description: {
                 type: "doc",
-                content: [{ type: "paragraph", content: [{ type: "text", text: "Body" }] }],
+                content: [
+                  {
+                    type: "paragraph",
+                    content: [
+                      text("Release", bold),
+                      text("-notes", bold),
+                      { type: "hardBreak" },
+                      text("Keep", bold),
+                      text(" formatting"),
+                    ],
+                  },
+                  {
+                    type: "paragraph",
+                    content: [
+                      text("code", link("https://one.test")),
+                      text("docs", link("https://two.test")),
+                    ],
+                  },
+                ],
               },
             },
             {
@@ -259,7 +286,12 @@ describe("JiraIssueTracker", () => {
                 created: "2026-07-02T11:00:00.000+0000",
                 body: {
                   type: "doc",
-                  content: [{ type: "paragraph", content: [{ type: "text", text: "Hi" }] }],
+                  content: [
+                    {
+                      type: "paragraph",
+                      content: [text("pnpm ", code), text("install", code)],
+                    },
+                  ],
                 },
               },
             ],
@@ -281,7 +313,7 @@ describe("JiraIssueTracker", () => {
       const detail = yield* api.getIssue({ ...target, key: "eng-7" });
       expect(detail).toMatchObject({
         key: "ENG-7",
-        body: "Body",
+        body: "**Release-notes**\\\n**Keep** formatting\n\n[code](https://one.test)[docs](https://two.test)",
         viewer: "Julius",
         commentCount: 51,
         commentsCursor: "1",
@@ -302,11 +334,21 @@ describe("JiraIssueTracker", () => {
         comments: [
           {
             id: "c9",
-            body: "Hi",
+            body: "`pnpm install`",
             url: "https://acme.atlassian.net/browse/ENG-7?focusedCommentId=c9",
           },
         ],
       });
+      // The existing edit path parses this Markdown. Delimiters must not become Jira text.
+      expect(markdownToAdf(detail.body).content?.[0]?.content).toEqual([
+        text("Release-notes", bold),
+        { type: "hardBreak" },
+        text("Keep", bold),
+        text(" formatting"),
+      ]);
+      expect(markdownToAdf(detail.comments[0]!.body).content?.[0]?.content).toEqual([
+        text("pnpm install", code),
+      ]);
       expect(detail.events.map((event) => [event.kind, event.detail])).toEqual([
         ["reopened", "In Progress"],
         ["labeled", "new"],

@@ -104,7 +104,47 @@ function inline(node: AdfNode): string {
   }
 }
 
-const inlines = (node: AdfNode) => children(node).map(inline).join("");
+function sameMarks(left: ReadonlyArray<Mark>, right: ReadonlyArray<Mark>): boolean {
+  return (
+    left.length === right.length &&
+    left.every((mark, index) => {
+      const other = right[index];
+      if (other?.type !== mark.type) return false;
+      const attrs = Object.entries(mark.attrs ?? {});
+      const otherAttrs = other.attrs ?? {};
+      return (
+        attrs.length === Object.keys(otherAttrs).length &&
+        attrs.every(
+          ([key, value]) => Object.hasOwn(otherAttrs, key) && Object.is(otherAttrs[key], value),
+        )
+      );
+    })
+  );
+}
+
+function inlines(node: AdfNode): string {
+  const nodes = children(node);
+  const fragments: string[] = [];
+  for (let index = 0; index < nodes.length; index++) {
+    const first = nodes[index]!;
+    const marks = first.marks ?? [];
+    if (first.type !== "text" || marks.length === 0) {
+      fragments.push(inline(first));
+      continue;
+    }
+    // Two adjacent delimiter pairs can read back as literal stars or backticks.
+    // Join only text with the same marks before writing the Markdown delimiters.
+    const pieces = [first.text ?? ""];
+    let next = nodes[index + 1];
+    while (next?.type === "text" && sameMarks(marks, next.marks ?? [])) {
+      pieces.push(next.text ?? "");
+      index++;
+      next = nodes[index + 1];
+    }
+    fragments.push(inline(pieces.length === 1 ? first : { ...first, text: pieces.join("") }));
+  }
+  return fragments.join("");
+}
 
 const indent = (text: string, prefix: string) =>
   text
