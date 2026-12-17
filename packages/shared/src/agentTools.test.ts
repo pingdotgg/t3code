@@ -9,7 +9,7 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { applyThreadToolOverrides } from "./agentTools.ts";
+import { applyThreadToolOverrides, isSkillDisabled } from "./agentTools.ts";
 import { resolveProjectSettings } from "./projectSettings.ts";
 import { applyServerSettingsPatch } from "./serverSettings.ts";
 
@@ -108,6 +108,20 @@ describe("thread tool overrides", () => {
       disabledSkills: ["grill-me"],
       mcpServers: { linear, supabase: { ...supabase, enabled: false } },
     });
+  });
+
+  it("matches skill names in either Unicode form", () => {
+    const composed = "Caf\u00e9";
+    const decomposed = "cafe\u0301";
+    expect(isSkillDisabled([composed], decomposed)).toBe(true);
+    expect(
+      applyThreadToolOverrides(
+        { ...effective, disabledSkills: [composed] },
+        {
+          skills: { [decomposed]: true },
+        },
+      ).disabledSkills,
+    ).toEqual([]);
   });
 });
 
