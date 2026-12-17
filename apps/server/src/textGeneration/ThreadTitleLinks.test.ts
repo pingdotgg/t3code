@@ -104,6 +104,12 @@ it.effect("keeps lookup and driver failures out of generation and skips unlinked
     expect(
       yield* resolveThreadTitleLinks({
         cwd: "/tmp",
+        message: "看看 https://forge。test/change/1。 （https://forge。test\\change\\1）",
+      }),
+    ).toBe("https://forge.test/change/1: unavailable");
+    expect(
+      yield* resolveThreadTitleLinks({
+        cwd: "/tmp",
         message: "|https://forge.test/change/1|Open|",
       }),
     ).toBe("https://forge.test/change/1: unavailable");
