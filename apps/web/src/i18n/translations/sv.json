@@ -9442,9 +9442,6 @@
   "27462e1470f4846e": "Förbereder röstinmatning",
   "3711f35d0ee40449": "Hämtar fortfarande bifogad kontext till det här meddelandet.",
   "1d6c2422201ab3f4": "Skicka igen när dess etikett har lästs in.",
-  "72098eda1b60a0b2": "Öppna ponytail-bandet",
-  "0629817fab80abdd": ["senast ", ["cost"]],
-  "7fbf580adcdfcb9e": [["reuse"], " återanvändning"],
   "c8fad5135df89f95": "kostnad",
   "c7b3d403ee0da61f": ["senast ", ["cost"], " · ⌀ ", ["average"]],
   "4e10c3529d9e6b8a": "tokens",
@@ -9461,7 +9458,10 @@
   "4359663da39882db": "agenttid",
   "385d50910d7bca4f": "återanvändning",
   "a863aef8dd01641e": [["used"], " använda, ", ["created"], " nya"],
-  "972334b269bdd611": "Kompakt",
+  "abe444839a8efe28": ["· senast ", ["cost"]],
+  "0e97d97253ad9b0f": ["· ", ["reuse"], " återanvändning"],
+  "77cfcdf0c342b880": "Sessionsanvändning",
+  "cc4fd64728c4ed27": "Ponytail-nivå",
   "62a79f2a27bb1017": ["Svarar på ", ["titles"]],
   "4735b9b3b4d00deb": "Svarar på",
   "10f20fe7ed18a8e2": "Avbryt svar",
@@ -9621,7 +9621,10 @@
   "366e6c777b0ab795": ["Visa detaljer: ", ["title"]],
   "270f946b0b1a240b": "Visa detaljer om meddelandet",
   "6088a58ddd9117da": "Stäng varning",
-  "c0f24c7a096224a2": [
+  "c19b9e961fc5eba5": "Slutkontrollen rapporterade ett problem",
+  "6538c8e406f88ab8": "Väntar på ditt godkännande eller svar",
+  "ccd7ccaa26296eb9": "Sedan du senast tittade",
+  "2c0675cc4a73fd46": [
     [
       "count",
       "plural",
@@ -9629,16 +9632,8 @@
         "one": [["count"], " fil ändrad"],
         "other": [["count"], " filer ändrade"]
       }
-    ],
-    " (+",
-    ["additions"],
-    " −",
-    ["deletions"],
-    ")"
+    ]
   ],
-  "c19b9e961fc5eba5": "Slutkontrollen rapporterade ett problem",
-  "6538c8e406f88ab8": "Väntar på ditt godkännande eller svar",
-  "ccd7ccaa26296eb9": "Sedan du senast tittade",
   "d31e91edd94e7cb8": ["Prova ", ["name"]],
   "8af18b4dc099e213": ["Kodspråk: ", ["language"]],
   "62e73a0258ffec13": "Sök språk",

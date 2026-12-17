@@ -9343,9 +9343,6 @@
   "27462e1470f4846e": "Preparing voice input",
   "3711f35d0ee40449": "Still bringing attached context into this message.",
   "1d6c2422201ab3f4": "Send again once its chip resolves.",
-  "72098eda1b60a0b2": "Open the ponytail band",
-  "0629817fab80abdd": ["last ", ["cost"]],
-  "7fbf580adcdfcb9e": [["reuse"], " reuse"],
   "c8fad5135df89f95": "cost",
   "c7b3d403ee0da61f": ["last ", ["cost"], " · ⌀ ", ["average"]],
   "4e10c3529d9e6b8a": "tokens",
@@ -9362,7 +9359,10 @@
   "4359663da39882db": "agent time",
   "385d50910d7bca4f": "reuse",
   "a863aef8dd01641e": [["used"], " used, ", ["created"], " new"],
-  "972334b269bdd611": "Compact",
+  "abe444839a8efe28": ["· last ", ["cost"]],
+  "0e97d97253ad9b0f": ["· ", ["reuse"], " reuse"],
+  "77cfcdf0c342b880": "Session usage",
+  "cc4fd64728c4ed27": "Ponytail level",
   "62a79f2a27bb1017": ["Replying to ", ["titles"]],
   "4735b9b3b4d00deb": "Replying to",
   "10f20fe7ed18a8e2": "Cancel reply",
@@ -9522,7 +9522,10 @@
   "366e6c777b0ab795": ["Show details: ", ["title"]],
   "270f946b0b1a240b": "Show notice details",
   "6088a58ddd9117da": "Dismiss warning",
-  "c0f24c7a096224a2": [
+  "c19b9e961fc5eba5": "The done check reported a problem",
+  "6538c8e406f88ab8": "Waiting on your approval or answer",
+  "ccd7ccaa26296eb9": "Since you looked",
+  "2c0675cc4a73fd46": [
     [
       "count",
       "plural",
@@ -9530,16 +9533,8 @@
         "one": [["count"], " file changed"],
         "other": [["count"], " files changed"]
       }
-    ],
-    " (+",
-    ["additions"],
-    " −",
-    ["deletions"],
-    ")"
+    ]
   ],
-  "c19b9e961fc5eba5": "The done check reported a problem",
-  "6538c8e406f88ab8": "Waiting on your approval or answer",
-  "ccd7ccaa26296eb9": "Since you looked",
   "d31e91edd94e7cb8": ["Try ", ["name"]],
   "8af18b4dc099e213": ["Code language: ", ["language"]],
   "62e73a0258ffec13": "Search languages",

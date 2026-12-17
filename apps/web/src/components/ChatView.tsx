@@ -49,7 +49,7 @@ import { ThreadFind, ThreadFindCanvas } from "./chat/ThreadFindProvider";
 import { closeThreadFindIn, openThreadFind, useThreadFindOpen } from "./chat/threadFindStore";
 import { THREAD_FIND_BAR_RESERVED_HEIGHT } from "./chat/ThreadFindBar";
 import { useUsageLimitRecoveryBannerItem } from "./chat/UsageLimitRecoveryBanner";
-import { useCatchUpBannerItem } from "./chat/ComposerCatchUp";
+import { ComposerCatchUpChip, useCatchUp } from "./chat/ComposerCatchUp";
 import { useEditClashBannerItem } from "./chat/ComposerEditClash";
 import {
   isThreadEnvironmentLocked,
@@ -3234,14 +3234,13 @@ export default function ChatView(props: ChatViewProps) {
     activeThreadShell,
     isWorking || composerHasPrompt,
   );
-  const catchUpBannerItem = useCatchUpBannerItem({
+  const catchUp = useCatchUp({
     threadRef: activeThreadRef,
     shell: activeThreadShell,
     checkpoints: turnDiffSummaries,
     messages: serverProjection?.messages ?? [],
   });
   const composerBannerItems = (() => {
-    const catchUpItems = catchUpBannerItem === null ? [] : [catchUpBannerItem];
     const handoffItems = threadHandoffBannerItem === null ? [] : [threadHandoffBannerItem];
     const editClashItems = editClashBannerItem === null ? [] : [editClashBannerItem];
     const fallbackSelection = draftFallback?.selection;
@@ -3321,7 +3320,6 @@ export default function ChatView(props: ChatViewProps) {
         ...usageLimitsItems,
         ...projectCloneItems,
         ...editClashItems,
-        ...catchUpItems,
         ...freshSessionItems,
         ...heldSendItems,
         ...systemComposerBannerItems,
@@ -3336,7 +3334,6 @@ export default function ChatView(props: ChatViewProps) {
       ...usageLimitsItems,
       ...projectCloneItems,
       ...editClashItems,
-      ...catchUpItems,
       ...freshSessionItems,
       ...heldSendItems,
       ...systemComposerBannerItems,
@@ -4477,23 +4474,6 @@ export default function ChatView(props: ChatViewProps) {
                   >
                     <ChildThreadApprovals threadRef={activeThreadRef} />
                     <div className="relative">
-                      {isServerThread && !isDraftHeroState && selectedProvider === "claudeAgent" ? (
-                        <PonytailBand
-                          environmentId={activeThread.environmentId}
-                          threadId={activeThread.id}
-                          completedTurns={
-                            serverProjection?.providerTurns.filter(
-                              (turn) => turn.completedAt !== null,
-                            ).length ?? 0
-                          }
-                          onLevel={(level) =>
-                            void sendStandaloneCommand(
-                              `/ponytail ${level}`,
-                              gt`Failed to switch the ponytail level.`,
-                            )
-                          }
-                        />
-                      ) : null}
                       <div className="group-has-data-[chat-composer-dictation-pill]/composer-stack:hidden group-has-data-[composer-shoulder-tab]/composer-stack:hidden">
                         <SessionMascot
                           key={activeThreadId ?? undefined}
@@ -4593,6 +4573,33 @@ export default function ChatView(props: ChatViewProps) {
                                 }
                                 isPreparingWorktree={isPreparingWorktree && !sendQueuesBehindSetup}
                                 scrollToEndShown={showScrollToBottom && !isThreadFindActive}
+                                header={
+                                  <>
+                                    {catchUp === null ? null : (
+                                      <ComposerCatchUpChip catchUp={catchUp} />
+                                    )}
+                                    <span className="flex-1" />
+                                    {isServerThread &&
+                                    !isDraftHeroState &&
+                                    selectedProvider === "claudeAgent" ? (
+                                      <PonytailBand
+                                        environmentId={activeThread.environmentId}
+                                        threadId={activeThread.id}
+                                        completedTurns={
+                                          serverProjection?.providerTurns.filter(
+                                            (turn) => turn.completedAt !== null,
+                                          ).length ?? 0
+                                        }
+                                        onLevel={(level) =>
+                                          void sendStandaloneCommand(
+                                            `/ponytail ${level}`,
+                                            gt`Failed to switch the ponytail level.`,
+                                          )
+                                        }
+                                      />
+                                    ) : null}
+                                  </>
+                                }
                                 bannerItems={
                                   composerBannerItems.length === 0
                                     ? EMPTY_COMPOSER_BANNER_ITEMS

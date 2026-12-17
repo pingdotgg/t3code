@@ -4,8 +4,8 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 import type { OrchestrationV2ConversationMessage, ScopedThreadRef } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { part as gtPart, plural, useGT } from "gt-react";
-import { HistoryIcon } from "lucide-react";
-import { useState, useSyncExternalStore } from "react";
+import { HistoryIcon, XIcon } from "lucide-react";
+import { useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { getDocumentActivity, subscribeDocumentActivity } from "../../lib/documentActivity";
 import { useOwnerWindow } from "../../lib/ownerWindow";
@@ -13,8 +13,8 @@ import { useRightPanelStore } from "../../rightPanelStore";
 import { useUiStateStore } from "../../uiStateStore";
 import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { summarizeCatchUp } from "./catchUp.logic";
-import type { ComposerBannerStackItem } from "./ComposerBannerStack";
-import { InlineButton } from "../ui/button";
+import { Button } from "../ui/button";
+import { DiffStatLabel } from "./DiffStatLabel";
 
 interface Snapshot {
   readonly key: string;
@@ -26,8 +26,15 @@ interface Snapshot {
   readonly leftAtMs: number | null;
 }
 
-/** A card over the composer saying what changed in this thread since you last looked. */
-export function useCatchUpBannerItem(input: {
+export interface CatchUp {
+  readonly title: string;
+  readonly summary: ReactNode;
+  readonly onOpenDiff: (() => void) | null;
+  readonly onDismiss: () => void;
+}
+
+/** What changed in this thread since you last looked, for the composer header. */
+export function useCatchUp(input: {
   readonly threadRef: ScopedThreadRef | null;
   readonly shell: Pick<
     EnvironmentThreadShell,
@@ -37,7 +44,7 @@ export function useCatchUpBannerItem(input: {
   readonly messages: ReadonlyArray<
     Pick<OrchestrationV2ConversationMessage, "id" | "role" | "createdBy" | "createdAt">
   >;
-}): ComposerBannerStackItem | null {
+}): CatchUp | null {
   const gt = useGT();
   const { threadRef, shell } = input;
   const key = threadRef === null ? null : scopedThreadKey(threadRef);
@@ -102,37 +109,72 @@ export function useCatchUpBannerItem(input: {
   });
   if (summary === null) return null;
   const lines = [
-    summary.fileCount > 0
-      ? gt`${plural(
-          { count: summary.fileCount },
-          {
-            one: gtPart`${{ count: summary.fileCount }} file changed`,
-            other: gtPart`${{ count: summary.fileCount }} files changed`,
-          },
-        )} (+${{ additions: summary.additions }} −${{ deletions: summary.deletions }})`
-      : null,
     summary.checkFailures > 0 ? gt`The done check reported a problem` : null,
     summary.pending ? gt`Waiting on your approval or answer` : null,
   ].filter((line) => line !== null);
   return {
-    id: "catch-up",
-    variant: "info",
-    icon: <HistoryIcon />,
     title: gt`Since you looked`,
-    description: (
+    summary: (
       <>
-        {lines.join(" · ")}
-        {summary.topPaths.length > 0 ? (
+        {summary.fileCount > 0 ? (
           <>
-            {" "}
-            <InlineButton onClick={() => useRightPanelStore.getState().open(threadRef, "diff")}>
-              {summary.topPaths.join(", ")}
-            </InlineButton>
+            {gt`${plural(
+              { count: summary.fileCount },
+              {
+                one: gtPart`${{ count: summary.fileCount }} file changed`,
+                other: gtPart`${{ count: summary.fileCount }} files changed`,
+              },
+            )}`}{" "}
+            <DiffStatLabel
+              layout="inline"
+              additions={summary.additions}
+              deletions={summary.deletions}
+            />
+            {lines.length > 0 ? " · " : null}
           </>
         ) : null}
+        {lines.join(" · ")}
       </>
     ),
-    dismissLabel: gt`Dismiss`,
+    onOpenDiff:
+      summary.fileCount > 0 ? () => useRightPanelStore.getState().open(threadRef, "diff") : null,
     onDismiss: () => setSnapshot({ ...snapshot, dismissed: true }),
   };
+}
+
+/** The catch-up as a chip in the composer header; it opens the diff and can be dismissed. */
+export function ComposerCatchUpChip({ catchUp }: { readonly catchUp: CatchUp }) {
+  const gt = useGT();
+  const text = (
+    <>
+      <span className="text-foreground">{catchUp.title}</span> {catchUp.summary}
+    </>
+  );
+  return (
+    <span
+      data-composer-header-item
+      className="flex h-6 min-w-0 items-center gap-1.5 rounded-full bg-foreground/5 ps-2 text-muted-foreground"
+    >
+      <HistoryIcon aria-hidden className="size-3.5 shrink-0" />
+      {catchUp.onOpenDiff === null ? (
+        <span className="min-w-0 truncate">{text}</span>
+      ) : (
+        <button
+          type="button"
+          onClick={catchUp.onOpenDiff}
+          className="min-w-0 truncate text-start hover:text-foreground"
+        >
+          {text}
+        </button>
+      )}
+      <Button
+        variant="ghost"
+        size="icon-xs-pill"
+        aria-label={gt`Dismiss`}
+        onClick={catchUp.onDismiss}
+      >
+        <XIcon />
+      </Button>
+    </span>
+  );
 }

@@ -73,7 +73,7 @@ apps/web/src/components/chat/PanelLayoutControls.tsx
 
 ## Ponytail band and Ricey toggle
 
-Why: Claude threads show a compact ponytail band (level switch, session cost, agent time and reuse) above the composer, and Ricey is off by default with a switch in Appearance (PR #1).
+Why: Claude threads show a compact ponytail band (level switch, session cost, agent time and reuse) in a thin header row inside the composer, and Ricey is off by default with a switch in Appearance (PR #1).
 
 ```
 apps/server/src/ponytail/**
@@ -141,7 +141,7 @@ oxlint-plugin-t3code/legacy-mock-soup-allowlist.json
 
 ## Catch-up and phone push
 
-Why: a card that says what changed since you last looked at a thread, and an optional ntfy push of that summary to your phone.
+Why: a chip in the composer header that says what changed since you last looked at a thread, and an optional ntfy push of that summary to your phone.
 
 ```
 apps/web/src/components/chat/ComposerCatchUp.tsx
