@@ -277,10 +277,10 @@ const IMAGE_MIME_TYPES: Record<string, string> = {
   ico: "image/x-icon",
 };
 const IMAGE_EXTENSIONS = Object.keys(IMAGE_MIME_TYPES).join("|");
-const ABSOLUTE_PATH = String.raw`(?:/(?!/)|[a-z]:[\\/])`;
+const ABSOLUTE_PATH = String.raw`(?:file:\/\/(?=\/(?!\/))|file:\/\/\/(?=[a-z]:[\\/]))?(?:/(?!/)|[a-z]:[\\/])`;
 const LOCAL_IMAGE_PATTERN = new RegExp(
   String.raw`(["'\x60])(${ABSOLUTE_PATH}(?:(?!\1)[^\r\n]){0,2048}?\.(?:${IMAGE_EXTENSIONS}))(?:(?<=\.svg)#(?:(?!\1)[^\r\n]){0,2048})?\1` +
-    String.raw`|url\(\s*(${ABSOLUTE_PATH}[^\s"'\x60()]{0,2048}?\.(?:${IMAGE_EXTENSIONS}))(?:(?<=\.svg)#[^\s"'\x60()]{0,2048})?\s*\)`,
+    String.raw`|url\(\s*(${ABSOLUTE_PATH}[^\r\n"'\x60()]{0,2048}?\.(?:${IMAGE_EXTENSIONS}))(?:(?<=\.svg)#[^\s"'\x60()]{0,2048})?\s*\)`,
   "gid",
 );
 const HTML_TAG_END = String.raw`(?:[^"'<>]|"[^"]*(?:"|$)|'[^']*(?:'|$))*(?:>|$)`;
@@ -330,9 +330,17 @@ const findLocalImages = (html: string) => {
   });
 };
 
+const stripLocalFileScheme = (reference: string) => {
+  if (/^file:\/\/\/[a-z]:[\\/]/i.test(reference)) return reference.slice("file:///".length);
+  if (/^file:\/\/\/(?!\/)/i.test(reference)) return reference.slice("file://".length);
+  return reference;
+};
+
 // Inside a JS string literal a Windows path's backslashes are escaped.
-const filePathFor = (reference: string) =>
-  /^[a-z]:/i.test(reference) ? reference.replaceAll("\\\\", "\\") : reference;
+const filePathFor = (reference: string) => {
+  const local = stripLocalFileScheme(reference);
+  return /^[a-z]:/i.test(local) ? local.replaceAll("\\\\", "\\") : local;
+};
 
 // Try the literal path first so raw filesystem strings keep working, then percent-decode URL paths.
 const filePathCandidatesFor = (reference: string) => {
@@ -588,17 +596,31 @@ const make = Effect.gen(function* () {
 
   const readPageFile = Effect.fn("HtmlRender.readPageFile")(function* (filePath: string) {
     const unreadable = new HtmlRenderFileError({ path: filePath });
-    if (!path.isAbsolute(filePath) || isNetworkPath(filePath)) return yield* unreadable;
+    const candidates = filePathCandidatesFor(filePath).filter(
+      (candidate) => path.isAbsolute(candidate) && !isNetworkPath(candidate),
+    );
+    if (candidates.length === 0) return yield* unreadable;
     // Check the resolved file, so a symlink named .html cannot reach another file.
-    const realPath = yield* fileSystem
-      .realPath(filePath)
-      .pipe(
-        Effect.mapError((cause) =>
+    let realPath: string | undefined;
+    let notFoundCause: unknown;
+    for (const candidate of candidates) {
+      const resolved = yield* fileSystem.realPath(candidate).pipe(
+        Effect.map((value) => ({ ok: true as const, value })),
+        Effect.catch((cause) =>
           cause.reason._tag === "NotFound"
-            ? new HtmlRenderFileNotFoundError({ path: filePath, cause })
-            : new HtmlRenderFileError({ path: filePath, cause }),
+            ? Effect.succeed({ ok: false as const, cause })
+            : Effect.fail(new HtmlRenderFileError({ path: filePath, cause })),
         ),
       );
+      if (resolved.ok) {
+        realPath = resolved.value;
+        break;
+      }
+      notFoundCause = resolved.cause;
+    }
+    if (realPath === undefined) {
+      return yield* new HtmlRenderFileNotFoundError({ path: filePath, cause: notFoundCause });
+    }
     if (!HTML_FILE_EXTENSION.test(realPath) || (yield* isServerInternalPath(realPath))) {
       return yield* unreadable;
     }
