@@ -367,35 +367,35 @@ export function useComposerAttachmentIntake(input: {
       }
     }
     // The draft drops a file whose name, type and size match one it holds. Only those files are
-    // read, so an edited copy is kept and a byte-for-byte repeat is still dropped.
+    // read, so an edited copy is kept and a byte-for-byte repeat is still dropped. A question
+    // answer keeps the drop: an option picked during the read sets its attachments aside.
     const heldFileIds = new Set(getComposerDraft(attachmentDraftTarget)?.files.map((f) => f.id));
     const repeatedFiles = acceptedFiles.filter((file) => !heldFileIds.has(file.id));
-    const keepingDistinctFiles =
-      repeatedFiles.length === 0
-        ? undefined
-        : pendingDraftWork.stageAttachment(attachmentTargetKey, async () => {
-            const distinct: ComposerFileAttachment[] = [];
-            for (const file of repeatedFiles) {
-              const held = [
-                ...(getComposerDraft(attachmentDraftTarget)?.files ?? []),
-                ...distinct,
-              ].filter(
-                (candidate) => composerFileDedupKey(candidate) === composerFileDedupKey(file),
-              );
-              let drop = held.length === 0;
-              for (const candidate of held) {
-                if (drop) break;
-                drop =
-                  !candidate.file ||
-                  !file.file ||
-                  (await composerFilesHaveSameBytes(candidate.file, file.file));
-              }
-              if (!drop) distinct.push(file);
-            }
-            if (distinct.length > 0)
-              addFilesToDraft(distinct, undefined, { allowDuplicates: true });
-            return true;
-          });
+    const keepDistinctFiles = async () => {
+      if (repeatedFiles.length === 0 || questionAttachmentTarget) return;
+      await pendingDraftWork.stageAttachment(attachmentTargetKey, async () => {
+        const distinct: ComposerFileAttachment[] = [];
+        for (const file of repeatedFiles) {
+          const held = [...(getComposerDraft(attachmentDraftTarget)?.files ?? []), ...distinct].filter(
+            (candidate) => composerFileDedupKey(candidate) === composerFileDedupKey(file),
+          );
+          let drop = held.length === 0;
+          for (const candidate of held) {
+            if (drop) break;
+            drop =
+              !candidate.file ||
+              !file.file ||
+              (await composerFilesHaveSameBytes(candidate.file, file.file));
+          }
+          if (!drop) distinct.push(file);
+        }
+        if (distinct.length === 0) return true;
+        const stored = addFilesToDraft(distinct, undefined, { allowDuplicates: true });
+        // Another paste may have taken the last slot during the read.
+        if (stored.length < distinct.length) setThreadError(threadId, attachmentLimitError);
+        return stored.length === distinct.length;
+      });
+    };
 
     const applyLocalPathFallbacks = async () => {
       if (localPathFallbacks.length === 0 || !insertLocalFileFallbackPaths) return;
@@ -448,7 +448,8 @@ export function useComposerAttachmentIntake(input: {
       });
     };
     if (acceptedImages.length === 0) {
-      await Promise.all([applyLocalPathFallbacks(), keepingDistinctFiles]);
+      await applyLocalPathFallbacks();
+      await keepDistinctFiles();
       return { inserted: insertedAny, staged: stagedCount };
     }
 
@@ -476,7 +477,8 @@ export function useComposerAttachmentIntake(input: {
       imageAttachmentsGetChips && !insertedAny
         ? composerEditorRef.current?.captureAttachmentInsertion()
         : undefined;
-    await Promise.all([applyLocalPathFallbacks(), keepingDistinctFiles]);
+    await applyLocalPathFallbacks();
+    await keepDistinctFiles();
     if (insertedAny) {
       pendingInsertion?.dispose();
       pendingInsertion = undefined;
