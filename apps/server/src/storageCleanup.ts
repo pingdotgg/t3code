@@ -502,6 +502,14 @@ const make = Effect.gen(function* () {
             maxOutputBytes: 64 * 1024,
           });
           const tracked = result.stdout.split("\0").filter(Boolean);
+          // Without exclude rules this lists ignored files too: a local ref or object Git status hides.
+          const untracked = yield* git.execute({
+            operation: "StorageCleanup.trackedBareFixture",
+            cwd: path.dirname(directory),
+            args: ["--literal-pathspecs", "ls-files", "-z", "--others", "--", folder],
+            maxOutputBytes: 1024,
+          });
+          if (untracked.stdout.length > 0) return false;
           return markers.every((marker) =>
             tracked.some(
               (file) => file === `${folder}/${marker}` || file.startsWith(`${folder}/${marker}/`),
