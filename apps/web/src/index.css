@@ -1641,6 +1641,18 @@ html[data-theme-id] [data-chat-header] [data-slot="separator"] {
   background-color: var(--contrast-toolbar-border);
 }
 
+/* The breadcrumb's utilities read contrast tokens solved against the canvas.
+   Themes have no muted toolbar text role, so the canvas's muted roles only
+   stand in while the toolbar is the canvas. */
+html[data-theme-id] [data-chat-header] nav {
+  --contrast-foreground: var(--contrast-toolbar-foreground);
+}
+
+html[data-theme-id][data-theme-distinct-toolbar] [data-chat-header] nav {
+  --contrast-muted-foreground: var(--contrast-toolbar-foreground);
+  --contrast-icon-muted: var(--contrast-toolbar-foreground);
+}
+
 /* Chat code blocks join the other code surfaces on the code tokens. The
    default look keeps its secondary/input tints; themed palettes tint those
    surfaces with the accent, which fights syntax highlighting. */

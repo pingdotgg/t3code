@@ -1,4 +1,5 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { T3_CODE_DARK_THEME_COLORS } from "@t3tools/shared/themePalettes";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -21,7 +22,9 @@ vi.mock(import("~/hooks/useThreadActionMenu"), () => ({
   useThreadActionMenu: () => ({ openMenu, closeMenu: () => {}, readMenu: () => null }),
 }));
 
+import "~/index.css";
 import { render } from "../../../test/render";
+import { applyThemeColorPreview } from "../../themePalette";
 import { ChatHeader } from "./ChatHeader";
 
 function header(title: string) {
@@ -85,3 +88,68 @@ it.each(["blur", "Enter"] as const)(
     expect(persisted.title).toBe("My edited title");
   },
 );
+
+it.each([
+  ["a distinct toolbar", true],
+  ["a toolbar that is the canvas", false],
+] as const)("colors the breadcrumb for %s", async (_name, distinct) => {
+  const root = document.documentElement;
+  using _theme = {
+    [Symbol.dispose]: () => {
+      root.removeAttribute("style");
+      delete root.dataset.themeId;
+      delete root.dataset.themeDistinctToolbar;
+    },
+  };
+  applyThemeColorPreview(
+    {
+      ...T3_CODE_DARK_THEME_COLORS,
+      text: "#00ff41",
+      mutedForeground: "#008f11",
+      iconMuted: "#008f11",
+      ...(distinct
+        ? { toolbar: "#008f11", toolbarForeground: "#000000" }
+        : { toolbarForeground: "#00ff41" }),
+    },
+    "dark",
+    undefined,
+  );
+  await using screen = await render(
+    <>
+      <header data-chat-header>
+        <ChatHeader
+          activeThreadEnvironmentId={EnvironmentId.make("environment")}
+          activeThreadId={ThreadId.make("thread")}
+          activeThreadTitle="Child"
+          isServerThread
+          activeProject={null}
+          parentThreadLink={{ threadId: ThreadId.make("parent"), title: "Parent" }}
+          onOpenThread={() => {}}
+          rightPanelOpen={false}
+        />
+      </header>
+      <span className="text-muted-foreground">Canvas muted</span>
+      <span className="text-foreground">Canvas text</span>
+    </>,
+  );
+  const colorOf = (element: Element | null | undefined) =>
+    element ? getComputedStyle(element).color : undefined;
+  const container = screen.container;
+  const parent = screen.getByRole("button", { name: "Open parent thread: Parent" }).element();
+  const separator = container.querySelector("nav li[aria-hidden]");
+  const title = container.querySelector("nav li[aria-current]");
+  const toolbarText = colorOf(container.querySelector("[data-chat-header]"));
+  const canvasMuted = colorOf(screen.getByText("Canvas muted").element());
+
+  if (distinct) {
+    expect([colorOf(parent), colorOf(separator), colorOf(title)]).toEqual([
+      toolbarText,
+      toolbarText,
+      toolbarText,
+    ]);
+    expect(toolbarText).not.toBe(canvasMuted);
+  } else {
+    expect(colorOf(title)).toBe(colorOf(screen.getByText("Canvas text").element()));
+    expect([colorOf(parent), colorOf(separator)]).toEqual([canvasMuted, canvasMuted]);
+  }
+});

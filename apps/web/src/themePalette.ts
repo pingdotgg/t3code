@@ -830,6 +830,11 @@ function applyContextChipVariables(root: HTMLElement, colors: ThemeColors): void
   }
 }
 
+function applyDistinctToolbar(root: HTMLElement, colors: ThemeColors): void {
+  if (colors.toolbar === colors.canvas) delete root.dataset.themeDistinctToolbar;
+  else root.dataset.themeDistinctToolbar = "";
+}
+
 const STANDARD_STATUS_COLORS = {
   light: {
     error: "#fb2c36",
@@ -1809,6 +1814,7 @@ export function applyThemeColorPreview(
     if (isThemeColor(value)) root.style.setProperty(APP_THEME_VARIABLES[role], value);
   }
   applyContextChipVariables(root, colors);
+  applyDistinctToolbar(root, colors);
   applyThemeCss(css);
   // A draft has no published wallpaper, so the stored theme's must not show under it.
   applyThemeBackground(undefined);
@@ -1836,10 +1842,12 @@ export function applyThemePalette(theme: ThemePreference, appearance?: ThemeAppe
       root.style.setProperty(APP_THEME_VARIABLES[role], value);
     }
     applyContextChipVariables(root, colors);
+    applyDistinctToolbar(root, colors);
     return;
   }
 
   delete root.dataset.themeId;
+  delete root.dataset.themeDistinctToolbar;
   for (const variable of Object.values(APP_THEME_VARIABLES)) {
     root.style.removeProperty(variable);
   }
