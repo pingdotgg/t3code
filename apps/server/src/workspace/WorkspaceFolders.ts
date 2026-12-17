@@ -244,13 +244,8 @@ const folderProbes = Effect.gen(function* () {
     if (target === undefined) return false;
     const checkout = yield* realPath(folder);
     const gitDir = path.resolve(checkout, target);
-    // An independent checkout can have a gitfile, but a linked worktree's history lives elsewhere.
-    const ownsCommonDir = yield* fileSystem.stat(path.join(gitDir, "commondir")).pipe(
-      Effect.as(false),
-      Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(true)),
-      Effect.orElseSucceed(() => false),
-    );
-    if (!ownsCommonDir) return false;
+    // A linked worktree's metadata names the repository that owns its history.
+    if (yield* exists(path.join(gitDir, "commondir"))) return false;
     const [head, objects, refs] = yield* Effect.all([
       stat(path.join(gitDir, "HEAD")),
       stat(path.join(gitDir, "objects")),
