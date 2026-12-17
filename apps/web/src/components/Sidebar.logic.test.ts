@@ -686,6 +686,25 @@ describe("Working shelf (beta)", () => {
         expect(listed.map(({ key }) => key)).toEqual(target.activeOrder);
       });
 
+      it("a thread from outside dropped under a group's last member joins it as the last member", () => {
+        const open: readonly SidebarListItem[] = [
+          marker("pinned-header"),
+          marker("pinned-divider"),
+          heading("G"),
+          member("g1", "G"),
+          member("g2", "G"),
+          heading("H"),
+          member("h1", "H"),
+          member("h2", "H"),
+          row("a", "active"),
+          marker("settled-header"),
+        ];
+        // Dragging up, the row below G's last member is H's heading.
+        const fromBelow = resolveSidebarDropTarget(open, "a", "heading:H")!;
+        expect(fromBelow.activeOrder.join(" ")).toContain("g1 g2 a h1");
+        expect(fromBelow.group).toBe("G");
+      });
+
       it("drops at the visible edges of a collapsed group that shows only the open thread", () => {
         const collapsed = (open: string): readonly SidebarListItem[] => [
           marker("pinned-divider"),
