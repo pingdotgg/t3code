@@ -92,10 +92,9 @@ const leaveBatch = (threads: Threads, parentId: ThreadId, batch: Batch) =>
   });
 
 /**
- * Groups a thread that `parentId` just launched, while Thread groups is on. An ungrouped parent
- * joins a new group first, so racing launches share it, and leaves it if no thread joins.
- * Never call it for a retry. A linked launch cannot tell, so it passes `once`, a key that lets
- * the parent's command run one time per launched thread.
+ * Groups a thread `parentId` just launched, while Thread groups is on: the group it joined, `null`
+ * if refused, `undefined` if none was tried. An ungrouped parent joins a new group first and leaves
+ * it if no thread joins. Never call it for a retry; a linked launch passes `once` instead.
  */
 export const groupSpawnedThread = Effect.fn("SpawnGroup.groupSpawnedThread")(function* <E, R>(
   scope: McpInvocationScope,
@@ -104,8 +103,8 @@ export const groupSpawnedThread = Effect.fn("SpawnGroup.groupSpawnedThread")(fun
   joinChild: (group: ThreadGroup) => Effect.Effect<unknown, E, R>,
   once?: string,
 ) {
-  if (scope.threadGroups !== true) return;
-  yield* Effect.acquireUseRelease(
+  if (scope.threadGroups !== true) return undefined;
+  return yield* Effect.acquireUseRelease(
     enterBatch(parentId),
     (batch) => groupInBatch(batch, threads, parentId, joinChild, once),
     (batch) => leaveBatch(threads, parentId, batch),
@@ -164,12 +163,13 @@ const groupInBatch = Effect.fnUntraced(function* <E, R>(
     if (group === undefined) return;
   }
   const used = group;
-  yield* joinChild(used).pipe(
+  return yield* joinChild(used).pipe(
     Effect.onExit((exit) =>
       Effect.sync(() => {
         if (Exit.isSuccess(exit) || Exit.hasInterrupts(exit)) batch.joined.add(used.id);
       }),
     ),
-    Effect.ignore,
+    Effect.as<ThreadGroup | null>(used),
+    Effect.orElseSucceed(() => null),
   );
 });

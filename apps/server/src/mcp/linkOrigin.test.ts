@@ -590,8 +590,8 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
           () => Effect.suspend(() => (joins++, join)),
           "environment:laptop:thread:remote",
         );
-      yield* linked(Effect.void);
-      yield* linked(Effect.void);
+      assert.deepEqual(yield* linked(Effect.void), yield* groupOf(parent));
+      assert.isUndefined(yield* linked(Effect.void));
       assert.equal(joins, 1);
       // A subagent made while subagents still inherited groups keeps its parent's; its launch joins none.
       const asOldSubagent: typeof threads = {
@@ -614,13 +614,15 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       assert.equal(joins, 1);
       // A machine that cannot group the new thread leaves an ungrouped parent ungrouped.
       yield* setGroup(parent, null);
-      yield* SpawnGroup.groupSpawnedThread(
+      // It reports the thread as ungrouped, so the caller does not claim it joined.
+      const unsupported = yield* SpawnGroup.groupSpawnedThread(
         agent(true),
         threads,
         parent,
         () => Effect.fail("unsupported"),
         "environment:laptop:thread:old-peer",
       );
+      assert.isNull(unsupported);
       assert.equal(yield* groupOf(parent), null);
       // A launch that joins the new group while the refusal is on its way keeps the parent in it.
       const asked = yield* Deferred.make<void>();

@@ -25,6 +25,7 @@ import {
   SourceControlCloneRepositoryResult,
   OrchestratorMcpThreadImportInput,
   OrchestratorMcpThreadImportResult,
+  ThreadGroup,
 } from "@t3tools/contracts";
 import * as FileSystem from "effect/FileSystem";
 import * as DocumentText from "../../../provider/DocumentText.ts";
@@ -214,6 +215,12 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     modelSelection: ModelSelection,
     runId: Schema.NullOr(RunId),
     status: Schema.NullOr(OrchestrationV2RunStatus),
+    group: Schema.optional(
+      Schema.NullOr(ThreadGroup).annotate({
+        description:
+          "Set when your launch tried to group it: the group it joined, or null when it stayed ungrouped (e.g. Thread groups off on its machine).",
+      }),
+    ),
   }),
   dependencies: [
     ...shared.dependencies,
