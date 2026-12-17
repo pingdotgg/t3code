@@ -635,9 +635,9 @@ describe("Spec: Server Config Cache and Provider Catalog Digests", () => {
     const host = Server.host("env-skill-mentions", {
       serverConfig: { providers: [Server.provider("claudeAgent", "claudeAgent")] },
     });
-    const skill = (name: string, scope: string) => ({
+    const skill = (name: string, scope: string, root = `/${scope}`) => ({
       name,
-      path: `/${scope}/${name}/SKILL.md`,
+      path: `${root}/${name}/SKILL.md`,
       scope,
       enabled: true,
     });
@@ -652,9 +652,16 @@ describe("Spec: Server Config Cache and Provider Catalog Digests", () => {
           workspaceSnapshots: [
             {
               cwd: "/repo",
+              fallbackCwd: "/main",
               checkedAt: "2026-04-10T00:00:00.000Z",
               slashCommands: [],
-              skills: [skill("land", "user"), skill("deploy", "project")],
+              skills: [
+                skill("land", "user"),
+                skill("deploy", "project"),
+                // A relative config directory: user scope, but the folder's own files.
+                skill("lint", "user", "/repo/.claude/skills"),
+                skill("ship", "user", "/main/.claude/skills"),
+              ],
             },
           ],
         }),

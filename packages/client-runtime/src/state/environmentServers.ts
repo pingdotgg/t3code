@@ -595,15 +595,27 @@ export type RetainedSkillMentions = typeof RetainedSkillMentions.Type;
 const skillMentionsPersistence = persistQuery(Schema.Array(RetainedSkillMentions));
 const SKILL_MENTIONS_KEY = "provider-skill-mentions";
 
+const comparablePath = (pathValue: string) => pathValue.replaceAll("\\", "/").toLowerCase();
+
 function recordSkillMentions(
   current: ReadonlyArray<RetainedSkillMentions>,
   instanceId: ProviderInstanceId,
-  scanned: ServerProviderWorkspaceSnapshot["skills"],
+  scanned: ServerProviderWorkspaceSnapshot,
 ): ReadonlyArray<RetainedSkillMentions> {
+  // A config or plugin directory given relative to the folder reports user scope from inside it.
+  const folders = [scanned.cwd, scanned.fallbackCwd].flatMap((folder) =>
+    folder === undefined ? [] : [`${comparablePath(folder).replace(/\/+$/, "")}/`],
+  );
   const names = new Set<string>();
-  for (const skill of scanned) {
+  for (const skill of scanned.skills) {
     const kind = resolveProviderSkillSourceKind(skill);
-    if (kind === "personal" || kind === "system") names.add(skill.name);
+    const skillPath = comparablePath(skill.path);
+    if (
+      (kind === "personal" || kind === "system") &&
+      !folders.some((folder) => skillPath.startsWith(folder))
+    ) {
+      names.add(skill.name);
+    }
   }
   const held = current.find((entry) => entry.instanceId === instanceId);
   if (
@@ -845,7 +857,7 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
     // A pending snapshot is rescanned, and its skills can still be incomplete.
     if (scanned === undefined || isProviderWorkspaceSnapshotPending(scanned)) return;
     const changed = yield* SubscriptionRef.modify(lists.skillMentions, (held) => {
-      const next = recordSkillMentions(held, reply.instanceId, scanned.skills);
+      const next = recordSkillMentions(held, reply.instanceId, scanned);
       return [next === held ? undefined : next, next];
     });
     if (changed !== undefined) {
