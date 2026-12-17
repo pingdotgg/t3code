@@ -332,9 +332,21 @@ describe("GhosttyTerminalSurface visibility", () => {
     Object.assign(document, { execCommand });
     surface.write("SELECTED_OUTPUT");
     surface.selectAll();
+    const format = vi.spyOn(GhosttyTerminalCore.prototype, "selectionText");
     // Russian layout: Cyrillic Es (U+0421) on the physical C key.
     key(surface, "С", "KeyC", { ctrlKey: true, shiftKey: true });
     expect(execCommand).toHaveBeenCalledWith("copy");
+    expect(format).toHaveBeenCalledTimes(1);
+
+    format.mockClear();
+    const setData = vi.fn();
+    surface.input.dispatchEvent(
+      Object.assign(new Event("copy", { cancelable: true }), {
+        clipboardData: { setData },
+      }),
+    );
+    expect(setData).toHaveBeenCalledWith("text/plain", "SELECTED_OUTPUT");
+    expect(format).toHaveBeenCalledTimes(1);
     expect(harness.onData).not.toHaveBeenCalled();
   });
 
