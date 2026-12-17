@@ -1,4 +1,4 @@
-import { groupDraft } from "@t3tools/client-runtime/thread-group-editor";
+import { groupDraft, threadGroupEdits } from "@t3tools/client-runtime/thread-group-editor";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -7,11 +7,7 @@ import {
   threadGroupEditTargets,
   threadGroupName,
 } from "@t3tools/client-runtime/state/thread-groups";
-import {
-  AuthOrchestrationOperateScope,
-  sameThreadGroup,
-  type ThreadGroup,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, type ThreadGroup } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { msg, part, plural } from "gt-i18n";
 
@@ -132,13 +128,12 @@ export function threadGroupDraft(group: ThreadGroup) {
   return groupDraft(group, liveThreads());
 }
 
-export function editThreadGroup(group: ThreadGroup) {
-  const targets = threadGroupEditTargets(liveThreads(), group.id).filter(
-    (thread) => !sameThreadGroup(thread.group, group),
-  );
+export function editThreadGroup(draft: ReturnType<typeof threadGroupDraft>) {
+  const changes = threadGroupEdits(draft, liveThreads());
+  const targets = changes.map(({ thread }) => thread);
   if (targets.length === 0 || !canChange(targets)) return;
   impactHaptic();
-  void setThreadGroups(targets.map((thread) => ({ thread, group })));
+  void setThreadGroups(changes);
 }
 
 export async function ungroupThreadGroup(group: ThreadGroup) {

@@ -1,5 +1,6 @@
 import {
   ProjectMonogramText,
+  sameThreadGroup,
   type ProjectIconColor,
   type ProjectIconOverride,
   type ThreadGroup,
@@ -11,7 +12,7 @@ import emojiRegex from "emoji-regex";
 import { msg } from "gt-i18n";
 import { icons, type Icons } from "lucide";
 import type { EnvironmentThreadShell } from "./state/models.ts";
-import { threadGroupIcons, threadGroupName } from "./state/threadGroups.ts";
+import { threadGroupEditTargets, threadGroupIcons, threadGroupName } from "./state/threadGroups.ts";
 
 export const groupIconColorLabels = {
   gray: msg({ context: "colour name, project icon colour" })`Gray`,
@@ -106,6 +107,7 @@ export function groupIconSvg(icon: Extract<ProjectIconOverride, { kind: "lucide"
 
 interface Draft {
   id: string;
+  originalName: string;
   originalIcon: ThreadGroup["icon"];
   name: string;
   mode: ProjectIconOverride["kind"];
@@ -120,6 +122,7 @@ export function groupDraft(group: ThreadGroup, threads: readonly EnvironmentThre
   const icon = group.icon ?? threadGroupIcons(threads).get(id);
   return {
     id,
+    originalName: name,
     originalIcon: icon,
     name,
     mode: icon?.kind ?? "lucide",
@@ -128,6 +131,18 @@ export function groupDraft(group: ThreadGroup, threads: readonly EnvironmentThre
     emoji: icon?.kind === "emoji" ? icon.emoji : "",
     letters: icon?.kind === "monogram" ? icon.text : projectMonogram(name),
   };
+}
+
+export function threadGroupEdits(draft: Draft, threads: readonly EnvironmentThreadShell[]) {
+  const next = editedThreadGroup(draft);
+  if (!next) return [];
+  const keepIcon = sameThreadGroup(next, { ...next, icon: draft.originalIcon });
+  return threadGroupEditTargets(threads, draft.id).flatMap((thread) => {
+    const live = thread.group!;
+    const name = next.name === draft.originalName ? live.name : next.name;
+    const group = { ...(keepIcon ? live : next), name };
+    return sameThreadGroup(live, group) ? [] : [{ thread, group }];
+  });
 }
 
 export function editedThreadGroup(draft: Draft): ThreadGroup | null {

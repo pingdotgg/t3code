@@ -1,7 +1,7 @@
 import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { editedThreadGroup, groupDraft } from "../threadGroupEditor.ts";
+import { editedThreadGroup, groupDraft, threadGroupEdits } from "../threadGroupEditor.ts";
 import { previewThreads } from "../threadRowPreviewThreads.ts";
 import { threadGroupEditTargets } from "./threadGroups.ts";
 // Import through the same entry as the apps so threadList.ts initializes before threadListLayout.ts.
@@ -195,6 +195,16 @@ describe("buildThreadListItems", () => {
     const draft = groupDraft(groupA, threads);
     expect(editedThreadGroup({ ...draft, name: "Renamed" })?.icon).toEqual(icon);
     expect(editedThreadGroup({ ...draft, iconName: undefined })).toEqual(groupA);
+    const live = { ...groupA, name: "Remote", icon: { ...icon, name: "star" } };
+    const members = [{ ...active!, group: live }];
+    expect(threadGroupEdits({ ...draft, name: "Local" }, members)[0]?.group).toEqual({
+      ...live,
+      name: "Local",
+    });
+    expect(threadGroupEdits({ ...draft, iconName: undefined }, members)[0]?.group).toEqual({
+      id: groupA.id,
+      name: live.name,
+    });
     expect(threadGroupHeadingsEqual(heading, { ...heading, group: groupA })).toBe(false);
     expect(rows[0]).toMatchObject({ heading: { pullRequestCount: 2 } });
     // Active groupA is toggled collapsed (no selected thread -> 0 rows under its heading).

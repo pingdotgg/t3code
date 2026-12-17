@@ -77,7 +77,7 @@ export function ThreadGroupEditSheet({ route }: StaticScreenProps<ThreadGroup>) 
             disabled: !next,
             onPress: () => {
               if (!next) return;
-              editThreadGroup(next, m);
+              editThreadGroup(draft, m);
               navigation.goBack();
             },
           }}

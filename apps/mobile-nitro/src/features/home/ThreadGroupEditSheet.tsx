@@ -156,7 +156,7 @@ export function ThreadGroupEditSheet() {
         disabled={!next}
         onPress={() => {
           if (!next) return;
-          editThreadGroup(next);
+          editThreadGroup(draft);
           navigation.goBack();
         }}
       />
