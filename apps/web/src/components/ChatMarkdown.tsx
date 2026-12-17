@@ -154,9 +154,9 @@ import {
 import { isElectron } from "../env";
 import { readLocalApi } from "../localApi";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { hostEnvironmentIdAtom, primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
+import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { cn } from "../lib/utils";
-import { resolveRemoteOpenState, useRemoteOpenResolution } from "../remoteOpen";
+import { readRemoteOpenState, useRemoteOpenResolution } from "../remoteOpen";
 import { rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
 import { useDiffPanelStore } from "../diffPanelStore";
 import { repositoryFilePath } from "@t3tools/client-runtime/state/thread-repositories";
@@ -877,16 +877,7 @@ function useChatMarkdownState(
         ) {
           // The connection may resolve while the media lookup is pending.
           const target = readPreparedConnection(environmentId)?.target ?? null;
-          if (
-            target !== null &&
-            resolveRemoteOpenState({
-              target,
-              routes: [],
-              remoteOpenTargets: undefined,
-              isDesktopRenderer: window.desktopBridge !== undefined,
-              hostEnvironmentId: appAtomRegistry.get(hostEnvironmentIdAtom),
-            }).mode !== "local-exec"
-          ) {
+          if (target !== null && readRemoteOpenState(environmentId).mode !== "local-exec") {
             description = gt`The file was not found on ${{ machine: target.label }} at ${{ path: error.checkedPath ?? error.resource.path }}.`;
           }
         }

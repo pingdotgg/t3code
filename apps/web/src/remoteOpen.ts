@@ -1,4 +1,6 @@
 import {
+  connectionRouteId,
+  connectionRouteKind,
   connectionRoutes,
   type ConnectionRoute,
   type ConnectionTarget,
@@ -11,14 +13,16 @@ import {
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { Atom } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { useAtomValue } from "@effect/atom-react";
 
 import { browserClientOs, type BrowserIdentity } from "~/connection/clientMetadata";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { isLoopbackHostname } from "~/environments/primary/target";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentPresentations } from "~/state/presentation";
+import { environmentSession } from "~/state/session";
 import { hostEnvironmentIdAtom } from "~/state/primaryEnvironment";
 
 export interface RemoteOpenHost {
@@ -41,9 +45,15 @@ export interface RemoteOpenResolution {
 
 const LOCAL_EXEC: RemoteOpenState = { mode: "local-exec" };
 const REMOTE_UNAVAILABLE: RemoteOpenState = { mode: "remote-unavailable" };
-const UNRESOLVED_REMOTE_OPEN: RemoteOpenResolution = {
+
+interface RouteRemoteOpenResolution extends RemoteOpenResolution {
+  readonly connectedRouteId: string | null;
+}
+
+const UNRESOLVED_REMOTE_OPEN: RouteRemoteOpenResolution = {
   state: LOCAL_EXEC,
   isResolved: false,
+  connectedRouteId: null,
 };
 
 function parseHostname(url: string): string | null {
@@ -54,12 +64,17 @@ function parseHostname(url: string): string | null {
   }
 }
 
+function sshTargetOf(route: ConnectionRoute | undefined) {
+  const profile = route === undefined ? null : Option.getOrNull(route.profile);
+  return profile?._tag === "SshConnectionProfile" && profile.target.alias.length > 0
+    ? profile.target
+    : null;
+}
+
 function firstSshTarget(routes: ReadonlyArray<ConnectionRoute>) {
   for (const route of routes) {
-    const profile = Option.getOrNull(route.profile);
-    if (profile?._tag === "SshConnectionProfile" && profile.target.alias.length > 0) {
-      return profile.target;
-    }
+    const target = sshTargetOf(route);
+    if (target !== null) return target;
   }
   return null;
 }
@@ -68,12 +83,20 @@ export function resolveRemoteOpenState(input: {
   readonly target: ConnectionTarget | null;
   /** The environment's saved routes, preferred route first. */
   readonly routes: ReadonlyArray<ConnectionRoute>;
+  /** The route the client is connected through, which need not be the preferred one. */
+  readonly connectedRouteId: string | null;
   readonly remoteOpenTargets: ReadonlyArray<RemoteOpenTarget> | undefined;
   readonly isDesktopRenderer: boolean;
   readonly hostEnvironmentId: string | null;
 }): RemoteOpenState {
   const { target } = input;
   if (target === null || target.environmentId === input.hostEnvironmentId) {
+    return LOCAL_EXEC;
+  }
+  const connectedRoute = input.routes.find(
+    (route) => connectionRouteId(route.target) === input.connectedRouteId,
+  );
+  if (connectedRoute !== undefined && connectionRouteKind(connectedRoute) === "loopback") {
     return LOCAL_EXEC;
   }
   if (target._tag === "PrimaryConnectionTarget") {
@@ -89,7 +112,7 @@ export function resolveRemoteOpenState(input: {
     return LOCAL_EXEC;
   }
 
-  const sshTarget = firstSshTarget(input.routes);
+  const sshTarget = sshTargetOf(connectedRoute) ?? firstSshTarget(input.routes);
   if (sshTarget !== null) {
     const { alias } = sshTarget;
     const userSeparator = alias.lastIndexOf("@");
@@ -123,30 +146,54 @@ function remoteOpenStatesEqual(previous: RemoteOpenState, next: RemoteOpenState)
 }
 
 // Config pushes recreate presentations; preserve equal resolutions to avoid re-rendering file links.
+// Kept alive and eager so the last connected route outlives the views, and removal clears it.
 const remoteOpenResolutionAtom = Atom.family((environmentId: EnvironmentId) =>
-  Atom.make((get): RemoteOpenResolution => {
+  Atom.make((get): RouteRemoteOpenResolution => {
     const presentation = get(environmentPresentations.presentationAtom(environmentId));
     const entry = presentation?.entry ?? null;
     if (entry === null) {
       return UNRESOLVED_REMOTE_OPEN;
     }
-    const next: RemoteOpenResolution = {
+    const previous = Option.getOrNull(get.self<RouteRemoteOpenResolution>());
+    const routes = connectionRoutes(entry);
+    const connection = Option.getOrNull(
+      get(environmentSession.preparedConnectionValueAtom(environmentId)),
+    );
+    // Attempts publish their candidate before it connects, so only a live session moves the route.
+    const isConnected = AsyncResult.getOrElse(
+      get(environmentSession.transportSessionAtom(environmentId)),
+      () => Option.none(),
+    ).pipe(Option.isSome);
+    const retainedRouteId = previous?.connectedRouteId ?? null;
+    const connectedRouteId =
+      isConnected && connection !== null
+        ? connectionRouteId(connection.target)
+        : routes.some((route) => connectionRouteId(route.target) === retainedRouteId)
+          ? retainedRouteId
+          : null;
+    const next: RouteRemoteOpenResolution = {
       state: resolveRemoteOpenState({
         target: entry.target,
-        routes: connectionRoutes(entry),
+        routes,
+        connectedRouteId,
         remoteOpenTargets: presentation?.serverConfig?.remoteOpenTargets,
         isDesktopRenderer: window.desktopBridge !== undefined,
         hostEnvironmentId: get(hostEnvironmentIdAtom),
       }),
       isResolved: true,
+      connectedRouteId,
     };
-    const previous = Option.getOrNull(get.self<RemoteOpenResolution>());
     return previous !== null &&
       previous.isResolved &&
+      previous.connectedRouteId === connectedRouteId &&
       remoteOpenStatesEqual(previous.state, next.state)
       ? previous
       : next;
-  }).pipe(Atom.withLabel(`remote-open-resolution:${environmentId}`)),
+  }).pipe(
+    Atom.keepAlive,
+    Atom.setLazy(false),
+    Atom.withLabel(`remote-open-resolution:${environmentId}`),
+  ),
 );
 
 const UNRESOLVED_REMOTE_OPEN_ATOM = Atom.make(UNRESOLVED_REMOTE_OPEN);
@@ -159,6 +206,10 @@ export function useRemoteOpenResolution(environmentId: EnvironmentId | null): Re
 
 export function useRemoteOpenState(environmentId: EnvironmentId | null): RemoteOpenState {
   return useRemoteOpenResolution(environmentId).state;
+}
+
+export function readRemoteOpenState(environmentId: EnvironmentId): RemoteOpenState {
+  return appAtomRegistry.get(remoteOpenResolutionAtom(environmentId)).state;
 }
 
 const REMOTE_FALLBACK_EDITORS: ReadonlyArray<EditorId> = ["vscode"];
