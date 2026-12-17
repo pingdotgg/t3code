@@ -414,8 +414,8 @@ function useSyncingMessages(threadRef: ScopedThreadRef, hasDetail: boolean) {
     AsyncResult.getOrElse(result, () => EMPTY_ENVIRONMENT_THREAD_STATE),
   );
   const unconfirmed = useAtomValue(unconfirmedEnvironmentAtom(environmentId));
-  const connected =
-    useAtomValue(environmentPresentations.connectionPhaseAtom(environmentId)) === "connected";
+  const phase = useAtomValue(environmentPresentations.connectionPhaseAtom(environmentId));
+  const connected = phase === "connected";
   const stale = state.status === "cached" || state.status === "synchronizing";
   // A stream error keeps `cached` but shows as an error, so it never reads as syncing.
   const checkingIn =
@@ -423,16 +423,22 @@ function useSyncingMessages(threadRef: ScopedThreadRef, hasDetail: boolean) {
     connected &&
     Option.isNone(state.error) &&
     (stale || (unconfirmed && state.status === "live"));
+  const reconnecting = hasDetail && (phase === "connecting" || phase === "reconnecting");
+  const pending = checkingIn || reconnecting;
   // A cached run may have ended on the host, so it must not read as live until the detail syncs.
   const cachedRunMayBeOver = !connected || unconfirmed || stale;
   const [shown, setShown] = useState(false);
-  if (!checkingIn && shown) setShown(false);
+  if (!pending && shown) setShown(false);
   useEffect(() => {
-    if (!checkingIn) return;
+    if (!pending) return;
     const timer = setTimeout(() => setShown(true), SYNCING_SHOW_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [checkingIn]);
-  return { syncingMessages: checkingIn && shown, cachedRunMayBeOver };
+  }, [pending]);
+  return {
+    syncingMessages: checkingIn && shown,
+    reconnecting: reconnecting && shown,
+    cachedRunMayBeOver,
+  };
 }
 
 export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspectorPreviewProps }) {
@@ -459,7 +465,10 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   useAtomMount(threadStreamHaptics(threadRef));
 
   const thread = useAtomValue(environmentThreadDetails.quietThreadAtom(threadRef));
-  const { syncingMessages, cachedRunMayBeOver } = useSyncingMessages(threadRef, thread !== null);
+  const { syncingMessages, reconnecting, cachedRunMayBeOver } = useSyncingMessages(
+    threadRef,
+    thread !== null,
+  );
   const shell = useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef));
   const titleMenu = useThreadTitleMenu(environmentId, inspectorPreview ? null : shell);
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
@@ -1182,9 +1191,11 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     gitMenu.busy ??
     (syncingMessages
       ? m(msg("Syncing messages…"))
-      : environmentLabel !== undefined
-        ? `${projectTitle} · ${environmentLabel}`
-        : projectTitle);
+      : reconnecting
+        ? m(msg("Reconnecting…"))
+        : environmentLabel !== undefined
+          ? `${projectTitle} · ${environmentLabel}`
+          : projectTitle);
   const header =
     titleMenu && Platform.OS === "ios" && !posture.startsWith("duo")
       ? iosThreadMenuTitle(
