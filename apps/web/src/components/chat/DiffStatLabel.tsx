@@ -17,6 +17,18 @@ function formatCompactDiffCount(value: number, decimal: Intl.NumberFormat): stri
   return `${b < 10 ? decimal.format(Math.round(value / 100_000_000) / 10) : Math.round(b)}b`;
 }
 
+/**
+ * Exact counts below 100,000, then the short form (123k, 2.3m). For rows that keep their totals
+ * on one line beside a label, where a seven-digit count would run out of the row.
+ */
+export function useDiffTotalFormat(): (count: number) => string {
+  const locale = useFormattingLocale();
+  const exact = new Intl.NumberFormat(locale);
+  const decimal = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
+  return (count) =>
+    count < 100_000 ? exact.format(count) : formatCompactDiffCount(count, decimal);
+}
+
 export const DiffStatLabel = memo(function DiffStatLabel(props: {
   additions: number;
   deletions: number;
