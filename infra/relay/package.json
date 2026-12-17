@@ -13,6 +13,7 @@
     "test:live": "vp test run --config ../../vite.config.ts stories/LiveStage.e2e.test.ts"
   },
   "dependencies": {
+    "@alchemy.run/aws": "catalog:",
     "@alchemy.run/axiom": "catalog:",
     "@alchemy.run/cloudflare": "catalog:",
     "@alchemy.run/drizzle": "catalog:",
