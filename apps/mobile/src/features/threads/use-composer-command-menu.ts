@@ -145,7 +145,7 @@ export function buildComposerSlashCommandItems(
   },
   resolve: MessageResolver = mSource,
 ): ComposerCommandItem[] {
-  const query = input.query.toLowerCase();
+  const query = input.query.normalize("NFC").toLowerCase();
   const items: ComposerCommandItem[] = "model".includes(query)
     ? [
         {
@@ -186,7 +186,7 @@ export function buildComposerSlashCommandItems(
     });
   }
   for (const command of input.selectedProviderStatus?.slashCommands ?? []) {
-    if (!command.name.toLowerCase().includes(query)) continue;
+    if (!command.name.normalize("NFC").toLowerCase().includes(query)) continue;
     if (command.name === "clear" && input.offersFreshSession) continue;
     if (command.name === "compact" && !input.hasCompactableConversation) continue;
     if (command.name === USAGE_LIMITS_COMMAND.name && input.offersUsageLimits && !input.hasThread) {
