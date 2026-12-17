@@ -2583,6 +2583,8 @@ function buildAcpStandardToolTurnItem(input: {
       const snippet = textFromUnknown(toolCall.data.content) ?? textFromUnknown(rawOutput);
       return {
         ...base,
+        // The search label is a file-search fallback; null lets clients say "Web search".
+        title: typeof toolCall.data.title === "string" ? toolCall.data.title : null,
         type: "web_search",
         ...(path === undefined ? {} : { patterns: [path] }),
         ...(path === undefined
