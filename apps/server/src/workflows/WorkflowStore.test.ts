@@ -20,6 +20,7 @@ import WorkflowMailSenderMigration from "../persistence/Migrations/117_WorkflowM
 import WorkflowPoolsMigration from "../persistence/Migrations/118_WorkflowPools.ts";
 import WorkflowRunSubjectMigration from "../persistence/Migrations/119_WorkflowRunSubject.ts";
 import WorkflowOpenedRunReceiptsMigration from "../persistence/Migrations/122_WorkflowOpenedRunReceipts.ts";
+import WorkflowRunsByWorkflowIndexMigration from "../persistence/Migrations/140_WorkflowRunsByWorkflowIndex.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
 import { KeyValues, layerKeyValues } from "./stepServices.ts";
@@ -46,6 +47,7 @@ const withStore = <A, E>(
         Effect.andThen(WorkflowPoolsMigration),
         Effect.andThen(WorkflowRunSubjectMigration),
         Effect.andThen(WorkflowOpenedRunReceiptsMigration),
+        Effect.andThen(WorkflowRunsByWorkflowIndexMigration),
       ),
     );
     return yield* Effect.provide(
@@ -979,6 +981,45 @@ it.effect("runsWhere keyPrefix matches keys whose next character is the highest 
       assert.deepStrictEqual(yield* ids("case/"), ["b", "a"]);
       assert.deepStrictEqual(yield* ids(maxScalar), ["max-hit"]);
       assert.deepStrictEqual(yield* ids("a\uD7FF"), ["bmp-hit"]);
+    }),
+  ),
+);
+
+it.effect("a page of one workflow's runs comes in index order, with no sort of all its runs", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* WorkflowStore.WorkflowStore;
+      const sql = yield* SqlClient.SqlClient;
+      for (const index of [0, 1, 2]) {
+        yield* store.runStarted({
+          runId: `r${index}`,
+          workflow: "intake",
+          version: 1,
+          engineTag: "intake@1",
+          idempotencyKey: `hook:${index}`,
+          input: {},
+        });
+        yield* store.runEnded(`r${index}`, "completed", null, null);
+      }
+      for (const filter of [
+        { workflow: "intake", limit: 25, omitResult: true },
+        { workflow: "intake", before: "r2", limit: 25, omitResult: true },
+      ]) {
+        const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+        yield* store.runsWhere(filter).pipe(
+          Effect.provideService(Statement.CurrentTransformer, (statement) => {
+            statements.push(statement.compile());
+            return Effect.succeed(statement);
+          }),
+        );
+        const plan = (yield* Effect.forEach(statements, ([query, params]) =>
+          sql.unsafe<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`, params),
+        )).flatMap((rows) => rows.map((row) => row.detail));
+        assert.isFalse(
+          plan.some((detail) => detail.includes("TEMP B-TREE")),
+          `${JSON.stringify(filter)}: ${JSON.stringify(plan)}`,
+        );
+      }
     }),
   ),
 );

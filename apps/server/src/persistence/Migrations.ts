@@ -155,6 +155,7 @@ import Migration0136 from "./Migrations/136_EffectOutboxPruneIndex.ts";
 import Migration0137 from "./Migrations/137_WorkflowStepThreadIndex.ts";
 import Migration0138 from "./Migrations/138_WebhookTaskDueIndex.ts";
 import Migration0139 from "./Migrations/139_GuestShareLookupIndex.ts";
+import Migration0140 from "./Migrations/140_WorkflowRunsByWorkflowIndex.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -297,6 +298,7 @@ const migrationEntries = [
   [137, "WorkflowStepThreadIndex", Migration0137],
   [138, "WebhookTaskDueIndex", Migration0138],
   [139, "GuestShareLookupIndex", Migration0139],
+  [140, "WorkflowRunsByWorkflowIndex", Migration0140],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
