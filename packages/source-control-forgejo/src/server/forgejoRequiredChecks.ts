@@ -7,35 +7,97 @@ export const ForgejoBranchStatusChecks = Schema.Struct({
   status_check_contexts: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
 });
 
-// Forgejo compiles each context with gobwas/glob and no separator, so `*` and `**` both match any
-// run of characters, `/` included, and `?` matches one character. Classes, alternation and escapes
-// are not handled.
-const UNSUPPORTED_GLOB = /[[\]{}\\]/;
-// Linear two-pointer match: a regex built from the glob backtracks polynomially per `*`.
-const matchesContext = (glob: string, name: string) => {
-  const pattern = Array.from(glob);
-  const text = Array.from(name);
-  let p = 0;
-  let t = 0;
-  let star = -1;
-  let resume = 0;
-  while (t < text.length) {
-    // Wildcard first, so a literal `*` in the name never consumes the pattern's `*`.
-    if (pattern[p] === "*") {
-      star = p++;
-      resume = t;
-    } else if (p < pattern.length && (pattern[p] === "?" || pattern[p] === text[t])) {
-      p++;
-      t++;
-    } else if (star >= 0) {
-      p = star + 1;
-      t = ++resume;
-    } else {
-      return false;
-    }
+type GlobNode =
+  | { readonly kind: "any" }
+  | { readonly kind: "one"; readonly test: (char: string) => boolean }
+  | { readonly kind: "anyOf"; readonly alternatives: Array<Array<GlobNode>> };
+
+const ANY: GlobNode = { kind: "any" };
+const literal = (char: string): GlobNode => ({ kind: "one", test: (c) => c === char });
+
+// Forgejo compiles each context with gobwas/glob and no separator: `*` and `**` match any run,
+// `/` included. This follows gobwas' lexer, including its quirks: one range or one character list
+// per class, `\` escapes, and an unclosed `{` closes at the end. `null` is a compile error.
+function parseGlob(glob: string): Array<GlobNode> | null {
+  const chars = Array.from(glob);
+  const root: Array<GlobNode> = [];
+  const open: Array<{ alternatives: Array<Array<GlobNode>>; parent: Array<GlobNode> }> = [];
+  let sequence = root;
+  let i = 0;
+  while (i < chars.length) {
+    const char = chars[i++]!;
+    if (char === "*") sequence.push(ANY);
+    else if (char === "?") sequence.push({ kind: "one", test: () => true });
+    else if (char === "{") {
+      const alternatives: Array<Array<GlobNode>> = [[]];
+      sequence.push({ kind: "anyOf", alternatives });
+      open.push({ alternatives, parent: sequence });
+      sequence = alternatives[0]!;
+    } else if (char === "," && open.length > 0) {
+      sequence = [];
+      open.at(-1)!.alternatives.push(sequence);
+    } else if (char === "}" && open.length > 0) {
+      sequence = open.pop()!.parent;
+    } else if (char === "[") {
+      const not = chars[i] === "!";
+      if (not) i++;
+      let test: (c: string) => boolean;
+      if (chars[i + 1] === "-") {
+        const lo = chars[i]!.codePointAt(0)!;
+        const hi = chars[i + 2]?.codePointAt(0);
+        if (hi === undefined || hi < lo) return null;
+        test = (c) => c.codePointAt(0)! >= lo && c.codePointAt(0)! <= hi;
+        i += 3;
+      } else {
+        const list: Array<string> = [];
+        while (i < chars.length && chars[i] !== "]") {
+          if (chars[i] === "\\") i++;
+          if (i < chars.length) list.push(chars[i++]!);
+        }
+        if (list.length === 0) return null;
+        test = (c) => list.includes(c);
+      }
+      if (chars[i++] !== "]") return null;
+      sequence.push({ kind: "one", test: not ? (c) => !test(c) : test });
+    } else if (char === "\\") {
+      if (i < chars.length) sequence.push(literal(chars[i++]!));
+    } else sequence.push(literal(char));
   }
-  while (pattern[p] === "*") p++;
-  return p === pattern.length;
+  return root;
+}
+
+// Tracks every reachable name offset instead of backtracking: O(pattern × name) per match.
+function reachable(
+  sequence: ReadonlyArray<GlobNode>,
+  from: Uint8Array,
+  text: ReadonlyArray<string>,
+): Uint8Array {
+  let current = from;
+  for (const node of sequence) {
+    const next = new Uint8Array(text.length + 1);
+    if (node.kind === "any") {
+      for (let k = 0, on = 0; k <= text.length; k++) next[k] = on |= current[k]!;
+    } else if (node.kind === "one") {
+      for (let k = 0; k < text.length; k++) {
+        if (current[k] && node.test(text[k]!)) next[k + 1] = 1;
+      }
+    } else {
+      for (const alternative of node.alternatives) {
+        reachable(alternative, current, text).forEach((on, k) => {
+          if (on) next[k] = 1;
+        });
+      }
+    }
+    current = next;
+  }
+  return current;
+}
+
+const matchesContext = (glob: ReadonlyArray<GlobNode>, name: string) => {
+  const text = Array.from(name);
+  const start = new Uint8Array(text.length + 1);
+  start[0] = 1;
+  return reachable(glob, start, text)[text.length] === 1;
 };
 
 export function markRequiredForgejoChecks(
@@ -44,28 +106,19 @@ export function markRequiredForgejoChecks(
 ): ReadonlyArray<PullRequestCheck> {
   const contexts = branch.enable_status_check ? (branch.status_check_contexts ?? []) : [];
   if (contexts.length === 0) return checks;
-  const unsupported = [...new Set(contexts.filter((context) => UNSUPPORTED_GLOB.test(context)))];
-  if (unsupported.length > 0) {
-    // Keep all observed checks gating, but never pass a policy we cannot evaluate.
-    return [
-      ...checks,
-      ...unsupported.map((name) => ({
-        name,
-        status: "pending" as const,
-        description: "Required check pattern cannot be evaluated.",
-        url: null,
-      })),
-    ];
-  }
-  const patterns = [...new Set(contexts)];
+  // Forgejo skips a context that fails to compile, so it never gates the merge.
+  const patterns = [...new Set(contexts)].flatMap((name) => {
+    const glob = parseGlob(name);
+    return glob ? [{ name, glob }] : [];
+  });
   const marked = checks.map((check) =>
-    patterns.some((pattern) => matchesContext(pattern, check.name))
+    patterns.some(({ glob }) => matchesContext(glob, check.name))
       ? { ...check, required: true }
       : check,
   );
   // Forgejo keeps an unmatched required pattern pending, including wildcards.
-  const missing = patterns.flatMap((name) =>
-    !name.trim() || checks.some((check) => matchesContext(name, check.name))
+  const missing = patterns.flatMap(({ name, glob }) =>
+    !name.trim() || checks.some((check) => matchesContext(glob, check.name))
       ? []
       : [{ name, status: "pending", description: null, url: null, required: true } as const],
   );

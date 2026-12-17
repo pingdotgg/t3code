@@ -160,52 +160,36 @@ const requiredChecksLayer = (
     },
   });
 
-it.effect.each([["ci/required-deploy", true]] as const)(
-  "keeps missing required pattern %s pending (supported: %s)",
-  ([missing, supported]) =>
-    Effect.gen(function* () {
-      const provider = yield* ForgejoPullRequestProvider.make;
-      const readChecks = provider.getChangeRequestChecks;
-      if (readChecks === undefined) return yield* Effect.die("checks read missing");
-      const summary = yield* readChecks(requiredChecksInput);
-      const detail = yield* provider.getChangeRequest(requiredChecksInput);
-      for (const checks of [summary.checks, detail.checks]) {
-        assert.deepStrictEqual(
-          checks.map((check) => [check.name, check.status, check.required]),
-          supported
-            ? [
-                ["ci/optional-lint", "failure", undefined],
-                ["ci/required-build", "success", true],
-                [missing, "pending", true],
-              ]
-            : [
-                ["ci/required-build", "success", undefined],
-                ["ci/optional-lint", "success", undefined],
-                [missing, "pending", undefined],
-              ],
-        );
-        if (!supported) {
-          assert.strictEqual(
-            checks.at(-1)?.description,
-            "Required check pattern cannot be evaluated.",
-          );
-        }
-      }
-    }).pipe(
-      Effect.provide(
-        requiredChecksLayer(
-          Effect.succeed({
-            name: "release/1.x",
-            protected: true,
-            enable_status_check: true,
-            status_check_contexts: ["ci/required-*", missing, missing],
-          }),
-          supported
-            ? requiredChecksStatuses
-            : requiredChecksStatuses.map((status) => ({ ...status, status: "success" })),
-        ),
+it.effect("keeps a missing required pattern pending", () =>
+  Effect.gen(function* () {
+    const provider = yield* ForgejoPullRequestProvider.make;
+    const readChecks = provider.getChangeRequestChecks;
+    if (readChecks === undefined) return yield* Effect.die("checks read missing");
+    const summary = yield* readChecks(requiredChecksInput);
+    const detail = yield* provider.getChangeRequest(requiredChecksInput);
+    for (const checks of [summary.checks, detail.checks]) {
+      assert.deepStrictEqual(
+        checks.map((check) => [check.name, check.status, check.required]),
+        [
+          ["ci/optional-lint", "failure", undefined],
+          ["ci/required-build", "success", true],
+          ["ci/required-deploy", "pending", true],
+        ],
+      );
+    }
+  }).pipe(
+    Effect.provide(
+      requiredChecksLayer(
+        Effect.succeed({
+          name: "release/1.x",
+          protected: true,
+          enable_status_check: true,
+          status_check_contexts: ["ci/required-*", "ci/required-deploy", "ci/required-deploy"],
+        }),
+        requiredChecksStatuses,
       ),
     ),
+  ),
 );
 
 it.effect("marks checks matched by required alternation and class patterns", () =>
@@ -219,10 +203,10 @@ it.effect("marks checks matched by required alternation and class patterns", () 
       assert.deepStrictEqual(
         checks.map((check) => [check.name, check.status, check.required]),
         [
+          ["docs/preview", "failure", undefined],
           ["CI / Lint (pull_request)", "success", true],
           ["CI / Build (pull_request)", "success", true],
           ["ci/deploy", "success", true],
-          ["docs/preview", "failure", undefined],
         ],
       );
     }
