@@ -39,6 +39,21 @@ describe("mixed-height page layout", () => {
 });
 
 describe("pdfFindMatchRuns", () => {
+  it("finds and highlights an accent stored apart from its letter, as apps/web (#57962)", () => {
+    expect(pdfFindIncludes("Cafe\u0301 au lait", "caf\u00e9")).toBe(true);
+    expect(pdfFindMatchRuns(["Cafe", "\u0301 au lait"], "caf\u00e9")).toEqual([true, true]);
+    expect(pdfFindMatchRuns(["Cafe", "\u0301"], "cafe")).toEqual([false, false]);
+    // NFC swaps the shadda and the fatha; neither joins the letter the match ends on.
+    expect(pdfFindMatchRuns(["مد\u0651", "\u064e النص"], "مد")).toEqual([true, false]);
+    // Capital iota takes only the diaeresis; lowercase iota takes the acute too.
+    expect(pdfFindIncludes("ΜΑΙ\u0308\u0301ΟΥ", "μα\u0390ου")).toBe(true);
+    expect(pdfFindMatchRuns(["ΜΑΙ", "\u0308", "\u0301ΟΥ"], "μαι\u0308\u0301ου")).toEqual([
+      true,
+      true,
+      true,
+    ]);
+  });
+
   it("highlights every run a match spans when a word is split across spans", () => {
     expect(pdfFindMatchRuns(["Quarter", "ly outlook", " for Q3"], "quarterly OUTLOOK")).toEqual([
       true,
