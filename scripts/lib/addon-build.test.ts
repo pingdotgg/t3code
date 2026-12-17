@@ -95,24 +95,30 @@ describe("buildAddon", () => {
     ).rejects.toThrow(/not shared with the add-on's server code/u);
   });
 
-  it("ranks the add-on's utilities below the app's, so they never override its breakpoints", async () => {
-    // The app's sidebar is `hidden md:block`. web.css is appended after the app's stylesheet, so a
-    // `.hidden` in the app's own `utilities` layer would come later and beat `md:block` at every
-    // width. A sublayer of `utilities` ranks below the rules written directly in that layer.
+  it("orders the add-on's utilities with the app's, so neither side's breakpoints lose", async () => {
+    // A sublayer lost every add-on breakpoint to the app's bases: the ticket page stacked its
+    // details under the reply box at every width.
     const dir = extensionImporting("react", "web");
     NodeFS.appendFileSync(
       NodePath.join(dir, "web.tsx"),
-      '\nexport const Layout = () => <div className="hidden flex md:block" />;\n',
+      '\nexport const Layout = () => <div className="@container flex flex-col @3xl:flex-row hidden" />;\n',
     );
     const out = tempDir();
     await buildAddon({ extensionDir: dir, outDir: out, id: "example", truhubVersion: "1.2.3" });
     const css = NodeFS.readFileSync(NodePath.join(out, "web.css"), "utf8");
 
-    expect(css).toMatch(/\.hidden\s*\{\s*display:\s*none/u);
-    expect(css).not.toMatch(/@layer\s+utilities\s*\{/u);
-    const layer = css.indexOf("@layer utilities.addon{");
+    expect(css).not.toContain("utilities.addon");
+    const layer = css.indexOf("@layer utilities{");
     expect(layer).toBeGreaterThanOrEqual(0);
-    expect(css.indexOf(".hidden{")).toBeGreaterThan(layer);
+    const at = (rule: string) => {
+      const index = css.indexOf(rule, layer);
+      expect(index, rule).toBeGreaterThan(layer);
+      return index;
+    };
+    // The add-on's breakpoint comes after the base utility it overrides.
+    expect(at(".\\@3xl\\:flex-row{")).toBeGreaterThan(at(".flex-col{"));
+    // The app's sidebar breakpoint (apps/web uses `hidden md:block`) still follows `.hidden`.
+    expect(at(".md\\:block{")).toBeGreaterThan(at(".hidden{"));
   });
 });
 

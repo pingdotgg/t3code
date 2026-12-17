@@ -176,12 +176,14 @@ const buildWebCss = async (extensionDir: string): Promise<Uint8Array> => {
     NodeURL.pathToFileURL(pluginRequire.resolve("@tailwindcss/oxide")).href
   )) as TailwindOxide;
   const webSrc = NodePath.join(HOST_APP_DIRS.web, "src");
-  // The app's theme and variants by reference only: the app already ships its base and theme.
-  // A sublayer, because this sheet loads after the app's: in `utilities` itself its `.hidden`
-  // would beat the app's `md:block` and hide the sidebar.
+  // The app's theme by reference. This sheet loads after the app's, in the same `utilities` layer,
+  // so it carries the app's utilities too, in one order: app breakpoints (`hidden md:block`) and
+  // the add-on's (`flex-col @3xl:flex-row`) each still follow the bases they override.
   const input = [
     `@reference ${JSON.stringify(NodePath.join(webSrc, "index.css"))};`,
-    '@import "tailwindcss/utilities.css" layer(utilities.addon) source(none);',
+    '@import "tailwindcss/utilities.css" layer(utilities) source(none);',
+    // The app's own sources, as its Vite build detects them from apps/web.
+    `@source ${JSON.stringify(HOST_APP_DIRS.web)};`,
     `@source ${JSON.stringify(extensionDir)};`,
   ].join("\n");
   const compiler = await tailwindNode.compile(input, { base: webSrc, onDependency: () => {} });
