@@ -28,6 +28,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { MessageId, RunId } from "@t3tools/contracts";
 import {
   computeStableMessagesTimelineRows,
+  resolveTimelineMinimapCurrentIndex,
   deriveMessagesTimelineRows,
   liveAnswerPreview,
   deriveMessagesTimelineRowsWithState,
@@ -35,6 +36,25 @@ import {
   workEntryDisplayLabel,
   workEntryIsVisibleInGroup,
 } from "./MessagesTimeline.logic";
+
+describe("resolveTimelineMinimapCurrentIndex", () => {
+  it.each([
+    [0, 1, null],
+    [4, 5, 0],
+    [4, 7, 1],
+    [7, 7, 1],
+    [11, 13, 2],
+    [null, null, null],
+  ] as const)("navigates from rows %s–%s to turn %s", (visibleStart, visibleEnd, expected) => {
+    expect(
+      resolveTimelineMinimapCurrentIndex({
+        rowIndices: [2, 7, 10],
+        visibleStart,
+        visibleEnd,
+      }),
+    ).toBe(expected);
+  });
+});
 
 describe("deriveMessagesTimelineRows", () => {
   it.each(["waiting"] as const)(
