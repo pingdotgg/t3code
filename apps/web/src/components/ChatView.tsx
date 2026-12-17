@@ -4478,7 +4478,10 @@ export default function ChatView(props: ChatViewProps) {
                     <ChildThreadApprovals threadRef={activeThreadRef} />
                     <div className="relative">
                       <div className="group-has-data-[chat-composer-dictation-pill]/composer-stack:hidden group-has-data-[composer-shoulder-tab]/composer-stack:hidden">
-                        <SessionMascot mood={mascotMood(activeRuntime?.status)} />
+                        <SessionMascot
+                          key={activeThreadId ?? undefined}
+                          mood={mascotMood(activeRuntime?.status)}
+                        />
                       </div>
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                         <ComposerSurface.Host

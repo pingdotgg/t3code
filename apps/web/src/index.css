@@ -2929,12 +2929,6 @@ html [data-split-pane] [data-chat-header] {
   color: var(--contrast-muted-foreground);
 }
 
-html [data-split-pane] [data-chat-header] [data-slot="button"],
-html [data-split-pane] [data-chat-header] [data-slot="menu-trigger"],
-html [data-split-pane] [data-chat-header] [data-toolbar-control] {
-  background-color: transparent;
-}
-
 @media (hover: hover) {
   html [data-split-pane] [data-chat-header] [data-split-chrome] {
     opacity: 0;
