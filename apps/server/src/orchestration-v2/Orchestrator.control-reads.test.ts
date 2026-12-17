@@ -3314,6 +3314,47 @@ it.effect("deletes a thread without reading its finished runs' history", () =>
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("starts an agent pull request watch without reading runs Stop cannot have reached", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = ThreadId.make("thread:agent-watch-history");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-agent-watch-history"),
+      threadId,
+      projectId: ProjectId.make("project:agent-watch-history"),
+      title: "Agent watch",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    // A run cancelled before it started is never the latest executed run; reading it fails.
+    yield* sql`INSERT INTO orchestration_v2_projection_runs
+      (run_id, thread_id, ordinal, provider, status, requested_at, payload_json,
+        provider_instance_id)
+      VALUES ('never-started', ${threadId}, 1, 'codex', 'cancelled', '2026-12-01T00:00:00.000Z',
+        '{"obsolete":true}', 'codex')`;
+    const exit = yield* Effect.exit(
+      orchestrator.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make("agent-watch-history"),
+        threadId,
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number: 15,
+        watching: true,
+        link: { url: "https://github.com/pingdotgg/t3code/pull/15", source: "agent" },
+      }),
+    );
+    assert.isTrue(Exit.isSuccess(exit), String(exit));
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect(
   "checks steering once per running attempt and tolerates nested subagents without projections",
   () => {
