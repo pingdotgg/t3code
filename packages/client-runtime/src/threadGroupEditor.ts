@@ -10,7 +10,8 @@ import * as Schema from "effect/Schema";
 import emojiRegex from "emoji-regex";
 import { msg } from "gt-i18n";
 import { icons, type Icons } from "lucide";
-import { threadGroupName } from "./state/threadGroups.ts";
+import type { EnvironmentThreadShell } from "./state/models.ts";
+import { threadGroupIcons, threadGroupName } from "./state/threadGroups.ts";
 
 export const groupIconColorLabels = {
   gray: msg({ context: "colour name, project icon colour" })`Gray`,
@@ -114,14 +115,9 @@ interface Draft {
   letters: string;
 }
 
-export function groupDraft(
-  group: ThreadGroup,
-  threads: readonly { readonly group?: ThreadGroup | null | undefined }[],
-): Draft {
+export function groupDraft(group: ThreadGroup, threads: readonly EnvironmentThreadShell[]): Draft {
   const { id, name } = group;
-  const icon =
-    group.icon ??
-    threads.find((thread) => thread.group?.id === id && thread.group.icon)?.group?.icon;
+  const icon = group.icon ?? threadGroupIcons(threads).get(id);
   return {
     id,
     originalIcon: icon,

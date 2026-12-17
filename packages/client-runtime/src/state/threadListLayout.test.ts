@@ -137,8 +137,14 @@ describe("buildThreadListItems", () => {
     const threads = [
       {
         ...settledOther!,
-        id: ThreadId.make("hidden"),
+        id: ThreadId.make("archived"),
         archivedAt: NOW,
+        group: { ...groupA, icon: { ...icon, name: "star" } },
+      },
+      {
+        ...settledOther!,
+        id: ThreadId.make("hidden"),
+        environmentId: EnvironmentId.make("hidden"),
         group: { ...groupA, icon },
       },
       { ...active!, group: groupA, pullRequests: working!.pullRequests },
@@ -163,7 +169,7 @@ describe("buildThreadListItems", () => {
     const selectedKey = `${settledOpen!.environmentId}:${settledOpen!.id}`;
     const layout = buildThreadListItems({
       threads,
-      environmentId: null,
+      environmentId: active!.environmentId,
       searchQuery: "",
       now: NOW,
       snoozedShelfExpanded: true,
@@ -181,8 +187,12 @@ describe("buildThreadListItems", () => {
     const heading = layout.groupHeadings![0]!.heading;
 
     expect(heading.group.icon).toEqual(icon);
-    const members = threadGroupEditTargets(threads, groupA.id);
-    const draft = groupDraft(groupA, members);
+    expect(threadGroupEditTargets(threads, groupA.id).map((thread) => thread.id)).toEqual([
+      "hidden",
+      active!.id,
+      working!.id,
+    ]);
+    const draft = groupDraft(groupA, threads);
     expect(editedThreadGroup({ ...draft, name: "Renamed" })?.icon).toEqual(icon);
     expect(editedThreadGroup({ ...draft, iconName: undefined })).toEqual(groupA);
     expect(threadGroupHeadingsEqual(heading, { ...heading, group: groupA })).toBe(false);

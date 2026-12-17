@@ -11,10 +11,10 @@ import type { ThreadListSection } from "./threadList.ts";
 
 type Grouped = { readonly group?: ThreadGroup | null | undefined };
 
-export function threadGroupIcons(threads: readonly Grouped[]) {
+export function threadGroupIcons(threads: readonly Listed[]) {
   const icons = new Map<string, NonNullable<ThreadGroup["icon"]>>();
-  for (const { group } of threads) {
-    if (group?.icon && !icons.has(group.id)) icons.set(group.id, group.icon);
+  for (const { group, archivedAt } of threads) {
+    if (archivedAt === null && group?.icon && !icons.has(group.id)) icons.set(group.id, group.icon);
   }
   return icons;
 }
@@ -286,11 +286,11 @@ export function createListedThreadGroupsCache() {
 }
 
 /** A rename or ungroup covers every member, including threads a filter hides. */
-export function threadGroupEditTargets<T extends Grouped>(
+export function threadGroupEditTargets<T extends Listed>(
   threads: readonly T[],
   groupId: string,
 ): T[] {
-  return threads.filter((thread) => thread.group?.id === groupId);
+  return threads.filter((thread) => thread.group?.id === groupId && thread.archivedAt === null);
 }
 
 /** A typed group name the contract accepts, or null when nothing is left. */
