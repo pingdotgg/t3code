@@ -801,8 +801,8 @@ function parseDefaultBranchFromRemoteHeadRef(value: string, remoteName: string):
   return refName.length > 0 && refName !== "HEAD" ? refName : null;
 }
 
-function hasErrorCode(cause: unknown, code: string): boolean {
-  return typeof cause === "object" && cause !== null && "code" in cause && cause.code === code;
+function isEnotdir(cause: unknown): boolean {
+  return typeof cause === "object" && cause !== null && "code" in cause && cause.code === "ENOTDIR";
 }
 
 function isNotDirectoryCwdCause(cause: unknown, cwd: string): boolean {
@@ -810,11 +810,11 @@ function isNotDirectoryCwdCause(cause: unknown, cwd: string): boolean {
     const reason = cause.reason;
     return (
       reason._tag === "BadResource" &&
-      hasErrorCode(reason.cause, "ENOTDIR") &&
+      isEnotdir(reason.cause) &&
       (reason.pathOrDescriptor === cwd || reason.module === "ChildProcess")
     );
   }
-  return hasErrorCode(cause, "ENOTDIR");
+  return isEnotdir(cause);
 }
 
 function isMissingGitCwdError(error: GitCommandError): boolean {
@@ -835,15 +835,14 @@ function gitSpawnFailureDetail(cause: unknown, cwd: string): string {
   }
   if (cause instanceof PlatformError.PlatformError) {
     const reason = cause.reason;
-    if (reason._tag === "NotFound") {
-      if (reason.pathOrDescriptor === cwd) {
-        return "Working directory does not exist.";
-      }
-      if (reason.module === "ChildProcess") {
-        return "Git executable was not found.";
-      }
+    if (reason._tag === "NotFound" && reason.pathOrDescriptor === cwd) {
+      return "Working directory does not exist.";
     }
-    if (reason._tag === "PermissionDenied" && reason.pathOrDescriptor === cwd) {
+    if (
+      reason._tag === "PermissionDenied" &&
+      reason.module === "FileSystem" &&
+      reason.pathOrDescriptor === cwd
+    ) {
       return "Permission denied accessing working directory.";
     }
   }

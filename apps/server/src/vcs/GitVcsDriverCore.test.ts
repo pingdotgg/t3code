@@ -2965,21 +2965,20 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
                 )
               : delegateFileSystem.stat(target),
         };
-        const deniedSpawner = ChildProcessSpawner.make(() =>
+        let nextSpawnError = PlatformError.systemError({
+          _tag: "PermissionDenied",
+          module: "FileSystem",
+          method: "access",
+          pathOrDescriptor: deniedCwd,
+        });
+        const failingSpawner = ChildProcessSpawner.make(() =>
           Effect.suspend(() => {
             spawns++;
-            return Effect.fail(
-              PlatformError.systemError({
-                _tag: "PermissionDenied",
-                module: "ChildProcess",
-                method: "spawn",
-                pathOrDescriptor: deniedCwd,
-              }),
-            );
+            return Effect.fail(nextSpawnError);
           }),
         );
         const failingDriver = yield* makeGitVcsDriverCore().pipe(
-          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, deniedSpawner),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, failingSpawner),
           Effect.provideService(FileSystem.FileSystem, deniedFileSystem),
         );
         const deniedError = yield* failingDriver
@@ -2989,53 +2988,22 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.equal(deniedError.detail, "Permission denied accessing working directory.");
         assert.equal(spawns, 1);
 
-        const missingBinaryDriver = yield* makeGitVcsDriverCore().pipe(
-          Effect.provideService(
-            ChildProcessSpawner.ChildProcessSpawner,
-            ChildProcessSpawner.make(() =>
-              Effect.fail(
-                PlatformError.systemError({
-                  _tag: "NotFound",
-                  module: "ChildProcess",
-                  method: "spawn",
-                  pathOrDescriptor: "git status",
-                }),
-              ),
-            ),
-          ),
-        );
-        const missingBinaryError = yield* missingBinaryDriver
-          .execute({
-            operation: "GitVcsDriver.test.missingBinary",
-            cwd: parent,
-            args: ["status"],
-          })
-          .pipe(Effect.flip);
-        assert.equal(missingBinaryError.detail, "Git executable was not found.");
-
-        const genericSpawnDriver = yield* makeGitVcsDriverCore().pipe(
-          Effect.provideService(
-            ChildProcessSpawner.ChildProcessSpawner,
-            ChildProcessSpawner.make(() =>
-              Effect.fail(
-                PlatformError.systemError({
-                  _tag: "Unknown",
-                  module: "ChildProcess",
-                  method: "spawn",
-                  pathOrDescriptor: "git status",
-                }),
-              ),
-            ),
-          ),
-        );
-        const genericSpawnError = yield* genericSpawnDriver
-          .execute({
-            operation: "GitVcsDriver.test.genericSpawnFailure",
-            cwd: parent,
-            args: ["status"],
-          })
-          .pipe(Effect.flip);
-        assert.equal(genericSpawnError.detail, "Failed to spawn Git process.");
+        for (const tag of ["NotFound", "PermissionDenied"] as const) {
+          nextSpawnError = PlatformError.systemError({
+            _tag: tag,
+            module: "ChildProcess",
+            method: "spawn",
+            pathOrDescriptor: "git status",
+          });
+          const spawnFailure = yield* failingDriver
+            .execute({
+              operation: "GitVcsDriver.test.ambiguousSpawnFailure",
+              cwd: parent,
+              args: ["status"],
+            })
+            .pipe(Effect.flip);
+          assert.equal(spawnFailure.detail, "Failed to spawn Git process.");
+        }
       }),
     );
   });
