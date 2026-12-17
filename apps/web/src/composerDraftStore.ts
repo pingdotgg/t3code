@@ -68,6 +68,7 @@ import { getLocalStorageItem } from "./hooks/useLocalStorage";
 import { readThreadPreviewState } from "./previewStateStore";
 import { findPaneByTarget } from "./splitView/splitLayout";
 import { useSplitViewStore } from "./splitView/splitViewStore";
+import { useThreadPopoutStore } from "./threadPopoutStore";
 import {
   readInstanceCustomModels,
   resolveAppModelSelection,
@@ -685,6 +686,11 @@ interface ComposerDraftStoreState {
       checkoutPullRequest?: DraftCheckoutPullRequest | null;
       /** Omitted keeps the draft's group. */
       group?: ThreadGroup | null;
+      /**
+       * Creates the draft without making it the project's draft, which stays as it is: the draft
+       * opens in a pop-out window, and the project's own draft may be on screen elsewhere.
+       */
+      unmapped?: boolean;
     },
   ) => void;
   setProjectDraftThreadId: (
@@ -1800,9 +1806,16 @@ function draftThreadHasOpenPreview(draftThread: DraftThreadState | undefined): b
   return Object.keys(readThreadPreviewState(ref).sessions).length > 0;
 }
 
-function isDraftShownInSplit(draftId: string): boolean {
+/** In a split pane of the main window, or as a pane of a pop-out window. */
+function isDraftShownInSplit(
+  draftId: string,
+  draftThread: Pick<DraftSessionState, "environmentId" | "threadId"> | undefined,
+): boolean {
   const target = { kind: "draft", draftId: DraftId.make(draftId) } as const;
-  return findPaneByTarget(useSplitViewStore.getState().layout, target) !== null;
+  if (findPaneByTarget(useSplitViewStore.getState().layout, target) !== null) return true;
+  if (draftThread === undefined) return false;
+  const key = scopedThreadKey(scopeThreadRef(draftThread.environmentId, draftThread.threadId));
+  return useThreadPopoutStore.getState().popouts.some((popout) => popout.key === key);
 }
 
 function isComposerThreadKeyInUse(mappings: Record<string, string>, threadKey: string): boolean {
@@ -2536,7 +2549,7 @@ export function partializeComposerDraftStoreState(
           composerDraftHasUserContent(state.draftsByThreadKey[threadKey]) ||
           state.sendingDraftsByThreadKey[threadKey] !== undefined ||
           draftThreadHasOpenPreview(draftThread) ||
-          isDraftShownInSplit(threadKey),
+          isDraftShownInSplit(threadKey, draftThread),
       )
       .map(([threadKey]) => threadKey),
   );
@@ -3145,6 +3158,14 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               existingThread,
               options,
             );
+            if (options?.unmapped) {
+              return {
+                draftThreadsByThreadKey: {
+                  ...state.draftThreadsByThreadKey,
+                  [draftId]: nextDraftThread,
+                },
+              };
+            }
             const mappingKey = draftMappingKey(
               normalizedLogicalProjectKey,
               nextDraftThread.group?.id,
@@ -3212,7 +3233,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 state.draftsByThreadKey[previousThreadKeyForLogicalProject],
               ) &&
               !draftThreadHasOpenPreview(previousDraftThread) &&
-              !isDraftShownInSplit(previousThreadKeyForLogicalProject)
+              !isDraftShownInSplit(previousThreadKeyForLogicalProject, previousDraftThread)
             ) {
               delete nextDraftThreadsByThreadKey[previousThreadKeyForLogicalProject];
               if (state.draftsByThreadKey[previousThreadKeyForLogicalProject] !== undefined) {

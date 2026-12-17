@@ -4,6 +4,7 @@ import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { create } from "zustand";
 
 import { isElectron } from "./env";
+import { appendColumn, removePane, type SplitLayout } from "./splitView/splitLayout";
 import { readAppliedThemeCss, subscribeThemeCss } from "./themeCss";
 
 export interface ThreadPopout {
@@ -37,7 +38,50 @@ export const useThreadPopoutStore = create<{
   readonly citations: Readonly<Record<string, ThreadPopoutCitation>>;
   /** The pop-out the user last worked in, by thread key; null when that is the main window. */
   readonly workingKey: string | null;
-}>(() => ({ popouts: [], citations: {}, workingKey: null }));
+  /**
+   * How each window lays out its threads, by window name. A window holds one or more pop-outs,
+   * each a pane whose id is its thread key; the window closes with its last one.
+   */
+  readonly layouts: Readonly<Record<string, SplitLayout>>;
+}>(() => ({ popouts: [], citations: {}, workingKey: null, layouts: {} }));
+
+const paneTarget = (threadRef: ScopedThreadRef) => ({ kind: "server", threadRef }) as const;
+
+/** The pop-outs drawn in the window with this name. */
+export function popoutsInWindow(name: string): ReadonlyArray<ThreadPopout> {
+  return useThreadPopoutStore.getState().popouts.filter((popout) => popout.name === name);
+}
+
+/** Changes a window's layout: resizing, or the pane the user works in. */
+export function setPopoutWindowLayout(name: string, layout: SplitLayout): void {
+  useThreadPopoutStore.setState((state) => {
+    if (!state.layouts[name]) return {};
+    const focused = popoutsInWindow(name)[0]?.window.document.hasFocus() ?? false;
+    return {
+      layouts: { ...state.layouts, [name]: layout },
+      ...(focused ? { workingKey: layout.activePaneId } : {}),
+    };
+  });
+}
+
+/**
+ * Adds the thread to an open window as a new pane, or raises the window it already has. False
+ * when the window is gone or full.
+ */
+export function addThreadToPopoutWindow(name: string, threadRef: ScopedThreadRef): boolean {
+  if (revealThreadPopout(threadRef)) return true;
+  const host = popoutsInWindow(name)[0];
+  const layout = useThreadPopoutStore.getState().layouts[name];
+  if (!host || !layout || host.window.closed) return false;
+  const key = scopedThreadKey(threadRef);
+  const next = appendColumn(layout, paneTarget(threadRef), key);
+  if (!next) return false;
+  useThreadPopoutStore.setState((state) => ({
+    popouts: [...state.popouts, { ...host, key, threadRef }],
+    layouts: { ...state.layouts, [name]: next },
+  }));
+  return true;
+}
 
 export interface ThreadPopoutCitation {
   readonly citation: AssistantCitation;
@@ -324,14 +368,29 @@ export async function openThreadPopout(
       ChatView: ready[0].ChatView,
       stopMirroringStyles,
     };
-    // The user closing the window returns the thread to the main window.
-    child.addEventListener("pagehide", () => closeThreadPopout(threadRef));
+    // The user closing the window returns its threads to the main window.
+    child.addEventListener("pagehide", () => closePopoutWindow(name));
     watchMainWindowFocus();
-    child.addEventListener("focus", () => useThreadPopoutStore.setState({ workingKey: key }));
+    child.addEventListener("focus", () =>
+      useThreadPopoutStore.setState({ workingKey: activePopoutKey(name) }),
+    );
     // A new window opens in front, but the user can leave it while the chat loads.
     useThreadPopoutStore.setState((state) => ({
       popouts: [...state.popouts, popout],
       workingKey: child.document.hasFocus() ? key : state.workingKey,
+      layouts: {
+        ...state.layouts,
+        [name]: {
+          columns: [
+            {
+              id: `${key}:column`,
+              size: 1,
+              panes: [{ id: key, target: paneTarget(threadRef), size: 1 }],
+            },
+          ],
+          activePaneId: key,
+        },
+      },
     }));
     pending = null;
     return true;
@@ -347,21 +406,54 @@ export async function openThreadPopout(
 /** Closes every pop-out. Nothing draws into them once the part of the app that does is gone. */
 export function closeAllThreadPopouts(): void {
   for (const cancel of cancelPendingOpens) cancel();
-  for (const popout of useThreadPopoutStore.getState().popouts) closeThreadPopout(popout.threadRef);
+  const names = new Set(useThreadPopoutStore.getState().popouts.map((popout) => popout.name));
+  for (const name of names) closePopoutWindow(name);
 }
 
-/** Closes the thread's window, which returns the thread to the main window. */
+/** The thread the user works in within the window: its active pane. */
+function activePopoutKey(name: string): string | null {
+  return useThreadPopoutStore.getState().layouts[name]?.activePaneId ?? null;
+}
+
+/** Closes the window and every thread in it, which return to the main window. */
+function closePopoutWindow(name: string): void {
+  const inWindow = popoutsInWindow(name);
+  const first = inWindow[0];
+  if (!first) return;
+  const keys = new Set(inWindow.map((popout) => popout.key));
+  useThreadPopoutStore.setState((state) => {
+    const { [name]: _layout, ...layouts } = state.layouts;
+    return {
+      popouts: state.popouts.filter((entry) => entry.name !== name),
+      citations: Object.fromEntries(
+        Object.entries(state.citations).filter(([key]) => !keys.has(key)),
+      ),
+      workingKey: state.workingKey !== null && keys.has(state.workingKey) ? null : state.workingKey,
+      layouts,
+    };
+  });
+  first.stopMirroringStyles();
+  first.window.close();
+}
+
+/**
+ * Takes the thread out of its window, which returns it to the main window. The window closes
+ * with its last thread.
+ */
 export function closeThreadPopout(threadRef: ScopedThreadRef): void {
   const popout = findThreadPopout(threadRef);
   if (!popout) return;
+  if (popoutsInWindow(popout.name).length === 1) return closePopoutWindow(popout.name);
   useThreadPopoutStore.setState((state) => {
     const { [popout.key]: _citation, ...citations } = state.citations;
+    const layout = state.layouts[popout.name];
     return {
       popouts: state.popouts.filter((entry) => entry !== popout),
       citations,
       workingKey: state.workingKey === popout.key ? null : state.workingKey,
+      layouts: layout
+        ? { ...state.layouts, [popout.name]: removePane(layout, popout.key) }
+        : state.layouts,
     };
   });
-  popout.stopMirroringStyles();
-  popout.window.close();
 }

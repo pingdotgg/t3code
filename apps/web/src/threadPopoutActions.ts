@@ -1,9 +1,12 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { type M, msg } from "gt-react";
+import { use } from "react";
 
 import { toastManager } from "./components/ui/toast";
 import { useOwnerWindow } from "./lib/ownerWindow";
+import { SplitPaneContext } from "./splitView/splitPaneContext";
 import {
   closeThreadPopout,
   openThreadPopout,
@@ -37,8 +40,14 @@ export function useReturnToMainWindow(): (() => void) | null {
   const view = useOwnerWindow();
   // In a pop-out this is the pop-out's router, which brings the main window forward.
   const navigate = useNavigate();
+  // A window with several threads: the pane this hook renders in names its thread.
+  const paneKey = use(SplitPaneContext)?.threadRef ?? null;
   const threadRef = useThreadPopoutStore(
-    (state) => state.popouts.find((popout) => popout.window === view)?.threadRef,
+    (state) =>
+      state.popouts.find(
+        (popout) =>
+          popout.window === view && (paneKey === null || popout.key === scopedThreadKey(paneKey)),
+      )?.threadRef,
   );
   if (threadRef === undefined) return null;
   return () => {

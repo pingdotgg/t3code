@@ -32,6 +32,8 @@ export interface SplitDropPreview {
 export interface SplitDropDeps {
   onNew: () => Promise<{ draftId: DraftId } | null>;
   navigate: (target: ThreadRouteTarget) => void;
+  /** A "+ New" dropped outside the window: opens the new session in a window of its own there. */
+  onNewWindow?: (at: ScreenPoint) => void;
 }
 
 export function resolveDropSide(
@@ -212,7 +214,11 @@ export function useSplitNewDrag(deps: SplitDropDeps): {
       const wasDragging = dragging;
       finish();
       if (!wasDragging) return;
-      dropSplitDrag({ x: up.clientX, y: up.clientY }, item, deps);
+      const outside = deps.onNewWindow
+        ? screenPointOutsideWindow({ x: up.clientX, y: up.clientY })
+        : null;
+      if (outside) deps.onNewWindow?.(outside);
+      else dropSplitDrag({ x: up.clientX, y: up.clientY }, item, deps);
       // A drag must not fire the button's click; drop the guard if no click follows.
       const swallowClick = (click: MouseEvent) => click.stopPropagation();
       element.addEventListener("click", swallowClick, { capture: true, once: true });

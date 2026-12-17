@@ -23,7 +23,7 @@ const KEYBOARD_STEP = 0.02;
 
 type Orientation = "vertical" | "horizontal";
 
-function SplitResizeHandle({
+export function SplitResizeHandle({
   orientation,
   firstSize,
   onResize,
