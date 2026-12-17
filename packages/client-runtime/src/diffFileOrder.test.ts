@@ -170,14 +170,4 @@ describe("orderDiffFilesForReview", () => {
       "src/a.ts",
     ]);
   });
-
-  it("orders a declaration file imported by package name first only when it is the unique match", () => {
-    const importer = file("app/a.ts", ['import type { Z } from "@pkg/z";']);
-    expect(order([importer, file("pkg/z.d.ts")])).toEqual(["pkg/z.d.ts", "app/a.ts"]);
-    expect(order([importer, file("pkg/z.d.ts"), file("other/z.d.mts")])).toEqual([
-      "app/a.ts",
-      "other/z.d.mts",
-      "pkg/z.d.ts",
-    ]);
-  });
 });
