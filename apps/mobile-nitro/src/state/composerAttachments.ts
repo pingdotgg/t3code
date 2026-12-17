@@ -71,7 +71,7 @@ type UploadRequest = {
 
 const EMPTY: ReadonlyArray<DraftAttachment> = [];
 const draftsAtom = Atom.make<Readonly<Record<string, Draft>>>({}).pipe(Atom.keepAlive);
-const draftAttachmentsAtom = Atom.family((key: string) =>
+export const draftAttachmentsAtom = Atom.family((key: string) =>
   Atom.map(draftsAtom, (drafts) => drafts[key]?.attachments ?? EMPTY),
 );
 // A canceled edit and its replacement can use the same key while native copies are still running.

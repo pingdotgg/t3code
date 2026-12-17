@@ -9,7 +9,24 @@ const { enqueueNewChat } = vi.hoisted(() => ({
   })),
 }));
 
-vi.mock("../platform/native.ts", () => ({ randomUUID: () => "thread" }));
+vi.mock("../platform/native.ts", () => ({
+  randomUUID: () => "thread",
+  t3Platform: () => ({
+    readCacheFile: async () => {
+      const draft = appAtomRegistry.get(newChatDraftAtom);
+      const newChat = { ...draft, threadId: "unsent", baseBranch: "release" };
+      return JSON.stringify({
+        version: 1,
+        drafts: {
+          "env:existing": { text: "Follow-up" },
+          "env:unsent": { text: "Check the build", newChat },
+        },
+      });
+    },
+    writeCacheFile: async () => {},
+  }),
+}));
+vi.mock("./composerAttachments.ts", () => ({ draftAttachmentsAtom: () => Atom.make([]) }));
 vi.mock("../features/modelPicker/modelOptions.ts", () => ({}));
 vi.mock("../features/notifications/pushRegistration.ts", () => ({
   armLiveActivityForLocalWork: () => {},
@@ -20,7 +37,7 @@ vi.mock("./preferences.ts", () => ({
   savePreferences: async () => {},
 }));
 vi.mock("./server.ts", () => ({ serverEnvironment: { configValueAtom: () => Atom.make(null) } }));
-vi.mock("./threadOutbox.ts", () => ({ enqueueNewChat }));
+vi.mock("./threadOutbox.ts", () => ({ enqueueNewChat, pendingTasksAtom: Atom.make([]) }));
 vi.mock("./threads.ts", () => ({
   composerSettingsAtom: () =>
     Atom.make({ modelSelection: { instanceId: "codex", model: "gpt-5" } }),
@@ -31,9 +48,15 @@ vi.mock("./threads.ts", () => ({
 }));
 
 import {
+  readComposerDraft,
+  setComposerDraftText,
+  waitForComposerDraftsLoaded,
+} from "./composerDrafts.ts";
+import {
   beginNewChatFromPullRequest,
   newChatDraftAtom,
   newChatSent,
+  pendingTasksAtom,
   resetNewChat,
   sendNewChat,
   startNewChat,
@@ -65,6 +88,18 @@ const send = (overrides: { readonly isGitRepo?: boolean } = {}) => {
     tracksGitRepositories: false,
   });
 };
+
+it("keeps an unsent new chat reachable after opening another, without listing thread replies", async () => {
+  await waitForComposerDraftsLoaded();
+  const saved = readComposerDraft("env:unsent");
+  expect(saved.newChat).toMatchObject({ threadId: "unsent", baseBranch: "release" });
+  expect(appAtomRegistry.get(pendingTasksAtom(undefined))).toMatchObject([
+    { title: "Check the build", draft: saved.newChat },
+  ]);
+  expect(appAtomRegistry.get(pendingTasksAtom(ThreadId.make("unsent")))).toEqual([]);
+  setComposerDraftText("env:unsent", " ");
+  expect(appAtomRegistry.get(pendingTasksAtom(undefined))).toEqual([]);
+});
 
 it("starts a pull request chat switched to the current checkout without the pull request", async () => {
   updateNewChat({ workspaceMode: "local" });

@@ -59,6 +59,7 @@ import { beginNewChat } from "./state/newChat.ts";
 import { preferencesAtom, preferencesLoadedAtom } from "./state/preferences.ts";
 import { appAtomRegistry } from "./state/registry.ts";
 import { workspaceConnections } from "./state/threadList.ts";
+import { waitForComposerDraftsLoaded } from "./state/composerDrafts.ts";
 import { startThreadOutbox } from "./state/threadOutbox.ts";
 import { useAppearanceTypography } from "./ui/fonts.ts";
 import { buildAndroidChromeConfigJson, useTheme } from "./ui/theme.ts";
@@ -163,6 +164,7 @@ export function App() {
   useEffect(() => {
     installAppLinks();
     void startThreadOutbox();
+    void waitForComposerDraftsLoaded();
     const stopShortcuts = installAppShortcuts();
     const stopIntents = installAppIntents();
     const stopShares = installIncomingShareRuntime();

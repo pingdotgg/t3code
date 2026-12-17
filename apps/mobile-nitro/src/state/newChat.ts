@@ -23,13 +23,14 @@ import { buildModelOptions, findModelOption } from "../features/modelPicker/mode
 import { armLiveActivityForLocalWork } from "../features/notifications/pushRegistration.ts";
 import { m as mNow } from "../i18n/messages.ts";
 import { randomUUID } from "../platform/native.ts";
-import type { DraftAttachment } from "./composerAttachments.ts";
+import { type DraftAttachment, draftAttachmentsAtom } from "./composerAttachments.ts";
+import { type ComposerDraft, composerDraftsAtom, forgetNewChatTarget } from "./composerDrafts.ts";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { readPreferences, savePreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { serverEnvironment } from "./server.ts";
 import { takeReviewComments } from "./reviewComments.ts";
-import { enqueueNewChat } from "./threadOutbox.ts";
+import { enqueueNewChat, pendingTasksAtom as queuedTasksAtom } from "./threadOutbox.ts";
 import { composerSettingsAtom, environmentProjects } from "./threads.ts";
 
 /**
@@ -73,6 +74,55 @@ export const newChatDraftAtom = Atom.make<NewChatDraft | null>(null).pipe(
   Atom.keepAlive,
   Atom.withLabel("nitro:new-chat-draft"),
 );
+
+function newChatTitle(text: string, attachments: ReadonlyArray<DraftAttachment>) {
+  return deriveThreadTitleSeed(
+    {
+      text,
+      attachments: attachments.map((attachment) => ({
+        type: attachment.kind === "image" ? "image" : "file",
+        name: attachment.name,
+        mimeType: attachment.mimeType,
+        sizeBytes: attachment.sizeBytes,
+      })),
+    },
+    mNow,
+  );
+}
+
+export const pendingTasksAtom = Atom.family((activeDraftId: ThreadId | undefined) => {
+  const saved = Atom.map(composerDraftsAtom, (drafts) =>
+    Object.values(drafts).filter(
+      (draft) => draft.newChat && draft.newChat.threadId !== activeDraftId,
+    ),
+  ).pipe(
+    Atom.withEquality<ReadonlyArray<ComposerDraft>>(
+      (a, b) => a.length === b.length && a.every((draft, i) => draft === b[i]),
+    ),
+  );
+  return Atom.make((get) => {
+    const drafts = get(saved).flatMap(({ text, newChat }) => {
+      if (!newChat) return [];
+      const draftKey = `${newChat.environmentId}:${newChat.threadId}`;
+      const attachments = get(draftAttachmentsAtom(draftKey));
+      if (text.trim() === "" && attachments.length === 0) return [];
+      return [
+        {
+          key: `draft-task:${draftKey}`,
+          draftKey,
+          draft: newChat,
+          environmentId: newChat.environmentId,
+          projectId: newChat.projectId,
+          branch: newChat.workspaceMode === "local" ? null : newChat.baseBranch,
+          title: newChatTitle(text, attachments),
+        },
+      ];
+    });
+    return [...drafts.reverse(), ...get(queuedTasksAtom)];
+  });
+});
+
+export type PendingTask = Atom.Type<ReturnType<typeof pendingTasksAtom>>[number];
 
 const sending = new Map<ThreadId, Promise<unknown>>();
 
@@ -255,18 +305,7 @@ export async function startNewChat(input: {
   // Context chips added to the draft, such as the pull request it starts from.
   const chips = takeReviewComments({ environmentId, threadId: draft.threadId }, text);
   const records = [...(input.mentions?.records ?? []), ...(chips.context?.records ?? [])];
-  const title = deriveThreadTitleSeed(
-    {
-      text,
-      attachments: input.attachments.map((attachment) => ({
-        type: attachment.kind === "image" ? "image" : "file",
-        name: attachment.name,
-        mimeType: attachment.mimeType,
-        sizeBytes: attachment.sizeBytes,
-      })),
-    },
-    mNow,
-  );
+  const title = newChatTitle(text, input.attachments);
   const outcome = await enqueueNewChat({
     environmentId,
     threadId: draft.threadId,
@@ -313,6 +352,7 @@ export async function startNewChat(input: {
 
 /** Starts the next draft once the sent one has left the screen, so it never shows blank. */
 export function resetNewChat(sent: NewChatDraft): void {
+  forgetNewChatTarget(`${sent.environmentId}:${sent.threadId}`);
   // A draft opened since is the user's next thread; only the one sent is replaced.
   if (appAtomRegistry.get(newChatDraftAtom)?.threadId !== sent.threadId) return;
   appAtomRegistry.set(

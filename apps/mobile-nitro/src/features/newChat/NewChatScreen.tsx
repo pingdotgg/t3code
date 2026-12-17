@@ -21,7 +21,8 @@ import { Text, View } from "nitro-ui-renderer";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import type { DraftAttachment } from "../../state/composerAttachments.ts";
+import { type DraftAttachment, draftAttachmentsAtom } from "../../state/composerAttachments.ts";
+import { composerDraftsAtom, setNewChatTarget } from "../../state/composerDrafts.ts";
 import { readEnvironmentReady } from "../../state/threadOutbox.ts";
 import {
   type NewChatDraft,
@@ -160,6 +161,19 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     }
   }, [draft.projectId, fallbackProject]);
 
+  const projectId = project?.id;
+  const draftKey = `${environmentId}:${draft.threadId}`;
+  const hasText = useAtomValue(composerDraftsAtom, (drafts) =>
+    Boolean(drafts[draftKey]?.text.trim()),
+  );
+  const hasAttachments = useAtomValue(draftAttachmentsAtom(draftKey), (files) => files.length > 0);
+  const hasContent = hasText || hasAttachments;
+  useEffect(() => {
+    if (hasContent && environmentId !== null && projectId !== undefined && !submitting) {
+      setNewChatTarget({ ...draft, environmentId, projectId });
+    }
+  }, [draft, environmentId, projectId, submitting, hasContent]);
+
   // Also while the first read is in flight: its answer may predate the repository.
   const awaitsRepositoryChoice =
     !isScratchDraft &&
@@ -277,7 +291,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
           subtitle: isScratchDraft ? mNow(msg("No project")) : (project?.title ?? ""),
         });
       }
-      resetNewChat(draft);
+      resetNewChat(effective);
       return null;
     });
   };

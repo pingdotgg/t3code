@@ -2,8 +2,11 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   COMPOSER_CONTEXT_MAX_RECORDS,
   type ComposerContextRecord,
+  EnvironmentId,
   OrchestrationMessageContext,
+  ProjectId,
   type RunId,
+  ThreadId,
 } from "@t3tools/contracts";
 import {
   collectComposerContextReferences,
@@ -23,7 +26,19 @@ import { appAtomRegistry } from "./registry.ts";
 const DRAFTS_FILE = "composer-drafts.json";
 const SAVE_DELAY_MS = 300;
 
+const NewChat = Schema.Struct({
+  threadId: ThreadId,
+  environmentId: EnvironmentId,
+  projectId: ProjectId,
+  workspaceMode: Schema.NullOr(Schema.Literals(["local", "worktree"])),
+  baseBranch: Schema.NullOr(Schema.String),
+  startFromOrigin: Schema.NullOr(Schema.Boolean),
+  repositories: Schema.NullOr(Schema.Array(Schema.String)),
+  pullRequestReference: Schema.optionalKey(Schema.String),
+});
+
 export interface ComposerDraft {
+  readonly newChat?: typeof NewChat.Type;
   readonly text: string;
   readonly records: ReadonlyArray<ComposerContextRecord>;
 }
@@ -44,7 +59,11 @@ const DraftsDocument = Schema.Struct({
   version: Schema.Literal(1),
   drafts: Schema.Record(
     Schema.String,
-    Schema.Struct({ text: Schema.String, context: Schema.optional(OrchestrationMessageContext) }),
+    Schema.Struct({
+      text: Schema.String,
+      context: Schema.optional(OrchestrationMessageContext),
+      newChat: Schema.optionalKey(NewChat),
+    }),
   ),
 });
 const decodeDocument = Schema.decodeUnknownOption(Schema.fromJsonString(DraftsDocument));
@@ -54,6 +73,8 @@ const state = Atom.make<{
   readonly drafts: Readonly<Record<string, ComposerDraft>>;
   readonly ready: boolean;
 }>({ drafts: {}, ready: false }).pipe(Atom.keepAlive, Atom.withLabel("nitro:composer-drafts"));
+
+export const composerDraftsAtom = Atom.map(state, (value) => value.drafts);
 
 let loading: Promise<void> | undefined;
 let writes: Promise<void> = Promise.resolve();
@@ -68,7 +89,11 @@ function load() {
       const saved: Record<string, ComposerDraft> = {};
       if (document?._tag === "Some") {
         for (const [key, draft] of Object.entries(document.value.drafts)) {
-          saved[key] = { text: draft.text, records: draft.context?.records ?? [] };
+          saved[key] = {
+            text: draft.text,
+            records: draft.context?.records ?? [],
+            ...(draft.newChat ? { newChat: draft.newChat } : {}),
+          };
         }
       }
       // Edits made before the file was read win over what it holds.
@@ -112,6 +137,7 @@ function scheduleSave() {
                     key,
                     {
                       text: draft.text,
+                      ...(draft.newChat ? { newChat: draft.newChat } : {}),
                       ...(draft.records.length > 0
                         ? { context: { version: 1 as const, records: draft.records } }
                         : {}),
@@ -152,6 +178,16 @@ export function useComposerDraftsReady(): boolean {
   return useAtomValue(state, (value) => value.ready);
 }
 
+export function setNewChatTarget(target: typeof NewChat.Type): void {
+  const key = `${target.environmentId}:${target.threadId}`;
+  update(key, (draft) => ({ ...draft, newChat: target }));
+}
+
+export function forgetNewChatTarget(key: string): void {
+  if (readComposerDraft(key).newChat === undefined) return;
+  update(key, ({ text, records }) => ({ text, records }));
+}
+
 export function setComposerDraftText(key: string, text: string): void {
   if (readComposerDraft(key).text === text) return;
   update(key, (draft) => ({ ...draft, text }));
@@ -188,7 +224,7 @@ export function composerDraftContext(
 export function clearComposerDraft(key: string): void {
   const draft = readComposerDraft(key);
   if (draft.text === "" && draft.records.length === 0) return;
-  update(key, () => EMPTY_DRAFT);
+  update(key, () => (draft.newChat ? { ...EMPTY_DRAFT, newChat: draft.newChat } : EMPTY_DRAFT));
 }
 
 /** Moves `from`'s text and records over `to`'s, e.g. an edit whose queued message started. */
@@ -205,6 +241,7 @@ export function restoreComposerDraft(
   records: ReadonlyArray<ComposerContextRecord>,
 ): void {
   update(key, (draft) => ({
+    ...draft,
     text:
       text === "" || draft.text === text
         ? draft.text
