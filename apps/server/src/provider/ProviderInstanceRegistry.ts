@@ -85,14 +85,19 @@ const withoutPresentation = ({
 const runtimeEqual = (a: ProviderInstanceConfig, b: ProviderInstanceConfig): boolean =>
   Equal.equals(withoutPresentation(a), withoutPresentation(b));
 
-// Only a catalog edit can leave an old provider alive. Never delay a credential,
-// permission, executable, environment, disable or removal change.
+// Only a catalog or auto-compact edit can leave an old provider alive, so picking a compact
+// window from the composer never stops running turns; it applies to new sessions. Never delay a
+// credential, permission, executable, environment, disable or removal change.
 function catalogOnly(a: ProviderInstanceConfig, b: ProviderInstanceConfig): boolean {
   const omitModels = (config: unknown) => {
     // The first custom model turns an implicit default instance into an explicit config.
     if (config == null) return {};
     if (typeof config !== "object" || Array.isArray(config)) return config;
-    const { customModels: _models, ...rest } = config as Record<string, unknown>;
+    const {
+      customModels: _models,
+      autoCompactWindow: _window,
+      ...rest
+    } = config as Record<string, unknown>;
     return rest;
   };
   return (

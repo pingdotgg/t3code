@@ -18313,6 +18313,8 @@
   "e466d65f3252de93": ["Could not update ", ["provider"]],
   "f3d22b20bb1626fd": "The provider update command could not be started.",
   "bf8dc75bfb03ff52": "Could not update provider instance",
+  "e8b64a7c622f0fa0": ["Auto-compact window: ", ["window"]],
+  "34753ad26a1ee194": "Applies from the next turn",
   "1e152e52e1854268": "This environment does not support this setting. Update T3 Code on it.",
   "16cd2351d95d9dbc": "This setting no longer exists in the T3 Code version this environment runs.",
   "169deb753849aaea": ["Remove the ", ["provider"], " provider instance?"],
@@ -20435,6 +20437,7 @@
   "31bb86f076ed601a": [["used"], " / ", ["max"]],
   "ed1c2f8005bf4b7c": "Loaded on demand",
   "79ac02b9a9fa9fd2": ["Auto-compact at ", ["tokens"]],
+  "d85063b951d1352c": "Auto-compact",
   "d4efd2c0819d6dfc": "Files read",
   "16b76098ba1dd453": [
     [
@@ -20446,6 +20449,7 @@
       }
     ]
   ],
+  "82e03f784300508d": "Plan usage limits",
   "f5c9ae837a826e94": "Breakdown not available for this provider",
   "a304b478ac9d5bd6": "Sidebar background",
   "93bcc448d9f131d0": "Sidebar controls",

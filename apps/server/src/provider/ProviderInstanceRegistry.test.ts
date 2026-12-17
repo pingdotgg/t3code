@@ -357,7 +357,14 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  const drainCases = ["last session", "removal", "failed swap", "access change", "rotated secret"];
+  const drainCases = [
+    "last session",
+    "removal",
+    "failed swap",
+    "access change",
+    "rotated secret",
+    "compact window",
+  ];
   it.effect.each(drainCases)("drains old catalogs on %s", (reason) =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("account-a");
@@ -417,7 +424,13 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
           .pipe(Effect.scoped);
       const a = yield* open("a").pipe(Effect.forkChild({ startImmediately: true }));
       const b = yield* open("b").pipe(Effect.forkChild({ startImmediately: true }));
-      const next = { ...entry, config: { customModels: ["new"] } };
+      const next = {
+        ...entry,
+        config:
+          reason === "compact window"
+            ? { customModels: ["old"], autoCompactWindow: "300000" }
+            : { customModels: ["new"] },
+      };
       if (reason === "failed swap" || rotate) {
         failCreate = true;
         yield* mutator.reconcile({ [instanceId]: next });

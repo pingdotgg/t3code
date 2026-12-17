@@ -19996,6 +19996,8 @@
   "e466d65f3252de93": ["Nie udało się zaktualizować ", ["provider"]],
   "f3d22b20bb1626fd": "Nie udało się uruchomić polecenia aktualizacji dostawcy.",
   "bf8dc75bfb03ff52": "Nie udało się zaktualizować instancji dostawcy",
+  "e8b64a7c622f0fa0": ["Okno automatycznej kompaktacji: ", ["window"]],
+  "34753ad26a1ee194": "Obowiązuje od następnej tury",
   "16cd2351d95d9dbc": "To ustawienie nie istnieje już w wersji T3 Code działającej w tym środowisku.",
   "1e152e52e1854268": "To środowisko nie obsługuje tego ustawienia. Zaktualizuj na nim T3 Code.",
   "169deb753849aaea": ["Usunąć instancję dostawcy ", ["provider"], "?"],
@@ -22200,6 +22202,7 @@
   "31bb86f076ed601a": [["used"], " / ", ["max"]],
   "ed1c2f8005bf4b7c": "Ładowane na żądanie",
   "79ac02b9a9fa9fd2": ["Automatyczne kompaktowanie przy ", ["tokens"]],
+  "d85063b951d1352c": "Automatyczna kompaktacja",
   "d4efd2c0819d6dfc": "Odczytane pliki",
   "16b76098ba1dd453": [
     [
@@ -22213,6 +22216,7 @@
       }
     ]
   ],
+  "82e03f784300508d": "Limity użycia planu",
   "f5c9ae837a826e94": "Podział niedostępny dla tego dostawcy",
   "a304b478ac9d5bd6": "Tło paska bocznego",
   "93bcc448d9f131d0": "Kontrolki paska bocznego",

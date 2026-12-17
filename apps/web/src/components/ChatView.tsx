@@ -1884,6 +1884,7 @@ export default function ChatView(props: ChatViewProps) {
           environmentId,
           threadId,
           workspaceRoot: workspacePath ?? null,
+          providerInstanceId: activeProviderInstanceId,
         }
       : null;
   const pendingBackgroundTasks = deriveThreadPendingBackgroundTasks(
