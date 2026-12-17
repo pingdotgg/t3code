@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- This CLI creates temporary Git fixtures and captures real-model results with Node APIs.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
@@ -36,6 +36,7 @@ const fixtures = [
   { id: "omitted-unit-correction", instructions: false },
   { id: "large-fixture-plan", instructions: false },
   { id: "branch-history-fixup", instructions: false },
+  { id: "branch-history-unrelated", instructions: false },
   { id: "binary-assets-plan", instructions: false },
 ].filter((fixture) => values.case === undefined || fixture.id === values.case);
 if (fixtures.length === 0) throw new Error("Unknown case.");
@@ -78,6 +79,16 @@ for (const fixture of fixtures) {
       );
       await NodeFSP.writeFile(NodePath.join(cwd, "beta.txt"), "beta\n");
       await NodeFSP.writeFile(NodePath.join(cwd, "AGENTS.md"), "Preserve both text files.\n");
+      if (fixture.id === "branch-history-unrelated") {
+        await NodeFSP.writeFile(
+          NodePath.join(cwd, "alpha.txt"),
+          "function publishStack(input) {\n  return updateStack({ publishThrough: input.branch });\n}\n",
+        );
+        await NodeFSP.writeFile(
+          NodePath.join(cwd, "beta.txt"),
+          "function checkRemote(options, remoteHead, savedHead) {\n  if (remoteHead !== savedHead) throw new Error('Remote changed');\n}\n",
+        );
+      }
       if (fixture.instructions) {
         await NodeFSP.mkdir(NodePath.join(cwd, ".t3code"));
         await NodeFSP.writeFile(
@@ -93,6 +104,16 @@ for (const fixture of fixtures) {
         fixture.id === "branch-history-fixup" ? "alpha\n" : "alpha\nindependent alpha change\n",
       );
       await NodeFSP.writeFile(NodePath.join(cwd, "beta.txt"), "beta\nindependent beta change\n");
+      if (fixture.id === "branch-history-unrelated") {
+        await NodeFSP.writeFile(
+          NodePath.join(cwd, "alpha.txt"),
+          "function publishStack(input) {\n  return updateStack({ publishThrough: input.branch, forceWithLease: input.forceWithLease });\n}\n",
+        );
+        await NodeFSP.writeFile(
+          NodePath.join(cwd, "beta.txt"),
+          "function checkRemote(options, remoteHead, savedHead) {\n  if (!options.forceWithLease && remoteHead !== savedHead) throw new Error('Remote changed');\n}\n",
+        );
+      }
       if (fixture.id === "binary-assets-plan") {
         git("restore", "alpha.txt", "beta.txt");
         await NodeFSP.mkdir(NodePath.join(cwd, "assets"));
@@ -180,6 +201,32 @@ for (const fixture of fixtures) {
                   ],
                 }
               : {}),
+            ...(fixture.id === "branch-history-unrelated"
+              ? {
+                  branchHistory: Array.from({ length: 50 }, (_, index) => {
+                    if (index === 48)
+                      return {
+                        sha: "1".repeat(40),
+                        subject: "Keep local Git actions independent of remote lookups",
+                        body: "Use cached local status for stack controls and local Git actions. Fetch remote status and review data only when needed.",
+                        files: ["alpha.txt", "beta.txt"],
+                      };
+                    if (index === 49)
+                      return {
+                        sha: "2".repeat(40),
+                        subject: "Plan fixup commits from current branch history",
+                        body: "Supply current-layer history to the logical commit planner. Validate autosquash targets.",
+                        files: ["alpha.txt", "beta.txt"],
+                      };
+                    return {
+                      sha: index.toString(16).padStart(40, "0"),
+                      subject: `Adjust unrelated view ${index}`,
+                      body: "Update the view layout.",
+                      files: [`views/view-${index}.tsx`],
+                    };
+                  }),
+                }
+              : {}),
             changeUnitSummary: summarizeLogicalChangeUnits(units),
             annotatedPatch: formatLogicalChangeUnitsForModel(units),
             policy: {
@@ -207,6 +254,9 @@ for (const fixture of fixtures) {
           JSON.stringify(units.map((unit) => unit.id).toSorted()) &&
         (!fixture.instructions || subjects.every((subject) => subject.startsWith("EVAL:"))) &&
         (fixture.id !== "binary-assets-plan" || generated.commits.length === 1) &&
+        (fixture.id !== "branch-history-unrelated" ||
+          (generated.commits.length === 1 &&
+            subjects.every((subject) => !/^(?:fixup|squash|amend)!/.test(subject)))) &&
         (fixture.id !== "branch-history-fixup" ||
           (generated.commits.some(
             (commit) =>

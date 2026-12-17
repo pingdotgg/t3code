@@ -100,8 +100,9 @@ export function buildCommitPlanPrompt(input: CommitPlanPromptInput) {
     "- body can be an empty string or short bullet points",
     ...(input.branchHistory?.length
       ? [
-          "- inspect the supplied branch history for the intent and files of existing commits",
-          "- when changes clearly correct or complete an existing branch commit, propose a fixup commit for that commit; sharing a file alone is not enough",
+          "- compare each change with the specific intent documented by the supplied commits; use a fixup for a direct correction of that intent, including correcting a typo in content the target added",
+          "- shared files, the same subsystem, or similar terminology alone do not establish a fixup relationship; adding force-push support, for example, does not fix a commit about status lookups or commit-plan generation",
+          "- the supplied history is only a limited recent window, not the complete branch history; when none of the listed commits introduced the behavior or content being corrected, append an ordinary new commit instead of substituting the closest newer target",
           "- a fixup subject must be exactly fixup! <full SHA> using a supplied history SHA, with an empty body; this syntax overrides subject style instructions",
           "- keep fixups for different target commits separate, and keep independent new concerns in ordinary commits",
           "- never target another fixup, squash, amend, or merge commit; when the relationship is unclear, use an ordinary commit",
