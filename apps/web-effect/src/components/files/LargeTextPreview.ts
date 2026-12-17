@@ -31,6 +31,7 @@ import {
   SurfaceLoading,
   SurfaceNotice,
 } from "./previewShared.ts";
+import { countLineBreaks } from "./lineBreaks.ts";
 
 // apps/web's LargeFilePreview: a file past the 1 MB read. Up to 64 MB its whole text downloads
 // and shows highlighted; files too large to hold or lay out use apps/web's worker-backed plain
@@ -90,14 +91,6 @@ const LargeTextPreviewMessage = UiSchema.TaggedEnum({
   PressedRetry: {},
   PressedLoadAnyway: {},
 });
-
-const countLineBreaks = (text: string, prevCr = false) => {
-  let lines = 0;
-  const breaks = /\r\n?|\n/g;
-  if (prevCr && text.startsWith("\n")) breaks.lastIndex = 1;
-  while (breaks.test(text)) lines++;
-  return lines;
-};
 
 /** Estimates the whole file's lines from the preview, so highlighting is decided once. */
 const estimatedLines = (preview: string, sizeBytes: number) =>
