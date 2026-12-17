@@ -415,6 +415,7 @@ const layerStartupDependencies = (options: {
             }),
           ),
         prepareRun: () => Effect.void,
+        checkWorktreeLayoutApproval: () => Effect.void,
       }),
     ),
     Layer.succeed(

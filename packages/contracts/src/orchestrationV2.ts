@@ -4511,6 +4511,8 @@ export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
       plainProjectBaseRef: Schema.optionalKey(GitRefName),
     })),
   ]),
+  /** Reject before acceptance when `t3.json` declares unapproved worktree layout commands. */
+  checkWorktreeLayoutApproval: Schema.optionalKey(Schema.Boolean),
   /** The group a new thread starts in. Ignored for an existing thread or while Thread groups is off. */
   group: Schema.optional(ThreadGroup),
   initialMessage: Schema.optional(
@@ -4955,6 +4957,8 @@ export class OrchestrationV2ThreadLaunchError extends Schema.TaggedError<Orchest
     cause: Schema.optional(Schema.Defect()),
     // Nothing was created: the requested thread id belongs to another thread, so retry with a new one.
     threadIdTaken: Schema.optional(Schema.Literal(true)),
+    // Nothing was created: the project declares unapproved worktree layout commands.
+    worktreeLayoutApprovalRequired: Schema.optional(Schema.Literal(true)),
   },
 ) {}
 
