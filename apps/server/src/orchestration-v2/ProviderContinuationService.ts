@@ -242,6 +242,7 @@ export const layer = Layer.effectDiscard(
         const handedOff =
           projection.thread.activeProviderThreadId !== null &&
           projection.thread.activeProviderThreadId !== request.providerThreadId;
+        const onHandedOff = handedOff ? request.onHandedOff : undefined;
         const messageId =
           request.messageId ??
           (yield* ids.allocate.message({
@@ -270,12 +271,14 @@ export const layer = Layer.effectDiscard(
           })
           .pipe(
             Effect.tap((dispatched) =>
-              handedOff ? Effect.void : releaseIfNeverStarted(request, messageId, dispatched),
+              // A wake its adapter retires at handoff has nothing left for a cancelled run to release.
+              onHandedOff === undefined
+                ? releaseIfNeverStarted(request, messageId, dispatched)
+                : Effect.void,
             ),
           );
         // After the adapter's guard returns: the callback can take the permit the guard holds.
-        const retireHandedOffWake =
-          handedOff && request.onHandedOff !== undefined ? request.onHandedOff() : Effect.void;
+        const retireHandedOffWake = onHandedOff === undefined ? Effect.void : onHandedOff();
         // Catch after dispatchIfCurrent so adapters see raw failures first; clearIfCurrent is idempotent and covers others.
         const logInstanceDisabled = (
           error: ThreadManagementService.ThreadManagementProviderInstanceDisabledError,

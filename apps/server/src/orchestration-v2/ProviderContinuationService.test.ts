@@ -79,6 +79,41 @@ const createThread = (tid: ThreadId) =>
     });
   });
 
+// The thread's active provider thread is not the one the continuation requests name.
+const createHandedOffThread = Effect.gen(function* () {
+  yield* createThread(threadId);
+  const now = yield* DateTime.now;
+  const handoffTarget = ProviderThreadId.make("provider-thread:handoff-target");
+  yield* (yield* EventSink.EventSinkV2).write({
+    events: [
+      {
+        id: EventId.make("evt:handoff-target"),
+        type: "provider-thread.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: handoffTarget,
+          appThreadId: threadId,
+          ownerNodeId: null,
+          driver,
+          providerInstanceId: instanceId,
+          providerSessionId: null,
+          nativeThreadRef: null,
+          nativeConversationHeadRef: null,
+          status: "idle",
+          firstRunOrdinal: null,
+          lastRunOrdinal: null,
+          handoffIds: [],
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+      },
+    ],
+  });
+  return handoffTarget;
+});
+
 const awaitEvent = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -142,36 +177,7 @@ describe("ProviderContinuationService", () => {
     "after a handoff, sends the notice as text through the adapter's guard and keeps its wake latched",
     () =>
       Effect.gen(function* () {
-        yield* createThread(threadId);
-        const now = yield* DateTime.now;
-        const handoffTarget = ProviderThreadId.make("provider-thread:handoff-target");
-        yield* (yield* EventSink.EventSinkV2).write({
-          events: [
-            {
-              id: EventId.make("evt:handoff-target"),
-              type: "provider-thread.updated",
-              threadId,
-              occurredAt: now,
-              payload: {
-                id: handoffTarget,
-                appThreadId: threadId,
-                ownerNodeId: null,
-                driver,
-                providerInstanceId: instanceId,
-                providerSessionId: null,
-                nativeThreadRef: null,
-                nativeConversationHeadRef: null,
-                status: "idle",
-                firstRunOrdinal: null,
-                lastRunOrdinal: null,
-                handoffIds: [],
-                forkedFrom: null,
-                createdAt: now,
-                updatedAt: now,
-              },
-            },
-          ],
-        });
+        const handoffTarget = yield* createHandedOffThread;
         // As adapters do: the guard and both callbacks share one permit and one latch.
         const permit = yield* Semaphore.make(1);
         const wake = yield* Ref.make({ latched: true, dispatched: 0, retired: 0 });
@@ -216,6 +222,40 @@ describe("ProviderContinuationService", () => {
         assert.deepEqual(yield* Ref.get(wake), { latched: true, dispatched: 1, retired: 1 });
         assert.equal(projection.thread.activeProviderThreadId, handoffTarget);
       }).pipe(Effect.provide(harnessLayer("continuation-after-handoff")), Effect.scoped),
+  );
+
+  it.effect(
+    "after a handoff, a notice stopped before it starts still releases a wake its adapter did not retire",
+    () =>
+      Effect.gen(function* () {
+        yield* createHandedOffThread;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const runCreated = yield* awaitEvent(
+          (event) => event.type === "run.created" && event.threadId === threadId,
+        );
+        const releases = yield* Ref.make(0);
+        const released = yield* Deferred.make<void>();
+        yield* (yield* ProviderContinuationRequests.ProviderContinuationRequests).offer({
+          threadId,
+          providerThreadId,
+          driver,
+          detail: null,
+          dispatchIfCurrent: (dispatch) => Effect.asSome(dispatch),
+          onRunEndedWithoutStarting: () =>
+            Ref.update(releases, (count) => count + 1).pipe(
+              Effect.andThen(Deferred.succeed(released, undefined)),
+            ),
+        });
+        yield* Fiber.join(runCreated);
+        // No effect worker runs here, so Stop ends the notice's run before it starts.
+        yield* orchestrator.dispatch({
+          type: "thread.stop",
+          commandId: CommandId.make("stop:handed-off-notice"),
+          threadId,
+        });
+        yield* Deferred.await(released);
+        assert.equal(yield* Ref.get(releases), 1);
+      }).pipe(Effect.provide(harnessLayer("continuation-handoff-cancelled")), Effect.scoped),
   );
 
   it.effect(
