@@ -4307,6 +4307,50 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #24115 the thread and live query follow a session refusal fallback
+  it.effect("follows a session refusal fallback to the model the CLI switched to", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const opus: ModelSelection = {
+        instanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
+        model: "claude-opus-5-5",
+      };
+      const fallback = (scope: "session" | "local") =>
+        ({
+          type: "system",
+          subtype: "model_refusal_fallback",
+          trigger: "refusal",
+          direction: "retry",
+          scope,
+          original_model: "claude-opus-5-5",
+          fallback_model: "claude-opus-4-8",
+          request_id: null,
+          content: "Switched to Claude Opus 4.8",
+          uuid: `00000000-0000-4000-8000-00000000000${scope === "local" ? 1 : 2}`,
+          session_id: NATIVE_SESSION,
+        }) satisfies SDKMessage;
+      yield* h.startTurn("Hello.", { modelSelection: opus });
+      yield* h.claude.emitAndWait(fallback("local"));
+      yield* h.finishTurn();
+      assert.lengthOf(h.harness.eventsOf("thread_model_selection.updated"), 0);
+
+      yield* h.startTurn("Again.", { modelSelection: opus });
+      yield* h.claude.emitAndWait(fallback("session"));
+      yield* h.finishTurn();
+      assert.deepEqual(
+        h.harness.eventsOf("thread_model_selection.updated").map((e) => e.modelChange),
+        [{ from: "claude-opus-5-5", to: "claude-opus-4-8" }],
+      );
+
+      yield* h.startTurn("Continue.", { modelSelection: { ...opus, model: "claude-opus-4-8" } });
+      assert.equal(h.claude.processCount(), 1);
+      assert.deepEqual(h.claude.selectionWrites(), [
+        { model: "claude-opus-4-8" },
+        { effortLevel: "high", fastMode: false, ultracode: null },
+      ]);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each([
     { name: "gained external messages", mode: "external" as const, expectedProcesses: 2 },
     { name: "file lags stream", mode: "lags" as const, expectedProcesses: 1 },

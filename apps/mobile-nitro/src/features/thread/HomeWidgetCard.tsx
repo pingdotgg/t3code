@@ -119,15 +119,31 @@ function PreviewElement(props: {
       return (
         <View layout={{ gap: 2 }}>
           {element.items.slice(0, 4).map((item, index) => (
-            <Text
+            <View
               // oxlint-disable-next-line react/no-array-index-key -- list items have no ids
               key={index}
-              fontSize={14}
-              color={item.done === true ? theme.secondary : theme.foreground}
-              numberOfLines={1}
+              layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}
             >
-              {`${item.done === undefined ? "•" : item.done ? "☑" : "☐"} ${item.text}`}
-            </Text>
+              {item.done === undefined ? (
+                <Text fontSize={14} color={theme.foreground}>
+                  •
+                </Text>
+              ) : (
+                <Icon
+                  name={item.done ? "checkmark.square" : "square"}
+                  size={14}
+                  color={item.done ? theme.secondary : theme.foreground}
+                />
+              )}
+              <Text
+                fontSize={14}
+                color={item.done === true ? theme.secondary : theme.foreground}
+                numberOfLines={1}
+                layout={{ flexShrink: 1 }}
+              >
+                {item.text}
+              </Text>
+            </View>
           ))}
         </View>
       );

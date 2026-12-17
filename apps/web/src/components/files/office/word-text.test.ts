@@ -1,6 +1,6 @@
 import type { DisplayPage, TextRunPrimitive } from "@betteroffice/docx/layout/render";
 import { expect, it } from "vite-plus/test";
-import { pageText } from "./word-text";
+import { pageText, positionTarget } from "./word-text";
 
 const measure = { width: (text: string) => text.length * 0.5, ascent: 0.8, descent: 0.2 };
 
@@ -19,6 +19,23 @@ function run(text: string, blockKey: string, lineIndex: number, x: number, order
     logicalOrder: order,
   } satisfies TextRunPrimitive;
 }
+
+it("jumps to the first visible run in document order, keeping the first tie", () => {
+  const page: DisplayPage = {
+    pageIndex: 0,
+    width: 720,
+    height: 700,
+    primitives: [80, 5, 20, 22, 22].map((docStart, i) => ({
+      ...run(i === 2 ? "" : "Title", "p", i, 0, i),
+      docStart,
+    })),
+  };
+  const direct = { ...page, primitives: [page.primitives[3]!] };
+  const target = positionTarget([page], 20, () => undefined);
+  expect(target?.index).toBe(0);
+  expect(target).toEqual(positionTarget([direct], 20, () => undefined));
+  expect(positionTarget([page], 81, () => undefined)).toBeUndefined();
+});
 
 it("joins a text box paragraph's runs and wrapped lines, and breaks after the paragraph", () => {
   const page: DisplayPage = {
