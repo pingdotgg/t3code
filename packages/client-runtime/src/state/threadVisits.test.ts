@@ -65,6 +65,7 @@ function setup(threadName: string, initial: Omit<Shell, "environmentId" | "id"> 
   let pendingResult: Effect.Effect<void, string> | undefined;
   const attempts: Array<VisitThreadInput> = [];
   const sessionGenerationAtom = Atom.make(1);
+  const viewingAtom = Atom.make(true);
   const threadOpens = makeThreadOpenLedger();
   const tracker = createThreadVisitTracker({
     threadOpens,
@@ -84,6 +85,7 @@ function setup(threadName: string, initial: Omit<Shell, "environmentId" | "id"> 
         }),
     },
     markLocalVisit: (_ref, visitedAt) => localVisits.push(visitedAt),
+    viewingAtom,
   });
   const registry = AtomRegistry.make();
   return {
@@ -102,6 +104,7 @@ function setup(threadName: string, initial: Omit<Shell, "environmentId" | "id"> 
     setOnline: (value: boolean) => {
       online = value;
     },
+    setViewing: (value: boolean) => registry.set(viewingAtom, value),
     update: (patch: Partial<Shell>) => {
       const current = registry.get(shellAtom);
       registry.set(shellAtom, {
@@ -156,6 +159,19 @@ it("keeps a mark-unread on the open thread until new activity lands", () => {
 
   t.update({ updatedAt: at(30) });
   expect(t.visits.slice(1)).toEqual([{ threadId: t.ref.threadId, visitedAt: at(30) }]);
+});
+
+it("tells the server when a seen thread is viewed again, without another open", () => {
+  using t = setup("thread-refocus", { updatedAt: at(10), lastVisitedAt: at(0), latestRun: null });
+  t.mount();
+  t.update({ lastVisitedAt: at(10) });
+  t.setViewing(false);
+  t.setViewing(true);
+  t.update({});
+  expect(t.visits).toEqual([
+    { threadId: t.ref.threadId, visitedAt: at(10), opened: true },
+    { threadId: t.ref.threadId, visitedAt: at(10) },
+  ]);
 });
 
 it("waits for the shell and records local visits for servers without tracking", () => {

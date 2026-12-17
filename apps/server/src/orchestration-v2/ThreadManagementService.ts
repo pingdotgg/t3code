@@ -913,10 +913,10 @@ const make = Effect.gen(function* () {
 
   // Turns made outside T3 belong ahead of the message being sent, so a send waits for them, but
   // only briefly: a read that is still going finishes in the background and places them ahead of
-  // the new run then. An open never waits.
+  // the new run then. A visit never waits.
   const syncNativeHistory = Effect.fnUntraced(function* (command: OrchestrationV2ServerCommand) {
     const sent = command.type === "message.dispatch";
-    if (!sent && !(command.type === "thread.visit" && command.opened === true)) return;
+    if (!sent && command.type !== "thread.visit") return;
     const reading = yield* nativeHistory.sync(command.threadId).pipe(Effect.forkIn(layerScope));
     if (sent) yield* Fiber.join(reading).pipe(Effect.timeoutOption(NATIVE_HISTORY_SEND_WAIT));
   });

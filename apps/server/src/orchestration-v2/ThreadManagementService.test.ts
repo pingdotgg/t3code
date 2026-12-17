@@ -142,7 +142,7 @@ it("stamps authoritative provenance on commands that create threads or messages"
 });
 
 it.effect(
-  "a slow read of turns made outside T3 holds a send briefly and an open not at all",
+  "a slow read of turns made outside T3 holds a send briefly and a visit not at all",
   () => {
     const threadId = ThreadId.make("thread:thread-management:native-history");
     const synced: Array<ThreadId> = [];
@@ -173,7 +173,6 @@ it.effect(
         commandId: CommandId.make("command:native-history:open"),
         threadId,
         visitedAt: "2026-01-01T00:00:00.000Z",
-        opened: true,
       });
       const send = yield* threads
         .dispatch({

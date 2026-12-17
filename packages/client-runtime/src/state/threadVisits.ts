@@ -108,6 +108,8 @@ function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
   } | null = null;
   let lastDispatchGeneration = hooks.sessionGeneration();
   let active = true;
+  let wasViewing = hooks.viewing();
+  let viewingResumed = false;
   let lastDispatchAt = 0;
   let cancelTimer: (() => void) | undefined;
   const clearTimer = () => {
@@ -160,6 +162,7 @@ function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
   ) => {
     clearTimer();
     retryPending = false;
+    viewingResumed = false;
     if (opened) pendingOpenConfirmation = null;
     const visitedAtMs = Date.parse(visitedAt);
     const alreadySeenBefore =
@@ -221,8 +224,11 @@ function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
 
   const onShell = (shell: VisitedShell | null) => {
     clearTimer();
+    const viewing = hooks.viewing();
+    if (viewing && !wasViewing) viewingResumed = true;
+    wasViewing = viewing;
     if (shell === null) return;
-    if (!hooks.viewing()) return;
+    if (!viewing) return;
 
     const shellUpdatedAtMs = Date.parse(shell.updatedAt);
     if (Number.isNaN(shellUpdatedAtMs)) return;
@@ -291,6 +297,18 @@ function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
       // Already seen, so a later mark-unread stays sticky even when no open was sent.
       if (lastDispatchedUpdatedAt === null || Date.parse(lastDispatchedUpdatedAt) < updatedAtMs)
         lastDispatchedUpdatedAt = visitedAt;
+      // Coming back to a seen thread still tells the server, which reads turns the provider ran
+      // outside T3 meanwhile. The visit moves nothing, so the open and throttle stay as they are.
+      if (viewingResumed && shell.lastVisitedAt) {
+        viewingResumed = false;
+        hooks.send(
+          {
+            environmentId: shell.environmentId,
+            input: { threadId: shell.id, visitedAt: shell.lastVisitedAt },
+          },
+          () => {},
+        );
+      }
       return;
     }
     if (
