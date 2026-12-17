@@ -56,6 +56,7 @@ const audio = vi.hoisted(() => ({
   videoRequestListeners: new Set<(event: { isPlaybackRequested: boolean }) => void>(),
   navigate: vi.fn(),
   query: vi.fn(),
+  appStateListeners: new Set<(state: string) => void>(),
 }));
 vi.mock("../features/read-aloud/ReadAloudButton", () => ({
   ReadAloudButton: () => null,
@@ -92,7 +93,13 @@ vi.mock("react-native", () => ({
   StyleSheet: { create: (styles: unknown) => styles },
   useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }),
   Text: ({ children }: { children?: ReactNode }) => createElement("span", null, children),
-  AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) },
+  AppState: {
+    currentState: "active",
+    addEventListener: (_event: string, listener: (state: string) => void) => {
+      audio.appStateListeners.add(listener);
+      return { remove: () => audio.appStateListeners.delete(listener) };
+    },
+  },
   AccessibilityInfo: {
     isReduceMotionEnabled: async () => true,
     addEventListener: () => ({ remove() {} }),
@@ -583,6 +590,37 @@ describe("ThreadInlineFilePreview playback", () => {
     expect(playButton()).toBeNull();
     expect(audio.player.release).toHaveBeenCalledOnce();
     expect(retainRow).toHaveBeenLastCalledWith(false);
+  });
+  it("keeps inline audio playing when the screen locks or the app goes to the background", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    audio.status = { ...audio.status, isLoaded: true };
+    const container = document.createElement("div");
+    root = createRoot(container);
+    await act(async () =>
+      root!.render(
+        createElement(ThreadInlineFilePreview, {
+          source: { kind: "document", name: "podcast.m4a", uri: "https://example.com/podcast.m4a" },
+          onOpen() {},
+        }),
+      ),
+    );
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('button[aria-label="Play audio"]')!.click(),
+    );
+    expect(audio.played).toHaveBeenCalledOnce();
+    expect(audio.setAudioMode).toHaveBeenLastCalledWith(
+      expect.objectContaining({ shouldPlayInBackground: true }),
+    );
+    audio.player.pause.mockClear();
+    // Auto-Lock moves the app through inactive to background.
+    await act(async () => {
+      for (const listener of audio.appStateListeners) listener("inactive");
+      for (const listener of audio.appStateListeners) listener("background");
+    });
+    expect(audio.player.pause).not.toHaveBeenCalled();
+    expect(
+      container.querySelector<HTMLButtonElement>('button[aria-label="Pause audio"]'),
+    ).not.toBeNull();
   });
 });
 
