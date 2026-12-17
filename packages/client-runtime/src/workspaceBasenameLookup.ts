@@ -207,6 +207,7 @@ function cdOperands(script: string): Array<string> {
     if (name === "cd") {
       const operand = rest.find((word) => !CD_OPTION.test(word));
       if (operand !== undefined) operands.push(operand);
+      else if (!rest.includes("-")) operands.push("~");
     } else if (SHELL_NAME.test(name)) {
       const endOfOptions = rest.indexOf("--");
       const options = endOfOptions < 0 ? rest : rest.slice(0, endOfOptions);
