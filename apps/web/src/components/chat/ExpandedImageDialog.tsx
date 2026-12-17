@@ -356,26 +356,22 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                       onClick={() =>
                         setAccessibilityDetailsSrc(showingAccessibilityDetails ? null : item.src)
                       }
-                      size="icon-micro"
-                      variant="overlay"
+                      size="icon"
+                      variant="media-close"
                     />
                   }
                   label={contentsLabel}
                 >
                   {showingAccessibilityDetails ? (
-                    <ImageIcon className="size-3" aria-hidden="true" />
+                    <ImageIcon aria-hidden="true" />
                   ) : (
-                    <TextIcon className="size-3" aria-hidden="true" />
+                    <TextIcon aria-hidden="true" />
                   )}
                 </SharedTooltipTrigger>
               ) : item.source ? (
-                <SnapShotContentsButton source={item.source} side="top" />
+                <SnapShotContentsButton source={item.source} expanded />
               ) : null}
-              {item.onCopySnapshot && (
-                <div className="-my-1.5">
-                  <SnapShotCopyButton onCopy={item.onCopySnapshot} />
-                </div>
-              )}
+              {item.onCopySnapshot && <SnapShotCopyButton onCopy={item.onCopySnapshot} expanded />}
               {onAttachFile ? (
                 <AttachPreviewFileButton
                   source={actionsSource}
