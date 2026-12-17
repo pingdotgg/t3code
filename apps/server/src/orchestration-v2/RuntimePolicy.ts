@@ -80,7 +80,10 @@ export class RuntimePolicyV2 extends Context.Service<RuntimePolicyV2, RuntimePol
   "t3/orchestration-v2/RuntimePolicy/RuntimePolicyV2",
 ) {}
 
-/** `runtimeMode` when the provider offers it, else the narrowest mode it does, as the composer shows. */
+/**
+ * `runtimeMode` when the provider offers it, else the narrowest offered mode no broader than it.
+ * Never broader: the ceiling and dispatch limits are checked against the thread's own mode.
+ */
 export function providerRuntimeMode(
   runtimeMode: RuntimeMode,
   supportedRuntimeModes: ReadonlyArray<RuntimeMode> | undefined,
@@ -89,7 +92,9 @@ export function providerRuntimeMode(
     supportedRuntimeModes.length === 0 ||
     supportedRuntimeModes.includes(runtimeMode)
     ? runtimeMode
-    : (RuntimeMode.literals.find((mode) => supportedRuntimeModes.includes(mode)) ?? runtimeMode);
+    : (RuntimeMode.literals.find(
+        (mode) => !isRuntimeModeAbove(mode, runtimeMode) && supportedRuntimeModes.includes(mode),
+      ) ?? "approval-required");
 }
 
 const refuseAboveCeiling = (
