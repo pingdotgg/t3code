@@ -370,13 +370,14 @@ function runAgent(): void {
           ? {
               protocolVersion: 2,
               info: { name: "t3-dev-replay", version: "1" },
-              capabilities: { session: { prompt: { embeddedContext: {} } } },
+              capabilities: { session: { prompt: { audio: {}, embeddedContext: {} } } },
             }
           : {
               protocolVersion: 1,
               agentCapabilities: {
                 loadSession: true,
-                promptCapabilities: { image: false, audio: false, embeddedContext: true },
+                // Lets voice notes send raw audio in dev; replayed turns ignore the prompt.
+                promptCapabilities: { image: false, audio: true, embeddedContext: true },
               },
               authMethods: [],
               agentInfo: { name: "t3-dev-replay", version: "1" },
