@@ -925,7 +925,9 @@ const make = Effect.gen(function* () {
         options.speechSilenceFiltering,
         vadPath,
       );
-      correct = makeSpeechTextCorrector(vocabulary ? [] : customWords, dictionary);
+      // supports("vocabulary") covers offline decoding only: Parakeet Unified's streaming decoder
+      // ignores the hint (transcribe-cpp 0.6.0), so streams always correct against the dictionary.
+      correct = makeSpeechTextCorrector(customWords, dictionary);
       started = true;
     };
     // Audio already fed is kept only when a CPU restart is still possible.

@@ -683,7 +683,7 @@ it.effect("replays streamed audio on CPU after an Auto-placed feed crashes, once
       yield* Effect.gen(function* () {
         native.supportsVocabulary = true;
         const text = { committed: "", tentative: "git hub Robert" };
-        const corrected = { committed: "", tentative: "git hub Bob" };
+        const corrected = { committed: "", tentative: "GitHub Bob" };
         const options = {
           ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
           speechCustomWords: [
@@ -706,10 +706,7 @@ it.effect("replays streamed audio on CPU after an Auto-placed feed crashes, once
         const speech = yield* SpeechService.SpeechService;
         const stream = yield* speech.startStream(options);
         expect(yield* stream.feed(pcm())).toEqual({ revision: 3, text: corrected });
-        const recovered = {
-          committed: "",
-          tentative: cpuSupportsVocabulary ? "git hub Bob" : "GitHub Bob",
-        };
+        const recovered = { committed: "", tentative: "GitHub Bob" };
         expect(yield* stream.feed(pcm())).toEqual({ revision: 5, text: recovered });
         expect(loadNative.mock.calls.slice(-2).map((call) => call[3])).toEqual(["auto", "cpu"]);
         expect(native.begin.mock.calls.slice(-2).map(([options]) => options)).toEqual([
