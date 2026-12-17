@@ -280,6 +280,7 @@ function remainingUsagePercent(
 ): number | null {
   const windows = (provider.usageLimits?.windows ?? []).filter(
     (window) =>
+      windowLimitsModel(window, model) &&
       (window.modelIds === undefined || window.modelIds.includes(model)) &&
       (window.providerIds === undefined ||
         window.providerIds.includes(model.split("/")[0] ?? "")) &&
@@ -343,13 +344,10 @@ function selectionForMember(
   if (failed === undefined || target === undefined || failed.driver !== target.driver) {
     return member;
   }
+  // An alias names whatever its own account points it at, so only a slug is the same model.
   const offered =
     member.model === failedSelection.model ||
-    target.models.some(
-      (model) =>
-        model.slug === failedSelection.model ||
-        (model.aliases?.includes(failedSelection.model) ?? false),
-    );
+    target.models.some((model) => model.slug === failedSelection.model);
   return offered ? { ...failedSelection, instanceId: member.instanceId } : member;
 }
 
