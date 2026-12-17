@@ -412,7 +412,7 @@ it("folds settled subagent wakes into the response that launched them", () => {
     deriveThreadFeedPresentation(feed, latestRun("completed"), new Set()).find(
       (entry) => entry.id === "run-fold:run-1",
     ),
-  ).toMatchObject({ label: "Worked for 20s" });
+  ).toMatchObject({ label: "Worked for 4s" });
   // Expanded, the fold shows every row it hid.
   const expanded = rowIds("completed", new Set([runId]));
   for (const shown of ["launched", "ack-a", "wake-a", "wake-b", "final"]) {

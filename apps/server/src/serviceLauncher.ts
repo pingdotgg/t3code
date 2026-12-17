@@ -375,6 +375,8 @@ export async function readServiceEnvironment(
     if (cause instanceof Error && "code" in cause && cause.code === "ENOENT") return environment;
     throw cause;
   }
+  // Windows PowerShell 5.1 saves UTF-8 with a byte order mark; the CLI's TextDecoder drops it too.
+  if (contents.startsWith("\uFEFF")) contents = contents.slice(1);
   for (const [name, value] of Object.entries(NodeUtil.parseEnv(contents))) {
     if (
       /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) &&
@@ -669,7 +671,8 @@ async function openDatabaseSnapshot(
   dbPath: string,
 ): Promise<{ readonly close: () => void } | undefined> {
   const { DatabaseSync } = await import("node:sqlite");
-  const snapshot = new DatabaseSync(dbPath, { readOnly: true });
+  // Another process opening or closing the database holds its locks briefly; wait as servers do.
+  const snapshot = new DatabaseSync(dbPath, { readOnly: true, timeout: 5_000 });
   try {
     snapshot.exec("BEGIN");
     snapshot.prepare("SELECT count(*) FROM sqlite_schema").get();
