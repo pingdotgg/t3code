@@ -18,6 +18,8 @@ const STATUS = `toint(['attributes.http.response.status_code'])`;
 // The tunnel reaper records its counters on this span every five minutes,
 // including while cleanup is off.
 const SWEEP = `name == "relay.managed_endpoint_reaper.sweep"`;
+// Sweeps queue deletions; the release queue consumer records what it deleted and what failed.
+const REAPER = `name in ("relay.managed_endpoint_reaper.sweep", "relay.managed_endpoint_reaper.release_batch")`;
 const sweepCounter = (field: string) =>
   `toint(['attributes.custom']['relay.managed_endpoint_reaper.${field}'])`;
 const sweepMode = (field: "mode" | "legacyMode") =>
@@ -264,9 +266,9 @@ const relayMonitors: ReadonlyArray<RelayMonitor> = [
     severity: "page",
     name: "T3 Connect relay: tunnel cleanup stalled",
     description:
-      "Share of tunnels due for deletion that sweeps deleted in 2 h, counting only cleanup modes set to enabled, not dry-run. Healthy: most of them; a sweep deletes up to 500. Low means sweeps run but stop before deleting, usually because listing tunnels used the delete budget. Idle tunnels pile up and are billed meanwhile.",
+      "Share of tunnels due for deletion that the release queue deleted in 2 h, counting only cleanup modes set to enabled, not dry-run. Healthy: most of them; a sweep queues up to 500. Low means sweeps stop before queueing, or the release queue consumer is failing or rate limited (see the tunnel deletions failing alert). Idle tunnels pile up and are billed meanwhile.",
     query: (dataset) =>
-      `['${dataset}']\n| where ${SWEEP}\n| extend due = min_of(iff(${sweepMode("mode")} == "enabled", ${sweepCounter("wouldDelete")}, 0) + iff(${sweepMode("legacyMode")} == "enabled", ${sweepCounter("wouldDeleteLegacy")}, 0), 500)\n| summarize due = sum(due), deleted = sum(${sweepCounter("deleted")})\n| project deleted_pct = iff(due < 100, 100.0, 100.0 * deleted / due)`,
+      `['${dataset}']\n| where ${REAPER}\n| extend due = min_of(iff(${sweepMode("mode")} == "enabled", ${sweepCounter("wouldDelete")}, 0) + iff(${sweepMode("legacyMode")} == "enabled", ${sweepCounter("wouldDeleteLegacy")}, 0), 500)\n| summarize due = sum(due), deleted = sum(${sweepCounter("deleted")})\n| project deleted_pct = iff(due < 100, 100.0, 100.0 * deleted / due)`,
     operator: "Below",
     threshold: 25,
     rangeMinutes: 120,
@@ -278,9 +280,9 @@ const relayMonitors: ReadonlyArray<RelayMonitor> = [
     severity: "warn",
     name: "T3 Connect relay: tunnel deletions failing",
     description:
-      "Cloudflare tunnel deletions that failed in 30 min. Healthy: 0; the worst 30 min so far had 3. The relay logs a warning with the Cloudflare error for each.",
+      "Cloudflare tunnel deletions that failed in 30 min. Healthy: 0; the worst 30 min so far had 3. The relay logs a warning with the Cloudflare error for each, and the release queue retries the job.",
     query: (dataset) =>
-      `['${dataset}']\n| where ${SWEEP}\n| summarize failed = sum(${sweepCounter("failed")})`,
+      `['${dataset}']\n| where ${REAPER}\n| summarize failed = sum(${sweepCounter("failed")})`,
     operator: "Above",
     threshold: 10,
     rangeMinutes: 30,
@@ -378,7 +380,7 @@ const relayDashboardCharts = (dataset: string): ReadonlyArray<QueryChart> => {
     timeSeries(
       "tunnel-cleanup",
       "Tunnel cleanup per sweep",
-      `${source}\n| where ${SWEEP}\n| summarize deleted = sum(${sweepCounter("deleted")}), deleted_legacy = sum(${sweepCounter("deletedLegacy")}), would_delete = sum(${sweepCounter("wouldDelete")}), would_delete_legacy = sum(${sweepCounter("wouldDeleteLegacy")}), failed = sum(${sweepCounter("failed")}), sweeps_failed = countif(error == true) by bin_auto(_time)`,
+      `${source}\n| where ${REAPER}\n| summarize enqueued = sum(${sweepCounter("enqueued")}), deleted = sum(${sweepCounter("deleted")}), deleted_legacy = sum(${sweepCounter("deletedLegacy")}), would_delete = sum(${sweepCounter("wouldDelete")}), would_delete_legacy = sum(${sweepCounter("wouldDeleteLegacy")}), failed = sum(${sweepCounter("failed")}), sweeps_failed = countif(${SWEEP} and error == true) by bin_auto(_time)`,
     ),
     // Cloudflare's own counts for this stage, including tunnels the reaper
     // skips, so this is the idle tunnels still billed.

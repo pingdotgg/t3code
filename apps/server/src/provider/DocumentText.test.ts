@@ -478,6 +478,7 @@ describe("DocumentText", () => {
               `<w:p><eq:oMath>${fraction(half, mathRun("3"))}${mathRun("; stack ")}${fraction(mathRun("n"), mathRun("k"), '<eq:fPr><eq:type eq:val="noBar"/></eq:fPr>')}</eq:oMath></w:p>` +
               `<w:p><eq:oMath>${fraction(mathRun("1"), mathRun("x"))}${mathRun("y vs ")}${fraction(mathRun("1"), mathRun("xy"))}</eq:oMath></w:p>` +
               `<w:p><eq:oMath xmlns:eq="urn:other">${half}</eq:oMath></w:p>` +
+              `<w:p><eq:oMath>${mathRun("2")}<eq:rad><eq:radPr><eq:degHide/></eq:radPr><eq:deg>${mathRun("3")}</eq:deg><eq:e>${half}</eq:e></eq:rad></eq:oMath></w:p>` +
               "</w:body></w:document>",
             "word/media/black.bmp": "\0".repeat(64 * 1024),
             "word/embeddings/unused.bin": "\0".repeat(33 * 1024 * 1024),
@@ -489,6 +490,7 @@ describe("DocumentText", () => {
             "Callout box",
             "Open T3 & Co first.\n\nLogo",
             "Yield 1/2; scale by (a+b)/(2c)\nAdd 2 1/2 cups\n(1/2)/3; stack (n, k)\n1/x y vs 1/xy\n12",
+            "2 sqrt(1/2)",
           ],
           absent: [
             "$500",
@@ -504,7 +506,7 @@ describe("DocumentText", () => {
           ext: "xlsx",
           parts: {
             "xl/workbook.xml":
-              '<workbook><sheets><sheet name="Inventory" r:id="a"/><sheet name="Flags" r:id="b"/></sheets></workbook>',
+              '<workbook><sheets><sheet name="Inventory_x000A_West&#x9;9" r:id="a"/><sheet name="Flags" r:id="b"/></sheets></workbook>',
             "xl/_rels/workbook.xml.rels":
               '<Relationships><Relationship Id="a" Target="worksheets/a.xml"/><Relationship Id="b" Target="worksheets/b.xml"/><Relationship Id="s" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/></Relationships>',
             "xl/sharedStrings.xml": "<sst><si><t>Lantern</t></si></sst>",
@@ -517,8 +519,7 @@ describe("DocumentText", () => {
               '<row><c s="1"><v>46023.5</v></c><c><v>3</v></c></row></worksheet>',
           },
           expected: [
-            "## Sheet: Inventory",
-            "Lantern\t33",
+            "## Sheet: Inventory West 9\nLantern\t33",
             "## Sheet: Flags",
             "true\tfalse",
             "46023.5 [Excel numFmtId=164; format=yyyy-mm-dd hh:mm; date system 1900]\t3",
@@ -533,7 +534,10 @@ describe("DocumentText", () => {
               '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="a" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>',
             "ppt/slides/slide1.xml":
               '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:eq="http://purl.oclc.org/ooxml/officeDocument/math"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Title One</a:t></a:r></a:p><a:p><a:r><a:t>Invoice INV-0042</a:t></a:r></a:p>' +
+              '<a:p><a:r><a:t>10</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>6</a:t></a:r><a:r><a:t> vs 106 requests</a:t></a:r></a:p>' +
+              '<a:p><a:r><a:t>10</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>−</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>3</a:t></a:r><a:r><a:t> vs 10−3</a:t></a:r></a:p>' +
               `<a:p><a:r><a:t>Scale by </a:t></a:r><eq:oMath>${compound}</eq:oMath></a:p>` +
+              `<a:p><eq:oMath><eq:rad><eq:deg>${mathRun("3")}</eq:deg><eq:e>${mathRun("125")}</eq:e></eq:rad></eq:oMath></a:p>` +
               `<a:p><eq:oMath>${fraction(mathRun("1"), mathRun("𝑥"))}${mathRun("𝑦 vs ")}${fraction(mathRun("1"), mathRun("𝑥𝑦"))}</eq:oMath></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`,
             "ppt/slides/_rels/slide1.xml.rels":
               '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="notes" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notes1.xml"/></Relationships>',
@@ -541,20 +545,28 @@ describe("DocumentText", () => {
               '<p:notes xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="2" name="Notes"/><p:cNvSpPr/><p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>Confirm the due date.</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:notes>',
           },
           expected: [
-            "## Slide 1\nTitle One\nInvoice INV-0042\nScale by (a+b)/(2c)\n1/𝑥 𝑦 vs 1/𝑥𝑦\nNotes:\nConfirm the due date.",
+            "## Slide 1\nTitle One\nInvoice INV-0042\n10⁶ vs 106 requests\n10⁻³ vs 10−3\nScale by (a+b)/(2c)\nroot[3](125)\n1/𝑥 𝑦 vs 1/𝑥𝑦\nNotes:\nConfirm the due date.",
           ],
         },
         {
           ext: "odt",
           parts: {
             "content.xml":
-              '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">' +
+              '<office:document-content xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">' +
+              '<office:automatic-styles><style:style style:name="Raised" style:family="text"><style:text-properties style:text-position="super 58%"/></style:style>' +
+              '<style:style style:name="Shift" style:family="text"><style:text-properties style:text-position="33% 80%"/></style:style>' +
+              '<style:style style:name="Hidden" style:family="text"><style:text-properties text:display="none" style:text-position="super"/></style:style></office:automatic-styles>' +
               "<office:body><office:text>" +
               "<text:tracked-changes><text:changed-region><text:deletion><text:p>$500</text:p></text:deletion></text:changed-region></text:tracked-changes>" +
               '<text:p>Fee <office:annotation><text:p>Reviewer note</text:p></office:annotation>$700<text:note text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body><text:p>Includes freight.</text:p></text:note-body></text:note></text:p>' +
+              '<text:p>10<text:span text:style-name="Raised">3</text:span><text:span text:style-name="Hidden">4</text:span> L vs 103 L and 10<text:span text:style-name="Shift">−12</text:span> L, ' +
+              '10<text:span text:style-name="Raised"><text:a>2</text:a></text:span> m and 10<text:span text:style-name="Raised">−</text:span><text:span text:style-name="Raised">6</text:span> m</text:p>' +
               "</office:text></office:body></office:document-content>",
           },
-          expected: ["Fee $700[1: Includes freight.]"],
+          expected: [
+            "Fee $700[1: Includes freight.]",
+            "10³ L vs 103 L and 10⁻¹² L, 10² m and 10⁻⁶ m",
+          ],
           absent: ["$500", "Reviewer note"],
         },
         {
@@ -562,11 +574,11 @@ describe("DocumentText", () => {
           parts: {
             "content.xml":
               '<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">' +
-              '<table:table table:name="Cargo"><table:table-row><table:table-cell><text:p>Violet</text:p></table:table-cell><table:table-cell office:value="19"/></table:table-row><table:table-row table:number-rows-repeated="1048575"><table:table-cell/></table:table-row></table:table>' +
+              '<table:table table:name="Cargo&#xD;&#xA;East"><table:table-row><table:table-cell><text:p>Violet</text:p></table:table-cell><table:table-cell office:value="19"/></table:table-row><table:table-row table:number-rows-repeated="1048575"><table:table-cell/></table:table-row></table:table>' +
               '<table:table table:name="Second"><table:table-row><table:table-cell><text:p>South</text:p></table:table-cell></table:table-row></table:table>' +
               "</office:document>",
           },
-          expected: ["## Sheet: Cargo\nViolet\t19", "## Sheet: Second\nSouth"],
+          expected: ["## Sheet: Cargo East\nViolet\t19", "## Sheet: Second\nSouth"],
           absent: ["[Extracted text truncated"],
         },
         {
@@ -599,6 +611,11 @@ describe("DocumentText", () => {
               '<p>Use <math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mfrac><mn>1</mn><mn>2</mn></mfrac><annotation encoding="application/x-tex">\\frac{1}{2}</annotation></semantics></math> cup per batch.</p>' +
               '<p>Add <m:math xmlns:m="http://www.w3.org/1998/Math/MathML"><m:mn>2</m:mn><m:mfrac><m:mrow><m:mn>1</m:mn></m:mrow><m:mrow><m:mi>x</m:mi><m:mo>+</m:mo><m:mn>4</m:mn></m:mrow></m:mfrac><m:mtext>kg</m:mtext></m:math>.</p>' +
               '<p>Choose <math xmlns="http://www.w3.org/1998/Math/MathML"><mo>(</mo><mfrac linethickness="0"><mi>n</mi><mi>k</mi></mfrac><mo>)</mo></math> ways.</p>' +
+              '<p>Capacity: <math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mn>2</mn><mn>10</mn></msup></math> values.</p>' +
+              '<p>Scale: <math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mn>2</mn><mfrac><mn>1</mn><mn>2</mn></mfrac></msup><mi>x</mi></math>.</p>' +
+              '<p>Slope: <math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mi>f</mi><mo>′</mo></msup><mo>(</mo><mi>x</mi><mo>+</mo><mn>1</mn><msup><mo>)</mo><mn>2</mn></msup></math>.</p>' +
+              '<p>Length: <math xmlns="http://www.w3.org/1998/Math/MathML"><mn>2</mn><msqrt><mi>x</mi><mo>+</mo><mn>1</mn></msqrt></math>.</p>' +
+              '<p>Side: <math xmlns="http://www.w3.org/1998/Math/MathML"><mroot><mn>125</mn><mn>3</mn></mroot></math>.</p>' +
               "</body></html>",
             "OEBPS/a.xhtml":
               '<html><body><p>Last chapter</p><pre><code>payload = """A\n<span></span>\n\nB"""</code></pre><p>One\n\n\nTwo</p></body></html>',
@@ -612,6 +629,11 @@ describe("DocumentText", () => {
             "Use 1/2 cup per batch.",
             "Add 2 1/(x+4) kg.",
             "Choose (n, k) ways.",
+            "Capacity: 2^10 values.",
+            "Scale: 2^(1/2) x.",
+            "Slope: f′(x+1)^2.",
+            "Length: 2 sqrt(x+1).",
+            "Side: root[3](125).",
             "## Chapter 2",
             'Last chapter\npayload = """A\n\n\nB"""\nOne\n\nTwo',
           ],
@@ -649,15 +671,31 @@ describe("DocumentText", () => {
           if (item.ext === "docx") {
             NodeFS.writeFileSync(path + ".txt", "Openfirst.");
             NodeFS.writeFileSync(path + "-v2.txt", "Yield 12");
+            NodeFS.writeFileSync(path + "-v3.txt", "23 1/2");
           }
+          if (item.ext === "odt") NodeFS.writeFileSync(path + ".txt", "103 L vs 103 L");
           if (item.ext === "odp") NodeFS.writeFileSync(path + ".txt", "<slide-name> / 1");
-          if (["pptx", "xlsx"].includes(item.ext))
+          if (item.ext === "xlsx" || item.ext === "ods")
             NodeFS.writeFileSync(path + ".txt", "Stale text");
+          if (item.ext === "xlsx")
+            NodeFS.writeFileSync(path + "-v2.txt", "## Sheet: Inventory\nWest\t9");
+          if (item.ext === "pptx") {
+            NodeFS.writeFileSync(path + ".txt", "106 vs 106 requests");
+            NodeFS.writeFileSync(path + "-v2.txt", "10−3 vs 10−3");
+            NodeFS.writeFileSync(path + "-v3.txt", "3125");
+          }
           if (item.ext === "epub") {
             NodeFS.writeFileSync(path + ".txt", 'payload = """A\n\nB"""');
             NodeFS.writeFileSync(path + "-v2.txt", "Use 12 cup per batch.");
+            NodeFS.writeFileSync(path + "-v3.txt", "Capacity: 210 values.");
+            NodeFS.writeFileSync(path + "-v4.txt", "Side: 1253.");
           }
-          const sidecar = item.ext === "epub" ? path + "-v3.txt" : extractedTextPath(path);
+          const sidecar =
+            item.ext === "epub"
+              ? path + "-v5.txt"
+              : item.ext === "pptx" || item.ext === "docx"
+                ? path + "-v4.txt"
+                : extractedTextPath(path);
           expect(yield* documents.ensure(path)).toBe(sidecar);
           expect(NodeFS.readFileSync(sidecar, "utf8")).toBe(extracted);
         }
