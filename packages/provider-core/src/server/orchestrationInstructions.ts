@@ -146,6 +146,15 @@ export function t3AcpPromptWithInstructions(input: {
   return `<t3_code_instructions>\n${instructions.join("\n\n")}\n</t3_code_instructions>\n\n<user_request>\n${input.prompt}\n</user_request>`;
 }
 
+const T3_PROMPT_INSTRUCTIONS_ENVELOPE =
+  /^<t3_code(?:_orchestration)?_instructions>[\s\S]*?<\/t3_code(?:_orchestration)?_instructions>\s*<user_request>(?:\r?\n([\s\S]*?)\r?\n|([\s\S]*?))<\/user_request>\s*$/;
+
+/** Unwraps T3 prompt-instruction envelopes when a provider echoes or replays a user prompt. */
+export function stripT3PromptInstructions(text: string): string {
+  const match = T3_PROMPT_INSTRUCTIONS_ENVELOPE.exec(text);
+  return match === null ? text : (match[1] ?? match[2] ?? "");
+}
+
 const orchestrationInstructions = (hasDeviceTools: boolean, hasBrowserTools: boolean) =>
   T3_CODE_ORCHESTRATION_INSTRUCTIONS +
   (hasBrowserTools ? `\n${T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()}\n` : "") +

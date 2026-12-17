@@ -147,6 +147,7 @@ import {
 } from "./sessionConfig.ts";
 import * as AcpSessionRuntime from "./AcpSessionRuntime.ts";
 import {
+  stripT3PromptInstructions,
   t3AcpPromptWithInstructions,
   type T3AcpInstructionState,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
@@ -2084,7 +2085,7 @@ interface ActiveAcpTurn {
   appContextOffered?: ReadonlyMap<string, string> | undefined;
   readonly appContextCommittedSequence: Map<string, number>;
   appContextSequence: number;
-  consumedPromptMessageId?: string;
+  consumedPromptMessageId?: string | null;
   readonly user: ActiveTextStream;
   readonly assistant: ActiveTextStream;
   readonly reasoning: ActiveTextStream;
@@ -5127,7 +5128,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 providerTurnId: null,
                 nativeItemRef: { driver, nativeId: nativeItemId, strength: "weak" },
                 role: "user",
-                text: entry.text,
+                text: stripT3PromptInstructions(entry.text),
                 ordinal,
                 now: entry.createdAt ?? now,
               });
@@ -7620,7 +7621,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 runId: null,
                 nodeId: null,
                 role: role === "user" ? "user" : "assistant",
-                text: replace ? text : `${previous?.text ?? ""}${text}`,
+                text:
+                  role === "user"
+                    ? stripT3PromptInstructions(replace ? text : `${previous?.text ?? ""}${text}`)
+                    : replace
+                      ? text
+                      : `${previous?.text ?? ""}${text}`,
                 attachments: [],
                 streaming: false,
                 createdAt: previous?.createdAt ?? now,
@@ -8600,6 +8606,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               update.sessionUpdate === "user_message" &&
               Equal.equals(update.content, context.outgoingPrompt)
             ) {
+              if (update.messageId === undefined) {
+                context.consumedPromptMessageId = null;
+                return;
+              }
               context.consumedPromptMessageId = update.messageId;
             }
             if (
@@ -8672,7 +8682,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   : update.sessionUpdate === "agent_message"
                     ? "assistant"
                     : "reasoning",
-                text,
+                update.sessionUpdate === "user_message" ? stripT3PromptInstructions(text) : text,
                 update.messageId,
               );
               break;
