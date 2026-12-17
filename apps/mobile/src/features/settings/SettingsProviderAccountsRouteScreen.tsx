@@ -41,6 +41,9 @@ import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts";
 import { CLAUDE_DRIVER } from "./claude-accounts";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 import { KeysEntryRow } from "./keys/KeysEntryRow";
+import { CopyDeviceCodeRow } from "../../fork/CopyDeviceCodeRow";
+import { needsInlineProviderInstall } from "../../fork/providerInstall";
+import { ProviderInstallRow } from "../../fork/ProviderInstallRow";
 
 export function SettingsProviderAccountsRouteScreen() {
   const gt = useGT();
@@ -106,14 +109,23 @@ function EnvironmentProviders({
   return (
     <>
       <AgentRows environment={environment} />
-      {accounts.map((provider, index) => (
-        <ProviderAccount
-          key={provider.instanceId}
-          environment={environment}
-          provider={provider}
-          divider={index > 0}
-        />
-      ))}
+      {accounts.map((provider, index) =>
+        needsInlineProviderInstall(provider) ? (
+          <ProviderInstallRow
+            key={provider.instanceId}
+            environment={environment}
+            provider={provider}
+            divider={index > 0}
+          />
+        ) : (
+          <ProviderAccount
+            key={provider.instanceId}
+            environment={environment}
+            provider={provider}
+            divider={index > 0}
+          />
+        ),
+      )}
       {accounts.length === 0 && claudeAccounts.length === 0 ? (
         <Text className="p-4 text-foreground-muted">
           <T>Configure a provider with in-app sign-in in web or desktop Settings.</T>
@@ -472,11 +484,14 @@ function ProviderAccount({
       auth.error ? (
         <View className="gap-2 px-4 pb-3">
           {interaction?.type === "deviceCode" ? (
-            <Text selectable className="text-foreground">
-              <T>
-                Enter code <Var>{interaction.userCode}</Var> on the sign-in page.
-              </T>
-            </Text>
+            <>
+              <Text selectable className="text-foreground">
+                <T>
+                  Enter code <Var>{interaction.userCode}</Var> on the sign-in page.
+                </T>
+              </Text>
+              <CopyDeviceCodeRow code={interaction.userCode} disabled={disabled} />
+            </>
           ) : null}
           {interaction?.type === "terminal" ? (
             <>

@@ -1,6 +1,7 @@
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import * as Clipboard from "expo-clipboard";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
+import { usageAccessReadsLabel } from "@t3tools/client-runtime/state/usage-access";
 import {
   AuthProvidersManageScope,
   type EnvironmentId,
@@ -26,6 +27,7 @@ import { useAtomCommand } from "../../../state/use-atom-command";
 import { SettingsScreen } from "../components/SettingsScreen";
 import { SettingsSection } from "../components/SettingsSection";
 import { canUpdateEnvironmentProvider } from "../environment-maintenance";
+import { usageProviderKind } from "../../usage/usageProviders";
 import type { SettingsTarget } from "../settings-environment-filter";
 import {
   agentControls,
@@ -39,6 +41,7 @@ import {
   isSameSavedAgent,
   planAgentRemoval,
   planAgentToggle,
+  planAgentUsageAccess,
   type AgentRow,
 } from "./agent-list";
 import { readSavedAgents, useAgentCommand, useAgentServer } from "./agent-hooks";
@@ -138,8 +141,11 @@ function AgentSections({
     COMMAND_OPTIONS,
   );
   const [asked, setAsked] = useState<boolean | null>(null);
+  const [askedUsageAccess, setAskedUsageAccess] = useState<boolean | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const busy = command.pending !== null;
+  const readsUsage = usageProviderKind(row.driver) !== null;
+  const usageAccessAllowed = row.instance?.usageAccess === "allowed";
   const driverLabel = providerClients.get(row.driver)?.label ?? String(row.driver);
   const updating =
     provider?.updateState?.status === "running" || provider?.updateState?.status === "queued";
@@ -172,6 +178,13 @@ function AgentSections({
           environment.serverConfig.environment.platform.os,
         )
       : null;
+  const canSignInOnProviders =
+    provider !== undefined &&
+    enabled &&
+    provider.installed &&
+    provider.auth.status !== "authenticated" &&
+    provider.setup?.canAuthenticate === true &&
+    signInCommand === null;
   const installElsewhere =
     provider !== undefined && enabled && !provider.installed && !provider.setup?.canInstall;
 
@@ -187,6 +200,23 @@ function AgentSections({
         }),
       )
       .then(() => setAsked(null));
+  }
+
+  function toggleUsageAccess(value: boolean) {
+    setAskedUsageAccess(value);
+    const saved =
+      readSavedAgents(environmentId) ?? environment.serverConfig.settings.providerInstances;
+    void command
+      .run("usageAccess", () =>
+        mutate({
+          environmentId,
+          input: {
+            patch: {},
+            providerInstanceMutation: planAgentUsageAccess(row, saved, value),
+          },
+        }),
+      )
+      .then(() => setAskedUsageAccess(null));
   }
 
   function update(targetVersion?: string) {
@@ -364,7 +394,32 @@ function AgentSections({
             onValueChange={toggle}
           />
         </View>
+        {readsUsage ? (
+          <View className="border-t border-border-subtle">
+            <ListToggleRow
+              label={gt`Usage access`}
+              description={usageAccessReadsLabel(row.driver, messages)}
+              value={askedUsageAccess ?? usageAccessAllowed}
+              disabled={busy || !canManage || controls.lockedBy !== undefined}
+              onValueChange={toggleUsageAccess}
+            />
+          </View>
+        ) : null}
       </SettingsSection>
+
+      {canSignInOnProviders ? (
+        <SettingsSection title={gt`Sign in`}>
+          <ListActionRow
+            icon="person.crop.circle"
+            label={gt`Sign in on Providers`}
+            description={gt`Open the sign-in control for ${{ agent: name }}.`}
+            onPress={() => {
+              if (navigation.canGoBack()) navigation.goBack();
+              else navigation.navigate("SettingsProviderAccounts");
+            }}
+          />
+        </SettingsSection>
+      ) : null}
 
       {provider?.setup?.canInstall ? (
         <ManagedInstallSection

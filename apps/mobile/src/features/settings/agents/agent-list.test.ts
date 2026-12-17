@@ -24,6 +24,7 @@ import {
   planAgentCreate,
   planAgentRemoval,
   planAgentToggle,
+  planAgentUsageAccess,
   registryAgentChoices,
 } from "./agent-list";
 
@@ -304,6 +305,46 @@ describe("agentControls", () => {
   it("removes an added agent, resets a configured default slot, and leaves a bare one alone", () => {
     expect(agentControls({ ...base, isDefault: false }, undefined).removal).toBe("remove");
     expect(agentControls({ ...base, instance: undefined }, undefined).removal).toBeNull();
+  });
+});
+
+describe("planAgentUsageAccess", () => {
+  it("preserves existing saved fields while setting usageAccess to allowed or denied", () => {
+    const saved = instances({
+      codex: {
+        driver: driver("codex"),
+        displayName: "Work Codex",
+        enabled: true,
+        config: { setupMode: "existing" },
+      },
+    });
+    expect(
+      planAgentUsageAccess({ instanceId: id("codex"), driver: driver("codex") }, saved, true),
+    ).toEqual({
+      operation: "upsert",
+      instanceId: id("codex"),
+      instance: {
+        driver: driver("codex"),
+        displayName: "Work Codex",
+        enabled: true,
+        config: { setupMode: "existing" },
+        usageAccess: "allowed",
+      },
+    });
+    expect(
+      planAgentUsageAccess(
+        { instanceId: id("claudeAgent"), driver: driver("claudeAgent") },
+        saved,
+        false,
+      ),
+    ).toEqual({
+      operation: "upsert",
+      instanceId: id("claudeAgent"),
+      instance: {
+        driver: driver("claudeAgent"),
+        usageAccess: "denied",
+      },
+    });
   });
 });
 

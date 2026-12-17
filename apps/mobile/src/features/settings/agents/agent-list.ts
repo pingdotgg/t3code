@@ -13,6 +13,7 @@ import {
   providerInstanceConfigEnabledFlag,
   resolveOfficialAcpRegistryIconUrl,
   resolveProviderInstanceEnabled,
+  withProviderUsageAccess,
   type AcpRegistrySearchAgent,
   type ManagedPolicySummary,
   type ProviderInstanceConfig,
@@ -187,6 +188,22 @@ export function planAgentToggle(
         ? { config: { ...(config as Record<string, unknown>), enabled: true } }
         : {}),
     },
+  };
+}
+
+/** Saves whether this server may read usage data for this agent, keeping its other saved fields intact. */
+export function planAgentUsageAccess(
+  agent: Pick<AgentRow, "instanceId" | "driver">,
+  providerInstances: ProviderInstances,
+  allowed: boolean,
+): ProviderInstanceMutation {
+  const existing = Object.hasOwn(providerInstances, agent.instanceId)
+    ? providerInstances[agent.instanceId]
+    : undefined;
+  return {
+    operation: "upsert",
+    instanceId: agent.instanceId,
+    instance: withProviderUsageAccess(existing, agent.driver, allowed ? "allowed" : "denied"),
   };
 }
 
