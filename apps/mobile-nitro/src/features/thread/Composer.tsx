@@ -1696,7 +1696,12 @@ export const Composer = memo(function Composer(props: {
               queued={keptAttachments}
               enabled={editable}
               onRemove={(id) => removeDraftAttachment(draftKey, environmentId, id)}
-              onRemoveQueued={(id) => removeQueuedRunEditAttachment(props.threadRef, id)}
+              onRemoveQueued={(id) => {
+                removeQueuedRunEditAttachment(props.threadRef, id);
+                // The native editor holds its own text, so it takes the draft without that chip.
+                const text = readComposerDraft(draftKey).text;
+                if (text !== draftRef.current) replaceDraft(text);
+              }}
               onPreview={(id) => {
                 if (editable) previewDraftAttachments(attachments, id);
               }}
