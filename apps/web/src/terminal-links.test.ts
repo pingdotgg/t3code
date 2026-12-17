@@ -392,6 +392,26 @@ describe("extractTerminalLinks", () => {
     ).toEqual([]);
   });
 
+  it.each([
+    [
+      "Warning 26 in doc.tex line 3: You ought to remove spaces in front of punctuation.",
+      "doc.tex",
+    ],
+    ["Warning 15 in my-doc.tex line 4: No match found for `{'.", "my-doc.tex"],
+    ["Error 26 in doc.tex line 3: You ought to remove spaces in front of punctuation.", "doc.tex"],
+    ["Message 46 in doc.tex line 3: Use \\( ... \\) instead of $ ... $.", "doc.tex"],
+  ])("opens the LaTeX file of the ChkTeX message %j at its line", (line, path) => {
+    const row = /line (\d+)/u.exec(line)?.[1];
+    expect(extractTerminalLinks(line)).toEqual([
+      {
+        kind: "path",
+        text: `${path}:${row}`,
+        start: line.indexOf(path),
+        end: line.indexOf(path) + path.length,
+      },
+    ]);
+  });
+
   it("leaves a bare name before other text after a line number unlinked", () => {
     expect(extractTerminalLinks("notes.md:3: parser error in the plan")).toEqual([]);
   });
