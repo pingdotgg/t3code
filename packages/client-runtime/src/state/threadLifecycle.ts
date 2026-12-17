@@ -7,6 +7,7 @@ import type {
   PendingThreadTriage,
   PendingThreadTriages,
 } from "../platform/threadTriageOutboxStore.ts";
+import { isBranchPullRequestLinkedElsewhere } from "../threadPullRequests.ts";
 import { type AtomCommand, provideAtomRuntime } from "./runtime.ts";
 import {
   applyPendingThreadUpdates,
@@ -21,6 +22,28 @@ type Target<Input> = { readonly environmentId: EnvironmentId; readonly input: In
 
 const EMPTY_PENDING: ReadonlyArray<PendingThreadUpdate> = [];
 const EMPTY_QUEUED: PendingThreadTriages = [];
+
+type Threads = OrchestrationV2ShellSnapshot["threads"];
+const releasedThreads = new WeakMap<Threads, Threads>();
+const releasedRows = new WeakMap<Threads[number], Threads[number]>();
+
+/** Drops each branch pull request that another thread on the same shared checkout linked. */
+function withoutBranchPullRequestsLinkedElsewhere(snapshot: OrchestrationV2ShellSnapshot) {
+  const source = snapshot.threads;
+  let threads = releasedThreads.get(source);
+  if (threads === undefined) {
+    threads = source.map((thread) => {
+      const branch = thread.branchPullRequest;
+      if (!branch || !isBranchPullRequestLinkedElsewhere(source, thread, branch)) return thread;
+      let row = releasedRows.get(thread);
+      if (!row) releasedRows.set(thread, (row = { ...thread, branchPullRequest: null }));
+      return row;
+    });
+    if (threads.every((thread, index) => thread === source[index])) threads = source;
+    releasedThreads.set(source, threads);
+  }
+  return threads === source ? snapshot : { ...snapshot, threads };
+}
 
 /**
  * Atoms over `ThreadCommandQueue`: its queued and pending updates shown on top of
@@ -52,9 +75,11 @@ export function createOptimisticThreadLifecycle<R, E>(
     Atom.make((get) => {
       const snapshot = get(sourceSnapshotAtom(environmentId));
       if (snapshot === null) return snapshot;
-      return applyPendingThreadUpdates(
-        applyQueuedTriages(snapshot, get(queuedAtom(environmentId))),
-        get(pendingAtom(environmentId)),
+      return withoutBranchPullRequestsLinkedElsewhere(
+        applyPendingThreadUpdates(
+          applyQueuedTriages(snapshot, get(queuedAtom(environmentId))),
+          get(pendingAtom(environmentId)),
+        ),
       );
     }),
   );
