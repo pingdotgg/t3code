@@ -266,14 +266,12 @@ describe("IssueDetailPanel", () => {
       <IssueDetailPanel
         environmentId={"env-1" as never}
         reference={{ ...reference, host: "github.com", key: "404" }}
+        url="https://github.com/owner/repo/issues/404#issuecomment-1"
       />,
     );
     await expect.element(page.getByText("Could not load this issue")).toBeVisible();
     await expect
       .element(page.getByRole("link", { name: "Open on GitHub" }))
-      .toHaveAttribute(
-        "href",
-        expect.stringMatching(/^https:\/\/github\.com\/owner\/repo\/issues\/404/),
-      );
+      .toHaveAttribute("href", "https://github.com/owner/repo/issues/404#issuecomment-1");
   });
 });
