@@ -71,6 +71,7 @@ describe("pull request body segmentation", () => {
     ["<details><summary>Videos</summary>", "Videos"],
     ["<details>\n<summary>Before & after</summary>", "Before & after"],
     ["<details>\n<summary>Before &amp; after</summary>", "Before & after"],
+    ["<details>\n<summary>Latency &lt; 1s \\ :rocket:</summary>", "Latency < 1s \\ :rocket:"],
   ])("keeps media inside details opened as %j", (opening, summary) => {
     const segments = split(`${opening}\n\nCaption\n\nhttps://example.com/a.mp4\n\n</details>`);
     expect(segments).toMatchObject([

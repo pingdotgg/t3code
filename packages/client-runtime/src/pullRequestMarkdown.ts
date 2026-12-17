@@ -1,5 +1,8 @@
 import { markdownFlowLineLookup } from "@t3tools/shared/markdownChunks";
-import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
+import {
+  decodeMarkdownString,
+  markdownLinkDestinationScanner,
+} from "@t3tools/shared/markdownLinks";
 import * as Effect from "effect/Effect";
 import { Atom } from "effect/reactivity";
 import { GITHUB_EMOJI_ALIASES } from "./githubEmojiAliases.ts";
@@ -322,8 +325,9 @@ function detailsAt(lines: ReadonlyArray<string>, start: number) {
       return {
         end,
         contentStart,
-        // Shown as text, so decode the one reference a plain-text summary needs.
-        summary: summary?.replace(HTML_AMPERSAND_REFERENCE_PATTERN, "&"),
+        // Shown as text, so decode its character references; in HTML a backslash is literal.
+        summary:
+          summary === undefined ? undefined : decodeMarkdownString(summary.replace(/\\/gu, "\\\\")),
         supported,
         open: /\sopen(?:\s|=|>)/iu.test(tag),
       };

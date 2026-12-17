@@ -2,7 +2,10 @@ import { T, useGT, Var } from "gt-react";
 import { ExternalLinkIcon, PaperclipIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import { markdownImageSourceFragment } from "@t3tools/client-runtime/markdown-images";
-import { makePullRequestMediaKindAtom } from "@t3tools/client-runtime/pull-request-markdown";
+import {
+  expandGithubEmojiAliases,
+  makePullRequestMediaKindAtom,
+} from "@t3tools/client-runtime/pull-request-markdown";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
   SOURCE_CONTROL_MEDIA_ASSET,
@@ -118,7 +121,13 @@ function PullRequestBodySegmentView({
   if (segment.kind === "details") {
     return (
       <MarkdownDetails open={segment.open}>
-        {segment.summary === undefined ? null : <summary>{segment.summary}</summary>}
+        {segment.summary === undefined ? null : (
+          <summary>
+            {context?.extensions.githubEmoji
+              ? expandGithubEmojiAliases(segment.summary)
+              : segment.summary}
+          </summary>
+        )}
         <div className="space-y-3">
           {segment.segments.map((child) => (
             <PullRequestBodySegmentView

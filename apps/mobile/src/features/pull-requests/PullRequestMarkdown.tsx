@@ -1,4 +1,5 @@
 import {
+  expandGithubEmojiAliases,
   splitPullRequestBody,
   type PullRequestBodySegment,
 } from "@t3tools/client-runtime/pull-request-markdown";
@@ -183,7 +184,11 @@ function PullRequestBodySegmentView(props: {
       <MarkdownDetailsFold
         initiallyOpen={segment.open}
         summary={
-          segment.summary ?? m(msg({ context: "fallback summary of a collapsed section" })`Details`)
+          segment.summary === undefined
+            ? m(msg({ context: "fallback summary of a collapsed section" })`Details`)
+            : githubEmoji
+              ? expandGithubEmojiAliases(segment.summary)
+              : segment.summary
         }
       >
         {segment.segments.map((child) => (
