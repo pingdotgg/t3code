@@ -37,22 +37,33 @@ export function makeHttp1Dispatcher(
 }
 
 /**
- * A fetch that trusts the OS certificate store on top of Node's bundled roots, as --use-system-ca
- * does. It is undici's own fetch: Node's built-in one rejects a dispatcher from another undici.
+ * A fetch that trusts the OS certificate store on top of Node's default roots, as --use-system-ca
+ * does. It follows changes to the defaults (desktop shell discovery sets NODE_EXTRA_CA_CERTS
+ * later) by rebuilding its dispatcher. It is undici's own fetch: Node's built-in one rejects a
+ * dispatcher from another undici.
  */
 export function makeSystemTrustFetch() {
   const undici = loadUndici();
-  const dispatcher = makeHttp1Dispatcher(undici, {
-    connect: {
-      ca: [...NodeTls.getCACertificates("default"), ...NodeTls.getCACertificates("system")],
-    },
-  });
+  let current: { defaults: Array<string>; dispatcher: Undici.Dispatcher } | undefined;
+  const dispatcherNow = () => {
+    const defaults = NodeTls.getCACertificates("default");
+    const same =
+      current?.defaults.length === defaults.length &&
+      defaults.every((certificate, index) => certificate === current?.defaults[index]);
+    if (current === undefined || !same) {
+      // Lets requests still running on the old trust finish.
+      void current?.dispatcher.close().catch(() => undefined);
+      const ca = [...defaults, ...NodeTls.getCACertificates("system")];
+      current = { defaults, dispatcher: makeHttp1Dispatcher(undici, { connect: { ca } }) };
+    }
+    return current.dispatcher;
+  };
   const fetch = ((input, init) =>
     undici.fetch(
       input as Undici.RequestInfo,
-      { ...init, dispatcher } as Undici.RequestInit,
+      { ...init, dispatcher: dispatcherNow() } as Undici.RequestInit,
     )) as typeof globalThis.fetch;
-  return { fetch, close: () => dispatcher.destroy() };
+  return { fetch, close: async () => current?.dispatcher.destroy() };
 }
 
 /** Preserves the EnvHttpProxyAgent installed by --use-env-proxy / NODE_USE_ENV_PROXY. */

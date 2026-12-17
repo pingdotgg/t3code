@@ -11,6 +11,7 @@ import {
   builtinFetchUsesHttp2,
   ignoreMacosTypeOfServiceEinval,
   installHttp1FetchDispatcher,
+  makeSystemTrustFetch,
 } from "./outboundHttp.ts";
 
 // Non-secret, self-signed 127.0.0.1 certificate, valid until 2126; ALPN h2 requires TLS.
@@ -90,6 +91,23 @@ describe("installHttp1FetchDispatcher", () => {
         expect(yield* versionViaBuiltinFetch()).toBe("1.1");
       }),
   );
+});
+
+describe("makeSystemTrustFetch", () => {
+  it("follows Node's default certificates as they change", async () => {
+    const trusted = makeSystemTrustFetch();
+    const version = async () => (await trusted.fetch(origin)).text();
+    try {
+      expect(await version()).toBe("1.1");
+      NodeTls.setDefaultCACertificates(defaultCaCertificates);
+      await expect(version()).rejects.toThrow();
+      NodeTls.setDefaultCACertificates([...defaultCaCertificates, TEST_CERT]);
+      expect(await version()).toBe("1.1");
+    } finally {
+      NodeTls.setDefaultCACertificates([...defaultCaCertificates, TEST_CERT]);
+      await trusted.close();
+    }
+  });
 });
 
 describe("ignoreMacosTypeOfServiceEinval", () => {
