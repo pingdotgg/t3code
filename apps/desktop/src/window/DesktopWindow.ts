@@ -891,9 +891,19 @@ export const make = Effect.gen(function* () {
         if (!window.isDestroyed()) {
           window.webContents.send(QUIT_SHORTCUT_CHANNEL, hint);
         }
+        for (const popout of threadPopouts.values()) {
+          if (!popout.isDestroyed()) {
+            popout.webContents.send(QUIT_SHORTCUT_CHANNEL, hint);
+          }
+        }
       },
       // Hold focus until shortcut release so remaining repeats cannot reach the next app.
-      concealWindow: () => concealPendingQuitWindow(window),
+      concealWindow: () => {
+        concealPendingQuitWindow(window);
+        for (const popout of threadPopouts.values()) {
+          concealPendingQuitWindow(popout);
+        }
+      },
       quit: () => {
         void runPromise(electronApp.quit);
       },
