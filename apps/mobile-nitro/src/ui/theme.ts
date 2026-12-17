@@ -273,14 +273,19 @@ let nativeAppearanceSubscription:
   | ReturnType<typeof Appearance.addOnColorSchemeChangedListener>
   | undefined;
 
+export function syncObservedAppearance(): void {
+  if (nativeAppearanceSubscription === undefined) return;
+  const appearance = Appearance.getColorScheme();
+  if (observedAppearance === appearance) return;
+  observedAppearance = appearance;
+  for (const notify of appearanceListeners) notify();
+}
+
 function subscribeAppearance(listener: () => void): () => void {
   appearanceListeners.add(listener);
   if (nativeAppearanceSubscription === undefined) {
     nativeAppearanceSubscription = Appearance.addOnColorSchemeChangedListener(() => {
-      const appearance = Appearance.getColorScheme();
-      if (observedAppearance === appearance) return;
-      observedAppearance = appearance;
-      for (const notify of appearanceListeners) notify();
+      syncObservedAppearance();
     });
     observedAppearance = Appearance.getColorScheme();
   }

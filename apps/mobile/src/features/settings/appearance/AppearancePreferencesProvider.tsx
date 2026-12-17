@@ -198,9 +198,17 @@ export function installAppearanceRuntime(): () => void {
   const unsubscribeRuntime = appAtomRegistry.subscribe(themeRuntimeStateAtom, applyThemeRuntime, {
     immediate: true,
   });
+  const appearanceSubscription = Appearance.addChangeListener(({ colorScheme }) => {
+    const current = currentRuntimeState();
+    if (current.themeMode !== "system") return;
+    const nextAppearance: MobileThemeAppearance = colorScheme === "dark" ? "dark" : "light";
+    if (current.themeAppearance === nextAppearance) return;
+    applyThemeRuntime({ ...current, themeAppearance: nextAppearance });
+  });
   const releasePalettes = appAtomRegistry.mount(systemColorPalettesAtom);
   return () => {
     unsubscribeRuntime();
+    appearanceSubscription.remove();
     releasePalettes();
   };
 }
@@ -283,11 +291,7 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       themeMode: value,
     };
 
-    if (value === "system") {
-      appliedRuntimeState = next;
-    } else {
-      applyThemeRuntime(next);
-    }
+    applyThemeRuntime(next);
     updateThemePreferences({ themeMode: value });
   };
 
