@@ -4,6 +4,10 @@ import {
   canHideHostPressureUntilClear,
   type HostPressureHide,
   hideHostPressure,
+  hostPressureExplanation,
+  hostPressureSummary,
+  hostPressureTitle,
+  macOSMemoryMessage,
   shownHostPressureKinds,
 } from "@t3tools/client-runtime/host-pressure-dismissals";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
@@ -18,7 +22,7 @@ import {
 } from "@t3tools/contracts";
 import { formatBytes } from "@t3tools/shared/formatBytes";
 import { AsyncResult } from "effect/reactivity";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, ScrollView, View, useWindowDimensions } from "react-native";
 
@@ -33,7 +37,6 @@ import { environmentPresentations } from "../../state/presentation";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { hostPressureAgentUsage } from "./hostPressureAgentUsage";
 
-type GT = ReturnType<typeof useGT>;
 export type OpenThread = (target: {
   readonly environmentId: string;
   readonly threadId: string;
@@ -48,7 +51,6 @@ type Strained = {
 };
 
 /**
- * Only severe pressure earns a warning: a machine that is merely busy is working as intended.
  * One pill however many machines are strained. It expands in place to explain and offer hide
  * options; swiping it away hides it until the problem clears.
  */
@@ -56,7 +58,7 @@ export function HostPressurePill(props: {
   readonly onOpenThread: OpenThread;
   readonly onCollapsedHeightChange: (height: number) => void;
 }) {
-  const gt = useGT();
+  const m = useMessages();
   const configs = useServerConfigs();
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const preferences = useAtomValue(mobilePreferencesAtom);
@@ -90,8 +92,9 @@ export function HostPressurePill(props: {
         });
   if (strained.length === 0) return null;
   const only = strained.length === 1 ? strained[0]! : null;
-  const title =
-    only === null ? machinesTitle(gt, strained) : kindTitle(gt, only.kinds[0]!, only.label);
+  const title = m(
+    only === null ? hostPressureSummary(strained) : hostPressureTitle(only.kinds[0]!, only.label),
+  );
   const canHideUntilClear = canHideHostPressureUntilClear(strained);
   const hide = (choice: HostPressureHide) => {
     setExpanded(false);
@@ -187,73 +190,24 @@ function HideOption(props: { readonly label: string; readonly onPress: () => voi
   );
 }
 
-/** Overload covers both CPU and storage stalls, which share one title. */
-const titleGroup = (kind: HostPressureKind) => (kind === "io" ? "cpu" : kind);
-const startsTitleGroup = (kinds: ReadonlyArray<HostPressureKind>, index: number) =>
-  index === 0 || titleGroup(kinds[index]!) !== titleGroup(kinds[index - 1]!);
-
-function machinesTitle(gt: GT, strained: ReadonlyArray<Strained>): string {
-  const count = strained.length;
-  const groups = new Set(strained.map((entry) => titleGroup(entry.kinds[0]!)));
-  if (groups.size > 1) return gt`${{ count }} machines need attention`;
-  switch ([...groups][0]!) {
-    case "memory":
-      return gt`${{ count }} machines are low on memory`;
-    case "disk":
-      return gt`${{ count }} machines are almost out of disk space`;
-    default:
-      return gt`${{ count }} machines are overloaded`;
-  }
-}
-
-function kindTitle(gt: GT, kind: HostPressureKind, name: string | null): string {
-  switch (kind) {
-    case "memory":
-      return name === null ? gt`Low on memory` : gt`${{ name }} is low on memory`;
-    case "disk":
-      return name === null
-        ? gt`Almost out of disk space`
-        : gt`${{ name }} is almost out of disk space`;
-    case "cpu":
-    case "io":
-      return name === null ? gt`Machine overloaded` : gt`${{ name }} is overloaded`;
-  }
-}
-
-/** Without a single machine's reading, the disk explanation leaves out the free space. */
-function kindExplanation(gt: GT, kind: HostPressureKind, pressure: HostPressure | null): string {
-  switch (kind) {
-    case "memory":
-      return gt`Agents keep waiting while the system frees up memory, so they may stop responding. Stopping the largest agent helps the rest.`;
-    case "disk":
-      return pressure === null || pressure.diskFreeBytes === null
-        ? gt`Agents fail once the disk is full. Remove worktrees you no longer need.`
-        : gt`${{ free: formatBytes(pressure.diskFreeBytes) }} left where T3 Code keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need.`;
-    case "cpu":
-      return gt`Work waits for a free CPU most of the time, so agents and builds run slowly.`;
-    case "io":
-      return gt`Work waits on disk reads and writes most of the time, so agents run slowly.`;
-  }
-}
-
 function SingleMachineDetails(props: {
   readonly entry: Strained;
   readonly machineName: string | null;
   readonly onOpenThread: OpenThread;
 }) {
-  const gt = useGT();
+  const m = useMessages();
   const { pressure } = props.entry;
   return (
     <>
-      {props.entry.kinds.map((kind, index) => (
+      {props.entry.kinds.map((kind) => (
         <View key={kind} className="gap-1">
-          {props.entry.kinds.length > 1 && startsTitleGroup(props.entry.kinds, index) ? (
+          {props.entry.kinds.length > 1 ? (
             <AppText textRole="footnote" className="font-t3-medium text-foreground">
-              {kindTitle(gt, kind, props.machineName)}
+              {m(hostPressureTitle(kind, props.machineName))}
             </AppText>
           ) : null}
           <AppText textRole="footnote" className="text-foreground-muted">
-            {kindExplanation(gt, kind, pressure)}
+            {m(hostPressureExplanation(kind, pressure, formatBytes))}
           </AppText>
         </View>
       ))}
@@ -267,21 +221,21 @@ function MachinesDetails(props: {
   readonly strained: ReadonlyArray<Strained>;
   readonly onOpenThread: OpenThread;
 }) {
-  const gt = useGT();
+  const m = useMessages();
   const kinds = HOST_PRESSURE_KINDS.filter((kind) =>
     props.strained.some((entry) => entry.kinds.includes(kind)),
   );
   return (
     <>
-      {kinds.map((kind, index) => (
+      {kinds.map((kind) => (
         <View key={kind} className="gap-1">
-          {kinds.length > 1 && startsTitleGroup(kinds, index) ? (
+          {kinds.length > 1 ? (
             <AppText textRole="footnote" className="text-foreground">
-              {kindTitle(gt, kind, null)}
+              {m(hostPressureTitle(kind, null))}
             </AppText>
           ) : null}
           <AppText textRole="footnote" className="text-foreground-muted">
-            {kindExplanation(gt, kind, null)}
+            {m(hostPressureExplanation(kind, null, formatBytes))}
           </AppText>
         </View>
       ))}
@@ -293,10 +247,15 @@ function MachinesDetails(props: {
             </AppText>
             {kinds.length > 1 ? (
               <AppText textRole="caption" className="text-foreground-muted">
-                {[...new Set(entry.kinds.map((kind) => kindTitle(gt, kind, null)))].join(" · ")}
+                {entry.kinds.map((kind) => m(hostPressureTitle(kind, null))).join(" · ")}
               </AppText>
             ) : null}
           </View>
+          {entry.kinds.includes("memory") && entry.pressure.macOSMemory ? (
+            <AppText textRole="footnote" className="text-foreground-muted">
+              {m(macOSMemoryMessage(entry.pressure.macOSMemory, formatBytes))}
+            </AppText>
+          ) : null}
           <AgentRows entry={entry} onOpenThread={props.onOpenThread} />
         </View>
       ))}

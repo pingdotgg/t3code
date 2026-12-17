@@ -113,6 +113,9 @@ jobs:
       - name: Check generated Linear GraphQL operations
         run: vp run --filter @t3tools/issue-tracker-linear generate --check
 
+      - name: Check generated HTML preview assets
+        run: vp run html-render:generate --check
+
       - name: Check i18n catalogs
         run: vp run i18n:check
 
@@ -201,6 +204,10 @@ jobs:
       - name: Verify preload bundle output
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: node apps/desktop/scripts/verify-preload-bundle.mjs
+
+      - name: Check the web app's startup chunk budget
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: node apps/web/scripts/verify-eager-chunks.ts
 
       # Release-only otherwise; build-exe rejects imports a single-executable cannot resolve.
       - name: Build CLI single-executable
@@ -547,8 +554,8 @@ jobs:
         # One process per file spends ~2s starting before its tests run; one file per vCPU overlaps that.
         run: >-
           vp run test:cached -- --shard ${{ matrix.shard }}/${{ strategy.job-total }} --concurrency 4
-          --uncached apps/server/integration/transferBudgetV2.integration.test.ts
-          --uncached apps/server/integration/wireTransferBenchmark.integration.test.ts
+          --uncached apps/server/benchmarks/transferBudgetV2.integration.test.ts
+          --uncached apps/server/benchmarks/wireTransferBenchmark.integration.test.ts
           --verify-hits 1 apps/server
 
       - name: Save Vitest module cache
@@ -558,7 +565,7 @@ jobs:
           path: node_modules/.vitest-cache
           key: vitest-modules-server-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
 
-      # integration/transferBudgetV2.integration.test.ts writes the report; exactly one shard
+      # benchmarks/transferBudgetV2.integration.test.ts writes the report; exactly one shard
       # produces these files. Gating the upload on their presence keeps a
       # single `thread-transfer-results` artifact per run, which is the name
       # thread-transfer-report.yml resolves.

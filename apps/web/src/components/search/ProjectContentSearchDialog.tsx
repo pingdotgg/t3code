@@ -4,6 +4,7 @@ import { AuthFilesystemReadScope, type ProjectContentMatch } from "@t3tools/cont
 import { plural, T, useGT, useMessages } from "gt-react";
 import { useState, type ReactNode } from "react";
 
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { useActiveProjectTarget, type ActiveProjectTarget } from "~/hooks/useActiveProjectTarget";
 import { useRenderedAppearance, useTheme } from "~/hooks/useTheme";
 import { cn } from "~/lib/utils";
@@ -108,6 +109,7 @@ function OpenContentSearchDialog(props: {
 }) {
   const { target } = props;
   const gt = useGT();
+  const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const messages = useMessages();
   const { resolvedTheme } = useTheme();
   const renderedAppearance = useRenderedAppearance();
@@ -145,6 +147,8 @@ function OpenContentSearchDialog(props: {
   }
   const visibleMatches = matches.slice(0, visibleCount);
   const groups = groupMatches(visibleMatches);
+  // Widen the line number column past five digits so numbers from 100,000 up stay inside it.
+  const lineNumberWidth = `max(2.5rem, ${Math.max(0, ...visibleMatches.map((match) => String(match.lineNumber).length))}ch)`;
   const matchCounts = new Map<string, number>();
   for (const { path } of matches) {
     matchCounts.set(path, (matchCounts.get(path) ?? 0) + 1);
@@ -241,7 +245,10 @@ function OpenContentSearchDialog(props: {
       value={query}
     >
       {showSearchStatus ? (
-        <div className="flex h-9 shrink-0 items-center border-b px-3 text-xs text-muted-foreground">
+        <div
+          aria-live="polite"
+          className="flex h-9 shrink-0 items-center border-b px-3 text-xs text-muted-foreground"
+        >
           {search.isPending ? (
             <span className="flex items-center gap-2">
               <Spinner size="sm" /> <T>Searching…</T>
@@ -253,9 +260,9 @@ function OpenContentSearchDialog(props: {
               <T>Invalid regular expression</T>
             </span>
           ) : search.truncated ? (
-            gt`${{ results: matches.length.toLocaleString() }}+ results in ${{ files: fileCount.toLocaleString() }} ${plural({ fileCount }, { one: "file", other: "files" })}`
+            gt`${{ results: formatCount(matches.length) }}+ results in ${{ files: formatCount(fileCount) }} ${plural({ fileCount }, { one: "file", other: "files" })}`
           ) : (
-            gt`${{ results: matches.length.toLocaleString() }} ${plural({ resultCount: matches.length }, { one: "result", other: "results" })} in ${{ files: fileCount.toLocaleString() }} ${plural({ fileCount }, { one: "file", other: "files" })}`
+            gt`${{ results: formatCount(matches.length) }} ${plural({ resultCount: matches.length }, { one: "result", other: "results" })} in ${{ files: formatCount(fileCount) }} ${plural({ fileCount }, { one: "file", other: "files" })}`
           )}
         </div>
       ) : null}
@@ -315,7 +322,10 @@ function OpenContentSearchDialog(props: {
                       }}
                       onClick={() => openMatch(match)}
                     >
-                      <span className="w-10 shrink-0 text-right tabular-nums text-muted-foreground/70">
+                      <span
+                        className="shrink-0 text-right tabular-nums text-muted-foreground/70"
+                        style={{ width: lineNumberWidth }}
+                      >
                         {match.lineNumber}
                       </span>
                       <span className="min-w-0 flex-1 truncate whitespace-pre">

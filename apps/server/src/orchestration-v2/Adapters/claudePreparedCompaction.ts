@@ -13,6 +13,28 @@ export const CLAUDE_COMPACTION_TITLE = "T3 Code (background compaction)";
 const queuedCommand = (entry: Entry) =>
   field(field(entry, "attachment"), "type") === "queued_command";
 
+const isEnqueue = (entry: Entry) =>
+  field(entry, "type") === "queue-operation" && field(entry, "operation") === "enqueue";
+
+const isCompactCommand = (content: unknown) =>
+  typeof content === "string" && content.startsWith("<command-name>/compact</command-name>");
+
+const TASK_NOTIFICATION = "<task-notification>";
+
+const startsWithTaskNotification = (value: unknown) =>
+  typeof value === "string" && value.startsWith(TASK_NOTIFICATION);
+
+// Claude's own report on an inherited background task, written into the copy on resume.
+const isTaskNotificationEntry = (entry: Entry) =>
+  field(entry, "type") === "user" &&
+  field(field(entry, "origin"), "kind") === "task-notification" &&
+  field(entry, "promptSource") === "system" &&
+  field(entry, "queueTranscriptOnly") === true &&
+  startsWithTaskNotification(field(field(entry, "message"), "content"));
+
+const copiedOrSidechain = (entry: Entry) =>
+  field(entry, "forkedFrom") != null || field(entry, "isSidechain") === true;
+
 const uuidOf = (entry: Entry) => {
   const uuid = field(entry, "uuid");
   return typeof uuid === "string" ? uuid : undefined;
@@ -73,22 +95,123 @@ function parseTranscript(text: string, live = false): ReadonlyArray<Entry> | und
 }
 
 // A fork can also be opened from Claude itself. Never append to or delete someone else's work.
-export function isUnusedClaudeCompaction(text: string) {
+export function isUnusedClaudeCompaction(text: string, interruptedCut?: string) {
+  return unusedCompaction(parseTranscript(text), interruptedCut);
+}
+
+/** The copy's parsed entries for `claudePreparedCompactionTail`, when it is an unused compaction. */
+export function parseUnusedClaudeCompaction(text: string): ReadonlyArray<object> | undefined {
   const entries = parseTranscript(text);
+  return unusedCompaction(entries) ? entries : undefined;
+}
+
+function unusedCompaction(entries: ReadonlyArray<Entry> | undefined, interruptedCut?: string) {
   const title = entries?.findLast((entry) => field(entry, "type") === "custom-title");
   if (!entries || field(title, "customTitle") !== CLAUDE_COMPACTION_TITLE) return false;
-  return entries.every((entry) => {
-    if (field(entry, "forkedFrom") != null || field(entry, "isSidechain") === true) return true;
-    if (queuedCommand(entry) || field(entry, "type") === "assistant") return false;
-    if (field(entry, "type") === "queue-operation" && field(entry, "operation") === "enqueue")
-      return field(entry, "content") === "/compact";
+  // Only cleanup may accept Claude's queued task notification: a failed copy is still
+  // nobody else's work, but applying one would fold the copy's view of the task in.
+  // Each notification enqueue must be Claude's own, written back as a system entry in this copy.
+  const notifications = new Map<unknown, number>();
+  if (interruptedCut !== undefined) {
+    for (const entry of entries) {
+      if (copiedOrSidechain(entry) || !isTaskNotificationEntry(entry)) continue;
+      const content = field(field(entry, "message"), "content");
+      notifications.set(content, (notifications.get(content) ?? 0) + 1);
+    }
+  }
+  return entries.every((entry, index) => {
+    if (copiedOrSidechain(entry)) return true;
+    if (queuedCommand(entry)) return false;
+    if (field(entry, "type") === "assistant") {
+      // Resuming a fork at a tool result can insert a synthetic assistant stop immediately
+      // before /compact. Reject any actual assistant work, even on a fork with our title.
+      const message = field(entry, "message");
+      const content = field(message, "content");
+      const boundary = entries.slice(index + 1).find(isChainEntry);
+      // A cancelled /compact can end at the synthetic stop. Only cleanup may accept
+      // that case, and only when the stop directly continues the original copied cut.
+      const copied = boundary === undefined ? entries.slice(0, index).filter(isChainEntry) : [];
+      const cut = copied.at(-1);
+      return (
+        field(message, "model") === "<synthetic>" &&
+        field(message, "stop_reason") === "stop_sequence" &&
+        Array.isArray(content) &&
+        content.length === 1 &&
+        field(content[0], "type") === "text" &&
+        field(content[0], "text") === "No response requested." &&
+        uuidOf(entry) !== undefined &&
+        (boundary === undefined
+          ? interruptedCut !== undefined &&
+            cut !== undefined &&
+            copied.every((row) => field(row, "forkedFrom") != null) &&
+            field(field(cut, "forkedFrom"), "messageUuid") === interruptedCut &&
+            field(entry, "parentUuid") === uuidOf(cut)
+          : field(boundary, "type") === "system" &&
+            field(boundary, "subtype") === "compact_boundary" &&
+            field(boundary, "logicalParentUuid") === uuidOf(entry))
+      );
+    }
+    if (isEnqueue(entry)) {
+      const content = field(entry, "content");
+      if (content === "/compact") return true;
+      // A prompt.submit plugin can strip content from every enqueue, including ordinary prompts.
+      // Only infer /compact for a single enqueue followed by the copy's own command.
+      if (content === undefined) {
+        const sessionId = field(entry, "sessionId");
+        return (
+          typeof sessionId === "string" &&
+          field(title, "sessionId") === sessionId &&
+          !entries.some((row) => row !== entry && isEnqueue(row) && !copiedOrSidechain(row)) &&
+          entries.some(
+            (row, i) =>
+              i > index &&
+              field(row, "type") === "user" &&
+              field(row, "sessionId") === sessionId &&
+              !copiedOrSidechain(row) &&
+              field(row, "isCompactSummary") !== true &&
+              field(row, "rowSource") === "local" &&
+              isCompactCommand(field(field(row, "message"), "content")),
+          )
+        );
+      }
+      const unclaimed = notifications.get(content) ?? 0;
+      notifications.set(content, unclaimed - 1);
+      return unclaimed > 0;
+    }
+    if (interruptedCut !== undefined && isTaskNotificationEntry(entry)) return true;
     if (field(entry, "type") !== "user" || field(entry, "isCompactSummary") === true) return true;
     const content = field(field(entry, "message"), "content");
     return (
-      typeof content === "string" &&
-      /^(<local-command-(caveat|stdout)>|<command-name>\/compact<\/command-name>)/.test(content)
+      isCompactCommand(content) ||
+      (typeof content === "string" && /^<local-command-(caveat|stdout)>/.test(content))
     );
   });
+}
+
+// On resume Claude queues a notification for inherited background tasks. Its result can
+// arrive before /compact's boundary. Only the parent session owns those tasks.
+export function detachClaudeCompactionTasks(copy: string, sourceSessionId: string) {
+  if (!isUnusedClaudeCompaction(copy)) return undefined;
+  const lines = copy.split("\n");
+  for (const [index, line] of lines.entries()) {
+    if (!line.includes('"backgroundTaskId"')) continue;
+    const entry: unknown = JSON.parse(line);
+    if (
+      field(entry, "type") !== "user" ||
+      field(field(entry, "forkedFrom"), "sessionId") !== sourceSessionId
+    )
+      continue;
+    const result = field(entry, "toolUseResult");
+    if (
+      typeof result !== "object" ||
+      result === null ||
+      typeof field(result, "backgroundTaskId") !== "string"
+    )
+      continue;
+    Reflect.deleteProperty(result, "backgroundTaskId");
+    lines[index] = JSON.stringify(entry);
+  }
+  return lines.join("\n");
 }
 
 /** The active branch from its first entry to the newest one, following `parentUuid`. */
@@ -267,25 +390,24 @@ export function claudeCompactionCutPoint(transcript: string): string | undefined
 }
 
 /**
- * The lines that append the source's work after `cutPoint` to the compacted copy, or undefined
- * when the source no longer continues from the cut (compacted, rewound) or an entry is not one
- * this understands. Each appended entry is re-chained after the copy's newest entry and records
- * the source entry it came from, as Claude's own fork does.
+ * The source's work after `cutPoint` to append to the compacted copy, or undefined when the
+ * source no longer continues from the cut (compacted, rewound) or an entry is not one this
+ * understands. `lines` re-chains each appended entry after the copy's newest entry and records
+ * the source entry it came from, as Claude's own fork does; `size` is how many ids it takes.
  */
 export function claudePreparedCompactionTail(input: {
   readonly source: string;
   readonly sourceLive?: boolean;
   readonly settledCursor?: string | null | undefined;
-  readonly copy: string;
+  readonly copy: ReadonlyArray<object>;
   readonly sourceSessionId: string;
   readonly copySessionId: string;
   readonly cutPoint: string;
-  readonly newUuid: () => string;
 }) {
   const sourceEntries = parseTranscript(input.source, input.sourceLive);
-  const copyEntries = parseTranscript(input.copy);
+  const copyEntries = input.copy;
   const sourceChain = sourceEntries === undefined ? undefined : activeChain(sourceEntries);
-  if (sourceEntries === undefined || copyEntries === undefined || sourceChain === undefined) {
+  if (sourceEntries === undefined || sourceChain === undefined) {
     return undefined;
   }
   const cutIndex = sourceChain.findIndex((entry) => uuidOf(entry) === input.cutPoint);
@@ -305,8 +427,8 @@ export function claudePreparedCompactionTail(input: {
   )
     return undefined;
   const copyHead = copyEntries.findLast(isChainEntry);
-  let parentUuid = copyHead === undefined ? undefined : uuidOf(copyHead);
-  if (parentUuid === undefined) return undefined;
+  const copyHeadUuid = copyHead === undefined ? undefined : uuidOf(copyHead);
+  if (copyHeadUuid === undefined) return undefined;
 
   const tail = tailWithParallelCalls(sourceEntries, sourceChain, cutIndex, input.cutPoint);
   if (tail === undefined) return undefined;
@@ -335,40 +457,48 @@ export function claudePreparedCompactionTail(input: {
     }
   }
   if (results.size !== calls.size) return undefined;
-  const copiedUuids = new Map<string, string>();
-  const lines: Array<string> = [];
-  for (const entry of tail) {
-    if (field(entry, "sessionId") !== input.sourceSessionId) return undefined;
-    const sourceUuid = uuidOf(entry)!;
-    const uuid = input.newUuid();
-    copiedUuids.set(sourceUuid, uuid);
-    const {
-      logicalParentUuid: _logicalParent,
-      sourceToolAssistantUUID,
-      ...rest
-    } = entry as Record<string, unknown>;
-    const toolAssistant =
-      typeof sourceToolAssistantUUID === "string"
-        ? copiedUuids.get(sourceToolAssistantUUID)
-        : undefined;
-    lines.push(
-      JSON.stringify({
-        ...rest,
-        uuid,
-        parentUuid,
-        sessionId: input.copySessionId,
-        forkedFrom: { sessionId: input.sourceSessionId, messageUuid: sourceUuid },
-        ...(toolAssistant === undefined ? {} : { sourceToolAssistantUUID: toolAssistant }),
-      }),
-    );
-    parentUuid = uuid;
-  }
-  // Claude resumes at the newest last-prompt's leaf when the copy has one.
-  if (copyEntries.some((entry) => field(entry, "type") === "last-prompt") && tail.length > 0) {
-    lines.push(
-      JSON.stringify({ type: "last-prompt", leafUuid: parentUuid, sessionId: input.copySessionId }),
-    );
-  }
+  if (tail.some((entry) => field(entry, "sessionId") !== input.sourceSessionId)) return undefined;
+  const lines = (newUuid: () => string) => {
+    const copiedUuids = new Map<string, string>();
+    const rendered: Array<string> = [];
+    let parentUuid = copyHeadUuid;
+    for (const entry of tail) {
+      const sourceUuid = uuidOf(entry)!;
+      const uuid = newUuid();
+      copiedUuids.set(sourceUuid, uuid);
+      const {
+        logicalParentUuid: _logicalParent,
+        sourceToolAssistantUUID,
+        ...rest
+      } = entry as Record<string, unknown>;
+      const toolAssistant =
+        typeof sourceToolAssistantUUID === "string"
+          ? copiedUuids.get(sourceToolAssistantUUID)
+          : undefined;
+      rendered.push(
+        JSON.stringify({
+          ...rest,
+          uuid,
+          parentUuid,
+          sessionId: input.copySessionId,
+          forkedFrom: { sessionId: input.sourceSessionId, messageUuid: sourceUuid },
+          ...(toolAssistant === undefined ? {} : { sourceToolAssistantUUID: toolAssistant }),
+        }),
+      );
+      parentUuid = uuid;
+    }
+    // Claude resumes at the newest last-prompt's leaf when the copy has one.
+    if (copyEntries.some((entry) => field(entry, "type") === "last-prompt") && tail.length > 0) {
+      rendered.push(
+        JSON.stringify({
+          type: "last-prompt",
+          leafUuid: parentUuid,
+          sessionId: input.copySessionId,
+        }),
+      );
+    }
+    return rendered;
+  };
   // Claude relinks preserved messages from before the boundary when it resumes the copy.
   // Older versions only identify a segment, so keep the source's conservative budget there.
   const metadata = field(copyEntries[boundary], "compactMetadata");
@@ -377,9 +507,14 @@ export function claudePreparedCompactionTail(input: {
   if (Array.isArray(ids)) {
     const keep = new Set<unknown>(ids);
     const retained = copyEntries.filter((entry) => keep.has(uuidOf(entry)));
-    return { lines, retained: retained.length === keep.size ? retained.concat(tail) : undefined };
+    return {
+      size: tail.length,
+      lines,
+      retained: retained.length === keep.size ? retained.concat(tail) : undefined,
+    };
   }
   return {
+    size: tail.length,
     lines,
     retained: preserved || field(metadata, "preservedSegment") ? undefined : tail,
   };

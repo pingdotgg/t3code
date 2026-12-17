@@ -5,9 +5,12 @@ import {
   type KeybindingCommand,
   type ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
+import { Schema } from "@tiptap/pm/model";
+import { EditorState } from "@tiptap/pm/state";
+import { EditorView } from "@tiptap/pm/view";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import {
@@ -20,8 +23,10 @@ import { isPreviewFocused } from "~/lib/previewFocus";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { render } from "../../../test/render";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import type { BranchToolbarHandle } from "../BranchToolbar";
 import type { ChatComposerHandle } from "./ChatComposer";
 import { ComposerStashMenu } from "./ComposerStashMenu";
+import { ThreadFindBar } from "./ThreadFindBar";
 import { useAssistantCitationTarget } from "./useAssistantCitationTarget";
 import { useChatShortcuts } from "./useChatShortcuts";
 
@@ -86,6 +91,7 @@ function Chat(props: {
   queued?: string[];
   contextReads?: string[];
   copied?: string[];
+  previewFocus?: boolean;
 }) {
   useChatShortcuts({
     enabled: !props.disabled,
@@ -97,6 +103,7 @@ function Chat(props: {
       ctrl("u", "usage.cost"),
       ctrl("c", "thread.copyReference", true),
       ...compileResolvedKeybindingsConfig([
+        { key: "mod+e", command: "chat.find", when: "composerFocus" },
         { key: "ctrl+shift+enter", command: "thread.steerQueuedMessage" },
         { key: "alt+arrowup", command: "thread.editQueuedMessage" },
       ]),
@@ -104,14 +111,19 @@ function Chat(props: {
     scriptKeybindings: props.scriptKeybindings ?? [],
     getShortcutContext: (target) => {
       props.contextReads?.push("read");
-      const composer = isElementOfAnyWindow(target) && target.tagName === "TEXTAREA";
+      const composer =
+        isElementOfAnyWindow(target) &&
+        (target.tagName === "TEXTAREA" || target.classList.contains("ProseMirror"));
       return {
         ...shortcutContext,
+        previewFocus: props.previewFocus ?? shortcutContext.previewFocus,
+        editableFocus: isEditableFocused(target),
         composerFocus: composer,
-        composerEmpty: composer && "value" in target && !target.value,
+        composerEmpty: composer && ("value" in target ? !target.value : !target.textContent),
       };
     },
     threadFindActive: props.findCloses !== undefined,
+    threadFindKey: "env-1:thread-1",
     // The stand-in composer implements only the methods these shortcut tests invoke.
     composerRef: {
       current: {
@@ -163,6 +175,15 @@ it("still types other letters into the composer while the launcher is open", asy
 
   expect(composerKeys).toEqual(["a"]);
   expect(received).toEqual([]);
+});
+
+it("does not hijack typing into the composer while the preview panel has focus", async () => {
+  const composerKeys: string[] = [];
+  await using _screen = await render(<Chat composerKeys={composerKeys} previewFocus />, options);
+
+  await userEvent.keyboard("a");
+
+  expect(composerKeys).toEqual([]);
 });
 
 it("reads no context for a key bound only to commands it does not run", async () => {
@@ -555,4 +576,146 @@ it("consumes bare Escape when dismissing a live citation before stopping the run
   expect(stops).toEqual([]);
   await userEvent.keyboard("{Escape}");
   expect(stops).toEqual(["main"]);
+});
+
+function ChatWithFindBar(props: { branchOpens: string[]; steps: number[]; closed?: boolean }) {
+  const stepRef = useChatShortcuts({
+    enabled: true,
+    keybindings: [ctrl("g", "composer.branch", true)],
+    scriptKeybindings: [],
+    getShortcutContext: () => shortcutContext,
+    threadFindActive: !props.closed,
+    composerRef: { current: null },
+    branchToolbarRef: {
+      // The stand-in branch toolbar implements only the method this test invokes.
+      current: {
+        openBranchPicker: () => void props.branchOpens.push("open"),
+      } as Partial<BranchToolbarHandle> as BranchToolbarHandle,
+    },
+    closeThreadFind: () => {},
+    commands: {},
+    fallback: () => undefined,
+  });
+  return (
+    <>
+      <textarea aria-label="Composer" />
+      <ThreadFindBar
+        open={!props.closed}
+        stepRef={stepRef}
+        query="clamp"
+        matchCount={4}
+        status={null}
+        onRetry={() => {}}
+        activeIndex={0}
+        navigationId={1}
+        settled
+        focusRequestId={0}
+        onQueryChange={() => {}}
+        onStep={(step) => props.steps.push(step)}
+        onClose={() => {}}
+      />
+    </>
+  );
+}
+
+it("runs a custom Cmd+E binding in the composer when Find is closed", async () => {
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  const finds: string[] = [];
+  await using screen = await render(
+    <>
+      <Chat composerKeys={[]} finds={finds} />
+      <textarea aria-label="Composer" />
+    </>,
+    options,
+  );
+  await userEvent.click(screen.getByLabelText("Composer"));
+  await userEvent.keyboard("{Meta>}e{/Meta}");
+  expect(finds).toEqual(["main"]);
+});
+
+it("steps an open find before the branch picker even after focus leaves the input", async () => {
+  const branchOpens: string[] = [];
+  const steps: number[] = [];
+  await using screen = await render(
+    <ChatWithFindBar branchOpens={branchOpens} steps={steps} />,
+    options,
+  );
+  await userEvent.click(screen.getByRole("searchbox", { name: "Find in thread" }));
+  await userEvent.keyboard("{Control>}g{/Control}");
+  await userEvent.keyboard("{Control>}{Shift>}G{/Shift}{/Control}");
+  expect(steps).toEqual([1, -1]);
+  expect(branchOpens).toEqual([]);
+
+  await userEvent.click(screen.getByRole("button", { name: "Previous match" }));
+  steps.length = 0;
+  await userEvent.keyboard("{Control>}{Shift>}G{/Shift}{/Control}");
+  expect(steps).toEqual([-1]);
+
+  const composer = screen.getByRole("textbox", { name: "Composer" });
+  await userEvent.click(composer);
+  await userEvent.keyboard("{Control>}g{/Control}");
+  await userEvent.keyboard("{Control>}{Shift>}G{/Shift}{/Control}");
+  expect(steps).toEqual([-1, 1, -1]);
+  await expect.element(composer).toHaveFocus();
+  expect(branchOpens).toEqual([]);
+
+  await screen.rerender(<ChatWithFindBar closed branchOpens={branchOpens} steps={steps} />);
+  await userEvent.keyboard("{Control>}{Shift>}G{/Shift}{/Control}");
+  expect(branchOpens).toEqual(["open"]);
+});
+
+// The real composer is a ProseMirror editor that leaves an Escape it does not handle unclaimed.
+function ProseMirrorComposer() {
+  const mount = (element: HTMLDivElement | null) => {
+    if (!element) return;
+    const schema = new Schema({
+      nodes: {
+        doc: { content: "paragraph+" },
+        paragraph: { content: "text*", toDOM: () => ["p", 0] },
+        text: {},
+      },
+    });
+    const view = new EditorView(element, {
+      state: EditorState.create({ schema }),
+      attributes: { "aria-label": "Composer" },
+      handleDOMEvents: { keydown: (_view, event) => event.key === "Escape" },
+    });
+    return () => view.destroy();
+  };
+  return <div ref={mount} />;
+}
+
+it("stops the run on bare Escape from an empty ProseMirror composer", async () => {
+  const stops: string[] = [];
+  // Like clearing a sidebar thread selection, which listens on window before the chat mounts.
+  const claim = (event: KeyboardEvent) => event.preventDefault();
+  window.addEventListener("keydown", claim, { once: true });
+  using _claim = { [Symbol.dispose]: () => window.removeEventListener("keydown", claim) };
+  await using screen = await render(
+    <>
+      <Chat composerKeys={[]} stops={stops} />
+      <ProseMirrorComposer />
+    </>,
+    options,
+  );
+  await userEvent.click(screen.getByLabelText("Composer"));
+  await userEvent.keyboard("{Escape}");
+  expect(stops).toEqual([]);
+  await userEvent.keyboard("{Escape}");
+  expect(stops).toEqual(["main"]);
+});
+
+it("does not type an IME processing key into the composer before composition starts", async () => {
+  const composerKeys: string[] = [];
+  await using _screen = await render(<Chat composerKeys={composerKeys} />, options);
+  const key = new KeyboardEvent("keydown", {
+    key: "a",
+    code: "KeyA",
+    keyCode: 229,
+    bubbles: true,
+    cancelable: true,
+  });
+  document.body.dispatchEvent(key);
+  expect(key.defaultPrevented).toBe(false);
+  expect(composerKeys).toEqual([]);
 });

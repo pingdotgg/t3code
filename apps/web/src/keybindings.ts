@@ -392,6 +392,40 @@ export function formatShortcutLabel(
   return isMacPlatform(platform) ? parts.join("") : parts.join("+");
 }
 
+const PLATFORM_WHEN_IDENTIFIERS = new Set(["isMac", "isDesktop", "isWeb"]);
+
+/**
+ * The focus or panel state the latest rule for a command that can apply here requires, so a
+ * label can name a binding that only applies there. Platform identifiers keep their real values.
+ */
+export function shortcutContextForCommand(
+  keybindings: ResolvedKeybindingsConfig,
+  command: KeybindingCommand,
+  options?: ShortcutMatchOptions,
+): Partial<ShortcutMatchContext> {
+  for (let index = keybindings.length - 1; index >= 0; index -= 1) {
+    const rule = keybindings[index];
+    if (rule?.command !== command) continue;
+    const context: Partial<ShortcutMatchContext> = { ...options?.context };
+    const collect = (node: KeybindingWhenNode | undefined): void => {
+      if (node?.type === "and") {
+        collect(node.left);
+        collect(node.right);
+      } else if (node?.type === "or") {
+        collect(node.left);
+      } else if (node?.type === "identifier" && !PLATFORM_WHEN_IDENTIFIERS.has(node.name)) {
+        context[node.name] ??= true;
+      }
+    };
+    collect(rule.whenAst);
+    // Skips rules disabled with `false`, written for another platform, or shadowed there.
+    if (effectiveShortcutsForCommand(keybindings, command, { ...options, context }).length > 0) {
+      return context;
+    }
+  }
+  return options?.context ?? {};
+}
+
 export function shortcutLabelForCommand(
   keybindings: ResolvedKeybindingsConfig,
   command: KeybindingCommand | null,
@@ -576,10 +610,14 @@ export function isRichTextBoldShortcut(
   );
 }
 
-/** Mod+B, Mod+I and Mod+E, the mark chords the rich-text composer binds. */
+/**
+ * The mark chords the rich-text composer binds: Mod+B, Mod+I, Mod+E and Mod+Shift+S, plus
+ * Mod+Shift+B and Mod+Shift+I, which Tiptap's uppercase Mod-B and Mod-I bindings also claim.
+ */
 export function isRichTextFormattingShortcut(event: ShortcutEventLike): boolean {
-  if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return false;
+  if (!(event.metaKey || event.ctrlKey) || event.altKey) return false;
   const keys = resolveEventKeys(event);
+  if (event.shiftKey) return keys.has("s") || keys.has("b") || keys.has("i");
   return keys.has("b") || keys.has("i") || keys.has("e");
 }
 
@@ -613,10 +651,38 @@ export function isTerminalFindShortcut(
   platform = navigator.platform,
 ): boolean {
   if (event.type !== undefined && event.type !== "keydown") return false;
-  if (normalizeEventKey(event.key) !== "f" || event.altKey) return false;
+  if (event.altKey || !resolveEventKeys(event).has("f")) return false;
   return isMacPlatform(platform)
     ? event.metaKey && !event.ctrlKey && !event.shiftKey
     : event.ctrlKey && event.shiftKey && !event.metaKey;
+}
+
+export function isUseSelectionForFindShortcut(
+  event: ShortcutEventLike,
+  platform = navigator.platform,
+): boolean {
+  return (
+    event.metaKey &&
+    !event.ctrlKey &&
+    !event.altKey &&
+    !event.shiftKey &&
+    isMacPlatform(platform) &&
+    resolveEventKeys(event).has("e")
+  );
+}
+
+/** Mod+G steps an open find bar to the next match and Mod+Shift+G to the previous one. */
+export function findStepFromShortcut(
+  event: ShortcutEventLike,
+  platform = navigator.platform,
+): 1 | -1 | null {
+  if (event.type !== undefined && event.type !== "keydown") return null;
+  if (event.altKey || !resolveEventKeys(event).has("g")) return null;
+  const mod = isMacPlatform(platform)
+    ? event.metaKey && !event.ctrlKey
+    : event.ctrlKey && !event.metaKey;
+  if (!mod) return null;
+  return event.shiftKey ? -1 : 1;
 }
 
 export function terminalDeleteShortcutData(
