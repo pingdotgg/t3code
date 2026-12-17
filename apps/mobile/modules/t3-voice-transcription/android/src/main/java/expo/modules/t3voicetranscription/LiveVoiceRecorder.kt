@@ -152,6 +152,10 @@ internal class LiveVoiceRecorder(
     inputs.map { getMapFromDeviceInfo(it, inputs) }
   }
 
+  fun currentInput() = audio?.routedDevice?.let {
+    getMapFromDeviceInfo(it, recordingInputs(manager))
+  }
+
   // Release the preferred route on cancellation as well as selection errors.
   @Suppress("TooGenericExceptionCaught")
   suspend fun setInput(uid: String) {

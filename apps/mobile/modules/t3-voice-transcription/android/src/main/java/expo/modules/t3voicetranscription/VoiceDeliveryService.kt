@@ -18,17 +18,24 @@ import com.facebook.react.bridge.ReactContext
 import com.facebook.react.bridge.UiThreadUtil
 import com.facebook.react.jstasks.HeadlessJsTaskConfig
 import com.facebook.react.jstasks.HeadlessJsTaskContext
+import expo.modules.kotlin.modules.ModuleDefinitionBuilder
 
 private const val CHANNEL_ID = "voice-delivery"
 private const val NOTIFICATION_ID = 0x7600
 private const val EXTRA_TITLE = "title"
 private const val EXTRA_TEXT = "text"
+
 /** Registered in voiceUpload.android.ts; it only waits, its job is keeping JS timers running. */
 private const val JS_TASK_KEY = "T3VoiceDelivery"
+
 /** Matches the outbox's background polling; past it the app waits until it is opened again. */
 private const val MAX_RUN_MS = 30 * 60_000L
 
-internal fun voiceDeliveryNotification(context: Context, title: String, text: String): Notification {
+internal fun voiceDeliveryNotification(
+  context: Context,
+  title: String,
+  text: String
+): Notification {
   val manager = context.getSystemService(NotificationManager::class.java)
   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
     manager.createNotificationChannel(
@@ -36,8 +43,12 @@ internal fun voiceDeliveryNotification(context: Context, title: String, text: St
     )
   }
   val builder =
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(context, CHANNEL_ID)
-    else @Suppress("DEPRECATION") Notification.Builder(context)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      Notification.Builder(context, CHANNEL_ID)
+    } else {
+      @Suppress("DEPRECATION")
+      Notification.Builder(context)
+    }
   val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)
   return builder
     .setSmallIcon(context.applicationInfo.icon)
@@ -74,7 +85,11 @@ class VoiceDeliveryService : Service() {
       )
     try {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        startForeground(
+          NOTIFICATION_ID,
+          notification,
+          ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        )
       } else {
         startForeground(NOTIFICATION_ID, notification)
       }
@@ -137,8 +152,11 @@ class VoiceDeliveryService : Service() {
             .putExtra(EXTRA_TITLE, title)
             .putExtra(EXTRA_TEXT, text)
         try {
-          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent)
-          else context.startService(intent)
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            context.startForegroundService(intent)
+          } else {
+            context.startService(intent)
+          }
         } catch (_: IllegalStateException) {
           // Refused in the background; the outbox shows it again once the app is in the foreground.
         } catch (_: SecurityException) {}
@@ -187,5 +205,26 @@ class VoiceDeliveryService : Service() {
         jsTaskId = null
       }
     }
+  }
+}
+
+/** The fork's upload and delivery functions, kept out of [T3VoiceTranscriptionModule] for upstream syncs. */
+internal fun ModuleDefinitionBuilder.defineVoiceDelivery(context: () -> Context) {
+  Function("enqueueUpload") {
+      id: String,
+      audioUri: String,
+      metaUri: String,
+      endpointUri: String,
+      path: String
+    ->
+    VoiceUploadWorker.enqueue(context(), id, audioUri, metaUri, endpointUri, path)
+  }
+
+  Function("showDelivery") { title: String, text: String ->
+    VoiceDeliveryService.show(context(), title, text)
+  }
+
+  Function("hideDelivery") {
+    VoiceDeliveryService.hide(context())
   }
 }

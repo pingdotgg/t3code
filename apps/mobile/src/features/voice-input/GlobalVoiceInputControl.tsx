@@ -21,6 +21,7 @@ import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSi
 import { cn } from "../../lib/cn";
 import { CompactVoiceWaveform, DictationElapsedTime } from "./ComposerDictationControl";
 import { useGlobalVoiceInput } from "./VoiceInputProvider";
+import { RecordingSilenceBanner } from "./RecordingSilenceBanner";
 import { openVoiceDestination } from "./voiceDestinationLink";
 import { resolveVoiceComposerPresentation } from "./voiceInputPresentation";
 
@@ -64,6 +65,7 @@ export function GlobalVoiceInputControl(props: { readonly children: ReactNode })
         {props.children}
       </View>
       {pill && Platform.OS === "ios" ? <FullWindowOverlay>{pill}</FullWindowOverlay> : pill}
+      <RecordingSilenceBanner />
     </>
   );
 }

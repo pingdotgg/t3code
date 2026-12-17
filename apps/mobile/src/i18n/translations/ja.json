@@ -12678,6 +12678,7 @@
   "03ac5c82454da456": "Finish dictation into the draft",
   "6cd19936ba9f9f89": "音声入力を再試行",
   "a05a499640fa3cc3": "Opening the chat…",
+  "3cfc015a8a5a5aad": "Dismiss microphone warning",
   "4a1480de6c02a0ee": "Discard this recording?",
   "e037a28f1c68556c": "It has not reached the voice service yet. The audio is deleted.",
   "a51e035ce74eef1f": "Keep",
@@ -12698,6 +12699,25 @@
   "30a6cd5a6943477f": "To draft",
   "118b01131b4eb3f7": "Queue instead",
   "136e886dfbe5951a": "ボイスレコーダーの準備ができていません。もう一度お試しください。",
+  "5085623444ca85dd": "Your recording has no sound",
+  "5fc230baf5a6ae62": "Android is muting the microphone. A call or another app may be using it, or microphone access is turned off in quick settings.",
+  "4aed0ae15f7322b1": [
+    "The microphone “",
+    ["name"],
+    "” sends no sound. Disconnect it and record again."
+  ],
+  "d909a98341ab4683": "The phone microphone sends no sound. Close other apps that use the microphone, then record again.",
+  "42b93a94c9390ea8": "Switched to the phone microphone",
+  "8d8c81d367075165": [
+    "“",
+    ["name"],
+    "” sent no sound, so the recording continues with the phone microphone. About ",
+    ["count"],
+    " s are missing. From now on the phone microphone comes first; change this in Settings › Voice."
+  ],
+  "8e6d03f9c03dc50f": "Your recording has sound again",
+  "a98cd8345c509032": ["The microphone records again. About ", ["count"], " s are missing."],
+  "7a9d1cd63446793a": "Recording problems",
   "8aa3e3ac3bbc5255": "環境で文字起こしするには T3 Code を更新してください。",
   "69d3d1cf0f4bf63e": "The server no longer lets this phone reach its voice service.",
   "e7dcb7c9378e7c9a": "The recording could not be saved.",

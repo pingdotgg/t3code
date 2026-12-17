@@ -25,6 +25,7 @@ class T3VoiceTranscriptionModule : Module() {
   private val lock = Any()
   private var operation: Pair<Int, Job>? = null
   private val recorders = ConcurrentHashMap<String, LiveVoiceRecorder>()
+  private val silence = RecordingSilenceFeature(this, scope)
 
   override fun definition() = ModuleDefinition {
     Name("T3VoiceTranscription")
@@ -100,26 +101,11 @@ class T3VoiceTranscriptionModule : Module() {
       }
     }
 
-    Function("enqueueUpload") {
-        id: String,
-        audioUri: String,
-        metaUri: String,
-        endpointUri: String,
-        path: String
-      ->
-      val context = requireNotNull(appContext.reactContext)
-      VoiceUploadWorker.enqueue(context, id, audioUri, metaUri, endpointUri, path)
-    }
-
-    Function("showDelivery") { title: String, text: String ->
-      VoiceDeliveryService.show(requireNotNull(appContext.reactContext), title, text)
-    }
-
-    Function("hideDelivery") {
-      VoiceDeliveryService.hide(requireNotNull(appContext.reactContext))
-    }
+    defineVoiceDelivery { requireNotNull(appContext.reactContext) }
+    defineRecordingSilenceWatch(silence)
 
     OnDestroy {
+      silence.stop()
       recorders.values.toList().forEach { it.sharedObjectDidRelease() }
       scope.cancel()
     }

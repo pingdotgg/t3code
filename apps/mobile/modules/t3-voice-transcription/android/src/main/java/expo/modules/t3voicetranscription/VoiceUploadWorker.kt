@@ -62,7 +62,11 @@ class VoiceUploadWorker(context: Context, parameters: WorkerParameters) :
   override suspend fun getForegroundInfo(): ForegroundInfo =
     ForegroundInfo(
       FOREGROUND_NOTIFICATION_ID,
-      voiceDeliveryNotification(applicationContext, "Sending voice message", "Uploading the recording")
+      voiceDeliveryNotification(
+        applicationContext,
+        "Sending voice message",
+        "Uploading the recording"
+      )
     )
 
   /**
@@ -71,6 +75,7 @@ class VoiceUploadWorker(context: Context, parameters: WorkerParameters) :
    * The live preview streamed most of the recording already, so only the rest is sent when the
    * service still holds it; its hash check sends the whole file again on any doubt.
    */
+  @Suppress("ReturnCount") // An endpoint the app has not written yet ends the attempt as a retry.
   private fun upload(audio: File, meta: File, endpoint: File): Boolean {
     if (!endpoint.exists()) return false
     val base = endpoint.readText().trim()
@@ -104,7 +109,15 @@ class VoiceUploadWorker(context: Context, parameters: WorkerParameters) :
     }
   }
 
-  private fun put(url: String, audio: File, meta: File, from: Long, size: Long, sha256: String): Int {
+  @Suppress("LongParameterList") // The target, both files and the byte range of one PUT.
+  private fun put(
+    url: String,
+    audio: File,
+    meta: File,
+    from: Long,
+    size: Long,
+    sha256: String
+  ): Int {
     val metaBytes = meta.readBytes()
     val connection =
       URL("$url?from=$from&size=$size&sha256=$sha256").openConnection() as HttpURLConnection
@@ -130,6 +143,7 @@ class VoiceUploadWorker(context: Context, parameters: WorkerParameters) :
   }
 
   companion object {
+    @Suppress("LongParameterList") // Mirrors enqueueUpload from JS.
     fun enqueue(
       context: Context,
       id: String,

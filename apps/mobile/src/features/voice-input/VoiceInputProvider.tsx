@@ -25,6 +25,7 @@ import {
   type VoiceTranscriber,
 } from "@t3tools/client-runtime/voice-input";
 import { createLazyVoiceRecorder, createRecorderFormatGuard } from "./lazyVoiceRecorder";
+import { createRecordingSilenceWatch } from "./recordingSilenceWatch";
 import { hasVoiceServer, subscribeVoiceServers, useVoiceServers } from "./voiceOutboxRuntime";
 import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
 import { VoiceInputSession } from "./voiceInputSession";
@@ -113,10 +114,14 @@ export const voiceInputAtom = Atom.make((get) => {
       // A voice server on a connected environment takes the recording whatever the route is.
       const forServer = hasVoiceServer();
       recorderFormat.built(forServer);
-      if (forServer) return new AudioModule.AudioRecorder(VOICE_SERVER_RECORDING_OPTIONS);
-      return destination === "local"
-        ? createVoiceRecorder(VOICE_RECORDING_OPTIONS)
-        : new AudioModule.AudioRecorder(VOICE_RECORDING_OPTIONS);
+      if (forServer) {
+        return silence.track(new AudioModule.AudioRecorder(VOICE_SERVER_RECORDING_OPTIONS));
+      }
+      return silence.track(
+        destination === "local"
+          ? createVoiceRecorder(VOICE_RECORDING_OPTIONS)
+          : new AudioModule.AudioRecorder(VOICE_RECORDING_OPTIONS),
+      );
     },
     onStatus: (status: RecordingStatus) => {
       session.controller.handleRecorderStatus({
@@ -182,6 +187,7 @@ export const voiceInputAtom = Atom.make((get) => {
     deleteRecording: (uri) => new File(uri).delete(),
     sampleRecording: () => {
       const status = recorder.getStatus();
+      silence.feed(status?.isRecording ? status.metering : null);
       return status?.isRecording
         ? { durationMillis: status.durationMillis, metering: status.metering }
         : null;
@@ -189,6 +195,7 @@ export const voiceInputAtom = Atom.make((get) => {
     publishAudioLevels: (levels) => audioLevels.set(levels),
     keepAwake: () => keepScreenAwake(`voice-input:${++keepAwakeSequence}`),
   });
+  const silence = createRecordingSilenceWatch(session, registry);
   // Each reconnect renews the voice URL; only gaining or losing the service changes the format.
   const unsubscribeServer = subscribeVoiceServers(() => recorderFormat.want(hasVoiceServer()));
   const unsubscribeSession = session.subscribe(recorderFormat.settle);
@@ -196,6 +203,7 @@ export const voiceInputAtom = Atom.make((get) => {
   get.addFinalizer(() => {
     unsubscribeServer();
     unsubscribeSession();
+    silence.dispose();
     permission.dispose();
     session.dispose();
     recorder.release();

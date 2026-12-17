@@ -13443,6 +13443,7 @@
   "03ac5c82454da456": "Diktat in den Entwurf übernehmen",
   "6cd19936ba9f9f89": "Diktieren wiederholen",
   "a05a499640fa3cc3": "Chat wird geöffnet…",
+  "3cfc015a8a5a5aad": "Mikrofonwarnung schließen",
   "4a1480de6c02a0ee": "Diese Aufnahme verwerfen?",
   "e037a28f1c68556c": "Sie ist noch nicht beim Transkriptionsdienst angekommen. Die Aufnahme wird gelöscht.",
   "a51e035ce74eef1f": "Behalten",
@@ -13463,6 +13464,25 @@
   "30a6cd5a6943477f": "In den Entwurf",
   "118b01131b4eb3f7": "Stattdessen einreihen",
   "136e886dfbe5951a": "Die Sprachaufnahme ist nicht bereit. Versuch es erneut.",
+  "5085623444ca85dd": "Deine Aufnahme hat keinen Ton",
+  "5fc230baf5a6ae62": "Android schaltet das Mikrofon stumm. Ein Anruf oder eine andere App nutzt es vielleicht, oder der Mikrofonzugriff ist in den Schnelleinstellungen aus.",
+  "4aed0ae15f7322b1": [
+    "Das Mikrofon „",
+    ["name"],
+    "“ liefert keinen Ton. Trenne es und nimm neu auf."
+  ],
+  "d909a98341ab4683": "Das Handymikrofon liefert keinen Ton. Schließe andere Apps, die das Mikrofon nutzen, und nimm neu auf.",
+  "42b93a94c9390ea8": "Auf das Handymikrofon gewechselt",
+  "8d8c81d367075165": [
+    "„",
+    ["name"],
+    "“ lieferte keinen Ton, deshalb läuft die Aufnahme mit dem Handymikrofon weiter. Etwa ",
+    ["count"],
+    " s fehlen. Ab jetzt hat das Handymikrofon Vorrang; ändern kannst du das unter Einstellungen › Spracheingabe."
+  ],
+  "8e6d03f9c03dc50f": "Deine Aufnahme hat wieder Ton",
+  "a98cd8345c509032": ["Das Mikrofon nimmt wieder auf. Etwa ", ["count"], " s fehlen."],
+  "7a9d1cd63446793a": "Probleme bei Aufnahmen",
   "8aa3e3ac3bbc5255": "Aktualisiere T3 Code, um in einer Umgebung zu transkribieren.",
   "69d3d1cf0f4bf63e": "Der Server lässt dieses Telefon nicht mehr an seinen Transkriptionsdienst.",
   "e7dcb7c9378e7c9a": "Die Aufnahme konnte nicht gespeichert werden.",
