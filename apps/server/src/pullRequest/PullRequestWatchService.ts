@@ -191,6 +191,35 @@ const make = Effect.gen(function* () {
       if (read?.state === "merged" || read?.state === "closed") return alreadyEnded(read.state);
       checksPendingAtStart = read === undefined ? undefined : read.checksState === "pending";
       checksStateAtStart = read?.checksState ?? undefined;
+      if (read?.checksState === "passing") {
+        // A run restarted on the same head (draft -> ready) can still be pending while the
+        // summary rollup reports the earlier run passing. The checks themselves decide, so
+        // the caller is not told no wake will come for a run that has not finished.
+        const reference = {
+          projectId: thread.projectId,
+          host: target.host,
+          repository: target.repository,
+          number: target.number,
+          allowStale: false,
+        };
+        const checks = yield* pullRequests.checks(reference, { bypassCache: true }).pipe(
+          Effect.catchTags({
+            // A failed checks read leaves the summary's answer standing.
+            PullRequestOperationError: () => Effect.succeed(null),
+            PullRequestUnavailableError: () => Effect.succeed(null),
+          }),
+        );
+        const current = (checks?.checks ?? []).filter((check) => check.placeholder !== true);
+        if (current.some((check) => check.status === "failure" || check.status === "cancelled")) {
+          checksStateAtStart = "failing";
+          checksPendingAtStart = false;
+        } else if (
+          current.some((check) => check.status === "pending" || check.status === "action-required")
+        ) {
+          checksStateAtStart = "pending";
+          checksPendingAtStart = true;
+        }
+      }
     }
     if (watching && (stoppedBy.get(callKey) ?? 0) > call) {
       const current = yield* requireThread(thread.id);

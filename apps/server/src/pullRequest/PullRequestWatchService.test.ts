@@ -129,6 +129,7 @@ interface HarnessOptions {
   readonly readFailure?: PullRequestProviderError;
   readonly readState?: PullRequestSummary["state"];
   readonly readChecksState?: PullRequestSummary["checksState"];
+  readonly readCheckStatuses?: ReadonlyArray<"success" | "pending" | "failure">;
   readonly snoozedUntil?: string;
 }
 
@@ -196,6 +197,16 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
                   ? {}
                   : { checksState: options.readChecksState }),
               }),
+        getChangeRequestChecks: () =>
+          Effect.succeed({
+            state: "open" as const,
+            checks: (options.readCheckStatuses ?? []).map((status, index) => ({
+              name: `check-${index}`,
+              status,
+              description: null,
+              url: null,
+            })),
+          }),
       }),
     ],
   });
@@ -272,6 +283,43 @@ describe("PullRequestWatchService", () => {
           url: "https://github.com/t3tools/t3code/pull/9",
         });
         expect(result).toMatchObject({ wasWatching: false, checksState: "passing" });
+      }),
+    ),
+  );
+
+  // regression: #56993 a CI run restarted on the same head (draft -> ready) is pending while the
+  // summary rollup still reports the earlier run passing, so the watch never woke for it.
+  it.effect("does not report checks passing while a restarted run on the head is pending", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const endedWatch = {
+          startedAt: "2026-08-19T00:00:00.000Z",
+          headSha: "aaaaaaaaaa",
+          failedChecks: [],
+          passed: true,
+          passedChecks: ["check-0"],
+          remarksThrough: "2026-08-19T00:00:00.000Z",
+          remarkIds: [],
+          conflicting: false,
+          wakes: 0,
+        };
+        const harness = yield* makeHarness({
+          readChecksState: "passing",
+          readCheckStatuses: ["pending"],
+          thread: makeThread([makeLink(9, { headBranch: "feature", endedWatch })]),
+        });
+        const result = yield* harness.setWatching(true, {
+          url: "https://github.com/t3tools/t3code/pull/9",
+        });
+        expect(result).toMatchObject({ wasWatching: false, checksState: "pending" });
+        const [command] = yield* Ref.get(harness.commands);
+        expect(command?.type === "thread.pull-request.watch" ? command.checksPending : null).toBe(
+          true,
+        );
+        // The earlier run's pass must not suppress the wake for the restarted run.
+        const persisted = yield* harness.getThread();
+        const watch = persisted?.pullRequests?.find((link) => link.number === 9)?.watch;
+        expect(watch).toMatchObject({ passed: false, passedChecks: [], checksPending: true });
       }),
     ),
   );
