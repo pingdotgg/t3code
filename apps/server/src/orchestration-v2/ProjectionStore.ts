@@ -9722,9 +9722,29 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ordinal: number,
         itemId = "",
       ) {
-        const rows = yield* sql<{ count: number }>`
-          SELECT COUNT(*) AS count FROM orchestration_v2_projection_turn_items
+        // A recent history page should not count every older item. Ordinals may tie or skip;
+        // use them only to choose a direction, then cap the suffix scan and count exact keys.
+        const prefix = sql`
+          SELECT COUNT(*) FROM orchestration_v2_projection_turn_items
           WHERE thread_id = ${threadId} AND (ordinal, turn_item_id) < (${ordinal}, ${itemId})`;
+        const tailLimit = 2048;
+        const rows = yield* sql<{ count: number }>`
+          SELECT CASE WHEN ${ordinal} < (
+            SELECT MAX(ordinal) FROM orchestration_v2_projection_turn_items
+            WHERE thread_id = ${threadId}
+          ) - ${tailLimit} THEN (${prefix}) ELSE (
+            WITH tail AS (
+              SELECT COUNT(*) AS n FROM (
+                SELECT 1 FROM orchestration_v2_projection_turn_items
+                WHERE thread_id = ${threadId} AND (ordinal, turn_item_id) >= (${ordinal}, ${itemId})
+                LIMIT ${tailLimit + 1}
+              )
+            )
+            SELECT CASE WHEN n <= ${tailLimit} THEN (
+              SELECT COALESCE(SUM(item_count), 0) FROM orchestration_v2_projection_turn_item_counts
+              WHERE thread_id = ${threadId}
+            ) - n ELSE (${prefix}) END FROM tail
+          ) END AS count`;
         const hiddenBefore = hidden.filter(
           (row) =>
             row.ordinal < ordinal ||
