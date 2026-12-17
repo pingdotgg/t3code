@@ -60,7 +60,6 @@ import { nativeMenu, ShowNativeMenu } from "../desktop/menus/nativeMenu.ts";
 import { LinkedThreadTarget, PanelAsk } from "../panel/panelRequest.ts";
 import { threadApiErrorText, ThreadApi } from "../../services/ThreadApi.ts";
 import {
-  Dialog,
   InlineButton,
   inlineButtonClass,
   PlainButton,
@@ -70,7 +69,6 @@ import {
 } from "../../ui/index.ts";
 import { LucideIcon, type LucideIconNode } from "../../ui/Lucide.ts";
 import { LiveDuration } from "./LiveDuration.ts";
-import { ROW } from "./detailsStyles.ts";
 import { FollowOutputEnd, MarkLinesCutOff, MarkTextCutOff, ResizeCommandOutput } from "./mounts.ts";
 import { subagentStatusLabel } from "./subagentStatus.ts";
 import { SubagentHoverCard, subagentRelationshipStatus } from "./SubagentHoverCard.ts";
@@ -107,13 +105,15 @@ function nowLine<Msg, R>(
     readonly actions?: View.Input<Msg, R>;
     /** Marks the line `data-text-cut-off` while its text does not fit; see `MarkTextCutOff`. */
     readonly measureCutOff?: boolean;
+    /** Details expanded under the line, which then sits closer to them. */
+    readonly expanded?: boolean;
   },
 ) {
   return h.div
     .key(line.key)
     .attr("role", line.announce === true ? "alert" : undefined)
     .attr("data-thread-now-line", "true")
-    .class(LINE_CLASS, "items-baseline")
+    .class(LINE_CLASS, "items-baseline", line.expanded === true ? "pb-0.5" : "")
     .children(
       h.span
         .attr("aria-hidden", "true")
@@ -325,8 +325,8 @@ export const BackgroundWorkLineMessage = UiSchema.TaggedEnum({
   AcceptedStop: {},
   FailedStop: { message: Schema.String },
   ElapsedStopRetry: {},
+  /** Details expands the background work under the line, or Hide folds it away. */
   PressedDetails: {},
-  ClosedDetails: {},
   /** The probed command printed its first output. */
   SawCommandOutput: {},
   PressedOpenSubagent: { threadId: ThreadId },
@@ -595,19 +595,22 @@ function detailSections(
     const shown = detail?.subagent?.detail;
     const showDetail = shown != null && shown !== name;
     const children = [
-      h.span.class("flex min-w-0 flex-1 items-baseline gap-2").children(
+      h.span.class("flex min-w-0 flex-1 items-baseline gap-1.5").children(
         h.span
-          .class("truncate text-foreground", showDetail ? "sm:max-w-3/5 sm:shrink-0" : "")
+          .class(
+            "truncate text-xs font-normal text-muted-foreground transition-colors group-hover/subagent:text-foreground",
+            showDetail ? "sm:max-w-3/5 sm:shrink-0" : "",
+          )
           .attr("dir", textDirection(name))
           .children(name),
         showDetail &&
           h.span
-            .class("truncate text-xs font-normal text-muted-foreground max-sm:hidden")
+            .class("truncate text-xs font-normal text-muted-foreground/60 max-sm:hidden")
             .children(shown),
       ),
       h.span
         .class(
-          "shrink-0 text-xs font-normal text-muted-foreground",
+          "shrink-0 text-xs font-normal text-muted-foreground/70",
           member?.status === "failed" ? "text-destructive-foreground" : "",
         )
         .children(
@@ -620,7 +623,9 @@ function detailSections(
       detail?.startedAtMs != null &&
         detail.running &&
         h.span
-          .class("min-w-9 shrink-0 text-end text-xs font-normal text-muted-foreground tabular-nums")
+          .class(
+            "min-w-8 shrink-0 text-end text-xs font-normal text-muted-foreground/70 tabular-nums",
+          )
           .children(
             LiveDuration(h, {
               key: `elapsed:${detail.startedAtMs}`,
@@ -628,7 +633,8 @@ function detailSections(
             }),
           ),
     ];
-    const rowClass = `${ROW} group/subagent px-2`;
+    const rowClass =
+      "group/subagent flex h-5.5 w-full min-w-0 items-center justify-start gap-1.5 rounded-md px-1.5 text-left text-xs font-normal text-muted-foreground outline-none hover:bg-black/[0.035] focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:h-8 dark:hover:bg-white/[0.08]";
     const label =
       opens && request === undefined ? `${m(msg("Open subagent"))}: ${name}` : undefined;
     // apps/web SubagentTurnItemLink's hover card, on agents with a turn item.
@@ -700,128 +706,171 @@ function detailSections(
       .class(rowClass, "cursor-default hover:!bg-transparent")
       .children(children);
   };
-  return h.div
-    .class(
-      "divide-y divide-border/70 px-4 pb-4 [&>section:not(:first-child)]:pt-2 [&>section:not(:last-child)]:pb-2",
-    )
-    .children(
-      agents.length > 0 &&
-        h.section
-          .key("subagents")
-          .attr("aria-labelledby", "background-work-subagents")
-          .children(
-            h.h3
-              .attr("id", "background-work-subagents")
-              .class("flex min-h-7 items-center px-2 text-sm font-bold")
-              .children(m(msg("Subagents"))),
-            agents.map(agentRow),
-          ),
-      other.length > 0 &&
-        h.section
-          .key("tasks")
-          .attr(
-            "aria-label",
-            other.every((row) => row.task.kind === "command")
-              ? m(msg("Commands"))
-              : m(msg("Tasks")),
-          )
-          .children(
-            other.map(({ task, detail, command, commandAsTitle, title, outputItemId }) => {
-              const status = backgroundWorkStatus(
-                h,
-                (
-                  detail === null
-                    ? backgroundWorkHoldsCompletion([task])
-                    : detail.status === "waiting"
-                )
-                  ? m(msg({ context: "status of background work" })`Waiting`)
-                  : m(msg({ context: "status of background work" })`Running`),
-                detail,
-              );
-              const expanded = expandedCommands.includes(task.taskId);
-              return h.div
-                .key(task.taskId)
-                .class("space-y-1.5 px-2 py-1.5 text-sm")
-                .children(
-                  !commandAsTitle &&
-                    h.div
-                      .class("flex items-baseline gap-2")
-                      .children(h.span.class("font-medium wrap-anywhere").children(title), status),
-                  (command || outputItemId !== null) &&
-                    h.div
-                      .class("overflow-hidden rounded-lg border border-border bg-code text-xs")
-                      .children(
-                        command &&
-                          h.div
-                            .class("flex items-baseline gap-2 bg-foreground/5 px-3 py-1.5")
-                            .children(
-                              h.span
-                                .attr("aria-hidden", "true")
-                                .class("font-mono text-muted-foreground select-none")
-                                .children("$"),
-                              h.div.class("min-w-0 flex-1").children(
-                                h.div.class("font-mono whitespace-pre-wrap wrap-anywhere").children(
-                                  h.div
-                                    .attr("id", `background-command:${task.taskId}`)
-                                    .class(expanded ? "" : "line-clamp-4")
-                                    .onMount(MarkLinesCutOff({}))
-                                    .children(
-                                      ShellCommandBlock(h, {
-                                        key: `command:${task.taskId}`,
-                                        props: {
-                                          command: commandDisplayText(command),
-                                          appearance: props.appearance,
-                                        },
-                                      }),
-                                    ),
-                                  InlineButton(h, {
-                                    tone: "muted",
-                                    onPress: BackgroundWorkLineMessage.PressedToggleCommand({
-                                      taskId: task.taskId,
-                                    }),
-                                  })
-                                    .attr("aria-expanded", expanded ? "true" : "false")
-                                    .attr("aria-controls", `background-command:${task.taskId}`)
-                                    .class(
-                                      "mt-1 font-sans",
-                                      expanded ? "" : "hidden in-data-lines-cut-off:inline-flex",
-                                    )
-                                    .children(expanded ? m(msg("Show less")) : m(msg("Show more"))),
-                                ),
-                              ),
-                              commandAsTitle && status,
-                            ),
-                        outputItemId !== null &&
-                          h.div
-                            .attr("role", "region")
-                            .attr("aria-label", m(msg("Output")))
-                            .class(
-                              "border-t border-border px-3 py-1.5 font-mono whitespace-pre-wrap wrap-anywhere first:border-t-0 empty:hidden",
-                            )
-                            .children(
-                              CommandOutputPanel(h, {
-                                key: `output:${task.taskId}:${outputItemId}`,
-                                props: {
-                                  environmentId: props.environmentId,
-                                  threadId:
-                                    task.sourceThreadId ?? detail?.threadId ?? props.threadId,
-                                  itemId: outputItemId,
-                                  appearance: props.appearance,
-                                  compact: several,
-                                  resizable: true,
-                                },
-                              }),
-                            ),
-                      ),
-                );
+  const headed = other.length > 0 || watches.length > 0;
+  return h.div.class("[&>section:not(:first-child)]:pt-1").children(
+    agents.length > 0 &&
+      h.section
+        .key("subagents")
+        .attr("aria-labelledby", "background-work-subagents")
+        .children(
+          h.h3
+            .attr("id", "background-work-subagents")
+            .class(
+              "flex min-h-5 items-center ps-6 text-xs font-medium text-muted-foreground/75",
+              headed ? "" : "sr-only",
+            )
+            .children(m(msg("Subagents"))),
+          agents.map((agent, index) =>
+            branchRow(h, {
+              key: agent.task.taskId,
+              last: index === agents.length - 1 && !headed,
+              child: agentRow(agent),
             }),
           ),
-      watches.length > 0 &&
-        WatchedPullRequests(h, {
-          key: "watched-pull-requests",
-          props: { environmentId: props.environmentId, threadId: props.threadId, tasks: watches },
-          onEmit: (event) => BackgroundWorkLineMessage.RequestedOpenChangeRequest(event),
-        }),
+        ),
+    other.length > 0 &&
+      h.section
+        .key("tasks")
+        .attr(
+          "aria-label",
+          other.every((row) => row.task.kind === "command") ? m(msg("Commands")) : m(msg("Tasks")),
+        )
+        .children(
+          other.map(({ task, detail, command, commandAsTitle, title, outputItemId }, index) => {
+            const status = backgroundWorkStatus(
+              h,
+              (
+                detail === null
+                  ? backgroundWorkHoldsCompletion([task])
+                  : detail.status === "waiting"
+              )
+                ? m(msg({ context: "status of background work" })`Waiting`)
+                : m(msg({ context: "status of background work" })`Running`),
+              detail,
+            );
+            const expanded = expandedCommands.includes(task.taskId);
+            return branchRow(h, {
+              key: task.taskId,
+              last: index === other.length - 1 && watches.length === 0,
+              child: h.div.class("space-y-1 px-1.5 py-0.5 text-xs").children(
+                !commandAsTitle &&
+                  h.div
+                    .class("flex items-baseline gap-2")
+                    .children(
+                      h.span
+                        .class("font-medium text-muted-foreground wrap-anywhere")
+                        .children(title),
+                      status,
+                    ),
+                (command || outputItemId !== null) &&
+                  h.div
+                    .class("overflow-hidden rounded-lg border border-border bg-code text-xs")
+                    .children(
+                      command &&
+                        h.div
+                          .class("flex items-baseline gap-2 bg-foreground/5 px-3 py-1.5")
+                          .children(
+                            h.span
+                              .attr("aria-hidden", "true")
+                              .class("font-mono text-muted-foreground select-none")
+                              .children("$"),
+                            h.div.class("min-w-0 flex-1").children(
+                              h.div.class("font-mono whitespace-pre-wrap wrap-anywhere").children(
+                                h.div
+                                  .attr("id", `background-command:${task.taskId}`)
+                                  .class(expanded ? "" : "line-clamp-4")
+                                  .onMount(MarkLinesCutOff({}))
+                                  .children(
+                                    ShellCommandBlock(h, {
+                                      key: `command:${task.taskId}`,
+                                      props: {
+                                        command: commandDisplayText(command),
+                                        appearance: props.appearance,
+                                      },
+                                    }),
+                                  ),
+                                InlineButton(h, {
+                                  tone: "muted",
+                                  onPress: BackgroundWorkLineMessage.PressedToggleCommand({
+                                    taskId: task.taskId,
+                                  }),
+                                })
+                                  .attr("aria-expanded", expanded ? "true" : "false")
+                                  .attr("aria-controls", `background-command:${task.taskId}`)
+                                  .class(
+                                    "mt-1 font-sans",
+                                    expanded ? "" : "hidden in-data-lines-cut-off:inline-flex",
+                                  )
+                                  .children(expanded ? m(msg("Show less")) : m(msg("Show more"))),
+                              ),
+                            ),
+                            commandAsTitle && status,
+                          ),
+                      outputItemId !== null &&
+                        h.div
+                          .attr("role", "region")
+                          .attr("aria-label", m(msg("Output")))
+                          .class(
+                            "border-t border-border px-3 py-1.5 font-mono whitespace-pre-wrap wrap-anywhere first:border-t-0 empty:hidden",
+                          )
+                          .children(
+                            CommandOutputPanel(h, {
+                              key: `output:${task.taskId}:${outputItemId}`,
+                              props: {
+                                environmentId: props.environmentId,
+                                threadId: task.sourceThreadId ?? detail?.threadId ?? props.threadId,
+                                itemId: outputItemId,
+                                appearance: props.appearance,
+                                compact: several,
+                                resizable: true,
+                              },
+                            }),
+                          ),
+                    ),
+              ),
+            });
+          }),
+        ),
+    watches.length > 0 &&
+      h.div
+        .key("watched-pull-requests")
+        .class("ps-6")
+        .children(
+          WatchedPullRequests(h, {
+            key: "watched-pull-requests",
+            props: { environmentId: props.environmentId, threadId: props.threadId, tasks: watches },
+            onEmit: (event) => BackgroundWorkLineMessage.RequestedOpenChangeRequest(event),
+          }),
+        ),
+  );
+}
+
+/** apps/web BackgroundWorkBranchRow: a row hung off the line by a tree branch. */
+function branchRow<R>(
+  h: LineH,
+  row: {
+    readonly key: string;
+    readonly last: boolean;
+    readonly child: View.Input<BackgroundWorkLineMessage, R>;
+  },
+) {
+  return h.div
+    .key(row.key)
+    .class("relative ps-6")
+    .children(
+      // One opacity group, so the spine and the rounded branch never double-darken where they meet.
+      h.span
+        .attr("aria-hidden", "true")
+        .class(
+          "pointer-events-none absolute start-2.5 -top-px bottom-0 w-3 text-muted-foreground opacity-45",
+        )
+        .children(
+          !row.last && h.span.class("absolute inset-y-0 start-0 w-px bg-current"),
+          h.span.class(
+            "absolute start-0 top-0 h-[calc(50%+1px)] w-full rounded-es-md border-s border-b border-current",
+          ),
+        ),
+      row.child,
     );
 }
 
@@ -860,7 +909,7 @@ export const BackgroundWorkLine = Html.component({
           props.streamsOutput,
           model.outputSeenFor,
         );
-        return only === undefined || probedItemId === null
+        return model.detailsOpen || only === undefined || probedItemId === null
           ? undefined
           : {
               environmentId: props.environmentId,
@@ -909,8 +958,7 @@ export const BackgroundWorkLine = Html.component({
       FailedStop: ($, { message }) =>
         $.evolve({ stop: null }).emit(BackgroundWorkLineEvents.FailedStop({ message })),
       ElapsedStopRetry: ($) => $.evolve({ stop: null }),
-      PressedDetails: ($) => $.evolve({ detailsOpen: true }),
-      ClosedDetails: ($) => $.evolve({ detailsOpen: false }),
+      PressedDetails: ($) => $.evolve({ detailsOpen: !$.model.detailsOpen }),
       SawCommandOutput: ($) => {
         const { probedItemId } = loneSection(
           lineWorkOf($.queries.work, $.props.forUser),
@@ -926,14 +974,11 @@ export const BackgroundWorkLine = Html.component({
             ? $.model.expandedCommands.filter((id) => id !== taskId)
             : [...$.model.expandedCommands, taskId],
         }),
-      RequestedOpenChangeRequest: ($, event) => {
-        const closed = $.evolve({ detailsOpen: false });
-        return closed.emit(BackgroundWorkLineEvents.RequestedOpenChangeRequest(event));
-      },
+      // Details expand inline now, so opening what they list leaves them open, as apps/web.
+      RequestedOpenChangeRequest: ($, event) =>
+        $.emit(BackgroundWorkLineEvents.RequestedOpenChangeRequest(event)),
       PressedOpenSubagent: ($, { threadId }) =>
-        $.evolve({ detailsOpen: false }).emit(
-          BackgroundWorkLineEvents.RequestedOpenThread({ threadId }),
-        ),
+        $.emit(BackgroundWorkLineEvents.RequestedOpenThread({ threadId })),
       // apps/web's useLinkedThreadOpener: in place when this client is connected to that
       // machine, else read-only over this environment's link, beside the thread or in its place.
       PressedOpenRemoteSubagent: ($, { child, intent }) => {
@@ -942,15 +987,14 @@ export const BackgroundWorkLine = Html.component({
           $.props.environmentId,
           child.environmentId,
         );
-        const closed = $.evolve({ detailsOpen: false });
         return open.mode === "direct"
-          ? closed.emit(
+          ? $.emit(
               BackgroundWorkLineEvents.RequestedOpenRemoteThread({
                 environmentId: child.environmentId,
                 threadId: child.threadId,
               }),
             )
-          : closed.emit(
+          : $.emit(
               BackgroundWorkLineEvents.RequestedOpenLinkedThread({
                 target: {
                   viaEnvironmentId: $.props.environmentId,
@@ -1061,41 +1105,42 @@ export const BackgroundWorkLine = Html.component({
                 ]
               : `${newest.item.label}: ${newest.entry.line?.activity ?? ""}`
             : listed();
-      // The kit dialog gives focus back to its trigger, Details, when it closes.
-      const details = Dialog.Root(h, {
-        key: "background-work-details",
-        props: { open: model.detailsOpen },
-        onEmit: Dialog.events(h, {
-          onOpen: () => BackgroundWorkLineMessage.PressedDetails(),
-          onClose: () => BackgroundWorkLineMessage.ClosedDetails(),
-        }),
-        view: (dialog) =>
-          h.span.class("contents").children(
-            dialog
-              .trigger(h.button)
-              .attr("type", "button")
-              .attr("data-slot", "inline-button")
-              .class(
-                inlineButtonClass(),
-                repeatsLine ? "hidden in-data-text-cut-off:inline-flex" : "",
-              )
-              .children(m(msg("Details"))),
-            Dialog.Content(h, dialog, {
-              resolve: m,
-              size: "lg",
-              children: [
+      const open = model.detailsOpen;
+      const panelId = `background-work-details-${h.props.threadId}${forUser ? "-user" : ""}`;
+      const details = h.button
+        .key("background-work-details")
+        .attr("type", "button")
+        .attr("data-slot", "inline-button")
+        .attr("aria-expanded", open ? "true" : "false")
+        .attr("aria-controls", open ? panelId : undefined)
+        // Expanding details that only repeat the line is noise, unless it is cut off or open.
+        .class(
+          inlineButtonClass(),
+          !open && repeatsLine ? "hidden in-data-text-cut-off:inline-flex" : "",
+        )
+        .on("click", BackgroundWorkLineMessage.PressedDetails())
+        .children(open ? m(msg("Hide")) : m(msg("Details")));
+      const panel =
+        open &&
+        h.div
+          .key("background-work-panel")
+          .attr("id", panelId)
+          .attr("role", "region")
+          .attr("aria-label", m(msg("Background work")))
+          .class(
+            "mx-auto grid w-full max-w-(--chat-content-max-width) grid-rows-[1fr] opacity-100 transition-[grid-template-rows,opacity] duration-200 ease-out starting:grid-rows-[0fr] starting:opacity-0 motion-reduce:transition-none",
+          )
+          .children(
+            h.div
+              .class("min-h-0 overflow-hidden")
+              .children(
                 h.div
-                  .class("flex min-h-13 shrink-0 items-center ps-6 pe-12")
-                  .children(Dialog.Title(h, dialog).children(m(msg("Background work")))),
-                h.div
-                  .class("min-h-0 flex-1 overflow-y-auto")
+                  .class("mb-1.5 max-h-96 overflow-y-auto pe-0.5")
                   .children(
                     detailSections(h, m, sections, watches, h.props, model.expandedCommands),
                   ),
-              ],
-            }),
-          ),
-      });
+              ),
+          );
       return h.div
         .attr("data-background-work", "")
         .class("contents")
@@ -1113,6 +1158,7 @@ export const BackgroundWorkLine = Html.component({
                 ),
             title,
             measureCutOff: repeatsLine,
+            expanded: open,
             description:
               description !== null && (typeof description !== "object" || description.length > 0)
                 ? description
@@ -1132,6 +1178,7 @@ export const BackgroundWorkLine = Html.component({
                 ),
             ],
           }),
+          panel,
         );
     },
   })
