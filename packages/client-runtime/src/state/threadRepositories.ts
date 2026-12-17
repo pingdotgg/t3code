@@ -1,4 +1,4 @@
-import { mFallback, msg, plural, part } from "gt-i18n";
+import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 import {
   PROJECT_TRACKED_FOLDERS_MAX,
@@ -689,7 +689,7 @@ export function resolveWorktreeRepositorySelection(
     readonly choices: ReadonlyArray<WorktreeRepositoryChoice> | null;
     readonly chosen: ReadonlyArray<string> | undefined;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): WorktreeRepositorySelection {
   const { choices, chosen } = input;
   if (choices === null) {

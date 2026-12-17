@@ -104,6 +104,7 @@ const legacyTask: ScheduledTask = {
   schedule: { type: "interval", everyMs: 60_000 },
   projectId: ProjectId.make("project"),
   threadId: null,
+  sendMode: "queue",
   workspaceStrategy: { type: "worktree", baseRef: "release" },
   modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
   runtimeMode: "full-access",
@@ -120,18 +121,21 @@ const legacyTask: ScheduledTask = {
 };
 
 describe("fixed-time scheduled tasks", () => {
-  it("restores the saved thread when the project changes back", () => {
+  it("restores the saved thread and checkout when the project changes back", () => {
     const task: ScheduledTask = {
       ...legacyTask,
       threadId: ThreadId.make("thread:bound"),
       threadMode: "continue",
+      workspaceStrategy: { type: "existing_worktree", worktreePath: "/repos/checkout" },
     };
     const moved = changeDraftProject(taskToDraft(task), "project:other", task);
     expect(moved.threadId).toBe("");
-    expect(changeDraftProject(moved, task.projectId, task).threadId).toBe("thread:bound");
+    const restored = changeDraftProject(moved, task.projectId, task);
+    expect(restored.threadId).toBe("thread:bound");
+    expect(restored.existingWorktreePath).toBe("/repos/checkout");
     expect(
-      changeDraftProject({ ...moved, threadMode: "new_thread" }, task.projectId, task).threadId,
-    ).toBe("");
+      changeDraftProject({ ...moved, threadMode: "new_thread" }, task.projectId, task),
+    ).toMatchObject({ threadId: "", existingWorktreePath: "/repos/checkout" });
   });
 
   it("keeps a fixed run time and rejects a cleared one", () => {
@@ -197,14 +201,35 @@ describe("webhook scheduled tasks", () => {
       type: "webhook",
       signature,
       maxDeliveryAgeMinutes: null,
-      dedupe: {},
     });
     expect(scheduleFromDraft({ ...draft, signatureSecret: " new " })).toEqual({
       type: "webhook",
       signature: { ...signature, secret: "new" },
       maxDeliveryAgeMinutes: null,
-      dedupe: {},
     });
+  });
+
+  it("omits untouched dedupe settings when renaming a webhook", () => {
+    const dedupe = {
+      replayKey: "{{headers.delivery-id}}",
+      coalesceKey: "{{body.id}}",
+      coalesceWindowSeconds: 120,
+    };
+    const draft = taskToDraft({
+      ...webhookTask,
+      schedule: { type: "webhook", signature, dedupe },
+    });
+    expect(scheduleFromDraft({ ...draft, title: "Renamed" })).toStrictEqual({
+      type: "webhook",
+      signature,
+      maxDeliveryAgeMinutes: null,
+    });
+    expect(scheduleFromDraft({ ...draft, coalesceWindowSeconds: "240" })).toMatchObject({
+      dedupe: { ...dedupe, coalesceWindowSeconds: 240 },
+    });
+    expect(
+      scheduleFromDraft({ ...draft, replayKey: "", coalesceKey: "", coalesceWindowSeconds: "" }),
+    ).toStrictEqual({ type: "webhook", signature, maxDeliveryAgeMinutes: null, dedupe: {} });
   });
 
   it("sends filters only when the form changed them", () => {
