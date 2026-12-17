@@ -13,6 +13,19 @@ export const CLAUDE_COMPACTION_TITLE = "T3 Code (background compaction)";
 const queuedCommand = (entry: Entry) =>
   field(field(entry, "attachment"), "type") === "queued_command";
 
+const TASK_NOTIFICATION = "<task-notification>";
+
+const startsWithTaskNotification = (value: unknown) =>
+  typeof value === "string" && value.startsWith(TASK_NOTIFICATION);
+
+// Claude's own report on an inherited background task, written into the copy on resume.
+const isTaskNotificationEntry = (entry: Entry) =>
+  field(entry, "type") === "user" &&
+  field(field(entry, "origin"), "kind") === "task-notification" &&
+  field(entry, "promptSource") === "system" &&
+  field(entry, "queueTranscriptOnly") === true &&
+  startsWithTaskNotification(field(field(entry, "message"), "content"));
+
 const uuidOf = (entry: Entry) => {
   const uuid = field(entry, "uuid");
   return typeof uuid === "string" ? uuid : undefined;
@@ -109,8 +122,15 @@ export function isUnusedClaudeCompaction(text: string, interruptedCut?: string) 
             field(boundary, "logicalParentUuid") === uuidOf(entry))
       );
     }
+    // Only cleanup may accept Claude's queued task notification: a failed copy is still
+    // nobody else's work, but applying one would fold the copy's view of the task in.
+    const cleanup = interruptedCut !== undefined;
     if (field(entry, "type") === "queue-operation" && field(entry, "operation") === "enqueue")
-      return field(entry, "content") === "/compact";
+      return (
+        field(entry, "content") === "/compact" ||
+        (cleanup && startsWithTaskNotification(field(entry, "content")))
+      );
+    if (cleanup && isTaskNotificationEntry(entry)) return true;
     if (field(entry, "type") !== "user" || field(entry, "isCompactSummary") === true) return true;
     const content = field(field(entry, "message"), "content");
     return (
