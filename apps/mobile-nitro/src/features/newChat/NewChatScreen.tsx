@@ -63,8 +63,8 @@ import { ProjectCloneBanner } from "./ProjectCloneBanner.tsx";
 import { useDraftGitMenu } from "./useDraftGitMenu.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
-// What RN's heading splits on to underline the project in the middle of its sentence.
 const NO_SETTINGS = Atom.make<ComposerSettings>({});
+// What RN's heading splits on to underline the project in the middle of its sentence.
 const HEADING_PROJECT_SLOT = "\uE000";
 // The hero sits a third of the way down the space above the composer, like apps/mobile; measured
 // against it, the composer's own top margin adds a little to the third.
