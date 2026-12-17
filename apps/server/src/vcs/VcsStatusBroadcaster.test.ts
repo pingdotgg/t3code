@@ -181,6 +181,7 @@ function layerTestFor(state: {
   automaticFetchInterval?: Effect.Effect<Duration.Duration>;
   beforeRemoteStatus?: Effect.Effect<void, GitManagerError>;
   beforeLocalStatus?: Effect.Effect<void>;
+  beforeDetailedLocalStatus?: Effect.Effect<void>;
   branchRead?: () => Effect.Effect<string | null, GitCommandError>;
   fileSystem?: FileSystem.FileSystem;
   headPath?: string;
@@ -228,7 +229,11 @@ function layerTestFor(state: {
                   ),
                 );
               }
-              return (state.beforeLocalStatus ?? Effect.void).pipe(
+              return (
+                options?.includeNumstat === false
+                  ? (state.beforeLocalStatus ?? Effect.void)
+                  : (state.beforeDetailedLocalStatus ?? state.beforeLocalStatus ?? Effect.void)
+              ).pipe(
                 Effect.as(includeBranchChanges ? state.currentLocalStatus : withoutBranchChanges),
               );
             }),
@@ -386,6 +391,58 @@ const exhaustIndexLockRetries = Effect.fn("test.exhaustIndexLockRetries")(functi
 });
 
 describe("VcsStatusBroadcaster", () => {
+  it.effect(
+    "streams core status while detailed status is blocked, including for a second subscriber",
+    () =>
+      Effect.gen(function* () {
+        const detailedStarted = yield* Deferred.make<void>();
+        const releaseDetailed = yield* Deferred.make<void>();
+        const events = yield* Queue.unbounded<VcsStatusStreamEvent>();
+        const state: Parameters<typeof layerTestFor>[0] = {
+          currentLocalStatus: {
+            ...baseLocalStatus,
+            hasWorkingTreeChanges: true,
+            branchChanges: { baseRef: "origin/main", insertions: 8_500_000, deletions: 296_000 },
+          },
+          currentRemoteStatus: null,
+          localStatusCalls: 0,
+          remoteStatusCalls: 0,
+          localInvalidationCalls: 0,
+          remoteInvalidationCalls: 0,
+          backgroundWorkEnabled: false,
+          beforeDetailedLocalStatus: Deferred.succeed(detailedStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(releaseDetailed)),
+          ),
+        };
+        yield* Effect.gen(function* () {
+          const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+          yield* broadcaster.streamStatus({ cwd: "/repo" }).pipe(
+            Stream.runForEach((event) => Queue.offer(events, event)),
+            Effect.forkScoped,
+          );
+          const first = yield* Queue.take(events);
+          assert.equal(first._tag, "snapshot");
+          if (first._tag === "snapshot") {
+            assert.isTrue(first.local.hasWorkingTreeChanges);
+            assert.isUndefined(first.local.branchChanges);
+          }
+          yield* Deferred.await(detailedStarted);
+          assert.equal(state.remoteStatusCalls, 0);
+          const second = yield* Stream.runHead(broadcaster.streamStatus({ cwd: "/repo" }));
+          assert.equal(Option.getOrThrow(second)._tag, "snapshot");
+          yield* Deferred.succeed(releaseDetailed, undefined);
+          const enriched = yield* Queue.take(events);
+          assert.equal(enriched._tag, "localUpdated");
+          if (enriched._tag === "localUpdated") {
+            assert.deepStrictEqual(
+              enriched.local.branchChanges,
+              state.currentLocalStatus.branchChanges,
+            );
+          }
+        }).pipe(Effect.provide(layerTestFor(state)));
+      }),
+  );
+
   it.effect("does not replay an older status over the initial snapshot while connecting", () => {
     const state: Parameters<typeof layerTestFor>[0] = {
       currentLocalStatus: baseLocalStatus,

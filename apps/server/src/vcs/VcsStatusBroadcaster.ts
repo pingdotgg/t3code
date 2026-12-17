@@ -536,37 +536,48 @@ export const make = Effect.gen(function* () {
 
   const readLocalStatus = Effect.fn("VcsStatusBroadcaster.readLocalStatus")(function* (
     cwd: string,
+    options?: { readonly coreOnly?: boolean },
   ) {
-    const includeBranchChanges = wantsBranchChanges(cwd);
+    const includeBranchChanges = options?.coreOnly !== true && wantsBranchChanges(cwd);
     const read = (includeBranchChanges: boolean) =>
-      workflow.localStatus({ cwd }, { includeBranchChanges }).pipe(
-        retryOnIndexLock,
-        Effect.catchIf(
-          (error) => error._tag === "GitCommandError" && error.reason === "index_locked",
-          () =>
-            Effect.gen(function* () {
-              const cached = yield* getCachedStatus(cwd);
-              const refName = yield* workflow.currentBranch(cwd);
-              yield* startLocalRetry(cwd);
-              return {
-                ...(cached?.local?.value ?? {
-                  isRepo: true,
-                  hasPrimaryRemote: false,
-                  isDefaultRef: false,
+      workflow
+        .localStatus(
+          { cwd },
+          { includeBranchChanges, ...(options?.coreOnly ? { includeNumstat: false } : {}) },
+        )
+        .pipe(
+          retryOnIndexLock,
+          Effect.catchIf(
+            (error) => error._tag === "GitCommandError" && error.reason === "index_locked",
+            () =>
+              Effect.gen(function* () {
+                const cached = yield* getCachedStatus(cwd);
+                const refName = yield* workflow.currentBranch(cwd);
+                yield* startLocalRetry(cwd);
+                return {
+                  ...(cached?.local?.value ?? {
+                    isRepo: true,
+                    hasPrimaryRemote: false,
+                    isDefaultRef: false,
+                    refName,
+                    hasWorkingTreeChanges: false,
+                    workingTree: { files: [], insertions: 0, deletions: 0 },
+                  }),
                   refName,
-                  hasWorkingTreeChanges: false,
-                  workingTree: { files: [], insertions: 0, deletions: 0 },
-                }),
-                refName,
-                localStatusError:
-                  "Git index is locked. Retrying status automatically. If this persists, check for an unfinished Git operation or a stale index.lock.",
-              } satisfies VcsStatusLocalResult;
-            }),
-        ),
-      );
+                  localStatusError:
+                    "Git index is locked. Retrying status automatically. If this persists, check for an unfinished Git operation or a stale index.lock.",
+                } satisfies VcsStatusLocalResult;
+              }),
+          ),
+        );
     const local = yield* read(includeBranchChanges);
     // A subscriber that shows totals arrived during the read and must not receive it without them.
-    if (!local.localStatusError && !includeBranchChanges && wantsBranchChanges(cwd)) {
+    if (
+      !options?.coreOnly &&
+      !local.localStatusError &&
+      !includeBranchChanges &&
+      wantsBranchChanges(cwd)
+    ) {
       return {
         local: yield* read(true),
         includesBranchChanges: true,
@@ -1629,60 +1640,91 @@ export const make = Effect.gen(function* () {
         const subscription = yield* PubSub.subscribe(changesPubSub);
         // Watch before reading so a checkout in between still publishes.
         yield* Effect.acquireRelease(retainHeadWatcher(cwd), () => releaseHeadWatcher(cwd));
-        // Nothing reconciled index or worktree edits while no subscriber was open, so totals
-        // cached here or in GitManager may predate them.
-        const loadedLocal = yield* getOrLoadLocalStatus(cwd, { reload: firstSubscriber });
-        // Read the snapshot and the last published revision together: every earlier change is
-        // already in this cache, so replaying it could only roll the snapshot back.
-        const [snapshotRevision, cachedStatus] = yield* Ref.modify(cacheRef, (cache) => {
-          const cached = cache.get(cwd) ?? null;
-          return [
-            [statusRevision, cached] as const,
-            cached ? retainCachedStatus(cache, cwd, cached) : cache,
-          ] as const;
-        });
-        const initialLocal = cachedStatus?.local?.value ?? loadedLocal;
-        const initialRemote = cachedStatus?.remote?.value ?? null;
-        if (input.includeRemote !== false) {
-          yield* retainRemotePoller(
-            cwd,
-            input.cwd,
-            cachedStatus?.remote === null || cachedStatus?.remote === undefined,
-          );
-        }
-        const release =
-          input.includeRemote === false
-            ? Effect.void
-            : releaseRemotePoller(cwd, input.cwd).pipe(Effect.ignore, Effect.asVoid);
-
-        const omitWorkingTreeFiles = input.omitWorkingTreeFiles === true;
-        const initial = { local: initialLocal, remote: initialRemote };
-        return withBoundedBacklog(
-          Stream.fromSubscription(subscription).pipe(
-            Stream.filter((change) => change.cwd === cwd && change.revision > snapshotRevision),
+        const { local: coreLocal } = yield* readLocalStatus(cwd, { coreOnly: true });
+        const cached = yield* getCachedStatus(cwd);
+        const coreSnapshot = {
+          _tag: "snapshot",
+          local: coreLocal,
+          remote: cached?.remote?.branch === coreLocal.refName ? cached.remote.value : null,
+        } satisfies VcsStatusStreamEvent;
+        // Yield usable local state before starting any diff, provider lookup, or fetch.
+        return Stream.concat(
+          Stream.make(
+            projectStatusEventForSubscriber(coreSnapshot, input.omitWorkingTreeFiles === true),
           ),
-          {
-            first: [{ _tag: "snapshot", ...initial } satisfies VcsStatusStreamEvent],
-            sinceRevision: snapshotRevision,
-            initial,
-            apply: (latest, { event }) =>
-              event._tag === "localUpdated"
-                ? { ...latest, local: event.local }
-                : event._tag === "remoteUpdated"
-                  ? { ...latest, remote: event.remote }
-                  : latest,
-            toEvent: ({ event }) => event,
-            // Cleared first, as a checkout publishes, so no state pairs one branch's local status
-            // with another branch's remote.
-            catchUp: ({ local, remote }): ReadonlyArray<VcsStatusStreamEvent> => [
-              { _tag: "remoteUpdated", remote: null },
-              { _tag: "localUpdated", local },
-              ...(remote ? [{ _tag: "remoteUpdated" as const, remote }] : []),
-            ],
-          },
-        ).pipe(
-          Stream.map((event) => projectStatusEventForSubscriber(event, omitWorkingTreeFiles)),
-          Stream.ensuring(release),
+          Stream.unwrap(
+            Effect.gen(function* () {
+              // Nothing reconciled index or worktree edits while no subscriber was open, so totals
+              // cached here or in GitManager may predate them.
+              const loadedLocal = yield* getOrLoadLocalStatus(cwd, { reload: firstSubscriber });
+              // Read the snapshot and the last published revision together: every earlier change is
+              // already in this cache, so replaying it could only roll the snapshot back.
+              const [snapshotRevision, cachedStatus] = yield* Ref.modify(cacheRef, (cache) => {
+                const cached = cache.get(cwd) ?? null;
+                return [
+                  [statusRevision, cached] as const,
+                  cached ? retainCachedStatus(cache, cwd, cached) : cache,
+                ] as const;
+              });
+              const initialLocal = cachedStatus?.local?.value ?? loadedLocal;
+              const initialRemote = cachedStatus?.remote?.value ?? null;
+              if (input.includeRemote !== false) {
+                yield* retainRemotePoller(
+                  cwd,
+                  input.cwd,
+                  cachedStatus?.remote === null || cachedStatus?.remote === undefined,
+                );
+              }
+              const release =
+                input.includeRemote === false
+                  ? Effect.void
+                  : releaseRemotePoller(cwd, input.cwd).pipe(Effect.ignore, Effect.asVoid);
+
+              const omitWorkingTreeFiles = input.omitWorkingTreeFiles === true;
+              const initial = { local: initialLocal, remote: initialRemote };
+              const enriched: VcsStatusStreamEvent[] = [];
+              if (coreLocal.refName !== initialLocal.refName && coreSnapshot.remote !== null) {
+                enriched.push({ _tag: "remoteUpdated", remote: null });
+              }
+              if (fingerprintStatusPart(coreLocal) !== fingerprintStatusPart(initialLocal)) {
+                enriched.push({ _tag: "localUpdated", local: initialLocal });
+              }
+              if (
+                fingerprintStatusPart(coreSnapshot.remote) !== fingerprintStatusPart(initialRemote)
+              ) {
+                enriched.push({ _tag: "remoteUpdated", remote: initialRemote });
+              }
+              return withBoundedBacklog(
+                Stream.fromSubscription(subscription).pipe(
+                  Stream.filter(
+                    (change) => change.cwd === cwd && change.revision > snapshotRevision,
+                  ),
+                ),
+                {
+                  first: enriched,
+                  sinceRevision: snapshotRevision,
+                  initial,
+                  apply: (latest, { event }) =>
+                    event._tag === "localUpdated"
+                      ? { ...latest, local: event.local }
+                      : event._tag === "remoteUpdated"
+                        ? { ...latest, remote: event.remote }
+                        : latest,
+                  toEvent: ({ event }) => event,
+                  // Cleared first, as a checkout publishes, so no state pairs one branch's local status
+                  // with another branch's remote.
+                  catchUp: ({ local, remote }): ReadonlyArray<VcsStatusStreamEvent> => [
+                    { _tag: "remoteUpdated", remote: null },
+                    { _tag: "localUpdated", local },
+                    ...(remote ? [{ _tag: "remoteUpdated" as const, remote }] : []),
+                  ],
+                },
+              ).pipe(
+                Stream.map((event) => projectStatusEventForSubscriber(event, omitWorkingTreeFiles)),
+                Stream.ensuring(release),
+              );
+            }),
+          ),
         );
       }),
     );

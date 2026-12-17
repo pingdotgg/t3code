@@ -149,6 +149,7 @@ export interface GitRunStackedActionOptions {
 export interface GitLocalStatusOptions {
   /** Defaults to true. The branch-wide totals cost about half of a local status read. */
   readonly includeBranchChanges?: boolean;
+  readonly includeNumstat?: boolean;
 }
 
 export interface GitRemoteStatusOptions extends GitVcsDriver.GitRemoteStatusOptions {
@@ -1825,15 +1826,17 @@ export const make = Effect.gen(function* () {
   const readLocalStatus = Effect.fn("readLocalStatus")(function* (
     cwd: string,
     includeBranchChanges: boolean,
+    includeNumstat = true,
   ) {
     const details = yield* gitCore
-      .statusDetailsLocal(cwd, { includeDivergence: false, includeBranchChanges })
+      .statusDetailsLocal(cwd, { includeDivergence: false, includeBranchChanges, includeNumstat })
       .pipe(
         Effect.catchIf(isNotGitRepositoryError, () => Effect.succeed(nonRepositoryStatusDetails)),
       );
-    const hostingProvider = details.hasOriginRemote
-      ? yield* resolveHostingProviderForLocalStatus(cwd, details.branch)
-      : null;
+    const hostingProvider =
+      includeNumstat && details.hasOriginRemote
+        ? yield* resolveHostingProviderForLocalStatus(cwd, details.branch)
+        : null;
 
     return {
       isRepo: details.isRepo,
@@ -4506,6 +4509,9 @@ export const make = Effect.gen(function* () {
 
   const localStatus: GitManager["Service"]["localStatus"] = Effect.fn("localStatus")(
     function* (input, options) {
+      if (options?.includeNumstat === false) {
+        return yield* readLocalStatus(input.cwd, false, false);
+      }
       const cacheKey = yield* normalizeStatusCacheKey(input.cwd);
       return yield* Cache.get(
         options?.includeBranchChanges === false

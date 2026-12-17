@@ -5100,11 +5100,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ? yield* withPrivateLfs((env) => readWorkingTree("HEAD", env))
         : yield* Effect.fromResult(numstatResult);
 
-    const untrackedNumstatEntries = yield* readUntrackedNumstat(
-      cwd,
-      repositoryPaths?.worktreeRoot ?? cwd,
-      untrackedRoots,
-    );
+    const untrackedNumstatEntries = includeNumstat
+      ? yield* readUntrackedNumstat(cwd, repositoryPaths?.worktreeRoot ?? cwd, untrackedRoots)
+      : [];
     const fileStatMap = new Map<string, { insertions: number; deletions: number }>();
     for (const entry of [
       ...numstatEntries,

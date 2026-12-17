@@ -2617,6 +2617,15 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         sourceControlResolveCalls: resolveCalls,
       });
 
+      const core = yield* manager.localStatus(
+        { cwd: repoDir },
+        { includeNumstat: false, includeBranchChanges: false },
+      );
+      expect(core.isRepo).toBe(true);
+      expect(core.refName).toBe("main");
+      expect(core.sourceControlProvider).toBeUndefined();
+      expect(core.branchChanges).toBeUndefined();
+      expect(resolveCalls).toEqual([]);
       const local = yield* manager.localStatus({ cwd: repoDir });
       expect(local.sourceControlProvider?.kind).toBe("unknown");
       expect(resolveCalls).toEqual([]);
