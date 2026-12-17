@@ -1,3 +1,4 @@
+import { isActivePullRequestJob, type PullRequestJob } from "@t3tools/contracts";
 import type {
   OrchestrationV2Notification,
   PullRequestCheck,
@@ -15,6 +16,7 @@ const LISTED_ITEMS = 10;
 const SNIPPET_LENGTH = 200;
 
 export type PullRequestWatchChange =
+  | { readonly kind: "job-finished"; readonly job: PullRequestJob }
   | { readonly kind: "checks-failed"; readonly failed: ReadonlyArray<PullRequestCheck> }
   | { readonly kind: "checks-passed"; readonly count: number; readonly required: boolean }
   | {
@@ -51,6 +53,29 @@ function isReviewAcknowledgement(remark: PullRequestComment): boolean {
   );
 }
 
+export function evaluatePullRequestJobs(
+  watch: ThreadPullRequestWatch,
+  jobs: ReadonlyArray<PullRequestJob>,
+): PullRequestWatchReport {
+  if ((watch.jobs?.length ?? 0) === 0) return { changes: [], next: watch, exhausted: false };
+  const finished = jobs.filter(
+    (job) => watch.jobs?.some((watched) => watched.id === job.id) && !isActivePullRequestJob(job),
+  );
+  const remaining = watch.jobs?.filter((job) => !finished.some((done) => done.id === job.id));
+  return {
+    changes: finished.map((job) => ({ kind: "job-finished", job })),
+    next: {
+      ...watch,
+      ...(remaining === undefined ? {} : { jobs: remaining }),
+      checksPending:
+        watch.allEvents === false
+          ? (remaining?.length ?? 0) > 0
+          : watch.checksPending || (remaining?.length ?? 0) > 0,
+    },
+    exhausted: false,
+  };
+}
+
 export function evaluatePullRequestWatch(
   watch: ThreadPullRequestWatch,
   detail: Pick<
@@ -66,8 +91,12 @@ export function evaluatePullRequestWatch(
   >,
   remarks: ReadonlyArray<PullRequestComment> | null,
   now: number,
+  jobs: ReadonlyArray<PullRequestJob> = [],
 ): PullRequestWatchReport {
-  const changes: Array<PullRequestWatchChange> = [];
+  const jobReport = evaluatePullRequestJobs(watch, jobs);
+  if (watch.allEvents === false) return jobReport;
+  const remaining = jobReport.next.jobs;
+  const changes = [...jobReport.changes];
   // A read without a head says nothing about pushes, so it keeps the last known one.
   const headSha = detail.headSha ?? watch.headSha;
   const headMoved = watch.headSha !== null && headSha !== watch.headSha;
@@ -290,6 +319,9 @@ export function evaluatePullRequestWatch(
     changes,
     next: {
       startedAt: watch.startedAt,
+      ...(watch.revision === undefined ? {} : { revision: watch.revision }),
+      ...(watch.allEvents === undefined ? {} : { allEvents: watch.allEvents }),
+      ...(remaining === undefined ? {} : { jobs: remaining }),
       headSha,
       failedChecks,
       passed,
@@ -309,7 +341,7 @@ export function evaluatePullRequestWatch(
           awaitingBaseline: "checks" as const,
         }),
       checksAwaitedSince,
-      checksPending,
+      checksPending: checksPending || (remaining?.length ?? 0) > 0,
       ...(watch.until !== undefined && { until: watch.until }),
     },
     exhausted: commentsOnly && wakes >= PULL_REQUEST_WATCH_WAKE_LIMIT,
@@ -426,6 +458,10 @@ function changeLines(
   context: { readonly baseBranch: string; readonly commit: string },
 ): Array<string> {
   switch (change.kind) {
+    case "job-finished":
+      return [
+        `- Job ${change.job.name} (ID ${change.job.id}) finished: ${change.job.status}.${change.job.url ? ` ${change.job.url}` : ""}`,
+      ];
     case "checks-failed":
       return [`- Checks failed${context.commit}:`, ...listed(change.failed, failedCheckLine)];
     case "checks-finished":
@@ -467,7 +503,7 @@ function changeLines(
   }
 }
 
-const SUMMARY: Record<PullRequestWatchChange["kind"], string> = {
+const SUMMARY: Record<Exclude<PullRequestWatchChange["kind"], "job-finished">, string> = {
   "checks-failed": "checks failed",
   "checks-passed": "checks passed",
   "checks-finished": "checks finished",
@@ -559,27 +595,45 @@ export function pullRequestWatchMessage(input: {
     `Update on pull request #${input.number} (${input.url}), which T3 Code is watching for you:`,
     ...changes.flatMap((change) => changeLines(change, context)),
     "",
-    exhausted
-      ? `T3 Code stopped watching after ${PULL_REQUEST_WATCH_WAKE_LIMIT} comment-only updates in a row. Call watch_pull_request to watch it again.`
-      : WATCHING_CLOSING,
+    input.report.next.allEvents === false && (input.report.next.jobs?.length ?? 0) === 0
+      ? "The requested jobs have finished; their watches are stopped. Continue the work that was waiting on them."
+      : exhausted && input.report.next.allEvents === false
+        ? "The pull request comment watch has stopped after repeated updates. The requested jobs remain watched; T3 Code wakes you when they finish."
+        : input.report.next.allEvents === false
+          ? "Other requested jobs are still watched. Continue any work that is ready, then end your turn; T3 Code wakes you when another watched job finishes."
+          : exhausted
+            ? `T3 Code stopped watching after ${PULL_REQUEST_WATCH_WAKE_LIMIT} comment-only updates in a row. Call watch_pull_request to watch it again.`
+            : WATCHING_CLOSING,
   ].join("\n");
   const failed = changes.some(
     (change) =>
+      (change.kind === "job-finished" && ["failed", "canceled"].includes(change.job.status)) ||
       change.kind === "checks-failed" ||
       change.kind === "checks-finished" ||
       change.kind === "conflicting" ||
       change.kind === "needs-rebase" ||
       change.kind === "merge-queue-removed",
   );
-  const summary = changes.map((change) => SUMMARY[change.kind]);
-  if (exhausted) summary.push("stopped watching");
+  const summary = changes.map((change) =>
+    change.kind === "job-finished"
+      ? `job ${change.job.id}: ${change.job.status}`
+      : SUMMARY[change.kind],
+  );
+  if (exhausted)
+    summary.push(
+      (input.report.next.jobs?.length ?? 0) > 0 ? "stopped PR watch" : "stopped watching",
+    );
   return {
     text,
     notification: {
       source: { kind: "monitor" },
       outcome: failed
         ? "failed"
-        : changes.every((change) => change.kind === "checks-passed")
+        : changes.every(
+              (change) =>
+                change.kind === "checks-passed" ||
+                (change.kind === "job-finished" && change.job.status === "success"),
+            )
           ? "completed"
           : "updated",
       summary: `#${input.number}: ${summary.join(", ")}`,

@@ -437,6 +437,8 @@ export const OrchestratorMcpThreadPullRequest = Schema.Struct({
   state: Schema.NullOr(PullRequestState),
   watching: Schema.Boolean,
   watchStartedAt: Schema.NullOr(IsoDateTime),
+  allEvents: Schema.optional(Schema.Boolean),
+  jobIds: Schema.optional(Schema.Array(Schema.String)),
 });
 export type OrchestratorMcpThreadPullRequest = typeof OrchestratorMcpThreadPullRequest.Type;
 

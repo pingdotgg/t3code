@@ -1089,6 +1089,12 @@ function threadPullRequests(
         state: link.snapshot?.state ?? null,
         watching: link.watch !== undefined,
         watchStartedAt: link.watch?.startedAt ?? null,
+        ...(link.watch?.jobs === undefined
+          ? {}
+          : {
+              allEvents: link.watch.allEvents !== false,
+              jobIds: link.watch.jobs.map((job) => job.id),
+            }),
       })),
     pullRequestCount: visible.length,
     openPullRequestCount: open.length,

@@ -84,8 +84,31 @@ export const ThreadPullRequestKey = Schema.Struct({
 });
 export type ThreadPullRequestKey = typeof ThreadPullRequestKey.Type;
 
+export const PullRequestJob = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  name: TrimmedNonEmptyString,
+  status: TrimmedNonEmptyString,
+  url: Schema.NullOr(TrimmedNonEmptyString),
+});
+export type PullRequestJob = typeof PullRequestJob.Type;
+
+export const isActivePullRequestJob = (job: PullRequestJob) =>
+  [
+    "created",
+    "pending",
+    "running",
+    "waiting_for_resource",
+    "preparing",
+    "scheduled",
+    "canceling",
+  ].includes(job.status);
+
 export const ThreadPullRequestWatch = Schema.Struct({
   startedAt: IsoDateTime,
+  /** Rejects reads started before job subscriptions were added or removed. */
+  revision: Schema.optional(NonNegativeInt),
+  allEvents: Schema.optional(Schema.Boolean),
+  jobs: Schema.optional(Schema.Array(PullRequestJob)),
   headSha: Schema.NullOr(TrimmedNonEmptyString),
   failedChecks: Schema.Array(TrimmedNonEmptyString),
   passed: Schema.Boolean,

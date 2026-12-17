@@ -155,6 +155,60 @@ afterEach(() => {
 });
 
 layer("GitLabPullRequestCli.layer", (it) => {
+  it.effect("reads the exact job without normalizing optional failures or following retries", () =>
+    Effect.gen(function* () {
+      const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
+      for (const status of ["waiting_for_resource", "running", "success", "failed", "canceled"]) {
+        mockedExecute.mockImplementation(() =>
+          Effect.succeed(
+            output(
+              JSON.stringify({
+                id: 42,
+                name: "debug:ssh",
+                status,
+                allow_failure: true,
+                web_url: "https://gitlab.example.com/acme/app/-/jobs/42",
+              }),
+            ),
+          ),
+        );
+        expect(
+          yield* cli.getJob({
+            cwd: "/repo",
+            host: "gitlab.example.com",
+            repository: "acme/app",
+            jobId: "42",
+          }),
+        ).toEqual({
+          id: "42",
+          name: "debug:ssh",
+          status,
+          url: "https://gitlab.example.com/acme/app/-/jobs/42",
+        });
+        expect(mockedExecute.mock.lastCall?.[0]).toMatchObject({
+          host: "gitlab.example.com",
+          args: ["api", "projects/acme%2Fapp/jobs/42"],
+        });
+      }
+      for (const [id, status, truncated] of [
+        [43, "running", false],
+        [42, "unknown", false],
+        [42, "running", true],
+      ] as const) {
+        mockedExecute.mockImplementation(() =>
+          Effect.succeed(
+            output(JSON.stringify({ id, name: "debug:ssh", status, web_url: null }), truncated),
+          ),
+        );
+        expect(
+          yield* cli
+            .getJob({ cwd: "/repo", repository: "acme/app", jobId: "42" })
+            .pipe(Effect.flip),
+        ).toMatchObject({ _tag: "GitLabMergeRequestReadError", operation: "getJob" });
+      }
+    }),
+  );
+
   it.effect("batches approval reads at GitLab's page limit and skips an empty list", () =>
     Effect.gen(function* () {
       mockedExecute.mockImplementation(({ stdin }) => {

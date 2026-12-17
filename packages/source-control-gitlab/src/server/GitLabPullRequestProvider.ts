@@ -348,6 +348,8 @@ export const make = Effect.gen(function* () {
     listChangeRequestStats: (input) =>
       cli.listMergeRequestStats(input).pipe(Effect.mapError(fail("listChangeRequestStats"))),
 
+    getJob: (input) => cli.getJob(input).pipe(Effect.mapError(fail("getJob"))),
+
     getChangeRequestChecks: (input) =>
       mergeRequestDetail(input).pipe(
         Effect.map(({ state, checks }) => ({ state, checks })),

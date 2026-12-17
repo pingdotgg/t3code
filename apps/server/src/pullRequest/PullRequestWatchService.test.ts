@@ -130,6 +130,8 @@ interface HarnessOptions {
   readonly readState?: PullRequestSummary["state"];
   readonly readChecksState?: PullRequestSummary["checksState"];
   readonly snoozedUntil?: string;
+  readonly jobStatus?: string;
+  readonly jobReadFailure?: PullRequestService.PullRequestError;
 }
 
 const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
@@ -211,12 +213,56 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
   return {
     commands,
     getThread: () => engine.getThreadShell(THREAD_ID),
-    setWatching: (watching: boolean, target: PullRequestTarget) =>
-      service.setWatching({ threadId: THREAD_ID, target, watching }),
+    setWatching: (watching: boolean, target: PullRequestTarget, jobId?: string) =>
+      service.setWatching({
+        threadId: THREAD_ID,
+        target,
+        watching,
+        ...(jobId === undefined ? {} : { jobId }),
+      }),
   };
 });
 
 describe("PullRequestWatchService", () => {
+  it.effect("validates exact job activity before registering and propagates read failures", () =>
+    Effect.gen(function* () {
+      const target = { url: "https://gitlab.example.com/team/project/-/merge_requests/9" };
+      for (const status of [
+        "created",
+        "pending",
+        "running",
+        "waiting_for_resource",
+        "preparing",
+        "scheduled",
+        "canceling",
+      ]) {
+        const harness = yield* makeHarness({ jobStatus: status });
+        yield* harness.setWatching(true, target, "42");
+        expect(yield* Ref.get(harness.commands)).toMatchObject([
+          { type: "thread.pull-request.watch", jobId: "42", job: { id: "42", status } },
+        ]);
+      }
+      for (const status of ["success", "failed", "canceled", "skipped", "manual", "unknown"]) {
+        const harness = yield* makeHarness({ jobStatus: status });
+        expect(yield* harness.setWatching(true, target, "42").pipe(Effect.flip)).toMatchObject({
+          _tag: "PullRequestJobNotActiveError",
+          jobId: "42",
+          status,
+        });
+        expect(yield* Ref.get(harness.commands)).toEqual([]);
+      }
+      const failure = new PullRequestOperationError({
+        operation: "job",
+        detail: "Job unavailable.",
+      });
+      const harness = yield* makeHarness({ jobReadFailure: failure });
+      expect(yield* harness.setWatching(true, target, "42").pipe(Effect.flip)).toEqual(failure);
+      expect(yield* Ref.get(harness.commands)).toEqual([]);
+      yield* harness.setWatching(false, target, "42");
+      expect(yield* Ref.get(harness.commands)).toMatchObject([{ watching: false, jobId: "42" }]);
+    }),
+  );
+
   it.effect("links an unlinked watch even while the host has a transient read failure", () =>
     Effect.scoped(
       Effect.gen(function* () {
