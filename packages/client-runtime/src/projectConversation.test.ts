@@ -47,3 +47,31 @@ it("keeps delivering to healthy participants when a peer stops accepting data", 
   });
   expect(stalled).toHaveBeenCalledTimes(3);
 });
+
+it("stops a removed publisher's live reply and keeps a different participant's stream live", () => {
+  const append = vi.fn();
+  const hub = createProjectConversation(append);
+  const send = vi.fn();
+  for (const id of [1, 2]) hub.join(id, { viewer: false, send, drop: vi.fn() });
+  const update = {
+    kind: "submit",
+    prompt: "Draft",
+    author: "Editor",
+    turn: { id: "local", state: "live", reply: "First" },
+  } as const;
+  hub.receive(1, update);
+  hub.receive(2, update);
+  hub.remove(1);
+  hub.receive(1, update);
+  expect(append).toHaveBeenLastCalledWith(
+    expect.objectContaining({ member: 1, turn: { ...update.turn, state: "stopped" } }),
+  );
+  hub.receive(2, { ...update, turn: { ...update.turn, state: "done", reply: "Second" } });
+  expect(append).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      member: 2,
+      sequence: 4,
+      turn: { id: "local", state: "done", reply: "Second" },
+    }),
+  );
+});

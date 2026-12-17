@@ -6,6 +6,8 @@ import { directRoom, type DirectState } from "./directRoom";
 import type { SyncState } from "./projectSync";
 
 type Peer = ReturnType<typeof directRoom>;
+type Turn = NonNullable<Extract<RoomPacket, { kind: "post" }>["turn"]>;
+let roomId = 0;
 type Seat = {
   id: number;
   peer: Peer;
@@ -24,7 +26,7 @@ type Snapshot = {
   self: number;
   count: number;
   seats: Seat[];
-  posts: { entry: Entry; name: string; member: number }[];
+  posts: { entry: Entry; name: string; member: number; turn?: Turn }[];
   author: string;
 };
 const empty: Snapshot = {
@@ -74,9 +76,16 @@ function createSession(stun: boolean, invite?: string, viewer = false) {
   function append(post: Extract<RoomPacket, { kind: "post" }>) {
     if (post.sequence <= last) return;
     last = post.sequence;
-    const entry = { author: post.author, prompt: post.prompt, reply: "" };
+    const { turn, member } = post;
+    const entry = { author: post.author, prompt: post.prompt, reply: turn?.reply ?? "" };
+    const name = turn ? `${member}:${turn.id}` : String(last);
+    const prior = turn ? snapshot.posts.find((item) => item.name === name) : undefined;
+    if (prior && prior.turn?.state !== "live") return;
+    const item = { entry, name, member, ...(turn && { turn }) };
     patch({
-      posts: [{ entry, name: String(last), member: post.member }, ...snapshot.posts.slice(0, 79)],
+      posts: prior
+        ? snapshot.posts.map((row) => (row === prior ? item : row))
+        : [item, ...snapshot.posts.slice(0, 79)],
     });
   }
   const hub = createProjectConversation(append);
@@ -157,6 +166,7 @@ function createSession(stun: boolean, invite?: string, viewer = false) {
   }
   connect(host && viewer);
   return {
+    id: ++roomId,
     snapshot: () => snapshot,
     close,
     remove,
@@ -169,15 +179,17 @@ function createSession(stun: boolean, invite?: string, viewer = false) {
     },
     setShared: (id: number, shared: string | undefined) => change(id, { shared }),
     setAuthor: (author: string) => patch({ author }),
-    send(entry: Entry) {
-      if (!snapshot.started) throw new Error("Disconnected");
+    send(entry: Entry, turn?: Turn) {
+      if (!snapshot.started || (snapshot.count < 2 && turn?.state !== "stopped"))
+        throw new Error("Disconnected");
+      const message = { author: entry.author, prompt: entry.prompt, ...(turn && { turn }) };
       if (host) {
-        hub.publish(entry);
+        hub.publish(message);
         return;
       }
       const owner = seat(0);
       if (!owner || owner.viewer || !snapshot.self) throw new Error("Cannot post");
-      owner.peer.send({ kind: "submit", author: entry.author, prompt: entry.prompt });
+      owner.peer.send({ kind: "submit", ...message });
     },
   };
 }
@@ -221,6 +233,7 @@ export function useProjectRoom(key: string) {
   }
   return {
     ...data,
+    connection: session,
     otherCount,
     leaveOthers,
     start,

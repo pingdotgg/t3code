@@ -5,6 +5,7 @@ import { render } from "../../../test/render";
 import { directRoom } from "./directRoom";
 import { readProjectFile } from "./projectLink";
 import { MultiplayerRoom } from "./MultiplayerRoom";
+import { SharedConversation } from "./SharedConversation";
 
 it("publishes only reviewed text and never forwards a room message automatically", async () => {
   const root = await navigator.storage.getDirectory();
@@ -514,4 +515,89 @@ it("relays group posts to viewers and removes one participant without disrupting
   await close();
   await open(0);
   await button("Leave room").click();
+});
+
+it("streams only reviewed turns to the other composer and stops without dispatching", async () => {
+  const quote = vi.fn(() => true);
+  const projection = (prompt: string, text: string, status: string) => ({
+    runs: [{ id: "same-run", userMessageId: "user", status }],
+    messages: [
+      { id: "user", runId: "same-run", role: "user", text: prompt },
+      { id: "private", runId: "other", role: "assistant", text: "Hidden reply" },
+      { id: "answer", runId: "same-run", role: "assistant", text },
+    ],
+  });
+  const view = (first: string, second: string, status = "running") => (
+    <>
+      {["live-owner", "live-guest"].map((key) => (
+        <MultiplayerRoom key={key} projectKey={key} latestReply={() => ""} onQuote={quote} />
+      ))}
+      <SharedConversation
+        projectKey="live-owner"
+        projection={projection("First prompt", first, status)}
+        quote={quote}
+      />
+      <SharedConversation
+        projectKey="live-guest"
+        projection={projection("Second prompt", second, "running")}
+        quote={quote}
+      />
+    </>
+  );
+  await using screen = await render(view("Opening", "Responding"));
+  const open = (i: number) => screen.getByRole("button", { name: "Multiplayer" }).nth(i).click();
+  const field = (name: string) => page.getByRole("textbox", { name });
+  const click = (name: string) => page.getByRole("button", { name, exact: true }).click();
+  async function code() {
+    const box = field("Connection code");
+    await expect.element(box).toBeVisible();
+    return (box.element() as HTMLTextAreaElement).value;
+  }
+  await open(0);
+  await click("Create invite");
+  const invite = await code();
+  await userEvent.keyboard("{Escape}");
+  await open(1);
+  await field("Paste invite").fill(invite);
+  await click("Join room");
+  const reply = await code();
+  await userEvent.keyboard("{Escape}");
+  await open(0);
+  await field("Paste reply").fill(reply);
+  await click("Connect");
+  await expect.element(page.getByText("Participants (2)")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  const panels = page.getByRole("region", { name: "Shared conversation" });
+  const owner = panels.nth(0);
+  const guest = panels.nth(1);
+  for (const panel of [owner, guest]) {
+    await panel.getByRole("button", { name: "Review latest turn" }).click();
+    if (panel === owner)
+      await expect.element(guest.getByText("First prompt")).not.toBeInTheDocument();
+    await panel.getByRole("button", { name: "Share this turn" }).click();
+  }
+  await expect.element(owner.getByText("Responding", { exact: true })).toBeVisible();
+  await expect.element(guest.getByText("Opening", { exact: true })).toBeVisible();
+  await screen.rerender(view("Finished", "Working", "completed"));
+  await expect.element(guest.getByText("Finished", { exact: true })).toBeVisible();
+  await expect.element(owner.getByText("Working", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("Hidden reply")).not.toBeInTheDocument();
+  await expect.element(guest.getByText("Opening", { exact: true })).not.toBeInTheDocument();
+  await guest.getByRole("button", { name: "Stop sharing turn" }).click();
+  await expect.element(owner.getByText("Sharing stopped")).toBeVisible();
+  await screen.rerender(view("Finished", "Private continuation", "completed"));
+  expect(quote).not.toHaveBeenCalled();
+  await guest
+    .getByRole("article")
+    .filter({ hasText: "First prompt" })
+    .getByRole("button", { name: "Quote in draft" })
+    .click();
+  expect(quote).toHaveBeenCalledExactlyOnceWith("\n> First prompt\n> Finished\n");
+  await guest.getByRole("button", { name: "Quote recent conversation in draft" }).click();
+  expect(quote).toHaveBeenLastCalledWith(
+    "\n> #0 Host\n> First prompt\n> Finished\n\n\n> #1 Editor\n> Second prompt\n> Working\n",
+  );
+  await expect.element(owner.getByText("Private continuation")).not.toBeInTheDocument();
+  await open(0);
+  await click("Leave room");
 });

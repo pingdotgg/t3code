@@ -8,7 +8,7 @@ import * as Schema from "effect/Schema";
 const json = Schema.fromJsonString(RoomPacket);
 const decode = Schema.decodeUnknownOption(json);
 const encode = Schema.encodeSync(json);
-const prefix = "tinfinity3";
+const prefix = "tinfinity4";
 export type DirectState =
   | "preparing"
   | "invite"
@@ -107,7 +107,7 @@ export function directRoom(options: {
     options.status("connected");
   };
   channel.onmessage = ({ data }) => {
-    if (closed || typeof data !== "string" || data.length > 65536) return;
+    if (closed || typeof data !== "string" || data.length > 102400) return;
     const item = decode(data);
     if (item._tag === "Some") options.receive(item.value);
   };

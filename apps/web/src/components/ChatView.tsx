@@ -375,6 +375,7 @@ import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";
 import { MultiplayerRoom } from "./chat/MultiplayerRoom";
+import { SharedConversation } from "./chat/SharedConversation";
 import { ChatHeader } from "./chat/ChatHeader";
 import { useSideChat } from "./chat/useSideChat";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
@@ -4459,6 +4460,24 @@ export default function ChatView(props: ChatViewProps) {
                     }
                   >
                     <ChildThreadApprovals threadRef={activeThreadRef} />
+                    <SharedConversation
+                      key={routeThreadKey}
+                      projectKey={JSON.stringify([
+                        activeThread.environmentId,
+                        activeThread.projectId,
+                      ])}
+                      projection={
+                        localId === environmentId && canOperateThread ? serverProjection : null
+                      }
+                      quote={
+                        localId === environmentId && canOperateThread
+                          ? (text) =>
+                              composerRef.current?.insertTextAtEnd(text, {
+                                ensureLeadingBoundary: true,
+                              }) ?? false
+                          : undefined
+                      }
+                    />
                     <div className="relative">
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                         <ComposerSurface.Host

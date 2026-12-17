@@ -31,6 +31,14 @@ The host relays new posts to everyone connected. Late arrivals receive no earlie
 
 Use a trusted private channel for the exchange. Codes include network information. Pending invitations expire after five minutes. Direct rooms belong to the project and environment in this window. Switch threads freely. While you work in another project, the room stays connected in the background. Return to any thread in the original project to manage it, or use **Leave rooms in other projects**. Both computers need the updated fork. Brief network interruptions show **Reconnecting…**. If WebRTC recovers within 45 seconds, the room resumes automatically. A failed connection, longer outage, reload or closed window requires a fresh invite. Direct chat keeps up to 80 posts in memory and never writes to a room folder. Some networks block peer connections. Try a shared private network or the folder option below.
 
+### Work with your own agents in one conversation
+
+Update every participant to the same version before exchanging codes. In a connected project, expand **Shared conversation** above the composer. Use your normal local thread to send a prompt to your own agent. Select **Review latest turn**, inspect the text, then **Share this turn**. You can do this while the agent is answering. Multiple people can share different replies at once.
+
+Sharing covers one prompt and its assistant text. It excludes attachment files, tool events and other turns. Check for sensitive details in the text itself. New reply text is shared automatically until the turn ends, you stop sharing or you switch threads. **Stop sharing turn** leaves your local agent running. Prompts over 8,192 characters cannot be shared. Long replies are truncated. Anyone joining during a live reply may see the full text of that turn on the next update.
+
+Use **Quote in draft** for one post or **Quote recent conversation in draft** for up to eight recent posts. Check the draft before sending. Only you can send it to your agent. This is a shared feed across local threads. Provider sessions and their private context stay separate. Closing the host window ends the room and there is no server history.
+
 ### Share a project in direct chat
 
 The host selects an editor by number. Each editor connects only to the host. File sharing, sync and render requests use that individual connection. Switching the selected editor leaves other shares running. For a first test, have the person with the footage host the room and share a folder containing one expendable clip. Keep two-way sync off for the originals.

@@ -71,6 +71,13 @@ const participant = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const message = {
   author: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64)),
   prompt: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(8192)),
+  turn: Schema.optionalKey(
+    Schema.Struct({
+      id,
+      reply: Schema.String.check(Schema.isMaxLength(8192)),
+      state: Schema.Literals(["live", "done", "stopped"]),
+    }),
+  ),
 };
 export const RoomPacket = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("submit"), ...message }),
