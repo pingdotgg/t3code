@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
+import { getFiletypeFromFileName } from "@pierre/diffs/utils/getFiletypeFromFileName";
+import "./highlightingExtensions.ts";
 import { FILE_TEXT_PREVIEW_MAX_BYTES } from "@t3tools/shared/filePreview";
 import { readFilePreviewResponse } from "./filePreview.ts";
 
@@ -26,5 +28,11 @@ describe("readFilePreviewResponse", () => {
     expect(result.text.length).toBe(FILE_TEXT_PREVIEW_MAX_BYTES);
     expect(result.truncated).toBe(true);
     expect(cancelled).toBe(true);
+  });
+});
+
+describe("highlighting extensions", () => {
+  it.each([["events.ndjson", "jsonl"]])("maps %s to %s", (name, language) => {
+    expect(getFiletypeFromFileName(name)).toBe(language);
   });
 });

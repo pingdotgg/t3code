@@ -26,6 +26,7 @@ setCustomExtension("gradle", "groovy");
 setCustomExtension("edn", "clojure");
 setCustomExtension("mustache", "handlebars");
 setCustomExtension("csx", "csharp");
+setCustomExtension("ndjson", "jsonl");
 
 // XML formats Pierre maps to no language, so their diffs and previews showed as plain text.
 for (const extension of [
