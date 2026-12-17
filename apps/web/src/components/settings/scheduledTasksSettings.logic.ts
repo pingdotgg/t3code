@@ -20,8 +20,11 @@ import {
 import {
   parseMaxDeliveryAge,
   parseWebhookFilterDrafts,
+  webhookDedupeDraft,
+  webhookDedupeDraftChanged,
   webhookFilterDrafts,
   webhookFilterDraftsChanged,
+  type WebhookDedupeDraft,
   type WebhookFilterDraft,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
 import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-time-zone";
@@ -128,7 +131,7 @@ export function validateScheduledTasksSearch(raw: Record<string, unknown>): {
 export type ScheduleMode = "fixed" | "once" | "interval" | "webhook";
 export type WorkspaceMode = "root" | "worktree" | "existing_worktree";
 
-export interface DraftState {
+export interface DraftState extends WebhookDedupeDraft {
   readonly editingId: string | null;
   readonly title: string;
   readonly prompt: string;
@@ -162,9 +165,6 @@ export interface DraftState {
   /** Write-only: empty keeps the secret already stored on the server. */
   readonly signatureSecret: string;
   readonly maxDeliveryAgeMinutes: string;
-  readonly replayKey: string;
-  readonly coalesceKey: string;
-  readonly coalesceWindowSeconds: string;
   readonly filters: ReadonlyArray<WebhookFilterDraft>;
   /** The filter rows the form opened with. */
   readonly savedFilters: ReadonlyArray<WebhookFilterDraft>;
@@ -298,7 +298,7 @@ export function scheduleFromDraft(
           }
         : null,
       maxDeliveryAgeMinutes,
-      ...(replayKey || coalesceKey || coalesceWindowSeconds !== undefined
+      ...(webhookDedupeDraftChanged(draft)
         ? {
             dedupe: {
               ...(replayKey ? { replayKey } : {}),
@@ -306,7 +306,7 @@ export function scheduleFromDraft(
               ...(coalesceWindowSeconds === undefined ? {} : { coalesceWindowSeconds }),
             },
           }
-        : { dedupe: {} }),
+        : {}),
       // Only edited filters are sent; the server keeps the stored ones otherwise.
       ...(webhookFilterDraftsChanged(draft.savedFilters, draft.filters)
         ? { filters: parsedFilters.filters }
@@ -373,12 +373,7 @@ export function taskToDraft(task: ScheduledTask): DraftState {
         }
       : { signatureEnabled: false, ...WEBHOOK_SIGNATURE_DEFAULTS }),
     signatureSecret: "",
-    replayKey: schedule.type === "webhook" ? (schedule.dedupe?.replayKey ?? "") : "",
-    coalesceKey: schedule.type === "webhook" ? (schedule.dedupe?.coalesceKey ?? "") : "",
-    coalesceWindowSeconds:
-      schedule.type === "webhook" && schedule.dedupe?.coalesceWindowSeconds !== undefined
-        ? String(schedule.dedupe.coalesceWindowSeconds)
-        : "",
+    ...webhookDedupeDraft(schedule.type === "webhook" ? schedule.dedupe : undefined),
     maxDeliveryAgeMinutes:
       schedule.type === "webhook" && schedule.maxDeliveryAgeMinutes != null
         ? String(schedule.maxDeliveryAgeMinutes)

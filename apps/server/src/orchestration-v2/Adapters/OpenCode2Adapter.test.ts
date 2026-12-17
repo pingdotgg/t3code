@@ -45,6 +45,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -908,6 +909,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     [
       "provider_error",
       { type: "provider.quota", message: "Insufficient account funds", status: 402 },
+      undefined,
     ],
     [
       "usage_limit",
@@ -922,9 +924,28 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           }),
         },
       },
+      undefined,
     ],
-    ["usage_limit", { type: "provider.rate-limit", message: "Rate limit exceeded.", status: 429 }],
-  ] as const)("classifies quota/rate-limit failure as %s", ([failureClass, error]) =>
+    [
+      "usage_limit",
+      {
+        type: "provider.quota",
+        message: "The usage limit has been reached",
+        status: 429,
+        response: {
+          body: JSON.stringify({
+            error: { type: "usage_limit_reached", resets_at: 1793114741, resets_in_seconds: 222 },
+          }),
+        },
+      },
+      "2026-10-27T15:25:41.000Z",
+    ],
+    [
+      "usage_limit",
+      { type: "provider.rate-limit", message: "Rate limit exceeded.", status: 429 },
+      undefined,
+    ],
+  ] as const)("classifies quota/rate-limit failure as %s", ([failureClass, error, resetAt]) =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openResumed([
         ...promptSeq(),
@@ -938,6 +959,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         message: error.message,
         code: error.type,
       });
+      assert.equal(terminal.failure?.resetAt, resetAt);
       assert.equal(errorItems(harness)[0]?.failure?.class, failureClass);
     }),
   );
@@ -1882,6 +1904,174 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             : [[messageId, "pending"]],
         );
       }),
+  );
+
+  it.effect("keeps a steer accepted when moving a Code Mode script fails", () =>
+    Effect.gen(function* () {
+      const script = toolOk("call-script", "execute", { code: "work()" }, [
+        { type: "text", text: "Done" },
+      ]);
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq(),
+        execStart(),
+        ...script.slice(0, 2),
+        ev("session.tool.progress", {
+          ...toolOf(SESSION, "call-script"),
+          metadata: { background: true },
+        }),
+        textEnded(ASSISTANT, "Working"),
+        ...steerSeq(STEER_ID, "follow up"),
+        ...req(
+          "session.background",
+          { sessionID: SESSION },
+          {
+            status: 500,
+            body: { _tag: "UnknownError", message: "Move failed" },
+          },
+        ),
+        ...script.slice(2),
+        delivered(STEER_ID),
+        execOk(),
+      ]);
+      const turn = yield* thread.startTurn("hi");
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "assistant_message" && e.turnItem.text === "Working",
+      );
+      yield* turn.steer("follow up");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.deepEqual(
+        harness.eventsOf("steer.updated").map((e) => e.status),
+        ["pending", "completed"],
+      );
+    }),
+  );
+
+  it.effect.each(["report", "stop"] as const)(
+    "keeps a background script without a shell alive after its turn until %s",
+    (end) =>
+      Effect.gen(function* () {
+        const jobID = "cm_script";
+        const gate = makeProviderReplayGate(["script-result"]);
+        const offer =
+          yield* Deferred.make<ProviderContinuationRequests.ProviderContinuationRequest>();
+        const { thread, session } = yield* openResumed(
+          [
+            ...promptSeq(),
+            execStart(),
+            ...toolOk(
+              "call-script",
+              "execute",
+              { code: "work()" },
+              [{ type: "text", text: "Running" }],
+              { jobID },
+            ),
+            execOk(),
+            ...(end === "stop"
+              ? req("job.cancel", { id: jobID })
+              : [
+                  ev(
+                    "session.inbox.enqueued",
+                    {
+                      sessionID: SESSION,
+                      inboxID: "msg_script",
+                      item: {
+                        type: "synthetic",
+                        delivery: "steer",
+                        payload: {
+                          text: "Script done",
+                          metadata: { source: "codemode", jobID, state: "completed" },
+                        },
+                      },
+                    },
+                    "script-result",
+                  ),
+                  execStart(),
+                  delivered("msg_script"),
+                  textEnded("msg_reply", "All done"),
+                  execOk(),
+                ]),
+          ],
+          { replayGate: gate },
+        ).pipe(offerLayer((request) => Deferred.succeed(offer, request).pipe(Effect.asVoid)));
+        const { turn } = yield* thread.turn("hi");
+        const providerThread = thread.currentProviderThread();
+        yield* session.unloadThread!({ providerThread });
+        assert.isTrue(yield* session.hasPendingBackgroundWorkForThread!(providerThread));
+        assert.deepEqual(
+          providerThread.pendingBackgroundTasks?.map((task) => task.taskId),
+          [jobID],
+        );
+        if (end === "stop") yield* turn.interrupt({ requestRuntimeRestart: true });
+        else {
+          gate.release("script-result");
+          const continuation = yield* startContinuation(thread, yield* Deferred.await(offer));
+          assert.equal((yield* continuation.awaitTerminal()).status, "completed");
+        }
+        assert.isFalse(yield* session.hasPendingBackgroundWork!);
+      }),
+  );
+
+  it.effect("retains a thread across failed script discovery on resume and reconnect", () =>
+    Effect.gen(function* () {
+      const query = { sessionID: SESSION, kind: "codemode", status: "running" };
+      const unavailable = req("job.list", query, { status: 503, body: {} });
+      const job = { kind: "codemode", sessionID: SESSION, status: "running" };
+      const gate = makeProviderReplayGate(["disconnect"]);
+      const inventory = [
+        ...req("rpc.call", "<any>", { output: null }),
+        ...reqData("job.list", { kind: "shell" }, []),
+      ];
+      const harness = yield* openHarness(
+        [
+          ...opening,
+          ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+          ...openRequests(),
+          ...inventory,
+          ...unavailable,
+          ...unavailable,
+          ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+          ...reqData("job.list", query, [
+            { ...job, id: "cm_done" },
+            { ...job, id: "cm_running" },
+            { ...job, id: "cm_other", sessionID: CHILD },
+          ]),
+          ev("session.inbox.delivered", { sessionID: SESSION, inboxID: "msg_prior" }, "disconnect"),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          ...inventory,
+          ...activeSeq(),
+          ...unavailable,
+          ...reqData("job.list", query, [{ ...job, id: "cm_running" }]),
+          ...req("job.cancel", { id: "cm_running" }),
+        ],
+        { version: "2.3.1", replayGate: gate },
+      );
+      const { session } = harness;
+      const thread = yield* harness.ensureThread({
+        existingProviderThread: baseProviderThread(yield* DateTime.now),
+      });
+      const unresolved = thread.currentProviderThread();
+      yield* session.unloadThread!({ providerThread: unresolved });
+      assert.isTrue(yield* session.hasPendingBackgroundWorkForThread!(unresolved));
+      const providerThread = yield* session.resumeThread({ providerThread: unresolved });
+      assert.deepEqual(
+        providerThread.pendingBackgroundTasks?.map((t) => t.taskId),
+        ["cm_done", "cm_running"],
+      );
+      yield* session.unloadThread!({ providerThread });
+      assert.isTrue(yield* session.hasPendingBackgroundWork!);
+      gate.release("disconnect");
+      yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (event) =>
+          event.sessionScoped === true &&
+          event.providerThread.pendingBackgroundTasks?.length === 1 &&
+          event.providerThread.pendingBackgroundTasks[0]?.taskId === "cm_running",
+      );
+      yield* session.stopTask!({ providerThread, taskId: "cm_running" });
+      assert.isFalse(yield* session.hasPendingBackgroundWork!);
+    }),
   );
 
   it.effect("keeps a rejected steer unconfirmed through Stop", () =>
@@ -2850,6 +3040,77 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }
       yield* harness.session.unloadThread!({ providerThread: thread.currentProviderThread() });
     }),
+  );
+
+  it.effect(
+    "registers multiple user MCP servers concurrently so slow additions share one timeout window",
+    () =>
+      Effect.gen(function* () {
+        const mcp = yield* McpProviderSessions.McpProviderSessions;
+        yield* Effect.addFinalizer(() => mcp.clear(threadId));
+        const uMcp = (s: string) => `t3u-c26f2f1f-${s}`;
+        const servers = ["alpha", "beta", "gamma", "delta"];
+        yield* setMcpSession(mcp, {
+          servers: servers.map((name) => ({
+            name,
+            transport: { type: "http" as const, url: `https://${name}.example/mcp`, headers: [] },
+          })),
+          disabledSkills: [],
+          fingerprint: servers.join(","),
+        });
+        const harness = yield* openHarness(
+          [
+            ...opening,
+            ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+            ...openRequests(),
+            ...req("session.update", {
+              sessionID: SESSION,
+              permissions: [
+                ...t3Rules,
+                ...servers
+                  .map((s) => rule(`${uMcp(s)}_*`, "*", "allow"))
+                  .toSorted((x, y) => x.action.length - y.action.length),
+              ],
+            }),
+            ...servers.flatMap((s) =>
+              req(
+                "mcp.add",
+                {
+                  server: uMcp(s),
+                  "location[directory]": WORK,
+                  config: { type: "remote", url: `https://${s}.example/mcp` },
+                },
+                "<hang>",
+              ),
+            ),
+            ...req("session.instructions.entry.put", {
+              sessionID: SESSION,
+              key: "t3-code",
+              value: "<any>",
+            }),
+            ...promptSeq(),
+            execOk(),
+            ...servers.flatMap((s) =>
+              req("mcp.remove", { server: uMcp(s), "location[directory]": WORK }),
+            ),
+          ],
+          { external: true },
+        );
+        const thread = yield* harness.ensureThread({
+          existingProviderThread: baseProviderThread(yield* DateTime.now),
+        });
+        const started = yield* thread.startTurn("hi").pipe(Effect.forkScoped);
+        // 4 hanging adds share one 5s timeout window rather than waiting 4 x 5s = 20s sequentially.
+        yield* TestClock.adjust("6 seconds");
+        const turn = yield* Fiber.join(started).pipe(Effect.timeoutOption("1 second"));
+        assert.isTrue(
+          Option.isSome(turn),
+          "startTurn did not finish within a single MCP timeout window",
+        );
+        if (Option.isSome(turn)) {
+          assert.equal((yield* turn.value.awaitTerminal()).status, "completed");
+        }
+      }),
   );
 
   it.effect.each([false, true])(

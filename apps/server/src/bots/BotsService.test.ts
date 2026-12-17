@@ -44,7 +44,7 @@ import * as RpcTest from "effect/rpc/RpcTest";
 import { dayOf, projectTag } from "../../../../fork/workflows/lib/bot.mjs";
 import * as RpcAuthorization from "../auth/RpcAuthorization.ts";
 import { ClaudeManagedMcpConfig } from "../fork/claudeMcpWall.ts";
-import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
@@ -2354,7 +2354,10 @@ it.effect(
         const edited = yield* bots.memoryUpdate({ key: keys[0]!, text: "Standup moved to 10." });
         assert.strictEqual(edited.item.text, "Standup moved to 10.");
         const secret = yield* Effect.flip(
-          bots.memoryUpdate({ key: keys[0]!, text: "ghp_abcdefghijklmnopqrstuvwxyz0123456789" }),
+          bots.memoryUpdate({
+            key: keys[0]!,
+            text: ["ghp_", "abcdefghijklmnopqrstuvwxyz0123456789"].join(""),
+          }),
         );
         assert.strictEqual(secret._tag, "BotsRequestError");
         assert.include(secret.message, "secret");

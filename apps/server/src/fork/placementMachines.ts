@@ -219,7 +219,9 @@ export const make = Effect.gen(function* () {
     const self = yield* here(input.project, input.instanceId);
     if (links.disabled !== undefined) return [self];
     const listed = yield* links.list.pipe(Effect.orElseSucceed(() => []));
-    const key = (yield* identities.resolve(input.project))?.canonicalKey ?? null;
+    const key =
+      (yield* identities.resolve(input.project).pipe(Effect.orElseSucceed(() => null)))
+        ?.canonicalKey ?? null;
     const driver = yield* agentHere(input.instanceId);
     const others = yield* Effect.forEach(
       listed,
