@@ -1,4 +1,4 @@
-import { PgClient } from "@effect/sql-pg"
+import { PgClient, type PgConnection, PgTypes } from "@effect/sql-pg"
 import { assert, expect, it } from "@effect/vitest"
 import {
   Cause,
@@ -14,7 +14,8 @@ import {
   Schedule,
   Schema,
   Stream,
-  String
+  String,
+  Tracer
 } from "effect"
 import * as Reactivity from "effect/reactivity/Reactivity"
 import { Model } from "effect/schema"
@@ -113,12 +114,15 @@ it.layer(PgContainer.layerClient, { timeout: "30 seconds" })("PgClient", (it) =>
       expect(result[1]).toEqual(["Tim"])
     }))
 
-  it.effect("binds an empty array using the type inferred by PostgreSQL", () =>
+  it.effect("binds string and empty arrays using the type inferred by PostgreSQL", () =>
     Effect.gen(function*() {
       const sql = yield* SqlClient.SqlClient
-      const ids: ReadonlyArray<string> = []
-      const rows = yield* sql`SELECT 1 WHERE 'a' = ANY(${ids})`
-      assert.deepStrictEqual(rows, [])
+      const id = "6f1c1b7e-8a37-4b8e-9d4c-1b2a3c4d5e6f"
+      assert.deepStrictEqual(yield* sql`SELECT ${id}::uuid = ANY(${[id]}) AS matches`, [{ matches: true }])
+      assert.deepStrictEqual(yield* sql`SELECT ${id}::uuid = ANY(${[]}) AS matches`, [{ matches: false }])
+      const values = ["a\"b\\c", "NULL", null, "", "{x,y}", " padded "]
+      assert.deepStrictEqual(yield* sql`SELECT ${values}::text[] AS values`, [{ values }])
+      assert.deepStrictEqual(yield* sql`SELECT ${["a", PgTypes.text("b")]} AS items`, [{ items: ["a", "b"] }])
     }))
 
   it.effect("array helper", () =>
@@ -314,6 +318,58 @@ it.layer(PgContainer.layerClient, { timeout: "30 seconds" })("PgClient", (it) =>
       assert.deepStrictEqual(rows, [{ record: [1, "a", null, [true, [1, 2]]], records: [[1, "a"], [2, "b"]] }])
     }))
 
+  it.effect("reads and binds built-in ranges and multiranges", () =>
+    Effect.gen(function*() {
+      const sql = yield* PgClient.PgClient
+      const tsLower = new Date("2026-01-01T00:00:00.000Z")
+      const tsUpper = new Date("2026-01-02T12:30:00.000Z")
+      const boundDateRange: PgTypes.Range<string> = {
+        lower: "2026-01-01",
+        upper: null,
+        lowerInclusive: true,
+        upperInclusive: false,
+        empty: false
+      }
+      const boundMultirange: ReadonlyArray<PgTypes.Range<number>> = [
+        { lower: 1, upper: 5, lowerInclusive: true, upperInclusive: false, empty: false },
+        { lower: 10, upper: 21, lowerInclusive: true, upperInclusive: false, empty: false }
+      ]
+      const rows = yield* sql`
+        SELECT daterange(${"2026-01-01"}::date, null) AS r,
+               int4range(1, 5, '[]') AS int4_r,
+               int8range(10::int8, 20::int8, '(]') AS int8_r,
+               numrange(1.5, 2.5, '()') AS num_r,
+               tsrange('2026-01-01 00:00:00'::timestamp, '2026-01-02 12:30:00'::timestamp, '[)') AS ts_r,
+               tstzrange('2026-01-01T00:00:00Z'::timestamptz, '2026-01-02T12:30:00Z'::timestamptz, '(]') AS tstz_r,
+               'empty'::int4range AS empty_r,
+               int4multirange(int4range(1, 5), int4range(10, 20, '[]')) AS mr,
+               ARRAY[int4range(1, 5), NULL] AS range_arr,
+               ARRAY[int4multirange(int4range(1, 5)), NULL] AS mr_arr,
+               ${PgTypes.daterange(boundDateRange)} AS param_r,
+               ${PgTypes.int4multirange(boundMultirange)} AS param_mr
+      `
+      assert.deepStrictEqual(rows, [{
+        r: boundDateRange,
+        int4_r: { lower: 1, upper: 6, lowerInclusive: true, upperInclusive: false, empty: false },
+        int8_r: { lower: 11n, upper: 21n, lowerInclusive: true, upperInclusive: false, empty: false },
+        num_r: { lower: "1.5", upper: "2.5", lowerInclusive: false, upperInclusive: false, empty: false },
+        ts_r: { lower: tsLower, upper: tsUpper, lowerInclusive: true, upperInclusive: false, empty: false },
+        tstz_r: { lower: tsLower, upper: tsUpper, lowerInclusive: false, upperInclusive: true, empty: false },
+        empty_r: { lower: null, upper: null, lowerInclusive: false, upperInclusive: false, empty: true },
+        mr: boundMultirange,
+        range_arr: [
+          { lower: 1, upper: 5, lowerInclusive: true, upperInclusive: false, empty: false },
+          null
+        ],
+        mr_arr: [
+          [{ lower: 1, upper: 5, lowerInclusive: true, upperInclusive: false, empty: false }],
+          null
+        ],
+        param_r: boundDateRange,
+        param_mr: boundMultirange
+      }])
+    }))
+
   it.effect("reads bytea as Uint8Array", () =>
     Effect.gen(function*() {
       const sql = yield* PgClient.PgClient
@@ -435,6 +491,18 @@ it.layer(PgContainer.layerClient, { timeout: "30 seconds" })("PgClient", (it) =>
       }))
 
       assert.deepStrictEqual(seen, [{ count: 1 }])
+    }))
+
+  it.effect("batch applies the current statement transformer to each statement", () =>
+    Effect.gen(function*() {
+      const sql = yield* PgClient.PgClient
+      const results = yield* sql.batch([sql`SELECT 1 AS value`, sql`SELECT 3 AS value`]).pipe(
+        Effect.provideService(
+          Statement.CurrentTransformer,
+          (statement, sql) => Effect.succeed(sql.unsafe(statement.compile()[0].replace(" AS", " + 1 AS")))
+        )
+      )
+      assert.deepStrictEqual(results, [[{ value: 2 }], [{ value: 4 }]])
     }))
 })
 
@@ -678,6 +746,23 @@ it.layer(PgContainer.layerClientWithTransforms, { timeout: "30 seconds" })("PgCl
       expect(params).toEqual(["Tim", 10])
     }))
 
+  it.effect("queryTextValues uses the active transaction and preserves column names", () =>
+    Effect.gen(function*() {
+      const sql = yield* PgClient.PgClient
+      yield* sql`CREATE TABLE query_text (recorded_at timestamptz)`
+      let inside: PgConnection.TextResult | undefined
+      const rollback = yield* Effect.flip(sql.withTransaction(Effect.gen(function*() {
+        yield* sql`INSERT INTO query_text VALUES ('infinity')`
+        inside = yield* sql.queryTextValues("SELECT recorded_at FROM query_text")
+        return yield* Effect.fail("rollback" as const)
+      })))
+      assert.strictEqual(rollback, "rollback")
+      const outside = yield* sql.queryTextValues("SELECT recorded_at FROM query_text")
+      assert.deepStrictEqual(inside?.fields, [{ name: "recorded_at", dataTypeId: PgTypes.OID.timestamptz }])
+      assert.deepStrictEqual(inside?.values, [["infinity"]])
+      assert.deepStrictEqual(outside.values, [])
+    }))
+
   it.effect("rejects multi-statement queries", () =>
     Effect.gen(function*() {
       const sql = yield* SqlClient.SqlClient
@@ -700,6 +785,34 @@ it.layer(PgContainer.layerClientWithTransforms, { timeout: "30 seconds" })("PgCl
       )
       const value = yield* conn.executeValues("select 1", [])
       expect(value).toEqual([[1]])
+    }))
+
+  it.effect("batch runs on the transaction connection and transforms rows", () =>
+    Effect.gen(function*() {
+      const sql = yield* PgClient.PgClient
+      const setOrg = (org: string) => sql`SELECT set_config('app.org', ${org}, true)`
+      const query = sql<{ readonly orgName: string }>`SELECT current_setting('app.org', true) AS org_name`
+
+      const [, rows] = yield* sql.batch([setOrg("acme"), query])
+      assert.deepStrictEqual(rows, [{ orgName: "acme" }])
+      const inTransaction = yield* sql.withTransaction(Effect.gen(function*() {
+        yield* sql.batch([setOrg("globex")])
+        return yield* query
+      }))
+      assert.deepStrictEqual(inTransaction, [{ orgName: "globex" }])
+    }))
+
+  it.effect("batch compiles and transforms each statement with its own client", () =>
+    Effect.gen(function*() {
+      const sql = yield* PgClient.PgClient
+      const raw = sql.withoutTransforms()
+      yield* raw`CREATE TABLE batch_untransformed (${raw("mixedCase")} int4)`
+      const results = yield* sql.batch([
+        raw`INSERT INTO batch_untransformed (${raw("mixedCase")}) VALUES (1)`,
+        raw`SELECT ${raw("mixedCase")} AS org_name FROM batch_untransformed`,
+        sql`SELECT ${sql("mixedCase")} AS org_name FROM (SELECT 2 AS mixed_case) AS t`
+      ])
+      assert.deepStrictEqual(results, [[], [{ org_name: 1 }], [{ orgName: 2 }]])
     }))
 
   it.effect("retains the supplied config", () =>
@@ -854,5 +967,40 @@ it.layer(PgContainer.layer, { timeout: "30 seconds" })("PgClient onAcquire", (it
       yield* sql`SELECT 1`
 
       assert.strictEqual(finalized, 2)
+    }).pipe(Effect.scoped, Effect.provide(Reactivity.layer)))
+
+  it.effect("batch propagates its span like a statement", () =>
+    Effect.gen(function*() {
+      const container = yield* PgContainer
+      const spans: Array<Tracer.NativeSpan> = []
+      const tracer = Tracer.make({
+        span(options) {
+          const span = new Tracer.NativeSpan(options)
+          spans.push(span)
+          return span
+        }
+      })
+      const sql = yield* PgClient.make({
+        url: Redacted.make(container.getConnectionUri()),
+        onAcquire: Effect.withSpan(Effect.void, "acquire hook")
+      })
+      // The span the hook runs under, and whether it recorded the connection wait.
+      const hookParent = Effect.fnUntraced(function*(statement: Effect.Effect<unknown, SqlError.SqlError>) {
+        spans.length = 0
+        yield* statement.pipe(Effect.withSpan("caller"))
+        const hook = spans.find((span) => span.name === "acquire hook")!
+        const parent = spans.find((span) => span.spanId === Option.getOrThrow(hook.parent).spanId)!
+        return [parent.name === "caller", parent.attributes.has("db.client.connection.wait_time_ms")]
+      })
+
+      for (const propagate of [false, true]) {
+        const traced = <A, E>(effect: Effect.Effect<A, E>) =>
+          effect.pipe(Effect.withTracer(tracer), Effect.provideService(Statement.SpanPropagationEnabled, propagate))
+        assert.deepStrictEqual(
+          yield* traced(hookParent(sql.batch([sql`SELECT 1`]))),
+          yield* traced(hookParent(sql`SELECT 1`)),
+          `propagate: ${propagate}`
+        )
+      }
     }).pipe(Effect.scoped, Effect.provide(Reactivity.layer)))
 })

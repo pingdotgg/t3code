@@ -1,7 +1,14 @@
-import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
-import type { ManagedPolicySummary, RuntimeMode } from "@t3tools/contracts";
-import { msg } from "gt-react";
-import { m, type MessageResolver } from "~/i18n/messages";
+import {
+  managedRuntimeModeDenial,
+  providerRuntimeModeLimitMessage,
+} from "@t3tools/client-runtime/contract-labels";
+import type {
+  ManagedPolicySummary,
+  ProviderRuntimeModeLimit,
+  RuntimeMode,
+} from "@t3tools/contracts";
+import { mSource, msg, type Msg } from "gt-react";
+import type { MessageResolver } from "~/i18n/messages";
 import {
   type LucideIcon,
   LockIcon,
@@ -12,10 +19,10 @@ import {
 
 export const runtimeModeConfig: Record<
   RuntimeMode,
-  { label: string; description: string; icon: LucideIcon }
+  { label: string | Msg; description: string; icon: LucideIcon }
 > = {
   "approval-required": {
-    label: msg("Supervised", { $context: "permission mode, agent asks before acting" }),
+    label: msg({ context: "permission mode, agent asks before acting" })`Supervised`,
     description: msg("Ask before commands and file changes."),
     icon: LockIcon,
   },
@@ -25,7 +32,7 @@ export const runtimeModeConfig: Record<
     icon: PenLineIcon,
   },
   auto: {
-    label: msg("Auto", { $context: "permission mode, provider approves routine actions" }),
+    label: msg({ context: "permission mode, provider approves routine actions" })`Auto`,
     description: msg("Supported providers approve routine actions; others still ask."),
     icon: ShieldCheckIcon,
   },
@@ -76,9 +83,24 @@ export function draftSupportedRuntimeModes(
   return runtimeModeOptions.filter((mode) => supported.some((modes) => modes.includes(mode)));
 }
 
+/**
+ * The provider whose folder limits a draft's send is under: the one every thread it starts will
+ * use. Selected models on different providers share none, so no one provider's limits apply.
+ */
+export function draftRuntimeModeLimitsInstance<InstanceId extends string>(
+  activeInstanceId: InstanceId | undefined,
+  multipleModelSelections: ReadonlyArray<{ readonly instanceId: InstanceId }> | null,
+): InstanceId | undefined {
+  const first = multipleModelSelections?.[0];
+  if (multipleModelSelections === null || first === undefined) return activeInstanceId;
+  return multipleModelSelections.every((selection) => selection.instanceId === first.instanceId)
+    ? first.instanceId
+    : undefined;
+}
+
 export function resolveRuntimeModeOption(
   mode: RuntimeMode,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): {
   mode: RuntimeMode;
   label: string;
@@ -99,28 +121,32 @@ export function resolveRuntimeModeOption(
 export function runtimeModeDenial(
   managedPolicy: ManagedPolicySummary | undefined,
   mode: RuntimeMode,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   const ceiling = managedPolicy?.limits?.maxRuntimeMode;
   if (ceiling === undefined || managedRuntimeModeDenial(managedPolicy, mode) === undefined) {
     return undefined;
   }
   return resolve(
-    msg("{organization} limits threads to {mode}.", {
-      organization: managedPolicy!.organization,
-      mode: resolve(runtimeModeConfig[ceiling].label),
-    }),
+    msg`${{ organization: managedPolicy!.organization }} limits threads to ${{ mode: resolve(runtimeModeConfig[ceiling].label) }}.`,
   );
 }
 
+/**
+ * `limits` are modes the provider cannot run in the current folder. They stay listed, disabled
+ * with the reason; a thread already in one keeps it and shows that reason as its description.
+ */
 export function resolveRuntimeModeOptions(
   modes: ReadonlyArray<RuntimeMode>,
   managedPolicy: ManagedPolicySummary | undefined,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
+  limits?: ReadonlyArray<ProviderRuntimeModeLimit>,
 ) {
   return modes.map((mode) => {
     const option = resolveRuntimeModeOption(mode, resolve);
-    const disabledReason = runtimeModeDenial(managedPolicy, mode, resolve);
+    const disabledReason =
+      runtimeModeDenial(managedPolicy, mode, resolve) ??
+      providerRuntimeModeLimitMessage(limits, mode, resolve);
     return disabledReason === undefined ? option : { ...option, disabledReason };
   });
 }

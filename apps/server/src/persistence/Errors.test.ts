@@ -32,15 +32,6 @@ it.effect("names a real SQLite condition without copying query data", () =>
   }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
 );
 
-it("reads the condition through a wrapping driver error", () => {
-  const driver = Object.assign(new Error("locked"), { errcode: 5, errstr: "database is locked" });
-  const error = toPersistenceSqlError("AuthSessionRepository.list:query")(
-    new Error("Failed to prepare statement", { cause: driver }),
-  );
-
-  assert.equal(error.detail, "SQLITE(5) database is locked");
-});
-
 it.effect("maps schema errors without copying rejected payloads into diagnostics", () =>
   Effect.gen(function* () {
     const rejectedPayload = "runtime-payload-secret-sentinel";

@@ -1,4 +1,4 @@
-import { Effect, Match, Option, pipe, type Result, Schema } from "effect"
+import { Effect, type Filter, Match, Option, pipe, type Result, Schema } from "effect"
 import { describe, expect, it } from "tstyche"
 
 type Closed = { readonly _tag: "Closed" }
@@ -14,6 +14,9 @@ declare const taggedInput:
 declare const discriminatedInput:
   | { readonly kind: "A"; readonly a: string }
   | { readonly kind: "B"; readonly b: number }
+declare const text: string
+declare const parseNumber: Filter.Filter<string, number, string>
+declare const parseUnknown: Filter.Filter<unknown, number, unknown>
 declare const status: "draft" | "review" | "published"
 declare const enabled: boolean
 declare const renamedTransfer: { readonly _tag: "Transfer"; readonly renamedValue: "foo" } | null
@@ -89,6 +92,38 @@ describe("Match", () => {
     expect(partial.pipe(Match.result)).type.toBe<
       (prefix: string, value: string | number) => Result.Result<string, number>
     >()
+  })
+
+  it("fn threads arguments through record and discriminator combinators", () => {
+    type Event = { readonly _tag: "A" } | { readonly _tag: "B" } | { readonly _tag: "C" }
+    const tags = Match.fn((_context: boolean, event: Event) => event).pipe(
+      Match.tags({ A: (_event, context) => context }),
+      Match.tagStartsWith("B", (_event, context) => context),
+      Match.tagsExhaustive({ C: (_event, context) => context })
+    )
+    expect(tags).type.toBe<(context: boolean, event: Event) => boolean>()
+
+    type Kind = { readonly kind: "A" } | { readonly kind: "B" } | { readonly kind: "C" } | { readonly kind: "D" }
+    const kinds = Match.fn((_context: boolean, input: Kind) => input).pipe(
+      Match.discriminator("kind")("A", (_input, context) => context),
+      Match.discriminatorStartsWith("kind")("B", (_input, context) => context),
+      Match.discriminators("kind")({ C: (_input, context) => context }),
+      Match.discriminatorsExhaustive("kind")({ D: (_input, context) => context })
+    )
+    expect(kinds).type.toBe<(context: boolean, input: Kind) => boolean>()
+
+    const literals = Match.fn((_context: boolean, value: "a" | "b") => value).pipe(
+      Match.literals({ a: (_value, context) => context }),
+      Match.literalsExhaustive({ b: (_value, context) => context })
+    )
+    expect(literals).type.toBe<(context: boolean, value: "a" | "b") => boolean>()
+
+    type ExplicitEvent = { readonly _tag: "A" }
+    const explicitFields = { A: (event: ExplicitEvent) => event._tag }
+    const explicit = Match.type<ExplicitEvent>().pipe(
+      Match.tagsExhaustive<ExplicitEvent, string, typeof explicitFields>(explicitFields)
+    )
+    expect(explicit).type.toBe<(u: ExplicitEvent) => "A">()
   })
 
   it("value matchers resolve terminals for generic inputs", () => {
@@ -566,6 +601,65 @@ describe("Match", () => {
     Match.type<ReadonlyArray<string>>().pipe(
       Match.not(optionalPattern, (value) => {
         expect(value).type.toBe<ReadonlyArray<string>>()
+      })
+    )
+  })
+
+  it("whenFilter passes the filter's Pass type and keeps the remaining input", () => {
+    expect(
+      Match.value(text).pipe(
+        Match.whenFilter(parseNumber, (n) => {
+          expect(n).type.toBe<number>()
+          return n
+        }),
+        Match.orElse((input) => {
+          expect(input).type.toBe<string>()
+          return input
+        })
+      )
+    ).type.toBe<string | number>()
+
+    expect(
+      Match.type<string>().pipe(
+        Match.whenFilter(parseNumber, (n) => n),
+        Match.option
+      )
+    ).type.toBe<(u: string) => Option.Option<number>>()
+
+    expect(
+      Match.fn((_prefix: boolean, value: string) => value).pipe(
+        Match.whenFilter(parseNumber, (_n, prefix) => prefix),
+        Match.orElse((_value, prefix) => !prefix)
+      )
+    ).type.toBe<(prefix: boolean, value: string) => boolean>()
+
+    Match.type<string>().pipe(
+      Match.withReturnType<string>(),
+      // @ts-expect-error is not assignable to
+      Match.whenFilter(parseNumber, (n) => n)
+    )
+
+    // a filter can reject any input, so it never proves exhaustiveness
+    const incomplete = Match.type<string>().pipe(Match.whenFilter(parseNumber, (n) => n))
+    // @ts-expect-error Argument of type
+    Match.exhaustive(incomplete)
+  })
+
+  it("whenFilter keeps the matcher's remaining input for broader filters", () => {
+    Match.type<string>().pipe(
+      Match.whenFilter(parseUnknown, (n) => n),
+      Match.orElse((input) => {
+        expect(input).type.toBe<string>()
+        return input
+      })
+    )
+
+    Match.type<string | number>().pipe(
+      Match.when(Match.string, (s) => s),
+      Match.whenFilter(parseUnknown, (n) => n),
+      Match.orElse((input) => {
+        expect(input).type.toBe<number>()
+        return input
       })
     )
   })

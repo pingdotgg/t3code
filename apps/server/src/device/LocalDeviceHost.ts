@@ -1,3 +1,4 @@
+import { ensureDeviceDirectory } from "./DeviceDirectory.ts";
 import { pruneLocalDeviceTools } from "./deviceToolMaintenance.ts";
 import { deviceToolInstallMessage } from "@t3tools/contracts";
 // The hub runs at origin root; T3 strips its prefix and the Device panel derives stream URLs from it.
@@ -74,6 +75,7 @@ const AgentDeviceDaemonFile = Schema.Struct({
   httpPort: Schema.Int,
   token: Schema.String,
   pid: Schema.optional(Schema.Int),
+  processStartTime: Schema.optional(Schema.NullOr(Schema.String)),
   version: Schema.optional(Schema.String),
 });
 const decodeDaemonFile = Schema.decodeUnknownEffect(Schema.fromJsonString(AgentDeviceDaemonFile));
@@ -120,15 +122,9 @@ const platformReason = Effect.fn("LocalDeviceHost.platformReason")(function* (
   const sdk = yield* androidSdk;
   if (!sdk.root)
     return "Android SDK was not found. Install it with Android Studio or set ANDROID_HOME to your SDK directory.";
+  // Connected phones need only adb; emulator tooling gates AVD listing alone.
   if (!sdk.adb)
     return `Android SDK Platform-Tools are missing from ${sdk.root}. Install them in Android Studio's SDK Manager.`;
-  if (!sdk.emulator)
-    return `Android Emulator is missing from ${sdk.root}. Install it in Android Studio's SDK Manager.`;
-  if (!sdk.avdmanager) {
-    if (sdk.legacyAvdmanager)
-      return `The Android SDK command-line tools in ${sdk.root} appear to be an older, unsupported version. Install Android SDK Command-line Tools (latest) in Android Studio's SDK Manager under SDK Tools.`;
-    return `Android SDK Command-line Tools (latest) are missing from ${sdk.root}. Install them in Android Studio's SDK Manager.`;
-  }
   return null;
 });
 
@@ -144,18 +140,12 @@ const androidSdk = Effect.gen(function* () {
   );
   const exists = (file: string) => fs.exists(file).pipe(Effect.orElseSucceed(() => false));
   const adbBinary = windows ? "adb.exe" : "adb";
-  const avdmanagerBinary = windows ? "avdmanager.bat" : "avdmanager";
   const inspect = Effect.fnUntraced(function* (root: string) {
     const adb = yield* exists(path.join(root, "platform-tools", adbBinary));
     const emulator = yield* exists(
       path.join(root, "emulator", windows ? "emulator.exe" : "emulator"),
     );
-    const avdmanager = yield* exists(
-      path.join(root, "cmdline-tools", "latest", "bin", avdmanagerBinary),
-    );
-    const legacyAvdmanager =
-      !avdmanager && (yield* exists(path.join(root, "tools", "bin", avdmanagerBinary)));
-    return { root, adb, emulator, avdmanager, legacyAvdmanager };
+    return { root, adb, emulator };
   });
   const candidates = [
     ...explicit,
@@ -163,10 +153,17 @@ const androidSdk = Effect.gen(function* () {
     path.join(home, "Android", "Sdk"),
     path.join(environment.LOCALAPPDATA ?? path.join(home, "AppData", "Local"), "Android", "Sdk"),
   ];
+  // A stale ANDROID_HOME can name a partial SDK while a usable one sits elsewhere: prefer a
+  // complete SDK, then one with adb (enough for connected phones), then emulator alone.
+  let adbOnly: { root: string; adb: boolean; emulator: boolean } | undefined;
+  let emulatorOnly: typeof adbOnly;
   for (const root of candidates) {
     const sdk = yield* inspect(root);
-    if (sdk.adb || sdk.emulator) return sdk;
+    if (sdk.adb && sdk.emulator) return sdk;
+    if (sdk.adb) adbOnly ??= sdk;
+    else if (sdk.emulator) emulatorOnly ??= sdk;
   }
+  if (adbOnly) return adbOnly;
   // PATH entries can be slow to stat (network shares), so only consult them after the standard locations miss.
   const searchPath = environment.PATH ?? environment.Path ?? "";
   for (const directory of searchPath.split(windows ? ";" : ":")) {
@@ -177,9 +174,10 @@ const androidSdk = Effect.gen(function* () {
     const sdk = yield* inspect(path.dirname(path.dirname(resolved)));
     if (sdk.adb || sdk.emulator) return sdk;
   }
+  if (emulatorOnly) return emulatorOnly;
   // No real SDK anywhere: report what the configured root is missing.
   if (explicit[0]) return yield* inspect(explicit[0]);
-  return { root: null, adb: false, emulator: false, avdmanager: false, legacyAvdmanager: false };
+  return { root: null, adb: false, emulator: false };
 });
 
 const deviceHostEnvironment = (
@@ -188,17 +186,25 @@ const deviceHostEnvironment = (
   hostPlatform: NodeJS.Platform,
   path: Path.Path,
 ): NodeJS.ProcessEnv => {
-  return sdkRoot
-    ? {
-        ...environment,
-        ANDROID_HOME: sdkRoot,
-        PATH: [
-          path.join(sdkRoot, "platform-tools"),
-          path.join(sdkRoot, "emulator"),
-          environment.PATH ?? environment.Path ?? "",
-        ].join(hostPlatform === "win32" ? ";" : ":"),
-      }
-    : environment;
+  // agent-device proves its daemon's identity with a bare `powershell.exe`; an unusable one
+  // earlier on PATH leaves the registration without a start time and its client waiting forever.
+  const systemRoot = Object.entries(environment).find(
+    ([key]) => key.toUpperCase() === "SYSTEMROOT",
+  )?.[1];
+  const prepend = [
+    ...(sdkRoot ? [path.join(sdkRoot, "platform-tools"), path.join(sdkRoot, "emulator")] : []),
+    ...(hostPlatform === "win32" && systemRoot
+      ? [path.join(systemRoot, "System32", "WindowsPowerShell", "v1.0")]
+      : []),
+  ];
+  if (prepend.length === 0) return environment;
+  return {
+    ...environment,
+    ...(sdkRoot ? { ANDROID_HOME: sdkRoot } : {}),
+    PATH: [...prepend, environment.PATH ?? environment.Path ?? ""].join(
+      hostPlatform === "win32" ? ";" : ":",
+    ),
+  };
 };
 
 const hubEnvironment = Effect.fn("LocalDeviceHost.hubEnvironment")(function* (
@@ -424,6 +430,20 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
     return `${Option.getOrUndefined(info.value.mtime)?.getTime()}:${info.value.size}`;
   });
 
+  const prepareDirectory = (directory: string) =>
+    ensureDeviceDirectory(config.stateDir, directory).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+      Effect.mapError(
+        (cause) =>
+          new DeviceHost.DeviceHostError({
+            hostId,
+            step: "preparing the device state directory",
+            cause,
+          }),
+      ),
+    );
+
   const spawnHub = Effect.fn("LocalDeviceHost.spawnHub")(function* (
     hubTool: DeviceToolPaths,
     nodePath: string,
@@ -431,12 +451,10 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
   ): Effect.fn.Return<HubProcess, DeviceHost.DeviceHostError> {
     yield* reapStaleHub;
     const stamp = yield* emulatorStamp;
-    yield* fs
-      .makeDirectory(agentDeviceStateDir(path, config.stateDir), { recursive: true })
-      .pipe(Effect.ignore);
+    yield* prepareDirectory(agentDeviceStateDir(path, config.stateDir));
     // The hub records its token in this folder, kept with the rest of the server's state.
     const hubStateDir = path.join(config.stateDir, "device", "hub");
-    yield* fs.makeDirectory(hubStateDir, { recursive: true, mode: 0o700 }).pipe(Effect.ignore);
+    yield* prepareDirectory(hubStateDir);
     const port = yield* net.reserveLoopbackPort("127.0.0.1").pipe(
       Effect.mapError(
         (cause) =>
@@ -607,7 +625,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
     | DeviceHost.AgentDeviceStartError
   > {
     const stateDir = agentDeviceStateDir(path, config.stateDir);
-    yield* fs.makeDirectory(stateDir, { recursive: true }).pipe(Effect.ignore);
+    yield* prepareDirectory(stateDir);
     const existing = yield* readDaemonFile().pipe(Effect.option);
     const daemonEnvironment: NodeJS.ProcessEnv = {
       ...(yield* currentHostEnvironment),
@@ -674,6 +692,17 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
       });
     }
     const result = runResult.success;
+    // The client waits for a registration that proves the daemon's identity; without a start
+    // time it never accepts the daemon, so name that instead of a bare timeout.
+    if (result.timedOut && started._tag === "Some" && !started.value.processStartTime?.trim()) {
+      return yield* new DeviceHost.AgentDeviceStartError({
+        hostId,
+        stateDir,
+        exitCode: null,
+        reason: "daemon_registration_unproven",
+        cause: result,
+      });
+    }
     if (result.timedOut) {
       return yield* new DeviceHost.DeviceHostTimeoutError({
         hostId,
@@ -953,6 +982,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
       run,
       platformAvailable: (platform) =>
         platformAvailability(platform).pipe(Effect.map((availability) => availability.available)),
+      avdsAvailable: currentSdk.pipe(Effect.map((sdk) => sdk.emulator)),
     }),
     nodePath: running.hub.nodePath,
     run,
@@ -975,9 +1005,12 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
     }),
   );
 
+  let stopped = false;
   const stop: DeviceHost.DeviceHost["Service"]["stop"] = startLock.withPermits(1)(
     Effect.gen(function* () {
       const running = yield* Ref.getAndSet(runningRef, null);
+      // The scope finalizer follows early shutdown. The first stop still reaps an inherited daemon.
+      if (!running && stopped) return;
       // Hub cleanup waits for its exit unbounded; it must not strand the detached agent daemon.
       yield* Effect.all(
         [
@@ -988,6 +1021,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
         ],
         { concurrency: "unbounded", discard: true },
       );
+      stopped = true;
     }),
   );
 

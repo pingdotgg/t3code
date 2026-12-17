@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- resolves Windows launcher shims with win32 path rules and synchronous reads on any host OS
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
@@ -22,6 +22,38 @@ const PACKAGE_ENTRY_CANDIDATES = [
   ["node_modules", "@anthropic-ai", "claude-code", "cli.js"],
   ["..", "Packages", "Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe", "claude.exe"],
 ] as const;
+
+/**
+ * pnpm installs global packages under a content-hashed directory, so only its launcher
+ * records where the package lives: a line `@"%~dp0\..\global\v11\<hash>\node_modules\...\claude.exe"  %*`.
+ */
+const PNPM_LAUNCHER_TARGET = /^@"%~dp0\\([^"%\r\n]+)"[ \t]+%\*[ \t]*\r?$/m;
+const CLAUDE_PACKAGE_EXECUTABLE_SUFFIX =
+  "\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe";
+/**
+ * npm's cmd-shim for a package bin run by node ends `"%_prog%"  "%dp0%\\node_modules\\<pkg>\\<bin>.js" %*`.
+ * Third-party wrappers around Claude Code install this way; the SDK runs such script entries through node.
+ */
+const NPM_NODE_LAUNCHER_TARGET = /"%_prog%"[ \t]+"%dp0%\\([^"%\r\n]+\.m?js)"[ \t]+%\*/;
+
+function readLauncherTarget(shimPath: string): string | undefined {
+  let contents: string;
+  try {
+    contents = NodeFS.readFileSync(shimPath, "utf8");
+  } catch {
+    return undefined;
+  }
+  const shimDirectory = NodePath.win32.dirname(shimPath);
+  const pnpmTarget = PNPM_LAUNCHER_TARGET.exec(contents)?.[1];
+  if (pnpmTarget !== undefined) {
+    const executable = NodePath.win32.join(shimDirectory, pnpmTarget);
+    return executable.toLowerCase().endsWith(CLAUDE_PACKAGE_EXECUTABLE_SUFFIX)
+      ? executable
+      : undefined;
+  }
+  const scriptTarget = NPM_NODE_LAUNCHER_TARGET.exec(contents)?.[1];
+  return scriptTarget === undefined ? undefined : NodePath.win32.join(shimDirectory, scriptTarget);
+}
 
 export type ExecutableFileCheck = (filePath: string) => boolean;
 
@@ -58,11 +90,18 @@ export const resolveClaudeSdkExecutablePath = Effect.fn("resolveClaudeSdkExecuta
       return resolved;
     }
 
-    const shimDirectory = NodePath.win32.dirname(resolved);
-    for (const entrySegments of PACKAGE_ENTRY_CANDIDATES) {
-      const candidate = NodePath.win32.join(shimDirectory, ...entrySegments);
-      if (isFile(candidate)) {
-        return candidate;
+    const launcherTarget = readLauncherTarget(resolved);
+    if (launcherTarget !== undefined && isFile(launcherTarget)) {
+      return launcherTarget;
+    }
+    // Global npm keeps every package in one directory, so only a claude launcher may fall back to stock entries.
+    if (NodePath.win32.basename(resolved).toLowerCase() === `claude${extension}`) {
+      const shimDirectory = NodePath.win32.dirname(resolved);
+      for (const entrySegments of PACKAGE_ENTRY_CANDIDATES) {
+        const candidate = NodePath.win32.join(shimDirectory, ...entrySegments);
+        if (isFile(candidate)) {
+          return candidate;
+        }
       }
     }
 

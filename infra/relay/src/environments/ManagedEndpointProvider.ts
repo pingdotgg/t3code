@@ -6,9 +6,11 @@ import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Base64 from "effect/encoding/Base64";
 import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -29,6 +31,7 @@ import {
 } from "../deploymentConfig.ts";
 import * as CloudflareApiPause from "./CloudflareApiPause.ts";
 import * as ManagedEndpointAllocations from "./ManagedEndpointAllocations.ts";
+import * as ManagedTunnelBinding from "./ManagedTunnelBinding.ts";
 import * as ManagedTunnelLimits from "./ManagedTunnelLimits.ts";
 
 export class ManagedEndpointProvisioningNotConfigured extends Schema.TaggedError<ManagedEndpointProvisioningNotConfigured>()(
@@ -98,6 +101,7 @@ const ManagedEndpointDeprovisioningStage = Schema.Literals([
   "claim-deprovision",
   "delete-dns-record",
   "delete-tunnel",
+  "disconnect-tunnel",
   "remove-allocation",
 ]);
 
@@ -178,6 +182,8 @@ export class ManagedEndpointProvider extends Context.Service<
       readonly userId: string;
       readonly environmentId: string;
       readonly target?: ManagedEndpointDeprovisionTarget | null;
+      /** Drop a tunnel's live connectors instead of failing; only when no link uses the tunnel. */
+      readonly forceDisconnect?: boolean;
     }) => Effect.Effect<boolean, ManagedEndpointDeprovisioningFailed>;
     /** True means the connector token is dead; false means concurrent provisioning kept its tunnel live. */
     readonly release: (input: {
@@ -192,12 +198,12 @@ export class ManagedEndpointProvider extends Context.Service<
 >()("t3code-relay/environments/ManagedEndpointProvider") {}
 
 export interface ManagedEndpointTunnel {
-  readonly id?: string | null;
-  readonly name?: string | null;
-  readonly status?: string | null;
-  readonly createdAt?: string | null;
-  readonly connsInactiveAt?: string | null;
-  readonly deletedAt?: string | null;
+  readonly id?: string | null | undefined;
+  readonly name?: string | null | undefined;
+  readonly status?: string | null | undefined;
+  readonly createdAt?: string | null | undefined;
+  readonly connsInactiveAt?: string | null | undefined;
+  readonly deletedAt?: string | null | undefined;
 }
 
 export interface ManagedEndpointTunnelListRequest {
@@ -219,6 +225,7 @@ const ManagedEndpointTunnelClientOperation = Schema.Literals([
   "get-configuration",
   "get-token",
   "delete",
+  "disconnect",
 ]);
 
 export class ManagedEndpointTunnelClientError extends Schema.TaggedError<ManagedEndpointTunnelClientError>()(
@@ -248,11 +255,14 @@ export class ManagedEndpointTunnelClient extends Context.Service<
     ) => Effect.Effect<
       {
         readonly result: ReadonlyArray<ManagedEndpointTunnel>;
-        readonly resultInfo?: {
-          readonly page?: number | null;
-          readonly perPage?: number | null;
-          readonly totalCount?: number | null;
-        } | null;
+        readonly resultInfo?:
+          | {
+              readonly page?: number | null | undefined;
+              readonly perPage?: number | null | undefined;
+              readonly totalCount?: number | null | undefined;
+            }
+          | null
+          | undefined;
       },
       ManagedEndpointTunnelClientError
     >;
@@ -272,8 +282,8 @@ export class ManagedEndpointTunnelClient extends Context.Service<
     readonly getConfiguration: (tunnelId: string) => Effect.Effect<
       {
         readonly ingress: ReadonlyArray<{
-          readonly hostname?: string | null;
-          readonly path?: string | null;
+          readonly hostname?: string | null | undefined;
+          readonly path?: string | null | undefined;
           readonly service: string;
         }>;
       },
@@ -283,6 +293,10 @@ export class ManagedEndpointTunnelClient extends Context.Service<
       tunnelId: string,
     ) => Effect.Effect<string, ManagedEndpointTunnelClientError>;
     readonly delete: (tunnelId: string) => Effect.Effect<unknown, ManagedEndpointTunnelClientError>;
+    /** Rotates the tunnel secret and drops its connectors, so a live host no longer blocks deletion. */
+    readonly disconnect: (
+      tunnelId: string,
+    ) => Effect.Effect<void, ManagedEndpointTunnelClientError>;
   }
 >()("t3code-relay/environments/ManagedEndpointProvider/ManagedEndpointTunnelClient") {}
 
@@ -937,7 +951,7 @@ const make = Effect.gen(function* () {
           );
         }
         if (tunnelId !== null) {
-          yield* ignoreNotFound(tunnels.delete(tunnelId)).pipe(
+          const deleteTunnel = Effect.suspend(() => ignoreNotFound(tunnels.delete(tunnelId))).pipe(
             Effect.mapError(
               (cause) =>
                 new ManagedEndpointDeprovisioningFailed({
@@ -947,6 +961,25 @@ const make = Effect.gen(function* () {
                   cause,
                 }),
             ),
+          );
+          yield* deleteTunnel.pipe(
+            Effect.catchTags({
+              ManagedEndpointDeprovisioningFailed: (failure) =>
+                input.forceDisconnect === true && isManagedEndpointTunnelInUse(failure.cause)
+                  ? tunnels.disconnect(tunnelId).pipe(
+                      Effect.mapError(
+                        (cause) =>
+                          new ManagedEndpointDeprovisioningFailed({
+                            ...input,
+                            stage: "disconnect-tunnel",
+                            tunnelId,
+                            cause,
+                          }),
+                      ),
+                      Effect.andThen(deleteTunnel),
+                    )
+                  : Effect.fail(failure),
+            }),
           );
           tunnelDeleted = true;
         }
@@ -1585,162 +1618,173 @@ const make = Effect.gen(function* () {
 
 export const layer = Layer.effect(ManagedEndpointProvider, make);
 
-export const layerCloudflareBindings = (
-  tunnelClient: Cloudflare.Tunnel.ReadWriteTunnelClient,
+export const layerCloudflareClients = (
+  tunnelClient: ManagedTunnelBinding.ManagedTunnelClient,
   dnsClient: Cloudflare.DNS.ReadWriteDnsClient,
   alchemyRuntimeContext: Alchemy.BaseRuntimeContext,
 ) => {
   // Created once per isolate so its cached pause survives layer rebuilds.
   const cloudflare = makeCloudflareApiGate(alchemyRuntimeContext);
-  return layer.pipe(
-    Layer.provideMerge(
-      Layer.unwrap(
-        Effect.gen(function* () {
-          const pause = yield* CloudflareApiPause.CloudflareApiPause;
-          const gate = cloudflare(pause);
-          return Layer.mergeAll(
-            layerTunnelClient({
-              get: (tunnelId) =>
-                gate(tunnelClient.get(tunnelId)).pipe(
-                  Effect.mapError(
-                    (cause) =>
-                      new ManagedEndpointTunnelClientError({
-                        operation: "get",
-                        tunnelId,
-                        cause,
-                      }),
-                  ),
-                ),
-              list: (request, options) =>
-                gate(tunnelClient.list(request), options?.timeout).pipe(
-                  Effect.mapError(
-                    (cause) =>
-                      new ManagedEndpointTunnelClientError({
-                        operation: "list",
-                        ...(request.name === undefined ? {} : { tunnelName: request.name }),
-                        cause,
-                      }),
-                  ),
-                ),
-              create: (request) =>
-                gate(tunnelClient.create(request)).pipe(
-                  Effect.mapError(
-                    (cause) =>
-                      new ManagedEndpointTunnelClientError({
-                        operation: "create",
-                        tunnelName: request.name,
-                        cause,
-                      }),
-                  ),
-                ),
-              putConfiguration: (tunnelId, config) =>
-                gate(tunnelClient.putConfiguration(tunnelId, config)).pipe(
-                  Effect.mapError(
-                    (cause) =>
-                      new ManagedEndpointTunnelClientError({
-                        operation: "put-configuration",
-                        tunnelId,
-                        cause,
-                      }),
-                  ),
-                ),
-              getConfiguration: (tunnelId) =>
-                gate(tunnelClient.getConfiguration(tunnelId)).pipe(
-                  Effect.map(({ config }) => ({ ingress: config?.ingress ?? [] })),
-                  // Cloudflare reports a tunnel without remote configuration as code 1055, not 404.
-                  Effect.catchTags({
-                    TunnelConfigurationNotFound: () => Effect.succeed({ ingress: [] }),
+  return Layer.unwrap(
+    Effect.gen(function* () {
+      const pause = yield* CloudflareApiPause.CloudflareApiPause;
+      const random = yield* SecureRandom.SecureRandom;
+      const gate = cloudflare(pause);
+      return Layer.mergeAll(
+        layerTunnelClient({
+          get: (tunnelId) =>
+            gate(tunnelClient.get(tunnelId)).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ManagedEndpointTunnelClientError({
+                    operation: "get",
+                    tunnelId,
+                    cause,
                   }),
-                  Effect.mapError(
-                    (cause) =>
-                      new ManagedEndpointTunnelClientError({
-                        operation: "get-configuration",
-                        tunnelId,
-                        cause,
-                      }),
-                  ),
-                ),
-              getToken: (tunnelId) =>
-                gate(tunnelClient.getToken(tunnelId)).pipe(
-                  Effect.mapError(
-                    (cause) =>
-                      new ManagedEndpointTunnelClientError({
-                        operation: "get-token",
-                        tunnelId,
-                        cause,
-                      }),
-                  ),
-                ),
-              delete: (tunnelId) =>
-                gate(tunnelClient.delete(tunnelId)).pipe(
-                  Effect.mapError(
-                    (cause) =>
-                      new ManagedEndpointTunnelClientError({
-                        operation: "delete",
-                        tunnelId,
-                        cause,
-                      }),
-                  ),
-                ),
-            }),
-            layerDnsClient({
-              listRecords: (hostname) =>
-                gate(dnsClient.listDnsRecords({ search: hostname })).pipe(
-                  Effect.map((response) =>
-                    response.result.filter(
-                      (record): record is typeof record & { readonly id: string } =>
-                        typeof record.id === "string" &&
-                        normalizeHostname(record.name) === normalizeHostname(hostname),
-                    ),
-                  ),
-                  Effect.mapError(
-                    (cause) =>
-                      new ManagedEndpointDnsClientError({
-                        operation: "list-records",
-                        hostname,
-                        cause,
-                      }),
-                  ),
-                ),
-              createRecord: (request) =>
-                gate(dnsClient.createDnsRecord(request)).pipe(
-                  Effect.map((response) => ({ id: response.id })),
-                  Effect.mapError(
-                    (cause) =>
-                      new ManagedEndpointDnsClientError({
-                        operation: "create-record",
-                        hostname: request.name,
-                        cause,
-                      }),
-                  ),
-                ),
-              updateRecord: (dnsRecordId, request) =>
-                gate(dnsClient.updateDnsRecord(dnsRecordId, request)).pipe(
-                  Effect.mapError(
-                    (cause) =>
-                      new ManagedEndpointDnsClientError({
-                        operation: "update-record",
-                        hostname: request.name,
-                        dnsRecordId,
-                        cause,
-                      }),
-                  ),
-                ),
-              deleteRecord: (dnsRecordId) =>
-                gate(dnsClient.deleteDnsRecord(dnsRecordId)).pipe(
-                  Effect.mapError(
-                    (cause) =>
-                      new ManagedEndpointDnsClientError({
-                        operation: "delete-record",
-                        dnsRecordId,
-                        cause,
-                      }),
-                  ),
-                ),
-            }),
-          );
+              ),
+            ),
+          list: (request, options) =>
+            gate(tunnelClient.list(request), options?.timeout).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ManagedEndpointTunnelClientError({
+                    operation: "list",
+                    ...(request.name === undefined ? {} : { tunnelName: request.name }),
+                    cause,
+                  }),
+              ),
+            ),
+          create: (request) =>
+            gate(tunnelClient.create(request)).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ManagedEndpointTunnelClientError({
+                    operation: "create",
+                    tunnelName: request.name,
+                    cause,
+                  }),
+              ),
+            ),
+          putConfiguration: (tunnelId, config) =>
+            gate(tunnelClient.putConfiguration(tunnelId, config)).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ManagedEndpointTunnelClientError({
+                    operation: "put-configuration",
+                    tunnelId,
+                    cause,
+                  }),
+              ),
+            ),
+          getConfiguration: (tunnelId) =>
+            gate(tunnelClient.getConfiguration(tunnelId)).pipe(
+              Effect.map(({ config }) => ({ ingress: config?.ingress ?? [] })),
+              // Cloudflare reports a tunnel without remote configuration as code 1055, not 404.
+              Effect.catchTags({
+                TunnelConfigurationNotFound: () => Effect.succeed({ ingress: [] }),
+              }),
+              Effect.mapError(
+                (cause) =>
+                  new ManagedEndpointTunnelClientError({
+                    operation: "get-configuration",
+                    tunnelId,
+                    cause,
+                  }),
+              ),
+            ),
+          getToken: (tunnelId) =>
+            gate(tunnelClient.getToken(tunnelId)).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ManagedEndpointTunnelClientError({
+                    operation: "get-token",
+                    tunnelId,
+                    cause,
+                  }),
+              ),
+            ),
+          delete: (tunnelId) =>
+            gate(tunnelClient.delete(tunnelId)).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ManagedEndpointTunnelClientError({
+                    operation: "delete",
+                    tunnelId,
+                    cause,
+                  }),
+              ),
+            ),
+          disconnect: (tunnelId) =>
+            random.randomBytes(32).pipe(
+              Effect.flatMap((secret) =>
+                gate(tunnelClient.disconnect(tunnelId, Base64.encode(secret))),
+              ),
+              Effect.mapError(
+                (cause) =>
+                  new ManagedEndpointTunnelClientError({
+                    operation: "disconnect",
+                    tunnelId,
+                    cause,
+                  }),
+              ),
+            ),
         }),
-      ),
-    ),
+        layerDnsClient({
+          listRecords: (hostname) =>
+            gate(dnsClient.listDnsRecords({ search: hostname })).pipe(
+              Effect.map((response) =>
+                response.result.filter(
+                  (record): record is typeof record & { readonly id: string } =>
+                    typeof record.id === "string" &&
+                    normalizeHostname(record.name) === normalizeHostname(hostname),
+                ),
+              ),
+              Effect.mapError(
+                (cause) =>
+                  new ManagedEndpointDnsClientError({
+                    operation: "list-records",
+                    hostname,
+                    cause,
+                  }),
+              ),
+            ),
+          createRecord: (request) =>
+            gate(dnsClient.createDnsRecord(request)).pipe(
+              Effect.map((response) => ({ id: response.id })),
+              Effect.mapError(
+                (cause) =>
+                  new ManagedEndpointDnsClientError({
+                    operation: "create-record",
+                    hostname: request.name,
+                    cause,
+                  }),
+              ),
+            ),
+          updateRecord: (dnsRecordId, request) =>
+            gate(dnsClient.updateDnsRecord(dnsRecordId, request)).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ManagedEndpointDnsClientError({
+                    operation: "update-record",
+                    hostname: request.name,
+                    dnsRecordId,
+                    cause,
+                  }),
+              ),
+            ),
+          deleteRecord: (dnsRecordId) =>
+            gate(dnsClient.deleteDnsRecord(dnsRecordId)).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ManagedEndpointDnsClientError({
+                    operation: "delete-record",
+                    dnsRecordId,
+                    cause,
+                  }),
+              ),
+            ),
+        }),
+      );
+    }),
   );
 };

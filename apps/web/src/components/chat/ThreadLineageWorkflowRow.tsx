@@ -6,26 +6,28 @@ import {
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import type { ProviderDriverKind, ProviderInstanceId, ServerProvider } from "@t3tools/contracts";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 import { ChevronDownIcon, SquareIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
-import { AgentElapsed } from "./AgentElapsed";
+import { AgentElapsed, WorkflowMemberElapsed } from "./AgentElapsed";
 import { SubagentTooltipContent } from "./SubagentTooltipContent";
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { ThreadRelationshipIcon } from "./ThreadRelationshipIcon";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import { cn } from "../../lib/utils";
+import { textDirection } from "~/textDirection";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { CollapsibleSectionHeader, SectionHeaderStatus } from "../ui/collapsible-section-header";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { Tooltip, TooltipTrigger } from "../ui/tooltip";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import {
   THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS,
   THREAD_DETAILS_PANEL_SPLIT_SEPARATOR_CLASS,
 } from "./threadDetailsPanelStyles";
 
-function phaseElapsed(phase: SubagentWorkflowGroup["phases"][number]) {
+export function phaseElapsed(phase: SubagentWorkflowGroup["phases"][number]) {
   const instants = (key: "startedAt" | "completedAt") =>
     phase.members
       .map((member) => member[key])
@@ -42,12 +44,12 @@ function phaseElapsed(phase: SubagentWorkflowGroup["phases"][number]) {
 }
 
 const PHASE_STATUS_LABEL = {
-  running: msg("running", { $context: "workflow phase status" }),
-  failed: msg("failed", { $context: "workflow phase status" }),
-  stopped: msg("stopped", { $context: "workflow phase status" }),
-  done: msg("done", { $context: "workflow phase status" }),
-  "not started": msg("not started", { $context: "workflow phase status" }),
-} satisfies Record<ReturnType<typeof phaseStatusLabel>, string>;
+  running: msg({ context: "workflow phase status" })`running`,
+  failed: msg({ context: "workflow phase status" })`failed`,
+  stopped: msg({ context: "workflow phase status" })`stopped`,
+  done: msg({ context: "workflow phase status" })`done`,
+  "not started": msg({ context: "workflow phase status" })`not started`,
+} satisfies Record<ReturnType<typeof phaseStatusLabel>, string | Msg>;
 
 function phaseStatusLabel(phase: SubagentWorkflowGroup["phases"][number]) {
   if (phase.state === "running") return "running";
@@ -89,7 +91,7 @@ function WorkflowMemberRow({
           render={
             <ThreadDetailsControl
               part="row"
-              aria-label={gt("Open {title} chat", { title: member.title })}
+              aria-label={gt`Open ${{ title: member.title }} chat`}
               disabled={!canOpen}
               {...(canOpen ? trigger((intent) => onOpen(threadId, intent)) : {})}
             />
@@ -101,11 +103,13 @@ function WorkflowMemberRow({
             providerEntries={providerEntries}
             status={member.status}
           />
-          <span className="min-w-0 flex-1 truncate">{member.title}</span>
+          <span className="min-w-0 flex-1 truncate text-left" dir={textDirection(member.title)}>
+            {member.title}
+          </span>
           <span className="sr-only">{member.status}</span>
-          {member.startedAt ? (
+          {member.cached || member.startedAt ? (
             <span className="shrink-0 text-2xs font-normal tabular-nums text-muted-foreground">
-              <AgentElapsed agent={member} />
+              <WorkflowMemberElapsed member={member} />
             </span>
           ) : null}
         </TooltipTrigger>
@@ -119,7 +123,7 @@ function WorkflowMemberRow({
             provider={provider}
             providers={providers}
             driver={driver}
-            elapsed={<AgentElapsed agent={member} />}
+            elapsed={<WorkflowMemberElapsed member={member} />}
             status={member.status}
             result={member.result ?? member.error}
             progress={member.progress}
@@ -167,30 +171,31 @@ export function ThreadLineageWorkflowRow({
         {header}
         {onStop ? (
           <div className="pointer-events-none absolute right-9 top-1/2 -translate-y-1/2 opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <ThreadDetailsControl
-                    size="icon-xs"
-                    variant="ghost"
-                    part="icon"
-                    tone="destructive"
-                    aria-label={gt("Stop workflow {label}", { label })}
-                    disabled={stopDisabled}
-                    onClick={onStop}
-                  />
-                }
-              >
-                {stopping ? (
-                  <Spinner aria-hidden size="xs" />
-                ) : (
-                  <SquareIcon aria-hidden className="size-3 fill-current" />
-                )}
-              </TooltipTrigger>
-              <TooltipPopup side="left">
-                <T>Stop entire workflow</T>
-              </TooltipPopup>
-            </Tooltip>
+            <SharedTooltipTrigger
+              render={
+                <ThreadDetailsControl
+                  size="icon-xs"
+                  variant="ghost"
+                  part="icon"
+                  tone="destructive"
+                  aria-label={gt`Stop workflow ${{ label }}`}
+                  disabled={stopDisabled}
+                  onClick={onStop}
+                />
+              }
+              label={
+                <>
+                  <T>Stop entire workflow</T>
+                </>
+              }
+              side="left"
+            >
+              {stopping ? (
+                <Spinner aria-hidden size="xs" />
+              ) : (
+                <SquareIcon aria-hidden className="size-3 fill-current" />
+              )}
+            </SharedTooltipTrigger>
           </div>
         ) : null}
         <span aria-hidden="true" className={THREAD_DETAILS_PANEL_SPLIT_SEPARATOR_CLASS} />
@@ -199,9 +204,7 @@ export function ThreadLineageWorkflowRow({
           variant="ghost"
           part="secondary"
           aria-expanded={expanded}
-          aria-label={
-            expanded ? gt("Collapse {label}", { label }) : gt("Expand {label}", { label })
-          }
+          aria-label={expanded ? gt`Collapse ${{ label }}` : gt`Expand ${{ label }}`}
           onClick={() => setExpanded((value) => !value)}
         >
           <ChevronDownIcon
@@ -226,14 +229,8 @@ export function ThreadLineageWorkflowRow({
                   expanded={open}
                   aria-label={
                     open
-                      ? gt("Collapse {title} phase, {status}", {
-                          title: phase.title,
-                          status: m(PHASE_STATUS_LABEL[status]),
-                        })
-                      : gt("Expand {title} phase, {status}", {
-                          title: phase.title,
-                          status: m(PHASE_STATUS_LABEL[status]),
-                        })
+                      ? gt`Collapse ${{ title: phase.title }} phase, ${{ status: m(PHASE_STATUS_LABEL[status]) }}`
+                      : gt`Expand ${{ title: phase.title }} phase, ${{ status: m(PHASE_STATUS_LABEL[status]) }}`
                   }
                   onClick={() => setPhaseOpen((phases) => new Map(phases).set(phase.index, !open))}
                   accessory={
@@ -244,10 +241,13 @@ export function ThreadLineageWorkflowRow({
                         </SectionHeaderStatus>
                       ) : null}
                       <span className="shrink-0 text-2xs font-normal tabular-nums">
-                        {gt(
-                          "{count, plural, one {{settled}/{count} agent} other {{settled}/{count} agents}}",
-                          { count: phase.members.length, settled: phase.settledCount },
-                        )}
+                        {gt`${plural(
+                          { count: phase.members.length },
+                          {
+                            one: part`${{ settled: phase.settledCount }}/${{ count: phase.members.length }} agent`,
+                            other: part`${{ settled: phase.settledCount }}/${{ count: phase.members.length }} agents`,
+                          },
+                        )}`}
                       </span>
                       <span className="shrink-0 text-2xs font-normal tabular-nums empty:hidden">
                         <AgentElapsed agent={phaseElapsed(phase)} />

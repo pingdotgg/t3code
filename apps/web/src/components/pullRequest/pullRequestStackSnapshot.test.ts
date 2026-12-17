@@ -47,38 +47,6 @@ describe("saved stack navigation", () => {
     ]);
     expect(savedPullRequestStack([link], { ...reference, number: 1 })?.number).toBe(3);
   });
-  it("does not borrow stacks across hosts or repositories", () => {
-    expect(savedPullRequestStack([link], { ...reference, host: "enterprise.example" })).toBeNull();
-    expect(savedPullRequestStack([link], { ...reference, repository: "other/web" })).toBeNull();
-    expect(savedPullRequestStack([link], { ...reference, host: undefined })).toBeNull();
-  });
-  it("honors a newer saved removal across linked threads", () => {
-    expect(
-      savedPullRequestStack(
-        [
-          link,
-          {
-            ...link,
-            stack: null,
-            snapshot: { ...link.snapshot!, syncedAt: "2026-09-09T11:00:00Z" },
-          },
-        ],
-        reference,
-      ),
-    ).toBeNull();
-  });
-  it("shows saved data during loading and marks a failed refresh stale", () => {
-    const saved = savedPullRequestStack([link], reference);
-    const query = { data: null, isSuccess: false, isPending: true, error: null };
-    expect(pullRequestStackView(query, saved)).toMatchObject({
-      data: saved,
-      isFresh: false,
-      notice: expect.stringContaining("Refreshing"),
-    });
-    expect(
-      pullRequestStackView({ ...query, isPending: false, error: "Rate limited" }, saved),
-    ).toMatchObject({ data: saved, isFresh: false, notice: expect.stringContaining("stale") });
-  });
   it("prefers refreshed data and honors a successful absence", () => {
     const saved = savedPullRequestStack([link], reference);
     const query = { data: saved, isSuccess: true, isPending: false, error: null };

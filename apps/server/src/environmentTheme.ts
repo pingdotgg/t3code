@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the guarded file read needs open
+// oxlint-disable effecttsgo/node-builtin-import -- the guarded file read needs open
 // flags (O_NOFOLLOW, O_NONBLOCK) the FileSystem service does not expose.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -13,6 +13,7 @@ import {
   THEME_CSS_MAX_LENGTH,
 } from "@t3tools/contracts";
 import { fromJsonStringPretty } from "@t3tools/shared/schemaJson";
+import type { StoredSidebarRowLayout } from "@t3tools/shared/sidebarRowLayout";
 import { themeCssLoadsRemoteFiles } from "@t3tools/shared/themeCss";
 import {
   MOBILE_DEFAULT_THEME_ID,
@@ -36,6 +37,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import { lock } from "proper-lockfile";
 
 import * as ServerConfig from "./config.ts";
 import * as ServerSettings from "./serverSettings.ts";
@@ -89,17 +91,60 @@ export class EnvironmentThemeRefusedError extends Schema.TaggedError<Environment
   }
 }
 
-/** The settings write that makes a theme or mode the default failed. */
+/**
+ * Hold through the settings write so CLI and server publishers share one catalog snapshot.
+ * Returns a guard that skips a rollback once a stalled holder has lost the lock to another.
+ */
+export const acquireThemePublishLock = Effect.fn("EnvironmentTheme.acquirePublishLock")(function* (
+  themesDir: string,
+  themeId: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  yield* fs
+    .makeDirectory(themesDir, { recursive: true })
+    .pipe(
+      Effect.mapError(
+        (cause) => new EnvironmentThemeRefusedError({ themeId, problem: NOT_PUBLISHED, cause }),
+      ),
+    );
+  let compromised = false;
+  yield* Effect.acquireRelease(
+    Effect.tryPromise({
+      try: () =>
+        lock(themesDir, {
+          lockfilePath: NodePath.join(themesDir, ".t3-theme-publish.lock"),
+          stale: 60_000,
+          onCompromised: () => {
+            compromised = true;
+          },
+        }),
+      catch: (cause) =>
+        new EnvironmentThemeRefusedError({
+          themeId,
+          problem:
+            (cause as { code?: unknown } | null)?.code === "ELOCKED"
+              ? "could not be published because the themes directory is busy. Try again."
+              : NOT_PUBLISHED,
+          cause,
+        }),
+    }),
+    (release) => Effect.promise(() => release().catch(() => undefined)),
+  );
+  return (rollback: Effect.Effect<void>) =>
+    Effect.suspend(() => (compromised ? Effect.void : rollback));
+});
+
+/** The settings write that makes a theme, mode, or sidebar row layout the default failed. */
 export class EnvironmentThemeNotSelectedError extends Schema.TaggedError<EnvironmentThemeNotSelectedError>()(
   "EnvironmentThemeNotSelectedError",
   {
-    /** Absent when only the appearance was set. */
+    /** Absent when only the appearance or sidebar row layout was set. */
     themeId: Schema.optional(Schema.String),
     cause: Schema.Defect(),
   },
 ) {
   override get message(): string {
-    const subject = this.themeId === undefined ? "The appearance" : `Theme "${this.themeId}"`;
+    const subject = this.themeId === undefined ? "The change" : `Theme "${this.themeId}"`;
     return `${subject} was not applied, because the settings could not be saved.`;
   }
 }
@@ -113,6 +158,7 @@ export class EnvironmentThemeService extends Context.Service<
     readonly read: (themeId?: string) => Effect.Effect<
       {
         readonly current: string;
+        readonly sidebarRowLayout: StoredSidebarRowLayout;
         /** Where theme files and their background images live. */
         readonly themesDir: string;
         readonly themes: ReadonlyArray<EnvironmentTheme>;
@@ -122,18 +168,21 @@ export class EnvironmentThemeService extends Context.Service<
     >;
 
     /**
-     * Makes `themeId` the environment theme and `appearance` its mode, so connected clients
-     * switch to them. With `theme`, first publishes that file under the id, replacing one already
-     * there.
+     * Makes `themeId` the environment theme, `appearance` its mode, and `sidebarRowLayout` its
+     * sidebar row layout, so connected clients switch to them. With `theme`, first publishes that
+     * file under the id, replacing one already there. The layout must already be valid.
      */
     readonly apply: (
-      input:
+      input: (
         | {
             readonly themeId: string;
             readonly theme?: EnvironmentThemeFile | undefined;
-            readonly appearance?: Exclude<DefaultAppearancePreference, ""> | undefined;
           }
-        | { readonly appearance: Exclude<DefaultAppearancePreference, ""> },
+        | { readonly themeId?: undefined }
+      ) & {
+        readonly appearance?: Exclude<DefaultAppearancePreference, ""> | undefined;
+        readonly sidebarRowLayout?: StoredSidebarRowLayout | undefined;
+      },
     ) => Effect.Effect<void, EnvironmentThemeRefusedError | EnvironmentThemeNotSelectedError>;
 
     /** Subscribes before reading to retain changes during connection. */
@@ -401,6 +450,9 @@ const make = Effect.gen(function* () {
       });
     }
 
+    const whileLocked = yield* acquireThemePublishLock(environmentThemesDir, themeId).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+    );
     const destination = `${environmentThemesDir}/${themeId}${THEME_FILE_SUFFIX}`;
     // The watcher reads only .json names, so it never sees a half-written file.
     const staging = `${destination}.staging-${process.pid}`;
@@ -426,10 +478,9 @@ const make = Effect.gen(function* () {
     const revert = Option.match(previous, {
       onNone: () => fs.remove(destination, { force: true }),
       onSome: replace,
-    }).pipe(Effect.ignore, Effect.andThen(refresh), Effect.asVoid);
+    }).pipe(Effect.ignore, whileLocked, Effect.andThen(refresh), Effect.asVoid);
 
-    yield* fs.makeDirectory(environmentThemesDir, { recursive: true }).pipe(
-      Effect.andThen(replace(contents)),
+    yield* replace(contents).pipe(
       Effect.mapError(
         (cause) => new EnvironmentThemeRefusedError({ themeId, problem: NOT_PUBLISHED, cause }),
       ),
@@ -445,9 +496,8 @@ const make = Effect.gen(function* () {
   const apply: EnvironmentThemeService["Service"]["apply"] = Effect.fn(
     "EnvironmentThemeService.apply",
   )(function* (input) {
-    const themeId = "themeId" in input ? input.themeId : undefined;
+    const { themeId, appearance, sidebarRowLayout } = input;
     const theme = "theme" in input ? input.theme : undefined;
-    const { appearance } = input;
     if (themeId !== undefined && !isEnvironmentThemeId(themeId)) {
       return yield* new EnvironmentThemeRefusedError({ themeId, problem: INVALID_ID });
     }
@@ -463,6 +513,12 @@ const make = Effect.gen(function* () {
           ...(appearance === undefined
             ? {}
             : { defaultAppearance: appearance, defaultAppearanceSetAt: setAt }),
+          ...(sidebarRowLayout === undefined
+            ? {}
+            : {
+                defaultSidebarRowLayout: sidebarRowLayout,
+                defaultSidebarRowLayoutSetAt: setAt,
+              }),
         })
         .pipe(Effect.mapError((cause) => new EnvironmentThemeNotSelectedError({ themeId, cause })));
     });
@@ -484,7 +540,7 @@ const make = Effect.gen(function* () {
         }
         const revert = yield* publish(themeId, theme);
         yield* select.pipe(Effect.tapError(() => revert));
-      }),
+      }).pipe(Effect.scoped),
     );
   });
 
@@ -492,9 +548,10 @@ const make = Effect.gen(function* () {
     "EnvironmentThemeService.read",
   )(function* (themeId) {
     const { themes } = yield* refresh;
-    const { defaultTheme } = yield* settings.getSettings;
+    const { defaultTheme, defaultSidebarRowLayout } = yield* settings.getSettings;
     const themesDir = environmentThemesDir;
-    if (themeId === undefined) return { current: defaultTheme, themesDir, themes };
+    const current = { current: defaultTheme, sidebarRowLayout: defaultSidebarRowLayout };
+    if (themeId === undefined) return { ...current, themesDir, themes };
     const theme = themes.find((candidate) => candidate.id === themeId);
     if (theme === undefined) {
       return yield* new EnvironmentThemeRefusedError({
@@ -503,7 +560,7 @@ const make = Effect.gen(function* () {
         known: themes.map(({ id }) => id),
       });
     }
-    return { current: defaultTheme, themesDir, themes, theme };
+    return { ...current, themesDir, themes, theme };
   });
 
   return {

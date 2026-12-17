@@ -1,5 +1,447 @@
 # effect
 
+## 4.2.0
+
+### Minor Changes
+
+- [#10149](https://github.com/Effect-TS/effect/pull/10149) [`ad548eb`](https://github.com/Effect-TS/effect/commit/ad548ebad0d6bf4807438d629a3405d08a060758) - Add `Toolkit.HandlerContext.modelOutput` so tool handlers can set the model-facing output for their final result.
+  
+  Manually constructed `Toolkit.HandlerContext` values must now include `modelOutput` (e.g. `() => Effect.void`).
+
+- [#10149](https://github.com/Effect-TS/effect/pull/10149) [`33352ec`](https://github.com/Effect-TS/effect/commit/33352ec0f0f2cff780066525e13ce717c1677fe0) - Support passing numeric file descriptors in `ChildProcess` (`stdin`, `stdout`, `stderr`, and `additionalFds`) and add `ChildProcessHandle.exitStatus` (`ExitStatus`) for structured exit codes and terminating signals.
+  
+  Custom `ChildProcessSpawner.makeHandle` implementations must now provide `exitStatus`.
+
+- [#11289](https://github.com/Effect-TS/effect/pull/11289) [`c97eaa9`](https://github.com/Effect-TS/effect/commit/c97eaa9425ba1d3eb67776175704167cb818acb7) - Add `Context.isServiceNotFoundError` to recognize missing-service defects and read the missing service's `key` without parsing the error message.
+
+- [#10149](https://github.com/Effect-TS/effect/pull/10149) [`ac4eb36`](https://github.com/Effect-TS/effect/commit/ac4eb3649e3aa48506d38bfc94da2f9124665280) - `Cookies` now identifies cookies by name, domain and path, so `HttpClientResponse.cookies`, `HttpClient.withCookiesRef` and `HttpServerResponse` keep same-name cookies set for a different domain or path.
+  
+  - `Cookies.cookies` and the `Schema.Cookies` isomorphic encoding are now a `ReadonlyArray<Cookie>` in the order cookies were last set. Replace `cookies.cookies[name]` with `Cookies.get` or `Cookies.getValue`.
+  - On `cookies.cookies`, `in` and `Object.hasOwn` check array properties rather than cookie names, while `Object.keys` and `Object.entries` enumerate array indices rather than names. Use `Option.isSome(Cookies.get(cookies, name))` for name-based membership, or enumerate `Cookies.toRecord(cookies)` for names and decoded string values (the last cookie set for each name).
+  - `Cookies` constructors and combinators that add a cookie, and the `HttpServerResponse` cookie helpers, replace an existing cookie only when its name, domain and path match. Pass the same `domain` and `path` to override or expire a cookie.
+
+- [#11082](https://github.com/Effect-TS/effect/pull/11082) [`d056634`](https://github.com/Effect-TS/effect/commit/d0566349224b43a9ca8be1f33158b2632d807424) - Add `captureStackTrace: false` to `Effect.fn` to skip call-site stack capture while retaining the definition location and, for named functions, the tracing span.
+
+- [#11076](https://github.com/Effect-TS/effect/pull/11076) [`1bd72dd`](https://github.com/Effect-TS/effect/commit/1bd72ddc8ad1d03cdb7eda77b3e54beed219dcfe) - Add `EventLog.replay` and a `replay` option for `EventLog.layer`, which rebuild projections by running the registered handlers over the local journal.
+
+- [#11075](https://github.com/Effect-TS/effect/pull/11075) [`21b678d`](https://github.com/Effect-TS/effect/commit/21b678d04ec59c2366ab007548339a99f36122c3) - Fix `FileSystem.remove` failing on empty directories on Node and Bun, and report non-empty directories with the new `DirectoryNotEmpty` tag. Exhaustive `SystemErrorTag` handlers must add a `DirectoryNotEmpty` case.
+
+- [#10149](https://github.com/Effect-TS/effect/pull/10149) [`36a5e5f`](https://github.com/Effect-TS/effect/commit/36a5e5f82c37807159d4e29d9cbc6c92035d5f8b) - Add `Filter.map` to transform passing values while preserving failures.
+
+- [#11273](https://github.com/Effect-TS/effect/pull/11273) [`b65551a`](https://github.com/Effect-TS/effect/commit/b65551a28e8f7f9059453c1630cf08120d61b053) - `HttpApiClient` client spans now record the endpoint path as `url.template` and are named like `GET /users/:id` instead of `GET`. Provide `HttpClient.SpanNameGenerator` with `(request) => request.method` to restore method-only names.
+
+- [#10149](https://github.com/Effect-TS/effect/pull/10149) [`d055e9f`](https://github.com/Effect-TS/effect/commit/d055e9f422e09c8c37f2209c8e6dffeb57e0453d) - Add `failsWith` to `HttpClient.withRateLimiter` to report limiter failures as either raw limiter errors or HTTP transport errors.
+  
+  Omitting the option still returns raw limiter errors at runtime. Calls with an omitted, hidden, or union-valued mode now add both `RateLimiterError` and `HttpClientError` to the inferred error type. Specify `failsWith: "RateLimiterError"` to retain the previous narrow type, or `failsWith: "HttpClientError"` to add only the HTTP error.
+
+- [#10149](https://github.com/Effect-TS/effect/pull/10149) [`96596ea`](https://github.com/Effect-TS/effect/commit/96596ea832eb9514d10f9c226d00bde2cf9ae1c0) - Build `HttpRouter.toHttpEffect` apps with their own router, so sub-app routes and middleware no longer register on the outer server's router when built inside `HttpRouter.serve` or `HttpRouter.toWebHandler`. The sub-app's router also stands in for `HttpRouter.layer` within the app, so apps that provide it themselves are isolated too.
+  
+  `HttpRouter.serve` likewise always builds its own router, instead of reusing an `HttpRouter.layer` already built outside it. Its `routerConfig` option now always applies.
+  
+  `Layer.forkMemoMap`, `Layer.forkMemoMapUnsafe` and `Layer.CurrentMemoMap.forkOrCreate` accept a `fresh` option listing layers that the child memo map builds again instead of reusing from its parent.
+
+- [#10149](https://github.com/Effect-TS/effect/pull/10149) [`e29869a`](https://github.com/Effect-TS/effect/commit/e29869a863b95498747b3b65d34f846ff6ab7088) - Add `Match.whenFilter`, a case that runs a `Filter` once and passes its extracted value to the handler, falling through with the original input when the filter fails.
+
+- [#10149](https://github.com/Effect-TS/effect/pull/10149) [`847e605`](https://github.com/Effect-TS/effect/commit/847e6055d3397f81cbc8b2ef8911f14b308cc176) - `McpSchema.InputRequired` is now a schema class and `McpSchema.McpInputRequest` is now a schema, so a toolkit tool can declare `failure: McpSchema.InputRequired`.
+  
+  ### Migration
+  
+  - The `McpSchema.InputRequired` constructor now validates its fields and throws when they are invalid, for example for an unknown input request `method`.
+  - A `Schema.instanceOf(McpSchema.InputRequired)` failure schema has no JSON codec, so in `failureMode: "return"` it fails with `ToolResultEncodingError`. Declare `failure: McpSchema.InputRequired` instead.
+
+- [#11256](https://github.com/Effect-TS/effect/pull/11256) [`6c6ea9f`](https://github.com/Effect-TS/effect/commit/6c6ea9f41ad4f6e57ba2709743cfe142e2f65ad4) - `McpServer` now classifies server-generated tool error results as `failure` (with an optional tag), `invalidInput`, or `internal` in `_meta["website.effect/toolError"]`, decoded with `McpSchema.ToolErrorInfo`. Undeclared failures in `"return"` mode now produce a generic error message, as in `"error"` mode.
+
+- [#10149](https://github.com/Effect-TS/effect/pull/10149) [`d211297`](https://github.com/Effect-TS/effect/commit/d2112974d6ece2e378f40602d594f2b43453c03e) - `McpServer.toolkit` and `McpServer.registerToolkit` return a declared `McpSchema.InputRequired` failure as an `input_required` result, so toolkit tools can request client input.
+
+- [#11179](https://github.com/Effect-TS/effect/pull/11179) [`50c5327`](https://github.com/Effect-TS/effect/commit/50c532796430bf16aca8f0da38767bd4ec9922c9) - MCP Toolkit tools whose success JSON Schema has a top-level `type: "string"` now omit `outputSchema` and `structuredContent`, returning plain text by default or `toModelOutput` content when configured.
+  On 2026-07-28, clients of these tools must omit `schema` from `McpClient.callTool` and read `content` instead; see the [client migration guide](https://github.com/Effect-TS/effect/blob/v4/next-minor/packages/effect/MCP.md#migrate-clients-of-string-tools).
+
+- [#10149](https://github.com/Effect-TS/effect/pull/10149) [`f6075de`](https://github.com/Effect-TS/effect/commit/f6075de491fe8247328c86979cab766b974ed835) - Add trace sampling to the OTLP tracer.
+
+- [#10149](https://github.com/Effect-TS/effect/pull/10149) [`a366aea`](https://github.com/Effect-TS/effect/commit/a366aeadc60c3d191d77f2ffea0c3f992e398259) - Add the unstable `PathFilter` module, make `FileSystem.glob` take a single `PathFilter.Input` instead of a pattern and options, and add experimental `IgnoreFile` parsers that build `PathFilter`s from `.gitignore` and `.dockerignore` sources.
+
+- [#10149](https://github.com/Effect-TS/effect/pull/10149) [`4fcd9ac`](https://github.com/Effect-TS/effect/commit/4fcd9ac2b4772179de11afde92064fc43adbc8e6) - Add `acquiring` to `Pool.stats` and `PgClient.poolStats` to count in-flight acquisitions independently of waiting borrowers.
+  
+  Manually constructed `Pool.Stats` snapshots must include `acquiring` (use `0` when no acquisition is running).
+
+- [#11118](https://github.com/Effect-TS/effect/pull/11118) [`4641c9c`](https://github.com/Effect-TS/effect/commit/4641c9c7f75cd101f291dffca586c552c4a8aeeb) - Fix RPC and MCP stdio servers to skip lines containing only spaces or tabs and reply with `-32600 Invalid Request` for JSON values that are not JSON-RPC messages.
+
+- [#10149](https://github.com/Effect-TS/effect/pull/10149) [`c1bbe62`](https://github.com/Effect-TS/effect/commit/c1bbe6267bb8b3246bfcec51d0adba27a35eeae9) - Add the module function `Semaphore.withPermitsTraced(limit, permits, spanName, options?)` to trace time spent waiting for permits without tracing the guarded effect.
+
+- [#11083](https://github.com/Effect-TS/effect/pull/11083) [`3504edd`](https://github.com/Effect-TS/effect/commit/3504edd63e604c5a0796c19e52082428c12e15f8) - `effect/crypto` can now sign and verify ML-DSA (FIPS 204) with `Signature.mlDsa44`, `Signature.mlDsa65` and `Signature.mlDsa87`, and `KeyFormat` reads and writes ML-DSA keys as SPKI and PKCS#8.
+
+- [#10149](https://github.com/Effect-TS/effect/pull/10149) [`a154d06`](https://github.com/Effect-TS/effect/commit/a154d06b32fcfc062ca5baac9e0e0450acf40a78) - Add `SqlClient.batch`, which returns each statement's rows as a typed tuple and runs as one atomic round trip on PostgreSQL (also via the new `PgConnection.batch`) and libSQL, or one statement at a time on drivers without the new optional `Connection.executeBatch` hook.
+
+- [#10149](https://github.com/Effect-TS/effect/pull/10149) [`f22c052`](https://github.com/Effect-TS/effect/commit/f22c0528865c89cdf8b3ed67d55910e00969bee8) - Add `onStdinEnd: "interrupt"` to `McpServer.layerStdio` and `RpcServer.layerProtocolStdio` to stop the server when stdin closes, interrupting active requests without remote cancellation.
+  
+  ### Breaking changes
+  
+  - `RpcServer.layerProtocolStdio` and `RpcServer.makeProtocolStdio` are now functions: replace `RpcServer.layerProtocolStdio` with `RpcServer.layerProtocolStdio()` and `RpcServer.makeProtocolStdio` with `RpcServer.makeProtocolStdio()`.
+
+- [#11251](https://github.com/Effect-TS/effect/pull/11251) [`d1667dc`](https://github.com/Effect-TS/effect/commit/d1667dc825bf8f91b72f81519e91cb03dbb3b789) - Add data-first forms to `String.replace`, `replaceAll`, `slice`, `substring`, `includes`, `startsWith`, `endsWith`, `indexOf`, `lastIndexOf`, `localeCompare`, `match`, `matchAll`, `padStart`, `padEnd`, and `repeat`.
+  
+  When passing these helpers as callbacks, use a unary wrapper to avoid type errors or unintended data-first calls, for example `counts.map((n) => String.repeat(n))`.
+
+- [#10149](https://github.com/Effect-TS/effect/pull/10149) [`603e1ef`](https://github.com/Effect-TS/effect/commit/603e1efe3709f992d2cb0dac510bcdff93c811f3) - Add `String.hasNonWhitespace`, which checks whether a string contains at least one non-whitespace character.
+
+- [#11147](https://github.com/Effect-TS/effect/pull/11147) [`7f2cc86`](https://github.com/Effect-TS/effect/commit/7f2cc8614db7f1d331653cfed6ebf6689919b8e2) - `String.indexOf` and `String.lastIndexOf` now accept an optional `position` argument to start the search at an offset.
+
+- [#10149](https://github.com/Effect-TS/effect/pull/10149) [`30a8fbf`](https://github.com/Effect-TS/effect/commit/30a8fbfe5dacfb6523d145e922d90f2283ee4842) - Add a `blockedOn` option to `Effect.callback`, which tells a Supervisor what the waiting fiber is blocked on; existing calls are unchanged.
+  
+  Also add the experimental `Supervisor` module for observing fiber lifecycles. A Supervisor is called when each fiber starts, blocks, unblocks and ends, and is told what a blocked fiber waits on. Install one with `Effect.withSupervisor` or `Supervisor.layer`, and combine several with `Supervisor.combine`. This release also adds `TestClock.stateUnsafe` for reading the pending test sleeps, and the guards `Latch.isLatch`, `Semaphore.isSemaphore`, `PartitionedSemaphore.isPartitionedSemaphore`, `TxRef.isTxRef` and `PubSub.isSubscription`.
+
+- [#11256](https://github.com/Effect-TS/effect/pull/11256) [`6c6ea9f`](https://github.com/Effect-TS/effect/commit/6c6ea9f41ad4f6e57ba2709743cfe142e2f65ad4) - Add `Tar.encode({ omitEndOfArchive: true })` to omit the end-of-archive marker from intermediate fragments of a concatenated archive. Use `Tar.encode()` for the final fragment to write the marker.
+
+- [#10149](https://github.com/Effect-TS/effect/pull/10149) [`5fea4eb`](https://github.com/Effect-TS/effect/commit/5fea4eb75c1ecde3f0db6e92db5257abf025adea) - Support TOML 1.1 syntax in `Toml.parse`: multiline inline tables with comments and trailing commas, the `\e` and `\xHH` escapes, and times without seconds. Times without seconds are normalized to `:00`, so `13:37` parses as `"13:37:00"`.
+
+- [#11256](https://github.com/Effect-TS/effect/pull/11256) [`6c6ea9f`](https://github.com/Effect-TS/effect/commit/6c6ea9f41ad4f6e57ba2709743cfe142e2f65ad4) - Add page scroll and viewport resize events to `HtmlSubscription.onWindow`, carrying page offsets and viewport dimensions. `TestGlobalEvents.fire` and `HtmlScene.fireWindow` support both events with payload fields defaulting to zero.
+
+- [#10149](https://github.com/Effect-TS/effect/pull/10149) [`3fae6ad`](https://github.com/Effect-TS/effect/commit/3fae6adab36436cc7f3ca8f57213b33a7c4387ff) - Add `Yaml.parseAll` for YAML document streams, with anchors scoped to each document and support for the `%YAML 1.2` directive.
+  
+  `Yaml.parse` now fails on input it used to misread instead of skipping or dropping it: `%YAML` versions other than 1.2, `%TAG` and other directives, a directive without a following `---`, and plain scalars starting with `%`. Input with more than one document still fails, with a message pointing to `Yaml.parseAll`.
+
+- [#10149](https://github.com/Effect-TS/effect/pull/10149) [`ddd3e73`](https://github.com/Effect-TS/effect/commit/ddd3e73530d66920679fae35af085783ce931832) - `Yaml.parse` now returns a `Result` instead of throwing, failing with an `EncodingError` on invalid input.
+
+- [#10149](https://github.com/Effect-TS/effect/pull/10149) [`24e1b04`](https://github.com/Effect-TS/effect/commit/24e1b04d00660d7b515cb36f6e1437517599cdc8) - Add `Yaml.stringify` and `Yaml.stringifyAll` for block-style YAML output, and extend parsing with YAML 1.2 core tags and more collection and multiline scalar syntax.
+  
+  ### Breaking changes
+  
+  - `Yaml.parse` and `Yaml.parseAll` now use YAML 1.2 core scalar, tag and key resolution. Quote values and keys to preserve literal text.
+  - Unsupported tags, key properties and invalid or ambiguous collection syntax now fail instead of becoming text. Quote literals or use supported YAML syntax.
+  - Non-YAML whitespace is preserved, and parsing enforces nesting and merge-expansion limits. Remove unintended whitespace or byte order marks, and reduce excessive nesting or merge expansion.
+
+### Patch Changes
+
+- [#11291](https://github.com/Effect-TS/effect/pull/11291) [`45cbe18`](https://github.com/Effect-TS/effect/commit/45cbe18edc5df1bc86a69f6088f619ad1dc9c320) - Fix `Schema.toType(SchemaBinary.toCodec(schema))` accepting invalid values when encoding.
+
+- [#11214](https://github.com/Effect-TS/effect/pull/11214) [`d65c927`](https://github.com/Effect-TS/effect/commit/d65c92790fd8f89991f6174fe18cb3684bbf6dfd) - Allow `rel="external"` on links and GET forms to trigger full page loads in `BrowserRouter`.
+
+- [#11209](https://github.com/Effect-TS/effect/pull/11209) [`d0c4ccb`](https://github.com/Effect-TS/effect/commit/d0c4ccb462c82e79af79db21707b879ab2136c06) - Pass `restore: false` to `BrowserRouter.layer`, `BrowserRouter.layerHash`, or `Router.memory` to disable saving and restoring component state and query results for the whole router.
+
+- [#11051](https://github.com/Effect-TS/effect/pull/11051) [`ddc5b58`](https://github.com/Effect-TS/effect/commit/ddc5b589c6cb1e77b9e0ea6deaf8b9279b2d7050) - In browsers without `setImmediate`, fibers now yield through `scheduler.postTask` when it is available, avoiding the 4ms clamp on nested `setTimeout` calls. Forks, waits, `onExit` finalizers, `Queue.offer`, `Queue.take` and `Pool` lease returns take fewer fiber steps, so returned leases are available sooner and automatic yields can land at different points.
+
+- [#11035](https://github.com/Effect-TS/effect/pull/11035) [`28232de`](https://github.com/Effect-TS/effect/commit/28232dea3be2f58b78bbf6ceeb6cb2a343ad680a) - Reduce allocation when a failure passes through exit handlers inside a traced call such as `Effect.fn`. `Cause.annotate` and the runtime no longer call a reason's own `annotate` method, so overriding it is not supported.
+
+- [#11306](https://github.com/Effect-TS/effect/pull/11306) [`c89bd42`](https://github.com/Effect-TS/effect/commit/c89bd4281b1b0d43b546cce1e78d0b1966060e0e) - Reduce allocation in `Cause.combine` when merging causes with distinct reasons.
+
+- [#11074](https://github.com/Effect-TS/effect/pull/11074) [`981d2b4`](https://github.com/Effect-TS/effect/commit/981d2b429398cf32cb7fd88ef390cbc9f29a6aa6) - Fix cluster entities retired by the idle reaper interrupting requests that arrived while they were being removed; those requests now complete on the existing entity or its successor.
+
+- [#10991](https://github.com/Effect-TS/effect/pull/10991) [`8dfec63`](https://github.com/Effect-TS/effect/commit/8dfec63ce1fc8d82a5bc667f0ab175a7b5db82b1) - Fix `ClusterWorkflowEngine` waking a polling parent before a discarded child workflow's result is saved, by deferring the parent's `resume` wake with `DeliverAt` until the child's terminal reply is stored.
+
+- [#11030](https://github.com/Effect-TS/effect/pull/11030) [`0aec37c`](https://github.com/Effect-TS/effect/commit/0aec37c0f21e8ae0314a65ba1b1278cebe168b34) - `Context.add` reuses an existing overlay slot when replacing a service, avoiding a full service-map copy even at the overlay limit.
+
+- [#11031](https://github.com/Effect-TS/effect/pull/11031) [`4d6ba15`](https://github.com/Effect-TS/effect/commit/4d6ba15caf0df09d5b8c4f23e5b745f80e94baa4) - `Context.merge`, `Effect.provideContext` and `Effect.provide(context)` can avoid copying a large context when adding a few services to it.
+
+- [#11065](https://github.com/Effect-TS/effect/pull/11065) [`201e714`](https://github.com/Effect-TS/effect/commit/201e71473cc188a9e6b0c9d1c26eaeab80e9e2a2) - Reduce allocations in `Effect.all` over a struct.
+
+- [#11180](https://github.com/Effect-TS/effect/pull/11180) [`855acf5`](https://github.com/Effect-TS/effect/commit/855acf5117c58dcdf8345cc127458d101b8bf208) - Add `effect/ui`, a UI library built on Effect, moved here from the Effect-TS/ui repository. Its API is unstable and may change in minor releases.
+  
+  - `effect/ui`: components, views, commands, queries and routing.
+  - `effect/ui/html`: the DOM host, server rendering, hydration and Vite plugins.
+  - `effect/ui/kit`: headless, accessible components such as Dialog, Menu, Select and Tabs.
+  - `effect/ui/testing` and `effect/ui/html/testing`: test hosts and helpers.
+  
+  Add three packages alongside it:
+  
+  - `@effect/ui-devtools`: an inspector, overlay and MCP server for an app's message log.
+  - `@effect/ui-native` (experimental): a React Native host, without React.
+  - `@effect/ui-opentui` (experimental): an OpenTUI terminal host.
+
+- [#11087](https://github.com/Effect-TS/effect/pull/11087) [`3674d15`](https://github.com/Effect-TS/effect/commit/3674d15ea9b9c41428dae35cd55bcb68c2347881) - `EventJournal.layerIndexedDb` now announces committed entries to other tabs on the same database, so their `EventLog` invalidates `groupReactivity` keys without a server round trip.
+
+- [#11268](https://github.com/Effect-TS/effect/pull/11268) [`27b090b`](https://github.com/Effect-TS/effect/commit/27b090beb0a098d7fcd5d9dab69c39cbb2902bf1) - `effect/ui/MessageLog` now shows whether a fetch started without a cached success (`empty`) and which component's watch or `$.loadMore` started it (`watcher`). Watch fetches retain their render's `causedBy` when updates are batched.
+
+- [#11013](https://github.com/Effect-TS/effect/pull/11013) [`546da96`](https://github.com/Effect-TS/effect/commit/546da96a8bc62d686e59ceb7499936455f5dd7b5) - Resume fibers whose captured async context can no longer be entered, such as a context from an ended Cloudflare Workers request, instead of leaving them suspended.
+
+- [#11069](https://github.com/Effect-TS/effect/pull/11069) [`e9d5f83`](https://github.com/Effect-TS/effect/commit/e9d5f83878859e8375c89e3f8aa6b5545caed40c) - `Effect.fn` and `Effect.withSpan` calls allocate less, because the fiber cache is no longer rebuilt when only the span or stack frame changes.
+
+- [#11212](https://github.com/Effect-TS/effect/pull/11212) [`e8d9fae`](https://github.com/Effect-TS/effect/commit/e8d9fae289ea633da2d4fd939d1b74fbe43c2888) - `QueryPersistence.layerKvs` now skips the one-second write delay when the app becomes hidden and for subsequent saves while hidden, including while offline.
+
+- [#11067](https://github.com/Effect-TS/effect/pull/11067) [`371aa23`](https://github.com/Effect-TS/effect/commit/371aa23ebf220c4199f1166580280934aa6a3955) - Reduce allocations in sequential `Effect.forEach` and `Effect.all` over arrays.
+
+- [#11036](https://github.com/Effect-TS/effect/pull/11036) [`9c88614`](https://github.com/Effect-TS/effect/commit/9c88614e32b7f66b63e0a7e6130044f4e1681974) - Reduce memory allocated per call by `Formatter.formatJson` and the JSON loggers built on it.
+
+- [#11112](https://github.com/Effect-TS/effect/pull/11112) [`6807aac`](https://github.com/Effect-TS/effect/commit/6807aac5e298afb8af4cfffeba49c89a04162ba1) - Add `HttpApiClient.fromGroup` to build a typed client for an `HttpApiGroup` without declaring an `HttpApi`.
+
+- [#11290](https://github.com/Effect-TS/effect/pull/11290) [`65199a4`](https://github.com/Effect-TS/effect/commit/65199a42f4436854648d90d681db11d3a5f8985b) - Add `HttpApiMiddleware.layerClientSecurity` and `HttpApiClient.securityEncode` so HTTP API clients send credentials where the middleware's security scheme declares them.
+
+- [#11114](https://github.com/Effect-TS/effect/pull/11114) [`df4258d`](https://github.com/Effect-TS/effect/commit/df4258de07ea106b8743d2fda65b6f93bbcbf126) - Validate explicit closed `params` schemas in `HttpApiEndpoint` against encoded wire keys for segment-leading `:param` placeholders at compile time and runtime (including `.prefix()`), while preserving literal action suffixes and omitted `params` for raw `HttpRouter.RouteContext` handlers.
+
+- [#11301](https://github.com/Effect-TS/effect/pull/11301) [`1a1cb48`](https://github.com/Effect-TS/effect/commit/1a1cb4829b3f22988038b96bb130590c391ddf4f) - Add opt-in W3C baggage parsing with `HttpMiddleware.baggage` and forwarding with `HttpClient.withBaggage`. `HttpClient.followRedirects` strips baggage on cross-origin redirects.
+
+- [#11120](https://github.com/Effect-TS/effect/pull/11120) [`c1c81fa`](https://github.com/Effect-TS/effect/commit/c1c81facafb17ca83c8dea46f74e9f2f436dd4a8) - Add `HttpClient.retryAfterAtMost(max)` for use with `Schedule.while` to stop `retryTransient` before sleeping when the server's `Retry-After` delay exceeds `max`.
+
+- [#11037](https://github.com/Effect-TS/effect/pull/11037) [`945fe8f`](https://github.com/Effect-TS/effect/commit/945fe8f2371665accc73e5a69a64033b6f1bc614) - Reduce allocations in `Headers.isRedactedName` and HTTP client response `headers`, which are now read from the source once per response.
+
+- [#11287](https://github.com/Effect-TS/effect/pull/11287) [`dc1ebd4`](https://github.com/Effect-TS/effect/commit/dc1ebd4a31a26fb74c5574bf6aa8ef7a4426c017) - Add `HttpMiddleware.rateLimit` to enforce a `RateLimiter` quota with customizable 429 responses, quota headers, and `Retry-After` for finite delays. Fix `HttpEffect.toHandled` to run pre-response handlers when middleware returns a response without running the app.
+
+- [#11177](https://github.com/Effect-TS/effect/pull/11177) [`f4d1d82`](https://github.com/Effect-TS/effect/commit/f4d1d828e8f1eb4ad9f1ba8c0d872429e7ee62d4) - Add `ready()` to `HttpEffect.toWebHandlerLayer`, `HttpEffect.toWebHandlerLayerWith`, and `HttpRouter.toWebHandler`. Its promise resolves once the handler is installed or rejects with the build error, so callers can await initialization before accepting requests.
+
+- [#11203](https://github.com/Effect-TS/effect/pull/11203) [`aa0be5a`](https://github.com/Effect-TS/effect/commit/aa0be5afc1774deeebe11c2b41f38aa342c44271) - Restrict hydration's submit handling to HTML forms so it no longer cancels submit events on SVG or MathML elements named `form`.
+
+- [#11249](https://github.com/Effect-TS/effect/pull/11249) [`eb38445`](https://github.com/Effect-TS/effect/commit/eb3844506d88956cab670a0260cb3862ade65b55) - Fix `Ini.parse` to replace earlier scalar or array values with sections when their names match, including empty sections. Repeated sections continue to merge.
+
+- [#10940](https://github.com/Effect-TS/effect/pull/10940) [`8245e5a`](https://github.com/Effect-TS/effect/commit/8245e5a271254a33c41ac1c1314ce705e950f5b8) - Add an unstable `onReference` option to `JsonSchema.fromSchemaOpenApi3_1` and `JsonSchema.fromSchemaOpenApi3_0` to report each visited reference with its original value and keyword.
+
+- [#11007](https://github.com/Effect-TS/effect/pull/11007) [`7c99faa`](https://github.com/Effect-TS/effect/commit/7c99faa89702c319d7fcd796dc84094fe30a02b6) - Include the build error in `LayerRef.make` and `LayerRef.Service` layer types whenever `preload` can be true.
+
+- [#11310](https://github.com/Effect-TS/effect/pull/11310) [`2f31adb`](https://github.com/Effect-TS/effect/commit/2f31adbddc7339e987b7ace804baf7aae41bc878) - Add `McpServer.layerHttp`'s `maxSessions` option (default `10_000`, `"unbounded"` to disable eviction) to evict the least recently used idle sessions, whose ids then receive `404`. Active POSTs protect their sessions through response completion, allowing temporary overflow that later initialization trims as sessions become idle.
+
+- [#11010](https://github.com/Effect-TS/effect/pull/11010) [`a2d31c4`](https://github.com/Effect-TS/effect/commit/a2d31c4a4254a82b92eb89e660759b6ac8dc3fec) - Fix `McpServer` omitting `$defs` from tool input schemas on MCP protocol revisions 2024-11-05 and 2025-03-26, which left nested `$ref`s dangling.
+
+- [#11274](https://github.com/Effect-TS/effect/pull/11274) [`32ee528`](https://github.com/Effect-TS/effect/commit/32ee528690aafe2101c42b5802c83fbc7a54a19d) - `McpServer` wrappers made with object spread or `Object.create` now support global middleware, skills, and transports. Override the new `addToolSource` service member to intercept tool source registrations.
+
+- [#11078](https://github.com/Effect-TS/effect/pull/11078) [`7dc82f5`](https://github.com/Effect-TS/effect/commit/7dc82f571411e4f8a1cafc2e0a1feb35933d4594) - Stopping `McpServer.layerStdio` no longer answers interrupted in-flight requests with a JSON-RPC `Internal error`.
+
+- [#11018](https://github.com/Effect-TS/effect/pull/11018) [`b1d15a7`](https://github.com/Effect-TS/effect/commit/b1d15a7f04ecfa15b06d2b5c24524fa497210868) - Add `McpServer.toolSource` and `McpServer.registerToolSource` for per-request MCP tool resolution and dispatch.
+
+- [#11161](https://github.com/Effect-TS/effect/pull/11161) [`04a5000`](https://github.com/Effect-TS/effect/commit/04a50009de7f7a78174cc4719fb95369b44ad40f) - Omit `outputSchema` from `McpServer.registerToolkit` tool listings when the success schema encodes only absent results, such as `Schema.Void` or `Schema.Undefined`. This prevents MCP clients from rejecting successful calls that return no `structuredContent`.
+
+- [#11012](https://github.com/Effect-TS/effect/pull/11012) [`3b50fb3`](https://github.com/Effect-TS/effect/commit/3b50fb3a42a33c8165c320a8983e47953e68cfe8) - Preserve frequency counts returned by `Metric.value`, `Metric.snapshot`, and `Metric.snapshotUnsafe` when later updates record more observations.
+
+- [#11032](https://github.com/Effect-TS/effect/pull/11032) [`3260f0d`](https://github.com/Effect-TS/effect/commit/3260f0d3535bf9c711e131a8d25c626f6de44580) - Reduce allocations when a metric is updated with several attribute sets in turn, such as alternating `Metric.withAttributes` wrappers.
+
+- [#11057](https://github.com/Effect-TS/effect/pull/11057) [`e4541d4`](https://github.com/Effect-TS/effect/commit/e4541d4db3a38ead317ad77ccd1888425b0fb618) - Reduce the per-call allocation and run-loop cost of `Metric.update`, `Metric.modify`, `Metric.value` and `Metric.remove`.
+
+- [#11280](https://github.com/Effect-TS/effect/pull/11280) [`12c9c65`](https://github.com/Effect-TS/effect/commit/12c9c656d4ee81d8e7bccf16c71275e99ea08d8a) - Add `PersistedQueue.migrationsSql` and `layerMigrationsSql` to run SQL queue migrations during deployment, and `makeStorageSql` and `layerStorageSql` to start workers without migrating. Existing `makeStoreSql` and `layerStoreSql` callers still migrate on startup.
+
+- [#11038](https://github.com/Effect-TS/effect/pull/11038) [`3727adf`](https://github.com/Effect-TS/effect/commit/3727adf73757ee02df1c19b7c36753d5dcf43ca1) - `Pool` no longer starts another acquisition after a failed checkout when no borrower is still waiting.
+
+- [#11257](https://github.com/Effect-TS/effect/pull/11257) [`9e39a91`](https://github.com/Effect-TS/effect/commit/9e39a91f967ebef74601f4c032d77a166bf64304) - Fix `BrowserHost` creating `h.el` descendants such as `title`, `a`, and `feDropShadow` in the HTML namespace under `<svg>`. Preserve SVG namespaces during updates, including when placing bound children again.
+
+- [#11108](https://github.com/Effect-TS/effect/pull/11108) [`fff554d`](https://github.com/Effect-TS/effect/commit/fff554df4db611661500c456f9b0f86273df5b68) - Preserve an explicitly provided empty string `delimiter` in `Prompt.List` instead of falling back to `","`.
+
+- [#11063](https://github.com/Effect-TS/effect/pull/11063) [`6da66ca`](https://github.com/Effect-TS/effect/commit/6da66ca0621e2b5bfe6db3cd8c7d110247269c0e) - Reduce allocations in data-first and data-last `Effect.provideService` calls.
+
+- [#11299](https://github.com/Effect-TS/effect/pull/11299) [`9a8167f`](https://github.com/Effect-TS/effect/commit/9a8167f7996f8fd1f3451f4382227e31a26d4e2e) - Export `Query.makeSignal` and `Query.SettableSignal` from `effect/ui` for custom connectivity and visibility sources. `makeSignal` now delivers changes to the remaining listeners when one throws and rethrows the error in a microtask.
+
+- [#11215](https://github.com/Effect-TS/effect/pull/11215) [`df99cfb`](https://github.com/Effect-TS/effect/commit/df99cfbf76c2e53002b0693a27a004a2fec99a2d) - Make `Route.union` in `effect/ui` resolve malformed path escapes to the `"/*"` catch-all under the route base, preserving malformed segments in `params["*"]`.
+
+- [#11275](https://github.com/Effect-TS/effect/pull/11275) [`4b77125`](https://github.com/Effect-TS/effect/commit/4b77125ac483379ac7ab17b61238ddbe3988931a) - `Router.page` accepts a `Component.lazy` page: link intent starts its load, then prefetches its queries.
+
+- [#11261](https://github.com/Effect-TS/effect/pull/11261) [`83ea661`](https://github.com/Effect-TS/effect/commit/83ea661b2c0c77b0bed37684d334b01eed85a4fa) - Add `Router.unsettled` to `effect/ui` to defer navigation settlement, including scrolling, focus and announcements, while a component holds the subscription. URL and history updates continue as usual.
+
+- [#11130](https://github.com/Effect-TS/effect/pull/11130) [`e307b4b`](https://github.com/Effect-TS/effect/commit/e307b4b8a7c803fb68d264140191528a343169c4) - Keep sibling RPC requests running when server middleware throws synchronously and `disableFatalDefects` is enabled.
+
+- [#11282](https://github.com/Effect-TS/effect/pull/11282) [`9fc56a0`](https://github.com/Effect-TS/effect/commit/9fc56a0428a9d3db6eb79e7f9fd0ebecd6071ae8) - Add `onInvalidRequest` to `RpcServer.make` and its layer and HTTP helpers to observe requests rejected before dispatch for unknown tags or invalid payloads, headers or ids.
+
+- [#11207](https://github.com/Effect-TS/effect/pull/11207) [`358dcaf`](https://github.com/Effect-TS/effect/commit/358dcaf08193967f7687096fa0a358f85b53a250) - Add `spanPrefix` and `spanAttributes` options to `RpcTest.makeClient`, applying them to both the in-memory RPC client and server spans.
+
+- [#11201](https://github.com/Effect-TS/effect/pull/11201) [`0927cc2`](https://github.com/Effect-TS/effect/commit/0927cc2617d36b2912ec83dfeaa2f1b5e6dee1bf) - Preserve existing compiled decoders for dependencies when installing a parent decoder generated by `SchemaAOTCompiler.compile`.
+
+- [#11006](https://github.com/Effect-TS/effect/pull/11006) [`684c691`](https://github.com/Effect-TS/effect/commit/684c691bbe21a772a72797433c95cbc9572029fa) - Fix `SchemaBinary` decoding so that reusing a Node.js `Buffer` leaves previously decoded byte fields intact.
+
+- [#11229](https://github.com/Effect-TS/effect/pull/11229) [`efedd8f`](https://github.com/Effect-TS/effect/commit/efedd8f270b3098c0d689c5f2317d6a1ebb9bd3e) - When a keyed `Component.provide` supplies `Query.layer()`, changing the key now disposes the old cache and interrupts its in-flight fetches. Queries in that subtree use a new, empty cache, so unchanged query arguments no longer reuse results from the previous key.
+
+- [#11259](https://github.com/Effect-TS/effect/pull/11259) [`cb78062`](https://github.com/Effect-TS/effect/commit/cb7806296f19f0eb118ceb9ada4c22332d416e30) - `Query.StreamService` now accepts `persist: true` with `QueryPersistence` to show the latest saved stream value as a stale `Success` while reconnecting, until the first live value replaces it. Optimistic patches are not persisted.
+
+- [#11281](https://github.com/Effect-TS/effect/pull/11281) [`e0a1505`](https://github.com/Effect-TS/effect/commit/e0a1505d99433325e9a7c2ca2038aa4a896838b7) - Add `TestTerminal` to `effect/testing` for scripting terminal input and capturing displayed text. By default, `Prompt.run` fails with `Terminal.QuitError` if it still needs input when the script runs out.
+
+- [#11258](https://github.com/Effect-TS/effect/pull/11258) [`b42d21d`](https://github.com/Effect-TS/effect/commit/b42d21de604684d22165963c5a53a5bf066186c2) - Add `swipeDistance` and `swipeVelocity` props to `ToastProvider` to configure swipe dismissal thresholds, defaulting to 40 px and 0.5 px/ms.
+
+- [#11307](https://github.com/Effect-TS/effect/pull/11307) [`fe45cb3`](https://github.com/Effect-TS/effect/commit/fe45cb361e8bce3dac5521b446be4372a4dad6bc) - Reduce per-call memory allocations for named `Effect.fn` functions and `Effect.withSpan`.
+
+- [#10710](https://github.com/Effect-TS/effect/pull/10710) [`f09b12c`](https://github.com/Effect-TS/effect/commit/f09b12c8269a7516ba46b374b6c8fb50cefe8d3a) - Add `TranscriptionModel` to `effect/ai` for speech-to-text on recordings and live audio, with `OpenAiTranscriptionModel` and `OpenRouterTranscriptionModel`.
+  
+  Hand-built `OpenAiClient` and `OpenRouterClient` services must add `createTranscription`.
+
+- [#11302](https://github.com/Effect-TS/effect/pull/11302) [`4872d93`](https://github.com/Effect-TS/effect/commit/4872d93cfc24fc30cbe4c91c18a9bacc826a2a74) - Use `MessageLog.fanout` to register mounted browser roots with each layer's `BrowserHost.Controllables`; attached DevTools also receives roots and log entries alongside your app's registries and logs. In tests, look up a mounted child by its logged instance number with `TestHost.Root.instance` (or `Renderer.instance`), then run the returned handle's `dispatch` effect to send it a message without a DOM.
+
+- [#11198](https://github.com/Effect-TS/effect/pull/11198) [`faa3783`](https://github.com/Effect-TS/effect/commit/faa3783e4e5ed67c50692c0e8d517c7662883756) - Fix unbounded memory growth in `MessageLog.socket` while disconnected from the DevTools server or after the sender stops on a defect.
+
+- [#11180](https://github.com/Effect-TS/effect/pull/11180) [`855acf5`](https://github.com/Effect-TS/effect/commit/855acf5117c58dcdf8345cc127458d101b8bf208) - In development, `effect/ui` warns with `Command.InterruptedByRemount` when a view remounts the same component and key in one flush, losing Command runs or undelivered results. `TestHost.settle` and Play tests fail on this problem unless it is consumed with `expectProblem`.
+
+- [#11217](https://github.com/Effect-TS/effect/pull/11217) [`e4a4959`](https://github.com/Effect-TS/effect/commit/e4a49598a4fbfe2201690a787e335b248fefec99) - `Combobox` and `Autocomplete` in `effect/ui/kit` now emit `RequestedClose` with reason `"focus-out"` when focus leaves the widget even if no other element receives focus, such as after calling `blur()`.
+
+- [#11298](https://github.com/Effect-TS/effect/pull/11298) [`353f3a7`](https://github.com/Effect-TS/effect/commit/353f3a78da6f664277cee9566230416ae5ca2310) - Return focus to the `Menu`, `Select`, or `Combobox` trigger when a modal `Dialog` opened by an item selection closes. This includes returning to the root menu's trigger after a submenu selection and to triggers inside shadow roots.
+
+- [#11227](https://github.com/Effect-TS/effect/pull/11227) [`3b4f9aa`](https://github.com/Effect-TS/effect/commit/3b4f9aaf0399fc73208f30aea43e1945fbc3b71a) - Prevent unwanted focus rings in Chrome when using a pointer to open, navigate, or close a `Menu`, `Select`, or follow-up `Dialog`. Keep focus rings for keyboard navigation and text fields.
+
+- [#11296](https://github.com/Effect-TS/effect/pull/11296) [`6e2d8a4`](https://github.com/Effect-TS/effect/commit/6e2d8a4e91a51642ca222eeeb1c201a1d64e4978) - Prevent drags from controls or `data-swipe-ignore` elements inside open shadow roots from starting swipes in `Toast`, `Swipe` and mouse-driven `Drawer` gestures. `Drawer` touch gestures still allow drags from controls, but now respect `data-swipe-ignore`, scroll containers and text selection in fields inside open shadow roots.
+
+- [#11286](https://github.com/Effect-TS/effect/pull/11286) [`cc0db8b`](https://github.com/Effect-TS/effect/commit/cc0db8b9c9534ebeb685db561db881b4dcf43b1f) - Tapping a toast in a `ToastProvider` stack of two or more visible, non-closing toasts now expands the stack and pauses dismissal timers. Tap expansion ends when a touch lands outside the viewport or fewer than two non-closing toasts fit within the provider's limit.
+
+- [#11284](https://github.com/Effect-TS/effect/pull/11284) [`9fa1911`](https://github.com/Effect-TS/effect/commit/9fa1911341569ded8bb1869c194c537a47628a3e) - Add `MarkdownParser.parseMarkdownLenient` to `effect/ui/html` to recover unsupported Markdown as text and return line diagnostics. Support GFM task lists through `ListItem.checked`, rendered as disabled checkboxes by the default view.
+
+- [#11197](https://github.com/Effect-TS/effect/pull/11197) [`d3fc293`](https://github.com/Effect-TS/effect/commit/d3fc2936c8a2d0a7a694944e16d544cfaa54789b) - Publish updated `effect/ui` Mount arguments after the host commits, or after rendering but before the host commits with `beforeCommit: true`. New `changes` subscribers start with the latest published arguments.
+
+- [#11288](https://github.com/Effect-TS/effect/pull/11288) [`be64268`](https://github.com/Effect-TS/effect/commit/be64268b9452a1a28b637fe52fbd13a2d75ecaf7) - Query `args` callbacks can now access shared values through `$.reads`. Queries follow changes to those values even when the reader's model and props stay unchanged, without requiring `onChange`.
+
+- [#11228](https://github.com/Effect-TS/effect/pull/11228) [`88f3dc2`](https://github.com/Effect-TS/effect/commit/88f3dc22ca8b74c35a680231fa36f7dbc28be721) - Allow `router.replace(route)` and `router.navigate(href, { replace: true })` in `effect/ui` to remove undeclared search parameters omitted from the target URL, even when the route is unchanged. This updates the current history entry and router location without starting a navigation; a pending navigation for that entry settles with the updated URL.
+
+- [#11263](https://github.com/Effect-TS/effect/pull/11263) [`124881f`](https://github.com/Effect-TS/effect/commit/124881f1801c570a47f761f0da358ac109691de9) - Allow `Scene.expectMount`, `Scene.mounted`, and `Play.expectMount` to take a leading `Locator` to disambiguate identical mounts on different elements.
+
+- [#11260](https://github.com/Effect-TS/effect/pull/11260) [`0498d4d`](https://github.com/Effect-TS/effect/commit/0498d4df8fa7fd24d438718984ab21c35a459872) - Allow `Story.fromLog` in `effect/ui/testing` to replay a mounted log entry's component without a cast. Calls with concrete components retain their inferred types.
+
+- [#11230](https://github.com/Effect-TS/effect/pull/11230) [`0a65a4d`](https://github.com/Effect-TS/effect/commit/0a65a4d09e451966df8e867b6771d17be31bd1ea) - Test headless components with `Story.make`, `Story.start`, `Story.explore`, and `Story.check` without casts, with inferred model and message types. `Story.fromLog` now preserves those types when replaying a headless component's message log.
+
+- [#11213](https://github.com/Effect-TS/effect/pull/11213) [`d08c75a`](https://github.com/Effect-TS/effect/commit/d08c75a31d41de789851d47f42397a662c91a559) - Make `VirtualList` use its `viewport` part's scroll limit for `End()`, `atEnd` and `followEnd`, including padding and content after the list. With `scrollContainer` or page scrolling, keep the list's end as the boundary and prevent `followEnd` from pulling users back after they scroll past it.
+
+- [#11265](https://github.com/Effect-TS/effect/pull/11265) [`458dad1`](https://github.com/Effect-TS/effect/commit/458dad167124ec4664c21037d8092310dcebd094) - Add `schedule` support to `Activity.retry`, using `DurableClock` to suspend workflows during long retry delays.
+
+### Thanks to these issue reporters
+
+- @jasonkuhrt for [#11131](https://github.com/Effect-TS/effect/issues/11131), [#11133](https://github.com/Effect-TS/effect/issues/11133), [#11137](https://github.com/Effect-TS/effect/issues/11137), [#11138](https://github.com/Effect-TS/effect/issues/11138), [#11139](https://github.com/Effect-TS/effect/issues/11139), [#11140](https://github.com/Effect-TS/effect/issues/11140), [#11246](https://github.com/Effect-TS/effect/issues/11246)
+- @andymac4182 for [#11025](https://github.com/Effect-TS/effect/issues/11025), [#11054](https://github.com/Effect-TS/effect/issues/11054), [#11070](https://github.com/Effect-TS/effect/issues/11070)
+- @artile for [#10993](https://github.com/Effect-TS/effect/issues/10993), [#10994](https://github.com/Effect-TS/effect/issues/10994)
+- @usirin for [#10998](https://github.com/Effect-TS/effect/issues/10998)
+- @creatifcoding for [#11017](https://github.com/Effect-TS/effect/issues/11017)
+- @Kaeldehta for [#11150](https://github.com/Effect-TS/effect/issues/11150)
+- @kevmok for [#11152](https://github.com/Effect-TS/effect/issues/11152), [#11153](https://github.com/Effect-TS/effect/issues/11153), [#11154](https://github.com/Effect-TS/effect/issues/11154), [#11155](https://github.com/Effect-TS/effect/issues/11155), [#11156](https://github.com/Effect-TS/effect/issues/11156), [#11157](https://github.com/Effect-TS/effect/issues/11157)
+- @5u4 for [#11004](https://github.com/Effect-TS/effect/issues/11004)
+- @agcty for [#11220](https://github.com/Effect-TS/effect/issues/11220), [#11221](https://github.com/Effect-TS/effect/issues/11221), [#11223](https://github.com/Effect-TS/effect/issues/11223), [#11225](https://github.com/Effect-TS/effect/issues/11225), [#11226](https://github.com/Effect-TS/effect/issues/11226), [#11237](https://github.com/Effect-TS/effect/issues/11237)
+- @cliffordfajardo for [#11121](https://github.com/Effect-TS/effect/issues/11121), [#11128](https://github.com/Effect-TS/effect/issues/11128)
+- @RhysSullivan for [#10947](https://github.com/Effect-TS/effect/issues/10947), [#10955](https://github.com/Effect-TS/effect/issues/10955)
+- @AaronFeledy for [#11016](https://github.com/Effect-TS/effect/issues/11016)
+- @partmor for [#11110](https://github.com/Effect-TS/effect/issues/11110)
+- @sevnx for [#11244](https://github.com/Effect-TS/effect/issues/11244)
+- @lloydrichards for [#11205](https://github.com/Effect-TS/effect/issues/11205)
+- @magoz for [#11135](https://github.com/Effect-TS/effect/issues/11135), [#11142](https://github.com/Effect-TS/effect/issues/11142), [#11148](https://github.com/Effect-TS/effect/issues/11148)
+- @MaxFabian25 for [#11113](https://github.com/Effect-TS/effect/issues/11113)
+- @AliUyarGW for [#11176](https://github.com/Effect-TS/effect/issues/11176)
+- @atul-narayanan-hf for [#11151](https://github.com/Effect-TS/effect/issues/11151)
+- @Dawsson for [#11169](https://github.com/Effect-TS/effect/issues/11169), [#11172](https://github.com/Effect-TS/effect/issues/11172)
+- @thewilkybarkid for [#10849](https://github.com/Effect-TS/effect/issues/10849)
+
+## 4.1.7
+
+### Patch Changes
+
+- [#10972](https://github.com/Effect-TS/effect/pull/10972) [`ca1eb29`](https://github.com/Effect-TS/effect/commit/ca1eb2923db968f499fde4d7a2dfd8d67eff61f2) Thanks @effect-bot! - `ClusterCron` no longer retries a run that fails or dies, in either scheduling mode: the failure is logged and the next run is scheduled. With `calculateNextRunFromPrevious`, a failed run previously retried in place and blocked later runs; to retry typed failures, apply `Effect.retry` inside `execute` with your own stopping policy.
+
+- [#10939](https://github.com/Effect-TS/effect/pull/10939) [`9af7cbb`](https://github.com/Effect-TS/effect/commit/9af7cbb778431398bf8b6ba030f5b5b66fc5c09f) Thanks @RhysSullivan! - Compute `ConfigError.message` once during construction so `message` and `toString()` stay readable if `cause` is later replaced.
+
+- [#10936](https://github.com/Effect-TS/effect/pull/10936) [`35f29b6`](https://github.com/Effect-TS/effect/commit/35f29b6d5d2ae7a9ee3852c30f66f0bf4b4de2d3) Thanks @yuyongyan29-dev! - Fix `Cron.next` and `Cron.prev` to follow host DST transitions when no time zone is set.
+
+- [#10976](https://github.com/Effect-TS/effect/pull/10976) [`0b9f246`](https://github.com/Effect-TS/effect/commit/0b9f2466225d3ef9395feb86b3c339879394538f) Thanks @benschac! - The HTTP server no longer reports `Schema.SchemaError` and `Cause.NoSuchElementError` failures that it answers with `400` or `404` to `ErrorReporter`s.
+
+- [#10945](https://github.com/Effect-TS/effect/pull/10945) [`c37ce82`](https://github.com/Effect-TS/effect/commit/c37ce8261b99ba4ac4a9c8202105aec2629dbf5c) Thanks @RhysSullivan! - Add `McpClient.listToolsWithCacheHint` and `ListCacheHint` to return discovered tools alongside their aggregated `2026-07-28` cache hint (minimum `ttlMs`, `"public"` only when every page is `"public"`, or `undefined` when unavailable).
+
+- [#10944](https://github.com/Effect-TS/effect/pull/10944) [`abcf54c`](https://github.com/Effect-TS/effect/commit/abcf54c9c6ec805fad68f1ce31bda5a13231e17e) Thanks @RhysSullivan! - Support `2026-07-28` tool call input continuation in `McpClient` via `McpClientError.InputRequiredError`, `callTool` `inputResponses`/`requestState`, and `capabilities`.
+
+- [#10943](https://github.com/Effect-TS/effect/pull/10943) [`f487573`](https://github.com/Effect-TS/effect/commit/f4875733be6d15515b945acb94010ce16148a257) Thanks @RhysSullivan! - Support MCP protocol revisions `2025-03-26` and `2025-06-18` in `McpClient`.
+
+- [#10982](https://github.com/Effect-TS/effect/pull/10982) [`4ecf318`](https://github.com/Effect-TS/effect/commit/4ecf31846263c6d8b4b65278b9c6cc7e501db692) Thanks @effect-bot! - Speed up `McpServer` toolkit registration and `tools/list` responses, especially for large toolkits.
+
+- [#10952](https://github.com/Effect-TS/effect/pull/10952) [`3795d20`](https://github.com/Effect-TS/effect/commit/3795d20d01183851f2141340f868f419b747c07e) Thanks @RhysSullivan! - Preserve `enum` and `enumNames` on enum properties in MCP `2025-06-18` elicitation requests.
+
+- [#10962](https://github.com/Effect-TS/effect/pull/10962) [`71235c0`](https://github.com/Effect-TS/effect/commit/71235c009c5f04b266f6a80e1d9d33aaa02340d9) Thanks @effect-bot! - Restrict `McpServer` request span target suffixes and attributes to registered tools, prompts, and static resources so unresolved or template-matched caller input is not recorded in telemetry.
+
+- [#10957](https://github.com/Effect-TS/effect/pull/10957) [`890be07`](https://github.com/Effect-TS/effect/commit/890be07816a0fd339a1dcd4e294fa04a1e65517c) Thanks @RhysSullivan! - Index `McpServer` tool registrations by name to avoid quadratic registration time for large toolkits.
+
+- [#10942](https://github.com/Effect-TS/effect/pull/10942) [`3dbbf0d`](https://github.com/Effect-TS/effect/commit/3dbbf0dc315a5c224690b7f84685f3aec752be83) Thanks @RhysSullivan! - Report toolkit handler `McpSchema.InvalidParams` failures as invalid input in `McpServer.registerToolkit`, matching `McpServer.addTool`.
+
+- [#10941](https://github.com/Effect-TS/effect/pull/10941) [`a5f5a12`](https://github.com/Effect-TS/effect/commit/a5f5a129aadf2c917416a178d8ec85b9dc6dc878) Thanks @RhysSullivan! - Return JSON-RPC error bodies for `McpServer.layerHttp` transport rejections (`403` disallowed `Origin`, `415` `Content-Type`, `406` `Accept`, `404` unknown `MCP-Session-Id`, and `400` refused batches), preserve session and version errors on batch requests, and list supported versions in unsupported-version errors.
+
+- [#10988](https://github.com/Effect-TS/effect/pull/10988) [`bfbc048`](https://github.com/Effect-TS/effect/commit/bfbc04838a3ba0ec541acc723c437c4914c6d68e) Thanks @effect-bot! - Fix `Pool.get` sometimes hanging after a failed acquisition instead of failing with its error.
+
+- [#10967](https://github.com/Effect-TS/effect/pull/10967) [`21ff5fc`](https://github.com/Effect-TS/effect/commit/21ff5fcaa0be39fdaf34b6cfefaa5ab2cf905d51) Thanks @gcanti! - Fix `Schema.toEncoded` so recursive schemas with renamed keys can generate arbitrary values and export JSON Schema.
+
+- [#10983](https://github.com/Effect-TS/effect/pull/10983) [`d3f1de2`](https://github.com/Effect-TS/effect/commit/d3f1de2e9b54692b86af9c6110cfbb597bae5b40) Thanks @effect-bot! - Reduce the bundle size of minimal programs using `Effect.runFork`.
+
+- [#10985](https://github.com/Effect-TS/effect/pull/10985) [`5896612`](https://github.com/Effect-TS/effect/commit/58966128ad18bd7c298438852c8f142c54ec17b4) Thanks @freyzzzz! - Fix `SqlMessageStorage` storing replies that arrive after `deleteProcessed` removed their request, which retention never deleted.
+
+- [#10961](https://github.com/Effect-TS/effect/pull/10961) [`5031d70`](https://github.com/Effect-TS/effect/commit/5031d703101278affc84952689629b8a11587aaa) Thanks @effect-bot! - Add `Statement.SpanNameGenerator` context reference to override SQL statement span names while keeping database and server span attributes unchanged.
+
+- [#10990](https://github.com/Effect-TS/effect/pull/10990) [`eba809b`](https://github.com/Effect-TS/effect/commit/eba809b7794206ad1d17e6c2bc12bddd2d15a349) Thanks @kyrregjerstad! - Add `Worker.CloseTimeout` to configure how long Node and Bun workers may take to close before they are terminated.
+
+## 4.1.6
+
+### Patch Changes
+
+- [#10845](https://github.com/Effect-TS/effect/pull/10845) [`dd5f2f3`](https://github.com/Effect-TS/effect/commit/dd5f2f322fbad042a3a186cef593bf42affe5ce9) Thanks @effect-bot! - Add standalone `effect/ai/Skill` module and accept `Skill` values in `McpServer.registerSkill` and `McpServer.skill`.
+
+- [#10893](https://github.com/Effect-TS/effect/pull/10893) [`1d65846`](https://github.com/Effect-TS/effect/commit/1d65846308a6a18c4a95af543988ad30b72ff2b3) Thanks @Marve10s! - Fix `Atom.subscriptionRef` setters throwing `AsyncFiberError` when another update holds the ref lock.
+
+- [#10821](https://github.com/Effect-TS/effect/pull/10821) [`694c28f`](https://github.com/Effect-TS/effect/commit/694c28f0cfc3eac33f71160d18dda95cb670f506) Thanks @effect-bot! - Use `Buffer` for `Base64` and `Base64Url` encoding and decoding when native `Uint8Array` Base64 methods are unavailable.
+
+- [#10802](https://github.com/Effect-TS/effect/pull/10802) [`5aaa2cd`](https://github.com/Effect-TS/effect/commit/5aaa2cd216e5e55f92d06db98d4b54946a396eed) Thanks @KhraksMamtsov! - Fix `Effect.catchReasons` error-channel inference for exhaustive handlers and failing `orElse` fallbacks.
+
+- [#10901](https://github.com/Effect-TS/effect/pull/10901) [`55814bf`](https://github.com/Effect-TS/effect/commit/55814bf0a780f05ed0a51c82c8affda5d539bb0e) Thanks @EnesKartal! - Fix data-first `Effect.catchTag` type inference for inline calls such as `Effect.map(...)`.
+
+- [#10883](https://github.com/Effect-TS/effect/pull/10883) [`92c40a1`](https://github.com/Effect-TS/effect/commit/92c40a1f96a59f9edcacee6c0d6f6fb80397ee17) Thanks @effect-bot! - Fix cluster `Entity.keepAlive` being dropped when disabled and immediately re-enabled.
+
+- [#10812](https://github.com/Effect-TS/effect/pull/10812) [`9f415a7`](https://github.com/Effect-TS/effect/commit/9f415a7733cdf8aed7efadbed3b5db22890e164a) Thanks @AVtheking! - Fix a memory leak in cluster `MessageStorage.registerReplyHandler` when interrupted reply waiters leave stale request entries behind.
+
+- [#10908](https://github.com/Effect-TS/effect/pull/10908) [`e367afd`](https://github.com/Effect-TS/effect/commit/e367afdacfa3041a694a67e4670e98a20e41d45c) Thanks @effect-bot! - Fix cluster shard rebalancing stalling workflow activity waits until `entityTerminationTimeout` once in-flight activities complete.
+
+- [#10840](https://github.com/Effect-TS/effect/pull/10840) [`d5d2112`](https://github.com/Effect-TS/effect/commit/d5d21120ff591fcf8da006ce340010812cc91f16) Thanks @SelmanBoray! - Fix `HttpMiddleware.cors` omitting the `Access-Control-Max-Age` header when `maxAge` is `0`.
+
+- [#10906](https://github.com/Effect-TS/effect/pull/10906) [`fa2e5af`](https://github.com/Effect-TS/effect/commit/fa2e5af4ccc8f3650d97049707be82eab098c168) Thanks @effect-bot! - Importing `Effect` or `Schedule` no longer makes AOT compilers such as `scriptc` require `Intl`; `Schedule.cron` still needs it.
+
+- [#10892](https://github.com/Effect-TS/effect/pull/10892) [`6bf6427`](https://github.com/Effect-TS/effect/commit/6bf6427d195539c387c13156aff79db077929c8f) Thanks @Marve10s! - Preserve the input offset in `DateTime.setParts` when valid for the updated local time, falling back to compatible disambiguation otherwise. Edits during or moving into a repeated DST hour from the later offset now stay in the second occurrence (e.g. setting `hour: 1` on `03:30 EST` yields `01:30 EST`).
+
+- [#10925](https://github.com/Effect-TS/effect/pull/10925) [`10bc4a4`](https://github.com/Effect-TS/effect/commit/10bc4a47c0ce5bc50ba1998d63a803e3887d1d2b) Thanks @effect-bot! - Avoid uncached structural hashing in `Equal.equals` for plain objects and arrays, speeding up one-off structural comparisons while preserving custom `Hash` and cached-hash rejections. Also fixes `Equal.equals` and `Hash.hash` to include inherited properties on objects with custom prototypes whose `constructor` is `Object` (such as `Object.create({ ... })`).
+
+- [#10860](https://github.com/Effect-TS/effect/pull/10860) [`a9540d3`](https://github.com/Effect-TS/effect/commit/a9540d3d50fbe65ade7f9b2f478cdd34a888161e) Thanks @effect-bot! - Fix `FetchHttpClient` to resolve `globalThis.fetch` on each request instead of caching the first reference it sees.
+
+- [#10835](https://github.com/Effect-TS/effect/pull/10835) [`3a250d7`](https://github.com/Effect-TS/effect/commit/3a250d7eb8c310bf4751b3eca0038cf50e1629d8) Thanks @Marve10s! - Fix stream `Atom`s settling as `Success` when completing without emitting; they now fail with `NoSuchElementError` and keep `previousSuccess`.
+
+- [#10836](https://github.com/Effect-TS/effect/pull/10836) [`ce44141`](https://github.com/Effect-TS/effect/commit/ce44141ad1bc8d05f3f7399bfa1e87772573205d) Thanks @Marve10s! - Fix `Chat` history ordering so approved or denied tool results are placed before the assistant response.
+
+- [#10819](https://github.com/Effect-TS/effect/pull/10819) [`9318e5b`](https://github.com/Effect-TS/effect/commit/9318e5bafb144ddff65a0bff0148ec4f7ba77b5c) Thanks @effect-bot! - Fix forked fibers interrupted before starting sometimes running their effect instead of exiting interrupted.
+
+- [#10854](https://github.com/Effect-TS/effect/pull/10854) [`c9ecebf`](https://github.com/Effect-TS/effect/commit/c9ecebf7ede8a98895552fd20223d6573bd846fe) Thanks @effect-bot! - Add the missing runtime `pipe` method to `RpcGroup`.
+
+- [#10850](https://github.com/Effect-TS/effect/pull/10850) [`32f8fbe`](https://github.com/Effect-TS/effect/commit/32f8fbe1a5985aea41754e87531e9a1d0fbf78ec) Thanks @yasirmalik36! - Redact schema-backed `Redacted` params, query, headers, and bodyless payloads in `HttpApi` spans and client errors without listing them in `HttpApi.RedactedNames`.
+
+- [#10922](https://github.com/Effect-TS/effect/pull/10922) [`41d6af1`](https://github.com/Effect-TS/effect/commit/41d6af14b7f36e06ade3bf7333b710e73de1e1c2) Thanks @yxshee! - Add `JoseError.CryptoFailed` in `effect/jose`: an unsupported signing or encryption provider now returns `JoseError.CryptoFailed` instead of `InvalidKey`, while rejected keys still return `InvalidKey`.
+
+- [#10898](https://github.com/Effect-TS/effect/pull/10898) [`c33fd59`](https://github.com/Effect-TS/effect/commit/c33fd599cb7d49117f77f7bd8f05cb4209112a34) Thanks @asssslay! - Preserve leading U+FEFF characters when reading string values from `KeyValueStore.layerFileSystem` and `KeyValueStore.layerSql`.
+
+- [#10902](https://github.com/Effect-TS/effect/pull/10902) [`1f9e9d3`](https://github.com/Effect-TS/effect/commit/1f9e9d3de552435de6b8f4e1166515d0964c3999) Thanks @asssslay! - Fix `LayerRef` reusing the previous context after invalidation or refresh while an earlier borrower still holds it.
+
+- [#10817](https://github.com/Effect-TS/effect/pull/10817) [`594fa71`](https://github.com/Effect-TS/effect/commit/594fa71da417bf94fa6c9be2d3d36c808197e9fe) Thanks @effect-bot! - Add RFC 8288 `Link` header support (`Headers.parseLink`, `Headers.formatLink`, `Schema.LinkHeaderFromString`, `HttpClientResponse.links`/`link`) and header-appending helpers (`Headers.append`, `HttpClientRequest.appendHeader`, `HttpServerResponse.appendHeader`).
+
+- [#10876](https://github.com/Effect-TS/effect/pull/10876) [`b378c38`](https://github.com/Effect-TS/effect/commit/b378c383cdb29e819e24da5dc725479a2ba4fdf1) Thanks @jasonkuhrt! - `Match.tags`, `Match.tagsExhaustive`, `Match.tagStartsWith`, `Match.discriminator`, `Match.discriminatorStartsWith`, `Match.discriminators`, `Match.discriminatorsExhaustive`, `Match.literals` and `Match.literalsExhaustive` now accept `Match.fn` matchers and pass the selector's arguments to their handlers.
+
+- [#10875](https://github.com/Effect-TS/effect/pull/10875) [`a9ec9a6`](https://github.com/Effect-TS/effect/commit/a9ec9a60bbe1309960e00527ab62342dce1a86fc) Thanks @jasonkuhrt! - Fix `Match.type` passing the matched input twice to case and `orElse` handlers.
+
+- [#10834](https://github.com/Effect-TS/effect/pull/10834) [`310a81b`](https://github.com/Effect-TS/effect/commit/310a81b391e24d42b6608b5e3d641eca63e0d4c0) Thanks @Marve10s! - Fix `Migrator` skipping a migration with id `0` (such as `0000_init`) on a fresh database.
+
+- [#10811](https://github.com/Effect-TS/effect/pull/10811) [`aab2135`](https://github.com/Effect-TS/effect/commit/aab2135d3fe43d4d86c4e486ed378797314fb212) Thanks @asssslay! - Fix `Order.clamp` (and module `clamp` wrappers) returning the bound instead of the input value when the input compares equal to a bound.
+
+- [#10887](https://github.com/Effect-TS/effect/pull/10887) [`6744a72`](https://github.com/Effect-TS/effect/commit/6744a724869539fc2d733929df871ef523bf82e8) Thanks @effect-bot! - Bound the OTLP pending export queue with configurable `maxQueueSize` and `onDrop`, cap each batch at `maxBatchSize` with configurable `concurrency` (default `4`, supporting `"unbounded"`, with `OtlpMetrics` serialized at `1`), and make `Flusher.flush` await all in-flight work and pre-flush items without cancelling shared exports on interruption.
+
+- [#10820](https://github.com/Effect-TS/effect/pull/10820) [`848d042`](https://github.com/Effect-TS/effect/commit/848d0426f287b3e7ff970219d980a4c66fa441ad) Thanks @effect-bot! - Trace batched `RpcClient.layerProtocolHttp` requests in a root `RpcClient.batch` span linked to each caller span.
+
+- [#10916](https://github.com/Effect-TS/effect/pull/10916) [`077a93e`](https://github.com/Effect-TS/effect/commit/077a93e5db3adbc42e531539cb12b8bdbdfe5328) Thanks @gcanti! - The code that generates TypeScript for built-in schemas and checks now lives in `Codegen`. This makes bundles smaller for apps that use `Schema` without generating code.
+  
+  - If you previously read `annotations.toCode` from a built-in, pass its representation to `Codegen.Module.addSchemas` and call `module.print()` to get the TypeScript source.
+  - Custom types can still define `toCode`. If you change a built-in's representation ID, provide your own `toCode` to tell the generator what to write.
+  - The generator uses the arguments recorded when you create a schema or check. If you later change a `Date` used as a bound, the generated code uses the original date.
+
+- [#10920](https://github.com/Effect-TS/effect/pull/10920) [`aef50fb`](https://github.com/Effect-TS/effect/commit/aef50fb8b56ec9ff8116f157635579fefd995f26) Thanks @effect-bot! - Memoize nested schema compilations in `Schema.toEquivalence` so shared sub-schemas are compiled once instead of once per path.
+
+- [#10899](https://github.com/Effect-TS/effect/pull/10899) [`2e4de86`](https://github.com/Effect-TS/effect/commit/2e4de8634431f3da08ca2a90ab1024ee08e216f3) Thanks @asssslay! - Fix `ScopedCache.get` to move reloaded expired entries to the most recently used position so they are not evicted next at capacity.
+
+- [#10872](https://github.com/Effect-TS/effect/pull/10872) [`482b104`](https://github.com/Effect-TS/effect/commit/482b104caf712a8d5f99aafc64e55b6ea38eb809) Thanks @effect-bot! - Reduce the overhead of `SqlClient` transactions and savepoints by avoiding a redundant copy of the caller's services.
+
+- [#10891](https://github.com/Effect-TS/effect/pull/10891) [`753e1ed`](https://github.com/Effect-TS/effect/commit/753e1ed88069f73103d136dcdc58188fd10efdf1) Thanks @Marve10s! - Fix `Stream.toAsyncIterable` dropping values or leaving reads pending after closing when `next()` calls overlap.
+
+- [#10857](https://github.com/Effect-TS/effect/pull/10857) [`0d2bb4a`](https://github.com/Effect-TS/effect/commit/0d2bb4a4b6526e1767b81101ee6e8da88ba1de55) Thanks @effect-bot! - Start both input sides immediately in `Stream.merge` and `Channel.merge`.
+
+- [#10829](https://github.com/Effect-TS/effect/pull/10829) [`8161e03`](https://github.com/Effect-TS/effect/commit/8161e03c26d691502afeddcf7e2ee75e6931637f) Thanks @Marve10s! - Fix `String.linesIterator` and `String.linesWithSeparators` iterators restarting from the first line when iterated again, instead of continuing from their current position.
+
+- [#10818](https://github.com/Effect-TS/effect/pull/10818) [`49f5391`](https://github.com/Effect-TS/effect/commit/49f53918a150aa2ea0ce2d444400cec1d6097400) Thanks @effect-bot! - Fix `Workflow.intoResult` to capture compensation defects in terminal `Complete` results when `Workflow.CaptureDefects` is enabled.
+
+- [#10844](https://github.com/Effect-TS/effect/pull/10844) [`3d59bdf`](https://github.com/Effect-TS/effect/commit/3d59bdf6f8f95ceea2091e5b8f375b834a14b3b1) Thanks @RhysSullivan! - Fix `Workflow.execute` with `{ discard: true }` being interrupted before dispatch when a sibling suspends on a durable wait.
+
+- [#10847](https://github.com/Effect-TS/effect/pull/10847) [`8866608`](https://github.com/Effect-TS/effect/commit/88666082f2b6296bb7115bd4a2546151039f64db) Thanks @effect-bot! - Fix `effect/workflow` suspending on durable waits before sibling child workflows, including discarded starts, are dispatched.
+
+- [#10868](https://github.com/Effect-TS/effect/pull/10868) [`69fd4b1`](https://github.com/Effect-TS/effect/commit/69fd4b1fba9e2ec5e7c16058ff8d9a1f9a38d90e) Thanks @effect-bot! - Fail with a defect instead of hanging when a workflow awaits its own execution.
+
+- [#10885](https://github.com/Effect-TS/effect/pull/10885) [`7d97626`](https://github.com/Effect-TS/effect/commit/7d9762658e515807c2b98678e7abd3ebe94e41ec) Thanks @effect-bot! - Fix shared child workflow executions leaving additional waiting parents suspended in `ClusterWorkflowEngine`, `WorkflowEngine.layerMemory`, and `CloudflareWorkflowEngine`.
+  
+  - `MessageStorage` / `MessageStorage.Encoded`: custom implementations must add `requestsForAddress({ address, tag })`, returning all saved requests (`Envelope.PartialRequestEncoded`, processed or unprocessed, across shards) matching `entityType`, `entityId`, and `tag` exactly.
+  - `SqlMessageStorage`: migration `0006_address_index` adds an `(entity_type, entity_id, tag)` index on the messages table.
+
+- [#10909](https://github.com/Effect-TS/effect/pull/10909) [`0e79436`](https://github.com/Effect-TS/effect/commit/0e794366658bd067a2212ea2ac7ed0223904ed31) Thanks @effect-bot! - Fix `Activity.retry` under `Workflow.SuspendOnFailure` so failed attempts reach the retry policy instead of suspending immediately. If the policy is exhausted and the error escapes, the workflow suspends and `resume` replays the stored failures.
+
+- [#10913](https://github.com/Effect-TS/effect/pull/10913) [`2f8a4e9`](https://github.com/Effect-TS/effect/commit/2f8a4e9b90822d9facfef59027b35819c42d7b48) Thanks @adrian-gierakowski! - Fix memory retention across suspended workflow replays in `ClusterWorkflowEngine` and `WorkflowEngine.layerMemory`. Replays now share a workflow scope while it has no finalizers, so a finalizer or compensation registered late through an earlier run's handle can observe the final run's exit instead of `Exit.void`.
+
+- [#10684](https://github.com/Effect-TS/effect/pull/10684) [`800b753`](https://github.com/Effect-TS/effect/commit/800b7535b4e37a24ac458cae78231054dae0b0f5) Thanks @jpowersdev! - Support Clark-notation namespace matching (`{uri}local`, `{*}local`, `{}local`) in `Xml.elements`, and preserve `namespace` and `localName` on collected elements and `Xml.toEvents` output.
+
 ## 4.1.5
 
 ### Patch Changes
