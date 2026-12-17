@@ -1470,10 +1470,10 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
         } else if (command === "b") {
           const width = columns[col - 1] === 1 ? 2 : 1;
           const at = col - width;
-          // As in live output, a cursor splitting a wide glyph sees a blank cell.
+          // As in live output, an erased cell or a cursor splitting a wide glyph repeats a space.
           const split = columns[col] === 1;
-          const repeated = split ? 0x20 : (columns[at] ?? 0) - 2;
-          if (repeated < 0) continue;
+          if (at < 0 || at >= length) continue;
+          const repeated = split || columns[at] === 0 ? 0x20 : columns[at]! - 2;
           plainParts = undefined;
           const marks = split ? undefined : suffixes.get(at);
           const cost = width + (marks?.length ?? 0);
