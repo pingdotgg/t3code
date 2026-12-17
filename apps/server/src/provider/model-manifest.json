@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-12T06:30:43Z",
+  "updatedAt": "2026-12-17T01:13:35Z",
   "compatibility": [
     {
       "driver": "codex",
@@ -133,6 +133,7 @@
     ],
     "claudeAgent": ["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
     "antigravity": [
+      "gemini-4-neon",
       "gemini-4-carbon",
       "gemini-4-argon",
       "gemini-3.8-flash",
@@ -951,10 +952,15 @@
     },
     "antigravity": {
       "defaults": {
-        "chat": "gemini-3.8-flash-high"
+        "chat": "gemini-4-neon"
       },
       "profiles": {},
       "models": [
+        {
+          "slug": "gemini-4-neon",
+          "name": "Gemini 4 Neon",
+          "status": "current"
+        },
         {
           "slug": "gemini-4-carbon",
           "name": "Gemini 4 Carbon",
