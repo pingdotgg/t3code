@@ -496,6 +496,21 @@ function launcherFixture() {
   };
 }
 
+it("invalidates cached checks for same-size tracked binary edits", () => {
+  using project = launcherFixture();
+  const run = () => {
+    const result = project.run();
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    return result.stdout;
+  };
+
+  project.write(project.source, "a\0b");
+  expect(run()).not.toContain("Nothing changed since the last passing run.");
+  expect(run()).toContain("Nothing changed since the last passing run.");
+  project.write(project.source, "a\0c");
+  expect(run()).not.toContain("Nothing changed since the last passing run.");
+});
+
 it("checks changed source paths through the Windows launcher", () => {
   using project = launcherFixture();
   project.write(project.source, "export const value = 2;\n");
