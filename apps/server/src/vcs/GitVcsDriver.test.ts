@@ -1754,6 +1754,10 @@ it.effect.each(["committed", "clean", "prepared", "configured hook", "unborn"] a
         yield* fileSystem.writeFileString(path.join(cwd, "file.txt"), "unstaged\n");
       }
 
+      if (head === "clean") {
+        // An installed filter no file uses must not cost the clean fast path.
+        yield* git(["config", "filter.lfs.process", "git-lfs filter-process"]);
+      }
       if (head === "configured hook") {
         yield* git(["config", "hook.example.event", "post-index-change"]);
         yield* git(["config", "hook.example.command", "true"]);

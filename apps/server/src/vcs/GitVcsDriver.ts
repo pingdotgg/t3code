@@ -1989,12 +1989,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             head !== undefined &&
             topLevel !== undefined &&
             prefix === "" &&
-            exclusionPathspecs.length === 0 &&
-            // A dirty probe hashes racy files twice, once more in add -A; skip it where filters
-            // make hashing expensive.
-            !config.stdout
-              .split("\0")
-              .some((entry) => /^filter\..+\.(?:clean|process)\n/.test(entry))
+            exclusionPathspecs.length === 0
           ) {
             headMovesResult = yield* Fiber.join(moves);
             const cleanHead = yield* readCleanStatusHead(
