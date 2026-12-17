@@ -674,11 +674,26 @@ export default function PdfViewer(props: {
               setFindError(null);
             }}
             onKeyDown={(event) => {
-              if (event.key !== "Escape" || event.nativeEvent.isComposing || event.keyCode === 229)
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+              if (event.key === "Escape") {
+                if (!query && !event.repeat) return;
+                event.stopPropagation();
+                setQuery("");
                 return;
-              if (!query && !event.repeat) return;
+              }
+              if (
+                event.key !== "Enter" ||
+                event.ctrlKey ||
+                event.metaKey ||
+                event.altKey ||
+                !matches.length
+              )
+                return;
+              event.preventDefault();
               event.stopPropagation();
-              setQuery("");
+              const next = (match + (event.shiftKey ? -1 : 1) + matches.length) % matches.length;
+              setMatch(next);
+              showPage(matches[next]!);
             }}
           />
         </div>
