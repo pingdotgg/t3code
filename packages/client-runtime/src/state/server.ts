@@ -7,7 +7,8 @@ import {
 } from "../errors/translatable.ts";
 import {
   type EnvironmentId,
-  type ProviderInstanceId,
+  isProviderWorkspaceSnapshotPending,
+  ProviderInstanceId,
   SERVER_SETTINGS_DEFAULTS_DIGEST,
   type ServerConfig,
   type ServerConfigStreamEvent,
@@ -22,6 +23,7 @@ import {
   type ServerSelfUpdateProgressEvent,
   type ServerSelfUpdateResult,
   shouldRecommendDatabaseCompaction,
+  TrimmedNonEmptyString,
   type WorkflowRunsAboutInput,
   type WorkflowRunsSnapshot,
   WS_METHODS,
@@ -61,7 +63,9 @@ import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
+import { resolveProviderSkillSourceKind } from "../providerSkills.ts";
 import { runCachePersistence } from "./cachePersistence.ts";
+import { persistQuery } from "./queryPersistence.ts";
 import {
   allWorkflowRunNodes,
   groupWorkflowRuns,
@@ -92,6 +96,73 @@ import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
 
 export type { ServerConfigProjection } from "./serverConfigProjection.ts";
+
+/**
+ * The personal skills one provider instance listed in this client's newest folder scan, by name
+ * only. Sent messages keep their chips with these while a folder has no scan of its own, which
+ * is every folder after a restart. A folder can override a personal skill, so the description
+ * and the file wait for that folder's scan.
+ */
+const RetainedSkillMentions = Schema.Struct({
+  instanceId: ProviderInstanceId,
+  /** When the server ran the scan these names come from. It answers from older scans too. */
+  checkedAt: Schema.String,
+  skills: Schema.Array(Schema.Struct({ name: TrimmedNonEmptyString })),
+});
+export type RetainedSkillMentions = typeof RetainedSkillMentions.Type;
+
+const skillMentionsPersistence = persistQuery(Schema.Array(RetainedSkillMentions));
+const SKILL_MENTIONS_KEY = "provider-skill-mentions";
+
+const comparablePath = (pathValue: string) => pathValue.replaceAll("\\", "/").toLowerCase();
+
+function recordSkillMentions(
+  current: ReadonlyArray<RetainedSkillMentions>,
+  instanceId: ProviderInstanceId,
+  scanned: ServerProviderWorkspaceSnapshot,
+): ReadonlyArray<RetainedSkillMentions> {
+  // The server reuses a folder's scan for a while, so a reply can be older than what is held.
+  const held = current.find((entry) => entry.instanceId === instanceId);
+  if (held !== undefined && !(Date.parse(scanned.checkedAt) > Date.parse(held.checkedAt))) {
+    return current;
+  }
+  // A config or plugin directory given relative to the folder reports user scope from inside it.
+  const folders = [scanned.cwd, scanned.fallbackCwd].flatMap((folder) =>
+    folder === undefined ? [] : [`${comparablePath(folder).replace(/\/+$/, "")}/`],
+  );
+  const names = new Set<string>();
+  for (const skill of scanned.skills) {
+    const kind = resolveProviderSkillSourceKind(skill);
+    const skillPath = comparablePath(skill.path);
+    if (
+      (kind === "personal" || kind === "system") &&
+      !folders.some((folder) => skillPath.startsWith(folder))
+    ) {
+      names.add(skill.name);
+    }
+  }
+  return [
+    ...current.filter((entry) => entry.instanceId !== instanceId),
+    { instanceId, checkedAt: scanned.checkedAt, skills: Array.from(names, (name) => ({ name })) },
+  ];
+}
+
+function mergeRetainedSkillMentions(
+  persisted: ReadonlyArray<RetainedSkillMentions>,
+  live: ReadonlyArray<RetainedSkillMentions>,
+): ReadonlyArray<RetainedSkillMentions> {
+  if (persisted.length === 0) return live;
+  if (live.length === 0) return persisted;
+  const byInstance = new Map<ProviderInstanceId, RetainedSkillMentions>();
+  for (const entry of persisted) byInstance.set(entry.instanceId, entry);
+  for (const entry of live) {
+    const held = byInstance.get(entry.instanceId);
+    if (held === undefined || Date.parse(entry.checkedAt) >= Date.parse(held.checkedAt)) {
+      byInstance.set(entry.instanceId, entry);
+    }
+  }
+  return Array.from(byInstance.values());
+}
 
 export function diagnosticsHistorySinceTimestamp(
   previous: Option.Option<{
@@ -1208,6 +1279,31 @@ export function createServerEnvironmentAtoms<R, E>(
       Atom.withLabel(`environment-data:server:fetched-workspace-snapshots:${environmentId}`),
     ),
   );
+  const EMPTY_SKILL_MENTIONS: ReadonlyArray<RetainedSkillMentions> = [];
+  const skillMentionsLiveAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make<ReadonlyArray<RetainedSkillMentions>>(EMPTY_SKILL_MENTIONS).pipe(
+      Atom.keepAlive,
+      Atom.withLabel(`environment-data:server:skill-mentions-live:${environmentId}`),
+    ),
+  );
+  const skillMentionsPersistedAtom = Atom.family((environmentId: EnvironmentId) =>
+    runtime
+      .atom(skillMentionsPersistence.load(environmentId, SKILL_MENTIONS_KEY))
+      .pipe(
+        Atom.keepAlive,
+        Atom.withLabel(`environment-data:server:skill-mentions-persisted:${environmentId}`),
+      ),
+  );
+  const skillMentionsAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => {
+      const live = get(skillMentionsLiveAtom(environmentId));
+      const persisted = Option.getOrElse(
+        Option.flatten(AsyncResult.value(get(skillMentionsPersistedAtom(environmentId)))),
+        () => EMPTY_SKILL_MENTIONS,
+      );
+      return mergeRetainedSkillMentions(persisted, live);
+    }).pipe(Atom.withLabel(`environment-data:server:skill-mentions:${environmentId}`)),
+  );
   const emptyConfigAtom = Atom.make<ServerConfig | null>(null).pipe(
     Atom.withLabel("environment-data:server:config:empty"),
   );
@@ -1733,6 +1829,7 @@ export function createServerEnvironmentAtoms<R, E>(
 
   return {
     configValueAtom,
+    skillMentionsAtom,
     runStorageCleanup: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:run-storage-cleanup",
       tag: WS_METHODS.serverRunStorageCleanup,
@@ -1984,32 +2081,45 @@ export function createServerEnvironmentAtoms<R, E>(
             : {}),
         });
       },
-      onSuccess: ({ environmentId, input }, registry, result, startedProvider) =>
-        Effect.sync(() => {
-          const { instanceId, cwd } = input;
-          if (instanceId === undefined || cwd === undefined) return;
-          const refreshed = result.providers.find((provider) => provider.instanceId === instanceId);
-          if (refreshed?.catalogDigest !== undefined) {
-            const catalog = {
-              instanceId,
-              digest: refreshed.catalogDigest,
-              slashCommands: refreshed.slashCommands,
-              skills: refreshed.skills,
-            };
-            registry.update(fetchedMachineCatalogsAtom(environmentId), (current) => [
-              ...current.filter((entry) => entry.instanceId !== instanceId),
-              catalog,
-            ]);
-          }
-          registry.update(fetchedWorkspaceSnapshotsAtom(environmentId), (current) =>
-            recordFetchedWorkspaceSnapshot(
-              current,
-              { instanceId, cwd, fresh: input.fresh === true },
-              result.providers,
-              startedProvider,
-            ),
-          );
-        }),
+      onSuccess: Effect.fn("server.refreshProviders.onSuccess")(function* (
+        { environmentId, input },
+        registry,
+        result,
+        startedProvider,
+      ) {
+        const { instanceId, cwd } = input;
+        if (instanceId === undefined || cwd === undefined) return;
+        const refreshed = result.providers.find((provider) => provider.instanceId === instanceId);
+        if (refreshed?.catalogDigest !== undefined) {
+          const catalog = {
+            instanceId,
+            digest: refreshed.catalogDigest,
+            slashCommands: refreshed.slashCommands,
+            skills: refreshed.skills,
+          };
+          registry.update(fetchedMachineCatalogsAtom(environmentId), (current) => [
+            ...current.filter((entry) => entry.instanceId !== instanceId),
+            catalog,
+          ]);
+        }
+        registry.update(fetchedWorkspaceSnapshotsAtom(environmentId), (current) =>
+          recordFetchedWorkspaceSnapshot(
+            current,
+            { instanceId, cwd, fresh: input.fresh === true },
+            result.providers,
+            startedProvider,
+          ),
+        );
+        const scanned = refreshed?.workspaceSnapshots?.find((snapshot) => snapshot.cwd === cwd);
+        // A pending snapshot is rescanned, and its skills can still be incomplete.
+        if (scanned === undefined || isProviderWorkspaceSnapshotPending(scanned)) return;
+        const held = registry.get(skillMentionsAtom(environmentId));
+        const next = recordSkillMentions(held, instanceId, scanned);
+        if (next !== held) {
+          registry.set(skillMentionsLiveAtom(environmentId), next);
+          yield* skillMentionsPersistence.save(environmentId, SKILL_MENTIONS_KEY, next);
+        }
+      }),
       concurrency: {
         mode: "singleFlight",
         key: ({ environmentId, input }) =>
