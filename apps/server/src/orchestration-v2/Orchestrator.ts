@@ -151,6 +151,7 @@ import {
   resolveMessageDispatchIntent,
 } from "./CommandPolicy.ts";
 import { CommandReceiptStoreV2, type CommandReceiptV2 } from "./CommandReceiptStore.ts";
+import { idleCompactionWindow } from "./IdleCompaction.ts";
 import {
   ContextHandoffServiceV2,
   readForkHistoryItems,
@@ -7946,12 +7947,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
     }
 
-    // The service checked idleness before this command; a run or a delegated result that landed
-    // since makes the thread busy, and that turn refreshes the cache anyway.
+    // The service checked eligibility on an earlier snapshot. Recheck it here so a Snooze, Settle,
+    // selection change or cache expiry that committed since drops the /compact instead of being
+    // undone; a run or a delegated result that landed since makes the thread busy.
     if (
       command.idleCompaction === "beforeCacheExpires" &&
-      (projection.thread.archivedAt !== null ||
-        projection.thread.deletedAt !== null ||
+      (idleCompactionWindow(projection, DateTime.toEpochMillis(yield* DateTime.now)) === null ||
         projection.runs.some(
           (run) =>
             run.status === "queued" ||

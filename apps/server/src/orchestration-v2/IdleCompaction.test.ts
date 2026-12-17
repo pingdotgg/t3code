@@ -1,9 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
   CheckpointId,
+  CommandId,
   DEFAULT_SERVER_SETTINGS,
   EventId,
+  IDLE_COMPACTION_TEXT,
   MessageId,
+  type OrchestrationV2DomainEvent,
   type OrchestrationV2ThreadProjection,
   NodeId,
   ProjectId,
@@ -24,11 +27,16 @@ import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import * as EventSink from "./EventSink.ts";
 import * as IdleCompactionService from "./IdleCompactionService.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 
 import { idleCompactionWindow, type IdleCompactionRecords } from "./IdleCompaction.ts";
 
@@ -154,8 +162,53 @@ function records(
   };
 }
 
+function seedEventsFromRecords(
+  data: IdleCompactionRecords,
+  prefix: string,
+): Array<OrchestrationV2DomainEvent> {
+  const occurredAt = at();
+  return [
+    {
+      id: EventId.make(`${prefix}:thread`),
+      type: "thread.created",
+      threadId: data.thread.id,
+      occurredAt,
+      payload: data.thread,
+    },
+    ...data.providerThreads.map((providerThread, index): OrchestrationV2DomainEvent => ({
+      id: EventId.make(`${prefix}:provider-thread:${index}`),
+      type: "provider-thread.updated",
+      threadId: data.thread.id,
+      occurredAt,
+      payload: providerThread,
+    })),
+    ...data.messages.map((message, index): OrchestrationV2DomainEvent => ({
+      id: EventId.make(`${prefix}:message:${index}`),
+      type: "message.updated",
+      threadId: data.thread.id,
+      occurredAt,
+      payload: message,
+    })),
+    ...data.runs.map((run, index): OrchestrationV2DomainEvent => ({
+      id: EventId.make(`${prefix}:run:${index}`),
+      type: "run.created",
+      threadId: data.thread.id,
+      runId: run.id,
+      occurredAt,
+      payload: run,
+    })),
+    ...data.providerTurns.map((turn, index): OrchestrationV2DomainEvent => ({
+      id: EventId.make(`${prefix}:turn:${index}`),
+      type: "provider-turn.updated",
+      threadId: data.thread.id,
+      occurredAt,
+      payload: turn,
+    })),
+  ];
+}
+
 describe("idleCompactionWindow", () => {
-  it("skips small contexts, unknown expiry, other providers, switched threads, compactions, and side chats", () => {
+  it("skips small contexts, unknown expiry, other providers, switched threads or models, compactions, and side chats", () => {
     const cache = { cacheExpiresInMs: 60 * MINUTE_MS };
     expect(idleCompactionWindow(records({ ...cache, usedTokens: 199_999 }), NOW_MS)).toBeNull();
     expect(idleCompactionWindow(records(), NOW_MS)).toBeNull();
@@ -167,6 +220,12 @@ describe("idleCompactionWindow", () => {
     const switched = records(cache);
     switched.thread = { ...switched.thread, providerInstanceId: ProviderInstanceId.make("codex") };
     expect(idleCompactionWindow(switched, NOW_MS)).toBeNull();
+    const remodeled = records(cache);
+    remodeled.thread = {
+      ...remodeled.thread,
+      modelSelection: { ...remodeled.thread.modelSelection, model: "claude-haiku-4-5" },
+    };
+    expect(idleCompactionWindow(remodeled, NOW_MS)).toBeNull();
     const compacted = records(cache);
     compacted.messages = [{ ...compacted.messages[0]!, text: "/compact" }];
     expect(idleCompactionWindow(compacted, NOW_MS)).toBeNull();
@@ -573,6 +632,65 @@ describe("IdleCompactionService", () => {
         yield* Deferred.await(done);
       }).pipe(Effect.provide(dependencies), Effect.withTracer(tracer));
       expect(dispatches).toBe(test.dispatches);
+    }),
+  );
+
+  // The service checks eligibility from a snapshot, then dispatches; a Snooze or Settle that
+  // commits in between must not be undone by the stale /compact.
+  it.effect.each([
+    {
+      label: "snoozed",
+      command: { type: "thread.snooze", snoozedUntil: DateTime.formatIso(at(60 * MINUTE_MS)) },
+    },
+    { label: "settled", command: { type: "thread.settle" } },
+  ] as const)("drops an idle compaction that reaches a thread the user $label", (test) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const settings = { idleCompaction: "beforeCacheExpires" } as const;
+      const adapter = {
+        instanceId,
+        driver: ProviderDriverKind.make("claudeAgent"),
+        getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+        planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
+        openSession: () => Effect.die("no provider session expected"),
+      } as unknown as Parameters<typeof ProviderAdapterRegistry.layerFromAdapters>[0][number];
+      const runtimeLayer = Layer.mergeAll(
+        ProviderReplayHarness.layerWithRegistry(
+          { name: "idle-compaction-stale" },
+          ProviderAdapterRegistry.layerFromAdapters([adapter]),
+          { databaseLayer: SqlitePersistence.layerMemory, runEffectWorker: false, settings },
+        ),
+        ServerSettings.layerTest(settings),
+      );
+      yield* Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        yield* sink.write({
+          events: seedEventsFromRecords(records({ cacheExpiresInMs: 2 * MINUTE_MS }), "stale"),
+        });
+        yield* orchestrator.dispatch({
+          ...test.command,
+          threadId,
+          commandId: CommandId.make("user-action"),
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`server:idle-compact:${threadId}:${runId}`),
+          messageId: MessageId.make(`idle-compact:${threadId}:${runId}`),
+          threadId,
+          text: IDLE_COMPACTION_TEXT,
+          attachments: [],
+          createdBy: "agent",
+          creationSource: "server",
+          idleCompaction: "beforeCacheExpires",
+          dispatchMode: { type: "start_immediately" },
+        });
+        const after = yield* projections.getThreadProjection(threadId);
+        expect(after.runs.map((run) => run.id)).toEqual([runId]);
+        if (test.label === "snoozed") expect(after.thread.snoozedUntil).not.toBeNull();
+        else expect(after.thread.settledOverride).toBe("settled");
+      }).pipe(Effect.provide(runtimeLayer));
     }),
   );
 });
