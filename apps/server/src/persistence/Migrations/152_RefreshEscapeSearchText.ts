@@ -10,21 +10,23 @@ import { readableSearchText } from "../../orchestration-v2/messageSearchIndex.ts
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const pageSize = 500;
-  let afterMessageId = "";
+  let afterRowid = 0;
   while (true) {
+    // rowid order follows how the table and the index are stored; message_id order reads and
+    // re-indexes pages at random, about twice as slow on a million messages.
     const rows = yield* sql<{
-      readonly message_id: string;
+      readonly rowid: number;
       readonly text: string;
       readonly search_text: string | null;
     }>`
-      SELECT message_id, json_extract(payload_json, '$.text') AS text, search_text
+      SELECT rowid, json_extract(payload_json, '$.text') AS text, search_text
       FROM orchestration_v2_projection_messages
-      WHERE message_id > ${afterMessageId}
+      WHERE rowid > ${afterRowid}
         AND streaming = 0
         AND (instr(payload_json, ${"\\\\"}) > 0 OR instr(payload_json, '&#9') > 0)
         AND json_valid(payload_json)
         AND json_type(payload_json, '$.text') = 'text'
-      ORDER BY message_id
+      ORDER BY rowid
       LIMIT ${pageSize}
     `;
     for (const row of rows) {
@@ -33,10 +35,10 @@ export default Effect.gen(function* () {
       yield* sql`
         UPDATE orchestration_v2_projection_messages
         SET search_text = ${searchText}
-        WHERE message_id = ${row.message_id}
+        WHERE rowid = ${row.rowid}
       `;
     }
     if (rows.length < pageSize) break;
-    afterMessageId = rows.at(-1)!.message_id;
+    afterRowid = rows.at(-1)!.rowid;
   }
 });
