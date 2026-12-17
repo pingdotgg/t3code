@@ -144,6 +144,17 @@ describe("agentWorkingDirectories", () => {
     expect(directories("cd -", "cd -- -")).toEqual([]);
   });
 
+  it("keeps literal characters in quoted folder names but skips shell expansions", () => {
+    expect(
+      directories(
+        "cd '/work/[app] $cache'",
+        'cd "/work/dev\'s repo"',
+        'cd "/work/$USER"',
+        "cd /work/[ab]",
+      ),
+    ).toEqual(["/work/dev's repo", "/work/[app] $cache"]);
+  });
+
   it("reads cd ~ as the home folder, and cd ~\\folder only in a Windows workspace", () => {
     expect(directories("cd ~ && cd ~\\ignored")).toEqual(["/home/user"]);
     expect(

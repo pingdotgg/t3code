@@ -287,8 +287,13 @@ function literalDirectory(operand: string, workspaceRoot: string): string | null
       : isHome
         ? (expandHomePath(operand, workspaceRoot) ?? operand)
         : operand;
-  // The shell would expand these, and only it knows to what.
-  if (!isAbsolutePath(path) || /[$`*?[\]{}"']/.test(path)) return null;
+  if (!isAbsolutePath(path)) return null;
+  // Quotes suppress globbing. Only double quotes still allow shell substitutions.
+  if (operand.startsWith("'")) {
+    if (!operand.endsWith("'") || path.includes("'")) return null;
+  } else if (operand.startsWith('"')) {
+    if (!operand.endsWith('"') || /[$`"]/.test(path)) return null;
+  } else if (/[$`*?[\]{}"']/.test(path)) return null;
   // Search roots are local directories; the server stats each one.
   if (isNetworkPath(path)) return null;
   return path.includes("\\") && !isWindowsAbsolutePath(path) ? null : path;
