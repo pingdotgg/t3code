@@ -2,7 +2,7 @@ import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/cont
 
 import { resolveShortcutCommand, type ShortcutMatchContext } from "../keybindings";
 import { isEditableFocused } from "../lib/editableFocus";
-import { eventDocument } from "../lib/ownerWindow";
+import { eventDocument, isElementOfAnyWindow } from "../lib/ownerWindow";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
@@ -62,9 +62,9 @@ function readFocusContext(event: KeyboardEvent): Partial<ShortcutMatchContext> {
 
 export function blockConfirmationShortcut(event: KeyboardEvent): boolean {
   const { target } = event;
-  if (!(target instanceof Element) || !target.closest('[role="alertdialog"]')) return false;
+  if (!isElementOfAnyWindow(target) || !target.closest('[role="alertdialog"]')) return false;
   const activatesButton =
-    target instanceof HTMLButtonElement &&
+    target.localName === "button" &&
     !(event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) &&
     (event.key === "Enter" || event.key === " ");
   if (!activatesButton) event.preventDefault();

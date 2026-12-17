@@ -127,6 +127,44 @@ describe("command dispatcher", () => {
     expect(event.defaultPrevented).toBe(true);
   });
 
+  it("blocks global shortcuts but keeps button activation in a pop-out confirmation", () => {
+    const frame = document.createElement("iframe");
+    document.body.append(frame);
+    using stack = new DisposableStack();
+    stack.defer(() => frame.remove());
+    const view = frame.contentWindow as typeof window;
+    const dialog = view.document.createElement("div");
+    dialog.setAttribute("role", "alertdialog");
+    const cancel = view.document.createElement("button");
+    dialog.append(cancel);
+    view.document.body.append(dialog);
+    const command = vi.fn();
+    stack.defer(
+      registerCommands(
+        { "chat.new": command },
+        {
+          view,
+          keybindings: () =>
+            bindings([
+              ["k", "chat.new"],
+              ["Enter", "chat.new"],
+            ]),
+        },
+      ),
+    );
+    const chord = new view.KeyboardEvent("keydown", { key: "k", bubbles: true, cancelable: true });
+    cancel.dispatchEvent(chord);
+    expect(chord.defaultPrevented).toBe(true);
+    const enter = new view.KeyboardEvent("keydown", {
+      key: "Enter",
+      bubbles: true,
+      cancelable: true,
+    });
+    cancel.dispatchEvent(enter);
+    expect(enter.defaultPrevented).toBe(false);
+    expect(command).not.toHaveBeenCalled();
+  });
+
   it("gives a scope only the keys of its own window", () => {
     // A thread pop-out's composer registers after the main window's; it must not take their keys.
     const frame = document.createElement("iframe");
