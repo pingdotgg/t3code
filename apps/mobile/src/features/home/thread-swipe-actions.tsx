@@ -55,7 +55,9 @@ const ACTION_ITEM_WIDTH = 58;
 const ACTION_CIRCLE_SIZE = 36;
 const ACTION_ICON_SIZE = 15;
 const COMPACT_ACTION_CIRCLE_SIZE = 28;
+const MIN_ACTION_CIRCLE_SIZE = 22;
 const COMPACT_ACTION_ICON_SIZE = 13;
+const ACTION_VERTICAL_INSET = 2;
 // At the default app text size, "Unarchive", the longest label, fills its slot at about 1.12x.
 const ACTION_LABEL_MAX_FONT_SCALE = 1.1;
 const ACTION_LABEL_MIN_HEIGHT = 14;
@@ -90,11 +92,76 @@ function swipeActionsWidth(hasSecondaryAction: boolean) {
   return hasSecondaryAction ? THREAD_SWIPE_ACTIONS_WIDTH : ACTION_ITEM_WIDTH;
 }
 
-function fullActionStackHeight(labelLineHeight: number, fontScale: number) {
-  const labelHeight = labelLineHeight * Math.min(fontScale, ACTION_LABEL_MAX_FONT_SCALE);
+interface SwipeActionLayout {
+  readonly circleSize: number;
+  readonly iconSize: number;
+  readonly showLabel: boolean;
+  readonly labelLineHeight: number;
+  readonly labelMinHeight: number;
+  readonly labelOffset: number;
+}
+
+function compactSwipeActionLayout(
+  circleSize: number,
+  labelLineHeight: number,
+  showLabel: boolean,
+): SwipeActionLayout {
+  return {
+    circleSize,
+    iconSize: Math.round(circleSize * (COMPACT_ACTION_ICON_SIZE / COMPACT_ACTION_CIRCLE_SIZE)),
+    showLabel,
+    labelLineHeight,
+    labelMinHeight: 0,
+    labelOffset: 0,
+  };
+}
+
+function resolveSwipeActionLayout(input: {
+  readonly compact: boolean;
+  readonly rowHeight: number;
+  readonly labelFontSize: number;
+  readonly labelLineHeight: number;
+  readonly fontScale: number;
+}): SwipeActionLayout {
+  const labelScale = Math.min(input.fontScale, ACTION_LABEL_MAX_FONT_SCALE);
+  const labelHeight = input.labelLineHeight * labelScale;
   // The offset shifts the label after centering, so it needs room on both sides.
-  return (
-    ACTION_CIRCLE_SIZE + ACTION_LABEL_OFFSET * 2 + Math.max(ACTION_LABEL_MIN_HEIGHT, labelHeight)
+  const fullStackHeight =
+    ACTION_CIRCLE_SIZE + ACTION_LABEL_OFFSET * 2 + Math.max(ACTION_LABEL_MIN_HEIGHT, labelHeight);
+  if (!input.compact && !(input.rowHeight > 0 && input.rowHeight < fullStackHeight)) {
+    return {
+      circleSize: ACTION_CIRCLE_SIZE,
+      iconSize: ACTION_ICON_SIZE,
+      showLabel: true,
+      labelLineHeight: input.labelLineHeight,
+      labelMinHeight: ACTION_LABEL_MIN_HEIGHT,
+      labelOffset: ACTION_LABEL_OFFSET,
+    };
+  }
+  if (input.rowHeight <= 0) {
+    return compactSwipeActionLayout(COMPACT_ACTION_CIRCLE_SIZE, input.labelLineHeight, true);
+  }
+
+  // The action slot clips, so the circle and label must fit the row: tighten the label's leading
+  // down to one line of text, then shrink the circle, then drop the label.
+  const available = Math.max(input.rowHeight - ACTION_VERTICAL_INSET * 2, 0);
+  const minLabelHeight = Math.min(labelHeight, Math.round(input.labelFontSize * 1.1 * labelScale));
+  const fittedLabelHeight = Math.min(
+    labelHeight,
+    Math.max(minLabelHeight, available - COMPACT_ACTION_CIRCLE_SIZE),
+  );
+  const circleRoom = available - fittedLabelHeight;
+  if (circleRoom >= MIN_ACTION_CIRCLE_SIZE) {
+    return compactSwipeActionLayout(
+      Math.min(COMPACT_ACTION_CIRCLE_SIZE, Math.floor(circleRoom)),
+      fittedLabelHeight / labelScale,
+      true,
+    );
+  }
+  return compactSwipeActionLayout(
+    Math.min(COMPACT_ACTION_CIRCLE_SIZE, Math.floor(available)),
+    input.labelLineHeight,
+    false,
   );
 }
 
@@ -501,7 +568,7 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
     if (swipeableRef.current) onSwipeableClose?.(swipeableRef.current);
   }, [onSwipeableClose]);
   const { fontScale } = useWindowDimensions();
-  const fullActionsHeight = fullActionStackHeight(useScaledTextRole("micro").lineHeight, fontScale);
+  const microTextRole = useScaledTextRole("micro");
   const [measuredRowHeight, setMeasuredRowHeight] = useState(0);
   // A shared value write from JS schedules UI work even when the dimension is unchanged.
   const lastLayout = useRef({ height: 0, width: props.fullSwipeWidth });
@@ -516,9 +583,13 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
     },
     [rowHeight, rowWidth],
   );
-  const compactActions =
-    props.compactActions === true ||
-    (measuredRowHeight > 0 && measuredRowHeight < fullActionsHeight);
+  const actionLayout = resolveSwipeActionLayout({
+    compact: props.compactActions === true,
+    rowHeight: measuredRowHeight,
+    labelFontSize: microTextRole.fontSize,
+    labelLineHeight: microTextRole.lineHeight,
+    fontScale,
+  });
   const { secondaryAction, threadTitle } = props;
   const actionSlotStyle = useMemo(
     () => ({ width: actionsWidth, height: "100%" as const }),
@@ -540,9 +611,9 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
             translation={translation}
           >
             <ThreadSwipeActions
+              actionLayout={actionLayout}
               backgroundColor={backgroundColor}
-              compact={compactActions}
-              rowHeight={measuredRowHeight}
+              fontScale={fontScale}
               fullSwipeAction={fullSwipeAction}
               fullSwipeThreshold={fullSwipeThreshold}
               onFullSwipeArmedChange={handleFullSwipeArmedChange}
@@ -634,41 +705,36 @@ function SwipeActionSlot({
 
 function SwipeActionButton(props: {
   readonly accessibilityLabel: string;
+  readonly actionLayout: SwipeActionLayout;
   readonly actionsWidth: number;
+  readonly fontScale: number;
   readonly tone: "primary" | "secondary" | "danger";
-  readonly compact: boolean;
   readonly entryRange: readonly [number, number];
   readonly fullSwipeThreshold: number;
   readonly icon: ComponentProps<typeof SymbolView>["name"];
   readonly label: string;
   readonly menu?: ThreadSwipeAction["menu"];
   readonly onPress: () => void;
-  readonly rowHeight: number;
   /** A trailing action slides left under the stretching action's pill on a full swipe. */
   readonly slidesUnderStretch: boolean;
   readonly stretchesOnFullSwipe: boolean;
   readonly translation: SharedValue<number>;
 }) {
   const {
+    actionLayout,
     actionsWidth,
     entryRange: [entryRangeStart, entryRangeEnd],
+    fontScale,
     fullSwipeThreshold,
     slidesUnderStretch,
     stretchesOnFullSwipe,
     translation,
   } = props;
-  const circleSize = props.compact ? COMPACT_ACTION_CIRCLE_SIZE : ACTION_CIRCLE_SIZE;
-  const iconSize = props.compact ? COMPACT_ACTION_ICON_SIZE : ACTION_ICON_SIZE;
-  const { fontScale } = useWindowDimensions();
-  // Even compact actions can outgrow a short row at large app text sizes; shrink the label's
-  // leading to the room left under the circle.
-  const labelRoom =
-    props.compact && props.rowHeight > 0
-      ? (props.rowHeight - circleSize) / Math.min(fontScale, ACTION_LABEL_MAX_FONT_SCALE)
-      : Infinity;
-  const labelLineHeight = Math.min(useScaledTextRole("micro").lineHeight, labelRoom);
+  const { circleSize, iconSize, labelLineHeight, labelMinHeight, labelOffset, showLabel } =
+    actionLayout;
   // Android scales lineHeight by the full font scale, past maxFontSizeMultiplier.
   const labelTextStyle = {
+    ...(Platform.OS === "android" && labelMinHeight === 0 ? { includeFontPadding: false } : {}),
     lineHeight:
       Platform.OS === "android" && fontScale > ACTION_LABEL_MAX_FONT_SCALE
         ? (labelLineHeight * ACTION_LABEL_MAX_FONT_SCALE) / fontScale
@@ -809,26 +875,28 @@ function SwipeActionButton(props: {
           />
         </Animated.View>
       </View>
-      {/* An offset, not padding: padding would grow the box and move the circle at 1x. */}
-      <Animated.View
-        style={[
-          {
-            justifyContent: "center",
-            minHeight: ACTION_LABEL_MIN_HEIGHT,
-            top: props.compact ? 0 : ACTION_LABEL_OFFSET,
-          },
-          labelStyle,
-        ]}
-      >
-        <Text
-          className="text-3xs font-t3-medium text-foreground-muted"
-          maxFontSizeMultiplier={ACTION_LABEL_MAX_FONT_SCALE}
-          numberOfLines={1}
-          style={labelTextStyle}
+      {showLabel ? (
+        /* An offset, not padding: padding would grow the box and move the circle at 1x. */
+        <Animated.View
+          style={[
+            {
+              justifyContent: "center",
+              minHeight: labelMinHeight,
+              top: labelOffset,
+            },
+            labelStyle,
+          ]}
         >
-          {props.label}
-        </Text>
-      </Animated.View>
+          <Text
+            className="text-3xs font-t3-medium text-foreground-muted"
+            maxFontSizeMultiplier={ACTION_LABEL_MAX_FONT_SCALE}
+            numberOfLines={1}
+            style={labelTextStyle}
+          >
+            {props.label}
+          </Text>
+        </Animated.View>
+      ) : null}
     </Pressable>
   );
 
@@ -862,13 +930,13 @@ function SwipeActionButton(props: {
 }
 
 function ThreadSwipeActions(props: {
+  readonly actionLayout: SwipeActionLayout;
   readonly backgroundColor: ColorValue;
-  readonly compact: boolean;
+  readonly fontScale: number;
   readonly fullSwipeAction?: "delete" | "primary" | "none";
   readonly fullSwipeThreshold: number;
   readonly onFullSwipeArmedChange: (armed: boolean) => void;
   readonly primaryAction: ThreadSwipeAction;
-  readonly rowHeight: number;
   readonly secondaryAction: ThreadSwipeSecondaryAction | null;
   readonly translation: SharedValue<number>;
 }) {
@@ -896,7 +964,9 @@ function ThreadSwipeActions(props: {
     >
       <SwipeActionButton
         accessibilityLabel={props.primaryAction.accessibilityLabel}
+        actionLayout={props.actionLayout}
         actionsWidth={actionsWidth}
+        fontScale={props.fontScale}
         tone={
           props.fullSwipeAction === "none"
             ? "secondary"
@@ -904,7 +974,6 @@ function ThreadSwipeActions(props: {
               ? "danger"
               : "primary"
         }
-        compact={props.compact}
         entryRange={
           secondaryAction === null
             ? [8, ACTION_ITEM_WIDTH * 0.72]
@@ -914,7 +983,6 @@ function ThreadSwipeActions(props: {
         icon={props.primaryAction.icon}
         label={props.primaryAction.label}
         onPress={props.primaryAction.onPress}
-        rowHeight={props.rowHeight}
         slidesUnderStretch={false}
         stretchesOnFullSwipe={fullSwipeIsPrimary}
         translation={props.translation}
@@ -922,16 +990,16 @@ function ThreadSwipeActions(props: {
       {secondaryAction === null ? null : (
         <SwipeActionButton
           accessibilityLabel={secondaryAction.accessibilityLabel}
+          actionLayout={props.actionLayout}
           actionsWidth={actionsWidth}
+          fontScale={props.fontScale}
           tone={secondaryAction.tone}
-          compact={props.compact}
           entryRange={[8, ACTION_ITEM_WIDTH * 0.72]}
           fullSwipeThreshold={props.fullSwipeThreshold}
           icon={secondaryAction.icon}
           label={secondaryAction.label}
           menu={secondaryAction.menu}
           onPress={secondaryAction.onPress}
-          rowHeight={props.rowHeight}
           slidesUnderStretch={fullSwipeIsPrimary}
           stretchesOnFullSwipe={!fullSwipeIsPrimary}
           translation={props.translation}

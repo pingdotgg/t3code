@@ -247,7 +247,8 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
     val count = resolvedActions.size
     if (count == 0) return
     val visibleWidth = trayRight - trayLeft
-    val circleDiameter = (if (compact) 30f else 38f) * density
+    // The tray clips to the row, so a short row gets a smaller circle instead of a cut-off one.
+    val circleDiameter = min((if (compact) 30f else 38f) * density, trayHeight)
     val radius = circleDiameter / 2f
     val showLabel = !compact && trayHeight >= 56f * density
 
