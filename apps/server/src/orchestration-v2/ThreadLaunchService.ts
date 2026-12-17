@@ -1630,9 +1630,11 @@ const make = Effect.gen(function* () {
               },
             )
           : input.workspaceStrategy;
-      const initialBranch = yield* Effect.interruptible(
-        launchBranch(workspaceStrategy, project.workspaceRoot),
-      );
+      const fresh = input.reuseExistingThread !== true && Option.isNone(launchReceipt);
+      const immediateRoot = fresh && workspaceStrategy.type === "root";
+      const initialBranch = fresh
+        ? yield* Effect.interruptible(launchBranch(workspaceStrategy, project.workspaceRoot))
+        : null;
       const initialWorktreePath =
         workspaceStrategy.type === "existing_worktree" ? workspaceStrategy.worktreePath : null;
       const initialMessage =
@@ -1693,7 +1695,11 @@ const make = Effect.gen(function* () {
               creationSource: input.creationSource,
               ...(initialMessage === undefined
                 ? {}
-                : { initialMessage: { ...initialMessage, workspaceStrategy } }),
+                : {
+                    initialMessage: immediateRoot
+                      ? initialMessage
+                      : { ...initialMessage, workspaceStrategy },
+                  }),
             });
       const claimed = yield* claimDispatch.pipe(
         Effect.mapError(
@@ -1714,6 +1720,7 @@ const make = Effect.gen(function* () {
         return yield* mapError(input, "resolve-project", threadId)("Project identity changed.");
       }
       let runId: RunId | null = null;
+      let runNeedsPreparation = false;
       let messageSequence: number | undefined;
       let messageWasAlreadyAccepted = false;
       if (initialMessage !== undefined) {
@@ -1756,6 +1763,9 @@ const make = Effect.gen(function* () {
           (stored) => stored.event.type === "run.created",
         );
         runId = runCreated?.event.type === "run.created" ? runCreated.event.payload.id : null;
+        runNeedsPreparation =
+          runCreated?.event.type === "run.created" &&
+          runCreated.event.payload.status === "preparing";
         if (runId === null) {
           return yield* mapError(
             input,
@@ -1773,7 +1783,10 @@ const make = Effect.gen(function* () {
         Option.isSome(launchReceipt) &&
         workspaceStrategy.type === "worktree" &&
         committedThread.worktreePath === null;
-      const shouldSchedule = runId !== null || Option.isNone(launchReceipt) || resumesEmptyWorktree;
+      const shouldSchedule =
+        runNeedsPreparation ||
+        (runId === null &&
+          ((!immediateRoot && Option.isNone(launchReceipt)) || resumesEmptyWorktree));
       if (shouldSchedule && (yield* reservePreparation(input.commandId))) {
         yield* Effect.gen(function* () {
           // An overlapping retry may have bound a worktree and released the reservation
@@ -1798,21 +1811,18 @@ const make = Effect.gen(function* () {
           ) {
             return yield* releasePreparation(input.commandId);
           }
+          const replayedClaim = Option.isSome(launchReceipt) || claimed.replayed === true;
           const boundWorktreePath = current?.thread.worktreePath ?? null;
           // A retry prepares the workspace the accepted launch asked for, not the
           // retry's own strategy, whose defaults may resolve differently.
           const accepted = current?.runs.find((run) => run.id === runId)?.workspacePreparation;
           const retryStrategy =
-            Option.isSome(launchReceipt) && accepted?.type === "root"
-              ? accepted
-              : workspaceStrategy;
+            replayedClaim && accepted?.type === "root" ? accepted : workspaceStrategy;
           const preparationStrategy: ThreadLaunchWorkspaceStrategy =
-            Option.isSome(launchReceipt) &&
+            replayedClaim &&
             (accepted?.type === "worktree" || accepted?.type === "existing_worktree")
               ? accepted
-              : Option.isSome(launchReceipt) &&
-                  retryStrategy.type === "root" &&
-                  boundWorktreePath !== null
+              : replayedClaim && retryStrategy.type === "root" && boundWorktreePath !== null
                 ? {
                     type: "existing_worktree",
                     worktreePath: boundWorktreePath,
