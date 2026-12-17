@@ -2647,6 +2647,17 @@ describe("AcpAdapter", () => {
                 rawInput: { command: "cat probe.txt" },
                 rawOutput: { commandLine: "cat probe.txt", exitCode: 0, combinedOutput: "after\n" },
               }),
+              u.done("codex-shell-streams", {
+                title: "Run npm test",
+                kind: "execute",
+                rawInput: { command: "npm test" },
+                rawOutput: {
+                  stdout: "compiled 3 files\n",
+                  stderr: "error TS2304: Cannot find name 'x'\n",
+                  aggregated_output: "compiled 3 files\nerror TS2304: Cannot find name 'x'\n",
+                  exit_code: 2,
+                },
+              }),
               u.done("antigravity-web-search", {
                 title: "Web search",
                 kind: "search",
@@ -2719,6 +2730,10 @@ describe("AcpAdapter", () => {
       );
       assert.deepInclude(cmds, ["printf proof", "proof"]);
       assert.deepInclude(cmds, ["cat probe.txt", "after\n"]);
+      assert.deepInclude(cmds, [
+        "npm test",
+        "compiled 3 files\nerror TS2304: Cannot find name 'x'\n",
+      ]);
       assert.isTrue(items.some((i) => i.title === "Action required" && i.status === "waiting"));
       assert.isTrue(
         items.some(
