@@ -9452,7 +9452,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         }
       }
 
-      const nodeRootByNodeId = new Map<string, string>();
+      const nodeRootByNodeId = new Map<string, string | null>();
       if (options.includePersistentOutput && latestAttemptByRunRoot.size > 0) {
         const neededRunIds = new Set<string>();
         const neededNodeIds = new Set<string>();
@@ -9468,7 +9468,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           neededNodeIds.add(row.node_id);
         }
         if (neededRunIds.size > 0) {
-          const clustered = yield* sql<{ readonly node_id: string; readonly root_node_id: string }>`
+          const clustered = yield* sql<{
+            readonly node_id: string;
+            readonly root_node_id: string | null;
+          }>`
             SELECT node.node_id, node.root_node_id
             FROM json_each(${encodeIdList([...neededRunIds])}) AS wanted
             CROSS JOIN orchestration_v2_projection_nodes AS node
@@ -9897,36 +9900,34 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ordinal: number,
         itemId = "",
       ) {
+        // Ordinals may tie or skip; the row-value comparison keeps exact timeline order.
+        const exactBefore = sql`(ordinal, turn_item_id) < (${ordinal}, ${itemId})`;
+        const fineBucket = Math.floor(ordinal / ORDINAL_FINE_BUCKET_SIZE);
+        const coarseBucket = Math.floor(fineBucket / ORDINAL_FINE_BUCKETS_PER_COARSE);
         const rows = Number.isSafeInteger(ordinal)
-          ? yield* (() => {
-              const fineBucket = Math.floor(ordinal / ORDINAL_FINE_BUCKET_SIZE);
-              const coarseBucket = Math.floor(fineBucket / ORDINAL_FINE_BUCKETS_PER_COARSE);
-              return sql<{ count: number }>`
-                SELECT
-                  COALESCE((
-                    SELECT SUM(item_count)
-                    FROM orchestration_v2_projection_turn_item_ordinal_buckets
-                    WHERE thread_id = ${threadId} AND level = 1 AND bucket < ${coarseBucket}
-                  ), 0)
-                  + COALESCE((
-                    SELECT SUM(item_count)
-                    FROM orchestration_v2_projection_turn_item_ordinal_buckets
-                    WHERE thread_id = ${threadId} AND level = 2
-                      AND bucket >= ${coarseBucket * ORDINAL_FINE_BUCKETS_PER_COARSE}
-                      AND bucket < ${fineBucket}
-                  ), 0)
-                  + (
-                    SELECT COUNT(*)
-                    FROM orchestration_v2_projection_turn_items
-                    -- Ordinals may tie or skip; row-value comparison keeps exact timeline order.
-                    WHERE thread_id = ${threadId}
-                      AND ordinal >= ${fineBucket * ORDINAL_FINE_BUCKET_SIZE}
-                      AND (ordinal, turn_item_id) < (${ordinal}, ${itemId})
-                  ) AS count`;
-            })()
+          ? yield* sql<{ count: number }>`
+              SELECT
+                COALESCE((
+                  SELECT SUM(item_count)
+                  FROM orchestration_v2_projection_turn_item_ordinal_buckets
+                  WHERE thread_id = ${threadId} AND level = 1 AND bucket < ${coarseBucket}
+                ), 0)
+                + COALESCE((
+                  SELECT SUM(item_count)
+                  FROM orchestration_v2_projection_turn_item_ordinal_buckets
+                  WHERE thread_id = ${threadId} AND level = 2
+                    AND bucket >= ${coarseBucket * ORDINAL_FINE_BUCKETS_PER_COARSE}
+                    AND bucket < ${fineBucket}
+                ), 0)
+                + (
+                  SELECT COUNT(*)
+                  FROM orchestration_v2_projection_turn_items
+                  WHERE thread_id = ${threadId}
+                    AND ordinal >= ${fineBucket * ORDINAL_FINE_BUCKET_SIZE} AND ${exactBefore}
+                ) AS count`
           : yield* sql<{ count: number }>`
               SELECT COUNT(*) AS count FROM orchestration_v2_projection_turn_items
-              WHERE thread_id = ${threadId} AND (ordinal, turn_item_id) < (${ordinal}, ${itemId})`;
+              WHERE thread_id = ${threadId} AND ${exactBefore}`;
         const hiddenBefore = hidden.filter(
           (row) =>
             row.ordinal < ordinal ||
