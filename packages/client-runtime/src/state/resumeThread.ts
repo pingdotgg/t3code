@@ -58,7 +58,7 @@ export function createThreadRuntimeModeSync() {
       saved.set(key, { runtimeMode: input.runtimeMode, sequence: result.value.sequence });
       return input.run(input.runtimeMode);
     };
-    const sent = (tails.get(key) ?? Promise.resolve()).then(step, step);
+    const sent = (tails.get(key) ?? Promise.resolve()).then(step);
     const tail = sent.then(
       () => {},
       () => {},
