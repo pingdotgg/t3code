@@ -218,6 +218,65 @@ it.layer(layerTest)("ContextHandoffService token cap", (it) => {
   );
 });
 
+it.layer(layerTest)("ContextHandoffService attached threads", (it) => {
+  it.effect("keeps an attached thread's id and environment in handoffs and merge-backs", () =>
+    Effect.gen(function* () {
+      const service = yield* ContextHandoffService.ContextHandoffServiceV2;
+      const attachedThreadId = ThreadId.make(`mcp:launch:${"0123456789abcdef".repeat(4)}`);
+      const contextId = ComposerContextId.make(
+        "thread_mcp-launch-0123456789abcdef0123456789abcd-1a2b3c4d5e6f7890",
+      );
+      const message = importedItem({
+        role: "user",
+        id: "attach",
+        text: `[Example attached thread](t3-context://v1/thread/${contextId}) Look at this.`,
+        ordinal: 1,
+      });
+      if (message.type !== "user_message") return assert.fail("Expected a user message");
+      const record = {
+        version: 1,
+        kind: "thread",
+        contextId,
+        label: "Example attached thread",
+        threadId: attachedThreadId,
+        environmentId: EnvironmentId.make("remote-env"),
+        title: "Example attached thread",
+      } as const;
+      const items = [{ ...message, context: { version: 1, records: [record] } as const }];
+      const handoff = yield* service.prepareProviderHandoff({
+        threadId: ThreadId.make("thread:legacy-context"),
+        targetRunId: RunId.make("run:handoff"),
+        transferId: null,
+        fromProviderThreadIds: [ProviderThreadId.make("provider-thread:source")],
+        toProviderThreadId: ProviderThreadId.make("provider-thread:target"),
+        fromProviderInstanceId: ProviderInstanceId.make("codex"),
+        toProviderInstanceId: ProviderInstanceId.make("antigravity"),
+        coveredRunOrdinals: { from: 1, to: 1 },
+        createdAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
+        strategy: "full_thread_summary",
+        items,
+      });
+      const mergeBack = yield* service.prepareForkDelta({
+        sourceThreadId: ThreadId.make("thread:legacy-context"),
+        targetThreadId: ThreadId.make("thread:parent"),
+        targetRunId: RunId.make("run:merge-back"),
+        transferId: null,
+        fromProviderThreadIds: [ProviderThreadId.make("provider-thread:source")],
+        toProviderThreadId: ProviderThreadId.make("provider-thread:target"),
+        fromProviderInstanceId: ProviderInstanceId.make("codex"),
+        toProviderInstanceId: ProviderInstanceId.make("codex"),
+        coveredRunOrdinals: { from: 1, to: 1 },
+        deltaItems: items,
+        createdAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
+      });
+      for (const prepared of [handoff, mergeBack]) {
+        assert.include(prepared.summaryText, attachedThreadId);
+        assert.include(prepared.summaryText, "remote-env");
+      }
+    }),
+  );
+});
+
 it.effect("caps the side chat context block without summarizing discarded parent history", () =>
   Effect.gen(function* () {
     const parentThreadId = ThreadId.make("thread:side-chat-parent");
