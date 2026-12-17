@@ -4,13 +4,10 @@ import {
   type ServerConfig,
   type UsageSummaryInput,
 } from "@t3tools/contracts";
+import type { EnvironmentUsageStatus } from "@t3tools/client-runtime/state/usage-selection";
 import { expect, it } from "vite-plus/test";
 
-import {
-  showsUsageErrorsOnly,
-  usageWindowAvailability,
-  type EnvironmentUsageStatus,
-} from "./usage";
+import { showsUsageErrorsOnly, usageWindowAvailability } from "./usage";
 
 it("sends bounded days only once the live config advertises them", () => {
   const preset: UsageSummaryInput = {

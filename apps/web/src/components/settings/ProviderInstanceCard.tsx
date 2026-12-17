@@ -1080,7 +1080,7 @@ export function ProviderInstanceCard({
           : (readConfigString(instance.config, "registryIconUrl") ?? undefined)
       }
       showBadge={Boolean(accentColor)}
-      className="size-5"
+      className="h-5 min-w-5"
       size="compact"
       iconClassName="size-4 text-foreground/80"
     />
