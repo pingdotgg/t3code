@@ -22,7 +22,12 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { HttpClient, HttpClientRequest, type HttpClientResponse } from "effect/http";
+import {
+  FetchHttpClient,
+  HttpClient,
+  HttpClientRequest,
+  type HttpClientResponse,
+} from "effect/http";
 
 import { definition, settings } from "../shared/definition.ts";
 import * as AzureDevOpsCli from "./AzureDevOpsCli.ts";
@@ -51,6 +56,7 @@ const PROBE_TIMEOUT = "5 seconds";
 const NO_IDENTITY = "00000000-0000-0000-0000-000000000000";
 const DEFAULT_MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 const ERROR_BODY_MAX_BYTES = 8 * 1024;
+const UUID_PATTERN = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/iu;
 
 type CliError = AzureDevOpsCli.AzureDevOpsCliError;
 type PullRequestCliError = AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCliError;
@@ -77,8 +83,8 @@ interface Server extends Endpoint {
   readonly webUrl: string;
   readonly webOrigin: string;
   readonly apiOrigin: string;
-  readonly webBaseUrl: string;
-  readonly apiBaseUrl: string;
+  readonly webBasePath: string;
+  readonly apiBasePath: string;
 }
 
 type ServerConfig =
@@ -153,6 +159,21 @@ function decoded(segment: string): string {
 }
 
 const ref = (name: string) => (name.startsWith("refs/") ? name : `refs/heads/${name}`);
+
+function rewriteCheckUrl(server: Server, rawUrl: string | null): string | null {
+  if (rawUrl === null) return null;
+  const parsed = URL.parse(rawUrl);
+  if (parsed === null || parsed.origin !== server.apiOrigin) return rawUrl;
+  const apiPrefix = server.apiBasePath;
+  const pathMatchesBase =
+    apiPrefix.length > 0 &&
+    (parsed.pathname.toLowerCase() === apiPrefix.toLowerCase() ||
+      parsed.pathname.toLowerCase().startsWith(`${apiPrefix.toLowerCase()}/`));
+  const nextPath = pathMatchesBase
+    ? `${server.webBasePath}${parsed.pathname.slice(apiPrefix.length)}`
+    : parsed.pathname;
+  return `${server.webOrigin}${nextPath}${parsed.search}${parsed.hash}`;
+}
 
 function isLoopbackHost(hostname: string): boolean {
   const lower = hostname.toLowerCase();
@@ -371,7 +392,8 @@ const make = Effect.gen(function* () {
               _tag: "misconfigured",
               web,
               status: "unauthenticated",
-              reason: error.message,
+              reason:
+                "Azure DevOps Server access token could not be read from its secret provider. Unlock or fix it in Settings, then try again.",
               cause: error,
             }),
           ),
@@ -400,30 +422,23 @@ const make = Effect.gen(function* () {
     const remoteUrl = input.remoteUrl ?? (yield* primaryRemoteUrl(input.cwd));
     const written =
       remoteUrl === null ? null : parseGitRemoteRepository(remoteUrl, { keepGitSuffix: true });
-    const key =
-      written === null || remoteUrl === null
-        ? null
-        : definition.repositoryKeyFromRemote(`${written.host}/${written.path}`, remoteUrl);
-    const [hostname, ...path] = key?.split("/") ?? [];
-    const at = path.lastIndexOf("_git");
-    const project = path[at - 1];
-    const repository = path[at + 1];
-    if (
-      remoteUrl === null ||
-      hostname === undefined ||
-      project === undefined ||
-      repository === undefined ||
-      path.length !== at + 2
-    ) {
-      return null;
-    }
+    if (remoteUrl === null || written === null) return null;
     const httpRemote = URL.parse(remoteUrl.trim());
     const isHttpRemote =
       httpRemote !== null && (httpRemote.protocol === "http:" || httpRemote.protocol === "https:");
+    const sshHost = written.host.replace(/^ssh[.-]/u, "");
+    const path = written.path.split("/").filter((segment) => segment.length > 0);
+    const at = path.lastIndexOf("_git");
+    const project = path[at - 1];
+    const repository = path[at + 1];
+    if (project === undefined || repository === undefined || path.length !== at + 2) {
+      return null;
+    }
     // Match full authority (including port) for HTTP(S) remotes; SSH uses its own port.
     const hostMatches = isHttpRemote
       ? httpRemote.host.toLowerCase() === config.web.host.toLowerCase()
-      : hostname === config.web.hostname.toLowerCase();
+      : written.host === config.web.hostname.toLowerCase() ||
+        sshHost === config.web.hostname.toLowerCase();
     const collectionSegments = path.slice(0, at - 1);
     const webBaseSegments = urlPathSegments(config.web);
     const webBaseMatches =
@@ -438,7 +453,6 @@ const make = Effect.gen(function* () {
     }
     const apiBaseSegments = urlPathSegments(config.api);
     const relativeCollection = collectionSegments.slice(webBaseSegments.length);
-    const webBaseUrl = [config.web.origin, ...webBaseSegments].join("/");
     const apiBaseUrl = [config.api.origin, ...apiBaseSegments].join("/");
     return {
       cwd: input.cwd,
@@ -450,8 +464,8 @@ const make = Effect.gen(function* () {
       webUrl: `${config.web.origin}/${path.join("/")}`,
       webOrigin: config.web.origin,
       apiOrigin: config.api.origin,
-      webBaseUrl,
-      apiBaseUrl,
+      webBasePath: webBaseSegments.length > 0 ? `/${webBaseSegments.join("/")}` : "",
+      apiBasePath: apiBaseSegments.length > 0 ? `/${apiBaseSegments.join("/")}` : "",
     };
   });
 
@@ -487,7 +501,10 @@ const make = Effect.gen(function* () {
             ? base
             : base.pipe(HttpClientRequest.bodyJsonUnsafe(request.body)),
         )
-        .pipe(Effect.mapError(unreachable));
+        .pipe(
+          Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+          Effect.mapError(unreachable),
+        );
       if (response.status < 200 || response.status >= 300 || response.status === 203) {
         // Classify from response headers even if reading the diagnostic body stream fails.
         const diagnostic = yield* readLimitedText(response, ERROR_BODY_MAX_BYTES, {
@@ -615,7 +632,9 @@ const make = Effect.gen(function* () {
   const lookupIdentities = (server: Server, operation: string, filterValue: string) =>
     send(server, {
       path: "_apis/identities",
-      query: { searchFilter: "General", filterValue, queryMembership: "None" },
+      query: UUID_PATTERN.test(filterValue)
+        ? { identityIds: filterValue.replace(/-/gu, ""), queryMembership: "None" }
+        : { searchFilter: "General", filterValue, queryMembership: "None" },
     }).pipe(
       Effect.flatMap((raw) => read(server, operation, raw, decodeIdentities)),
       Effect.map((result) => result.value),
@@ -793,7 +812,7 @@ const make = Effect.gen(function* () {
             items,
             truncated,
             cursorAdvance: page.rawCount,
-            ...(filterLocally && truncated && items.length === 0
+            ...(truncated && items.length === 0
               ? { resumeAfter: String(skip + page.rawCount) }
               : {}),
           };
@@ -831,15 +850,7 @@ const make = Effect.gen(function* () {
             if (!Result.isSuccess(page)) return yield* unreadable(page.failure);
             // A build's page is on the web host, which the API host's answer does not name.
             for (const check of page.success.checks) {
-              const url =
-                check.url === null
-                  ? null
-                  : check.url.startsWith(server.apiBaseUrl)
-                    ? `${server.webBaseUrl}${check.url.slice(server.apiBaseUrl.length)}`
-                    : check.url.startsWith(server.apiOrigin)
-                      ? `${server.webOrigin}${check.url.slice(server.apiOrigin.length)}`
-                      : check.url;
-              checks.push({ ...check, url });
+              checks.push({ ...check, url: rewriteCheckUrl(server, check.url) });
             }
             if (page.success.rawCount < perPage) return sortChecks(checks);
           }

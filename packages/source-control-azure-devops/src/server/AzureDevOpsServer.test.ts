@@ -364,6 +364,10 @@ it.effect(
       remoteUrl: SSH_REMOTE,
       response: (request) => {
         if (request.url.includes("/_apis/identities")) {
+          const identityIds = request.urlParams.params.find(([k]) => k === "identityIds")?.[1];
+          if (identityIds === "123456781234123412341234567890ab") {
+            return Response.json({ value: [{ id: "12345678-1234-1234-1234-1234567890ab" }] });
+          }
           const filterValue = request.urlParams.params.find(([k]) => k === "filterValue")?.[1];
           if (filterValue === "bob@example.com") {
             return Response.json({ value: [{ id: "bob-id" }] });
@@ -410,11 +414,12 @@ it.effect(
       );
 
       execute.mockClear();
+      const reviewerUuid = "12345678-1234-1234-1234-1234567890ab";
       const reviewerErr = yield* pullRequests
         .setPullRequestReviewers({
           cwd: "/repo",
           number: 42,
-          reviewers: ["bob@example.com", "unknown@example.com"],
+          reviewers: ["bob@example.com", reviewerUuid, "unknown@example.com"],
           requested: true,
         })
         .pipe(Effect.flip);
@@ -423,6 +428,14 @@ it.effect(
         execute.mock.calls.filter(([r]) => r.method === "PUT" || r.method === "DELETE").length,
         0,
       );
+      const uuidLookup = execute.mock.calls.find(
+        ([r]) =>
+          r.url.includes("/_apis/identities") &&
+          r.urlParams.params.some(
+            ([k, v]) => k === "identityIds" && v === reviewerUuid.replace(/-/g, ""),
+          ),
+      );
+      assert.isDefined(uuidLookup);
     }).pipe(Effect.provide(layer));
   },
 );

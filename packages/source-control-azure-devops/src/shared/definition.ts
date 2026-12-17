@@ -28,10 +28,9 @@ const WORK_ITEM_PATH = /^\/([^/]+\/[^/]+)\/_workitems\/edit\/(\d+)(?:\/|$)/u;
 const LEGACY_WORK_ITEM_PATH = /^\/([^/]+)\/_workitems\/edit\/(\d+)(?:\/|$)/u;
 const CHECKOUT_COMMAND = /^az\s+repos\s+pr\s+checkout\s+(.+)$/i;
 const SERVER_REPOSITORY_PATH = /(?:^|\/)_git\/[^/]+$/u;
-const SERVER_REPOSITORY_KEY = /^([^/]+\/(?:[^/]+\/)*_git\/[^/]+)$/u;
 // A server that takes SSH on `ssh.{host}` or `ssh-{host}` names its repositories on `{host}`,
 // as Azure does with `ssh.dev.azure.com`.
-const SERVER_SSH_REPOSITORY_KEY = /^(?:ssh[.-])?([^/]+\/(?:[^/]+\/)*_git\/[^/]+)$/u;
+const SERVER_SSH_REPOSITORY_KEY = /^ssh[.-]([^/]+\/(?:[^/]+\/)*_git\/[^/]+)$/u;
 
 function isSshRemoteUrl(remoteUrl: string | undefined): boolean {
   if (remoteUrl === undefined) return false;
@@ -65,11 +64,12 @@ function repositoryKeyFromRemote(key: string, remoteUrl?: string): string | null
   const match =
     /^(ssh\.dev\.azure\.com|vs-ssh\.visualstudio\.com)\/v3\/([^/]+)\/([^/]+)\/([^/]+)$/u.exec(key);
   if (match === null) {
-    // Azure takes a name as written, so its keys keep the `.git` other hosts drop.
+    // Cloud Azure takes a name as written, so its keys keep the `.git` other hosts drop.
     if (isAzureHostname(key.split("/", 1)[0]!)) return key;
-    return isSshRemoteUrl(remoteUrl)
-      ? (SERVER_SSH_REPOSITORY_KEY.exec(key)?.[1] ?? null)
-      : (SERVER_REPOSITORY_KEY.exec(key)?.[1] ?? null);
+    if (!isSshRemoteUrl(remoteUrl)) return null;
+    // Match `normalizeGitRemoteUrl`'s `.git` stripping so SSH aliases agree with stored HTTPS keys.
+    const normalized = SERVER_SSH_REPOSITORY_KEY.exec(key)?.[1];
+    return normalized === undefined ? null : normalized.replace(/\.git$/iu, "");
   }
   const [, host, organization, project, repository] = match;
   return host === "ssh.dev.azure.com"

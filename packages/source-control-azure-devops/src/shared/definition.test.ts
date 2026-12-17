@@ -130,6 +130,15 @@ describe("Azure DevOps repository keys", () => {
         "https://ssh-ado.example.com/tfs/Collection/Project/_git/Repo",
       ),
     ).toBe("ssh-ado.example.com/tfs/collection/project/_git/repo");
+    // Self-hosted remotes ending in `.git` keep their historical normalized key.
+    for (const remote of [
+      "https://ado.example.com/tfs/Collection/Project/_git/Repo.git",
+      "ssh://ssh-ado.example.com:22/tfs/Collection/Project/_git/Repo.git",
+    ]) {
+      expect(registry.repositoryKeyFromRemote(remote), remote).toBe(
+        "ado.example.com/tfs/collection/project/_git/repo",
+      );
+    }
   });
 
   it("gives a project with spaces in its name the same key over SSH as over HTTPS", () => {
