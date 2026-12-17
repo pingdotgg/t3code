@@ -3324,7 +3324,7 @@ export default function ChatView(props: ChatViewProps) {
     if (activeRightPanelSurface) closeRightPanelSurface(activeRightPanelSurface);
   });
 
-  useChatShortcuts({
+  const findStepRef = useChatShortcuts({
     enabled: activeThreadId !== null && !backgroundThread,
     embedded,
     composerElement: composerOverlayElement,
@@ -3332,6 +3332,7 @@ export default function ChatView(props: ChatViewProps) {
     scriptKeybindings,
     getShortcutContext,
     threadFindActive: isThreadFindActive,
+    threadFindKey: threadFindEnabled ? activeThreadKey : null,
     composerRef,
     branchToolbarRef,
     closeThreadFind: () => {
@@ -4166,7 +4167,7 @@ export default function ChatView(props: ChatViewProps) {
             onDragLeave={workspaceFileDropHandlers.onDragLeave}
             onDrop={workspaceFileDropHandlers.onDrop}
           >
-            <ThreadFind onClose={focusComposerStable} />
+            <ThreadFind stepRef={findStepRef} onClose={focusComposerStable} />
             {isWorkspaceFileDragActive ? <WorkspaceFileDropOverlay /> : null}
             <ChatBannerLane
               environmentId={activeThread.environmentId}
