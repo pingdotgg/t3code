@@ -400,17 +400,6 @@ export function AppearanceSettingsPanel() {
           }
         />
         <SettingsRow
-          {...searchableSetting("broadcast-mode")}
-          description={gt`Hide detected emails, IP addresses and API keys on screen. Some details may still be visible. Sent and copied text stays unchanged.`}
-          control={
-            <Switch
-              checked={settings.broadcastMode}
-              onCheckedChange={(broadcastMode) => updateSettings({ broadcastMode })}
-              aria-label={searchableSetting("broadcast-mode").title}
-            />
-          }
-        />
-        <SettingsRow
           {...searchableSetting("math-rendering")}
           description={gt`Typeset LaTeX math, such as $x^2$ or \\[x^2\\], in messages and Markdown previews. The composer keeps TeX source editable.`}
           resetAction={
