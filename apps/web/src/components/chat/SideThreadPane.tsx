@@ -218,15 +218,16 @@ export default function SideThreadPane(props: {
       });
   };
 
+  const deletableThread = shell ?? (thread !== null && thread.deletedAt === null ? thread : null);
   const deleteSideChat = async () => {
-    if (!canOperate || shell === null || deleting) return;
+    if (!canOperate || deletableThread === null || deleting) return;
     if (confirmThreadDelete) {
       const api = readLocalApi();
       if (!api) return;
       const confirmed = await settlePromise(() =>
         api.dialogs.confirm(
           [
-            gt`Delete side chat "${{ title: shell.title }}"?`,
+            gt`Delete side chat "${{ title: deletableThread.title }}"?`,
             gt`This permanently clears its conversation history.`,
           ].join("\n"),
           { variant: "destructive" },
@@ -373,7 +374,7 @@ export default function SideThreadPane(props: {
             variant="ghost"
             size="icon-xs"
             aria-label={gt`Delete side chat`}
-            disabled={!canOperate || shell === null || deleting}
+            disabled={!canOperate || deletableThread === null || deleting}
             onClick={() => void deleteSideChat()}
           >
             <Trash2Icon />
@@ -460,7 +461,7 @@ export default function SideThreadPane(props: {
       )}
       {renderState === "missing" ? (
         <p className="p-3 text-xs text-muted-foreground">
-          {isSideChat ? (
+          {isSideChat && thread?.archivedAt == null ? (
             <T>This side chat was deleted.</T>
           ) : (
             <T>This thread is no longer available.</T>
