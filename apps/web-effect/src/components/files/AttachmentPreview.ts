@@ -545,6 +545,8 @@ export const AttachmentPreviewNoDeps = Html.component({
         .class(
           "t3-markdown scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto px-6 py-5 text-sm leading-relaxed text-foreground",
         )
+        // Space pages the preview rather than typing into the composer, as apps/web's.
+        .attr("aria-keyshortcuts", "Space Shift+Space")
         .onMount(MountWordsMarkdown({ markdown: text, theme, locale: h.reads.i18n.locale }));
 
     const textBody = (text: string) => {

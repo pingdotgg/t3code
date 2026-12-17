@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 
 import { CancelDetachedMedia } from "../../lib/cancelDetachedMedia.ts";
 import { RenderPierreFile } from "../../lib/pierreDiff.ts";
+import { MountWordsMarkdown } from "../../lib/wordsMarkdown.ts";
 import { Toast } from "../../ui/index.ts";
 import {
   AttachmentPreviewMessage,
@@ -49,6 +50,28 @@ it.effect("the rendered HTML page drops its truncated source's notice and copy",
       .toBeAbsent()
       .expect(HtmlLocator.role("button", { name: "Copy preview" }))
       .toBeAbsent();
+  }),
+);
+
+it.effect("Space pages a rendered Markdown attachment rather than the composer, as apps/web", () =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(AttachmentPreviewNoDeps, {
+      attachment: {
+        attachmentId: "att-md",
+        name: "long.md",
+        mimeType: "text/markdown",
+        sizeBytes: 64,
+      },
+      theme: "dark",
+      localUrl: "blob:long",
+    });
+    s.resolve(
+      ReadAttachmentText,
+      AttachmentPreviewMessage.LoadedText({ content: { text: "## Section 1", truncated: false } }),
+    )
+      .expect(Locator.attr("aria-keyshortcuts", "Space Shift+Space"))
+      .toExist()
+      .expectMount(MountWordsMarkdown({ markdown: "## Section 1", theme: "dark", locale: "en" }));
   }),
 );
 
