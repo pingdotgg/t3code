@@ -5,22 +5,25 @@ const foldCharacters = (text: string) =>
     ? text.replace(/ς/g, "σ").replace(/[‘’]/g, "'").replace(/[“”]/g, '"')
     : text;
 
-function foldThreadSearchCase(text: string): string {
-  const lowered = foldCharacters(text.toLowerCase());
-  if (lowered.length === text.length) return lowered;
-
-  let folded = "";
-  for (const character of text) {
-    // Lowercasing İ adds a combining dot. Drop that expansion to preserve source offsets.
-    const loweredCharacter = foldCharacters(character.toLowerCase()).replace("i\u0307", "i");
-    folded += loweredCharacter.length === character.length ? loweredCharacter : character;
-  }
-  return folded;
-}
+// Lowercasing İ adds a combining dot, the only case change that alters length. Fold it to i to keep source offsets.
+const foldThreadSearchCase = (text: string) =>
+  foldCharacters(text.replaceAll("İ", "i").toLowerCase());
 
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // A decomposed match must end on a whole character: ᄒ+ᅡ (하) is also how ᄒ+ᅡ+ᆫ (한) starts.
 const WHOLE_CHARACTER_END = "(?![\\p{M}\\u1160-\\u11FF\\uD7B0-\\uD7FF])";
+// A mark continues only into marks, a final jamo into marks or finals, a vowel jamo into vowels or finals too.
+const wholeCharacterEndFor = (text: string) =>
+  /[\u1160-\u11A7\uD7B0-\uD7CA]$/u.test(text)
+    ? WHOLE_CHARACTER_END
+    : /[\u11A8-\u11FF\uD7CB-\uD7FF]$/u.test(text)
+      ? "(?![\\p{M}\\u11A8-\\u11FF\\uD7CB-\\uD7FF])"
+      : /\p{M}$/u.test(text)
+        ? "(?!\\p{M})"
+        : "";
+// As in composed text, a match never ends on a letter that the next mark (U+0300 and up) composes with.
+const splitsCharacter = (text: string, end: number) =>
+  text.charCodeAt(end) >= 0x300 && text.slice(end - 1, end + 1).normalize("NFC").length === 1;
 
 interface CompiledThreadSearchQuery {
   readonly query: string;
@@ -46,6 +49,7 @@ function compileThreadSearchQuery(query: string): CompiledThreadSearchQuery {
     const alternatives = forms.map((form) => form.split(/\s+/).map(escapeRegExp).join("\\s+"));
     const decomposed = forms.indexOf(foldThreadSearchCase(query.normalize("NFD")));
     if (forms.length > 1) alternatives[decomposed] += WHOLE_CHARACTER_END;
+    if (forms.length > 2) alternatives[0] += wholeCharacterEndFor(folded);
     pattern = new RegExp(`${anchor}(?:${alternatives.join("|")})`, "gu");
   }
   cachedQuery = { query, folded, pattern };
@@ -71,6 +75,11 @@ function scanThreadSearchOccurrences(
         pattern.lastIndex += 1;
         continue;
       }
+      if (splitsCharacter(foldedText, pattern.lastIndex)) {
+        // Resume inside the rejected hit: a valid match can overlap it.
+        pattern.lastIndex = match.index + (foldedText.codePointAt(match.index)! > 0xffff ? 2 : 1);
+        continue;
+      }
       offsets?.push(match.index);
       lengths?.push(match[0].length);
       count += 1;
@@ -83,9 +92,11 @@ function scanThreadSearchOccurrences(
   while (cursor <= foldedText.length - foldedQuery.length) {
     const offset = foldedText.indexOf(foldedQuery, cursor);
     if (offset === -1) break;
-    offsets?.push(offset);
-    lengths?.push(foldedQuery.length);
-    count += 1;
+    if (!splitsCharacter(foldedText, offset + foldedQuery.length)) {
+      offsets?.push(offset);
+      lengths?.push(foldedQuery.length);
+      count += 1;
+    }
     cursor = offset + foldedQuery.length;
   }
   return count;

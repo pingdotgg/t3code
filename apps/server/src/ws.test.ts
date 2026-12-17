@@ -124,7 +124,7 @@ import * as SecretResolver from "./secrets/SecretResolver.ts";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
 import * as ServerSettings from "./serverSettings.ts";
 
-import { CodexProviderCapabilities } from "./orchestration-v2/Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "./orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
 import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
@@ -2912,6 +2912,29 @@ it.effect("a git action that fails partway still refreshes the repository status
     ).pipe(Stream.runDrain, Effect.exit);
     assert.deepEqual(Exit.isFailure(exit) ? Cause.squash(exit.cause) : exit, failure);
     assert.equal(yield* Deferred.await(refreshed), "/repo");
+  }),
+);
+
+it.effect("stopping a Git stream interrupts the push and refreshes after cleanup", () =>
+  Effect.gen(function* () {
+    const pushing = yield* Deferred.make<void>();
+    const events: string[] = [];
+    const push = Deferred.succeed(pushing, undefined).pipe(
+      Effect.andThen(Effect.never),
+      Effect.onInterrupt(() => Effect.sync(() => events.push("interrupted"))),
+    );
+    const fiber = yield* Ws.runGitStackedActionStream(
+      { actionId: "action", cwd: "/repo", action: "commit_push" },
+      {
+        gitWorkflow: { runStackedAction: () => push },
+        refreshStatus: (cwd) => Effect.sync(() => void events.push(cwd)),
+        beforeCheckout: Effect.void,
+        onSuccess: () => Effect.sync(() => void events.push("success")),
+      },
+    ).pipe(Stream.runDrain, Effect.forkChild);
+    yield* Deferred.await(pushing);
+    yield* Fiber.interrupt(fiber);
+    assert.deepEqual(events, ["interrupted", "/repo"]);
   }),
 );
 
