@@ -8,6 +8,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Stream from "effect/Stream";
 
+import { isProcessAlive } from "../serverRuntimeState.ts";
 import type * as GitVcsDriver from "./GitVcsDriver.ts";
 
 const INDEX_LIST_MAX_BYTES = 64 * 1024 * 1024;
@@ -16,14 +17,26 @@ const STDERR_TAIL_CHARS = 2000;
 // Git's own removal and the checks that mirror it share one bound.
 export const WORKTREE_REMOVE_TIMEOUT_MS = 5 * 60_000;
 
-// Only this process can still be creating a worktree whose lock carries its prefix; any other
-// `t3-create-` lock was left by a server that stopped before releasing it. The start time keeps
-// a restarted server that reuses its pid (as in a container) from owning the old locks.
-const CREATION_LOCK_PREFIX = "t3-create-";
-const ownCreationLockPrefix = `${CREATION_LOCK_PREFIX}${process.pid}.${Math.round(performance.timeOrigin)}-`;
-export const creationLockReason = (id: string) => `${ownCreationLockPrefix}${id}`;
-const isStaleCreationLock = (reason: string) =>
-  reason.startsWith(CREATION_LOCK_PREFIX) && !reason.startsWith(ownCreationLockPrefix);
+const PROCESS_START_MS = Math.round(performance.timeOrigin);
+export const creationLockReason = (id: string) =>
+  `t3-create-${process.pid}.${PROCESS_START_MS}-${id}`;
+
+const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+const LEGACY_CREATION_LOCK = new RegExp(`^t3-create-${UUID}$`);
+const CREATION_LOCK = new RegExp(`^t3-create-(\\d+)\\.(\\d+)-${UUID}$`);
+
+/**
+ * A creation lock is released by the process that took it, so one whose owner has exited is
+ * stale. The start time tells a restarted server that reuses the pid apart from the owner.
+ * Older servers wrote no owner; any other reason is someone's own lock.
+ */
+const isStaleCreationLock = (reason: string) => {
+  if (LEGACY_CREATION_LOCK.test(reason)) return true;
+  const owner = CREATION_LOCK.exec(reason);
+  if (owner === null) return false;
+  const pid = Number(owner[1]);
+  return pid === process.pid ? Number(owner[2]) !== PROCESS_START_MS : !isProcessAlive(pid);
+};
 
 /**
  * git-annex replaces a linked worktree's `.git` file with a symlink to its admin

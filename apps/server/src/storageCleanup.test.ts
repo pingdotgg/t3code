@@ -2959,6 +2959,39 @@ describe("storage cleanup reports and local file policies", () => {
       }),
     ),
   );
+  it.effect.each([
+    ["a user's own lock", "t3-create-keep-for-review"],
+    [
+      "a creation another running process has in flight",
+      `t3-create-${process.ppid}.1-00000000-0000-4000-8000-000000000000`,
+    ],
+  ] as const)("keeps a worktree locked by %s", ([, reason]) =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const fixture = yield* cleanupFixture();
+        fixture.setThreads([
+          shell({ branch: "feature", worktreePath: fixture.worktree, archivedAt: at(-DAY_MS) }),
+        ]);
+        yield* fixture.command(fixture.repo, [
+          "worktree",
+          "lock",
+          "--reason",
+          reason,
+          fixture.worktree,
+        ]);
+        const report = yield* fixture.service.runNow;
+        expect(report.entries).toEqual([
+          expect.objectContaining({
+            path: fixture.worktree,
+            outcome: "failed",
+            reason: expect.stringContaining(`lock reason: ${reason}`),
+          }),
+        ]);
+        expect(yield* fixture.fs.exists(fixture.worktree)).toBe(true);
+      }),
+    ),
+  );
   it.live.each([
     ["before-check", "stored"],
     ["while-measuring", "stored"],
