@@ -368,6 +368,13 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         "auto",
         "full-access",
       ]);
+      // A degraded resume reply lists no modes; the retry's runtime policy must still see Auto.
+      yield* harness.provider.onSessionStarted(
+        { ...started, sessionSetupResult: { sessionId: "session-1" } },
+        undefined,
+        { resumed: true },
+      );
+      expect(yield* supportedModes).toContain("auto");
       yield* harness.provider.onSessionStarted(started);
       expect(yield* supportedModes).toEqual(withoutAuto);
       yield* harness.provider.onSessionStarted(startedWithAuto);
