@@ -718,7 +718,7 @@ describe("DocumentText", () => {
           const sidecar =
             item.ext === "epub"
               ? path + "-v5.txt"
-              : item.ext === "pptx" || item.ext === "docx"
+              : item.ext === "docx"
                 ? path + "-v6.txt"
                 : extractedTextPath(path);
           expect(yield* documents.ensure(path)).toBe(sidecar);
@@ -743,6 +743,48 @@ describe("DocumentText", () => {
           );
         }
       }
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("preserves numeric superscripts in PPTX slides", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const { local, central, end } = buildZip({
+        "ppt/presentation.xml":
+          '<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="a"/></p:sldIdLst></p:presentation>',
+        "ppt/_rels/presentation.xml.rels":
+          '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="a" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>',
+        "ppt/slides/slide1.xml":
+          '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:txBody>' +
+          '<a:p><a:r><a:t>10</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>2</a:t></a:r><a:r><a:t> vs 102</a:t></a:r></a:p>' +
+          "</p:txBody></p:sp></p:spTree></p:cSld></p:sld>",
+      });
+      const path = NodePath.join(config.attachmentsDir, "pptx-superscript.pptx");
+      NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
+      expect(yield* Effect.promise(() => extractDocumentText(path, ".pptx"))).toBe(
+        "## Slide 1\n10² vs 102",
+      );
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("preserves numeric subscripts in PPTX slides", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const { local, central, end } = buildZip({
+        "ppt/presentation.xml":
+          '<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="a"/></p:sldIdLst></p:presentation>',
+        "ppt/_rels/presentation.xml.rels":
+          '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="a" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>',
+        "ppt/slides/slide1.xml":
+          '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:txBody>' +
+          '<a:p><a:r><a:t>10</a:t></a:r><a:r><a:rPr baseline="-25000"/><a:t>2</a:t></a:r><a:r><a:t> vs 102</a:t></a:r></a:p>' +
+          "</p:txBody></p:sp></p:spTree></p:cSld></p:sld>",
+      });
+      const path = NodePath.join(config.attachmentsDir, "pptx-subscript.pptx");
+      NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
+      expect(yield* Effect.promise(() => extractDocumentText(path, ".pptx"))).toBe(
+        "## Slide 1\n10₂ vs 102",
+      );
     }).pipe(Effect.provide(layer)),
   );
 });
