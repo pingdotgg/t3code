@@ -62,9 +62,11 @@ model.
   or an administrator's ceiling below it) can start or change runs, change what workflows store, or
   read webhook paths. Narrower callers can still read runs.
 - **Refresh keeps the same MCP grant.** Outside clients that register for `refresh_token`
-  receive one-hour access tokens. Each refresh token is bound to the client registration and MCP
-  resource. A successful refresh preserves the approved access level and moves the session expiry
-  to 30 days from that refresh. An active client can therefore stay signed in indefinitely.
+  receive one-hour access tokens. Open HTTP streams end when the token that opened them expires,
+  even after a refresh. Webhook subscriptions belong to the session instead. Each refresh token is
+  bound to the client registration and MCP resource. A successful refresh preserves the approved
+  access level and moves the session expiry to 30 days from that refresh. An active client can
+  therefore stay signed in indefinitely.
   The session update consumes the refresh generation atomically. Reusing a consumed token revokes
   the whole grant, including any replacement issued to a concurrent caller. Peer links renew on
   use separately.

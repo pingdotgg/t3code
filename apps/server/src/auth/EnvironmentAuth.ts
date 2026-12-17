@@ -100,6 +100,7 @@ const PAIRING_LINK_SUBJECT = "one-time-token";
 
 export interface McpClientSession {
   readonly sessionId: AuthSessionId;
+  readonly accessTokenExpiresAt?: DateTime.DateTime | undefined;
   readonly label: string;
   readonly access: AuthMcpClientAccess;
   /** Another T3 Code environment's link, whose work here stays within it. */
@@ -1724,6 +1725,7 @@ export const make = Effect.gen(function* () {
           }
           const client = {
             sessionId: session.sessionId,
+            accessTokenExpiresAt: session.peerLink ? undefined : session.expiresAt,
             label: session.client.label ?? "MCP client",
             access: session.scopes.includes(AuthOrchestrationOperateScope)
               ? (session.runtimeModeCeiling ?? "approval-required")

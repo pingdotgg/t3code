@@ -480,7 +480,12 @@ it.effect(
         expect(rotated.status).toBe(200);
         const second = yield* json<{ access_token: string; refresh_token: string }>(rotated);
         expect(second.refresh_token).not.toBe(first.refresh_token);
-        expect(yield* authenticate(second.access_token)).toEqual(original);
+        expect(yield* authenticate(second.access_token)).toEqual({
+          ...original,
+          accessTokenExpiresAt: expect.objectContaining({
+            epochMilliseconds: (yield* Clock.currentTimeMillis) + 3_600_000,
+          }),
+        });
         yield* TestClock.adjust("20 days");
         const next = yield* refresh(second.refresh_token);
         expect(next.status).toBe(200);

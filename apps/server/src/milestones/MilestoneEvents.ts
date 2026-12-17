@@ -1,5 +1,4 @@
 import {
-  AuthSessionId,
   type MilestoneEvent as MilestoneEventValue,
   MilestoneEvent,
   type MilestoneFilter,
@@ -15,7 +14,6 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { McpSchema, type McpServer } from "effect/ai";
 
-import * as SessionStore from "../auth/SessionStore.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as MilestoneHub from "./MilestoneHub.ts";
 
@@ -73,21 +71,14 @@ const DESCRIPTIONS: Record<MilestoneEventValue["type"], string> = {
  */
 export const make = Effect.gen(function* () {
   const hub = yield* MilestoneHub.MilestoneHub;
-  const sessions = yield* Effect.serviceOption(SessionStore.SessionStore);
   // A webhook subscription outlives its request, so it ends itself when the client's session does.
   const untilRevoked = Effect.fnUntraced(function* <A>(items: Stream.Stream<A>) {
     const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
-    const sessionId = Option.getOrUndefined(scope)?.client?.sessionId;
-    if (sessionId === undefined || Option.isNone(sessions)) return items;
-    const revoked = sessions.value.awaitInvalidation(AuthSessionId.make(sessionId)).pipe(
-      Effect.ignore,
-      Effect.andThen(
-        Effect.fail(
-          new McpSchema.Forbidden({
-            message: "Access revoked",
-            data: { reason: "Access revoked" },
-          }),
-        ),
+    const invalidated = Option.getOrUndefined(scope)?.awaitClientInvalidation;
+    if (invalidated === undefined) return items;
+    const revoked = invalidated.pipe(
+      Effect.flatMap((reason) =>
+        Effect.fail(new McpSchema.Forbidden({ message: reason, data: { reason } })),
       ),
     );
     return items.pipe(Stream.interruptWhen(revoked));

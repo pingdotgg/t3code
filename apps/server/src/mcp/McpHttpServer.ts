@@ -348,20 +348,34 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
   const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
   const sessions = yield* Effect.serviceOption(SessionStore.SessionStore);
-  // Auth runs once per request, so a response that streams on ends when the outside client's
-  // session is revoked or expires. `events/stream` ends itself first with
-  // `notifications/events/terminated`, which cutting the body here would lose.
+  const clientInvalidation = (
+    client: McpInvocationContext.McpClientCaller | undefined,
+    method: string | undefined,
+  ) => {
+    if (client === undefined) return undefined;
+    const invalidated = Option.isSome(sessions)
+      ? sessions.value
+          .awaitInvalidation(AuthSessionId.make(client.sessionId))
+          .pipe(Effect.ignore, Effect.as("Access revoked"))
+      : undefined;
+    const deadline = client.accessTokenExpiresAt;
+    if (deadline === undefined || method === "events/subscribe") return invalidated;
+    const expired = Effect.gen(function* () {
+      const remaining = deadline.epochMilliseconds - (yield* Clock.currentTimeMillis);
+      if (remaining > 0) yield* Effect.sleep(Duration.millis(remaining));
+      return "Access token expired";
+    });
+    return invalidated === undefined ? expired : Effect.raceFirst(invalidated, expired);
+  };
+  // `events/stream` ends itself first with `notifications/events/terminated`, which cutting the body here would lose.
   const endWithSession = (
     response: HttpServerResponse.HttpServerResponse,
     request: HttpServerRequest.HttpServerRequest,
-    client: McpInvocationContext.McpClientCaller | undefined,
+    invalidated: Effect.Effect<string> | undefined,
   ) => {
     const body = response.body;
-    if (client === undefined || Option.isNone(sessions) || body._tag !== "Stream") return response;
+    if (invalidated === undefined || body._tag !== "Stream") return response;
     if (request.headers["mcp-method"] === "events/stream") return response;
-    const invalidated = sessions.value
-      .awaitInvalidation(AuthSessionId.make(client.sessionId))
-      .pipe(Effect.ignore);
     return HttpServerResponse.setBody(
       response,
       HttpBody.stream(
@@ -440,6 +454,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const toolExposure = parseMcpToolExposureMode(request.headers[MCP_TOOL_EXPOSURE_HEADER]);
     return {
       ...limited,
+      awaitClientInvalidation: clientInvalidation(limited.client, request.headers["mcp-method"]),
       questionCursor:
         limited.client?.linked === true
           ? request.headers[McpInvocationContext.QUESTION_CURSOR_HEADER]
@@ -465,7 +480,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     return yield* httpEffect.pipe(
       Effect.provideService(McpInvocationContext.McpInvocationContext, admitted),
       Effect.map(normalizeMcpHttpResponse),
-      Effect.map((response) => endWithSession(response, request, admitted.client)),
+      Effect.map((response) => endWithSession(response, request, admitted.awaitClientInvalidation)),
       Effect.map((response) =>
         linkExpiresAt === undefined
           ? response
@@ -1943,9 +1958,7 @@ export const layerToolSearch = Layer.mergeAll(
 ).pipe(Layer.provide(layerToolExposure));
 
 /**
- * A webhook subscription belongs to the outside client's session. Its id is the same for the
- * session's whole life, and a client signs in again rather than refreshing a token, so a new
- * sign-in is a new principal whose subscriptions the old session's end does not touch.
+ * A webhook subscription belongs to the outside client's session, which survives token refresh.
  */
 const webhookPrincipal = Effect.serviceOption(McpInvocationContext.McpInvocationContext).pipe(
   Effect.flatMap((scope) => {
