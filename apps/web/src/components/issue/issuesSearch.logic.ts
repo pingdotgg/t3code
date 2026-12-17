@@ -85,6 +85,7 @@ export function issueListTargets(
   hidden: IssuesSearch["hideProjects"],
   input: IssueListInput,
 ): ReadonlyArray<IssueListTarget> {
+  if (!hidden?.length) return environmentIds.map((environmentId) => ({ environmentId, input }));
   const keys = issueProjectKeys(hidden);
   return environmentIds.flatMap((environmentId) => {
     const own = projects.filter((project) => project.environmentId === environmentId);

@@ -4,6 +4,11 @@ import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { issueListTargets } from "./issuesSearch.logic";
 
 describe("issueListTargets", () => {
+  it("retains environments with no projects when exclusions are empty", () => {
+    const environmentId = EnvironmentId.make("remote");
+    const input = { state: "open" } as const;
+    expect(issueListTargets([environmentId], [], [], input)).toEqual([{ environmentId, input }]);
+  });
   it("leaves hidden projects out and skips an environment with every project hidden", () => {
     const laptop = EnvironmentId.make("laptop");
     const vps = EnvironmentId.make("vps");
