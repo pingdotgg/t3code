@@ -9674,6 +9674,7 @@
   "cd358c393d027b01": "No se encontraron skills. Prueba con / para explorar los comandos del proveedor.",
   "9b58ae686ab3c847": "No hay archivos ni carpetas que coincidan.",
   "c073826b4a985c97": "Ningún comando coincide.",
+  "883e311c904d1baf": ["Contexto: ", ["used"], "% usado, abrir desglose"],
   "da40b3b52a1803dc": [["percent"], "%"],
   "4d6e99a8f2d89906": "Abrir ajustes del proveedor",
   "4a2910e1cc245da8": "No hay ningún proveedor disponible",
@@ -20583,7 +20584,16 @@
   "ed1c2f8005bf4b7c": "Se carga bajo demanda",
   "79ac02b9a9fa9fd2": ["Compactación automática en ", ["tokens"]],
   "d4efd2c0819d6dfc": "Archivos leídos",
-  "dc72da651f2f589e": ["leído ", ["count"], " veces"],
+  "16b76098ba1dd453": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["leído ", ["count"], " vez"],
+        "other": ["leído ", ["count"], " veces"]
+      }
+    ]
+  ],
   "f5c9ae837a826e94": "Desglose no disponible para este proveedor",
   "a304b478ac9d5bd6": "Fondo de la barra lateral",
   "93bcc448d9f131d0": "Controles de la barra lateral",

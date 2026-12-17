@@ -36,6 +36,13 @@ export function contextRows(
   }));
 }
 
+export function contextUsedTokens(rows: readonly ContextRow[]): number {
+  return rows.reduce(
+    (sum, row) => (row.kind === "free" || row.kind === "deferred" ? sum : sum + row.tokens),
+    0,
+  );
+}
+
 export function countFileReads(
   items: readonly (OrchestrationV2TurnItem | ThreadStructureTurnItem)[],
 ): FileReadCount[] {
@@ -47,8 +54,9 @@ export function countFileReads(
       data: { toolName: item.toolName ?? undefined, input: item.input },
     });
     if (classified !== "read") continue;
-    for (const path of collectToolFilePaths({ input: item.input })) {
-      counts.set(path, (counts.get(path) ?? 0) + 1);
+    for (const rawPath of collectToolFilePaths({ input: item.input })) {
+      const path = rawPath.trim().replaceAll("\\", "/");
+      if (path !== "") counts.set(path, (counts.get(path) ?? 0) + 1);
     }
   }
   return [...counts]
