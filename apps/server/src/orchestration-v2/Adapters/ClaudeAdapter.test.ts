@@ -3571,6 +3571,145 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       assert.equal(prepared.tokensAtCut, 50_000);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
+
+  it.effect("removes a failed copy that only answered an inherited task notification", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const configDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-claude-bg-cmp-notified-",
+      });
+      const sourceSessionId = "44444444-4444-4444-8444-444444444444";
+      const projectDir = NodePath.join(configDir, "projects", "-workspace");
+      yield* fileSystem.makeDirectory(projectDir, { recursive: true });
+      const sourcePath = NodePath.join(projectDir, `${sourceSessionId}.jsonl`);
+      const uuid = (index: number) => `dddddddd-0000-4000-8000-${String(index).padStart(12, "0")}`;
+      const entry = (index: number, type: "user" | "assistant", content: unknown) =>
+        encodeJsonString({
+          type,
+          uuid: uuid(index),
+          parentUuid: index === 1 ? null : uuid(index - 1),
+          sessionId: sourceSessionId,
+          cwd: "/workspace",
+          isSidechain: false,
+          timestamp: "2026-12-10T00:00:00.000Z",
+          message:
+            type === "user"
+              ? { role: "user", content }
+              : { role: "assistant", content, stop_reason: "end_turn" },
+        });
+      const transcript = [
+        entry(1, "user", [{ type: "text", text: "Summarize the repository" }]),
+        entry(2, "assistant", [{ type: "text", text: "It is a small CLI." }]),
+      ];
+      yield* fileSystem.writeFileString(sourcePath, `${transcript[0]}\n`);
+      const realRunner = yield* ClaudeAdapter.ClaudeAgentSdkQueryRunner.pipe(
+        Effect.provide(
+          ClaudeAdapter.layerQueryRunner.pipe(
+            Layer.provide(PortScanner.layerTest),
+            Layer.provide(
+              Layer.succeed(
+                ProviderEventLoggers.ProviderEventLoggers,
+                ProviderEventLoggers.NoOpProviderEventLoggers,
+              ),
+            ),
+          ),
+        ),
+      );
+      let copyPath: string | undefined;
+      const notification =
+        "<task-notification>\n<task-id>bg-build</task-id>\n<status>stopped</status>\n" +
+        "<summary>Background shell command didn't finish before the previous session ended</summary>\n" +
+        "</task-notification>";
+      const h = yield* makeClaudeHarness({
+        environment: { CLAUDE_CONFIG_DIR: configDir },
+        backgroundCompaction: true,
+        settings: { ...DEFAULT_CLAUDE_SETTINGS, autoCompactWindow: "120000" },
+        runtimePolicy: { cwd: configDir },
+        query: {
+          sessionId: sourceSessionId,
+          onForkSession: realRunner.forkSession,
+          onOpen: (input, ctrl, processIndex) =>
+            Effect.gen(function* () {
+              const copyId = input.options.resume;
+              if (copyId === undefined) return;
+              copyPath = NodePath.join(projectDir, `${copyId}.jsonl`);
+              const copied = (yield* fileSystem.readFileString(copyPath)).trimEnd().split("\n");
+              const head = JSON.parse(copied.findLast((line) => line.includes('"uuid"'))!).uuid;
+              // Recorded from Claude Code 2.1.321: an inherited job's notification is queued and
+              // written as a system-origin user entry before /compact, which then never compacts.
+              const written = [
+                {
+                  type: "queue-operation",
+                  operation: "enqueue",
+                  sessionId: copyId,
+                  content: notification,
+                },
+                { type: "queue-operation", operation: "dequeue", sessionId: copyId },
+                {
+                  type: "queue-operation",
+                  operation: "enqueue",
+                  sessionId: copyId,
+                  content: "/compact",
+                },
+                {
+                  type: "user",
+                  uuid: uuid(50),
+                  parentUuid: head,
+                  isSidechain: false,
+                  sessionId: copyId,
+                  origin: { kind: "task-notification" },
+                  promptSource: "system",
+                  queueSkipAttachments: true,
+                  queueTranscriptOnly: true,
+                  message: { role: "user", content: notification },
+                },
+                { type: "queue-operation", operation: "dequeue", sessionId: copyId },
+              ];
+              yield* fileSystem.writeFileString(
+                copyPath,
+                `${[...copied, ...written.map((row) => encodeJsonString(row))].join("\n")}\n`,
+              );
+              yield* ctrl.emitAll(
+                [
+                  F.taskNotification({
+                    taskId: "bg-build",
+                    toolUseId: "tool-1",
+                    status: "stopped",
+                    sessionId: copyId,
+                  }),
+                  F.result({ uuid: uuid(100), sessionId: copyId, result: "" }),
+                  F.result({ uuid: uuid(101), sessionId: copyId, result: "" }),
+                ],
+                processIndex,
+              );
+              yield* ctrl.endProcess(processIndex);
+            }).pipe(Effect.orDie),
+        },
+      });
+      yield* h.startTurn("Summarize the repository");
+      yield* h.claude.emitTo(
+        0,
+        F.result({ uuid: uuid(99), sessionId: sourceSessionId, result: "done" }),
+      );
+      yield* h.awaitTerminal(1);
+      yield* fileSystem.writeFileString(sourcePath, `${transcript.join("\n")}\n`);
+
+      const exit = yield* Effect.exit(
+        Effect.scoped(
+          h.runtime.prepareCompaction!({
+            providerThread: h.providerThread,
+            modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+          }),
+        ),
+      );
+      assert.isTrue(Exit.isFailure(exit));
+      assert.include(String(exit), "did not report the copy's size");
+      assert.isDefined(copyPath);
+      assert.isTrue(yield* fileSystem.exists(sourcePath));
+      // The copy holds only inherited history and Claude's own notification; nothing else owns it.
+      assert.isFalse(yield* fileSystem.exists(copyPath!));
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
 });
 
 describe("ClaudeAdapter skills, steering & model/selection updates", () => {
