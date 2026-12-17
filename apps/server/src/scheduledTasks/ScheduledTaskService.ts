@@ -1858,21 +1858,23 @@ export const layer = Layer.effect(
               const slot = task.enabled ? currentFixedTimeSlot(task.schedule, recoveryTime) : null;
               const scheduledNext =
                 task.nextRunAt === null ? Option.none() : DateTime.make(task.nextRunAt);
-              // A slot still on time that came after the interrupted run started was never sent,
-              // unless an edit or re-enable during the run already saved a later occurrence. A
-              // stored time between the two (another host zone's today) still means today's slot.
-              const laterOccurrence =
-                slot === null ? null : nextScheduledRunAt(task.schedule, slot);
-              const next =
-                slot !== null &&
+              // markRunning sets both timestamps. A later save can move the task past a slot
+              // the clock has since stepped back over. Check the save in the restart zone so
+              // a time carried over from a different zone cannot suppress today's run.
+              const updatedAt = DateTime.make(task.updatedAt);
+              const keepSavedSlot =
+                task.schedule.type === "fixed_time" &&
                 Option.isSome(startedAt) &&
-                DateTime.toEpochMillis(startedAt.value) < DateTime.toEpochMillis(slot) &&
-                !(
-                  laterOccurrence !== null &&
-                  Option.isSome(scheduledNext) &&
-                  DateTime.toEpochMillis(scheduledNext.value) >=
-                    DateTime.toEpochMillis(laterOccurrence)
-                )
+                Option.isSome(updatedAt) &&
+                DateTime.isGreaterThan(updatedAt.value, startedAt.value) &&
+                Option.isSome(scheduledNext) &&
+                DateTime.isGreaterThan(scheduledNext.value, recoveryTime) &&
+                nextRunAt(task, DateTime.setZone(updatedAt.value, now.zone)) === task.nextRunAt;
+              const next = keepSavedSlot
+                ? task.nextRunAt
+                : slot !== null &&
+                    Option.isSome(startedAt) &&
+                    DateTime.isLessThan(startedAt.value, slot)
                   ? iso(slot)
                   : nextRunAfterRun(task, now);
               // A one-time run, a still-due fixed-time slot inside its grace period, or an interval

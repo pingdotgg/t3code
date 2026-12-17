@@ -403,7 +403,7 @@ const restartAfterInterruptedFixedTimeRun = (options: {
   readonly accepted: boolean;
   readonly slotAlreadyCompleted?: boolean;
   readonly rescheduledForTomorrow?: boolean;
-  readonly storedNextAfterSlot?: boolean;
+  readonly storedHoursAfterSlot?: number;
   readonly restartBeforeSlot?: boolean;
 }) =>
   Effect.gen(function* () {
@@ -416,7 +416,7 @@ const restartAfterInterruptedFixedTimeRun = (options: {
     const slot = at(9, 0, 9);
     const nextSlot = at(9, 0, 10);
     const startedAt =
-      options.rescheduledForTomorrow || options.storedNextAfterSlot
+      options.rescheduledForTomorrow || options.storedHoursAfterSlot !== undefined
         ? at(8, 59, 9, 59)
         : options.slotAlreadyCompleted
           ? at(9, 2, 9)
@@ -429,18 +429,21 @@ const restartAfterInterruptedFixedTimeRun = (options: {
       sql,
       {
         id: "fixed-interrupted",
-        next: options.storedNextAfterSlot
-          ? DateTime.formatIso(DateTime.toUtc(at(10, 0, 9)))
-          : options.slotAlreadyCompleted || options.rescheduledForTomorrow
-            ? nextSlotIso
-            : slotIso,
+        next:
+          options.storedHoursAfterSlot !== undefined
+            ? DateTime.formatIso(
+                DateTime.add(DateTime.toUtc(slot), { hours: options.storedHoursAfterSlot }),
+              )
+            : options.slotAlreadyCompleted || options.rescheduledForTomorrow
+              ? nextSlotIso
+              : slotIso,
         enabled: 1,
         status: "running",
         scheduleJson: '{"type":"fixed_time","timeOfDay":"09:00"}',
       },
       options.rescheduledForTomorrow
         ? DateTime.formatIso(DateTime.toUtc(at(9, 0, 9, 30)))
-        : slotIso,
+        : startedAtIso,
     );
     yield* sql`
       UPDATE scheduled_tasks
@@ -541,27 +544,32 @@ it.effect(
     }),
 );
 
-it.effect("a restart keeps tomorrow's slot when a task was rescheduled during a run", () =>
-  Effect.gen(function* () {
-    const { launches, row, nextSlotIso } = yield* restartAfterInterruptedFixedTimeRun({
-      accepted: false,
-      rescheduledForTomorrow: true,
-    });
-    assert.deepEqual(launches, []);
-    assert.equal(row?.next_run_at, nextSlotIso);
-    assert.equal(row?.run_count, 1);
-  }),
+it.effect.each([false, true])(
+  "a restart keeps tomorrow's slot after a mid-run edit (clock stepped back: %s)",
+  (restartBeforeSlot) =>
+    Effect.gen(function* () {
+      const { launches, row, nextSlotIso } = yield* restartAfterInterruptedFixedTimeRun({
+        accepted: false,
+        rescheduledForTomorrow: true,
+        restartBeforeSlot,
+      });
+      assert.deepEqual(launches, []);
+      assert.equal(row?.next_run_at, nextSlotIso);
+      assert.equal(row?.run_count, 1);
+    }),
 );
 
-it.effect("a restart still sends today's slot when the stored time is from another zone", () =>
-  Effect.gen(function* () {
-    const { launches, row, nextSlotIso } = yield* restartAfterInterruptedFixedTimeRun({
-      accepted: false,
-      storedNextAfterSlot: true,
-    });
-    assert.deepEqual(launches, ["Run task"]);
-    assert.equal(row?.next_run_at, nextSlotIso);
-  }),
+it.effect.each([1, 24])(
+  "a restart still sends today's slot when the old zone was %i hours behind",
+  (storedHoursAfterSlot) =>
+    Effect.gen(function* () {
+      const { launches, row, nextSlotIso } = yield* restartAfterInterruptedFixedTimeRun({
+        accepted: false,
+        storedHoursAfterSlot,
+      });
+      assert.deepEqual(launches, ["Run task"]);
+      assert.equal(row?.next_run_at, nextSlotIso);
+    }),
 );
 
 it.effect("thread cleanup notifies subscribers and a finishing run cannot recreate the task", () =>
