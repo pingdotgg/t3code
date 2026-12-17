@@ -242,6 +242,7 @@ import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/s
 import * as ProviderMaintenanceRunner from "./provider/providerMaintenanceRunner.ts";
 import * as ProviderAuthService from "./provider/ProviderAuthService.ts";
 import * as ProviderInstallation from "./provider/providerInstallation.ts";
+import * as SourceRebuild from "./cloud/SourceRebuild.ts";
 import * as ServerSelfUpdate from "./cloud/selfUpdate.ts";
 import * as NpmRelease from "./cloud/npmRelease.ts";
 import * as RelayTracing from "./cloud/relayTracing.ts";
@@ -1264,7 +1265,10 @@ const ORCHESTRATION_READ_WS_RPC_TAGS = [
 ] as const;
 export const OrchestrationReadWsRpcGroup = pickServerWsRpcGroup(ORCHESTRATION_READ_WS_RPC_TAGS);
 
-const ORCHESTRATION_DISPATCH_WS_RPC_TAGS = [ORCHESTRATION_V2_WS_METHODS.dispatchCommand, ORCHESTRATION_V2_WS_METHODS.stopTool] as const;
+const ORCHESTRATION_DISPATCH_WS_RPC_TAGS = [
+  ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+  ORCHESTRATION_V2_WS_METHODS.stopTool,
+] as const;
 export const OrchestrationDispatchWsRpcGroup = pickServerWsRpcGroup(
   ORCHESTRATION_DISPATCH_WS_RPC_TAGS,
 );
@@ -3454,6 +3458,7 @@ const layerWsRpc = (
           yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
         const providerAuth = yield* ProviderAuthService.ProviderAuthService;
         const providerInstallation = yield* ProviderInstallation.ProviderInstallation;
+        const sourceRebuild = yield* SourceRebuild.SourceRebuild;
         const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
         const npmRelease = yield* NpmRelease.NpmRelease;
         const config = yield* ServerConfig.ServerConfig;
@@ -3493,9 +3498,7 @@ const layerWsRpc = (
         const processResourceMonitor = yield* ProcessResourceMonitor.ProcessResourceMonitor;
         const relayClient = yield* RelayClient.RelayClient;
         // Webhook URLs start agents; expose them only to operate-scoped sessions while keeping tasks readable.
-        const withVisibleWebhookUrls = (
-          result: ScheduledTaskListResult,
-        ): ScheduledTaskListResult =>
+        const withVisibleWebhookUrls = (result: ScheduledTaskListResult): ScheduledTaskListResult =>
           currentSession.scopes.includes(AuthOrchestrationOperateScope)
             ? result
             : {
@@ -4281,6 +4284,7 @@ const layerWsRpc = (
           [WS_METHODS.providerInstallCancel]: (input) => providerInstallation.cancel(input),
           [WS_METHODS.providerInstallSubscribe]: (input) => providerInstallation.subscribe(input),
           [WS_METHODS.providerInstallRemove]: (input) => providerInstallation.remove(input),
+          [WS_METHODS.serverRebuildSource]: () => sourceRebuild.request(),
           [WS_METHODS.serverUpdateServer]: (input) => serverSelfUpdate.update(input),
           [WS_METHODS.serverGetNpmRelease]: (input) => npmRelease.get(input),
           [WS_METHODS.serverUpdateServerWithProgress]: (input) =>
@@ -5231,6 +5235,7 @@ export const makeWsRoute = <E, R>(
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
     const serverBrowser = yield* ServerBrowser.ServerBrowser;
+    const sourceRebuild = yield* SourceRebuild.SourceRebuild;
     const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
     const providerMaintenanceRunner = yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
     const npmRelease = yield* NpmRelease.NpmRelease;
@@ -5274,6 +5279,7 @@ export const layer = Layer.unwrap(
                 ),
               ),
               Layer.provide(Layer.succeed(NpmRelease.NpmRelease, npmRelease)),
+              Layer.provide(Layer.succeed(SourceRebuild.SourceRebuild, sourceRebuild)),
               Layer.provide(Layer.succeed(ServerSelfUpdate.ServerSelfUpdate, serverSelfUpdate)),
               // Share server-lifetime PR caches so WS mutations invalidate every client's HTTP diffs.
               Layer.provide(Layer.succeed(PullRequestService.PullRequestService, pullRequests)),

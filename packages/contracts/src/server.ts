@@ -1585,6 +1585,39 @@ export const ServerSelfUpdateResult = Schema.Struct({
 });
 export type ServerSelfUpdateResult = typeof ServerSelfUpdateResult.Type;
 
+export class SourceRebuildError extends Schema.TaggedError<SourceRebuildError>()(
+  "SourceRebuildError",
+  {
+    reason: Schema.Literals([
+      "unsupported",
+      "not-source",
+      "not-running",
+      "prepare",
+      "launch",
+      "build",
+    ]),
+    logPath: Schema.optional(Schema.String),
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    switch (this.reason) {
+      case "unsupported":
+        return "Source rebuilds require Linux with a systemd user manager. Release and desktop installations use the existing updater.";
+      case "not-source":
+        return "Only production servers running apps/server/dist/bin.mjs from a T3 Code checkout can rebuild themselves.";
+      case "not-running":
+        return "No running source server was found for this T3 home.";
+      case "prepare":
+        return "Could not prepare the source rebuild. The current server was left running.";
+      case "build":
+        return `Source rebuild failed before restart. The server was not stopped. Log: ${this.logPath}`;
+      case "launch":
+        return "Could not start the independent rebuild service. Check systemd user services and whether a rebuild is already running.";
+    }
+  }
+}
+
 export const ServerSourceRebuildResult = Schema.Struct({
   status: Schema.Literal("scheduled"),
   unit: Schema.String,

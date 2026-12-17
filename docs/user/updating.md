@@ -40,6 +40,11 @@ Each server checks npm/Homebrew/pnpm using its own local registry and proxy sett
 
 ## Rebuild your own fork
 
+Open the command palette with **Ctrl+K** (**Cmd+K** on macOS), choose **Rebuild and restart server**,
+then choose the machine by name and confirm. The picker lists your connected environments, so you
+can rebuild your current machine or another machine without moving the conversation. Unavailable
+machines explain why they cannot rebuild. Each target server must have a version supporting this action.
+
 For a production server running from a source checkout on Linux or WSL with systemd, run
 `node apps/server/dist/bin.mjs rebuild` from your checkout. Use `--base-dir` if the server
 uses a custom T3 home. You can also ask an agent to rebuild the connected environment;

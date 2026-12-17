@@ -6692,6 +6692,7 @@
   "a9d175e987c826db": "Länka pull request till tråd",
   "521642b9445bb6f1": "Visa länkade objekt",
   "ee6c5844f9bfa854": "Dela med gäst",
+  "62d5d6223163b419": "Starta om leverantörens backend",
   "2d3d7b18b952105e": "Starta om agentsessionen",
   "9f8126ae246984b2": "Agentsessionen startas om",
   "d9bbb9ad8b910a4f": "Ditt nästa meddelande startar om agenten. Den här konversationen behålls.",
@@ -6803,6 +6804,7 @@
   "68759d0de0b46dcf": "Vidarebefordra en port",
   "8fc2e7e1744aa5e2": "Vidarebefordrade portar",
   "f844c41fac2d339c": "Aktuellt",
+  "3f3a35c4eeb4ffa7": "Bygg om och starta om servern",
   "69154433587763c0": "Inga matchande åtgärder.",
   "90c3a382ecefa0ce": "Inga matchande kommandon, projekt eller trådar.",
   "0462710704f77d56": "System",
@@ -9860,6 +9862,17 @@
   "f8aff030f772cdeb": "Dator att fortsätta på",
   "95aa1ee493ef0d9d": "Frågar länkade maskiner…",
   "3142a6397a47397d": "Välj en dator",
+  "2d0b6b7038c84281": "Otillräckliga behörigheter",
+  "aecb4a3464b63b8f": "Ombyggnad från källkod är inte tillgänglig på den här servern. Uppdatera den eller använd en källkodsinstallation på Linux eller WSL med systemd.",
+  "4f69ec4a6b2ff702": "Bygger aktuell arbetskopia utan att hämta Git-ändringar.",
+  "46f783063ba3c6fa": [
+    "Bygga om och starta om T3 Code på ",
+    ["machine"],
+    "? Aktuell arbetskopia byggs utan att hämta Git-ändringar. Om bygget misslyckas fortsätter servern att köra. Om det lyckas startas servern om och klienterna kopplas från en kort stund."
+  ],
+  "f6ad6cb49549e202": ["Bygger T3 Code på ", ["machine"], "…"],
+  "d629548bb0ba218a": ["Begäran om ombyggnad misslyckades på ", ["machine"]],
+  "6f813d3563d6c1b3": ["Bygget lyckades på ", ["machine"], ". Startar om servern…"],
   "bd89fcb9c155edd4": [["machine"], " (inte länkad än)"],
   "abb2b1c0ab8a69cf": [
     "Den här maskinen är inte länkad till ",

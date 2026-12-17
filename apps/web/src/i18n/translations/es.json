@@ -6748,6 +6748,7 @@
   "a9d175e987c826db": "Vincular una pull request al hilo",
   "521642b9445bb6f1": "Mostrar elementos vinculados",
   "ee6c5844f9bfa854": "Compartir con un invitado",
+  "62d5d6223163b419": "Reiniciar el backend del proveedor",
   "2d3d7b18b952105e": "Reiniciar sesión del agente",
   "9f8126ae246984b2": "La sesión del agente se reiniciará",
   "d9bbb9ad8b910a4f": "Tu próximo mensaje reinicia el agente. Esta conversación se conserva.",
@@ -6859,6 +6860,7 @@
   "68759d0de0b46dcf": "Reenviar un puerto",
   "8fc2e7e1744aa5e2": "Puertos reenviados",
   "f844c41fac2d339c": "Actual",
+  "3f3a35c4eeb4ffa7": "Compilar y reiniciar el servidor",
   "69154433587763c0": "No hay acciones que coincidan.",
   "90c3a382ecefa0ce": "No hay comandos, proyectos ni hilos que coincidan.",
   "0462710704f77d56": "Sistema",
@@ -9904,6 +9906,17 @@
   "f8aff030f772cdeb": "Máquina en la que continuar",
   "95aa1ee493ef0d9d": "Consultando las máquinas vinculadas…",
   "3142a6397a47397d": "Elige una máquina",
+  "2d0b6b7038c84281": "Permisos insuficientes",
+  "aecb4a3464b63b8f": "Este servidor no permite compilar desde el código fuente. Actualízalo o usa una instalación desde el código fuente en Linux o WSL con systemd.",
+  "4f69ec4a6b2ff702": "Compila la copia actual sin descargar cambios de Git.",
+  "46f783063ba3c6fa": [
+    "¿Compilar y reiniciar T3 Code en ",
+    ["machine"],
+    "? Se compila la copia actual sin descargar cambios de Git. Si falla, el servidor sigue funcionando. Si tiene éxito, se reinicia y sus clientes se desconectan brevemente."
+  ],
+  "f6ad6cb49549e202": ["Compilando T3 Code en ", ["machine"], "…"],
+  "d629548bb0ba218a": ["La solicitud de compilación falló en ", ["machine"]],
+  "6f813d3563d6c1b3": ["Compilación completada en ", ["machine"], ". Reiniciando el servidor…"],
   "bd89fcb9c155edd4": [["machine"], " (aún sin vincular)"],
   "abb2b1c0ab8a69cf": [
     "Esta máquina aún no está vinculada a ",

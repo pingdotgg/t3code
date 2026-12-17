@@ -980,3 +980,44 @@ it.effect("requires provider management to send /logout through chat", () =>
 it("allows worktree discovery with orchestration read access", () => {
   expect(requiredScopeForRpcMethod(WS_METHODS.vcsListWorktrees)).toBe(AuthOrchestrationReadScope);
 });
+
+it.effect("requires environment maintenance permission before rebuilding a source server", () =>
+  Effect.gen(function* () {
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (
+          tag,
+        ): tag is Exclude<
+          keyof typeof RPC_REQUIRED_SCOPES,
+          typeof WS_METHODS.serverRebuildSource
+        > => tag !== WS_METHODS.serverRebuildSource,
+      ),
+    );
+    let builds = 0;
+    const result = {
+      status: "scheduled" as const,
+      unit: "test.service",
+      logPath: "/tmp/build.log",
+      statusPath: "/tmp/status.json",
+    };
+    const handler = group.toLayerHandler(WS_METHODS.serverRebuildSource, () =>
+      Effect.sync(() => {
+        builds += 1;
+        return result;
+      }),
+    );
+    const reader = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(Layer.merge(handler, RpcAuthorization.layer([AuthOrchestrationReadScope]))),
+    );
+    expect(yield* reader[WS_METHODS.serverRebuildSource]({}).pipe(Effect.flip)).toMatchObject({
+      _tag: "EnvironmentAuthorizationError",
+      requiredPermission: AuthEnvironmentMaintainScope,
+    });
+    expect(builds).toBe(0);
+    const maintainer = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(Layer.merge(handler, RpcAuthorization.layer([AuthEnvironmentMaintainScope]))),
+    );
+    expect(yield* maintainer[WS_METHODS.serverRebuildSource]({})).toEqual(result);
+    expect(builds).toBe(1);
+  }).pipe(Effect.scoped),
+);

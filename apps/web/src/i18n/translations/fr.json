@@ -6796,6 +6796,7 @@
   "a9d175e987c826db": "Associer une pull request au fil",
   "521642b9445bb6f1": "Afficher les éléments associés",
   "ee6c5844f9bfa854": "Partager avec un invité",
+  "62d5d6223163b419": "Redémarrer le backend du fournisseur",
   "2d3d7b18b952105e": "Redémarrer la session de l’agent",
   "9f8126ae246984b2": "La session de l’agent va redémarrer",
   "d9bbb9ad8b910a4f": "Votre prochain message redémarre l’agent. Cette conversation est conservée.",
@@ -6907,6 +6908,7 @@
   "68759d0de0b46dcf": "Rediriger un port",
   "8fc2e7e1744aa5e2": "Ports redirigés",
   "f844c41fac2d339c": "Actuel",
+  "3f3a35c4eeb4ffa7": "Recompiler et redémarrer le serveur",
   "69154433587763c0": "Aucune action correspondante.",
   "90c3a382ecefa0ce": "Aucune commande, aucun projet ni aucun fil correspondant.",
   "0462710704f77d56": "Système",
@@ -9974,6 +9976,17 @@
   "f8aff030f772cdeb": "Machine sur laquelle continuer",
   "95aa1ee493ef0d9d": "Interrogation des machines liées…",
   "3142a6397a47397d": "Choisir une machine",
+  "2d0b6b7038c84281": "Autorisations insuffisantes",
+  "aecb4a3464b63b8f": "La recompilation depuis les sources est indisponible sur ce serveur. Mettez-le à jour ou utilisez une installation depuis les sources sous Linux ou WSL avec systemd.",
+  "4f69ec4a6b2ff702": "Compile la copie actuelle sans récupérer les modifications Git.",
+  "46f783063ba3c6fa": [
+    "Recompiler et redémarrer T3 Code sur ",
+    ["machine"],
+    " ? La copie actuelle sera compilée sans récupérer les modifications Git. En cas d’échec, le serveur reste actif. En cas de réussite, il redémarre et déconnecte brièvement ses clients."
+  ],
+  "f6ad6cb49549e202": ["Compilation de T3 Code sur ", ["machine"], "…"],
+  "d629548bb0ba218a": ["Échec de la demande de compilation sur ", ["machine"]],
+  "6f813d3563d6c1b3": ["Compilation réussie sur ", ["machine"], ". Redémarrage du serveur…"],
   "bd89fcb9c155edd4": [["machine"], " (pas encore liée)"],
   "abb2b1c0ab8a69cf": [
     "Cette machine n’est pas encore liée à ",
