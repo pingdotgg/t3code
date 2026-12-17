@@ -3309,6 +3309,21 @@ describe("storage cleanup reports and local file policies", () => {
       }),
     ),
   );
+  it.live("keeps a worktree whose branch ref was deleted instead of failing", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, repo, worktree, command } = yield* cleanupFixture();
+        yield* command(repo, ["update-ref", "-d", "refs/heads/feature"]);
+        expect((yield* command(worktree, ["symbolic-ref", "HEAD"])).stdout.trim()).toBe(
+          "refs/heads/feature",
+        );
+        expect((yield* service.runNow).entries[0]).toMatchObject({
+          kind: "worktree",
+          outcome: "kept",
+        });
+      }),
+    ),
+  );
   it.live.each([
     ["any-local-files", ".env", "kept"],
     ["uncommitted-changes", ".env", "removed"],
