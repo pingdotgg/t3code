@@ -2641,8 +2641,9 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       if (notesCut) throw new Truncation("XML node limit");
     } else if ([".odt", ".ods", ".odp"].includes(extension)) {
       const odfFamily = (): OdfStyleFamily => ({ common: new Map(), automatic: new Map() });
+      // Impress saves raised runs with the same text styles as Writer.
       const odfTextStyles: OdfTextStyles | undefined =
-        extension === ".odt" ? { text: odfFamily(), paragraph: odfFamily() } : undefined;
+        extension === ".ods" ? undefined : { text: odfFamily(), paragraph: odfFamily() };
       if (odfTextStyles) {
         const namedStyles = files.get(part("styles.xml"));
         if (namedStyles !== undefined) {
