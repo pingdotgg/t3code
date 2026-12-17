@@ -29,6 +29,7 @@ const testState = vi.hoisted(() => {
   let openDraftRoute: { readonly kind: "draft"; readonly draftId: string } | null = null;
   let openDraftGroup: { readonly id: string; readonly name: string } | undefined;
   let draftHasExplicitModelPick = false;
+  const closeBotPane = vi.fn();
   const router = {
     state: {
       location: { href: "/" },
@@ -79,6 +80,7 @@ const testState = vi.hoisted(() => {
     switchMachine() {
       draftSession = { ...draftSession, environmentId: "environment-primary" };
     },
+    closeBotPane,
     draftStore,
     get projectFileRead() {
       return projectFileRead;
@@ -132,6 +134,7 @@ const testState = vi.hoisted(() => {
         defaultRuntimeMode: "full-access",
       };
       router.state.location.href = "/";
+      closeBotPane.mockClear();
       router.navigate.mockClear();
       draftStore.setDraftThreadContext.mockClear();
       draftStore.setLogicalProjectDraftThreadId.mockClear();
@@ -272,6 +275,7 @@ vi.mock("../state/server", () => ({
 vi.mock("../threadRoutes", () => ({
   resolveThreadRouteTarget: () => testState.openDraftRoute,
 }));
+vi.mock("../botPane", () => ({ closeBotPane: () => testState.closeBotPane() }));
 vi.mock("../uiStateStore", () => ({
   legacyProjectCwdPreferenceKey: () => "remote-project",
   useUiStateStore: Object.assign(() => [], {
@@ -337,6 +341,7 @@ describe("useNewThreadHandler", () => {
     );
 
     expect(opened?.draftId).toBe("draft-open");
+    expect(testState.closeBotPane).toHaveBeenCalledTimes(1);
     expect(testState.draftStore.setPrompt).toHaveBeenCalledWith(
       "draft-open",
       "Read the playbook. ",

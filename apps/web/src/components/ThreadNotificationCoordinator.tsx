@@ -46,7 +46,7 @@ import {
   type ThreadNotificationObservation,
 } from "./ThreadNotificationCoordinator.logic";
 import { isThreadPoppedOut, isThreadPopoutFocused, revealThreadPopout } from "../threadPopoutStore";
-import { isBotPaneOpen, openBotPane } from "../botPane";
+import { closeBotPane, isBotPaneOpen, openBotPane } from "../botPane";
 import { botTargetAtom } from "../state/bot";
 import { toastManager } from "./ui/toast";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
@@ -224,6 +224,7 @@ export function startThreadNotifications(
         openBotPane(router);
         return;
       }
+      closeBotPane();
       void router.navigate({
         to: "/$environmentId/$threadId",
         params: { environmentId, threadId: thread.id },

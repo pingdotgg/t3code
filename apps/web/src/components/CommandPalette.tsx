@@ -128,7 +128,7 @@ import { useStableCallback } from "../hooks/useStableCallback";
 import { readLocalApi } from "../localApi";
 import { desktopLocalBackendId } from "../connection/desktopLocal";
 import { filesystemEnvironment, useFilesystemReadAccess } from "../state/filesystem";
-import { openBotPane } from "../botPane";
+import { closeBotPane, openBotPane } from "../botPane";
 import { botTargetAtom } from "../state/bot";
 import { projectEnvironment } from "../state/projects";
 import { useEnvironmentQuery } from "../state/query";
@@ -473,7 +473,11 @@ function OpenCommandPaletteDialog(props: {
   const gt = useGT();
   const messages = useMessages();
   const router = useRouter();
-  const navigate = useNavigate();
+  const rawNavigate = useNavigate();
+  const navigate: typeof rawNavigate = (options) => {
+    closeBotPane();
+    return rawNavigate(options);
+  };
   const pathname = useLocation({ select: (location) => location.pathname });
   const { openChildSearch, setOpen } = props;
   const { environments } = useEnvironments();

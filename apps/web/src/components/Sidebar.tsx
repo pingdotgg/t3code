@@ -1428,13 +1428,17 @@ export default function Sidebar({
       if (tab === "no-project") void openNoProjectDraft(viewedThread?.environmentId ?? null);
       return;
     }
-    if (threadRouteTargetKey(kept) === threadRouteTargetKey(routeTarget)) return;
+    if (threadRouteTargetKey(kept) === threadRouteTargetKey(routeTarget)) {
+      closeBotPane();
+      return;
+    }
     const revealKey =
       kept.kind === "server"
         ? scopedThreadKey(resolveListedAncestorThreadRef(kept.threadRef, threads))
         : `draft:${kept.draftId}`;
     settleSidebarRouteReveal(routeReveal, revealKey);
     pendingTabScrollRef.current = { revealKey, anchor };
+    closeBotPane();
     if (kept.kind === "server") {
       void router.navigate({
         to: "/$environmentId/$threadId",
@@ -1483,6 +1487,7 @@ export default function Sidebar({
 
   const openProjectSettings = useStableCallback(
     (projectGroup: SidebarProjectSnapshot, projectRef?: ScopedProjectRef) => {
+      closeBotPane();
       if (isMobile) {
         setOpenMobile(false);
       }
@@ -1795,6 +1800,9 @@ export default function Sidebar({
   })();
 
   const navigateToThread = (threadRef: ScopedThreadRef, state?: HistoryState) => {
+    const botPaneWasOpen = isBotPaneOpen();
+    const threadKey = scopedThreadKey(threadRef);
+    const stayingOnThread = readRouteThreadKey(router) === threadKey;
     // The bot pane closes when the route changes; choosing the thread it covers changes none.
     closeBotPane();
     if (useThreadSelectionStore.getState().selectedThreadKeys.size > 0) {
@@ -1803,18 +1811,44 @@ export default function Sidebar({
     if (isMobile) {
       setOpenMobile(false);
     }
+    if (botPaneWasOpen && stayingOnThread) {
+      // Wait for the pane to unmount and clear `inert` on the thread behind before focusing it.
+      window.requestAnimationFrame(() => {
+        if (isBotPaneOpen() || readRouteThreadKey(router) !== threadKey) return;
+        if (!isMobile && !window.matchMedia("(pointer: coarse)").matches) {
+          const { terminalOpen } = selectThreadTerminalUiState(
+            useTerminalUiStateStore.getState().terminalUiStateByThreadKey,
+            threadRef,
+          );
+          if (!terminalOpen) composerRef?.current?.focusAtEnd();
+        }
+        restoreFocusOnThreadReenter(threadRef, document);
+      });
+    }
     return router.navigate({
       to: "/$environmentId/$threadId",
       params: buildThreadRouteParams(threadRef),
       ...(state ? { state } : {}),
     });
   };
+  const navigateToThreadStable = useStableCallback(navigateToThread);
 
   const navigateToDraft = (draftId: DraftId, state?: HistoryState) => {
+    const botPaneWasOpen = isBotPaneOpen();
+    const draftPath = router.buildLocation({ to: "/draft/$draftId", params: { draftId } }).pathname;
+    const stayingOnDraft = router.state.location.pathname === draftPath;
     closeBotPane();
     clearSelection();
     if (isMobile) {
       setOpenMobile(false);
+    }
+    if (botPaneWasOpen && stayingOnDraft) {
+      window.requestAnimationFrame(() => {
+        if (isBotPaneOpen() || router.state.location.pathname !== draftPath) return;
+        if (!isMobile && !window.matchMedia("(pointer: coarse)").matches) {
+          composerRef?.current?.focusAtEnd();
+        }
+      });
     }
     return router.navigate({
       to: "/draft/$draftId",
@@ -1822,6 +1856,7 @@ export default function Sidebar({
       ...(state ? { state } : {}),
     });
   };
+  const navigateToDraftStable = useStableCallback(navigateToDraft);
 
   const handleFileDrop = async (target: ScopedThreadRef | DraftId, files: File[]) => {
     const location =
@@ -1830,6 +1865,7 @@ export default function Sidebar({
         : ({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(target) } as const);
     const landedBefore = router.buildLocation(location).pathname === router.state.location.pathname;
     if (landedBefore) {
+      closeBotPane();
       queuePendingFileDrop({ target, files });
       return;
     }
@@ -1962,8 +1998,9 @@ export default function Sidebar({
       rangeSelectTo(threadKey, orderedThreadKeysRef.current, openThreadKey);
       return;
     }
+    const botPaneWasOpen = isBotPaneOpen();
     // macOS keeps counting quick clicks across rows, so only the open row's trailing click is a double-click.
-    if (routeThreadKey === threadKey) {
+    if (routeThreadKey === threadKey && !botPaneWasOpen) {
       if (isTrailingDoubleClick(event.detail)) return;
       // Staying on the same route skips the usual thread-entry focus effect.
       if (event.detail === 1 && !isMobile && !window.matchMedia("(pointer: coarse)").matches) {
@@ -1977,7 +2014,7 @@ export default function Sidebar({
     navigateToThread(threadRef);
     if (routeThreadKey !== threadKey) return;
     const doc = event.currentTarget.ownerDocument;
-    restoreFocusOnThreadReenter(threadRef, doc);
+    if (!botPaneWasOpen) restoreFocusOnThreadReenter(threadRef, doc);
     if (renamingThreadKey === threadKey) return;
     // Focus left the row, so its own F2 rename cannot see the key; honour F2 as the next key.
     const disarm = () => {
@@ -3739,13 +3776,7 @@ export default function Sidebar({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to window keydown for thread navigation shortcuts using the current thread list
   useEffect(() => {
     const onWindowKeyDown = (event: KeyboardEvent, capture: boolean) => {
-      if (
-        event.defaultPrevented ||
-        event.repeat ||
-        isCommandPaletteOpen() ||
-        isModelPickerOpen() ||
-        isBotPaneOpen()
-      ) {
+      if (event.defaultPrevented || event.repeat || isCommandPaletteOpen() || isModelPickerOpen()) {
         return;
       }
       if (isInsideKeybindingCapture(event.target)) return;
@@ -3764,9 +3795,9 @@ export default function Sidebar({
         if (targetDraftId === undefined && !targetThread) return false;
         event.preventDefault();
         event.stopPropagation();
-        if (targetDraftId !== undefined) navigateToDraft(targetDraftId);
+        if (targetDraftId !== undefined) navigateToDraftStable(targetDraftId);
         else if (targetThread)
-          navigateToThread(scopeThreadRef(targetThread.environmentId, targetThread.id));
+          navigateToThreadStable(scopeThreadRef(targetThread.environmentId, targetThread.id));
         return true;
       };
       // Traversal runs before a focused editor can consume the key. Jumps wait for the
@@ -3799,8 +3830,8 @@ export default function Sidebar({
   }, [
     draftIdByRowKey,
     keybindings,
-    navigateToDraft,
-    navigateToThread,
+    navigateToDraftStable,
+    navigateToThreadStable,
     orderedRowKeys,
     routeRowKey,
     routeThreadRef,
@@ -4237,7 +4268,7 @@ export default function Sidebar({
                           }
                           timestampFormat={timestampFormat}
                           onThreadClick={handleThreadClickStable}
-                          onThreadActivate={navigateToThread}
+                          onThreadActivate={navigateToThreadStable}
                           onStartRename={startThreadRename}
                           onRenameTitleChange={setRenamingTitle}
                           onCommitRename={commitThreadRename}
@@ -4270,7 +4301,7 @@ export default function Sidebar({
                         projectDisplayNameByKey={projectDisplayNameByKey}
                         routeDraftId={routeDraftIdForRows}
                         layout={rowLayout}
-                        onNavigateToDraft={navigateToDraft}
+                        onNavigateToDraft={navigateToDraftStable}
                         onDraftContextMenu={handleDraftContextMenu}
                         onFileDropDraft={handleFileDrop}
                       />,

@@ -34,6 +34,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { useState } from "react";
 
 import { act, fakeTimers, render, stubGlobal } from "../../test/render";
+import { useBotPaneStore } from "../botPane";
 import { openCommandPalette } from "../commandPaletteBus";
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { makeThreadFixture } from "../test-fixtures";
@@ -718,6 +719,31 @@ describe("sidebar thread click", () => {
       row.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 2 }));
     });
 
+    expect(navigate).toHaveBeenCalledWith(
+      expect.objectContaining({ params: expect.objectContaining({ threadId: "thread-1" }) }),
+    );
+
+    // While the bot pane is open, selecting even the active thread (including a rapid macOS click)
+    // or jumping via keyboard shortcuts closes the bot pane.
+    using stack = new DisposableStack();
+    stack.defer(() => useBotPaneStore.setState({ open: false }));
+    navigate.mockClear();
+    useBotPaneStore.setState({ open: true });
+    await act(() => {
+      openRow.dispatchEvent(
+        new MouseEvent("click", { bubbles: true, cancelable: true, detail: 2 }),
+      );
+    });
+    expect(useBotPaneStore.getState().open).toBe(false);
+    expect(navigate).toHaveBeenCalledWith(
+      expect.objectContaining({ params: expect.objectContaining({ threadId: "thread-0" }) }),
+    );
+
+    navigate.mockClear();
+    useBotPaneStore.setState({ open: true });
+    const modifier = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+    await userEvent.keyboard(`{${modifier}>}2{/${modifier}}`);
+    expect(useBotPaneStore.getState().open).toBe(false);
     expect(navigate).toHaveBeenCalledWith(
       expect.objectContaining({ params: expect.objectContaining({ threadId: "thread-1" }) }),
     );
