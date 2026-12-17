@@ -80,6 +80,7 @@ import { msg, T, useGT, useMessages, Var, plural, part, n } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
 
 import { useRightPanelStore } from "../../rightPanelStore";
+import { isBotPaneOpen } from "../../botPane";
 import { useOpenPrLink } from "../../lib/openPullRequestLink";
 import { useUiStateStore } from "../../uiStateStore";
 import { useThreadSelectionStore } from "../../threadSelectionStore";
@@ -1299,7 +1300,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     if (!url) return;
     const showInRightPanel = targetUrl !== undefined || readOpensPullRequestsInRightPanel();
     const openedInRightPanel = openPrLink(event, url, showInRightPanel ? threadRef : undefined);
-    if (openedInRightPanel && showInRightPanel && !props.isRouteThread) {
+    if (openedInRightPanel && showInRightPanel && (!props.isRouteThread || isBotPaneOpen())) {
       onThreadActivate(threadRef);
     }
   };
@@ -1443,7 +1444,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   );
   const openLinkedItems = () => {
     useRightPanelStore.getState().open(threadRef, "pull-requests");
-    if (!props.isRouteThread) onThreadActivate(threadRef);
+    if (!props.isRouteThread || isBotPaneOpen()) onThreadActivate(threadRef);
   };
   const prBadge =
     prBadgeShape?.kind === "stack" || pr || currentLinkedPr ? (
@@ -1479,7 +1480,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         onOpenList={openLinkedItems}
         side="right"
         onActivate={() => {
-          if (!props.isRouteThread) onThreadActivate(threadRef);
+          if (!props.isRouteThread || isBotPaneOpen()) onThreadActivate(threadRef);
         }}
       />
     ) : null;
