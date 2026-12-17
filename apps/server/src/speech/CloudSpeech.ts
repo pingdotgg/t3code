@@ -224,6 +224,14 @@ const CLOUD_SYNTHESIS_TEXT_LIMIT = 1000;
 const XAI_SPEECH_RATE = 24_000;
 const SYNTHESIS_STALL_TIMEOUT = "30 seconds";
 
+function elevenLabsKeyterms(options: SpeechTranscriptionOptions) {
+  const valid = (term: string) => term.length <= 50 && term.split(/\s+/).length <= 5;
+  return speechRecognitionWords(
+    options.speechHints?.filter(valid),
+    options.speechCustomWords.map(({ term }) => term).filter(valid),
+  );
+}
+
 function elevenLabsAudioBody(
   audio: ArrayBuffer,
   language: string,
@@ -232,13 +240,7 @@ function elevenLabsAudioBody(
   const form = new FormData();
   form.set("model_id", endpoints.elevenlabs.model);
   if (language !== "auto") form.set("language_code", language);
-  // Scribe accepts key terms of up to 50 characters and five words.
-  for (const term of speechRecognitionWords(
-    options.speechHints,
-    options.speechCustomWords.map(({ term }) => term),
-  )) {
-    if (term.length <= 50 && term.split(/\s+/).length <= 5) form.append("keyterms", term);
-  }
+  for (const term of elevenLabsKeyterms(options)) form.append("keyterms", term);
   form.set("tag_audio_events", "false");
   form.set("file", new Blob([audio], { type: "audio/wav" }), "dictation.wav");
   return HttpClientRequest.bodyFormData(form);
@@ -280,10 +282,12 @@ function openRouterBody(
   options: SpeechTranscriptionOptions,
   keytermLimit: number | undefined,
 ) {
-  const words = speechRecognitionWords(
-    options.speechHints,
-    options.speechCustomWords.map(({ term }) => term),
-  );
+  const words = model.startsWith("elevenlabs/")
+    ? elevenLabsKeyterms(options)
+    : speechRecognitionWords(
+        options.speechHints,
+        options.speechCustomWords.map(({ term }) => term),
+      );
   const keyterms = keytermLimit === undefined ? [] : words.slice(0, keytermLimit);
   const hintOptions = keytermLimit === undefined ? openRouterHintOptions(words) : undefined;
   return HttpClientRequest.bodyJsonUnsafe({
@@ -385,9 +389,9 @@ export const layer = Layer.effect(
         Effect.filterOrFail((response) => response.status >= 200 && response.status < 300),
         Effect.flatMap(HttpClientResponse.schemaBodyJson(OpenRouterTranscriptionCatalog)),
         Effect.map(openRouterKeytermLimits),
-        Effect.timeout("10 seconds"),
+        Effect.timeout("2 seconds"),
       ),
-      (exit) => (Exit.isSuccess(exit) ? "10 minutes" : 0),
+      (exit) => (Exit.isSuccess(exit) ? "10 minutes" : "1 minute"),
     );
     const configured = Effect.fn("CloudSpeech.configured")(function* (warm?: CloudSpeechProvider) {
       const { openai, xai, openrouter, elevenlabs } = yield* credentials;
