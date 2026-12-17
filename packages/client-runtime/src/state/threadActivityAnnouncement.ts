@@ -182,25 +182,31 @@ export function nextThreadAnnouncement(
 }
 
 /**
- * The suggestion while the run that produced it is the thread's latest completed run. A message
- * promoted to Steer leaves its queued run cancelled before it started, still the latest run, so
- * the comparison skips to the last run that ran. Detail can lag the shell, so it skips only once
- * the runs include that cancelled run.
+ * The suggestion while its run is the thread's latest completed run. Steer leaves a never-started
+ * cancelled run and Edit from here leaves rolled-back runs as latest; both skip to the last kept
+ * run that ran, but only once detail (which can lag the shell) includes the skipped run.
  */
 export function offeredPromptSuggestion<Suggestion extends { readonly runId: RunId }>(
   suggestion: Suggestion | null | undefined,
   latestRun: (RunState & { readonly startedAt: string | null }) | null | undefined,
   runs: ReadonlyArray<OrchestrationV2Run>,
 ): Suggestion | null {
-  const run = announcedRun(latestRun ?? null, runs);
+  const latestExecutedKeptRun = () => {
+    const run = latestExecutedRun(runs.filter((candidate) => candidate.status !== "rolled_back"));
+    return run === null ? null : { runId: run.id, status: run.status };
+  };
+  const run =
+    latestRun?.status === "rolled_back"
+      ? latestExecutedKeptRun()
+      : announcedRun(latestRun ?? null, runs);
   const skippedUnseenRun =
     latestRun != null &&
     run?.runId !== latestRun.runId &&
     !runs.some(
       (candidate) =>
         candidate.id === latestRun.runId &&
-        candidate.status === "cancelled" &&
-        candidate.startedAt === null,
+        (candidate.status === "rolled_back" ||
+          (candidate.status === "cancelled" && candidate.startedAt === null)),
     );
   return suggestion &&
     !skippedUnseenRun &&

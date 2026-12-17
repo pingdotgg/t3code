@@ -240,8 +240,12 @@ export function createTimedWords(input: {
     secondsAt: (at: number) => {
       // An estimate can land words early or late, so seeking to one skips or repeats speech.
       if (estimated) return undefined;
-      const index = words.findIndex((word) => word.end > at);
-      return index === -1 ? undefined : words[index]!.startSeconds;
+      const word = words.find((entry) => entry.end > at);
+      // Timings group only at spaces, so one can span sentences that no space separates; its start
+      // is an earlier sentence's.
+      return word && word.start >= spokenWordAt(input.text, at).start
+        ? word.startSeconds
+        : undefined;
     },
     stop: () => {
       loading.abort();

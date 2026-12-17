@@ -674,9 +674,9 @@ export const make = Effect.gen(function* () {
           );
           const project = projects.get(thread.projectId);
           if (current?.state === "open" && project !== undefined) {
-            const repositoryIdentity = yield* repositoryIdentities.resolve(project.workspaceRoot, {
-              refresh: true,
-            });
+            const repositoryIdentity = yield* repositoryIdentities
+              .resolve(project.workspaceRoot, { refresh: true })
+              .pipe(Effect.orElseSucceed(() => null));
             if (repositoryIdentity === null) return undefined;
             if (pullRequestMatchesProject(current, { repositoryIdentity })) {
               return current;

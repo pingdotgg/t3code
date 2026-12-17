@@ -1,4 +1,3 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
@@ -9,8 +8,6 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
-  ProviderThreadId,
-  ProviderTurnId,
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
@@ -23,31 +20,20 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
-import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
-import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import * as ServerConfig from "../config.ts";
-import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { ClaudeProviderCapabilities } from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
-import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
-import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
-import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-import * as PeerLinks from "../peer/PeerLinks.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
-import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
-import * as ServerSettings from "../serverSettings.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 
@@ -89,87 +75,20 @@ const cancelBackgroundOnlyTask = (
   Effect.scoped(
     Effect.gen(function* () {
       const cwd = yield* checkpointWorkspace(`task-cancel-background-${background}`);
-      const turns: Array<{
-        readonly turn: ProviderAdapter.ProviderAdapterTurnInput;
-        readonly events: Queue.Queue<ProviderAdapter.ProviderAdapterEvent>;
-      }> = [];
+      const turns: Array<McpToolkitSupport.ScriptedStartedTurn> = [];
       const interrupted: Array<ReadonlyArray<string> | undefined> = [];
-      const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
+      const adapter = McpToolkitSupport.makeScriptedProviderAdapter({
         instanceId,
         driver,
-        getCapabilities: () => Effect.succeed(ClaudeProviderCapabilities),
-        planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
-        openSession: (input) =>
-          Effect.gen(function* () {
-            const now = yield* DateTime.now;
-            const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
-            return {
-              instanceId,
-              driver,
-              providerSessionId: input.providerSessionId,
-              providerSession: {
-                id: input.providerSessionId,
-                driver,
-                providerInstanceId: instanceId,
-                status: "ready",
-                cwd,
-                model: modelSelection.model,
-                capabilities: ClaudeProviderCapabilities,
-                createdAt: now,
-                updatedAt: now,
-                lastError: null,
-              },
-              events: Stream.fromQueue(events),
-              ensureThread: ({ threadId }) =>
-                Effect.succeed({
-                  id: ProviderThreadId.make(`provider-thread:${threadId}`),
-                  driver,
-                  providerInstanceId: instanceId,
-                  providerSessionId: input.providerSessionId,
-                  appThreadId: threadId,
-                  ownerNodeId: null,
-                  nativeThreadRef: { driver, nativeId: `native:${threadId}`, strength: "strong" },
-                  nativeConversationHeadRef: null,
-                  status: "idle",
-                  firstRunOrdinal: null,
-                  lastRunOrdinal: null,
-                  handoffIds: [],
-                  forkedFrom: null,
-                  createdAt: now,
-                  updatedAt: now,
-                }),
-              resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
-              startTurn: (turn) =>
-                Effect.gen(function* () {
-                  turns.push({ turn, events });
-                  yield* Queue.offer(events, {
-                    type: "provider_turn.updated",
-                    driver,
-                    providerTurn: {
-                      id: ProviderTurnId.make(`provider-turn:${turn.attemptId}`),
-                      providerThreadId: turn.providerThread.id,
-                      nodeId: turn.rootNodeId,
-                      runAttemptId: turn.attemptId,
-                      nativeTurnRef: null,
-                      ordinal: turn.providerTurnOrdinal,
-                      status: "running",
-                      startedAt: now,
-                      completedAt: null,
-                    },
-                  });
-                }),
-              steerTurn: () => Effect.die("unused"),
-              interruptTurn: ({ providerThread }) =>
-                Effect.sync(() => {
-                  interrupted.push(providerThread.pendingBackgroundTasks?.map((t) => t.taskId));
-                }),
-              respondToRuntimeRequest: () => Effect.die("unused"),
-              readThreadSnapshot: () => Effect.die("unused"),
-              rollbackThread: () => Effect.die("unused"),
-              forkThread: () => Effect.die("unused"),
-            };
+        model: modelSelection.model,
+        cwd,
+        capabilities: ClaudeProviderCapabilities,
+        turns,
+        onInterrupt: ({ providerThread }) =>
+          Effect.sync(() => {
+            interrupted.push(providerThread.pendingBackgroundTasks?.map((t) => t.taskId));
           }),
-      };
+      });
       const layerAdapters = ProviderAdapterRegistry.layerSingle(adapter);
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -180,68 +99,24 @@ const cancelBackgroundOnlyTask = (
       // Migrate the file first, as an existing install's database already is.
       yield* Effect.provide(Effect.void, databaseLayer);
       // Each build is a server on the same database; the second runs startup recovery.
-      const makeLayerTest = (restarted: boolean) => {
-        const layerConfig = ServerConfig.layerTest(process.cwd(), {
-          prefix: "t3-task-cancel-native-",
-        }).pipe(Layer.provide(NodeServices.layer));
-        const layerSettings = ServerSettings.layerTest();
-        const environmentId = EnvironmentId.make("environment:task-cancel");
-        const layerEnvironment = Layer.succeed(
-          ServerEnvironment.ServerEnvironment,
-          ServerEnvironment.ServerEnvironment.of({
-            getEnvironmentId: Effect.succeed(environmentId),
-            getDescriptor: Effect.succeed(descriptorOf(environmentId, "Task Cancel")),
-          }),
-        );
-        const layerSecrets = ServerSecretStore.layer.pipe(
-          Layer.provide(layerConfig),
-          Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-        );
-        const layerProjectionStore = ProjectionStore.layer.pipe(
-          Layer.provide(databaseLayer),
-          Layer.provide(NodeCrypto.layer),
-        );
-        const layerCommandReceipts = CommandReceiptStore.layer.pipe(Layer.provide(databaseLayer));
-        const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
-          { name: "task-cancel-native-subagent" },
-          layerAdapters,
-          restarted
-            ? { databaseLayer, recoverOnStartup: true }
-            : { databaseLayer, runEffectWorker: false },
-        );
-        const layerThreads = ThreadManagementService.layer.pipe(
-          Layer.provide(layerOrchestrator),
-          Layer.provide(layerSettings),
-          Layer.provide(layerCommandReceipts),
-        );
-        const layerOrchestration = Layer.mergeAll(
-          databaseLayer,
-          layerProjectionStore,
-          layerCommandReceipts,
-          layerOrchestrator,
-          layerThreads,
-        );
-        const layerPeers = PeerMcpClient.layer.pipe(
-          Layer.provideMerge(PeerLinks.layer),
-          Layer.provide(FetchHttpClient.layer),
-        );
-        const layerSupport = McpToolkitSupport.layerMcpToolkitSupport.pipe(
-          Layer.provideMerge(layerPeers),
-          Layer.provideMerge(layerOrchestration),
-          Layer.provideMerge(layerSecrets),
-          Layer.provideMerge(layerEnvironment),
-          Layer.provideMerge(layerSettings),
-          Layer.provideMerge(layerConfig),
-          Layer.provide(FetchHttpClient.layer),
-          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-        );
-        return OrchestratorMcpService.layer.pipe(
-          Layer.provide(layerAdapters),
-          Layer.provide(ProviderRegistryMock.layer([provider])),
-          Layer.provideMerge(layerSupport),
+      const makeLayerTest = (restarted: boolean) =>
+        OrchestratorMcpService.layer.pipe(
+          Layer.provideMerge(
+            McpToolkitSupport.makeMcpTestBaseLayer({
+              prefix: "t3-task-cancel-native-",
+              name: "task-cancel-native-subagent",
+              databaseLayer,
+              adapterRegistry: layerAdapters,
+              providerRegistry: ProviderRegistryMock.layer([provider]),
+              recoverOnStartup: restarted,
+              environmentDescriptor: descriptorOf(
+                EnvironmentId.make("environment:task-cancel"),
+                "Task Cancel",
+              ),
+            }),
+          ),
           Layer.fresh,
         );
-      };
 
       const stopped = yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
