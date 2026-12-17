@@ -27,6 +27,8 @@ export type ThreadActionMenuId =
   | "organize"
   | "hand-off"
   | "share-guest"
+  | "mirror-linear"
+  | `mirror-linear:${string}`
   | "move-workspace"
   | "continue-elsewhere"
   | "copy"
@@ -140,6 +142,8 @@ export interface ThreadActionMenuState {
   readonly canMoveWorkspace?: boolean;
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
+  /** Linked Linear issues the thread can still be mirrored to; the caller reads them live. */
+  readonly linearMirrorTargets?: ReadonlyArray<string>;
   /** Only for the open thread's menu: elsewhere these shortcuts would act on another thread. */
   readonly shortcutLabel?: (command: KeybindingCommand) => string | null;
 }
@@ -325,6 +329,27 @@ export function joinMenuGroups<T extends string>(
 }
 
 /** A submenu, or its only entry shown directly so a single choice needs no extra step. */
+function mirrorLinearItems(
+  targets: ReadonlyArray<string>,
+  resolve: MessageResolver,
+): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
+  const label = resolve(msg("Mirror to Linear"));
+  const [only, ...more] = targets;
+  if (only === undefined) return [];
+  if (more.length === 0) return [{ id: "mirror-linear", label, detail: only }];
+  return [
+    {
+      id: "mirror-linear",
+      label,
+
+      children: targets.map((target) => ({
+        id: `mirror-linear:${target}` as const,
+        label: target,
+      })),
+    },
+  ];
+}
+
 function submenuOrSingle(
   item: ContextMenuItem<ThreadActionMenuId>,
   children: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>>,
@@ -622,6 +647,7 @@ export function buildThreadActionMenuItems(
     ...(state.canShareWithGuest
       ? [{ id: "share-guest" as const, label: resolve(msg("Share with guest")), icon: "user-plus" }]
       : []),
+    ...mirrorLinearItems(state.linearMirrorTargets ?? [], resolve),
     ...(state.canMoveWorkspace
       ? [
           {

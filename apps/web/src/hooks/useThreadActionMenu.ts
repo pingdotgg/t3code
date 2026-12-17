@@ -21,6 +21,7 @@ import {
   type ThreadId,
   type ContextMenuSource,
 } from "@t3tools/contracts";
+import type { LinearMirrorTarget } from "@t3tools/client-runtime/linear-agent/mirror";
 import { useRouter } from "@tanstack/react-router";
 import { msg } from "gt-react";
 
@@ -44,7 +45,9 @@ import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import { openThreadWorkspaceDialog, readCanMoveThreadWorkspace } from "../state/threadWorkspace";
 import { openThreadHandoffDialog, readCanMoveThreads } from "../state/threadHandoff";
+import { linearAgentEnvironment } from "../state/linearAgent";
 import { threadEnvironment } from "../state/threads";
+import { useAtomCommand } from "../state/use-atom-command";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
 import { readEnvironmentScope } from "../state/session";
 import {
@@ -86,10 +89,20 @@ export function useThreadActionMenu(input: {
   readonly onStartRename?: (() => void) | undefined;
   readonly onFind?: ((threadRef: ScopedThreadRef) => void) | undefined;
   readonly canShareWithGuest: boolean;
+  /** Linked Linear issues this thread can be mirrored to; omitted where the menu has no use. */
+  readonly linearMirrorTargets?: ReadonlyArray<LinearMirrorTarget>;
   /** Only where the menu belongs to the open thread, which is what the shortcuts act on. */
   readonly shortcutLabel?: ThreadActionMenuState["shortcutLabel"];
 }) {
-  const { threadRef, projectCwd, onStartRename, onFind, canShareWithGuest, shortcutLabel } = input;
+  const {
+    threadRef,
+    projectCwd,
+    onStartRename,
+    onFind,
+    canShareWithGuest,
+    linearMirrorTargets,
+    shortcutLabel,
+  } = input;
   const router = useRouter();
   const projects = useProjects();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -113,6 +126,9 @@ export function useThreadActionMenu(input: {
     turnThreadIntoProject,
   } = useThreadActions();
   const setThreadGroups = useSetThreadGroups();
+  const mirrorThread = useAtomCommand(linearAgentEnvironment.mirrorThread, {
+    reportFailure: false,
+  });
   const regenerateThreadTitle = useOrchestrationCommand(threadEnvironment.regenerateTitle, {
     reportFailure: false,
   });
@@ -183,6 +199,9 @@ export function useThreadActionMenu(input: {
       canContinueElsewhere:
         threadCanStartHandoff(thread.handoff) && readCanMoveThreads(threadRef.environmentId),
       canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+      ...(linearMirrorTargets && linearMirrorTargets.length > 0
+        ? { linearMirrorTargets: linearMirrorTargets.map((target) => target.identifier) }
+        : {}),
       ...(shortcutLabel ? { shortcutLabel } : {}),
     });
     const run = async (action: ThreadActionMenuId) => {
@@ -221,6 +240,27 @@ export function useThreadActionMenu(input: {
         // Read again: a group can be renamed or removed while the menu is open.
         const group = joinableGroups([thread])?.find((g) => g.id === action.slice("group:".length));
         if (group) void setThreadGroups([{ thread, group }]);
+        return;
+      }
+      if (action === "mirror-linear" || action.startsWith("mirror-linear:")) {
+        const identifier =
+          action === "mirror-linear" ? linearMirrorTargets?.[0]?.identifier : action.slice(14);
+        if (identifier === undefined) return;
+        const result = await mirrorThread({
+          environmentId: threadRef.environmentId,
+          input: { threadId: threadRef.threadId, issueIdentifier: identifier },
+        });
+        if (result._tag === "Success") {
+          toastManager.add({
+            type: "success",
+            title: m(msg`Mirrored to ${{ identifier }}`),
+            description: result.value.alreadyMirrored
+              ? m(msg("This thread already has a session on the issue."))
+              : m(msg("The history is on its way to Linear.")),
+          });
+        } else if (!isAtomCommandInterrupted(result)) {
+          failureToast(m(msg("Could not mirror to Linear")), squashAtomCommandFailure(result));
+        }
         return;
       }
       const reportFailure = async (

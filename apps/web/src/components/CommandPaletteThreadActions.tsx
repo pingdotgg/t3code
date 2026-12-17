@@ -25,6 +25,7 @@ import {
   Trash2Icon,
 } from "lucide-react";
 
+import { useLinearMirrorTargets } from "../state/linearAgent";
 import { useThreadActionMenu } from "../hooks/useThreadActionMenu";
 import {
   ADDON_ICON_CLASS,
@@ -74,7 +75,12 @@ export function useCommandPaletteThreadActions(input: {
   readonly threadRef: ScopedThreadRef | null;
   readonly projectCwd: string | null;
 }): Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> {
-  const { readMenu } = useThreadActionMenu({ ...input, canShareWithGuest: false });
+  const linearMirrorTargets = useLinearMirrorTargets(input.threadRef);
+  const { readMenu } = useThreadActionMenu({
+    ...input,
+    canShareWithGuest: false,
+    linearMirrorTargets,
+  });
   const menu = readMenu();
   if (!menu) return [];
 
