@@ -375,9 +375,34 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       expect(retiredFiber.pollUnsafe()).toBeUndefined();
 
       yield* mutator.reconcile({
-        [instanceId]: { ...entry, config: makeCodexConfig({ customModels: ["next"] }) },
+        [instanceId]: { ...entry, config: makeCodexConfig({ binaryPath: "codex-next" }) },
       });
       yield* Fiber.join(retiredFiber);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("keeps the adapter and its sessions when only custom models change", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("account-a");
+      const entry = {
+        driver: CodexDriver.driverKind,
+        enabled: false,
+        config: makeCodexConfig({}),
+      };
+      const { registry, mutator } = yield* makeProviderInstanceRegistry({
+        drivers: [CodexDriver],
+        configMap: { [instanceId]: entry },
+      });
+      const instance = yield* registry.getInstance(instanceId);
+      const retiredFiber = yield* instance!.orchestrationAdapter.retired!.pipe(
+        Effect.forkChild({ startImmediately: true }),
+      );
+
+      yield* mutator.reconcile({
+        [instanceId]: { ...entry, config: makeCodexConfig({ customModels: ["my-custom-model"] }) },
+      });
+      expect(retiredFiber.pollUnsafe()).toBeUndefined();
+      expect(yield* registry.getInstance(instanceId)).toBe(instance);
     }).pipe(Effect.provide(layerTest)),
   );
 
