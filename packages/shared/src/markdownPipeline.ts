@@ -20,7 +20,7 @@ import {
 import { remarkCodexDirectives } from "./codexMarkdownDirectives.ts";
 import { absoluteFilePathMatches } from "./markdownLinks.ts";
 import { remarkEndAutolinksAtScriptPunctuation } from "./markdownScriptPunctuationAutolinks.ts";
-import { isWindowsAbsolutePath } from "./path.ts";
+import { isWindowsAbsolutePath, isWindowsDrivePath } from "./path.ts";
 import {
   CHAT_MARKDOWN_SANITIZE_SCHEMA,
   chatMarkdownImageSource,
@@ -52,6 +52,13 @@ function scanRawHtmlAnchors(rawType: "raw" | "html") {
     const anchorAt = new Map<MarkdownImageHastNode, MarkdownImageHastNode | null>();
     // A bare `<a>` opened in an attributed anchor closes it only if the bare one closes too.
     const nested = new Set<MarkdownImageHastNode>();
+    const bare = new Set<MarkdownImageHastNode>();
+    // An attributed anchor closes the open attributed one; bare anchors inside it stay text.
+    const closeAttributed = () => {
+      const outer = anchors.lastIndexOf(null);
+      if (outer < 0) return;
+      for (const anchor of anchors.splice(outer)) if (anchor) bare.add(anchor);
+    };
     let rawTextTag: string | undefined;
     const visit = (node: MarkdownImageHastNode) => {
       if (node.type === rawType && typeof node.value === "string") {
@@ -78,12 +85,10 @@ function scanRawHtmlAnchors(rawType: "raw" | "html") {
           ) {
             rawTextTag = opening;
           } else if (opening === "a") {
-            const bare = node.value === tag && /^<a\s*\/?>$/i.test(tag);
-            if (anchors.at(-1) === null) {
-              if (bare) nested.add(node);
-              else anchors.pop();
-            }
-            anchors.push(bare ? node : null);
+            const isBare = node.value === tag && /^<a\s*\/?>$/i.test(tag);
+            if (!isBare) closeAttributed();
+            else if (anchors.at(-1) === null) nested.add(node);
+            anchors.push(isBare ? node : null);
           } else if (closing === "a") {
             const anchor = anchors.pop();
             if (anchor && nested.has(anchor)) anchors.pop();
@@ -92,13 +97,21 @@ function scanRawHtmlAnchors(rawType: "raw" | "html") {
       } else if (rawType === "html" && node.type === "text" && (rawTextTag || anchors.length > 0)) {
         anchorAt.set(node, rawTextTag || anchors.includes(null) ? null : anchors.at(-1)!);
       }
-      // Like the linker, stay out of Markdown link labels: the browser closes raw anchors there.
-      if (rawType === "html" && (node.type === "link" || node.type === "linkReference")) return;
+      // Markdown links render as anchors: they close raw ones, including any opened in their label.
+      // The linker skips their labels.
+      const link =
+        node.type === "link" ||
+        node.type === "linkReference" ||
+        node.type === "footnoteReference" ||
+        node.tagName === "a";
+      if (link && !rawTextTag) closeAttributed();
+      if (link && rawType === "html") return;
       node.children?.forEach(visit);
+      if (link && !rawTextTag) closeAttributed();
     };
 
     visit(tree);
-    const bare = new Set(anchors.filter((anchor) => anchor !== null));
+    for (const anchor of anchors) if (anchor) bare.add(anchor);
     return {
       bare,
       insideAnchor: (node: MarkdownImageHastNode) =>
@@ -192,30 +205,47 @@ function needsHtmlParser(node: MarkdownImageHastNode, scope: HtmlScope): boolean
     ) {
       return true;
     }
-    inner = {
-      anchor: scope.anchor || tagName === "a",
-      paragraph: scope.paragraph || tagName === "p",
-      heading: scope.heading || heading,
-    };
-    const properties = node.properties ?? {};
-    for (const key of Object.keys(properties)) {
-      const value = properties[key];
-      const info = find(html, key);
-      if (
-        value === false ||
-        value === null ||
-        value === undefined ||
-        Number.isNaN(value) ||
-        (!value && info.boolean)
-      ) {
-        delete properties[key];
-      } else if (value === true && !info.boolean && !info.overloadedBoolean) {
-        properties[key] = "";
+    const nextAnchor = scope.anchor || tagName === "a";
+    const nextParagraph = scope.paragraph || tagName === "p";
+    const nextHeading = scope.heading || heading;
+    if (
+      nextAnchor !== scope.anchor ||
+      nextParagraph !== scope.paragraph ||
+      nextHeading !== scope.heading
+    ) {
+      inner = {
+        anchor: nextAnchor,
+        paragraph: nextParagraph,
+        heading: nextHeading,
+      };
+    }
+    const properties = node.properties;
+    if (properties !== undefined) {
+      // `delete` inside `for...in` is far slower in V8 than over a key snapshot.
+      for (const key of Object.keys(properties)) {
+        const value = properties[key];
+        const info = find(html, key);
+        if (
+          value === false ||
+          value === null ||
+          value === undefined ||
+          Number.isNaN(value) ||
+          (!value && info.boolean)
+        ) {
+          delete properties[key];
+        } else if (value === true && !info.boolean && !info.overloadedBoolean) {
+          properties[key] = "";
+        }
       }
     }
-    delete (node as { data?: unknown }).data;
+    if ("data" in node) delete (node as { data?: unknown }).data;
   }
-  return (node.children ?? []).some((child) => needsHtmlParser(child, inner));
+  const children = node.children;
+  if (children === undefined || children.length === 0) return false;
+  for (let i = 0; i < children.length; i += 1) {
+    if (needsHtmlParser(children[i]!, inner)) return true;
+  }
+  return false;
 }
 
 const TOP_SCOPE: HtmlScope = { anchor: false, paragraph: false, heading: false };
@@ -383,7 +413,15 @@ function remarkLinkAbsoluteFilePaths(): Transformer<Root> {
         let offset = 0;
         for (const { index, path } of absoluteFilePathMatches(child.value)) {
           if (index > offset) parts.push({ type: "text", value: child.value.slice(offset, index) });
-          parts.push({ type: "link", url: path, children: [{ type: "text", value: path }] });
+          parts.push({
+            type: "link",
+            url: path,
+            children: [{ type: "text", value: path }],
+            // Chat keeps a prose `C:\x` as text on a host that cannot open drive paths.
+            ...(isWindowsDrivePath(path)
+              ? { data: { hProperties: { dataBareDrivePath: "" } } }
+              : {}),
+          });
           offset = index + path.length;
         }
         if (offset === 0) return [child];
@@ -457,8 +495,7 @@ export function remarkAssistantInsights(this: Processor) {
           node.type === "code" ||
           node.type === "html" ||
           (node.type === "inlineCode" && node.position?.start.line !== node.position?.end.line);
-        if (code || node.type === "list" || node.type === "blockquote")
-          protectedRanges.push({ start, end, code });
+        if (code || node.type === "blockquote") protectedRanges.push({ start, end, code });
       }
       if ("children" in node) node.children.forEach(inspect);
     };
@@ -470,10 +507,12 @@ export function remarkAssistantInsights(this: Processor) {
     let rewritten = 0;
     const lines = source.split(/(?<=\n)|(?<=\r)(?!\n)/u).map((line, index) => {
       const value = line.replace(/[\r\n]+$/u, "");
-      const blocked = protectedRanges.some(
-        (range) =>
-          original >= range.start && original < range.end && (indent === undefined || range.code),
-      );
+      const blocked =
+        value.includes("───") &&
+        protectedRanges.some(
+          (range) =>
+            original >= range.start && original < range.end && (indent === undefined || range.code),
+        );
       const opening =
         indent === undefined && !blocked
           ? /^( {0,3})(`?)★ Insight[ \t]+─{3,}\2[ \t]*$/u.exec(value)
@@ -522,11 +561,14 @@ export function remarkAssistantInsights(this: Processor) {
   };
 }
 
-const imageSourceProcessor = unified()
-  .use(remarkParse)
-  .use(CHAT_MARKDOWN_REMARK_PLUGINS)
-  .use(remarkRehype, { allowDangerousHtml: true })
-  .use(CHAT_MARKDOWN_REHYPE_PLUGINS);
+function createImageSourceProcessor() {
+  return unified()
+    .use(remarkParse)
+    .use(CHAT_MARKDOWN_REMARK_PLUGINS)
+    .use(remarkRehype, { allowDangerousHtml: true })
+    .use(CHAT_MARKDOWN_REHYPE_PLUGINS);
+}
+let imageSourceProcessor: ReturnType<typeof createImageSourceProcessor> | undefined;
 
 interface ImageSourceNode {
   readonly type: string;
@@ -539,6 +581,8 @@ interface ImageSourceNode {
  * Collect the fallback and every theme variant so images are available to all viewers.
  */
 export function chatMarkdownImageSources(markdown: string): Array<string> {
+  // Every image starts as `![` or raw HTML; no plugin in this pipeline synthesizes one.
+  if (!markdown.includes("!") && !markdown.includes("<")) return [];
   const sources: Array<string> = [];
   const visit = (node: ImageSourceNode) => {
     if (node.type === "element" && node.tagName === "img") {
@@ -556,11 +600,15 @@ export function chatMarkdownImageSources(markdown: string): Array<string> {
     }
     node.children?.forEach(visit);
   };
-  visit(imageSourceProcessor.runSync(imageSourceProcessor.parse(markdown)) as ImageSourceNode);
+  const processor = (imageSourceProcessor ??= createImageSourceProcessor());
+  visit(processor.runSync(processor.parse(markdown)) as ImageSourceNode);
   return sources;
 }
 
-const linkDestinationProcessor = unified().use(remarkParse).use(remarkKeepWindowsPaths);
+function createLinkDestinationProcessor() {
+  return unified().use(remarkParse).use(remarkKeepWindowsPaths);
+}
+let linkDestinationProcessor: ReturnType<typeof createLinkDestinationProcessor> | undefined;
 
 // An angle destination cannot hold an unescaped `<` or `>`, or end on a lone backslash.
 const ANGLE_DESTINATION_CONTENT = /^(?:[^\\<>]|\\.)*$/;
@@ -571,7 +619,8 @@ export function decodeMarkdownLinkEscapes(href: string): string {
   if (href.includes("&")) {
     // The extractor drops angle brackets, and only that form keeps an unmatched `)` in the path.
     const destination = ANGLE_DESTINATION_CONTENT.test(href) ? `<${href}>` : href;
-    const paragraph = linkDestinationProcessor.parse(`[](${destination})`).children[0];
+    const processor = (linkDestinationProcessor ??= createLinkDestinationProcessor());
+    const paragraph = processor.parse(`[](${destination})`).children[0];
     const link = paragraph?.type === "paragraph" ? paragraph.children[0] : undefined;
     if (link?.type === "link") return link.url;
   }

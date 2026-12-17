@@ -1,48 +1,84 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import * as NetService from "@t3tools/shared/Net";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
-import { Command } from "effect/cli";
-import { vi } from "vite-plus/test";
+import * as Path from "effect/Path";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { cli } from "../binCli.ts";
+const PROBE_SCRIPT = `
+import * as NodeModule from "node:module";
+import * as NodeUrl from "node:url";
 
-const hooks = vi.hoisted(() => ({
-  importsAttempted: [] as string[],
-  historyImportStarted: Promise.withResolvers<void>(),
-  releaseHistoryImport: Promise.withResolvers<void>(),
-  runClaudeHistoryWorker: vi.fn(async () => {}),
-}));
+const binCliUrl = NodeUrl.pathToFileURL("src/binCli.ts").href;
+const deferred = new Set([
+  NodeUrl.pathToFileURL("src/server.ts").href,
+  NodeUrl.pathToFileURL("src/persistence/DatabaseMaintenance.ts").href,
+  NodeUrl.pathToFileURL("src/orchestration-v2/runtimeLayer.ts").href,
+  NodeUrl.pathToFileURL("src/claudeHistoryWorker.ts").href,
+]);
 
-vi.mock("../server.ts", () => {
-  hooks.importsAttempted.push("server");
-  throw new Error("server import failed");
+let binCliLoaded = false;
+const deferredLoaded = [];
+
+NodeModule.registerHooks({
+  load(url, context, nextLoad) {
+    if (url === binCliUrl) binCliLoaded = true;
+    if (deferred.has(url)) deferredLoaded.push(url);
+    return nextLoad(url, context);
+  },
 });
-vi.mock("../orchestration-v2/runtimeLayer.ts", () => {
-  hooks.importsAttempted.push("runtimeLayer");
-  throw new Error("runtime import failed");
-});
-vi.mock("../claudeHistoryWorker.ts", async () => {
-  hooks.importsAttempted.push("claudeHistoryWorker");
-  hooks.historyImportStarted.resolve();
-  await hooks.releaseHistoryImport.promise;
-  return { runClaudeHistoryWorker: hooks.runClaudeHistoryWorker };
-});
 
-const layerCliRuntime = Layer.mergeAll(NodeServices.layer, NetService.layer);
-const runCli = (args: ReadonlyArray<string>) =>
-  Command.runWith(cli, { version: "0.0.0" })(args).pipe(Effect.provide(layerCliRuntime));
+const [NodeCrypto, NodeServices, NetService, Effect, Layer, FetchHttpClient, { runCliWith }] =
+  await Promise.all([
+    import("@effect/platform-node/NodeCrypto"),
+    import("@effect/platform-node/NodeServices"),
+    import("@t3tools/shared/Net"),
+    import("effect/Effect"),
+    import("effect/Layer"),
+    import("effect/http/FetchHttpClient"),
+    import("./src/binCli.ts"),
+  ]);
 
-it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("CLI deferred imports", (it) => {
-  it.effect("runs commands that do not need them without loading them", () =>
-    Effect.gen(function* () {
-      hooks.importsAttempted.length = 0;
-      for (const args of [["--version"], ["--help"], ["project", "--help"], ["thread", "--help"]]) {
-        yield* runCli(args);
-      }
-      assert.deepEqual(hooks.importsAttempted, []);
-    }),
-  );
-});
+const layer = Layer.mergeAll(
+  NodeServices.layer,
+  NodeCrypto.layer,
+  NetService.layer,
+  FetchHttpClient.layer,
+);
+for (const args of [
+  ["--version"],
+  ["--help"],
+  ["project", "--help"],
+  ["thread", "--help"],
+  ["thread", "start", "--help"],
+]) {
+  await Effect.runPromise(runCliWith(args, { version: "0.0.0" }).pipe(Effect.provide(layer)));
+}
+
+process.stdout.write("\\nRESULT:" + JSON.stringify({ binCliLoaded, deferredLoaded }) + "\\n");
+`;
+
+it.live("CLI deferred imports: runs commands that do not need them without loading them", () =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const execPath = yield* HostProcess.ExecutablePath;
+    const serverDir = path.resolve(import.meta.dirname, "../..");
+
+    const stdout = yield* spawner.string(
+      ChildProcess.make(execPath, ["--input-type=module", "-e", PROBE_SCRIPT], {
+        cwd: serverDir,
+      }),
+    );
+    const resultLine = stdout.split(/\r?\n/).findLast((line) => line.startsWith("RESULT:"));
+    assert.isDefined(resultLine, `Expected probe result in stdout:\n${stdout}`);
+    const result = JSON.parse(resultLine.slice("RESULT:".length)) as {
+      readonly binCliLoaded: boolean;
+      readonly deferredLoaded: ReadonlyArray<string>;
+    };
+
+    assert.isTrue(result.binCliLoaded);
+    assert.deepStrictEqual(result.deferredLoaded, []);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);

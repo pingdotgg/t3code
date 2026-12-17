@@ -43,7 +43,7 @@ describe("resolveCodexFileCitationLink", () => {
       }),
     ).toEqual({
       path: "reports/100% #1? draft.md",
-      href: "./reports/100%25 %231%3F draft.md#L7",
+      href: "reports/100%25 %231%3F draft.md#L7",
       label: "100% #1? draft.md",
       lineRangeStart: 7,
     });
@@ -53,6 +53,7 @@ describe("resolveCodexFileCitationLink", () => {
     "https://example.com/report.pdf",
     "https://example.com/my%20docs/report.pdf?download=1&page=2#summary",
     "C:\\Users\\test\\report.md",
+    "sandbox:C:/Users/test/report.md",
   ])("preserves supported URIs, absolute paths, and Windows drive paths: %s", (path) => {
     expect(resolveCodexFileCitationLink({ path })?.href).toBe(path);
   });

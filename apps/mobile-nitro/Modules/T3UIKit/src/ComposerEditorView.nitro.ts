@@ -27,6 +27,8 @@ export interface ComposerEditorState {
   readonly text: string;
   readonly selectionStart: number;
   readonly selectionEnd: number;
+  /** Identifies the programmatic document that produced this edit. */
+  readonly documentId: number;
 }
 
 /**
@@ -39,6 +41,8 @@ export interface ComposerEditorState {
 export declare class ComposerEditorView extends View {
   public constructor();
   placeholder: string;
+  /** Follows the placeholder, dimmed; the placeholder then wraps to show whole. Empty for none. */
+  placeholderHint: string;
   textColor: string;
   placeholderColor: string;
   fontSize: number;
@@ -61,6 +65,7 @@ export declare class ComposerEditorView extends View {
   textPasteThresholdBytes: number;
   maxInputChars: number;
 
+  readDocument(): ComposerEditorState;
   /** Replaces the draft and its chips, selecting `selectionStart`..`selectionEnd`; reports nothing. */
   setDocument(state: ComposerEditorState, chips: ComposerChip[]): void;
   /** The chips for `text`; ignored once the draft has moved on from it. */
@@ -74,8 +79,10 @@ export declare class ComposerEditorView extends View {
   setOnFocusChange(listener: ((focused: boolean) => void) | undefined): void;
   /** Hardware keyboard submit; `alternate` for the other follow-up mode's shortcut. */
   setOnSubmit(listener: ((alternate: boolean) => void) | undefined): void;
-  /** `file://` URLs of pasted or dropped images, written to a temporary directory. */
-  setOnPasteImages(listener: ((urls: string[]) => void) | undefined): void;
+  /** Temporary image URLs, whether more are loading and whether this batch lost any images. */
+  setOnPasteImages(
+    listener: ((urls: string[], loading: boolean, providerFailed: boolean) => void) | undefined,
+  ): void;
   /** A long paste that was kept out of the draft, with the draft and selection it would replace. */
   setOnPasteText(listener: ((text: string, state: ComposerEditorState) => void) | undefined): void;
   setOnChipPress(
