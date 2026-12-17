@@ -286,26 +286,32 @@ export function resolveInitialMainWindowBounds(
   return DesktopAppSettings.DEFAULT_MAIN_WINDOW_SIZE;
 }
 
-// Biscuit Code's mark: the Ricey Sonder master cut (apps/web/src/components/sonder/sonderMark.logic.ts), one path per shape.
-const SPLASH_MARK_SQUARES = [
-  "M10 10 L25 10 L25 25 L10 25 Z",
-  "M42.5 10 L57.5 10 L57.5 25 L42.5 25 Z",
-  "M75 10 L90 10 L90 25 L75 25 Z",
-  "M10 42.5 L25 42.5 L25 57.5 L10 57.5 Z",
-  "M75 42.5 L90 42.5 L90 57.5 L75 57.5 Z",
-  "M10 75 L25 75 L25 90 L10 90 Z",
-  "M42.5 75 L57.5 75 L57.5 90 L42.5 90 Z",
-  "M75 75 L90 75 L90 90 L75 90 Z",
+// Biscuit Code's mark (assets/prod/logo.svg): the biscuit and the eight docking holes of its >_ prompt.
+const SPLASH_MARK_BISCUIT =
+  "M50 8A9.83 9.83 0 0 1 66.07 11.2A9.83 9.83 0 0 1 79.7 20.3A9.83 9.83 0 0 1 88.8 33.93A9.83 9.83 0 0 1 92 50A9.83 9.83 0 0 1 88.8 66.07A9.83 9.83 0 0 1 79.7 79.7A9.83 9.83 0 0 1 66.07 88.8A9.83 9.83 0 0 1 50 92A9.83 9.83 0 0 1 33.93 88.8A9.83 9.83 0 0 1 20.3 79.7A9.83 9.83 0 0 1 11.2 66.07A9.83 9.83 0 0 1 8 50A9.83 9.83 0 0 1 11.2 33.93A9.83 9.83 0 0 1 20.3 20.3A9.83 9.83 0 0 1 33.93 11.2A9.83 9.83 0 0 1 50 8Z";
+const SPLASH_MARK_HOLES: ReadonlyArray<readonly [number, number]> = [
+  [27, 33],
+  [35, 41],
+  [43, 49],
+  [35, 57],
+  [27, 65],
+  [54, 65],
+  [63, 65],
+  [72, 65],
 ];
-const SPLASH_MARK_DIAMOND = "M50 36.742 L63.258 50 L50 63.258 L36.742 50 Z";
 
-// With migration progress the squares light one by one (current/total scaled to 8); otherwise the whole mark pulses.
+// With migration progress the holes light one by one (current/total scaled to 8) on a dim biscuit;
+// otherwise the whole biscuit pulses with its holes cut out.
 function buildSplashMark(progress: DatabaseMigrationProgress | null): string {
-  const lit = progress ? Math.round((8 * progress.current) / progress.total) : 9;
-  const shapes = [...SPLASH_MARK_SQUARES, SPLASH_MARK_DIAMOND]
-    .map((d, index) => `<path${index < lit ? "" : ' class="off"'} d="${d}"/>`)
-    .join("");
-  return `<svg class="mark${progress ? "" : " pulse"}" viewBox="0 0 100 100" aria-hidden="true">${shapes}</svg>`;
+  const lit = progress ? Math.round((8 * progress.current) / progress.total) : 0;
+  const holes = SPLASH_MARK_HOLES.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="3.8"/>`).join("");
+  const dots = progress
+    ? SPLASH_MARK_HOLES.map(
+        ([x, y], index) =>
+          `<circle${index < lit ? "" : ' class="off"'} cx="${x}" cy="${y}" r="3.8"/>`,
+      ).join("")
+    : "";
+  return `<svg class="mark${progress ? "" : " pulse"}" viewBox="0 0 100 100" aria-hidden="true"><mask id="holes" maskUnits="userSpaceOnUse" x="0" y="0" width="100" height="100"><rect width="100" height="100" fill="#fff"/><g fill="#000">${holes}</g></mask><path${progress ? ' class="off"' : ""} mask="url(#holes)" d="${SPLASH_MARK_BISCUIT}"/>${dots}</svg>`;
 }
 
 function buildConnectingSplashDataUrl(

@@ -475,16 +475,21 @@
         fill: currentColor;
       }
 
-      #boot-shell-logo path {
+      #boot-shell-logo [data-step] {
         opacity: 0.15;
         transition: opacity 200ms ease-out;
       }
 
-      #boot-shell-logo path.lit {
+      #boot-shell-logo [data-step].lit {
         opacity: 1;
       }
 
-      #boot-shell-logo path.waiting {
+      /* Once the biscuit itself lights, the dots step aside and leave its docking holes. */
+      #boot-shell-logo path.lit ~ circle[data-step] {
+        opacity: 0;
+      }
+
+      #boot-shell-logo [data-step].waiting {
         animation: boot-mark-wait 1.6s ease-in-out infinite;
       }
 
@@ -495,11 +500,11 @@
       }
 
       @media (prefers-reduced-motion: reduce) {
-        #boot-shell-logo path {
+        #boot-shell-logo [data-step] {
           transition: none;
         }
 
-        #boot-shell-logo path.waiting {
+        #boot-shell-logo [data-step].waiting {
           animation: none;
         }
       }
@@ -801,15 +806,37 @@
       <div id="boot-shell">
         <div id="boot-shell-card" aria-label="Biscuit Code splash screen">
           <svg id="boot-shell-logo" viewBox="0 0 100 100" role="img" aria-label="Biscuit Code">
-            <path data-step="1" d="M10 10 L25 10 L25 25 L10 25 Z" />
-            <path data-step="2" d="M42.5 10 L57.5 10 L57.5 25 L42.5 25 Z" />
-            <path data-step="3" d="M75 10 L90 10 L90 25 L75 25 Z" />
-            <path data-step="4" d="M10 42.5 L25 42.5 L25 57.5 L10 57.5 Z" />
-            <path data-step="5" d="M75 42.5 L90 42.5 L90 57.5 L75 57.5 Z" />
-            <path data-step="6" d="M10 75 L25 75 L25 90 L10 90 Z" />
-            <path data-step="7" d="M42.5 75 L57.5 75 L57.5 90 L42.5 90 Z" />
-            <path data-step="8" d="M75 75 L90 75 L90 90 L75 90 Z" />
-            <path data-step="9" d="M50 36.742 L63.258 50 L50 63.258 L36.742 50 Z" />
+            <mask
+              id="boot-shell-holes"
+              maskUnits="userSpaceOnUse"
+              x="0"
+              y="0"
+              width="100"
+              height="100"
+            >
+              <rect width="100" height="100" fill="#fff" />
+              <circle cx="27" cy="33" r="3.8" fill="#000" />
+              <circle cx="35" cy="41" r="3.8" fill="#000" />
+              <circle cx="43" cy="49" r="3.8" fill="#000" />
+              <circle cx="35" cy="57" r="3.8" fill="#000" />
+              <circle cx="27" cy="65" r="3.8" fill="#000" />
+              <circle cx="54" cy="65" r="3.8" fill="#000" />
+              <circle cx="63" cy="65" r="3.8" fill="#000" />
+              <circle cx="72" cy="65" r="3.8" fill="#000" />
+            </mask>
+            <path
+              data-step="9"
+              mask="url(#boot-shell-holes)"
+              d="M50 8A9.83 9.83 0 0 1 66.07 11.2A9.83 9.83 0 0 1 79.7 20.3A9.83 9.83 0 0 1 88.8 33.93A9.83 9.83 0 0 1 92 50A9.83 9.83 0 0 1 88.8 66.07A9.83 9.83 0 0 1 79.7 79.7A9.83 9.83 0 0 1 66.07 88.8A9.83 9.83 0 0 1 50 92A9.83 9.83 0 0 1 33.93 88.8A9.83 9.83 0 0 1 20.3 79.7A9.83 9.83 0 0 1 11.2 66.07A9.83 9.83 0 0 1 8 50A9.83 9.83 0 0 1 11.2 33.93A9.83 9.83 0 0 1 20.3 20.3A9.83 9.83 0 0 1 33.93 11.2A9.83 9.83 0 0 1 50 8Z"
+            />
+            <circle data-step="1" cx="27" cy="33" r="3.8" />
+            <circle data-step="2" cx="35" cy="41" r="3.8" />
+            <circle data-step="3" cx="43" cy="49" r="3.8" />
+            <circle data-step="4" cx="35" cy="57" r="3.8" />
+            <circle data-step="5" cx="27" cy="65" r="3.8" />
+            <circle data-step="6" cx="54" cy="65" r="3.8" />
+            <circle data-step="7" cx="63" cy="65" r="3.8" />
+            <circle data-step="8" cx="72" cy="65" r="3.8" />
           </svg>
           <div id="boot-shell-progress" hidden>
             <p id="boot-shell-progress-title">Finishing update</p>
@@ -830,8 +857,8 @@
       </div>
     </div>
     <script>
-      // Each startup step lights one square of the mark; steps 1-5 here and in main.tsx, 6-8 from
-      // migration progress, the diamond when React mounts. Mirrors bootStepToLit in src/lib/bootSteps.ts.
+      // Each startup step lights one docking hole of the >_ prompt; steps 1-5 here and in main.tsx,
+      // 6-8 from migration progress, the whole biscuit when React mounts. Mirrors bootStepToLit in src/lib/bootSteps.ts.
       {
         const marks = [...document.querySelectorAll("#boot-shell-logo [data-step]")];
         let step = 0;
