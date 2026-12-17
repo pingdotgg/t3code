@@ -451,4 +451,45 @@ describe("thread outbox recovery rollback", () => {
       expect(appAtomRegistry.get(threadComposerErrorsAtom)[draftKey]?.message).toBe("too large");
     }),
   );
+
+  it.effect("keeps text typed during recovery when the upload persists a new revision", () =>
+    Effect.gen(function* () {
+      const message = queuedMessage({
+        messageId: "message-upload-revision",
+        text: "queued prompt",
+        fileUri: "file:///documents/t3-composer-attachments/report.pdf",
+      });
+      const draftKey = scopedThreadKey(message.environmentId, message.threadId);
+      yield* Effect.promise(() => composerDrafts.waitForComposerDraftsLoaded());
+      yield* Effect.promise(() => harness.manager.enqueue(message));
+      composerDrafts.setComposerDraftText(draftKey, "existing note");
+      yield* Effect.promise(() => composerDrafts.flushComposerDrafts());
+      const uploaded: QueuedThreadMessage = {
+        ...message,
+        attachments: message.attachments.map((attachment) => ({
+          ...attachment,
+          uploadedAttachmentId: "remote-1",
+          uploadEnvironmentId: message.environmentId,
+        })),
+      };
+      const file = harness.draftFile.File.prototype;
+      const write = file.write;
+      // The first draft write lets the user type and the upload persist before it lands.
+      const writeSpy = vi.spyOn(file, "write").mockImplementationOnce(async (body) => {
+        const text = composerDrafts.getComposerDraftSnapshot(draftKey).text;
+        composerDrafts.setComposerDraftText(draftKey, `${text} EXTRA INPUT`);
+        await harness.manager.update(uploaded);
+        write.call(file, body);
+      });
+      yield* Effect.addFinalizer(() => Effect.sync(() => writeSpy.mockRestore()));
+
+      expect(yield* restoreRejectedQueuedMessage(message, "Model turned off")).toBe("deferred");
+      expect(yield* restoreRejectedQueuedMessage(uploaded, "Model turned off")).toBe("restored");
+      yield* Effect.promise(() => composerDrafts.flushComposerDrafts());
+
+      expect(composerDrafts.getComposerDraftSnapshot(draftKey).text).toBe(
+        "existing note\n\nqueued prompt EXTRA INPUT",
+      );
+    }).pipe(Effect.scoped),
+  );
 });
