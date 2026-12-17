@@ -384,7 +384,22 @@ function syncDesktopTheme({
   );
 }
 
+const SONDER_DEFAULT_STORAGE_KEY = "biscuit:sonder-default:v1";
+
+/** Biscuit 1.5 makes Sonder the default once; setTheme keeps the saved appearance mode. */
+export function applySonderDefaultOnce(): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (window.localStorage.getItem(SONDER_DEFAULT_STORAGE_KEY) !== null) return;
+    if (!setTheme("sonder")) return;
+    window.localStorage.setItem(SONDER_DEFAULT_STORAGE_KEY, "1");
+  } catch {
+    // Retried on the next launch; an unreadable store holds no preference to protect.
+  }
+}
+
 if (typeof document !== "undefined" && typeof window !== "undefined") {
+  applySonderDefaultOnce();
   let failed = false;
   const initial = readSnapshot({
     onReadFailure: () => {
