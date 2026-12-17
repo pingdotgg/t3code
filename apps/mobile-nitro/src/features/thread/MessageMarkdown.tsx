@@ -107,6 +107,9 @@ type Navigation = StackNavigationProp<DetailRoutes>;
 
 const WEB_URL = /^(?:https?:)?\/\//i;
 const HOME_PATH = /^~[\\/]/;
+const PARENT_SEGMENT = /(?:^|[\\/])\.\.(?:[\\/]|$)/;
+// On POSIX `\` is a file name character, so only `/` separates segments there.
+const POSIX_PARENT_SEGMENT = /(?:^|\/)\.\.(?:\/|$)/;
 const IMAGE_BLOCK_LAYOUT = { gap: 6, alignItems: "flex-start" } as const;
 const CAPTION_LAYOUT = { flexShrink: 1 } as const;
 
@@ -119,11 +122,19 @@ function threadFilePaths(
   workspaceRoot: string | null,
   homeDirectory: string | undefined,
 ) {
+  const home = HOME_PATH.test(path);
+  const parent = workspaceRoot?.startsWith("/") ? POSIX_PARENT_SEGMENT : PARENT_SEGMENT;
   const resolved =
-    HOME_PATH.test(path) && workspaceRoot !== null
-      ? resolvePathLinkTarget(path, workspaceRoot, homeDirectory)
-      : path;
+    workspaceRoot === null
+      ? path
+      : home
+        ? resolvePathLinkTarget(path, workspaceRoot, homeDirectory)
+        : parent.test(path) && !isAbsolutePath(path)
+          ? resolveMarkdownLinkPath(path, workspaceRoot)
+          : path;
   if (HOME_PATH.test(resolved)) return null;
+  // Above `/` there is nothing to collapse, so the result keeps its `..`.
+  if (!home && resolved !== path && parent.test(resolved)) return null;
   const inside = workspaceRelativeFilePath(resolved, workspaceRoot);
   const absolute = isAbsolutePath(resolved);
   const relativePath = inside !== null && inside !== "." ? inside : absolute ? null : resolved;
@@ -433,9 +444,13 @@ function openMessageLink(
         open(paths.open);
         return;
       }
+      // The lookup asks the server, and the thread can be left before it answers.
+      const openIfFocused = (filePath: string) => {
+        if (navigation.isFocused()) open(filePath);
+      };
       void findReplyFile(threadRef, reply, path, workspaceRoot).then(
-        (found) => open(found ?? paths.open),
-        () => open(paths.open),
+        (found) => openIfFocused(found ?? paths.open),
+        () => openIfFocused(paths.open),
       );
       return;
     }

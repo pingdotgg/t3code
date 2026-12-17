@@ -132,6 +132,7 @@ describe("V2 preview upgrade", () => {
         [151, "WebhookTaskDueIndex"],
         [152, "GuestShareLookupIndex"],
         [153, "RunUpdatedEventIndex"],
+        [154, "WorkflowRunsByWorkflowIndex"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
