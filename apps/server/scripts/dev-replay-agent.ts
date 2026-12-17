@@ -110,7 +110,8 @@ const REPLAYED_REQUESTS = new Set(["session/request_permission", "elicitation/cr
 const CHUNK_DELAY_MS = 30;
 const FRAME_DELAY_MS = 250;
 // Tests shorten every wait with T3_DEV_REPLAY_MAX_DELAY_MS.
-const DELAY_CAP_MS = Number(process.env.T3_DEV_REPLAY_MAX_DELAY_MS ?? Infinity);
+const delayCapSetting = Number(process.env.T3_DEV_REPLAY_MAX_DELAY_MS);
+const DELAY_CAP_MS = delayCapSetting >= 0 ? delayCapSetting : Infinity;
 const MAX_RECORDED_DELAY_MS = Math.min(2_000, DELAY_CAP_MS);
 const MAX_BACKGROUND_DELAY_MS = Math.min(60_000, DELAY_CAP_MS);
 const WORDS_PER_CHUNK = 3;
