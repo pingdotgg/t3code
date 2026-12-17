@@ -237,7 +237,7 @@ function conflictsWithWhen(leftWhen: string, rightWhen: string): boolean {
 }
 
 export function keybindingConflictLabels(
-  rows: ReadonlyArray<KeybindingRow>,
+  rows: ReadonlyArray<KeybindingRow> | Map<string, KeybindingRow[]>,
   input: { readonly rowId: string; readonly key: string; readonly when: string },
   platform = navigator.platform,
   resolve: MessageResolver = mSource,
@@ -248,7 +248,8 @@ export function keybindingConflictLabels(
   // Compare resolved chords so mod+k and ctrl+k collide where mod is Ctrl.
   const conflictKey = shortcutConflictKey(shortcut, platform);
   const conflicts: Array<string> = [];
-  for (const candidate of rows) {
+  const candidates = rows instanceof Map ? (rows.get(conflictKey) ?? []) : rows;
+  for (const candidate of candidates) {
     if (
       candidate.id !== input.rowId &&
       candidate.binding &&
@@ -391,9 +392,18 @@ export function buildKeybindingRows(
   }
   const rows = [...rowsById.values()];
 
+  // Compare only rows sharing the same platform-resolved chord.
+  const byShortcut = new Map<string, KeybindingRow[]>();
+  for (const row of rows) {
+    if (!row.binding) continue;
+    const key = shortcutConflictKey(row.binding.shortcut, platform);
+    const bucket = byShortcut.get(key);
+    if (bucket) bucket.push(row);
+    else byShortcut.set(key, [row]);
+  }
   const rowsWithConflicts = rows.map((row) => {
     const conflicts = keybindingConflictLabels(
-      rows,
+      byShortcut,
       {
         rowId: row.id,
         key: row.key,

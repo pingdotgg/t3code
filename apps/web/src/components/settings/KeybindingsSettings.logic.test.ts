@@ -327,3 +327,22 @@ describe("KeybindingsSettings.logic", () => {
     ).toEqual(["Chat: New Local"]);
   });
 });
+
+it("keeps platform aliases, disabled rows and distinct focus conditions in sync with the editor", () => {
+  const bindings = compileResolvedKeybindingsConfig([
+    { command: "chat.new", key: "mod+k", when: "terminalFocus" },
+    { command: "commandPalette.toggle", key: "ctrl+k" },
+    { command: "terminal.toggle", key: "ctrl+k", when: "!terminalFocus" },
+    { command: "terminal.new", key: "mod+k", when: "false" },
+  ]);
+  for (const platform of ["Linux", "MacIntel"]) {
+    const rows = buildKeybindingRows(bindings, platform);
+    for (const row of rows.filter((entry) => entry.binding)) {
+      expect(row.conflicts).toEqual(
+        keybindingConflictLabels(rows, { rowId: row.id, key: row.key, when: row.when }, platform),
+      );
+    }
+    const chat = rows.find((row) => row.command === "chat.new");
+    expect(chat?.conflicts).toHaveLength(platform === "Linux" ? 1 : 0);
+  }
+});
