@@ -3713,31 +3713,40 @@ export const layerWithOptions = (
                 });
                 existing = (yield* Ref.get(sessions)).get(key);
               }
-              if (
+              while (
                 existing?.requestIdleRelease !== undefined &&
                 (yield* Deferred.isDone(existing.requestIdleRelease))
               ) {
-                if (existing.busyTurns.size === 0) {
-                  // An idle session the update waits for closes now, unless pending work still pins
-                  // it: that work may only end through a turn, so the turn reuses the session.
-                  if (existing.idleFiber !== null) {
-                    yield* releaseIfStillIdle({
-                      providerSessionId: input.providerSessionId,
-                      idleFiber: existing.idleFiber,
-                    });
-                    existing = (yield* Ref.get(sessions)).get(key);
+                if (existing.busyTurns.size > 0) {
+                  // New turns reusing a busy session would keep the drain from ending. A subagent's
+                  // turn may be what its busy parent waits for, so it never waits.
+                  if (
+                    !(yield* Deferred.isDone(existing.drainStalled)) &&
+                    (yield* projectionStore.getThreadRecords(input.threadId, []).pipe(
+                      Effect.map(
+                        ({ thread }) => thread.lineage.relationshipToParent !== "subagent",
+                      ),
+                      Effect.orElseSucceed(() => false),
+                    ))
+                  ) {
+                    return { draining: existing };
                   }
-                } else if (
-                  !(yield* Deferred.isDone(existing.drainStalled)) &&
-                  (yield* projectionStore.getThreadRecords(input.threadId, []).pipe(
-                    Effect.map(({ thread }) => thread.lineage.parentThreadId === null),
-                    Effect.orElseSucceed(() => false),
-                  ))
-                ) {
-                  // New turns reusing a busy session would keep the drain from ending. A delegated
-                  // child's turn may be what a busy parent waits for, so it never waits.
-                  return { draining: existing };
+                  break;
                 }
+                if (existing.idleFiber === null) break;
+                // An idle session closes now unless pending work still pins it: that work may only
+                // end through a turn, so the turn reuses it. A check that raced a change runs again.
+                const pinned =
+                  (yield* releaseIfStillIdle({
+                    providerSessionId: input.providerSessionId,
+                    idleFiber: existing.idleFiber,
+                  })) === "retry";
+                const latest = (yield* Ref.get(sessions)).get(key);
+                if (pinned && latest?.runtime === existing.runtime) {
+                  existing = latest;
+                  break;
+                }
+                existing = latest;
               }
               const target = {
                 providerSessionId: input.providerSessionId,
