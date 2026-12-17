@@ -1317,7 +1317,14 @@ export const make = Effect.gen(function* () {
       // Nothing is left to retry, so later failed checks and relaunches must not bring the failed
       // install back.
       yield* Ref.set(notAppliedVersionRef, Option.none());
-      yield* removeInstallRecord;
+      // If the record stays, the next launch flags it again until another check retires it.
+      yield* fileSystem.remove(installRecordPath, { force: true }).pipe(
+        Effect.catch((error) =>
+          logUpdaterWarning("Could not remove the update install record.", {
+            errorTag: error._tag,
+          }),
+        ),
+      );
       const { notAppliedVersion: _retired, ...upToDate } = next;
       yield* setState(upToDate);
     } else {
