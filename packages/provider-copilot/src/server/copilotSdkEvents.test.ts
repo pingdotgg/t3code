@@ -297,6 +297,7 @@ it("fails the main agent's running tools on abort and leaves agent tools alone",
   );
 
   assert.deepEqual(translate(event("assistant.idle")), []);
+  assert.deepEqual(translate(event("abort", { reason: "user_initiated" }, "agent-a")), []);
   // Copilot can go idle first, and the turn ends there.
   assert.deepEqual(translate(event("assistant.idle", { aborted: true })), [
     { sessionUpdate: "tool_call_update", toolCallId: "main", status: "failed" },
