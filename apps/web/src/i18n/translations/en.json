@@ -23389,5 +23389,9 @@
   ],
   "1d39176684bf17b3": "Couldn't insert skill instructions. Choose a complete, readable local skill file.",
   "215ec8bfe5df602c": "Still inserting skill instructions into this message.",
-  "3f03e263cdc77407": "Send again once they appear in the draft."
+  "3f03e263cdc77407": "Send again once they appear in the draft.",
+  "95f3a7ad59db26a2": [["title"], ", position ", ["position"], " of ", ["count"], "."],
+  "c501b5e4aff07468": "Reorder canceled.",
+  "1dc2272a6a012cfd": "Use the Up and Down arrow keys to move this task.",
+  "640ef61ba6165793": ["Reorder ", ["item"]]
 }

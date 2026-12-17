@@ -23702,5 +23702,9 @@
   ],
   "1d39176684bf17b3": "Não foi possível inserir as instruções da habilidade. Escolha um arquivo de habilidade local completo e legível.",
   "215ec8bfe5df602c": "Ainda inserindo as instruções da habilidade nesta mensagem.",
-  "3f03e263cdc77407": "Envie novamente quando elas aparecerem no rascunho."
+  "3f03e263cdc77407": "Envie novamente quando elas aparecerem no rascunho.",
+  "95f3a7ad59db26a2": [["title"], ", posição ", ["position"], " de ", ["count"], "."],
+  "c501b5e4aff07468": "Reordenação cancelada.",
+  "1dc2272a6a012cfd": "Use as setas para cima e para baixo para mover esta tarefa.",
+  "640ef61ba6165793": ["Reordenar ", ["item"]]
 }

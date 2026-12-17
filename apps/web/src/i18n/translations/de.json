@@ -23764,5 +23764,9 @@
   ],
   "1d39176684bf17b3": "Die Skill-Anweisungen konnten nicht eingefügt werden. Wähle eine vollständige, lesbare lokale Skill-Datei.",
   "215ec8bfe5df602c": "Die Skill-Anweisungen werden noch in diese Nachricht eingefügt.",
-  "3f03e263cdc77407": "Sende erneut, sobald sie im Entwurf erscheinen."
+  "3f03e263cdc77407": "Sende erneut, sobald sie im Entwurf erscheinen.",
+  "95f3a7ad59db26a2": [["title"], ", Position ", ["position"], " von ", ["count"], "."],
+  "c501b5e4aff07468": "Neuordnung abgebrochen.",
+  "1dc2272a6a012cfd": "Verwende die Pfeiltasten nach oben und unten, um diese Aufgabe zu verschieben.",
+  "640ef61ba6165793": [["item"], " neu anordnen"]
 }

@@ -25396,5 +25396,9 @@
   ],
   "1d39176684bf17b3": "Nie udało się wstawić instrukcji umiejętności. Wybierz kompletny, czytelny lokalny plik umiejętności.",
   "215ec8bfe5df602c": "Nadal trwa wstawianie instrukcji umiejętności do tej wiadomości.",
-  "3f03e263cdc77407": "Wyślij ponownie, gdy pojawią się w wersji roboczej."
+  "3f03e263cdc77407": "Wyślij ponownie, gdy pojawią się w wersji roboczej.",
+  "95f3a7ad59db26a2": [["title"], ", pozycja ", ["position"], " z ", ["count"], "."],
+  "c501b5e4aff07468": "Anulowano zmianę kolejności.",
+  "1dc2272a6a012cfd": "Użyj strzałek w górę i w dół, aby przenieść to zadanie.",
+  "640ef61ba6165793": ["Zmień pozycję: ", ["item"]]
 }
