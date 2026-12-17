@@ -168,6 +168,78 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
   );
 
   it.effect(
+    "binds removal and automatic refresh to the link the client saw, and a retry only finishes teardown",
+    () => {
+      const owner = Story.User.ref("user_guarded");
+      const box = Story.Host.ref("env-guarded");
+      let seen = "";
+      const rememberLink = [
+        Story.User.listEnvironments(owner),
+        Story.response("client sees the link", (res) => {
+          seen = (
+            res.body as { readonly environments: ReadonlyArray<{ readonly linkedAt: string }> }
+          ).environments[0]!.linkedAt;
+        }),
+      ];
+      const linkRow = (state: Parameters<Parameters<typeof Story.expect>[1]>[0]) =>
+        Effect.promise(() =>
+          state.ctx.db
+            .select()
+            .from(RelaySchema.relayEnvironmentLinks)
+            .where(eq(RelaySchema.relayEnvironmentLinks.environmentId, box.id)),
+        ).pipe(Effect.map((rows) => rows[0]!));
+
+      return story(
+        Story.User.link(owner, box),
+        ...rememberLink,
+
+        // The removal revokes the link, but its tunnel teardown fails.
+        Story.Cloudflare.failTunnelOp("tunnel.delete"),
+        Story.User.unlink(owner, box, { linkedAt: () => seen }),
+        Story.status(500),
+
+        // An automatic host refresh of the removed link does not restore it.
+        Story.Cloudflare.clearFailures(),
+        Story.User.startLink(owner),
+        Story.ok(),
+        Story.User.completeLink(owner, box, { expectedLinkedAt: () => seen }),
+        Story.expect("refresh refused, link still revoked", (state) =>
+          linkRow(state).pipe(
+            Effect.map((row) => {
+              expect(state.lastResponse?.status).not.toBe(200);
+              expect(row.revokedAt).not.toBeNull();
+            }),
+          ),
+        ),
+
+        // A retry for the same link only finishes the teardown.
+        Story.User.unlink(owner, box, { linkedAt: () => seen }),
+        Story.ok({ ok: true }),
+        Story.expect("tunnel deleted, inbox cleared once", (state) => {
+          expect(state.ctx.hookInbox.clearedEndpoints).toHaveLength(1);
+          const tunnelId = state.getLinkedHost(box).tunnelId!;
+          expect(state.ctx.cloudflare.tunnels.get(tunnelId)?.deletedAt).not.toBeNull();
+        }),
+
+        // Linking again makes a new link, which a removal of the old one leaves alone.
+        Story.advance("1 minute"),
+        Story.User.link(owner, box),
+        Story.User.unlink(owner, box, { linkedAt: () => seen }),
+        Story.ok({ ok: false }),
+        Story.expect("new link and its tunnel stay", (state) =>
+          linkRow(state).pipe(
+            Effect.map((row) => {
+              expect(row.revokedAt).toBeNull();
+              const tunnelId = state.getLinkedHost(box).tunnelId!;
+              expect(state.ctx.cloudflare.tunnels.get(tunnelId)?.deletedAt).toBeNull();
+            }),
+          ),
+        ),
+      );
+    },
+  );
+
+  it.effect(
     "enforces DPoP token exchange, access-token hash binding, clock windows, and replay protection",
     () => {
       const alice = Story.User.ref("user_dpop");

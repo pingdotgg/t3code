@@ -99,8 +99,12 @@ import {
   resolveServerSelfUpdateCapability,
   supportsDesktopAppUpdate,
 } from "~/versionSkew";
-import { hasCloudPublicConfig } from "~/cloud/publicConfig";
-import { RemoveT3ConnectEnvironmentDialog } from "../clerk/RemoveT3ConnectEnvironmentDialog";
+import {
+  deregisterManagedRelayEnvironmentCommand,
+  refreshManagedTunnelUsage,
+} from "~/cloud/managedRelayState";
+import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
+import { relayEnvironmentDiscovery } from "~/state/relay";
 import { authEnvironment } from "~/state/auth";
 import { environmentCatalog } from "~/connection/catalog";
 import {
@@ -120,6 +124,7 @@ import {
   useEnvironment,
   useEnvironments,
   usePrimaryEnvironment,
+  useRelayEnvironmentDiscovery,
 } from "~/state/environments";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { useSetEnvironmentPinned } from "~/hooks/useEnvironmentPin";
@@ -789,15 +794,66 @@ function ConnectionsSettingsContent({
     }
   };
 
-  // Removing a T3 Connect route preserves account registration; use a separate dialog pointing to
-  // deregistration.
-  const [pendingT3ConnectRemoval, setPendingT3ConnectRemoval] =
-    useState<EnvironmentPresentation | null>(null);
-  const handleRemoveSavedBackend = async (environment: EnvironmentPresentation) => {
-    if (environment.relayManaged && hasCloudPublicConfig()) {
-      setPendingT3ConnectRemoval(environment);
+  const relayDiscovery = useRelayEnvironmentDiscovery();
+  const relayAccountId = useAtomValue(managedRelaySessionAtom)?.accountId;
+  const deregisterEnvironment = useAtomCommand(deregisterManagedRelayEnvironmentCommand, {
+    reportFailure: false,
+  });
+  const refreshRelayEnvironments = useAtomCommand(relayEnvironmentDiscovery.refreshAfterMutation, {
+    reportFailure: false,
+  });
+  const removeFromT3Connect = async (environment: EnvironmentPresentation) => {
+    // Bound to what the user saw, so a refresh while the dialog is open cannot retarget it.
+    const accountId = relayAccountId;
+    const linkedAt = relayDiscovery.environments.get(environment.environmentId)?.environment
+      .linkedAt;
+    if (accountId === undefined || linkedAt === undefined) return;
+    const label = environment.label;
+    const confirmed = await requestConfirmDialog(
+      gt`Remove ${{ environment: label }} from T3 Connect?
+This removes it from every device on your T3 Connect account. Routes found or paired through T3 Connect go with it. Other routes on this device stay.`,
+      { variant: "destructive" },
+    );
+    if (confirmed !== true) return;
+    const result = await deregisterEnvironment({
+      accountId,
+      environmentId: environment.environmentId,
+      linkedAt,
+    });
+    if (isAtomCommandInterrupted(result)) return;
+    // A failed request may still have removed it, so both lists reload either way.
+    void refreshRelayEnvironments();
+    refreshManagedTunnelUsage();
+    if (result._tag === "Success") {
+      toastManager.add(
+        result.value
+          ? { type: "success", title: gt`Removed ${{ label }} from T3 Connect` }
+          : {
+              type: "warning",
+              title: gt`This list was out of date`,
+              description: gt`${{ label }} was already removed or linked again.`,
+            },
+      );
       return;
     }
+    const error = squashAtomCommandFailure(result);
+    toastManager.add(
+      stackedThreadToast({
+        type: "error",
+        title: gt`Could not remove ${{ label }} from T3 Connect`,
+        description:
+          error instanceof Error
+            ? (thrownErrorMessage(error, m) ?? error.message)
+            : gt`Check the list and try again if it is still there.`,
+      }),
+    );
+  };
+
+  const handleRemoveSavedBackend = async (
+    environment: EnvironmentPresentation,
+    from: "account" | "device",
+  ) => {
+    if (from === "account") return removeFromT3Connect(environment);
     const confirmed = await requestConfirmDialog(
       gt`Remove ${{ environment: environment.label }} from this device?
 This forgets its pairing, credentials, and cached threads here. Switch it off instead to keep it saved.`,
@@ -1963,18 +2019,6 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
           </>
         )}
       </SettingsSection>
-      {hasCloudPublicConfig() ? (
-        <RemoveT3ConnectEnvironmentDialog
-          environmentLabel={pendingT3ConnectRemoval?.label ?? null}
-          environmentId={pendingT3ConnectRemoval?.environmentId ?? null}
-          onCancel={() => setPendingT3ConnectRemoval(null)}
-          onConfirm={() => {
-            if (!pendingT3ConnectRemoval) return;
-            setPendingT3ConnectRemoval(null);
-            void removeSavedBackend(pendingT3ConnectRemoval);
-          }}
-        />
-      ) : null}
       {environmentsView === "list"
         ? peerLinkHosts.map((environment, index) => (
             <LinkedEnvironmentsSettings

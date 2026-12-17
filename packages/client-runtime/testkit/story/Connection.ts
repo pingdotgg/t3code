@@ -720,7 +720,10 @@ export const Connection = {
     );
   },
 
-  expectRemoveRejected(box: HostRef, expectedTag: "PlatformEnvironmentRemovalError"): StoryStep {
+  expectRemoveRejected(
+    box: HostRef,
+    expectedTag: "PlatformEnvironmentRemovalError" | "ConnectionBlockedError",
+  ): StoryStep {
     return expectStep(`removing ${box.environmentId} fails with ${expectedTag}`, (state) =>
       Effect.gen(function* () {
         const exit = yield* Effect.exit(state.registry().remove(box.environmentId));

@@ -2354,28 +2354,26 @@
   "a7ddc2e3231f2462": "Actualiser les environnements",
   "b7a9f45c51f95881": ["Connectez-vous à votre compte T3 pour configurer ", ["product"], "."],
   "ec88a8212d95fe67": "Ne plus afficher",
-  "f340e3b7ed882d90": [
-    "Il reste sur votre compte ",
+  "9c8c6811368395d5": ["Retirer ", ["name"], " de ", ["connect"], " ?"],
+  "86f0b1e63c274dbe": [
+    "Cela le retire de tous les appareils de votre compte ",
     ["connect"],
-    " et conserve son emplacement d’hôte. Désinscrivez-le dans ",
-    ["account"],
-    " → ",
+    ". Les routes trouvées ou appairées via ",
     ["connect"],
-    " pour le libérer."
+    " partent avec lui. Les autres routes de cet appareil sont conservées."
   ],
-  "69d9229628160937": ["Il n’est plus sur votre compte ", ["connect"], "."],
-  "bc2ca92986f086c5": [
-    "Cela ne modifie pas votre compte ",
+  "c58aa238eb28e2e4": "Retirer de cet appareil",
+  "8fc22e8afc5e7338": ["Retirer de ", ["connect"]],
+  "08188a216e5794db": ["Impossible de retirer ", ["name"], " de ", ["connect"]],
+  "2b6d1073befa289f": "Cette liste n’était plus à jour",
+  "3b03142d5804217a": [["name"], " a déjà été retiré ou lié à nouveau."],
+  "e7eff32c7dfaf382": ["Impossible de retirer ", ["name"], " pour le moment"],
+  "fa871e428c2924c1": [
+    "Le retrait nécessite votre compte ",
     ["connect"],
-    ". Pour l’y désinscrire, utilisez ",
-    ["account"],
-    " → ",
-    ["connect"],
-    "."
+    ". Connectez-vous ou reconnectez-vous, puis réessayez. Désactivez-le pour ne plus l’utiliser ici."
   ],
   "819a868b666b7c22": "Retirer de cet appareil ?",
-  "76f6f402837b10f8": ["Oublier ", ["name"], " et ses fils en cache sur cet appareil."],
-  "c90db88f9421b5ae": ["Ouvrir ", ["account"]],
   "27e712cc626ee211": [
     "Oublier ",
     ["name"],
@@ -3133,14 +3131,6 @@
   "c99e8d1021a90ea8": "Impossible de désinscrire le serveur",
   "6f56ff5d7cff7b06": [["message"], "\n\nID de trace : ", ["traceId"]],
   "69ab232e17f6e4b2": "Désinscrire",
-  "9c8411f7f834de25": "Désinscrire le serveur ?",
-  "b6156f7ff674672f": [
-    "« ",
-    ["environment"],
-    " » sera retiré de ce compte. L’accès ",
-    ["product"],
-    " sera révoqué, tout tunnel géré sera supprimé et un emplacement d’hôte sera libéré. Les connexions locales sur vos appareils ne sont pas modifiées."
-  ],
   "5bd53cc3c8ecec50": "Chargement des environnements",
   "4c233923f48b1abf": "Aucun serveur inscrit",
   "a82f6e5f21e1a8d8": [
@@ -7522,6 +7512,7 @@
   "ced6b5dc74e91b82": "Le relais a renvoyé le statut d’un autre environnement.",
   "283d4534fc9560c4": "Le relais a renvoyé le statut d’un autre point de terminaison d’environnement.",
   "5363258747067212": "Le relais a renvoyé un descripteur pour un autre environnement.",
+  "1ffd2114f5398807": "La session T3 Connect est indisponible.",
   "324e032b346e5dd0": "L’URL DPoP n’est pas valide.",
   "bebb7714dd6b1312": "Astuce : vérifiez que la date et l’heure automatiques sont activées sur les deux appareils, puis réessayez.",
   "a0d101eb315155fe": "Astuce : réessayez. Si l’échec persiste, un décalage d’horloge peut en être la cause ; vérifiez que la date et l’heure automatiques sont activées sur les deux appareils.",
@@ -14230,6 +14221,7 @@
   "5a6ecd53c23f1ef1": [["address"], " · associé directement"],
   "d26940b4c84bc412": "Impossible d’associer directement",
   "cf60d69dc03bf548": "Cette route a été modifiée ou supprimée pendant l’association.",
+  "60da0df24ed5ec8e": "Cet environnement est sur votre compte T3 Connect. Retirez-le de T3 Connect.",
   "20102b1884591f73": "Pas encore d’agent",
   "c3a48b9bbe9004ae": "Afficher la consommation",
   "9fb5b0ab2b41bf4d": "Remplir les barres de limites de 0 % à 100 % utilisés au lieu de vider le quota restant.",
