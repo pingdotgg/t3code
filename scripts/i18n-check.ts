@@ -33,7 +33,7 @@ for (const app of APPS) {
       continue;
     }
     drifted = true;
-    console.error(`${app}: catalog check failed\n${gt.stdout ?? ""}${gt.stderr ?? ""}`);
+    console.error(`${app}: catalog check failed\n${gt.stdout}${gt.stderr}`);
   }
 }
 
