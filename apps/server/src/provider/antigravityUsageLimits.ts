@@ -276,7 +276,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     }
     if (Number(exitCode) === 0) {
       const limits = antigravityUsageOutputToLimits(stdout.text, checkedAt);
-      if (!limits.windows.length) return limits;
+      if (limits.unavailable?.reason === "probeFailed") return limits;
 
       // The JSON omits identity. Only trust the auth record from this invocation, since
       // a shared Keychain login can change between separate CLI commands.
