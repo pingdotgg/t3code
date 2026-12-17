@@ -1011,6 +1011,27 @@ it.live.each(["repository", "uppercase", "bare"] as const)(
     ),
 );
 
+it.live("removes a worktree whose t3-create lock outlived the creation that took it", () =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      const { service, fs, repo, worktree, command } = yield* cleanupFixture();
+      // A server stopped mid-create leaves this lock behind with no creation in flight.
+      yield* command(repo, [
+        "worktree",
+        "lock",
+        "--reason",
+        "t3-create-4598e130-3022-4e68-a0f7-2ac06f873e13",
+        worktree,
+      ]);
+      const report = yield* service.runNow;
+      expect(report.entries.find((entry) => entry.path === worktree)).toMatchObject({
+        outcome: "removed",
+      });
+      expect(yield* fs.exists(worktree)).toBe(false);
+    }),
+  ),
+);
+
 const submoduleCleanupFixture = () =>
   Effect.gen(function* () {
     const fixture = yield* cleanupFixture();
