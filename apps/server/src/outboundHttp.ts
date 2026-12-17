@@ -80,8 +80,6 @@ export function trustSystemCertificates(
   tls: Pick<typeof NodeTls, "getCACertificates"> &
     Partial<Pick<typeof NodeTls, "setDefaultCACertificates">> = NodeTls,
 ): void {
-  // Node 22.16-22.18 and 23 cannot replace the default store at runtime; they need --use-system-ca.
-  if (!tls.setDefaultCACertificates) return;
   const current = tls.getCACertificates("default");
   // --use-openssl-ca roots are not enumerable; replacing the list would discard them.
   if (current.length === 0) return;
@@ -89,7 +87,16 @@ export function trustSystemCertificates(
   const missing = tls
     .getCACertificates("system")
     .filter((certificate) => !trusted.has(certificate));
-  if (missing.length > 0) tls.setDefaultCACertificates([...current, ...missing]);
+  if (missing.length === 0) return;
+  const ca = [...current, ...missing];
+  if (tls.setDefaultCACertificates) {
+    tls.setDefaultCACertificates(ca);
+    return;
+  }
+  // Node 22.16-22.18 and 23 cannot replace the default store at runtime, so fetch gets the list.
+  // They have no --use-env-proxy either, so there is no proxy agent whose TLS would need it.
+  const undici = loadUndici();
+  undici.setGlobalDispatcher(makeHttp1Dispatcher(undici, { connect: { ca } }));
 }
 
 /**

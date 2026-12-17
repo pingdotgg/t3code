@@ -94,35 +94,38 @@ describe("installHttp1FetchDispatcher", () => {
 });
 
 describe("trustSystemCertificates", () => {
-  const versionViaNewConnection = async () => {
-    const dispatcher = new Undici.Agent();
-    try {
-      return await (await Undici.request(origin, { dispatcher })).body.text();
-    } finally {
-      await dispatcher.close();
-    }
-  };
+  const headViaBuiltinFetch = Effect.suspend(() => HttpClient.head(origin)).pipe(
+    Effect.map((response) => response.status),
+    Effect.provide(FetchHttpClient.layer),
+  );
   const systemStoreWith =
     (certificate: string): typeof NodeTls.getCACertificates =>
     (type) =>
       type === "system" ? [certificate] : NodeTls.getCACertificates(type);
 
-  it("makes requests trust a CA that only the OS store has", async () => {
-    NodeTls.setDefaultCACertificates(defaultCaCertificates);
-    try {
-      await expect(versionViaNewConnection()).rejects.toMatchObject({
-        code: "DEPTH_ZERO_SELF_SIGNED_CERT",
-      });
+  // The second case is the path for runtimes without tls.setDefaultCACertificates (Node < 22.19).
+  it.effect.each([
+    ["replaces the default store", NodeTls],
+    ["hands fetch the list without setDefaultCACertificates", {}],
+  ] as const)("makes fetch trust a CA that only the OS store has: %s", ([, tls]) =>
+    Effect.gen(function* () {
+      NodeTls.setDefaultCACertificates(defaultCaCertificates);
+      // A connection kept alive by an earlier test would skip the handshake.
+      Undici.setGlobalDispatcher(new Undici.Agent());
+      const untrusted = yield* Effect.flip(headViaBuiltinFetch);
+      expect(untrusted.reason._tag).toBe("TransportError");
 
-      trustSystemCertificates({ ...NodeTls, getCACertificates: systemStoreWith(TEST_CERT) });
+      trustSystemCertificates({ ...tls, getCACertificates: systemStoreWith(TEST_CERT) });
 
-      expect(await versionViaNewConnection()).toBe("2.0");
-    } finally {
-      NodeTls.setDefaultCACertificates([...defaultCaCertificates, TEST_CERT]);
-    }
-  });
+      expect(yield* headViaBuiltinFetch).toBe(200);
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => NodeTls.setDefaultCACertificates([...defaultCaCertificates, TEST_CERT])),
+      ),
+    ),
+  );
 
-  it("keeps a default store it cannot list or replace", () => {
+  it("keeps a default store it cannot list or that already has the OS store", () => {
     const replaced: Array<unknown> = [];
     const setDefaultCACertificates: typeof NodeTls.setDefaultCACertificates = (certificates) => {
       replaced.push(certificates);
@@ -132,13 +135,13 @@ describe("trustSystemCertificates", () => {
       getCACertificates: (type) => (type === "system" ? [TEST_CERT] : []),
       setDefaultCACertificates,
     });
-    trustSystemCertificates({ getCACertificates: systemStoreWith(TEST_CERT) });
     trustSystemCertificates({
       getCACertificates: systemStoreWith(NodeTls.getCACertificates("default")[0]!),
       setDefaultCACertificates,
     });
 
     expect(replaced).toEqual([]);
+    expect(Undici.getGlobalDispatcher()).toBe(defaultDispatcher);
   });
 });
 
