@@ -441,10 +441,11 @@ const migrationEntries = [
   ],
   [150, "ActiveThreadGroupIndex", () => import("./Migrations/150_ActiveThreadGroupIndex.ts")],
   [151, "WebhookTaskDueIndex", () => import("./Migrations/151_WebhookTaskDueIndex.ts")],
+  [152, "GuestShareLookupIndex", () => import("./Migrations/152_GuestShareLookupIndex.ts")],
   [
-    152,
+    153,
     "WorkflowRunsByWorkflowIndex",
-    () => import("./Migrations/152_WorkflowRunsByWorkflowIndex.ts"),
+    () => import("./Migrations/153_WorkflowRunsByWorkflowIndex.ts"),
   ],
 ] as const;
 
