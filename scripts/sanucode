@@ -42,7 +42,7 @@ require_no_source_run() {
   started=$(LC_ALL=C TZ=UTC ps -p "$pid" -o lstart= 2>/dev/null) || started=
   if [ -n "$recorded" ] && [ -n "$started" ] &&
     recorded=$(LC_ALL=C date -ju -f "%Y-%m-%dT%H:%M:%S" "${recorded%.*}" +%s 2>/dev/null) &&
-    started=$(LC_ALL=C TZ=UTC date -ju -f "%a %b %e %T %Y" "$started" +%s 2>/dev/null) &&
+    started=$(LC_ALL=C date -ju -f "%a %b %e %T %Y" "$started" +%s 2>/dev/null) &&
     [ "$started" -gt $((recorded + 1)) ]; then
     return 0
   fi
@@ -106,18 +106,19 @@ case "${1:-}" in
       echo "sanucode: update installs the Mac app. On Linux, run sn build, then sn up." >&2
       exit 1
     fi
+    log="$home/update.log"
+    mkdir -p "$home"
+    if [ "${SANUCODE_UPDATE_DETACHED:-}" = 1 ]; then exec >"$log" 2>&1; fi
     set -- "$staged"/mac*/"Sanu Code.app"
     if [ ! -d "$1" ]; then
       echo "sanucode: there is no new build to install. Run sn build first." >&2
       exit 1
     fi
-    log="$home/update.log"
     if [ "${SANUCODE_UPDATE_DETACHED:-}" != 1 ]; then
       if ! command -v tmux >/dev/null 2>&1; then
         echo "sanucode: update needs tmux. Install it with brew install tmux." >&2
         exit 1
       fi
-      mkdir -p "$home"
       # Quitting the app ends what it started, including an agent running this command, so the
       # swap runs in tmux, whose server outlives the app. Its own server skips the user's config.
       tmux -L sanucode-update -f /dev/null new-session -d -s update \
@@ -128,7 +129,6 @@ case "${1:-}" in
       echo "Sanu Code will quit, update, and open again. The log is in $log."
       exit 0
     fi
-    exec >"$log" 2>&1
     pid=$(lsappinfo info -only pid -app com.batchema.sanucode | sed -n 's/.*=\([0-9][0-9]*\).*/\1/p')
     # The app treats SIGTERM like Quit: it stops its server, then exits.
     if [ -n "$pid" ] && kill -TERM "$pid" 2>/dev/null; then
@@ -147,13 +147,16 @@ case "${1:-}" in
       exit 1
     fi
     # Set the installed app aside rather than delete it, so a failed move can put it back.
+    # An .old left without an app is the previous app from an interrupted update, so keep it.
     old="$app.old"
-    rm -rf "$old"
-    if [ -e "$app" ]; then mv "$app" "$old"; fi
+    if [ -e "$app" ]; then
+      rm -rf "$old"
+      mv "$app" "$old"
+    fi
     if ! mv "$1" "$app"; then
       rm -rf "$app"
       if [ -e "$old" ]; then mv "$old" "$app"; fi
-      echo "sanucode: could not install the build, so the previous app is back in place." >&2
+      echo "sanucode: could not install the build, so the installed app is unchanged." >&2
       exit 1
     fi
     open "$app"
