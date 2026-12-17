@@ -19,6 +19,7 @@ import type { authCommand } from "./cli/auth.ts";
 import type { browserCommand } from "./cli/browser.ts";
 import type { claudeHistoryCommand } from "./cli/claudeHistory.ts";
 import type { mcpCommand } from "./cli/connect.ts";
+import type { rebuildCommand } from "./cli/rebuild.ts";
 import type { doctorCommand } from "./cli/doctor.ts";
 import type { environmentCommand } from "./cli/environment.ts";
 import type { feedbackCommand } from "./cli/feedback.ts";
@@ -129,6 +130,7 @@ type LoadedCliSubcommand =
   | typeof upCommand
   | typeof statusCommand
   | typeof serviceCommand
+  | typeof rebuildCommand
   | typeof updateCommand
   | typeof installCommand
   | typeof uninstallCommand
@@ -253,6 +255,12 @@ function makeSubcommandEntries(
       name: "service",
       description: "Manage the T3 Code background service.",
       load: () => import("./cli/service.ts").then((m) => m.serviceCommand),
+    },
+    {
+      name: "rebuild",
+      description:
+        "Rebuild and restart a source-installed production server independently of the calling terminal or agent (Linux/systemd).",
+      load: () => import("./cli/rebuild.ts").then((m) => m.rebuildCommand),
     },
     {
       name: "update",

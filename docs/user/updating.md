@@ -38,6 +38,24 @@ In the desktop app, change **Settings → About → Update track** to switch con
 
 Each server checks npm/Homebrew/pnpm using its own local registry and proxy settings.
 
+## Rebuild your own fork
+
+For a production server running from a source checkout on Linux or WSL with systemd, run
+`node apps/server/dist/bin.mjs rebuild` from your checkout. Use `--base-dir` if the server
+uses a custom T3 home. You can also ask an agent to rebuild the connected environment;
+`t3_environment_rebuild` supports linked machines.
+
+The command builds the current checkout without pulling changes. Build failures return an
+error and log path while the existing server stays running. After a successful build, an
+independent service restarts the server with its previous arguments and environment, even
+if the requesting agent or terminal exits. Expect a brief disconnection. The result names
+the service, build log, and status file; `ready` means the replacement server has started.
+Stop it with `systemctl --user stop <service>` if needed.
+
+This applies to source servers, not desktop hosts, development servers, or services installed
+by `t3 service install`. Those installations use the update paths above. Source rebuilds do
+not provide automatic database rollback; use a compatible fork revision.
+
 ## Update providers
 
 Open **Settings → Providers** and click **Update now** on individual providers or **Update all** across connected environments. Running chats keep using their current CLI until they end; new sessions and model catalogs refresh automatically. (Provider update checks in **Settings → Maintenance** must be enabled to fetch model catalog updates.)

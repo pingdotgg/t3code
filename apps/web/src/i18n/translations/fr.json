@@ -511,6 +511,24 @@
     " sur l’hôte du serveur ou enregistrez un jeton ici."
   ],
   "98ab3de98919a4ea": ["Impossible de vérifier ", ["provider"], ". ", ["detail"]],
+  "f788f93fc3f1a4da": "Registered an event wait",
+  "4d7064e806d4ecb6": "Tried to register an event wait",
+  "0cfc0057800b30ca": "Signaled an event",
+  "c9017c222711428d": "Tried to signal an event",
+  "6b0c96e43178c876": "Canceled an event wait",
+  "e361a438ae097025": "Tried to cancel an event wait",
+  "cbe18d5bf5fabbae": "Ran a Git action",
+  "87d876120c87bfcd": "Tried to run a Git action",
+  "0d5a5eb92813cbc6": "Read Git status",
+  "df59223fc3e61f41": "Tried to read Git status",
+  "bc3ce937f6d5c42b": "Pulled Git changes",
+  "c8e6b32910c66fbb": "Tried to pull Git changes",
+  "c060ae3cac3f5168": "Rewrote commits",
+  "6cbdba1535e1e273": "Tried to rewrite commits",
+  "b8a1dd761eea6bd8": "Managed a branch stack",
+  "1058df875e5f5da1": "Tried to manage a branch stack",
+  "74c866829979769d": "Regenerated a change request description",
+  "b9f2baf1104f49fc": "Tried to regenerate a change request description",
   "449bdf8b5897d197": [
     [
       "count",
@@ -3251,14 +3269,11 @@
   ],
   "874f580f14f98712": "Aucun commit local à pousser.",
   "b13035c4c3e6ccae": ["Pousser et créer ", ["shortLabel"]],
-  "1c62465168172651": "Synchroniser la branche",
-  "a4cec41b7334e4c0": "La branche a divergé de l’upstream. Faites d’abord un rebase ou un merge.",
   "ffc50cdf55ade72c": "Tirer",
   "773c05ddfc6e1fd3": "La branche est à jour. Aucune action nécessaire.",
   "4ff099da295322ea": "Le worktree est propre. Apportez des modifications avant de commiter.",
   "3185100fcff5e9b5": "Le commit est actuellement indisponible.",
   "208b09bf47d09af2": "HEAD détachée : basculez sur une branche avant de pousser.",
-  "4c0ada2e443d6ec8": "Commitez ou mettez de côté les modifications locales avant de pousser.",
   "967be4590b4e8cee": "La branche est en retard sur l’upstream. Faites un pull ou un rebase avant de pousser.",
   "2f6451d740159f3f": "Ajoutez un remote « origin » avant de pousser.",
   "ab6c5c4ec7614435": "Le push est actuellement indisponible.",
@@ -5810,6 +5825,15 @@
     ["provider"],
     "."
   ],
+  "ab176e33176bfbb3": "Register an event wait",
+  "932d17d959d64acb": "Signal an event",
+  "f1ef121b87a014d1": "Cancel an event wait",
+  "1019ecc26372b6f1": "Run a Git action",
+  "97aa23ff6309047a": "Pull Git changes",
+  "091ff8448af90adf": "Rewrite commits",
+  "4b347b8a597f94ca": "Manage a branch stack",
+  "6e36a4207a34ccac": "Regenerate a change request description",
+  "baaa4001bb651858": "Hand off thread to an existing worktree",
   "dd12e4956281f080": "Associer une pull request",
   "ed7f90b692b42cde": "Associer des pull requests",
   "766eecc1c2a407e8": "Dissocier une pull request",
@@ -5905,6 +5929,7 @@
   "bfe15d7f26aa7012": "Lister les branches de l’espace de travail",
   "509b376752a0aaac": "Lister les onglets d’aperçu",
   "289a225a6b746ff3": "Fermer un onglet d’aperçu",
+  "2600b9951aafa63c": "Recompiler le serveur depuis les sources",
   "71eba0368e8e3de1": "Lire les préférences de l’environnement",
   "4feb18d51be76d7b": "Lister les environnements associés",
   "5c45e4a749201072": "Demander l’association d’un environnement",
@@ -6510,7 +6535,8 @@
   "b1c1e5a7e24221a9": ["Worktree précédent (", ["branch"], ")"],
   "f21a2cf51b1d4f5b": "Worktree précédent",
   "08313078e159e90b": "Sélectionner une ref",
-  "f652df7b3176c9d3": ["Depuis ", ["branch"], " (distante)"],
+  "5959b5fb6df3aa0a": [["branch"], " (remote)"],
+  "46df8cdde109de0e": [["branch"], " from ", ["baseRef"]],
   "26219f91e1ed3059": ["Depuis ", ["branch"]],
   "3751256d2cd6d469": "Copier le chemin complet",
   "59761d631db4f3bb": "L’API Presse-papiers n’est pas disponible pour copier le chemin de l’espace de travail.",
@@ -6558,6 +6584,14 @@
     ]
   ],
   "cfda2965d282afc2": ["Branche : ", ["branch"]],
+  "9bc800087a0fa7e5": [
+    "Create worktree branch \"",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "\""
+  ],
   "56e37d3423dd9ed7": [
     "Créer la ref « ",
     {
@@ -6689,6 +6723,7 @@
   "7ce4baaec52762dd": "Revenez à la fenêtre principale pour lancer une discussion annexe.",
   "04c97ae61f290b83": "Les discussions annexes sont disponibles après le premier message.",
   "48b6684ebd5e0190": "Disponible une fois le worktree du fil configuré.",
+  "df5383b30bcd228b": "Could not promote the side chat.",
   "f8abce94738017ae": "Échec du compactage du contexte.",
   "b5c3bd0f05b3cde3": "La discussion n’est pas prête à recevoir une saisie pour le moment.",
   "a4207f6bc2774754": [
@@ -7027,7 +7062,7 @@
       }
     ]
   ],
-  "af9108e599eef9ba": "Masquer l’arborescence",
+  "a41c70804e131681": "Show diffs",
   "58087f17fa326f0f": "Afficher l’arborescence",
   "0940e342864b9ff4": "Affichage des modifications suivies. Impossible de charger les modifications non suivies. Actualisez pour réessayer.",
   "528d326efd26ea0b": "Affichage des modifications suivies. Vérification des fichiers non suivis...",
@@ -7054,7 +7089,6 @@
     ]
   ],
   "311f529785cd0043": "Afficher les fichiers de test",
-  "5b7b7366f302e12a": "Redimensionner les fichiers modifiés",
   "9223c987b1aa4fd1": ["Fichiers : ", ["section"]],
   "3e9ddb26c2c59bcc": "Modifications",
   "d293587abc871e7c": "Locales",
@@ -7171,31 +7205,7 @@
     ],
     " est actuellement indisponible."
   ],
-  "b87a3af9ef659e2f": [
-    "Créez une ref et basculez dessus avant de pousser ou d’ouvrir une ",
-    [
-      "term",
-      "select",
-      {
-        "cr": "demande de modification",
-        "mr": "merge request",
-        "other": "pull request"
-      }
-    ],
-    "."
-  ],
-  "3df90f5b06721f36": [
-    "Commiter, pousser et ",
-    [
-      "term",
-      "select",
-      {
-        "cr": "demande de modification",
-        "mr": "MR",
-        "other": "PR"
-      }
-    ]
-  ],
+  "e62c599a262cf49e": "Create feature branch",
   "c81b748d11429657": "Publier le dépôt",
   "7f15d170cbbd82d3": [
     "Pousser et créer une ",
@@ -7209,7 +7219,6 @@
       }
     ]
   ],
-  "6078e9c80c32167c": "Synchroniser la ref",
   "351b04db6c0f7bf3": "Tirer",
   "8d21a36c50817d28": "Commiter et pousser sur la ref par défaut ?",
   "af57c02fba4796eb": [
@@ -7307,7 +7316,7 @@
     " n’est pas authentifié. Ouvrez Paramètres -> Gestion de versions et tickets pour savoir comment le configurer."
   ],
   "3166aac59e03e6b1": "Commiter les modifications",
-  "0d2abe793e7a4c71": "Vérifiez et confirmez votre commit. Laissez le message vide pour en générer un automatiquement.",
+  "b8bd69c6bd2c2eaa": "Choose files and create a single commit or a sequence of logical commits. Nothing is pushed.",
   "c1899370994a56c8": "Fournisseur",
   "5278f972c1aa05e9": "Dépôt",
   "138b1600461284c3": "Résumé",
@@ -7339,6 +7348,7 @@
       }
     ]
   ],
+  "b1996aa1743a635b": "Git status refresh failed",
   "a5dfa0d399b56a1b": "Échec du pull",
   "3e45feb875ee8e83": "Pull effectué",
   "629d11d746318d75": "Déjà à jour",
@@ -7348,29 +7358,22 @@
   "a2387337845d97a8": "L’ouverture dans l’éditeur n’est pas disponible.",
   "f82a455291991916": "Impossible d’ouvrir le fichier",
   "6a79152ed8331ff2": "Échec de l’initialisation de Git",
-  "e6283a02e2eee449": [
-    "HEAD détachée : créez une branche et basculez dessus pour activer le push et les actions de ",
-    [
-      "term",
-      "select",
-      {
-        "cr": "demande de modification",
-        "mr": "merge request",
-        "other": "pull request"
-      }
-    ],
-    "."
-  ],
+  "77a835a389966652": "Behind upstream. Pull/rebase first.",
   "dd0d376a9100cb49": ["Actions Git pour ", ["name"]],
   "2baafdd458681dbe": "Actions Git",
-  "ef55448144914e38": "Options des actions Git",
   "8f4547d7366e4b98": "(HEAD détachée)",
   "3e3cc42a6d8bb601": "Inclure tous les fichiers",
   "0e45d94d1401d20c": ["(", ["selected"], " sur ", ["total"], ")"],
   "303ee22b55e168c0": ["Inclure ", ["path"]],
   "89a3fea6475d9385": ["Ouvrir ", ["path"], " dans l’éditeur"],
   "b8d3d9ed62bb71cf": "Laissez vide pour générer automatiquement",
+  "b0a2d5197a3da0e6": "Commit on current branch",
+  "6f973de755415124": "Create feature branch & commit",
+  "d61fcc5af307f1de": "Push commits",
   "63a7449d504a9ef5": "Lancer l’action sur la branche par défaut ?",
+  "b6cde2883deb054f": "Push on current branch",
+  "e7ea26e167758e80": "Push on new branch",
+  "a18ad88dc339fecb": "Check out feature branch & continue",
   "2c9f15303f6643dd": "Fournisseur",
   "662ee5f0f9e31760": "Visibilité",
   "18c4c0ec6803e392": "Avancé",
@@ -7397,11 +7400,10 @@
   "77b5f98f1f9a4ca7": "Suivant",
   "5148c9a30e4a5260": "Publication...",
   "59bb4331e9a8536d": "Publier",
+  "70a292334d93255f": "Rewrite commits",
   "f22254f79a6d8ae3": "Publier le dépôt...",
-  "895e269833827873": "En retard sur l’upstream. Faites d’abord un pull ou un rebase.",
   "f1f3d81d2a97f0ed": "Initialisation...",
   "463a465f7da99e88": "Initialiser Git",
-  "f138b297bd462725": "Options des actions Git",
   "52a49c91029053f0": "Dossier",
   "49ab62abc64e7594": "Branche par défaut",
   "105f99a4e5b6c362": "Fichiers",
@@ -7410,10 +7412,8 @@
   "f780864e3218484a": "aucun",
   "df6dad594cd78417": "Exclus",
   "983426d3b3735ae3": "Message de commit (facultatif)",
-  "bc8c52fd255ea8d0": "Commiter sur une nouvelle branche",
-  "0bafdf01b3799538": "Commiter",
+  "519ec66932ac6e85": "Commit",
   "2d786f6466f42ba1": "Abandonner",
-  "809d74fd98dd8b0f": "Basculer sur une branche de fonctionnalité et continuer",
   "cfb1a85746fe42a4": "Ajout de l’étoile…",
   "567b7f461cf778d0": "Merci pour l’étoile !",
   "db949852ac5b4c41": "Ça aide vraiment T3 Code à grandir.",
@@ -7502,7 +7502,6 @@
   "b811b5f23bd8c714": ["Les autorisations de ", ["label"], " ont changé"],
   "84e3d9146dd3e79f": "Cette connexion utilise encore les anciennes autorisations ; certaines actions peuvent donc ne plus être disponibles. Appairez-la à nouveau avec un nouveau lien qui a les autorisations nécessaires.",
   "0456cc6a5159b7f9": "Ouvrir Partage et accès",
-  "5f1f54e42cd5b57a": "Worktree précédent",
   "68b22e747355ffc4": ["Clonage de ", ["name"]],
   "744985ab3a0d1e4e": "Annuler",
   "60bbf444f2350154": "Échec de l’annulation du clonage",
@@ -8025,6 +8024,7 @@
   "b655b62eded46c1a": "Impossible de charger les fils plus anciens. Réessayer",
   "08ff4b5e32bc46b8": "Aucun projet correspondant.",
   "6392f9e0f61ae70c": "Pas encore de projet",
+  "acf61e222a12bbef": "Show all threads",
   "19df05d390e2c3ae": "Afficher tous les projets",
   "84fa7d3765db7e84": "Aucun fil pour l’instant",
   "5a1318ba39deca58": [
@@ -8447,7 +8447,11 @@
           [
             "term",
             "select",
-            { "cr": "demande de modification", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "demande de modification",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8456,7 +8460,11 @@
           [
             "term",
             "select",
-            { "cr": "demandes de modification", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "demandes de modification",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -10109,6 +10117,7 @@
   "e2e660429c930759": "Copier pour les applications de chat",
   "7b8a7cd89a22d822": "Copier en PNG",
   "392217ef284328ee": ["Lire le fil sur ", ["label"]],
+  "adb5ece9f90ee85b": "Could not load thread",
   "ef2f7c9e97179446": ["Autoriser ", ["server"], " à exécuter ", ["tool"], " ?"],
   "f068d785016c5b55": ["Envoyer ce message depuis ", ["server"], " ?"],
   "87a3348166130447": ["Enregistrer ", ["names"], " depuis ", ["server"], " ?"],
@@ -10473,6 +10482,7 @@
   "a64b88f40d61fcbb": "Cela efface définitivement son historique de conversation.",
   "a35ead4a249eb413": "Impossible de supprimer la discussion annexe",
   "1c6364f171ad0ff0": "Ajoute cette discussion annexe au prochain message du fil principal.",
+  "f8858e5bee58e150": "Side chat actions",
   "45c215da3febd92d": "Supprimer la discussion annexe",
   "62f78eb2a68beddf": "Fermer la discussion annexe",
   "a5e57fdfde50aade": "Ajouter à la discussion",
@@ -11001,6 +11011,8 @@
   "7ac4455553fe632a": "Continuer",
   "dbdefddd97dbdbac": "Déplacer le fil",
   "2eb5dc55455e0d27": "(réponse vide)",
+  "824996b77e4ab79c": "T3 Code: Incomplete response",
+  "c8a5f6014cd62bc7": "Incomplete response",
   "afe99176d9110617": "Créer un fork depuis cette réponse",
   "11fc20f20336b19a": "Répondre à cette réponse",
   "f6958f38dc87c712": "Créer un fork depuis cette réponse",
@@ -11067,6 +11079,7 @@
   "6c7a46304d5a10a9": ["Limite d’utilisation atteinte. Réessayez après ", ["resetTime"], "."],
   "1879b8ed43369156": "Limite d’utilisation atteinte.",
   "f6d3932712b66fe8": [["label"], ", échec de l’appel d’outil"],
+  "e648389bedf40658": [["label"], ", tool call running"],
   "e294915783acc627": "Échec de l’appel d’outil",
   "8ecb601325fea12b": ["Ouvrir ", ["title"]],
   "bbe34284050132a0": "Ouvrir le fil créé",
@@ -13690,7 +13703,17 @@
   "ec4bf0bce12d6b9c": "Association...",
   "3e42814d5a07cf27": "Associer",
   "2fa87a620c5db1e0": "Associer une pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " veut fusionner dans ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " veut fusionner dans ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Impossible d’enregistrer l’accès des mainteneurs",
   "0132728080519974": [
     "Impossible de copier le lien de la ",
@@ -13954,7 +13977,6 @@
       }
     ]
   ],
-  "050b22cc7940fd2c": "Redimensionner les fichiers du code de la PR",
   "c55f7505a683844c": [
     "Fichiers de la ",
     [
@@ -15342,7 +15364,14 @@
   "90084d8fffa782d8": "Associée par vous",
   "d7ed527e069220cf": "Créée depuis ce fil",
   "8f6d43742110dd63": "Associée par l’agent",
-  "a3d03da7c8b9912e": ["associée", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "associée",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Trouvée dans la pile",
   "edd5611a96a67013": "Écartée",
   "3d6039f3e56f6448": "En attente de l’état de l’hôte",
@@ -15375,10 +15404,24 @@
   "5f029a6440de2840": "Éléments associés indisponibles",
   "f4c3f09d10b451b3": "L’environnement du fil n’est pas disponible.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " associée"], "other": [["count"], " associées"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " associée"],
+        "other": [["count"], " associées"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " ouverte"], "other": [["count"], " ouvertes"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ouverte"],
+        "other": [["count"], " ouvertes"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Surveillance : l’agent se réveille quand les checks se terminent, que quelqu’un commente ou que la branche entre en conflit",
   "15a560968264b0ed": "Ouvrir",
@@ -16071,7 +16114,16 @@
   "e05df18a60c4310e": "Politique partagée",
   "1a242d5421628927": "Détermine si le travail en arrière-plan peut s’exécuter après le déclenchement d’un intervalle abonné.",
   "77fdf9a4e5c0285d": "Actualiser l’état des branches distantes en arrière-plan.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "seconde", "other": "secondes" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "seconde",
+        "other": "secondes"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervalle de santé des fournisseurs",
   "bae66b38e31db722": "Actualise la disponibilité, les versions et l’état d’authentification des fournisseurs. Les mises à jour du catalogue de modèles suivent les vérifications de mise à jour des fournisseurs.",
   "4105164e21ea3baf": "Moniteur d’alimentation de l’hôte",
@@ -19568,6 +19620,14 @@
       ]
     }
   ],
+  "3bfe5f9fa2ad3169": [
+    "Changes waiting to sync on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " environments."
+  ],
   "a8c2b705bbb43a80": "Aucun résultat trouvé.",
   "9918143fb25b59c9": "Sections des paramètres",
   "37f93cf8a394f529": "Rechercher",
@@ -21674,6 +21734,7 @@
     ]
   ],
   "5d951bbad16901a1": "Épinglés",
+  "9386315e11eaed10": ["Filter threads: ", ["filters"]],
   "c44f94c59e5d5430": [
     [
       "count",
@@ -23784,8 +23845,21 @@
   "a0a40e4f3b7652dd": ["Entrées du ", ["label"]],
   "6bfbb7478e35f0f6": "dictionnaire",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" via ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " via ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Impossible d'insérer les instructions de la compétence. Choisissez un fichier de compétence local complet et lisible.",
   "215ec8bfe5df602c": "Insertion des instructions de la compétence dans ce message en cours.",

@@ -30,6 +30,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpSignInNotices from "../../McpSignInNotices.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { idleThreadProjection, liveThreadShell } from "../../McpToolAccess.testkit.ts";
+import * as SourceRebuild from "../../../cloud/SourceRebuild.ts";
 import * as EnvironmentHandlers from "./handlers.ts";
 import { EnvironmentToolkit } from "./tools.ts";
 
@@ -145,6 +146,10 @@ const layerEnvironment = (
     Layer.provideMerge(
       Layer.mergeAll(
         layerSignIn,
+        Layer.succeed(SourceRebuild.SourceRebuild, {
+          request: () =>
+            Effect.fail(new SourceRebuild.SourceRebuildError({ reason: "not-source" })),
+        }),
         Layer.succeed(McpInvocationContext.McpInvocationContext, {
           environmentId,
           requestNamespace: "provider:preferences",

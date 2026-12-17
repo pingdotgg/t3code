@@ -423,6 +423,24 @@
     " 工具登录，或在此保存 token。"
   ],
   "98ab3de98919a4ea": ["无法验证 ", ["provider"], "。", ["detail"]],
+  "f788f93fc3f1a4da": "Registered an event wait",
+  "4d7064e806d4ecb6": "Tried to register an event wait",
+  "0cfc0057800b30ca": "Signaled an event",
+  "c9017c222711428d": "Tried to signal an event",
+  "6b0c96e43178c876": "Canceled an event wait",
+  "e361a438ae097025": "Tried to cancel an event wait",
+  "cbe18d5bf5fabbae": "Ran a Git action",
+  "87d876120c87bfcd": "Tried to run a Git action",
+  "0d5a5eb92813cbc6": "Read Git status",
+  "df59223fc3e61f41": "Tried to read Git status",
+  "bc3ce937f6d5c42b": "Pulled Git changes",
+  "c8e6b32910c66fbb": "Tried to pull Git changes",
+  "c060ae3cac3f5168": "Rewrote commits",
+  "6cbdba1535e1e273": "Tried to rewrite commits",
+  "b8a1dd761eea6bd8": "Managed a branch stack",
+  "1058df875e5f5da1": "Tried to manage a branch stack",
+  "74c866829979769d": "Regenerated a change request description",
+  "b9f2baf1104f49fc": "Tried to regenerate a change request description",
   "449bdf8b5897d197": [
     [
       "count",
@@ -2751,14 +2769,11 @@
   ],
   "874f580f14f98712": "没有可推送的本地提交。",
   "b13035c4c3e6ccae": ["推送并创建 ", ["shortLabel"]],
-  "1c62465168172651": "同步分支",
-  "a4cec41b7334e4c0": "分支已与上游分叉。请先变基或合并。",
   "ffc50cdf55ade72c": "拉取",
   "773c05ddfc6e1fd3": "分支已是最新，无需操作。",
   "4ff099da295322ea": "工作树没有更改。请先修改再提交。",
   "3185100fcff5e9b5": "当前无法提交。",
   "208b09bf47d09af2": "游离 HEAD：请先检出一个分支再推送。",
-  "4c0ada2e443d6ec8": "推送前请先提交或贮藏本地更改。",
   "967be4590b4e8cee": "分支落后于上游。请先拉取或变基再推送。",
   "2f6451d740159f3f": "推送前请添加名为 “origin” 的远端。",
   "ab6c5c4ec7614435": "当前无法推送。",
@@ -5237,6 +5252,15 @@
     ["provider"],
     "。"
   ],
+  "ab176e33176bfbb3": "Register an event wait",
+  "932d17d959d64acb": "Signal an event",
+  "f1ef121b87a014d1": "Cancel an event wait",
+  "1019ecc26372b6f1": "Run a Git action",
+  "97aa23ff6309047a": "Pull Git changes",
+  "091ff8448af90adf": "Rewrite commits",
+  "4b347b8a597f94ca": "Manage a branch stack",
+  "6e36a4207a34ccac": "Regenerate a change request description",
+  "baaa4001bb651858": "Hand off thread to an existing worktree",
   "dd12e4956281f080": "关联 PR",
   "ed7f90b692b42cde": "关联 PR",
   "766eecc1c2a407e8": "取消关联 PR",
@@ -5332,6 +5356,7 @@
   "bfe15d7f26aa7012": "列出工作区分支",
   "509b376752a0aaac": "列出预览标签页",
   "289a225a6b746ff3": "关闭预览标签页",
+  "2600b9951aafa63c": "从源代码重新构建服务器",
   "71eba0368e8e3de1": "读取环境偏好设置",
   "4feb18d51be76d7b": "列出关联的环境",
   "5c45e4a749201072": "请求关联环境",
@@ -5848,7 +5873,8 @@
   "b1c1e5a7e24221a9": ["上一个工作树（", ["branch"], "）"],
   "f21a2cf51b1d4f5b": "上一个工作树",
   "08313078e159e90b": "选择引用",
-  "f652df7b3176c9d3": ["基于 ", ["branch"], "（远程）"],
+  "5959b5fb6df3aa0a": [["branch"], " (remote)"],
+  "46df8cdde109de0e": [["branch"], " from ", ["baseRef"]],
   "26219f91e1ed3059": ["基于 ", ["branch"]],
   "3751256d2cd6d469": "复制完整路径",
   "59761d631db4f3bb": "复制工作区路径时剪贴板 API 不可用。",
@@ -5895,6 +5921,14 @@
     ]
   ],
   "cfda2965d282afc2": ["分支：", ["branch"]],
+  "9bc800087a0fa7e5": [
+    "Create worktree branch \"",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "\""
+  ],
   "56e37d3423dd9ed7": [
     "创建新引用“",
     {
@@ -6019,6 +6053,7 @@
   "7ce4baaec52762dd": "返回主窗口以开始侧聊。",
   "04c97ae61f290b83": "发送第一条消息后才能开始侧聊。",
   "48b6684ebd5e0190": "会话的工作树设置完成后可用。",
+  "df5383b30bcd228b": "Could not promote the side chat.",
   "f8abce94738017ae": "无法压缩上下文。",
   "b5c3bd0f05b3cde3": "聊天当前无法接收输入。",
   "a4207f6bc2774754": [
@@ -6349,7 +6384,7 @@
       }
     ]
   ],
-  "af9108e599eef9ba": "隐藏文件树",
+  "a41c70804e131681": "Show diffs",
   "58087f17fa326f0f": "显示文件树",
   "0940e342864b9ff4": "正在显示已跟踪的更改。无法加载未跟踪的更改。刷新以重试。",
   "528d326efd26ea0b": "正在显示已跟踪的更改。正在检查未跟踪的文件…",
@@ -6375,7 +6410,6 @@
     ]
   ],
   "311f529785cd0043": "显示测试文件",
-  "5b7b7366f302e12a": "调整“更改”文件区的宽度",
   "9223c987b1aa4fd1": [["section"], " 文件"],
   "3e9ddb26c2c59bcc": "更改",
   "d293587abc871e7c": "未提交的更改",
@@ -6493,31 +6527,7 @@
     ],
     " 当前不可用。"
   ],
-  "b87a3af9ef659e2f": [
-    "推送或打开 ",
-    [
-      "term",
-      "select",
-      {
-        "cr": "change request",
-        "mr": "merge request",
-        "other": "pull request"
-      }
-    ],
-    " 前，请先创建并检出一个引用。"
-  ],
-  "3df90f5b06721f36": [
-    "提交、推送并创建 ",
-    [
-      "term",
-      "select",
-      {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
-      }
-    ]
-  ],
+  "e62c599a262cf49e": "Create feature branch",
   "c81b748d11429657": "发布仓库",
   "7f15d170cbbd82d3": [
     "推送并创建 ",
@@ -6531,7 +6541,6 @@
       }
     ]
   ],
-  "6078e9c80c32167c": "同步引用",
   "351b04db6c0f7bf3": "拉取",
   "8d21a36c50817d28": "提交并推送到默认引用？",
   "af57c02fba4796eb": [
@@ -6629,7 +6638,7 @@
     " 未通过身份验证。请打开“设置 -> 版本控制与 issue”查看设置指南。"
   ],
   "3166aac59e03e6b1": "提交更改",
-  "0d2abe793e7a4c71": "检查并确认你的提交。留空则将自动生成提交信息。",
+  "b8bd69c6bd2c2eaa": "Choose files and create a single commit or a sequence of logical commits. Nothing is pushed.",
   "c1899370994a56c8": "提供方",
   "5278f972c1aa05e9": "仓库",
   "138b1600461284c3": "摘要",
@@ -6658,6 +6667,7 @@
       }
     ]
   ],
+  "b1996aa1743a635b": "Git status refresh failed",
   "a5dfa0d399b56a1b": "拉取失败",
   "3e45feb875ee8e83": "已拉取",
   "629d11d746318d75": "已是最新",
@@ -6667,29 +6677,22 @@
   "a2387337845d97a8": "无法打开编辑器。",
   "f82a455291991916": "无法打开文件",
   "6a79152ed8331ff2": "Git 初始化失败",
-  "e6283a02e2eee449": [
-    "分离的 HEAD：请创建并检出一个分支以启用推送和 ",
-    [
-      "term",
-      "select",
-      {
-        "cr": "change request",
-        "mr": "merge request",
-        "other": "pull request"
-      }
-    ],
-    " 操作。"
-  ],
+  "77a835a389966652": "Behind upstream. Pull/rebase first.",
   "dd0d376a9100cb49": [["name"], " 的 Git 操作"],
   "2baafdd458681dbe": "Git 操作",
-  "ef55448144914e38": "Git 操作选项",
   "8f4547d7366e4b98": "（游离 HEAD）",
   "3e3cc42a6d8bb601": "包含所有文件",
   "0e45d94d1401d20c": ["（", ["selected"], " / ", ["total"], "）"],
   "303ee22b55e168c0": ["包含 ", ["path"]],
   "89a3fea6475d9385": ["在编辑器中打开 ", ["path"]],
   "b8d3d9ed62bb71cf": "留空则自动生成",
+  "b0a2d5197a3da0e6": "Commit on current branch",
+  "6f973de755415124": "Create feature branch & commit",
+  "d61fcc5af307f1de": "Push commits",
   "63a7449d504a9ef5": "在默认分支上执行操作？",
+  "b6cde2883deb054f": "Push on current branch",
+  "e7ea26e167758e80": "Push on new branch",
+  "a18ad88dc339fecb": "Check out feature branch & continue",
   "2c9f15303f6643dd": "提供方",
   "662ee5f0f9e31760": "可见性",
   "18c4c0ec6803e392": "高级",
@@ -6717,11 +6720,10 @@
   "77b5f98f1f9a4ca7": "下一步",
   "5148c9a30e4a5260": "正在发布…",
   "59bb4331e9a8536d": "发布",
+  "70a292334d93255f": "Rewrite commits",
   "f22254f79a6d8ae3": "发布仓库…",
-  "895e269833827873": "落后于上游。请先拉取或变基。",
   "f1f3d81d2a97f0ed": "正在初始化…",
   "463a465f7da99e88": "初始化 Git",
-  "f138b297bd462725": "Git 操作选项",
   "52a49c91029053f0": "文件夹",
   "49ab62abc64e7594": "默认分支",
   "105f99a4e5b6c362": "文件",
@@ -6730,10 +6732,8 @@
   "f780864e3218484a": "无",
   "df6dad594cd78417": "已排除",
   "983426d3b3735ae3": "提交信息（可选）",
-  "bc8c52fd255ea8d0": "在新分支上提交",
-  "0bafdf01b3799538": "提交",
+  "519ec66932ac6e85": "Commit",
   "2d786f6466f42ba1": "中止",
-  "809d74fd98dd8b0f": "检出功能分支并继续",
   "cfb1a85746fe42a4": "正在加星…",
   "567b7f461cf778d0": "感谢你的加星！",
   "db949852ac5b4c41": "这对 T3 Code 的发展很有帮助。",
@@ -6813,7 +6813,6 @@
   "b811b5f23bd8c714": [["label"], " 的权限已变更"],
   "84e3d9146dd3e79f": "此连接仍在使用旧权限，部分操作可能已不可用。请使用包含所需权限的新链接重新配对。",
   "0456cc6a5159b7f9": "打开共享与访问",
-  "5f1f54e42cd5b57a": "上一个工作树",
   "68b22e747355ffc4": ["正在克隆 ", ["name"]],
   "744985ab3a0d1e4e": "取消",
   "60bbf444f2350154": "无法取消克隆",
@@ -7316,6 +7315,7 @@
   "b655b62eded46c1a": "无法加载更早的会话，点击重试",
   "08ff4b5e32bc46b8": "没有匹配的项目。",
   "6392f9e0f61ae70c": "暂无项目",
+  "acf61e222a12bbef": "Show all threads",
   "19df05d390e2c3ae": "显示所有项目",
   "84fa7d3765db7e84": "暂无会话",
   "5a1318ba39deca58": [
@@ -7667,7 +7667,11 @@
           [
             "term",
             "select",
-            { "cr": "change request", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ]
       }
@@ -9214,6 +9218,7 @@
   "e2e660429c930759": "复制用于聊天应用",
   "7b8a7cd89a22d822": "复制为 PNG",
   "392217ef284328ee": ["读取 ", ["label"], " 上的会话"],
+  "adb5ece9f90ee85b": "Could not load thread",
   "ef2f7c9e97179446": ["允许 ", ["server"], " 运行 ", ["tool"], " 吗？"],
   "f068d785016c5b55": ["要发送这条来自 ", ["server"], " 的消息吗？"],
   "87a3348166130447": ["要保存来自 ", ["server"], " 的 ", ["names"], " 吗？"],
@@ -9559,6 +9564,7 @@
   "a64b88f40d61fcbb": "这会永久清除它的对话记录。",
   "a35ead4a249eb413": "无法删除侧聊",
   "1c6364f171ad0ff0": "把这段侧聊附加到主会话的下一条消息中。",
+  "f8858e5bee58e150": "Side chat actions",
   "45c215da3febd92d": "删除侧聊",
   "62f78eb2a68beddf": "关闭侧聊",
   "a5e57fdfde50aade": "添加到聊天",
@@ -10068,6 +10074,8 @@
   "7ac4455553fe632a": "继续",
   "dbdefddd97dbdbac": "移动会话",
   "2eb5dc55455e0d27": "（空响应）",
+  "824996b77e4ab79c": "T3 Code: Incomplete response",
+  "c8a5f6014cd62bc7": "Incomplete response",
   "afe99176d9110617": "从这条回复分叉",
   "11fc20f20336b19a": "回复这条回答",
   "f6958f38dc87c712": "从这条回复分叉",
@@ -10134,6 +10142,7 @@
   "6c7a46304d5a10a9": ["已达到用量限制。请在 ", ["resetTime"], " 后重试。"],
   "1879b8ed43369156": "已达到用量上限。",
   "f6d3932712b66fe8": [["label"], "，工具调用失败"],
+  "e648389bedf40658": [["label"], ", tool call running"],
   "e294915783acc627": "工具调用失败",
   "8ecb601325fea12b": ["打开 ", ["title"]],
   "bbe34284050132a0": "打开已创建的会话",
@@ -12606,7 +12615,17 @@
   "ec4bf0bce12d6b9c": "正在关联…",
   "3e42814d5a07cf27": "关联",
   "2fa87a620c5db1e0": "关联 PR",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " 想要合并到 ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " 想要合并到 ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "无法保存维护者权限",
   "0132728080519974": [
     "复制 ",
@@ -12874,7 +12893,6 @@
       }
     ]
   ],
-  "050b22cc7940fd2c": "调整 PR 代码文件区大小",
   "c55f7505a683844c": [
     [
       "term",
@@ -14154,7 +14172,14 @@
   "90084d8fffa782d8": "由你关联",
   "d7ed527e069220cf": "从本会话创建",
   "8f6d43742110dd63": "由智能体关联",
-  "a3d03da7c8b9912e": ["关联于", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "关联于",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "在堆叠中发现",
   "edd5611a96a67013": "已忽略",
   "3d6039f3e56f6448": "等待托管平台状态",
@@ -14180,8 +14205,24 @@
   "4b45e056cfaefaf6": "从会话中忽略",
   "5f029a6440de2840": "已关联项不可用",
   "f4c3f09d10b451b3": "此会话的环境不可用。",
-  "d2645d42c8609ac7": [["count", "plural", { "other": ["已关联 ", ["count"], " 个"] }]],
-  "5b244ccb8a5d771e": [["count", "plural", { "other": [["count"], " 个开放"] }]],
+  "d2645d42c8609ac7": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已关联 ", ["count"], " 个"]
+      }
+    ]
+  ],
+  "5b244ccb8a5d771e": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 个开放"]
+      }
+    ]
+  ],
   "106c1bf3308a8c33": "关注中：检查完成、有人评论或分支出现冲突时，智能体会被唤醒",
   "15a560968264b0ed": "打开",
   "a4e0e1e0bad3dcd8": "没有已关联的 PR",
@@ -14822,7 +14863,15 @@
   "e05df18a60c4310e": "共享策略",
   "1a242d5421628927": "控制后台任务达到设定间隔后是否允许运行。",
   "77fdf9a4e5c0285d": "在后台刷新远程分支状态。",
-  "f611fca39aa67e8f": [["count", "plural", { "other": "秒" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "other": "秒"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "提供方状态检查间隔",
   "bae66b38e31db722": "刷新提供方的可用状态、版本和认证状态。模型目录是否更新取决于“提供方更新检查”设置。",
   "4105164e21ea3baf": "主机电源监测",
@@ -18150,6 +18199,14 @@
       ]
     }
   ],
+  "3bfe5f9fa2ad3169": [
+    "Changes waiting to sync on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " environments."
+  ],
   "a8c2b705bbb43a80": "没有匹配结果。",
   "9918143fb25b59c9": "设置分类",
   "37f93cf8a394f529": "搜索",
@@ -20131,6 +20188,7 @@
     ]
   ],
   "5d951bbad16901a1": "已置顶",
+  "9386315e11eaed10": ["Filter threads: ", ["filters"]],
   "c44f94c59e5d5430": [
     [
       "count",
@@ -21953,8 +22011,24 @@
   "f98a3eced4876b0c": "娱乐与生活",
   "99787fcc8906b220": "表情",
   "9f218771174cc38d": "字母图标",
-  "d181b3bad4079daa": [["count", "plural", { "other": ["已撰写 ", ["count"], " 份 T3 反馈"] }]],
-  "e7c9da1231bedb7a": [["count", "plural", { "other": ["尝试撰写 ", ["count"], " 份 T3 反馈"] }]],
+  "d181b3bad4079daa": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已撰写 ", ["count"], " 份 T3 反馈"]
+      }
+    ]
+  ],
+  "e7c9da1231bedb7a": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试撰写 ", ["count"], " 份 T3 反馈"]
+      }
+    ]
+  ],
   "99d5c1ebf7b55fa5": [
     [
       "status",
@@ -21969,8 +22043,24 @@
       }
     ]
   ],
-  "7691b8f075264bbf": [["count", "plural", { "other": ["已搜索 T3 工具 ", ["count"], " 次"] }]],
-  "8da6d26f2524bdc3": [["count", "plural", { "other": ["尝试搜索 T3 工具 ", ["count"], " 次"] }]],
+  "7691b8f075264bbf": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已搜索 T3 工具 ", ["count"], " 次"]
+      }
+    ]
+  ],
+  "8da6d26f2524bdc3": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试搜索 T3 工具 ", ["count"], " 次"]
+      }
+    ]
+  ],
   "0bbbf11cb77ddc50": [
     [
       "status",
@@ -22044,8 +22134,22 @@
   "a0a40e4f3b7652dd": [["label"], "条目"],
   "6bfbb7478e35f0f6": "词典",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": ["（经由 ", { "i": 3, "v": "v" }, "）"] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        "（经由 ",
+        {
+          "i": 3,
+          "v": "v"
+        },
+        "）"
+      ]
+    }
   ],
   "1d39176684bf17b3": "无法插入技能说明。请选择完整且可读的本地技能文件。",
   "215ec8bfe5df602c": "仍在把技能说明插入这条消息。",

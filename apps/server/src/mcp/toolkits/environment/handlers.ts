@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as SourceRebuild from "../../../cloud/SourceRebuild.ts";
 import * as Environment from "../../../environment/ServerEnvironment.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
@@ -316,6 +317,22 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
         machine: yield* machine,
       };
     }),
+  ),
+  t3_environment_rebuild: McpToolAccess.writesEnvironment(
+    () =>
+      Effect.gen(function* () {
+        yield* access;
+        const service = yield* SourceRebuild.SourceRebuild;
+        return yield* service
+          .request()
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new OrchestratorMcpFailure({ code: "orchestration_error", message: cause.message }),
+            ),
+          );
+      }),
+    { linkedCallers: "allowed" },
   ),
   t3_environment_preferences_update: McpToolAccess.writesEnvironment((patch, check) =>
     Effect.gen(function* () {
