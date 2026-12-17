@@ -245,6 +245,16 @@ it("maps finite Copilot quota snapshots and skips unlimited entitlements", () =>
           overage: 0,
           overageAllowedWithExhaustedQuota: false,
         },
+        // A plan without this allowance must not read as used up.
+        completions: {
+          isUnlimitedEntitlement: false,
+          entitlementRequests: 0,
+          usedRequests: 0,
+          usageAllowedWithExhaustedQuota: false,
+          remainingPercentage: 0,
+          overage: 0,
+          overageAllowedWithExhaustedQuota: false,
+        },
         premium_interactions: {
           isUnlimitedEntitlement: false,
           entitlementRequests: 1000,
@@ -297,6 +307,7 @@ it("keeps one /compact and one /model, since T3 has its own", () => {
   const commands = gitHubCopilotSlashCommands([
     { name: "compact", description: "Copilot's" },
     { name: "model", description: "Copilot's" },
+    { name: "allow-all", description: "Copilot's" },
     { name: "usage", description: "Show usage" },
   ]);
 

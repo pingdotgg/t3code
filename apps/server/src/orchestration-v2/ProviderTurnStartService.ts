@@ -339,8 +339,8 @@ const nativeSessionLoadFailed = (error: unknown): boolean =>
 
 /**
  * Whether a non-truncating provider's native session lost the conversation kept before `run`.
- * Rollback resets it: the newest accepted turn was rolled back (works without legacy-missing
- * native ids) or ran under another native id (rollback of runs the provider never accepted).
+ * A rollback that resets it opens another native session, so the newest accepted turn ran under
+ * another native id. Turns from before those ids were recorded count as lost once rolled back.
  */
 const nativeSessionMissesKeptTurns = (
   projection: Pick<
@@ -375,8 +375,9 @@ const nativeSessionMissesKeptTurns = (
     });
   return (
     keepsHistory &&
-    (runsById.get(newest.runId)?.status === "rolled_back" ||
-      (newest.nativeThreadId !== undefined && newest.nativeThreadId !== nativeId)) &&
+    (newest.nativeThreadId === undefined
+      ? runsById.get(newest.runId)?.status === "rolled_back"
+      : newest.nativeThreadId !== nativeId) &&
     !projection.contextHandoffs.some(
       (handoff) =>
         handoff.toProviderThreadId === providerThread.id &&

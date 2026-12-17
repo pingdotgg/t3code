@@ -1,4 +1,4 @@
-import type { SessionEvent } from "@microsoft/copilot-sdk";
+import type { PermissionRequest, SessionEvent } from "@microsoft/copilot-sdk";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import type * as AcpSchema from "effect-acp/compat";
@@ -7,6 +7,7 @@ import type { AcpAdapterV2ExtensionContext } from "@t3tools/provider-acp/server/
 import { makeCopilotSubagentRouting } from "@t3tools/provider-acp-registry/server/copilotAcp";
 
 import {
+  copilotApprovalPresentation,
   copilotPermissionDecision,
   copilotSdkClosesAssistantMessage,
   copilotSdkForkBoundary,
@@ -17,6 +18,7 @@ import {
   copilotSdkMcpAppDocument,
   copilotSdkMcpServers,
   copilotSdkProposedPlan,
+  copilotSessionApproval,
   copilotSkillCommandNames,
   copilotSkillCommandText,
   copilotSlashCommand,
@@ -112,6 +114,174 @@ it("translates tool events into the ACP updates Copilot's native layer sends", (
   );
 });
 
+it("shows the files a patch changed, created, moved and deleted", () => {
+  const edits = [
+    { path: "C:\\repo\\a.txt", kind: "edit" },
+    { path: "C:\\repo\\my dir\\new.txt", kind: "create" },
+    { path: "C:\\repo\\to.txt", kind: "create" },
+    { path: "C:\\repo\\from.txt", kind: "delete" },
+    { path: "C:\\repo\\gone.txt", kind: "delete" },
+  ];
+  // As Copilot CLI 1.0.125 writes it.
+  const detailedContent = [
+    "\ndiff --git a/C:/repo/a.txt b/C:/repo/a.txt\nindex 0000000..0000000 100644\n--- a/C:/repo/a.txt\n+++ b/C:/repo/a.txt\n@@ -1,2 +1,2 @@\n one\n--- two\n+++ TWO\n\n",
+    "\ndiff --git a/C:/repo/my dir/new.txt b/C:/repo/my dir/new.txt\ncreate file mode 100644\nindex 0000000..0000000\n--- a/dev/null\n+++ b/C:/repo/my dir/new.txt\ncopilot:whole-file-v1\n@@ -1,0 +1,1 @@\n+hi\n\n",
+    "\ndiff --git a/C:/repo/from.txt b/C:/repo/to.txt\nindex 0000000..0000000 100644\n--- a/C:/repo/from.txt\n+++ b/C:/repo/to.txt\n@@ -0,0 +0,0 @@\n\n",
+    "\ndiff --git a/C:/repo/gone.txt b/dev/null\nindex 0000000..0000000 100644\n--- a/C:/repo/gone.txt\n+++ b/dev/null\ncopilot:whole-file-v1\n@@ -1,1 +0,0 @@\n-bye\n\n",
+  ].join("");
+  const patched = (detailed: string, root = "C:\\") => {
+    const translate = makeCopilotSdkEventTranslator();
+    translate(event("tool.execution_start", { toolCallId: "p", toolName: "apply_patch" }));
+    const [done] = translate(
+      event("tool.execution_complete", {
+        toolCallId: "p",
+        success: true,
+        fileEdits: edits.map((edit) => ({
+          ...edit,
+          path: root === "/" ? edit.path.slice(2).replaceAll("\\", "/") : edit.path,
+        })),
+        result: { content: "Modified", detailedContent: detailed },
+      }),
+    );
+    return done;
+  };
+  assert.deepInclude(patched(detailedContent), {
+    content: [
+      {
+        type: "diff",
+        changes: [{ operation: "modify", path: "C:\\repo\\a.txt" }],
+        patch: { format: "git_patch", text: "@@ -1,2 +1,2 @@\n one\n--- two\n+++ TWO\n" },
+      },
+      {
+        type: "diff",
+        changes: [{ operation: "add", path: "C:\\repo\\my dir\\new.txt" }],
+        patch: { format: "git_patch", text: "@@ -1,0 +1,1 @@\n+hi\n" },
+      },
+      {
+        type: "diff",
+        changes: [{ operation: "move", path: "C:\\repo\\to.txt", oldPath: "C:\\repo\\from.txt" }],
+        patch: {
+          format: "git_patch",
+          text: [
+            'diff --git "a/C:\\\\repo\\\\from.txt" "b/C:\\\\repo\\\\to.txt"',
+            "similarity index 100%",
+            'rename from "C:\\\\repo\\\\from.txt"',
+            'rename to "C:\\\\repo\\\\to.txt"',
+            "",
+          ].join("\n"),
+        },
+      },
+      {
+        type: "diff",
+        changes: [{ operation: "delete", path: "C:\\repo\\gone.txt" }],
+        patch: { format: "git_patch", text: "@@ -1,1 +0,0 @@\n-bye\n" },
+      },
+    ],
+    rawOutput: { content: "Modified" },
+  });
+  // On macOS and Linux, whether or not the path keeps its leading slash.
+  for (const root of ["", "/"]) {
+    const posix = JSON.stringify(patched(detailedContent.replaceAll("C:/", root), "/"));
+    assert.include(posix, '"path":"/repo/to.txt","oldPath":"/repo/from.txt"');
+    assert.include(posix, '"operation":"add","path":"/repo/my dir/new.txt"');
+  }
+  const cut = `${detailedContent.slice(0, 400)}\n\n[Truncated — full output (89.0 KB) temporarily saved to C:\\Temp\\x.txt]`;
+  assert.deepInclude(patched(cut), {
+    content: edits.map(({ path, kind }) => ({
+      type: "diff" as const,
+      changes: [
+        { operation: { edit: "modify", create: "add", delete: "delete" }[kind] as "add", path },
+      ],
+      patch: { format: "omitted", text: "" },
+    })),
+  });
+
+  const { prompt = "" } = copilotApprovalPresentation(
+    {
+      kind: "write",
+      fileName: "C:\\repo\\my dir\\new.txt",
+      intention: "Create file",
+      canOfferSessionApproval: true,
+      diff: detailedContent.replace("+hi", `+hi${"x".repeat(9_000)}`),
+    },
+    undefined,
+  );
+  assert.include(prompt, "+++ TWO");
+  assert.include(prompt, "more characters");
+  assert.isBelow(prompt.length, 6_000);
+});
+
+it("streams a command's output as it comes, then its exit code", () => {
+  const translate = makeCopilotSdkEventTranslator();
+  const output = (toolCallId: string, text: string) =>
+    translate(event("tool.shell_output", { toolCallId, text }));
+  translate(event("tool.execution_start", { toolCallId: "a", toolName: "bash" }));
+  translate(event("tool.execution_start", { toolCallId: "b", toolName: "bash" }));
+  translate(event("tool.execution_start", { toolCallId: "child", toolName: "bash" }, "agent-a"));
+  assert.deepEqual(output("a", "\n"), [
+    {
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: "a",
+      content: { type: "content", content: { type: "text", text: "\n" } },
+    },
+  ]);
+  assert.deepEqual(output("child", "stored with its result"), []);
+
+  const marker = "<shellId: 0 completed with exit code 3>";
+  const [done] = translate(
+    event("tool.execution_complete", {
+      toolCallId: "a",
+      success: true,
+      shellExecution: { exitCode: 3 },
+      // The command printed the same line itself.
+      result: { content: `${marker}\n${marker}` },
+    }),
+  );
+  assert.deepInclude(done, { rawOutput: { content: marker, exitCode: 3 } });
+  assert.deepEqual(output("a", "late"), []);
+
+  translate(event("tool.execution_start", { toolCallId: "long", toolName: "bash" }));
+  output("long", `${"line\n".repeat(5_000)}FINAL ERROR\n`);
+  const sandboxNote = "<this failure may be caused by the active sandbox policy.>";
+  const note = "Output too large to read at once (24 KB). Saved to: /tmp/out.txt";
+  const [long] = translate(
+    event("tool.execution_complete", {
+      toolCallId: "long",
+      success: true,
+      shellExecution: { exitCode: 3 },
+      result: {
+        content: `${note}\nConsider grep.\n\nPreview (first 500 chars):\nline\n${marker}\n${sandboxNote}`,
+      },
+    }),
+  );
+  const longOutput = (long as { rawOutput: { content: string } }).rawOutput.content;
+  assert.isTrue(longOutput.startsWith(`${note}\n${sandboxNote}\n`));
+  assert.isTrue(longOutput.endsWith("line\nFINAL ERROR\n"));
+  assert.strictEqual(longOutput.length, 8_000);
+
+  const [noted] = translate(
+    event("tool.execution_complete", {
+      toolCallId: "noted",
+      success: true,
+      shellExecution: { exitCode: 3 },
+      result: { content: `denied\n${marker}\n${sandboxNote}` },
+    }),
+  );
+  assert.deepInclude(noted, {
+    rawOutput: { content: `denied\n${sandboxNote}`, exitCode: 3 },
+  });
+
+  const [failed] = translate(
+    event("tool.execution_complete", {
+      toolCallId: "b",
+      success: false,
+      shellExecution: { exitCode: 4 },
+      error: { message: "It broke." },
+    }),
+  );
+  assert.deepInclude(failed, { rawOutput: { message: "It broke.", exitCode: 4 } });
+});
+
 it("fails the main agent's running tools on abort and leaves agent tools alone", () => {
   const translate = makeCopilotSdkEventTranslator();
   translate(event("tool.execution_start", { toolCallId: "main", toolName: "bash" }));
@@ -126,7 +296,10 @@ it("fails the main agent's running tools on abort and leaves agent tools alone",
     }),
   );
 
-  assert.deepEqual(translate(event("abort", { reason: "user_initiated" })), [
+  assert.deepEqual(translate(event("assistant.idle")), []);
+  assert.deepEqual(translate(event("abort", { reason: "user_initiated" }, "agent-a")), []);
+  // Copilot can go idle first, and the turn ends there.
+  assert.deepEqual(translate(event("assistant.idle", { aborted: true })), [
     { sessionUpdate: "tool_call_update", toolCallId: "main", status: "failed" },
   ]);
   assert.deepEqual(translate(event("abort", { reason: "user_initiated" })), []);
@@ -144,16 +317,21 @@ it("closes the text segment only when the main agent finishes a message", () => 
 });
 
 it("surfaces a finished plan as a proposal", () => {
-  const [update] = makeCopilotSdkEventTranslator()(
-    event("exit_plan_mode.requested", {
-      requestId: "r1",
-      summary: "Add a file",
-      planContent: "# Plan",
-      actions: [],
-      recommendedAction: "interactive",
-    }),
-  );
-  assert.strictEqual(copilotSdkProposedPlan({ sessionId: "s", update: update! }), "# Plan");
+  const proposal = (summary: string, planContent: string) => {
+    const [update] = makeCopilotSdkEventTranslator()(
+      event("exit_plan_mode.requested", {
+        requestId: "r1",
+        summary,
+        planContent,
+        actions: [],
+        recommendedAction: "interactive",
+      }),
+    );
+    return copilotSdkProposedPlan({ sessionId: "s", update: update! });
+  };
+  assert.strictEqual(proposal("Add a file", "# Plan"), "# Plan");
+  assert.strictEqual(proposal("Add a file", " "), "Add a file");
+  assert.isUndefined(proposal("", ""));
   const [ordinaryTool] = makeCopilotSdkEventTranslator()(
     event("tool.execution_start", {
       toolCallId: "t1",
@@ -220,9 +398,10 @@ it("forks a turn at the next user message, or at the head after the last turn", 
     { ...event("user.message", { delivery: "steering" }), id: "steer" },
     { ...event("user.message", { clientTurnId: COPILOT_STEER_TURN_ID }), id: "t3-steer" },
     { id: "child", type: "user.message", agentId: "child" },
+    { ...event("user.message", { source: "schedule", parentAgentTaskId: "t" }), id: "injected" },
     { ...event("user.message", { isAutopilotContinuation: true }), id: "continue" },
     { id: "final", type: "assistant.message" },
-    { ...event("user.message", { delivery: "queued" }), id: "u2" },
+    { ...event("user.message", { delivery: "queued", parentAgentTaskId: "t" }), id: "u2" },
     { id: "a2", type: "assistant.message" },
   ] as ReadonlyArray<SessionEvent>;
   assert.strictEqual(copilotSdkForkBoundary(history, "u1"), "u2");
@@ -298,6 +477,15 @@ it("hands an MCP tool's UI document over without keeping it in the tool output",
   assert.isUndefined(copilotSdkMcpAppDocument({}, finished.rawOutput));
 });
 
+it("shows only the main agent's context window", () => {
+  const translate = makeCopilotSdkEventTranslator();
+  const usage = { currentTokens: 10, tokenLimit: 100 };
+  assert.deepEqual(translate(event("session.usage_info", usage)), [
+    { sessionUpdate: "usage_update", used: 10, size: 100 },
+  ]);
+  assert.deepEqual(translate(event("session.usage_info", usage, "agent-1")), []);
+});
+
 it("marks each user message so the adapter can confirm a steer landed", () => {
   const [update] = makeCopilotSdkEventTranslator()(event("user.message", { messageId: "m-1" }));
   assert.strictEqual(
@@ -350,8 +538,12 @@ it("rejects a permission unless an allow option was selected", () => {
   const selected = (optionId: string) =>
     copilotPermissionDecision({ outcome: { outcome: "selected", optionId } });
   assert.deepEqual(selected("allow_once"), { kind: "approve-once" });
-  assert.deepEqual(selected("allow_always"), { kind: "approve-for-session" });
-  assert.deepEqual(selected("reject_once"), { kind: "reject" });
+  assert.deepEqual(selected("allow_always"), { kind: "approve-once" });
+  // Without a reason Copilot ends the turn.
+  assert.deepEqual(selected("reject_once"), {
+    kind: "reject",
+    feedback: "Permission was denied.",
+  });
   assert.deepEqual(
     copilotPermissionDecision({
       outcome: { outcome: "selected", optionId: "reject_once" },
@@ -362,6 +554,103 @@ it("rejects a permission unless an allow option was selected", () => {
   assert.deepEqual(copilotPermissionDecision({ outcome: { outcome: "cancelled" } }), {
     kind: "reject",
   });
+});
+
+const shellRequest = (fields: object = {}) =>
+  ({
+    kind: "shell",
+    fullCommandText: "git commit -m a",
+    intention: "Save the work",
+    canOfferSessionApproval: true,
+    hasWriteFileRedirection: false,
+    commandSegments: [{ identifier: "git commit", fullCommandText: "git commit -m a" }],
+    ...fields,
+  }) as unknown as PermissionRequest;
+const shellPrompt = (fields: object = {}) =>
+  ({
+    kind: "commands",
+    fullCommandText: "git commit -m a",
+    commandIdentifiers: ["git commit"],
+    canOfferSessionApproval: true,
+    ...fields,
+  }) as unknown as Parameters<typeof copilotSessionApproval>[1];
+
+it("remembers no more than the one scope an approval names", () => {
+  assert.deepEqual(copilotSessionApproval(shellRequest(), shellPrompt()), {
+    label: 'Always allow "git commit" commands',
+    decision: {
+      kind: "approve-for-session",
+      approval: { kind: "commands", commandIdentifiers: ["git commit"] },
+    },
+  });
+  const segment = { identifier: "git commit", fullCommandText: "git commit" };
+  for (const [request, prompt] of [
+    // The CLI can name one identifier for a longer line.
+    [shellRequest({ commandSegments: [segment, segment] }), shellPrompt()],
+    [shellRequest({ commandSegments: undefined }), shellPrompt()],
+    [shellRequest(), shellPrompt({ commandIdentifiers: ["git commit", "rm"] })],
+    [shellRequest({ hasWriteFileRedirection: true }), shellPrompt()],
+    [shellRequest({ canOfferSessionApproval: false }), shellPrompt()],
+    [shellRequest(), shellPrompt({ canOfferSessionApproval: false })],
+    [shellRequest(), shellPrompt({ kind: "path", accessKind: "read", paths: ["/etc"] })],
+    [shellRequest(), undefined],
+  ] as const) {
+    assert.isUndefined(copilotSessionApproval(request, prompt));
+  }
+  const decisionFor = (request: object) => {
+    const typed = request as PermissionRequest;
+    return copilotSessionApproval(typed, typed as Parameters<typeof copilotSessionApproval>[1])
+      ?.decision;
+  };
+  assert.deepEqual(decisionFor({ kind: "url", url: "https://a.example:8443/x?y" }), {
+    kind: "approve-for-session",
+    domain: "https://a.example:8443",
+  });
+  assert.isUndefined(decisionFor({ kind: "url", url: "file:///etc/passwd" }));
+  assert.deepEqual(decisionFor({ kind: "mcp", serverName: "fx", toolName: "deploy" }), {
+    kind: "approve-for-session",
+    approval: { kind: "mcp", serverName: "fx", toolName: "deploy" },
+  });
+  assert.isUndefined(decisionFor({ kind: "read", path: "/repo/a" }));
+});
+
+it("shows the action an approval runs, with secrets hidden", () => {
+  const command = "git status; git push --force";
+  assert.deepEqual(
+    copilotApprovalPresentation(shellRequest({ fullCommandText: command }), undefined),
+    { requestKind: "command", prompt: command },
+  );
+  const escalation = copilotApprovalPresentation(
+    shellRequest({ fullCommandText: command, requestSandboxBypass: true }),
+    { kind: "path", accessKind: "write", paths: [`/logs/${command}.txt`] },
+  ).prompt;
+  assert.include(escalation, "outside the sandbox");
+  assert.include(escalation, `\n${command}\n`);
+  assert.include(
+    copilotApprovalPresentation(shellRequest({ fullCommandText: command }), {
+      kind: "hook",
+      toolName: "bash",
+      toolArgs: { command },
+    }).prompt,
+    command,
+  );
+  const { prompt = "" } = copilotApprovalPresentation(
+    {
+      kind: "mcp",
+      serverName: "fx",
+      toolName: "deploy",
+      args: {
+        env: "prod",
+        list: [{ "API.Key": "s3cret", access__key: "s3cret" }],
+        Authorization: { bearer: "s3cret" },
+        password: 90210,
+      },
+    } as unknown as PermissionRequest,
+    undefined,
+  );
+  assert.include(prompt, "fx: deploy");
+  assert.include(prompt, "prod");
+  assert.notMatch(prompt, /s3cret|90210/);
 });
 
 it("replays complete messages from history, leaving out sub-agents", () => {
@@ -421,12 +710,8 @@ it("clears MCP tool identity on abort and ignores prototype-key tool names", () 
       _meta: { serverId: "t3", toolName: "search" },
     },
   ]);
-  // After abort, the MCP identity is cleared rather than leaked on late output.
-  assert.deepEqual(translate(event("tool.shell_output", { toolCallId: "mcp-1", text: "late" })), [
-    {
-      sessionUpdate: "tool_call_update",
-      toolCallId: "mcp-1",
-      content: [{ type: "content", content: { type: "text", text: "late" } }],
-    },
-  ]);
+  assert.deepEqual(
+    translate(event("tool.shell_output", { toolCallId: "mcp-1", text: "late" })),
+    [],
+  );
 });

@@ -16,7 +16,20 @@ If `copilot` is not on your `PATH`, set **Binary path** in the provider's settin
 ## Steering a running turn
 
 Send a follow-up while Copilot works, with or without images. It stops the tool the main agent is
-running and answers right away, while background agents keep working.
+running and answers right away, while background agents keep working. A skill you pick waits in the
+queue until the turn ends, because Copilot runs skills only between turns.
+
+A steer uses the running turn's permissions, even when it has to wait for that turn to end. If you
+change **Permissions** while Copilot works, the change applies from your next message that is not a
+steer. To apply it sooner, stop the turn first.
+
+## Questions
+
+When Copilot offers choices, you can pick one or type your own answer, unless Copilot requires one
+of the listed choices.
+
+An MCP server can ask you to fill in a form or open a link while a turn runs. The question names the
+server. T3 Code never opens the link itself.
 
 ## Approvals
 
@@ -24,11 +37,28 @@ Choose **Auto** in the thread's **Permissions** menu to use Copilot's Assisted r
 Copilot can approve routine actions. T3 Code asks you when Copilot needs a decision or
 cannot complete the review. The **Auto** model picker controls model routing separately.
 
-When Copilot asks to run something, type a reason in the composer to decline with feedback. Copilot
-reads the reason and carries on.
+An approval shows the exact command, file change, address or tool call Copilot wants to run. **Always allow**
+says what it covers and for how long: in **Supervised** until the session is reopened, in **Auto**
+until the turn ends. Send `/reset-allowed-tools` to clear those answers sooner. It is not offered for
+commands that write to a file with `>` or run several things at once.
+
+**Decline** refuses one action and Copilot carries on without it. To decline with a reason, send it
+from the composer instead. **Cancel** stops the turn.
 
 In **Supervised**, commands Copilot marks as read-only, such as `ls` or `git status`, can
 run without asking. Stored **Auto-accept edits** selections fall back to **Supervised**.
+
+## Sandbox
+
+If you turned on Copilot's sandbox, threads use it with the rules you saved. `/sandbox enable` and
+`/sandbox disable` save the choice for all your Copilot sessions and apply it to the open thread
+right away; other open threads follow when they are reopened. When Copilot wants to run something
+outside the sandbox, the approval says so, and you are asked even with **Full access**.
+
+Add `session` to change only the current thread, until T3 Code restarts. Going back to before that
+command does not undo it. A fork normally keeps the choice, but can start with your saved setting,
+for example when you fork a stopped turn or a message from before a `/clear`. Send `/sandbox` to see
+what applies.
 
 ## Plans
 
@@ -53,6 +83,10 @@ looks those tools up when it needs them, as its own apps do, and only T3 Code's 
 loaded. Turn it off if Copilot stops finding a tool from one of your servers; every tool
 definition is then sent with each request.
 
+When a server needs you to sign in, the thread says so once and works without its tools. Sign in
+from a terminal on the computer T3 Code runs on: run `copilot` in the project and send
+`/mcp auth <server>`. Then send `/mcp reload` in the thread to get the server's tools.
+
 If a thread stops with "static system messages and tool definitions exceed this model's context
 budget", your instructions and tools no longer fit the window: turn the setting on, choose the
 **Long** context, or remove MCP servers you do not use.
@@ -61,7 +95,8 @@ budget", your instructions and tools no longer fit the window: turn the setting 
 
 T3 Code reads your Copilot account quota and reset dates directly from the Copilot SDK
 (`account.getQuota`) and parses local Copilot session transcripts under
-`~/.copilot/session-state/*/events.jsonl` for the Usage dashboard.
+`~/.copilot/session-state/*/events.jsonl` (or under `COPILOT_HOME` when you set it) for the Usage
+dashboard.
 
 T3 Code session instructions are appended via the Copilot SDK `systemMessage` hook rather than
 prepended to the first user message.
@@ -86,7 +121,10 @@ calls on its own, including in Supervised mode, so open only projects you trust.
 - **Edit from here** rewinds the conversation, and Copilot forgets the turns you removed.
 - Fork a thread from any Copilot response.
 - `/compact` compacts the conversation.
-- Copilot's own slash commands appear in the composer.
+- Copilot's own slash commands appear in the composer, except those T3 Code replaces: use the
+  **Permissions** menu instead of `/allow-all`, Plan mode instead of `/plan`, and scheduled tasks
+  instead of `/every` and `/after`. `/fleet` is not available. `/every list` and `/every stop <id>`
+  still work, for schedules Copilot already has.
 
 ## MCP Apps
 

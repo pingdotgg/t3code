@@ -103,12 +103,19 @@ const makeTestLayer = () => {
   );
 };
 
+const AFTER_RESTART = "still there?";
+
 function makeFakeSdkClient() {
   const calls: Array<string> = [];
   const firstSend = Deferred.makeUnsafe<void>();
+  const sendAfterRestart = Deferred.makeUnsafe<void>();
   const steerInterrupted = Deferred.makeUnsafe<void>();
   let listener: (next: SessionEvent) => void = () => undefined;
   let sessionConfig: Parameters<CopilotSdkClient["createSession"]>[0] | undefined;
+  let connected = true;
+  let compaction = async () => ({ success: true });
+  let abortCompaction = () => undefined;
+  let commandsGate: { entered: () => void; released: Promise<void> } | undefined;
   const session: CopilotSdkSession = {
     sessionId: "copilot-session-1",
     on: (handler) => {
@@ -117,7 +124,7 @@ function makeFakeSdkClient() {
     },
     send: async ({ prompt }) => {
       calls.push(`send:${prompt}`);
-      Deferred.doneUnsafe(firstSend, Exit.void);
+      Deferred.doneUnsafe(prompt.includes(AFTER_RESTART) ? sendAfterRestart : firstSend, Exit.void);
       return `msg:${prompt}`;
     },
     abort: async () => {
@@ -143,12 +150,28 @@ function makeFakeSdkClient() {
     truncate: async (eventId) => {
       calls.push(`truncate:${eventId}`);
     },
-    compact: async () => {
+    compact: () => {
       calls.push("compact");
+      return compaction();
+    },
+    abortCompaction: async () => abortCompaction(),
+    reloadSkills: async () => ({ errors: [], warnings: [] }),
+    commands: async () => {
+      commandsGate?.entered();
+      await commandsGate?.released;
+      return [{ name: "grilling", kind: "skill", description: "" }];
+    },
+    resetSessionApprovals: async () => {
+      calls.push("reset-approvals");
       return { success: true };
     },
-    reloadSkills: async () => ({ errors: [], warnings: [] }),
-    commands: async () => [{ name: "grilling", kind: "skill", description: "" }],
+    sandboxState: async () => ({ enabled: false, sessionChoice: false }),
+    applySandbox: async ({ enabled }) => ({ enabled, sessionChoice: false }),
+    schedules: async () => [{ id: 3, prompt: "say hi", nextRunAt: "2026-01-01T00:00:00Z" }],
+    stopSchedule: async (id) => {
+      calls.push(`stop-schedule:${id}`);
+      return id === 3;
+    },
     invokeCommand: async (name, input) => {
       calls.push(`invoke:${name}:${input ?? ""}`);
       return { kind: "agent-prompt", prompt: "skill prompt", displayPrompt: `/${name}` };
@@ -167,18 +190,25 @@ function makeFakeSdkClient() {
   };
 
   const client: CopilotSdkClient = {
-    start: async () => undefined,
+    start: async () => {
+      connected = true;
+    },
+    connected: () => connected,
     ping: async () => undefined,
     authStatus: async () => ({ isAuthenticated: true }),
     getQuota: async () => ({ quotaSnapshots: {} }),
     serverCommands: async () => [],
     discoverSkills: async () => [],
+    savedSandbox: async () => undefined,
     listModels: async () => ({ models: [{ id: "model-a", name: "Model A" } as Model] }),
     createSession: async (config) => {
       sessionConfig = config;
       return session;
     },
-    resumeSession: async () => session,
+    resumeSession: async (sessionId) => {
+      calls.push(`resume:${sessionId}`);
+      return session;
+    },
     fork: async () => "copilot-session-2",
     sessionHistory: async () => [],
     generateText: async () => "",
@@ -190,7 +220,37 @@ function makeFakeSdkClient() {
     calls,
     client,
     firstSend,
+    sendAfterRestart,
     steerInterrupted,
+    disconnect: () => {
+      connected = false;
+    },
+    holdCommands: () => {
+      const entered = Promise.withResolvers<void>();
+      const released = Promise.withResolvers<void>();
+      commandsGate = { entered: entered.resolve, released: released.promise };
+      return { entered: entered.promise, release: released.resolve };
+    },
+    refuseCompaction: () => {
+      compaction = async () => {
+        throw new Error("Request session.history.compact failed with message: Nothing to compact.");
+      };
+    },
+    holdCompaction: () => {
+      const entered = Promise.withResolvers<void>();
+      const aborted = Promise.withResolvers<never>();
+      compaction = () => {
+        entered.resolve();
+        return aborted.promise;
+      };
+      abortCompaction = () => {
+        aborted.reject(
+          new Error("Request session.history.compact failed with message: Compaction Cancelled"),
+        );
+        return undefined;
+      };
+      return entered.promise;
+    },
     emit: (next: SessionEvent) => listener(next),
     sessionConfig: () => sessionConfig!,
   };
@@ -261,6 +321,7 @@ it.layer(makeTestLayer(), { excludeTestServices: true })(
       () =>
         Effect.gen(function* () {
           const fake = makeFakeSdkClient();
+          let runtimes = 0;
           const adapter = yield* makeGitHubCopilotAdapterV2({
             instanceId: INSTANCE_ID,
             settings: SETTINGS,
@@ -268,11 +329,13 @@ it.layer(makeTestLayer(), { excludeTestServices: true })(
             fileSystem: yield* FileSystem.FileSystem,
             path: yield* Path.Path,
             selfInvocation: yield* resolveSelfInvocation(),
-            makeRuntime: (runtimeInput) =>
-              makeCopilotSdkRuntime({
+            makeRuntime: (runtimeInput) => {
+              runtimes += 1;
+              return makeCopilotSdkRuntime({
                 ...runtimeInput,
                 client: fake.client,
-              }),
+              });
+            },
           });
 
           const threadId = ThreadId.make("thread-1");
@@ -364,6 +427,7 @@ it.layer(makeTestLayer(), { excludeTestServices: true })(
                   kind: "shell",
                   toolCallId: id,
                   intention: "Run shell",
+                  fullCommandText: `rm ${id}`,
                   managedApprovalRequired: managed,
                 } as PermissionRequest,
                 {
@@ -373,8 +437,19 @@ it.layer(makeTestLayer(), { excludeTestServices: true })(
               ),
             );
             let requestId: RuntimeRequestId | undefined;
-            while (requestId === undefined) {
+            let card: unknown;
+            while (requestId === undefined || card === undefined) {
               const next = yield* Queue.take(received);
+              if (
+                next.type === "turn_item.updated" &&
+                next.turnItem.type === "approval_request" &&
+                next.turnItem.status === "waiting"
+              ) {
+                card = [
+                  next.turnItem.prompt,
+                  next.turnItem.options?.map(({ decision }) => decision),
+                ];
+              }
               if (
                 next.type === "runtime_request.updated" &&
                 next.runtimeRequest.status === "pending"
@@ -383,6 +458,7 @@ it.layer(makeTestLayer(), { excludeTestServices: true })(
                 requestId = next.runtimeRequest.id;
               }
             }
+            assert.deepEqual(card, [`rm ${id}`, ["cancel", "decline", "accept"]]);
             yield* session.respondToRuntimeRequest({
               requestId,
               decision: "decline",
@@ -393,6 +469,30 @@ it.layer(makeTestLayer(), { excludeTestServices: true })(
               feedback: "use pnpm instead",
             });
           }
+
+          // Copilot ignores a skill sent mid-turn, so the orchestrator has to queue it.
+          // The skills it listed before still count while it lists them again.
+          const listed = fake.holdCommands();
+          fake.emit(event("commands.changed"));
+          yield* Effect.promise(() => listed.entered);
+          const declined = yield* session
+            .steerTurn({
+              threadId,
+              runId,
+              providerThread,
+              providerTurnId,
+              message: {
+                messageId: MessageId.make("msg-steer-skill"),
+                text: "$grilling again",
+                attachments: [],
+                createdBy: "user",
+                creationSource: "web",
+              },
+            })
+            .pipe(Effect.flip);
+          listed.release();
+          assert.strictEqual(declined._tag, "ProviderAdapterSteerDeclinedError");
+          assert.notInclude(fake.calls.join(), "grilling again");
 
           // Exercise active steering through typed CopilotSdkControls and confirm delivery.
           const steerFiber = yield* session
@@ -447,32 +547,171 @@ it.layer(makeTestLayer(), { excludeTestServices: true })(
           });
           assert.include(fake.calls, "cancel:task-1");
 
+          // Output goes to open rows as it comes; a command killed without a result keeps it.
+          const command = { toolCallId: "cmd-1" };
+          fake.emit(
+            event("tool.execution_start", {
+              ...command,
+              toolName: "bash",
+              arguments: { command: "make" },
+            }),
+          );
+          fake.emit(event("tool.shell_output", { ...command, text: "one\n" }));
+          fake.emit(event("tool.shell_output", { ...command, text: "two" }));
+          fake.emit(event("tool.execution_complete", { ...command, success: false }));
+
           // Finish the turn cleanly and verify terminal completion arrives.
           fake.emit(event("assistant.message_delta", { deltaContent: "done" }));
           fake.emit(event("assistant.idle"));
           fake.emit(event("session.idle"));
           let terminalStatus: string | undefined;
+          const liveOutput: Array<string> = [];
+          const storedOutput: Array<string | undefined> = [];
           while (terminalStatus === undefined) {
             const next = yield* Queue.take(received);
+            if (next.type === "command_output.delta") liveOutput.push(next.chunk);
+            if (next.type === "turn_item.updated" && next.turnItem.type === "command_execution") {
+              storedOutput.push(next.turnItem.output);
+            }
             if (next.type === "turn.terminal") {
               terminalStatus = next.status;
             }
           }
           assert.strictEqual(terminalStatus, "completed");
+          assert.deepEqual(liveOutput, ["one\n", "two"]);
+          assert.deepEqual(storedOutput, [undefined, "one\ntwo"]);
 
           // Exercise compaction through typed CopilotSdkControls.
-          yield* session.compactThread!(
-            makeTurnInput(threadId, providerThread, RunId.make("run-2"), 2, "/compact"),
-          );
-          let compactTerminalStatus: string | undefined;
-          while (compactTerminalStatus === undefined) {
+          const compact = Effect.fnUntraced(function* (ordinal: number, stopAfter?: Promise<void>) {
+            yield* session.compactThread!(
+              makeTurnInput(
+                threadId,
+                providerThread,
+                RunId.make(`run-${ordinal}`),
+                ordinal,
+                "/compact",
+              ),
+            );
+            let compacted = false;
+            while (true) {
+              const next = yield* Queue.take(received);
+              if (next.type === "turn_item.updated" && next.turnItem.type === "compaction") {
+                compacted = true;
+              }
+              if (
+                stopAfter !== undefined &&
+                next.type === "provider_turn.updated" &&
+                next.providerTurn.status === "running"
+              ) {
+                yield* Effect.promise(() => stopAfter);
+                yield* session.interruptTurn({
+                  providerThread,
+                  providerTurnId: next.providerTurn.id,
+                });
+              }
+              if (next.type === "turn.terminal") return { status: next.status, compacted };
+            }
+          });
+          assert.deepEqual(yield* compact(2), { status: "completed", compacted: true });
+          fake.refuseCompaction();
+          assert.deepEqual(yield* compact(3), { status: "completed", compacted: false });
+          assert.deepEqual(yield* compact(4, fake.holdCompaction()), {
+            status: "interrupted",
+            compacted: false,
+          });
+          assert.include(fake.calls, "compact");
+
+          // Cancel on one approval ends the turn at once, with its other cards and later messages.
+          const cancelled = makeTurnInput(threadId, providerThread, RunId.make("run-5"), 5, "go");
+          yield* session.startTurn(cancelled);
+          const answers: Array<Promise<unknown>> = [];
+          const cards = new Map<RuntimeRequestId, string>();
+          let cancelledTurnId: ProviderTurnId | undefined;
+          let outcome: string | undefined;
+          while (outcome === undefined) {
             const next = yield* Queue.take(received);
+            if (
+              next.type === "provider_turn.updated" &&
+              next.providerTurn.status === "running" &&
+              cancelledTurnId === undefined
+            ) {
+              cancelledTurnId = next.providerTurn.id;
+              for (const toolCallId of ["first", "second"]) {
+                answers.push(
+                  Promise.resolve(
+                    permission(
+                      {
+                        kind: "shell",
+                        toolCallId,
+                        fullCommandText: toolCallId,
+                      } as PermissionRequest,
+                      { sessionId: "copilot-session-1" },
+                    ),
+                  ),
+                );
+              }
+            }
+            if (next.type === "runtime_request.updated") {
+              cards.set(next.runtimeRequest.id, next.runtimeRequest.status);
+              if (cards.size === 2 && next.runtimeRequest.status === "pending") {
+                yield* session.respondToRuntimeRequest({
+                  requestId: next.runtimeRequest.id,
+                  decision: "cancel",
+                });
+                for (const answer of answers) yield* Effect.promise(() => answer);
+                const late = yield* session
+                  .steerTurn({
+                    threadId,
+                    runId: cancelled.runId,
+                    providerThread,
+                    providerTurnId: cancelledTurnId!,
+                    message: cancelled.message,
+                  })
+                  .pipe(Effect.flip);
+                assert.strictEqual(late._tag, "ProviderAdapterSteerDeclinedError");
+                // With only background agents left, this is the last event Copilot sends.
+                fake.emit(event("assistant.idle", { aborted: true }));
+              }
+            }
             if (next.type === "turn.terminal") {
-              compactTerminalStatus = next.status;
+              outcome = next.status === "interrupted" ? next.reason : next.status;
             }
           }
-          assert.strictEqual(compactTerminalStatus, "completed");
-          assert.include(fake.calls, "compact");
+          assert.strictEqual(outcome, "Stopped by user");
+          assert.strictEqual([...cards.values()][0], "cancelled");
+
+          // Copilot exiting between turns costs the next message nothing: a new process takes it.
+          fake.disconnect();
+          yield* session.startTurn(
+            makeTurnInput(threadId, providerThread, RunId.make("run-6"), 6, AFTER_RESTART),
+          );
+          assert.strictEqual(runtimes, 2);
+          yield* Deferred.await(fake.sendAfterRestart);
+          assert.include(fake.calls, "resume:copilot-session-1");
+          assert.lengthOf(
+            fake.calls.filter((call) => call.startsWith("send:") && call.includes(AFTER_RESTART)),
+            1,
+          );
+          fake.emit(
+            event("session.error", { errorType: "query", statusCode: 402, message: "No credits" }),
+          );
+          while (true) {
+            const next = yield* Queue.take(received);
+            if (next.type !== "turn.terminal") continue;
+            assert.strictEqual(next.status, "failed");
+            assert.strictEqual(next.failure?.class, "usage_limit");
+            break;
+          }
+
+          fake.disconnect();
+          yield* session.ensureThread({
+            threadId,
+            providerSessionId,
+            modelSelection: MODEL_SELECTION,
+            runtimePolicy: RUNTIME_POLICY,
+            forceNewNativeThread: true,
+          });
+          assert.strictEqual(runtimes, 3);
 
           yield* Fiber.interrupt(drain);
         }).pipe(Effect.scoped),

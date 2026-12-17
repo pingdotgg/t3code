@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 
+import { CodexProviderCapabilitiesV2 } from "../../Adapters/CodexAdapterV2.ts";
 import { Provider, Story, Thread } from "../Story.ts";
 
 describe("Spec: Checkpoint Rollback & Conversation Rewind", () => {
@@ -54,6 +55,47 @@ describe("Spec: Checkpoint Rollback & Conversation Rewind", () => {
       );
     },
   );
+
+  it.effect("keeps a session the provider rewound itself, without copying the history", () => {
+    const t1 = Thread.ref("rollback-native");
+    const fork = Thread.ref("rollback-native-fork");
+    const acpStory = Story.make({
+      name: "checkpoint-rollback-native",
+      providers: {
+        codex: {
+          capabilities: {
+            checkpointing: {
+              ...CodexProviderCapabilitiesV2.checkpointing,
+              providerCanRollbackConversation: false,
+            },
+          },
+        },
+      },
+    });
+    return acpStory(
+      Story.runningTurn(t1, "turn 1"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "turn 2")),
+      Story.turnStarts(t1, "turn 2"),
+      Story.emit(Provider.turnCompleted(t1)),
+
+      Story.when(Thread.rollback(t1, 1, { restoreFiles: false })),
+      Story.call(Provider.rollbackThread, { threadId: t1 }),
+      Story.succeed(Provider.rollbackThread),
+
+      Story.when(Thread.fork(t1, fork)),
+      Story.when(Thread.send(fork, "branch off")),
+      Story.call(Provider.forkThread, { threadId: fork }),
+      Story.succeed(Provider.forkThread),
+      Story.turnStarts(fork, "branch off"),
+
+      Story.when(Thread.send(t1, "turn 3")),
+      Story.turnStarts(t1, "turn 3"),
+      Story.projection(t1, ({ contextHandoffs }) => {
+        assert.lengthOf(contextHandoffs, 0);
+      }),
+    );
+  });
 
   it.effect("forgets context usage measured before a rewind to the thread start", () => {
     const t1 = Thread.ref("rollback-context-usage");

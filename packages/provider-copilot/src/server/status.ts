@@ -66,6 +66,7 @@ import {
   copilotContextTiers,
   isCopilotAutoModel,
   visibleCopilotAutoTiers,
+  t3OwnedCopilotCommand,
 } from "./copilotSdkEvents.ts";
 
 class GitHubCopilotProbeError extends Schema.TaggedError<GitHubCopilotProbeError>()(
@@ -124,7 +125,9 @@ export function gitHubCopilotUsageLimits(
 ): ServerProviderUsageLimits {
   const windows: Array<ServerProviderUsageWindow> = [];
   for (const [id, entry] of Object.entries(quota.quotaSnapshots)) {
-    if (entry === undefined || entry.isUnlimitedEntitlement) continue;
+    // Copilot lists allowances a plan does not include as 0% left of nothing.
+    if (entry === undefined || entry.isUnlimitedEntitlement || entry.entitlementRequests === 0)
+      continue;
     const resetDate =
       entry.resetDate === undefined ? Option.none() : DateTime.make(entry.resetDate);
     const resetsAt = Option.isSome(resetDate) ? DateTime.formatIso(resetDate.value) : undefined;
@@ -217,7 +220,12 @@ export function gitHubCopilotSlashCommands(
     COMPACT_SLASH_COMMAND,
     ...commands
       // T3 Code's own /model is in the same menu and picks the thread's model.
-      .filter((command) => command.name !== COMPACT_SLASH_COMMAND.name && command.name !== "model")
+      .filter(
+        (command) =>
+          command.name !== COMPACT_SLASH_COMMAND.name &&
+          command.name !== "model" &&
+          t3OwnedCopilotCommand(command.name) === undefined,
+      )
       .map((command) => ({
         name: command.name,
         description: command.description,

@@ -44,6 +44,7 @@ import { GitHubCopilotSettings } from "../settings.ts";
 import { copilotLaunchCommand, makeCopilotSdkClient } from "./copilotSdkClient.ts";
 import {
   COPILOT_META_KEY,
+  copilotSdkApprovalPresentation,
   copilotSdkCarriesSystemInstructions,
   copilotSdkClosesAssistantMessage,
   copilotSdkForkFromTurn,
@@ -51,11 +52,14 @@ import {
   copilotSdkProposedPlan,
   copilotSkillCommandNames,
   copilotSkillCommandText,
+  copilotSlashCommand,
+  t3OwnedCopilotCommand,
 } from "./copilotSdkEvents.ts";
 import {
   compactCopilotSdkSession,
   copilotSdkMcpAppControls,
   copilotSdkSteering,
+  isCopilotSdkDisconnected,
   makeCopilotSdkRuntime,
   type CopilotSdkRuntimeOptions,
   rollbackCopilotSdkSession,
@@ -116,11 +120,41 @@ function makeCopilotSdkMcpApps(
   };
 }
 
+/** Offers "Always allow" only where the runtime attached a rule, under the scope it stands for. */
+const gitHubCopilotApprovalOptions: NonNullable<AcpAdapterV2Flavor["approvalOptions"]> = ({
+  options,
+}) => {
+  const always = options.find((option) => option.kind === "allow_always");
+  return [
+    { decision: "cancel", label: "Cancel" },
+    { decision: "decline", label: "Decline" },
+    ...(always === undefined
+      ? []
+      : [{ decision: "acceptForSession" as const, label: always.name }]),
+    { decision: "accept", label: "Approve" },
+  ];
+};
+
+/**
+ * Copilot reports a used-up quota as `quota`, or as an ordinary `query` error with HTTP 402, and a
+ * credit cap the user set as `session_limits`.
+ */
+function isCopilotUsageLimit(cause: unknown) {
+  const error = isAcpRequestError(cause) ? unknownRecord(cause.data) : undefined;
+  return (
+    error?.errorType === "quota" ||
+    error?.errorType === "rate_limit" ||
+    error?.errorType === "session_limits" ||
+    error?.statusCode === 402 ||
+    error?.statusCode === 429
+  );
+}
+
 function gitHubCopilotPromptFailure(cause: unknown) {
   return makeProviderFailure({
     cause,
     ...(isAcpRequestError(cause) ? { message: cause.errorMessage, code: String(cause.code) } : {}),
-    class: "provider_error",
+    class: isCopilotUsageLimit(cause) ? "usage_limit" : "provider_error",
   });
 }
 
@@ -138,17 +172,23 @@ export interface GitHubCopilotAdapterV2Options {
   ) => ReturnType<AcpAdapterV2Flavor["makeRuntime"]>;
 }
 
-type CopilotRuntimeInput = AcpAdapterV2RuntimeInput & Pick<CopilotSdkRuntimeOptions, "onCommands">;
+type CopilotRuntimeInput = AcpAdapterV2RuntimeInput &
+  Pick<CopilotSdkRuntimeOptions, "onCommands" | "customModels">;
 
 function makeFlavor(options: GitHubCopilotAdapterV2Options): AcpAdapterV2Flavor {
   const routing = makeCopilotSubagentRouting();
   const sessionSkills = new Map<string, ReadonlySet<string>>();
+  const skillCommandText = (sessionId: string, text: string) =>
+    copilotSkillCommandText(text, (name) => sessionSkills.get(sessionId)?.has(name) === true);
+  const customModels = readCustomModelEntries(options.settings.customModels).map(
+    (entry) => entry.slug,
+  );
   const makeRuntime = options.makeRuntime ?? makeDefaultRuntime(options);
   return {
     driver: GITHUB_COPILOT_PROVIDER,
     runtimeHarness: "GitHub Copilot",
     capabilities: GitHubCopilotProviderCapabilitiesV2,
-    customModels: readCustomModelEntries(options.settings.customModels).map((entry) => entry.slug),
+    customModels,
     clientCapabilitiesMeta: copilotClientCapabilitiesMeta,
     mcpOverHttp: true,
     promptFailure: gitHubCopilotPromptFailure,
@@ -157,7 +197,19 @@ function makeFlavor(options: GitHubCopilotAdapterV2Options): AcpAdapterV2Flavor 
     extractSubagentUpdate: extractCopilotSubagentUpdate,
     restartRuntimeAfterPromptError: isCopilotLostSessionError,
     reportsPerTurnPromptUsage: true,
-    steering: copilotSdkSteering,
+    isRuntimeDisconnected: isCopilotSdkDisconnected,
+    steering: {
+      ...copilotSdkSteering,
+      // Copilot runs skills only between turns and ignores one sent as a steer.
+      declines: (sessionId, text) => {
+        const command = copilotSlashCommand(skillCommandText(sessionId, text));
+        return (
+          command !== undefined &&
+          (sessionSkills.get(sessionId)?.has(command.name) === true ||
+            t3OwnedCopilotCommand(command.name) !== undefined)
+        );
+      },
+    },
     closesAssistantMessage: copilotSdkClosesAssistantMessage,
     compactSession: {
       supported: () => true,
@@ -167,6 +219,7 @@ function makeFlavor(options: GitHubCopilotAdapterV2Options): AcpAdapterV2Flavor 
     proposedPlanMarkdown: copilotSdkProposedPlan,
     stopBackgroundTask: stopCopilotSdkTask,
     approvalFeedback: true,
+    cancelledApprovalStopsTurn: true,
     ownedModelOptionIds: ["permission_mode"],
     sessionConfigForPolicy: ({ runtimeMode }) => [
       { id: "permission_mode", value: runtimeMode === "auto" ? "assisted" : "manual" },
@@ -179,6 +232,8 @@ function makeFlavor(options: GitHubCopilotAdapterV2Options): AcpAdapterV2Flavor 
       if (policy.runtimeMode === "auto" && review?.assistedApproval !== true) return "ask";
       return "allow";
     },
+    approvalOptions: gitHubCopilotApprovalOptions,
+    approvalPresentation: copilotSdkApprovalPresentation,
     mcpAppDocument: (toolCall) =>
       copilotSdkMcpAppDocument(toolCall.data.meta, toolCall.data.rawOutput),
     mcpApps: makeCopilotSdkMcpApps,
@@ -188,12 +243,12 @@ function makeFlavor(options: GitHubCopilotAdapterV2Options): AcpAdapterV2Flavor 
     rewriteUserText: (text, turnInput) =>
       Effect.sync(() => {
         const id = turnInput.providerThread.nativeThreadRef?.nativeId;
-        const skills = id == null ? undefined : sessionSkills.get(id);
-        return copilotSkillCommandText(text, (name) => skills?.has(name) === true);
+        return id == null ? text : skillCommandText(id, text);
       }),
     makeRuntime: (input) =>
       makeRuntime({
         ...input,
+        customModels,
         onCommands: (id, commands) => {
           if (commands.length === 0) sessionSkills.delete(id);
           else sessionSkills.set(id, copilotSkillCommandNames(commands));

@@ -14,7 +14,9 @@ import * as TestClock from "effect/testing/TestClock";
 import type * as AcpSchema from "effect-acp/compat";
 import * as AcpErrors from "effect-acp/errors";
 
+import { parseElicitationForm } from "@t3tools/provider-acp/server/elicitationForm";
 import { isCopilotLostSessionError } from "@t3tools/provider-acp-registry/server/copilotAcp";
+import { AgentScopeThreadId } from "@t3tools/shared/AgentScope";
 
 import {
   copilotWindowsExecutable,
@@ -61,6 +63,8 @@ function makeFakes() {
   let assistedRefusedIn: "manual" | "allow-all" | undefined;
   let permissionGate: { entered: () => void; released: Promise<void> } | undefined;
   let currentSessionId = "session-1";
+  let savedSandbox: Awaited<ReturnType<CopilotSdkClient["savedSandbox"]>>;
+  let sandbox = { enabled: false, sessionChoice: false };
   const makeSession = (sessionId: string): CopilotSdkSession => ({
     sessionId,
     on: (handler) => {
@@ -136,6 +140,7 @@ function makeFakes() {
     truncate: async (eventId) => {
       calls.push(`truncate:${eventId}`);
     },
+    abortCompaction: async () => undefined,
     compact: async () => {
       calls.push("compact");
       return { success: compactSucceeds };
@@ -145,6 +150,21 @@ function makeFakes() {
       return { errors: ["Invalid skill"], warnings: ["Duplicate name"] };
     },
     commands: async () => [{ name: "usage", description: "Show usage" }],
+    resetSessionApprovals: async () => {
+      calls.push("reset-approvals");
+      return { success: true };
+    },
+    sandboxState: async () => sandbox,
+    applySandbox: async (config) => {
+      calls.push(`sandbox:${JSON.stringify(config)}`);
+      sandbox = { enabled: config.enabled, sessionChoice: false };
+      return sandbox;
+    },
+    schedules: async () => [{ id: 3, prompt: "say hi", nextRunAt: "2026-01-01T00:00:00Z" }],
+    stopSchedule: async (id) => {
+      calls.push(`stop-schedule:${id}`);
+      return id === 3;
+    },
     invokeCommand: async (name, input) => {
       calls.push(`invoke:${name}:${input ?? ""}`);
       return commandResult;
@@ -158,6 +178,7 @@ function makeFakes() {
     },
   });
   const client: CopilotSdkClient = {
+    connected: () => true,
     start: async () => {
       startCalls += 1;
       if (startFailure !== undefined) throw startFailure;
@@ -174,6 +195,7 @@ function makeFakes() {
       listModelsCalls += 1;
       return { models: [...models], ...(auto === undefined ? {} : { auto }) };
     },
+    savedSandbox: async () => savedSandbox,
     createSession: async (config) => {
       sessionConfig = config;
       return makeSession(currentSessionId);
@@ -243,6 +265,15 @@ function makeFakes() {
     },
     failCompact: () => {
       compactSucceeds = false;
+    },
+    saveSandbox: (config: typeof savedSandbox) => {
+      savedSandbox = config;
+    },
+    chooseSandboxForSession: (enabled: boolean) => {
+      sandbox = { enabled, sessionChoice: true };
+    },
+    forgetSandbox: () => {
+      sandbox = { enabled: false, sessionChoice: false };
     },
     setCommandResult: (result: CopilotSdkCommandResult) => {
       commandResult = result;
@@ -415,53 +446,60 @@ it.effect("starts the client once across concurrent and subsequent session calls
   }).pipe(Effect.scoped),
 );
 
-it.effect("keeps Assisted review on resume, rejects prototype modes, and clears on close", () =>
-  Effect.gen(function* () {
-    const fakes = makeFakes();
-    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
-    yield* runtime.start();
-    yield* runtime.setConfigOption("mode", `${MODE_URL}autopilot`);
-    yield* runtime.setConfigOption("permission_mode", "assisted");
+it.effect(
+  "keeps Assisted review and drops Plan on resume, rejects prototype modes, and clears on close",
+  () =>
+    Effect.gen(function* () {
+      const fakes = makeFakes();
+      const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+      yield* runtime.start();
+      yield* runtime.setConfigOption("mode", `${MODE_URL}autopilot`);
+      yield* runtime.setConfigOption("permission_mode", "assisted");
 
-    const invalidMode = yield* runtime.setConfigOption("mode", "toString").pipe(Effect.flip);
-    assert.include(invalidMode.message, "mode toString");
+      const invalidMode = yield* runtime.setConfigOption("mode", "toString").pipe(Effect.flip);
+      assert.include(invalidMode.message, "mode toString");
 
-    fakes.setMode("plan");
-    const loaded = yield* runtime.loadSession("session-2");
+      fakes.setMode("plan");
+      const loaded = yield* runtime.loadSession("session-2");
 
-    assert.strictEqual(loaded.sessionSetupResult.modes?.currentModeId, `${MODE_URL}plan`);
-    assert.strictEqual(fakes.sessionConfig().permissions?.mode, "assisted");
-    fakes.lockPermissions("allow-all");
-    const unsafe = yield* runtime
-      .prompt({ prompt: [{ type: "text", text: "do not send" }] })
-      .pipe(Effect.flip);
-    assert.include(unsafe.message, "could not restore");
-    assert.notInclude(fakes.calls, "send:do not send");
+      assert.strictEqual(loaded.sessionSetupResult.modes?.currentModeId, `${MODE_URL}agent`);
+      fakes.setMode("autopilot");
+      const autopilot = yield* runtime.loadSession("session-2");
+      assert.strictEqual(autopilot.sessionSetupResult.modes?.currentModeId, `${MODE_URL}autopilot`);
+      assert.strictEqual(fakes.sessionConfig().permissions?.mode, "assisted");
+      fakes.lockPermissions("allow-all");
+      const unsafe = yield* runtime
+        .prompt({ prompt: [{ type: "text", text: "do not send" }] })
+        .pipe(Effect.flip);
+      assert.include(unsafe.message, "could not restore");
+      assert.notInclude(fakes.calls, "send:do not send");
 
-    fakes.lockPermissions("manual");
-    const fallback = yield* runtime.setConfigOption("permission_mode", "assisted");
-    assert.strictEqual(
-      fallback.configOptions.find((option) => option.id === "permission_mode")?.currentValue,
-      "assisted",
-    );
-    // Refused Assisted must not gain Manual's read-only shortcut: the request still asks.
-    const decision = yield* Effect.promise(async () =>
-      fakes.sessionConfig().permissions!.onRequest!(
-        { kind: "shell", toolCallId: "t1", readOnly: true } as PermissionRequest,
-        { sessionId: "session-2" },
-      ),
-    );
-    assert.deepEqual(decision, { kind: "reject" });
-    yield* runtime.setConfigOption("permission_mode", "manual");
-    yield* runtime.loadSession("session-3");
-    assert.strictEqual(fakes.sessionConfig().permissions?.mode, "manual");
+      fakes.lockPermissions("manual");
+      const fallback = yield* runtime.setConfigOption("permission_mode", "assisted");
+      assert.strictEqual(
+        fallback.configOptions.find((option) => option.id === "permission_mode")?.currentValue,
+        "assisted",
+      );
+      // Refused Assisted must not gain Manual's read-only shortcut: the request still asks.
+      const decision = yield* Effect.promise(async () =>
+        fakes.sessionConfig().permissions!.onRequest!(
+          { kind: "shell", toolCallId: "t1", readOnly: true } as PermissionRequest,
+          { sessionId: "session-2" },
+        ),
+      );
+      assert.deepEqual(decision, { kind: "reject" });
+      yield* runtime.setConfigOption("permission_mode", "manual");
+      assert.notInclude(fakes.calls, "reset-approvals");
+      yield* runtime.loadSession("session-3");
+      assert.include(fakes.calls, "reset-approvals");
+      assert.strictEqual(fakes.sessionConfig().permissions?.mode, "manual");
 
-    yield* runtime.closeSession();
-    const afterClose = yield* runtime
-      .prompt({ prompt: [{ type: "text", text: "after close" }] })
-      .pipe(Effect.flip);
-    assert.include(afterClose.message, "has not started");
-  }).pipe(Effect.scoped),
+      yield* runtime.closeSession();
+      const afterClose = yield* runtime
+        .prompt({ prompt: [{ type: "text", text: "after close" }] })
+        .pipe(Effect.flip);
+      assert.include(afterClose.message, "has not started");
+    }).pipe(Effect.scoped),
 );
 
 it.effect("prefers httpMcpServers when non-empty and preserves user stdio servers", () =>
@@ -537,7 +575,7 @@ it.effect("approves a read-only shell command without asking, and nothing else",
     yield* runtime.handleRequestPermission(() =>
       Effect.sync(() => {
         asked += 1;
-        return { outcome: { outcome: "selected", optionId: "reject_once" } };
+        return { outcome: { outcome: "cancelled" } };
       }),
     );
     yield* runtime.start();
@@ -607,7 +645,11 @@ it.effect("offers the long context window only where a model has one, keeping it
       ],
       "high",
     );
-    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    const runtime = yield* makeCopilotSdkRuntime({
+      cwd: "/repo",
+      client: fakes.client,
+      customModels: ["custom-model"],
+    });
     yield* runtime.start();
     const option = (yield* runtime.getConfigOptions).find(({ id }) => id === "context_tier");
     assert.strictEqual(option?.currentValue, "default");
@@ -638,6 +680,43 @@ it.effect("offers the long context window only where a model has one, keeping it
       .setConfigOption("context_tier", "long_context")
       .pipe(Effect.flip);
     assert.isTrue(isAcpRequestError(rejected));
+
+    const custom = yield* runtime.setConfigOption("model", "custom-model");
+    assert.strictEqual(
+      custom.configOptions.find(({ id }) => id === "model")?.currentValue,
+      "custom-model",
+    );
+    const unlisted = yield* runtime.setConfigOption("model", "other-model").pipe(Effect.flip);
+    assert.include(unlisted.message, "other-model");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("says once that an MCP server needs a sign-in", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const notices: Array<string> = [];
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    yield* runtime.handleSessionUpdate(({ update }) =>
+      Effect.sync(() => {
+        if (update.sessionUpdate === "notice") notices.push(update.title);
+      }),
+    );
+    const loaded = event("session.mcp_servers_loaded", {
+      servers: [
+        { name: "github", status: "connected" },
+        { name: "tracker", status: "needs-auth" },
+      ],
+    });
+    yield* runtime.start();
+    // Nothing shows a notice between turns, so the next turn does.
+    fakes.emit(loaded);
+    for (const reload of [false, true]) {
+      const prompt = yield* startPrompt(runtime);
+      if (reload) fakes.emit(loaded);
+      fakes.emit(event("session.idle"));
+      yield* Fiber.join(prompt);
+      assert.deepEqual(notices, ['MCP server "tracker" needs you to sign in']);
+    }
   }).pipe(Effect.scoped),
 );
 
@@ -788,6 +867,54 @@ it.effect("does not send a steer that Stop overtook during its permission check"
   }).pipe(Effect.scoped),
 );
 
+it.effect("answers the commands T3 Code owns without running them in Copilot", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const replies: Array<string> = [];
+    const turnIds = new Set<string | undefined>();
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    yield* runtime.handleSessionUpdate((notification) =>
+      Effect.sync(() => {
+        const { update } = notification;
+        if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text") {
+          replies.push(update.content.text);
+        }
+        if (update.sessionUpdate === "session_info_update") {
+          turnIds.add(copilotSdkForkFromTurn.nativeTurnId(notification));
+        }
+      }),
+    );
+    yield* runtime.start();
+    fakes.setHistory([
+      { ...event("user.message"), id: "first" },
+      { ...event("user.message"), id: "second" },
+      { ...event("user.message", {}, "agent-1"), id: "child" },
+    ] as ReadonlyArray<SessionEvent>);
+    const say = (text: string) => runtime.prompt({ prompt: [{ type: "text", text }] });
+
+    for (const text of [
+      "/Allow-All off",
+      "/yolo",
+      " /PLAN add a page",
+      "/fleet go",
+      "/every list",
+    ]) {
+      assert.strictEqual((yield* say(text)).stopReason, "end_turn");
+    }
+    yield* say("/loop 5m say hi");
+    yield* say("/after cancel #3");
+    yield* say("/reset-allowed-tools");
+
+    assert.deepEqual(fakes.calls, ["stop-schedule:3", "reset-approvals"]);
+    assert.strictEqual(replies.length, 8);
+    assert.include(replies[0], "set to Supervised");
+    assert.include(replies[4], "3: say hi");
+    assert.include(replies[5], "did not schedule this");
+    // Rewinding to one of these turns keeps everything up to the prompt before it.
+    assert.deepEqual([...turnIds], ["second"]);
+  }).pipe(Effect.scoped),
+);
+
 it.effect("does not run a native command stopped during its permission check", () =>
   Effect.gen(function* () {
     const fakes = makeFakes();
@@ -869,11 +996,37 @@ it.effect("settles an Autopilot turn on session.autopilot_stopped", () =>
     fakes.emit(event("session.idle", { aborted: true }, "child"));
     fakes.emit(event("session.idle", { aborted: true, mode: "autopilot" }));
     fakes.emit(event("session.error", { originatingMessageId: "previous", message: "old error" }));
+    fakes.emit(event("session.error", { errorType: "hook", message: "postToolUse hook failed" }));
     fakes.emit(event("session.autopilot_stopped", { requestId: "previous", reason: "error" }));
     fakes.emit(
       event("session.autopilot_stopped", { reason: "task_complete", requestId: "message:go" }),
     );
     assert.strictEqual((yield* Fiber.join(prompt)).stopReason, "end_turn");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("does not report a capped or blocked prompt as finished", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    const capped = yield* startPrompt(runtime);
+    fakes.emit(
+      event("session.autopilot_stopped", { reason: "cap_reached", requestId: "message:go" }),
+    );
+    assert.strictEqual((yield* Fiber.join(capped)).stopReason, "max_turn_requests");
+
+    const blocked = yield* startPrompt(runtime);
+    const warning = { warningType: "policy_blocked", message: "Company rule" };
+    fakes.emit(event("session.warning", { ...warning, originatingMessageId: "previous" }));
+    fakes.emit(event("session.warning", { ...warning, originatingMessageId: "message:go" }));
+    fakes.emit(event("session.idle"));
+    assert.strictEqual((yield* Fiber.join(blocked).pipe(Effect.flip)).message, "Company rule");
+
+    const stopped = yield* startPrompt(runtime);
+    yield* runtime.cancel;
+    fakes.emit(event("session.warning", { ...warning, originatingMessageId: "message:go" }));
+    fakes.emit(event("session.idle", { mode: "autopilot" }));
+    assert.strictEqual((yield* Fiber.join(stopped)).stopReason, "cancelled");
   }).pipe(Effect.scoped),
 );
 
@@ -1112,7 +1265,7 @@ it.effect("forks another session using that session's own history", () =>
 
     yield* runtime.forkSession("source", undefined, copilotSdkForkFromTurn.forkMeta("u1"));
 
-    assert.deepEqual(fakes.calls, ["sessionHistory:source", "fork:source:u2"]);
+    assert.deepEqual(fakes.calls, ["sessionHistory:source", "fork:source:u2", "reset-approvals"]);
   }).pipe(Effect.scoped),
 );
 
@@ -1302,14 +1455,17 @@ it.effect("runs a known slash command through invoke and shows its output", () =
     );
     yield* runtime.start();
 
+    fakes.setHistory([event("session.start")]);
     const result = yield* runtime.prompt({ prompt: [{ type: "text", text: "/usage" }] });
 
     assert.strictEqual(result.stopReason, "end_turn");
     assert.deepEqual(fakes.calls, ["invoke:usage:"]);
+    // With no prompt before it, a thread's first command still has a place to rewind to.
     assert.deepEqual(
       seen.map((update) => update.sessionUpdate),
-      ["available_commands_update", "agent_message_chunk"],
+      ["available_commands_update", "agent_message_chunk", "session_info_update"],
     );
+    fakes.setHistory([]);
 
     const reload = yield* runtime.prompt({ prompt: [{ type: "text", text: "/skills reload" }] });
     assert.strictEqual(reload.stopReason, "end_turn");
@@ -1319,6 +1475,130 @@ it.effect("runs a known slash command through invoke and shows its output", () =
       sessionUpdate: "agent_message_chunk",
       content: { type: "text", text: "Error: Invalid skill\nWarning: Duplicate name" },
     });
+  }).pipe(Effect.scoped),
+);
+
+it.effect("runs threads in the sandbox the user saved, with their own rules", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const rules = { userPolicy: { network: { allowOutbound: false } } };
+    const invokeSandbox = (runtimeSettingsChanged: boolean) => {
+      fakes.setCommandResult({ kind: "text", text: "ok", runtimeSettingsChanged });
+      return runtime.prompt({ prompt: [{ type: "text", text: "/sandbox" }] });
+    };
+    const client: CopilotSdkClient = {
+      ...fakes.client,
+      createSession: async (config) => ({
+        ...(await fakes.client.createSession(config)),
+        commands: async () => [{ name: "sandbox", description: "Sandbox" }],
+      }),
+    };
+    const open = makeCopilotSdkRuntime({ cwd: "/repo", client }).pipe(
+      Effect.provideService(AgentScopeThreadId, "sandbox-thread"),
+    );
+    const runtime = yield* open;
+    yield* runtime.start();
+    assert.isUndefined(fakes.sessionConfig().permissions?.sandbox);
+
+    fakes.saveSandbox({ enabled: true, ...rules });
+    // A choice for this thread only is already in force.
+    yield* invokeSandbox(false);
+    assert.deepEqual(fakes.calls, ["invoke:sandbox:"]);
+    yield* invokeSandbox(true);
+    assert.strictEqual(
+      fakes.calls.at(-1),
+      'sandbox:{"enabled":true,"userPolicy":{"network":{"allowOutbound":false}}}',
+    );
+
+    yield* runtime.loadSession("session-2");
+    assert.deepEqual(fakes.sessionConfig().permissions?.sandbox, { enabled: true, ...rules });
+
+    // A thread's own choice outlives the resume a Permissions change causes.
+    fakes.saveSandbox({ enabled: false, ...rules });
+    fakes.chooseSandboxForSession(true);
+    const before = fakes.calls.filter((call) => call.startsWith("sandbox:")).length;
+    yield* runtime.loadSession("session-2");
+    assert.isUndefined(fakes.sessionConfig().permissions?.sandbox);
+    assert.lengthOf(
+      fakes.calls.filter((call) => call.startsWith("sandbox:")),
+      before,
+    );
+
+    // Copilot forgets that choice once the session was closed, and a fork starts without it.
+    fakes.emit(event("session.sandbox_state_changed", { sessionOverride: false }));
+    fakes.forgetSandbox();
+    yield* runtime.loadSession("session-2");
+    assert.include(fakes.calls, "invoke:sandbox:disable session");
+    fakes.emit(event("session.sandbox_state_changed", { sessionOverride: true }));
+    fakes.forgetSandbox();
+    // As `/clear` does, or a session Copilot could not load.
+    const replaced = yield* Effect.flip((yield* open).newSession());
+    assert.include(replaced.message, "could not turn this thread's sandbox back on");
+    const failure = yield* Effect.flip(runtime.forkSession("session-2"));
+    assert.include(failure.message, "could not turn this thread's sandbox back on");
+    assert.strictEqual(fakes.calls.at(-1), "invoke:sandbox:enable session");
+    fakes.emit(event("session.sandbox_state_changed", { sessionOverride: null }));
+  }).pipe(Effect.scoped),
+);
+
+it.effect("stops the turn when the user cancels an approval, but not when they decline", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const aborted = Promise.withResolvers<void>();
+    const client: CopilotSdkClient = {
+      ...fakes.client,
+      createSession: async (config) => {
+        const created = await fakes.client.createSession(config);
+        return { ...created, abort: () => created.abort().then(() => aborted.promise) };
+      },
+    };
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client });
+    let cancels = false;
+    yield* runtime.handleRequestPermission(() =>
+      Effect.succeed({
+        outcome: cancels
+          ? { outcome: "cancelled" }
+          : { outcome: "selected", optionId: "reject_once" },
+      }),
+    );
+    const turn = yield* startPrompt(runtime);
+    const ask = Effect.promise(async () =>
+      fakes.sessionConfig().permissions!.onRequest!(
+        { kind: "shell", toolCallId: "t1", requestSandboxBypass: true } as PermissionRequest,
+        { sessionId: "session-1" },
+      ),
+    );
+    yield* ask;
+    assert.notInclude(fakes.calls, "abort");
+    cancels = true;
+    // Stop answers the open card as well; a second abort could end the next turn.
+    const stopping = yield* Effect.all([ask, runtime.cancel], { concurrency: "unbounded" }).pipe(
+      Effect.forkChild({ startImmediately: true }),
+    );
+    yield* Effect.yieldNow;
+    aborted.resolve();
+    yield* Fiber.join(stopping);
+    assert.deepEqual(
+      fakes.calls.filter((call) => call === "abort"),
+      ["abort"],
+    );
+    // Copilot can still ask until it has stopped, even for a command that needs no approval.
+    const { permissions, interaction } = fakes.sessionConfig();
+    const late = { kind: "shell", toolCallId: "t2", readOnly: true } as PermissionRequest;
+    const askLate = () => permissions!.onRequest!(late, { sessionId: "session-1" });
+    assert.deepEqual(askLate(), { kind: "reject" });
+    yield* runtime.handleElicitation(() => Effect.die("a stopping turn asked a question"));
+    const question = yield* Effect.promise(async () =>
+      Promise.resolve(
+        interaction!.onUserInputRequest!({ question: "Which one?" }, { sessionId: "session-1" }),
+      ).then(() => "answered", String),
+    );
+    assert.include(question, "declined");
+    fakes.emit(event("tool.execution_start", { toolCallId: "t2", toolName: "bash" }));
+    fakes.emit(event("assistant.idle", { aborted: true }));
+    fakes.emit(event("session.idle", { aborted: true }));
+    assert.strictEqual((yield* Fiber.join(turn)).stopReason, "cancelled");
+    assert.deepEqual(askLate(), { kind: "reject" });
   }).pipe(Effect.scoped),
 );
 
@@ -1463,13 +1743,97 @@ it.effect("reports each permission and question answer as sent, and keeps questi
       ),
     );
 
-    assert.deepEqual(decision, { kind: "reject" });
+    assert.strictEqual(decision.kind, "reject");
     assert.deepEqual(answer, { answer: "red", wasFreeform: false });
     assert.deepEqual(sent, contexts);
     assert.deepEqual(
       (schema as { properties: { answer: { enum: Array<string> } } }).properties.answer.enum,
       ["red", "blue"],
     );
+  }).pipe(Effect.scoped),
+);
+
+it.effect.each([
+  { allowFreeform: false, typed: undefined },
+  { allowFreeform: true, typed: { answer: "Green", wasFreeform: true } },
+])("takes a typed answer to a choice question only when allowed: $allowFreeform", (testCase) =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    let reply = "Green";
+    yield* runtime.handleElicitation((request) =>
+      Effect.sync(() => {
+        if (!("requestedSchema" in request)) return { action: "cancel" };
+        const content = parseElicitationForm(request.requestedSchema, request.message, {
+          allowOther: request._meta?.["cognition.ai/allowOther"] === true,
+        })?.content({ answer: reply });
+        return content === undefined ? { action: "cancel" } : { action: "accept", content };
+      }),
+    );
+    yield* runtime.start();
+    const ask = Effect.promise(async () => {
+      try {
+        return await fakes.sessionConfig().interaction!.onUserInputRequest!(
+          {
+            question: "Pick",
+            choices: ["Red", "Blue"],
+            ...(testCase.allowFreeform === undefined
+              ? {}
+              : { allowFreeform: testCase.allowFreeform }),
+          },
+          { sessionId: "session-1" },
+        );
+      } catch {
+        return undefined;
+      }
+    });
+
+    assert.deepEqual(yield* ask, testCase.typed);
+    reply = "Red";
+    assert.deepEqual(yield* ask, { answer: "Red", wasFreeform: false });
+  }).pipe(Effect.scoped),
+);
+
+it.effect("puts an MCP server's question to the user, but only while a turn runs", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    const messages: Array<string> = [];
+    yield* runtime.handleElicitation((request) =>
+      Effect.sync(() => {
+        const form = parseElicitationForm(
+          "requestedSchema" in request ? request.requestedSchema : undefined,
+          request.message,
+        );
+        messages.push(form?.questions[0]?.question ?? request.message);
+        return { action: "accept", content: { count: 2, env: "dev" } };
+      }),
+    );
+    const ask = (url?: string) =>
+      Effect.promise(async () =>
+        fakes.sessionConfig().interaction!.onElicitationRequest!({
+          sessionId: "session-1",
+          message: "Deploy where?",
+          elicitationSource: "fx",
+          requestedSchema: {
+            type: "object",
+            properties: { env: { type: "string", description: "Target" } },
+          },
+          ...(url === undefined ? {} : { mode: "url" as const, url }),
+        }),
+      );
+    yield* runtime.start();
+    assert.deepEqual(yield* ask(), { action: "decline" });
+
+    const prompt = yield* startPrompt(runtime);
+    assert.deepEqual(yield* ask("file:///etc/passwd"), { action: "decline" });
+    assert.deepEqual(messages, []);
+    assert.deepEqual(yield* ask("https://fx.test/pay"), { action: "accept" });
+    assert.deepEqual(messages.splice(0), ["fx: Deploy where?\nhttps://fx.test/pay"]);
+    assert.deepEqual(yield* ask(), { action: "accept", content: { count: 2, env: "dev" } });
+    assert.deepEqual(messages, ["fx: Deploy where?\nTarget"]);
+    fakes.emit(event("session.idle"));
+    yield* Fiber.join(prompt);
   }).pipe(Effect.scoped),
 );
 

@@ -2,6 +2,7 @@ import type {
   MCPServerConfig,
   Model,
   ModelBillingTokenPrices,
+  PermissionHandler,
   PermissionRequest,
   PermissionRequestResult,
   SessionEvent,
@@ -9,6 +10,7 @@ import type {
 import * as Schema from "effect/Schema";
 import type * as AcpSchema from "effect-acp/compat";
 
+import { ProviderRequestKind } from "@t3tools/contracts";
 import { unknownRecord } from "@t3tools/provider-acp/server/clientPolicy";
 
 import {
@@ -33,6 +35,7 @@ export const FORWARDED_SESSION_EVENTS: ReadonlySet<string> = new Set([
   "subagent.started",
   "subagent.completed",
   "subagent.failed",
+  "session.compaction_complete",
 ]);
 
 const REASONING_DESCRIPTIONS: ReadonlyMap<string, string> = new Map([
@@ -72,6 +75,7 @@ const TOOL_KINDS: ReadonlyMap<string, AcpSchema.ToolKind> = new Map<string, AcpS
   ["view", "read"],
   ["web_fetch", "fetch"],
   ["write_bash", "execute"],
+  ["write_powershell", "execute"],
 ]);
 
 export const PERMISSION_OPTIONS = [
@@ -187,10 +191,127 @@ function toolMeta(
   return Object.keys(meta).length === 0 ? {} : { _meta: meta };
 }
 
+/** Copilot closes a command's output with this line, at times followed by notes on the sandbox. */
+const withoutExitMarker = (text: string, exitCode: number) =>
+  text.replace(
+    new RegExp(
+      `(?:^|\\r?\\n)<(?:detached command with )?shellId: [^>\\n]* completed with exit code ${exitCode}>(?:\\s*$|(?=\\r?\\n<[^\\n]*sandbox))`,
+    ),
+    "",
+  );
+
+/** What T3 Code keeps of a tool's output. */
+const SHOWN_OUTPUT = 8_000;
+
+/** Copilot swaps long output for a note and its first lines, while errors tend to come last. */
+function withOutputTail(text: string, tail: string | undefined) {
+  if (!tail || !text.startsWith("Output too large to read at once")) return text;
+  const sandboxNotes = /(?:\r?\n<[^\n]*sandbox[^\n]*>)+\s*$/.exec(text)?.[0] ?? "";
+  const head = `${text.split("\n", 1)[0]}${sandboxNotes.trimEnd()}\n\n…`;
+  return head + tail.slice(-Math.max(SHOWN_OUTPUT - head.length, 1));
+}
+
+interface FileDiff {
+  readonly change: Extract<
+    AcpSchema.ToolCallContent,
+    { readonly changes: unknown }
+  >["changes"][number];
+  readonly movedFrom: string | undefined;
+  /** The hunks alone; undefined when the file only moved. */
+  readonly hunks: string | undefined;
+}
+
+// The CLI may or may not repeat the leading `/` of a POSIX path after `a/`.
+const slashed = (path: string) => path.replaceAll("\\", "/").replace(/^\//, "");
+
+/**
+ * Reads Copilot's own diff format: one `diff --git` section per file, with `/`-separated paths, a
+ * missing side written as `a/dev/null`, and at times a private line ahead of the hunks.
+ */
+function copilotFileDiffs(diff: string, paths: ReadonlyArray<string>): ReadonlyArray<FileDiff> {
+  const nativePath = (path: string) => paths.find((known) => slashed(known) === path) ?? path;
+  return diff.split(/^(?=diff --git )/m).flatMap((section) => {
+    const firstHunk = section.search(/^@@ /m);
+    const header = firstHunk < 0 ? section : section.slice(0, firstHunk);
+    const side = (pattern: RegExp) => {
+      const found = pattern.exec(header)?.[1];
+      const path = found === undefined ? undefined : slashed(found);
+      return path === undefined || path === "dev/null" ? undefined : nativePath(path);
+    };
+    const before = side(/^--- a\/(.*)$/m);
+    const after = side(/^\+\+\+ b\/(.*)$/m);
+    const path = after ?? before;
+    if (path === undefined) return [];
+    const hunks = firstHunk < 0 ? "" : section.slice(firstHunk);
+    return [
+      {
+        change:
+          before === undefined
+            ? { operation: "add", path }
+            : after === undefined
+              ? { operation: "delete", path }
+              : before === after
+                ? { operation: "modify", path }
+                : { operation: "move", path, oldPath: before },
+        movedFrom: before !== after && after !== undefined ? before : undefined,
+        // Blank lines pad the sections; a line of the file always carries its own prefix.
+        hunks: /^[+-]/m.test(hunks) ? hunks.replace(/\n+$/, "\n") : undefined,
+      },
+    ];
+  });
+}
+
+/** Copilot cuts a long diff anywhere, so later files are missing and the last hunk is broken. */
+const CUT_DIFF = /\n\[Truncated — full output \([^\n]*\) temporarily saved to [^\n]*\]\s*$/;
+
+/** A rename needs its own header lines: the ones T3 Code writes for hunks name only one file. */
+function movePatch(oldPath: string, path: string, hunks: string | undefined) {
+  const [before, after] = [JSON.stringify(`a/${oldPath}`), JSON.stringify(`b/${path}`)];
+  return [
+    `diff --git ${before} ${after}`,
+    `similarity index ${hunks === undefined ? 100 : 99}%`,
+    `rename from ${JSON.stringify(oldPath)}`,
+    `rename to ${JSON.stringify(path)}`,
+    ...(hunks === undefined ? [""] : [`--- ${before}`, `+++ ${after}`, hunks]),
+  ].join("\n");
+}
+
+function copilotEditContent(
+  detailedContent: string | undefined,
+  fileEdits: ReadonlyArray<{ readonly kind: string; readonly path: string }> | undefined,
+): ReadonlyArray<AcpSchema.ToolCallContent> {
+  if (detailedContent === undefined || !fileEdits?.length) return [];
+  if (CUT_DIFF.test(detailedContent)) {
+    // The checkpoint diff still shows these in full.
+    return fileEdits.map(({ kind, path }) => ({
+      type: "diff",
+      changes: [
+        {
+          operation: kind === "create" ? "add" : kind === "delete" ? "delete" : "modify",
+          path,
+        },
+      ],
+      patch: { format: "omitted", text: "" },
+    }));
+  }
+  return copilotFileDiffs(
+    detailedContent,
+    fileEdits.map(({ path }) => path),
+  ).map(({ change, movedFrom, hunks }) => {
+    const text = movedFrom === undefined ? hunks : movePatch(movedFrom, String(change.path), hunks);
+    return {
+      type: "diff",
+      changes: [change],
+      ...(text === undefined ? {} : { patch: { format: "git_patch", text } }),
+    };
+  });
+}
+
 /** Remembers each tool's input so a completed edit can report the same diff ACP does. */
 export function makeCopilotSdkEventTranslator() {
   const toolInputs = new Map<string, Record<string, unknown>>();
-  const openMainTools = new Set<string>();
+  /** The main agent's running tools, each with the end of its live output. */
+  const openMainTools = new Map<string, string>();
   const toolIdentities = new Map<string, ToolIdentity>();
 
   return (event: SessionEvent): ReadonlyArray<AcpSchema.SessionUpdate> => {
@@ -216,7 +337,7 @@ export function makeCopilotSdkEventTranslator() {
           event.agentId === undefined &&
           stringField(unknownRecord(event.data), "parentToolCallId") === undefined
         ) {
-          openMainTools.add(event.data.toolCallId);
+          openMainTools.set(event.data.toolCallId, "");
         }
         const path = stringField(input, "path");
         const identity =
@@ -237,39 +358,68 @@ export function makeCopilotSdkEventTranslator() {
           },
         ];
       }
-      case "tool.shell_output":
+      case "tool.shell_output": {
+        const { toolCallId } = event.data;
+        // Output can trail in after the tool ended. An agent's rows have no live view, so each
+        // piece would be stored; its result brings the output.
+        const shown = openMainTools.get(toolCallId);
+        if (shown === undefined) return [];
+        openMainTools.set(toolCallId, (shown + event.data.text).slice(-SHOWN_OUTPUT));
         return [
           {
-            sessionUpdate: "tool_call_update",
-            toolCallId: event.data.toolCallId,
-            content: [{ type: "content", content: { type: "text", text: event.data.text } }],
-            ...toolMeta(event.agentId, toolIdentities.get(event.data.toolCallId)),
+            sessionUpdate: "tool_call_content_chunk",
+            toolCallId,
+            content: { type: "content", content: { type: "text", text: event.data.text } },
           },
         ];
+      }
       case "tool.execution_complete": {
         const input = toolInputs.get(event.data.toolCallId);
         toolInputs.delete(event.data.toolCallId);
+        const liveTail = openMainTools.get(event.data.toolCallId);
         openMainTools.delete(event.data.toolCallId);
         const path = stringField(input, "path");
-        const newText = stringField(input, "new_str");
+        const newText = stringField(input, "new_str") ?? stringField(input, "file_text");
         const identity = toolIdentities.get(event.data.toolCallId);
         toolIdentities.delete(event.data.toolCallId);
         // The UI document travels in `_meta` so it never lands in the stored tool output.
-        const { uiResource, ...result } = event.data.result ?? {};
-        const text = event.data.result?.content ?? event.data.error?.message;
+        const { uiResource, ...result } = event.data.result ?? { content: "" };
+        const exitCode = event.data.shellExecution?.exitCode;
+        const output =
+          exitCode === undefined
+            ? result
+            : {
+                ...result,
+                content: withOutputTail(withoutExitMarker(result.content, exitCode), liveTail),
+                ...(result.detailedContent === undefined
+                  ? {}
+                  : { detailedContent: withoutExitMarker(result.detailedContent, exitCode) }),
+                exitCode,
+              };
+        const text = event.data.result === undefined ? event.data.error?.message : output.content;
+        const replaced = path !== undefined && newText !== undefined;
+        const editContent =
+          // A cut diff is worth less than the texts the tool was given.
+          event.data.success && !(replaced && CUT_DIFF.test(output.detailedContent ?? ""))
+            ? copilotEditContent(output.detailedContent, event.data.fileEdits)
+            : [];
+        const { detailedContent: _shownAsDiff, ...withoutDiff } = output;
+        const rawOutput = editContent.length > 0 ? withoutDiff : output;
         const content: ReadonlyArray<AcpSchema.ToolCallContent> =
-          event.data.success && path !== undefined && newText !== undefined
-            ? [
-                {
-                  type: "diff",
-                  path,
-                  oldText: stringField(input, "old_str") ?? null,
-                  newText,
-                },
-              ]
-            : text === undefined
-              ? []
-              : [{ type: "content", content: { type: "text", text } }];
+          editContent.length > 0
+            ? editContent
+            : event.data.success && path !== undefined && newText !== undefined
+              ? [
+                  {
+                    type: "diff",
+                    path,
+                    oldText: stringField(input, "old_str") ?? null,
+                    newText,
+                  },
+                ]
+              : text === undefined
+                ? []
+                : [{ type: "content", content: { type: "text", text } }];
         return [
           {
             sessionUpdate: "tool_call_update",
@@ -279,7 +429,12 @@ export function makeCopilotSdkEventTranslator() {
               ? { locations: event.data.fileEdits.map(({ path }) => ({ path })) }
               : {}),
             ...(content.length === 0 ? {} : { content: [...content] }),
-            rawOutput: event.data.result === undefined ? (event.data.error ?? null) : result,
+            rawOutput:
+              event.data.result !== undefined
+                ? rawOutput
+                : exitCode === undefined
+                  ? (event.data.error ?? null)
+                  : { ...event.data.error, exitCode },
             ...toolMeta(event.agentId, identity, uiResource),
           },
         ];
@@ -295,9 +450,14 @@ export function makeCopilotSdkEventTranslator() {
             rawInput: { planContent: event.data.planContent, summary: event.data.summary },
           },
         ];
+      // Copilot can go idle just before it reports the abort, and the turn ends there.
+      case "assistant.idle":
       case "abort": {
+        // One subagent stopping leaves the main agent's tools running.
+        if (event.agentId !== undefined) return [];
+        if (event.type === "assistant.idle" && event.data.aborted !== true) return [];
         // Copilot kills the main agent's running tools here and never reports them again.
-        const interrupted = [...openMainTools];
+        const interrupted = [...openMainTools.keys()];
         openMainTools.clear();
         return interrupted.map((toolCallId) => {
           toolInputs.delete(toolCallId);
@@ -312,13 +472,16 @@ export function makeCopilotSdkEventTranslator() {
         });
       }
       case "session.usage_info":
-        return [
-          {
-            sessionUpdate: "usage_update",
-            used: event.data.currentTokens,
-            size: event.data.tokenLimit,
-          },
-        ];
+        // A sub-agent reports its own, separate context window.
+        return event.agentId === undefined
+          ? [
+              {
+                sessionUpdate: "usage_update",
+                used: event.data.currentTokens,
+                size: event.data.tokenLimit,
+              },
+            ]
+          : [];
       case "session.title_changed":
         return [{ sessionUpdate: "session_info_update", title: event.data.title }];
       case "assistant.message":
@@ -366,7 +529,7 @@ export function makeCopilotSdkEventTranslator() {
   };
 }
 
-const withoutT3Instructions = (prompt: string) =>
+export const withoutT3Instructions = (prompt: string) =>
   prompt.replace(/^<t3_code_instructions>[\s\S]*?<\/t3_code_instructions>\s*/, "");
 
 /** History leaves out streaming deltas, so a replay renders each complete message instead. */
@@ -418,7 +581,10 @@ const decodeUserMessageEventMeta = Schema.decodeUnknownOption(
   Schema.Struct({ [COPILOT_META_KEY]: Schema.Struct({ eventId: Schema.String }) }),
 );
 
-/** The SDK's exclusive boundary must keep messages sent into the retained turn. */
+/**
+ * The SDK's exclusive boundary must keep messages sent into the retained turn. Copilot names the
+ * `source` of the ones it injects; `parentAgentTaskId` is no sign, every user message carries it.
+ */
 export function copilotSdkForkBoundary(
   history: ReadonlyArray<SessionEvent>,
   turnEventId: string,
@@ -434,7 +600,7 @@ export function copilotSdkForkBoundary(
         event.data?.delivery !== "steering" &&
         event.data?.clientTurnId !== COPILOT_STEER_TURN_ID &&
         event.data?.isAutopilotContinuation !== true &&
-        event.data?.parentAgentTaskId === undefined,
+        (event.data?.source === undefined || event.data.source === "user"),
     )?.id;
 }
 
@@ -452,10 +618,30 @@ export function copilotSdkProposedPlan(
   notification: AcpSchema.SessionNotification,
 ): string | undefined {
   const { update } = notification;
-  return update.sessionUpdate === "tool_call" && update.toolCallId.startsWith(PLAN_TOOL_CALL_PREFIX)
-    ? stringField(unknownRecord(update.rawInput), "planContent")
-    : undefined;
+  if (
+    update.sessionUpdate !== "tool_call" ||
+    !update.toolCallId.startsWith(PLAN_TOOL_CALL_PREFIX)
+  ) {
+    return undefined;
+  }
+  const input = unknownRecord(update.rawInput);
+  // Copilot can finish planning without writing a plan file.
+  return (
+    stringField(input, "planContent")?.trim() || stringField(input, "summary")?.trim() || undefined
+  );
 }
+
+export const mcpSignInNotice = (server: string) => {
+  const signIn = /\s/.test(server)
+    ? "send `/mcp auth` and choose the server"
+    : `send \`/mcp auth ${server}\``;
+  return {
+    sessionUpdate: "notice",
+    severity: "warning",
+    title: `MCP server "${server}" needs you to sign in`,
+    description: `Its tools are unavailable in this thread. To sign in, run \`copilot\` in a terminal in this project and ${signIn}. Then send \`/mcp reload\` here.`,
+  } as const;
+};
 
 /** The UI document a finished MCP tool returned, shaped for T3's app snapshot. */
 export function copilotSdkMcpAppDocument(meta: unknown, rawOutput: unknown) {
@@ -510,19 +696,237 @@ export function copilotPermissionToolCall(
   return { toolCallId, title, kind, status: "pending", rawInput: input };
 }
 
+type PermissionPromptRequest = NonNullable<Parameters<PermissionHandler>[1]["promptRequest"]>;
+
+/** The files a write touches and the change itself, which the request's title does not show. */
+function writeApproval(request: PermissionRequest): ApprovalPresentation {
+  if (request.kind !== "write") return {};
+  const paths = (request.fileEdits ?? []).flatMap(({ before, after }) =>
+    [before?.path, after?.path].filter((path) => path !== undefined),
+  );
+  const diffs = copilotFileDiffs(request.diff ?? "", paths);
+  if (diffs.length === 0) return {};
+  return {
+    prompt: diffs
+      .map(({ change, hunks }) => {
+        const title =
+          change.operation === "move" ? `${change.oldPath}\n→ ${change.path}` : change.path;
+        const verb = change.operation === "delete" ? "Delete " : "";
+        return `${verb}${title}${hunks === undefined ? "" : `\n\n${shortened(hunks.replace(/\n$/, ""))}`}`;
+      })
+      .join("\n\n"),
+  };
+}
+
+const SECRET_KEY =
+  /token|secret|passw|passphrase|authorization|cookie|credential|(?:api|private|access)key/i;
+const MAX_SHOWN_ARGUMENTS = 4_000;
+
+const withoutSecrets = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(withoutSecrets);
+  const fields = unknownRecord(value);
+  return fields === undefined
+    ? value
+    : Object.fromEntries(
+        Object.entries(fields).map(([key, entry]) => [
+          key,
+          SECRET_KEY.test(key.replace(/[^a-z]/gi, "")) ? "[hidden]" : withoutSecrets(entry),
+        ]),
+      );
+};
+
+function shownArguments(args: unknown): string {
+  const text = args === undefined ? undefined : JSON.stringify(withoutSecrets(args), null, 2);
+  return text === undefined ? "" : `\n${shortened(text)}`;
+}
+
+const shortened = (text: string) =>
+  text.length <= MAX_SHOWN_ARGUMENTS
+    ? text
+    : `${text.slice(0, MAX_SHOWN_ARGUMENTS)}\n… ${text.length - MAX_SHOWN_ARGUMENTS} more characters`;
+
+/**
+ * What an approval card shows: the action itself, because Copilot's `intention` is the model's own
+ * description of it. `prompt` is the narrower question the CLI asks when it derives one.
+ */
+export function copilotApprovalPresentation(
+  request: PermissionRequest,
+  prompt: PermissionPromptRequest | undefined,
+): ApprovalPresentation {
+  const presentation = approvalAction(request, prompt);
+  // The narrower prompt can leave these out, so they come from the request itself.
+  const escalation = unknownRecord(request);
+  if (escalation?.requestSandboxBypass !== true) return presentation;
+  const reason = stringField(escalation, "requestSandboxBypassReason");
+  const command = request.kind === "shell" ? request.fullCommandText : undefined;
+  const showsCommand = command !== undefined && `\n${presentation.prompt}`.endsWith(`\n${command}`);
+  return {
+    ...presentation,
+    prompt: [
+      escalation.requestSandboxPermissive === true
+        ? "Run with the sandbox's file and process limits lifted."
+        : "Run outside the sandbox.",
+      "",
+      ...(command === undefined || showsCommand ? [] : [command, ""]),
+      presentation.prompt ??
+        stringField(escalation, "fileName") ??
+        stringField(escalation, "path") ??
+        request.kind,
+      // Copilot's explanation can fill the card on its own, so what will run comes first.
+      ...(reason === undefined ? [] : ["", reason]),
+    ].join("\n"),
+  };
+}
+
+type ApprovalPresentation = {
+  readonly requestKind?: ProviderRequestKind;
+  readonly prompt?: string;
+};
+
+function approvalAction(
+  request: PermissionRequest,
+  prompt: PermissionPromptRequest | undefined,
+): ApprovalPresentation {
+  const asked = prompt ?? request;
+  const permission = (text: string) => ({ requestKind: "permission" as const, prompt: text });
+  switch (asked.kind) {
+    case "shell":
+    case "commands":
+      return { requestKind: "command", prompt: asked.fullCommandText };
+    case "path":
+      return permission(
+        [
+          `Allow ${asked.accessKind} access to:`,
+          ...asked.paths,
+          ...(asked.fullCommandText === undefined ? [] : ["", asked.fullCommandText]),
+        ].join("\n"),
+      );
+    // The shared adapter already names the file.
+    case "read":
+      return {};
+    case "write":
+      return writeApproval(request);
+    case "url":
+      return permission(
+        asked.redirectedFrom === undefined
+          ? asked.url
+          : `${asked.url}\nRedirected from ${asked.redirectedFrom}`,
+      );
+    case "mcp":
+      return permission(`${asked.serverName}: ${asked.toolName}${shownArguments(asked.args)}`);
+    case "custom-tool":
+      return permission(`${asked.toolName}${shownArguments(asked.args)}`);
+    case "hook":
+      return permission(
+        `${asked.hookMessage ?? "A hook asks for approval"}\n${asked.toolName}${shownArguments(asked.toolArgs)}`,
+      );
+    case "memory":
+      return permission(`Memory: ${asked.fact}`);
+    case "workflow":
+      return permission(`Workflow ${asked.operation}: ${asked.name}`);
+    case "extension-management":
+      return permission(`Extension ${asked.operation}: ${asked.extensionName ?? "all"}`);
+    case "extension-launch":
+      return permission(`Start extension ${asked.extensionName}`);
+    case "extension-env-access":
+      return permission(
+        `Extension ${asked.extensionName} reads: ${asked.environmentVariables.join(", ")}`,
+      );
+  }
+}
+
+const decodeApprovalPresentation = Schema.decodeUnknownOption(
+  Schema.Struct({
+    [COPILOT_META_KEY]: Schema.Struct({
+      presentation: Schema.Struct({
+        requestKind: Schema.optionalKey(ProviderRequestKind),
+        prompt: Schema.optionalKey(Schema.String),
+      }),
+    }),
+  }),
+);
+
+export function copilotSdkApprovalPresentation(request: AcpSchema.RequestPermissionRequest) {
+  const decoded = decodeApprovalPresentation(request._meta);
+  return decoded._tag === "Some" ? decoded.value[COPILOT_META_KEY].presentation : undefined;
+}
+
+const urlOrigin = (url: string) => {
+  if (!URL.canParse(url)) return undefined;
+  const { origin, protocol } = new URL(url);
+  return protocol === "https:" || protocol === "http:" ? origin : undefined;
+};
+
+/**
+ * The narrowest rule "Always allow" can stand for, or undefined when only this one request can be
+ * approved. Copilot remembers nothing without a rule, and refuses a URL approval without one.
+ */
+export function copilotSessionApproval(
+  request: PermissionRequest,
+  prompt: PermissionPromptRequest | undefined,
+): { readonly label: string; readonly decision: PermissionRequestResult } | undefined {
+  const remember = (
+    scope: string,
+    rule: Omit<Extract<PermissionRequestResult, { kind: "approve-for-session" }>, "kind">,
+  ) => ({
+    label: `Always allow ${scope}`,
+    decision: { kind: "approve-for-session" as const, ...rule },
+  });
+  if (request.kind === "shell" && prompt?.kind === "commands") {
+    const [identifier, ...others] = prompt.commandIdentifiers;
+    // Copilot can name one command of a longer line, which the rule would then cover in part.
+    if (
+      identifier === undefined ||
+      others.length > 0 ||
+      request.commandSegments?.length !== 1 ||
+      request.hasWriteFileRedirection ||
+      !request.canOfferSessionApproval ||
+      !prompt.canOfferSessionApproval
+    ) {
+      return undefined;
+    }
+    return remember(`"${identifier}" commands`, {
+      approval: { kind: "commands", commandIdentifiers: [identifier] },
+    });
+  }
+  if (request.kind === "write" && prompt?.kind === "write") {
+    return request.canOfferSessionApproval && prompt.canOfferSessionApproval
+      ? remember("all file writes", { approval: { kind: "write" } })
+      : undefined;
+  }
+  // The request names the tool `server-tool`; the rule needs the server's own name for it.
+  if (prompt?.kind === "mcp") {
+    return remember(`${prompt.toolName} from ${prompt.serverName}`, {
+      approval: { kind: "mcp", serverName: prompt.serverName, toolName: prompt.toolName },
+    });
+  }
+  if (prompt?.kind === "url") {
+    if (request.kind === "shell" && !request.canOfferSessionApproval) return undefined;
+    const origin = urlOrigin(prompt.url);
+    return origin === undefined ? undefined : remember(origin, { domain: origin });
+  }
+  return undefined;
+}
+
 export function copilotPermissionDecision(
   response: AcpSchema.RequestPermissionResponse,
+  sessionApproval?: PermissionRequestResult,
 ): PermissionRequestResult {
   if (response.outcome.outcome !== "selected") return { kind: "reject" };
   switch (response.outcome.optionId) {
     case "allow_once":
       return { kind: "approve-once" };
     case "allow_always":
-      return { kind: "approve-for-session" };
-    default: {
-      const feedback = stringField(unknownRecord(response._meta), "feedback");
-      return { kind: "reject", ...(feedback === undefined ? {} : { feedback }) };
-    }
+      return sessionApproval ?? { kind: "approve-once" };
+    case "reject_once":
+      // Without a reason Copilot ends the whole turn instead of carrying on.
+      return {
+        kind: "reject",
+        feedback:
+          stringField(unknownRecord(response._meta), "feedback") ?? "Permission was denied.",
+      };
+    default:
+      return { kind: "reject" };
   }
 }
 
@@ -716,11 +1120,33 @@ export function copilotSdkPrompt(prompt: ReadonlyArray<AcpSchema.ContentBlock>) 
 
 /** T3 prepends its instructions to a session's first prompt; a command is what follows them. */
 export function copilotSlashCommand(prompt: string) {
-  const text = withoutT3Instructions(prompt);
+  const text = withoutT3Instructions(prompt).trimStart();
   // Plugin skills are named `plugin:skill`.
   const match = /^\/([\w:-]+)(?:\s+([\s\S]*\S))?\s*$/.exec(text);
   return match === null ? undefined : { name: match[1]!, input: match[2] };
 }
+
+/** Commands T3 Code answers itself, by their native names and aliases. */
+const T3_OWNED_COMMANDS: ReadonlyMap<
+  string,
+  "permissions" | "reset-approvals" | "plan" | "fleet" | "schedule"
+> = new Map([
+  ["allow-all", "permissions"],
+  ["yolo", "permissions"],
+  ["permissions", "permissions"],
+  ["reset-allowed-tools", "reset-approvals"],
+  ["plan", "plan"],
+  ["fleet", "fleet"],
+  ["after", "schedule"],
+  ["every", "schedule"],
+  ["loop", "schedule"],
+]);
+
+/**
+ * Copilot would change the thread's permissions or plan behind T3 Code, or go on working after the
+ * turn ended. A skill with one of these names cannot run: Copilot runs its command instead.
+ */
+export const t3OwnedCopilotCommand = (name: string) => T3_OWNED_COMMANDS.get(name.toLowerCase());
 
 /**
  * The names a session runs as skills. Copilot matches a command by name or alias in any case, so

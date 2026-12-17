@@ -722,10 +722,12 @@ describe("planComposerTurn", () => {
       activeMessageCount: 3,
       phase: "running" as const,
     };
-    expect(planComposerTurn({ ...running, dispatchMode: "queue" }).shouldQueueBehindActiveRun).toBe(
-      true,
-    );
+    expect(planComposerTurn({ ...running, dispatchMode: "queue" })).toMatchObject({
+      persistNextTurnSettings: true,
+      shouldQueueBehindActiveRun: true,
+    });
     expect(planComposerTurn({ ...running, dispatchMode: "steer" })).toMatchObject({
+      persistNextTurnSettings: false,
       shouldQueueBehindActiveRun: false,
       baseBranchForWorktree: null,
     });
@@ -746,6 +748,7 @@ describe("planComposerTurn", () => {
     ).toMatchObject({
       compactBeforeSend: false,
       turnDispatchMode: "queue",
+      persistNextTurnSettings: true,
       shouldQueueBehindActiveRun: true,
     });
   });

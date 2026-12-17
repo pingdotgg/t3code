@@ -1,4 +1,5 @@
 import type {
+  ElicitationResult,
   Model,
   PermissionRequestResult,
   SessionEvent,
@@ -9,6 +10,7 @@ import type { AcpSessionRuntimeOptions } from "@t3tools/provider-acp/server/AcpS
 import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import { unknownRecord } from "@t3tools/provider-acp/server/clientPolicy";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { AgentScopeThreadId } from "@t3tools/shared/AgentScope";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -43,6 +45,7 @@ import {
   FORWARDED_SESSION_EVENTS,
   PERMISSION_OPTIONS,
   PLAN_DECLINED_FEEDBACK,
+  copilotApprovalPresentation,
   copilotCommandResultText,
   copilotPermissionDecision,
   copilotPermissionToolCall,
@@ -52,12 +55,16 @@ import {
   copilotSdkInjectedSteerId,
   copilotSdkMcpServers,
   copilotSdkPrompt,
+  copilotSessionApproval,
   copilotSlashCommand,
+  withoutT3Instructions,
+  mcpSignInNotice,
   copilotContextTiers,
   currentAutoTier,
   makeCopilotSdkEventTranslator,
   makeInitializeResult,
   stringField,
+  t3OwnedCopilotCommand,
   visibleCopilotAutoTiers,
 } from "./copilotSdkEvents.ts";
 
@@ -93,6 +100,15 @@ const requestError = (method: string, cause: unknown) =>
     data: undefined,
   });
 
+const NOTHING_TO_COMPACT = "Nothing to compact.";
+const NOTHING_TO_COMPACT_MESSAGE = {
+  sessionUpdate: "agent_message_chunk",
+  content: { type: "text", text: NOTHING_TO_COMPACT },
+} satisfies AcpSchema.SessionUpdate;
+/** Copilot answers a `/compact` it has no use for with an error. */
+const isNothingToCompact = (error: AcpErrors.AcpRequestError) =>
+  error.errorMessage.endsWith(`failed with message: ${NOTHING_TO_COMPACT}`);
+
 const unsupported = (method: string) =>
   Effect.fail(
     new AcpErrors.AcpRequestError({
@@ -108,7 +124,8 @@ export interface CopilotSdkControls {
     readonly text: string;
     readonly images?: ReadonlyArray<{ readonly data: string; readonly mimeType: string }>;
   }) => Effect.Effect<string, AcpErrors.AcpError>;
-  readonly compact: Effect.Effect<void, AcpErrors.AcpError>;
+  readonly disconnected: () => boolean;
+  readonly compact: Effect.Effect<"nothing-to-compact" | void, AcpErrors.AcpError>;
   readonly rollback: (turnEventId: string) => Effect.Effect<void, AcpErrors.AcpError>;
   readonly stopTask: (taskId: string) => Effect.Effect<void, AcpErrors.AcpError>;
   readonly mcpApps: {
@@ -143,6 +160,9 @@ const requireControls = (
   const controls = controlsByRuntime.get(runtime);
   return controls === undefined ? unsupported(method) : Effect.succeed(controls);
 };
+
+export const isCopilotSdkDisconnected = (runtime: AcpSessionRuntime.AcpSessionRuntime["Service"]) =>
+  controlsByRuntime.get(runtime)?.disconnected() === true;
 
 export const copilotSdkSteering = {
   send: (
@@ -192,6 +212,26 @@ export const copilotSdkMcpAppControls = (
 ): Effect.Effect<CopilotSdkControls["mcpApps"], AcpErrors.AcpError> =>
   requireControls(runtime, "copilot/mcp-app").pipe(Effect.map((controls) => controls.mcpApps));
 
+type ElicitationContent = NonNullable<ElicitationResult["content"]>;
+
+/** The shared question card shows forms only, so a link becomes a question with one answer. */
+function openLinkForm(request: { readonly url?: string }) {
+  if (!/^https?:\/\//i.test(request.url ?? "")) return undefined;
+  return {
+    type: "object" as const,
+    properties: {
+      link: {
+        type: "string" as const,
+        description: request.url,
+        enum: ["I opened the link"],
+      },
+    },
+    required: ["link"],
+  };
+}
+
+type CopilotSdkSavedSandbox = Awaited<ReturnType<CopilotSdkClient["savedSandbox"]>>;
+
 interface ActivePrompt {
   readonly done: Deferred.Deferred<AcpSchema.PromptResponse, AcpErrors.AcpError>;
   readonly messageId: Deferred.Deferred<string | undefined>;
@@ -201,6 +241,7 @@ interface ActivePrompt {
   started: boolean;
   steered: boolean;
   userCancelled: boolean;
+  aborting?: Promise<void> | undefined;
 }
 
 interface QueuedEvent {
@@ -222,6 +263,8 @@ export type CopilotSdkRuntimeOptions = Pick<
 > & {
   readonly client: CopilotSdkClient;
   readonly runtimePolicy?: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+  /** Model IDs the user added in Settings, which Copilot may accept without listing them. */
+  readonly customModels?: ReadonlyArray<string>;
   readonly systemInstructions?: string;
   /** Copilot's tool search for the user's own MCP servers; T3's servers always stay loaded. */
   readonly deferMcpTools?: boolean;
@@ -229,14 +272,31 @@ export type CopilotSdkRuntimeOptions = Pick<
   readonly onTermination?: (error: AcpErrors.AcpError) => Effect.Effect<void>;
 };
 
+const CANCELLED_IDLE_GRACE = "250 millis";
+
+/**
+ * The last `/sandbox … session` choice, by session and by thread. Copilot forgets it when a session
+ * is reopened, and a thread can get a new session: `/clear`, a rewind, or one that failed to load.
+ */
+const sandboxChoices = new Map<string, "enable" | "disable">();
+
 export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function* (
   options: CopilotSdkRuntimeOptions,
 ): Effect.fn.Return<CopilotSdkSessionRuntime, never, Scope.Scope> {
   const scope = yield* Scope.Scope;
+  const threadId = yield* AgentScopeThreadId;
+  const rememberSandbox = (sessionId: string, choice: "enable" | "disable" | undefined) => {
+    for (const key of threadId === undefined ? [sessionId] : [sessionId, threadId]) {
+      if (choice === undefined) sandboxChoices.delete(key);
+      else sandboxChoices.set(key, choice);
+    }
+  };
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
   const client = options.client;
   const initializeResult = makeInitializeResult(options.systemInstructions !== undefined);
   const updates = yield* Queue.unbounded<QueuedEvent>();
+  /** Commands an abort ended. Copilot can still ask about one when the next turn has begun. */
+  const droppedTools = new Set<string>();
   const configOptions = yield* SubscriptionRef.make<ReadonlyArray<AcpSchema.SessionConfigOption>>(
     [],
   );
@@ -341,6 +401,24 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       : handler(options.transformSessionUpdate?.(notification) ?? notification);
   };
 
+  const signInNotices = new Set<string>();
+  // Servers can report outside a turn, where the thread would drop the notice.
+  let unannouncedSignIns: ReadonlyArray<string> = [];
+  let inTurn = false;
+  const announceSignIns = Effect.suspend(() => {
+    const active = session;
+    if (!inTurn || active === undefined) return Effect.void;
+    const names = unannouncedSignIns;
+    unannouncedSignIns = [];
+    return Effect.forEach(
+      names,
+      (name) => {
+        signInNotices.add(name);
+        return emit(active.sessionId, mcpSignInNotice(name));
+      },
+      { discard: true },
+    );
+  });
   const settlePrompt = (result: Effect.Effect<AcpSchema.PromptResponse, AcpErrors.AcpError>) => {
     const prompt = activePrompt;
     if (prompt === undefined) return Effect.void;
@@ -351,21 +429,21 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
   const refreshCommands = Effect.gen(function* () {
     const active = session;
     if (active === undefined) return;
-    commands = [];
-    options.onCommands?.(active.sessionId, commands);
     const listed = yield* boundedRpc("session/commands", () => active.commands());
     if (session !== active) return;
     commands = listed;
     options.onCommands?.(active.sessionId, commands);
     yield* emit(active.sessionId, {
       sessionUpdate: "available_commands_update",
-      availableCommands: commands.map((command) => ({
-        name: command.name,
-        description: command.description,
-        ...(command.input === undefined
-          ? {}
-          : { input: { type: "text" as const, hint: command.input.hint } }),
-      })),
+      availableCommands: commands
+        .filter((command) => t3OwnedCopilotCommand(command.name) === undefined)
+        .map((command) => ({
+          name: command.name,
+          description: command.description,
+          ...(command.input === undefined
+            ? {}
+            : { input: { type: "text" as const, hint: command.input.hint } }),
+        })),
     });
   });
 
@@ -384,6 +462,12 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     }
     if (session !== source) return;
     for (const update of translate(event)) {
+      if (
+        (event.type === "abort" || event.type === "assistant.idle") &&
+        update.sessionUpdate === "tool_call_update"
+      ) {
+        droppedTools.add(update.toolCallId);
+      }
       yield* emit(sessionId, update);
     }
     if (session !== source) return;
@@ -400,6 +484,13 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       };
     }
     if (event.type === "commands.changed") yield* refreshCommands.pipe(Effect.ignore);
+    // Copilot reports here once all MCP servers have settled.
+    if (event.type === "session.mcp_servers_loaded" && event.agentId === undefined) {
+      unannouncedSignIns = event.data.servers.flatMap(({ name, status }) =>
+        status === "needs-auth" && !signInNotices.has(name) ? [name] : [],
+      );
+      yield* announceSignIns;
+    }
     if (event.type === "session.model_change" || event.type === "session.auto_tier_switch_failed") {
       const current = yield* sdk("session/model", () => source.currentModel()).pipe(Effect.option);
       if (session === source && current._tag === "Some") {
@@ -408,6 +499,21 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       }
     }
     if (event.agentId !== undefined || !prompt || prompt !== activePrompt) return;
+    if (event.type === "assistant.idle" && event.data.aborted === true && prompt.userCancelled) {
+      // Copilot sends no session.idle when only background agents were left to stop. Where it does,
+      // that follows at once and settles the turn first.
+      yield* Effect.sleep(CANCELLED_IDLE_GRACE).pipe(
+        Effect.andThen(
+          Effect.suspend(() =>
+            prompt === activePrompt
+              ? settlePrompt(Effect.succeed({ stopReason: "cancelled" }))
+              : Effect.void,
+          ),
+        ),
+        Effect.forkIn(scope),
+      );
+      return;
+    }
     if (
       event.type !== "user.message" &&
       event.type !== "assistant.message" &&
@@ -452,6 +558,19 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       !ours(event.data.originatingMessageId)
     )
       return;
+    // A prompt a hook or policy blocked never runs: Copilot only warns and goes idle.
+    if (
+      event.type === "session.warning" &&
+      event.data.warningType === "policy_blocked" &&
+      event.data.originatingMessageId === messageId
+    ) {
+      yield* settlePrompt(
+        prompt.userCancelled
+          ? Effect.succeed({ stopReason: "cancelled" })
+          : Effect.fail(requestError("session/prompt", event.data.message)),
+      );
+      return;
+    }
     if (event.type === "session.autopilot_stopped" && event.data.reason === "error") {
       yield* settlePrompt(
         Effect.fail(
@@ -469,18 +588,28 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
           ? event.data.aborted === true
           : event.data.reason === "aborted";
       const cancelled = activePrompt?.userCancelled === true || (!steered && abortedEvent);
+      const capped =
+        event.type === "session.autopilot_stopped" && event.data.reason === "cap_reached";
       const usage = promptUsage;
       promptUsage = undefined;
       yield* settlePrompt(
         Effect.succeed({
-          stopReason: cancelled ? "cancelled" : "end_turn",
+          stopReason: cancelled ? "cancelled" : capped ? "max_turn_requests" : "end_turn",
           ...(usage === undefined
             ? {}
             : { usage: { ...usage, totalTokens: usage.inputTokens + usage.outputTokens } }),
         }),
       );
     }
-    if (event.type === "session.error") {
+    if (event.type === "session.error" && event.data.errorType === "hook") {
+      // Copilot carries on after a hook it could not run, so the turn is not over.
+      yield* emit(sessionId, {
+        sessionUpdate: "notice",
+        severity: "warning",
+        title: "A Copilot hook failed",
+        description: event.data.message,
+      });
+    } else if (event.type === "session.error") {
       const hint = staticContextHint(event.data);
       yield* settlePrompt(
         Effect.fail(
@@ -488,7 +617,7 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
             code: -32603,
             errorMessage: hint === undefined ? event.data.message : `${event.data.message} ${hint}`,
             method: "session/prompt",
-            data: { errorType: event.data.errorType },
+            data: { errorType: event.data.errorType, statusCode: event.data.statusCode },
           }),
         ),
       );
@@ -504,6 +633,13 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
   // Runs on the SDK's delivery callback so a steer always sees the current turn state.
   const observe = (source: CopilotSdkSession, event: SessionEvent) => {
     if (source !== session) return;
+    if (event.type === "session.sandbox_state_changed") {
+      const { sessionOverride } = event.data;
+      rememberSandbox(
+        source.sessionId,
+        sessionOverride === null ? undefined : sessionOverride ? "enable" : "disable",
+      );
+    }
     // Capture steered at arrival so a subsequent turn_start in the same tick cannot clobber it.
     const steered = activePrompt?.steered === true;
     // Subagent events carry agentId; only the root agent drives interrupt/steer state.
@@ -534,6 +670,12 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
   const onPermissionRequest: NonNullable<
     NonNullable<SessionOptionsBase["permissions"]>["onRequest"]
   > = (request, invocation) => {
+    if (
+      activePrompt?.userCancelled === true ||
+      (request.toolCallId !== undefined && droppedTools.has(request.toolCallId))
+    ) {
+      return { kind: "reject" };
+    }
     const assessment = invocation.assistedApprovalAssessment;
     const assistedApproval =
       permissionMode === "assisted" &&
@@ -555,21 +697,41 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     }
     const handler = permissionHandler;
     if (handler === undefined) return { kind: "reject" };
+    const asking = activePrompt;
+    const sessionApproval = requiresApproval
+      ? undefined
+      : copilotSessionApproval(request, invocation.promptRequest);
+    // Under Assisted review Copilot drops these answers when the turn ends.
+    const approvalLifetime = permissionMode === "assisted" ? "this turn" : "this session";
+    const presentation = copilotApprovalPresentation(request, invocation.promptRequest);
     return runPromise(
       answered("session/request_permission", (context) =>
         handler(
           {
             sessionId: invocation.sessionId,
-            _meta: { [COPILOT_META_KEY]: { assistedApproval, requiresApproval } },
+            _meta: { [COPILOT_META_KEY]: { assistedApproval, requiresApproval, presentation } },
             toolCall: copilotPermissionToolCall(request),
-            options: requiresApproval
-              ? PERMISSION_OPTIONS.filter((option) => option.kind !== "allow_always")
-              : PERMISSION_OPTIONS,
+            options: PERMISSION_OPTIONS.flatMap((option) =>
+              option.kind !== "allow_always"
+                ? [option]
+                : sessionApproval === undefined
+                  ? []
+                  : [{ ...option, name: `${sessionApproval.label} ${approvalLifetime}` }],
+            ),
           },
           context,
         ),
       ).pipe(
-        Effect.map(copilotPermissionDecision),
+        // Copilot carries on after some refusals, such as one to leave the sandbox.
+        Effect.tap(({ outcome }) =>
+          outcome.outcome === "cancelled" &&
+          asking !== undefined &&
+          asking === activePrompt &&
+          !asking.userCancelled
+            ? cancel.pipe(Effect.ignore)
+            : Effect.void,
+        ),
+        Effect.map((response) => copilotPermissionDecision(response, sessionApproval?.decision)),
         Effect.orElseSucceed((): PermissionRequestResult => ({ kind: "reject" })),
       ),
     );
@@ -582,6 +744,9 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     if (handler === undefined) {
       return Promise.reject(new Error("T3 Code cannot answer Copilot's question."));
     }
+    if (activePrompt?.userCancelled === true) {
+      return Promise.reject(new Error("The question was declined."));
+    }
     const choices = request.choices ?? [];
     return runPromise(
       answered("session/elicitation", (context) =>
@@ -590,6 +755,9 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
             mode: "form",
             sessionId: session?.sessionId ?? "",
             message: request.question,
+            ...(choices.length > 0 && request.allowFreeform !== false
+              ? { _meta: { "cognition.ai/allowOther": true } }
+              : {}),
             requestedSchema: {
               type: "object",
               properties: {
@@ -615,6 +783,62 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     });
   };
 
+  /** A form an MCP server asks the user to fill in. Copilot's own questions come in above. */
+  const onElicitationRequest: NonNullable<
+    NonNullable<SessionOptionsBase["interaction"]>["onElicitationRequest"]
+  > = (request) => {
+    const handler = elicitationHandler;
+    const isLink = request.mode === "url";
+    const requestedSchema = isLink ? openLinkForm(request) : request.requestedSchema;
+    // Outside a turn nobody sees the question, and the server would wait on it for good.
+    if (
+      handler === undefined ||
+      requestedSchema === undefined ||
+      request.sessionId !== session?.sessionId ||
+      activePrompt === undefined ||
+      activePrompt.userCancelled
+    ) {
+      return { action: "decline" };
+    }
+    const source = request.elicitationSource;
+    const named = (text: string) => (source === undefined ? text : `${source}: ${text}`);
+    // A field's description is shown in place of the message, so the first one carries both.
+    const properties = Object.fromEntries(
+      Object.entries(requestedSchema.properties).map(([id, field], index) => [
+        id,
+        field.description === undefined
+          ? field
+          : {
+              ...field,
+              description: named(
+                index === 0 && request.message !== ""
+                  ? `${request.message}\n${field.description}`
+                  : field.description,
+              ),
+            },
+      ]),
+    );
+    return runPromise(
+      answered("session/elicitation", (context) =>
+        handler(
+          {
+            mode: "form",
+            sessionId: request.sessionId,
+            message: named(request.message),
+            requestedSchema: { ...requestedSchema, properties },
+          } as AcpSchema.CreateElicitationRequest,
+          context,
+        ),
+      ),
+    ).then((response) =>
+      response.action === "accept"
+        ? isLink
+          ? { action: "accept" }
+          : { action: "accept", content: (response.content ?? {}) as ElicitationContent }
+        : { action: response.action === "cancel" ? "cancel" : "decline" },
+    );
+  };
+
   // Copilot refuses a turn whose instructions and tool definitions alone exceed the window.
   const staticContextHint = (error: { readonly message: string }) => {
     if (!error.message.includes("static system messages")) return undefined;
@@ -633,7 +857,10 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     return `To fix this, ${remedies.join(", or ")}.`;
   };
 
-  const sessionConfig = (activation?: AcpSessionRuntime.AcpSessionActivationOptions) => {
+  const sessionConfig = (
+    activation: AcpSessionRuntime.AcpSessionActivationOptions | undefined,
+    sandbox: CopilotSdkSavedSandbox,
+  ) => {
     const httpServers = activation?.httpMcpServers ?? options.httpMcpServers ?? [];
     const selectedServers =
       httpServers.length > 0 ? httpServers : (activation?.mcpServers ?? options.mcpServers ?? []);
@@ -659,14 +886,48 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       // window. T3's servers above are never deferred: deferring those halved how often models
       // found the right tool.
       tools: { search: { enabled: options.deferMcpTools === true } },
-      permissions: { mode: permissionMode, onRequest: onPermissionRequest },
+      permissions: {
+        mode: permissionMode,
+        onRequest: onPermissionRequest,
+        ...(sandbox?.enabled === true ? { sandbox } : {}),
+      },
       interaction: {
         onUserInputRequest,
+        onElicitationRequest,
         // T3 owns plan approval: the plan is shown as a proposal and a later turn implements it.
         onExitPlanModeRequest: () => ({ approved: false, feedback: PLAN_DECLINED_FEEDBACK }),
       },
     } satisfies CopilotSdkSessionConfig;
   };
+
+  // Copilot leaves its saved sandbox setting to the host, and runs commands unconfined without it.
+  const openSession = Effect.fnUntraced(function* (
+    method: string,
+    activation: AcpSessionRuntime.AcpSessionActivationOptions | undefined,
+    open: (config: CopilotSdkSessionConfig) => Promise<CopilotSdkSession>,
+    inheritFrom?: string,
+  ) {
+    const sandbox = yield* boundedRpc(method, () => client.savedSandbox());
+    const opened = yield* boundedRpc(method, () => open(sessionConfig(activation, sandbox)));
+    const { sessionChoice } = yield* boundedRpc(method, () => opened.sandboxState());
+    // Opening with a disabled policy fails where an organization requires the sandbox. Applied
+    // afterwards it yields to that policy, and its rules still serve `/sandbox enable session`.
+    if (sandbox?.enabled === false && !sessionChoice) {
+      yield* boundedRpc(method, () => opened.applySandbox(sandbox));
+    }
+    const choice =
+      sandboxChoices.get(inheritFrom ?? opened.sessionId) ??
+      (threadId === undefined ? undefined : sandboxChoices.get(threadId));
+    if (choice !== undefined && !sessionChoice) {
+      yield* boundedRpc(method, () => opened.invokeCommand("sandbox", `${choice} session`));
+      const { enabled } = yield* boundedRpc(method, () => opened.sandboxState());
+      if (choice === "enable" && !enabled) {
+        return yield* requestError(method, "Copilot could not turn this thread's sandbox back on.");
+      }
+      rememberSandbox(opened.sessionId, choice);
+    }
+    return opened;
+  });
 
   const applyPermissionMode = Effect.fnUntraced(function* (
     active: CopilotSdkSession,
@@ -704,19 +965,28 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       mainAgentBusy = false;
       promptUsage = undefined;
       translate = makeCopilotSdkEventTranslator();
+      signInNotices.clear();
+      unannouncedSignIns = [];
     }
     const off = next.on((event) => observe(next, event));
     unsubscribe = () => {
       off();
       options.onCommands?.(next.sessionId, []);
     };
-    yield* ensurePermissionMode(next);
-    const currentMode =
+    let currentMode =
       next.currentMode === undefined
         ? undefined
-        : yield* boundedRpc("session/mode", () => next.currentMode!()).pipe(
-            Effect.orElseSucceed(() => undefined),
-          );
+        : yield* boundedRpc("session/mode", () => next.currentMode!());
+    // Copilot restores Plan with the session. T3 Code applies Plan itself while the thread is in it,
+    // so a restored one would outlast the user leaving Plan mode.
+    if (currentMode === "plan") {
+      yield* boundedRpc("session/mode", () => next.setMode("interactive"));
+      currentMode = yield* boundedRpc("session/mode", () => next.currentMode!());
+      if (currentMode === "plan") {
+        return yield* requestError("session/mode", "Copilot could not leave its saved Plan mode.");
+      }
+    }
+    yield* ensurePermissionMode(next);
     modeId = currentMode !== undefined ? ACP_MODE_BY_SDK_MODE[currentMode] : DEFAULT_ACP_MODE_ID;
     updateModel(yield* boundedRpc("session/model", () => next.currentModel()), models[0]?.id ?? "");
     yield* publishConfig;
@@ -759,13 +1029,28 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     auto = catalog.auto;
   });
 
+  const resetApprovals = Effect.fnUntraced(function* (active: CopilotSdkSession) {
+    const method = "permissions/resetSessionApprovals";
+    const { success } = yield* boundedRpc(method, () => active.resetSessionApprovals());
+    if (!success) {
+      return yield* requestError(method, "Copilot could not clear its session approvals.");
+    }
+  });
+
   const resume = Effect.fnUntraced(function* (
     sessionId: string,
     activation?: AcpSessionRuntime.AcpSessionActivationOptions,
+    forkedFrom?: string,
   ) {
-    const next = yield* boundedRpc("session/load", () =>
-      client.resumeSession(sessionId, sessionConfig(activation)),
+    const next = yield* openSession(
+      "session/load",
+      activation,
+      (config) => client.resumeSession(sessionId, config),
+      forkedFrom,
     );
+    // Changing Permissions resumes the session. Copilot documents "Always allow" answers as lasting
+    // through a resume, and those given under Auto must not go on approving in Supervised.
+    if (permissionMode === "manual") yield* resetApprovals(next);
     const result = yield* adopt(next);
     const replay = makeCopilotSdkEventTranslator();
     for (const event of yield* boundedRpc("session/load", () => next.history())) {
@@ -782,7 +1067,7 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     yield* connect;
     if (options.resumeSessionId !== undefined) return yield* resume(options.resumeSessionId);
     return yield* adopt(
-      yield* boundedRpc("session/new", () => client.createSession(sessionConfig())),
+      yield* openSession("session/new", undefined, (config) => client.createSession(config)),
     );
   });
 
@@ -797,6 +1082,39 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
           }),
         )
       : Effect.succeed(session),
+  );
+
+  // Stop also answers the open cards, each of which cancels. A second abort could reach Copilot
+  // late and end the next turn.
+  const abortOnce = (active: CopilotSdkSession) => {
+    const prompt = activePrompt;
+    if (prompt === undefined) return active.abort();
+    prompt.aborting ??= active.abort().finally(() => {
+      prompt.aborting = undefined;
+    });
+    return prompt.aborting;
+  };
+
+  const cancel = requireSession.pipe(
+    Effect.tap(() =>
+      Effect.sync(() => {
+        cancelCount += 1;
+        if (activePrompt !== undefined) {
+          activePrompt.userCancelled = true;
+          activePrompt.steered = false;
+        }
+      }),
+    ),
+    Effect.flatMap((active) =>
+      Effect.all(
+        [
+          sdk("session/cancel", () => abortOnce(active)).pipe(Effect.exit),
+          sdk("session/cancel", () => active.abortCompaction()).pipe(Effect.ignore),
+        ],
+        { concurrency: "unbounded" },
+      ),
+    ),
+    Effect.flatMap(([aborted]) => aborted),
   );
 
   const switchModel = Effect.fnUntraced(function* (
@@ -851,7 +1169,8 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       case "model":
         if (
           configOptionsInput?.allowUnlistedValue !== true &&
-          !models.some((model) => model.id === text)
+          !models.some((model) => model.id === text) &&
+          options.customModels?.includes(text) !== true
         ) {
           return yield* unsupported(`model ${text}`);
         }
@@ -905,12 +1224,14 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     meta?: unknown,
   ) {
     const turnEventId = stringField(unknownRecord(meta), FORK_EVENT_META_KEY);
-    const active = yield* requireSession;
+    // A runtime that replaced a dead one has no session yet; forking needs only the client.
+    const active = session;
+    if (active === undefined) yield* connect;
     let boundary: string | undefined;
     if (turnEventId !== undefined) {
       // After an earlier fork the active session is that fork, not the one being forked.
       const history = yield* sdk("session/fork", () =>
-        active.sessionId === sessionId ? active.history() : client.sessionHistory(sessionId),
+        active?.sessionId === sessionId ? active.history() : client.sessionHistory(sessionId),
       );
       if (!history.some((event) => event.id === turnEventId)) {
         return yield* new AcpErrors.AcpRequestError({
@@ -922,7 +1243,7 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       boundary = copilotSdkForkBoundary(history, turnEventId);
     }
     const forked = yield* sdk("session/fork", () => client.fork(sessionId, boundary));
-    return yield* resume(forked, activation);
+    return yield* resume(forked, activation, sessionId);
   });
 
   const controls: CopilotSdkControls = {
@@ -975,9 +1296,16 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       }
       return messageId;
     }),
+    disconnected: () => !client.connected(),
     compact: Effect.gen(function* () {
       const active = yield* requireSession;
-      const result = yield* sdk("copilot/compact", () => active.compact());
+      const result = yield* sdk("copilot/compact", () => active.compact()).pipe(
+        Effect.catchIf(isNothingToCompact, () => Effect.succeed("nothing-to-compact" as const)),
+      );
+      if (result === "nothing-to-compact") {
+        yield* emit(active.sessionId, NOTHING_TO_COMPACT_MESSAGE);
+        return result;
+      }
       if (!result.success) {
         return yield* requestError(
           "copilot/compact",
@@ -1071,6 +1399,70 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     return { kind: "text" as const, text: diagnostics.join("\n") || "Reloaded skills." };
   });
 
+  /**
+   * Copilot saves `/sandbox enable` without changing the open session, yet reports it as on. Says
+   * what the sandbox really is, as managed policy or another thread's change can decide otherwise.
+   */
+  const applySavedSandbox = Effect.fnUntraced(
+    function* (active: CopilotSdkSession) {
+      const saved = yield* boundedRpc("sandbox", () => client.savedSandbox());
+      const { enabled } = yield* boundedRpc("sandbox", () =>
+        active.applySandbox(saved ?? { enabled: false }),
+      );
+      return `Copilot's sandbox is ${enabled ? "on" : "off"} in this thread.`;
+    },
+    Effect.mapError((error) =>
+      requestError(
+        "sandbox",
+        `Copilot saved the sandbox setting but could not apply it to this thread. ${error.message}`,
+      ),
+    ),
+  );
+
+  const permissionsLabel = () => {
+    if (permissionMode === "assisted") return "Auto";
+    return options.runtimePolicy?.runtimeMode === "full-access" ? "Full access" : "Supervised";
+  };
+
+  const answerSchedule = Effect.fnUntraced(function* (active: CopilotSdkSession, input: string) {
+    const stop = /^(?:stop|cancel)\s+#?(\d+)$/i.exec(input);
+    if (stop !== null) {
+      const stopped = yield* boundedRpc("schedule/stop", () =>
+        active.stopSchedule(Number(stop[1])),
+      );
+      return stopped ? `Stopped schedule ${stop[1]}.` : `There is no schedule ${stop[1]}.`;
+    }
+    if (input !== "" && !/^(?:list|stop|cancel)\b/i.test(input)) {
+      return "T3 Code cannot follow work Copilot starts on a schedule, so it did not schedule this. Use a scheduled task in T3 Code instead. `/every list` and `/every stop <id>` manage schedules this session already has.";
+    }
+    const schedules = yield* boundedRpc("schedule/list", () => active.schedules());
+    return schedules.length === 0
+      ? "This session has no schedules."
+      : schedules
+          .map(({ id, prompt, nextRunAt }) => `- ${id}: ${prompt} (next run ${nextRunAt})`)
+          .join("\n");
+  });
+
+  const answerOwnedCommand = Effect.fnUntraced(function* (
+    active: CopilotSdkSession,
+    owned: NonNullable<ReturnType<typeof t3OwnedCopilotCommand>>,
+    input = "",
+  ) {
+    switch (owned) {
+      case "permissions":
+        return `T3 Code decides what Copilot may do, and this thread is set to ${permissionsLabel()}. Nothing was changed. Use the thread's Permissions menu to change it.`;
+      case "reset-approvals":
+        yield* resetApprovals(active);
+        return "Cleared this session's Always allow answers.";
+      case "plan":
+        return "T3 Code did not run this. Use Plan mode in the composer and send your request without `/plan`.";
+      case "fleet":
+        return "T3 Code cannot follow the agents /fleet starts, so it did not run this. Ask Copilot to use background agents instead.";
+      case "schedule":
+        return yield* answerSchedule(active, input);
+    }
+  });
+
   const prompt = Effect.fn("CopilotSdkRuntime.prompt")(function* (
     payload: Omit<AcpSchema.PromptRequest, "sessionId">,
     promptOptions?: { readonly dispatched?: Deferred.Deferred<void> },
@@ -1084,11 +1476,42 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       }
       return { stopReason: "cancelled" } satisfies AcpSchema.PromptResponse;
     });
-    // A previous command may have changed permissions even if it or the restore failed.
-    yield* ensurePermissionMode(active);
+    const answer = Effect.fnUntraced(function* (text: string | undefined) {
+      if (text !== undefined) {
+        yield* emit(active.sessionId, {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text },
+        }).pipe(Effect.ignore);
+      }
+      // Copilot keeps no record of this turn, so rewinding to it means the prompt before it, or the
+      // session's start. A new session in its place would lose what the command set.
+      const history = yield* boundedRpc("session/prompt", () => active.history()).pipe(
+        Effect.orElseSucceed(() => []),
+      );
+      const previous =
+        history.findLast(({ type, agentId }) => type === "user.message" && agentId === undefined) ??
+        history[0];
+      if (previous !== undefined) {
+        yield* emit(active.sessionId, {
+          sessionUpdate: "session_info_update",
+          _meta: { [COPILOT_META_KEY]: { eventId: previous.id } },
+        }).pipe(Effect.ignore);
+      }
+      if (promptOptions?.dispatched !== undefined) {
+        yield* Deferred.succeed(promptOptions.dispatched, undefined);
+      }
+      return { stopReason: "end_turn" } satisfies AcpSchema.PromptResponse;
+    });
     const message = copilotSdkPrompt(payload.prompt);
     const slash = copilotSlashCommand(message.prompt);
-    let outgoing = message;
+    const owned = slash && t3OwnedCopilotCommand(slash.name);
+    if (owned !== undefined) {
+      const text = yield* answerOwnedCommand(active, owned, slash?.input);
+      return yield* cancelCount === cancelsAtStart ? answer(text) : stopped;
+    }
+    // A previous command may have changed permissions even if it or the restore failed.
+    yield* ensurePermissionMode(active);
+    let outgoing: Parameters<CopilotSdkSession["send"]>[0] = message;
     // `send` drops a slash command silently, so a known command goes through `invoke`.
     const command = slash && commands.find((entry) => entry.name === slash.name);
     const reload =
@@ -1102,7 +1525,16 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
           if (cancelCount !== cancelsAtStart) return undefined;
           const result = yield* reload
             ? reloadSkills(active)
-            : sdk("session/prompt", () => active.invokeCommand(slash.name, slash.input));
+            : sdk("session/prompt", () => active.invokeCommand(slash.name, slash.input)).pipe(
+                Effect.catchIf(isNothingToCompact, () =>
+                  Effect.succeed({ kind: "text" as const, text: NOTHING_TO_COMPACT }),
+                ),
+                // Stopping a compaction makes the command fail.
+                Effect.catchIf(
+                  () => cancelCount !== cancelsAtStart,
+                  () => Effect.undefined,
+                ),
+              );
           yield* ensurePermissionMode(active);
           return result;
         }),
@@ -1110,19 +1542,20 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       if (result === undefined) return yield* stopped;
       if (result.kind !== "agent-prompt") {
         if (result.kind === "set-model") yield* setConfigOption("model", result.model);
-        const text = copilotCommandResultText(result);
-        if (text !== undefined) {
-          yield* emit(active.sessionId, {
-            sessionUpdate: "agent_message_chunk",
-            content: { type: "text", text },
-          }).pipe(Effect.ignore);
-        }
-        if (promptOptions?.dispatched !== undefined) {
-          yield* Deferred.succeed(promptOptions.dispatched, undefined);
-        }
-        return { stopReason: "end_turn" } satisfies AcpSchema.PromptResponse;
+        const sandboxNotice =
+          slash.name === "sandbox" &&
+          "runtimeSettingsChanged" in result &&
+          result.runtimeSettingsChanged === true
+            ? yield* applySavedSandbox(active)
+            : undefined;
+        return yield* answer(
+          [copilotCommandResultText(result), sandboxNotice].filter(Boolean).join("\n\n") ||
+            undefined,
+        );
       }
-      outgoing = { ...message, prompt: result.prompt };
+      // Copilot's own `displayPrompt` puts the arguments on the command's line.
+      const displayPrompt = withoutT3Instructions(message.prompt).trim();
+      outgoing = { ...message, prompt: result.prompt, displayPrompt };
     }
     const done = yield* Deferred.make<AcpSchema.PromptResponse, AcpErrors.AcpError>();
     const messageId = yield* Deferred.make<string | undefined>();
@@ -1214,7 +1647,7 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     newSession: (activation) =>
       connect.pipe(
         Effect.andThen(
-          boundedRpc("session/new", () => client.createSession(sessionConfig(activation))),
+          openSession("session/new", activation, (config) => client.createSession(config)),
         ),
         Effect.flatMap(adopt),
       ),
@@ -1243,19 +1676,18 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     setProvider: () => unsupported("providers/set"),
     disableProvider: () => unsupported("providers/disable"),
     logout: unsupported("logout"),
-    prompt,
-    cancel: requireSession.pipe(
-      Effect.tap(() =>
-        Effect.sync(() => {
-          cancelCount += 1;
-          if (activePrompt !== undefined) {
-            activePrompt.userCancelled = true;
-            activePrompt.steered = false;
-          }
-        }),
+    prompt: (payload, promptOptions) =>
+      Effect.suspend(() => {
+        inTurn = true;
+        return announceSignIns.pipe(Effect.andThen(prompt(payload, promptOptions)));
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            inTurn = false;
+          }),
+        ),
       ),
-      Effect.flatMap((active) => sdk("session/cancel", () => active.abort())),
-    ),
+    cancel,
     setMode: (nextModeId) => setConfigOption("mode", nextModeId).pipe(Effect.as({})),
     setSessionModel: (nextModelId) => setConfigOption("model", nextModelId).pipe(Effect.as({})),
     setConfigOption,
