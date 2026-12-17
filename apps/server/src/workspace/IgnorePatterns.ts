@@ -15,6 +15,7 @@ type Token =
 
 interface Pattern {
   readonly tokens: ReadonlyArray<Token>;
+  readonly fast: ((relativePath: string) => boolean) | undefined;
   readonly negated: boolean;
   readonly folderOnly: boolean;
 }
@@ -50,20 +51,39 @@ function parseClass(chars: ReadonlyArray<string>, start: number) {
   return undefined;
 }
 
+function isTrailingCharacterEscaped(line: string): boolean {
+  let backslashes = 0;
+  while (line[line.length - 2 - backslashes] === "\\") backslashes += 1;
+  return backslashes % 2 === 1;
+}
+
+// ASCII-only `literal`, `**/literal` and `*suffix` rules compare the same on UTF-16 and UTF-8,
+// so they can skip encoding the path.
+function compileFastMatcher(tokens: ReadonlyArray<Token>) {
+  const start = tokens[0]?.type === "folders" ? (tokens[1]?.type === "star" ? 2 : 1) : 0;
+  let literal = "";
+  for (const token of tokens.slice(start)) {
+    if (token.type !== "char" || token.char.charCodeAt(0) > 0x7f) return undefined;
+    literal += token.char;
+  }
+  if (start === 0) return (rel: string) => rel === literal;
+  if (start === 2)
+    return literal && !literal.includes("/") ? (rel: string) => rel.endsWith(literal) : undefined;
+  const suffix = `/${literal}`;
+  return (rel: string) => rel === literal || rel.endsWith(suffix);
+}
+
 function parseLine(rawLine: string): Pattern | undefined {
   let line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
   // Trailing spaces are dropped unless escaped; `\\ ` escapes the backslash, not the space.
-  while (line.endsWith(" ")) {
-    let backslashes = 0;
-    while (line[line.length - 2 - backslashes] === "\\") backslashes += 1;
-    if (backslashes % 2 === 1) break;
+  while (line.endsWith(" ") && !isTrailingCharacterEscaped(line)) {
     line = line.slice(0, -1);
   }
   if (line === "" || line.startsWith("#")) return undefined;
   const negated = line.startsWith("!");
   if (negated) line = line.slice(1);
   else if (line.startsWith("\\!") || line.startsWith("\\#")) line = line.slice(1);
-  const folderOnly = line.endsWith("/") && !line.endsWith("\\/");
+  const folderOnly = line.endsWith("/") && !isTrailingCharacterEscaped(line);
   if (folderOnly) line = line.slice(0, -1);
   if (line === "") return undefined;
   const anchored = line.slice(0, -1).includes("/");
@@ -71,39 +91,35 @@ function parseLine(rawLine: string): Pattern | undefined {
 
   const chars = globBytes(line);
   const tokens: Token[] = anchored ? [] : [{ type: "folders" }];
-  // A `[` that never closes leaves every later `[` unclosed too, so one failed scan settles them
-  // all; rescanning the suffix for each would make `[[[[…` quadratic.
-  let classesClose = true;
   for (let index = 0; index < chars.length; index += 1) {
     const char = chars[index]!;
-    if (char === "*" && chars[index + 1] === "*") {
-      const atSegmentStart = index === 0 || chars[index - 1] === "/";
-      const next = chars[index + 2];
-      if (atSegmentStart && next === "/") {
+    if (char === "*" && chars[index + 1] === "*" && (index === 0 || chars[index - 1] === "/")) {
+      let end = index + 2;
+      while (chars[end] === "*") end += 1;
+      const next = chars[end];
+      if (next === "/") {
         tokens.push({ type: "folders" });
-        index += 2;
+        index = end;
         continue;
       }
-      if (atSegmentStart && next === undefined) {
+      if (next === undefined) {
         tokens.push({ type: "any" });
-        index += 1;
+        index = end - 1;
         continue;
       }
     }
     if (char === "*") tokens.push({ type: "star" });
     else if (char === "?") tokens.push({ type: "one" });
     else if (char === "[") {
-      const parsed = classesClose ? parseClass(chars, index) : undefined;
-      if (!parsed) classesClose = false;
-      if (parsed) {
-        tokens.push(parsed.token);
-        index = parsed.end;
-      } else tokens.push({ type: "char", char });
+      const parsed = parseClass(chars, index);
+      if (!parsed) return undefined;
+      tokens.push(parsed.token);
+      index = parsed.end;
     } else if (char === "\\" && index + 1 < chars.length) {
       tokens.push({ type: "char", char: chars[++index]! });
     } else tokens.push({ type: "char", char });
   }
-  return { tokens, negated, folderOnly };
+  return { tokens, fast: compileFastMatcher(tokens), negated, folderOnly };
 }
 
 /**
@@ -169,11 +185,14 @@ export function parseIgnoreFile(contents: string): IgnoreFile {
   const patterns = contents.split("\n").flatMap((line) => parseLine(line) ?? []);
   return {
     decide: (relativePath, isFolder) => {
-      const path = globBytes(relativePath);
+      let path: ReadonlyArray<string> | undefined;
       for (let index = patterns.length - 1; index >= 0; index -= 1) {
         const pattern = patterns[index]!;
         if (pattern.folderOnly && !isFolder) continue;
-        if (matches(pattern.tokens, path)) return pattern.negated ? "included" : "ignored";
+        const matched = pattern.fast
+          ? pattern.fast(relativePath)
+          : matches(pattern.tokens, (path ??= globBytes(relativePath)));
+        if (matched) return pattern.negated ? "included" : "ignored";
       }
       return undefined;
     },

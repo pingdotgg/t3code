@@ -20,7 +20,7 @@ function outdentLine(line: string): string {
 
 function indentLines(lines: ReadonlyArray<string>, direction: "in" | "out"): string[] {
   return lines.map((line) => {
-    if (direction === "in") return line.length === 0 ? line : `${CODE_BLOCK_INDENT}${line}`;
+    if (direction === "in") return /^\r?$/.test(line) ? line : `${CODE_BLOCK_INDENT}${line}`;
     return outdentLine(line);
   });
 }

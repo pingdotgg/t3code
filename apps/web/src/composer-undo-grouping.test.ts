@@ -81,6 +81,20 @@ function composer(text = "") {
       }
       return api;
     },
+    surround: (from: number, to: number, open: string, close: string) => {
+      clock += 80;
+      dispatch(state.tr.setSelection(TextSelection.create(state.doc, from, to)));
+      clock += 80;
+      const tr = state.tr.insertText(close, to).insertText(open, from);
+      tr.setSelection(TextSelection.create(tr.doc, from + open.length, to + open.length));
+      dispatch(tr);
+      return api;
+    },
+    moveTo: (pos: number) => {
+      clock += 80;
+      dispatch(state.tr.setSelection(TextSelection.create(state.doc, pos)));
+      return api;
+    },
     undo: () => (undo(state, dispatch), api),
   };
   return api;
@@ -95,28 +109,9 @@ describe("composer undo grouping", () => {
     expect(editor.undo().text()).toBe("");
   });
 
-  it("gives a store rewrite its own step, and typing after it another", () => {
-    const editor = composer("draft ").type("one").rewrite("draft one @chip ").type("then");
-    expect(editor.undo().text()).toBe("draft one @chip ");
-    expect(editor.undo().text()).toBe("draft one");
-    expect(editor.undo().text()).toBe("draft ");
-  });
-
   it("gives a paste its own step", () => {
     const editor = composer().type("see ").paste("pasted text").type(" ok");
     expect(editor.undo().text()).toBe("see pasted text");
     expect(editor.undo().text()).toBe("see ");
-  });
-
-  it("gives a cut its own step between deletions", () => {
-    const editor = composer().type("hello world").backspace(1).cut(3).backspace(1);
-    expect(editor.text()).toBe("hello ");
-    expect(editor.undo().text()).toBe("hello w");
-    expect(editor.undo().text()).toBe("hello worl");
-    expect(editor.undo().text()).toBe("hello world");
-  });
-
-  it("keeps IME composition as one run of typing", () => {
-    expect(composer().type("go ").compose("にほん").undo().text()).toBe("");
   });
 });

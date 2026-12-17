@@ -5,47 +5,67 @@ export interface DocumentActivity {
 
 const ALWAYS_ACTIVE: DocumentActivity = { visible: true, focused: true };
 
-const listeners = new Set<() => void>();
-let snapshot: DocumentActivity = ALWAYS_ACTIVE;
+interface ActivityState {
+  readonly listeners: Set<() => void>;
+  snapshot: DocumentActivity;
+  readonly handleEvent: () => void;
+}
 
-function readActivity(): DocumentActivity {
-  if (typeof document === "undefined") return ALWAYS_ACTIVE;
-  const visible = document.visibilityState === "visible";
-  const focused = document.hasFocus();
-  return snapshot.visible === visible && snapshot.focused === focused
-    ? snapshot
+// One entry per window: a thread pop-out is its own window with its own focus.
+const states = new WeakMap<Window, ActivityState>();
+
+function readActivity(view: Window, previous: DocumentActivity): DocumentActivity {
+  const visible = view.document.visibilityState === "visible";
+  const focused = view.document.hasFocus();
+  return previous.visible === visible && previous.focused === focused
+    ? previous
     : { visible, focused };
 }
 
-function handleActivityEvent() {
-  const next = readActivity();
-  if (next === snapshot) return;
-  snapshot = next;
-  for (const listener of listeners) listener();
+function activityState(view: Window): ActivityState {
+  const existing = states.get(view);
+  if (existing) return existing;
+  const state: ActivityState = {
+    listeners: new Set(),
+    snapshot: ALWAYS_ACTIVE,
+    handleEvent: () => {
+      const next = readActivity(view, state.snapshot);
+      if (next === state.snapshot) return;
+      state.snapshot = next;
+      for (const listener of state.listeners) listener();
+    },
+  };
+  states.set(view, state);
+  return state;
 }
 
-/** Whether the user is looking at this window: the tab is visible and the window has focus. */
-export function getDocumentActivity(): DocumentActivity {
+/** Whether the user is looking at `view`: the tab is visible and the window has focus. */
+export function getDocumentActivity(view?: Window): DocumentActivity {
+  if (typeof document === "undefined") return ALWAYS_ACTIVE;
+  const target = view ?? window;
+  const state = activityState(target);
   // Without listeners the cached snapshot is not kept current.
-  if (listeners.size === 0) snapshot = readActivity();
-  return snapshot;
+  if (state.listeners.size === 0) state.snapshot = readActivity(target, state.snapshot);
+  return state.snapshot;
 }
 
-/** One visibilitychange/focus/blur listener set shared by every subscriber. */
-export function subscribeDocumentActivity(listener: () => void): () => void {
+/** One visibilitychange/focus/blur listener set per window, shared by every subscriber. */
+export function subscribeDocumentActivity(listener: () => void, view?: Window): () => void {
   if (typeof document === "undefined") return () => {};
-  if (listeners.size === 0) {
-    snapshot = readActivity();
-    document.addEventListener("visibilitychange", handleActivityEvent);
-    window.addEventListener("focus", handleActivityEvent);
-    window.addEventListener("blur", handleActivityEvent);
+  const target = view ?? window;
+  const state = activityState(target);
+  if (state.listeners.size === 0) {
+    state.snapshot = readActivity(target, state.snapshot);
+    target.document.addEventListener("visibilitychange", state.handleEvent);
+    target.addEventListener("focus", state.handleEvent);
+    target.addEventListener("blur", state.handleEvent);
   }
-  listeners.add(listener);
+  state.listeners.add(listener);
   return () => {
-    if (!listeners.delete(listener) || listeners.size > 0) return;
-    document.removeEventListener("visibilitychange", handleActivityEvent);
-    window.removeEventListener("focus", handleActivityEvent);
-    window.removeEventListener("blur", handleActivityEvent);
+    if (!state.listeners.delete(listener) || state.listeners.size > 0) return;
+    target.document.removeEventListener("visibilitychange", state.handleEvent);
+    target.removeEventListener("focus", state.handleEvent);
+    target.removeEventListener("blur", state.handleEvent);
   };
 }
 

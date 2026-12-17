@@ -26,11 +26,7 @@ import {
   isWorkspaceVideoPreviewPath,
   WORKSPACE_BROWSER_PREVIEW_EXTENSIONS,
 } from "@t3tools/shared/filePreview";
-import {
-  IMAGE_DIMENSIONS_HEADER_BYTES,
-  readImageDimensions,
-  type ImageDimensions,
-} from "@t3tools/shared/imageDimensions";
+import { readImageDimensions, type ImageDimensions } from "@t3tools/shared/imageDimensions";
 import { MCP_APP_MAX_HTML_BYTES } from "@t3tools/shared/mcpApp";
 import {
   isProjectFaviconPath,
@@ -65,9 +61,11 @@ import * as NativeAppIconResolver from "./NativeAppIconResolver.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import { extractIcnsPng } from "./icns.ts";
 import {
+  HEADER_IMAGE_EXTENSIONS,
   mediaFileRevision,
   openMediaFile,
-  readMediaFileHeader,
+  readImageDimensionsFromHeader,
+  readImageDimensionsFromOpenFile,
   realPathWithoutNativeResolver,
   type OpenMediaFile,
 } from "./MediaFile.ts";
@@ -165,6 +163,7 @@ const AssetClaimsSchema = Schema.Union([
     fileName: Schema.optionalKey(Schema.String),
     mimeType: Schema.optionalKey(Schema.String),
     renderIntent: Schema.optionalKey(Schema.Literal("mcp-app")),
+    mcpAppDocumentId: Schema.optionalKey(Schema.String),
     expiresAt: Schema.Number,
   }),
   Schema.Struct({
@@ -225,6 +224,7 @@ export type ResolvedAsset =
       readonly mimeType?: string;
       readonly file?: OpenMediaFile;
       readonly renderIntent?: "mcp-app" | "file-preview";
+      readonly mcpAppDocumentProof?: string;
     }
   | {
       readonly kind: "bytes";
@@ -408,24 +408,6 @@ const resolveCanonicalWorkspaceFileForRequest = (input: {
       }),
     ),
     Effect.orElseSucceed(() => null),
-  );
-
-const HEADER_IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp"]);
-
-const readImageDimensionsFromOpenFile = (filePath: string, file: OpenMediaFile) =>
-  readMediaFileHeader(filePath, file, IMAGE_DIMENSIONS_HEADER_BYTES).pipe(
-    Effect.map(readImageDimensions),
-    Effect.orElseSucceed((): ImageDimensions | null => null),
-  );
-
-// Non-blocking open prevents swapped-in FIFOs from hanging the request.
-const readImageDimensionsFromHeader = (filePath: string) =>
-  openMediaFile(filePath).pipe(
-    Effect.flatMap((file) =>
-      file === null ? Effect.succeed(null) : readImageDimensionsFromOpenFile(filePath, file),
-    ),
-    Effect.scoped,
-    Effect.orElseSucceed((): ImageDimensions | null => null),
   );
 
 const finalizeAbsoluteMediaFileAsset = Effect.fn("AssetAccess.finalizeAbsoluteMediaFileAsset")(
@@ -795,7 +777,12 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
         ...(input.resource.fileName !== undefined ? { fileName: input.resource.fileName } : {}),
         ...(mimeType !== undefined ? { mimeType } : {}),
         ...(input.resource.renderIntent === "mcp-app" && inlinePreviewMimeType === "text/html"
-          ? { renderIntent: "mcp-app" as const }
+          ? {
+              renderIntent: "mcp-app" as const,
+              ...(input.resource.mcpAppDocumentId !== undefined
+                ? { mcpAppDocumentId: input.resource.mcpAppDocumentId }
+                : {}),
+            }
           : {}),
         expiresAt,
       };
@@ -963,13 +950,7 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       const drivers = yield* BuiltInDrivers.SourceControlDrivers;
       // A host whose driver is off cannot serve the signed URL; failing here lets clients load
       // the original URL directly.
-      if (
-        media === null ||
-        !drivers.some(
-          ({ driver, instance }) =>
-            driver.kind === media.definition.kind && instance.fetchMedia !== undefined,
-        )
-      ) {
+      if (media === null || (yield* drivers.get(media.definition.kind))?.fetchMedia === undefined) {
         return yield* new AssetSourceControlMediaUrlValidationError({});
       }
       const { _tag, ...resource } = input.resource;
@@ -1006,12 +987,23 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       Effect.mapError((cause) => new AssetSigningKeyLoadError({ resource: input.resource, cause })),
     );
   const token = `${encodedPayload}.${signature}`;
+  const mcpAppDocumentProof =
+    claims.kind === "attachment" && claims.mcpAppDocumentId !== undefined
+      ? yield* signer
+          .sign(`mcp-app-document:${encodedPayload}`)
+          .pipe(
+            Effect.mapError(
+              (cause) => new AssetSigningKeyLoadError({ resource: input.resource, cause }),
+            ),
+          )
+      : undefined;
   return {
     relativeUrl: `${ASSET_ROUTE_PREFIX}/${token}/${encodeURIComponent(fileName)}`,
     expiresAt,
     ...(sourcePath !== undefined ? { sourcePath } : {}),
     ...(imageDimensions !== null ? { imageDimensions } : {}),
     ...(fileRevision !== undefined ? { fileRevision } : {}),
+    ...(mcpAppDocumentProof !== undefined ? { mcpAppDocumentProof } : {}),
   };
 });
 
@@ -1052,16 +1044,22 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
       ),
       Effect.orElseSucceed(() => Option.none()),
     );
-    return Option.isSome(info) && info.value.type === "File"
-      ? ({
-          kind: "file",
-          path: attachmentPath,
-          ...(claims.download ? { download: true } : {}),
-          ...(claims.fileName !== undefined ? { fileName: claims.fileName } : {}),
-          ...(claims.mimeType !== undefined ? { mimeType: claims.mimeType } : {}),
-          ...(claims.renderIntent === "mcp-app" ? { renderIntent: "mcp-app" as const } : {}),
-        } satisfies ResolvedAsset)
-      : null;
+    if (Option.isNone(info) || info.value.type !== "File") return null;
+    const mcpAppDocumentProof =
+      claims.mcpAppDocumentId !== undefined
+        ? yield* signer.sign(`mcp-app-document:${encodedPayload}`).pipe(Effect.option)
+        : Option.none();
+    return {
+      kind: "file",
+      path: attachmentPath,
+      ...(claims.download ? { download: true } : {}),
+      ...(claims.fileName !== undefined ? { fileName: claims.fileName } : {}),
+      ...(claims.mimeType !== undefined ? { mimeType: claims.mimeType } : {}),
+      ...(claims.renderIntent === "mcp-app" ? { renderIntent: "mcp-app" as const } : {}),
+      ...(Option.isSome(mcpAppDocumentProof)
+        ? { mcpAppDocumentProof: mcpAppDocumentProof.value }
+        : {}),
+    } satisfies ResolvedAsset;
   }
 
   if (claims.kind === "project-favicon") {

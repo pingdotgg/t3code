@@ -1,4 +1,5 @@
 import * as Deferred from "effect/Deferred";
+import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -103,6 +104,7 @@ const locate = Effect.fn("ClaudeTaskOutputTail.locate")(function* (input: {
         return Option.none<string>();
     }
     if (!input.realSlugRef.resolved) {
+      if (yield* shouldAbort()) return Option.none<string>();
       input.realSlugRef.resolved = true;
       const realCwd = yield* fileSystem
         .realPath(input.cwd)
@@ -124,7 +126,10 @@ const locate = Effect.fn("ClaudeTaskOutputTail.locate")(function* (input: {
 
   // 3. Fall back to scanning root when cwd is absent or does not match Claude's directory slug.
   if (yield* shouldAbort()) return Option.none<string>();
-  const projects = yield* fileSystem.readDirectory(input.root).pipe(Effect.orElseSucceed(() => []));
+  const projects = yield* fileSystem.readDirectoryEntries(input.root).pipe(
+    Effect.map(directoryCandidateNames),
+    Effect.orElseSucceed(() => []),
+  );
   for (const project of projects) {
     if (probed.has(project)) continue;
     if (yield* shouldAbort()) return Option.none<string>();

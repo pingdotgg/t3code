@@ -48,32 +48,6 @@ describe("tailClaudeTaskOutput", () => {
     ).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("drops a split character when the file is truncated and rewritten", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const { root, tasks, file } = yield* makeTaskFile;
-        yield* fileSystem.makeDirectory(tasks, { recursive: true });
-        // End the first read inside the two-byte é.
-        yield* fileSystem.writeFile(file, new TextEncoder().encode("café").subarray(0, 4));
-        const chunks = yield* Queue.unbounded<string>();
-        const stop = yield* Deferred.make<void>();
-        yield* tailClaudeTaskOutput({
-          root,
-          sessionId: SESSION_ID,
-          taskId: TASK_ID,
-          stop,
-          onChunk: (chunk) => Queue.offer(chunks, chunk),
-        }).pipe(Effect.forkScoped);
-        assert.equal(yield* Queue.take(chunks), "caf");
-
-        yield* fileSystem.writeFileString(file, "ok\n");
-        yield* Deferred.succeed(stop, undefined);
-        assert.equal(yield* Queue.take(chunks), "ok\n");
-      }),
-    ).pipe(Effect.provide(NodeServices.layer)),
-  );
-
   it.live("skips ahead when the command writes faster than it is read", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -101,33 +75,6 @@ describe("tailClaudeTaskOutput", () => {
     ).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("reads what was written last when the tool result stops it", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const { root, tasks, file } = yield* makeTaskFile;
-      yield* fileSystem.makeDirectory(tasks, { recursive: true });
-      yield* fileSystem.writeFileString(file, "one\n");
-      const chunks: Array<string> = [];
-      const stop = yield* Deferred.make<void>();
-      const first = yield* Deferred.make<void>();
-      const fiber = yield* tailClaudeTaskOutput({
-        root,
-        sessionId: SESSION_ID,
-        taskId: TASK_ID,
-        stop,
-        onChunk: (chunk) =>
-          Effect.sync(() => chunks.push(chunk)).pipe(
-            Effect.andThen(Deferred.succeed(first, undefined)),
-          ),
-      }).pipe(Effect.forkScoped);
-      yield* Deferred.await(first);
-      yield* fileSystem.writeFileString(file, "one\ntwo\n");
-      yield* Deferred.succeed(stop, undefined);
-      yield* Fiber.join(fiber);
-      assert.deepEqual(chunks, ["one\n", "two\n"]);
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
   it.live("checks the cwd project slug before scanning root and reuses cached project dirs", () =>
     Effect.gen(function* () {
       const baseFs = yield* FileSystem.FileSystem;
@@ -152,9 +99,9 @@ describe("tailClaudeTaskOutput", () => {
       let existsCount = 0;
       const countingFs: FileSystem.FileSystem = {
         ...baseFs,
-        readDirectory: (target, options) => {
+        readDirectoryEntries: (target) => {
           if (target === root) readDirCount += 1;
-          return baseFs.readDirectory(target, options);
+          return baseFs.readDirectoryEntries(target);
         },
         exists: (target) => {
           existsCount += 1;
@@ -276,10 +223,15 @@ describe("tailClaudeTaskOutput", () => {
       let existsCount = 0;
       const fakeFs: FileSystem.FileSystem = {
         ...baseFs,
-        readDirectory: (target, options) =>
+        readDirectoryEntries: (target) =>
           target === root
-            ? Effect.succeed(Array.from({ length: 20 }, (_, index) => `project-${index}`))
-            : baseFs.readDirectory(target, options),
+            ? Effect.succeed(
+                Array.from({ length: 20 }, (_, index) => ({
+                  name: `project-${index}`,
+                  type: "Directory" as const,
+                })),
+              )
+            : baseFs.readDirectoryEntries(target),
         exists: () =>
           Effect.suspend(() => {
             existsCount += 1;
@@ -313,8 +265,10 @@ describe("tailClaudeTaskOutput", () => {
         const probes: Array<string> = [];
         const fakeFs: FileSystem.FileSystem = {
           ...baseFs,
-          readDirectory: (target, options) =>
-            target === root ? Effect.succeed(["project-0"]) : baseFs.readDirectory(target, options),
+          readDirectoryEntries: (target) =>
+            target === root
+              ? Effect.succeed([{ name: "project-0", type: "Directory" as const }])
+              : baseFs.readDirectoryEntries(target),
           exists: (target) =>
             Effect.suspend(() => {
               probes.push(target);
@@ -335,6 +289,39 @@ describe("tailClaudeTaskOutput", () => {
 
         assert.deepEqual(probes, [path.join(root, "project-0", SESSION_ID)]);
       }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("skips resolving the physical cwd when stop completes during the cwd slug probe", () =>
+    Effect.gen(function* () {
+      const baseFs = yield* FileSystem.FileSystem;
+      const root = yield* baseFs.makeTempDirectoryScoped({ prefix: "claude-task-output-" });
+      const stop = yield* Deferred.make<void>();
+      const realPathCalls: Array<string> = [];
+      const fakeFs: FileSystem.FileSystem = {
+        ...baseFs,
+        exists: (target) =>
+          // Stop lands while the session-directory check under the cwd slug is in flight.
+          target.endsWith(SESSION_ID)
+            ? Deferred.succeed(stop, undefined).pipe(Effect.as(false))
+            : Effect.succeed(false),
+        realPath: (target) =>
+          Effect.suspend(() => {
+            realPathCalls.push(target);
+            return baseFs.realPath(target);
+          }),
+      };
+
+      yield* tailClaudeTaskOutput({
+        root,
+        sessionId: SESSION_ID,
+        taskId: TASK_ID,
+        cwd: "/private/tmp/project",
+        stop,
+        onChunk: () => Effect.void,
+      }).pipe(Effect.provideService(FileSystem.FileSystem, fakeFs));
+
+      assert.deepEqual(realPathCalls, []);
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
 

@@ -1720,6 +1720,57 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
     },
   ],
   [
+    "List\nListing\nListed\nMCP servers",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Listing MCP servers",
+            completed: "Listed MCP servers",
+            failed: "Failed to list MCP servers",
+            declined: "Declined to list MCP servers",
+            stopped: "Stopped listing MCP servers",
+            other: "Listing MCP servers",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Set up\nSetting up\nSet up\nan MCP server",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Setting up an MCP server",
+            completed: "Set up an MCP server",
+            failed: "Failed to set up an MCP server",
+            declined: "Declined to set up an MCP server",
+            stopped: "Stopped setting up an MCP server",
+            other: "Setting up an MCP server",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Remove\nRemoving\nRemoved\nan MCP server",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Removing an MCP server",
+            completed: "Removed an MCP server",
+            failed: "Failed to remove an MCP server",
+            declined: "Declined to remove an MCP server",
+            stopped: "Stopped removing an MCP server",
+            other: "Removing an MCP server",
+          },
+        )}`,
+    },
+  ],
+  [
     "Launch\nLaunching\nLaunched\na project thread",
     {
       detail: ({ status }: { status: string }) =>
@@ -1936,6 +1987,40 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
             declined: "Declined to send a message",
             stopped: "Stopped sending a message",
             other: "Sending a message",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Write\nWriting\nWrote\nT3 feedback",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Writing T3 feedback",
+            completed: "Wrote T3 feedback",
+            failed: "Failed to write T3 feedback",
+            declined: "Declined to write T3 feedback",
+            stopped: "Stopped writing T3 feedback",
+            other: "Writing T3 feedback",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Search\nSearching\nSearched\nT3 tools",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Searching T3 tools",
+            completed: "Searched T3 tools",
+            failed: "Failed to search T3 tools",
+            declined: "Declined to search T3 tools",
+            stopped: "Stopped searching T3 tools",
+            other: "Searching T3 tools",
           },
         )}`,
     },

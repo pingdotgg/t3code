@@ -1,8 +1,8 @@
-// @effect-diagnostics nodeBuiltinImport:off - Effect has no SOCKS proxy or address block list.
 import * as NodeDnsPromises from "node:dns/promises";
 import * as NodeNet from "node:net";
-import * as NodeOS from "node:os";
+import type * as NodeOS from "node:os";
 
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 
 const LOCAL_ADDRESSES = new NodeNet.BlockList();
@@ -66,28 +66,43 @@ const embeddedIPv4 = (address: string) => {
   return [high >> 8, high & 0xff, low >> 8, low & 0xff].join(".");
 };
 
-const ownAddresses = () => {
+const ownAddresses = (networkInterfaces: () => ReturnType<typeof NodeOS.networkInterfaces>) => {
   const own = new NodeNet.BlockList();
-  for (const entry of Object.values(NodeOS.networkInterfaces()).flat()) {
+  for (const entry of Object.values(networkInterfaces()).flat()) {
     if (entry) own.addAddress(entry.address, entry.family === "IPv6" ? "ipv6" : "ipv4");
   }
   return own;
 };
 
-const isLocal = (address: string, family: number): boolean => {
+const isLocal = (
+  address: string,
+  family: number,
+  networkInterfaces: () => ReturnType<typeof NodeOS.networkInterfaces>,
+): boolean => {
   const type = family === 6 ? "ipv6" : "ipv4";
-  if (LOCAL_ADDRESSES.check(address, type) || ownAddresses().check(address, type)) return true;
+  if (
+    LOCAL_ADDRESSES.check(address, type) ||
+    ownAddresses(networkInterfaces).check(address, type)
+  ) {
+    return true;
+  }
   const embedded = family === 6 ? embeddedIPv4(address) : undefined;
-  return embedded !== undefined && isLocal(embedded, 4);
+  return embedded !== undefined && isLocal(embedded, 4, networkInterfaces);
 };
 
 // Connect only to checked addresses to prevent DNS rebinding.
-const publicAddresses = async (host: string, fakeIpHosts: Map<string, string>) => {
+const publicAddresses = async (
+  host: string,
+  fakeIpHosts: Map<string, string>,
+  networkInterfaces: () => ReturnType<typeof NodeOS.networkInterfaces>,
+) => {
   const addresses = NodeNet.isIP(host)
     ? [{ address: host, family: NodeNet.isIP(host) }]
     : await NodeDnsPromises.lookup(host, { all: true, verbatim: true }).catch(() => []);
   if (addresses.length === 0) return undefined;
-  const local = addresses.some(({ address, family }) => isLocal(address, family));
+  const local = addresses.some(({ address, family }) =>
+    isLocal(address, family, networkInterfaces),
+  );
   if (!local) return addresses;
   const fake =
     !NodeNet.isIP(host) &&
@@ -126,99 +141,102 @@ const readRequest = (data: Buffer) => {
 };
 
 /** Covers requests Chrome's Local Network Access misses, including speculation prefetches. */
-export const publicProxy = Effect.acquireRelease(
-  Effect.callback<
-    {
-      readonly server: NodeNet.Server;
-      readonly sockets: Set<NodeNet.Socket>;
-      readonly fakeIpHosts: ReadonlyMap<string, string>;
-    },
-    Error
-  >((resume) => {
-    const sockets = new Set<NodeNet.Socket>();
-    const fakeIpHosts = new Map<string, string>();
-    const track = (socket: NodeNet.Socket) => {
-      sockets.add(socket);
-      socket.on("close", () => sockets.delete(socket));
-      socket.on("error", () => socket.destroy());
-      return socket;
-    };
-    const server = NodeNet.createServer((client) => {
-      track(client);
-      let data = Buffer.alloc(0);
-      let greeted = false;
-      const onData = (chunk: Buffer) => {
-        data = Buffer.concat([data, chunk]);
-        if (!greeted) {
-          if (data.length < 2 || data.length < 2 + data[1]!) return;
-          if (data[0] !== 5 || !data.subarray(2, 2 + data[1]!).includes(0)) {
-            return void client.end(Buffer.from([5, 0xff]));
-          }
-          data = data.subarray(2 + data[1]!);
-          greeted = true;
-          client.write(Buffer.from([5, 0]));
-        }
-        const request = readRequest(data);
-        if (request === "short") return;
-        client.off("data", onData);
-        if (request === undefined || request.command !== 1 || request.port === 0) {
-          return refuse(client, 7);
-        }
-        const early: Array<Buffer> = [request.rest];
-        let earlyBytes = request.rest.length;
-        const holdEarly = (chunk: Buffer) => {
-          earlyBytes += chunk.length;
-          if (earlyBytes > MAX_EARLY_BYTES) return void client.destroy();
-          early.push(chunk);
-        };
-        client.on("data", holdEarly);
-        void publicAddresses(request.host, fakeIpHosts).then((addresses) => {
-          if (client.destroyed) return;
-          client.off("data", holdEarly);
-          if (addresses === undefined) return refuse(client, 2);
-          client.pause();
-          // Try all checked addresses so broken IPv6 routes do not block IPv4 access.
-          const upstream = track(
-            NodeNet.connect({
-              host: request.host,
-              port: request.port,
-              autoSelectFamily: true,
-              lookup: (_host, options, callback) =>
-                options.all
-                  ? callback(null, addresses)
-                  : callback(null, addresses[0]!.address, addresses[0]!.family),
-            }),
-          );
-          upstream.once("connect", () => {
-            client.write(reply(0));
-            for (const chunk of early) upstream.write(chunk);
-            upstream.pipe(client);
-            client.pipe(upstream);
-          });
-          upstream.on("close", () => client.destroy());
-          client.on("close", () => upstream.destroy());
-        });
+export const publicProxy = Effect.gen(function* () {
+  const networkInterfaces = yield* HostProcess.NetworkInterfaces;
+  return yield* Effect.acquireRelease(
+    Effect.callback<
+      {
+        readonly server: NodeNet.Server;
+        readonly sockets: Set<NodeNet.Socket>;
+        readonly fakeIpHosts: ReadonlyMap<string, string>;
+      },
+      Error
+    >((resume) => {
+      const sockets = new Set<NodeNet.Socket>();
+      const fakeIpHosts = new Map<string, string>();
+      const track = (socket: NodeNet.Socket) => {
+        sockets.add(socket);
+        socket.on("close", () => sockets.delete(socket));
+        socket.on("error", () => socket.destroy());
+        return socket;
       };
-      client.on("data", onData);
-    });
-    let listening = false;
-    server.on("error", (error) => {
-      if (!listening) resume(Effect.fail(error));
-    });
-    server.listen(0, "127.0.0.1", () => {
-      listening = true;
-      resume(Effect.succeed({ server, sockets, fakeIpHosts }));
-    });
-  }),
-  ({ server, sockets }) =>
-    Effect.callback<void>((resume) => {
-      for (const socket of sockets) socket.destroy();
-      server.close(() => resume(Effect.void));
+      const server = NodeNet.createServer((client) => {
+        track(client);
+        let data = Buffer.alloc(0);
+        let greeted = false;
+        const onData = (chunk: Buffer) => {
+          data = Buffer.concat([data, chunk]);
+          if (!greeted) {
+            if (data.length < 2 || data.length < 2 + data[1]!) return;
+            if (data[0] !== 5 || !data.subarray(2, 2 + data[1]!).includes(0)) {
+              return void client.end(Buffer.from([5, 0xff]));
+            }
+            data = data.subarray(2 + data[1]!);
+            greeted = true;
+            client.write(Buffer.from([5, 0]));
+          }
+          const request = readRequest(data);
+          if (request === "short") return;
+          client.off("data", onData);
+          if (request === undefined || request.command !== 1 || request.port === 0) {
+            return refuse(client, 7);
+          }
+          const early: Array<Buffer> = [request.rest];
+          let earlyBytes = request.rest.length;
+          const holdEarly = (chunk: Buffer) => {
+            earlyBytes += chunk.length;
+            if (earlyBytes > MAX_EARLY_BYTES) return void client.destroy();
+            early.push(chunk);
+          };
+          client.on("data", holdEarly);
+          void publicAddresses(request.host, fakeIpHosts, networkInterfaces).then((addresses) => {
+            if (client.destroyed) return;
+            client.off("data", holdEarly);
+            if (addresses === undefined) return refuse(client, 2);
+            client.pause();
+            // Try all checked addresses so broken IPv6 routes do not block IPv4 access.
+            const upstream = track(
+              NodeNet.connect({
+                host: request.host,
+                port: request.port,
+                autoSelectFamily: true,
+                lookup: (_host, options, callback) =>
+                  options.all
+                    ? callback(null, addresses)
+                    : callback(null, addresses[0]!.address, addresses[0]!.family),
+              }),
+            );
+            upstream.once("connect", () => {
+              client.write(reply(0));
+              for (const chunk of early) upstream.write(chunk);
+              upstream.pipe(client);
+              client.pipe(upstream);
+            });
+            upstream.on("close", () => client.destroy());
+            client.on("close", () => upstream.destroy());
+          });
+        };
+        client.on("data", onData);
+      });
+      let listening = false;
+      server.on("error", (error) => {
+        if (!listening) resume(Effect.fail(error));
+      });
+      server.listen(0, "127.0.0.1", () => {
+        listening = true;
+        resume(Effect.succeed({ server, sockets, fakeIpHosts }));
+      });
     }),
-).pipe(
-  Effect.map(({ server, fakeIpHosts }) => {
-    const address = server.address();
-    const port = typeof address === "object" && address !== null ? address.port : 0;
-    return { port, fakeIpHosts };
-  }),
-);
+    ({ server, sockets }) =>
+      Effect.callback<void>((resume) => {
+        for (const socket of sockets) socket.destroy();
+        server.close(() => resume(Effect.void));
+      }),
+  ).pipe(
+    Effect.map(({ server, fakeIpHosts }) => {
+      const address = server.address();
+      const port = typeof address === "object" && address !== null ? address.port : 0;
+      return { port, fakeIpHosts };
+    }),
+  );
+});
