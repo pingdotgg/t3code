@@ -61,6 +61,7 @@ const TERMINAL_RUN_STATUSES = new Set<OrchestratorMcpThreadRun["status"]>([
   "rolled_back",
 ]);
 const READ_PAGE_LIMIT = 100;
+const RUN_LOOKUP_LIMIT = 50;
 const READ_ITEM_MAX_CHARS = 20_000;
 const TITLE_MAX_CHARS = 80;
 
@@ -571,7 +572,47 @@ const readTimeline = Effect.fn("cli.thread.readTimeline")(function* (
     items.push(...page.items);
     afterPosition = page.nextPosition;
   } while (page.hasMore && afterPosition !== null);
-  return { thread: page.thread, items };
+  return items;
+});
+
+/**
+ * The newest item on a timeline view that `match` accepts, reading back from
+ * the end. Items updated before `since` were created before it too, and so
+ * was everything at a lower position, so the read stops there instead of
+ * paging a whole history that can hold tens of thousands of items.
+ */
+const findLatestItem = Effect.fn("cli.thread.findLatestItem")(function* (
+  tools: ThreadTools,
+  threadId: ThreadId,
+  view: "messages" | "activity",
+  since: string | undefined,
+  match: (item: OrchestratorMcpThreadTimelineItem) => boolean,
+) {
+  let beforePosition: number | undefined;
+  while (true) {
+    const page: OrchestratorMcpThreadReadResult = yield* tools.call(
+      "t3_thread_read",
+      {
+        threadId,
+        view,
+        limit: READ_PAGE_LIMIT,
+        maxCharsPerItem: READ_ITEM_MAX_CHARS,
+        runLimit: 1,
+        ...(beforePosition === undefined ? {} : { beforePosition }),
+      },
+      OrchestratorMcpThreadReadResult,
+    );
+    for (const item of page.items.toSorted((left, right) => right.position - left.position)) {
+      if (since !== undefined && item.updatedAt < since) return undefined;
+      if (match(item)) return item;
+    }
+    // Peers that only read forward leave out `earlierPosition`.
+    if (page.earlierPosition === undefined) {
+      return (yield* readTimeline(tools, threadId, view)).findLast(match);
+    }
+    if (page.earlierPosition === null) return undefined;
+    beforePosition = page.earlierPosition;
+  }
 });
 
 // After a reconnect, the provider's withdrawn draft can sort after the reply that replaced it.
@@ -674,12 +715,16 @@ const runResultText = Effect.fn("cli.thread.runResultText")(function* (
   runId: RunId,
   type: "assistant_message" | "error",
 ) {
-  const { items } = yield* readTimeline(
+  const { recentRuns } = yield* tools.call(
+    "t3_thread_read",
+    { threadId, limit: 1, runLimit: RUN_LOOKUP_LIMIT },
+    OrchestratorMcpThreadReadResult,
+  );
+  const item = yield* findLatestItem(
     tools,
     threadId,
     type === "assistant_message" ? "messages" : "activity",
-  );
-  const item = items.findLast(
+    recentRuns.find((run) => run.runId === runId)?.requestedAt,
     (candidate) =>
       candidate.runId === runId && candidate.type === type && !isWithdrawnReply(candidate),
   );
@@ -687,7 +732,7 @@ const runResultText = Effect.fn("cli.thread.runResultText")(function* (
 });
 
 /** The latest run's last error once it ended without completing, else null. */
-const latestRunError = Effect.fn("cli.thread.latestRunError")(function* (
+export const latestRunError = Effect.fn("cli.thread.latestRunError")(function* (
   tools: ThreadTools,
   thread: Pick<OrchestratorMcpThreadDetail, "threadId" | "status" | "latestRunId">,
 ) {
@@ -735,18 +780,22 @@ const runsAfter = Effect.fn("cli.thread.runsAfter")(function* (
 ) {
   const { recentRuns } = yield* tools.call(
     "t3_thread_read",
-    { threadId, limit: 1, runLimit: 50 },
+    { threadId, limit: 1, runLimit: RUN_LOOKUP_LIMIT },
     OrchestratorMcpThreadReadResult,
   );
   const own = recentRuns.find((run) => run.runId === runId);
   if (own === undefined) return { later: [], sent: true };
   const later = recentRuns.filter((run) => run.ordinal > own.ordinal);
   if (later.length === 0) return { later, sent: false };
-  const { items } = yield* readTimeline(tools, threadId, "messages");
-  const sent = items.some(
+  // A later run's message was written after this run was requested.
+  const message = yield* findLatestItem(
+    tools,
+    threadId,
+    "messages",
+    own.requestedAt,
     (item) => item.type === "user_message" && later.some((run) => run.runId === item.runId),
   );
-  return { later, sent };
+  return { later, sent: message !== undefined };
 });
 
 /**
