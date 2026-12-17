@@ -1470,13 +1470,19 @@ it.effect(
         const registryContext = yield* Layer.build(layerSessionRegistry);
         const registry = Context.get(registryContext, McpSessionRegistry.McpSessionRegistry);
         const supportContext = yield* Layer.build(
-          makeLayerPullRequestsSupport("t3-mcp-pr-list-", (projectId) =>
+          makeLayerPullRequestsSupport("t3-mcp-pr-list-", (projectId, links) =>
             Effect.succeed(
               new Map<string, Array<"ci_logs" | "ci_rerun">>(
                 projectId === "project-noForgeToken"
                   ? []
                   : projectId === "project-forgejo"
-                    ? [["codeberg.org", []]]
+                    ? [
+                        ["codeberg.org", []],
+                        ...links.map(
+                          (link) =>
+                            [link.host, ["ci_logs", "ci_rerun"]] as [string, Array<"ci_logs">],
+                        ),
+                      ]
                     : [["github.com", ["ci_logs", "ci_rerun"]]],
               ),
             ),
@@ -1559,9 +1565,42 @@ it.effect(
             "ci_rerun",
           ]),
         );
-        const forgejo = yield* listedTools(yield* issueFor("forgejo", false));
+        const forgejoToken = yield* issueFor("forgejo", false);
+        const forgejo = yield* listedTools(forgejoToken);
         expect(forgejo).toContain("pull_request_read");
         expect(forgejo.filter((name) => name.startsWith("ci_"))).toEqual([]);
+        // A PR linked on another host counts on the next request, not when the cache expires.
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("link:thread-forgejo"),
+              type: "thread.pull-request-synced",
+              threadId: ThreadId.make("thread-forgejo"),
+              occurredAt: DateTime.makeUnsafe(1),
+              payload: {
+                ...McpToolAccessTestkit.idleThreadProjection({
+                  ...McpToolAccessTestkit.liveThreadShell(ThreadId.make("thread-forgejo")),
+                  projectId: ProjectId.make("project-forgejo"),
+                }).thread,
+                pullRequests: [
+                  {
+                    host: "github.com",
+                    repository: "acme/web",
+                    number: 7,
+                    url: "https://github.com/acme/web/pull/7",
+                    source: "agent",
+                    linkedAt: DateTime.formatIso(DateTime.makeUnsafe(1)),
+                    snapshot: null,
+                    stack: null,
+                  },
+                ],
+              },
+            },
+          ],
+        });
+        expect(yield* listedTools(forgejoToken)).toEqual(
+          expect.arrayContaining(["ci_logs", "ci_rerun"]),
+        );
         const noForgeTools = yield* listedTools(noForgeToken);
         expect(noForgeTools).toEqual(
           expect.arrayContaining(["link_pull_request", "watch_pull_request"]),

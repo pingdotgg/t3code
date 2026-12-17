@@ -31,6 +31,8 @@ import {
   RuntimeMode,
   OrchestrationV2LinkedSender,
   ThreadId,
+  type ProjectId,
+  type ThreadPullRequestKey,
 } from "@t3tools/contracts";
 
 import packageJson from "../../package.json" with { type: "json" };
@@ -328,6 +330,21 @@ const withLinkLabel = (
 // Unanswered by then, the request goes on with forge tools listed, as when the lookup fails.
 const FORGE_LOOKUP_WAIT = Duration.seconds(1);
 
+interface ForgeLookupKey {
+  readonly projectId: ProjectId;
+  readonly links: ReadonlyArray<ThreadPullRequestKey>;
+  readonly branch: ThreadPullRequestKey | null;
+}
+const pullRequestKey = ({
+  host,
+  repository,
+  number,
+}: ThreadPullRequestKey): ThreadPullRequestKey => ({
+  host,
+  repository,
+  number,
+});
+
 const makeMcpAuthMiddleware = Effect.gen(function* () {
   const registry = yield* McpSessionRegistry.McpSessionRegistry;
   const clients = yield* Effect.serviceOption(McpClientAuthenticator);
@@ -378,28 +395,38 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     );
   };
   const lookupScope = yield* Effect.scope;
-  // Every request reads it, and a remote added mid-thread shows the tools within a minute.
-  const forgeOfThread = yield* Cache.make({
+  // Every request reads it, and a remote added mid-thread shows the tools within a minute. Keyed by
+  // the thread's PR links too, so a newly linked host is seen on the next request.
+  const forgeOfLinks = yield* Cache.make({
     capacity: 1_000,
     timeToLive: Duration.minutes(1),
-    lookup: (threadId: ThreadId): Effect.Effect<PullRequestService.ForgeCapabilities | undefined> =>
-      Option.isNone(pullRequests) || Option.isNone(projections)
-        ? Effect.undefined
-        : projections.value.getThreadShell(threadId).pipe(
-            Effect.flatMap((thread) =>
-              thread === null
-                ? Effect.undefined
-                : pullRequests.value.forgeCapabilities(
-                    thread.projectId,
-                    visibleThreadPullRequests(threadPullRequestsOf(thread)),
-                    thread.branchPullRequest
-                      ? legacyThreadPullRequestKey(thread.branchPullRequest)
-                      : newlyOpenedBranchPullRequest(threadPullRequestsOf(thread), thread.branch),
-                  ),
-            ),
-            Effect.orElseSucceed(() => undefined),
-          ),
+    lookup: (key: string): Effect.Effect<PullRequestService.ForgeCapabilities | undefined> => {
+      if (Option.isNone(pullRequests)) return Effect.undefined;
+      const { projectId, links, branch } = JSON.parse(key) as ForgeLookupKey;
+      return pullRequests.value
+        .forgeCapabilities(projectId, links, branch ?? undefined)
+        .pipe(Effect.orElseSucceed(() => undefined));
+    },
   });
+  const forgeOfThread = (threadId: ThreadId) =>
+    Option.isNone(projections)
+      ? Effect.undefined
+      : projections.value.getThreadShell(threadId).pipe(
+          Effect.flatMap((thread) => {
+            if (thread === null) return Effect.undefined;
+            const links = threadPullRequestsOf(thread);
+            const branch = thread.branchPullRequest
+              ? legacyThreadPullRequestKey(thread.branchPullRequest)
+              : newlyOpenedBranchPullRequest(links, thread.branch);
+            const key: ForgeLookupKey = {
+              projectId: thread.projectId,
+              links: visibleThreadPullRequests(links).map(pullRequestKey),
+              branch: branch ? pullRequestKey(branch) : null,
+            };
+            return Cache.get(forgeOfLinks, JSON.stringify(key));
+          }),
+          Effect.orElseSucceed(() => undefined),
+        );
   const authenticateRequest = Effect.fn("McpHttpServer.authenticateRequest")(function* (
     request: HttpServerRequest.HttpServerRequest,
   ) {
@@ -443,7 +470,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const forge =
       limited.thread === undefined
         ? undefined
-        : yield* Cache.get(forgeOfThread, limited.thread.threadId).pipe(
+        : yield* forgeOfThread(limited.thread.threadId).pipe(
             Effect.forkIn(lookupScope),
             Effect.flatMap(Fiber.join),
             Effect.timeoutOption(FORGE_LOOKUP_WAIT),
