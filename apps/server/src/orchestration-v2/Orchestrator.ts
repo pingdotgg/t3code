@@ -6259,8 +6259,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                       passedChecks: [],
                       conflicting: false,
                       // Watching again must not repeat check or conflict news the last watch told.
-                      // Checks pending again on the head are a new run, though: the pass the last
-                      // watch told is stale, and keeping it would suppress this run's wake.
+                      // Checks pending again on the head may be a new run that the remembered pass
+                      // would silence, so it is dropped. The checks baseline then keeps a gate
+                      // already green at the first read from being news again until all of CI settles.
                       ...(existing.endedWatch && {
                         headSha: existing.endedWatch.headSha,
                         failedChecks: existing.endedWatch.failedChecks,
@@ -6269,9 +6270,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                         conflicting: existing.endedWatch.conflicting,
                         rebaseRequired: existing.endedWatch.rebaseRequired,
                       }),
-                      awaitingBaseline: existing.endedWatch
-                        ? existing.endedWatch.awaitingBaseline
-                        : "all",
+                      awaitingBaseline: !existing.endedWatch
+                        ? "all"
+                        : (existing.endedWatch.awaitingBaseline ??
+                          (checksPendingAtStart ? "checks" : undefined)),
                       ...(existing.endedWatch?.owedChecks !== undefined && {
                         owedChecks: existing.endedWatch.owedChecks,
                       }),

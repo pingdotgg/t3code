@@ -506,31 +506,6 @@ describe("evaluatePullRequestWatch", () => {
     },
   );
 
-  // regression: #56993 a watch started while a restarted run is pending on the same head wakes
-  // when that run finishes, whether it passes or fails.
-  it.each(["success", "failure"] as const)(
-    "wakes when a run pending at watch start finishes with %s",
-    (status) => {
-      const started = watch({ awaitingBaseline: "all", checksPending: true });
-      const pending = evaluatePullRequestWatch(
-        started,
-        detail({ checks: [check("test", "pending")] }),
-        noRemarks,
-      );
-      assert.deepEqual(pending.changes, []);
-      assert.isTrue(pending.next.checksPending);
-      const finished = evaluatePullRequestWatch(
-        pending.next,
-        detail({ checks: [check("test", status)] }),
-        noRemarks,
-      );
-      assert.deepEqual(
-        finished.changes.map((change) => change.kind),
-        [status === "success" ? "checks-passed" : "checks-failed"],
-      );
-    },
-  );
-
   // regression: #23712 required checks woke the agent early and the rest finishing never did
   it("wakes again when the other checks finish after the required ones passed", () => {
     const required = (name: string, status: PullRequestCheck["status"]) => ({

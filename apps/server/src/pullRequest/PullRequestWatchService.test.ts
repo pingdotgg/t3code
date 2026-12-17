@@ -316,10 +316,15 @@ describe("PullRequestWatchService", () => {
         expect(command?.type === "thread.pull-request.watch" ? command.checksPending : null).toBe(
           true,
         );
-        // The earlier run's pass must not suppress the wake for the restarted run.
+        // The earlier pass must not silence the restarted run, nor a gate still green repeat it.
         const persisted = yield* harness.getThread();
         const watch = persisted?.pullRequests?.find((link) => link.number === 9)?.watch;
-        expect(watch).toMatchObject({ passed: false, passedChecks: [], checksPending: true });
+        expect(watch).toMatchObject({
+          passed: false,
+          passedChecks: [],
+          checksPending: true,
+          awaitingBaseline: "checks",
+        });
       }),
     ),
   );
