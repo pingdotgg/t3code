@@ -38,6 +38,103 @@ const split = (body: string) =>
   });
 
 describe("pull request body segmentation", () => {
+  it("keeps video attachments inside a details section", () => {
+    const body = [
+      "Before",
+      "",
+      "<details open>",
+      "<summary>Videos</summary>",
+      "",
+      "First caption",
+      "",
+      "https://example.com/first.mp4",
+      "",
+      '<video src="https://example.com/second.mp4"></video>',
+      "",
+      "</details>",
+      "",
+      "After",
+    ].join("\n");
+    const segments = split(body);
+    expect(segments.map((segment) => segment.kind)).toEqual(["markdown", "details", "markdown"]);
+    const details = segments[1];
+    expect(details?.kind === "details" && details.summary).toBe("Videos");
+    expect(details?.kind === "details" && details.open).toBe(true);
+    expect(details?.kind === "details" && details.segments.map((segment) => segment.kind)).toEqual([
+      "markdown",
+      "attachment",
+      "attachment",
+    ]);
+  });
+
+  it("preserves nested details and source offsets with CRLF and shared references", () => {
+    const body = [
+      "<details>",
+      "<summary>Outer</summary>",
+      "",
+      "<details open>",
+      "<summary>Inner</summary>",
+      "",
+      "- [ ] Check [reference][ref]",
+      "",
+      "https://example.com/demo.mp4",
+      "",
+      "</details>",
+      "</details>",
+      "",
+      "[ref]: https://example.com/target",
+    ].join("\r\n");
+    const outer = split(body)[0];
+    expect(outer?.kind === "details" && outer.summary).toBe("Outer");
+    const inner = outer?.kind === "details" ? outer.segments[0] : undefined;
+    expect(inner?.kind === "details" && inner.summary).toBe("Inner");
+    const prose = inner?.kind === "details" ? inner.segments[0] : undefined;
+    expect(prose?.kind).toBe("markdown");
+    if (prose?.kind !== "markdown") throw new Error("Missing details prose");
+    expect(prose.text).toContain("[ref]: https://example.com/target");
+    expect(prose.sourceOffset + prose.text.indexOf("- [ ] Check")).toBe(
+      body.indexOf("- [ ] Check"),
+    );
+  });
+
+  it("leaves details without media and fenced examples unchanged", () => {
+    const body = "<details>\n<summary>Notes</summary>\n\n```html\n</details>\n```\n\n</details>";
+    expect(split(body)).toEqual([
+      { id: "markdown:0", kind: "markdown", text: body, sourceOffset: 0 },
+    ]);
+    const example =
+      "```html\n<details>\n<summary>Videos</summary>\nhttps://example.com/a.mp4\n</details>\n```";
+    expect(split(example)).toEqual([
+      { id: "markdown:0", kind: "markdown", text: example, sourceOffset: 0 },
+    ]);
+  });
+
+  it("continues after a details section with a formatted summary", () => {
+    const body = [
+      "<details>",
+      "<summary><b>Notes</b></summary>",
+      "Notes",
+      "</details>",
+      "",
+      "<details>",
+      "<summary>Videos</summary>",
+      "",
+      "https://example.com/demo.mp4",
+      "",
+      "</details>",
+    ].join("\n");
+    expect(split(body).map((segment) => segment.kind)).toEqual(["markdown", "details"]);
+  });
+
+  it("handles deeply nested details without overflowing the stack", () => {
+    const body = [
+      ...Array<string>(100).fill("<details>"),
+      "https://example.com/demo.mp4",
+      ...Array<string>(100).fill("</details>"),
+    ].join("\n");
+    expect(() => split(body)).not.toThrow();
+  });
+
   it("lifts a GitHub upload without guessing its type and keeps the prose around it", () => {
     expect(
       split(

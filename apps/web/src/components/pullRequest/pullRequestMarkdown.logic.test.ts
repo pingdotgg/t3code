@@ -65,6 +65,40 @@ function renderFootnotes(segment: PullRequestBodySegment) {
 }
 
 describe("splitPullRequestBody", () => {
+  it("numbers footnotes in details and the surrounding body in reading order", () => {
+    const body = [
+      "<details>",
+      "<summary>Videos</summary>",
+      "",
+      "Before[^a].",
+      "",
+      "https://example.com/demo.mp4",
+      "",
+      "After[^b].",
+      "",
+      "</details>",
+      "",
+      "Outside[^a].",
+      "",
+      "[^a]: First",
+      "",
+      "[^b]: Second",
+    ].join("\n");
+    const segments = splitPullRequestBody(body);
+    const details = segments[0];
+    if (details?.kind !== "details") throw new Error("Missing details segment");
+    expect(renderFootnotes(details.segments[0]!).anchors).toEqual([
+      ["user-content-user-content-fnref-1", "#user-content-fn-1"],
+    ]);
+    expect(renderFootnotes(details.segments[2]!).anchors).toEqual([
+      ["user-content-user-content-fnref-2", "#user-content-fn-2"],
+    ]);
+    expect(renderFootnotes(segments[1]!).anchors).toEqual([
+      ["user-content-user-content-fnref-1-2", "#user-content-fn-1"],
+    ]);
+    expect(segments.at(-1)?.footnotes).toBe("only");
+  });
+
   it("numbers footnotes across lifted video once, from one trailing section", () => {
     const body = [
       "See[^a].",

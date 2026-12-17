@@ -19,6 +19,7 @@ import { PULL_REQUESTS_PANEL_REF } from "~/rightPanelStore";
 
 import ChatMarkdown from "../ChatMarkdown";
 import { markdownImageSource } from "../chat/ChatMarkdownMedia";
+import { MarkdownDetails } from "../chat/MarkdownDetails";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
 import {
   pullRequestFootnoteExtensions,
@@ -114,6 +115,26 @@ function PullRequestBodySegmentView({
   const context = useContext(PullRequestMarkdownContext);
   const listPanelRef = useContext(PullRequestMarkdownPanelContext);
   const repository = context?.repository ?? undefined;
+  if (segment.kind === "details") {
+    return (
+      <MarkdownDetails open={segment.open}>
+        {segment.summary === undefined ? null : <summary>{segment.summary}</summary>}
+        <div className="space-y-3">
+          {segment.segments.map((child) => (
+            <PullRequestBodySegmentView
+              key={child.id}
+              segment={child}
+              cwd={cwd}
+              environmentId={environmentId}
+              threadRef={threadRef}
+              lineBreaks={lineBreaks}
+              onTaskListChange={onTaskListChange}
+            />
+          ))}
+        </div>
+      </MarkdownDetails>
+    );
+  }
   if (segment.kind === "table") {
     return (
       <div className="space-y-3">

@@ -250,6 +250,8 @@ function collectGalleryItems(
     for (const seg of list) {
       if (seg.kind === "attachment" && seg.media !== "video") {
         add(seg.url, seg.label);
+      } else if (seg.kind === "details") {
+        visit(seg.segments);
       } else if (seg.kind === "table") {
         for (const row of seg.rows) {
           for (const cell of row) visit(cell.segments);
@@ -259,6 +261,27 @@ function collectGalleryItems(
   };
   visit(segments);
   return { items, indexByUrl };
+}
+
+function ForgeDetails(props: {
+  readonly open: boolean;
+  readonly summary: string | undefined;
+  readonly children: React.ReactNode;
+}) {
+  const [expanded, setExpanded] = useState(props.open);
+  const theme = useTheme();
+  const m = useMessages();
+  return (
+    <View layout={{ gap: 8 }}>
+      <Pressable onPress={() => setExpanded((value) => !value)} layout={{ paddingVertical: 8 }}>
+        <Text fontSize={14} color={theme.primary} iosRenderer="label">
+          {expanded ? "▾ " : "▸ "}
+          {props.summary ?? m(msg("Details"))}
+        </Text>
+      </Pressable>
+      {expanded ? props.children : null}
+    </View>
+  );
 }
 
 /**
@@ -314,6 +337,13 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
 
   const renderSegments = (list: ReadonlyArray<PullRequestBodySegment>) =>
     list.map((segment) => {
+      if (segment.kind === "details") {
+        return (
+          <ForgeDetails key={segment.id} open={segment.open} summary={segment.summary}>
+            {renderSegments(segment.segments)}
+          </ForgeDetails>
+        );
+      }
       if (segment.kind === "markdown") {
         return (
           <Markdown

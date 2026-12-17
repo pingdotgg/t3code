@@ -28,6 +28,13 @@ export type PullRequestBodySegment =
       readonly id: string;
       readonly kind: "table";
       readonly rows: ReadonlyArray<ReadonlyArray<PullRequestBodyTableCell>>;
+    }
+  | {
+      readonly id: string;
+      readonly kind: "details";
+      readonly summary?: string;
+      readonly open: boolean;
+      readonly segments: ReadonlyArray<PullRequestBodySegment>;
     };
 
 type PullRequestBodyTableCell = {
@@ -61,6 +68,10 @@ const INDENTED_CODE_PATTERN = /^(?: {4}| {0,3}\t)/u;
 const HTML_COMMENT_START_PATTERN = /^ {0,3}<!--/u;
 const HTML_PRE_START_PATTERN = /^ {0,3}<pre(?=[ \t>]|\r?$)/iu;
 const HTML_PRE_END_PATTERN = /<\/pre>/iu;
+const DETAILS_START_PATTERN =
+  /^ {0,3}<details(?:[ \t]+open(?:[ \t]*=[ \t]*(?:"[^"]*"|'[^']*'|[^\s>]+))?)?[ \t]*>[ \t]*\r?$/iu;
+const DETAILS_END_PATTERN = /^ {0,3}<\/details>[ \t]*\r?$/iu;
+const DETAILS_SUMMARY_PATTERN = /^ {0,3}<summary>([^<>&\r\n]*)<\/summary>[ \t]*\r?$/iu;
 const BARE_URL_PATTERN = /^<?(https?:\/\/\S+?)>?$/u;
 const IMAGE_EXTENSION_PATTERN = /\.(?:png|jpe?g|gif|webp|avif|heic|heif|svg)$/iu;
 // A destination unescapes backslashed ASCII punctuation and decodes character references
@@ -239,6 +250,56 @@ function attachmentFromLine(
   return label ? { url, media, label } : { url, media };
 }
 
+/** Find a complete, standalone details block, leaving fenced examples untouched. */
+function detailsAt(lines: ReadonlyArray<string>, start: number) {
+  const opening = lines[start]!;
+  if (!DETAILS_START_PATTERN.test(opening)) return null;
+  let depth = 1;
+  let fence: string | undefined;
+  for (let end = start + 1; end < lines.length; end += 1) {
+    const line = lines[end]!;
+    const marker = FENCE_PATTERN.exec(line);
+    if (fence !== undefined) {
+      if (
+        marker !== null &&
+        marker[1]?.[0] === fence[0] &&
+        marker[1]!.length >= fence.length &&
+        !marker[2]!.trim()
+      )
+        fence = undefined;
+      continue;
+    }
+    if (marker !== null && !LIST_ITEM_PATTERN.test(line)) {
+      fence = marker[1];
+      continue;
+    }
+    if (DETAILS_START_PATTERN.test(line)) {
+      // Bound recursive rendering for deeply nested, untrusted descriptions.
+      if (++depth > 32) return null;
+    } else if (DETAILS_END_PATTERN.test(line) && --depth === 0) {
+      let contentStart = start + 1;
+      while (contentStart < end && BLANK_LINE_PATTERN.test(lines[contentStart]!)) contentStart += 1;
+      const summary = DETAILS_SUMMARY_PATTERN.exec(lines[contentStart] ?? "")?.[1];
+      const supported =
+        summary !== undefined || !/^ {0,3}<summary\b/iu.test(lines[contentStart] ?? "");
+      if (summary !== undefined) contentStart += 1;
+      return { end, contentStart, summary, supported, open: /\sopen(?:\s|=|>)/iu.test(opening) };
+    }
+  }
+  return null;
+}
+
+function containsAttachment(segments: ReadonlyArray<PullRequestBodySegment>): boolean {
+  return segments.some((segment) =>
+    segment.kind === "attachment"
+      ? true
+      : segment.kind === "details"
+        ? containsAttachment(segment.segments)
+        : segment.kind === "table" &&
+          segment.rows.some((row) => row.some((cell) => containsAttachment(cell.segments))),
+  );
+}
+
 export function makePullRequestMediaKindAtom(
   fetchMedia: (
     url: string,
@@ -353,6 +414,12 @@ function withDefinitions(
   definitions: string,
 ): PullRequestBodySegment {
   if (segment.kind === "attachment") return segment;
+  if (segment.kind === "details") {
+    return {
+      ...segment,
+      segments: segment.segments.map((inner) => withDefinitions(inner, definitions)),
+    };
+  }
   if (segment.kind === "table") {
     return {
       ...segment,
@@ -386,6 +453,7 @@ function segmentsWithReferences(segments: ReadonlyArray<PullRequestBodySegment>)
   let count = 0;
   for (const segment of segments) {
     if (segment.kind === "markdown") count += segment.text.includes("[") ? 1 : 0;
+    else if (segment.kind === "details") count += segmentsWithReferences(segment.segments);
     else if (segment.kind === "table") {
       for (const cells of segment.rows)
         for (const cell of cells) count += segmentsWithReferences(cell.segments);
@@ -454,6 +522,7 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
   const lines = body.replace(/\r(?!\n)/gu, "\n").split("\n");
   let flowLine: ReturnType<typeof markdownFlowLineLookup> | undefined;
   let tableScannedThrough = -1;
+  let detailsScannedThrough = -1;
   let lineStart = baseOffset;
   for (let index = 0; index < lines.length; lineStart += lines[index]!.length + 1, index += 1) {
     const line = lines[index]!;
@@ -556,6 +625,41 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
       openPre = !HTML_PRE_END_PATTERN.test(line);
       markdown.push(line);
       continue;
+    }
+
+    if (index > detailsScannedThrough && DETAILS_START_PATTERN.test(line)) {
+      const details = detailsAt(lines, index);
+      if (details === null) {
+        detailsScannedThrough = lines.length;
+      } else if (!details.supported) {
+        detailsScannedThrough = details.end;
+      } else {
+        const contentOffset =
+          lineStart +
+          lines.slice(index, details.contentStart).reduce((n, part) => n + part.length + 1, 0);
+        const children = splitBodyAt(
+          lines.slice(details.contentStart, details.end).join("\n"),
+          contentOffset,
+        );
+        if (containsAttachment(children)) {
+          flushMarkdown();
+          segments.push({
+            id: `details:${segments.length}`,
+            kind: "details",
+            ...(details.summary === undefined ? {} : { summary: details.summary }),
+            open: details.open,
+            segments: children,
+          });
+          for (; index < details.end; index += 1) lineStart += lines[index]!.length + 1;
+          continue;
+        }
+        for (; index < details.end; index += 1) {
+          markdown.push(lines[index]!);
+          lineStart += lines[index]!.length + 1;
+        }
+        markdown.push(lines[index]!);
+        continue;
+      }
     }
 
     if (index > tableScannedThrough && TABLE_START_PATTERN.test(line)) {

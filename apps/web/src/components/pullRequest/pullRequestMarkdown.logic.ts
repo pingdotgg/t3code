@@ -59,12 +59,14 @@ export function splitPullRequestBody(body: string): ReadonlyArray<PullRequestBod
     lineIsMarkdown.set(lineStart, isMarkdown);
     return isMarkdown;
   };
-  const inReadingOrder = (segment: BodySegment): ReadonlyArray<BodySegment> =>
-    segment.kind === "table"
-      ? segment.rows
-          .flat()
-          .flatMap((cell) => cell.segments.filter(readAsMarkdown).flatMap(inReadingOrder))
-      : [segment];
+  const inReadingOrder = (segment: BodySegment): ReadonlyArray<BodySegment> => {
+    if (segment.kind === "details") return segment.segments.flatMap(inReadingOrder);
+    if (segment.kind === "table")
+      return segment.rows
+        .flat()
+        .flatMap((cell) => cell.segments.filter(readAsMarkdown).flatMap(inReadingOrder));
+    return [segment];
+  };
   const cited: string[] = [];
   const withStubs = new Map<BodySegment, PullRequestBodySegment>();
   let added = 0;
@@ -106,15 +108,17 @@ export function splitPullRequestBody(body: string): ReadonlyArray<PullRequestBod
     });
   }
   if (cited.length === 0) return segments;
-  const stubbed = (segment: BodySegment): PullRequestBodySegment =>
-    segment.kind === "table"
-      ? {
-          ...segment,
-          rows: segment.rows.map((cells) =>
-            cells.map((cell) => ({ ...cell, segments: cell.segments.map(stubbed) })),
-          ),
-        }
-      : (withStubs.get(segment) ?? segment);
+  const stubbed = (segment: BodySegment): PullRequestBodySegment => {
+    if (segment.kind === "details") return { ...segment, segments: segment.segments.map(stubbed) };
+    if (segment.kind === "table")
+      return {
+        ...segment,
+        rows: segment.rows.map((cells) =>
+          cells.map((cell) => ({ ...cell, segments: cell.segments.map(stubbed) })),
+        ),
+      };
+    return withStubs.get(segment) ?? segment;
+  };
   return [
     ...segments.map(stubbed),
     { id: "footnotes", kind: "markdown", text: body, sourceOffset: 0, footnotes: "only" },

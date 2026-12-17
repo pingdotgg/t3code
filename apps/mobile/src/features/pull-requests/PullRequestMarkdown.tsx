@@ -3,8 +3,11 @@ import {
   type PullRequestBodySegment,
 } from "@t3tools/client-runtime/pull-request-markdown";
 import { markdownTaskMarkerOffset } from "@t3tools/shared/markdownTaskList";
-import type { ReactNode } from "react";
-import { View } from "react-native";
+import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
+import { Pressable, View } from "react-native";
+import { useGT } from "gt-react-native";
+import { AppText } from "../../components/ui/AppText";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { useProject } from "../../state/entities";
 import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff";
 import {
@@ -13,7 +16,6 @@ import {
   usePullRequestMediaUrl,
 } from "./PullRequestMedia";
 import { videoMimeType } from "@t3tools/shared/video";
-import { createContext, useContext, useMemo, useState } from "react";
 import {
   changeRequestReferenceAutolinker,
   resolveChangeRequestMediaUrl,
@@ -162,6 +164,33 @@ export function PullRequestMarkdown(props: {
   );
 }
 
+function PullRequestDetails(props: {
+  readonly open: boolean;
+  readonly summary: string | undefined;
+  readonly children: ReactNode;
+}) {
+  const [expanded, setExpanded] = useState(props.open);
+  const gt = useGT();
+  return (
+    <View className="gap-2">
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded }}
+        onPress={() => setExpanded((value) => !value)}
+        className="min-h-11 flex-row items-center gap-2 active:opacity-70"
+      >
+        <SymbolView
+          name={expanded ? "chevron.down" : "chevron.right"}
+          size={14}
+          tintColorClassName="accent-icon-muted"
+        />
+        <AppText className="text-sm font-t3-medium">{props.summary ?? gt`Details`}</AppText>
+      </Pressable>
+      {expanded ? props.children : null}
+    </View>
+  );
+}
+
 function PullRequestBodySegmentView(props: {
   readonly segment: PullRequestBodySegment;
   readonly gallery: FilePreviewItem[];
@@ -175,6 +204,15 @@ function PullRequestBodySegmentView(props: {
   const { segment, onTaskListChange } = props;
   const autolinks = useContext(AutolinksContext);
   const githubEmoji = useContext(GithubEmojiContext);
+  if (segment.kind === "details") {
+    return (
+      <PullRequestDetails open={segment.open} summary={segment.summary}>
+        {segment.segments.map((child) => (
+          <PullRequestBodySegmentView key={child.id} {...props} segment={child} />
+        ))}
+      </PullRequestDetails>
+    );
+  }
   if (segment.kind === "markdown") {
     const prose = nativePullRequestMarkdown(segment.text, autolinks, githubEmoji);
     return (
