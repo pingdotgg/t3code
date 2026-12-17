@@ -442,12 +442,9 @@ export const layerMetadataApi = HttpApiBuilder.group(
     return handlers
       .handle(
         "cloudMintKeys",
-        Effect.fn("relay.api.cloudMintKeys")(
-          function* () {
-            return { keys: yield* cloudMint.keys };
-          },
-          Effect.catch(() => relayInternalErrorResponse("internal_error")),
-        ),
+        Effect.fn("relay.api.cloudMintKeys")(function* () {
+          return { manifests: yield* cloudMint.manifests };
+        }),
       )
       .handle("authorizationServer", () =>
         Effect.succeed({

@@ -6,7 +6,6 @@ import {
   signRelayJwt,
   verifyRelayJwt,
 } from "@t3tools/shared/relayJwt";
-import type { RelayCloudMintKey } from "@t3tools/contracts/relay";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Signature from "effect/crypto/Signature";
@@ -36,8 +35,8 @@ export class CloudMintSigner extends Context.Service<
         readonly maxTokenAge?: Duration.Input;
       },
     ) => Effect.Effect<A, RelayJwtError>;
-    /** Keys environments may verify relay tokens with, served at the cloud mint keys endpoint. */
-    readonly keys: Effect.Effect<ReadonlyArray<RelayCloudMintKey>, RelayJwtError>;
+    /** Signed key manifests for the cloud mint keys endpoint; none until the relay rotates. */
+    readonly manifests: Effect.Effect<ReadonlyArray<string>>;
   }
 >()("t3code-relay/auth/CloudMintSigner") {}
 
@@ -101,10 +100,7 @@ export const layer = Layer.effect(
           Effect.provideService(Signature.Signature, signature),
         );
       }),
-      keys: kid.pipe(
-        Effect.map((keyId) => [{ kid: keyId, publicKey: config.cloudMintPublicKey }]),
-        Effect.mapError((cause) => new RelayJwtError({ operation: "sign", cause })),
-      ),
+      manifests: Effect.succeed([]),
     });
   }),
 );

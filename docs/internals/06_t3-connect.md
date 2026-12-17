@@ -24,12 +24,20 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   bound to the request nonce and client proof key so nothing behind the tunnel can impersonate the
   environment ([`CloudLink.ts`](../../apps/server/src/cloud/CloudLink.ts),
   [`EnvironmentConnector.ts`](../../infra/relay/src/environments/EnvironmentConnector.ts)).
-- **Mint key rotation follows signatures, not TLS.** An environment pins the relay's mint key at
-  link time. Relay tokens name their key by `kid`; for an unknown one the environment fetches the
-  relay's key list and trusts only keys endorsed, through a chain, by a key it already trusts
-  ([`CloudMintKeys.ts`](../../apps/server/src/cloud/CloudMintKeys.ts)). Unknown `kid`s arrive on
-  public webhook headers, so refetching is rate limited. Endorsement covers planned rotation, not a
-  stolen key: whoever holds it can endorse their own, so recovering from theft means relinking.
+- **Mint key rotation follows signed manifests, not TLS.** An environment pins the relay's mint
+  key at link time. Relay tokens name their key by `kid`; for an unknown one, and once a day, the
+  environment fetches the relay's key manifests and advances through each generation signed by a
+  key of its current set ([`CloudMintKeys.ts`](../../apps/server/src/cloud/CloudMintKeys.ts)). A
+  manifest is the complete key set: keys it omits, the pinned key included, stop verifying tokens
+  and lose authority over later manifests, so a migration can retire classical keys for good.
+  Keys of algorithms a build does not implement are carried but never used, which lets a manifest
+  add, for example, an ML-DSA key before old builds can verify it; the deadline for updating is the
+  first manifest that drops every key they can use. The relay publishes a successor a generation
+  ahead of signing with it. Discovery is rate limited (unknown `kid`s arrive on public webhook
+  headers), bounded in size, and times out inside the relay's webhook and mint budgets. Manifests
+  cover planned rotation, not a stolen key, whose holder can sign a manifest too: recovering from
+  theft means relinking, and a relink drops the followed manifest. Linking itself still pins an
+  Ed25519 key, so a relay without one needs a link field for its manifest first.
 - **Explicit trust assumption & device approval.** DPoP protects an honest exchange, not a
   compromised relay signing key. Enabling `requireConnectDeviceApproval` shifts trust from the relay
   to approved DPoP key thumbprints: untrusted keys mint credentials that cannot be spent until

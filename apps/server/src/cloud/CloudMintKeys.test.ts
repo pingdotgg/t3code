@@ -1,15 +1,13 @@
 import { describe, expect, it } from "@effect/vitest";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto has no generateKeyPairSync.
 import * as NodeCrypto from "node:crypto";
+import { RELAY_CLOUD_MINT_KEYS_PATH } from "@t3tools/contracts/relay";
 import {
-  RELAY_CLOUD_MINT_KEYS_PATH,
-  type RelayCloudMintKeysResponse,
-} from "@t3tools/contracts/relay";
-import {
-  relayKeyId,
   RELAY_HEALTH_REQUEST_TYP,
+  type RelayMintKey,
+  relayMintKeyFromPem,
   signRelayJwt,
-  signRelayKeyEndorsement,
+  signRelayKeyManifest,
 } from "@t3tools/shared/relayJwt";
 import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
@@ -20,6 +18,7 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as CloudMintKeys from "./CloudMintKeys.ts";
@@ -27,18 +26,30 @@ import { CLOUD_MINT_PUBLIC_KEY, RELAY_URL_SECRET } from "./config.ts";
 
 const ISSUER = "https://relay.example";
 const AUDIENCE = "t3-env:env-1";
+const Claims = Schema.Struct({ iss: Schema.String, sub: Schema.String });
 
-const keyPair = () =>
-  NodeCrypto.generateKeyPairSync("ed25519", {
+const keyPair = () => {
+  const pair = NodeCrypto.generateKeyPairSync("ed25519", {
     privateKeyEncoding: { format: "pem", type: "pkcs8" },
     publicKeyEncoding: { format: "pem", type: "spki" },
   });
+  return { ...pair, listed: relayMintKeyFromPem(pair.publicKey) };
+};
 
-const Claims = Schema.Struct({ iss: Schema.String, sub: Schema.String });
+// An ML-DSA key in RFC 9964's AKP form; this build carries it but cannot verify with it.
+const postQuantumKey: RelayMintKey = {
+  kid: "pq-key",
+  alg: "ML-DSA-65",
+  jwk: { kty: "AKP", alg: "ML-DSA-65", pub: "AAAA" },
+};
 
-const harness = (relayKeys: () => RelayCloudMintKeysResponse) => {
+const crypto = Layer.mergeAll(Signature.layerWebCrypto, Digest.layerWebCrypto).pipe(
+  Layer.provide(SecureRandom.layerWebCrypto),
+);
+
+const makeHost = () => {
   const stored = new Map<string, Uint8Array>();
-  let fetches = 0;
+  const relay = { status: 200, manifests: [] as Array<string>, fetches: 0 };
   const secrets = ServerSecretStore.ServerSecretStore.of({
     get: (name) => Effect.sync(() => Option.fromUndefinedOr(stored.get(name))),
     set: (name, value) => Effect.sync(() => void stored.set(name, value)),
@@ -48,112 +59,135 @@ const harness = (relayKeys: () => RelayCloudMintKeysResponse) => {
   });
   const http = HttpClient.make((request) =>
     Effect.sync(() => {
-      fetches += 1;
+      relay.fetches += 1;
       expect(request.url).toBe(`${ISSUER}${RELAY_CLOUD_MINT_KEYS_PATH}`);
-      return HttpClientResponse.fromWeb(request, Response.json(relayKeys()));
+      return HttpClientResponse.fromWeb(
+        request,
+        Response.json({ manifests: relay.manifests }, { status: relay.status }),
+      );
     }),
   );
-  const crypto = Layer.mergeAll(Signature.layerWebCrypto, Digest.layerWebCrypto).pipe(
-    Layer.provide(SecureRandom.layerWebCrypto),
-  );
-  const layer = CloudMintKeys.layer.pipe(
-    Layer.provide(Layer.succeed(ServerSecretStore.ServerSecretStore, secrets)),
-    Layer.provide(Layer.succeed(HttpClient.HttpClient, http)),
-    Layer.provideMerge(crypto),
-  );
+  // A fresh layer per call models a server restart over the same secret store.
+  const layer = () =>
+    CloudMintKeys.layer.pipe(
+      Layer.provide(Layer.succeed(ServerSecretStore.ServerSecretStore, secrets)),
+      Layer.provide(Layer.succeed(HttpClient.HttpClient, http)),
+      Layer.provide(crypto),
+    );
   const pin = (publicKey: string) =>
     Effect.all([
       secrets.set(CLOUD_MINT_PUBLIC_KEY, new TextEncoder().encode(publicKey)),
       secrets.set(RELAY_URL_SECRET, new TextEncoder().encode(ISSUER)),
     ]);
-  return { layer, pin, fetchCount: () => fetches };
+  return { relay, layer, pin };
 };
 
-const token = (privateKey: string, kid: string | undefined) =>
+const accepts = (privateKey: string, kid: string | undefined) =>
   Effect.gen(function* () {
     const now = Math.floor((yield* Clock.currentTimeMillis) / 1_000);
-    return yield* signRelayJwt({
+    const token = yield* signRelayJwt({
       privateKey,
       typ: RELAY_HEALTH_REQUEST_TYP,
       kid,
       payload: { iss: ISSUER, aud: AUDIENCE, sub: "user", iat: now, exp: now + 60 },
     });
+    const keys = yield* CloudMintKeys.CloudMintKeys;
+    const verified = yield* keys.verify(Claims, {
+      token,
+      typ: RELAY_HEALTH_REQUEST_TYP,
+      issuer: ISSUER,
+      audience: AUDIENCE,
+    });
+    return Option.isSome(verified);
   });
 
-const verify = (jwt: string) =>
-  CloudMintKeys.CloudMintKeys.pipe(
-    Effect.flatMap((keys) =>
-      keys.verify(Claims, {
-        token: jwt,
-        typ: RELAY_HEALTH_REQUEST_TYP,
-        issuer: ISSUER,
-        audience: AUDIENCE,
-      }),
-    ),
-  );
+const manifest = (
+  signer: { readonly privateKey: string },
+  signerKid: string,
+  generation: number,
+  keys: ReadonlyArray<RelayMintKey>,
+) =>
+  signRelayKeyManifest({
+    privateKey: signer.privateKey,
+    signerKid,
+    issuer: ISSUER,
+    generation,
+    keys,
+  });
 
 describe("CloudMintKeys", () => {
-  it.effect("follows a rotation the pinned key endorsed, without relinking", () => {
-    const pinned = keyPair();
-    const next = keyPair();
-    let endorsement = "";
-    let nextKid = "";
-    const { layer, pin, fetchCount } = harness(() => ({
-      keys: [{ kid: nextKid, publicKey: next.publicKey, endorsement }],
-    }));
+  it.effect("follows signed manifests and retires the keys they drop", () => {
+    const host = makeHost();
+    const a = keyPair();
+    const b = keyPair();
     return Effect.gen(function* () {
-      yield* pin(pinned.publicKey);
-      const pinnedKid = yield* relayKeyId(pinned.publicKey);
-      nextKid = yield* relayKeyId(next.publicKey);
-      endorsement = yield* signRelayKeyEndorsement({
-        privateKey: pinned.privateKey,
-        endorserKid: pinnedKid,
-        issuer: ISSUER,
-        publicKey: next.publicKey,
-        issuedAtEpochSeconds: 0,
-      });
+      const keyA = yield* a.listed;
+      const keyB = yield* b.listed;
+      yield* host.pin(a.publicKey);
+      // Generation 1 adds B next to A; generation 2, signed by B, keeps B and a key this build
+      // cannot verify, and drops A.
+      host.relay.manifests = [
+        yield* manifest(a, keyA.kid, 1, [keyA, keyB]),
+        yield* manifest(b, keyB.kid, 2, [keyB, postQuantumKey]),
+      ];
 
-      // Relays that predate key ids, and the pinned key under its own id, verify without a fetch.
-      expect(Option.isSome(yield* verify(yield* token(pinned.privateKey, undefined)))).toBe(true);
-      expect(Option.isSome(yield* verify(yield* token(pinned.privateKey, pinnedKid)))).toBe(true);
-      expect(fetchCount()).toBe(0);
+      yield* Effect.gen(function* () {
+        expect(yield* accepts(a.privateKey, undefined)).toBe(true);
+        expect(yield* accepts(a.privateKey, keyA.kid)).toBe(true);
+        expect(host.relay.fetches).toBe(0);
 
-      expect(Option.isSome(yield* verify(yield* token(next.privateKey, nextKid)))).toBe(true);
-      expect(fetchCount()).toBe(1);
-      // The endorsed key is persisted, so later tokens need no fetch.
-      expect(Option.isSome(yield* verify(yield* token(next.privateKey, nextKid)))).toBe(true);
-      expect(fetchCount()).toBe(1);
+        expect(yield* accepts(b.privateKey, keyB.kid)).toBe(true);
+        expect(host.relay.fetches).toBe(1);
+        // A and the pinned key's id-less tokens are retired along with its authority.
+        expect(yield* accepts(a.privateKey, keyA.kid)).toBe(false);
+        expect(yield* accepts(a.privateKey, undefined)).toBe(false);
+      }).pipe(Effect.provide(host.layer()));
 
-      // Keys stored under an earlier root stop counting once the environment pins another key,
-      // even if a refresh racing the relink wrote them back afterwards.
-      yield* pin(keyPair().publicKey);
-      expect(Option.isNone(yield* verify(yield* token(next.privateKey, nextKid)))).toBe(true);
-    }).pipe(Effect.provide(layer));
+      // After a restart the followed generation still holds: B needs no refetch, A stays retired.
+      yield* Effect.gen(function* () {
+        expect(yield* accepts(b.privateKey, keyB.kid)).toBe(true);
+        expect(host.relay.fetches).toBe(1);
+        expect(yield* accepts(a.privateKey, keyA.kid)).toBe(false);
+      }).pipe(Effect.provide(host.layer()));
+
+      // A relink pins another root; keys followed from the old one no longer count.
+      yield* host.pin(keyPair().publicKey);
+      yield* Effect.gen(function* () {
+        expect(yield* accepts(b.privateKey, keyB.kid)).toBe(false);
+      }).pipe(Effect.provide(host.layer()));
+    }).pipe(Effect.provide(crypto));
   });
 
-  it.effect("rejects a listed key no trusted key endorsed, and rate-limits refetches", () => {
-    const pinned = keyPair();
+  it.effect("ignores manifests no current key signed, and retries failed discovery", () => {
+    const host = makeHost();
+    const a = keyPair();
     const rogue = keyPair();
-    let rogueKid = "";
-    let endorsement = "";
-    const { layer, pin, fetchCount } = harness(() => ({
-      keys: [{ kid: rogueKid, publicKey: rogue.publicKey, endorsement }],
-    }));
+    const b = keyPair();
     return Effect.gen(function* () {
-      yield* pin(pinned.publicKey);
-      rogueKid = yield* relayKeyId(rogue.publicKey);
-      // Self-endorsed: signed by the key it vouches for, not by the pinned one.
-      endorsement = yield* signRelayKeyEndorsement({
-        privateKey: rogue.privateKey,
-        endorserKid: rogueKid,
-        issuer: ISSUER,
-        publicKey: rogue.publicKey,
-        issuedAtEpochSeconds: 0,
-      });
+      const keyA = yield* a.listed;
+      const keyRogue = yield* rogue.listed;
+      const keyB = yield* b.listed;
+      yield* host.pin(a.publicKey);
 
-      expect(Option.isNone(yield* verify(yield* token(rogue.privateKey, rogueKid)))).toBe(true);
-      expect(Option.isNone(yield* verify(yield* token(rogue.privateKey, rogueKid)))).toBe(true);
-      expect(fetchCount()).toBe(1);
-    }).pipe(Effect.provide(layer));
+      host.relay.manifests = [yield* manifest(rogue, keyRogue.kid, 1, [keyRogue])];
+      expect(yield* accepts(rogue.privateKey, keyRogue.kid)).toBe(false);
+      expect(host.relay.fetches).toBe(1);
+
+      // Within the interval after a successful fetch, unknown ids do not refetch.
+      expect(yield* accepts(rogue.privateKey, keyRogue.kid)).toBe(false);
+      expect(host.relay.fetches).toBe(1);
+
+      yield* TestClock.adjust("5 minutes");
+      host.relay.status = 503;
+      host.relay.manifests = [yield* manifest(a, keyA.kid, 1, [keyA, keyB])];
+      expect(yield* accepts(b.privateKey, keyB.kid)).toBe(false);
+      expect(host.relay.fetches).toBe(2);
+
+      // A failure backs off for seconds, not the full interval.
+      host.relay.status = 200;
+      yield* TestClock.adjust("2 seconds");
+      expect(yield* accepts(b.privateKey, keyB.kid)).toBe(true);
+      expect(host.relay.fetches).toBe(3);
+    }).pipe(Effect.provide(Layer.merge(host.layer(), crypto)));
   });
 });

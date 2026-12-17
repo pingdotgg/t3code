@@ -6,6 +6,7 @@ import * as JoseError from "effect/jose/JoseError";
 import * as Jwk from "effect/jose/Jwk";
 import * as Jws from "effect/jose/Jws";
 import * as Jwt from "effect/jose/Jwt";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
@@ -19,7 +20,7 @@ export const RELAY_MANAGED_TUNNEL_RECOVERY_TYP = "t3-env-managed-tunnel-recovery
 export const RELAY_HOOK_DELIVERY_TYP = "t3-relay-hook-delivery+jwt";
 export const RELAY_HOST_REQUEST_TYP = "t3-env-host-request+jwt";
 export const RELAY_HOOK_DELIVERY_HEADER = "x-t3-relay-delivery";
-const RELAY_KEY_ENDORSEMENT_TYP = "t3-relay-key-endorsement+jwt";
+const RELAY_KEY_MANIFEST_TYP = "t3-relay-key-manifest+jwt";
 
 export class RelayJwtError extends Schema.TaggedError<RelayJwtError>()("RelayJwtError", {
   operation: Schema.Literals(["sign", "verify", "decode"]),
@@ -155,83 +156,108 @@ export const verifyRelayJwt = Effect.fn("relayJwt.verify")(function* <A>(
   return verified.claims;
 });
 
-/** A relay mint verification key, identified by its thumbprint. */
-export interface RelayTrustedKey {
-  readonly kid: string;
-  /** SPKI PEM. */
-  readonly publicKey: string;
-}
-
-const RelayKeyEndorsementClaims = Schema.Struct({
-  iss: Schema.String,
-  sub: Schema.String,
-  publicKey: Schema.String,
-  iat: Schema.Number,
+/**
+ * A relay mint verification key as listed in a key manifest. `alg` is the JOSE algorithm and `jwk`
+ * the public key; `kid` is its RFC 7638 thumbprint. Verifiers skip algorithms they do not
+ * implement, so a manifest may introduce a new key type before every verifier supports it.
+ */
+export const RelayMintKey = Schema.Struct({
+  kid: Schema.String,
+  alg: Schema.String,
+  jwk: Schema.Record(Schema.String, Schema.Json),
 });
-const decodeRelayKeyEndorsementClaims = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(RelayKeyEndorsementClaims),
+export type RelayMintKey = typeof RelayMintKey.Type;
+
+const MAX_RELAY_MINT_KEYS = 8;
+
+const RelayKeyManifestClaims = Schema.Struct({
+  iss: Schema.String,
+  gen: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+  keys: Schema.Array(RelayMintKey).check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(MAX_RELAY_MINT_KEYS),
+  ),
+});
+const decodeRelayKeyManifestClaims = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(RelayKeyManifestClaims),
 );
+const decodePublicJwk = Schema.decodeUnknownEffect(Jwk.PublicJwk);
+
+/** Describes an Ed25519 SPKI PEM key the way manifests list it. */
+export const relayMintKeyFromPem = Effect.fn("relayJwt.mintKeyFromPem")(function* (pem: string) {
+  const key = yield* importRelayPublicKey(pem);
+  const { kty, crv, x } = key.jwk as { kty: string; crv: string; x: string };
+  return { kid: yield* Jwk.thumbprint(key), alg: "EdDSA", jwk: { kty, crv, x } } as const;
+});
 
 /**
- * Signs a statement, with an already-trusted key, that `publicKey` may also sign relay tokens.
- * Verifiers that pinned the endorsing key can then accept the new one without relinking.
+ * Imports a listed key for verification. `None` means this verifier does not implement its
+ * algorithm; a supported key whose `kid` is not its thumbprint fails.
  */
-export const signRelayKeyEndorsement = Effect.fn("relayJwt.signKeyEndorsement")(function* (input: {
+export const importRelayMintKey = Effect.fn("relayJwt.importMintKey")(function* (
+  key: RelayMintKey,
+): Effect.fn.Return<Option.Option<Jwk.PublicKey>, RelayJwtError, Digest.Digest> {
+  if (key.alg !== "EdDSA") return Option.none();
+  const fail = (cause: unknown) =>
+    new RelayJwtError({ operation: "verify", typ: RELAY_KEY_MANIFEST_TYP, cause });
+  const jwk = yield* decodePublicJwk(key.jwk).pipe(Effect.mapError(fail));
+  const imported = yield* Jwk.importPublic(jwk, "EdDSA").pipe(Effect.mapError(fail));
+  const kid = yield* Jwk.thumbprint(imported).pipe(Effect.mapError(fail));
+  if (kid !== key.kid) return yield* fail("kid is not the key's thumbprint");
+  return Option.some(imported);
+});
+
+/**
+ * Signs generation `generation` of the relay's key manifest: the complete set of keys environments
+ * should trust from now on. It must be signed by a key of the generation it replaces.
+ */
+export const signRelayKeyManifest = Effect.fn("relayJwt.signKeyManifest")(function* (input: {
   readonly privateKey: string | Jwk.PrivateKey;
-  readonly endorserKid: string;
+  readonly signerKid: string;
   readonly issuer: string;
-  readonly publicKey: string;
-  readonly issuedAtEpochSeconds: number;
-}): Effect.fn.Return<string, RelayJwtError, Signature.Signature | Digest.Digest> {
-  const kid = yield* relayKeyId(input.publicKey).pipe(
-    Effect.mapError(
-      (cause) => new RelayJwtError({ operation: "sign", typ: RELAY_KEY_ENDORSEMENT_TYP, cause }),
-    ),
-  );
+  readonly generation: number;
+  readonly keys: ReadonlyArray<RelayMintKey>;
+}): Effect.fn.Return<string, RelayJwtError, Signature.Signature> {
   return yield* signRelayJwt({
     privateKey: input.privateKey,
-    typ: RELAY_KEY_ENDORSEMENT_TYP,
-    kid: input.endorserKid,
+    typ: RELAY_KEY_MANIFEST_TYP,
+    kid: input.signerKid,
     payload: {
       iss: normalizeRelayIssuer(input.issuer),
-      sub: kid,
-      publicKey: input.publicKey,
-      iat: input.issuedAtEpochSeconds,
+      gen: input.generation,
+      keys: input.keys,
     },
   });
 });
 
 /**
- * Verifies an endorsement against the keys already trusted and returns the endorsed key.
- * Endorsements do not expire: retiring a key is the relay no longer signing with it.
+ * Verifies a key manifest signed by one of `trusted`, the verifier's current keys by `kid`.
+ * Manifests do not expire; ordering comes from the generation the verifier persists.
  */
-export const verifyRelayKeyEndorsement = Effect.fn("relayJwt.verifyKeyEndorsement")(
-  function* (input: {
-    readonly token: string;
-    readonly issuer: string;
-    readonly trusted: ReadonlyArray<RelayTrustedKey>;
-  }): Effect.fn.Return<RelayTrustedKey, RelayJwtError, Signature.Signature | Digest.Digest> {
-    const fail = (cause: unknown) =>
-      new RelayJwtError({
-        operation: "verify",
-        typ: RELAY_KEY_ENDORSEMENT_TYP,
-        issuer: input.issuer,
-        cause,
-      });
-    const endorserKid = yield* readRelayJwtKeyId(input.token);
-    const endorser = input.trusted.find((key) => key.kid === endorserKid);
-    if (endorser === undefined) return yield* fail("unknown endorsing key");
-    const key = yield* importRelayPublicKey(endorser.publicKey).pipe(Effect.mapError(fail));
-    const verified = yield* Jws.verify(input.token, key).pipe(Effect.mapError(fail));
-    if (verified.protectedHeader.typ !== RELAY_KEY_ENDORSEMENT_TYP) {
-      return yield* fail("unexpected typ");
-    }
-    const claims = yield* decodeRelayKeyEndorsementClaims(
-      new TextDecoder().decode(verified.payload),
-    ).pipe(Effect.mapError(fail));
-    if (claims.iss !== normalizeRelayIssuer(input.issuer)) return yield* fail("issuer mismatch");
-    const kid = yield* relayKeyId(claims.publicKey).pipe(Effect.mapError(fail));
-    if (kid !== claims.sub) return yield* fail("thumbprint mismatch");
-    return { kid, publicKey: claims.publicKey };
-  },
-);
+export const verifyRelayKeyManifest = Effect.fn("relayJwt.verifyKeyManifest")(function* (input: {
+  readonly token: string;
+  readonly issuer: string;
+  readonly trusted: ReadonlyMap<string, Jwk.PublicKey>;
+}): Effect.fn.Return<
+  { readonly generation: number; readonly keys: ReadonlyArray<RelayMintKey> },
+  RelayJwtError,
+  Signature.Signature
+> {
+  const fail = (cause: unknown) =>
+    new RelayJwtError({
+      operation: "verify",
+      typ: RELAY_KEY_MANIFEST_TYP,
+      issuer: input.issuer,
+      cause,
+    });
+  const signerKid = yield* readRelayJwtKeyId(input.token);
+  const signer = signerKid === undefined ? undefined : input.trusted.get(signerKid);
+  if (signer === undefined) return yield* fail("not signed by a trusted key");
+  const verified = yield* Jws.verify(input.token, signer).pipe(Effect.mapError(fail));
+  if (verified.protectedHeader.typ !== RELAY_KEY_MANIFEST_TYP) return yield* fail("unexpected typ");
+  const claims = yield* decodeRelayKeyManifestClaims(
+    new TextDecoder().decode(verified.payload),
+  ).pipe(Effect.mapError(fail));
+  if (claims.iss !== normalizeRelayIssuer(input.issuer)) return yield* fail("issuer mismatch");
+  return { generation: claims.gen, keys: claims.keys };
+});

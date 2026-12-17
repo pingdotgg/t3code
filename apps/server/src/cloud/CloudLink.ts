@@ -79,7 +79,7 @@ import {
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
   CLOUD_LINK_REVOKED,
   CLOUD_LINKED_USER_ID,
-  CLOUD_MINT_ENDORSED_KEYS,
+  CLOUD_MINT_KEY_MANIFEST,
   CLOUD_MINT_PUBLIC_KEY,
   decodeConfirmedOrigin,
   decodeRuntimeConfig,
@@ -836,7 +836,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
         stringToBytes(payload.environmentCredential),
       );
       yield* secrets.remove(CLOUD_LINK_REVOKED);
-      yield* secrets.remove(CLOUD_MINT_ENDORSED_KEYS);
+      yield* secrets.remove(CLOUD_MINT_KEY_MANIFEST);
       yield* secrets.set(CLOUD_MINT_PUBLIC_KEY, stringToBytes(payload.cloudMintPublicKey));
       if (endpointRuntimeJson !== null) {
         yield* secrets.set(CLOUD_ENDPOINT_RUNTIME_CONFIG, stringToBytes(endpointRuntimeJson));
@@ -1451,7 +1451,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
               secrets.remove(RELAY_ISSUER_SECRET),
               secrets.remove(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
               secrets.remove(CLOUD_MINT_PUBLIC_KEY),
-              secrets.remove(CLOUD_MINT_ENDORSED_KEYS),
+              secrets.remove(CLOUD_MINT_KEY_MANIFEST),
               secrets.remove(CLOUD_ENDPOINT_RUNTIME_CONFIG),
               secrets.remove(CLOUD_ENDPOINT_CONFIRMED_ORIGIN),
               secrets.remove(PUBLISH_AGENT_ACTIVITY_SECRET),
