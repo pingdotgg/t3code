@@ -103,6 +103,21 @@ describe("toolCallDiff", () => {
     });
   });
 
+  it("shows a moved file's old and new names relative to the workspace", () => {
+    const diffStr = [
+      "diff --git a//work/app/old.ts b//work/app/new.ts",
+      "similarity index 100%",
+      "rename from /work/app/old.ts",
+      "rename to /work/app/new.ts",
+      "",
+    ].join("\n");
+    const { patch } = toolCallDiff({ fileName: "/work/app/new.ts", diffStr }, "/work/app");
+    const rendered = getRenderablePatch(patch);
+    if (rendered?.kind !== "files") throw new Error("Expected a file diff");
+    expect(rendered.files[0]).toMatchObject({ prevName: "old.ts", name: "new.ts" });
+    expect(patch).toContain("rename from old.ts\nrename to new.ts\n");
+  });
+
   it("names files under the workspace relative to it in headers only", () => {
     const root = "/Users/me/project";
     const paths = (patch: string | undefined) => {

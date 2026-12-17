@@ -113,7 +113,9 @@ function relativeHeaderPaths(patch: string | undefined, workspaceRoot: string | 
         lines[index + 1]?.startsWith("+++ ")
       )
         inHeader = true;
-      const name = inHeader ? /^(---|\+\+\+)(\s+)(.*)$/s.exec(line) : null;
+      const name = inHeader
+        ? /^(---|\+\+\+|(?:rename|copy) (?:from|to))(\s+)(.*)$/s.exec(line)
+        : null;
       return name ? `${name[1]}${name[2]}${relative(name[3]!)}` : line;
     })
     .join("\n");
