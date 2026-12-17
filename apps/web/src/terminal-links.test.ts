@@ -249,6 +249,16 @@ describe("extractTerminalLinks", () => {
     );
   });
 
+  it("leaves a php -l error cut off by the viewport unlinked", () => {
+    expect(
+      extractTerminalLinks(
+        "PHP Parse error:  syntax error in index.php on line 12",
+        undefined,
+        true,
+      ),
+    ).toEqual([]);
+  });
+
   it.each([
     ["app: main.c:12: main: Assertion `x > 0' failed.", "main.c:12"],
     ["app: vec.cpp:40: int Vec::at(int): Assertion `i < size' failed.", "vec.cpp:40"],
