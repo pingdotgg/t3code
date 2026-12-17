@@ -879,12 +879,46 @@ function DeviceIntegrationSettings() {
           enabled={settings.enableDeviceSupport}
           agentAccessEnabled={settings.enableAgentDeviceAccess}
         />
+        <LocalDeviceHostRow />
       </SettingsSection>
       <DeviceSourcesSettings
         supportsEas={state.supportsEasHosts === true}
         supportsSimlock={state.supportsSimlockHosts === true}
       />
     </>
+  );
+}
+
+/** Off keeps simulators and emulators off this machine; remote device hosts still work. */
+function LocalDeviceHostRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const { scope } = useSettingsScope();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("local-device-host")}
+      settingKeys={["localDeviceHostEnabled"]}
+      description={
+        <T>
+          Run simulators and emulators on this machine. Off, the Device panel and agents use only
+          your other device hosts.
+        </T>
+      }
+      control={
+        <ScopedSwitch
+          settingKeys={["localDeviceHostEnabled"]}
+          checked={settings.localDeviceHostEnabled}
+          disabled={scope.kind === "project" || scope.kind === "checkout"}
+          onCheckedChange={(checked) =>
+            updateSettings({ localDeviceHostEnabled: Boolean(checked) })
+          }
+          aria-label={gt`This machine as a device host`}
+        />
+      }
+    />
   );
 }
 

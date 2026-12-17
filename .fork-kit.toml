@@ -131,3 +131,15 @@ tests = [
   "apps/server/src/peer/handoff/ThreadHandoff.test.ts",
   "apps/server/src/orchestration-v2/ThreadImportService.test.ts",
 ]
+
+[[patch]]
+id = "local-device-host-off"
+summary = "Turn this machine off as a device host and use only remote device hosts"
+paths = [
+  "apps/server/src/device/DeviceService.ts",
+  "packages/contracts/src/settings.ts",
+  "apps/web/src/components/settings/IntegrationsSettings.tsx",
+  "apps/web/src/components/settings/settingsSearch.ts",
+  "apps/web/src/i18n/translations/*.json",
+]
+tests = ["apps/server/src/device/DeviceMultiHost.test.ts"]

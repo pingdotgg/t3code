@@ -23386,5 +23386,8 @@
   "c1686e1830394685": "Profiler",
   "95b9b6a1920371ac": "Placeringsprofiler",
   "2e6eb08ec0f16c16": "konton ordning användning gräns byta flytta kvot schemaläggare rotera placement",
-  "d77588ea7765c64b": ["Kunde inte klona till ", ["machine"], "; skickar här"]
+  "d77588ea7765c64b": ["Kunde inte klona till ", ["machine"], "; skickar här"],
+  "62026da48b02429a": "Den här datorn som enhetsvärd",
+  "264845e31d505bd9": "Kör simulatorer och emulatorer på den här datorn. Av: enhetspanelen och agenter använder bara dina andra enhetsvärdar.",
+  "677d9e4a1fe541da": "lokal simulator emulator ios android av fjärr endast minne"
 }

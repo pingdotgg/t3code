@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import { ThreadId } from "@t3tools/contracts";
+import { LOCAL_DEVICE_HOST_ID, ThreadId } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -11,85 +11,86 @@ import * as DeviceHost from "./DeviceHost.ts";
 import { makeDeviceHubOperations } from "./DeviceHubOperations.ts";
 import * as DeviceService from "./DeviceService.ts";
 
+const http = HttpClient.make((request) =>
+  Effect.succeed(
+    HttpClientResponse.fromWeb(
+      request,
+      Response.json(
+        request.url.endsWith("/rpc")
+          ? { result: { ok: true } }
+          : {
+              simulators: [],
+              emulators: [
+                {
+                  id: "emulator-5554",
+                  name: "Pixel",
+                  version: "36",
+                  platform: "android",
+                  booted: true,
+                  physical: false,
+                },
+              ],
+            },
+      ),
+    ),
+  ),
+);
+const host = (id: string, failed = false): DeviceHost.DeviceHost["Service"] => {
+  const run = (command: string) =>
+    Effect.succeed({
+      stdout: command === "emulator" ? "" : " V....D libx264",
+      stderr: "",
+      code: 0,
+    });
+  const ready: DeviceHost.DeviceHostAgentReady = {
+    nodePath: process.execPath,
+    hub: { origin: `http://${id}` },
+    devices: makeDeviceHubOperations({
+      hostId: id,
+      origin: `http://${id}`,
+      http,
+      run,
+      platformAvailable: () => Effect.succeed(true),
+    }),
+    agentDevice: { baseUrl: `http://${id}`, token: "test", entryPath: "/agent-device" },
+    releaseAgentSession: releaseAgentDeviceSession(http, {
+      baseUrl: `http://${id}`,
+      token: "test",
+    }),
+    run,
+    helpers: { serveSimAxSettings: null, serveSimCli: null },
+  };
+  return {
+    id,
+    label: id,
+    summary: Effect.succeed({
+      id,
+      label: id,
+      kind: id === "b" ? "ssh" : "local",
+      hubInstalled: true,
+      agentDeviceInstalled: true,
+      platforms: id === "b" ? [] : [{ platform: "android", available: true }],
+    }),
+    platformAvailability: (platform) => Effect.succeed({ platform, available: true }),
+    ensureReady: () =>
+      failed
+        ? Effect.fail(
+            new DeviceHost.DeviceHostError({
+              hostId: id,
+              step: "connect",
+              cause: new Error("offline"),
+            }),
+          )
+        : Effect.succeed(ready),
+    ensureAgentReady: () => Effect.succeed(ready),
+    current: Effect.succeed(ready),
+    stopAgent: Effect.void,
+    stop: Effect.void,
+  };
+};
+
 it.effect("keeps hosts independent when serials collide and another host fails", () =>
   Effect.gen(function* () {
-    const http = HttpClient.make((request) =>
-      Effect.succeed(
-        HttpClientResponse.fromWeb(
-          request,
-          Response.json(
-            request.url.endsWith("/rpc")
-              ? { result: { ok: true } }
-              : {
-                  simulators: [],
-                  emulators: [
-                    {
-                      id: "emulator-5554",
-                      name: "Pixel",
-                      version: "36",
-                      platform: "android",
-                      booted: true,
-                      physical: false,
-                    },
-                  ],
-                },
-          ),
-        ),
-      ),
-    );
-    const host = (id: string, failed = false): DeviceHost.DeviceHost["Service"] => {
-      const run = (command: string) =>
-        Effect.succeed({
-          stdout: command === "emulator" ? "" : " V....D libx264",
-          stderr: "",
-          code: 0,
-        });
-      const ready: DeviceHost.DeviceHostAgentReady = {
-        nodePath: process.execPath,
-        hub: { origin: `http://${id}` },
-        devices: makeDeviceHubOperations({
-          hostId: id,
-          origin: `http://${id}`,
-          http,
-          run,
-          platformAvailable: () => Effect.succeed(true),
-        }),
-        agentDevice: { baseUrl: `http://${id}`, token: "test", entryPath: "/agent-device" },
-        releaseAgentSession: releaseAgentDeviceSession(http, {
-          baseUrl: `http://${id}`,
-          token: "test",
-        }),
-        run,
-        helpers: { serveSimAxSettings: null, serveSimCli: null },
-      };
-      return {
-        id,
-        label: id,
-        summary: Effect.succeed({
-          id,
-          label: id,
-          kind: id === "b" ? "ssh" : "local",
-          hubInstalled: true,
-          agentDeviceInstalled: true,
-          platforms: id === "b" ? [] : [{ platform: "android", available: true }],
-        }),
-        platformAvailability: (platform) => Effect.succeed({ platform, available: true }),
-        ensureReady: () =>
-          failed
-            ? Effect.fail(
-                new DeviceHost.DeviceHostError({
-                  hostId: id,
-                  step: "connect",
-                  cause: new Error("offline"),
-                }),
-              )
-            : Effect.succeed(ready),
-        ensureAgentReady: () => Effect.succeed(ready),
-        current: Effect.succeed(ready),
-        stopAgent: Effect.void,
-        stop: Effect.void,
-      };
-    };
     const hosts = new Map(["a", "b", "offline"].map((id) => [id, host(id, id === "offline")]));
     const writeStarted = yield* Deferred.make<void>();
     const finishWrite = yield* Deferred.make<void>();
@@ -152,6 +153,61 @@ it.effect("keeps hosts independent when serials collide and another host fails",
       ServerSettings.layerTest({
         enableDeviceSupport: true,
         enableAgentDeviceAccess: true,
+      }),
+    ),
+  ),
+);
+
+it.effect("keeps this machine off as a device host while remote hosts work", () =>
+  Effect.gen(function* () {
+    let started = 0;
+    const local = host(LOCAL_DEVICE_HOST_ID);
+    const counted: DeviceHost.DeviceHost["Service"] = {
+      ...local,
+      ensureReady: (onPhase) => Effect.suspend(() => (started++, local.ensureReady(onPhase))),
+      ensureAgentReady: (onPhase) =>
+        Effect.suspend(() => (started++, local.ensureAgentReady(onPhase))),
+    };
+    const hosts = new Map([
+      [LOCAL_DEVICE_HOST_ID, DeviceService.localDeviceHostOff(counted)],
+      ["b", host("b")],
+    ]);
+    const service = yield* DeviceService.makeWithHosts(hosts, undefined, () =>
+      Effect.succeed("/host-config.json"),
+    ).pipe(Effect.provide(NodeCrypto.layer));
+    const threadId = ThreadId.make("thread");
+
+    const localSummary = (yield* service.state).hosts.find((h) => h.id === LOCAL_DEVICE_HOST_ID);
+    expect(localSummary?.platforms).toEqual([
+      {
+        platform: "android",
+        available: false,
+        reason: DeviceService.LOCAL_DEVICE_HOST_OFF_REASON,
+      },
+    ]);
+    expect(yield* service.readinessIfSupported(LOCAL_DEVICE_HOST_ID)).toBeNull();
+    expect(yield* service.agentReadinessIfSupported(LOCAL_DEVICE_HOST_ID)).toBeNull();
+    const refused = yield* service.readiness(LOCAL_DEVICE_HOST_ID).pipe(Effect.flip);
+    expect(refused).toMatchObject({
+      _tag: "DeviceHostUnavailableError",
+      reason: DeviceService.LOCAL_DEVICE_HOST_OFF_REASON,
+    });
+    const openLocal = yield* service
+      .open({ threadId, deviceId: "emulator-5554", platform: "android" })
+      .pipe(Effect.flip);
+    expect(openLocal).toMatchObject({ reason: DeviceService.LOCAL_DEVICE_HOST_OFF_REASON });
+    expect(started).toBe(0);
+
+    yield* service.open({ threadId, hostId: "b", deviceId: "emulator-5554", platform: "android" });
+    const state = yield* service.state;
+    expect(state.devices.map((device) => device.hostId)).toEqual(["b"]);
+    expect(state.sessions.map((session) => session.hostId)).toEqual(["b"]);
+  }).pipe(
+    Effect.provide(
+      ServerSettings.layerTest({
+        enableDeviceSupport: true,
+        enableAgentDeviceAccess: true,
+        localDeviceHostEnabled: false,
       }),
     ),
   ),

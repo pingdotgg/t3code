@@ -23545,5 +23545,8 @@
   "c1686e1830394685": "Perfiles",
   "95b9b6a1920371ac": "Perfiles de asignación",
   "2e6eb08ec0f16c16": "cuentas orden uso límite cambiar mover cuota planificador rotar placement",
-  "d77588ea7765c64b": ["No se pudo clonar en ", ["machine"], "; se envía aquí"]
+  "d77588ea7765c64b": ["No se pudo clonar en ", ["machine"], "; se envía aquí"],
+  "62026da48b02429a": "Esta máquina como host de dispositivos",
+  "264845e31d505bd9": "Ejecuta simuladores y emuladores en esta máquina. Desactivado, el panel de dispositivos y los agentes usan solo tus otros hosts de dispositivos.",
+  "677d9e4a1fe541da": "local simulador emulador ios android desactivado remoto solo memoria"
 }
