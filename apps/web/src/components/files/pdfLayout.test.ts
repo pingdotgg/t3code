@@ -75,6 +75,21 @@ describe("pdfFindMatchRuns", () => {
     expect(pdfFindMatchRuns(["I", "\u0307STANBUL"], "İSTANBUL")).toEqual([true, true]);
   });
 
+  it("finds and highlights an accent stored apart from its letter", () => {
+    expect(pdfFindIncludes("Cafe\u0301 au lait", "caf\u00e9")).toBe(true);
+    expect(pdfFindMatchRuns(["Cafe", "\u0301 au lait"], "caf\u00e9")).toEqual([true, true]);
+    expect(pdfFindMatchRuns(["Cafe", "\u0301"], "cafe")).toEqual([false, false]);
+    // NFC swaps the shadda and the fatha; neither joins the letter the match ends on.
+    expect(pdfFindMatchRuns(["مد\u0651", "\u064e النص"], "مد")).toEqual([true, false]);
+    // Capital iota takes only the diaeresis; lowercase iota takes the acute too.
+    expect(pdfFindIncludes("ΜΑΙ\u0308\u0301ΟΥ", "μα\u0390ου")).toBe(true);
+    expect(pdfFindMatchRuns(["ΜΑΙ", "\u0308", "\u0301ΟΥ"], "μαι\u0308\u0301ου")).toEqual([
+      true,
+      true,
+      true,
+    ]);
+  });
+
   it("joins Chinese and Japanese words wrapped across lines without a space", () => {
     expect(pdfFindIncludes("季度\n报告", "季度报告")).toBe(true);
     expect(pdfFindIncludes("四半期\nレポート", "四半期レポート")).toBe(true);
