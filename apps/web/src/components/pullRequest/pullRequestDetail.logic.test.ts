@@ -500,6 +500,19 @@ describe("one finding handed over on its own", () => {
     ],
   };
 
+  it("keeps the GitLab merge request reference on the attached finding", () => {
+    const { reviewComments } = buildFixFindingHandoff({
+      ...base,
+      url: "https://gitlab.com/example/repo/-/merge_requests/42",
+      finding: { kind: "thread", thread: reviewThread },
+    });
+    expect(reviewComments.map((comment) => comment.sectionTitle)).toEqual([
+      "MR !42",
+      "MR !42 review",
+    ]);
+    expect(reviewCommentContextLabel(reviewComments[1]!)).toBe("!42 page.tsx L12");
+  });
+
   it("marks the pull request's own words as untrusted whatever the finding is", () => {
     for (const handoff of [
       buildFixFindingHandoff({ ...base, finding: { kind: "thread", thread: reviewThread } }),
@@ -579,6 +592,12 @@ describe("adding a remark to the chat", () => {
 
     expect(context && reviewCommentContextLabel(context)).toBe("#42 @octocat comment");
     expect(context?.text).toBe("octocat: Why not reuse the existing parser?");
+    const gitLab = buildPullRequestCommentContext(
+      { ...pullRequest, url: "https://gitlab.com/example/repo/-/merge_requests/42" },
+      { kind: "comment", comment: remark("c1", "Why not reuse the existing parser?") },
+    );
+    expect(gitLab?.sectionTitle).toBe("MR !42 conversation");
+    expect(gitLab && reviewCommentContextLabel(gitLab)).toBe("!42 @octocat comment");
   });
 
   it("gives a GitHub review summary its link and the line comments it posted", () => {

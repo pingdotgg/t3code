@@ -74,6 +74,7 @@ import { useClientSettings, updateClientSettings } from "~/hooks/useSettings";
 import { useRenderedAppearance } from "~/hooks/useTheme";
 import { areAllDiffFilesCollapsed } from "~/lib/diffCollapse";
 import {
+  changeRequestTitle,
   pullRequestFindingKey,
   type PullRequestChatSubject,
   type PullRequestFinding,
@@ -1199,8 +1200,7 @@ function PullRequestCodeTab({
         : buildDiffReviewComment({
             id: `pull-request-selection:${diffReviewSelectionId(draftFileKey, anchor.range)}`,
             sectionId: `pull-request:${detail.number}`,
-            // oxlint-disable-next-line t3code/no-untranslated-copy -- context title sent to the agent
-            sectionTitle: `PR #${detail.number} review`,
+            sectionTitle: `${changeRequestTitle(detail)} review`,
             filePath: anchor.path,
             fileDiff: draftFile,
             range: anchor.range,
