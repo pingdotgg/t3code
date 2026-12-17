@@ -277,7 +277,7 @@ const IMAGE_MIME_TYPES: Record<string, string> = {
   ico: "image/x-icon",
 };
 const IMAGE_EXTENSIONS = Object.keys(IMAGE_MIME_TYPES).join("|");
-const ABSOLUTE_PATH = String.raw`(?:file:\/\/(?=\/(?!\/))|file:\/\/\/(?=[a-z]:[\\/]))?(?:/(?!/)|[a-z]:[\\/])`;
+const ABSOLUTE_PATH = String.raw`(?:file:\/\/(?=\/(?![\\/]))|file:\/\/\/(?=[a-z]:[\\/]))?(?:/(?![\\/])|[a-z]:[\\/])`;
 const LOCAL_IMAGE_PATTERN = new RegExp(
   String.raw`(["'\x60])(${ABSOLUTE_PATH}(?:(?!\1)[^\r\n]){0,2048}?\.(?:${IMAGE_EXTENSIONS}))(?:(?<=\.svg)#(?:(?!\1)[^\r\n]){0,2048})?\1` +
     String.raw`|url\(\s*(${ABSOLUTE_PATH}[^\r\n"'\x60()]{0,2048}?\.(?:${IMAGE_EXTENSIONS}))(?:(?<=\.svg)#[^\s"'\x60()]{0,2048})?\s*\)`,
@@ -332,7 +332,7 @@ const findLocalImages = (html: string) => {
 
 const stripLocalFileScheme = (reference: string) => {
   if (/^file:\/\/\/[a-z]:[\\/]/i.test(reference)) return reference.slice("file:///".length);
-  if (/^file:\/\/\/(?!\/)/i.test(reference)) return reference.slice("file://".length);
+  if (/^file:\/\/\/(?![\\/])/i.test(reference)) return reference.slice("file://".length);
   return reference;
 };
 
@@ -345,11 +345,21 @@ const filePathFor = (reference: string) => {
 // Try the literal path first so raw filesystem strings keep working, then percent-decode URL paths.
 const filePathCandidatesFor = (reference: string) => {
   const literal = filePathFor(reference);
+  if (/^file:/i.test(literal)) return [];
+  const candidates: Array<string> = [];
+  if (!literal.includes("\0") && !isNetworkPath(literal)) candidates.push(literal);
   const decoded = safeDecodeURIComponent(literal);
-  return decoded !== literal && !decoded.includes("\0") && !isNetworkPath(decoded)
-    ? [literal, decoded]
-    : [literal];
+  if (decoded !== literal && !decoded.includes("\0") && !isNetworkPath(decoded)) {
+    candidates.push(decoded);
+  }
+  return candidates;
 };
+
+const isNameTooLong = (cause: unknown): boolean =>
+  typeof cause === "object" &&
+  cause !== null &&
+  "code" in cause &&
+  (cause as { code?: unknown }).code === "ENAMETOOLONG";
 
 const dataUriPrefix = (path: string) =>
   `data:${IMAGE_MIME_TYPES[path.slice(path.lastIndexOf(".") + 1).toLowerCase()] ?? "application/octet-stream"};base64,`;
@@ -603,11 +613,14 @@ const make = Effect.gen(function* () {
     // Check the resolved file, so a symlink named .html cannot reach another file.
     let realPath: string | undefined;
     let notFoundCause: unknown;
-    for (const candidate of candidates) {
+    for (let index = 0; index < candidates.length; index += 1) {
+      const candidate = candidates[index]!;
+      const hasFallback = index + 1 < candidates.length;
       const resolved = yield* fileSystem.realPath(candidate).pipe(
         Effect.map((value) => ({ ok: true as const, value })),
         Effect.catch((cause) =>
-          cause.reason._tag === "NotFound"
+          cause.reason._tag === "NotFound" ||
+          (hasFallback && cause.reason._tag === "Unknown" && isNameTooLong(cause.reason.cause))
             ? Effect.succeed({ ok: false as const, cause })
             : Effect.fail(new HtmlRenderFileError({ path: filePath, cause })),
         ),

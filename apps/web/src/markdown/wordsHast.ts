@@ -569,7 +569,15 @@ const windowsPath = (url: string) => {
   return /^[A-Za-z]:[\\/]/.test(path) ? path : undefined;
 };
 
-const driveFileUrl = (path: string) => normalizeUri(`file:///${path.replaceAll("\\", "/")}`);
+const driveFileUrl = (path: string) => {
+  const slashes = path.replaceAll("\\", "/");
+  try {
+    decodeURIComponent(slashes);
+    return normalizeUri(`file:///${slashes}`);
+  } catch {
+    return normalizeUri(`file:///${slashes.replaceAll("%", "%25")}`);
+  }
+};
 
 const isElement = (node: unknown, tagName?: string): node is Element =>
   (node as Element | undefined)?.type === "element" &&

@@ -581,7 +581,9 @@ describe("HtmlRender", () => {
       yield* fileSystem.writeFileString(page, html);
 
       const expectedDataUri = `data:image/png;base64,${Base64.encode(PNG_BYTES)}`;
-      for (const pageRef of [page, pageFileUrl]) {
+      const longUnicodePage = path.join(spacedDir, `${"中".repeat(40)}.html`);
+      yield* fileSystem.writeFileString(longUnicodePage, html);
+      for (const pageRef of [page, pageFileUrl, NodeURL.pathToFileURL(longUnicodePage).href]) {
         const published = yield* htmlRender.publish({
           localImages: true,
           threadId,
@@ -598,6 +600,9 @@ describe("HtmlRender", () => {
         expect(storedHtml).toContain(`background:url(${expectedDataUri})`);
         expect(storedHtml).toContain(`<img src="${expectedDataUri}">`);
       }
+
+      const uncHtml = `<img src="file:///\\server/share/a.png">`;
+      expect(yield* htmlRender.prepare(uncHtml, true)).toContain(uncHtml);
     }).pipe(Effect.provide(layerTest)),
   );
 });
