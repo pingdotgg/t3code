@@ -17,6 +17,8 @@ export type IssueParams = {
   readonly issueKey: string;
   /** The list row the issue was opened from, shown until its detail arrives. */
   readonly initialSummary?: IssueListEntry;
+  /** The link the issue was opened from, kept with any comment fragment for a failed load. */
+  readonly url?: string;
 };
 
 export function issueTarget(params: IssueParams) {
