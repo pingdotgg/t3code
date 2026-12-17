@@ -427,6 +427,14 @@ describe("review comment context parsing", () => {
     };
     const generatedPrSummary = buildPullRequestContext(prMetadata);
     const generatedPrReference = buildPullRequestReferenceContext(prMetadata);
+    const gitLabReference = buildPullRequestReferenceContext({
+      ...prMetadata,
+      url: "https://gitlab.com/example/repo/-/merge_requests/42",
+    });
+    expect(reviewCommentContextLabel(generatedPrReference)).toBe("#42");
+    expect(reviewCommentContextLabel(gitLabReference)).toBe("!42");
+    expect(gitLabReference).toMatchObject({ sectionTitle: "MR !42", filePath: "MR !42" });
+    expect(gitLabReference.text).toContain("The merge request is !42,");
     const importedPrComment = buildPullRequestCommentContext(
       { ...prMetadata, reviewThreads: [] },
       {
