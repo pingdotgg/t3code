@@ -480,6 +480,54 @@ it.effect("adds unstarted same-repository workflow runs as pending, not as appro
   ),
 );
 
+it.effect("marks the checks unread when the unfinished workflow runs cannot be listed", () =>
+  Effect.gen(function* () {
+    const provider = yield* make;
+    const detail = yield* provider.getChangeRequest({
+      cwd: "/w",
+      repository: "acme/web",
+      host: "github.com",
+      number: 7,
+    });
+
+    expect(detail.checks).toEqual([
+      ...sameRepositoryChecks,
+      {
+        name: "Workflow run status",
+        status: "pending",
+        description: "GitHub could not determine whether workflows are still running.",
+        url: null,
+        placeholder: true,
+      },
+    ]);
+  }).pipe(
+    Effect.provide(
+      Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi)({
+        revalidateChecks: (_input, read) => read,
+        getPullRequestDetail: () =>
+          Effect.succeed({ ...openDetail, isCrossRepository: false, checks: sameRepositoryChecks }),
+        listUnfinishedWorkflowRuns: () =>
+          Effect.fail(
+            new GitHubPullRequestApi.GitHubRepositorySelectorError({
+              cwd: "/w",
+              operation: "listUnfinishedWorkflowRuns",
+            }),
+          ),
+        listWorkflowRunsRequiringApproval: () => Effect.succeed([]),
+        getViewerAccess: () =>
+          Effect.succeed({
+            canWrite: true,
+            canTriage: true,
+            canUpdate: true,
+            didAuthor: false,
+            mergeCapabilities: { merge: true, squash: true, rebase: true },
+            autoMergeAllowed: true,
+          }),
+      }),
+    ),
+  ),
+);
+
 describe("getViewerPermissions", () => {
   const layerWithDetail = (
     detail: Effect.Effect<GitHubPullRequestCore, GitHubPullRequestApi.GitHubPullRequestApiError>,

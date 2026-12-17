@@ -577,6 +577,32 @@ describe("evaluatePullRequestWatch", () => {
     }
   });
 
+  it("keeps a wake owed through a read that could not list the runs still going", () => {
+    const required = (status: PullRequestCheck["status"], id: number) => ({
+      ...check("test", status),
+      url: `${run(id)}/job/1`,
+      required: true,
+    });
+    const queued = detail({
+      checks: [required("success", 201), { ...check("CI", "pending"), url: run(202) }],
+    });
+    const first = evaluatePullRequestWatch(watch(), queued, noRemarks);
+    assert.deepEqual(first.changes, [{ kind: "checks-passed", count: 1, required: true }]);
+    const unlisted = detail({
+      checks: [
+        required("success", 201),
+        { ...check("Workflow run status", "pending"), placeholder: true },
+      ],
+    });
+    const second = evaluatePullRequestWatch(first.next, unlisted, noRemarks);
+    assert.deepEqual(second.changes, []);
+    const failed = detail({ checks: [required("failure", 202)] });
+    assert.deepEqual(
+      evaluatePullRequestWatch(second.next, failed, noRemarks).changes.map((change) => change.kind),
+      ["checks-failed", "checks-finished"],
+    );
+  });
+
   // regression: #30530 a failure told while other checks ran left the agent waiting for them forever
   it.each([true])(
     "wakes once when the other checks finish after one failed (required: %s)",
