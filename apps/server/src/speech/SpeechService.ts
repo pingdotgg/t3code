@@ -926,8 +926,10 @@ const make = Effect.gen(function* () {
         vadPath,
       );
       // supports("vocabulary") covers offline decoding only: Parakeet Unified's streaming decoder
-      // ignores the hint (transcribe-cpp 0.6.0), so streams always correct against the dictionary.
-      correct = makeSpeechTextCorrector(customWords, dictionary);
+      // ignores the hint (transcribe-cpp 0.6.0), so such streams still get a strict fuzzy pass.
+      correct = makeSpeechTextCorrector(customWords, dictionary, {
+        strict: vocabulary !== undefined,
+      });
       started = true;
     };
     // Audio already fed is kept only when a CPU restart is still possible.

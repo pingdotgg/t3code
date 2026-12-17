@@ -494,16 +494,17 @@ it.effect("streamed dictation applies the dictionary when the stream ignores voc
   return Effect.gen(function* () {
     const speech = yield* SpeechService.SpeechService;
     native.supportsVocabulary = true;
-    native.finish.mockResolvedValueOnce("Use Opus for planning, DeepSeq for implementation.");
-    native.transcribe.mockResolvedValueOnce({
-      text: "Use Opus for planning, DeepSeek for implementation.",
-    });
+    native.finish.mockResolvedValueOnce(
+      "Use Opus for planning, DeepSeq for implementation. Both of us use Opus. Oops, the deep sea is cold; try a deep seek model.",
+    );
     const stream = yield* speech.startStream({
       ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-      speechCustomWords: [{ term: "DeepSeek", aliases: [] }],
+      speechCustomWords: ["Opus", "DeepSeek", "Fable"].map((term) => ({ term, aliases: [] })),
     });
     yield* stream.feed(pcm());
-    expect(yield* stream.finish).toBe("Use Opus for planning, DeepSeek for implementation.");
+    expect(yield* stream.finish).toBe(
+      "Use Opus for planning, DeepSeek for implementation. Both of us use Opus. Oops, the deep sea is cold; try a DeepSeek model.",
+    );
   }).pipe(Effect.scoped, Effect.provide(layer));
 });
 

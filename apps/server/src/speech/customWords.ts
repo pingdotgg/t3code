@@ -6,10 +6,15 @@ const LETTER = `[[\\p{L}\\p{M}\\p{N}]--[${UNSPACED_SCRIPTS}]]`;
 const WORD_CHARACTER = `[[\\p{L}\\p{M}\\p{N}\\p{Pc}]--[${UNSPACED_SCRIPTS}]]`;
 const TOKEN = new RegExp(`${LETTER}(?:[^\\s${UNSPACED_SCRIPTS}]*${LETTER})?`, "gv");
 
-/** Fuzzy-matches preferred terms and rewrites aliases to their preferred spelling. */
+/**
+ * Fuzzy-matches preferred terms and rewrites aliases to their preferred spelling.
+ * `strict` keeps a fuzzy match to the term's own word count and a close spelling, so it cannot
+ * swallow neighbors ("of us" -> "Opus") or rewrite look-alike words ("Oops").
+ */
 export function makeSpeechTextCorrector(
   words: readonly string[],
   dictionary: SpeechCustomWords = [],
+  { strict = false }: { readonly strict?: boolean } = {},
 ) {
   const MATCH_THRESHOLD = 0.18;
 
@@ -105,6 +110,7 @@ export function makeSpeechTextCorrector(
     readonly hasPossessive: boolean;
     readonly isAlpha: boolean;
     readonly soundex: string;
+    readonly tokens: number;
   };
 
   const possessive = /['’]s$/iu;
@@ -138,12 +144,13 @@ export function makeSpeechTextCorrector(
           hasPossessive: wordPossessive,
           isAlpha,
           soundex: isAlpha ? soundex(key) : "",
+          tokens: word.split(/\s+/u).length,
         };
       });
     });
 
   type Match = { readonly word: string; readonly score: number; readonly suffix: string };
-  const bestMatch = (phrase: string, keys: readonly CustomWordKey[]) => {
+  const bestMatch = (phrase: string, count: number, keys: readonly CustomWordKey[]) => {
     const key = matchKey(phrase);
     const hasApostrophe = phrase.includes("'") || phrase.includes("’");
     const suffix = hasApostrophe ? (phrase.match(possessive)?.[0] ?? "") : "";
@@ -171,6 +178,7 @@ export function makeSpeechTextCorrector(
       const lenDiff = candLen > custLen ? candLen - custLen : custLen - candLen;
       if (lenDiff > (longest * 0.25 > 2 ? longest * 0.25 : 2)) continue;
       const distance = editDistance(candidate, custom.key) / longest;
+      if (strict && (count > custom.tokens || distance > 0.25)) continue;
       // Even with a 0.3x phonetic discount, distances >= 0.6 can never beat MATCH_THRESHOLD (0.18).
       if (distance >= 0.6) continue;
       let score = distance;
@@ -210,6 +218,7 @@ export function makeSpeechTextCorrector(
       for (let count = maxCount; count >= 1; count -= 1) {
         const match = bestMatch(
           text.slice(tokens[index]!.start, tokens[index + count - 1]!.end),
+          count,
           keys,
         );
         if (
