@@ -168,6 +168,12 @@ describe("thread links", () => {
     expect(relabelThreadLinks("Intro\n    <t3-thread://v2/local/prose>", local, () => "New")).toBe(
       "Intro\n    [New](t3-thread://v2/local/prose)",
     );
+    for (const eol of ["\n", "\r\n", "\r"]) {
+      const unclosed = `Open \`tick${eol}${eol}See <t3-thread://v2/local/t1> \``;
+      expect(threadLinkRefs(unclosed, local)).toEqual([ref("local", "t1")]);
+      const closed = `Open \`tick${eol}See <t3-thread://v2/local/t1> \``;
+      expect(threadLinkRefs(closed, local)).toEqual([]);
+    }
     // Code spans and autolinks bind tighter than link brackets.
     for (const literal of [
       "See [label `](t3-thread://v2/local/t1)`",
