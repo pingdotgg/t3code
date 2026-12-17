@@ -33,6 +33,7 @@ export const ApnsNotificationPayload = Schema.Struct({
   title: Schema.String,
   body: Schema.String,
   environmentId: Schema.String,
+  projectId: Schema.optional(Schema.String),
   threadId: Schema.String,
   deepLink: Schema.String,
   phase: Schema.optional(RelayAgentAwarenessPhase),

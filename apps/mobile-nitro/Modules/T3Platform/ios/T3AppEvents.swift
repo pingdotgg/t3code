@@ -102,6 +102,22 @@ public final class T3AppEvents: NSObject, UNUserNotificationCenterDelegate, @unc
 
   func setForegroundSuppressedDeepLink(_ deepLink: String?) {
     lock.withLock { suppressedDeepLink = deepLink }
+    if let deepLink {
+      removeDeliveredNotifications(forDeepLink: deepLink)
+    }
+  }
+
+  private func removeDeliveredNotifications(forDeepLink deepLink: String) {
+    let center = UNUserNotificationCenter.current()
+    center.getDeliveredNotifications { notifications in
+      let identifiers = notifications.compactMap { notification -> String? in
+        let link = (notification.request.content.userInfo["body"] as? [String: Any])?["deepLink"] as? String
+        return link == deepLink ? notification.request.identifier : nil
+      }
+      if !identifiers.isEmpty {
+        center.removeDeliveredNotifications(withIdentifiers: identifiers)
+      }
+    }
   }
 
   func setAppShortcutListener(_ listener: (any Callback<(String), Void>)?) {

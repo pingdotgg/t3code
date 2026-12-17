@@ -172,6 +172,59 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
   }
 
   @Test
+  fun workspaceAlertsCollapseToLatestAndRetractOnDismissOrOpen() {
+    val workspace = """["env","proj-1"]"""
+    val first = update("ws-1", false) + mapOf(
+      "alert_group" to """["env","thread-1"]""",
+      "alert_workspace_group" to workspace,
+      "alert_title" to "Thread 1",
+      "alert_path" to "/threads/env/thread-1",
+    )
+    val second = update("ws-2", false) + mapOf(
+      "alert_group" to """["env","thread-2"]""",
+      "alert_workspace_group" to workspace,
+      "alert_title" to "Thread 2",
+      "alert_path" to "/threads/env/thread-2",
+    )
+
+    AgentNotifications.receive(context, first)
+    AgentNotifications.receive(context, second)
+
+    val active = manager.activeNotifications.single()
+    assertEquals("Thread 2", active.notification.extras.getString(Notification.EXTRA_TITLE))
+
+    // Dismissing thread-1 must not retract thread-2's newer workspace alert.
+    AgentNotifications.receive(
+      context,
+      mapOf(
+        "device_id" to "device",
+        "user_hash" to sha256("user:device"),
+        "updated_at" to System.currentTimeMillis().toString(),
+        "dismiss_thread_group" to """["env","thread-1"]""",
+      ),
+    )
+    assertEquals(1, manager.activeNotifications.size)
+
+    // Dismissing thread-2 retracts it.
+    AgentNotifications.receive(
+      context,
+      mapOf(
+        "device_id" to "device",
+        "user_hash" to sha256("user:device"),
+        "updated_at" to System.currentTimeMillis().toString(),
+        "dismiss_thread_group" to """["env","thread-2"]""",
+      ),
+    )
+    assertTrue(manager.activeNotifications.isEmpty())
+
+    // Opening the thread on mobile also retracts its alert.
+    AgentNotifications.receive(context, first + ("alert_id" to "ws-1-again"))
+    assertEquals(1, manager.activeNotifications.size)
+    AgentNotifications.setThreadOnScreen("/threads/env/thread-1", context)
+    assertTrue(manager.activeNotifications.isEmpty())
+  }
+
+  @Test
   fun groupedAlertDisplaysEveryThreadAndRetriesStaySilent() {
     val titles = (1..5).map { "Thread $it " + "x".repeat(111) }.joinToString(", ")
     // The relay omits alert_group when one alert covers several threads.

@@ -43,6 +43,7 @@ interface ApnsLiveActivityRequest {
 interface ApnsPushNotificationRequest {
   readonly token: string;
   readonly priority: "10";
+  readonly collapseId: string;
   readonly payload: unknown;
 }
 
@@ -217,7 +218,30 @@ function staleDateSeconds(state: RelayAgentActivityAggregateState, nowSeconds: n
   return expiresAtSeconds > staleAt ? expiresAtSeconds : staleAt;
 }
 
+function fnv1a64Hex(value: string): string {
+  let hash = 0xcbf29ce484222325n;
+  const prime = 0x100000001b3n;
+  const mask = 0xffffffffffffffffn;
+  for (const byte of new TextEncoder().encode(value)) {
+    hash ^= BigInt(byte);
+    hash = (hash * prime) & mask;
+  }
+  return hash.toString(16).padStart(16, "0");
+}
+
+function notificationCollapseId(notification: ApnsNotificationPayload): string {
+  // APNs caps apns-collapse-id at 64 bytes. Hash the workspace (or thread fallback)
+  // so every workspace keeps at most one latest alert in Notification Center.
+  if (notification.projectId) {
+    return `t3-ws-${fnv1a64Hex(JSON.stringify([notification.environmentId, notification.projectId]))}`;
+  }
+  return `t3-th-${fnv1a64Hex(JSON.stringify([notification.environmentId, notification.threadId]))}`;
+}
+
 function notificationThreadId(notification: ApnsNotificationPayload): string {
+  if (notification.projectId) {
+    return `${notification.environmentId}/${notification.projectId}`;
+  }
   return notification.threadId.length > 0
     ? `${notification.environmentId}/${notification.threadId}`
     : "t3-agent-alerts";
@@ -230,6 +254,7 @@ function makePushNotificationRequest(input: {
   return {
     token: input.token,
     priority: "10",
+    collapseId: notificationCollapseId(input.notification),
     payload: {
       aps: {
         alert: {
@@ -242,6 +267,7 @@ function makePushNotificationRequest(input: {
       // Expo iOS exposes userInfo.body as notification.content.data for remote pushes.
       body: {
         environmentId: input.notification.environmentId,
+        ...(input.notification.projectId ? { projectId: input.notification.projectId } : {}),
         threadId: input.notification.threadId,
         deepLink: input.notification.deepLink,
       },
@@ -372,6 +398,7 @@ const make = Effect.gen(function* () {
           "apns-priority": input.request.priority,
           "apns-push-type": "alert",
           "apns-topic": input.credentials.bundleId,
+          "apns-collapse-id": input.request.collapseId,
         }),
         HttpClientRequest.bodyJson(input.request.payload),
         Effect.flatMap(httpClient.execute),

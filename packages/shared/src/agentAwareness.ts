@@ -4,6 +4,7 @@ import {
   isProviderNativeSubagentThread,
   type OrchestrationV2ThreadShell,
   type Project,
+  type ProjectId,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -89,6 +90,7 @@ export function subagentUserWait(
 
 export interface AgentAwarenessState {
   readonly environmentId: EnvironmentId;
+  readonly projectId?: ProjectId;
   readonly threadId: ThreadId;
   readonly projectTitle: string;
   readonly threadTitle: string;
@@ -109,7 +111,7 @@ function buildAgentAwarenessDeepLink(input: {
 
 export interface ProjectThreadAwarenessV2Input {
   readonly environmentId: EnvironmentId;
-  readonly project: Pick<Project, "title">;
+  readonly project: Pick<Project, "title"> & { readonly id?: ProjectId };
   readonly thread: Pick<
     OrchestrationV2ThreadShell,
     | "activityRunStatus"
@@ -126,7 +128,7 @@ export interface ProjectThreadAwarenessV2Input {
     | "status"
     | "title"
     | "updatedAt"
-  >;
+  > & { readonly projectId?: ProjectId };
   /** What a live subagent below this thread is waiting on the user for. */
   readonly pendingSubagentRequest?: SubagentRequestAwareness | null;
 }
@@ -169,8 +171,10 @@ export function projectThreadAwarenessV2(
       : phase === "failed"
         ? "The agent run failed."
         : undefined;
+  const projectId = thread.projectId ?? project.id;
   return {
     environmentId,
+    ...(projectId === undefined ? {} : { projectId }),
     threadId: thread.id,
     projectTitle: project.title,
     threadTitle: thread.title,

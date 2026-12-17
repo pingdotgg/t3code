@@ -11,6 +11,7 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -38,6 +39,8 @@ object T3AgentNotifications {
   private const val ACTIVITY_TAG = "t3-agent-activity"
   private const val ALERT_TAG = "t3-agent-alert"
   private const val ALERT_THREAD_TAG = "$ALERT_TAG-thread:"
+  private const val EXTRA_THREAD_GROUP = "t3_thread_group"
+  private const val EXTRA_ALERT_PATH = "t3_alert_path"
   private const val ACTIVITY_ID = 73001
   private const val MAX_MESSAGE_AGE_MS = 10 * 60 * 1000L
   private const val RUNNING_LIFETIME_MS = 2 * 60 * 60 * 1000L
@@ -85,8 +88,12 @@ object T3AgentNotifications {
 
   @Volatile private var threadOnScreen: String? = null
 
-  fun setThreadOnScreen(path: String?) {
+  @JvmOverloads
+  fun setThreadOnScreen(path: String?, context: Context? = null) {
     threadOnScreen = path
+    if (context != null && path != null) {
+      cancelAlertsForPath(context, path)
+    }
   }
 
   @Synchronized
@@ -139,6 +146,11 @@ object T3AgentNotifications {
       channels(context)
       val scheme = prefs.getString("scheme", "t3nitro") ?: "t3nitro"
       val alerted = showAlert(context, prefs, scheme, data)
+      if (!alerted) {
+        data["dismiss_thread_group"]?.takeIf { it.isNotBlank() }?.let {
+          cancelAlertsForThreadGroup(context, it)
+        }
+      }
       updateActivity(context, prefs, data, updatedAt, alerted)
     }
   }
@@ -163,7 +175,9 @@ object T3AgentNotifications {
       val visibleThread = threadOnScreen
       val onScreen = resumed && visibleThread != null && data["alert_path"] == visibleThread
       val current = advanceThreadAlert(prefs, data)
-      if (!onScreen && current) {
+      if (onScreen) {
+        data["alert_path"]?.takeIf { it.isNotBlank() }?.let { cancelAlertsForPath(context, it) }
+      } else if (current) {
         postAlert(context, scheme, data, alertId)
       }
       prefs.edit().remove("seenAlerts").putString(
@@ -188,20 +202,30 @@ object T3AgentNotifications {
     val title = data["alert_title"].orEmpty().take(120)
     val body = data["alert_body"].orEmpty().take(608)
     val threadGroup = data["alert_group"]?.takeIf { it.isNotBlank() }
-    val tag = threadGroup?.let { "$ALERT_THREAD_TAG$it" } ?: ALERT_TAG
-    val id = if (threadGroup != null) 0 else alertId.hashCode()
-    val group = threadGroup ?: ALERT_TAG
+    val workspaceGroup = data["alert_workspace_group"]?.takeIf { it.isNotBlank() }
+    val collapseKey = workspaceGroup ?: threadGroup
+    val tag = collapseKey?.let { "$ALERT_THREAD_TAG$it" } ?: ALERT_TAG
+    val id = if (collapseKey != null) 0 else alertId.hashCode()
+    val group = collapseKey ?: ALERT_TAG
+    val extras = Bundle().apply {
+      threadGroup?.let { putString(EXTRA_THREAD_GROUP, it) }
+      data["alert_path"]?.takeIf { it.isNotBlank() }?.let { putString(EXTRA_ALERT_PATH, it) }
+    }
     val notification = base(context, ALERT_CHANNEL)
       .setContentTitle(title)
       .setContentText(body)
       .setStyle(NotificationCompat.BigTextStyle().bigText(body))
       .setAutoCancel(true)
       .setGroup(group)
+      .addExtras(extras)
       .setContentIntent(
-        contentIntent(context, scheme, data["alert_path"], (threadGroup ?: alertId).hashCode()),
+        contentIntent(context, scheme, data["alert_path"], (collapseKey ?: alertId).hashCode()),
       )
       .build()
     manager(context).notify(tag, id, notification)
+    if (workspaceGroup != null && threadGroup != null && workspaceGroup != threadGroup) {
+      manager(context).cancel("$ALERT_THREAD_TAG$threadGroup", 0)
+    }
     postGroupSummary(context, scheme, group, data)
   }
 
@@ -359,6 +383,27 @@ object T3AgentNotifications {
       context.getSystemService(AlarmManager::class.java).cancel(expiryIntent(context))
       context.getSharedPreferences(STORE, Context.MODE_PRIVATE).edit().remove("expiresAt").apply()
     }
+  }
+
+  private fun cancelAlertsForThreadGroup(context: Context, threadGroup: String) {
+    val manager = manager(context)
+    manager.activeNotifications
+      .filter {
+        it.tag?.startsWith(ALERT_THREAD_TAG) == true &&
+          (it.notification.extras.getString(EXTRA_THREAD_GROUP) == threadGroup ||
+            it.tag == "$ALERT_THREAD_TAG$threadGroup")
+      }
+      .forEach { manager.cancel(it.tag, it.id) }
+  }
+
+  private fun cancelAlertsForPath(context: Context, path: String) {
+    val manager = manager(context)
+    manager.activeNotifications
+      .filter {
+        it.tag?.startsWith(ALERT_THREAD_TAG) == true &&
+          it.notification.extras.getString(EXTRA_ALERT_PATH) == path
+      }
+      .forEach { manager.cancel(it.tag, it.id) }
   }
 
   private fun manager(context: Context) = context.getSystemService(NotificationManager::class.java)
