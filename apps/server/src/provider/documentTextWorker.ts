@@ -96,6 +96,7 @@ const ODF_DRAW_OOO_NS = "http://openoffice.org/2010/draw";
 const ODF_LOEXT_NS = "urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0";
 const ODF_PRESENTATION_NS = "urn:oasis:names:tc:opendocument:xmlns:presentation:1.0";
 const ODF_STYLE_NS = "urn:oasis:names:tc:opendocument:xmlns:style:1.0";
+const ODF_TABLE_NS = "urn:oasis:names:tc:opendocument:xmlns:table:1.0";
 const ODF_TEXT_NS = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
 const ODF_OFF_SCREEN_DISPLAY = /^[\t\n\r ]*(?:none|printer)[\t\n\r ]*$/u;
 const ODP_NOTES_PLACEHOLDERS = new Set(["page", "page-number", "date-time", "header", "footer"]);
@@ -169,6 +170,7 @@ interface XmlNode {
   docxHidden?: boolean;
   docxHiddenContent?: boolean;
   wordPictureDescription?: string;
+  wordScript?: "superscript" | "subscript";
   spaceCount?: number;
   wordOutlineHeadingLevel?: number;
   wordMergeCovered?: boolean;
@@ -187,10 +189,11 @@ interface XmlNode {
   epubBlock?: boolean;
   odfInlineParagraphs?: boolean;
   odfFloating?: boolean;
+  odtTable?: boolean;
   odfParagraphHidden?: boolean;
   odfStyleHidden?: boolean;
   odfSpanHidden?: boolean;
-  odfSuperscript?: boolean;
+  odfScript?: OdfScript;
   odfSlideName?: string;
   odfSlideNameField?: boolean;
 }
@@ -409,12 +412,14 @@ function odfAttribute(
   )?.[1];
 }
 
+// false is an explicit baseline position, which overrides a raised or lowered parent style.
+type OdfScript = "superscript" | "subscript" | false;
+
 interface OdfTextStyle {
   parent: string | undefined;
   hidden: boolean | undefined;
-  superscript: boolean | undefined;
-  resolvedHidden?: boolean | undefined;
-  resolvedSuperscript?: boolean | undefined;
+  script: OdfScript | undefined;
+  resolved: Partial<Pick<OdfTextStyle, "hidden" | "script">>;
 }
 
 // ODF 1.3 Part 3 §19.510: parent-style-name names a common style, never an automatic one.
@@ -424,20 +429,19 @@ interface OdfStyleFamily {
 }
 type OdfTextStyles = Record<"text" | "paragraph", OdfStyleFamily>;
 
-function odfTextProperty(
+function odfTextProperty<K extends "hidden" | "script">(
   styles: OdfStyleFamily,
   name: string | undefined,
-  property: "hidden" | "superscript",
+  property: K,
 ) {
   if (name === undefined) return;
-  const resolved = property === "hidden" ? "resolvedHidden" : "resolvedSuperscript";
   let style = styles.automatic.get(name) ?? styles.common.get(name);
-  if (!style || resolved in style) return style?.[resolved];
+  if (!style || property in style.resolved) return style?.resolved[property];
   const visited = new Set<OdfTextStyle>();
-  let value: boolean | undefined;
+  let value: OdfTextStyle[K] | undefined;
   while (style && !visited.has(style)) {
-    if (resolved in style) {
-      value = style[resolved];
+    if (property in style.resolved) {
+      value = style.resolved[property];
       break;
     }
     visited.add(style);
@@ -445,7 +449,7 @@ function odfTextProperty(
     if (value !== undefined) break;
     style = style.parent === undefined ? undefined : styles.common.get(style.parent);
   }
-  for (const visitedStyle of visited) visitedStyle[resolved] = value;
+  for (const visitedStyle of visited) visitedStyle.resolved[property] = value;
   return value;
 }
 
@@ -605,6 +609,8 @@ function xml(
     const parent = stack.at(-1)!;
     parent.children.push(node);
     stack.push(node);
+    if (extension === ".odt" && name === "table" && namespaceOf(tag.name, stack) === ODF_TABLE_NS)
+      node.odtTable = true;
     if (extension === ".odp" && name === "page")
       node.odfSlideName = odfAttribute(tag.attributes, "name", stack, ODF_DRAW_NS)?.trim() ?? "";
     if (
@@ -645,9 +651,9 @@ function xml(
     }
     if (odfTextStyles) {
       if (parent.odfSpanHidden) node.odfSpanHidden = true;
-      // A raised span covers its links and nested spans, but not paragraphs in notes it holds.
-      if (parent.odfSuperscript && node.name !== "p" && node.name !== "h")
-        node.odfSuperscript = true;
+      // A raised or lowered span covers its links and nested spans, but not paragraphs in notes it holds.
+      if (parent.odfScript && node.name !== "p" && node.name !== "h")
+        node.odfScript = parent.odfScript;
       const styles = odfTextStyles[node.name === "span" ? "text" : "paragraph"];
       if (
         (node.name === "span" || node.name === "p" || node.name === "h") &&
@@ -657,9 +663,8 @@ function xml(
         const style = odfAttribute(tag.attributes, "style-name", stack);
         const hidden = odfTextProperty(styles, style, "hidden");
         if (hidden !== undefined) node.odfSpanHidden = hidden;
-        const superscript =
-          node.name === "span" ? odfTextProperty(styles, style, "superscript") : undefined;
-        if (superscript !== undefined) node.odfSuperscript = superscript;
+        const script = node.name === "span" ? odfTextProperty(styles, style, "script") : undefined;
+        if (script !== undefined) node.odfScript = script;
       }
       if (
         node.name === "text-properties" &&
@@ -669,10 +674,17 @@ function xml(
         const position = odfAttribute(tag.attributes, "text-position", stack, ODF_STYLE_NS)
           ?.trim()
           .split(/\s+/, 1)[0];
-        if (position)
-          parent.odfSuperscript =
-            position === "super" ||
-            (/^\+?(?:\d+(?:\.\d*)?|\.\d+)%$/.test(position) && Number.parseFloat(position) > 0);
+        if (position) {
+          const offset = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)%$/.test(position)
+            ? Number.parseFloat(position)
+            : 0;
+          parent.odfScript =
+            position === "super" || offset > 0
+              ? "superscript"
+              : position === "sub" || offset < 0
+                ? "subscript"
+                : false;
+        }
         const display = odfAttribute(tag.attributes, "display", stack)?.trim();
         if (display === "none" || display === "true") parent.odfStyleHidden = display === "none";
       }
@@ -814,7 +826,8 @@ function xml(
           odfTextStyles[family][parent.name === "styles" ? "common" : "automatic"].set(name, {
             parent: odfAttribute(tag.attributes, "parent-style-name", scope, ODF_STYLE_NS),
             hidden: node.odfStyleHidden,
-            superscript: node.odfSuperscript,
+            script: node.odfScript,
+            resolved: {},
           });
         }
       }
@@ -823,6 +836,33 @@ function xml(
       extension === ".odt" &&
       node.name === "hidden-text" &&
       namespaceOf(tag.name, [...stack, node]) === ODF_TEXT_NS;
+    if (extension === ".docx" && node.name === "vertAlign" && parent.name === "rPr") {
+      const run = stack.at(-2);
+      const scope = [...stack, node];
+      const namespace = namespaceOf(tag.name, scope);
+      if (
+        run?.name === "r" &&
+        namespace &&
+        WORDPROCESSINGML_NAMESPACES.has(namespace) &&
+        namespaceOf(openTags.at(-1)!.name, stack) === namespace &&
+        namespaceOf(openTags.at(-2)!.name, stack.slice(0, -1)) === namespace
+      ) {
+        const value = Object.entries(tag.attributes).find(
+          ([name]) => name.endsWith(":val") && namespaceOf(name, scope) === namespace,
+        )?.[1];
+        if (value === "superscript" || value === "subscript") run.wordScript = value;
+      }
+    }
+    if (
+      parent.wordScript &&
+      node.name === "t" &&
+      WORDPROCESSINGML_NAMESPACES.has(namespaceOf(tag.name, [...stack, node]) ?? "")
+    ) {
+      const value = node.children.join("");
+      const number = value.trim();
+      if (/^(?:[+−-]?\d+|[+−-])$/u.test(number))
+        node.children = [value.replace(number, scriptNumber(number, parent.wordScript))];
+    }
     if (extension === ".pptx" && parent.name === "r") {
       if (node.name === "rPr" && tag.attributes.baseline) {
         const baseline = tag.attributes.baseline.trim();
@@ -842,11 +882,11 @@ function xml(
         if (/^[+−-]$/u.test(value)) parent.pptxRaisedSign = node;
         else if (/^[+−-]?\d+$/u.test(value)) {
           // Preserve the printed digits without guessing whether this is a power or a note.
-          node.children = [pptxSuperscript(value)];
+          node.children = [scriptNumber(value)];
           // A formatting change can split the raised sign and digits into adjacent runs.
           const previous = stack.at(-2)?.children.at(-2);
           const sign = typeof previous === "string" ? undefined : previous?.pptxRaisedSign;
-          if (sign && /^\d/u.test(value)) sign.children = [pptxSuperscript(sign.children.join(""))];
+          if (sign && /^\d/u.test(value)) sign.children = [scriptNumber(sign.children.join(""))];
         }
       }
     }
@@ -1136,13 +1176,10 @@ function xml(
   const text = (value: string) => {
     const node = stack.at(-1)!;
     if (node.odfSpanHidden) return;
-    // Keep raised numbers distinct from adjacent digits without interpreting them as powers.
+    // Keep raised and lowered numbers distinct from adjacent digits without interpreting them as powers.
     // A sign can arrive in its own callback (separate span or CDATA), so it converts alone too.
-    if (node.odfSuperscript && value.length <= MAX_OUTPUT && /^(?:[+−-]?\d+|[+−-])$/.test(value))
-      value = value
-        .replaceAll(/\d/g, (digit) => "⁰¹²³⁴⁵⁶⁷⁸⁹"[Number(digit)]!)
-        .replace(/^[−-]/, "⁻")
-        .replace(/^\+/, "⁺");
+    if (node.odfScript && value.length <= MAX_OUTPUT && /^(?:[+−-]?\d+|[+−-])$/.test(value))
+      value = scriptNumber(value, node.odfScript);
     // Keep whitespace in Word, DrawingML and math text runs (<w:t>, <a:t>, <m:t>).
     if (office && node.name !== "t" && /^[\t\n\r ]*$/.test(value)) return;
     node.children.push(value);
@@ -1211,12 +1248,14 @@ function slideRelationshipId(slide: XmlNode, inheritedAttributes: XmlNode["attrs
   return slide.attrs["r:id"] ?? slide.attrs.id;
 }
 
-function pptxSuperscript(value: string) {
+function scriptNumber(value: string, script: "superscript" | "subscript" = "superscript") {
+  const sub = script === "subscript";
+  const digits = sub ? "₀₁₂₃₄₅₆₇₈₉" : "⁰¹²³⁴⁵⁶⁷⁸⁹";
   return value
     .slice(0, MAX_OUTPUT)
-    .replaceAll(/./gu, (c) =>
-      c === "+" ? "⁺" : c === "-" || c === "−" ? "⁻" : "⁰¹²³⁴⁵⁶⁷⁸⁹"[Number(c)]!,
-    );
+    .replaceAll(/\d/g, (digit) => digits[Number(digit)]!)
+    .replace(/^[−-]/, sub ? "₋" : "⁻")
+    .replace(/^\+/, sub ? "₊" : "⁺");
 }
 
 function pptxFirstSlideNumber(value: string | undefined) {
@@ -1293,12 +1332,18 @@ function* text(node: XmlNode): Generator<TextPart, void> {
   }
   // Word text boxes and floating ODF drawings hold their own paragraphs inside the anchoring one.
   if (node.name === "txbxContent" || node.odfFloating) yield* paragraphs(node);
+  else if (node.odtTable) yield* table(node);
   else if (node.odfInlineParagraphs) {
     // ODF boxes and notes can sit inline, so only add breaks between their own paragraphs.
     let seenParagraph = false;
     for (const child of node.children) {
       if (typeof child === "string") {
         yield child;
+        continue;
+      }
+      if (child.odtTable) {
+        yield* table(child);
+        seenParagraph = false;
         continue;
       }
       if (child.name === "p" || child.name === "h") {
@@ -1764,6 +1809,7 @@ function* table(node: XmlNode): Generator<TextPart, void> {
     const skipped = row.name === "tr" ? wordSkippedColumns(row) : 0;
     for (let index = 0; index < repeat; index++) {
       if (++rowCount > 10_000) throw new Truncation("Row limit");
+      if (node.odtTable && rowCount === 1) yield LINE_START;
       let column = skipped;
       let gap = skipped;
       for (const cell of cells) {

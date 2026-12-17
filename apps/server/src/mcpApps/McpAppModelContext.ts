@@ -99,7 +99,9 @@ export const layer = Layer.effect(
         WITH boundary AS (
           SELECT COALESCE(MAX(b.ordinal), 0) AS min_ordinal
           FROM orchestration_v2_projection_runs AS b
+          -- Spelled as orchestration_v2_projection_runs_fresh_context_idx so it reads only /clear runs.
           WHERE b.thread_id = ${threadId}
+            AND json_valid(b.payload_json)
             AND json_extract(b.payload_json, '$.freshContext') = 1
             AND b.status NOT IN ('queued', 'rolled_back')
             AND NOT (

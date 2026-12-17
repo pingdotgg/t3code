@@ -8,6 +8,7 @@ import {
   removeWebhookFilterDraft,
   WEBHOOK_FILTER_OPS,
   type WebhookFilterDraft,
+  cannotInheritWebhookSettings,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
 import { nextLocalHour } from "@t3tools/client-runtime/scheduled-task-time-zone";
 import { weekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
@@ -600,6 +601,10 @@ function ScheduledTaskEditor(props: {
       currentDraft.schedule.mode === "webhook" && task?.schedule.type === "webhook"
         ? { ...currentDraft.schedule, signature: task.schedule.signature }
         : currentDraft.schedule,
+      cannotInheritWebhookSettings(
+        (currentSession?.key === sessionKey ? currentSession.base : currentDraft).schedule.mode,
+        task?.schedule.type,
+      ),
     );
     if (
       currentDraft.schedule.mode === "webhook" &&

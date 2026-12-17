@@ -41,31 +41,26 @@ export async function tryCopyTextWithHaptic(
   const target = options.target ?? "text";
   const feedback = options.feedback ?? "light-impact";
 
-  const clipboardWrite = (async () => {
-    try {
-      await Clipboard.setStringAsync(value);
-      return true;
-    } catch (cause) {
-      const error = new CopyTextClipboardWriteError({ target, cause });
-      console.error(error.message, { _tag: error._tag, target, stack: error.stack });
-      return false;
-    }
-  })();
+  try {
+    await Clipboard.setStringAsync(value);
+  } catch (cause) {
+    const error = new CopyTextClipboardWriteError({ target, cause });
+    console.error(error.message, { _tag: error._tag, target, stack: error.stack });
+    return false;
+  }
 
-  void (async () => {
-    try {
-      if (feedback === "selection") {
-        await Haptics.selectionAsync();
-      } else {
-        await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-      }
-    } catch (cause) {
-      const error = new CopyTextHapticFeedbackError({ target, feedback, cause });
-      console.error(error.message, { _tag: error._tag, target, feedback, stack: error.stack });
+  try {
+    if (feedback === "selection") {
+      await Haptics.selectionAsync();
+    } else {
+      await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     }
-  })();
+  } catch (cause) {
+    const error = new CopyTextHapticFeedbackError({ target, feedback, cause });
+    console.error(error.message, { _tag: error._tag, target, feedback, stack: error.stack });
+  }
 
-  return await clipboardWrite;
+  return true;
 }
 
 export function copyTextWithHaptic(value: string, options: CopyTextWithHapticOptions = {}): void {
