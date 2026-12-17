@@ -243,6 +243,43 @@ describe("AcpMcpStdioBridge", () => {
       }),
   );
 
+  it.effect("cancels a 2026-07-28 request by closing its HTTP request", () =>
+    Effect.gen(function* () {
+      const aborted: Array<string> = [];
+      const sent = Promise.withResolvers<void>();
+      const { input, written, requests, bridge } = makeHarness(
+        (request) =>
+          new Promise<Response>((_resolve, reject) => {
+            sent.resolve();
+            request.signal.addEventListener("abort", () => {
+              aborted.push(request.headers.get("mcp-method") ?? "");
+              reject(request.signal.reason);
+            });
+          }),
+      );
+      const fiber = yield* Effect.forkChild(bridge);
+      const _meta = {
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": {},
+        "io.modelcontextprotocol/clientInfo": { name: "agent", version: "1.0.0" },
+      };
+
+      input.write(
+        `${JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "slow", arguments: {}, _meta } })}\n`,
+      );
+      yield* Effect.promise(() => sent.promise);
+      input.write(
+        `${JSON.stringify({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 7 } })}\n`,
+      );
+      input.end();
+      yield* Fiber.join(fiber);
+
+      expect(requests.map(({ headers }) => headers.get("mcp-name"))).toEqual(["slow"]);
+      expect(aborted).toEqual(["tools/call"]);
+      expect(written).toEqual([]);
+    }),
+  );
+
   it.effect("acknowledges notifications silently and synthesizes errors for failed requests", () =>
     Effect.gen(function* () {
       let call = 0;

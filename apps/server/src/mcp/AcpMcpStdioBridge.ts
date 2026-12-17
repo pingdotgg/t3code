@@ -258,6 +258,8 @@ export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.
     let sessionId: string | null = null;
     let protocolVersion: string | null = null;
     const running = new Set<Fiber.Fiber<void>>();
+    // 2026-07-28 cancels a request by closing its HTTP stream; the server ignores `notifications/cancelled`.
+    const sessionless = new Map<unknown, Fiber.Fiber<void>>();
 
     const writeMessage = (message: unknown): Effect.Effect<void> =>
       Effect.sync(() => {
@@ -326,7 +328,7 @@ export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.
       (effect, _line, envelope) =>
         effect.pipe(
           Effect.catchCause((cause) => {
-            if (envelope.id === undefined) return Effect.void;
+            if (envelope.id === undefined || Cause.hasInterruptsOnly(cause)) return Effect.void;
             const error = Cause.squash(cause);
             return respondWithError(
               envelope.id,
@@ -342,14 +344,17 @@ export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.
 
     const launch = Effect.fn("AcpMcpStdioBridge.launch")(function* (
       task: Effect.Effect<void>,
+      sessionlessId?: unknown,
     ): Effect.fn.Return<void> {
       const fiber = yield* Effect.forkChild(task);
       running.add(fiber);
+      if (sessionlessId !== undefined) sessionless.set(sessionlessId, fiber);
       yield* Effect.forkChild(
         Fiber.await(fiber).pipe(
           Effect.andThen(
             Effect.sync(() => {
               running.delete(fiber);
+              if (sessionless.get(sessionlessId) === fiber) sessionless.delete(sessionlessId);
             }),
           ),
         ),
@@ -393,10 +398,22 @@ export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.
         );
         return;
       }
+      if (envelope.method === "notifications/cancelled") {
+        const params = envelope.params;
+        const cancelled = sessionless.get(
+          typeof params === "object" && params !== null
+            ? (params as { readonly requestId?: unknown }).requestId
+            : undefined,
+        );
+        if (cancelled !== undefined) return yield* Fiber.interrupt(cancelled);
+      }
       const task = sessionBarrierPending
         ? sessionBarrier.pipe(Effect.andThen(forward(line, envelope)))
         : forward(line, envelope);
-      return yield* launch(task);
+      return yield* launch(
+        task,
+        protocolVersionClaimOf(envelope) === null ? undefined : envelope.id,
+      );
     });
 
     // node:readline also splits on U+2028/U+2029, which JSON.stringify leaves raw inside strings.
