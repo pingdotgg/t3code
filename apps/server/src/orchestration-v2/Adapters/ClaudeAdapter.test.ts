@@ -196,7 +196,7 @@ const makeClaudeHarness = Effect.fn("ClaudeAdapter.test.makeHarness")(function* 
   const path = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
-  const attachmentsDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-v2-" });
+  const attachmentsDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-claude-v2-" });
   const fake = yield* makeFakeClaudeQueryRunner({
     sessionId: NATIVE_SESSION,
     manual: true,
@@ -1288,8 +1288,8 @@ describe("ClaudeAdapter T2 tool instructions", () => {
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
-        const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-append-cwd-" });
-        const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-home-" });
+        const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-claude-append-cwd-" });
+        const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-claude-home-" });
         yield* fileSystem.writeFileString(NodePath.join(cwd, "rules.md"), "File sentinel\n");
         yield* fileSystem.makeDirectory(NodePath.join(home, ".claude"));
         yield* fileSystem.writeFileString(
@@ -1376,7 +1376,7 @@ describe("ClaudeAdapter T2 tool instructions", () => {
   ] as const)("fails before opening Claude for %s", ([launchArgs, expectedMessage]) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
-      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-bad-arg-" });
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-claude-bad-arg-" });
       const h = yield* makeClaudeHarness({
         settings: { ...DEFAULT_CLAUDE_SETTINGS, launchArgs },
         runtimePolicy: { cwd },
@@ -1397,7 +1397,7 @@ describe("ClaudeAdapter T2 tool instructions", () => {
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
-        const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-gate-cwd-" });
+        const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-claude-gate-cwd-" });
         const log: Array<string> = [];
         const h = yield* makeClaudeHarness({
           runtimePolicy: { cwd },
@@ -1631,7 +1631,7 @@ describe("ClaudeAdapter T2 tool instructions", () => {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const idAllocator = yield* IdAllocator.IdAllocatorV2;
-        const configDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-id-" });
+        const configDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-claude-id-" });
         if (imported !== undefined) {
           // An unreadable copy in another project must not hide the readable one.
           yield* fileSystem.makeDirectory(
@@ -1692,7 +1692,7 @@ describe("ClaudeAdapter T2 tool instructions", () => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const configDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-empty-" });
+        const configDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-claude-empty-" });
         const projectDir = path.join(configDir, "projects", "-workspace");
         yield* fileSystem.makeDirectory(projectDir, { recursive: true });
         yield* fileSystem.writeFileString(
@@ -2192,8 +2192,8 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-remote-" });
-      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-remote-cwd-" });
+      const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-claude-remote-" });
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-claude-remote-cwd-" });
       const remoteFile = path.join(home, "remote-settings.json");
       const openWith = (launchArgs = "") =>
         Effect.scoped(
@@ -2406,7 +2406,7 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const home = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t3-claude-policy-home-",
+          prefix: "t2-claude-policy-home-",
         });
         yield* fileSystem.makeDirectory(path.join(home, "profile"));
         yield* fileSystem.writeFileString(
@@ -2431,7 +2431,7 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
         assert.deepEqual(calls[0]?.settingSources, ["project", "local"]);
 
         // Missing custom settings is benign; unreadable dir, malformed JSON, or transient resolver failure downgrades only that turn.
-        const failHome = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-pfail-" });
+        const failHome = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-claude-pfail-" });
         const settingsFile = path.join(failHome, "settings.json");
         const openFailHome = Effect.scoped(
           Effect.gen(function* () {
@@ -2480,7 +2480,7 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-chrome-" });
+        const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-claude-chrome-" });
         const cwd = path.join(home, "project");
         yield* fileSystem.makeDirectory(path.join(cwd, ".claude"), { recursive: true });
         yield* fileSystem.writeFileString(
@@ -3398,7 +3398,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
   it.effect("forks a session from its original directory after the workspace root changes", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
-      const configDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-root-" });
+      const configDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-claude-root-" });
       const sourceCursor = "aaaaaaaa-0000-4000-8000-000000000002";
       const projectDir = NodePath.join(configDir, "projects", "-old-workspace");
       yield* fileSystem.makeDirectory(projectDir, { recursive: true });
@@ -3748,7 +3748,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const configDir = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t3-claude-bg-cmp-",
+          prefix: "t2-claude-bg-cmp-",
         });
         const sourceSessionId = "22222222-2222-4222-8222-222222222222";
         const projectDir = NodePath.join(configDir, "projects", "-workspace");
@@ -4151,7 +4151,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const configDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-claude-bg-cmp-task-",
+        prefix: "t2-claude-bg-cmp-task-",
       });
       const sourceSessionId = "33333333-3333-4333-8333-333333333333";
       const projectDir = NodePath.join(configDir, "projects", "-workspace");
@@ -4459,7 +4459,7 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const homePath = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skill-steer-" });
+        const homePath = yield* fs.makeTempDirectoryScoped({ prefix: "t2-claude-skill-steer-" });
         for (const name of ["full-send", "review"]) {
           const dir = path.join(homePath, "skills", name);
           yield* fs.makeDirectory(dir, { recursive: true });
@@ -5255,7 +5255,7 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const configDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-stale-" });
+      const configDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-claude-stale-" });
       const projectDir = path.join(configDir, "projects", "-workspace");
       yield* fileSystem.makeDirectory(projectDir, { recursive: true });
       const h = yield* makeClaudeHarness({ environment: { CLAUDE_CONFIG_DIR: configDir } });
@@ -7410,8 +7410,8 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-compact-" });
-      const project = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-compact-" });
+      const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-claude-compact-" });
+      const project = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-claude-compact-" });
       if ("userSettings" in row && row.userSettings !== undefined) {
         yield* fileSystem.writeFileString(path.join(home, "settings.json"), row.userSettings);
       }
@@ -7884,7 +7884,7 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const configDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-tasks-" });
+        const configDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-claude-tasks-" });
         const h = yield* makeClaudeHarness({
           environment: {
             CLAUDE_CONFIG_DIR: path.relative(CLAUDE_TEST_RUNTIME_POLICY.cwd ?? ".", configDir),
@@ -8089,7 +8089,7 @@ describe("ClaudeAdapter rollback", () => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const configDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-rb-" });
+        const configDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-claude-rb-" });
         let allocations = 0;
         const h = yield* makeClaudeHarness({
           environment: { CLAUDE_CONFIG_DIR: configDir },

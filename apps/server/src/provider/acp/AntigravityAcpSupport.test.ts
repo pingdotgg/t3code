@@ -107,7 +107,7 @@ describe("Antigravity session _meta", () => {
         ? { agentCapabilities: { _meta: { antigravity: { systemPrompt: { append: true } } } } }
         : {}),
     });
-    const eager = ["t3-code"];
+    const eager = ["t2-code"];
     expect(antigravitySessionMeta(initialize(), undefined, eager)).toBeUndefined();
     expect(antigravitySessionMeta(initialize("1.5.25"), undefined, eager)).toBeUndefined();
     expect(antigravitySessionMeta(initialize("1.5.25", true), "<x/>", eager)).toEqual({
@@ -115,10 +115,10 @@ describe("Antigravity session _meta", () => {
     });
     expect(antigravitySessionMeta(initialize("1.5.26"))).toBeUndefined();
     expect(antigravitySessionMeta(initialize("1.5.26"), undefined, eager)).toEqual({
-      antigravity: { eagerMcpServers: ["t3-code"] },
+      antigravity: { eagerMcpServers: ["t2-code"] },
     });
     expect(antigravitySessionMeta(initialize("1.5.30", true), "<x/>", eager)).toEqual({
-      antigravity: { systemPrompt: { append: "<x/>" }, eagerMcpServers: ["t3-code"] },
+      antigravity: { systemPrompt: { append: "<x/>" }, eagerMcpServers: ["t2-code"] },
     });
   });
 });
