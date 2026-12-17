@@ -90,7 +90,7 @@ export function useSetThreadGroups() {
   const gt = useGT();
   const m = useMessages();
   const setGroup = useOrchestrationCommand(threadEnvironment.setGroup, { reportFailure: false });
-  return async (changes: readonly GroupChange[]) => {
+  return async (changes: readonly GroupChange[]): Promise<boolean> => {
     const results = await Promise.all(
       changes.map(({ thread, group }) =>
         setGroup({
@@ -108,7 +108,9 @@ export function useSetThreadGroups() {
           thrownErrorMessage(squashAtomCommandFailure(failed), m) ??
           gt`Check the connection and try again.`,
       });
+      return false;
     }
+    return true;
   };
 }
 
@@ -166,8 +168,12 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
       request.kind === "add"
         ? request.threads
         : readThreadShells().filter((thread) => thread.group?.id === request.group.id);
-    await setGroups(targets.map((thread) => ({ thread, group: target })));
-    close();
+    const ok = await setGroups(targets.map((thread) => ({ thread, group: target })));
+    if (ok) {
+      close();
+    } else {
+      setBusy(false);
+    }
   };
 
   const title =
