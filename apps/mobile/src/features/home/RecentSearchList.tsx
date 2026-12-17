@@ -58,7 +58,7 @@ export function RecentSearchList(props: {
               flexDirection: "row",
               alignItems: "center",
               gap: 12,
-              minHeight: 44,
+              minHeight: 38,
               paddingHorizontal: horizontalPadding,
             }}
           >

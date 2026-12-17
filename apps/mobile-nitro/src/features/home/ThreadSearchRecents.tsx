@@ -26,7 +26,7 @@ export function ThreadSearchRecents(props: {
                 flexDirection: "row",
                 alignItems: "center",
                 gap: 12,
-                minHeight: 48,
+                minHeight: 38,
                 paddingLeft: horizontalPadding,
                 paddingRight: horizontalPadding,
               }}
