@@ -99,7 +99,7 @@ export function buildFileReviewComment(input: {
   };
 }
 
-const stripTrailingNewline = (value: string) => (value.endsWith("\n") ? value.slice(0, -1) : value);
+const stripTrailingNewline = (value: string) => value.replace(/\r?\n$|\r$/, "");
 
 function buildDiffReviewLines(
   fileDiff: FileDiffMetadata,
