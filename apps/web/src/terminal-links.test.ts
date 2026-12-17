@@ -392,6 +392,42 @@ describe("extractTerminalLinks", () => {
     ).toEqual([]);
   });
 
+  it.each([
+    [
+      "Warning 26 in doc.tex line 3: You ought to remove spaces in front of punctuation.",
+      "doc.tex",
+    ],
+    ["Error 26 in doc.tex line 3: You ought to remove spaces in front of punctuation.", "doc.tex"],
+    ["Message 46 in doc.tex line 3: Use \\( ... \\) instead of $ ... $.", "doc.tex"],
+  ])("opens the LaTeX file of the ChkTeX message %j at its line", (line, path) => {
+    const row = /line (\d+)/u.exec(line)?.[1];
+    expect(extractTerminalLinks(line)).toEqual([
+      {
+        kind: "path",
+        text: `${path}:${row}`,
+        start: line.indexOf(path),
+        end: line.indexOf(path) + path.length,
+      },
+    ]);
+  });
+
+  it.each([
+    ["bad.cc:1:  Missing space after ,  [whitespace/comma] [3]", "bad.cc:1"],
+    ["bad.cc:1: warning: Missing space after ,  [whitespace/comma] [3]", "bad.cc:1"],
+  ])("opens the file of the cpplint error %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toContainEqual({
+      kind: "path",
+      text,
+      start: 0,
+      end: text.length,
+    });
+  });
+
+  it("links no file for a cpplint error on standard input", () => {
+    const line = "-:1:  Missing space after ,  [whitespace/comma] [3]";
+    expect(extractTerminalLinks(line).filter((match) => match.start === 0)).toEqual([]);
+  });
+
   it("leaves a bare name before other text after a line number unlinked", () => {
     expect(extractTerminalLinks("notes.md:3: parser error in the plan")).toEqual([]);
   });

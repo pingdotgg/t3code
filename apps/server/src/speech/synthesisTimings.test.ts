@@ -37,6 +37,17 @@ it("builds words from character alignment that spans chunks", () => {
   ]);
 });
 
+it("keeps attached silent emoji in the text span but outside the spoken time span", () => {
+  const text = "🙂Hi🙂";
+  const words = alignedWords(text);
+  words.push({
+    characters: Array.from(text),
+    character_start_times_seconds: [0, 0.2, 0.3, 0],
+    character_end_times_seconds: [0, 0.3, 0.4, 0],
+  });
+  expect(words.end()).toEqual([{ start: 0, end: text.length, startSeconds: 0.2, endSeconds: 0.4 }]);
+});
+
 it("measures loudness in windows centered on the audio's clock, silence as 0 and loud as 1", () => {
   const rate = 20_000;
   // Windows of silence, a square wave at a sixteenth of full scale (halfway up), and full scale.
