@@ -463,10 +463,13 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
       markdown.push(line);
       continue;
     }
-    if (openComment) {
-      if (line.includes("-->")) {
-        openComment = false;
-      }
+    // After prose, only the Markdown parse can distinguish a comment from a literal opener.
+    if (
+      openComment ||
+      (markdown.at(-1)?.includes("<!--") &&
+        (flowLine ??= markdownFlowLineLookup(body))(index + 1) === "inline-comment")
+    ) {
+      openComment = !line.includes("-->");
       markdown.push(line);
       continue;
     }
