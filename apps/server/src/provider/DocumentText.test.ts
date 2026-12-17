@@ -665,6 +665,11 @@ describe("DocumentText", () => {
               "<mtr><mtd><mtext>&quot;1, 2&quot;</mtext></mtd>" +
               "<mtd><mtext>A, </mtext><mtable><mtr><mtd><mtext>1, 2</mtext></mtd>" +
               "<mtd><mn>3</mn></mtd></mtr></mtable></mtd></mtr></mtable></math></td></tr></table>" +
+              '<p>Changes: <math xmlns="http://www.w3.org/1998/Math/MathML"><mphantom><mo>−</mo></mphantom><mn>42</mn><mo>,</mo><mo>−</mo><mn>42</mn><mphantom><mn>0</mn></mphantom><mn>7</mn></math>.</p>' +
+              '<p>Padded scripts: <math xmlns="http://www.w3.org/1998/Math/MathML">' +
+              "<msubsup><mi>x</mi><mphantom><mn>1</mn></mphantom><mn>2</mn></msubsup><mo>+</mo>" +
+              "<msubsup><mi>x</mi><mi>i</mi><mphantom><mn>2</mn></mphantom></msubsup><mo>+</mo>" +
+              "<msup><mi>f</mi><mrow><mphantom><mn>1</mn></mphantom><mo>′</mo></mrow></msup></math>.</p>" +
               '<p>Capacity: <math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mn>2</mn><mn>10</mn></msup></math> values.</p>' +
               '<p>Scale: <math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mn>2</mn><mfrac><mn>1</mn><mn>2</mn></mfrac></msup><mi>x</mi></math>.</p>' +
               '<p>Slope: <math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mi>f</mi><mo>′</mo></msup><mo>(</mo><mi>x</mi><mo>+</mo><mn>1</mn><msup><mo>)</mo><mn>2</mn></msup></math>.</p>' +
@@ -692,6 +697,8 @@ describe("DocumentText", () => {
             "Choose (n, k) ways.",
             "10⁶ vs 106, 10⁻³, log₂16 = 4, Ca²⁺",
             'A = (1, 2; [empty], 3)\t1 2, "1, 2"; """1, 2""", "A, (""1, 2"", 3)"',
+            "Changes: 42,−42 7.",
+            "Padded scripts: x^2+x_i+f′.",
             "Capacity: 2^10 values.",
             "Scale: 2^(1/2) x.",
             "Slope: f′(x+1)^2.",
@@ -780,6 +787,7 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v6.txt", "106 vs 106, 10−3, log216 = 4, Ca2+");
             NodeFS.writeFileSync(path + "-v7.txt", "A = (1235)");
             NodeFS.writeFileSync(path + "-v8.txt", "1 2, 1, 2");
+            NodeFS.writeFileSync(path + "-v9.txt", "Changes: −42,−4207.");
           }
           const sidecar =
             item.ext === "odt"
@@ -787,7 +795,7 @@ describe("DocumentText", () => {
               : item.ext === "pptx"
                 ? path + "-v11.txt"
                 : item.ext === "epub"
-                  ? path + "-v9.txt"
+                  ? path + "-v10.txt"
                   : extractedTextPath(path);
           expect(yield* documents.ensure(path)).toBe(sidecar);
           expect(NodeFS.readFileSync(sidecar, "utf8")).toBe(extracted);
