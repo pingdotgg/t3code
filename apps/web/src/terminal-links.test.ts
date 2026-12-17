@@ -721,6 +721,31 @@ describe("extractTerminalLinks", () => {
     },
   );
 
+  it.each([
+    ["src/my file.ts:3:7 - error TS2322: x", "src/my file.ts:3:7", ["src/my", "file.ts:3:7"]],
+    ["src/my file.ts(3,7): error TS2322: x", "src/my file.ts:3:7", ["src/my", "file.ts:3:7"]],
+    [
+      "[@t3tools/web#typecheck] src/a.ts(3,7): error TS2322: x",
+      "[@t3tools/web#typecheck] src/a.ts:3:7",
+      ["@t3tools/web", "src/a.ts:3:7"],
+    ],
+    [
+      "web typecheck src/a.ts(3,7): error TS2322: x",
+      "web typecheck src/a.ts:3:7",
+      ["src/a.ts:3:7"],
+    ],
+  ])(
+    "links the spaced tsc path in %j whole and keeps the paths inside it as fallbacks",
+    (line, text, inner) => {
+      expect(
+        extractTerminalLinks(line).map((link) => [
+          link.text,
+          (link.inner ?? []).map((path) => path.text),
+        ]),
+      ).toEqual([[text, inner]]);
+    },
+  );
+
   it.each(["app/(home,search)/[user].tsx:3:5", "(home,search)/[user].tsx:3:5"])(
     "keeps the Expo Router shared route %s whole in a tsc error",
     (text) => {
