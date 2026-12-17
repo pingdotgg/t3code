@@ -246,7 +246,7 @@ function finalizeRunProcess<R>(
       const exit = yield* restore(
         effect.pipe(Scope.provide(scope), Effect.timeoutOption(timeout)),
       ).pipe(Effect.exit);
-      if (Exit.isSuccess(exit) && Option.isNone(exit.value)) {
+      if (Exit.hasInterrupts(exit) || (Exit.isSuccess(exit) && Option.isNone(exit.value))) {
         // A child in uninterruptible sleep (macOS `U`, Linux `D`) survives SIGKILL and never
         // reports exit, so the release's kill may never finish; stop waiting for it.
         const release = yield* Scope.close(scope, exit).pipe(Effect.forkDetach);
