@@ -18,7 +18,7 @@ import { PLAN_IMPLEMENTATION_PROMPT_PREFIX } from "../../proposedPlan";
 
 const CLAUDE_ULTRATHINK_PREFIX = "Ultrathink:\n";
 const TRAILING_LEGACY_CONTEXT =
-  /\n*<(terminal_context|element_context|preview_annotation)>\n([\s\S]*?)\n<\/\1>\s*$/;
+  /\n*<(terminal_context|element_context|preview_annotation)>\n((?:(?!\n<\/\1>)[\s\S])*)\n<\/\1>\s*$/;
 
 const isThreadContextRecord = Schema.is(ThreadContextRecord);
 const isEnvironmentContextRecord = Schema.is(EnvironmentContextRecord);

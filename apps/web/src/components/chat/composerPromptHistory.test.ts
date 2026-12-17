@@ -96,3 +96,13 @@ describe("stepComposerPromptHistory", () => {
     expect(backward(position, "")?.position).toEqual({ entryId: "m3", recalled: "third" });
   });
 });
+
+it("keeps an earlier context example and the text after it when recalling a prompt", () => {
+  const block = "<terminal_context>\n- shell line 4:\nokay\n</terminal_context>";
+  const prompt = `Example:\n${block}\nWhy was this output repeated?`;
+  const history = buildComposerPromptHistoryEntries([
+    { id: "m1", role: "user", text: `${prompt}\n\n${block}` },
+  ]);
+  expect(history.map((entry) => entry.prompt)).toEqual([prompt]);
+  expect(recallableComposerPrompt(`Fix this\n${block}\n${block}`)).toBe("Fix this");
+});
