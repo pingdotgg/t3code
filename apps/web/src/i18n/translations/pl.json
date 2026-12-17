@@ -9865,6 +9865,8 @@
   "9133f5853fb54758": "Aktualizacja powiązania przerwana.",
   "ee5d3169444bf0f9": "Nie udało się usunąć projektu",
   "d485924edc843cf7": "Nie udało się rozpocząć bez projektu",
+  "6a79b40e5bb70175": "Nie zmieniono ustawienia",
+  "5e895cacd9b3644f": "To ustawienie określa plik client-settings.json serwera.",
   "21db41cd2ce37666": "Preferencje modelu niezapisane",
   "66e62841a76eeb10": "Nie udało się wczytać zapisanych preferencji modelu. Spróbuj ponownie.",
   "de8fbb2569e34724": "Ulubione niezapisane",
@@ -22698,6 +22700,13 @@
   "c57cf74f4032f4ac": "Ustawione w środowisku",
   "ddc3377ea8cd893d": "Wbudowane domyślne",
   "1ae0f59f32d82ff4": "Zresetuj do domyślnych",
+  "c9a38bad6e01974b": [
+    "Plik ",
+    { "t": "code", "i": 1, "c": "client-settings.json" },
+    " serwera ustawia ",
+    { "i": 2, "v": "v" },
+    ". Edytuj ten plik, aby je zmienić."
+  ],
   "2275c11955885196": "Wybierz projekt, aby wybrać jeden z jego checkoutów.",
   "ccc2752d7196d198": "To środowisko nie jest już dostępne.",
   "5145e5f0cbd6a98b": "Ten checkout nie jest już dostępny w wybranym projekcie i środowisku.",

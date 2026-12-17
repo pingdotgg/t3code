@@ -12,6 +12,7 @@ import {
   ClientSettingsSchema,
   ClaudeSettings,
   DEFAULT_SERVER_SETTINGS,
+  decodeSparseClientSettings,
   requiredScopesForProjectMutation,
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
@@ -181,6 +182,19 @@ describe("ClientSettings quit confirmation", () => {
 
     expect(settings.confirmQuit).toBe(mode);
     expect(encodeClientSettings(settings).confirmQuit).toBe(mode);
+  });
+});
+
+describe("decodeSparseClientSettings", () => {
+  it("keeps the settings this build understands and drops the rest", () => {
+    expect(
+      decodeSparseClientSettings({
+        chatWidth: "wide",
+        confirmQuit: true,
+        diffLayout: "a layout from a newer server",
+        settingFromNewerServer: 1,
+      }),
+    ).toEqual({ chatWidth: "wide", confirmQuit: "hold" });
   });
 });
 

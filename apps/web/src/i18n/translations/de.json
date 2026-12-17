@@ -8994,6 +8994,8 @@
   "9133f5853fb54758": "Aktualisierung der Verknüpfung unterbrochen.",
   "ee5d3169444bf0f9": "Projekt konnte nicht entfernt werden",
   "d485924edc843cf7": "Konnte nicht ohne Projekt starten",
+  "6a79b40e5bb70175": "Einstellung nicht geändert",
+  "5e895cacd9b3644f": "Die client-settings.json des Servers legt diese Einstellung fest.",
   "21db41cd2ce37666": "Modelleinstellungen nicht gespeichert",
   "66e62841a76eeb10": "Gespeicherte Modelleinstellungen konnten nicht geladen werden. Versuche es erneut.",
   "de8fbb2569e34724": "Favoriten nicht gespeichert",
@@ -21228,6 +21230,13 @@
   "c57cf74f4032f4ac": "In der Umgebung festgelegt",
   "ddc3377ea8cd893d": "Integrierter Standard",
   "1ae0f59f32d82ff4": "Auf Standard zurücksetzen",
+  "c9a38bad6e01974b": [
+    "Die ",
+    { "t": "code", "i": 1, "c": "client-settings.json" },
+    " des Servers legt ",
+    { "i": 2, "v": "v" },
+    " fest. Bearbeite diese Datei, um sie zu ändern."
+  ],
   "2275c11955885196": "Wähle ein Projekt, um einen seiner Checkouts auszuwählen.",
   "ccc2752d7196d198": "Diese Umgebung ist nicht mehr verfügbar.",
   "5145e5f0cbd6a98b": "Dieser Checkout ist im ausgewählten Projekt und in der ausgewählten Umgebung nicht mehr verfügbar.",

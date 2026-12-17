@@ -45,11 +45,15 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { toastManager } from "~/components/ui/toast";
 import { isHostedStaticApp } from "~/hostedPairing";
 import { environmentCatalog } from "~/connection/catalog";
-import { primaryServerSettingsAtom, serverEnvironment } from "~/state/server";
+import {
+  primaryServerClientSettingsAtom,
+  primaryServerSettingsAtom,
+  serverEnvironment,
+} from "~/state/server";
 import { useEnvironments, usePrimaryEnvironment } from "~/state/environments";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useTheme } from "./useTheme";
-import { type M, useMessages, msg } from "gt-react";
+import { type M, getMessages, useMessages, msg } from "gt-react";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 
@@ -60,13 +64,18 @@ type UnifiedSettingsPatch = ServerSettingsPatch & ClientSettingsPatch;
 const clientSettingsListeners = new Set<() => void>();
 const clientSettingsHydrationListeners = new Set<() => void>();
 type ClientSettingsHydrationStatus = "pending" | "ready" | "failed" | "retrying";
+/** This device's settings, as persisted. */
 let clientSettingsSnapshot = DEFAULT_CLIENT_SETTINGS;
+/** What the server's `client-settings.json` sets; these keys win over this device's values. */
+let declaredClientSettings: ClientSettingsPatch = {};
+let effectiveClientSettings = DEFAULT_CLIENT_SETTINGS;
 let clientSettingsHydrationStatus: ClientSettingsHydrationStatus = "pending";
 let clientSettingsHydrationPromise: Promise<void> | null = null;
 let clientSettingsHydrationGeneration = 0;
 let clientSettingsPersistenceQueue: Promise<void> = Promise.resolve();
 let deferredClientSettingsPatchCount = 0;
 let unsubscribeOtherTabClientSettings: (() => void) | null = null;
+let unsubscribeDeclaredClientSettings: (() => void) | null = null;
 
 function emitClientSettingsChange() {
   for (const listener of clientSettingsListeners) {
@@ -81,12 +90,53 @@ function emitClientSettingsHydrationChange() {
 }
 
 function getClientSettingsSnapshot(): ClientSettings {
-  return clientSettingsSnapshot;
+  return effectiveClientSettings;
+}
+
+function publishClientSettings(): void {
+  effectiveClientSettings =
+    Object.keys(declaredClientSettings).length === 0
+      ? clientSettingsSnapshot
+      : { ...clientSettingsSnapshot, ...declaredClientSettings };
+  emitClientSettingsChange();
 }
 
 function replaceClientSettingsSnapshot(settings: ClientSettings): void {
   clientSettingsSnapshot = settings;
-  emitClientSettingsChange();
+  publishClientSettings();
+}
+
+function replaceDeclaredClientSettings(settings: ClientSettingsPatch): void {
+  if (settings === declaredClientSettings) return;
+  declaredClientSettings = settings;
+  publishClientSettings();
+}
+
+function isDeclaredClientSetting(key: string): boolean {
+  return Object.hasOwn(declaredClientSettings, key);
+}
+
+/** Leaves out keys the server sets, and says so when a change to one would not show. */
+function withoutDeclaredClientSettings(patch: ClientSettingsPatch): ClientSettingsPatch {
+  const entries = Object.entries(patch);
+  const blocked = entries.filter(([key]) => isDeclaredClientSetting(key));
+  if (blocked.length === 0) return patch;
+  if (
+    blocked.some(
+      ([key, value]) => !Equal.equals(value, declaredClientSettings[key as keyof ClientSettings]),
+    )
+  ) {
+    void getMessages().then((m) =>
+      toastManager.add({
+        type: "warning",
+        title: m(msg("Setting not changed")),
+        description: m(msg("The server's client-settings.json sets this setting.")),
+      }),
+    );
+  }
+  return Object.fromEntries(
+    entries.filter(([key]) => !isDeclaredClientSetting(key)),
+  ) as ClientSettingsPatch;
 }
 
 function setClientSettingsHydrationStatus(nextStatus: ClientSettingsHydrationStatus): void {
@@ -147,6 +197,11 @@ async function hydrateClientSettings(): Promise<void> {
       unsubscribeOtherTabClientSettings ??= subscribeBrowserClientSettingsWrites(
         refreshClientSettingsFromOtherTab,
       );
+      unsubscribeDeclaredClientSettings ??= appAtomRegistry.subscribe(
+        primaryServerClientSettingsAtom,
+        replaceDeclaredClientSettings,
+        { immediate: true },
+      );
       setClientSettingsHydrationStatus("ready");
     } catch (error) {
       if (hydrationGeneration === clientSettingsHydrationGeneration) {
@@ -197,16 +252,18 @@ function enqueueClientSettingsPersistence<A>(work: () => Promise<A>): Promise<A>
 }
 
 export function persistClientSettingsPatch(
-  patch: ClientSettingsPatch,
+  requestedPatch: ClientSettingsPatch,
   persist: (settings: ClientSettings) => Promise<void> = defaultClientSettingsPersistence,
 ): Promise<void> {
   // Patches queued before hydration must publish before newer optimistic patches.
   const deferPatch =
     clientSettingsHydrationStatus !== "ready" || deferredClientSettingsPatchCount > 0;
+  let patch = requestedPatch;
   if (deferPatch) {
     deferredClientSettingsPatchCount += 1;
   } else {
-    replaceClientSettingsSnapshot({ ...getClientSettingsSnapshot(), ...patch });
+    patch = withoutDeclaredClientSettings(requestedPatch);
+    replaceClientSettingsSnapshot({ ...clientSettingsSnapshot, ...patch });
   }
   return enqueueClientSettingsPersistence(async () => {
     if (deferPatch) {
@@ -217,15 +274,16 @@ export function persistClientSettingsPatch(
       } finally {
         deferredClientSettingsPatchCount -= 1;
       }
+      patch = withoutDeclaredClientSettings(requestedPatch);
     }
     // Also reapplies an optimistic patch that a refresh from another tab replaced.
-    const current = getClientSettingsSnapshot();
+    const current = clientSettingsSnapshot;
     if (
       !Object.entries(patch).every(([key, value]) => current[key as keyof ClientSettings] === value)
     ) {
       replaceClientSettingsSnapshot({ ...current, ...patch });
     }
-    await persist(getClientSettingsSnapshot());
+    await persist(clientSettingsSnapshot);
   }).catch((error) => {
     console.error(`${CLIENT_SETTINGS_PERSISTENCE_ERROR_SCOPE} persist failed`, {
       operation: "persist",
@@ -244,12 +302,21 @@ export async function persistClientSettingsUpdate(
       await hydrateClientSettings();
     }
     for (;;) {
-      const current = getClientSettingsSnapshot();
-      const next = update(current);
+      const current = clientSettingsSnapshot;
+      const effective = getClientSettingsSnapshot();
+      const updated = update(effective);
+      const changes = withoutDeclaredClientSettings(
+        Object.fromEntries(
+          Object.entries(updated).filter(
+            ([key, value]) => value !== effective[key as keyof ClientSettings],
+          ),
+        ) as ClientSettingsPatch,
+      );
+      const next = Object.keys(changes).length === 0 ? current : { ...current, ...changes };
       await persist(next);
-      if (getClientSettingsSnapshot() === current) {
+      if (clientSettingsSnapshot === current) {
         replaceClientSettingsSnapshot(next);
-        return next;
+        return getClientSettingsSnapshot();
       }
     }
   });
@@ -677,12 +744,16 @@ export function updateClientSettings(patch: ClientSettingsPatch): Promise<void> 
 export function __resetClientSettingsPersistenceForTests(): void {
   clientSettingsHydrationGeneration += 1;
   clientSettingsSnapshot = DEFAULT_CLIENT_SETTINGS;
+  declaredClientSettings = {};
+  effectiveClientSettings = DEFAULT_CLIENT_SETTINGS;
   clientSettingsHydrationStatus = "pending";
   clientSettingsHydrationPromise = null;
   clientSettingsPersistenceQueue = Promise.resolve();
   deferredClientSettingsPatchCount = 0;
   unsubscribeOtherTabClientSettings?.();
   unsubscribeOtherTabClientSettings = null;
+  unsubscribeDeclaredClientSettings?.();
+  unsubscribeDeclaredClientSettings = null;
   clientSettingsListeners.clear();
   clientSettingsHydrationListeners.clear();
 }
@@ -690,6 +761,7 @@ export function __resetClientSettingsPersistenceForTests(): void {
 export function __setClientSettingsForTests(settings: ClientSettings): void {
   clientSettingsHydrationGeneration += 1;
   clientSettingsSnapshot = settings;
+  effectiveClientSettings = settings;
   clientSettingsHydrationStatus = "ready";
   clientSettingsHydrationPromise = null;
 }

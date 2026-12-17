@@ -28,6 +28,7 @@ export const WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS = {
   keybindingsOverridesOnly: true,
   sparseSettings: true,
   environmentThemes: shouldSubscribeEnvironmentThemes,
+  clientSettings: (target) => target._tag === "PrimaryConnectionTarget",
   usageLimitSources: true,
   hostPressure: true,
   usageLimitsCommand: true,

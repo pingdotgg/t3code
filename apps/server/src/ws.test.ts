@@ -45,6 +45,7 @@ import {
   OrchestrationV2ThreadStreamItem,
   SERVER_SETTINGS_DEFAULTS_DIGEST,
   ServerConfigStreamEvent,
+  type SparseClientSettings,
   ServerSettingsUpdateResult,
   applyServerProviderDeltas,
   applyServerSettingsWirePatch,
@@ -85,6 +86,7 @@ import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 import { Headers, HttpRouter, HttpServer } from "effect/http";
 import * as Context from "effect/Context";
@@ -103,6 +105,7 @@ import {
   applyThreadStreamItem,
   initialThreadStreamState,
 } from "../../../packages/client-runtime/src/state/threadStream.ts";
+import * as ClientSettingsFile from "./clientSettingsFile.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
@@ -433,6 +436,7 @@ const makeLayerConfigSources = () => {
     EventLoopMonitor.layer,
     Keybindings.layer,
     EnvironmentTheme.layer,
+    ClientSettingsFile.layer,
     ProviderInstanceRegistry.layerEmpty,
     ExternalLauncher.layer,
     SessionStore.layer,
@@ -2609,6 +2613,69 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
       slim.config.providers[0]?.models.map((model) => model.capabilities),
       [0, 1, 2].map(() => ({ optionProfileId: "p0" })),
     );
+  }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
+);
+
+it.effect("clients that ask for client settings get the file's settings and their changes", () =>
+  Effect.gen(function* () {
+    const declared = yield* SubscriptionRef.make<SparseClientSettings>({ chatWidth: "wide" });
+    const responses = yield* Queue.unbounded<unknown>();
+    const server = yield* RpcServer.makeNoSerialization(RpcGroup.make(WsSubscribeServerConfigRpc), {
+      ...WS_RPC_SERVER_OPTIONS,
+      onFromServer: (response) =>
+        response._tag === "Chunk"
+          ? Effect.forEach(response.values, (value) => Queue.offer(responses, value), {
+              discard: true,
+            })
+          : Effect.void,
+    }).pipe(
+      Effect.provide(
+        makeServerConfigRpcLayer("client-settings").pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              layerServerConfigRpcServices("client-settings"),
+              Layer.succeed(
+                ClientSettingsFile.ClientSettingsFile,
+                ClientSettingsFile.ClientSettingsFile.of({
+                  current: SubscriptionRef.get(declared),
+                  changes: SubscriptionRef.changes(declared),
+                }),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    const subscribe = Effect.fnUntraced(function* (id: string, clientSettings: boolean) {
+      const requestId = RpcMessage.RequestId(id);
+      yield* server.write(0, {
+        _tag: "Request",
+        id: requestId,
+        tag: WS_METHODS.subscribeServerConfig,
+        payload: clientSettings ? { clientSettings } : {},
+        headers: Headers.empty,
+      });
+      const snapshot = (yield* Queue.take(responses)) as ServerConfigStreamEvent;
+      if (snapshot.type !== "snapshot") return yield* Effect.die("Missing initial snapshot");
+      yield* server.write(0, { _tag: "Ack", requestId });
+      return { requestId, snapshot };
+    });
+
+    const older = yield* subscribe("older", false);
+    assert.isUndefined(older.snapshot.config.clientSettings);
+    yield* server.write(0, { _tag: "Interrupt", requestId: older.requestId, interruptors: [] });
+
+    const { requestId, snapshot } = yield* subscribe("web", true);
+    assert.deepEqual(snapshot.config.clientSettings, { chatWidth: "wide" });
+    // Rereading an unchanged file sends nothing; removing a setting sends the rest.
+    yield* SubscriptionRef.set(declared, { chatWidth: "wide" });
+    yield* SubscriptionRef.set(declared, {});
+    assert.deepEqual(yield* Queue.take(responses), {
+      version: 1,
+      type: "clientSettingsUpdated",
+      payload: { settings: {} },
+    });
+    yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
   }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
 );
 

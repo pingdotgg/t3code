@@ -266,6 +266,7 @@ export interface RpcSessionOptions {
   readonly keybindingsOverridesOnly?: boolean;
   readonly sparseSettings?: boolean;
   readonly environmentThemes?: boolean | ((target: ConnectionTarget) => boolean);
+  readonly clientSettings?: boolean | ((target: ConnectionTarget) => boolean);
   readonly usageLimitSources?: boolean;
   readonly hostPressure?: boolean;
   readonly usageLimitsCommand?: boolean;
@@ -410,11 +411,16 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       typeof options.environmentThemes === "function"
         ? options.environmentThemes(target)
         : options.environmentThemes === true;
+    const clientSettings =
+      typeof options.clientSettings === "function"
+        ? options.clientSettings(target)
+        : options.clientSettings === true;
     return {
       ...(options.omitKeybindings === true ? { omitKeybindings: true } : {}),
       ...(keybindingsOverridesOnly ? { keybindingsOverridesOnly: true } : {}),
       ...(options.sparseSettings === true ? { sparseSettings: true } : {}),
       ...(environmentThemes ? { environmentThemes: true } : {}),
+      ...(clientSettings ? { clientSettings: true } : {}),
       ...(options.usageLimitSources === true ? { usageLimitSources: true } : {}),
       ...(options.hostPressure === true ? { hostPressure: true } : {}),
       ...(options.usageLimitsCommand === true ? { usageLimitsCommand: true } : {}),

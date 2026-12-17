@@ -292,6 +292,18 @@ export function applyServerConfigProjection(
         latestEvent: event,
         source: "live",
       }));
+    case "clientSettingsUpdated":
+      return Option.map(current, (projection) => {
+        const { clientSettings: _previous, ...config } = projection.config;
+        return {
+          config:
+            Object.keys(event.payload.settings).length === 0
+              ? config
+              : { ...config, clientSettings: event.payload.settings },
+          latestEvent: event,
+          source: "live",
+        };
+      });
     case "hostPressureUpdated":
       return Option.flatMap(current, (projection) => {
         // The same projection, so screens do not re-render, but still Some so the

@@ -8939,6 +8939,8 @@
   "9133f5853fb54758": "Atualização do vínculo interrompida.",
   "ee5d3169444bf0f9": "Falha ao remover o projeto",
   "d485924edc843cf7": "Não foi possível começar sem projeto",
+  "6a79b40e5bb70175": "Configuração não alterada",
+  "5e895cacd9b3644f": "O client-settings.json do servidor define esta configuração.",
   "21db41cd2ce37666": "Preferências de modelo não salvas",
   "66e62841a76eeb10": "Não foi possível carregar as preferências de modelo salvas. Tente novamente.",
   "de8fbb2569e34724": "Favoritos não salvos",
@@ -21174,6 +21176,13 @@
   "c57cf74f4032f4ac": "Definido no ambiente",
   "ddc3377ea8cd893d": "Padrão integrado",
   "1ae0f59f32d82ff4": "Redefinir para o padrão",
+  "c9a38bad6e01974b": [
+    "O ",
+    { "t": "code", "i": 1, "c": "client-settings.json" },
+    " do servidor define ",
+    { "i": 2, "v": "v" },
+    ". Edite esse arquivo para alterá-las."
+  ],
   "2275c11955885196": "Selecione um projeto para escolher um dos checkouts dele.",
   "ccc2752d7196d198": "Este ambiente não está mais disponível.",
   "5145e5f0cbd6a98b": "Este checkout não está mais disponível no projeto e no ambiente selecionados.",

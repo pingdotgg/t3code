@@ -8855,6 +8855,8 @@
   "9133f5853fb54758": "Uppdateringen av länken avbröts.",
   "ee5d3169444bf0f9": "Det gick inte att ta bort projektet",
   "d485924edc843cf7": "Kunde inte starta utan ett projekt",
+  "6a79b40e5bb70175": "Inställningen ändrades inte",
+  "5e895cacd9b3644f": "Serverns client-settings.json anger den här inställningen.",
   "21db41cd2ce37666": "Modellinställningarna sparades inte",
   "66e62841a76eeb10": "Kunde inte läsa in sparade modellinställningar. Försök igen.",
   "de8fbb2569e34724": "Favoriterna sparades inte",
@@ -21040,6 +21042,13 @@
   "c57cf74f4032f4ac": "Angivet i miljön",
   "ddc3377ea8cd893d": "Inbyggd standard",
   "1ae0f59f32d82ff4": "Återställ till standard",
+  "c9a38bad6e01974b": [
+    "Serverns ",
+    { "t": "code", "i": 1, "c": "client-settings.json" },
+    " anger ",
+    { "i": 2, "v": "v" },
+    ". Redigera filen för att ändra dem."
+  ],
   "2275c11955885196": "Välj ett projekt för att välja en av dess utcheckningar.",
   "ccc2752d7196d198": "Miljön är inte längre tillgänglig.",
   "5145e5f0cbd6a98b": "Utcheckningen är inte längre tillgänglig i det valda projektet och den valda miljön.",

@@ -666,6 +666,23 @@ export type ClientSettingsPatch = Partial<ClientSettings>;
 
 export const DEFAULT_CLIENT_SETTINGS: ClientSettings = Schema.decodeSync(ClientSettingsSchema)({});
 
+/** Encoded client settings without defaults, as a server's `client-settings.json` sets them. */
+export const SparseClientSettings = Schema.Record(Schema.String, Schema.Unknown);
+export type SparseClientSettings = typeof SparseClientSettings.Type;
+
+const decodeClientSettingsOption = Schema.decodeUnknownOption(ClientSettingsSchema);
+
+/** Decodes each key alone, so a key or value from a newer server drops only itself. */
+export function decodeSparseClientSettings(sparse: SparseClientSettings): ClientSettingsPatch {
+  const patch: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(sparse)) {
+    if (!Object.hasOwn(ClientSettingsSchema.fields, key)) continue;
+    const decoded = decodeClientSettingsOption({ [key]: value });
+    if (Option.isSome(decoded)) patch[key] = decoded.value[key as keyof ClientSettings];
+  }
+  return patch as ClientSettingsPatch;
+}
+
 const UsageModelTokenPrice = Schema.Number.check(
   Schema.isFinite(),
   Schema.isGreaterThanOrEqualTo(0),

@@ -1,5 +1,7 @@
 import {
+  type ClientSettingsPatch,
   DEFAULT_SERVER_SETTINGS,
+  decodeSparseClientSettings,
   type EnvironmentId,
   type EnvironmentTheme,
   type ServerConfig,
@@ -8,6 +10,7 @@ import {
   type ServerLifecycleWelcomePayload,
   type ServerProvider,
   type ServerSettings,
+  type SparseClientSettings,
 } from "@t3tools/contracts";
 import {
   AVAILABLE_CONNECTION_STATE,
@@ -50,6 +53,7 @@ interface PrimaryServerState {
 }
 
 export const EMPTY_SERVER_PROVIDERS: ReadonlyArray<ServerProvider> = [];
+const EMPTY_CLIENT_SETTINGS: ClientSettingsPatch = {};
 const EMPTY_PRIMARY_SERVER_STATE: PrimaryServerState = {
   config: null,
   latestEvent: null,
@@ -113,6 +117,16 @@ export const primaryServerLegacyThreadMigrationAtom = Atom.make(
 export const primaryServerSettingsAtom = Atom.make(
   (get): ServerSettings => get(primaryServerConfigAtom)?.settings ?? DEFAULT_SERVER_SETTINGS,
 ).pipe(Atom.withLabel("web-primary-server-settings"));
+
+const primaryServerSparseClientSettingsAtom = Atom.make(
+  (get): SparseClientSettings | undefined => get(primaryServerConfigAtom)?.clientSettings,
+).pipe(Atom.withLabel("web-primary-server-sparse-client-settings"));
+
+/** Client settings the server that serves this app declares in its `client-settings.json`. */
+export const primaryServerClientSettingsAtom = Atom.make((get): ClientSettingsPatch => {
+  const sparse = get(primaryServerSparseClientSettingsAtom);
+  return sparse === undefined ? EMPTY_CLIENT_SETTINGS : decodeSparseClientSettings(sparse);
+}).pipe(Atom.withLabel("web-primary-server-client-settings"));
 
 export const primaryServerProvidersAtom = Atom.make(
   (get): ReadonlyArray<ServerProvider> =>

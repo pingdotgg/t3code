@@ -8756,6 +8756,8 @@
   "9133f5853fb54758": "Link update interrupted.",
   "ee5d3169444bf0f9": "Failed to remove project",
   "d485924edc843cf7": "Could not start without a project",
+  "6a79b40e5bb70175": "Setting not changed",
+  "5e895cacd9b3644f": "The server's client-settings.json sets this setting.",
   "21db41cd2ce37666": "Model preferences not saved",
   "66e62841a76eeb10": "Could not load saved model preferences. Try again.",
   "de8fbb2569e34724": "Favorites not saved",
@@ -20890,6 +20892,13 @@
   "c57cf74f4032f4ac": "Set on the environment",
   "ddc3377ea8cd893d": "Built-in default",
   "1ae0f59f32d82ff4": "Reset to default",
+  "c9a38bad6e01974b": [
+    "The server's ",
+    { "t": "code", "i": 1, "c": "client-settings.json" },
+    " sets ",
+    { "i": 2, "v": "v" },
+    ". Edit that file to change them."
+  ],
   "2275c11955885196": "Select a project to choose one of its checkouts.",
   "ccc2752d7196d198": "This environment is no longer available.",
   "5145e5f0cbd6a98b": "This checkout is no longer available in the selected project and environment.",

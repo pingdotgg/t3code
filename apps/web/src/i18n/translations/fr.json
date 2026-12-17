@@ -8958,6 +8958,8 @@
   "9133f5853fb54758": "Mise à jour de l’association interrompue.",
   "ee5d3169444bf0f9": "Échec du retrait du projet",
   "d485924edc843cf7": "Impossible de démarrer sans projet",
+  "6a79b40e5bb70175": "Réglage inchangé",
+  "5e895cacd9b3644f": "Le fichier client-settings.json du serveur définit ce réglage.",
   "21db41cd2ce37666": "Préférences de modèle non enregistrées",
   "66e62841a76eeb10": "Impossible de charger les préférences de modèle enregistrées. Réessayez.",
   "de8fbb2569e34724": "Favoris non enregistrés",
@@ -21266,6 +21268,13 @@
   "c57cf74f4032f4ac": "Défini sur l’environnement",
   "ddc3377ea8cd893d": "Valeur intégrée par défaut",
   "1ae0f59f32d82ff4": "Rétablir la valeur par défaut",
+  "c9a38bad6e01974b": [
+    "Le fichier ",
+    { "t": "code", "i": 1, "c": "client-settings.json" },
+    " du serveur définit ",
+    { "i": 2, "v": "v" },
+    ". Modifiez ce fichier pour les changer."
+  ],
   "2275c11955885196": "Sélectionnez un projet pour choisir l’un de ses checkouts.",
   "ccc2752d7196d198": "Cet environnement n’est plus disponible.",
   "5145e5f0cbd6a98b": "Ce checkout n’est plus disponible dans le projet et l’environnement sélectionnés.",

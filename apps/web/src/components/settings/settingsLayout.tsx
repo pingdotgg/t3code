@@ -4,9 +4,11 @@ import { AuthSettingsWriteScope } from "@t3tools/contracts";
 import { usePrimaryEnvironmentId, usePrimaryEnvironment } from "../../state/environments";
 import { useEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { useServerConfigs } from "../../state/entities";
+import { primaryServerClientSettingsAtom } from "../../state/server";
 import { InfoIcon, Undo2Icon } from "lucide-react";
 import { isManagedSettingPath, type ServerSettings } from "@t3tools/contracts";
-import { useGT } from "gt-react";
+import { T, useGT, Var } from "gt-react";
+import { useAtomValue } from "@effect/atom-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
   createContext,
@@ -775,6 +777,7 @@ export function SettingsPageContainer({
       >
         <WorkspacePageContainer width={width} className={cn("gap-8", className)}>
           <SettingsScopeSentence />
+          <DeclaredClientSettingsNotice />
           {children}
         </WorkspacePageContainer>
       </div>
@@ -790,4 +793,18 @@ export function scrollToSettingsTarget(
   if (!target) return false;
   scrollAndFocusSettingsTarget(target, highlight);
   return true;
+}
+
+function DeclaredClientSettingsNotice() {
+  const keys = Object.keys(useAtomValue(primaryServerClientSettingsAtom));
+  if (keys.length === 0) return null;
+  const names = keys.join(", ");
+  return (
+    <p className="px-3 text-sm text-muted-foreground sm:px-4">
+      <T>
+        The server&apos;s <code>client-settings.json</code> sets <Var>{names}</Var>. Edit that file
+        to change them.
+      </T>
+    </p>
+  );
 }
