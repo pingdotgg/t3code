@@ -19,6 +19,7 @@ import { parseCredentialDestination } from "./mcpUpstreamDestination.ts";
 const MAX_ICON_BYTES = 24 * 1024;
 const MAX_REDIRECTS = 2;
 const LOOKUP_TIMEOUT = "4 seconds";
+const ORIGIN_BUDGET = "2 seconds";
 const FOUND_TTL_MS = 6 * 60 * 60_000;
 const MISSING_TTL_MS = 10 * 60_000;
 
@@ -61,15 +62,32 @@ export function faviconOrigins(url: URL): ReadonlyArray<string> {
 }
 
 /**
- * Every origin's `favicon.ico` before any PNG: the PNG probes share the lookup's deadline, so a
- * slow one must not cost an origin whose `favicon.ico` would have answered.
+ * The first favicon `probe` finds, each origin's paths before the next origin. An origin with
+ * another after it gets half the lookup, so a slow probe still leaves the next one time.
  */
-export function faviconCandidates(url: URL): ReadonlyArray<string> {
-  const origins = faviconOrigins(url);
-  return ["/favicon.ico", "/favicon.png", "/apple-touch-icon.png"].flatMap((path) =>
-    origins.map((origin) => origin + path),
-  );
-}
+export const firstFavicon = Effect.fn("McpServerIcons.firstFavicon")(function* (
+  origins: ReadonlyArray<string>,
+  probe: (url: string) => Effect.Effect<string | undefined>,
+) {
+  for (const [index, origin] of origins.entries()) {
+    const paths = Effect.gen(function* () {
+      for (const path of ["/favicon.ico", "/favicon.png", "/apple-touch-icon.png"]) {
+        const icon = yield* probe(origin + path);
+        if (icon !== undefined) return icon;
+      }
+      return undefined;
+    });
+    const icon =
+      index < origins.length - 1
+        ? yield* paths.pipe(
+            Effect.timeout(ORIGIN_BUDGET),
+            Effect.orElseSucceed(() => undefined),
+          )
+        : yield* paths;
+    if (icon !== undefined) return icon;
+  }
+  return undefined;
+});
 
 /**
  * Where a redirect may go: only within the origin it came from. Another site's name can resolve to
@@ -187,11 +205,9 @@ const make = Effect.gen(function* () {
           source === undefined ? undefined : yield* advertisedImage(destination, source, headers);
         if (icon !== undefined) return icon;
       }
-      for (const candidate of faviconCandidates(destination)) {
-        const icon = yield* image(candidate).pipe(Effect.orElseSucceed(() => undefined));
-        if (icon !== undefined) return icon;
-      }
-      return undefined;
+      return yield* firstFavicon(faviconOrigins(destination), (candidate) =>
+        image(candidate).pipe(Effect.orElseSucceed(() => undefined)),
+      );
     },
     // The whole lookup, body reads included: a server that stalls gets no icon, not a hung list.
     Effect.timeout(LOOKUP_TIMEOUT),

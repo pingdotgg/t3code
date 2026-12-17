@@ -3,11 +3,13 @@ import * as NodeHttp from "node:http";
 
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 import { FetchHttpClient } from "effect/http";
 
 import * as McpServerIcons from "./McpServerIcons.ts";
-import { faviconCandidates, faviconOrigins, redirectAllowed } from "./McpServerIcons.ts";
+import { faviconOrigins, firstFavicon, redirectAllowed } from "./McpServerIcons.ts";
 
 it("looks for a favicon at the server's own address, then its registrable domain", () => {
   assert.deepStrictEqual(faviconOrigins(new URL("https://mcp.axiom.co/mcp")), [
@@ -40,16 +42,37 @@ it("looks for a favicon at the server's own address, then its registrable domain
   ]);
 });
 
-it("tries every origin's favicon.ico before any PNG favicon", () => {
-  assert.deepStrictEqual(faviconCandidates(new URL("https://mcp.example.com/mcp")), [
-    "https://mcp.example.com/favicon.ico",
-    "https://example.com/favicon.ico",
-    "https://mcp.example.com/favicon.png",
-    "https://example.com/favicon.png",
-    "https://mcp.example.com/apple-touch-icon.png",
-    "https://example.com/apple-touch-icon.png",
-  ]);
-});
+const HOST = "https://mcp.example.com";
+const DOMAIN = "https://example.com";
+
+it.effect("tries the server's own PNG favicons before its domain's", () =>
+  Effect.gen(function* () {
+    const asked: Array<string> = [];
+    const icon = yield* firstFavicon([HOST, DOMAIN], (url) => {
+      asked.push(url);
+      return Effect.succeed(
+        url === `${HOST}/favicon.png` || url.startsWith(DOMAIN) ? url : undefined,
+      );
+    });
+    assert.strictEqual(icon, `${HOST}/favicon.png`);
+    assert.deepStrictEqual(asked, [`${HOST}/favicon.ico`, `${HOST}/favicon.png`]);
+  }),
+);
+
+it.effect("leaves the domain's favicon time when the server's own probes stall", () =>
+  Effect.gen(function* () {
+    const fiber = yield* Effect.forkChild(
+      firstFavicon([HOST, DOMAIN], (url) =>
+        url === `${HOST}/favicon.png`
+          ? Effect.never
+          : Effect.succeed(url === `${DOMAIN}/favicon.ico` ? url : undefined),
+      ),
+    );
+    yield* Effect.yieldNow;
+    yield* TestClock.adjust("2 seconds");
+    assert.strictEqual(yield* Fiber.join(fiber), `${DOMAIN}/favicon.ico`);
+  }),
+);
 
 it("follows a redirect only within the same origin", () => {
   const local = new URL("http://127.0.0.1:3000/favicon.ico");
