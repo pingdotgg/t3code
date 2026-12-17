@@ -1042,7 +1042,7 @@ function ModelRail() {
     <View className="w-[58px] items-center">
       <ScrollView
         className="w-full flex-1"
-        contentContainerClassName="items-center gap-[4px] pt-[7px] pb-[12px]"
+        contentContainerClassName="grow items-center justify-end gap-[4px] pt-[7px] pb-[12px]"
         contentInsetAdjustmentBehavior="never"
         keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"
@@ -1280,6 +1280,7 @@ function ThreadSettingsMainContent(props: {
             {
               // oxlint-disable-next-line t3code/require-registered-list-scroll -- Sheet content; sheets sit outside workspace columns and keep their own header handling.
               <AnimatedLegendList
+                alignItemsAtEnd
                 alwaysBounceVertical
                 automaticallyAdjustsScrollIndicatorInsets
                 key={searching ? "search" : session.rail}
