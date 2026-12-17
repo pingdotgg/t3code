@@ -28,12 +28,13 @@ export function parseWslDistroList(stdout: Buffer): readonly WslDistro[] {
     const line = lines[i]!;
     const isDefault = line.startsWith("*");
     const cleaned = isDefault ? line.slice(1).trim() : line.trim();
-    const fields = cleaned.split(/\s{2,}/);
-    if (fields.length < 3) continue;
-    const name = fields[0]!.trim();
-    const versionNum = parseInt(fields[2]!, 10);
+    // Read the two trailing columns from the right: distro names may contain multiple spaces.
+    const columns = /^(.+)\s{2,}\S.*?\s{2,}([12])$/.exec(cleaned);
+    if (!columns) continue;
+    const name = columns[1]!.trimEnd();
+    const versionNum = Number(columns[2]);
     if (!name || (versionNum !== 1 && versionNum !== 2)) continue;
-    distros.push({ name, isDefault, version: versionNum as 1 | 2 });
+    distros.push({ name, isDefault, version: versionNum });
   }
   return distros;
 }

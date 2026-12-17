@@ -7,6 +7,15 @@ function makeUtf16LeBuffer(text: string): Buffer {
 }
 
 describe("parseWslDistroList", () => {
+  it("keeps runs of spaces inside imported distro names", () => {
+    const output = makeUtf16LeBuffer(
+      "  NAME             STATE           VERSION\r\n* Dev   Linux      Running         2\r\n",
+    );
+    expect(parseWslDistroList(output)).toEqual([
+      { name: "Dev   Linux", isDefault: true, version: 2 },
+    ]);
+  });
+
   it("parses standard output with default distro marked", () => {
     const output = makeUtf16LeBuffer(
       [
