@@ -65,6 +65,7 @@ export function filePreviewKind(
   const mime = file.mimeType?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
   const name = file.name.toLowerCase();
   const extension = name.slice(name.lastIndexOf("."));
+  const basename = name.split(/[\\/]/).at(-1) ?? "";
   const generic = !mime || GENERIC_MIME_TYPES.has(mime) || mime === "text/plain";
   const richDocuments = options?.richDocuments !== false;
   const office = richDocuments ? officePreviewKind(file) : null;
@@ -78,6 +79,8 @@ export function filePreviewKind(
   if (extension === ".mdx" && mime === "application/x-genesis-32x-rom") return "markdown";
   if (richDocuments && mime === "text/vnd.mermaid") return "mermaid";
   if (richDocuments && mime.startsWith("font/")) return "font";
+  // Chromium labels picked and dropped .woff files with the older application/font-woff type.
+  if (richDocuments && mime === "application/font-woff") return "font";
   // Linux's MIME database also assigns .otf to OpenDocument formula templates.
   // FontFace validates the actual bytes before a specimen is shown.
   if (
@@ -88,6 +91,9 @@ export function filePreviewKind(
     return "font";
   if (mime.startsWith("image/")) return "image";
   if (mime.startsWith("video/") && !generic) return "video";
+  // Linux's MIME database labels go.mod as a tracker-module song or an object file.
+  if (basename === "go.mod" && (mime === "audio/x-mod" || mime === "application/x-object"))
+    return "text";
   if (mime.startsWith("audio/")) return "audio";
   if (generic) {
     if (extension === ".pdf") return "pdf";
@@ -101,21 +107,29 @@ export function filePreviewKind(
     if (media?.startsWith("video/")) return "video";
     if (audioMimeTypeFromExtension(extension) !== null) return "audio";
     if (
-      /^\.(txt|log|json|jsonc|jsonl|ndjson|yaml|yml|toml|ini|conf|config|env|csv|tsv|xml|css|scss|sass|less|js|jsx|mjs|cjs|ts|tsx|mts|cts|py|pyi|rb|go|rs|swift|kt|kts|java|c|h|cc|cpp|hpp|cs|php|sh|bash|zsh|fish|sql|graphql|gql|vue|svelte|r|lua|ex|exs|erl|hs|clj|dart|diff|patch|lock|properties|gradle)$/.test(
+      /^\.(txt|log|json|jsonc|json5|jsonl|ndjson|yaml|yml|toml|tf|tfvars|hcl|proto|thrift|capnp|fbs|avsc|pbtxt|textproto|kdl|ron|hjson|dhall|prisma|ini|conf|config|cfg|env|csv|tsv|xml|css|scss|sass|less|js|jsx|mjs|cjs|ts|tsx|mts|cts|py|pyi|pyw|pxd|pxi|rb|rake|gemspec|podspec|ru|rbs|erb|go|rs|swift|kt|kts|java|c|h|cc|cpp|hpp|cxx|hxx|hh|ipp|tpp|inl|cs|php|sh|bash|zsh|fish|ksh|csh|tcl|awk|sed|coffee|sql|graphql|gql|vue|svelte|astro|r|lua|ex|exs|erl|hs|lhs|purs|lean|agda|idr|tla|clj|cljs|cljc|edn|scala|sc|sbt|groovy|fs|fsi|fsx|ml|mli|elm|dart|nix|pl|pm|zig|jl|nim|cr|gleam|sol|gd|gdshader|glsl|vert|frag|wgsl|hlsl|metal|csproj|fsproj|vbproj|props|targets|sln|xaml|resx|vb|xcconfig|pbxproj|entitlements|plist|storyboard|xib|m|mm|lisp|scm|rkt|el|vim|nu|cmake|mk|mak|ninja|gn|gni|gyp|gypi|bp|cue|jsonnet|libsonnet|rego|v|sv|vhd|vhdl|s|asm|f90|f|f95|f03|f08|for|d|pas|ada|adb|ads|cob|cbl|cabal|hrl|hbs|handlebars|mustache|njk|liquid|pug|haml|slim|twig|ejs|eex|heex|leex|jinja|j2|diff|patch|srt|vtt|ass|ics|vcf|tex|bib|rst|adoc|org|rmd|qmd|typ|cls|sty|textile|pod|rdoc|lock|properties|gradle|bzl|bazel|ps1|psm1|psd1|bat|cmd)$/.test(
         extension,
       ) ||
-      /^(dockerfile|makefile|gemfile|rakefile|license|readme|\.gitignore|\.gitattributes|\.editorconfig|\.env)(\.|$)/i.test(
-        name.split(/[\\/]/).at(-1) ?? "",
+      /^(?:\.gitmodules|\.gitconfig|\.git-blame-ignore-revs|\.mailmap|\.node-version|\.python-version|\.ruby-version|\.tool-versions|\.java-version|\.go-version|\.terraform-version|\.bazelversion|\.php-version|\.swift-version|\.bun-version|\.deno-version|\.clang-format|\.clang-tidy|\.clangd|\.swift-format|\.yamllint|\.flake8|\.htaccess|rust-toolchain|codeowners|notice|authors|contributors|changelog|build|workspace|meson\.build|configure\.ac|snakefile|earthfile|dangerfile|guardfile|capfile|cartfile|berksfile|project\.godot)$/.test(
+        basename,
+      ) ||
+      /^\.(?:profile|bash_(?:profile|login|logout|aliases)|zprofile|zshenv|zlog(?:in|out)|log(?:in|out))$/.test(
+        basename,
+      ) ||
+      /^(dockerfile|containerfile|jenkinsfile|procfile|vagrantfile|brewfile|justfile|tiltfile|caddyfile|go\.(?:mod|sum|work)|(?:gnu)?makefile|gemfile|pipfile|podfile|rakefile|fastfile|appfile|licen[cs]e(?:-[\w.-]+)?|copying|readme|\.[a-z]*ignore|\.[a-z]+rc|\.gitattributes|\.editorconfig|\.env)(\.|$)/i.test(
+        basename,
       )
     )
       return "text";
   }
   if (
     mime.startsWith("text/") ||
+    (extension === ".code-workspace" && (generic || mime === "application/x-code-workspace")) ||
     (extension === ".tsx" && mime === "application/x-tiled-tsx") ||
-    // Windows labels .csv files as Excel sheets when Excel is installed.
-    (extension === ".csv" && mime === "application/vnd.ms-excel") ||
-    /^(application\/(json|.*\+json|xml|.*\+xml|javascript|x-javascript|yaml|x-yaml|toml|sql|typescript|x-shellscript|x-ruby|x-php|x-perl|x-awk|x-csh|x-fishscript|vnd\.dart))$/.test(
+    // Windows labels .csv files as Excel sheets when Excel is installed; some
+    // browsers and apps label them application/csv.
+    (extension === ".csv" && (mime === "application/csv" || mime === "application/vnd.ms-excel")) ||
+    /^(application\/(json|json5|.*\+json|x-ndjson|xml|xml-dtd|xml-external-parsed-entity|.*\+xml|javascript|x-javascript|yaml|.*\+yaml|x-yaml|toml|sql|x-sql|typescript|x-shellscript|x-sh|node|x-ruby|x-php|x-httpd-php|x-tcl|x-tex|x-latex|x-texinfo|x-perl|x-awk|x-csh|x-fishscript|x-powershell|x-bat|x-subrip|x-sami|x-desktop|x-m4|x-nuscript|x-cue|x-gdscript|x-godot-shader|x-godot-project|vnd\.coffeescript|vnd\.dart))$/.test(
       mime,
     )
   )

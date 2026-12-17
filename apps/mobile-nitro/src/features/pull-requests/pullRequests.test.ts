@@ -1,5 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
+  DEFAULT_PR_LIST_CONTROLS,
+  filterPullRequestList,
+} from "@t3tools/client-runtime/pull-request-list";
+import {
   EnvironmentId,
   ProjectId,
   type PullRequestActivity,
@@ -8,7 +12,7 @@ import {
   type PullRequestListResult,
   SourceControlProviderKind,
 } from "@t3tools/contracts";
-import { mFallback } from "gt-i18n";
+import { mSource } from "gt-i18n";
 
 import {
   appendPullRequestListPage,
@@ -110,7 +114,7 @@ describe("pull request list pagination and stats cache", () => {
   const first = EnvironmentId.make("env-a");
   const second = EnvironmentId.make("env-b");
 
-  it("merges environment pages once per PR, newest first", () => {
+  it("keeps each environment copy so filtering prefers connected rows", () => {
     const merged = mergeEnvironmentPullRequestPages([
       {
         environmentId: first,
@@ -124,9 +128,17 @@ describe("pull request list pagination and stats cache", () => {
         ),
       },
     ]);
-    expect(merged.entries.map((row) => [row.number, row.environmentId])).toEqual([
+    const filtered = filterPullRequestList(
+      merged.entries,
+      DEFAULT_PR_LIST_CONTROLS,
+      merged.viewers,
+      "",
+      merged.localSearchHosts,
+      new Set([second]),
+    );
+    expect(filtered.map((row) => [row.number, row.environmentId])).toEqual([
       [2, second],
-      [1, first],
+      [1, second],
     ]);
   });
 
@@ -281,13 +293,13 @@ describe("pullRequestReviewSummary", () => {
     });
     const reviewers = [{ login: "reviewer", name: null, avatarUrl: null }];
     expect(
-      pullRequestReviewSummary({ reviewers }, activity({ comments: [approval] }), mFallback).title,
+      pullRequestReviewSummary({ reviewers }, activity({ comments: [approval] }), mSource).title,
     ).toBe("Approved by reviewer");
     expect(
       pullRequestReviewSummary(
         { reviewers },
         activity({ comments: [approval], commits: [commit("late", "2026-11-01T02:00:00Z")] }),
-        mFallback,
+        mSource,
       ).title,
     ).toBe("Awaiting review");
   });

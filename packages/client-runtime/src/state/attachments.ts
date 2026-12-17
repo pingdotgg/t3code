@@ -1,4 +1,5 @@
 import {
+  PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   WS_METHODS,
   type AttachmentCreateUploadUrlInput,
@@ -9,7 +10,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import { mFallback, msg, plural, part } from "gt-i18n";
+import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
@@ -206,12 +207,25 @@ export function clampFileAttachmentUploadBytes(advertisedMaxUploadBytes: number)
   return Math.min(advertisedMaxUploadBytes, PROVIDER_SEND_TURN_MAX_FILE_BYTES);
 }
 
+/**
+ * A server offers more than the usual cap to a client on a direct route. A client takes the
+ * offer only when it can stream the file and its own route is direct.
+ */
+export function directFileAttachmentUploadBytes(
+  advertisedMaxUploadBytes: number,
+  directRoute: boolean,
+): number {
+  return directRoute
+    ? Math.min(advertisedMaxUploadBytes, PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES)
+    : clampFileAttachmentUploadBytes(advertisedMaxUploadBytes);
+}
+
 const megabyteFormats = new Map<string | undefined, Intl.NumberFormat>();
 
 /** `locale` is the app's formatting locale; `undefined` follows the host's, like `Intl`. */
 export function formatAttachmentSize(
   sizeBytes: number,
-  resolve: M = mFallback,
+  resolve: M = mSource,
   locale: string | undefined,
 ): string {
   if (sizeBytes === 0) return resolve(msg("0 bytes"));
@@ -233,7 +247,7 @@ export function formatAttachmentSize(
 export function fileAttachmentTooLargeMessage(
   name: string,
   maxUploadBytes: number,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   const size =
     maxUploadBytes >= 1024 * 1024 && maxUploadBytes % (1024 * 1024) === 0
