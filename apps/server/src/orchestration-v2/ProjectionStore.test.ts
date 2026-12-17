@@ -1427,12 +1427,14 @@ it.effect("command reads narrow records and prompts without compaction", () =>
       "orchestration_v2_projection_provider_turns_attempt_idx",
     );
 
-    const promptQuery = trace.statements.find(
-      (query) =>
-        query.includes("orchestration_v2_projection_turn_items_fold_run_idx") &&
-        query.includes("type = 'user_message'"),
+    const promptPlan = yield* queryPlan(
+      trace.statements.find(
+        (query) =>
+          query.includes("SELECT payload_json") &&
+          query.includes("FROM orchestration_v2_projection_turn_items") &&
+          query.includes("type = 'user_message'"),
+      ),
     );
-    const promptPlan = yield* queryPlan(promptQuery);
     assert.include(
       promptPlan.join("\n"),
       "USING INDEX orchestration_v2_projection_turn_items_fold_run_idx (run_id=?)",
