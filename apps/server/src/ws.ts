@@ -2489,17 +2489,22 @@ export const layerServerConfigWsRpc = (options: {
               return { providers: [] };
             }
             if (input.limitsOnly === true) {
-              yield* Effect.all(
+              const [outcome] = yield* Effect.all(
                 [
-                  input.instanceId === undefined ? usageLimitSources.refresh : Effect.void,
                   providerRegistry.refreshUsageLimits(input.instanceId, {
                     fresh: input.fresh === true,
                     acpRetryId: input.acpRetryId,
                   }),
+                  input.instanceId === undefined && !input.acpRetryId
+                    ? usageLimitSources.refresh
+                    : Effect.void,
                 ],
-                { concurrency: "unbounded", discard: true },
+                { concurrency: "unbounded" },
               );
-              return { providers: [] };
+              return {
+                providers: [],
+                ...(input.acpRetryId && { acpRetryOutcome: outcome ?? "skipped" }),
+              };
             }
             if (input.refreshModels) {
               yield* providerRegistry.invalidateModelCaches({
@@ -2555,7 +2560,8 @@ export const layerServerConfigWsRpc = (options: {
                   )
                 )
                   continue;
-                yield* instance.refreshModels().pipe(
+                // Settings reloads secrets as well. Model discovery alone must not start quota sessions.
+                yield* instance.refreshModels({ refreshUsage: input.reloadSecrets === true }).pipe(
                   Effect.mapError(
                     (error) =>
                       new ProviderSetupError({

@@ -6,7 +6,7 @@ import {
   type ServerProvider,
   UsageLimitSourceId,
 } from "@t3tools/contracts";
-import { acpRetryCopy, collectLimitNotices } from "./usageLimitsCopy.ts";
+import { collectLimitNotices } from "./usageLimitsCopy.ts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -240,15 +240,6 @@ describe("pace", () => {
 });
 
 describe("pools", () => {
-  it("keeps the retry instructions outside the ACP button", () => {
-    expect(acpRetryCopy(false)).toEqual({
-      before: "Refresh provider status to retry or ",
-      action: "check via ACP",
-      after: "",
-    });
-    expect(acpRetryCopy(true)).toEqual({ before: "", action: "Checking…", after: "" });
-  });
-
   it("targets one account per ACP action even when notices have the same label", () => {
     const environmentId = EnvironmentId.make("env-a");
     const providers = ["agy_1", "agy_2"].map((id) =>

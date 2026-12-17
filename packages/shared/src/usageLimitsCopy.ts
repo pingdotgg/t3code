@@ -1,4 +1,5 @@
 import type {
+  AcpRetryOutcome,
   EnvironmentId,
   ProviderInstanceId,
   ProviderConsumeResetCreditInput,
@@ -81,15 +82,23 @@ export function limitsNotice(
 // Native clients need a separate press target where the translated sentence places the action.
 const ACP_ACTION_SLOT = "\uE000";
 
+export type AcpRetryStatus = "idle" | "checking" | "unreachable" | AcpRetryOutcome;
+
 /** @public */
-export function acpRetryCopy(pending: boolean, resolve: M = mSource) {
-  if (pending) {
-    return { before: "", action: resolve(msg("Checking…")), after: "" };
+export function acpRetryCopy(status: AcpRetryStatus, resolve: M) {
+  if (status === "checking") {
+    return { before: "", action: resolve(msg("Checking…")), after: "", feedback: null };
   }
   const [before = "", after = ""] = resolve(
     msg`Refresh provider status to retry or ${{ action: ACP_ACTION_SLOT }}`,
   ).split(ACP_ACTION_SLOT);
-  return { before, action: resolve(msg("check via ACP")), after };
+  const feedback =
+    status === "failed"
+      ? resolve(msg("ACP check failed. Try again."))
+      : status === "skipped"
+        ? resolve(msg("Check skipped. Refresh limits."))
+        : null;
+  return { before, action: resolve(msg("check via ACP")), after, feedback };
 }
 
 export interface LimitNotice {

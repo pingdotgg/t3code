@@ -9,6 +9,9 @@ import {
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
 
+export const AcpRetryOutcome = Schema.Literals(["success", "failed", "skipped"]);
+export type AcpRetryOutcome = typeof AcpRetryOutcome.Type;
+
 /** Stable per-provider ids let sparse updates merge with full probes. */
 export const ServerProviderUsageWindow = Schema.Struct({
   id: TrimmedNonEmptyString,

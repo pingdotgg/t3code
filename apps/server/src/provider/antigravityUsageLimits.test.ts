@@ -5,6 +5,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Queue from "effect/Queue";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -13,6 +14,9 @@ import { AcpScript } from "@t3tools/provider-acp/testing";
 import { resolveUsageLimitsAfterProbe } from "@t3tools/provider-core/server/usageLimits";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
+// Recorded from agy acp 1.5.32. Session, paths, percentages and resets redacted.
+// Unrelated capabilities, commands and session metadata omitted.
+import usageTranscript from "../../testkit/fixtures/antigravity_usage/usage.json" with { type: "json" };
 import { makeAntigravityUsageProbe } from "./antigravityUsageLimits.ts";
 
 // Recorded from `agy usage --json` 1.5.22 (descriptions trimmed).
@@ -60,22 +64,10 @@ const USAGE_OUTPUT = {
   },
 };
 
-// agy acp 1.5.32 format with synthetic values. The response can span multiple chunks.
-const ACP_USAGE = `### Session
-- Context: 0 / 1048576 tokens (0%)
-
-### Quota
-- **Gemini Models**
-  - Weekly Limit Remaining: 75% (resets 2027-02-01 12:00 UTC)
-  - Five Hour Limit Remaining: 0%
-- **Claude and GPT models**
-  - Weekly Limit Remaining: 100%
-  - Five Hour Limit Remaining: 100%
-`;
-
 function usageReplay(
   command: "available" | "absent" | "withdrawn" | "old version" | "unknown version",
 ) {
+  if (command === "available") return usageTranscript;
   const sessionId = "usage";
   const commands = [{ name: "usage", description: "Show session token usage and account quota" }];
   const advertise = (availableCommands: typeof commands) =>
@@ -98,23 +90,7 @@ function usageReplay(
   setup.push(AcpScript.outbound("session/new", { cwd: "<workspace>", mcpServers: [] }));
   const ready = AcpScript.answer("session/new", { sessionId });
   if (command === "withdrawn") return [...setup, advertise(commands), advertise([]), ready];
-  if (command === "absent") return [...setup, ready, advertise([])];
-
-  const split = ACP_USAGE.indexOf("Remaining");
-  const chunks = [ACP_USAGE.slice(0, split), ACP_USAGE.slice(split)];
-  return [
-    ...setup,
-    ready,
-    advertise(commands),
-    AcpScript.outbound("session/prompt", { sessionId, prompt: [{ type: "text", text: "/usage" }] }),
-    ...chunks.map((text) =>
-      AcpScript.update(sessionId, {
-        sessionUpdate: "agent_message_chunk",
-        content: { type: "text", text },
-      }),
-    ),
-    AcpScript.answer("session/prompt", { stopReason: "end_turn" }),
-  ];
+  return [...setup, ready, advertise([])];
 }
 
 const USER_HOME = "/t3-test-user-home";
@@ -128,17 +104,16 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   readonly version?: string | null;
   readonly signedIn?: boolean;
   readonly unified?: boolean;
+  readonly changeAccountOnLogRead?: boolean;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-usage-" });
   const profileDirectory = path.join(root, "profile");
+  const tokenPath = path.join(profileDirectory, "antigravity-acp", "antigravity-oauth-token");
   if (input.signedIn !== false) {
     yield* fs.makeDirectory(path.join(profileDirectory, "antigravity-acp"), { recursive: true });
-    yield* fs.writeFileString(
-      path.join(profileDirectory, "antigravity-acp", "antigravity-oauth-token"),
-      "instance-token",
-    );
+    yield* fs.writeFileString(tokenPath, "instance-token");
   }
   if (input.unified) {
     const token = path.join(profileDirectory, "antigravity-acp", "antigravity-oauth-token-unified");
@@ -156,7 +131,22 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
       executablePath,
       version: input.version === undefined ? "1.5.22" : input.version,
     }),
-  });
+  }).pipe(
+    Effect.provideService(
+      FileSystem.FileSystem,
+      input.changeAccountOnLogRead
+        ? {
+            ...fs,
+            stream: (file, options) => {
+              const stream = fs.stream(file, options);
+              return file.endsWith("usage.log")
+                ? stream.pipe(Stream.tap(() => fs.writeFileString(tokenPath, "replacement")))
+                : stream;
+            },
+          }
+        : fs,
+    ),
+  );
   return { ...usage, profileDirectory };
 });
 
@@ -395,15 +385,21 @@ describe("Antigravity usage limits", () => {
           const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
           const started = yield* Queue.unbounded<void>();
           let hang = false;
+          let hangSetup = false;
+          const stall = Queue.offer(started, undefined).pipe(Effect.andThen(Effect.never));
           const hung = ChildProcessSpawner.make((command) =>
-            hang
-              ? Queue.offer(started, undefined).pipe(Effect.andThen(Effect.never))
-              : spawner.spawn(command),
+            hang ? stall : spawner.spawn(command),
           );
           const usage = yield* probeWith({
             version: "1.5.31",
             script: `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
-          }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, hung));
+          }).pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, hung),
+            Effect.provideService(FileSystem.FileSystem, {
+              ...fs,
+              copyFile: (...args) => (hangSetup ? stall : fs.copyFile(...args)),
+            }),
+          );
           const published = yield* usage.probe;
           expect(published.windows).toHaveLength(3);
           hang = true;
@@ -414,6 +410,13 @@ describe("Antigravity usage limits", () => {
           expect(timeout.acpRetryId).toBeDefined();
           const retained = resolveUsageLimitsAfterProbe({ published, probed: timeout });
           expect(retained?.windows).toEqual(published.windows);
+          hangSetup = true;
+          const setup = yield* Effect.forkChild(usage.probeViaAcp(timeout.acpRetryId));
+          yield* Queue.take(started);
+          yield* TestClock.adjust("30 seconds");
+          const failed = yield* Fiber.join(setup);
+          expect(failed.acpRetryId).toBe(timeout.acpRetryId);
+          hangSetup = false;
           const retry = yield* Effect.forkChild(usage.probeViaAcp(timeout.acpRetryId));
           yield* Queue.take(started);
           yield* fs.writeFileString(
@@ -447,18 +450,14 @@ describe("Antigravity usage limits", () => {
         const entries = usageReplay(command === "credential changed" ? "available" : command);
         const status = path.join(yield* fs.makeTempDirectoryScoped(), "status.json");
         const usage = yield* probeWith({
+          changeAccountOnLogRead: command === "credential changed",
           version: command === "old version" || command === "unknown version" ? null : "1.5.32",
           script: [
             'if [ "$1" != acp ]; then',
             '  echo "Error: Eligibility check failed: Your current account is not eligible for Antigravity, because it is not currently available in your location." >&2; exit 1',
             "fi",
             '[ -f "$HOME/.gemini/antigravity-cli/antigravity-oauth-token" ] || exit 9',
-            ...(command === "credential changed"
-              ? [
-                  'echo replacement > "$(dirname "$0")/profile/antigravity-acp/antigravity-oauth-token"',
-                  `echo acp >> ${shellQuote(status + ".calls")}`,
-                ]
-              : []),
+            `echo acp >> ${shellQuote(status + ".calls")}`,
             'while [ "$#" -gt 0 ] && [ "$1" != "--log-file" ]; do shift; done',
             'if [ "$1" = "--log-file" ]; then',
             writeLoginLog,
@@ -503,7 +502,7 @@ describe("Antigravity usage limits", () => {
         }
         expect(yield* usage.accountEmail).toBe("person@x.com");
         expect(result.windows).toMatchObject([
-          { id: "gemini-5h", usedPercent: 100 },
+          { id: "gemini-5h", usedPercent: 80 },
           { id: "gemini-weekly", usedPercent: 25, resetsAt: "2027-02-01T12:00:00.000Z" },
           { id: "3p-5h", usedPercent: 0 },
           { id: "3p-weekly", usedPercent: 0 },

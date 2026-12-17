@@ -10318,6 +10318,8 @@
   "b44af9ec1c794684": "Kunde inte läsa gränser.",
   "7f885e0e9626b3d2": "Inga gränser rapporterades.",
   "863942d5b04ce974": ["Uppdatera leverantörens status för att försöka igen eller ", ["action"]],
+  "70052daa0d7cc1d8": "Kontrollen via ACP misslyckades. Försök igen.",
+  "f81dd4527f3fe3b1": "Kontrollen hoppades över. Uppdatera gränserna.",
   "bed9e2640b0d6c21": "kontrollera via ACP",
   "bcfa5eb850876574": "Det gick inte att läsa gränserna för Antigravity.",
   "0c6e1cc420310b66": [

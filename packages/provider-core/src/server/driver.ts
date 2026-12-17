@@ -64,7 +64,9 @@ export interface ProviderInstance {
    * requested. The stream must end when the instance is torn down.
    */
   readonly workspaceRescans?: Stream.Stream<string>;
-  readonly refreshModels?: () => Effect.Effect<void, ProviderDriverError>;
+  readonly refreshModels?: (options?: {
+    readonly refreshUsage?: boolean;
+  }) => Effect.Effect<void, ProviderDriverError>;
   readonly invalidateCaches?: Effect.Effect<void>;
   /** Stops idle processes T3 keeps running from the binary an update is about to replace. */
   readonly beforeUpdate?: Effect.Effect<void>;

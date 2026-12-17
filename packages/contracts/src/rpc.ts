@@ -438,6 +438,7 @@ import {
   ResourceTelemetrySnapshot,
 } from "./resourceTelemetry.ts";
 import {
+  AcpRetryOutcome,
   UsageLimitSourceError,
   ProviderConsumeResetCreditInput,
   ProviderConsumeResetCreditResult,
@@ -879,7 +880,10 @@ export const WsServerRefreshProvidersRpc = Rpc.make(WS_METHODS.serverRefreshProv
      */
     machineCatalog: Schema.optional(Schema.Boolean),
   }),
-  success: ServerProviderUpdatedPayload,
+  success: Schema.Struct({
+    ...ServerProviderUpdatedPayload.fields,
+    acpRetryOutcome: Schema.optional(AcpRetryOutcome),
+  }),
   error: Schema.Union([EnvironmentAuthorizationError, ProviderSetupError]),
 });
 

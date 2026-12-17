@@ -6029,6 +6029,8 @@
     "Für einen erneuten Versuch den Anbieterstatus aktualisieren oder ",
     ["action"]
   ],
+  "70052daa0d7cc1d8": "ACP-Prüfung fehlgeschlagen. Versuche es erneut.",
+  "f81dd4527f3fe3b1": "Prüfung übersprungen. Aktualisiere die Limits.",
   "bed9e2640b0d6c21": "über ACP prüfen",
   "bcfa5eb850876574": "Die Antigravity-Limits konnten nicht abgerufen werden.",
   "0c6e1cc420310b66": [

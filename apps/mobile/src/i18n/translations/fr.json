@@ -10436,6 +10436,8 @@
   "b44af9ec1c794684": "Impossible de lire les limites.",
   "7f885e0e9626b3d2": "Aucune limite signalée.",
   "863942d5b04ce974": ["Actualisez l’état du fournisseur pour réessayer ou ", ["action"]],
+  "70052daa0d7cc1d8": "La vérification via ACP a échoué. Réessayez.",
+  "f81dd4527f3fe3b1": "Vérification ignorée. Actualisez les limites.",
   "bed9e2640b0d6c21": "vérifiez via ACP",
   "bcfa5eb850876574": "Impossible de lire les limites d’Antigravity.",
   "0c6e1cc420310b66": [

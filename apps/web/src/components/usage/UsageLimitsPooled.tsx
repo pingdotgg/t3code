@@ -44,6 +44,7 @@ import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../u
 import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
 import {
   acpRetryCopy,
+  type AcpRetryStatus,
   collectExternalUsageLinks,
   collectLimitNotices,
   type LimitNotice,
@@ -914,14 +915,16 @@ export function UsageLimitsPooled({
 
 function CheckViaAcp({ request }: { readonly request: NonNullable<LimitNotice["checkViaAcp"]> }) {
   const refresh = useAtomCommand(serverEnvironment.refreshProviders, { reportFailure: false });
-  const [status, setStatus] = useState<"idle" | "checking" | "failed">("idle");
+  const [status, setStatus] = useState<AcpRetryStatus>("idle");
   const pending = status === "checking";
-  const retry = acpRetryCopy(pending, useMessages());
+  const retry = acpRetryCopy(status, useMessages());
   const gt = useGT();
+  const feedback =
+    status === "unreachable" ? gt`Could not reach this environment. Try again.` : retry.feedback;
   const check = async () => {
     setStatus("checking");
     const result = await refresh(request);
-    setStatus(result._tag === "Failure" ? "failed" : "idle");
+    setStatus(result._tag === "Failure" ? "unreachable" : (result.value.acpRetryOutcome ?? "idle"));
   };
   return (
     <>
@@ -933,11 +936,10 @@ function CheckViaAcp({ request }: { readonly request: NonNullable<LimitNotice["c
         </span>
       </InlineButton>
       {retry.after}
-      {status === "failed" ? (
-        <span
-          className="block"
-          role="status"
-        >{gt`Could not reach this environment. Try again.`}</span>
+      {feedback ? (
+        <span className="block" role="status">
+          {feedback}
+        </span>
       ) : null}
     </>
   );

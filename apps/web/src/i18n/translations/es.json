@@ -5967,6 +5967,8 @@
   "b44af9ec1c794684": "No se pudieron leer los límites.",
   "7f885e0e9626b3d2": "No se informaron límites.",
   "863942d5b04ce974": ["Actualiza el estado del proveedor para volver a intentarlo o ", ["action"]],
+  "70052daa0d7cc1d8": "La comprobación por ACP falló. Vuelve a intentarlo.",
+  "f81dd4527f3fe3b1": "Se omitió la comprobación. Actualiza los límites.",
   "bed9e2640b0d6c21": "consulta los límites vía ACP",
   "bcfa5eb850876574": "No se pudieron consultar los límites de Antigravity.",
   "0c6e1cc420310b66": [

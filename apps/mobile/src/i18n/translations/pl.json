@@ -106,7 +106,7 @@
   "6a83bbe00d8ace94": ["Pominięto '", ["name"], "', ponieważ ten serwer nie obsługuje plików."],
   "24d9cbd49d4a3685": "Połączenie zerwało się, zanim to się zakończyło.",
   "78d84dfb70888176": "Żądanie środowiska nie powiodło się.",
-  "f5367df81d216e89": "The request failed. Try again.",
+  "f5367df81d216e89": "Żądanie nie powiodło się. Spróbuj ponownie.",
   "34cdfb23f52ff218": "Choose a project first.",
   "a2a632e48a4cb54c": "This project is not loaded yet.",
   "8ad88d03b55218b9": "No model is available on this environment.",
@@ -11178,6 +11178,8 @@
   "b44af9ec1c794684": "Nie udało się odczytać limitów.",
   "7f885e0e9626b3d2": "Brak zgłoszonych limitów.",
   "863942d5b04ce974": ["Odśwież stan dostawcy, aby spróbować ponownie, lub ", ["action"]],
+  "70052daa0d7cc1d8": "Sprawdzanie przez ACP nie powiodło się. Spróbuj ponownie.",
+  "f81dd4527f3fe3b1": "Pominięto sprawdzanie. Odśwież limity.",
   "bed9e2640b0d6c21": "sprawdź przez ACP",
   "bcfa5eb850876574": "Nie udało się odczytać limitów Antigravity.",
   "0c6e1cc420310b66": [

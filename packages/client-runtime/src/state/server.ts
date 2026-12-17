@@ -1891,6 +1891,7 @@ export function createServerEnvironmentAtoms<R, E>(
             input.cwd ?? null,
             input.fresh ?? false,
             input.refreshModels ?? false,
+            input.reloadSecrets ?? false,
             input.modelCatalogOnly ?? false,
             input.limitsOnly ?? false,
             input.acpRetryId ?? null,

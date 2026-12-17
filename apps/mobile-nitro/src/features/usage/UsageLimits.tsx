@@ -18,6 +18,7 @@ import {
 } from "@t3tools/shared/usageLimits";
 import {
   acpRetryCopy,
+  type AcpRetryStatus,
   collectExternalUsageLinks,
   collectLimitNotices,
   type LimitNotice,
@@ -536,11 +537,13 @@ const ExternalUsageLinkCard = memo(function ExternalUsageLinkCard(props: {
 });
 
 function CheckViaAcp({ request }: { readonly request: NonNullable<LimitNotice["checkViaAcp"]> }) {
-  const [status, setStatus] = useState<"idle" | "checking" | "failed">("idle");
+  const [status, setStatus] = useState<AcpRetryStatus>("idle");
   const pending = status === "checking";
   const theme = useTheme();
   const m = useMessages();
-  const retry = acpRetryCopy(pending, m);
+  const retry = acpRetryCopy(status, m);
+  const feedback =
+    status === "unreachable" ? m(msg("The request failed. Try again.")) : retry.feedback;
   const check = async () => {
     setStatus("checking");
     const result = await runAtomCommand(
@@ -549,7 +552,7 @@ function CheckViaAcp({ request }: { readonly request: NonNullable<LimitNotice["c
       request,
       { reportFailure: false },
     );
-    setStatus(result._tag === "Failure" ? "failed" : "idle");
+    setStatus(result._tag === "Failure" ? "unreachable" : (result.value.acpRetryOutcome ?? "idle"));
   };
   return (
     <>
@@ -573,9 +576,9 @@ function CheckViaAcp({ request }: { readonly request: NonNullable<LimitNotice["c
           {retry.after}
         </Text>
       ) : null}
-      {status === "failed" ? (
+      {feedback ? (
         <Text fontSize={14} color={theme.warningForeground}>
-          {m(msg("The request failed. Try again."))}
+          {feedback}
         </Text>
       ) : null}
     </>

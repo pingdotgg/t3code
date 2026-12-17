@@ -210,7 +210,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     return { usageHome, logFile, env, stored };
   });
 
-  const recordIdentity = Effect.fn("AntigravityUsage.recordIdentity")(function* (
+  const readEmail = Effect.fn("AntigravityUsage.readEmail")(function* (
     logFile: string,
     token: string | undefined,
     stored: Effect.Success<ReturnType<typeof tokenIdentity>> | undefined,
@@ -219,16 +219,15 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     const log = yield* collectUint8StreamText({
       stream: fs.stream(logFile, { bytesToRead: 256 * 1024 }),
     }).pipe(Effect.orElseSucceed(() => undefined));
-    const email =
+    return (
       log?.text.match(
         /server_oauth\.go:\d+\] applyAuthResult: email=([^,\s@]+@[^,\s@]+), authMethod=/u,
       )?.[1] ??
       stored?.email ??
       (stored && lastRead?.token === token && lastRead?.fingerprint === stored.fingerprint
         ? lastRead.email
-        : undefined);
-    lastRead = { token, fingerprint: stored?.fingerprint, email };
-    return email;
+        : undefined)
+    );
   });
 
   const readAcpGroups = Effect.fn("AntigravityUsage.readAcpGroups")(
@@ -383,6 +382,8 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         ? yield* readAcpGroups(executable, usageHome, env, logFile)
         : yield* readCliGroups(executable.executablePath, usageHome, env, logFile);
 
+      const limits = typeof result === "object" ? usageLimits(result, checkedAt) : undefined;
+      const email = limits?.windows.length ? yield* readEmail(logFile, token, stored) : undefined;
       if (!(yield* sameSignIn(token, stored?.fingerprint))) {
         if (viaAcp) return changedSignIn(checkedAt);
         discardCached = true;
@@ -399,9 +400,8 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
             result === "signedOut" ? SIGN_IN_MESSAGE : viaAcp ? ACP_UPDATE_MESSAGE : UPDATE_MESSAGE,
         });
       }
-      const limits = result && usageLimits(result, checkedAt);
       if (limits?.windows.length) {
-        const email = yield* recordIdentity(logFile, token, stored);
+        lastRead = { token, fingerprint: stored?.fingerprint, email };
         return { ...limits, cliEmail: email };
       }
       if (viaAcp || result) yield* Effect.logWarning("Antigravity usage read failed.", { viaAcp });
@@ -410,6 +410,8 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
 
     const failedRead = Effect.gen(function* () {
       const checkedAt = DateTime.formatIso(yield* DateTime.now);
+      // Setup can fail before the private home has a credential to fingerprint.
+      if (acpRetryId && retry?.id === acpRetryId) candidate ??= retry;
       const identity = candidate ?? lastRead;
       if (!identity) return failed(checkedAt);
       const current = yield* sameSignIn(identity.token, identity.fingerprint).pipe(

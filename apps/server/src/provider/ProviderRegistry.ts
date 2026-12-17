@@ -3,6 +3,7 @@ import {
   isProviderWorkspaceSnapshotCurrent,
   isProviderWorkspaceSnapshotPending,
   ProviderDriverKind,
+  type AcpRetryOutcome,
   type ProviderInstanceId,
   type ProviderRuntimeModeLimit,
   type SecretReference,
@@ -146,7 +147,7 @@ export class ProviderRegistry extends Context.Service<
     readonly refreshUsageLimits: (
       instanceId?: ProviderInstanceId,
       options?: UsageRefreshOptions,
-    ) => Effect.Effect<void>;
+    ) => Effect.Effect<void | AcpRetryOutcome>;
 
     readonly getProviderMaintenanceCapabilitiesForInstance: (
       instanceId: ProviderInstanceId,
@@ -403,10 +404,10 @@ const carrySavedAntigravityAccount = (
   }
   const status =
     nextProvider.installed && nextProvider.status === "warning" ? "ready" : nextProvider.status;
-  const auth = nextProvider.usageLimits
-    ? { ...previousProvider.auth, email: nextProvider.auth.email }
-    : previousProvider.auth;
-  return { auth, status };
+  const { email: cachedEmail, ...account } = previousProvider.auth;
+  const email =
+    nextProvider.installed || nextProvider.usageLimits ? nextProvider.auth.email : cachedEmail;
+  return { auth: email ? { ...account, email } : account, status };
 };
 
 /** One failed check after a ready one is often transient, so its retained catalog stays offered. */
@@ -1626,9 +1627,11 @@ export const layer = Layer.effect(
     ) {
       if (!instance.enabled || !instance.snapshot.refreshUsage) return;
       const providerSource = buildSnapshotSource(instance);
-      const result = yield* instance.snapshot
-        .refreshUsage(options)
-        .pipe(Effect.andThen(providerSource.getSnapshot), Effect.exit);
+      const result = yield* instance.snapshot.refreshUsage(options).pipe(
+        Effect.bindTo("outcome"),
+        Effect.bind("snapshot", () => providerSource.getSnapshot),
+        Effect.exit,
+      );
       if (!(yield* isCurrentInstance(instance))) return;
       if (Exit.isFailure(result)) {
         if (Cause.hasInterruptsOnly(result.cause)) return yield* Effect.interrupt;
@@ -1638,11 +1641,12 @@ export const layer = Layer.effect(
             failure: Cause.hasDies(result.cause) ? "defect" : "error",
           }),
         );
-        return;
+        return "failed" as const;
       }
-      yield* correlateSnapshotWithSource(providerSource, result.value).pipe(
+      yield* correlateSnapshotWithSource(providerSource, result.value.snapshot).pipe(
         Effect.flatMap(syncProvider),
       );
+      return result.value.outcome;
     });
 
     const refreshUsageLimitsInFlightRef = yield* Ref.make<Option.Option<Deferred.Deferred<void>>>(
@@ -1726,7 +1730,7 @@ export const layer = Layer.effect(
       }
       const instance = live.get(instanceId);
       if (options.acpRetryId && instance?.driverKind !== "antigravity") return;
-      if (instance) yield* refreshOneUsage(instance, options);
+      if (instance) return yield* refreshOneUsage(instance, options);
     });
 
     return {
@@ -1755,8 +1759,9 @@ export const layer = Layer.effect(
       ),
       refreshUsageLimits: (instanceId, options) =>
         refreshUsageLimits(instanceId, options).pipe(
-          Effect.catchCause(recoverRefreshFailure),
-          Effect.asVoid,
+          Effect.catchCause((cause) =>
+            recoverRefreshFailure(cause).pipe(Effect.as("failed" as const)),
+          ),
         ),
       getProviderMaintenanceCapabilitiesForInstance,
       setProviderMaintenanceActionState,

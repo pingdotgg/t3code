@@ -19,6 +19,7 @@ import {
 } from "@t3tools/shared/usageLimits";
 import {
   acpRetryCopy,
+  type AcpRetryStatus,
   collectExternalUsageLinks,
   collectLimitNotices,
   type LimitNotice,
@@ -542,14 +543,15 @@ function PoolWindowRow({
 
 function CheckViaAcp({ request }: { readonly request: NonNullable<LimitNotice["checkViaAcp"]> }) {
   const refresh = useAtomCommand(serverEnvironment.refreshProviders, { reportFailure: false });
-  const [status, setStatus] = useState<"idle" | "checking" | "failed">("idle");
+  const [status, setStatus] = useState<AcpRetryStatus>("idle");
   const pending = status === "checking";
-  const retry = acpRetryCopy(pending, useMessages());
+  const retry = acpRetryCopy(status, useMessages());
   const gt = useGT();
+  const feedback = status === "unreachable" ? gt`The request failed. Try again.` : retry.feedback;
   const check = async () => {
     setStatus("checking");
     const result = await refresh(request);
-    setStatus(result._tag === "Failure" ? "failed" : "idle");
+    setStatus(result._tag === "Failure" ? "unreachable" : (result.value.acpRetryOutcome ?? "idle"));
   };
   return (
     <>
@@ -569,11 +571,10 @@ function CheckViaAcp({ request }: { readonly request: NonNullable<LimitNotice["c
       {retry.after ? (
         <Text className="text-sm font-t3-medium text-warning-foreground">{retry.after}</Text>
       ) : null}
-      {status === "failed" ? (
-        <Text
-          accessibilityRole="alert"
-          className="text-sm text-warning-foreground"
-        >{gt`The request failed. Try again.`}</Text>
+      {feedback ? (
+        <Text accessibilityRole="alert" className="text-sm text-warning-foreground">
+          {feedback}
+        </Text>
       ) : null}
     </>
   );

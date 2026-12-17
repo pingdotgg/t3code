@@ -5863,6 +5863,8 @@
   "b44af9ec1c794684": "Could not read limits.",
   "7f885e0e9626b3d2": "No limits reported.",
   "863942d5b04ce974": ["Refresh provider status to retry or ", ["action"]],
+  "70052daa0d7cc1d8": "ACP check failed. Try again.",
+  "f81dd4527f3fe3b1": "Check skipped. Refresh limits.",
   "bed9e2640b0d6c21": "check via ACP",
   "bcfa5eb850876574": "Could not read Antigravity limits.",
   "0c6e1cc420310b66": [

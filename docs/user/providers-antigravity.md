@@ -59,6 +59,6 @@ Add a separate Antigravity instance in **Settings → Providers** for each Googl
 ## Usage and troubleshooting
 
 - With a Google sign-in, Antigravity 1.5.22+, and [usage access](./usage.md) allowed, **Usage → Limits** reads your Gemini and Claude/GPT allowances with `agy usage` by default. **Usage** shows tokens and cost from Antigravity's local history.
-- For a personal Google account on Antigravity 1.5.31+, choose **ACP (/usage)** under **Settings → Providers → Antigravity → Limit check method** on web or desktop. Choose **CLI (default)** to switch back to `agy usage`.
+- For a personal Google account on Antigravity 1.5.31+, choose **ACP (/usage)** under **Settings → Providers → Antigravity → Limit check method** on web or desktop. Refresh **Usage → Limits** to run an ACP check. Background checks never start ACP sessions. Choose **CLI (default)** to switch back to `agy usage`.
 - Use **Refresh provider status** (web/desktop) or **Refresh models** (mobile) to reload models and access.
 - For `SUBSCRIPTION_REQUIRED` or account restriction errors, see [Google's account plans](https://antigravity.google/docs/plans).

@@ -6687,6 +6687,8 @@
   "b44af9ec1c794684": "Nie udało się odczytać limitów.",
   "7f885e0e9626b3d2": "Nie zgłoszono żadnych limitów.",
   "863942d5b04ce974": ["Odśwież stan dostawcy, aby spróbować ponownie, lub ", ["action"]],
+  "70052daa0d7cc1d8": "Sprawdzanie przez ACP nie powiodło się. Spróbuj ponownie.",
+  "f81dd4527f3fe3b1": "Pominięto sprawdzanie. Odśwież limity.",
   "bed9e2640b0d6c21": "sprawdź przez ACP",
   "bcfa5eb850876574": "Nie udało się odczytać limitów Antigravity.",
   "0c6e1cc420310b66": [
