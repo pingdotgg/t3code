@@ -13,8 +13,10 @@ import * as FileSystem from "effect/FileSystem"
 import { pipe } from "effect/Function"
 import * as Path from "effect/Path"
 import type * as PlatformError from "effect/PlatformError"
+import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
 import * as String from "effect/String"
+import * as Yaml from "yaml"
 
 const directory = Argument.Directory("directory", { mustExist: true })
 
@@ -29,10 +31,22 @@ const watch = Flag.Boolean("watch").pipe(
   Flag.withDefault(false)
 )
 
+// The name of the file a guide directory is rendered to.
+const guideFileName = "LLMS.md"
+
+interface RenderOptions {
+  // Links are written relative to this directory.
+  readonly linkBase: string
+  // The heading prefix for inlined examples.
+  readonly heading: string
+}
+
 Command.make("effect-ai-docgen", { directory, output, watch }).pipe(
   Command.withHandler(Effect.fnUntraced(function*({ directory, output, watch }) {
     const fs = yield* FileSystem.FileSystem
-    const markdown = yield* directoryToMarkdown(directory)
+    const pathService = yield* Path.Path
+    const options: RenderOptions = { linkBase: pathService.dirname(output), heading: "###" }
+    const markdown = yield* directoryToMarkdown(directory, options)
     yield* fs.writeFileString(output, markdown)
 
     if (!watch) return
@@ -40,10 +54,12 @@ Command.make("effect-ai-docgen", { directory, output, watch }).pipe(
     yield* Effect.logInfo("Watching for changes...")
 
     yield* fs.watch(directory).pipe(
+      // Guides are written inside the watched directory.
+      Stream.filter((event) => pathService.basename(event.path) !== guideFileName),
       Stream.debounce(1000),
       Stream.tap(() => Effect.logInfo("Changes detected, regenerating documentation...")),
       Stream.switchMap(() =>
-        directoryToMarkdown(directory).pipe(
+        directoryToMarkdown(directory, options).pipe(
           Stream.fromEffect
         )
       ),
@@ -60,17 +76,49 @@ Command.make("effect-ai-docgen", { directory, output, watch }).pipe(
   NodeRuntime.runMain
 )
 
+const Frontmatter = Schema.Struct({
+  title: Schema.String,
+  description: Schema.String
+})
+
+// Reads a directory's `index.md`. Frontmatter marks the directory as a guide.
+const readIndex = Effect.fn("readIndex")(function*(directory: string) {
+  const pathService = yield* Path.Path
+  const fs = yield* FileSystem.FileSystem
+
+  const content = yield* fs.readFileString(pathService.join(directory, "index.md")).pipe(
+    Effect.map(normalizeNewlines),
+    // Only a missing index is an empty one. Any other failure stops the run.
+    Effect.catchIf((error) => error.reason._tag === "NotFound", () => Effect.succeed(""))
+  )
+  const match = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(content)
+  if (match === null) {
+    return { guide: undefined, body: String.trim(content) } as const
+  }
+  const guide = yield* Schema.decodeUnknownEffect(Frontmatter)(Yaml.parse(match[1])).pipe(Effect.orDie)
+  return { guide, body: String.trim(content.slice(match[0].length)) } as const
+})
+
+// Files checked out with CRLF line endings generate the same output.
+const normalizeNewlines = String.replaceAll("\r\n", "\n")
+
+const linkItem = (title: string, path: string, description: string | undefined) => {
+  const link = `- **[${title}](./${path})**`
+  if (!description) return link
+  if (!description.includes("\n")) return `${link}: ${description}`
+  const indented = description.split("\n").map((line) => `  ${line}`).join("\n")
+  return `${link}:\n${indented}`
+}
+
 const directoryToMarkdown = Effect.fn("directoryToMarkdown")(
   function*(
-    directory: string
+    directory: string,
+    options: RenderOptions
   ): Effect.fn.Return<string, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> {
     const pathService = yield* Path.Path
     const fs = yield* FileSystem.FileSystem
 
-    const indexMd = yield* fs.readFileString(pathService.join(directory, "index.md")).pipe(
-      Effect.map(String.trim),
-      Effect.orElseSucceed(() => null)
-    )
+    const indexMd = (yield* readIndex(directory)).body
 
     const allFiles = yield* fs.readDirectory(directory)
     const hasInlineFiles = allFiles.some((file) => pathService.basename(file).startsWith("0") && /\.tsx?$/.test(file))
@@ -84,12 +132,24 @@ const directoryToMarkdown = Effect.fn("directoryToMarkdown")(
 
         if (stat.type === "Directory") {
           if (basename === "fixtures") return null
-          return `${yield* directoryToMarkdown(filePath)}\n`
+
+          // A guide is written to its own file and linked from here.
+          const { guide } = yield* readIndex(filePath)
+          if (guide) {
+            const guidePath = pathService.join(filePath, guideFileName)
+            const markdown = yield* directoryToMarkdown(filePath, { linkBase: filePath, heading: "##" })
+            yield* fs.writeFileString(guidePath, `# ${guide.title}\n\n${markdown}\n`)
+            return linkItem(guide.title, pathService.relative(options.linkBase, guidePath), guide.description)
+          }
+
+          // An inlined section may have been a guide before.
+          yield* fs.remove(pathService.join(filePath, guideFileName), { force: true })
+          return `${yield* directoryToMarkdown(filePath, options)}\n`
         } else if (/\.tsx?$/.test(file)) {
           const metadata = yield* tsFileMetadata(filePath)
 
           if (metadata.fileNameWithoutExt.startsWith("0")) {
-            return `### ${metadata.title}
+            return `${options.heading} ${metadata.title}
 
 ${metadata.description ?? ""}
 
@@ -99,28 +159,14 @@ ${metadata.content}
 `
           }
 
-          const relativePath = pathService.relative(process.cwd(), filePath)
-          const link = `[${metadata.title}](./${relativePath})`
-          let content = ""
-
-          if (hasInlineFiles && metadata.fileNameWithoutExt.startsWith("10")) {
-            content += `### More examples\n\n`
-          }
-
-          content += `- **${link}**`
-
-          if (metadata.description) {
-            if (metadata.description.includes("\n")) {
-              const indentedDescription = metadata.description
-                .split("\n")
-                .map((line) => `  ${line}`)
-                .join("\n")
-              content += `:\n${indentedDescription}`
-            } else {
-              content += `: ${metadata.description}`
-            }
-          }
-          return content
+          const item = linkItem(
+            metadata.title,
+            pathService.relative(options.linkBase, filePath),
+            metadata.description
+          )
+          return hasInlineFiles && metadata.fileNameWithoutExt.startsWith("10")
+            ? `${options.heading} More examples\n\n${item}`
+            : item
         }
 
         return null
@@ -140,7 +186,7 @@ const tsFileMetadata = Effect.fn("tsFileMetadata")(function*(filePath: string) {
   const pathService = yield* Path.Path
   const fs = yield* FileSystem.FileSystem
 
-  let content = yield* fs.readFileString(filePath)
+  let content = normalizeNewlines(yield* fs.readFileString(filePath))
   const fileNameWithoutExt = pathService.basename(filePath, pathService.extname(filePath))
 
   let title: string = pipe(

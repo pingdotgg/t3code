@@ -6,6 +6,7 @@ import {
   PEER_LINK_THREAD_ITEM_ROUTE,
   PEER_LINK_THREAD_STREAM_ROUTE,
   type PeerLinkError,
+  type PeerLinkSubscribeThreadInput,
   type PeerLinkThreadHistoryInput,
   type PeerLinkThreadInput,
   type PeerLinkThreadItemInput,
@@ -27,6 +28,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import { linkedSnapshotHash } from "./linkedSnapshotHash.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 
 /**
@@ -43,9 +45,9 @@ const SILENT_STREAM_TIMEOUT = Duration.seconds(75);
 export class PeerThreadRelay extends Context.Service<
   PeerThreadRelay,
   {
-    /** A snapshot of the thread, then its live items, until the client or the peer ends it. */
+    /** A snapshot or confirmation of the held one, then the live items. */
     readonly subscribe: (
-      input: PeerLinkThreadInput,
+      input: PeerLinkSubscribeThreadInput,
     ) => Stream.Stream<OrchestrationV2ThreadStreamItem, PeerLinkThreadReadError>;
     /** The turns before a snapshot's window, as the owner's client pages them. */
     readonly historyPage: (
@@ -112,7 +114,7 @@ const fromStatus = (status: number, code: string | undefined, label: string) => 
       label,
       message:
         code === "linked_environments_off"
-          ? `${label} has Linked environments turned off. Turn it on in its Settings → Labs.`
+          ? `${label} has linked environments turned off. If it runs an older T3 Code version, update it or turn them on in its Settings → Labs.`
           : `${label} refused the read. Its link may have been revoked there; link it again.`,
     });
   }
@@ -141,11 +143,11 @@ const make = Effect.gen(function* () {
     PeerLinkThreadReadError,
     Scope.Scope
   > {
-    if (!(yield* links.enabled)) {
+    if (links.disabled !== undefined) {
       return yield* new PeerLinkThreadReadError({
         reason: "disabled",
         label: null,
-        message: PeerLinks.LINKED_ENVIRONMENTS_OFF,
+        message: links.disabled,
       });
     }
     const link = yield* links.get(input.environmentId).pipe(
@@ -229,7 +231,14 @@ const make = Effect.gen(function* () {
 
   const subscribe: PeerThreadRelay["Service"]["subscribe"] = (input) =>
     Stream.unwrap(
-      open(input, PEER_LINK_THREAD_STREAM_ROUTE, {}).pipe(
+      open(input, PEER_LINK_THREAD_STREAM_ROUTE, {
+        ...(input.ifSnapshotMatches ? { ifSnapshotMatches: input.ifSnapshotMatches } : {}),
+        ...(input.acceptCompactTurnItems === true ? { compactTurnItems: "1" } : {}),
+        ...(input.acceptDedupedBodies === true ? { dedupeBodies: "1" } : {}),
+        ...(input.acceptTextDeltas === true ? { textDeltas: "1" } : {}),
+        ...(input.acceptCompactItemBodies === true ? { compactItemBodies: "1" } : {}),
+        compactIds: "1",
+      }).pipe(
         Effect.map(({ label, response }) =>
           response.stream.pipe(
             Stream.timeoutOrElse({
@@ -242,9 +251,18 @@ const make = Effect.gen(function* () {
             // That includes an event type from a newer peer, which cannot be encoded again.
             Stream.filterMap((event) => {
               const item = decodeStreamItem(event.data);
-              return Option.isSome(item) && item.value.kind !== "unknown-event"
-                ? Result.succeed(item.value)
-                : Result.failVoid;
+              if (Option.isNone(item) || item.value.kind === "unknown-event")
+                return Result.failVoid;
+              if (item.value.kind !== "snapshot" || input.ifSnapshotMatches === undefined) {
+                return Result.succeed(item.value);
+              }
+              // An older owner still sends its full snapshot. Save the client hop in that case too.
+              const snapshotHash = linkedSnapshotHash(event.data);
+              return Result.succeed(
+                snapshotHash === input.ifSnapshotMatches
+                  ? { kind: "synchronized" as const }
+                  : { ...item.value, snapshotHash },
+              );
             }),
             Stream.mapError((error) =>
               error._tag === "PeerLinkThreadReadError" ? error : unreachable(label, error),
@@ -260,7 +278,7 @@ const make = Effect.gen(function* () {
     subscribe,
     historyPage: Effect.fn("PeerThreadRelay.historyPage")((input) =>
       readJson(
-        open(input, PEER_LINK_THREAD_HISTORY_ROUTE, { cursor: input.cursor }),
+        open(input, PEER_LINK_THREAD_HISTORY_ROUTE, { cursor: input.cursor, compactIds: "1" }),
         decodeHistoryPage,
       ),
     ),

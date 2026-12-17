@@ -6,6 +6,7 @@ import { CODEX_ARTIFACT_TEMPLATE_HAST_PROPERTIES } from "./codexArtifactTemplate
 import {
   isWindowsDrivePathHref,
   normalizeMarkdownLinkDestination,
+  parseMarkdownFileLink,
   parseMarkdownSandboxFileLink,
 } from "./markdownLinks.ts";
 import { THREAD_LINK_PROTOCOL } from "./threadLinks.ts";
@@ -171,11 +172,31 @@ export function rehypePreserveImageSourceMeta() {
 }
 
 const IMAGE_SRC_PROTOCOLS = [...(defaultSchema.protocols?.src ?? []), "file", "t3-context"];
+const NORMALIZED_HREF_SCHEMES = new Set([...(defaultSchema.protocols?.href ?? []), "file"]);
 
-// The sanitizer compares schemes case-sensitively, so lowercase accepted file link schemes first.
+// The sanitizer compares schemes case-sensitively, so lowercase accepted link schemes first.
+function normalizeHrefScheme(href: string): string {
+  return href.replace(/^([a-z][a-z0-9+.-]*):/i, (match, scheme: string) => {
+    const lower = scheme.toLowerCase();
+    return NORMALIZED_HREF_SCHEMES.has(lower) ? `${lower}:` : match;
+  });
+}
+
 function normalizeLocalFileHref(href: string): string {
   if (/^sandbox:/i.test(href)) {
     return parseMarkdownSandboxFileLink(href) ? href.replace(/^sandbox:/i, "sandbox:") : "";
+  }
+  // Without a scheme the URL constructor only throws, which costs microseconds per relative link.
+  if (!href.includes(":")) return href;
+  // The sanitizer reads `.gitignore:3` or `README.md:3` as an unknown URL scheme and drops it;
+  // `file:2026/a.md` has an allowed scheme and keeps its target.
+  const prefix = /^([^/:]+):\d/.exec(href)?.[1];
+  const keepsHref = !prefix || CHAT_MARKDOWN_SANITIZE_SCHEMA.protocols.href.includes(prefix);
+  const file = !keepsHref && parseMarkdownFileLink(href);
+  if (file) {
+    // The parser reads `src\a.ts:3` and `~\a.md:3` with `/`; behind `./` the `\` would stay literal.
+    const slashed = href.replace(/^[^:]+/, (path) => path.replace(/\\|%5c/gi, "/"));
+    return slashed !== href && !/\\|%5c/i.test(file.path) ? slashed : `./${href}`;
   }
   try {
     const url = new URL(href);
@@ -191,7 +212,7 @@ export function rehypeNormalizeLocalFileLinks() {
     const visit = (node: MarkdownImageHastNode) => {
       const href = node.properties?.href;
       if (node.type === "element" && node.tagName === "a" && typeof href === "string") {
-        const normalized = normalizeLocalFileHref(normalizeUrlScheme(href));
+        const normalized = normalizeLocalFileHref(normalizeHrefScheme(href));
         if (normalized !== href) node.properties = { ...node.properties, href: normalized };
       }
       node.children?.forEach(visit);
@@ -216,7 +237,7 @@ export const CHAT_MARKDOWN_SANITIZE_SCHEMA = {
     // Spaces typed at the start of a user's line (keepLeadingWhitespace).
     span: [...(defaultSchema.attributes?.span ?? []), "dataLeadingWhitespace"],
     div: [...(defaultSchema.attributes?.div ?? []), ...CODEX_ARTIFACT_TEMPLATE_HAST_PROPERTIES],
-    a: [...(defaultSchema.attributes?.a ?? []), "dataPullRequestAutolink"],
+    a: [...(defaultSchema.attributes?.a ?? []), "dataPullRequestAutolink", "dataBareDrivePath"],
     img: [
       ...(defaultSchema.attributes?.img ?? []),
       "dataDarkSrc",

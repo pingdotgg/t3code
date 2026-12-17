@@ -98,23 +98,41 @@ function isSameKeybindingRule(left: KeybindingRule, right: KeybindingRule): bool
   return keybindingRuleIdentity(left) === keybindingRuleIdentity(right);
 }
 
+function defaultKeybinding(command: KeybindingRule["command"], key: string): KeybindingRule {
+  const rule = DEFAULT_KEYBINDINGS.find((entry) => entry.command === command && entry.key === key);
+  if (!rule) throw new Error(`Missing default keybinding ${command} (${key})`);
+  return rule;
+}
+
 const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
   readonly id: string;
   readonly alongside: KeybindingRule;
   readonly rule: KeybindingRule;
+  readonly replaceAlongsideWith?: KeybindingRule;
 }> = [
   {
     id: "composer.sendBackground:mod+enter",
-    alongside: {
-      key: "mod+alt+enter",
-      command: "composer.sendBackground",
-      when: "composerFocus && draftThreadRoute",
-    },
-    rule: {
-      key: "mod+enter",
-      command: "composer.sendBackground",
-      when: "composerFocus && draftThreadRoute",
-    },
+    alongside: defaultKeybinding("composer.sendBackground", "mod+alt+enter"),
+    rule: defaultKeybinding("composer.sendBackground", "mod+enter"),
+  },
+  {
+    id: "thread.steerQueuedMessage:ctrl+enter",
+    alongside: defaultKeybinding("thread.steerQueuedMessage", "mod+shift+enter"),
+    rule: defaultKeybinding("thread.steerQueuedMessage", "ctrl+enter"),
+  },
+  // Saved configs keep the old Cmd+Shift+3/4 defaults, which macOS takes for screenshots; they
+  // would also outrank the new Mac rule as the shortcut the Usage page shows.
+  {
+    id: "usage.period.month:mod+alt+3",
+    alongside: { key: "mod+shift+3", command: "usage.period.month", when: "usagePageOpen" },
+    rule: defaultKeybinding("usage.period.month", "mod+alt+3"),
+    replaceAlongsideWith: defaultKeybinding("usage.period.month", "mod+shift+3"),
+  },
+  {
+    id: "usage.period.quarter:mod+alt+4",
+    alongside: { key: "mod+shift+4", command: "usage.period.quarter", when: "usagePageOpen" },
+    rule: defaultKeybinding("usage.period.quarter", "mod+alt+4"),
+    replaceAlongsideWith: defaultKeybinding("usage.period.quarter", "mod+shift+4"),
   },
 ];
 
@@ -123,7 +141,9 @@ function keybindingShortcutContext(rule: KeybindingRule): string | null {
   if (!parsed) return null;
   const encoded = encodeShortcut(parsed);
   if (!encoded) return null;
-  return `${encoded}\u0000${rule.when ?? ""}`;
+  if (rule.when === undefined) return `${encoded}\u0000`;
+  const whenAst = parseKeybindingWhenExpression(rule.when);
+  return `${encoded}\u0000${whenAst ? encodeWhenAst(whenAst) : rule.when}`;
 }
 
 function hasSameShortcutContext(left: KeybindingRule, right: KeybindingRule): boolean {
@@ -324,7 +344,7 @@ const make = Effect.gen(function* () {
         decodedRule._tag === "Success" &&
         decodeResolvedKeybindingFromConfigExit(decodedRule.value)._tag === "Success"
       ) {
-        return { value: decodedRule.value, rule: decodedRule.value };
+        return { value: entry, rule: decodedRule.value };
       }
       return { value: entry, rule: null };
     });
@@ -334,11 +354,12 @@ const make = Effect.gen(function* () {
     {
       readonly keybindings: readonly KeybindingRule[];
       readonly issues: readonly ServerConfigIssue[];
+      readonly entries: ReadonlyArray<unknown>;
     },
     KeybindingsConfigError
   > {
     if (!(yield* readConfigExists)) {
-      return { keybindings: [], issues: [] };
+      return { keybindings: [], issues: [], entries: [] };
     }
 
     const rawConfig = yield* readRawConfig;
@@ -348,6 +369,7 @@ const make = Effect.gen(function* () {
       return {
         keybindings: [],
         issues: [malformedConfigIssue(detail)],
+        entries: [],
       };
     }
 
@@ -382,7 +404,7 @@ const make = Effect.gen(function* () {
       keybindings.push(decodedRule.value);
     }
 
-    return { keybindings, issues };
+    return { keybindings, issues, entries: decodedEntries.value };
   });
 
   const appliedMigrationsPath = path.join(
@@ -579,7 +601,16 @@ const make = Effect.gen(function* () {
         });
       }
       if (defaultsToAppend.length > 0) {
-        yield* writeConfigAtomically([...defaultsToAppend, ...customConfig]);
+        const appendedReplacements = pendingLateDefaults.filter(
+          (late) => late.replaceAlongsideWith && defaultsToAppend.includes(late.rule),
+        );
+        // With no issues every entry decoded, so the written-back raw entries line up by index.
+        const updatedConfig = customConfig.map(
+          (entry, index) =>
+            appendedReplacements.find((late) => isSameKeybindingRule(entry, late.alongside))
+              ?.replaceAlongsideWith ?? runtimeConfig.entries[index],
+        );
+        yield* writeConfigAtomically([...defaultsToAppend, ...updatedConfig]);
       }
       const settledLateDefaults = pendingLateDefaults.filter(
         (late) => !skippedDefaults.includes(late.rule),
@@ -710,12 +741,11 @@ const make = Effect.gen(function* () {
   });
 
   const start = Effect.gen(function* () {
-    const alreadyStarted = yield* Ref.get(startedRef);
+    const alreadyStarted = yield* Ref.getAndSet(startedRef, true);
     if (alreadyStarted) {
       return yield* Deferred.await(startedDeferred);
     }
 
-    yield* Ref.set(startedRef, true);
     const startup = Effect.gen(function* () {
       yield* startWatcher;
       yield* syncDefaultKeybindingsOnStartup;
@@ -755,9 +785,6 @@ const make = Effect.gen(function* () {
           // A saved rule overrides every inherited default for its command.
           let siblingDefaults: ReadonlyArray<KeybindingRule> = [];
           if (
-            (!replaceTarget ||
-              (replaceTarget.command === rule.command &&
-                DEFAULT_KEYBINDINGS.some((entry) => isSameKeybindingRule(entry, replaceTarget)))) &&
             !customConfig.some(({ rule: entry }) => entry?.command === rule.command) &&
             decodeResolvedKeybindingFromConfigExit(rule)._tag === "Success"
           ) {

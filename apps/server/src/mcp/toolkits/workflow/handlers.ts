@@ -38,15 +38,19 @@ export const layer = McpToolAccess.toLayer(WorkflowToolkit, {
           };
         }
         if (input.action === "list") {
-          return {
-            runs: yield* workflows
-              .list({
-                ...(input.status === undefined ? {} : { status: input.status }),
-                ...(input.tag === undefined ? {} : { tag: input.tag }),
-                ...(input.subject === undefined ? {} : { subject: input.subject }),
-              })
-              .pipe(Effect.mapError(refused)),
-          };
+          const paged = input.limit !== undefined || input.before !== undefined;
+          const limit = input.limit ?? 500;
+          const runs = yield* workflows
+            .list({
+              ...(input.status === undefined ? {} : { status: input.status }),
+              ...(input.tag === undefined ? {} : { tag: input.tag }),
+              ...(input.subject === undefined ? {} : { subject: input.subject }),
+              // One more than asked, to tell whether more follow.
+              ...(paged ? { limit: limit + 1 } : {}),
+              ...(input.before === undefined ? {} : { before: input.before }),
+            })
+            .pipe(Effect.mapError(refused));
+          return paged ? { runs: runs.slice(0, limit), more: runs.length > limit } : { runs };
         }
         const runId = yield* required(input.runId, "runId");
         return yield* workflows.get(runId).pipe(Effect.mapError(refused));
@@ -95,7 +99,10 @@ export const layer = McpToolAccess.toLayer(WorkflowToolkit, {
           const delivery = yield* workflows
             .signal(address, value, { id, ...(answeredBy === undefined ? {} : { answeredBy }) })
             .pipe(Effect.mapError(refused));
-          return { delivery };
+          // Older CLIs read only `delivered` and `buffered`.
+          return delivery === "already_delivered"
+            ? { delivery: "delivered", alreadyDelivered: true }
+            : { delivery };
         }
         if (input.action === "withdraw") {
           const runId = yield* required(input.runId, "runId");

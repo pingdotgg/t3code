@@ -1,26 +1,11 @@
 import type { SecretRequestItem } from "@t3tools/client-runtime/secret-request";
 import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
 
 import { render, stubGlobal } from "../../../test/render";
-
-const state = vi.hoisted(() => ({ answer: vi.fn() }));
-vi.mock(import("../../state/session"), async (importOriginal) => ({
-  ...(await importOriginal()),
-  useEnvironmentScope: () => false,
-}));
-vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => state.answer }));
-vi.mock(import("../../state/server"), async (importOriginal) => {
-  const actual = await importOriginal();
-  const config = Atom.make(null);
-  return {
-    ...actual,
-    serverEnvironment: { ...actual.serverEnvironment, configValueAtom: () => config },
-  };
-});
-
+import { serverEnvironment } from "../../state/server";
 import { SecretRequestCard } from "./SecretRequestCard";
 
 const environmentId = EnvironmentId.make("local");
@@ -50,7 +35,9 @@ const item: SecretRequestItem = {
 };
 
 it("fills only the masked field and waits for Save securely before sending", async () => {
-  state.answer.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  using answer = vi
+    .spyOn(serverEnvironment.answerSecretRequest, "run")
+    .mockReturnValue(Effect.void);
   const openMenu = vi.fn(async () => {
     const target = document.activeElement;
     expect(target).toBeInstanceOf(HTMLInputElement);
@@ -68,12 +55,12 @@ it("fills only the masked field and waits for Save securely before sending", asy
   await screen.getByRole("textbox", { name: "Password" }).fill("old-password");
   await screen.getByRole("button", { name: "Fill from Passwords" }).click();
   expect(openMenu).toHaveBeenCalledTimes(1);
-  expect(state.answer).not.toHaveBeenCalled();
+  expect(answer).not.toHaveBeenCalled();
   await expect
     .element(screen.getByLabelText("Password", { exact: true }))
     .toHaveValue("fixture-password");
   await screen.getByRole("button", { name: "Save securely" }).click();
-  expect(state.answer).toHaveBeenCalledExactlyOnceWith({
+  expect(answer).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
     environmentId,
     input: {
       threadId: item.threadId,

@@ -139,6 +139,18 @@ export function resolveProjectPathForDispatch(
   return normalizeProjectPathForDispatch(`${base.root}${nextSegments.join(base.separator)}`);
 }
 
+/**
+ * A folder picked in a native dialog is a physical path, so trimming it can name its sibling.
+ * Project roots are stored trimmed, so POSIX paths ending in whitespace cannot be added as picked.
+ * Windows file names cannot end in whitespace, so a picked Windows path keeps its usual handling.
+ */
+export function isUnrepresentablePickedProjectPath(value: string, platform: string): boolean {
+  if (isWindowsPlatform(platform)) return false;
+  // Some pickers append a separator: `/srv/demo /` still ends at a folder named `demo `.
+  const path = value.replace(/\/+$/, "");
+  return path !== path.trim();
+}
+
 export function findProjectByPath<T extends { workspaceRoot?: string; cwd?: string }>(
   projects: ReadonlyArray<T>,
   candidatePath: string,
@@ -168,9 +180,11 @@ export function inferProjectTitleFromPath(value: string): string {
   const normalized = normalizeProjectPathForDispatch(value);
   const absolutePath = splitAbsolutePath(normalized);
   if (absolutePath) {
-    // A `//server/share` root has no segments of its own but is still named after its share.
+    // A `//server/share` or `\\server\share` root has no segments of its own but is still named after its share.
     const rootName =
-      absolutePath.separator === "/" ? normalized.split("/").findLast(Boolean) : undefined;
+      absolutePath.separator === "/" || isUncPath(normalized)
+        ? splitPathSegments(absolutePath.root, absolutePath.separator).findLast(Boolean)
+        : undefined;
     return absolutePath.segments.findLast(Boolean) ?? rootName ?? normalized;
   }
   const segments = normalized.split(/[/\\]/);

@@ -1,6 +1,8 @@
 // What a Chromium trace of client-metrics.ts says about each measured step: the input's
 // task, the style and layout scripts forced inside it, where its JS time went by original source,
 // and the long tasks that followed. Pure, so it is tested on synthetic events.
+import type * as NodeModule from "node:module";
+
 import * as Schema from "effect/Schema";
 
 import { round } from "../core/report.ts";
@@ -66,6 +68,14 @@ export type SourceMapper = (
   line: number,
   column: number,
 ) => { readonly source: string; readonly line: number } | undefined;
+
+/** A 0-based generated position's original source and line, if the map gives one. */
+export function originalPosition(map: NodeModule.SourceMap, line: number, column: number) {
+  const entry = map.findEntry(line, column);
+  // Node returns an undefined source for a generated-only segment, despite its types.
+  if (!("originalSource" in entry) || entry.originalSource === undefined) return undefined;
+  return { source: entry.originalSource, line: entry.originalLine };
+}
 
 /**
  * Steps are marked in the page with `performance.mark(MARK_PREFIX + label)` before their input,

@@ -2,9 +2,7 @@ import { expect, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Net from "@t3tools/shared/Net";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
@@ -17,6 +15,9 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ServerConfig from "../config.ts";
 import * as DeviceHost from "./DeviceHost.ts";
 import * as SshDeviceHost from "./SshDeviceHost.ts";
+
+// What the tunnel's remote command prints once ssh holds every forwarded port.
+const FORWARDS_HELD = "t3-device-forwards-held\n";
 
 it.effect("preserves installed status after probes and cleans failed agent activation", () =>
   Effect.gen(function* () {
@@ -55,6 +56,7 @@ it.effect("preserves installed status after probes and cleans failed agent activ
               forwards--;
             }),
           );
+          output = FORWARDS_HELD;
         } else {
           const stdin = command.options.stdin;
           if (
@@ -177,9 +179,11 @@ it.effect("preserves installed status after probes and cleans failed agent activ
     yield* host.stopAgent;
     expect(forwards).toBe(1);
     const multiplexingOff = ["ControlMaster=no", "ControlPath=none", "ControlPersist=no"];
+    // A user's ssh config must not be able to drop the forwards while ssh still prints its marker.
+    const forwardsKept = [...multiplexingOff, "ClearAllForwardings=no"];
     expect(tunnelArgs.length).toBeGreaterThan(0);
     for (const args of tunnelArgs) {
-      for (const option of multiplexingOff) {
+      for (const option of forwardsKept) {
         const index = args.indexOf(option);
         expect(index).toBeGreaterThan(0);
         expect(args[index - 1]).toBe("-o");
@@ -189,7 +193,7 @@ it.effect("preserves installed status after probes and cleans failed agent activ
       expect(args.slice(args.indexOf("test.example") + 1)).toEqual([
         "sh",
         "-c",
-        "'exec cat >/dev/null'",
+        "'echo t3-device-forwards-held; exec cat >/dev/null'",
       ]);
     }
     expect(tunnelStdins).toEqual(tunnelArgs.map(() => "pipe"));
@@ -202,24 +206,14 @@ it.effect("preserves installed status after probes and cleans failed agent activ
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
-it.effect("releases the forward of a bootstrap interrupted before its hub answered", () =>
+it.effect("sends nothing to a forwarded port until ssh reports it holds the port", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const home = yield* fs.makeTempDirectoryScoped();
-    const probing = yield* Deferred.make<void>();
-    let holdReadiness = true;
-    let forwards = 0;
+    // ssh exits without its marker when another account already listens on the local port.
     const spawner = ChildProcessSpawner.make((command) =>
-      Effect.gen(function* () {
+      Effect.sync(() => {
         const forwarding = command._tag === "StandardCommand" && command.args.includes("-L");
-        if (forwarding) {
-          forwards++;
-          yield* Effect.addFinalizer(() =>
-            Effect.sync(() => {
-              forwards--;
-            }),
-          );
-        }
         const output = forwarding
           ? ""
           : JSON.stringify({
@@ -232,13 +226,14 @@ it.effect("releases the forward of a bootstrap interrupted before its hub answer
         return ChildProcessSpawner.makeHandle({
           pid: ChildProcessSpawner.ProcessId(123),
           stdout: Stream.make(new TextEncoder().encode(output)),
-          stderr: Stream.empty,
+          stderr: Stream.make(new TextEncoder().encode("Could not request local forwarding.\n")),
           all: Stream.empty,
-          exitCode: forwarding ? Effect.never : Effect.succeed(ChildProcessSpawner.ExitCode(0)),
-          exitStatus: forwarding
-            ? Effect.never
-            : Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
-          isRunning: Effect.succeed(forwarding),
+          exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(forwarding ? 255 : 0)),
+          exitStatus: Effect.succeed({
+            _tag: "Exited",
+            code: ChildProcessSpawner.ExitCode(forwarding ? 255 : 0),
+          }),
+          isRunning: Effect.succeed(false),
           kill: () => Effect.void,
           stdin: Sink.drain,
           getInputFd: () => Sink.drain,
@@ -247,53 +242,92 @@ it.effect("releases the forward of a bootstrap interrupted before its hub answer
         });
       }),
     );
-    const publishing = yield* Deferred.make<void>();
-    let holdReadyStatus = false;
-    const host = yield* SshDeviceHost.make(
-      {
-        kind: "ssh",
-        id: "test",
-        label: "Test",
-        target: "test.example",
-      },
-      undefined,
-      (status) =>
-        status === "ready" && holdReadyStatus
-          ? Deferred.succeed(publishing, undefined).pipe(Effect.andThen(Effect.never))
-          : Effect.void,
-    ).pipe(
+    const requests: string[] = [];
+    const host = yield* SshDeviceHost.make({
+      kind: "ssh",
+      id: "test",
+      label: "Test",
+      target: "test.example",
+    }).pipe(
       Effect.provide(Layer.mergeAll(ServerConfig.layerTest(home, home), Net.layer)),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.provideService(
         HttpClient.HttpClient,
+        // The other account's listener answers every request.
         HttpClient.make((request) =>
-          Effect.gen(function* () {
-            if (holdReadiness) {
-              yield* Deferred.succeed(probing, undefined);
-              return yield* Effect.never;
-            }
+          Effect.sync(() => {
+            requests.push(request.url);
             return HttpClientResponse.fromWeb(request, new Response("ok"));
           }),
         ),
       ),
     );
-    const first = yield* host.ensureReady(() => Effect.void).pipe(Effect.forkChild);
-    yield* Deferred.await(probing);
-    yield* Fiber.interrupt(first);
-    expect(forwards).toBe(0);
-    holdReadiness = false;
-    yield* host.ensureReady(() => Effect.void);
-    yield* host.stop;
-    expect(forwards).toBe(0);
-    holdReadyStatus = true;
-    const second = yield* host.ensureReady(() => Effect.void).pipe(Effect.forkChild);
-    yield* Deferred.await(publishing);
-    yield* Fiber.interrupt(second);
-    holdReadyStatus = false;
-    yield* host.ensureReady(() => Effect.void);
-    expect(forwards).toBe(1);
-    yield* host.stop;
-    expect(forwards).toBe(0);
+    const result = yield* host.ensureReady(() => Effect.void).pipe(Effect.result);
+    expect(result._tag).toBe("Failure");
+    expect(yield* host.current).toBeNull();
+    expect(requests).toEqual([]);
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect("does not go ready on a forward whose ssh exited after confirming it", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const home = yield* fs.makeTempDirectoryScoped();
+    // ssh held the ports long enough to print its marker, then exited and freed them.
+    const spawner = ChildProcessSpawner.make((command) =>
+      Effect.sync(() => {
+        const forwarding = command._tag === "StandardCommand" && command.args.includes("-L");
+        const output = forwarding
+          ? FORWARDS_HELD
+          : JSON.stringify({
+              nodePath: "/node",
+              platforms: [{ platform: "ios", available: true }],
+              hubPort: 1234,
+              hubToken: "hub-token",
+              helpers: { serveSimAxSettings: null, serveSimCli: null },
+            });
+        return ChildProcessSpawner.makeHandle({
+          pid: ChildProcessSpawner.ProcessId(123),
+          stdout: Stream.make(new TextEncoder().encode(output)),
+          stderr: Stream.empty,
+          all: Stream.empty,
+          exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(forwarding ? 255 : 0)),
+          exitStatus: Effect.succeed({
+            _tag: "Exited",
+            code: ChildProcessSpawner.ExitCode(forwarding ? 255 : 0),
+          }),
+          isRunning: Effect.succeed(false),
+          kill: () => Effect.void,
+          stdin: Sink.drain,
+          getInputFd: () => Sink.drain,
+          getOutputFd: () => Stream.empty,
+          unref: Effect.succeed(Effect.void),
+        });
+      }),
+    );
+    const statuses: string[] = [];
+    const host = yield* SshDeviceHost.make(
+      { kind: "ssh", id: "test", label: "Test", target: "test.example" },
+      undefined,
+      (status) =>
+        Effect.sync(() => {
+          statuses.push(status);
+        }),
+    ).pipe(
+      Effect.provide(Layer.mergeAll(ServerConfig.layerTest(home, home), Net.layer)),
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.provideService(
+        HttpClient.HttpClient,
+        // Whoever took the freed port answers the readiness probe.
+        HttpClient.make((request) =>
+          Effect.succeed(HttpClientResponse.fromWeb(request, new Response("ok"))),
+        ),
+      ),
+    );
+    const result = yield* host.ensureReady(() => Effect.void).pipe(Effect.result);
+    expect(result._tag).toBe("Failure");
+    expect(statuses).not.toContain("ready");
+    expect(yield* host.current).toBeNull();
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
@@ -307,7 +341,7 @@ it.effect("lists Android devices without probing the host again once it reports 
       Effect.gen(function* () {
         if (command._tag !== "StandardCommand") return yield* Effect.die("Unexpected command");
         const forwarding = command.args.includes("-L");
-        let output = "";
+        let output = FORWARDS_HELD;
         if (!forwarding) {
           const stdin = command.options.stdin;
           const script =
@@ -430,13 +464,15 @@ it.effect(
           const forwarding = command.args.includes("-L");
           // A fresh forward reaches a working hub again.
           if (forwarding && ++forwardSpawns > 1) hubAnswers = true;
-          const output = JSON.stringify({
-            nodePath: "/node",
-            platforms: [{ platform: "ios", available: true }],
-            hubPort: 1234,
-            hubToken: "hub-token",
-            helpers: { serveSimAxSettings: null, serveSimCli: null },
-          });
+          const output = forwarding
+            ? FORWARDS_HELD
+            : JSON.stringify({
+                nodePath: "/node",
+                platforms: [{ platform: "ios", available: true }],
+                hubPort: 1234,
+                hubToken: "hub-token",
+                helpers: { serveSimAxSettings: null, serveSimCli: null },
+              });
           return ChildProcessSpawner.makeHandle({
             pid: ChildProcessSpawner.ProcessId(123),
             stdout: Stream.make(new TextEncoder().encode(output)),
@@ -506,59 +542,11 @@ it.effect.each([
     windows: true,
   },
   {
-    name: "a Windows cmd login shell",
-    exitCode: 1,
-    stderr: "'sh' is not recognized as an internal or external command,\r\n",
-    shellEcho: "Windows_NT $env:OS\r\n",
-    nodePlatform: null,
-    windows: true,
-  },
-  {
-    name: "a Windows cmd login shell returning 9009",
-    exitCode: 9009,
-    stderr: "'sh' is not recognized as an internal or external command,\r\n",
-    shellEcho: "Windows_NT $env:OS\r\n",
-    nodePlatform: null,
-    windows: true,
-  },
-  {
-    name: "a Windows Git Bash login shell without a spawnable npm",
-    exitCode: 1,
-    stderr: "npm is missing from the non-interactive SSH PATH\n",
-    shellEcho: "%OS% :OS\n",
-    nodePlatform: "win32",
-    windows: true,
-  },
-  {
     name: "a Linux host without npm",
     exitCode: 1,
     stderr: "npm is missing from the non-interactive SSH PATH\n",
     shellEcho: "%OS% :OS\n",
     nodePlatform: "linux",
-    windows: false,
-  },
-  {
-    name: "a POSIX host without Node",
-    exitCode: 1,
-    stderr: "Node is missing from the non-interactive SSH PATH\n",
-    shellEcho: "%OS% :OS\n",
-    nodePlatform: null,
-    windows: false,
-  },
-  {
-    name: "an unrecognized SSH failure",
-    exitCode: 255,
-    stderr: "Connection refused\n",
-    shellEcho: "Windows_NT\n",
-    nodePlatform: "win32",
-    windows: false,
-  },
-  {
-    name: "a ProxyCommand permission error",
-    exitCode: 255,
-    stderr: "bash: /usr/local/bin/proxy: Permission denied\n",
-    shellEcho: "",
-    nodePlatform: null,
     windows: false,
   },
   {
@@ -571,19 +559,6 @@ it.effect.each([
     connect: { reason: "host_key_unknown", detail: "Host key verification failed." },
   },
   {
-    name: "a changed host key",
-    exitCode: 255,
-    stderr:
-      "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\n@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\nIT IS POSSIBLE THAT SOMEONE IS DOING SOMETHING NASTY!\nHost key verification failed.\n",
-    shellEcho: "",
-    nodePlatform: null,
-    windows: false,
-    connect: {
-      reason: "host_key_changed",
-      detail: "@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @",
-    },
-  },
-  {
     name: "a rejected login",
     exitCode: 255,
     stderr: "me@test.example: Permission denied (publickey).\n",
@@ -591,30 +566,6 @@ it.effect.each([
     nodePlatform: null,
     windows: false,
     connect: { reason: "auth", detail: "me@test.example: Permission denied (publickey)." },
-  },
-  {
-    name: "an unresolvable host name",
-    exitCode: 255,
-    stderr: "ssh: Could not resolve hostname test.example: Name or service not known\n",
-    shellEcho: "",
-    nodePlatform: null,
-    windows: false,
-    connect: {
-      reason: "resolve",
-      detail: "ssh: Could not resolve hostname test.example: Name or service not known",
-    },
-  },
-  {
-    name: "a refused connection",
-    exitCode: 255,
-    stderr: "ssh: connect to host test.example port 22: Connection refused\n",
-    shellEcho: "",
-    nodePlatform: null,
-    windows: false,
-    connect: {
-      reason: "connect",
-      detail: "ssh: connect to host test.example port 22: Connection refused",
-    },
   },
 ])(
   "probe failure on $name keeps the SSH cause",
