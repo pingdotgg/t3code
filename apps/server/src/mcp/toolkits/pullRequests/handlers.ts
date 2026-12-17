@@ -49,6 +49,7 @@ import {
   resolveThreadPullRequestChains,
   threadPullRequestKeyOf,
   threadPullRequestKeysEqual,
+  newlyOpenedBranchPullRequest,
   threadPullRequestsOf,
   visibleThreadPullRequests,
 } from "../../../sourceControl/threadPullRequests.ts";
@@ -743,16 +744,10 @@ const make = Effect.gen(function* () {
     if (project === undefined) {
       return yield* new PullRequestProjectNotFoundError({ repository: input.repository ?? "" });
     }
-    // Status sync sets branchPullRequest later, so a PR this thread just opened counts too,
-    // unless it is another branch's.
     const links = threadPullRequestsOf(thread);
     const opened =
-      thread.branchPullRequest === null || thread.branchPullRequest === undefined
-        ? links.findLast(
-            (link) =>
-              link.source === "created" &&
-              (link.snapshot === null || link.snapshot.headBranch === thread.branch),
-          )
+      thread.branchPullRequest == null
+        ? newlyOpenedBranchPullRequest(links, thread.branch)
         : undefined;
     const branchPullRequest = thread.branchPullRequest ?? opened ?? null;
     const branchRepository =
@@ -866,6 +861,8 @@ const make = Effect.gen(function* () {
           concurrency: 4,
         })
       : [];
+    const { forge } = yield* McpInvocationContext.McpInvocationContext;
+    const tools = ref.host && forge?.get(ref.host.toLowerCase());
     const result: Omit<ReadPullRequestResult, "host" | "repository" | "number" | "url"> = {
       title: detail.title,
       state: detail.state,
@@ -878,7 +875,7 @@ const make = Effect.gen(function* () {
       mergeability: detail.mergeability,
       behindBy: detail.behindBy ?? null,
       autoMergeEnabled: detail.autoMergeEnabled ?? null,
-      checks: checksSummary(detail.checks),
+      checks: { ...checksSummary(detail.checks), ...(tools ? { tools } : {}) },
       unresolvedThreads: activity.reviewThreads.filter((thread) => !thread.isResolved).length,
       ...(activity.reviewThreadsTruncated === true ? { unresolvedThreadsTruncated: true } : {}),
       ...(wants("body") ? { body: detail.body } : {}),

@@ -323,6 +323,44 @@ it.effect(
     }),
 );
 
+it.effect("offers CI tools per linked PR host", () =>
+  Effect.gen(function* () {
+    const service = yield* makeService({
+      projects: [
+        project({ id: "root", title: "workspace", workspaceRoot: "/root" }),
+        project({ id: "web", title: "web", workspaceRoot: "/web", repository: "acme/web" }),
+        project({
+          id: "mirror",
+          title: "mirror",
+          workspaceRoot: "/mirror",
+          repository: "acme/mirror",
+          provider: "forgejo",
+          host: "codeberg.org",
+        }),
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getCheckLogs: () => Effect.succeed([]),
+          rerunChecks: () => Effect.succeed([]),
+        }),
+        fakePullRequestProvider(SourceControlProviderKind.make("forgejo"), {}),
+      ],
+    });
+    const github = { host: "github.com", repository: "acme/web", number: 1 };
+    const forgejo = { host: "codeberg.org", repository: "acme/mirror", number: 1 };
+    const projectId = "root" as ProjectId;
+    const hosts = yield* service.forgeCapabilities(projectId, [github, forgejo]);
+    assert.deepStrictEqual(hosts.get(github.host), ["ci_logs", "ci_rerun"]);
+    assert.deepStrictEqual(hosts.get(forgejo.host), []);
+    const mirror = "mirror" as ProjectId;
+    assert.isFalse((yield* service.forgeCapabilities(mirror, [github])).has(github.host));
+    assert.deepStrictEqual(
+      (yield* service.forgeCapabilities(mirror, [github], github)).get(github.host),
+      ["ci_logs", "ci_rerun"],
+    );
+  }),
+);
+
 it.effect("lists GitHub Enterprise PRs for a stored unknown repository after host discovery", () =>
   Effect.gen(function* () {
     const service = yield* makeService({
@@ -375,8 +413,10 @@ it.effect("lists GitHub Enterprise PRs for a stored unknown repository after hos
       [["code.example.test", 42]],
     );
     // Agents get the forge tools only where the host is one T3 reads.
-    assert.isTrue(yield* service.servesProject("p1" as ProjectId));
-    assert.isFalse(yield* service.servesProject("p2" as ProjectId));
+    assert.isTrue(
+      (yield* service.forgeCapabilities("p1" as ProjectId, [])).has("code.example.test"),
+    );
+    assert.strictEqual((yield* service.forgeCapabilities("p2" as ProjectId, [])).size, 0);
     // ...and those tools build PR URLs through the same refined forge.
     const target = yield* resolveTarget(
       { repository: "team/project", number: 42 },
@@ -938,6 +978,10 @@ it.effect(
         ],
       });
       const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+      assert.deepStrictEqual(
+        (yield* service.forgeCapabilities(reference.projectId, [])).get("github.com"),
+        ["ci_logs"],
+      );
       yield* service.checkLogs({ ...reference, tailLines: 50 });
       yield* service.checkLogs({ ...reference, check: "lint", tailLines: 50 });
       const missing = yield* Effect.flip(

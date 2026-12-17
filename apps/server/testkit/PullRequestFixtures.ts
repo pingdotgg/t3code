@@ -139,7 +139,7 @@ export function pullRequestServiceTestLayer(
     watchFingerprint: unused("PullRequestService.watchFingerprint"),
     activity: unused("PullRequestService.activity"),
     changes: () => Effect.succeed(Stream.empty),
-    servesProject: () => Effect.succeed(false),
+    forgeCapabilities: () => Effect.succeed(new Map()),
     addressedProject: () => Effect.undefined,
     threadComments: unused("PullRequestService.threadComments"),
     diff: unused("PullRequestService.diff"),

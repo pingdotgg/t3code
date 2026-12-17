@@ -621,6 +621,7 @@ export const ReadPullRequestResult = Schema.Struct({
   behindBy: Schema.NullOr(Schema.Int),
   autoMergeEnabled: Schema.NullOr(Schema.Boolean),
   checks: Schema.Struct({
+    tools: Schema.optional(Schema.Array(Schema.Literals(["ci_logs", "ci_rerun"]))),
     passed: Schema.Int,
     pending: Schema.Int,
     failed: Schema.Array(Schema.String),
