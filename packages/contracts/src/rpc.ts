@@ -1395,12 +1395,13 @@ const WsServerReportClientActivityRpc = Rpc.make(WS_METHODS.serverReportClientAc
   error: EnvironmentAuthorizationError,
 });
 
-/** `sent` is false when no topic is set or the ntfy server could not be reached. */
+/** `sent` is false when no topic is set, a client already sent the same `dedupeKey`, or the ntfy server could not be reached. */
 const WsServerNotifyPhoneRpc = Rpc.make(WS_METHODS.serverNotifyPhone, {
   payload: Schema.Struct({
     title: Schema.String.check(Schema.isMaxLength(200)),
     body: Schema.String.check(Schema.isMaxLength(2000)),
     threadUrl: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(2000))),
+    dedupeKey: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(200))),
   }),
   success: Schema.Struct({ sent: Schema.Boolean }),
   error: EnvironmentAuthorizationError,
