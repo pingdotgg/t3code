@@ -1,30 +1,43 @@
-import type { SharedProjectItem } from "@t3tools/contracts";
+import type { RoomPacket, SharedProjectItem } from "@t3tools/contracts";
 import type { Entry } from "@t3tools/shared/roomEntry";
-import * as SecureRandom from "effect/crypto/SecureRandom";
+import { createProjectConversation } from "@t3tools/client-runtime/project-conversation";
 import { useSyncExternalStore } from "react";
 import { directRoom, type DirectState } from "./directRoom";
 import type { SyncState } from "./projectSync";
 
 type Peer = ReturnType<typeof directRoom>;
-type Session = {
-  peer?: Peer;
-  state?: DirectState;
-  outgoing: string;
+type Seat = {
+  id: number;
+  peer: Peer;
+  viewer: boolean;
+  state: DirectState;
+  code: string;
   shared: string | undefined;
   remote: SharedProjectItem | null;
   syncState: SyncState;
-  posts: { entry: Entry; name: string }[];
+};
+type Snapshot = {
+  active: boolean;
+  host: boolean;
+  started: boolean;
+  selected: number;
+  self: number;
+  count: number;
+  seats: Seat[];
+  posts: { entry: Entry; name: string; member: number }[];
   author: string;
 };
-const empty: Session = {
-  outgoing: "",
-  shared: undefined,
-  remote: null,
-  syncState: { phase: "off", names: [] },
+const empty: Snapshot = {
+  active: false,
+  host: false,
+  started: false,
+  selected: 0,
+  self: 0,
+  count: 1,
+  seats: [],
   posts: [],
   author: "",
 };
-const rooms = new Map<string, Session>();
 const listeners = new Set<() => void>();
 function subscribe(listener: () => void) {
   listeners.add(listener);
@@ -35,73 +48,203 @@ function subscribe(listener: () => void) {
 function publish() {
   for (const listener of listeners) listener();
 }
-function update(key: string, peer: Peer, patch: Partial<Session>) {
-  const current = rooms.get(key);
-  if (current?.peer !== peer) return;
-  rooms.set(key, { ...current, ...patch });
-  publish();
+const rooms = new Map<string, ReturnType<typeof createSession>>();
+function live(seat: Seat) {
+  return seat.state === "connected" || seat.state === "reconnecting";
+}
+
+function createSession(stun: boolean, invite?: string, viewer = false) {
+  const host = invite === undefined;
+  let snapshot = { ...empty, host, active: true };
+  let last = 0;
+  let next = 1;
+  function patch(change: Partial<Snapshot>) {
+    snapshot = { ...snapshot, ...change };
+    publish();
+  }
+  function seat(id: number) {
+    return snapshot.seats.find((item) => item.id === id);
+  }
+  function change(id: number, fields: Partial<Seat>) {
+    if (seat(id))
+      patch({
+        seats: snapshot.seats.map((item) => (item.id === id ? { ...item, ...fields } : item)),
+      });
+  }
+  function append(post: Extract<RoomPacket, { kind: "post" }>) {
+    if (post.sequence <= last) return;
+    last = post.sequence;
+    const entry = { author: post.author, prompt: post.prompt, reply: "" };
+    patch({
+      posts: [{ entry, name: String(last), member: post.member }, ...snapshot.posts.slice(0, 79)],
+    });
+  }
+  const hub = createProjectConversation(append);
+  function close() {
+    const previous = snapshot.seats;
+    snapshot = empty;
+    for (const item of previous) item.peer.close();
+    publish();
+  }
+  function remove(id: number) {
+    const item = seat(id);
+    if (!item) return;
+    if (!host || !snapshot.started) {
+      close();
+      return;
+    }
+    const seats = snapshot.seats.filter((s) => s.id !== id);
+    patch({
+      seats,
+      selected: snapshot.selected === id ? (seats.find(live)?.id ?? 0) : snapshot.selected,
+      count: 1 + seats.filter(live).length,
+    });
+    item.peer.close();
+    hub.remove(id);
+  }
+  function connect(readonly: boolean) {
+    const id = host ? next++ : 0;
+    const peer = directRoom({
+      ...(invite === undefined ? {} : { invite }),
+      stun,
+      viewer: readonly,
+      status(state, code) {
+        const current = seat(id);
+        if (!current) return;
+        if (state === "ended") {
+          remove(id);
+          return;
+        }
+        change(id, { state, code: code ?? "" });
+        if (state === "connected" && !live(current)) {
+          patch({ started: true, selected: snapshot.selected || id });
+          if (host) {
+            patch({ count: 1 + snapshot.seats.filter(live).length });
+            hub.join(id, { viewer: readonly, send: peer.send, drop: () => remove(id) });
+          }
+        }
+      },
+      syncState: (syncState) => change(id, { syncState }),
+      folder: (remote) => change(id, { remote }),
+      receive(packet) {
+        const current = seat(id);
+        if (!current || (host && !live(current))) return;
+        if (host) {
+          hub.receive(id, packet);
+          return;
+        }
+        if (packet.kind === "membership") {
+          patch({ self: packet.member, count: packet.count });
+          change(id, { viewer: packet.viewer });
+        } else if (packet.kind === "post") append(packet);
+      },
+    });
+    patch({
+      seats: [
+        ...snapshot.seats,
+        {
+          id,
+          peer,
+          viewer: readonly,
+          state: "preparing",
+          code: "",
+          shared: undefined,
+          remote: null,
+          syncState: { phase: "off", names: [] },
+        },
+      ],
+    });
+  }
+  connect(host && viewer);
+  return {
+    snapshot: () => snapshot,
+    close,
+    remove,
+    invite(viewOnly: boolean) {
+      if (host && snapshot.started && !snapshot.seats.some((item) => !live(item)))
+        connect(viewOnly);
+    },
+    select(id: number) {
+      if (snapshot.seats.some((s) => s.id === id && live(s))) patch({ selected: id });
+    },
+    setShared: (id: number, shared: string | undefined) => change(id, { shared }),
+    setAuthor: (author: string) => patch({ author }),
+    send(entry: Entry) {
+      if (!snapshot.started) throw new Error("Disconnected");
+      if (host) {
+        hub.publish(entry);
+        return;
+      }
+      const owner = seat(0);
+      if (!owner || owner.viewer || !snapshot.self) throw new Error("Cannot post");
+      owner.peer.send({ kind: "submit", author: entry.author, prompt: entry.prompt });
+    },
+  };
 }
 
 export function useProjectRoom(key: string) {
-  const current = useSyncExternalStore(subscribe, () => rooms.get(key) ?? empty);
+  const current = useSyncExternalStore(subscribe, () => rooms.get(key)?.snapshot());
   const otherCount = useSyncExternalStore(
     subscribe,
-    () => Array.from(rooms).filter(([id, room]) => id !== key && room.peer).length,
+    () => Array.from(rooms).filter(([id, room]) => id !== key && room.snapshot().active).length,
   );
   function leaveOthers() {
     for (const [id, session] of rooms) {
-      if (id === key || !session.peer) continue;
+      if (id === key) continue;
       rooms.delete(id);
-      session.peer.close();
+      session.close();
     }
     publish();
   }
-  function append(peer: Peer, entry: Entry) {
-    const item = { entry, name: SecureRandom.uuidV7Unsafe() };
-    update(key, peer, { posts: [item, ...(rooms.get(key)?.posts.slice(0, 79) ?? [])] });
-  }
-  function start(stun: boolean, invite?: string) {
-    if (rooms.get(key)?.peer) throw new Error("Already connected");
-    const peer: Peer = directRoom({
-      ...(invite === undefined ? {} : { invite }),
-      stun,
-      status(state, code) {
-        if (state === "ended") {
-          if (rooms.get(key)?.peer === peer) {
-            rooms.set(key, { ...empty, state });
-            publish();
-          }
-        } else update(key, peer, { state, outgoing: code ?? "" });
-      },
-      syncState: (syncState) => update(key, peer, { syncState }),
-      folder: (remote) => update(key, peer, { remote }),
-      receive: (entry) => append(peer, entry),
-    });
-    rooms.set(key, { ...empty, state: "preparing", peer });
+  const session = useSyncExternalStore(subscribe, () => rooms.get(key));
+  const data = current ?? empty;
+  const members = data.seats.filter(live);
+  const pending = data.seats.find((item) => !live(item));
+  const selected = members.find((item) => item.id === data.selected);
+  const state: DirectState | undefined = !current
+    ? undefined
+    : !data.active
+      ? "ended"
+      : data.started
+        ? (selected?.state ?? "connected")
+        : pending?.state;
+  function start(stun: boolean, invite?: string, viewer = false) {
+    if (rooms.get(key)?.snapshot().active) throw new Error("Already connected");
+    rooms.set(key, createSession(stun, invite, viewer));
     publish();
   }
   function leave() {
-    if (rooms.get(key)?.peer !== current.peer) return;
+    if (rooms.get(key) !== session) return;
     rooms.delete(key);
-    current.peer?.close();
+    session?.close();
     publish();
   }
   return {
-    ...current,
+    ...data,
     otherCount,
     leaveOthers,
     start,
     leave,
+    state,
+    members,
+    pending,
+    selectedSeat: selected,
+    viewer: !data.host && (!data.self || selected?.viewer === true),
+    peer: selected?.peer ?? (!data.started ? pending?.peer : undefined),
+    outgoing: pending?.code ?? "",
+    shared: selected?.shared,
+    remote: selected?.remote ?? null,
+    syncState: selected?.syncState ?? { phase: "off", names: [] },
     setShared: (shared: string | undefined) => {
-      if (current.peer) update(key, current.peer, { shared });
+      if (selected) session?.setShared(selected.id, shared);
     },
-    setAuthor: (author: string) => {
-      if (current.peer) update(key, current.peer, { author });
-    },
+    setAuthor: (author: string) => session?.setAuthor(author),
+    select: (id: number) => session?.select(id),
+    remove: (id: number) => session?.remove(id),
+    invite: (viewer: boolean) => session?.invite(viewer),
     send: (entry: Entry) => {
-      if (!current.peer || rooms.get(key)?.peer !== current.peer) throw new Error("Disconnected");
-      current.peer.send(entry);
-      append(current.peer, entry);
+      if (!session) throw new Error("Disconnected");
+      session.send(entry);
     },
   };
 }

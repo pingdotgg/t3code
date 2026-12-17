@@ -6,21 +6,36 @@ Multiplayer T3 fork without sub sharing
 
 ## Join from chat
 
-In your own T-Infinity checkout, run `vp run dev` after setup. Open a thread in Chrome or Edge and select **Multiplayer** in the chat header.
+Everyone runs their own copy of T-Infinity. On Windows, install [Git](https://git-scm.com/download/win) and [Node.js with npm](https://nodejs.org/), then run this in PowerShell once.
+
+```powershell
+git clone -c core.longpaths=true https://github.com/Gorskiz/T-Infinity.git
+cd T-Infinity
+& ".\Start T-Infinity.cmd"
+```
+
+For later sessions, double-click **Start T-Infinity.cmd**. It installs the pinned tools locally and uses a separate profile under `.t3/multiplayer-dev`. Keep the terminal open. On other platforms, follow [development setup](docs/operations/00_development.md) in this fork and run `vp run dev --no-seed --home-dir .t3/multiplayer-dev`.
+
+Open **your own** terminal's pairing URL in Chrome or Edge. Keep that URL private. Each person opens a local project and thread, then selects **Multiplayer** in the chat header. The projects can have different names and paths. Use your own provider login when sending a prompt.
 
 ### Direct invite
 
 Open **Multiplayer** on both computers. For different networks, both people can enable Google STUN before creating or joining. This contacts Google to discover public network addresses. No relay server is configured.
 
-1. The host selects **Create invite** and privately sends the code to the teammate.
+1. The host selects **Create invite** and privately sends the code to one teammate. For a read-only chat invite, check **Viewer** first.
 2. The teammate pastes it into **Paste invite**, selects **Join room**, and sends the reply code back.
-3. The host pastes the reply and selects **Connect**. Both participants can now enter display names and post.
+3. The host pastes the reply and selects **Connect**. Check the participant count. Host and editors can enter display names and post. Viewers can read new posts.
+4. For each additional person, choose their role and select **Invite another person**. Repeat the exchange with a fresh code. The host can **Remove** one participant or **Leave room** to end the session for everyone.
+
+The host relays new posts to everyone connected. Late arrivals receive no earlier messages. Names are self-reported. Use the participant number assigned during the exchange to distinguish people. Test with a short message before sharing any files. Removing someone stops future access and cannot recall anything they already received.
 
 Use a trusted private channel for the exchange. Codes include network information. Pending invitations expire after five minutes. Direct rooms belong to the project and environment in this window. Switch threads freely. While you work in another project, the room stays connected in the background. Return to any thread in the original project to manage it, or use **Leave rooms in other projects**. Both computers need the updated fork. Brief network interruptions show **Reconnecting…**. If WebRTC recovers within 45 seconds, the room resumes automatically. A failed connection, longer outage, reload or closed window requires a fresh invite. Direct chat keeps up to 80 posts in memory and never writes to a room folder. Some networks block peer connections. Try a shared private network or the folder option below.
 
 ### Share a project in direct chat
 
-Either participant can select **Share project folder** in Chrome or Edge. Choose a dedicated folder containing only material you want to share, check the name, then select **Share read-only**. Closing the dialog or changing projects leaves sharing active.
+The host selects an editor by number. Each editor connects only to the host. File sharing, sync and render requests use that individual connection. Switching the selected editor leaves other shares running. For a first test, have the person with the footage host the room and share a folder containing one expendable clip. Keep two-way sync off for the originals.
+
+Either side of an editor connection can select **Share project folder** in Chrome or Edge. Choose a dedicated folder containing only material you want to share, check the name, then select **Share read-only**. Closing the dialog or changing projects leaves sharing active.
 
 The other person selects **Browse files**. Opening a directory lists its contents. Clicking a file requests its first 32 KB for text preview. **Save as** streams the selected file to a locally chosen destination. Transfers request up to eight chunks at once. Select an MP4, WebM, M4V or MOV file to open the video player. It requests ranges from the other machine as you play or seek, without saving the whole file. Playback requires a supported browser codec and service workers on localhost or HTTPS. If the file changes, reopen it. Keep the dialog open while saving. **Refresh** requests the current directory again.
 

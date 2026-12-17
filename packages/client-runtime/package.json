@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./project-conversation": "./src/projectConversation.ts",
     "./mobile-terminal-input": "./src/mobileTerminalInput.ts",
     "./mobile-thread-title": "./src/mobileThreadTitle.ts",
     "./read-aloud": "./src/readAloud.ts",

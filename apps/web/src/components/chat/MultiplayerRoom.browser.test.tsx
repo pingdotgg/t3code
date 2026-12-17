@@ -429,3 +429,89 @@ it("revokes file handles between chunks and rejects peer paths", async ({ onTest
   expect((await target.getFile()).size).toBe(0);
   expect((await guest.files.request(handle, 0)).kind).toBe("error");
 });
+
+it("relays group posts to viewers and removes one participant without disrupting others", async ({
+  onTestFinished,
+}) => {
+  const root = await navigator.storage.getDirectory();
+  const folder = await root.getDirectoryHandle("Alice only", { create: true });
+  vi.stubGlobal("showDirectoryPicker", async () => folder);
+  onTestFinished(async () => {
+    vi.unstubAllGlobals();
+    await root.removeEntry(folder.name, { recursive: true });
+  });
+  const quote = vi.fn(() => true);
+  await using screen = await render(
+    <>
+      {["owner", "alice", "bob", "reader"].map((key) => (
+        <MultiplayerRoom key={key} projectKey={key} latestReply={() => ""} onQuote={quote} />
+      ))}
+    </>,
+  );
+  const open = (i: number) => screen.getByRole("button", { name: "Multiplayer" }).nth(i).click();
+  const close = () => userEvent.keyboard("{Escape}");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const field = (name: string) => page.getByRole("textbox", { name });
+  async function code() {
+    const box = field("Connection code");
+    await expect.element(box).toBeVisible();
+    return (box.element() as HTMLTextAreaElement).value;
+  }
+  async function invite(i: number) {
+    await button(i === 1 ? "Create invite" : "Invite another person").click();
+    const offer = await code();
+    await close();
+    await open(i);
+    await field("Paste invite").fill(offer);
+    await button("Join room").click();
+    const reply = await code();
+    await close();
+    await open(0);
+    await field("Paste reply").fill(reply);
+    await button("Connect").click();
+    await expect.element(page.getByText("Participants (" + (i + 1) + ")")).toBeVisible();
+  }
+  await open(0);
+  await invite(1);
+  await button("Share project folder").click();
+  await button("Share read-only").click();
+  await invite(2);
+  await button("Editor #2").click();
+  await expect.element(button("Share project folder")).toBeVisible();
+  await page.getByRole("checkbox", { name: /Viewer/ }).click();
+  await invite(3);
+  await close();
+  await open(1);
+  await expect.element(button("Browse files")).toBeVisible();
+  await field("Display name").fill("Alice");
+  await field("Message the room").fill("Cut at 5s");
+  await button("Post to room").click();
+  await expect.element(page.getByText("Cut at 5s")).toBeVisible();
+  await close();
+  await open(3);
+  await expect.element(page.getByText("Cut at 5s")).toBeVisible();
+  await expect.element(field("Message the room")).not.toBeInTheDocument();
+  await expect.element(button("Share project folder")).not.toBeInTheDocument();
+  await expect.element(button("Browse files")).not.toBeInTheDocument();
+  await close();
+  await open(2);
+  await expect.element(page.getByText("Cut at 5s")).toBeVisible();
+  await expect.element(button("Browse files")).not.toBeInTheDocument();
+  await close();
+  await open(0);
+  await button("Remove").first().click();
+  await close();
+  await open(2);
+  await expect.element(page.getByText("Participants (3)")).toBeVisible();
+  await expect.element(page.getByText("Cut at 5s")).toBeVisible();
+  await field("Display name").fill("Bob");
+  await field("Message the room").fill("Ready to render");
+  await button("Post to room").click();
+  await close();
+  await open(3);
+  await expect.element(page.getByText("Ready to render")).toBeVisible();
+  expect(quote).not.toHaveBeenCalled();
+  await close();
+  await open(0);
+  await button("Leave room").click();
+});

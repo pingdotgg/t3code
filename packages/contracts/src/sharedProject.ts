@@ -66,3 +66,25 @@ export const ProjectSyncPacket = Schema.Union([
   }),
 ]);
 export type ProjectSyncPacket = typeof ProjectSyncPacket.Type;
+
+const participant = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+const message = {
+  author: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64)),
+  prompt: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(8192)),
+};
+export const RoomPacket = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("submit"), ...message }),
+  Schema.Struct({
+    kind: Schema.Literal("post"),
+    member: participant,
+    sequence: participant,
+    ...message,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("membership"),
+    member: participant,
+    viewer: Schema.Boolean,
+    count: participant,
+  }),
+]);
+export type RoomPacket = typeof RoomPacket.Type;

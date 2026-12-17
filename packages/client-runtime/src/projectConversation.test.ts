@@ -1,0 +1,49 @@
+import { expect, it, vi } from "vite-plus/test";
+import { createProjectConversation } from "./projectConversation.ts";
+
+it("assigns authors by connection and rejects forged, read-only and revoked posts", () => {
+  const append = vi.fn();
+  const room = createProjectConversation(append);
+  const send = vi.fn();
+  room.join(1, { viewer: false, send: vi.fn(), drop: vi.fn() });
+  room.join(2, { viewer: true, send, drop: vi.fn() });
+  const entry = { author: "Host", prompt: "Hello" };
+  room.receive(1, { kind: "post", member: 0, sequence: 12, ...entry });
+  room.receive(2, { kind: "membership", member: 2, count: 4, viewer: false });
+  room.receive(2, { kind: "submit", ...entry });
+  room.receive(1, { kind: "submit", ...entry });
+  room.remove(1);
+  room.receive(1, { kind: "submit", ...entry });
+  expect(append).toHaveBeenCalledExactlyOnceWith({
+    kind: "post",
+    member: 1,
+    sequence: 1,
+    ...entry,
+  });
+  expect(send.mock.calls).toEqual([
+    [{ kind: "membership", member: 2, count: 3, viewer: true }],
+    [{ kind: "post", member: 1, sequence: 1, ...entry }],
+    [{ kind: "membership", member: 2, count: 2, viewer: true }],
+  ]);
+});
+
+it("keeps delivering to healthy participants when a peer stops accepting data", () => {
+  const room = createProjectConversation(vi.fn());
+  const send = vi.fn();
+  const stalled = vi.fn();
+  room.join(1, { viewer: false, send: stalled, drop: () => room.remove(1) });
+  room.join(2, { viewer: false, send, drop: vi.fn() });
+  stalled.mockImplementation(() => {
+    throw new Error("Unavailable");
+  });
+  room.publish({ author: "Host", prompt: "First" });
+  room.publish({ author: "Host", prompt: "Second" });
+  expect(send).toHaveBeenLastCalledWith({
+    kind: "post",
+    member: 0,
+    sequence: 2,
+    author: "Host",
+    prompt: "Second",
+  });
+  expect(stalled).toHaveBeenCalledTimes(3);
+});

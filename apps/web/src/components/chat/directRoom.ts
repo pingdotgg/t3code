@@ -1,13 +1,14 @@
 import type { SharedProjectItem } from "@t3tools/contracts";
 import { createProjectSync, type SyncState } from "./projectSync";
 import { createProjectLink } from "./projectLink";
-import { json, type Entry } from "@t3tools/shared/roomEntry";
+import { RoomPacket } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
 
+const json = Schema.fromJsonString(RoomPacket);
 const decode = Schema.decodeUnknownOption(json);
 const encode = Schema.encodeSync(json);
-const prefix = "tinfinity2";
+const prefix = "tinfinity3";
 export type DirectState =
   | "preparing"
   | "invite"
@@ -44,7 +45,8 @@ export function directRoom(options: {
   syncState?: (state: SyncState) => void;
   status: (state: DirectState, code?: string) => void;
   folder: (root: SharedProjectItem | null) => void;
-  receive: (entry: Entry) => void;
+  viewer?: boolean;
+  receive: (entry: RoomPacket) => void;
 }) {
   const offer = options.invite === undefined ? undefined : parseCode(options.invite, "offer");
   const id = offer?.id ?? SecureRandom.uuidV4Unsafe();
@@ -53,11 +55,13 @@ export function directRoom(options: {
   });
   const channel = peer.createDataChannel("room", { negotiated: true, id: 0 });
   const fileChannel = peer.createDataChannel("files", { negotiated: true, id: 2 });
-  const sync = createProjectSync(
-    peer.createDataChannel("sync", { negotiated: true, id: 4 }),
-    (state) => options.syncState?.(state),
-  );
+  const syncChannel = peer.createDataChannel("sync", { negotiated: true, id: 4 });
+  const sync = createProjectSync(syncChannel, (state) => options.syncState?.(state));
   const files = createProjectLink(fileChannel, options.folder);
+  if (options.viewer) {
+    fileChannel.onmessage = null;
+    syncChannel.onmessage = null;
+  }
   let closed = false;
   let recovery: number | undefined;
   let expiry = window.setTimeout(end, 300000);
@@ -105,13 +109,7 @@ export function directRoom(options: {
   channel.onmessage = ({ data }) => {
     if (closed || typeof data !== "string" || data.length > 65536) return;
     const item = decode(data);
-    if (
-      item._tag === "Some" &&
-      item.value.reply === "" &&
-      item.value.prompt.trim() &&
-      item.value.author.trim()
-    )
-      options.receive(item.value);
+    if (item._tag === "Some") options.receive(item.value);
   };
   async function prepare() {
     if (offer) await peer.setRemoteDescription({ type: "offer", sdp: offer.sdp });
@@ -148,7 +146,7 @@ export function directRoom(options: {
       expiry = window.setTimeout(end, 30000);
       options.status("connecting");
     },
-    send(entry: Entry) {
+    send(entry: RoomPacket) {
       if (closed || channel.readyState !== "open" || channel.bufferedAmount > 262144)
         throw new Error("Unavailable");
       channel.send(encode(entry));

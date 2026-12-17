@@ -77,7 +77,15 @@ export function MultiplayerRoom({
   const fallback = useId();
   const session = useProjectRoom(projectKey ?? fallback);
   const { peer, state, outgoing, shared, remote, syncState, setShared } = session;
-  const files = peer?.files;
+  const [viewOnly, setViewOnly] = useState(false);
+  const files = session.viewer || session.selectedSeat?.viewer ? undefined : peer?.files;
+  const pending = session.pending;
+  const viewerChoice = (
+    <label className="flex items-center gap-2 text-xs">
+      <Checkbox checked={viewOnly} onCheckedChange={(value) => setViewOnly(value === true)} />
+      {gt`Viewer · chat only, read-only`}
+    </label>
+  );
   const posts = room ? folderPosts : session.posts;
   const author = room ? folderAuthor : session.author;
   const setAuthor = room ? setFolderAuthor : session.setAuthor;
@@ -102,14 +110,14 @@ export function MultiplayerRoom({
     setInvalid(false);
     setFailed(false);
     try {
-      session.start(stun, invite);
+      session.start(stun, invite, viewOnly);
       setIncoming("");
     } catch {
       setInvalid(true);
     }
   }
   async function accept() {
-    const current = peer;
+    const current = pending?.peer;
     if (!current) return;
     setInvalid(false);
     try {
@@ -192,10 +200,18 @@ export function MultiplayerRoom({
           aria-label={gt`Multiplayer`}
           onClick={() => setOpen(true)}
         >
-          {shared || syncState.phase !== "off" ? <FolderIcon /> : <UsersIcon />}
-          {files && <RenderBadge link={files} />}
+          {session.members.some((m) => m.shared || m.syncState.phase !== "off") ? (
+            <FolderIcon />
+          ) : (
+            <UsersIcon />
+          )}
+          {session.members.map(
+            (member) => !member.viewer && <RenderBadge key={member.id} link={member.peer.files} />,
+          )}
           {state === "reconnecting" && <span role="status">{gt`Reconnecting…`}</span>}
-          {syncState.phase === "conflict" && <span role="alert">{gt`Sync paused`}</span>}
+          {session.members.some((m) => m.syncState.phase === "conflict") && (
+            <span role="alert">{gt`Sync paused`}</span>
+          )}
           {syncState.phase === "live" && <span>{gt`Syncing`}</span>}
           <span className="hidden lg:inline">{gt`Multiplayer`}</span>
         </Button>
@@ -239,9 +255,141 @@ export function MultiplayerRoom({
                   {connected && (
                     <p className="text-xs text-muted-foreground">{gt`This room stays connected across projects until you leave or close this window.`}</p>
                   )}
-                  {connected && <SyncControls state={syncState} getSync={() => peer?.sync} />}
+                  {connected && (
+                    <div className="space-y-2 rounded-lg border p-2 text-xs">
+                      <div className="flex items-center justify-between">
+                        <strong>
+                          {gt`Participants`} ({session.count})
+                        </strong>
+                        <span>
+                          {session.host ? gt`Host` : session.viewer ? gt`Viewer` : gt`Editor`} #
+                          {session.self}
+                        </span>
+                      </div>
+                      {session.host && (
+                        <>
+                          {session.members.map((member) => (
+                            <div
+                              key={member.id}
+                              className="flex items-center justify-between gap-1"
+                            >
+                              <Button
+                                size="compact"
+                                variant={member.id === session.selected ? "secondary" : "ghost"}
+                                aria-pressed={member.id === session.selected}
+                                onClick={() => session.select(member.id)}
+                              >
+                                {member.viewer ? gt`Viewer` : gt`Editor`} #{member.id}
+                                <bdi className="max-w-24 truncate">
+                                  {
+                                    session.posts.find((post) => post.member === member.id)?.entry
+                                      .author
+                                  }
+                                </bdi>
+                                {member.state === "reconnecting" && gt`Reconnecting…`}
+                                {member.shared || member.remote ? <FolderIcon /> : null}
+                                {member.syncState.phase === "conflict" && gt`Sync paused`}
+                                {!member.viewer && <RenderBadge link={member.peer.files} />}
+                              </Button>
+                              <Button
+                                size="compact"
+                                variant="ghost"
+                                onClick={() => session.remove(member.id)}
+                              >{gt`Remove`}</Button>
+                            </div>
+                          ))}
+                          {pending ? (
+                            <div className="space-y-2">
+                              {pending.viewer ? gt`Viewer` : gt`Editor`} #{pending.id}
+                              {outgoing ? (
+                                <>
+                                  <Textarea
+                                    rows={2}
+                                    readOnly
+                                    aria-label={gt`Connection code`}
+                                    value={outgoing}
+                                    onFocus={(e) => e.currentTarget.select()}
+                                  />
+                                  <Button
+                                    size="compact"
+                                    variant="outline"
+                                    onClick={async () => {
+                                      try {
+                                        await navigator.clipboard.writeText(outgoing);
+                                        setCopied(true);
+                                      } catch {
+                                        setCopied(false);
+                                      }
+                                    }}
+                                  >
+                                    {copied ? gt`Copied` : gt`Copy code`}
+                                  </Button>
+                                  <Input
+                                    maxLength={32768}
+                                    aria-label={gt`Paste reply`}
+                                    placeholder={gt`Paste reply`}
+                                    value={incoming}
+                                    onChange={(e) => {
+                                      setIncoming(e.target.value);
+                                      setInvalid(false);
+                                    }}
+                                  />
+                                  <Button
+                                    size="compact"
+                                    disabled={!incoming.trim()}
+                                    onClick={() => void accept()}
+                                  >{gt`Connect`}</Button>
+                                </>
+                              ) : (
+                                gt`Connecting…`
+                              )}
+                              <Button
+                                size="compact"
+                                variant="ghost"
+                                onClick={() => session.remove(pending.id)}
+                              >{gt`Cancel`}</Button>
+                              {invalid && <p role="alert">{gt`Invalid or mismatched code.`}</p>}
+                            </div>
+                          ) : (
+                            <div className="flex flex-wrap items-center justify-between gap-1">
+                              {viewerChoice}
+                              <Button
+                                size="compact"
+                                variant="outline"
+                                onClick={() => {
+                                  setInvalid(false);
+                                  setIncoming("");
+                                  setCopied(false);
+                                  try {
+                                    session.invite(viewOnly);
+                                  } catch {
+                                    setFailed(true);
+                                  }
+                                }}
+                              >{gt`Invite another person`}</Button>
+                            </div>
+                          )}
+                          {session.selectedSeat && !session.selectedSeat.viewer && (
+                            <p>
+                              {gt`Files and sync apply only to the selected participant.`} #
+                              {session.selected}
+                            </p>
+                          )}
+                        </>
+                      )}
+                      <p>{gt`Posts go to everyone currently in the room.`}</p>
+                    </div>
+                  )}
+                  {connected && files && (
+                    <SyncControls
+                      key={`sync-${session.selected}`}
+                      state={syncState}
+                      getSync={() => peer?.sync}
+                    />
+                  )}
                   {connected && files && (
                     <ProjectShare
+                      key={`share-${session.selected}`}
                       videoWorkspace={videoWorkspace}
                       onStaged={() => setOpen(false)}
                       importProject={importProject}
@@ -254,35 +402,44 @@ export function MultiplayerRoom({
                       remote={remote}
                     />
                   )}
-                  <Textarea
-                    rows={3}
-                    aria-label={gt`Message the room`}
-                    placeholder={gt`Message the room`}
-                    value={draft}
-                    maxLength={8192}
-                    disabled={busy}
-                    onChange={(e) => setDraft(e.target.value)}
-                  />
-                  <div className="flex flex-wrap items-center justify-end gap-2">
-                    {reply && reply.length <= 8192 && (
-                      <Button
-                        variant="ghost"
-                        onClick={() => setDraft(reply)}
-                      >{gt`Review latest reply`}</Button>
-                    )}
-                    <Button
-                      disabled={busy || !draft.trim() || !author.trim()}
-                      onClick={() => void post()}
-                    >{gt`Post to room`}</Button>
-                  </div>
+                  {(room || !session.viewer) && (
+                    <>
+                      <Textarea
+                        rows={3}
+                        aria-label={gt`Message the room`}
+                        placeholder={gt`Message the room`}
+                        value={draft}
+                        maxLength={8192}
+                        disabled={busy}
+                        onChange={(e) => setDraft(e.target.value)}
+                      />
+                      <div className="flex flex-wrap items-center justify-end gap-2">
+                        {reply && reply.length <= 8192 && (
+                          <Button
+                            variant="ghost"
+                            onClick={() => setDraft(reply)}
+                          >{gt`Review latest reply`}</Button>
+                        )}
+                        <Button
+                          disabled={
+                            busy || !draft.trim() || !author.trim() || (!room && session.count < 2)
+                          }
+                          onClick={() => void post()}
+                        >{gt`Post to room`}</Button>
+                      </div>
+                    </>
+                  )}
                   <div className="max-h-[38dvh] space-y-2 overflow-y-auto border-t pt-3">
                     {!posts.length && !offline && (
                       <p className="text-sm text-muted-foreground">{gt`No messages yet`}</p>
                     )}
-                    {posts.map(({ name, entry }) => (
+                    {posts.map(({ name, entry }, index) => (
                       <article key={name} className="rounded-lg bg-muted/50 p-3 text-sm">
                         <div className="flex items-center justify-between gap-2">
-                          <bdi className="truncate font-medium">{entry.author}</bdi>
+                          <div className="flex min-w-0 gap-2">
+                            {!room && <span>#{session.posts[index]?.member}</span>}
+                            <bdi className="truncate font-medium">{entry.author}</bdi>
+                          </div>
                           {onQuote && (
                             <Button
                               variant="ghost"
@@ -327,6 +484,7 @@ export function MultiplayerRoom({
                         />
                         {gt`Use Google STUN for different networks`}
                       </label>
+                      {viewerChoice}
                       <Button onClick={() => start()}>{gt`Create invite`}</Button>
                     </>
                   )}
