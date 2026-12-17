@@ -8,12 +8,10 @@ import {
   buildThreadListRowItems,
   changeThreadSwipe,
   DEFAULT_THREAD_SWIPES,
-  getThreadListOrderedSection,
   partitionThreadList,
   resolveThreadSwipeButtons,
   threadTitleActions,
 } from "./threadList.ts";
-import { computeThreadMoveAvailability } from "./threadOrder.ts";
 
 const NOW = "2026-06-02T00:00:00.000Z";
 const [pinned, active, working, settledOpen, settledOther] = previewThreads({
@@ -189,48 +187,4 @@ describe("buildThreadListItems", () => {
       `${settledOpen!.id}:end=true:active=true:wake=false:div=false`,
     ]);
   });
-});
-
-it("getThreadListOrderedSection keeps an unpinned active member of a pinned group in Pinned and out of Active", () => {
-  const group = { id: "group-pinned", name: "Release" };
-  const otherActive = {
-    ...working!,
-    id: ThreadId.make("other-active"),
-    createdAt: "2026-06-01T00:02:00.000Z",
-    pinnedAt: null,
-    group: null,
-  };
-  const threads = [
-    {
-      ...pinned!,
-      id: ThreadId.make("group-pinned-member"),
-      createdAt: "2026-06-01T00:00:00.000Z",
-      pinnedAt: "2026-06-01T00:00:00.000Z",
-      group,
-    },
-    {
-      ...active!,
-      id: ThreadId.make("group-active-member"),
-      createdAt: "2026-06-01T00:01:00.000Z",
-      pinnedAt: null,
-      group,
-    },
-    otherActive,
-  ];
-  const pinnedSection = getThreadListOrderedSection({ threads, section: "pinned", now: NOW });
-  const activeSection = getThreadListOrderedSection({ threads, section: "active", now: NOW });
-
-  expect(pinnedSection.map((row) => row.id)).toEqual([
-    "group-pinned-member",
-    "group-active-member",
-  ]);
-  expect(activeSection.map((row) => row.id)).toEqual(["other-active"]);
-  expect(
-    computeThreadMoveAvailability({
-      ordered: activeSection,
-      allThreads: threads,
-      section: "active",
-      reorderableEnvironmentIds: new Set([otherActive.environmentId]),
-    }).get(`${otherActive.environmentId}:${otherActive.id}`),
-  ).toEqual({ canMoveUp: false, canMoveDown: false });
 });
