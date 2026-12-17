@@ -3,6 +3,7 @@ import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { useClosedViewStore } from "./closedViewStore";
+import { paneLayout } from "./terminalPaneLayout";
 import {
   hostRightPanel,
   isPreviewFileSurface,
@@ -841,6 +842,11 @@ describe("rightPanelStore", () => {
       resourceId: "term-1",
       terminalIds: ["term-1", "term-2"],
       activeTerminalId: "term-2",
+      layout: {
+        kind: "split",
+        direction: "horizontal",
+        children: [paneLayout("term-1"), paneLayout("term-2")],
+      },
     });
 
     useRightPanelStore.getState().activateTerminal(refA, "terminal:term-1", "term-1");
@@ -851,6 +857,7 @@ describe("rightPanelStore", () => {
       resourceId: "term-1",
       terminalIds: ["term-2"],
       activeTerminalId: "term-2",
+      layout: paneLayout("term-2"),
     });
   });
 

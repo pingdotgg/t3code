@@ -3,6 +3,13 @@ import { ThreadId } from "@t3tools/contracts";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "./terminalUiStateStore";
+import {
+  layoutPaneRects,
+  paneLayout,
+  removePaneFromLayout,
+  resolveTerminalPaneLayout,
+  splitPaneLayout,
+} from "./terminalPaneLayout";
 import { DEFAULT_THREAD_TERMINAL_ID } from "./types";
 
 const THREAD_ID = ThreadId.make("thread-1");
@@ -52,7 +59,7 @@ describe("terminalUiStateStore actions", () => {
     expect(terminalUiState.activeTerminalId).toBe("terminal-2");
     expect(terminalUiState.terminalIds).toEqual(["terminal-2"]);
     expect(terminalUiState.terminalGroups).toEqual([
-      { id: "group-terminal-2", terminalIds: ["terminal-2"] },
+      { id: "group-terminal-2", terminalIds: ["terminal-2"], layout: paneLayout("terminal-2") },
     ]);
   });
 
@@ -135,4 +142,59 @@ describe("terminalUiStateStore actions", () => {
       expect(layout().terminalIds).toEqual([DEFAULT_THREAD_TERMINAL_ID]);
     },
   );
+});
+
+describe("terminalPaneLayout", () => {
+  it("nests a split in the other direction at the active pane only", () => {
+    const stacked = splitPaneLayout(paneLayout("t1"), "t1", "t2", "vertical");
+    const nested = splitPaneLayout(stacked, "t2", "t3", "horizontal");
+    expect(nested).toEqual({
+      kind: "split",
+      direction: "vertical",
+      children: [
+        paneLayout("t1"),
+        { kind: "split", direction: "horizontal", children: [paneLayout("t2"), paneLayout("t3")] },
+      ],
+    });
+    expect(layoutPaneRects(nested)).toEqual([
+      { terminalId: "t1", left: 0, top: 0, width: 1, height: 0.5 },
+      { terminalId: "t2", left: 0, top: 0.5, width: 0.5, height: 0.5 },
+      { terminalId: "t3", left: 0.5, top: 0.5, width: 0.5, height: 0.5 },
+    ]);
+  });
+
+  it("appends an equal sibling when splitting again in the same direction", () => {
+    const layout = splitPaneLayout(paneLayout("t1"), "t1", "t2", "horizontal");
+    expect(splitPaneLayout(layout, "t1", "t3", "horizontal")).toEqual({
+      kind: "split",
+      direction: "horizontal",
+      children: [paneLayout("t1"), paneLayout("t3"), paneLayout("t2")],
+    });
+  });
+
+  it("collapses a nested split to its remaining pane when one closes", () => {
+    const nested = splitPaneLayout(
+      splitPaneLayout(paneLayout("t1"), "t1", "t2", "vertical"),
+      "t2",
+      "t3",
+      "horizontal",
+    );
+    expect(removePaneFromLayout(nested, "t3")).toEqual(
+      splitPaneLayout(paneLayout("t1"), "t1", "t2", "vertical"),
+    );
+    expect(removePaneFromLayout(paneLayout("t1"), "t1")).toBeNull();
+  });
+
+  it("rebuilds a flat layout when a persisted tree does not match the group's ids", () => {
+    const duplicated = {
+      kind: "split",
+      direction: "horizontal",
+      children: [paneLayout("t1"), paneLayout("t1")],
+    };
+    expect(resolveTerminalPaneLayout(duplicated, ["t1", "t2"], "vertical")).toEqual({
+      kind: "split",
+      direction: "vertical",
+      children: [paneLayout("t1"), paneLayout("t2")],
+    });
+  });
 });
