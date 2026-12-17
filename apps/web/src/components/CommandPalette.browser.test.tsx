@@ -45,7 +45,7 @@ vi.mock("../hooks/useHandleNewThread", async (original) => {
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
   useProjects: () => entities.projects,
-  usePaletteThreadShells: () => entities.threads,
+  usePaletteThreadShells: (enabled = true) => (enabled ? entities.threads : []),
   readVisibleThreadShells: () => entities.threads,
 }));
 
@@ -164,6 +164,28 @@ describe("CommandPalette open intents", () => {
         projectId: ProjectId.make("lima"),
       }),
     );
+  });
+
+  it("finds threads from New thread in... once the search matches no project", async () => {
+    setup({
+      projects: [makeProject("server")],
+      threads: [
+        makeThreadFixture({
+          id: ThreadId.make("deploy"),
+          environmentId: EnvironmentId.make("local"),
+          projectId: ProjectId.make("server"),
+          title: "Deploy checklist",
+        }),
+      ],
+    });
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({ open: "new-thread-in" });
+    await expect.element(page.getByRole("option", { name: /server/ })).toBeVisible();
+    await expect.element(page.getByRole("option", { name: /Deploy/ })).not.toBeInTheDocument();
+    await userEvent.fill(page.getByPlaceholder("Search..."), "Deploy");
+
+    await expect.element(page.getByRole("option", { name: /Deploy checklist/ })).toBeVisible();
   });
 
   it("lets Shift+Home and Shift+End select text in the search input", async () => {

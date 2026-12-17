@@ -156,9 +156,12 @@ const paletteThreadShellsAtom = quietThreadShellList(
   { followOpens: true },
 );
 
-/** Visible thread shells held through streaming ticks while mounted. */
-export function usePaletteThreadShells(): ReadonlyArray<EnvironmentThreadShell> {
-  return useAtomValue(paletteThreadShellsAtom);
+/**
+ * Visible thread shells held through streaming ticks while mounted. `enabled: false` reads
+ * none, so a palette view that lists no threads does not follow them.
+ */
+export function usePaletteThreadShells(enabled = true): ReadonlyArray<EnvironmentThreadShell> {
+  return useAtomValue(enabled ? paletteThreadShellsAtom : EMPTY_THREAD_SHELLS_ATOM);
 }
 
 export function useAllEnvironmentShellsBootstrapped(): boolean {
