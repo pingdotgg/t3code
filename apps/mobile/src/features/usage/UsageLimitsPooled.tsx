@@ -729,12 +729,7 @@ export function UsageLimitsSection({
         </View>
       ))}
       {notices.length > 0 || failedLabels.length > 0 ? (
-        <View
-          accessible
-          accessibilityRole="alert"
-          accessibilityLiveRegion="polite"
-          className="flex-row items-start gap-2 rounded-xl border border-warning-border bg-warning px-3.5 py-3"
-        >
+        <View className="flex-row items-start gap-2 rounded-xl border border-warning-border bg-warning px-3.5 py-3">
           <SymbolView
             name="exclamationmark.triangle"
             size={16}
@@ -743,14 +738,24 @@ export function UsageLimitsSection({
           <View className="min-w-0 flex-1 gap-0.5">
             {notices.map((notice) => (
               <View key={notice.key}>
-                <Text className="text-sm font-t3-medium text-warning-foreground">
+                <Text
+                  accessible
+                  accessibilityRole="alert"
+                  accessibilityLiveRegion="polite"
+                  className="text-sm font-t3-medium text-warning-foreground"
+                >
                   {notice.text}
                 </Text>
                 {notice.checkViaAcp ? <CheckViaAcp request={notice.checkViaAcp} /> : null}
               </View>
             ))}
             {failedLabels.length > 0 ? (
-              <Text className="text-sm font-t3-medium text-warning-foreground">
+              <Text
+                accessible
+                accessibilityRole="alert"
+                accessibilityLiveRegion="polite"
+                className="text-sm font-t3-medium text-warning-foreground"
+              >
                 <T>
                   <Var>{failedLabels.join(", ")}</Var> could not refresh limits. Showing the last
                   known values.
