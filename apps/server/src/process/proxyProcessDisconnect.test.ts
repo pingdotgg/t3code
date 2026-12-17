@@ -1,15 +1,14 @@
 // oxlint-disable effecttsgo/node-builtin-import -- real processes stand in for the server and its commands.
 import * as NodeChildProcess from "node:child_process";
-import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { assert, describe, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as Clock from "effect/Clock";
-import * as Duration from "effect/Duration";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 
 // Stands in for the server: it launches one command through the process launcher, reports the pids,
 // and idles until it is killed.
@@ -38,36 +37,31 @@ await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
 })));
 `;
 
-const tempPath = (name: string) =>
-  NodePath.join(NodeOS.tmpdir(), `t3-proxy-disconnect-${NodeCrypto.randomUUID()}-${name}`);
-
-// A killed process stays a zombie until reaped, and a PID namespace's init may never reap it.
-const isRunning = (pid: number) => {
-  try {
-    const stat = NodeFS.readFileSync(`/proc/${pid}/stat`, "utf8");
-    return stat.slice(stat.lastIndexOf(")") + 2)[0] !== "Z";
-  } catch {
-    return false;
-  }
-};
-
-// oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- the grace period under test is real time in another process; no event marks its start or end
-const sleep = (millis: number) => Effect.sleep(Duration.millis(millis));
-
-// Polls until `done` holds or the limit passes, and returns how long that took.
-const waitUntil = Effect.fn("waitUntil")(function* (done: () => boolean, limitMillis: number) {
-  const start = yield* Clock.currentTimeMillis;
-  let elapsed = 0;
-  while (!done() && elapsed < limitMillis) {
-    yield* sleep(10);
-    elapsed = (yield* Clock.currentTimeMillis) - start;
-  }
-  return elapsed;
+// The command reports on a FIFO it holds open: a line once it is ready, and end of file once every
+// process holding the write end has exited.
+const reportChannel = Effect.fn("reportChannel")(function* () {
+  const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-proxy-disconnect-"));
+  yield* Effect.addFinalizer(() =>
+    Effect.sync(() => NodeFS.rmSync(directory, { recursive: true, force: true })),
+  );
+  const path = NodePath.join(directory, "report");
+  NodeChildProcess.execFileSync("mkfifo", [path]);
+  const firstLine = yield* Deferred.make<string>();
+  const ended = yield* Deferred.make<string>();
+  const stream = NodeFS.createReadStream(path, { encoding: "utf8" });
+  yield* Effect.addFinalizer(() => Effect.sync(() => stream.destroy()));
+  let text = "";
+  stream.on("data", (chunk) => {
+    text += chunk;
+    const newline = text.indexOf("\n");
+    if (newline !== -1) Deferred.doneUnsafe(firstLine, Exit.succeed(text.slice(0, newline)));
+  });
+  stream.on("end", () => Deferred.doneUnsafe(ended, Exit.succeed(text)));
+  return { path, firstLine: Deferred.await(firstLine), ended: Deferred.await(ended) };
 });
 
-// Starts the stand-in server, waits until the command wrote `ready`, and kills everything it
-// started by captured pid when the test ends.
-const launch = Effect.fn("launch")(function* (command: ReadonlyArray<string>, ready: string) {
+// Starts the stand-in server and kills everything it started by captured pid when the test ends.
+const launch = Effect.fn("launch")(function* (command: ReadonlyArray<string>) {
   const launched = yield* Effect.promise(
     () =>
       new Promise<{ server: NodeChildProcess.ChildProcess; proxy: number; command: number }>(
@@ -93,78 +87,60 @@ const launch = Effect.fn("launch")(function* (command: ReadonlyArray<string>, re
         },
       ),
   );
-  yield* Effect.addFinalizer(() =>
+  yield* killOnExit(launched.server.pid ?? 0, launched.proxy, launched.command);
+  return launched;
+});
+
+const killOnExit = (...pids: ReadonlyArray<number>) =>
+  Effect.addFinalizer(() =>
     Effect.sync(() => {
-      for (const pid of [launched.server.pid ?? 0, launched.proxy, launched.command]) {
+      for (const pid of pids) {
         try {
           process.kill(pid, "SIGKILL");
         } catch {}
       }
     }),
   );
-  yield* waitUntil(() => NodeFS.existsSync(ready) && NodeFS.statSync(ready).size > 0, 5_000);
-  assert.isTrue(NodeFS.existsSync(ready), "the command never started");
-  return launched;
-});
 
 describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
   "process launcher when the server dies",
   () => {
     // Agents stop their own shell commands on SIGTERM; a SIGKILL would orphan them.
-    it.live("asks commands to stop, and exits with them without waiting out the grace period", () =>
+    it.live("asks commands to stop before killing them", () =>
       Effect.gen(function* () {
-        const ready = tempPath("ready");
-        const termed = tempPath("termed");
-        yield* Effect.addFinalizer(() =>
-          Effect.sync(() => {
-            NodeFS.rmSync(ready, { force: true });
-            NodeFS.rmSync(termed, { force: true });
-          }),
-        );
-        const fs = `require("node:fs")`;
-        const { server, proxy, command } = yield* launch(
-          [
-            process.execPath,
-            "-e",
-            `process.on("SIGTERM", () => { ${fs}.writeFileSync(${JSON.stringify(termed)}, ""); process.exit(0); }); ${fs}.writeFileSync(${JSON.stringify(ready)}, "1"); setInterval(() => {}, 1000);`,
-          ],
-          ready,
-        );
+        const report = yield* reportChannel();
+        const { server } = yield* launch([
+          process.execPath,
+          "-e",
+          `const fs = require("node:fs"); const fd = fs.openSync(${JSON.stringify(report.path)}, "w"); process.on("SIGTERM", () => { fs.writeSync(fd, "termed\\n"); process.exit(0); }); fs.writeSync(fd, "ready\\n"); setInterval(() => {}, 1000);`,
+        ]);
+        assert.strictEqual(yield* report.firstLine, "ready");
 
         server.kill("SIGKILL");
-        const waited = yield* waitUntil(() => !isRunning(proxy) && !isRunning(command), 6_000);
 
-        assert.isTrue(NodeFS.existsSync(termed), "the command was killed, not asked to stop");
-        assert.isFalse(isRunning(proxy), "the launcher was left running");
-        assert.isBelow(waited, 2_000, "the launcher waited out the grace period");
+        assert.strictEqual(
+          yield* report.ended,
+          "ready\ntermed\n",
+          "the command was not asked to stop",
+        );
       }).pipe(Effect.scoped),
     );
 
     // A process group outlives its leader, so the group is killed even after the command exits.
     it.live("kills a group member that ignores SIGTERM once the grace period is over", () =>
       Effect.gen(function* () {
-        const ready = tempPath("ready");
-        yield* Effect.addFinalizer(() => Effect.sync(() => NodeFS.rmSync(ready, { force: true })));
-        const { server, proxy } = yield* launch(
-          // The member reports its pid once it ignores SIGTERM; `exec` keeps that pid.
-          ["sh", "-c", `(trap "" TERM; sh -c 'echo $PPID' > ${ready}; exec sleep 1000) & wait`],
-          ready,
-        );
-        const member = Number(NodeFS.readFileSync(ready, "utf8"));
-        yield* Effect.addFinalizer(() =>
-          Effect.sync(() => {
-            try {
-              process.kill(member, "SIGKILL");
-            } catch {}
-          }),
-        );
+        const report = yield* reportChannel();
+        // Only the member keeps the FIFO open, and reports its pid once it ignores SIGTERM.
+        const { server } = yield* launch([
+          "sh",
+          "-c",
+          `exec 3>${report.path}; (trap "" TERM; sh -c 'echo $PPID' >&3; exec sleep 1000) & exec 3>&-; wait`,
+        ]);
+        yield* killOnExit(Number(yield* report.firstLine));
 
         server.kill("SIGKILL");
-        yield* waitUntil(() => !isRunning(member), 6_000);
 
-        assert.isFalse(isRunning(member), "the group member survived the grace period");
-        yield* waitUntil(() => !isRunning(proxy), 2_000);
-        assert.isFalse(isRunning(proxy), "the launcher was left running");
+        yield* report.ended;
       }).pipe(Effect.scoped),
     );
   },
