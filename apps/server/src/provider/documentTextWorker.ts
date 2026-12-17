@@ -51,6 +51,8 @@ const OFFICE_MATH_ELEMENTS = new Set([
   "e",
   "radPr",
   "degHide",
+  "sSup",
+  "sup",
 ]);
 const WORD_DRAWING_NAMESPACES = new Set([
   "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing",
@@ -94,6 +96,7 @@ const ODF_DRAW_OOO_NS = "http://openoffice.org/2010/draw";
 const ODF_LOEXT_NS = "urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0";
 const ODF_PRESENTATION_NS = "urn:oasis:names:tc:opendocument:xmlns:presentation:1.0";
 const ODF_STYLE_NS = "urn:oasis:names:tc:opendocument:xmlns:style:1.0";
+const ODF_TABLE_NS = "urn:oasis:names:tc:opendocument:xmlns:table:1.0";
 const ODF_TEXT_NS = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
 const ODF_OFF_SCREEN_DISPLAY = /^[\t\n\r ]*(?:none|printer)[\t\n\r ]*$/u;
 const ODP_NOTES_PLACEHOLDERS = new Set(["page", "page-number", "date-time", "header", "footer"]);
@@ -167,6 +170,7 @@ interface XmlNode {
   docxHidden?: boolean;
   docxHiddenContent?: boolean;
   wordPictureDescription?: string;
+  wordScript?: "superscript" | "subscript";
   spaceCount?: number;
   wordOutlineHeadingLevel?: number;
   wordMergeCovered?: boolean;
@@ -185,6 +189,7 @@ interface XmlNode {
   epubBlock?: boolean;
   odfInlineParagraphs?: boolean;
   odfFloating?: boolean;
+  odtTable?: boolean;
   odfParagraphHidden?: boolean;
   odfStyleHidden?: boolean;
   odfSpanHidden?: boolean;
@@ -334,6 +339,25 @@ function formatOfficeMathRadical(node: XmlNode) {
       : ["sqrt(", base, ")"];
 }
 
+// A derivative's primes already read correctly inline, even when split across runs.
+function isPrimeScript(node: XmlNode) {
+  return text(node).every((part) => typeof part === "string" && /^[\s′″‴⁗']*$/u.test(part));
+}
+
+function formatOfficeMathPower(node: XmlNode) {
+  const parts = children(node).filter((child) => child.officeMath === "element");
+  const base = parts.find((child) => child.name === "e");
+  const exponent = parts.find((child) => child.name === "sup");
+  if (!base || !exponent || !hasVisibleText(base) || !hasVisibleText(exponent)) return;
+  for (const child of node.children) {
+    if (child === base || child === exponent) continue;
+    if (typeof child === "string" || child.hasText) return;
+  }
+  if (isPrimeScript(exponent)) return;
+  node.mathExpression = true;
+  node.children = [...groupOfficeMathOperand(base), "^", ...groupOfficeMathOperand(exponent)];
+}
+
 function formatMathmlExpression(node: XmlNode, thickness: string | undefined) {
   if (node.children.some((child) => typeof child === "string" && child.trim())) return;
   const operands = children(node);
@@ -354,9 +378,7 @@ function formatMathmlExpression(node: XmlNode, thickness: string | undefined) {
   }
 
   const power = node.name === "msup";
-  // A derivative's primes already read correctly inline. KaTeX can split them across tokens.
-  if (power && text(right).every((part) => typeof part === "string" && /^[\s′″‴⁗']*$/u.test(part)))
-    return;
+  if (power && isPrimeScript(right)) return;
   node.mathExpression = true;
   if (!power && /^[+-]?(?:0+(?:\.0+)?|\.0+)(?:[a-z]+|%)?$/i.test(thickness?.trim() ?? "")) {
     node.children = [left, ", ", right];
@@ -586,6 +608,8 @@ function xml(
     const parent = stack.at(-1)!;
     parent.children.push(node);
     stack.push(node);
+    if (extension === ".odt" && name === "table" && namespaceOf(tag.name, stack) === ODF_TABLE_NS)
+      node.odtTable = true;
     if (extension === ".odp" && name === "page")
       node.odfSlideName = odfAttribute(tag.attributes, "name", stack, ODF_DRAW_NS)?.trim() ?? "";
     if (
@@ -804,6 +828,33 @@ function xml(
       extension === ".odt" &&
       node.name === "hidden-text" &&
       namespaceOf(tag.name, [...stack, node]) === ODF_TEXT_NS;
+    if (extension === ".docx" && node.name === "vertAlign" && parent.name === "rPr") {
+      const run = stack.at(-2);
+      const scope = [...stack, node];
+      const namespace = namespaceOf(tag.name, scope);
+      if (
+        run?.name === "r" &&
+        namespace &&
+        WORDPROCESSINGML_NAMESPACES.has(namespace) &&
+        namespaceOf(openTags.at(-1)!.name, stack) === namespace &&
+        namespaceOf(openTags.at(-2)!.name, stack.slice(0, -1)) === namespace
+      ) {
+        const value = Object.entries(tag.attributes).find(
+          ([name]) => name.endsWith(":val") && namespaceOf(name, scope) === namespace,
+        )?.[1];
+        if (value === "superscript" || value === "subscript") run.wordScript = value;
+      }
+    }
+    if (
+      parent.wordScript &&
+      node.name === "t" &&
+      WORDPROCESSINGML_NAMESPACES.has(namespaceOf(tag.name, [...stack, node]) ?? "")
+    ) {
+      const value = node.children.join("");
+      const number = value.trim();
+      if (/^(?:[+−-]?\d+|[+−-])$/u.test(number))
+        node.children = [value.replace(number, scriptNumber(number, parent.wordScript))];
+    }
     if (extension === ".pptx" && parent.name === "r") {
       if (node.name === "rPr" && tag.attributes.baseline) {
         const baseline = tag.attributes.baseline.trim();
@@ -823,24 +874,38 @@ function xml(
         if (/^[+−-]$/u.test(value)) parent.pptxRaisedSign = node;
         else if (/^[+−-]?\d+$/u.test(value)) {
           // Preserve the printed digits without guessing whether this is a power or a note.
-          node.children = [pptxSuperscript(value)];
+          node.children = [scriptNumber(value)];
           // A formatting change can split the raised sign and digits into adjacent runs.
           const previous = stack.at(-2)?.children.at(-2);
           const sign = typeof previous === "string" ? undefined : previous?.pptxRaisedSign;
-          if (sign && /^\d/u.test(value)) sign.children = [pptxSuperscript(sign.children.join(""))];
+          if (sign && /^\d/u.test(value)) sign.children = [scriptNumber(sign.children.join(""))];
         }
       }
     }
     if (extension === ".pptx" && node.name === "cNvPr") {
-      const hidden = tag.attributes.hidden?.trim();
       const drawing = stack.at(-2);
       if (
         drawing &&
-        (hidden === "true" || hidden === "1") &&
         PPTX_DRAWING_PROPERTIES.get(drawing.name) === parent.name &&
         PRESENTATIONML_NAMESPACES.has(namespaceOf(tag.name, [...stack, node]) ?? "")
       ) {
-        drawing.pptxHidden = true;
+        if (XML_SCHEMA_TRUE.test(tag.attributes.hidden ?? "")) drawing.pptxHidden = true;
+        const description = tag.attributes.descr?.trim();
+        // Picture names and source filenames are not slide content.
+        if (
+          drawing.name === "pic" &&
+          !drawing.pptxHidden &&
+          description &&
+          !IMAGE_PATH.test(description) &&
+          !isDecorativePicture(node) &&
+          PRESENTATIONML_NAMESPACES.has(namespaceOf(openTags.at(-1)!.name, stack) ?? "") &&
+          PRESENTATIONML_NAMESPACES.has(
+            namespaceOf(openTags.at(-2)!.name, stack.slice(0, -1)) ?? "",
+          )
+        ) {
+          drawing.children.unshift({ name: "p", attrs: {}, children: [description] });
+          drawing.hasText = true;
+        }
       }
     }
     if (
@@ -1029,6 +1094,7 @@ function xml(
       if (OFFICE_MATH_NAMESPACES.has(namespaceOf(tag.name, scope) ?? "")) {
         if (node.name === "f") formatOfficeMathFraction(node);
         else if (node.name === "rad") formatOfficeMathRadical(node);
+        else if (node.name === "sSup") formatOfficeMathPower(node);
         else if (node.name === "type" || node.name === "degHide") {
           const value = Object.entries(tag.attributes).find(
             ([name]) =>
@@ -1105,10 +1171,7 @@ function xml(
     // Keep raised numbers distinct from adjacent digits without interpreting them as powers.
     // A sign can arrive in its own callback (separate span or CDATA), so it converts alone too.
     if (node.odfSuperscript && value.length <= MAX_OUTPUT && /^(?:[+−-]?\d+|[+−-])$/.test(value))
-      value = value
-        .replaceAll(/\d/g, (digit) => "⁰¹²³⁴⁵⁶⁷⁸⁹"[Number(digit)]!)
-        .replace(/^[−-]/, "⁻")
-        .replace(/^\+/, "⁺");
+      value = scriptNumber(value);
     // Keep whitespace in Word, DrawingML and math text runs (<w:t>, <a:t>, <m:t>).
     if (office && node.name !== "t" && /^[\t\n\r ]*$/.test(value)) return;
     node.children.push(value);
@@ -1177,12 +1240,14 @@ function slideRelationshipId(slide: XmlNode, inheritedAttributes: XmlNode["attrs
   return slide.attrs["r:id"] ?? slide.attrs.id;
 }
 
-function pptxSuperscript(value: string) {
+function scriptNumber(value: string, script: "superscript" | "subscript" = "superscript") {
+  const sub = script === "subscript";
+  const digits = sub ? "₀₁₂₃₄₅₆₇₈₉" : "⁰¹²³⁴⁵⁶⁷⁸⁹";
   return value
     .slice(0, MAX_OUTPUT)
-    .replaceAll(/./gu, (c) =>
-      c === "+" ? "⁺" : c === "-" || c === "−" ? "⁻" : "⁰¹²³⁴⁵⁶⁷⁸⁹"[Number(c)]!,
-    );
+    .replaceAll(/\d/g, (digit) => digits[Number(digit)]!)
+    .replace(/^[−-]/, sub ? "₋" : "⁻")
+    .replace(/^\+/, sub ? "₊" : "⁺");
 }
 
 function pptxFirstSlideNumber(value: string | undefined) {
@@ -1259,12 +1324,18 @@ function* text(node: XmlNode): Generator<TextPart, void> {
   }
   // Word text boxes and floating ODF drawings hold their own paragraphs inside the anchoring one.
   if (node.name === "txbxContent" || node.odfFloating) yield* paragraphs(node);
+  else if (node.odtTable) yield* table(node);
   else if (node.odfInlineParagraphs) {
     // ODF boxes and notes can sit inline, so only add breaks between their own paragraphs.
     let seenParagraph = false;
     for (const child of node.children) {
       if (typeof child === "string") {
         yield child;
+        continue;
+      }
+      if (child.odtTable) {
+        yield* table(child);
+        seenParagraph = false;
         continue;
       }
       if (child.name === "p" || child.name === "h") {
@@ -1730,6 +1801,7 @@ function* table(node: XmlNode): Generator<TextPart, void> {
     const skipped = row.name === "tr" ? wordSkippedColumns(row) : 0;
     for (let index = 0; index < repeat; index++) {
       if (++rowCount > 10_000) throw new Truncation("Row limit");
+      if (node.odtTable && rowCount === 1) yield LINE_START;
       let column = skipped;
       let gap = skipped;
       for (const cell of cells) {
