@@ -24,7 +24,7 @@ import {
 } from "~/components/chat/threadFindHighlights";
 import { Button } from "~/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
-import { useOwnerWindow } from "~/lib/ownerWindow";
+import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { registerCommands } from "~/shortcuts/dispatcher";
 import { cn } from "~/lib/utils";
 import {
@@ -325,8 +325,9 @@ export function RenderedMarkdownFind(props: {
     const observer = new MutationObserver((records) => {
       let changed = false;
       for (const record of records) {
-        const target =
-          record.target instanceof Element ? record.target : record.target.parentElement;
+        const target = isElementOfAnyWindow(record.target)
+          ? record.target
+          : record.target.parentElement;
         const row = target?.closest<HTMLElement>(ROW_SELECTOR);
         if (row) drop(row);
         // Outside a row, only rows that mount or unmount matter.
@@ -427,11 +428,11 @@ export function RenderedMarkdownFind(props: {
     setSearch(EMPTY_FIND_SEARCH);
     const previous = previousFocus.current;
     previousFocus.current = null;
-    const target =
-      previous instanceof HTMLElement && previous.isConnected
-        ? previous
-        : surface?.querySelector<HTMLElement>("[tabindex]");
-    target?.focus({ preventScroll: true });
+    if (previous?.isConnected && "focus" in previous && typeof previous.focus === "function") {
+      previous.focus({ preventScroll: true });
+    } else {
+      surface?.querySelector<HTMLElement>("[tabindex]")?.focus({ preventScroll: true });
+    }
   };
   const step = (direction: 1 | -1) => {
     pendingReveal.current = true;
@@ -479,7 +480,7 @@ export function RenderedMarkdownFind(props: {
     if (!open || event.key !== "Escape" || event.defaultPrevented) return;
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     // React bubbles keys from portaled children (the image dialog) through this surface.
-    if (!(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return;
+    if (!isElementOfAnyWindow(event.target) || !event.currentTarget.contains(event.target)) return;
     event.preventDefault();
     event.stopPropagation();
     closeFind();
