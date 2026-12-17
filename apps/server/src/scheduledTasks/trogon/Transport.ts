@@ -3,8 +3,10 @@ import {
   connect as connectNats,
   credsAuthenticator,
   Match,
+  wsconnect,
   type NatsConnection,
   type NodeConnectionOptions,
+  type WsConnectionOptions,
 } from "@nats-io/transport-node";
 import { ScheduledTaskError, SecretReference } from "@t3tools/contracts";
 import { SecretResolver } from "@t3tools/secret-provider-core/server/SecretResolver";
@@ -38,7 +40,7 @@ const decodeEndpoint = Schema.decodeUnknownOption(
   Schema.URLFromString.check(
     Schema.makeFilter(
       (url) =>
-        (url.protocol === "nats:" || url.protocol === "tls:") &&
+        (url.protocol === "nats:" || url.protocol === "tls:" || url.protocol === "wss:") &&
         url.hostname !== "" &&
         !url.username &&
         !url.password &&
@@ -72,10 +74,13 @@ export const connectionOptions = Effect.gen(function* () {
 
   const url = decoded.value;
   const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
-  const options: NodeConnectionOptions = {
-    servers: url.host,
-    ...(local && url.protocol === "nats:" ? { ignoreClusterUpdates: true } : { tls: {} }),
-  };
+  const options: NodeConnectionOptions | WsConnectionOptions =
+    url.protocol === "wss:"
+      ? { servers: url.href, wssOnly: true, ignoreClusterUpdates: true }
+      : {
+          servers: url.host,
+          ...(local && url.protocol === "nats:" ? { ignoreClusterUpdates: true } : { tls: {} }),
+        };
   const provider = yield* Env.String("T3CODE_TROGON_NATS_CREDS_PROVIDER").pipe(Env.option);
   const reference = yield* Env.String("T3CODE_TROGON_NATS_CREDS_REF").pipe(Env.option);
   if (local && Option.isNone(provider) && Option.isNone(reference)) return options;
@@ -108,7 +113,10 @@ export const connect = Effect.fn("Trogon.connect")(function* ({ owner }: Config)
   const options = yield* connectionOptions;
   return yield* Effect.acquireRelease(
     Effect.tryPromise({
-      try: () => connectNats({ ...options, name: `t3code_due_${owner}`, timeout: 5_000 }),
+      try: () => {
+        const settings = { ...options, name: `t3code_due_${owner}`, timeout: 5_000 };
+        return "wssOnly" in settings ? wsconnect(settings) : connectNats(settings);
+      },
       catch: () => error("Could not connect to the scheduler."),
     }),
     (nc) => Effect.promise(() => nc.close()),

@@ -67,8 +67,15 @@ T3CODE_TROGON_NATS_CREDS_REF=op://vault/scheduler/credentials
 Use the provider ID (the key under `secretProviders` in the environment's
 `settings.json`) and a reference in that provider's format. Keep credential
 contents out of the URL and environment.
-Use a `nats://` or `tls://` URL with a host and optional port. Omit paths,
-query parameters, and fragments. Remote connections require TLS and credentials.
+
+For native NATS, use a `nats://` or `tls://` URL. For a secure WebSocket
+listener, set `T3CODE_TROGON_NATS_URL=wss://broker.example.org`. A reverse
+proxy must forward WebSocket upgrades to the broker's WebSocket port.
+The server reconnects through that URL even when the broker advertises other
+cluster addresses.
+
+Use a host and optional port. Omit paths, query parameters, and fragments.
+Remote connections require TLS and credentials. Plain `ws://` is unsupported.
 For an isolated loopback test with `nats://127.0.0.1:4222`, omit both credential variables.
 
 Restart the server. Enabled timers are registered automatically. Check the next
