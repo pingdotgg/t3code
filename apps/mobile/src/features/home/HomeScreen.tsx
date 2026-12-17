@@ -4,6 +4,8 @@ import { useGT, useMessages } from "gt-react-native";
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import { usePaneRole } from "../../components/ui/Pane";
 import { ScreenContent } from "../../components/ui/ScreenContent";
+import { RecentSearchList } from "./RecentSearchList";
+import { useThreadSearchHistory } from "./useThreadSearchHistory";
 import { useActiveNewTask } from "../../state/active-new-task";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import type { ThreadMoveDestination } from "../threads/threadOrder";
@@ -154,6 +156,7 @@ interface HomeScreenProps {
   readonly environments: ReadonlyArray<
     HomeListFilterMenuEnvironment & Pick<WorkspaceEnvironment, "connectionState">
   >;
+  readonly searchActive?: boolean;
   readonly searchQuery: string;
   readonly selectedEnvironmentId: EnvironmentId | null;
   readonly selectedProjectKey: string | null;
@@ -364,6 +367,9 @@ export function HomeScreen(props: HomeScreenProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the row activation timer on unmount
   useEffect(() => () => clearTimeout(activationTimerRef.current), []);
   const hasSearchQuery = props.searchQuery.trim().length > 0;
+  const searchHistory = useThreadSearchHistory();
+  const showRecentSearches =
+    Boolean(props.searchActive) && !hasSearchQuery && searchHistory.queries.length > 0;
   const handleListScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     onFabScroll?.(event);
     // A shrinking result list clamps the offset; keep the pre-search position for the list's remount.
@@ -1048,15 +1054,36 @@ export function HomeScreen(props: HomeScreenProps) {
       />
     );
 
+  const recentSearchesOverlay = showRecentSearches ? (
+    <RecentSearchList
+      queries={searchHistory.queries}
+      onSelect={props.onSearchQueryChange}
+      onClear={searchHistory.clear}
+      surface={sidebarSurface ? "drawer" : "screen"}
+      automaticallyAdjustsScrollIndicatorInsets={Platform.OS === "ios"}
+      contentInsetAdjustmentBehavior="never"
+      contentInset={Platform.OS === "ios" ? { top: contentTopInset } : undefined}
+      contentContainerStyle={{
+        paddingTop: 8,
+        paddingBottom: listPaddingBottom,
+        paddingLeft: contentSideInsets?.left ?? 0,
+        paddingRight: contentSideInsets?.right ?? 0,
+      }}
+    />
+  ) : null;
+
   if (Platform.OS === "android" && threadListItems.length === 0) {
     return (
       <View className={containerClassName}>
         <ScreenContent surface="screen">
-          <View
-            className="flex-1 items-center justify-center px-4"
-            style={{ paddingBottom: insets.bottom }}
-          >
-            {listEmpty}
+          <View className="flex-1">
+            <View
+              className="flex-1 items-center justify-center px-4"
+              style={{ paddingBottom: insets.bottom }}
+            >
+              {listEmpty}
+            </View>
+            {recentSearchesOverlay}
           </View>
         </ScreenContent>
         {bottomNotice}
@@ -1143,6 +1170,7 @@ export function HomeScreen(props: HomeScreenProps) {
               />
             </GestureDetector>
           </SwipeableScrollGateProvider>
+          {recentSearchesOverlay}
         </View>
       </ScreenContent>
       {bottomNotice}

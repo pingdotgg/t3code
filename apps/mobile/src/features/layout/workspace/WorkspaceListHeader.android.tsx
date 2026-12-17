@@ -26,18 +26,13 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
   const { search, sidebar } = props;
   const onSearchQueryChange = search.onChangeText;
   const searchInputRef = useRef<TextInputInstance>(null);
-  const searchHistory = useThreadSearchHistory(
-    (query) => {
-      onSearchQueryChange(query);
-      searchInputRef.current?.focus();
-    },
-    () => onSearchQueryChange(""),
-  );
+  const searchHistory = useThreadSearchHistory();
   const [searchOpen, setSearchOpen] = useState(false);
   const searching = searchOpen || search.value.length > 0;
   const openSearch = () => {
     sidebar?.onRequestVisibility();
     setSearchOpen(true);
+    search.onActiveChange?.(true);
     return true;
   };
   useHardwareKeyboardCommand("focusSearch", openSearch);
@@ -46,6 +41,7 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
     searchHistory.remember(search.value);
     onSearchQueryChange("");
     setSearchOpen(false);
+    search.onActiveChange?.(false);
     Keyboard.dismiss();
   };
 
@@ -95,18 +91,7 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
               {
                 title: gt`Filter threads`,
                 icon: workspaceListFilterIcon(props.filter.customized),
-                items: [
-                  ...props.filter.items,
-                  ...(searchHistory.menu
-                    ? [
-                        {
-                          id: "search-history",
-                          title: searchHistory.menu.title,
-                          items: searchHistory.menu.items,
-                        },
-                      ]
-                    : []),
-                ],
+                items: props.filter.items,
               },
             ]
           : undefined
