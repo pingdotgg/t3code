@@ -12,7 +12,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
-import { mFallback, type M } from "gt-i18n";
+import { mSource, type M } from "gt-i18n";
 import { describe, expect, it, vi } from "vite-plus/test";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -52,7 +52,7 @@ const nodeId = NodeId.make("async-question-node");
 describe("approval option labels", () => {
   it("translates the server's own labels and keeps an agent's verbatim", () => {
     const resolve: M = (message, options) => {
-      const english = mFallback(message, options);
+      const english = mSource(message, options);
       return `ja:${english}` as typeof english;
     };
 
