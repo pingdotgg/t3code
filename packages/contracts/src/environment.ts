@@ -268,6 +268,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   gitLabIssueSummaries: Schema.optionalKey(Schema.Boolean),
   /** Keeps more than one account per standalone issue tracker; older servers keep one. */
   issueTrackerAccounts: Schema.optionalKey(Schema.Boolean),
+  /** Server stamps synced settings in `settings.json` and accepts `mergeSyncedSettings` patches. */
+  settingsSync: Schema.optionalKey(Schema.Boolean),
   /** Max count-windowed stream chunks a single WebSocket Ack releases when `?ackWindow=<n>` is set. */
   wsAckWindow: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
 });

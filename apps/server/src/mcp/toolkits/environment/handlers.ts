@@ -18,6 +18,7 @@ import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
+import { touchedSyncedKeysForPatch } from "@t3tools/shared/settingsSync";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { readCaller, unavailable } from "../../threadAccess.ts";
@@ -325,8 +326,19 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
         // The turn may have ended, or the thread's modes changed, while this waited for the lock.
         yield* check;
         const { settings } = yield* access;
+        // Agent preference writes stay scoped to this environment instead of propagating fleet-wide.
+        const touchedSyncedKeys = touchedSyncedKeysForPatch(patch);
+        const scopedPatch =
+          touchedSyncedKeys.length > 0
+            ? {
+                ...patch,
+                settingsSyncLocalOverrides: Object.fromEntries(
+                  touchedSyncedKeys.map((key) => [key, true] as const),
+                ),
+              }
+            : patch;
         return preferences(
-          yield* settings.updateSettings(patch).pipe(Effect.mapError(unavailable)),
+          yield* settings.updateSettings(scopedPatch).pipe(Effect.mapError(unavailable)),
         );
       });
       return yield* scope.thread === undefined

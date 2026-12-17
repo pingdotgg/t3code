@@ -10,6 +10,7 @@ import {
   type ServerLifecycleWelcomePayload,
   type ServerSelfUpdateOutcome,
   type ServerProviderWorkspaceSnapshot,
+  type SettingsSyncEntries,
   TrimmedNonEmptyString,
   WS_METHODS,
 } from "@t3tools/contracts";
@@ -672,6 +673,10 @@ export class EnvironmentServers extends Context.Service<
     ) => Stream.Stream<ReadonlyArray<RetainedSkillMentions>>;
     /** Monotonic token bumped on explicit environment removal to reject late refresh replies. */
     readonly registrationToken: (environmentId: EnvironmentId) => Effect.Effect<number>;
+    /** Live replicated settings maps for connected, sync-enabled environments. */
+    readonly liveSyncedSettings: SubscriptionRef.SubscriptionRef<
+      ReadonlyMap<EnvironmentId, SettingsSyncEntries>
+    >;
     /** Keeps the machine lists, workspace snapshot and skill names a cwd refresh loaded. */
     readonly recordProviderRefresh: (
       environmentId: EnvironmentId,
@@ -689,6 +694,25 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
   const subscription = explicitSubscription ?? (yield* ServerConfigSubscription);
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
   const sessions = yield* EnvironmentSessions.EnvironmentSessions;
+  const liveSyncedSettings = yield* SubscriptionRef.make<
+    ReadonlyMap<EnvironmentId, SettingsSyncEntries>
+  >(new Map());
+  const updateLiveSyncedSettings = (
+    environmentId: EnvironmentId,
+    entries: SettingsSyncEntries | undefined,
+  ) =>
+    SubscriptionRef.update(liveSyncedSettings, (current) => {
+      if (entries === undefined) {
+        if (!current.has(environmentId)) return current;
+        const next = new Map(current);
+        next.delete(environmentId);
+        return next;
+      }
+      if (current.get(environmentId) === entries) return current;
+      const next = new Map(current);
+      next.set(environmentId, entries);
+      return next;
+    });
   const registrationTokens = new Map<EnvironmentId, number>();
   interface FetchedLists {
     readonly machineCatalogs: SubscriptionRef.SubscriptionRef<ReadonlyArray<FetchedMachineCatalog>>;
@@ -746,6 +770,7 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
   yield* removedEnvironmentIds(registry).pipe(
     Stream.runForEach((environmentId) =>
       Effect.gen(function* () {
+        yield* updateLiveSyncedSettings(environmentId, undefined);
         registrationTokens.set(environmentId, (registrationTokens.get(environmentId) ?? 0) + 1);
         const lists = activeFetched.get(environmentId);
         if (lists !== undefined) {
@@ -766,6 +791,7 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
     lookup: Effect.fn("EnvironmentServers.syncConfig")(function* (environmentId: EnvironmentId) {
       const lists = yield* acquireFetched(environmentId);
       const projection = yield* SubscriptionRef.make(Option.none<ServerConfigProjection>());
+      yield* Effect.addFinalizer(() => updateLiveSyncedSettings(environmentId, undefined));
       yield* followStreamInEnvironment(
         environmentId,
         Stream.unwrap(
@@ -776,7 +802,21 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
         ),
         { onRemoved: Stream.make(Option.none<ServerConfigProjection>()) },
       ).pipe(
-        Stream.runForEach((next) => SubscriptionRef.set(projection, next)),
+        Stream.runForEach((next) =>
+          SubscriptionRef.set(projection, next).pipe(
+            Effect.andThen(
+              updateLiveSyncedSettings(
+                environmentId,
+                Option.isSome(next) &&
+                  next.value.source === "live" &&
+                  next.value.config.environment.capabilities.settingsSync === true &&
+                  next.value.config.settings.syncSettingsEnabled
+                  ? next.value.config.settings.syncedSettings
+                  : undefined,
+              ),
+            ),
+          ),
+        ),
         Effect.forkScoped,
       );
       const config = yield* SubscriptionRef.make<ServerConfig | null>(null);
@@ -894,6 +934,7 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
         ),
       ),
     registrationToken,
+    liveSyncedSettings,
     recordProviderRefresh,
   });
 });
