@@ -181,9 +181,11 @@ export function resolveProviderSkillsForCwd(
 
 const personalSkillsBySnapshot = new WeakMap<object, ServerProvider["skills"]>();
 
+const comparablePath = (pathValue: string) => normalizePathSeparators(pathValue).toLowerCase();
+
 /**
  * Skills that sent messages may render as chips. Until a folder's own scan answers, the personal
- * skills of the most recent scan of another folder stand in, since they apply in every folder.
+ * skills of the most recent scan of another folder stand in when their files live outside it.
  * Never offer these as commands: the folder's own overrides and plugins are not known yet.
  */
 export function resolveProviderMentionSkillsForCwd(
@@ -202,9 +204,17 @@ export function resolveProviderMentionSkillsForCwd(
   if (latest === undefined) return provider.skills;
   let personal = personalSkillsBySnapshot.get(latest);
   if (personal === undefined) {
+    // A relative --plugin-dir resolves inside the scanned folder yet reports user scope.
+    const folders = [latest.cwd, latest.fallbackCwd].flatMap((folder) =>
+      folder === undefined ? [] : [`${comparablePath(folder).replace(/\/+$/, "")}/`],
+    );
     personal = latest.skills.filter((skill) => {
       const kind = resolveProviderSkillSourceKind(skill);
-      return kind === "personal" || kind === "system";
+      const skillPath = comparablePath(skill.path);
+      return (
+        (kind === "personal" || kind === "system") &&
+        !folders.some((folder) => skillPath.startsWith(folder))
+      );
     });
     personalSkillsBySnapshot.set(latest, personal);
   }

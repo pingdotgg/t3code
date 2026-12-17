@@ -138,6 +138,13 @@ describe("workspace provider snapshots", () => {
       enabled: true,
       scope: "project",
     };
+    // What a relative --plugin-dir yields: user scope, but a file inside the scanned folder.
+    const folderPlugin = {
+      name: "local:lint",
+      path: "/a/local/skills/lint/SKILL.md",
+      enabled: true,
+      scope: "user",
+    };
     const scan = (cwd: string, checkedAt: string, skills: ServerProvider["skills"]) => ({
       cwd,
       checkedAt,
@@ -147,7 +154,7 @@ describe("workspace provider snapshots", () => {
     const claude = {
       ...provider,
       skills: [],
-      workspaceSnapshots: [scan("/a", "2026-01-01T00:01:00.000Z", [land, deploy])],
+      workspaceSnapshots: [scan("/a", "2026-01-01T00:01:00.000Z", [land, deploy, folderPlugin])],
     } satisfies ServerProvider;
 
     expect(resolveProviderMentionSkillsForCwd(claude, "/b")).toEqual([land]);
