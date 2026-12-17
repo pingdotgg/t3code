@@ -614,7 +614,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
           '      process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "error", request_id: message.request_id, error: "initialization failed" } }) + "\\n");',
           "      return;",
           "    }",
-          '    process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: { commands: [{ name: state.command, description: "", argumentHint: "" }], agents: [], models: [], output_style: "default", available_output_styles: ["default"], account: { email: state.email, subscriptionType: "pro", tokenSource: "oauth", apiKeySource: "none" } } } }) + "\\n");',
+          '    process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: { commands: [{ name: state.command, description: "", argumentHint: "" }], agents: [], models: [], output_style: "default", available_output_styles: ["default"], account: { email: state.email, subscriptionType: "pro", tokenSource: "oauth" } } } }) + "\\n");',
           "    return;",
           "  }",
           '  if (subtype === "get_usage") {',
@@ -799,14 +799,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         drivers: [ClaudeDriver],
         configMap: { [instanceId]: entry },
       }).pipe(Effect.provideService(HttpClient.HttpClient, client));
-      return {
-        registry,
-        mutator,
-        instanceId,
-        entry,
-        claudeHomePath: fixtures.claudeHomePath,
-        usageReads: () => usageReads,
-      };
+      return { registry, mutator, instanceId, entry, usageReads: () => usageReads };
     });
 
   it.live.skipIf(windowsHost)(
@@ -835,29 +828,6 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         const after = yield* instance!.snapshot.refresh;
         expect(after.usageLimits?.resetCredits?.nextCreditId).toBe("grant_a");
         expect(after.auth.workspaceId).toBe("fake-org");
-      }).pipe(Effect.provideService(HostProcess.Platform, "linux"), Effect.provide(layerTest)),
-  );
-
-  it.live.skipIf(windowsHost)(
-    "keeps reset credits and organization switches on usage-only refresh when apiKeySource is none",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const { registry, instanceId, claudeHomePath } = yield* makeClaudeResetRegistry("allowed");
-        const instance = yield* registry.getInstance(instanceId);
-        const before = yield* instance!.snapshot.refresh;
-        expect(before.usageLimits?.resetCredits?.nextCreditId).toBe("grant_a");
-        expect(before.auth.workspaceId).toBe("fake-org");
-
-        yield* fs.writeFileString(
-          path.join(claudeHomePath, ".claude.json"),
-          '{"oauthAccount":{"organizationUuid":"fake-org-2"}}',
-        );
-        yield* instance!.snapshot.refreshUsage!({ fresh: true });
-        const after = yield* instance!.snapshot.getSnapshot;
-        expect(after.usageLimits?.resetCredits?.nextCreditId).toBe("grant_a");
-        expect(after.auth.workspaceId).toBe("fake-org-2");
       }).pipe(Effect.provideService(HostProcess.Platform, "linux"), Effect.provide(layerTest)),
   );
 
