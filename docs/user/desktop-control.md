@@ -16,11 +16,11 @@ Then ask an agent in one of your threads to do something on your Mac, such as "o
 
 Hold Control and press Shift twice, anywhere on your Mac, to open TruHub's pill, then type what you want and press Return. You can also open it from the pointer button at the bottom of TruHub's sidebar, from the command palette ("Ask TruHub on this Mac"), or from TruHub's icon in the menu bar.
 
-- **Nothing running:** your request starts a new thread with your default model.
+- **One conversation while it's open:** your first request starts a new thread with your default model, and every request after it goes to that same thread. Close the pill (its × or Escape) to finish; the next time you open it starts a new thread.
 - **An agent is working:** your request goes to that agent straight away and stops what it was doing on screen, so you can steer it ("no, the blue one").
 - **Talk instead of typing:** press the microphone. Listening stays on until you press it again, and each thing you say is sent when you pause. Speech is turned into text on your Mac.
 
-The pill stays at the top of the window being worked in and shows what the agent is doing until its turn is over. Press Escape in it to close it.
+The pill stays open until you close it, showing what the agent is doing. Drag it anywhere; it keeps that spot and follows your pointer to whichever screen it's on. Double-click it to put it back above the window you're working in. The agent can move it too, for example when it covers something it needs.
 
 ## Click by description (optional)
 

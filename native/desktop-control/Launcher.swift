@@ -43,6 +43,19 @@ final class PillBackground: NSView {
 
   override var isFlipped: Bool { true }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+  var onReset: (() -> Void)?
+
+  /// Everything but the text field and the buttons drags the pill.
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    let hit = super.hitTest(point)
+    if let field = hit as? NSTextField, field.isEditable { return field }
+    if hit is PillButton || hit is NSTextView { return hit }
+    return hit == nil ? nil : self
+  }
+
+  override func mouseDown(with event: NSEvent) {
+    if event.clickCount == 2 { onReset?() } else { window?.performDrag(with: event) }
+  }
 
   var radius: CGFloat { bounds.height > 50 ? 18 : bounds.height / 2 }
 
@@ -260,6 +273,12 @@ final class Launcher: NSObject, NSTextFieldDelegate {
   private var failed = false
 
   private var top: CGPoint?
+  /// Where the user or the agent put the pill: its top centre as a fraction of the screen's
+  /// visible frame, kept when it follows the pointer to another screen. Nil: above the front window.
+  private var pinned: CGPoint?
+  private var pointerScreen: NSScreen?
+  private var pointerMonitors: [Any] = []
+  private var placing = false
   private var generation = 0
   private(set) var composing = false
   private var status = ""
@@ -301,6 +320,10 @@ final class Launcher: NSObject, NSTextFieldDelegate {
     for view in [mark, badge, label, divider, meter, field, mic, send, stop, close] as [NSView] {
       background.addSubview(view)
     }
+    background.onReset = { [weak self] in self?.place(at: nil) }
+    NotificationCenter.default.addObserver(
+      forName: NSWindow.didMoveNotification, object: panel, queue: .main
+    ) { [weak self] _ in self?.userMoved() }
   }
 
   /// Zero when the pill isn't up; screenshots leave this window out.
@@ -324,8 +347,10 @@ final class Launcher: NSObject, NSTextFieldDelegate {
     panel.makeFirstResponder(field)
   }
 
-  /// Closes the composer; the pill stays as a status line while the agent works or listens.
+  /// The user closes the pill, which ends its session: the next request starts a new thread.
+  /// It stays as a status line while the agent works or listens.
   func dismiss() {
+    reply(["event": "closed"])
     composing = false
     field.stringValue = ""
     giveBackKeyboard()
@@ -363,7 +388,11 @@ final class Launcher: NSObject, NSTextFieldDelegate {
 
   private func present(anchorAgain: Bool) {
     generation += 1
-    if anchorAgain { top = workingWindowTop() }
+    if anchorAgain {
+      let screen = screenUnderPointer()
+      top = pinned.map { spot($0, on: screen) } ?? workingWindowTop(on: screen)
+    }
+    followPointer(true)
     let appearing = !panel.isVisible || panel.alphaValue < 1
     layout()
     panel.orderFrontRegardless()
@@ -385,7 +414,10 @@ final class Launcher: NSObject, NSTextFieldDelegate {
         context.timingFunction = CAMediaTimingFunction(controlPoints: 0.4, 0, 1, 1)
         panel.animator().alphaValue = 0
       }) { [self] in
-        if generation == mine { panel.orderOut(nil) }
+        if generation == mine {
+          panel.orderOut(nil)
+          followPointer(false)
+        }
       }
     }
   }
@@ -501,9 +533,16 @@ final class Launcher: NSObject, NSTextFieldDelegate {
       label.frame = NSRect(x: cursor, y: (h - labelHeight) / 2, width: max(0, textRight - cursor), height: labelHeight)
     }
 
-    let anchor = top ?? workingWindowTop()
-    let corner = cocoaPoint(CGPoint(x: anchor.x - w / 2, y: anchor.y + h))
-    panel.setFrame(NSRect(x: corner.x, y: corner.y, width: w, height: h), display: true)
+    let anchor = top ?? workingWindowTop(on: screenUnderPointer())
+    var frame = NSRect(origin: cocoaPoint(CGPoint(x: anchor.x - w / 2, y: anchor.y + h)), size: NSSize(width: w, height: h))
+    if let screen = NSScreen.screens.first(where: { $0.frame.intersects(frame) }) ?? panel.screen {
+      let room = screen.visibleFrame.insetBy(dx: 4, dy: 4)
+      frame.origin.x = min(max(frame.minX, room.minX), room.maxX - w)
+      frame.origin.y = min(max(frame.minY, room.minY), room.maxY - h)
+    }
+    placing = true
+    panel.setFrame(frame, display: true)
+    placing = false
     background.frame = NSRect(x: 0, y: 0, width: w, height: h)
     background.needsLayout = true
     panel.invalidateShadow()
@@ -531,7 +570,7 @@ final class Launcher: NSObject, NSTextFieldDelegate {
     guard !text.isEmpty else { return }
     field.stringValue = ""
     send(text)
-    composing = false
+    // The pill stays open for the next request in this session until the user closes it.
     giveBackKeyboard()
     layout()
   }
@@ -608,8 +647,89 @@ final class Launcher: NSObject, NSTextFieldDelegate {
 
   // MARK: Placement
 
-  /// The top centre of the front app's window, or of the main display, in global points.
-  private func workingWindowTop() -> CGPoint {
+  /// Puts the pill's top centre at a global point, or back above the front window when nil.
+  /// It stays where it's put, at the same spot on whichever screen the pointer goes to.
+  func place(at p: CGPoint?) {
+    if let p {
+      let screen = screen(containing: p) ?? screenUnderPointer()
+      pinned = fraction(of: p, on: screen)
+      top = p
+    } else {
+      pinned = nil
+      top = workingWindowTop(on: screenUnderPointer())
+    }
+    if panel.isVisible { layout() }
+  }
+
+  /// The user dragged the pill.
+  private func userMoved() {
+    guard !placing, panel.isVisible else { return }
+    let mainHeight = CGDisplayBounds(CGMainDisplayID()).height
+    let p = CGPoint(x: panel.frame.midX, y: mainHeight - panel.frame.maxY)
+    top = p
+    pinned = fraction(of: p, on: panel.screen ?? screenUnderPointer())
+  }
+
+  /// While the pill is up, it moves to the screen the pointer moves to.
+  private func followPointer(_ on: Bool) {
+    guard on != !pointerMonitors.isEmpty else { return }
+    if !on {
+      pointerMonitors.forEach(NSEvent.removeMonitor)
+      pointerMonitors = []
+      return
+    }
+    pointerScreen = screenUnderPointer()
+    let check: (NSEvent) -> Void = { [weak self] _ in self?.pointerMoved() }
+    let kinds: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged]
+    pointerMonitors = [
+      NSEvent.addGlobalMonitorForEvents(matching: kinds, handler: check) as Any,
+      NSEvent.addLocalMonitorForEvents(matching: kinds) { check($0); return $0 } as Any,
+    ]
+  }
+
+  private func pointerMoved() {
+    let screen = screenUnderPointer()
+    guard screen.frame != pointerScreen?.frame else { return }
+    pointerScreen = screen
+    // Dragging the pill itself carries it across; it lands where it's dropped.
+    guard NSEvent.pressedMouseButtons == 0 || !panel.frame.contains(NSEvent.mouseLocation) else { return }
+    guard panel.isVisible else { return }
+    top = pinned.map { spot($0, on: screen) } ?? workingWindowTop(on: screen)
+    layout()
+  }
+
+  private func screenUnderPointer() -> NSScreen {
+    let mouse = NSEvent.mouseLocation
+    return NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) ?? NSScreen.main
+      ?? NSScreen.screens[0]
+  }
+
+  private func screen(containing p: CGPoint) -> NSScreen? {
+    let mainHeight = CGDisplayBounds(CGMainDisplayID()).height
+    let cocoa = NSPoint(x: p.x, y: mainHeight - p.y)
+    return NSScreen.screens.first(where: { NSMouseInRect(cocoa, $0.frame, false) })
+  }
+
+  /// A screen's visible frame in global points, top-left origin.
+  private func visibleRect(of screen: NSScreen) -> CGRect {
+    let mainHeight = CGDisplayBounds(CGMainDisplayID()).height
+    let v = screen.visibleFrame
+    return CGRect(x: v.minX, y: mainHeight - v.maxY, width: v.width, height: v.height)
+  }
+
+  private func fraction(of p: CGPoint, on screen: NSScreen) -> CGPoint {
+    let r = visibleRect(of: screen)
+    return CGPoint(x: (p.x - r.minX) / r.width, y: (p.y - r.minY) / r.height)
+  }
+
+  private func spot(_ f: CGPoint, on screen: NSScreen) -> CGPoint {
+    let r = visibleRect(of: screen)
+    return CGPoint(x: r.minX + f.x * r.width, y: r.minY + f.y * r.height)
+  }
+
+  /// The top centre of the front app's window if it's on this screen, else of the screen.
+  private func workingWindowTop(on screen: NSScreen) -> CGPoint {
+    let area = visibleRect(of: screen)
     let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
     let windows =
       CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
@@ -617,13 +737,13 @@ final class Launcher: NSObject, NSTextFieldDelegate {
     for window in windows
     where (window[kCGWindowOwnerPID as String] as? pid_t) == pid && (window[kCGWindowLayer as String] as? Int) == 0 {
       if let bounds = window[kCGWindowBounds as String] as? NSDictionary,
-        let rect = CGRect(dictionaryRepresentation: bounds), rect.width > 200, rect.height > 100
+        let rect = CGRect(dictionaryRepresentation: bounds), rect.width > 200, rect.height > 100,
+        area.contains(CGPoint(x: rect.midX, y: rect.midY))
       {
         return CGPoint(x: rect.midX, y: max(rect.minY, safeTop(at: CGPoint(x: rect.midX, y: rect.midY))) + 12)
       }
     }
-    let main = CGDisplayBounds(CGMainDisplayID())
-    return CGPoint(x: main.midX, y: safeTop(at: CGPoint(x: main.midX, y: main.midY)) + 12)
+    return CGPoint(x: area.midX, y: safeTop(at: CGPoint(x: area.midX, y: area.midY)) + 12)
   }
 
   /// The highest y on that point's screen clear of the menu bar and the camera notch.

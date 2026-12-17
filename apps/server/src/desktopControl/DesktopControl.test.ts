@@ -31,7 +31,7 @@ const setup = (options: {
   readonly platform?: NodeJS.Platform;
   readonly act?: DesktopControl.HelperActOutput;
   readonly stops?: Queue.Queue<DesktopControl.StopReason>;
-  readonly prompts?: Queue.Queue<string>;
+  readonly prompts?: Queue.Queue<DesktopControl.PillEvent>;
   readonly runs?: Queue.Queue<{
     readonly threadId: ThreadId;
     readonly status: OrchestrationV2RunStatus;
@@ -57,7 +57,7 @@ const setup = (options: {
   const sent: Array<ReadonlyArray<DesktopControl.HelperStep>> = [];
   const interrupted: Array<{ threadId: string; reason: string }> = [];
   const shell = { run: RunId.make("run-1"), running: true };
-  const steered: Array<{ threadId: string; text: string }> = [];
+  const sentTo: Array<{ threadId: string; text: string }> = [];
   const launched: Array<{ text: string; like: string | undefined }> = [];
   const statuses: Array<{ working: boolean; text: string }> = [];
   const helper = DesktopControl.MacHelper.of({
@@ -82,7 +82,7 @@ const setup = (options: {
   const turns = DesktopControl.Turns.of({
     current: () => Effect.sync(() => ({ run: shell.run, running: shell.running })),
     interrupt: (threadId, reason) => Effect.sync(() => void interrupted.push({ threadId, reason })),
-    steer: (threadId, text) => Effect.sync(() => void steered.push({ threadId, text })),
+    send: (threadId, text) => Effect.sync(() => void sentTo.push({ threadId, text })),
     launch: (text, like) =>
       Effect.sync(() => {
         launched.push({ text, like });
@@ -104,7 +104,7 @@ const setup = (options: {
       ),
     ),
   );
-  return { sent, interrupted, shell, captures, asked, steered, launched, statuses, layer };
+  return { sent, interrupted, shell, captures, asked, sentTo, launched, statuses, layer };
 };
 
 describe("DesktopControl", () => {
@@ -234,36 +234,51 @@ describe("DesktopControl", () => {
   );
 
   it.effect(
-    "a pill request steers the running turn, or starts a thread whose turn the pill shows",
+    "while the pill is open its requests go to one thread: steering it, then continuing it",
     () =>
       Effect.gen(function* () {
-        const prompts = yield* Queue.unbounded<string>();
+        const prompts = yield* Queue.unbounded<DesktopControl.PillEvent>();
         const runs = yield* Queue.unbounded<{
           readonly threadId: ThreadId;
           readonly status: OrchestrationV2RunStatus;
         }>();
-        const { shell, steered, launched, statuses, layer } = setup({
+        const { shell, sentTo, launched, statuses, layer } = setup({
           prompts,
           runs,
           act: { results: [{ status: "done" }], stopped: "steer" },
         });
+        const ask = (text: string) => Queue.offer(prompts, { kind: "prompt", text });
         yield* Effect.gen(function* () {
           const desktop = yield* DesktopControl.DesktopControl;
           const steering = yield* desktop.act({ commands: "click 1 1\nclick 2 2" }, thread);
           expect(steering.stopped).toContain("new request from the TruHub pill");
           expect(steering.results.map((r) => r.status)).toEqual(["done", "skipped"]);
 
-          yield* Queue.offer(prompts, "use the blue one");
+          yield* ask("use the blue one");
           yield* Effect.yieldNow;
-          expect(steered).toEqual([{ threadId: "thread-a", text: "use the blue one" }]);
           // A steered batch is not a stop: the same turn may keep using the desktop.
           yield* desktop.act({ commands: "click 3 3" }, thread);
 
           shell.running = false;
-          yield* Queue.offer(prompts, "now email it to Bryant");
+          yield* ask("now email it to Bryant");
           yield* Effect.yieldNow;
-          expect(launched).toEqual([{ text: "now email it to Bryant", like: "thread-a" }]);
-          expect(statuses.at(-1)).toEqual({ working: true, text: "Thinking" });
+          expect(sentTo).toEqual([
+            { threadId: "thread-a", text: "use the blue one" },
+            { threadId: "thread-a", text: "now email it to Bryant" },
+          ]);
+          expect(launched).toEqual([]);
+
+          // Closing the pill ends the session: the next request starts a thread.
+          yield* Queue.offer(prompts, { kind: "closed" });
+          yield* ask("open my calendar");
+          yield* Effect.yieldNow;
+          expect(launched).toEqual([{ text: "open my calendar", like: "thread-a" }]);
+          yield* ask("and add lunch on Friday");
+          yield* Effect.yieldNow;
+          expect(sentTo.at(-1)).toEqual({
+            threadId: "thread-new",
+            text: "and add lunch on Friday",
+          });
 
           yield* Queue.offer(runs, { threadId: ThreadId.make("thread-a"), status: "completed" });
           yield* Queue.offer(runs, { threadId: ThreadId.make("thread-new"), status: "completed" });

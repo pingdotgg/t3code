@@ -1012,6 +1012,7 @@ func status(for step: [String: Any]) -> String {
   case "wait": "Waiting"
   case "ink": "Drawing"
   case "clear": "Clearing ink"
+  case "pill": "Moving the pill"
   default: "Working"
   }
 }
@@ -1246,6 +1247,9 @@ func run(step: [String: Any]) throws -> [String: Any] {
         background: step["background"] as? String)
     }
     return done(id)
+  case "pill":
+    let at = point(step["at"])
+    onMain { launcher.place(at: at) }
   case "clear":
     let id = step["id"] as? Int
     if !onMain({ overlay.clear(id: id) }) { return ["status": "failed", "detail": "no-such-mark"] }

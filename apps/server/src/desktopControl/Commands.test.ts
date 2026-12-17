@@ -29,6 +29,8 @@ describe("parseCommands", () => {
         "highlight 10 20 300 40",
         "clear",
         "clear #3",
+        "pill 40 50",
+        "pill home",
       ].join("\n"),
       bounds,
     );
@@ -54,6 +56,8 @@ describe("parseCommands", () => {
       { kind: "ink", ink: { shape: "highlight", at: { x: 10, y: 20 }, width: 300, height: 40 } },
       { kind: "clear", id: undefined },
       { kind: "clear", id: 3 },
+      { kind: "pill", at: { x: 40, y: 50 } },
+      { kind: "pill", at: undefined },
     ]);
   });
 

@@ -63,6 +63,11 @@ const StopReason = Schema.Literals(["escape", "button", "shortcut"]);
 export type StopReason = typeof StopReason.Type;
 const HelperStop = Schema.Struct({ event: Schema.Literal("stop"), reason: StopReason });
 const HelperPrompt = Schema.Struct({ event: Schema.Literal("prompt"), text: Schema.String });
+const HelperClosed = Schema.Struct({ event: Schema.Literal("closed") });
+/** From the pill: a request the user typed or said, or the user closing it, which ends its session. */
+export type PillEvent =
+  | { readonly kind: "prompt"; readonly text: string }
+  | { readonly kind: "closed" };
 /** Why a batch ended early: a stop, or the user steering the agent with a new request. */
 const BatchStop = Schema.Literals(["escape", "button", "shortcut", "steer"]);
 type BatchStop = typeof BatchStop.Type;
@@ -156,8 +161,7 @@ export class MacHelper extends Context.Service<
     readonly stop: Effect.Effect<void>;
     /** The user stopping the agent from the Mac: Escape twice, the pill's Stop, or the shortcut. */
     readonly stops: Stream.Stream<StopReason>;
-    /** A request the user typed or said into the pill. */
-    readonly prompts: Stream.Stream<string>;
+    readonly prompts: Stream.Stream<PillEvent>;
     /** The helper ended without being asked to, as on a crash. */
     readonly exits: Stream.Stream<void>;
     /** Opens the pill's composer. */
@@ -179,8 +183,8 @@ export class Turns extends Context.Service<
       threadId: ThreadId,
     ) => Effect.Effect<{ readonly run: RunId | null; readonly running: boolean } | null>;
     readonly interrupt: (threadId: ThreadId, reason: string) => Effect.Effect<void>;
-    /** The user's words to a thread with a run going, which steers it. */
-    readonly steer: (
+    /** The user's words to a thread: they steer its running turn, or start its next one. */
+    readonly send: (
       threadId: ThreadId,
       text: string,
     ) => Effect.Effect<void, DesktopControlUnavailableError>;
@@ -215,7 +219,7 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
         ? null
         : { run: shell.activeRunId ?? shell.latestRunId, running: shell.activeRunId !== null };
     }),
-    steer: Effect.fn("Turns.steer")(function* (threadId, text) {
+    send: Effect.fn("Turns.send")(function* (threadId, text) {
       const shell = yield* shellOf(threadId);
       if (shell === null) return yield* couldNot("send")();
       const id = yield* random.uuidV4();
@@ -227,7 +231,7 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
           messageId: MessageId.make(`desktop-pill:${id}`),
           text,
           attachments: [],
-          mode: "steer",
+          mode: "auto",
           createdBy: "user",
           creationSource: "server",
         })
@@ -336,7 +340,8 @@ const DETAILS: Readonly<Record<string, string>> = {
   "no-such-mark": "No mark with that id is on screen.",
 };
 
-const usesInput = (command: DesktopCommand) => command.kind !== "ink" && command.kind !== "clear";
+const usesInput = (command: DesktopCommand) =>
+  command.kind !== "ink" && command.kind !== "clear" && command.kind !== "pill";
 
 const describedOf = (command: DesktopCommand) =>
   (command.kind === "click" || command.kind === "move") && "description" in command.at
@@ -440,21 +445,28 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     Effect.forkScoped,
   );
 
-  // A request from the pill steers the owner's running turn, or starts a new thread.
+  // While the pill is open, its requests go to one thread: the one using the desktop if it is
+  // running, else the session's. Closing the pill ends the session; the next request starts a thread.
+  const session = yield* Ref.make<ThreadId | undefined>(undefined);
   const onPrompt = Effect.fn("DesktopControl.onPrompt")(function* (text: string) {
-    const threadId = yield* Ref.get(owner);
-    const current = threadId === undefined ? null : yield* turns.current(threadId);
-    if (threadId !== undefined && current?.running === true) {
-      yield* turns.steer(threadId, text);
-      return;
-    }
-    const launched = yield* turns.launch(text, threadId);
-    yield* Ref.set(owner, launched);
+    const using = yield* Ref.get(owner);
+    const running = using !== undefined && (yield* turns.current(using))?.running === true;
+    const target = running ? using : yield* Ref.get(session);
+    const sent =
+      target === undefined
+        ? false
+        : yield* turns.send(target, text).pipe(
+            Effect.as(true),
+            Effect.orElseSucceed(() => false),
+          );
+    const threadId = sent && target !== undefined ? target : yield* turns.launch(text, using);
+    yield* Ref.set(session, threadId);
+    yield* Ref.set(owner, threadId);
     yield* show(true, "Thinking");
   });
   yield* helper.prompts.pipe(
-    Stream.runForEach((text) =>
-      onPrompt(text).pipe(
+    Stream.runForEach((event) =>
+      (event.kind === "closed" ? Ref.set(session, undefined) : onPrompt(event.text)).pipe(
         Effect.catch((error) =>
           Effect.logWarning("Desktop control could not take the pill's request", {
             reason: error.reason,
@@ -706,6 +718,8 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
           return { ...command, at: found ?? toGlobal(command.at as Point) };
         case "drag":
           return { ...command, from: toGlobal(command.from), to: toGlobal(command.to) };
+        case "pill":
+          return { kind: "pill", at: command.at && toGlobal(command.at) };
         case "scroll": {
           const sign = command.direction === "up" || command.direction === "left" ? 1 : -1;
           const vertical = command.direction === "up" || command.direction === "down";
@@ -865,6 +879,7 @@ const Reply = Schema.Struct({
 const decodeReply = Schema.decodeUnknownEffect(Reply);
 const isHelperStop = Schema.is(HelperStop);
 const isHelperPrompt = Schema.is(HelperPrompt);
+const isHelperClosed = Schema.is(HelperClosed);
 const encodeRequest = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 const HELPER_NAME = "t3-desktop-control";
@@ -886,7 +901,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
   const lock = yield* Semaphore.make(1);
   const current = yield* Ref.make(Option.none<Running>());
   const stops = yield* PubSub.unbounded<StopReason>();
-  const prompts = yield* PubSub.unbounded<string>();
+  const prompts = yield* PubSub.unbounded<PillEvent>();
   const exits = yield* PubSub.unbounded<void>();
   let nextId = 1;
 
@@ -939,8 +954,10 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
         isHelperStop(value)
           ? PubSub.publish(stops, value.reason)
           : isHelperPrompt(value)
-            ? PubSub.publish(prompts, value.text)
-            : Queue.offer(replies, Option.some(value)),
+            ? PubSub.publish(prompts, { kind: "prompt", text: value.text })
+            : isHelperClosed(value)
+              ? PubSub.publish(prompts, { kind: "closed" })
+              : Queue.offer(replies, Option.some(value)),
       ),
       Effect.ignore,
       Effect.ensuring(Queue.offer(replies, Option.none())),
