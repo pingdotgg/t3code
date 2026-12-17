@@ -2799,4 +2799,29 @@ describe("isSnoozed", () => {
       }),
     ).toBeNull();
   });
+  it("settles a reopened snoozed thread only when its pull request merges or closes after snoozing", () => {
+    const reopened = shell({
+      ...snoozed,
+      settledOverride: "active",
+      latestUserMessageAt: at(-3 * DAY_MS),
+    });
+    const input = {
+      thread: reopened,
+      pullRequest: { state: "merged" as const, mergedAt: DateTime.formatIso(at(-DAY_MS)) },
+      nowMs: NOW_MS,
+      autoSettleAfterDays: 1,
+      autoSettleOnMerge: true,
+    };
+    expect(ThreadSettlementService.isSnoozed(reopened, NOW_MS)).toBe(true);
+    expect(ThreadSettlementService.resolveAutoSettlementAt(input)).toEqual(at(-DAY_MS));
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({
+        ...input,
+        pullRequest: { state: "merged", mergedAt: DateTime.formatIso(at(-3 * DAY_MS)) },
+      }),
+    ).toBeNull();
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({ ...input, pullRequest: null }),
+    ).toBeNull();
+  });
 });
