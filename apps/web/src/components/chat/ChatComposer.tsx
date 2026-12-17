@@ -1552,7 +1552,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
   const editPromptFromTraitsStable = useStableCallback(editPromptFromTraits);
   const promptUltrathink = readPromptUltrathink(prompt);
-  const getPromptStable = useStableCallback(() => prompt);
   const cheapModelSuggestionResult =
     multipleModelSelections === null
       ? findCheapModelSuggestion({
@@ -3741,12 +3740,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         permissionsShownInStrip={props.permissionsShownInStrip}
         contextUsage={props.contextUsage}
         cheapModelSuggestion={cheapModelSuggestion}
-        hasPrompt={prompt.trim() !== ""}
-        getPrompt={getPromptStable}
         projectId={activeProjectId}
-        onInsertText={(text) =>
-          insertComposerTextAtEndStable(text, { ensureLeadingBoundary: true })
-        }
         hasAttachments={composerImages.length + composerFiles.length > 0}
         providerStatuses={providerStatuses}
         composerControlsHidden={composerMenusClosed}

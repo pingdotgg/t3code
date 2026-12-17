@@ -9645,12 +9645,17 @@
   "6e389393e0a32fda": "Ditt nästa meddelande startar en ny session",
   "e037b5138d879a2a": "Agenten ser inte tidigare meddelanden i den här tråden.",
   "47d48991411b7be7": "Behåll den aktuella sessionen",
-  "414b4abcb9773ad4": "Grafkontext misslyckades",
-  "2f9b6bce485effd0": "Det här projektet har ingen graphify-out/graph.json.",
-  "dc6508e695ffec69": "graphify är inte installerat eller finns inte i PATH.",
-  "c09e286a8ccf71af": "graphify returnerade inga träffar.",
-  "5d4f6184d1a687cc": "Skapar graf...",
   "f242dfad85671384": "Graf",
+  "f22361d5e1ee0bcd": "Bygger om",
+  "bd27c1efa7a7e80f": "Grafen misslyckades",
+  "5a7ff34a3f13f415": "Ingen graf",
+  "a25426834f161b72": "Ingen graphify",
+  "2dee82ff29311360": "Grafkontext läggs till i varje omgång.",
+  "fa50e9d8aa9a4395": "Grafen byggs om.",
+  "cd20d1f594bcb8a6": "Senaste grafbygget misslyckades. Klicka för att bygga om.",
+  "b180a205c3e4667e": "Det här projektet har ingen graf ännu. Klicka för att bygga en.",
+  "e42af520e3141ef4": "graphify är inte installerat eller finns inte i PATH. Klicka för att kontrollera igen.",
+  "c0d9456eb5693774": ["+", ["tokens"], " tokens från grafen"],
   "fb0ed973eddc882d": "Redigera eller tryck Esc för att avbryta",
   "00a790e096f9fa31": [
     [
@@ -10120,6 +10125,8 @@
   ],
   "9bbecec926c3b695": "Försök igen",
   "de5331276861cb54": "Kopiera meddelande",
+  "daacf33fdda124f7": ["från grafen · ~", ["tokens"], " tokens"],
+  "2b9fa82095a3bd10": "från grafen",
   "4e61e6a74e395adc": [
     [
       "count",

@@ -4564,6 +4564,22 @@ const layerWsRpc = (
                     new OrchestrationDispatchCommandError({ message: cause.message, cause }),
                 ),
               ),
+          [WS_METHODS.projectsGraphifyStatus]: (input) =>
+            graphifyContext
+              .status(input)
+              .pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new OrchestrationDispatchCommandError({ message: cause.message, cause }),
+                ),
+              ),
+          [WS_METHODS.projectsGraphifyRebuild]: (input) =>
+            graphifyContext.rebuild(input).pipe(
+              Effect.as({}),
+              Effect.mapError(
+                (cause) => new OrchestrationDispatchCommandError({ message: cause.message, cause }),
+              ),
+            ),
           [WS_METHODS.projectsMemoryList]: (input) => memoryRpc(memoryFiles.list(input)),
           [WS_METHODS.projectsMemoryRead]: (input) => memoryRpc(memoryFiles.read(input)),
           [WS_METHODS.projectsMemoryWrite]: (input) => memoryRpc(memoryFiles.write(input)),

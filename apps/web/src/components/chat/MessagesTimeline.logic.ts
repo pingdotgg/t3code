@@ -162,11 +162,33 @@ function workEntryReadPaths(entry: WorkLogEntry, workspaceRoot: string | undefin
   );
 }
 
+const GRAPHIFY_COMMAND = /(^|[\s;&|])graphify(\s|$)/;
+
+export function isGraphifyWorkEntry(entry: WorkLogEntry): boolean {
+  return [entry.command, entry.rawCommand].some((command) => GRAPHIFY_COMMAND.test(command ?? ""));
+}
+
 /** Components pass `useMessages()` so the label follows a language switch. */
 export function workEntryDisplayLabel(
   entry: WorkLogEntry,
   workspaceRoot: string | undefined,
   resolve: MessageResolver = mSource,
+) {
+  const label = baseWorkEntryDisplayLabel(entry, workspaceRoot, resolve);
+  if (!isGraphifyWorkEntry(entry)) return label;
+  const output = workEntryToolDataRecord(entry)?.output;
+  const outputLength = typeof output === "string" ? output.length : 0;
+  const suffix =
+    outputLength > 0
+      ? resolve(msg`from graph · ~${{ tokens: Math.ceil(outputLength / 4) }} tokens`)
+      : resolve(msg("from graph"));
+  return `${label} · ${suffix}`;
+}
+
+function baseWorkEntryDisplayLabel(
+  entry: WorkLogEntry,
+  workspaceRoot: string | undefined,
+  resolve: MessageResolver,
 ) {
   if (entry.itemType === "system_notice") return entry.label;
   if (entry.itemType === "reasoning" || entry.tone === "thinking") {

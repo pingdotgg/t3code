@@ -206,6 +206,8 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.projectsCreateNew]: AuthOrchestrationOperateScope,
   // Runs a process in the project folder, as a terminal does.
   [WS_METHODS.projectsGraphifyQuery]: AuthTerminalOperateScope,
+  [WS_METHODS.projectsGraphifyRebuild]: AuthTerminalOperateScope,
+  [WS_METHODS.projectsGraphifyStatus]: AuthFilesystemReadScope,
   [WS_METHODS.projectsMemoryList]: AuthFilesystemReadScope,
   [WS_METHODS.projectsMemoryRead]: AuthFilesystemReadScope,
   [WS_METHODS.projectsClaudeMemList]: AuthFilesystemReadScope,
