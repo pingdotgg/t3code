@@ -227,32 +227,42 @@ index aa481514522573c3d707c362e8bce49ac43af1fa..e20e49e4cdd26feefe52a28bc5e293a5
        current = new Proxy(options);
        retired.add(previous);
 diff --git a/dist/internal/proxyProcessSource.js b/dist/internal/proxyProcessSource.js
-index 3cd0dabe30e9f90ac854462cdb65440d9acd5c83..3d11435f1ba567d0929505e85f54aa5e2d427560 100644
+index 3cd0dabe30e9f90ac854462cdb65440d9acd5c83..93706f88fed19834d99a53de60252cb89dd04819 100644
 --- a/dist/internal/proxyProcessSource.js
 +++ b/dist/internal/proxyProcessSource.js
-@@ -54,6 +54,9 @@ export const run = ()       => {
+@@ -54,6 +54,19 @@ export const run = ()       => {
          socket.write(header, (error) => error ? reject(error) : resolve(socket))
        })
      })
 +  // Each spawned command, with the process or group that kills it
 +  const running = new Map()
++  // The process groups signalled on disconnect, which outlive their leading command
++  let groups = []
 +  let killTimer
++  const alive = (target) => {
++    try {
++      process.kill(target, 0)
++      return true
++    } catch {
++      return false
++    }
++  }
    const spawn = async (socketPath        , token        , { args, command, id, options }         ) => {
      const stdio = await Promise.allSettled(
        options.stdio.map((mode, fd) => mode === "pipe" ? connect(socketPath, token, id, fd) : mode)
-@@ -71,6 +74,11 @@ export const run = ()       => {
+@@ -71,6 +84,11 @@ export const run = ()       => {
          if (errno) throw new Error(\`setBlocking failed: \${Util.getSystemErrorName(errno)}\`)
        }
        const child = ChildProcess.spawn(command, args, { ...options, stdio: values                                  })
 +      child.on("spawn", () => running.set(child, options.detached ? -child.pid : child.pid))
 +      child.on("exit", () => {
 +        running.delete(child)
-+        if (running.size === 0) clearTimeout(killTimer)
++        if (running.size === 0 && !groups.some(alive)) clearTimeout(killTimer)
 +      })
        child.on("error", (error) => send({ _tag: "Error", id, error: serializeError(error) }))
        child.on("spawn", () => send({ _tag: "Spawned", id, pid: child.pid }))
        child.on("exit", (code, signal) => send({ _tag: "Exit", id, code, signal }))
-@@ -85,8 +93,24 @@ export const run = ()       => {
+@@ -85,8 +103,25 @@ export const run = ()       => {
    // the proxy process exits when its commands have exited.
    process.on("SIGINT", () => {})
    process.on("SIGTERM", () => {})
@@ -261,8 +271,9 @@ index 3cd0dabe30e9f90ac854462cdb65440d9acd5c83..3d11435f1ba567d0929505e85f54aa5e
 +  let closing = false
 +  process.on("disconnect", () => {
 +    if (closing) return
++    groups = [...running.values()].filter((target) => target < 0)
 +    const signal = (name) => {
-+      for (const target of running.values()) {
++      for (const target of new Set([...running.values(), ...groups])) {
 +        try {
 +          process.kill(target, name)
 +        } catch {}
@@ -279,32 +290,42 @@ index 3cd0dabe30e9f90ac854462cdb65440d9acd5c83..3d11435f1ba567d0929505e85f54aa5e
    })
  }
 diff --git a/dist/internal/proxyProcessWorker.js b/dist/internal/proxyProcessWorker.js
-index 6694313fefcd21da1d020c46e616a2cb9c318bfd..92dd0a180952127c04f1ef6fcea4d35809c83f38 100644
+index 6694313fefcd21da1d020c46e616a2cb9c318bfd..7c7298e3fec4b6981914788911a3e11f5d1426e9 100644
 --- a/dist/internal/proxyProcessWorker.js
 +++ b/dist/internal/proxyProcessWorker.js
-@@ -49,6 +49,9 @@ export const run = () => {
+@@ -49,6 +49,19 @@ export const run = () => {
        socket.write(header, error => error ? reject(error) : resolve(socket));
      });
    });
 +  // Each spawned command, with the process or group that kills it
 +  const running = new Map();
++  // The process groups signalled on disconnect, which outlive their leading command
++  let groups = [];
 +  let killTimer;
++  const alive = target => {
++    try {
++      process.kill(target, 0);
++      return true;
++    } catch {
++      return false;
++    }
++  };
    const spawn = async (socketPath, token, {
      args,
      command,
-@@ -72,6 +75,11 @@ export const run = () => {
+@@ -72,6 +85,11 @@ export const run = () => {
          ...options,
          stdio: values
        });
 +      child.on("spawn", () => running.set(child, options.detached ? -child.pid : child.pid));
 +      child.on("exit", () => {
 +        running.delete(child);
-+        if (running.size === 0) clearTimeout(killTimer);
++        if (running.size === 0 && !groups.some(alive)) clearTimeout(killTimer);
 +      });
        child.on("error", error => send({
          _tag: "Error",
          id,
-@@ -103,11 +111,27 @@ export const run = () => {
+@@ -103,11 +121,28 @@ export const run = () => {
    // the proxy process exits when its commands have exited.
    process.on("SIGINT", () => {});
    process.on("SIGTERM", () => {});
@@ -313,8 +334,9 @@ index 6694313fefcd21da1d020c46e616a2cb9c318bfd..92dd0a180952127c04f1ef6fcea4d358
 +  let closing = false;
 +  process.on("disconnect", () => {
 +    if (closing) return;
++    groups = [...running.values()].filter(target => target < 0);
 +    const signal = name => {
-+      for (const target of running.values()) {
++      for (const target of new Set([...running.values(), ...groups])) {
 +        try {
 +          process.kill(target, name);
 +        } catch {}
