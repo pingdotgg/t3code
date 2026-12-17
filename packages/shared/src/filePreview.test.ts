@@ -48,6 +48,25 @@ describe("workspace file previews", () => {
   it("previews a TypeScript file the OS labels as MPEG transport stream as text", () => {
     expect(filePreviewKind({ name: "clamp.ts", mimeType: "video/mp2t" })).toBe("text");
   });
+  it.each([
+    "Main.scala",
+    "build.sbt",
+    "build.groovy",
+    "Program.fs",
+    "lexer.mli",
+    "Main.elm",
+    "core.cljs",
+    "deps.edn",
+    "Main.lhs",
+    "Main.purs",
+    "Basic.lean",
+    "Nat.agda",
+    "Main.IDR",
+    "Spec.tla",
+  ])("previews %s source with a generic MIME type as text", (name) => {
+    expect(filePreviewKind({ name })).toBe("text");
+    expect(filePreviewKind({ name, mimeType: "application/octet-stream" })).toBe("text");
+  });
   it.each(["ttf"])("previews %s fonts through signed host assets", (extension) => {
     expect(
       filePreviewKind({ name: `sample.${extension}`, mimeType: "application/octet-stream" }),
@@ -60,6 +79,15 @@ describe("workspace file previews", () => {
     expect(filePreviewKind({ name: `sample.${extension}`, mimeType: "application/zip" })).toBe(
       "archive",
     );
+  });
+  it("previews a .woff font that Chromium labels application/font-woff", () => {
+    expect(filePreviewKind({ name: "Inter.woff", mimeType: "application/font-woff" })).toBe("font");
+    expect(
+      filePreviewKind(
+        { name: "Inter.woff", mimeType: "application/font-woff" },
+        { richDocuments: false },
+      ),
+    ).toBe("unsupported");
   });
   it.each([
     [
@@ -90,9 +118,16 @@ describe("workspace file previews", () => {
     expect(filePreviewKind({ name, mimeType: "application/zip" })).toBe("archive");
   });
 
-  it.each(["photo.heic"])("recognizes image preview path %s", (path) => {
-    expect(isWorkspaceImagePreviewPath(path)).toBe(true);
-    expect(isWorkspacePreviewEntryPath(path)).toBe(true);
+  it.each(["photo.heic", "photo.jfif", "spinner.apng"])(
+    "recognizes image preview path %s",
+    (path) => {
+      expect(isWorkspaceImagePreviewPath(path)).toBe(true);
+      expect(isWorkspacePreviewEntryPath(path)).toBe(true);
+    },
+  );
+
+  it("serves a .jfif photo as JPEG", () => {
+    expect(hostPreviewMimeTypeFromExtension(".JFIF")).toBe("image/jpeg");
   });
 
   it("serves audio in place from the host like video and browser documents", () => {
@@ -126,9 +161,170 @@ describe("attachment preview classification", () => {
     ["page.HTML", "", "html"],
     ["diagram.mmd", "", "mermaid"],
     ["deploy.sh", "application/x-shellscript", "text"],
+    ["deploy.sh", "application/x-sh", "text"],
+    ["server.cjs", "application/node", "text"],
+    ["schema.sql", "application/x-sql", "text"],
+    ["index.php", "application/x-httpd-php", "text"],
+    ["build.tcl", "application/x-tcl", "text"],
+    ["paper.tex", "application/x-tex", "text"],
+    ["paper.latex", "application/x-latex", "text"],
+    ["manual.texi", "application/x-texinfo", "text"],
+    ["analysis.Rmd", "", "text"],
+    ["report.qmd", "", "text"],
+    ["thesis.typ", "", "text"],
+    ["article.cls", "application/octet-stream", "text"],
+    ["macros.sty", "", "text"],
+    ["notes.textile", "", "text"],
+    ["Module.pod", "", "text"],
+    ["guide.rdoc", "", "text"],
+    ["setup.ps1", "application/x-powershell", "text"],
+    ["Deploy.psm1", "", "text"],
+    ["Deploy.psd1", "application/octet-stream", "text"],
+    ["Thread-0123456789abcdef.jsonl", "application/x-ndjson", "text"],
+    ["build.bat", "application/x-bat", "text"],
+    ["episode.srt", "application/x-subrip", "text"],
+    ["episode.srt", "", "text"],
+    ["captions.vtt", "", "text"],
+    ["episode.ass", "application/octet-stream", "text"],
+    ["invite.ics", "", "text"],
+    ["card.vcf", "", "text"],
+    ["episode.sami", "application/x-sami", "text"],
+    ["app.coffee", "application/vnd.coffeescript", "text"],
+    ["renovate.json5", "application/json5", "text"],
+    ["renovate.json5", "application/octet-stream", "text"],
+    ["main.tf", "", "text"],
+    ["prod.tfvars", "application/octet-stream", "text"],
+    ["terragrunt.hcl", "", "text"],
+    ["user.proto", "", "text"],
+    ["service.thrift", "", "text"],
+    ["schema.capnp", "application/octet-stream", "text"],
+    ["monster.fbs", "", "text"],
+    ["user.avsc", "application/octet-stream", "text"],
+    ["config.pbtxt", "", "text"],
+    ["message.textproto", "", "text"],
+    ["layout.kdl", "", "text"],
+    ["settings.ron", "application/octet-stream", "text"],
+    ["config.hjson", "", "text"],
+    ["package.dhall", "application/octet-stream", "text"],
+    ["schema.prisma", "application/octet-stream", "text"],
+    ["schema.dtd", "application/xml-dtd", "text"],
+    ["chars.ent", "application/xml-external-parsed-entity", "text"],
+    ["t3code.desktop", "application/x-desktop", "text"],
+    ["player.gd", "", "text"],
+    ["water.gdshader", "", "text"],
+    ["blur.frag", "", "text"],
+    ["compute.wgsl", "application/octet-stream", "text"],
+    ["shade.metal", "", "text"],
+    ["project.godot", "application/octet-stream", "text"],
+    ["config.nu", "application/x-nuscript", "text"],
+    ["schema.cue", "application/x-cue", "text"],
+    ["player.gd", "application/x-gdscript", "text"],
+    ["water.gdshader", "application/x-godot-shader", "text"],
+    ["project.godot", "application/x-godot-project", "text"],
+    ["api.raml", "application/raml+yaml", "text"],
+    ["install.cmd", "", "text"],
+    [".gitignore", "application/octet-stream", "text"],
+    [".dockerignore", "application/octet-stream", "text"],
+    [".npmignore", "", "text"],
+    [".npmrc", "", "text"],
+    [".prettierrc", "application/octet-stream", "text"],
+    [".bash_profile", "application/octet-stream", "text"],
+    [".zshenv", "", "text"],
+    [".bash_logout", "", "text"],
+    [".zlogout", "application/octet-stream", "text"],
+    [".bash_aliases", "", "text"],
+    [".login", "application/octet-stream", "text"],
+    [".logout", "", "text"],
+    [".java-version", "", "text"],
+    [".go-version", "application/octet-stream", "text"],
+    [".terraform-version", "", "text"],
+    [".bazelversion", "", "text"],
+    [".php-version", "application/octet-stream", "text"],
+    [".swift-version", "", "text"],
+    [".bun-version", "application/octet-stream", "text"],
+    [".deno-version", "", "text"],
+    ["rust-toolchain", "application/octet-stream", "text"],
+    [".clang-format", "", "text"],
+    [".clang-tidy", "application/octet-stream", "text"],
+    [".flake8", "", "text"],
+    [".htaccess", "", "text"],
+    [".clangd", "", "text"],
+    [".swift-format", "application/octet-stream", "text"],
+    [".yamllint", "", "text"],
+    ["Containerfile", "", "text"],
+    ["Jenkinsfile", "application/octet-stream", "text"],
+    ["Procfile", "", "text"],
+    ["Fastfile", "", "text"],
+    ["Appfile", "application/octet-stream", "text"],
+    ["go.mod", "audio/x-mod", "text"],
+    ["go.sum", "", "text"],
+    ["tracker.mod", "audio/x-mod", "audio"],
+    ["Vagrantfile", "application/octet-stream", "text"],
+    ["deploy.rake", "", "text"],
+    ["t3code.gemspec", "application/octet-stream", "text"],
+    ["Widget.podspec", "", "text"],
+    ["user.rbi", "", "text"],
+    ["rack@3.1.8.rbi", "application/octet-stream", "text"],
+    ["launcher.pyw", "", "text"],
+    ["vector.pxd", "application/octet-stream", "text"],
+    ["helpers.pxi", "", "text"],
+    ["BUILD.bazel", "", "text"],
+    ["BUILD", "", "text"],
+    ["WORKSPACE", "application/octet-stream", "text"],
+    ["meson.build", "", "text"],
+    ["configure.ac", "application/octet-stream", "text"],
+    ["Snakefile", "application/octet-stream", "text"],
+    ["defs.bzl", "", "text"],
+    ["flake.nix", "", "text"],
+    ["App.csproj", "application/octet-stream", "text"],
+    ["App.sln", "", "text"],
+    ["App.slnx", "", "text"],
+    ["Engine.vcxproj", "application/octet-stream", "text"],
+    ["Module.vb", "", "text"],
+    ["project.pbxproj", "application/octet-stream", "text"],
+    ["Info.plist", "", "text"],
+    ["Main.storyboard", "application/octet-stream", "text"],
+    ["LaunchScreen.xib", "", "text"],
+    ["App.xcscheme", "application/octet-stream", "text"],
+    ["contents.xcworkspacedata", "", "text"],
+    ["AppDelegate.mm", "", "text"],
+    ["Card.astro", "application/octet-stream", "text"],
+    ["show.html.erb", "", "text"],
+    ["layout.hbs", "", "text"],
+    ["base.html.twig", "application/octet-stream", "text"],
+    ["config.yaml.j2", "application/octet-stream", "text"],
+    ["init.el", "", "text"],
+    ["CMakeLists.cmake", "application/octet-stream", "text"],
+    ["setup.cfg", "", "text"],
+    ["build.ninja", "application/octet-stream", "text"],
+    ["BUILD.gn", "", "text"],
+    ["binding.gyp", "", "text"],
+    ["common.gypi", "application/octet-stream", "text"],
+    ["Android.bp", "application/octet-stream", "text"],
+    ["rules.MAK", "", "text"],
+    ["config.jsonnet", "", "text"],
+    ["sequence.puml", "", "text"],
+    ["classes.plantuml", "application/octet-stream", "text"],
+    ["top.sv", "application/octet-stream", "text"],
+    ["boot.asm", "", "text"],
+    ["solver.f90", "application/octet-stream", "text"],
+    ["solver.f08", "", "text"],
+    ["app.d", "application/octet-stream", "text"],
+    ["unit1.pas", "", "text"],
+    ["main.adb", "application/octet-stream", "text"],
+    ["payroll.cbl", "", "text"],
+    ["LICENSE-MIT", "", "text"],
+    ["LICENCE", "", "text"],
+    ["COPYING", "application/octet-stream", "text"],
+    ["NOTICE", "", "text"],
+    ["AUTHORS", "application/octet-stream", "text"],
+    ["CONTRIBUTORS", "", "text"],
+    ["CHANGELOG", "", "text"],
+    ["NOTICE.doc", "application/octet-stream", "unsupported"],
     ["App.tsx", "application/x-tiled-tsx", "text"],
     ["report.CSV", "application/vnd.ms-excel", "text"],
     ["report.xls", "application/vnd.ms-excel", "unsupported"],
+    ["report.csv", "application/csv", "text"],
     ["image.bmp", "application/octet-stream", "image"],
     ["recording.mp3", "", "audio"],
     ["archive.zip", "application/zip", "archive"],
@@ -166,6 +362,14 @@ describe("attachment preview classification", () => {
     expect(decodeFilePreviewText(cp949).text).toBe("배정번호,건조 1존 OP\n102410,75.6648\n");
     expect(decodeFilePreviewText(cp949.subarray(4, 21)).text).toBe("번호,건조 1존 OP\n");
     expect(decodeFilePreviewText(cp949.subarray(0, 8)).text).toBe("배정번호");
+    // Common Korean words whose syllables alone must not read as Chinese.
+    for (const [text, bytes] of [
+      ["안녕하세요", [0xbe, 0xc8, 0xb3, 0xe7, 0xc7, 0xcf, 0xbc, 0xbc, 0xbf, 0xe4]],
+      ["괜찮습니다", [0xb1, 0xa6, 0xc2, 0xfa, 0xbd, 0xc0, 0xb4, 0xcf, 0xb4, 0xd9]],
+      ["쉽습니다", [0xbd, 0xb1, 0xbd, 0xc0, 0xb4, 0xcf, 0xb4, 0xd9]],
+    ] as const) {
+      expect(decodeFilePreviewText(new Uint8Array(bytes)).text).toBe(text);
+    }
   });
   it("still prefers UTF-8 when the bytes are valid UTF-8", () => {
     expect(decodeFilePreviewText(new TextEncoder().encode("// 中文注释\n")).text).toBe(

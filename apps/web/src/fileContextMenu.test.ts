@@ -5,22 +5,24 @@ import { useFileContextMenu } from "./fileContextMenu";
 import type { RemoteOpenResolution } from "./remoteOpen";
 
 const state = vi.hoisted(() => ({
+  config: {
+    availableEditors: ["cursor", "file-manager"],
+    shellRevealInFileManager: true,
+    shellRevealInFileManagerKind: "files",
+    environment: { platform: { os: "linux" } },
+  },
   remoteOpen: { state: { mode: "local-exec" }, isResolved: true } as RemoteOpenResolution,
   openInEditor: vi.fn(async () => ({ _tag: "Success" })),
   openRemoteEditorUrl: vi.fn(async (_url: string) => true),
 }));
 
 vi.mock("@effect/atom-react", () => ({
-  useAtomValue: () => ({
-    availableEditors: ["cursor", "file-manager"],
-    shellRevealInFileManager: true,
-    shellRevealInFileManagerKind: "xdg-open",
-    environment: { platform: { os: "linux" } },
-  }),
+  useAtomValue: (_atom: unknown, select: (config: typeof state.config) => unknown) =>
+    select(state.config),
 }));
 vi.mock("gt-react", async (importOriginal) => {
   const gt = await importOriginal<typeof import("gt-react")>();
-  return { ...gt, useMessages: () => gt.mFallback };
+  return { ...gt, useMessages: () => gt.mSource };
 });
 vi.mock(import("./state/session"), async (original) => ({
   ...(await original()),
@@ -93,9 +95,20 @@ describe("useFileContextMenu", () => {
       "open-with",
     ]);
     await menu.activate("open", BASE_TARGET);
-    expect(state.openInEditor).toHaveBeenCalledWith({
-      environmentId: BASE_TARGET.environmentId,
-      input: { cwd: "/workspace/project/src/index.ts", editor: "file-manager" },
-    });
+    await menu.activate("editor:cursor", { ...BASE_TARGET, filePath: "report.txt:12" });
+    expect(state.openInEditor.mock.calls).toEqual([
+      [
+        {
+          environmentId: BASE_TARGET.environmentId,
+          input: { cwd: "/workspace/project/src/index.ts", editor: "file-manager", position: {} },
+        },
+      ],
+      [
+        {
+          environmentId: BASE_TARGET.environmentId,
+          input: { cwd: "/workspace/project/report.txt:12", editor: "cursor", position: {} },
+        },
+      ],
+    ]);
   });
 });

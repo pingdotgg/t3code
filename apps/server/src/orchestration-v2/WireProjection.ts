@@ -27,6 +27,8 @@ import {
   toolOutputImages,
 } from "@t3tools/shared/toolOutput";
 
+import { graphemePrefix } from "../utils/graphemePrefix.ts";
+
 // A checkpoint over vendored or generated trees can list 15k+ files; the card needs a prefix.
 const MAX_WIRE_CHECKPOINT_FILES = 200;
 const MAX_DETAIL_STRING_BYTES = 32_768;
@@ -36,6 +38,8 @@ const COMPACT_REASONING_THRESHOLD_CHARS = 240;
 const COMPACT_REASONING_PREVIEW_CHARS = 200;
 const COMPACT_SUBAGENT_PROMPT_PREVIEW_CHARS = 280;
 const COMPACT_SUBAGENT_RESULT_PREVIEW_CHARS = 320;
+// Same link shape clients strip from subagent card text.
+const MARKDOWN_LINK = /!?\[([^\]]+)\]\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)/g;
 const TRUNCATION_MARKER = "\n… output truncated for transport";
 const TRUNCATION_MARKER_BYTES = Buffer.byteLength(TRUNCATION_MARKER, "utf8");
 
@@ -55,7 +59,6 @@ function isSettledTurnItemStatus(status: OrchestrationV2TurnItemStatus): boolean
 function compactSingleLinePreview(value: string, maxChars: number): string {
   let out = "";
   let pendingSpace = false;
-  let truncated = false;
   for (let index = 0; index < value.length; index += 1) {
     const ch = value[index]!;
     if (/\s/u.test(ch)) {
@@ -63,28 +66,13 @@ function compactSingleLinePreview(value: string, maxChars: number): string {
       continue;
     }
     if (pendingSpace) {
-      if (out.length >= maxChars) {
-        truncated = true;
-        break;
-      }
       out += " ";
       pendingSpace = false;
     }
-    if (out.length >= maxChars) {
-      truncated = true;
-      break;
-    }
     out += ch;
+    if (out.length > maxChars) break;
   }
-  if (!truncated) return out;
-  let end = Math.min(out.length, Math.max(0, maxChars - 1));
-  if (end > 0) {
-    const prev = out.charCodeAt(end - 1);
-    if (prev >= 0xd800 && prev <= 0xdbff) {
-      end -= 1;
-    }
-  }
-  return `${out.slice(0, end).trimEnd()}…`;
+  return out.length <= maxChars ? out : `${graphemePrefix(out, maxChars - 1).trimEnd()}…`;
 }
 
 // Preserve a leading `**Heading**\n` boundary so `liveThoughtLine` still extracts the heading.
@@ -149,7 +137,11 @@ function compactSettledSubagentBodies<T extends CompactableSubagent>(value: T): 
     value.result !== null &&
     value.result.length > COMPACT_SUBAGENT_RESULT_PREVIEW_CHARS
   ) {
-    nextResult = compactSingleLinePreview(value.result, COMPACT_SUBAGENT_RESULT_PREVIEW_CHARS);
+    // A long link destination would otherwise fill the preview and cut the text after it.
+    nextResult = compactSingleLinePreview(
+      value.result.replace(MARKDOWN_LINK, "$1"),
+      COMPACT_SUBAGENT_RESULT_PREVIEW_CHARS,
+    );
     nextResultOmitted = true;
   }
 
@@ -409,10 +401,8 @@ function summarizeDynamicValue(value: unknown): unknown {
     pendingSpace = false;
     if (firstLine.length > 160) break;
   }
-  const last = firstLine.charCodeAt(158);
-  const end = last >= 0xd800 && last <= 0xdbff ? 158 : 159;
   return {
-    summary: firstLine.length <= 160 ? firstLine : `${firstLine.slice(0, end).trimEnd()}…`,
+    summary: firstLine.length <= 160 ? firstLine : `${graphemePrefix(firstLine, 159).trimEnd()}…`,
     truncated: true,
   };
 }
@@ -450,6 +440,14 @@ function projectRewindCheckpoint(checkpoint: OrchestrationV2Checkpoint) {
 export function capProjectionCheckpointFilesForWire(
   projection: OrchestrationV2ThreadProjection,
 ): OrchestrationV2ThreadProjection {
+  // A fork can inherit a checkpoint through visible rows without a local checkpoint record.
+  if (
+    projection.checkpoints.length === 0 &&
+    !projection.turnItems.some((item) => item.type === "checkpoint") &&
+    !projection.visibleTurnItems.some((row) => row.item.type === "checkpoint")
+  ) {
+    return projection;
+  }
   const checkpoints = projection.checkpoints.map(projectRewindCheckpoint);
   const turnItems = projection.turnItems.map(capCheckpointItemFiles);
   const visibleTurnItems = projection.visibleTurnItems.map((row) => {

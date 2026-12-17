@@ -1,7 +1,7 @@
 import type { Nodes } from "mdast";
 import { describe, expect, it } from "vite-plus/test";
 
-import { mathKind } from "./markdownMath.ts";
+import { mathKind, mayContainMath } from "./markdownMath.ts";
 import { markdownMathRanges, parseMarkdownWithMath } from "./markdownMath.ts";
 
 const parse = parseMarkdownWithMath;
@@ -43,6 +43,11 @@ describe("chat math parsing", () => {
     expect(
       formulas("Where\n\\[\n\\begin{aligned} a &= b \\\\ c &= d \\end{aligned}\n\\]\nholds."),
     ).toEqual([["display", "\\begin{aligned} a &= b \\\\ c &= d \\end{aligned}"]]);
+    expect(formulas("\\[\nx\n  \\]")).toEqual([["display", "x"]]);
+  });
+
+  it.each(["\\[\n  ", "\\[\n1]"])("keeps unclosed bracket math as text in %j", (markdown) => {
+    expect(formulas(markdown)).toEqual([]);
   });
 
   it("keeps block syntax inside display blocks as TeX", () => {
@@ -76,6 +81,13 @@ describe("chat math parsing", () => {
     }
   });
 
+  it("only sends a `$` pair on one line, closed without a space, to the parser", () => {
+    expect(mayContainMath("Pay $5\n$10, or $5\r\n$10.")).toBe(false);
+    expect(mayContainMath("It costs $5 and $10.")).toBe(false);
+    expect(mayContainMath("Line\nthen $5 and $x$.")).toBe(true);
+    expect(mayContainMath("$$")).toBe(true);
+  });
+
   it("leaves code, escapes, links, and citations alone", () => {
     for (const [markdown, rendered] of [
       ["Use `$x$` in code.", "Use  in code."],
@@ -95,10 +107,115 @@ describe("chat math parsing", () => {
       ["Escaped \\\\(x\\\\) stays.", "Escaped \\(x\\) stays."],
       ["See [docs](https://example.com/\\(a\\)) here.", "See docs here."],
       ["As shown in \\[1\\] and \\[2, 3\\].", "As shown in [1] and [2, 3]."],
+      [
+        "Edit [routes/$id.tsx](/repo/routes/$id.tsx) and [a/$b.ts](/repo/a/$b.ts).",
+        "Edit routes/$id.tsx and a/$b.ts.",
+      ],
+      [
+        "Pay $10 to edit [\\_app.$id.tsx](/repo/_app.$id.tsx) and [&#91;$slug&#93;.tsx](/repo/%5B$slug%5D.tsx).",
+        "Pay $10 to edit _app.$id.tsx and [$slug].tsx.",
+      ],
+      [
+        "Pay $10 to edit [page.tsx](/repo/routes/$id/page.tsx) and [the loader](/repo/routes/$id/loader.ts).",
+        "Pay $10 to edit page.tsx and the loader.",
+      ],
     ] as const) {
       expect(formulas(markdown), markdown).toEqual([]);
       expect(text(markdown), markdown).toBe(rendered);
     }
+  });
+
+  it("keeps each skill label attached to its own file as the reply streams", () => {
+    const first = "[$verify-pr](/skills/verify-pr/SKILL.md:6)";
+    const second = "[$fixup-external](/skills/fixup-external/SKILL.md:6)";
+    const source = `Edit ${first} and ${second}.`;
+    for (let end = source.indexOf(second); end <= source.length; end++) {
+      const partial = source.slice(0, end);
+      expect(markdownMathRanges(partial), partial).toEqual([]);
+    }
+    expect(collect(parse(source)).filter((node) => node.type === "link")).toMatchObject([
+      { url: "/skills/verify-pr/SKILL.md:6", children: [{ type: "text", value: "$verify-pr" }] },
+      {
+        url: "/skills/fixup-external/SKILL.md:6",
+        children: [{ type: "text", value: "$fixup-external" }],
+      },
+    ]);
+  });
+
+  it.each([
+    ["$org-$repo.ts", "/r/$org-$repo.ts", "$org-$repo.ts"],
+    ["\\_app.$org.$repo.tsx", "/r/_app.%24org.%24repo.tsx:6", "_app.$org.$repo.tsx"],
+    ["$org/$repo.ts", "/r/$org/$repo.ts", "$org/$repo.ts"],
+    ["routes/$id/[slug].tsx", "/r/routes/$id/[slug].tsx", "routes/$id/[slug].tsx"],
+  ])("keeps the original label range for %s and the formula after it", (label, url, value) => {
+    const source = `Pay $5 for [${label}](${url}) then $y$.`;
+    const tree = parse(source);
+    const start = source.indexOf(label);
+    expect(collect(tree).find((node) => node.type === "link")).toMatchObject({
+      url,
+      children: [
+        {
+          type: "text",
+          value,
+          position: { start: { offset: start }, end: { offset: start + label.length } },
+        },
+      ],
+    });
+    expect(markdownMathRanges(source, tree)).toMatchObject([
+      { source: "$y$", start: source.indexOf("$y$") },
+    ]);
+  });
+
+  it("keeps an inline link when its label exceeds the reference label limit", () => {
+    const path = `src/$org/${"segment/".repeat(150)}page.ts`;
+    const source = `Pay $5 for [${path}](${path})`;
+    expect(parse(source).children).toMatchObject([
+      {
+        type: "paragraph",
+        children: [
+          { type: "text", value: "Pay $5 for " },
+          { type: "link", url: path, children: [{ type: "text", value: path }] },
+        ],
+      },
+    ]);
+  });
+
+  it("keeps an interval inside a long formatted link label", () => {
+    const source = `[${"*a* ".repeat(600)}$[0,1)$](https://example.com)`;
+    const link = collect(parse(source)).find((node) => node.type === "link");
+    expect(link?.url).toBe("https://example.com");
+    expect(link?.children.at(-1)).toMatchObject({ type: "inlineMath", value: "[0,1)" });
+  });
+
+  it.each(["draft(v2", "draft)v2"])(
+    "keeps parentheses literal in nested file labels (%s)",
+    (name) => {
+      const path = `src/$org/[${name}].md`;
+      const source = `$5 for [${path}](<${path}>)`;
+      expect(collect(parse(source)).find((node) => node.type === "link")).toMatchObject({
+        url: path,
+        children: [{ type: "text", value: path }],
+      });
+    },
+  );
+
+  it("keeps formulas inside link labels separate from file paths and prices", () => {
+    expect(formulas("Pay $5 for [$x^2$](/r/$id.ts) and $[0,1)$.")).toEqual([
+      ["inline", "x^2"],
+      ["inline", "[0,1)"],
+    ]);
+    const interval = "Pay $5 for [$[0,1)$](https://example.com)";
+    expect(collect(parse(interval)).find((node) => node.type === "link")).toMatchObject({
+      url: "https://example.com",
+      children: [{ type: "inlineMath", value: "[0,1)" }],
+    });
+    expect(formulas("$[a,b](x)$")).toEqual([["inline", "[a,b](x)"]]);
+    expect(formulas("Edit [$id.ts](/r/$id.ts). [f$$x$$](https://example.com)")).toEqual([
+      ["display", "x"],
+    ]);
+    expect(formulas("Edit [$id.ts](/r/$id.ts). [\\(a$b\\)](https://example.com)")).toEqual([
+      ["inline", "a$b"],
+    ]);
   });
 
   it("keeps TeX escapes inside formulas", () => {
@@ -109,7 +226,7 @@ describe("chat math parsing", () => {
   });
 
   it("keeps source offsets of the original message", () => {
-    const markdown = "- [ ] check \\(x\\)\n- [x] then $y$";
+    const markdown = "- [ ] check \\(x\\)\n- [x] [$id.ts](/r/$id.ts) then $y$";
     const offsets = collect(parse(markdown)).flatMap((node) =>
       node.type === "inlineMath" || node.type === "listItem"
         ? [[node.type, node.position?.start.offset]]
@@ -125,8 +242,10 @@ describe("chat math parsing", () => {
 
   it("shows unfinished formulas as text while a response streams", () => {
     const message = "Energy \\(E = mc^2\\) and $$\\sum_i x_i$$ done.";
-    for (let end = 0; end <= message.length; end++) {
-      expect(() => parse(message.slice(0, end))).not.toThrow();
+    for (const response of [message, "Where\n\\[\n  x + y\n  \\]\ndone."]) {
+      for (let end = 0; end <= response.length; end++) {
+        expect(() => parse(response.slice(0, end))).not.toThrow();
+      }
     }
     expect(text("Energy \\(E = mc")).toBe("Energy (E = mc");
     expect(formulas("$$\nx^2")).toEqual([]);

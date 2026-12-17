@@ -15,6 +15,8 @@ export interface NavigationFilter {
   readonly systemImage?: string;
   readonly destructive?: boolean;
   readonly disabled?: boolean;
+  /** Toggles in place and leaves the menu open, so several choices can be made at once. */
+  readonly keepsMenuOpen?: boolean;
 }
 
 /** A header button with an SF Symbol, reported by id. */
@@ -77,12 +79,18 @@ export declare class NavigationBarItems extends View {
   statusTitle: string | undefined;
   /** Shows a spinner beside `statusTitle` instead of the offline symbol. */
   statusProgress: boolean;
+  /** The SF Symbol beside `statusTitle` when there is no spinner; "" is the offline symbol. */
+  statusSymbol: string;
   /** The status label's color as a CSS string; "" uses UIKit's secondary label color. */
   statusColor: string;
   /** The status symbol's and spinner's color as a CSS string; "" uses `statusColor`. */
   statusIconColor: string;
   setOnTitleMenuSelected(listener: ((id: string) => void) | undefined): void;
   setOnSearchTextChanged(listener: ((text: string) => void) | undefined): void;
+  /** Called with true when the search field opens and false when it closes. */
+  setOnSearchActiveChanged(listener: ((active: boolean) => void) | undefined): void;
+  /** Fills the open search field with `text`, which then reports it like typing would. */
+  setSearchText(text: string): void;
   setOnFilterSelected(listener: ((id: string) => void) | undefined): void;
   setOnActionSelected(listener: ((id: string) => void) | undefined): void;
   setOnStatusTitlePressed(listener: (() => void) | undefined): void;

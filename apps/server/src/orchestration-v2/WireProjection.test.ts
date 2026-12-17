@@ -27,6 +27,7 @@ import { restoreSubagentBodies } from "@t3tools/shared/orchestrationV2DedupedBod
 import { coalesceLiveUpdatedEvents } from "./ThreadLiveEventCoalescer.ts";
 import {
   compactHistoryPageForWire,
+  capProjectionCheckpointFilesForWire,
   compactThreadStreamItemForWire,
   makeLiveBodyDeduper,
   projectTurnItemForWire,
@@ -159,12 +160,13 @@ describe("orchestration V2 wire projection", () => {
       truncated: true,
     });
 
+    // The cut falls inside the flag's second surrogate pair.
     const boundary = projectTurnItemForWire({
       ...base,
-      input: { text: "a".repeat(149) + "😀" + "b".repeat(17_000) },
+      input: { text: "a".repeat(147) + "🇺🇸" + "b".repeat(17_000) },
     });
     expect(boundary.type === "dynamic_tool" ? boundary.input : null).toEqual({
-      summary: '{"text":"' + "a".repeat(149) + "…",
+      summary: '{"text":"' + "a".repeat(147) + "…",
       truncated: true,
     });
   });
@@ -591,6 +593,22 @@ describe("compactItemBodies wire projection", () => {
     expect(decodeTurnItem(compacted)).toEqual(compacted);
     expect(projectTurnItemForWire(compacted, { compactItemBodies: true })).toBe(compacted);
 
+    for (const [prefixLength, cluster] of [
+      [197, "🇺🇸"],
+      [196, "👩‍💻"],
+      [198, "e\u0301"],
+      [198, "\u1000\u102b"],
+    ] as const) {
+      const graphemeCompacted = projectTurnItemForWire(
+        makeReasoning(`${"a".repeat(prefixLength)}${cluster}${"b".repeat(80)}`),
+        { compactItemBodies: true },
+      );
+      expect(graphemeCompacted).toMatchObject({
+        text: `${"a".repeat(prefixLength)}…`,
+        textOmitted: true,
+      });
+    }
+
     const streaming = makeReasoning(emojiBoundary, { status: "running", streaming: true });
     expect(projectTurnItemForWire(streaming, { compactItemBodies: true })).toBe(streaming);
 
@@ -663,6 +681,17 @@ describe("compactItemBodies wire projection", () => {
     expect(detail).toMatchObject({ prompt: settled.prompt, result: settled.result });
     expect("promptOmitted" in detail).toBe(false);
     expect("resultOmitted" in detail).toBe(false);
+  });
+
+  it("keeps the text after a long Markdown link in a settled subagent result preview", () => {
+    const result = `See [the report](https://example.com/${"a".repeat(400)}) for the cache eviction fix.`;
+    const compacted = projectTurnItemForWire(makeSubagentItem({ result }), {
+      compactItemBodies: true,
+    });
+    expect(compacted).toMatchObject({
+      result: "See the report for the cache eviction fix.",
+      resultOmitted: true,
+    });
   });
 
   it("preserves failed subagent error results in full across records, items, history, and live streams", () => {
@@ -744,6 +773,28 @@ describe("compactItemBodies wire projection", () => {
         streamedRecord.event.type === "subagent.updated" &&
         streamedRecord.event.payload.resultOmitted,
     ).toBeUndefined();
+  });
+
+  it("still caps a visible checkpoint with no corresponding local record", () => {
+    const original = makeCheckpointItem();
+    const item = {
+      ...original,
+      files: Array.from({ length: 205 }, (_, index) => ({
+        path: "src/" + index,
+        additions: 1,
+        deletions: 0,
+      })),
+    };
+    const projection = {
+      checkpoints: [],
+      turnItems: [],
+      visibleTurnItems: [{ item }],
+    } as unknown as OrchestrationV2ThreadProjection;
+    const capped = capProjectionCheckpointFilesForWire(projection);
+    expect(capped.visibleTurnItems[0]?.item).toMatchObject({
+      filesTotal: { count: 205, additions: 205, deletions: 0 },
+    });
+    expect(item.files).toHaveLength(205);
   });
 
   it("empties checkpoint turn item files with exact totals while leaving projection.checkpoints untouched", () => {

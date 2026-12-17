@@ -102,6 +102,67 @@ it.layer(layerTest)("ProjectFaviconResolverLive", (it) => {
       }),
     );
 
+    it.effect("finds the favicon of a Vite app in a web/ folder", () =>
+      Effect.gen(function* () {
+        const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        yield* writeTextFile(cwd, "web/public/favicon.svg", "<svg>favicon</svg>");
+
+        const resolved = yield* resolver.resolvePath(cwd);
+
+        expect(resolved).toBe(path.join(cwd, "web", "public", "favicon.svg"));
+      }),
+    );
+
+    it.effect("finds SvelteKit favicons below every existing candidate", () =>
+      Effect.gen(function* () {
+        const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
+        const path = yield* Path.Path;
+
+        const staticCwd = yield* makeTempDir;
+        yield* writeTextFile(staticCwd, "static/favicon.png", "png");
+        expect(yield* resolver.resolvePath(staticCwd)).toBe(
+          path.join(staticCwd, "static", "favicon.png"),
+        );
+
+        const templateCwd = yield* makeTempDir;
+        yield* writeTextFile(templateCwd, "src/lib/assets/favicon.svg", "<svg>svelte</svg>");
+        expect(yield* resolver.resolvePath(templateCwd)).toBe(
+          path.join(templateCwd, "src", "lib", "assets", "favicon.svg"),
+        );
+
+        const mixedCwd = yield* makeTempDir;
+        yield* writeTextFile(mixedCwd, "static/favicon.svg", "<svg>static</svg>");
+        yield* writeTextFile(mixedCwd, "public/favicon.ico", "ico");
+        expect(yield* resolver.resolvePath(mixedCwd)).toBe(
+          path.join(mixedCwd, "public", "favicon.ico"),
+        );
+
+        const declaredCwd = yield* makeTempDir;
+        yield* writeTextFile(declaredCwd, "static/favicon.svg", "<svg>static</svg>");
+        yield* writeTextFile(declaredCwd, "index.html", '<link rel="icon" href="/brand.svg">');
+        yield* writeTextFile(declaredCwd, "public/brand.svg", "<svg>brand</svg>");
+        expect(yield* resolver.resolvePath(declaredCwd)).toBe(
+          path.join(declaredCwd, "public", "brand.svg"),
+        );
+      }),
+    );
+
+    it.effect("resolves an icon declared in web/index.html from web/public", () =>
+      Effect.gen(function* () {
+        const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        yield* writeTextFile(cwd, "web/index.html", '<link rel="icon" href="/brand.svg">');
+        yield* writeTextFile(cwd, "web/public/brand.svg", "<svg>brand</svg>");
+
+        const resolved = yield* resolver.resolvePath(cwd);
+
+        expect(resolved).toBe(path.join(cwd, "web", "public", "brand.svg"));
+      }),
+    );
+
     it.effect("uses a saved project favicon outside the workspace", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
@@ -267,6 +328,27 @@ it.layer(layerTest)("ProjectFaviconResolverLive", (it) => {
         yield* writeTextFile(jsxCwd, "public/brand/a&amp-b.svg", "<svg>brand</svg>");
         expect(yield* resolver.resolvePath(jsxCwd)).toBe(
           (yield* Path.Path).join(jsxCwd, "public", "brand", "a&amp-b.svg"),
+        );
+
+        // A regex holding `/*` must not hide the live declarations from the comment scan.
+        const commentedCwd = yield* makeTempDir;
+        yield* writeTextFile(
+          commentedCwd,
+          "app/root.tsx",
+          `const special = /[/*]/;
+if (import.meta.env.DEV) /[/*]/.test("x");
+// { rel: "icon", href: "/old.svg" },
+export const links = () => [
+  { rel: "icon", href: "/current.svg" /* primary */ },
+  { rel: "icon", href: "/secondary.svg" },
+];
+export const Head = () => <head>{/* <link rel="icon" href="/old.svg" /> */}</head>;`,
+        );
+        yield* writeTextFile(commentedCwd, "public/old.svg", "<svg>old</svg>");
+        yield* writeTextFile(commentedCwd, "public/current.svg", "<svg>current</svg>");
+        yield* writeTextFile(commentedCwd, "public/secondary.svg", "<svg>secondary</svg>");
+        expect(yield* resolver.resolvePath(commentedCwd)).toBe(
+          (yield* Path.Path).join(commentedCwd, "public", "current.svg"),
         );
 
         const malformedCwd = yield* makeTempDir;

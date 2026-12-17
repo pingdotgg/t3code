@@ -8,6 +8,8 @@ import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 
 import {
   applyThreadPullRequestLinkUpdate,
+  isBranchPullRequestLinkedElsewhere,
+  legacyThreadPullRequestKey,
   linkedPullRequestMenuIcon,
   linkedPullRequestMenuTitle,
   openFirstPullRequestListLines,
@@ -84,6 +86,20 @@ describe("applyThreadPullRequestLinkUpdate", () => {
       link(1),
       updated,
     ]);
+  });
+
+  it("keys a Cursor Origin branch pull request under its git host like a pasted link", () => {
+    const url = "https://cursor.com/codebase/acme/widgets/pull/42";
+    const branch = legacyThreadPullRequestKey({ repository: "acme/widgets", number: 42, url });
+    expect(branch).toEqual({ host: "origin.cursor.com", repository: "acme/widgets", number: 42 });
+    expect(
+      threadPullRequestKeysEqual(branch, {
+        host: "origin.cursor.com",
+        repository: "acme/widgets",
+        number: 42,
+        url,
+      }),
+    ).toBe(true);
   });
 });
 
@@ -239,6 +255,33 @@ describe("threadSearchPullRequests", () => {
       [42, null],
       [7, "Other change"],
     ]);
+  });
+});
+
+describe("isBranchPullRequestLinkedElsewhere", () => {
+  const thread = (
+    pullRequests: ReadonlyArray<ThreadPullRequestLink>,
+    worktreePath: string | null = null,
+  ) => ({ projectId: "project", worktreePath, pullRequests });
+  const elsewhere = (
+    target: ReturnType<typeof thread>,
+    ...others: ReadonlyArray<ReturnType<typeof thread>>
+  ) =>
+    isBranchPullRequestLinkedElsewhere([target, ...others], target, {
+      url: "https://github.com/pingdotgg/t3code/pull/42",
+      number: 42,
+    });
+
+  it("leaves a shared checkout's branch pull request to the thread that linked it", () => {
+    const owner = thread([link(42)]);
+    const bystander = thread([]);
+    expect(elsewhere(bystander, owner)).toBe(true);
+    expect(elsewhere(owner, bystander)).toBe(false);
+    expect(elsewhere(bystander)).toBe(false);
+    expect(elsewhere(thread([], "/worktrees/feature"), owner)).toBe(false);
+    expect(elsewhere(bystander, { ...owner, projectId: "other" })).toBe(false);
+    expect(elsewhere(bystander, thread([link(42, { source: "stack" })]))).toBe(false);
+    expect(elsewhere(bystander, thread([link(42, { source: "stack-dismissed" })]))).toBe(false);
   });
 });
 

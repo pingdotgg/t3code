@@ -24,6 +24,9 @@ it("reads visible prose and identifiers without link targets or fenced code", ()
   expect(readAloudText("Hello  \nworld.\n\n> First.\n>\n> Second.", true)).toBe(
     "Hello.\nworld.\nFirst.\nSecond.",
   );
+  expect(readAloudText("> [!NOTE]\n> Check the logs.\n\n> [!TIP] Keep this.", true)).toBe(
+    "Check the logs.\n[!TIP] Keep this.",
+  );
 });
 
 it("never reads diagram source, and reads formulas as the words it is given for them", () => {
@@ -68,6 +71,19 @@ it("reads file chips as they show, and bare addresses as a person would say them
   ).toBe(
     "t3code pull request 35910, t3code commit 7ff4ccb, index.css in t3code, proj merge request 7, t3.codes/docs, example.com, labeled, [::1]/settings, example.com.",
   );
+  const reply = "下载 https://example.com/api/v2。不要安装旧版。";
+  expect(readAloudText(reply, true)).toBe(
+    readAloudText("下载 <https://example.com/api/v2>。不要安装旧版。", true),
+  );
+  expect(readAloudSourceAtShown(reply, reply, reply.indexOf("不要"))).toBe(reply.indexOf("不要"));
+  const arabic = "تحميل https://example.com/api/v2؟لا تثبت الإصدار القديم.";
+  expect(readAloudSourceAtShown(arabic, arabic, arabic.indexOf("لا"))).toBe(arabic.indexOf("لا"));
+  expect(
+    readAloudText(
+      'See :codex-file-citation{path="/repo/src/app.ts" line_range_start=12}, then :codex-followup[run the tests]{prompt="Run the tests"}.',
+      true,
+    ),
+  ).toBe("See app.ts line 12, then run the tests.");
 });
 
 it("reads shortcut symbols as key names, leaving arrows in prose to the voice", () => {
@@ -95,6 +111,32 @@ it("ends every heading, list item, and table row as its own sentence", () => {
   expect(readAloudText(text, true)).toBe(
     "Next steps.\nRun the tests.\nPush the branch:\ncheck CI.\nFile, Change.\na.ts, Adds x.\nSee (the docs).",
   );
+  expect(readAloudText("- هل فشل الاختبار؟\n- ٹیسٹ ناکام ہوا۔", true)).toBe(
+    "هل فشل الاختبار؟\nٹیسٹ ناکام ہوا۔",
+  );
+  expect(readAloudText("- 「成功！」\n- 『完了。』」\n- （测试通过。）", true)).toBe(
+    "「成功！」\n『完了。』」\n（测试通过。）",
+  );
+});
+
+it("reads only cells within the table's header columns", () => {
+  const markdown = [
+    "| Type | Meaning |",
+    "| --- | --- |",
+    "| `string | null` | nullable value |",
+    "| a | b | extra |",
+    "| only |",
+    "| text | value |",
+  ].join("\n");
+  expect(readAloudText(markdown, true)).toBe(
+    "Type, Meaning.\n`string, null`.\na, b.\nonly.\ntext, value.",
+  );
+});
+
+it("keeps a space the reply has before a mark, dropping only the padding it does not", () => {
+  expect(readAloudText("Tout est prêt&nbsp;?", true)).toBe("Tout est prêt ?");
+  expect(readAloudText("Go to https://example.com, now", true)).toBe("Go to example.com, now.");
+  expect(readAloudText("| a | ? |\n| - | - |\n| b | c |", true)).toBe("a, ?\nb, c.");
 });
 
 it("maps each spoken word back to its markdown, leaving added punctuation unmapped", () => {
@@ -154,6 +196,11 @@ it("locates a spoken word by markdown range and by its repeats in the block", ()
     occurrence: 1,
   });
   expect(readAloudPosition(speech, cat, cat + 3)?.word.cue).toEqual({ text: "cat", occurrence: 0 });
+  const alert = readAloudSpeech("> [!WARNING]\n> Check the logs.", true);
+  expect(readAloudPosition(alert, 0, "Check".length)?.block.first).toEqual({
+    text: "Check",
+    occurrence: 0,
+  });
   expect(spokenWordAt(speech.text, speech.text.indexOf("saw") + 1)).toEqual({
     start: speech.text.indexOf("saw"),
     end: speech.text.indexOf("saw") + 3,
@@ -319,6 +366,14 @@ it("matches the words beside a formula drawn as math", () => {
   };
   expect(at("over")).toBe("over");
   expect(at("l")).toBe("\uFFFC");
+  const alert = "> [!NOTE]\n> Check $x$\n> and $y$.";
+  const alertShown = "Check \uFFFC\nand \uFFFC.";
+  const alertSpeech = readAloudSpeech(alert, true, { math: (tex) => tex });
+  const and = alertSpeech.text.indexOf("and");
+  const found = readAloudShownText(alert, alertShown, { math: true })(
+    readAloudPosition(alertSpeech, and, and + 3)!,
+  ).word;
+  expect(found && alertShown.slice(found.start, found.end)).toBe("and");
   // Without drawn math, the TeX words take the matches next to them.
   const word = readAloudShownText(
     markdown,
@@ -386,6 +441,27 @@ it("splits long replies without losing content or cutting surrogate pairs", () =
   const padded = `  ${text}\n`;
   for (const span of splitReadAloudSpans(padded, 20))
     expect(padded.slice(span.start, span.start + span.text.length)).toBe(span.text);
+  expect(splitReadAloudText('He said "Done." Then we (all) left.', 23)).toEqual([
+    'He said "Done."',
+    "Then we (all) left.",
+  ]);
+  const zh = "我修复了这个错误。测试全部通过。现在可以合并了。";
+  expect(splitReadAloudText(zh, 20)).toEqual([
+    "我修复了这个错误。测试全部通过。",
+    "现在可以合并了。",
+  ]);
+  expect(splitReadAloudText("「『成功！』」次に進みます。", 10)).toEqual([
+    "「『成功！』」",
+    "次に進みます。",
+  ]);
+  expect(splitReadAloudText('"成功！""次に進みます。"', 10)).toEqual([
+    '"成功！"',
+    '"次に進みます。"',
+  ]);
+  const bn = readAloudText("টেস্ট শেষ। এবার কোড দেখো।", true);
+  expect(splitReadAloudText(bn, 18)).toEqual(["টেস্ট শেষ।", "এবার কোড দেখো।"]);
+  const ar = "هل فشل الاختبار؟ هل كان المنفذ مشغولا الآن؟";
+  expect(splitReadAloudText(ar, 30)).toEqual(["هل فشل الاختبار؟", "هل كان المنفذ مشغولا الآن؟"]);
 });
 
 it("picks speech up from the start of a word's sentence, unless that runs too long", () => {
@@ -393,6 +469,17 @@ it("picks speech up from the start of a word's sentence, unless that runs too lo
   expect(readAloudSentenceStart(text, text.indexOf("terminal"))).toBe(text.indexOf("Streams"));
   expect(readAloudSentenceStart(text, text.indexOf("manifest"))).toBe(text.indexOf("Reads"));
   expect(readAloudSentenceStart(text, 2)).toBe(0);
+  for (const [spoken, word, sentence] of [
+    ['It says "Done." Restart the server.', "server", "Restart"],
+    ['It asks (“Ready?”) "Run the tests."', "tests", '"Run'],
+    ["测试通过了。现在可以合并。", "合并", "现在"],
+    ["「成功！」次に進みます。", "進み", "次に"],
+    ["هل فشل الاختبار؟ نعم، كان المنفذ مشغولا.", "المنفذ", "نعم"],
+    ["ٹیسٹ ناکام ہوا۔ سرور دوبارہ شروع کریں۔", "دوبارہ", "سرور"],
+    ["টেস্ট শেষ। এবার কোড দেখো।", "কোড", "এবার"],
+    ["श्लोक समाप्त॥ अब आगे पढ़ें॥", "आगे", "अब"],
+  ] as const)
+    expect(readAloudSentenceStart(spoken, spoken.indexOf(word))).toBe(spoken.indexOf(sentence));
   const long = `${"word ".repeat(100)}end`;
   expect(readAloudSentenceStart(long, long.indexOf("end"))).toBe(long.indexOf("end"));
 });

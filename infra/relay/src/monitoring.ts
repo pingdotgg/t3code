@@ -15,11 +15,19 @@ const TUNNEL_ROUTES = `"/v1/environments/:environmentId/tunnel", "/v1/environmen
 // The Cloudflare SDK client spans record the host but not the full URL.
 const CLOUDFLARE_API = `['attributes.server.address'] == "api.cloudflare.com"`;
 const STATUS = `toint(['attributes.http.response.status_code'])`;
-// The tunnel reaper records its counters on this span every five minutes,
+// The tunnel reaper records its counters on this span every minute,
 // including while cleanup is off.
 const SWEEP = `name == "relay.managed_endpoint_reaper.sweep"`;
+// Sweeps queue deletions; the release queue consumer records what it deleted and what failed.
+const REAPER = `name in ("relay.managed_endpoint_reaper.sweep", "relay.managed_endpoint_reaper.release_batch")`;
 const sweepCounter = (field: string) =>
   `toint(['attributes.custom']['relay.managed_endpoint_reaper.${field}'])`;
+const sweepMode = (field: "mode" | "legacyMode") =>
+  `tostring(['attributes.custom']['relay.managed_endpoint_reaper.${field}'])`;
+// The 5-minute cron records primary CPU and Hyperdrive pool pressure on this span.
+const DATABASE_HEALTH = `name == "relay.database_health.sample"`;
+const databaseHealthValue = (field: string) =>
+  `todouble(['attributes.custom']['relay.database_health.${field}'])`;
 
 // A connect cut off by the relay deadline is interrupted, not errored, so only
 // an uninterrupted span without an error counts as connected.
@@ -184,12 +192,64 @@ const relayMonitors: ReadonlyArray<RelayMonitor> = [
     triggerFromNRuns: 2,
   },
   {
+    id: "RelayDatabaseQueueingMonitor",
+    severity: "page",
+    name: "T3 Connect relay: database queries waiting",
+    description:
+      "p90 of the replay-proof insert over 10 min, in ms: queries queue for a Hyperdrive connection or a CPU-bound primary. Healthy: ~28 ms, never above 45 since 2026-12-08. 2026-12-07 outage: seconds.",
+    query: (dataset) =>
+      `['${dataset}']\n| where name == "relay.dpop_proofs.consume"\n| summarize p90 = percentile(duration, 90), n = count()\n| where n >= 500\n| project p90_ms = p90 / 1000000`,
+    operator: "Above",
+    threshold: 60,
+    rangeMinutes: 10,
+    triggerFromNRuns: 2,
+  },
+  {
+    id: "RelayDatabaseCpuMonitor",
+    severity: "page",
+    name: "T3 Connect relay: database CPU high",
+    description:
+      "Average primary Postgres CPU over 15 min, read from PlanetScale every 5 min. PlanetScale calls ~70% healthy; at 100% every query waits, as in the 2026-12-07 outage.",
+    query: (dataset) =>
+      `['${dataset}']\n| where ${DATABASE_HEALTH}\n| summarize cpu_pct = avg(${databaseHealthValue("primary_cpu_pct")})`,
+    operator: "Above",
+    threshold: 85,
+    rangeMinutes: 15,
+    triggerFromNRuns: 2,
+  },
+  {
+    id: "RelayHyperdriveWaitingMonitor",
+    severity: "page",
+    name: "T3 Connect relay: Hyperdrive clients waiting",
+    description:
+      "Lowest 5-min peak of clients waiting for a Hyperdrive connection over 15 min (at least two readings), so one burst cannot page; it needs queueing in every reading. Healthy: under 10; bursts of hundreds for under a minute are normal. Repeated means the origin connection limit is too low or the primary too slow; see the database CPU alert.",
+    query: (dataset) =>
+      `['${dataset}']\n| where ${DATABASE_HEALTH}\n| extend w = ${databaseHealthValue("hyperdrive_waiting_clients_max")}\n| summarize readings = countif(isnotnull(w)), lowest = min(w)\n| extend waiting = iff(readings >= 2, lowest, 0.0)\n| project waiting`,
+    operator: "AboveOrEqual",
+    threshold: 25,
+    rangeMinutes: 15,
+  },
+  {
+    id: "RelayDatabaseHealthMissingMonitor",
+    severity: "warn",
+    name: "T3 Connect relay: database metrics missing",
+    description:
+      "Primary CPU readings in 30 min. Healthy: 6. Zero means the CPU alert is blind: usually the PlanetScale metrics token (PLANETSCALE_METRICS_TOKEN, 90-day expiry) expired. Create a new one with read_metrics_endpoints and update both GitHub secrets.",
+    query: (dataset) =>
+      `['${dataset}']\n| where ${DATABASE_HEALTH} and isnotnull(${databaseHealthValue("primary_cpu_pct")})\n| summarize readings = count()`,
+    operator: "Below",
+    threshold: 1,
+    rangeMinutes: 30,
+    intervalMinutes: 15,
+    alertOnNoData: true,
+  },
+  {
     id: "RelayTunnelCleanupStoppedMonitor",
     // Pages because nothing else surfaces it: unnoticed, it ran 2026-11-15..18 while 27k+ idle tunnels piled up.
     severity: "page",
     name: "T3 Connect relay: tunnel cleanup stopped",
     description:
-      "Tunnel cleanup sweeps that finished in 2 h. Healthy: 24. The cron is not running, or every sweep fails, as during the 2026-10-19 Cloudflare 429s and from 2026-11-15 when listing tunnels timed out. Idle tunnels pile up and are billed meanwhile.",
+      "Tunnel cleanup sweeps that finished in 2 h. Healthy: 120. The cron is not running, or every sweep fails, as during the 2026-10-19 Cloudflare 429s and from 2026-11-15 when listing tunnels timed out. Idle tunnels pile up and are billed meanwhile.",
     query: (dataset) =>
       `['${dataset}']\n| where ${SWEEP} and error != true\n| summarize sweeps = count()`,
     operator: "Below",
@@ -200,13 +260,29 @@ const relayMonitors: ReadonlyArray<RelayMonitor> = [
     alertOnNoData: true,
   },
   {
+    id: "RelayTunnelCleanupStalledMonitor",
+    // Pages because sweeps that finish without deleting pass both other cleanup alerts: from
+    // 2026-12-15 listing outlasted the delete budget and 120k down tunnels piled up unnoticed.
+    severity: "page",
+    name: "T3 Connect relay: tunnel cleanup stalled",
+    description:
+      "Share of tunnels due for deletion that the release queue deleted in 2 h, counting only cleanup modes set to enabled, not dry-run. Healthy: most of them; a sweep queues up to 250 a minute. Low means sweeps stop before queueing, or the release queue consumer is failing or rate limited (see the tunnel deletions failing alert). Idle tunnels pile up and are billed meanwhile.",
+    query: (dataset) =>
+      `['${dataset}']\n| where ${REAPER}\n| extend due = min_of(iff(${sweepMode("mode")} == "enabled", ${sweepCounter("wouldDelete")}, 0) + iff(${sweepMode("legacyMode")} == "enabled", ${sweepCounter("wouldDeleteLegacy")}, 0), 250)\n| summarize due = sum(due), deleted = sum(${sweepCounter("deleted")})\n| project deleted_pct = iff(due < 100, 100.0, 100.0 * deleted / due)`,
+    operator: "Below",
+    threshold: 25,
+    rangeMinutes: 120,
+    intervalMinutes: 15,
+    triggerFromNRuns: 2,
+  },
+  {
     id: "RelayTunnelCleanupFailingMonitor",
     severity: "warn",
     name: "T3 Connect relay: tunnel deletions failing",
     description:
-      "Cloudflare tunnel deletions that failed in 30 min. Healthy: 0; the worst 30 min so far had 3. The relay logs a warning with the Cloudflare error for each.",
+      "Cloudflare tunnel deletions that failed in 30 min. Healthy: 0; the worst 30 min so far had 3. The relay logs a warning with the Cloudflare error for each, and the release queue retries the job.",
     query: (dataset) =>
-      `['${dataset}']\n| where ${SWEEP}\n| summarize failed = sum(${sweepCounter("failed")})`,
+      `['${dataset}']\n| where ${REAPER}\n| summarize failed = sum(${sweepCounter("failed")})`,
     operator: "Above",
     threshold: 10,
     rangeMinutes: 30,
@@ -292,6 +368,11 @@ const relayDashboardCharts = (dataset: string): ReadonlyArray<QueryChart> => {
       `${source}\n| where name == "postgres"\n| summarize p50 = percentile(duration, 50), p90 = percentile(duration, 90) by bin_auto(_time)`,
     ),
     timeSeries(
+      "database-health",
+      "Primary CPU (%) and Hyperdrive clients waiting",
+      `${source}\n| where ${DATABASE_HEALTH}\n| summarize cpu_pct = avg(${databaseHealthValue("primary_cpu_pct")}), waiting_clients = max(${databaseHealthValue("hyperdrive_waiting_clients_max")}), pool_size = max(${databaseHealthValue("hyperdrive_pool_size_max")}) by bin_auto(_time)`,
+    ),
+    timeSeries(
       "push",
       "Push delivery jobs",
       `${source}\n| where name in ("relay.apns_deliveries.process_signed_job", "relay.fcm.process")\n| summarize delivered = countif(error != true), failed = countif(error == true) by bin_auto(_time), service = iff(name == "relay.fcm.process", "fcm", "apns")`,
@@ -299,7 +380,7 @@ const relayDashboardCharts = (dataset: string): ReadonlyArray<QueryChart> => {
     timeSeries(
       "tunnel-cleanup",
       "Tunnel cleanup per sweep",
-      `${source}\n| where ${SWEEP}\n| summarize deleted = sum(${sweepCounter("deleted")}), deleted_legacy = sum(${sweepCounter("deletedLegacy")}), would_delete = sum(${sweepCounter("wouldDelete")}), would_delete_legacy = sum(${sweepCounter("wouldDeleteLegacy")}), failed = sum(${sweepCounter("failed")}), sweeps_failed = countif(error == true) by bin_auto(_time)`,
+      `${source}\n| where ${REAPER}\n| summarize enqueued = sum(${sweepCounter("enqueued")}), deleted = sum(${sweepCounter("deleted")}), deleted_legacy = sum(${sweepCounter("deletedLegacy")}), would_delete = sum(${sweepCounter("wouldDelete")}), would_delete_legacy = sum(${sweepCounter("wouldDeleteLegacy")}), failed = sum(${sweepCounter("failed")}), sweeps_failed = countif(${SWEEP} and error == true) by bin_auto(_time)`,
     ),
     // Cloudflare's own counts for this stage, including tunnels the reaper
     // skips, so this is the idle tunnels still billed.

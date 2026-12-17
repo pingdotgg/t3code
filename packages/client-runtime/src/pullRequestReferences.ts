@@ -1,19 +1,25 @@
 import { sourceControlClients, type ReferenceAutolink } from "./sourceControlClients.ts";
 
+export interface ReferenceAutolinker {
+  (text: string): ReadonlyArray<ReferenceAutolink>;
+  readonly candidate?: RegExp | undefined;
+}
+
 /**
  * Finds the references the change request's host links in plain text, resolved against the change
  * request's repository. Null when the host links none.
  */
 export function changeRequestReferenceAutolinker(
   changeRequest: { readonly provider: string; readonly url: string } | null | undefined,
-): ((text: string) => ReadonlyArray<ReferenceAutolink>) | null {
+): ReferenceAutolinker | null {
   if (!changeRequest) return null;
   const find = sourceControlClients.get(changeRequest.provider).referenceAutolinks;
   const repositoryUrl = sourceControlClients.parseChangeRequestUrl(changeRequest.url)?.link
     .repositoryUrl;
-  return find === undefined || repositoryUrl === undefined
-    ? null
-    : (text) => find(text, repositoryUrl);
+  if (find === undefined || repositoryUrl === undefined) return null;
+  const autolinks = (text: string) => find(text, repositoryUrl);
+  autolinks.candidate = find.candidate;
+  return autolinks;
 }
 
 /**
@@ -27,4 +33,20 @@ export function resolveChangeRequestMediaUrl(url: string, changeRequestUrl: stri
   } catch {
     return url;
   }
+}
+
+export function resolveRelativeArtifactLink(href: string, artifactUrl: string | undefined) {
+  if (!artifactUrl || !href || /^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(href)) return null;
+  try {
+    const base = new URL(artifactUrl);
+    const link = new URL(href, base);
+    return link.origin === base.origin ? link.href : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Native image loaders have no document scheme to inherit, so `//host/path` needs one spelled out. */
+export function withHttpsScheme(url: string): string {
+  return /^\/\/(?![/\\])/u.test(url) ? `https:${url}` : url;
 }

@@ -429,6 +429,44 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
       }),
   );
 
+  it.effect(
+    "offers no removal when the managed directory holds only an empty versions folder",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-test-" });
+        yield* fs.makeDirectory(
+          path.join(baseDir, "tools", "antigravity-acp", `${hostPlatform}-x64`, "versions"),
+          { recursive: true },
+        );
+        const { installation } = yield* makeHarness({ baseDir });
+        expect((yield* installation.state).canRemove).toBe(false);
+      }),
+  );
+
+  it.effect.skipIf(hostPlatform === "win32" || process.getuid?.() === 0)(
+    "still offers removal when a nonempty versions folder cannot be listed",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-test-" });
+        const versionsDir = path.join(
+          baseDir,
+          "tools",
+          "antigravity-acp",
+          `${hostPlatform}-x64`,
+          "versions",
+        );
+        yield* fs.makeDirectory(path.join(versionsDir, ".install-partial"), { recursive: true });
+        yield* fs.chmod(versionsDir, 0o300);
+        yield* Effect.addFinalizer(() => fs.chmod(versionsDir, 0o700).pipe(Effect.ignore));
+        const { installation } = yield* makeHarness({ baseDir });
+        expect((yield* installation.state).canRemove).toBe(true);
+      }),
+  );
+
   it.effect("keeps withdrawn native releases from activating or launching", () =>
     Effect.gen(function* () {
       let withdrawn = false;
@@ -505,6 +543,92 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
       expect(yield* terminalState(recovery.installation)).toMatchObject({
         phase: "succeeded",
         installedVersion: "1.5.6",
+      });
+    }),
+  );
+
+  it.effect("syncs managed state when active.json changes outside the process", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const asset = yield* releaseAsset();
+      const { installation } = yield* makeHarness({
+        previous: true,
+        asset: { ...asset, version: previousVersion },
+      });
+      expect(yield* installation.state).toMatchObject({
+        source: "managed",
+        installedVersion: previousVersion,
+        version: previousVersion,
+        canRemove: true,
+      });
+      const nextReleaseId = "3".repeat(64);
+      const nextVersion = "1.5.4";
+      yield* writeRelease(installation.managedDirectory, {
+        releaseId: nextReleaseId,
+        version: nextVersion,
+        name: executableName,
+      });
+      const nextExecutablePath = path.join(
+        installation.managedDirectory,
+        "versions",
+        nextReleaseId,
+        executableName,
+      );
+      // An update check reads active.json and raises the offered version to the newer install.
+      yield* installation.checkForUpdate;
+      expect(yield* installation.state).toMatchObject({
+        source: "managed",
+        installedVersion: nextVersion,
+        executablePath: nextExecutablePath,
+        version: nextVersion,
+        canRemove: true,
+      });
+      const resolved = yield* installation.resolve();
+      expect(resolved).toMatchObject({
+        source: "managed",
+        version: nextVersion,
+        executablePath: nextExecutablePath,
+      });
+      // An older active release is reported as installed while the eligible release stays offered.
+      const olderReleaseId = "4".repeat(64);
+      yield* writeRelease(installation.managedDirectory, {
+        releaseId: olderReleaseId,
+        version: "1.5.2",
+        name: executableName,
+      });
+      const older = yield* installation.resolve();
+      expect(older.version).toBe("1.5.2");
+      expect(yield* installation.state).toMatchObject({
+        source: "managed",
+        installedVersion: "1.5.2",
+        executablePath: older.executablePath,
+        version: previousVersion,
+        canRemove: true,
+      });
+      // Removing the active pointer externally clears the installed state but keeps removal
+      // available while the versions directory still holds runtimes.
+      yield* fs.remove(path.join(installation.managedDirectory, "active.json"), { force: true });
+      expect(yield* installation.resolve().pipe(Effect.option)).toEqual(Option.none());
+      expect(yield* installation.state).toMatchObject({
+        source: null,
+        installedVersion: null,
+        executablePath: null,
+        version: previousVersion,
+        canRemove: true,
+      });
+      const versionsDirectory = path.join(installation.managedDirectory, "versions");
+      for (const entry of yield* fs.readDirectory(versionsDirectory)) {
+        yield* fs.chmod(path.join(versionsDirectory, entry), 0o700);
+      }
+      yield* fs.remove(installation.managedDirectory, { recursive: true, force: true });
+      expect(yield* installation.resolve().pipe(Effect.option)).toEqual(Option.none());
+      expect(yield* installation.state).toMatchObject({
+        source: null,
+        installedVersion: null,
+        executablePath: null,
+        version: previousVersion,
+        canRemove: false,
       });
     }),
   );
@@ -1177,6 +1301,50 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         expect(yield* launcherInstallation.resolve(undefined, { PATH: launcherDir })).toMatchObject(
           { source: "path", executablePath: launcherAgy, version: "1.5.22" },
         );
+      }),
+  );
+
+  // process.env enumeration costs O(N) getenv scans per key, so each copy is O(N²) in its size.
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "does not copy the process environment once per PATH entry when resolving PATH agy",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs
+          .makeTempDirectoryScoped({ prefix: "t3-agy-env-test-" })
+          .pipe(Effect.flatMap((directory) => fs.realPath(directory)));
+        const emptyDirectories = ["a", "b", "c", "d", "e"].map((name) => path.join(baseDir, name));
+        for (const directory of emptyDirectories) yield* fs.makeDirectory(directory);
+        const agyDirectory = path.join(baseDir, "bin");
+        yield* fs.makeDirectory(agyDirectory);
+        yield* fs.writeFileString(
+          path.join(agyDirectory, "agy"),
+          `#!/bin/sh\ncase "$1" in\n--version) printf '%s\\n' '1.5.18';;\nacp) exit 0;;\n*) exit 1;;\nesac\n`,
+          { mode: 0o755 },
+        );
+        let enumerations = 0;
+        const environment = new Proxy<NodeJS.ProcessEnv>(
+          { PATH: [...emptyDirectories, agyDirectory].join(":"), HOME: baseDir },
+          {
+            ownKeys: (target) => {
+              enumerations += 1;
+              return Reflect.ownKeys(target);
+            },
+          },
+        );
+        const { installation } = yield* makeHarness({ baseDir });
+        expect(yield* installation.resolve(undefined, environment)).toMatchObject({
+          source: "path",
+          version: "1.5.18",
+        });
+        // The script is a launcher: a cached resolution reads PATH and reuses its env hash.
+        enumerations = 0;
+        expect(yield* installation.resolve(undefined, environment)).toMatchObject({
+          source: "path",
+          version: "1.5.18",
+        });
+        expect(enumerations).toBe(0);
       }),
   );
 

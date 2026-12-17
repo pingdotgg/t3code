@@ -136,6 +136,7 @@ describe("String", () => {
   describe("replace", () => {
     it("replaces first occurrence", () => {
       strictEqual(pipe("abab", S.replace("b", "c")), "acab")
+      strictEqual(S.replace("abab", "b", "c"), "acab")
     })
 
     it("replaces with regex", () => {
@@ -168,6 +169,9 @@ describe("String", () => {
   describe("slice", () => {
     it("extracts a section", () => {
       strictEqual(pipe("abcd", S.slice(1, 3)), "bc")
+      strictEqual(S.slice("abcd", 1, 3), "bc")
+      strictEqual(pipe("hello", S.slice(undefined, 2)), "he")
+      strictEqual(S.slice("hello", undefined, 2), "he")
     })
 
     it("handles negative indices", () => {
@@ -176,6 +180,18 @@ describe("String", () => {
 
     it("no arguments returns full string", () => {
       strictEqual(pipe("hello", S.slice()), "hello")
+      strictEqual(S.slice("hello"), "hello")
+    })
+  })
+
+  describe("hasNonWhitespace", () => {
+    it("requires a character that trim does not remove", () => {
+      assertFalse(S.hasNonWhitespace(""))
+      assertFalse(S.hasNonWhitespace(" \t\n\r\v\f"))
+      assertFalse(S.hasNonWhitespace("\u00a0\u1680\u2000\u2028\u2029\u202f\u205f\u3000\ufeff"))
+      assertTrue(S.hasNonWhitespace("  a  "))
+      assertTrue(S.hasNonWhitespace("\u200b"))
+      assertTrue(S.hasNonWhitespace("\u0085"))
     })
   })
 
@@ -231,6 +247,7 @@ describe("String", () => {
   describe("includes", () => {
     it("returns true when substring found", () => {
       assertTrue(pipe("hello world", S.includes("world")))
+      assertTrue(S.includes("hello world", "world"))
     })
 
     it("returns false when substring not found", () => {
@@ -240,12 +257,15 @@ describe("String", () => {
     it("starts searching at the given position", () => {
       assertFalse(pipe("hello", S.includes("hel", 1)))
       assertTrue(pipe("hello", S.includes("ell", 1)))
+      assertTrue(pipe("hello", S.includes("hel", undefined)))
+      assertFalse(S.includes("hello", "hel", 1))
     })
   })
 
   describe("startsWith", () => {
     it("returns true when string starts with search", () => {
       assertTrue(pipe("hello world", S.startsWith("hello")))
+      assertTrue(S.startsWith("hello world", "hello"))
     })
 
     it("returns false when string does not start with search", () => {
@@ -254,12 +274,14 @@ describe("String", () => {
 
     it("checks the prefix at the given position", () => {
       assertTrue(pipe("hello world", S.startsWith("world", 6)))
+      assertTrue(S.startsWith("hello world", "world", 6))
     })
   })
 
   describe("endsWith", () => {
     it("returns true when string ends with search", () => {
       assertTrue(pipe("hello world", S.endsWith("world")))
+      assertTrue(S.endsWith("hello world", "world"))
     })
 
     it("returns false when string does not end with search", () => {
@@ -268,6 +290,7 @@ describe("String", () => {
 
     it("checks the suffix at the given end position", () => {
       assertTrue(pipe("hello world", S.endsWith("hello", 5)))
+      assertTrue(S.endsWith("hello world", "hello", 5))
     })
   })
 
@@ -288,10 +311,12 @@ describe("String", () => {
   describe("substring", () => {
     it("extracts characters between indices", () => {
       strictEqual(pipe("abcd", S.substring(1, 3)), "bc")
+      strictEqual(S.substring("abcd", 1, 3), "bc")
     })
 
     it("extracts from start to end", () => {
       strictEqual(pipe("abcd", S.substring(1)), "bcd")
+      strictEqual(S.substring("abcd", 1), "bcd")
     })
   })
 
@@ -336,6 +361,11 @@ describe("String", () => {
   describe("indexOf", () => {
     it("returns index of first occurrence", () => {
       assertSome(pipe("abbbc", S.indexOf("b")), 1)
+      assertSome(S.indexOf("abbbc", "b"), 1)
+    })
+
+    it("starts searching at position", () => {
+      assertSome(pipe("ababa", S.indexOf("a", 1)), 2)
     })
 
     it("returns none when not found", () => {
@@ -346,6 +376,11 @@ describe("String", () => {
   describe("lastIndexOf", () => {
     it("returns index of last occurrence", () => {
       assertSome(pipe("abbbc", S.lastIndexOf("b")), 3)
+      assertSome(S.lastIndexOf("abbbc", "b"), 3)
+    })
+
+    it("searches backwards from position", () => {
+      assertSome(pipe("ababa", S.lastIndexOf("a", 3)), 2)
     })
 
     it("returns none when not found", () => {
@@ -356,8 +391,18 @@ describe("String", () => {
   describe("localeCompare", () => {
     it("returns ordering", () => {
       strictEqual(pipe("a", S.localeCompare("b")), -1)
+      strictEqual(S.localeCompare("a", "b"), -1)
       strictEqual(pipe("b", S.localeCompare("a")), 1)
       strictEqual(pipe("a", S.localeCompare("a")), 0)
+    })
+
+    it("forwards locales and options", () => {
+      strictEqual(pipe("ä", S.localeCompare("z", ["de"])), -1)
+      strictEqual(pipe("ä", S.localeCompare("z", ["sv"])), 1)
+      strictEqual(S.localeCompare("ä", "z", ["de"]), -1)
+      strictEqual(S.localeCompare("ä", "z", ["sv"]), 1)
+      strictEqual(pipe("2", S.localeCompare("10", undefined, { numeric: true })), -1)
+      strictEqual(S.localeCompare("2", "10", undefined, { numeric: true }), -1)
     })
   })
 
@@ -366,6 +411,9 @@ describe("String", () => {
       const result = pipe("hello", S.match(/l+/))
       assert(Option.isSome(result))
       strictEqual(result.value[0], "ll")
+      const direct = S.match("hello", /l+/)
+      assert(Option.isSome(direct))
+      strictEqual(direct.value[0], "ll")
     })
 
     it("returns none when the pattern does not match", () => {
@@ -375,8 +423,8 @@ describe("String", () => {
 
   describe("matchAll", () => {
     it("returns all matches", () => {
-      const result = Array.from(pipe("hello world", S.matchAll(/l/g)))
-      strictEqual(result.length, 3)
+      strictEqual(Array.from(pipe("hello world", S.matchAll(/l/g))).length, 3)
+      strictEqual(Array.from(S.matchAll("hello world", /l/g)).length, 3)
     })
   })
 
@@ -392,10 +440,12 @@ describe("String", () => {
   describe("padEnd", () => {
     it("pads from end with spaces", () => {
       strictEqual(pipe("a", S.padEnd(5)), "a    ")
+      strictEqual(S.padEnd("a", 5), "a    ")
     })
 
     it("pads from end with fill string", () => {
       strictEqual(pipe("a", S.padEnd(5, "_")), "a____")
+      strictEqual(S.padEnd("a", 5, "_"), "a____")
     })
 
     it("does not truncate if already longer", () => {
@@ -432,10 +482,12 @@ describe("String", () => {
   describe("padStart", () => {
     it("pads from start with spaces", () => {
       strictEqual(pipe("a", S.padStart(5)), "    a")
+      strictEqual(S.padStart("a", 5), "    a")
     })
 
     it("pads from start with fill string", () => {
       strictEqual(pipe("a", S.padStart(5, "_")), "____a")
+      strictEqual(S.padStart("a", 5, "_"), "____a")
     })
 
     it("does not truncate if already longer", () => {
@@ -446,6 +498,7 @@ describe("String", () => {
   describe("repeat", () => {
     it("repeats the string", () => {
       strictEqual(pipe("ab", S.repeat(3)), "ababab")
+      strictEqual(S.repeat("ab", 3), "ababab")
       strictEqual(pipe("ab", S.repeat(1.5)), "ab")
     })
 
@@ -459,6 +512,7 @@ describe("String", () => {
   describe("replaceAll", () => {
     it("replaces all occurrences with string", () => {
       strictEqual(pipe("ababb", S.replaceAll("b", "c")), "acacc")
+      strictEqual(S.replaceAll("ababb", "b", "c"), "acacc")
     })
 
     it("replaces all occurrences with regex", () => {

@@ -16,16 +16,19 @@ export type ModelPickerSearchableModel = {
 const MODEL_PICKER_FAVORITE_SCORE_BOOST = 24;
 const MODEL_PICKER_EXACT_NAME_SCORE = -1000;
 
-function getModelPickerSearchFields(model: ModelPickerSearchableModel): string[] {
+// Each field keeps its slot's weight even when an earlier optional field is missing.
+function getModelPickerSearchFields(model: ModelPickerSearchableModel) {
   return [
-    normalizeModelSearchText(model.name),
-    ...(model.shortName ? [normalizeModelSearchText(model.shortName)] : []),
-    ...(model.subProvider ? [normalizeModelSearchText(model.subProvider)] : []),
-    normalizeModelSearchText(model.driverKind),
-    normalizeModelSearchText(model.providerDisplayName),
+    model.name,
+    model.shortName,
+    model.subProvider,
+    model.driverKind,
+    model.providerDisplayName,
     buildModelPickerSearchText(model),
-    ...(model.slug ? [normalizeModelSearchText(model.slug)] : []),
-  ];
+    model.slug,
+  ].flatMap((value, index) =>
+    value ? [[normalizeModelSearchText(value), index * 10] as const] : [],
+  );
 }
 
 function scoreModelPickerSearchToken(
@@ -81,19 +84,15 @@ export function scoreModelPickerSearch(
   let score = 0;
 
   for (const token of tokens) {
-    const tokenScores: Array<number> = [];
-    for (let index = 0; index < fields.length; index += 1) {
-      const fieldScore = scoreModelPickerSearchToken(fields[index]!, token, index * 10);
-      if (fieldScore !== null) {
-        tokenScores.push(fieldScore);
-      }
+    let best = Number.POSITIVE_INFINITY;
+    for (const [field, fieldBase] of fields) {
+      // A field never scores below its base and bases ascend, so no later field can win.
+      if (fieldBase >= best) break;
+      const fieldScore = scoreModelPickerSearchToken(field, token, fieldBase);
+      if (fieldScore !== null) best = Math.min(best, fieldScore);
     }
-
-    if (tokenScores.length === 0) {
-      return null;
-    }
-
-    score += Math.min(...tokenScores);
+    if (best === Number.POSITIVE_INFINITY) return null;
+    score += best;
   }
 
   return model.isFavorite ? score - MODEL_PICKER_FAVORITE_SCORE_BOOST : score;
