@@ -8711,7 +8711,9 @@ it.effect(
         expect(fixture.branchPullRequestCalls()).toHaveLength(0);
 
         fixture.setPullRequestListResult(mergedPullRequestList([{ headBranch: "feature" }]));
-        yield* TestClock.adjust("1 minute");
+        // Advance past the 15-minute mergedPrBranchesCache TTL while remaining inside the 6-hour
+        // unmergedBranchPrCache TTL so the refreshed merged PR list triggers an immediate recheck.
+        yield* TestClock.adjust("15 minutes");
         yield* Deferred.succeed(triggerThirdSweep, undefined);
         yield* Deferred.await(thirdDelivered);
         yield* fixture.service.drain;
@@ -10213,6 +10215,214 @@ it.effect(
           { cwd: path.resolve(repo), commit: headSha, options: undefined },
         ]);
         expect(yield* fs.exists(worktree)).toBe(false);
+      }).pipe(Effect.provide(cleanupTestLayer), Effect.scoped),
+    ),
+);
+
+it.effect(
+  "reuses mergedPrBranchesCache across automatic sweeps until manual refresh, TTL expiry, or merge",
+  () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const fixture = yield* cleanupFixture();
+        fixture.disable();
+        fixture.setSettings({ autoDeleteMergedBranches: true });
+        yield* fixture.command(fixture.repo, ["remote", "add", "origin", fixture.repo]);
+        yield* fixture.fs.writeFileString(`${fixture.worktree}/feature.txt`, "wip\n");
+        yield* fixture.command(fixture.worktree, ["add", "."]);
+        yield* fixture.command(fixture.worktree, ["commit", "-m", "wip"]);
+        // Non-truncated empty listing leaves unmergedBranchPrCache empty while populating mergedPrBranchesCache.
+        fixture.setPullRequestListResult(mergedPullRequestList([]));
+
+        const triggerSecondSweep = yield* Deferred.make<void>();
+        const secondDelivered = yield* Deferred.make<void>();
+        const triggerTtlSweep = yield* Deferred.make<void>();
+        const ttlDelivered = yield* Deferred.make<void>();
+        const triggerPostManualSweep = yield* Deferred.make<void>();
+        const postManualDelivered = yield* Deferred.make<void>();
+        const triggerMerge = yield* Deferred.make<void>();
+        const mergeDelivered = yield* Deferred.make<void>();
+        const deleted = (id: string) =>
+          ({
+            id: EventId.make(id),
+            type: "thread.deleted",
+            threadId: ThreadId.make(id),
+            occurredAt: at(1_000),
+            payload: shell({ id: ThreadId.make(id) }),
+          }) as unknown as OrchestrationV2DomainEvent;
+        const mergeEvent: PullRequestService.PullRequestMergeEvent = {
+          projectId: ProjectId.make("project-1"),
+          repository: "owner/repo",
+          url: "https://github.com/owner/repo/pull/99",
+          number: 99,
+          baseBranch: "main",
+          headBranch: "feature",
+          mergedAt: DateTime.formatIso(at(0)),
+        };
+
+        yield* fixture.activate(
+          Stream.fromEffect(Deferred.await(triggerSecondSweep)).pipe(
+            Stream.flatMap(() => Stream.make(deleted("event:merged-cache-2"))),
+            Stream.concat(
+              Stream.fromEffect(Deferred.succeed(secondDelivered, undefined)).pipe(Stream.drain),
+            ),
+            Stream.concat(
+              Stream.fromEffect(Deferred.await(triggerTtlSweep)).pipe(
+                Stream.flatMap(() => Stream.make(deleted("event:merged-cache-ttl"))),
+                Stream.concat(
+                  Stream.fromEffect(Deferred.succeed(ttlDelivered, undefined)).pipe(Stream.drain),
+                ),
+              ),
+            ),
+            Stream.concat(
+              Stream.fromEffect(Deferred.await(triggerPostManualSweep)).pipe(
+                Stream.flatMap(() => Stream.make(deleted("event:merged-cache-post-manual"))),
+                Stream.concat(
+                  Stream.fromEffect(Deferred.succeed(postManualDelivered, undefined)).pipe(
+                    Stream.drain,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Stream.fromEffect(Deferred.await(triggerMerge)).pipe(
+            Stream.map(() => mergeEvent),
+            Stream.concat(
+              Stream.fromEffect(Deferred.succeed(mergeDelivered, undefined)).pipe(Stream.drain),
+            ),
+          ),
+        );
+
+        yield* fixture.service.reports.pipe(
+          Stream.filter((report) => report !== null),
+          Stream.take(1),
+          Stream.runDrain,
+        );
+        yield* fixture.service.drain;
+        expect(fixture.pullRequestListCalls()).toBe(1);
+        expect(fixture.branchPullRequestCalls()).toHaveLength(0);
+
+        // Consecutive automatic sweep within TTL reuses mergedPrBranchesCache.
+        yield* TestClock.adjust("1 minute");
+        yield* Deferred.succeed(triggerSecondSweep, undefined);
+        yield* Deferred.await(secondDelivered);
+        yield* fixture.service.drain;
+        expect(fixture.pullRequestListCalls()).toBe(1);
+
+        // Merge event invalidates mergedPrBranchesCache even when unmergedBranchPrCache is empty.
+        yield* TestClock.adjust("1 minute");
+        yield* Deferred.succeed(triggerMerge, undefined);
+        yield* Deferred.await(mergeDelivered);
+        yield* fixture.service.drain;
+        expect(fixture.pullRequestListCalls()).toBe(2);
+
+        // TTL expiry (15 minutes) invalidates mergedPrBranchesCache on the next automatic sweep.
+        yield* TestClock.adjust("15 minutes");
+        yield* Deferred.succeed(triggerTtlSweep, undefined);
+        yield* Deferred.await(ttlDelivered);
+        yield* fixture.service.drain;
+        expect(fixture.pullRequestListCalls()).toBe(3);
+
+        // Manual runNow() clears mergedPrBranchesCache and queries pullRequests.list directly.
+        yield* fixture.service.runNow;
+        expect(fixture.pullRequestListCalls()).toBe(4);
+
+        yield* TestClock.adjust("1 minute");
+        yield* Deferred.succeed(triggerPostManualSweep, undefined);
+        yield* Deferred.await(postManualDelivered);
+        yield* fixture.service.drain;
+        expect(fixture.pullRequestListCalls()).toBe(5);
+      }).pipe(Effect.provide(cleanupTestLayer), Effect.scoped),
+    ),
+);
+
+it.effect(
+  "does not cache pullRequests.list results with errors or no configured provider in mergedPrBranchesCache",
+  () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const fixture = yield* cleanupFixture();
+        fixture.disable();
+        fixture.setSettings({ autoDeleteMergedBranches: true });
+        yield* fixture.command(fixture.repo, ["remote", "add", "origin", fixture.repo]);
+        yield* fixture.fs.writeFileString(`${fixture.worktree}/feature.txt`, "wip\n");
+        yield* fixture.command(fixture.worktree, ["add", "."]);
+        yield* fixture.command(fixture.worktree, ["commit", "-m", "wip"]);
+
+        // Leave pullRequestListResult unset initially so list() returns errors.
+        const triggers = yield* Effect.forEach([1, 2, 3, 4, 5], () => Deferred.make<void>());
+        const delivered = yield* Effect.forEach([1, 2, 3, 4, 5], () => Deferred.make<void>());
+        const deleted = (id: string) =>
+          ({
+            id: EventId.make(id),
+            type: "thread.deleted",
+            threadId: ThreadId.make(id),
+            occurredAt: at(1_000),
+            payload: shell({ id: ThreadId.make(id) }),
+          }) as unknown as OrchestrationV2DomainEvent;
+
+        let eventStream: Stream.Stream<OrchestrationV2DomainEvent> = Stream.empty;
+        for (let i = 0; i < triggers.length; i += 1) {
+          const trigger = triggers[i]!;
+          const ack = delivered[i]!;
+          eventStream = Stream.concat(
+            eventStream,
+            Stream.fromEffect(Deferred.await(trigger)).pipe(
+              Stream.flatMap(() => Stream.make(deleted(`event:uncached-${i}`))),
+              Stream.concat(Stream.fromEffect(Deferred.succeed(ack, undefined)).pipe(Stream.drain)),
+            ),
+          );
+        }
+
+        yield* fixture.activate(eventStream);
+        yield* fixture.service.reports.pipe(
+          Stream.filter((report) => report !== null),
+          Stream.take(1),
+          Stream.runDrain,
+        );
+        yield* fixture.service.drain;
+        expect(fixture.pullRequestListCalls()).toBe(1);
+
+        // Errors are not cached.
+        yield* TestClock.adjust("1 minute");
+        yield* Deferred.succeed(triggers[0]!, undefined);
+        yield* Deferred.await(delivered[0]!);
+        yield* fixture.service.drain;
+        expect(fixture.pullRequestListCalls()).toBe(2);
+
+        // Unconfigured provider results are not cached.
+        const base = mergedPullRequestList([]);
+        fixture.setPullRequestListResult({
+          ...base,
+          providers: base.providers.map((provider) => ({ ...provider, configured: false })),
+        } as unknown as PullRequestListResult);
+        yield* TestClock.adjust("1 minute");
+        yield* Deferred.succeed(triggers[1]!, undefined);
+        yield* Deferred.await(delivered[1]!);
+        yield* fixture.service.drain;
+        expect(fixture.pullRequestListCalls()).toBe(3);
+
+        yield* TestClock.adjust("1 minute");
+        yield* Deferred.succeed(triggers[2]!, undefined);
+        yield* Deferred.await(delivered[2]!);
+        yield* fixture.service.drain;
+        expect(fixture.pullRequestListCalls()).toBe(4);
+
+        // Once configured and error-free, the next sweep populates mergedPrBranchesCache.
+        fixture.setPullRequestListResult(mergedPullRequestList([]));
+        yield* TestClock.adjust("1 minute");
+        yield* Deferred.succeed(triggers[3]!, undefined);
+        yield* Deferred.await(delivered[3]!);
+        yield* fixture.service.drain;
+        expect(fixture.pullRequestListCalls()).toBe(5);
+
+        yield* TestClock.adjust("1 minute");
+        yield* Deferred.succeed(triggers[4]!, undefined);
+        yield* Deferred.await(delivered[4]!);
+        yield* fixture.service.drain;
+        expect(fixture.pullRequestListCalls()).toBe(5);
       }).pipe(Effect.provide(cleanupTestLayer), Effect.scoped),
     ),
 );

@@ -198,7 +198,10 @@ const PROVIDER_LOGS_RECENT_GRACE_MS = 60 * 60 * 1_000;
 const UNMERGED_BRANCH_PR_CACHE_TTL_MS = 6 * 60 * 60 * 1_000;
 /** Unmerged per-branch PR lookups stay cached across rapid automatic sweeps until SHA/merge/manual refresh. */
 const RECENT_UNMERGED_BRANCH_PR_CACHE_TTL_MS = 15 * 60 * 1_000;
+/** Repository merged-PR listings stay cached across rapid automatic sweeps until TTL, merge, or manual refresh. */
+const MERGED_PR_BRANCHES_CACHE_TTL_MS = 15 * 60 * 1_000;
 const MAX_UNMERGED_BRANCH_PR_CACHE_ENTRIES = 2_048;
+const MAX_MERGED_PR_BRANCHES_CACHE_ENTRIES = 256;
 const MERGED_BRANCH_PROJECT_CONCURRENCY = 4;
 const formatDays = (count: number | null) => (count === 1 ? "1 day" : `${count} days`);
 // Give settle scripts time to open terminals that protect the worktree.
@@ -579,6 +582,18 @@ const make = Effect.gen(function* () {
     string,
     {
       readonly pullRequest: GitManager.GitBranchPullRequest | null;
+      readonly checkedAt: number;
+      readonly expiresAt: number;
+    }
+  >();
+  // Merged-PR branch listings per repository reused across automatic sweeps until TTL, merge, or manual run.
+  const mergedPrBranchesCache = new Map<
+    string,
+    {
+      readonly common: string;
+      readonly projectId: ProjectId;
+      readonly branches: ReadonlySet<string>;
+      readonly truncated: boolean;
       readonly checkedAt: number;
       readonly expiresAt: number;
     }
@@ -4104,6 +4119,15 @@ const make = Effect.gen(function* () {
             if (mergedPrListChecked) return;
             mergedPrListChecked = true;
             if (typeof pullRequests.list !== "function") return;
+            const commonKey = pathKey(common);
+            if (trigger !== "manual") {
+              const cached = mergedPrBranchesCache.get(commonKey);
+              if (cached !== undefined && cached.checkedAt <= now && now < cached.expiresAt) {
+                mergedPrBranches = cached.branches;
+                mergedPrListTruncated = cached.truncated;
+                return;
+              }
+            }
             const listed = yield* pullRequests
               .list({ state: "merged", projectId: project.id, limit: 500 }, cwd)
               .pipe(Effect.option);
@@ -4114,14 +4138,31 @@ const make = Effect.gen(function* () {
               !result.providers.some((provider) => provider.configured)
             )
               return;
-            mergedPrBranches = new Set(
+            const branches = new Set(
               result.entries
                 .filter(
                   (entry) => entry.state === "merged" && isMainOrMasterBranch(entry.baseBranch),
                 )
                 .map((entry) => entry.headBranch),
             );
+            mergedPrBranches = branches;
             mergedPrListTruncated = result.truncated;
+            if (trigger !== "manual") {
+              // Re-insert to keep the entry newest, and evict the oldest when full.
+              mergedPrBranchesCache.delete(commonKey);
+              if (mergedPrBranchesCache.size >= MAX_MERGED_PR_BRANCHES_CACHE_ENTRIES) {
+                const oldest = mergedPrBranchesCache.keys().next().value;
+                if (oldest !== undefined) mergedPrBranchesCache.delete(oldest);
+              }
+              mergedPrBranchesCache.set(commonKey, {
+                common,
+                projectId: project.id,
+                branches,
+                truncated: result.truncated,
+                checkedAt: now,
+                expiresAt: now + MERGED_PR_BRANCHES_CACHE_TTL_MS,
+              });
+            }
           });
           const baseSet = new Set<string>();
           const baseRefs = branches
@@ -5631,12 +5672,15 @@ const make = Effect.gen(function* () {
     if (trigger === "manual") {
       unmergedBranchPrCache.clear();
       unmergedCommitPrCache.clear();
+      mergedPrBranchesCache.clear();
     }
     for (const [key, entry] of unmergedBranchPrCache)
       // A backwards wall-clock jump would otherwise keep the entry forever.
       if (entry.checkedAt > now || now >= entry.expiresAt) unmergedBranchPrCache.delete(key);
     for (const [key, entry] of unmergedCommitPrCache)
       if (entry.checkedAt > now || now >= entry.expiresAt) unmergedCommitPrCache.delete(key);
+    for (const [key, entry] of mergedPrBranchesCache)
+      if (entry.checkedAt > now || now >= entry.expiresAt) mergedPrBranchesCache.delete(key);
     const serverSettings = yield* settingsService.getSettings;
     const settings = serverSettings.storageCleanup;
     const entries: StorageCleanupReportEntry[] = [];
@@ -5816,22 +5860,24 @@ const make = Effect.gen(function* () {
     PullRequestService.PullRequestMergeEvent,
     "projectId" | "url" | "number" | "baseBranch" | "headBranch"
   >;
-  const clearUnmergedBranchPrCacheFallback = (mergedBranch: string | null) => {
+  const clearPrCachesFallback = (mergedBranch: string | null) => {
     if (mergedBranch === null) {
       unmergedBranchPrCache.clear();
-      return;
+    } else {
+      for (const [key, entry] of unmergedBranchPrCache) {
+        if (entry.branch === mergedBranch) unmergedBranchPrCache.delete(key);
+      }
     }
-    for (const [key, entry] of unmergedBranchPrCache) {
-      if (entry.branch === mergedBranch) unmergedBranchPrCache.delete(key);
-    }
+    mergedPrBranchesCache.clear();
   };
   // Inner git.execute traces actual repo lookups; avoid empty-cache wrapper spans on PR merges.
-  const invalidateUnmergedBranchPrCacheForMerge = Effect.fnUntraced(
+  const invalidatePrCachesForMerge = Effect.fnUntraced(
     function* (merge: MergedBase) {
       unmergedCommitPrCache.clear();
-      if (unmergedBranchPrCache.size === 0) return;
+      if (unmergedBranchPrCache.size === 0 && mergedPrBranchesCache.size === 0) return;
       const mergedBranch = merge.headBranch?.trim() || null;
-      if (mergedBranch !== null) {
+      // Only skip repo lookup when mergedPrBranchesCache is empty and no unmerged branch matches.
+      if (mergedPrBranchesCache.size === 0 && mergedBranch !== null) {
         let hasMatchingBranch = false;
         for (const entry of unmergedBranchPrCache.values()) {
           if (entry.branch === mergedBranch) {
@@ -5860,7 +5906,7 @@ const make = Effect.gen(function* () {
         }
       }
       if (common === null) {
-        clearUnmergedBranchPrCacheFallback(mergedBranch);
+        clearPrCachesFallback(mergedBranch);
         return;
       }
       const commonKey = pathKey(common);
@@ -5872,12 +5918,17 @@ const make = Effect.gen(function* () {
           unmergedBranchPrCache.delete(key);
         }
       }
+      for (const [key, entry] of mergedPrBranchesCache) {
+        if (pathKey(entry.common) === commonKey || entry.projectId === merge.projectId) {
+          mergedPrBranchesCache.delete(key);
+        }
+      }
     },
     (effect, merge) =>
       effect.pipe(
         Effect.catch(() =>
           Effect.sync(() => {
-            clearUnmergedBranchPrCacheFallback(merge.headBranch?.trim() || null);
+            clearPrCachesFallback(merge.headBranch?.trim() || null);
           }),
         ),
       ),
@@ -6067,7 +6118,7 @@ const make = Effect.gen(function* () {
   const worker: DrainableWorker<SweepRequest> = yield* makeDrainableWorker(
     ({ completion, merge }: SweepRequest) => {
       if (merge !== undefined) {
-        return invalidateUnmergedBranchPrCacheForMerge(merge).pipe(
+        return invalidatePrCachesForMerge(merge).pipe(
           Effect.andThen(synchronizeMergedBase(merge)),
           Effect.andThen(requestSweep),
         );
