@@ -570,6 +570,23 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(surface.getSelectionPosition()).toBeNull();
   });
 
+  it("repaints pending output even if it removed a search result before reveal", async () => {
+    const harness = createHarness();
+    const surface = await harness.create();
+    surface.write("\x1b[?25lbefore\r\n");
+    harness.flushFrame();
+    const match = surface.findMatches("before")[0]!;
+    harness.paint.mockClear();
+    surface.write("\x1b[H\x1b[2Kafter\x1b[2;1H");
+    surface.revealMatch(match, "before");
+    harness.flushFrame();
+    const text = harness.paint.mock.calls
+      .filter(([op]) => op === "fillText")
+      .map(([, args]) => args[0])
+      .join("");
+    expect(text).toContain("after");
+  });
+
   it("reuses terminal search across selections but refreshes it after output and reflow", async () => {
     const harness = createHarness();
     const surface = await harness.create();

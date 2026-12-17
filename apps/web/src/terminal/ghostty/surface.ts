@@ -1213,8 +1213,10 @@ export class GhosttyTerminalSurface {
     if (point === null) return;
     // Columns come from the cells, as wide characters take two columns for one character.
     // Read them directly: a render can defer during synchronized output and leave the snapshot stale.
-    // The full render requested below repaints every row this read marked clean.
+    // Repaint rows marked clean even if output already removed the match.
     this.snapshot = this.core.snapshot();
+    this.forceFullRender = true;
+    this.requestRender();
     const row = this.snapshot.rowData[point.y];
     if (!row) return;
     const lengths: number[] = [];
@@ -1235,8 +1237,6 @@ export class GhosttyTerminalSurface {
     this.selectionMode = "cell";
     this.selectionBase = null;
     this.options.onSelectionChange();
-    this.forceFullRender = true;
-    this.requestRender();
   }
 
   scrollToBottom(): void {
