@@ -873,6 +873,20 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("notification toast popup completion input approval failure")],
   },
   {
+    id: "ntfy-server",
+    title: msg("ntfy server"),
+    to: "/settings/general",
+    scope: "environment-defaults",
+    searchTerms: [msg("phone push notification ntfy.sh catch-up mobile")],
+  },
+  {
+    id: "ntfy-topic",
+    title: msg("ntfy topic"),
+    to: "/settings/general",
+    scope: "environment-defaults",
+    searchTerms: [msg("phone push notification ntfy.sh catch-up mobile test")],
+  },
+  {
     id: "language",
     title: msg("Language"),
     to: "/settings/general",

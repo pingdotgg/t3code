@@ -1819,6 +1819,10 @@ export function createServerEnvironmentAtoms<R, E>(
     welcome,
     updateOutcome,
     legacyThreadMigration,
+    notifyPhone: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:notify-phone",
+      tag: WS_METHODS.serverNotifyPhone,
+    }),
     consumeResetCredit: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:consume-reset-credit",
       tag: WS_METHODS.providerConsumeResetCredit,

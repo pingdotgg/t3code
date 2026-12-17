@@ -709,6 +709,7 @@ export const WS_METHODS = {
   serverPrepareTriage: "server.prepareTriage",
   serverSignalProcess: "server.signalProcess",
   serverReportClientActivity: "server.reportClientActivity",
+  serverNotifyPhone: "server.notifyPhone",
   serverGetUsageSummary: "server.getUsageSummary",
   serverRefreshUsageRates: "server.refreshUsageRates",
 
@@ -1386,6 +1387,17 @@ const WsCloudInstallRelayClientRpc = Rpc.make(WS_METHODS.cloudInstallRelayClient
 
 const WsServerReportClientActivityRpc = Rpc.make(WS_METHODS.serverReportClientActivity, {
   payload: ClientActivityReportInput,
+  error: EnvironmentAuthorizationError,
+});
+
+/** `sent` is false when no topic is set or the ntfy server could not be reached. */
+const WsServerNotifyPhoneRpc = Rpc.make(WS_METHODS.serverNotifyPhone, {
+  payload: Schema.Struct({
+    title: Schema.String.check(Schema.isMaxLength(200)),
+    body: Schema.String.check(Schema.isMaxLength(2000)),
+    threadUrl: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(2000))),
+  }),
+  success: Schema.Struct({ sent: Schema.Boolean }),
   error: EnvironmentAuthorizationError,
 });
 
@@ -2919,6 +2931,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsScheduledTasksListWebhookDeliveriesRpc,
   WsScheduledTasksGetWebhookDeliveryRpc,
   WsServerReportClientActivityRpc,
+  WsServerNotifyPhoneRpc,
   WsCloudGetRelayClientStatusRpc,
   WsCloudInstallRelayClientRpc,
   WsPullRequestsListRpc,

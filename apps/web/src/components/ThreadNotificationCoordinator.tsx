@@ -45,6 +45,7 @@ import {
   type ThreadNotificationObservation,
 } from "./ThreadNotificationCoordinator.logic";
 import { isThreadPoppedOut, isThreadPopoutFocused, revealThreadPopout } from "../threadPopoutStore";
+import { pushCatchUpToPhone } from "./phonePush";
 import { toastManager } from "./ui/toast";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import {
@@ -256,6 +257,14 @@ export function startThreadNotifications(
       });
       openToasts.set(toastKey, [...(openToasts.get(toastKey) ?? []), toastId]);
       return;
+    }
+    if (!(document.visibilityState === "visible" && document.hasFocus())) {
+      pushCatchUpToPhone({
+        threadRef,
+        threadTitle: thread.title,
+        sinceMs: visitedAtMs(thread),
+        pending: kind !== "completion",
+      });
     }
     if (
       !hasDesktopNotifications(mode) ||

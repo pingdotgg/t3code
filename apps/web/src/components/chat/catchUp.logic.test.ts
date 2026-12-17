@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { summarizeCatchUp } from "./catchUp.logic";
+import { catchUpText, summarizeCatchUp } from "./catchUp.logic";
 
 const file = (path: string, additions: number, deletions: number) => ({
   path,
@@ -44,5 +44,32 @@ describe("summarizeCatchUp", () => {
     expect(
       summarizeCatchUp({ sinceMs: 100, checkpoints: [], messages: [], pending: true })?.pending,
     ).toBe(true);
+  });
+});
+
+describe("catchUpText", () => {
+  const summary = {
+    fileCount: 3,
+    additions: 42,
+    deletions: 7,
+    topPaths: ["src/a.ts", "src/b.ts"],
+    checkFailures: 0,
+    pending: false,
+  };
+
+  it("says what finished and where", () => {
+    expect(catchUpText(summary, "Fix login")).toBe(
+      "Biscuit: Fix login finished · 3 files (+42 −7) · src/a.ts, src/b.ts",
+    );
+  });
+
+  it("says a pending thread needs you", () => {
+    expect(catchUpText({ ...summary, pending: true }, "Fix login")).toBe("Fix login needs you");
+  });
+
+  it("drops the file part when nothing changed", () => {
+    expect(catchUpText({ ...summary, fileCount: 0, topPaths: [] }, "Fix login")).toBe(
+      "Biscuit: Fix login finished",
+    );
   });
 });
