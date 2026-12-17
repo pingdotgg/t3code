@@ -16,6 +16,7 @@ import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
   type DraftId,
+  composerFileDedupKey,
   composerFileMatchesReattachMarker,
   composerFileNeedsReattach,
   composerTargetKey,
@@ -29,6 +30,7 @@ import { changeQuestionAttachmentPreparation } from "../../questionAttachments";
 import {
   classifyComposerAttachmentFile,
   composerFileAttachmentMimeType,
+  composerFilesHaveSameBytes,
   composerImageSourceKey,
   readComposerImageBytes,
   normalizeComposerImageFileMimeType,
@@ -54,6 +56,7 @@ import { requestConfirmDialog } from "~/confirmDialog";
 import { toastManager } from "../ui/toast";
 import type { RefObject } from "react";
 import { serializeComposerImages } from "./composerImagePersistence";
+import { pendingDraftWork } from "./pendingDraftWork";
 import {
   addPreparingComposerImages,
   getPreparingComposerImages,
@@ -90,7 +93,10 @@ export function useComposerAttachmentIntake(input: {
   readonly countReservedAttachments: () => number;
   readonly addComposerImage: (image: ComposerImageAttachment) => string[];
   readonly addComposerImagesToDraft: (images: ComposerImageAttachment[]) => string[];
-  readonly addComposerFilesToDraft: (files: ComposerFileAttachment[]) => string[];
+  readonly addComposerFilesToDraft: (
+    files: ComposerFileAttachment[],
+    options?: { readonly allowDuplicates?: boolean },
+  ) => string[];
   readonly removeComposerImageFromDraft: (imageId: string) => void;
   readonly insertAttachmentReferences: (
     references: ReadonlyArray<ComposerContextReference>,
@@ -249,15 +255,23 @@ export function useComposerAttachmentIntake(input: {
     }
     setThreadError(threadId, error);
     let insertedAny = false;
-    if (acceptedFiles.length > 0) {
-      const storedIds = new Set(addComposerFilesToDraft(acceptedFiles));
-      const storedFiles = acceptedFiles.filter((file) => storedIds.has(file.id));
-      if (storedFiles.length > 0) {
-        insertedAny = insertAttachmentReferences(
-          storedFiles.map(fileContextReference),
-          options?.selection,
-        );
+    const addFilesToDraft = (
+      nextFiles: ComposerFileAttachment[],
+      selection: { start: number; end: number } | undefined,
+      addOptions?: { readonly allowDuplicates?: boolean },
+    ) => {
+      const storedIds = new Set(addComposerFilesToDraft(nextFiles, addOptions));
+      const storedFiles = nextFiles.filter((file) => storedIds.has(file.id));
+      if (
+        storedFiles.length > 0 &&
+        insertAttachmentReferences(storedFiles.map(fileContextReference), selection)
+      ) {
+        insertedAny = true;
       }
+      return storedFiles;
+    };
+    if (acceptedFiles.length > 0) {
+      const storedFiles = addFilesToDraft(acceptedFiles, options?.selection);
       if (options?.source?._tag === "pasted-text" && storedFiles.length > 0) {
         const attached = storedFiles[0]!;
         toastManager.add({
@@ -273,7 +287,61 @@ export function useComposerAttachmentIntake(input: {
         });
       }
     }
-    if (acceptedImages.length === 0) return insertedAny;
+    // The draft drops a file whose name, type and size match one it holds. Only those files are
+    // read, so an edited copy is kept and a byte-for-byte repeat is still dropped. A question
+    // answer keeps the drop: an option picked during the read sets its attachments aside.
+    const heldFileIds = new Set(
+      useComposerDraftStore
+        .getState()
+        .getComposerDraft(attachmentDraftTarget)
+        ?.files.map((f) => f.id),
+    );
+    const repeatedFiles = acceptedFiles.filter((file) => !heldFileIds.has(file.id));
+    const keepDistinctFiles = async () => {
+      if (repeatedFiles.length === 0 || questionAttachmentTarget) return;
+      pendingDraftWork.begin(attachmentTargetKey);
+      try {
+        for (const file of repeatedFiles) {
+          // Another paste can add a match during a read, so read until none is left unread.
+          const compared = new Set<string>();
+          const nextHeld = () =>
+            useComposerDraftStore
+              .getState()
+              .getComposerDraft(attachmentDraftTarget)
+              ?.files.find(
+                (held) =>
+                  !compared.has(held.id) &&
+                  composerFileDedupKey(held) === composerFileDedupKey(file),
+              );
+          let held = nextHeld();
+          let drop = held === undefined;
+          while (held && !drop) {
+            compared.add(held.id);
+            drop =
+              !held.file || !file.file || (await composerFilesHaveSameBytes(held.file, file.file));
+            held = nextHeld();
+          }
+          if (drop) continue;
+          // Another paste may have taken the last slot during the read.
+          if (addFilesToDraft([file], undefined, { allowDuplicates: true }).length === 0) {
+            setThreadError(
+              threadId,
+              m(
+                msg("You can attach up to {max} files per message.", {
+                  max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+                }),
+              ),
+            );
+          }
+        }
+      } finally {
+        pendingDraftWork.end(attachmentTargetKey);
+      }
+    };
+    if (acceptedImages.length === 0) {
+      await keepDistinctFiles();
+      return insertedAny;
+    }
 
     // The store drops a repeated image only after compressing it, so a likely repeat prepares
     // without a tile instead of flashing one. Only the store decides it is a duplicate.
@@ -293,6 +361,7 @@ export function useComposerAttachmentIntake(input: {
     addPreparingComposerImages(attachmentTargetKey, preparingImages);
     if (questionAttachmentTarget)
       changeQuestionAttachmentPreparation(questionAttachmentTarget, acceptedImages.length);
+    await keepDistinctFiles();
     const compressed: { id: string; file: File }[] = [];
     // Keyed by image so a failure whose tile was removed (even mid-compression) is not reported.
     const compressionErrors = new Map<string, string>();
