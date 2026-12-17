@@ -30,6 +30,11 @@ describe("mixed-height page layout", () => {
     const indexes = (scrollTop: number, height: number) =>
       visiblePdfPages(ratios, offsets, scrollTop, height).map((page) => page.index);
     expect(indexes(0, 100)).toEqual([0, 1]);
+    // Both edges are inclusive. Move one pixel past the first page to unmount it.
+    expect(indexes(272, 100)).toEqual([0, 1]);
+    expect(indexes(273, 100)).toEqual([1]);
+    expect(indexes(680, 100)).toEqual([1, 2]);
+    expect(indexes(2000, 100)).toEqual([]);
     expect(indexes(1100, 100)).toEqual([2]);
     expect(indexes(1100, 900)).toEqual([1, 2]);
     // Page 2 starts 180px (1.8 viewports) below the visible bottom of 800.
