@@ -34,6 +34,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
+import { useOwnerWindow } from "../../lib/ownerWindow";
 import { cn } from "../../lib/utils";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { providerClients } from "../settings/providerDriverMeta";
@@ -104,11 +105,12 @@ export function ThreadDetailsUsage({
   const resolved = resolveThreadDetailsLimits(providerInstanceId, model, providers, sources, now);
   const quotas = resolveThreadHttpQuotas(providerInstanceId, sources);
   const showsLimits = resolved !== null || quotas.length > 0;
+  const ownerWindow = useOwnerWindow();
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
   const refreshLimits = useEffectEvent((id: EnvironmentId) => {
-    if (globalThis.document.visibilityState === "hidden") return;
+    if (ownerWindow.document.visibilityState === "hidden") return;
     void refreshUsageLimits(
       id,
       () => refreshProviders({ environmentId: id, input: { limitsOnly: true, fresh: false } }),
