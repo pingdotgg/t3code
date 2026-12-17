@@ -33,6 +33,12 @@ describe("isLineInFileDiff", () => {
 describe("getFileViewedRange", () => {
   const files = ["c.ts", "a.ts", "b.ts", "d.ts"].map((fileKey) => ({ fileKey }));
 
+  it("selects only the clicked file when no valid anchor is present", () => {
+    expect(getFileViewedRange(files, "b.ts", null)).toEqual([files[2]]);
+    expect(getFileViewedRange(files, "d.ts", "missing")).toEqual([files[3]]);
+    expect(getFileViewedRange(files, "missing", null)).toEqual([]);
+  });
+
   it("includes both endpoints in displayed order in either direction", () => {
     expect(getFileViewedRange(files, "b.ts", "c.ts")).toEqual(files.slice(0, 3));
     expect(getFileViewedRange(files, "c.ts", "b.ts")).toEqual(files.slice(0, 3));
