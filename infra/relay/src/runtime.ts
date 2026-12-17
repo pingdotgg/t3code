@@ -220,7 +220,8 @@ export const runRelayCronAccountDeletions = AccountDeletion.AccountDeletion.pipe
 );
 
 export const runRelayCronTunnelReaper = ManagedEndpointReaper.ManagedEndpointReaper.pipe(
-  Effect.flatMap((reaper) => reaper.sweep.pipe(Effect.timeout("2 minutes"))),
+  // Sweeps run every minute; ending inside it keeps one from overlapping the next.
+  Effect.flatMap((reaper) => reaper.sweep.pipe(Effect.timeout("55 seconds"))),
   Effect.tap((result) =>
     result.scanned > 0 ? Effect.logInfo("Finished managed tunnel cleanup", result) : Effect.void,
   ),

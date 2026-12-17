@@ -26,6 +26,7 @@ const Meta = Schema.Struct({
   scope: Schema.String,
   cwd: Schema.String,
   tree: Schema.String,
+  checksum: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fingerprint: Schema.String,
 });
 const MetaJson = Schema.fromJsonString(Meta);
@@ -109,6 +110,25 @@ export const make = (
   fileSystem: FileSystem.FileSystem,
   path: Path.Path,
 ) => {
+  const checksum = Effect.fn("GitVcsDriver.checkpoints.indexChecksum")(
+    function* (indexPath: string) {
+      const file = yield* fileSystem.open(indexPath, { flag: "r" });
+      const { size } = yield* file.stat;
+      // Header is 12 bytes; the trailer is a SHA-1 or SHA-256 digest, read as the last 32 bytes.
+      if (size < 44n) return null;
+      const tail = yield* file.readAlloc(32, { position: size - 32n });
+      if (Option.isNone(tail) || tail.value.length !== 32) return null;
+      // `index.skipHash` writes a zero trailer, which identifies nothing.
+      if (tail.value.subarray(12).every((byte) => byte === 0)) return null;
+      return Buffer.from(tail.value).toString("hex");
+    },
+    (effect) =>
+      effect.pipe(
+        Effect.scoped,
+        Effect.orElseSucceed(() => null),
+      ),
+  );
+
   const locate = (input: {
     readonly gitCommonDir: string;
     readonly checkpointRef: string;
@@ -342,7 +362,7 @@ export const make = (
    * Moves the scope's index (or copies this folder's last saved one) to `indexFile` and makes it
    * hold what a rebuilt index would before `git add`: HEAD outside the staged pathspec, and inside
    * it every captured path `git add -A` would still stage, except a gitlink HEAD does not track.
-   * Returns the tree it held, or undefined to rebuild.
+   * Returns the saved tree and index checksum, or undefined to rebuild.
    */
   const claim = Effect.fn("GitVcsDriver.checkpoints.claimCaptureIndex")(
     function* (input: {
@@ -488,7 +508,7 @@ export const make = (
         });
         yield* fileSystem.utimes(input.indexFile, indexTime, indexTime);
       }
-      return meta.tree;
+      return { tree: meta.tree, checksum: meta.checksum };
     },
     Effect.orElseSucceed(() => undefined),
   );
@@ -649,6 +669,7 @@ export const make = (
       const { directory } = input.location;
       const root = path.dirname(directory);
       yield* fileSystem.makeDirectory(directory, { recursive: true });
+      const indexChecksum = yield* checksum(input.indexFile);
       // Named by its tree, so a racing save can never pair one capture's index with another's meta.
       const indexName = `index.${input.tree}`;
       yield* fileSystem.rename(input.indexFile, path.join(directory, indexName));
@@ -659,6 +680,7 @@ export const make = (
           scope: input.location.scope,
           cwd: input.location.cwd,
           tree: input.tree,
+          checksum: indexChecksum,
           fingerprint: input.fingerprint,
         }),
       );
@@ -705,5 +727,5 @@ export const make = (
       ),
   );
 
-  return { locate, fingerprint, claim, unchanged, attributesChanged, save };
+  return { locate, checksum, fingerprint, claim, unchanged, attributesChanged, save };
 };

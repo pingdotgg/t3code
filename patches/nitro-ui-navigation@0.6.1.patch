@@ -821,10 +821,10 @@ index 261bc62209f17ba4ab25d13182aa0fde731b2ac1..45b05c36a1fb943c33f4b8358cdd56d8
      tabBarController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/AndroidNavigationChrome.kt b/android/src/main/java/com/margelo/nitro/navigation/AndroidNavigationChrome.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..5aba779329fe729de60eb40cac4acc16853be37c
+index 0000000000000000000000000000000000000000..4dcb50713dd1992f4bb2f34af942fb111416597b
 --- /dev/null
 +++ b/android/src/main/java/com/margelo/nitro/navigation/AndroidNavigationChrome.kt
-@@ -0,0 +1,374 @@
+@@ -0,0 +1,382 @@
 +package com.margelo.nitro.navigation
 +
 +import android.content.Context
@@ -1101,6 +1101,14 @@ index 0000000000000000000000000000000000000000..5aba779329fe729de60eb40cac4acc16
 +  @Volatile
 +  var sidebarFooterPx: Int = 0
 +    private set
++
++  /**
++   * How far above the window's bottom edge the sidebar's tab bar sits: the tappable navigation
++   * inset, or half the gesture inset. A split's detail lines its own bottom controls up with it.
++   */
++  @Volatile
++  var bottomChromeLinePx: Int = 0
++    internal set
 +
 +  internal fun reportSidebarFooter(heightPx: Int) {
 +    if (sidebarFooterPx == heightPx) return
@@ -3000,7 +3008,7 @@ index 2416276c830cd3ce814298512e18e1af3bb6133f..831917def9579ba28c014421607dbb3c
        val content = FragmentContainerView(AndroidHost.context)
        content.id = View.generateViewId()
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationTabs.kt b/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationTabs.kt
-index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..1f86332dd19e23c304efcdf64da4fab371cd519b 100644
+index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..ff3314390fbaee6d9a4e8918b4cd34136e4e8cec 100644
 --- a/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationTabs.kt
 +++ b/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationTabs.kt
 @@ -1,27 +1,60 @@
@@ -3069,7 +3077,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..1f86332dd19e23c304efcdf64da4fab3
    override val nativeState: ViewState,
  ) : HybridNavigationTabsSpec(), NativeView, ViewOperations by nativeState, ActivityAttachment {
    private var boundFragment: NitroFragment? = null
-@@ -31,10 +64,31 @@ private constructor(
+@@ -31,10 +64,34 @@ private constructor(
    private val screens = mutableListOf<HybridNavigationScreen>()
    private val listeners = mutableSetOf<Callback<(Double) -> Unit>>()
    private var selected = 0
@@ -3080,8 +3088,11 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..1f86332dd19e23c304efcdf64da4fab3
 +  private var insetTop = 0
 +  private var insetRight = 0
 +  private var insetBottom = 0
-+  // Gesture navigation reserves no tappable space, so the sidebar's bar can sit in the bottom edge.
 +  private var tappableBottom = 0
++
++  // Gesture navigation takes no taps, so the sidebar's bar only keeps clear of the handle drawn in
++  // the lower half of that inset; three buttons keep their whole bar.
++  private val sidebarBarBottom: Int get() = max(tappableBottom, insetBottom / 2)
 +  private var imeVisible = false
 +  private var displayedTab: Fragment? = null
 +  private var previewing = false
@@ -3104,7 +3115,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..1f86332dd19e23c304efcdf64da4fab3
    }
  
    override var selectedIndex: Double
-@@ -45,35 +99,188 @@ private constructor(
+@@ -45,35 +102,188 @@ private constructor(
        selected = index
        updateBarSelection()
        updateScreens()
@@ -3228,9 +3239,10 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..1f86332dd19e23c304efcdf64da4fab3
 +        for (part in originParts) {
 +          part.animate().translationX(0f).alpha(1f).setDuration(SETTLE_MS).setInterpolator(PathInterpolator(0.2f, 0f, 0f, 1f)).start()
 +        }
-+      }
+       }
+-      true
 +      return
-+    }
+     }
 +    val shift = -offset * PREVIEW_PARALLAX
 +    if (index == selected) {
 +      previewIndex = -1
@@ -3243,8 +3255,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..1f86332dd19e23c304efcdf64da4fab3
 +        part.animate().cancel()
 +        part.translationX = shift
 +        part.alpha = alpha
-       }
--      true
++      }
 +      // The title fades with the content it names.
 +      fadedTitles = fadedTitles.ifEmpty { selectedTitles() }
 +      for (title in fadedTitles) {
@@ -3275,7 +3286,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..1f86332dd19e23c304efcdf64da4fab3
 +    if (!previewing) {
 +      previewing = true
 +      updateChrome()
-     }
++    }
 +    fadeTitles()
 +    if (preview.visibility == View.VISIBLE && preview.tag == null) return
 +    preview.tag = null
@@ -3304,7 +3315,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..1f86332dd19e23c304efcdf64da4fab3
    }
  
    override fun attachTo(parent: HybridViewControllerSpec) {
-@@ -93,17 +300,15 @@ private constructor(
+@@ -93,17 +303,15 @@ private constructor(
      boundLifecycle = parent.fragment.lifecycle
      parent.fragment.lifecycle.addObserver(lifecycle)
      updateScreens()
@@ -3325,7 +3336,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..1f86332dd19e23c304efcdf64da4fab3
    }
  
    override fun onActivityDetached() {
-@@ -181,29 +386,223 @@ private constructor(
+@@ -181,29 +389,224 @@ private constructor(
    }
  
    private fun updateMenu() {
@@ -3387,7 +3398,8 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..1f86332dd19e23c304efcdf64da4fab3
 +    val sidebarPx = split?.sidebarWidthPx ?: 0
 +    val gutter = dp(CARD_GUTTER_DP)
 +    bar.compact = inSidebar && showDockedBar
-+    val barHeight = dp(bar.barHeightDp) + tappableBottom
++    val barHeight = dp(bar.barHeightDp) + sidebarBarBottom
++    AndroidNavigationChrome.bottomChromeLinePx = sidebarBarBottom
 +    val cardLeft = insetLeft + gutter
 +    val cardWidth = (sidebarPx - insetLeft - 2 * gutter).coerceAtLeast(0)
 +
@@ -3542,7 +3554,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..1f86332dd19e23c304efcdf64da4fab3
 +        tooltipForeground = palette.screenBg,
 +      ),
 +    )
-+    if (inSidebar) bar.setPadding(0, 0, 0, tappableBottom) else bar.setPadding(insetLeft, 0, insetRight, insetBottom)
++    if (inSidebar) bar.setPadding(0, 0, 0, sidebarBarBottom) else bar.setPadding(insetLeft, 0, insetRight, insetBottom)
 +  }
 +
 +  // The bar docks in the content column below the tabs, or floats over the split at the bottom of its sidebar.
@@ -3567,7 +3579,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..1f86332dd19e23c304efcdf64da4fab3
    }
  
    private fun updateScreens() {
-@@ -216,6 +615,12 @@ private constructor(
+@@ -216,6 +619,12 @@ private constructor(
      val active = screens.getOrNull(selected)?.fragment
      val transaction = manager.beginTransaction()
      transaction.setReorderingAllowed(true)
@@ -3580,7 +3592,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..1f86332dd19e23c304efcdf64da4fab3
      for (fragment in manager.fragments) {
        if (fragment.id == content.id && fragment !in expected) transaction.remove(fragment)
      }
-@@ -231,45 +636,352 @@ private constructor(
+@@ -231,45 +640,352 @@ private constructor(
      }
      transaction.setPrimaryNavigationFragment(active)
      transaction.commitNow()
@@ -4039,7 +4051,7 @@ index b9f79185701b9cc09c73b2583cc67bf3dceda556..6d238b6bb709ecebf3bf1b477985bf90
      back.isEnabled = screen.onAndroidBackPress != null
    }
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/NavigationStackScreenView.kt b/android/src/main/java/com/margelo/nitro/navigation/NavigationStackScreenView.kt
-index effd689d515c635b6acb4899d56199d7b12f768f..9ddedc075383675963d0366cc4828254224f0455 100644
+index effd689d515c635b6acb4899d56199d7b12f768f..83fe821e7cf10a468dcfc890c49ebc0bc11a0b7c 100644
 --- a/android/src/main/java/com/margelo/nitro/navigation/NavigationStackScreenView.kt
 +++ b/android/src/main/java/com/margelo/nitro/navigation/NavigationStackScreenView.kt
 @@ -1,39 +1,159 @@
@@ -4208,7 +4220,7 @@ index effd689d515c635b6acb4899d56199d7b12f768f..9ddedc075383675963d0366cc4828254
    }
  
    fun updateHeader(
-@@ -43,29 +163,174 @@ internal class NavigationStackScreenView(context: Context, val content: View) :
+@@ -43,29 +163,178 @@ internal class NavigationStackScreenView(context: Context, val content: View) :
      canGoBack: Boolean,
      onBack: View.OnClickListener?,
    ): Boolean {
@@ -4257,7 +4269,9 @@ index effd689d515c635b6acb4899d56199d7b12f768f..9ddedc075383675963d0366cc4828254
 +    val showToggle = !canGoBackState && !isPlaceholder && sidebarToggleState != null && sidebarToggleListener != null
 +    when {
 +      canGoBackState -> {
-+        toolbar.setNavigationIcon(com.margelo.nitroui.runtime.R.drawable.nitro_arrow_back)
++        // The app's Pierre back arrow, when it ships one; Nitro UI's own otherwise.
++        val backId = context.resources.getIdentifier("ic_t3_arrow_back", "drawable", context.packageName)
++        toolbar.setNavigationIcon(if (backId != 0) backId else com.margelo.nitroui.runtime.R.drawable.nitro_arrow_back)
 +        toolbar.navigationIcon?.mutate()?.setTint(tint)
 +        toolbar.navigationContentDescription = "Navigate up"
 +        toolbar.setNavigationOnClickListener(backListener)
@@ -4325,6 +4339,8 @@ index effd689d515c635b6acb4899d56199d7b12f768f..9ddedc075383675963d0366cc4828254
 +    toolbar.setTitleTextColor(fg)
 +    toolbar.setSubtitleTextColor(palette.headerMuted)
 +    toolbar.navigationIcon?.mutate()?.setTint(fg)
++    val moreId = context.resources.getIdentifier("ic_t3_more", "drawable", context.packageName)
++    if (moreId != 0) toolbar.overflowIcon = context.getDrawable(moreId)
 +    toolbar.overflowIcon?.mutate()?.setTint(fg)
 +    styleNavigationButton(palette)
 +    styleToolbarTextViews(fg, palette.headerMuted)
@@ -4394,7 +4410,7 @@ index effd689d515c635b6acb4899d56199d7b12f768f..9ddedc075383675963d0366cc4828254
    private fun headerTitle(title: String, tint: Int?): CharSequence {
      if (tint == null) return title
      val styled = SpannableString(title)
-@@ -74,8 +339,22 @@ internal class NavigationStackScreenView(context: Context, val content: View) :
+@@ -74,8 +343,22 @@ internal class NavigationStackScreenView(context: Context, val content: View) :
    }
  
    private fun updatePadding() {

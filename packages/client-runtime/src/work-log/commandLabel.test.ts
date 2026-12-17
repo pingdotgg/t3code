@@ -72,8 +72,8 @@ describe("commandProgramName", () => {
     ["cd packages/client-runtime && vp test run", "vp"],
     ["# first comment\n  # second comment\ngit status", "git"],
     ["source ~/.nvm/nvm.sh && nvm use", "nvm"],
-    ['DIR="$(python3 -c "import sys; print(sys.version)")" && pnpm test', "pnpm"],
-  ])("skips shell setup commands and uses the next useful program: %s", (command, program) => {
+    ['DIR="$(python3 -c "import sys; print(sys.version)")" && pnpm test', null],
+  ])("skips shell setup unless an assignment runs a command: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
 

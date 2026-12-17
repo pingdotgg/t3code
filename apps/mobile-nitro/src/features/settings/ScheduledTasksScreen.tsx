@@ -8,6 +8,7 @@ import {
   removeWebhookFilterDraft,
   WEBHOOK_FILTER_OPS,
   type WebhookFilterDraft,
+  cannotInheritWebhookSettings,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
 import { nextLocalHour } from "@t3tools/client-runtime/scheduled-task-time-zone";
 import { weekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
@@ -33,6 +34,7 @@ import {
   MAX_WEBHOOK_FILTERS,
   ProjectId,
   resolveProjectProviderInstanceEnabled,
+  resolveReportedProviderEnabled,
   trimAsciiWhitespace,
   type EnvironmentId,
   type ScheduledTask,
@@ -599,6 +601,10 @@ function ScheduledTaskEditor(props: {
       currentDraft.schedule.mode === "webhook" && task?.schedule.type === "webhook"
         ? { ...currentDraft.schedule, signature: task.schedule.signature }
         : currentDraft.schedule,
+      cannotInheritWebhookSettings(
+        (currentSession?.key === sessionKey ? currentSession.base : currentDraft).schedule.mode,
+        task?.schedule.type,
+      ),
     );
     if (
       currentDraft.schedule.mode === "webhook" &&
@@ -828,15 +834,24 @@ function ScheduledTaskEditor(props: {
                   const project = projects.find((item) => item.id === id);
                   if (!project) return;
                   updateDraft((current) => {
+                    const selectedProvider = config?.providers.find(
+                      (provider) => provider.instanceId === current.modelSelection?.instanceId,
+                    );
                     const keepsExplicitModel =
                       current.modelSelectionIsExplicit &&
                       (current.modelSelection === null ||
                         !config?.settings ||
-                        resolveProjectProviderInstanceEnabled(
-                          config.settings,
-                          project.id,
-                          current.modelSelection.instanceId,
-                        ));
+                        (selectedProvider
+                          ? resolveReportedProviderEnabled(
+                              config.settings,
+                              project.id,
+                              selectedProvider,
+                            )
+                          : resolveProjectProviderInstanceEnabled(
+                              config.settings,
+                              project.id,
+                              current.modelSelection.instanceId,
+                            )));
                     return {
                       ...changeDraftProject(current, project.id),
                       modelSelection: keepsExplicitModel
