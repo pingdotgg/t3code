@@ -1178,38 +1178,43 @@ export function useThreadActions() {
     return result;
   };
 
-  const runUndoPlan = (target: ScopedThreadRef, plan: ThreadUndo.ThreadUndoPlan) => {
+  const runUndoPlan = async (target: ScopedThreadRef, plan: ThreadUndo.ThreadUndoPlan) => {
     let cancelledOnDevice = false;
-    return ThreadUndo.executeThreadUndo(
-      plan,
-      async (step) => {
-        if (
-          cancelledOnDevice &&
-          !ThreadUndo.restoresAfterDeviceCancel(step, readThreadShell(target))
-        ) {
-          return AsyncResult.success(undefined);
-        }
-        switch (step.action) {
-          case "unsettle": {
-            const result = await unsettleThread(target, step.restoreUnsettledAt);
-            cancelledOnDevice =
-              result._tag === "Success" && ThreadUndo.cancelledOnDevice(result.value);
-            return result;
+    return (
+      (await ThreadUndo.executeThreadUndo(
+        plan,
+        async (step) => {
+          if (
+            cancelledOnDevice &&
+            !ThreadUndo.restoresAfterDeviceCancel(step, readThreadShell(target))
+          ) {
+            return AsyncResult.success(undefined);
           }
-          case "unsnooze":
-            return unsnoozeThread(target);
-          case "pin":
-            return sendPin(target, step.orderKey === undefined ? {} : { orderKey: step.orderKey });
-          case "reorderActive":
-            return reorderActiveThread(target, step.orderKey);
-          case "snooze":
-            return snoozeThreadMutation({
-              environmentId: target.environmentId,
-              input: { threadId: target.threadId, snoozedUntil: step.snoozedUntil },
-            });
-        }
-      },
-      (result) => result._tag === "Success",
+          switch (step.action) {
+            case "unsettle": {
+              const result = await unsettleThread(target, step.restoreUnsettledAt);
+              cancelledOnDevice =
+                result._tag === "Success" && ThreadUndo.cancelledOnDevice(result.value);
+              return result;
+            }
+            case "unsnooze":
+              return unsnoozeThread(target);
+            case "pin":
+              return sendPin(
+                target,
+                step.orderKey === undefined ? {} : { orderKey: step.orderKey },
+              );
+            case "reorderActive":
+              return reorderActiveThread(target, step.orderKey);
+            case "snooze":
+              return snoozeThreadMutation({
+                environmentId: target.environmentId,
+                input: { threadId: target.threadId, snoozedUntil: step.snoozedUntil },
+              });
+          }
+        },
+        (result) => result._tag === "Success",
+      )) ?? AsyncResult.success(undefined)
     );
   };
 

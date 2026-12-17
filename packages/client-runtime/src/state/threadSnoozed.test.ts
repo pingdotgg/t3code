@@ -15,7 +15,7 @@ import {
   isThreadWokeUnseen,
   type ThreadSnoozeShell,
 } from "./threadSettled.ts";
-import { isExpiredSnoozeRestoreFailure, planThreadUndo } from "./threadUndo.ts";
+import { executeThreadUndo, isExpiredSnoozeRestoreFailure, planThreadUndo } from "./threadUndo.ts";
 
 const NOW = "2026-04-10T12:00:00.000Z";
 const SNOOZED_AT = "2026-04-10T09:00:00.000Z";
@@ -376,5 +376,19 @@ describe("planThreadUndo snooze restoration", () => {
       isExpiredSnoozeRestoreFailure(new Error("Network error"), "2099-01-01T00:00:00.000Z"),
     ).toBe(false);
     expect(isExpiredSnoozeRestoreFailure(new Error("Network error"), PAST_WAKE)).toBe(true);
+  });
+
+  it("skips an expired snooze even when it is the first undo step", async () => {
+    const executed: string[] = [];
+    const result = await executeThreadUndo(
+      [{ action: "snooze", snoozedUntil: PAST_WAKE }],
+      async (step) => {
+        executed.push(step.action);
+        return true;
+      },
+      Boolean,
+    );
+    expect(executed).toEqual([]);
+    expect(result).toBeUndefined();
   });
 });
