@@ -325,6 +325,22 @@ describe("scheduledTaskDraft", () => {
       dedupe: remoteWebhook.schedule.dedupe,
     });
 
+    // Undoing the edit releases the draft even though its saved fields followed the server.
+    const reverted = {
+      ...rebasedAfterInterval,
+      draft: {
+        ...rebasedAfterInterval.draft,
+        schedule: {
+          ...rebasedAfterInterval.draft.schedule,
+          maxDeliveryAgeMinutes: rebasedAfterInterval.base.schedule.maxDeliveryAgeMinutes,
+        },
+      },
+    };
+    const slower = { ...task, schedule: { type: "interval", everyMs: 120_000 } } as const;
+    expect(
+      scheduleFromDraft(rebaseScheduledTaskEditorSession(reverted, slower).draft.schedule),
+    ).toStrictEqual(slower.schedule);
+
     // A blank webhook draft round-tripping through another mode still adopts new remote filters and dedupe.
     const emptyWebhook = {
       ...task,

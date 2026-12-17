@@ -333,13 +333,15 @@ function rebaseSchedule(
     return rebaseFields(SCHEDULE_FIELD_GROUPS, base, local, remote);
   }
   // Fields of different schedule types do not combine, so a type change moves the schedule whole.
-  // A kept draft's `saved*` fields still follow the server: they decide what the save sends.
-  if (sameValue(base, local)) return { base: remote, local: remote };
-  const { savedReplayKey, savedCoalesceKey, savedCoalesceWindowSeconds, savedFilters } = remote;
-  return {
-    base,
-    local: { ...local, savedReplayKey, savedCoalesceKey, savedCoalesceWindowSeconds, savedFilters },
-  };
+  // A kept draft's `saved*` fields still follow the server: they decide what the save sends, so
+  // they are not user edits and do not keep the draft.
+  if (sameValue(withSavedFrom(base, local), local)) return { base: remote, local: remote };
+  return { base, local: withSavedFrom(local, remote) };
+}
+
+function withSavedFrom(draft: ScheduleDraft, source: ScheduleDraft): ScheduleDraft {
+  const { savedReplayKey, savedCoalesceKey, savedCoalesceWindowSeconds, savedFilters } = source;
+  return { ...draft, savedReplayKey, savedCoalesceKey, savedCoalesceWindowSeconds, savedFilters };
 }
 
 /** Takes a live update of the task being edited: what the user changed stays, the rest follows. */
