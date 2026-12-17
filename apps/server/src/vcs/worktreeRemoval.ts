@@ -267,21 +267,32 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
     ),
   );
   if (locked) {
-    const reason = (yield* fileSystem.readFileString(lockFile).pipe(Effect.option)).pipe(
-      Option.map((text) => text.trim()),
-      Option.getOrElse(() => ""),
-    );
-    // Removing the file is all `git worktree unlock` does.
-    if (isStaleCreationLock(reason))
-      yield* fileSystem
-        .remove(lockFile)
-        .pipe(Effect.mapError((error) => refuse(`cannot unlock '${worktreePath}'`, error)));
-    else
-      return yield* refuse(
+    const readReason = (file: string) =>
+      fileSystem
+        .readFileString(file)
+        .pipe(
+          Effect.option,
+          Effect.map(Option.match({ onNone: () => "", onSome: (text) => text.trim() })),
+        );
+    const lockedRefusal = (reason: string) =>
+      refuse(
         reason === ""
           ? "cannot remove a locked working tree;\nuse 'remove -f -f' to override or unlock first"
           : `cannot remove a locked working tree, lock reason: ${reason}\nuse 'remove -f -f' to override or unlock first`,
       );
+    const reason = yield* readReason(lockFile);
+    if (!isStaleCreationLock(reason)) return yield* lockedRefusal(reason);
+    // Removing the file is all `git worktree unlock` does. Moving it aside first means only the
+    // lock that was read goes, not one a user put in its place since.
+    const unlockFailed = (error: unknown) => refuse(`cannot unlock '${worktreePath}'`, error);
+    const released = `${lockFile}.t3-released`;
+    yield* fileSystem.rename(lockFile, released).pipe(Effect.mapError(unlockFailed));
+    const movedReason = yield* readReason(released);
+    if (movedReason !== reason) {
+      yield* fileSystem.rename(released, lockFile).pipe(Effect.mapError(unlockFailed));
+      return yield* lockedRefusal(movedReason);
+    }
+    yield* fileSystem.remove(released).pipe(Effect.mapError(unlockFailed));
   }
   if (!input.force) {
     // Bound like Git's own check, so `core.worktree` can't point it elsewhere.
