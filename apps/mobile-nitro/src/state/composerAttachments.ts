@@ -43,6 +43,7 @@ import { type MessageResolver, m as mNow } from "../i18n/messages.ts";
 import { randomUUID, t3Platform } from "../platform/native.ts";
 import { showAlert, showCameraError } from "../ui/uikit.ts";
 import { assetEnvironment } from "./assets.ts";
+import { readComposerDraft, setNewChatTarget } from "./composerDrafts.ts";
 import { environmentPresentations } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -358,6 +359,17 @@ export function readDraftAttachments(key: string): ReadonlyArray<DraftAttachment
   return appAtomRegistry.get(draftsAtom)[key]?.attachments ?? EMPTY;
 }
 
+function appendDraftAttachments(
+  key: string,
+  environmentId: EnvironmentId,
+  added: ReadonlyArray<DraftAttachment>,
+) {
+  const attachments = [...readDraftAttachments(key), ...added];
+  setDraft(key, environmentId, attachments);
+  const { newChat, newChatPicks } = readComposerDraft(key);
+  if (newChat && newChatPicks) setNewChatTarget(newChat, { ...newChatPicks, attachments });
+}
+
 /** Deletes the attachments' cached copies. */
 export function discardAttachmentFiles(attachments: ReadonlyArray<PickedAttachment>): void {
   for (const attachment of attachments) {
@@ -590,8 +602,7 @@ export async function addVoiceRecording(input: {
       message: mNow(ATTACHMENT_LIMIT_MESSAGE),
     });
   }
-  setDraft(input.key, input.environmentId, [
-    ...existing,
+  appendDraftAttachments(input.key, input.environmentId, [
     {
       id,
       kind: "file",
@@ -666,7 +677,7 @@ async function importPastedImages(
   }
   discardAttachmentFiles(rejected);
   if (accepted.length > 0) {
-    setDraft(input.key, input.environmentId, [...readDraftAttachments(input.key), ...accepted]);
+    appendDraftAttachments(input.key, input.environmentId, accepted);
   }
   if (problems.length > 0) fail(problems.join("\n\n"));
 }
@@ -720,8 +731,7 @@ async function importPastedText(
       .catch(() => undefined);
     return true;
   }
-  setDraft(input.key, input.environmentId, [
-    ...readDraftAttachments(input.key),
+  appendDraftAttachments(input.key, input.environmentId, [
     {
       id,
       kind: "file",
@@ -835,7 +845,7 @@ async function importPickedAttachments(
   }
   discardAttachmentFiles(rejected);
   if (accepted.length > 0) {
-    setDraft(key, environmentId, [...readDraftAttachments(key), ...accepted]);
+    appendDraftAttachments(key, environmentId, accepted);
   }
   if (problems.length > 0) void showAlert(title, problems.join("\n\n"));
 }
@@ -916,7 +926,7 @@ async function importSharedAttachments(
   }
   discardAttachmentFiles(rejected);
   if (accepted.length > 0) {
-    setDraft(input.key, input.environmentId, [...readDraftAttachments(input.key), ...accepted]);
+    appendDraftAttachments(input.key, input.environmentId, accepted);
   }
   return { addedCount: accepted.length, warnings };
 }

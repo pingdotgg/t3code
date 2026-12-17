@@ -1,4 +1,9 @@
-import { AuthOrchestrationOperateScope, EnvironmentId } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { Atom, AtomRegistry } from "effect/reactivity";
@@ -13,6 +18,7 @@ import {
   takeDraftAttachments,
   uploadAttachmentsForSend,
 } from "./composerAttachments.ts";
+import { readComposerDraft, setNewChatTarget } from "./composerDrafts.ts";
 
 const { registry, phaseAtoms, configAtoms, runAttachmentUploadCycle, uploadCacheFile } = vi.hoisted(
   () => ({
@@ -31,6 +37,7 @@ vi.mock("./preferences.ts", () => ({
 vi.mock("../platform/native.ts", () => ({
   randomUUID: () => "id",
   t3Platform: () => ({
+    readCacheFile: async () => undefined,
     writeCacheFile: async () => {},
     uploadCacheFile,
     cancelUpload: () => {},
@@ -130,9 +137,23 @@ it("sends a folded paste as pasted text, and a picked file without a source", as
     Effect.succeed({ status: "uploaded", attachmentId: "uploaded" }),
   );
 
-  await addPastedTextAttachment({ key: "paste-draft", environmentId, text: "a long paste" });
+  const key = "paste:draft";
+  setNewChatTarget(
+    {
+      environmentId,
+      threadId: ThreadId.make("draft"),
+      projectId: ProjectId.make("project"),
+      workspaceMode: null,
+      baseBranch: null,
+      startFromOrigin: null,
+      repositories: null,
+    },
+    { attachments: [] },
+  );
+  await addPastedTextAttachment({ key, environmentId, text: "a long paste" });
+  expect(readComposerDraft(key).newChatPicks?.attachments).toEqual(readDraftAttachments(key));
   const result = await uploadAttachmentsForSend(environmentId, [
-    ...readDraftAttachments("paste-draft"),
+    ...readDraftAttachments(key),
     {
       id: "picked",
       kind: "file",
