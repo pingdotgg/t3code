@@ -2612,19 +2612,16 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       yield* separateMathExpressions(paragraphs(doc));
     } else if ([".odt", ".ods", ".odp"].includes(extension)) {
       const odfFamily = (): OdfStyleFamily => ({ common: new Map(), automatic: new Map() });
-      // Impress saves raised runs with the same text styles as Writer.
-      const odfTextStyles: OdfTextStyles | undefined =
-        extension === ".ods" ? undefined : { text: odfFamily(), paragraph: odfFamily() };
-      if (odfTextStyles) {
-        const namedStyles = files.get(part("styles.xml"));
-        if (namedStyles !== undefined) {
-          try {
-            xml(namedStyles, extension, undefined, odfTextStyles);
-          } catch {
-            // A partial or oversized optional styles part must not hide otherwise readable text.
-            odfTextStyles.text = odfFamily();
-            odfTextStyles.paragraph = odfFamily();
-          }
+      // Impress and Calc save raised and hidden runs with the same text styles as Writer.
+      const odfTextStyles: OdfTextStyles = { text: odfFamily(), paragraph: odfFamily() };
+      const namedStyles = files.get(part("styles.xml"));
+      if (namedStyles !== undefined) {
+        try {
+          xml(namedStyles, extension, undefined, odfTextStyles);
+        } catch {
+          // A partial or oversized optional styles part must not hide otherwise readable text.
+          odfTextStyles.text = odfFamily();
+          odfTextStyles.paragraph = odfFamily();
         }
       }
       const content = read("content.xml", undefined, odfTextStyles);
