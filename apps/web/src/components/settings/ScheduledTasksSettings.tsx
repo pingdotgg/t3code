@@ -43,6 +43,7 @@ import {
   removeWebhookFilterDraft,
   WEBHOOK_FILTER_OPS,
   type WebhookFilterDraft,
+  withLiveWebhookBaselines,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
 import {
   nextLocalHour,
@@ -1805,7 +1806,10 @@ function ScheduledTaskEditorForm({
       reportFailure(gt`Invalid filter`, parsedFilters.error);
       return;
     }
-    const schedule = scheduleFromDraft(draft, messages);
+    const schedule = scheduleFromDraft(
+      withLiveWebhookBaselines(draft, task?.schedule.type, liveTask?.schedule),
+      messages,
+    );
     if (schedule === null) {
       for (const error of scheduleDraftErrors(draft, messages))
         reportFailure(error.title, error.description);

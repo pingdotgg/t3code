@@ -174,3 +174,30 @@ export function webhookFilterDraftsChanged(
     )
   );
 }
+
+/**
+ * A save leaves untouched filters and dedupe out for the server to keep, which it can only do
+ * while the task is still the webhook the form opened on. Once the schedule type changed on
+ * either side, the draft is compared with what the server holds now, so the save sends what
+ * the form shows.
+ */
+export function withLiveWebhookBaselines<
+  T extends WebhookDedupeDraft & { readonly savedFilters: ReadonlyArray<WebhookFilterDraft> },
+>(
+  draft: T,
+  openedType: ScheduledTaskSchedule["type"] | undefined,
+  live: ScheduledTaskSchedule | undefined,
+): T {
+  if (live === undefined || (openedType === "webhook" && live.type === "webhook")) return draft;
+  const stored = live.type === "webhook" ? live : undefined;
+  const { savedReplayKey, savedCoalesceKey, savedCoalesceWindowSeconds } = webhookDedupeDraft(
+    stored?.dedupe,
+  );
+  return {
+    ...draft,
+    savedReplayKey,
+    savedCoalesceKey,
+    savedCoalesceWindowSeconds,
+    savedFilters: webhookFilterDrafts(stored?.filters),
+  };
+}
