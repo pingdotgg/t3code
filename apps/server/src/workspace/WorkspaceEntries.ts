@@ -434,15 +434,23 @@ export const make = Effect.gen(function* () {
         ? []
         : [relativeRoot.split(path.sep).join("/")];
     });
+    const isFile = Effect.fnUntraced(function* (candidate: string) {
+      const absolute = path.join(realCwd, candidate);
+      if (!(yield* WorkspaceHostAccess.isHostPath(absolute))) return null;
+      const stat = yield* Effect.promise(() => NodeFSP.stat(absolute).catch(() => null));
+      return stat?.isFile() ? candidate : null;
+    });
+    // A pasted workspace-relative path may already name the worktree. A checkout can also
+    // hold a directory of its own name, so a miss still searches inside each worktree.
+    if (
+      worktreeRoots.some((root) => relativePath.startsWith(`${root}/`)) &&
+      (yield* isFile(relativePath)) !== null
+    ) {
+      return [{ path: relativePath, kind: "file" } satisfies ProjectEntry];
+    }
     const matches = yield* Effect.forEach(
       worktreeRoots,
-      Effect.fnUntraced(function* (relativeRoot) {
-        const candidate = `${relativeRoot}/${relativePath}`;
-        const absolute = path.join(realCwd, candidate);
-        if (!(yield* WorkspaceHostAccess.isHostPath(absolute))) return null;
-        const stat = yield* Effect.promise(() => NodeFSP.stat(absolute).catch(() => null));
-        return stat?.isFile() ? candidate : null;
-      }),
+      (root) => isFile(`${root}/${relativePath}`),
       { concurrency: SYMLINK_RESOLVE_BATCH_SIZE },
     );
     return matches
@@ -781,12 +789,17 @@ export const make = Effect.gen(function* () {
               .filter((record) => record.startsWith(`!! ${statusPrefix}`))
               .map((record) => record.slice(3 + statusPrefix.length)),
           );
-          const ignoredFolders = [...ignoredPaths].filter((p) => p.endsWith("/"));
+          // A matching folder must be the entry itself or one of its parents.
           for (const gitPath of batch) {
-            if (
-              ignoredPaths.has(gitPath) ||
-              ignoredFolders.some((folder) => `${gitPath}/`.startsWith(folder))
+            let ignoredEntry = ignoredPaths.has(gitPath) || ignoredPaths.has(`${gitPath}/`);
+            for (
+              let slash = gitPath.indexOf("/");
+              !ignoredEntry && slash >= 0;
+              slash = gitPath.indexOf("/", slash + 1)
             ) {
+              ignoredEntry = ignoredPaths.has(gitPath.slice(0, slash + 1));
+            }
+            if (ignoredEntry) {
               ignored.add(gitPrefix + gitPath);
             }
           }

@@ -390,6 +390,8 @@ export const make = Effect.gen(function* () {
       }
     });
     const onEvent = Effect.fnUntraced(function* (event: OrchestrationV2DomainEvent) {
+      // Streamed message deltas arrive here; only a compaction item can invalidate an entry.
+      if (event.type === "turn-item.updated" && event.payload.type !== "compaction") return;
       yield* drop((source) => invalidatesBackgroundCompaction(source, event), event.type, event);
       if (
         event.type === "provider-session.attached" ||
