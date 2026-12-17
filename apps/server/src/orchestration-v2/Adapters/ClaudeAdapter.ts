@@ -4412,7 +4412,7 @@ function jsonStringifyForTool(value: unknown): string {
 }
 
 const CLAUDE_STREAMED_TOOL_FIELD_PATTERN =
-  /"(file_path|notebook_path|path|filename|fileName|command|cmd|script|pattern|glob|query|url)"\s*:\s*"((?:[^"\\]|\\.)*)"/u;
+  /(?:[{,]\s*)"(file_path|notebook_path|path|filename|fileName|command|cmd|script|pattern|glob|query|url)"\s*:\s*"((?:[^"\\]|\\.)*)"/u;
 const CLAUDE_STREAMED_TOOL_JSON_SCAN_LIMIT = 2048;
 
 function extractStreamedClaudeToolField(partialJson: string): Record<string, string> | null {
@@ -4431,12 +4431,12 @@ function commandInputFromClaudeTool(
   input: ClaudeNativeToolInput,
   status?: OrchestrationV2TurnItem["status"],
 ): string {
-  const command = firstStringInputField(input, ["command", "cmd", "script"]);
-  if (command !== undefined) return command;
-  if (status === "running" && input.type === "record" && Object.keys(input.value).length === 0) {
-    return "";
-  }
-  return `${toolName}: ${jsonStringifyForTool(claudeNativeToolInputValue(input))}`;
+  return (
+    firstStringInputField(input, ["command", "cmd", "script"]) ??
+    (status === "running" && input.type === "record" && Object.keys(input.value).length === 0
+      ? ""
+      : `${toolName}: ${jsonStringifyForTool(claudeNativeToolInputValue(input))}`)
+  );
 }
 
 // background_tasks_changed can include subagents already counted by their lifecycle.
@@ -4595,18 +4595,12 @@ function fileNameFromClaudeTool(
   input: ClaudeNativeToolInput,
   status?: OrchestrationV2TurnItem["status"],
 ): string {
-  const path = firstStringInputField(input, [
-    "file_path",
-    "notebook_path",
-    "path",
-    "filename",
-    "fileName",
-  ]);
-  if (path !== undefined) return path;
-  if (status === "running" && input.type === "record" && Object.keys(input.value).length === 0) {
-    return "file";
-  }
-  return `${toolName} result`;
+  return (
+    firstStringInputField(input, ["file_path", "notebook_path", "path", "filename", "fileName"]) ??
+    (status === "running" && input.type === "record" && Object.keys(input.value).length === 0
+      ? "file"
+      : `${toolName} result`)
+  );
 }
 
 type ClaudeNativeToolOutput =
@@ -11299,6 +11293,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             completedAt: input.completedAt,
           });
           input.context.toolCalls.clear();
+          input.context.streamToolBlocks.clear();
           for (const toolCall of endingSubagentCalls) {
             subagentToolCalls.delete(toolCall.nativeItemId);
           }

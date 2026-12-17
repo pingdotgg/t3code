@@ -1464,7 +1464,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         });
 
       const PI_STREAMED_TOOL_FIELD_PATTERN =
-        /"(path|file_path|command|pattern|query|url)"\s*:\s*"((?:[^"\\]|\\.)*)"/u;
+        /(?:[{,]\s*)"(path|file_path|command|pattern|query|url)"\s*:\s*"((?:[^"\\]|\\.)*)"/u;
       const PI_STREAMED_TOOL_JSON_SCAN_LIMIT = 2048;
 
       const extractPiStreamedToolField = (partialJson: string): Record<string, string> | null => {
