@@ -97,7 +97,7 @@ export const runNeedsItems = (run: OrchestrationV2Run, mirrored: (key: string) =
  * Text that came from Linear (the launch prompt, "Follow-up from Linear") is created by `system`
  * and never reaches this.
  */
-export const userMessageActivity = (text: string): MappedActivity =>
+const userMessageActivity = (text: string): MappedActivity =>
   thought(`**From J4 Code:**\n\n${text.trim()}`);
 
 function questionBody(item: Extract<OrchestrationV2TurnItem, { type: "user_input_request" }>) {

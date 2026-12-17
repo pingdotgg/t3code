@@ -9,6 +9,7 @@ import type {
   EnvironmentId,
   LinearAgentStatus,
   LinearAgentTeamOption,
+  LinearAgentInstall,
   LinearAgentTeamRoute,
   PipelineId,
   ProjectId,
@@ -31,6 +32,7 @@ import { useAtomCommand } from "../../../state/use-atom-command";
 import { RUNTIME_MODE_CHOICES } from "../../threads/thread-settings-options";
 import type { SettingsTarget } from "../settings-environment-filter";
 import { SelectRow } from "../SettingsScheduledTasksRouteScreen";
+import { LinearProjectDefaults } from "./LinearProjectDefaults";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
 import { SettingsSwitchRow } from "./SettingsSwitchRow";
@@ -201,6 +203,7 @@ function LinearAgentBlock(props: {
             environmentId={environmentId}
             organizationId={install.organizationId}
             organizationName={install.organizationName}
+            install={install}
             status={status}
             locked={locked}
           />
@@ -218,11 +221,12 @@ function WorkspaceRoutes(props: {
   readonly environmentId: EnvironmentId;
   readonly organizationId: string;
   readonly organizationName: string;
+  readonly install: LinearAgentInstall;
   readonly status: LinearAgentStatus;
   readonly locked: boolean;
 }) {
   const gt = useGT();
-  const { environmentId, organizationId, status } = props;
+  const { environmentId, organizationId, status, install } = props;
   const listTeams = useAtomCommand(linearAgentEnvironment.listTeams, { reportFailure: false });
   const [teams, setTeams] = useState<TeamsState>({ kind: "loading" });
 
@@ -274,6 +278,14 @@ function WorkspaceRoutes(props: {
           locked={props.locked}
         />
       ))}
+      {teams.kind === "ready" ? (
+        <LinearProjectDefaults
+          environmentId={environmentId}
+          status={status}
+          install={install}
+          locked={props.locked}
+        />
+      ) : null}
     </>
   );
 }
@@ -302,6 +314,7 @@ function TeamRoute(props: {
     defaultPipelineId: route?.defaultPipelineId ?? null,
     runtimeMode: route?.runtimeMode ?? null,
     allowedUserIds: route?.allowedUserIds ?? null,
+    mirrorLinkedThreads: route?.mirrorLinkedThreads ?? true,
   };
   const accessRemoved = route?.accessRemoved === true;
   const disabled = props.locked || saving;
@@ -372,6 +385,9 @@ function TeamRoute(props: {
 
   const noProject = current.enabled && projects.length === 0;
   const footerLines: string[] = [];
+  if (current.enabled) {
+    footerLines.push(gt`Threads you link to an issue here also show up as a session in Linear.`);
+  }
   if (accessRemoved) footerLines.push(gt`Linear removed access`);
   if (noProject) footerLines.push(gt`Add a project to this host first.`);
   if (failure !== null) footerLines.push(failure);
@@ -420,6 +436,13 @@ function TeamRoute(props: {
             onSelect={(id) =>
               void save({ runtimeMode: id === SERVER_DEFAULT ? null : (id as RuntimeMode) })
             }
+          />
+          <SettingsSwitchRow
+            icon="arrow.triangle.2.circlepath"
+            label={gt`Mirror linked threads`}
+            value={current.mirrorLinkedThreads}
+            disabled={disabled}
+            onValueChange={(mirrorLinkedThreads) => void save({ mirrorLinkedThreads })}
           />
         </>
       ) : null}

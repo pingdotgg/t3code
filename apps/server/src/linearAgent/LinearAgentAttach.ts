@@ -33,7 +33,7 @@ import { LinearAgentStore } from "./LinearAgentStore.ts";
 /** A crash between saving the intent and Linear's answer must not leave it adopting later work. */
 const INTENT_TTL_MS = 5 * 60_000;
 /** Links made before this moment are never attached by themselves; the explicit action covers them. */
-export const AUTO_ATTACH_SINCE_CONFIG = "attach_enabled_since";
+const AUTO_ATTACH_SINCE_CONFIG = "attach_enabled_since";
 const ENABLED_CONFIG = "enabled";
 const AUTO_CONCURRENCY = 4;
 
