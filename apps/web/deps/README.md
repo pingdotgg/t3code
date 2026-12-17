@@ -10,6 +10,6 @@ The Words tarball comes from the [`fork/t3-words` branch](https://github.com/pin
 - `texDelimiters`: with `math`, `\(…\)` and `\[…\]` are math, as T3's llm-math reads them.
 - `autolinkBoundaries`: end ASCII bare URLs before CJK/Arabic punctuation and keep trailing `_`/`~` when not closing emphasis.
 
-To replace it, bump `packages/words/package.json` to the next `0.2.2-t3.N` and commit it with the parser change on `fork/t3-words`. From a clean checkout, run `moon run words:build` and then `npm pack` in `packages/words`. The prepack script writes the current commit SHA to `t3-fork.json`. Name the archive with the first eight characters of that SHA, such as `pierre-words-0.2.2-t3.7-d644d7a5.tgz`, update the path in `apps/web/package.json`, and run `vp i`.
+To replace it, bump `packages/words/package.json` to the next `0.2.2-t3.N` and commit it with the parser change on `fork/t3-words`. From a clean checkout, run `moon run words:build` and then `npm pack` in `packages/words`. The prepack script writes the current commit SHA to `t3-fork.json`. Name the archive with the first eight characters of that SHA, such as `pierre-words-0.2.2-t3.8-5c62bf54.tgz`, update the path in `apps/web/package.json`, and run `vp i`.
 
 Change it through the fork, never with a pnpm patch: the next tarball would drop the patch without a trace.

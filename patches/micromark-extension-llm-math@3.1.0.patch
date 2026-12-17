@@ -342,17 +342,16 @@ diff --git a/dev/lib/math-tex-text.js b/dev/lib/math-tex-text.js
 diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
 --- a/dev/lib/math-text.js
 +++ b/dev/lib/math-text.js
-@@ -10,2 +10,2 @@
+@@ -10,1 +10,1 @@
 -import {markdownLineEnding} from 'micromark-util-character'
--import {codes, types} from 'micromark-util-symbol'
 +import {markdownLineEnding, markdownLineEndingOrSpace} from 'micromark-util-character'
-+import {codes, constants, types} from 'micromark-util-symbol'
-@@ -19,3 +19,4 @@
+@@ -19,3 +19,5 @@
  export function mathText(options) {
 +  const labelScans = new WeakMap()
++  const noTail = new WeakMap()
    const options_ = options || {}
    let single = options_.singleDollarTextMath
-@@ -42,6 +43,17 @@
+@@ -42,6 +44,17 @@
      let size
      /** @type {Token} */
      let token
@@ -370,7 +369,7 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
  
      return start
  
-@@ -89,6 +101,16 @@
+@@ -89,6 +102,16 @@
        }
  
        effects.exit('mathTextSequence')
@@ -387,7 +386,7 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
        return between(code)
      }
  
-@@ -103,13 +125,14 @@
+@@ -103,13 +126,14 @@
       * @type {State}
       */
      function between(code) {
@@ -403,7 +402,7 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
          return sequenceClose(code)
        }
  
-@@ -144,6 +167,31 @@
+@@ -144,6 +168,31 @@
       * @type {State}
       */
      function data(code) {
@@ -435,7 +434,7 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
        if (
          code === codes.eof ||
          code === codes.space ||
-@@ -161,3 +209,61 @@
+@@ -161,3 +210,72 @@
 +    function finish(code) {
 +      effects.exit('mathTextSequence')
 +      effects.exit('mathText')
@@ -465,19 +464,30 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
 +      let depth = brackets
 +      let mathBrackets = 0
 +      let escaped = false
-+      let remaining = constants.linkReferenceSizeMax
++      // Inline labels have no reference-label length limit. Reuse a failed
++      // suffix when no ] could close a bracket open at any dollar in it.
++      const start = self.now().offset
++      const skipped = noTail.get(self.events)
++      if (skipped && start >= skipped.start && start <= skipped.end) return nok
++      let maxDollarDepth = depth
++      let reusable = true
 +      return inside
 +
 +      function inside(code) {
-+        if (code === codes.eof || markdownLineEnding(code) || remaining-- === 0) return nok(code)
++        if (code === codes.eof || (self.mathSingleLine && markdownLineEnding(code))) {
++          if (reusable) noTail.set(self.events, {start, end: self.now().offset})
++          return nok(code)
++        }
 +        // The dollar we are testing can instead open math in the label.
 +        // Keep both readings until ](, since $[0,1)$ has an unmatched [.
 +        if (!escaped && code === codes.dollarSign && depth > brackets) {
++          maxDollarDepth = Math.max(depth, maxDollarDepth)
 +          mathBrackets = depth - brackets
 +        }
 +        if (!escaped && code === codes.leftSquareBracket) depth++
 +        if (!escaped && code === codes.rightSquareBracket) {
 +          depth--
++          if (depth < maxDollarDepth) reusable = false
 +          if (depth === 0 || depth === mathBrackets) {
 +            effects.consume(code)
 +            return afterBracket
@@ -497,7 +507,7 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
      /**
       * In closing sequence.
       *
-@@ -179,9 +285,30 @@
+@@ -179,9 +297,30 @@
  
        // Done!
        if (size === sizeOpen) {

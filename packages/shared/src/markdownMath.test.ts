@@ -166,6 +166,20 @@ describe("chat math parsing", () => {
     ]);
   });
 
+  it("keeps an inline link when its label exceeds the reference label limit", () => {
+    const path = `src/$org/${"segment/".repeat(150)}page.ts`;
+    const source = `Pay $5 for [${path}](${path})`;
+    expect(parse(source).children).toMatchObject([
+      {
+        type: "paragraph",
+        children: [
+          { type: "text", value: "Pay $5 for " },
+          { type: "link", url: path, children: [{ type: "text", value: path }] },
+        ],
+      },
+    ]);
+  });
+
   it("keeps an interval inside a long formatted link label", () => {
     const source = `[${"*a* ".repeat(600)}$[0,1)$](https://example.com)`;
     const link = collect(parse(source)).find((node) => node.type === "link");
