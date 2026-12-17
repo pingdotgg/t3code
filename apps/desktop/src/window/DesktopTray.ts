@@ -26,10 +26,13 @@ export function resolveMiniWindowBounds(
 }
 
 let tray: Electron.Tray | null = null;
+let appIcon: Electron.NativeImage | null = null;
 
-export function setTrayImage(image: Electron.NativeImage): void {
+/** `null` puts the normal app icon back. */
+export function setTrayImage(image: Electron.NativeImage | null): void {
   if (tray === null || tray.isDestroyed()) return;
-  tray.setImage(image);
+  const next = image ?? appIcon;
+  if (next !== null) tray.setImage(next);
 }
 
 /** Adds the tray icon once; later calls rebuild its menu so labels follow the language. */
@@ -45,17 +48,20 @@ export function configureTray(
     const icon = Electron.nativeImage.createFromPath(iconPath);
     if (icon.isEmpty()) return;
     // A tray is optional: a platform that refuses it must never stop the window from opening.
+    const resized = icon.resize({ width: 16, height: 16 });
     try {
-      tray = new Electron.Tray(icon.resize({ width: 16, height: 16 }));
+      tray = new Electron.Tray(resized);
     } catch {
       return;
     }
+    appIcon = resized;
     tray.setToolTip("Biscuit Code");
     // macOS shows the menu on click; elsewhere the click is the shortcut to the window.
     if (platform !== "darwin") tray.on("click", handlers.openMiniWindow);
     Electron.app.once("before-quit", () => {
       tray?.destroy();
       tray = null;
+      appIcon = null;
     });
   }
   tray.setContextMenu(

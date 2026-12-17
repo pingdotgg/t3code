@@ -49,15 +49,30 @@ export function drawTrayImage(state: TrayMarkState, size: 16 | 32): string | nul
   return canvas.toDataURL("image/png");
 }
 
-let sent: TrayMarkState | null = null;
+export function trayLightsEnabled() {
+  return window.desktopBridge?.getClientPlatform() === "win32";
+}
 
-/** Sends the tray image to the desktop host, only when the lit squares or diamond change. */
+const sameState = (a: TrayMarkState | null, b: TrayMarkState) =>
+  a !== null && a.lit === b.lit && a.diamond === b.diamond;
+
+let requested: TrayMarkState | null = null;
+
+/** Forget what the host shows, so the next state is sent again. */
+export function resetTrayMark() {
+  requested = null;
+}
+
+/** Sends the tray image to the desktop host, only when the lit squares or diamond change. Idle sends `null` so the host restores the app icon. */
 export function syncTrayMark(state: TrayMarkState) {
   const bridge = window.desktopBridge;
-  if (!bridge || bridge.getClientPlatform() !== "win32") return;
-  if (sent && sent.lit === state.lit && sent.diamond === state.diamond) return;
-  const image = drawTrayImage(state, 32);
-  if (!image) return;
-  sent = state;
-  void bridge.setTrayImage({ image }).catch(() => undefined);
+  if (!bridge || !trayLightsEnabled() || sameState(requested, state)) return;
+  const idle = state.lit === 0 && !state.diamond;
+  const image = idle ? null : drawTrayImage(state, 32);
+  if (!idle && !image) return;
+  requested = state;
+  // A failed send is forgotten, so the next change retries it.
+  void bridge.setTrayImage({ image }).catch(() => {
+    if (requested === state) requested = null;
+  });
 }

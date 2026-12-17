@@ -7,9 +7,11 @@ import { SET_TRAY_IMAGE_CHANNEL } from "../channels.ts";
 import { setTrayImage } from "../../window/DesktopTray.ts";
 
 export const TrayImage = Schema.Struct({
-  image: Schema.String.check(
-    Schema.isMaxLength(16_384),
-    Schema.isPattern(/^data:image\/png;base64,[a-z0-9+/]+={0,2}$/i),
+  image: Schema.NullOr(
+    Schema.String.check(
+      Schema.isMaxLength(16_384),
+      Schema.isPattern(/^data:image\/png;base64,[a-z0-9+/]+={0,2}$/i),
+    ),
   ),
 });
 
@@ -30,7 +32,11 @@ export function recolorForLightTaskbar(bitmap: Buffer): Buffer {
 }
 
 // The renderer sends 32 px; scaleFactor 2 makes it a 16 px icon that stays sharp on hi-DPI.
-function applyTrayImage(image: string): void {
+function applyTrayImage(image: string | null): void {
+  if (image === null) {
+    setTrayImage(null);
+    return;
+  }
   try {
     const source = Electron.nativeImage.createFromDataURL(image);
     if (source.isEmpty()) return;
