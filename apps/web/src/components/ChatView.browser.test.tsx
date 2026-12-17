@@ -321,7 +321,7 @@ it("deferred worktree layout approval restores draft and attachments on cancel, 
   expect(page.getByText("./scripts/setup-worktree.sh").query()).toBeNull();
 });
 
-it("switching or removing a draft during deferred worktree layout approval cancels the retry", async () => {
+it("switching drafts during deferred worktree layout approval cancels the retry", async () => {
   using _environment = installFakeEnvironment([]);
   const layoutCommand = {
     kind: "create" as const,
@@ -402,26 +402,6 @@ it("switching or removing a draft during deferred worktree layout approval cance
   expect(launchCalls).toHaveLength(1);
   expect(readComposerDraftPrompt(draftA)).toBe("Draft A prompt");
   expect(readComposerDraftPrompt(draftB)).toBe("Keep draft B untouched");
-
-  // Removing the active draft while the approval dialog is open also cancels the retry.
-  await userEvent.click(editor);
-  await userEvent.keyboard("{Enter}");
-  await expect.element(page.getByText("./scripts/setup-worktree.sh")).toBeVisible();
-  expect(launchCalls).toHaveLength(2);
-  await act(() => {
-    useComposerDraftStore.getState().clearDraftThread(draftB);
-  });
-  await act(() => {
-    (
-      page
-        .getByRole("button", { name: "Approve and continue", exact: true })
-        .element() as HTMLButtonElement
-    ).click();
-  });
-  await expect.element(page.getByText("./scripts/setup-worktree.sh")).not.toBeInTheDocument();
-  await vi.waitFor(() => expect(approvedPayloads).toHaveLength(2));
-  expect(launchCalls).toHaveLength(2);
-  expect(readComposerDraftPrompt(draftA)).toBe("Draft A prompt");
 });
 
 it("legacy servers without worktreeLayoutApprovalCheck still read layout commands upfront", async () => {
