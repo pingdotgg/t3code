@@ -268,7 +268,8 @@ function slashItems(input: {
   readonly resolve: MessageResolver;
 }): CommandItem[] {
   const { resolve } = input;
-  const query = input.trigger.query.normalize("NFC").toLowerCase();
+  const query = input.trigger.query.toLowerCase();
+  const nfcQuery = query.normalize("NFC");
   const items: CommandItem[] = "model".includes(query)
     ? [
         {
@@ -307,7 +308,8 @@ function slashItems(input: {
       input.provider.driver,
     );
     for (const command of commands) {
-      if (!command.name.normalize("NFC").toLowerCase().includes(query)) continue;
+      const name = command.name.toLowerCase();
+      if (!name.includes(query) && !name.normalize("NFC").includes(nfcQuery)) continue;
       if (command.name === "clear" && input.local.offersFreshSession) continue;
       // Opens the Usage tab; sent as text, the provider would not know it.
       if (command.name === USAGE_LIMITS_COMMAND.name) {

@@ -101,6 +101,7 @@ describe("mobile slash commands", () => {
     const decomposed = "re\u0301sume\u0301";
     expect(build("re\u0301su", composed)).toEqual([`pcmd:${composed}`]);
     expect(build("r\u00e9su", decomposed)).toEqual([`pcmd:${decomposed}`]);
+    expect(build("re", decomposed)).toEqual([`pcmd:${decomposed}`]);
   });
 });
 
