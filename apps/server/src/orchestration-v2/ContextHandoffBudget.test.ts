@@ -271,7 +271,7 @@ describe("handoff budget", () => {
       assert.isAtMost(historyCost(selected.messages, selected.context), budget);
     });
 
-    it("marks a /compact sent with attachments so it still counts as an instruction", () => {
+    it("classifies /compact before history drops its attachments", () => {
       const compact = (attachments: ReadonlyArray<ChatAttachment>) =>
         historicalMessage({
           ...item("u203", 203),
@@ -290,8 +290,8 @@ describe("handoff budget", () => {
         mimeType: "image/png",
         sizeBytes: 10,
       };
-      assert.isUndefined(compact([]).hasAttachments);
-      assert.isTrue(compact([image]).hasAttachments);
+      assert.isTrue(compact([]).compactionCommand);
+      assert.isFalse(compact([image]).compactionCommand);
     });
 
     it("keeps the last file change when a later command and conversation fill the budget", () => {
@@ -568,6 +568,45 @@ describe("handoff delivery", () => {
         ]);
         assert.deepEqual(decodeHandoff(durable).delivery, durable.delivery);
       }),
+  );
+
+  it.effect("delivers the instruction before a bare /compact when delivery trims history", () =>
+    Effect.gen(function* () {
+      const correction = message(
+        "item:correction",
+        "user",
+        "Keep the public API unchanged.\n" + "x".repeat(1_000),
+      );
+      let delivered: ReadonlyArray<string> = [];
+      yield* deliverContextHandoffs({
+        handoffs: [
+          {
+            ...handoff,
+            history: {
+              ...handoff.history!,
+              messages: [
+                message("item:request", "user", "Review the export"),
+                correction,
+                ...Array.from({ length: 200 }, (_, i) =>
+                  message(`item:a${i}`, "assistant", "x".repeat(400)),
+                ),
+                message("item:compact", "user", "/compact"),
+              ],
+            },
+          },
+        ],
+        providerThread,
+        budget: 49_142,
+        alreadyDeliveredItemIds: new Set(),
+        inject: (value) =>
+          Effect.sync(() => {
+            delivered = value.messages.map((item) => item.itemId);
+            return true;
+          }),
+        persist: () => Effect.void,
+      });
+      assert.include(delivered, correction.itemId);
+    }),
   );
 
   it.effect("persists successful injection before turn start and skips it on retry", () =>

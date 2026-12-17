@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
   historyCost,
+  isCompactionCommand,
   renderHistory,
   selectHistory,
 } from "@t3tools/provider-core/server/handoffBudget";
@@ -85,7 +86,12 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
         seen.add(message.itemId);
         return true;
       })
-      .map((message) => ({ ...message, text: quoteSlashCommands(message.text) }));
+      // Quoting breaks the command match, so classify first.
+      .map((message) => ({
+        ...message,
+        ...(isCompactionCommand(message) ? { compactionCommand: true } : {}),
+        text: quoteSlashCommands(message.text),
+      }));
     const oldContext = quoteSlashCommands(
       pending
         .filter((handoff) => handoff.history === undefined)

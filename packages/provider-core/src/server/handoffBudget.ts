@@ -150,6 +150,10 @@ export function limitCommandOutput(item: OrchestrationV2TurnItem): Orchestration
   return { ...item, output: `[truncated]\n${tail}` };
 }
 
+/** A bare /compact only asks the old provider to compact; it carries no user instruction. */
+export const isCompactionCommand = (message: OrchestrationV2HistoricalMessage): boolean =>
+  message.compactionCommand ?? isCompactionCommandMessage(message);
+
 export function historicalMessage(
   item: OrchestrationV2TurnItem,
 ): OrchestrationV2HistoricalMessage | null {
@@ -192,8 +196,10 @@ export function historicalMessage(
     providerThreadId: item.providerThreadId,
     status: item.status,
     kind: item.type,
-    ...(item.type === "user_message" && item.attachments.length > 0
-      ? { hasAttachments: true }
+    // History drops attachments, so classify now; a /compact with files is an ordinary prompt.
+    ...(item.type === "user_message" &&
+    isCompactionCommandMessage({ role: "user", text: item.text })
+      ? { compactionCommand: item.attachments.length === 0 }
       : {}),
   };
 }
@@ -315,9 +321,7 @@ export function selectHistory(input: {
     CONVERSATION_KINDS.has(message.kind);
   // A usage-limit resume or a bare /compact is still history, but it carries no new user instruction.
   const isInstruction = (message: OrchestrationV2HistoricalMessage) =>
-    message.kind === "user_message" &&
-    !message.usageLimitResume &&
-    (message.hasAttachments === true || !isCompactionCommandMessage(message));
+    message.kind === "user_message" && !message.usageLimitResume && !isCompactionCommand(message);
   tryAdd(messages.findLastIndex(isInstruction));
   tryAdd(messages.findLastIndex((message) => message.kind === "assistant_message"));
   tryAdd(messages.findIndex(isInstruction));
