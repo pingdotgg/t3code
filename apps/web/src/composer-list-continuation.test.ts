@@ -23,6 +23,15 @@ describe("composer list continuation", () => {
     );
   });
 
+  it.each([
+    ["-  [x] done", "-  [x] done\n- [ ] "],
+    ["-  [ ] ", ""],
+    // Padding past four columns makes the checkbox indented code, not a task.
+    ["*\t\t[ ] ", "*\t\t[ ] \n* "],
+  ])("reads a checkbox after padded bullet %j", (line, expected) => {
+    expect(applyEdit(line, listContinuationForEnter(line, line.length)!)).toBe(expected);
+  });
+
   it("splits mid-line items", () => {
     expect(applyEdit("1. foobar", listContinuationForEnter("1. foobar", 5)!)).toBe(
       "1. fo\n2. obar",
@@ -88,6 +97,19 @@ describe("composer list indentation", () => {
     const edit = listIndentForTab(value, 0, end);
     expect(edit).not.toBeNull();
     expect(applyEdit(value, edit!)).toBe("  - test\n  - test\n- test\n  - test\n    - test");
+  });
+
+  // Select All in the rich-text composer starts after the first item's marker.
+  it.each([
+    ["- a\n* [ ] b\n+\tc", 2, "  - a\n  * [ ] b\n  +\tc"],
+    ["- [ ] a\n- b\n", 6, "  - [ ] a\n  - b\n"],
+    ["Notes:\n- a\n- b\n\n- c\n- d", 0, "Notes:\n  - a\n  - b\n\n  - c\n  - d"],
+    ["-   a\n  - x\n- b\n- c", 13, "-   a\n  - x\n  - b\n  - c"],
+    ["-   a\n- b\n- c\n\n- d", 7, "-   a\n    - b\n    - c\n\n  - d"],
+  ])("indents every selected top-level bullet of %j alike", (value, start, expected) => {
+    const edit = listIndentForTab(value, start, value.length)!;
+    expect(applyEdit(value, edit)).toBe(expected);
+    expect(edit.cursorAfter).toBe(expected.length);
   });
 
   it.each([

@@ -1,4 +1,6 @@
 import { promptLinkSearchFromQuery } from "../features/prompt-links/prompt-link-model.ts";
+import type { SourceControlProviderKind } from "@t3tools/contracts";
+
 import type { ServerSettingsPage, SettingsRoutes } from "../routes.ts";
 
 /**
@@ -90,11 +92,17 @@ export type SettingsLinkScreen =
   | { readonly name: "ServerSettings"; readonly page: ServerSettingsPage }
   | { readonly name: "ScheduledTaskNew"; readonly environmentId?: string }
   | {
+      readonly name: "SourceControlProvider";
+      readonly environmentId: string;
+      readonly kind: SourceControlProviderKind;
+    }
+  | {
       readonly name: Exclude<
         keyof SettingsRoutes,
         | "Environment"
         | "AddEnvironment"
         | "ServerSettings"
+        | "SourceControlProvider"
         | "VoiceModels"
         | "CloudVoice"
         | "ScheduledTask"
@@ -123,6 +131,7 @@ const SETTINGS_PAGES: Readonly<Record<string, SettingsLinkScreen>> = {
   appearance: { name: "Appearance" },
   "thread-rows": { name: "ThreadRows" },
   navigation: { name: "NavigationTabs" },
+  "navigation-tabs": { name: "NavigationTabs" },
   language: { name: "Language" },
   "project-grouping": { name: "General" },
   "follow-ups": { name: "Chat" },
@@ -333,7 +342,11 @@ export function parseAppLink(href: string): AppLink | null {
         };
       }
       const page = segments[0] === "connections" ? "environment-new" : (segments[1] ?? "");
-      const screen = segments.length <= 2 ? SETTINGS_PAGES[page] : undefined;
+      // An own-key check, or `settings/constructor` would open a page named after Object's.
+      const screen =
+        segments.length <= 2 && Object.hasOwn(SETTINGS_PAGES, page)
+          ? SETTINGS_PAGES[page]
+          : undefined;
       if (!screen) return null;
       if (screen.name !== "AddEnvironment") return { kind: "settings", screen };
       // The form is only filled in; the user still reads the address and taps Add.

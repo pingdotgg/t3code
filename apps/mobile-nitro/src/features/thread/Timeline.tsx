@@ -7,6 +7,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
+import { commandNotificationLabel } from "@t3tools/shared/toolActivity";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
 import {
   type SubagentThreadTarget,
@@ -27,6 +28,7 @@ import {
 } from "@t3tools/client-runtime/work-log/item-detail";
 import {
   formatItemFullDetail,
+  formatLiveThoughtPreview,
   isContextCompactionActivityGroup,
   isContextHandoffActivityGroup,
   type ThreadFeedActivity,
@@ -494,6 +496,7 @@ function UserMessageBubbleContent(props: {
     readonly start: number;
   }>;
 }) {
+  const { workspaceRoot } = useActions();
   const theme = useTheme();
   const bubbleImages = props.bubbleAttachments.filter(isImageAttachment);
   return (
@@ -561,7 +564,12 @@ function UserMessageBubbleContent(props: {
         ),
       )}
       {props.markdown !== null ? (
-        <MessageMarkdown threadRef={props.threadRef} text={props.markdown} variant="userBubble" />
+        <MessageMarkdown
+          threadRef={props.threadRef}
+          workspaceRoot={workspaceRoot}
+          text={props.markdown}
+          variant="userBubble"
+        />
       ) : props.text.length > 0 ? (
         <Text fontSize={16} lineHeight={22} color={theme.userBubbleForeground}>
           {props.shown}
@@ -864,7 +872,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
   readonly showMeta: boolean;
 }) {
   const theme = useTheme();
-  const { threadRef, canQuote, onQuote } = useActions();
+  const { threadRef, workspaceRoot, canQuote, onQuote } = useActions();
   const { message } = props.entry;
   const embedWidth = useTimelineEmbedWidth();
   const views = useState(() => new Map<string, NativeView>())[0];
@@ -883,9 +891,11 @@ const AssistantMessage = memo(function AssistantMessage(props: {
       {hasText ? (
         <MessageMarkdown
           threadRef={threadRef}
+          workspaceRoot={workspaceRoot}
           text={text}
           streaming={message.streaming}
           mediaSizes={message.mediaSizes}
+          reply={message.projectedItem}
         />
       ) : null}
       {attachments.map((attachment) =>
@@ -1128,9 +1138,22 @@ function ShimmerWorkContent(props: {
   );
 }
 
-function ThinkingRow(props: { readonly entry: Extract<ThreadFeedEntry, { type: "thinking" }> }) {
+const ThinkingRow = memo(function ThinkingRow(props: {
+  readonly entry: Extract<ThreadFeedEntry, { type: "thinking" }>;
+}) {
   const m = useMessages();
-  const label = props.entry.providerStartingLabel ?? props.entry.label ?? m(msg("Thinking"));
+  const { threadRef } = useActions();
+  const { streamingSource } = props.entry;
+  const liveText = useAtomValue(
+    streamingSource !== undefined
+      ? streamingSource.type === "reasoning"
+        ? environmentThreadDetails.reasoningTextAtom(threadRef, streamingSource.itemId)
+        : environmentThreadDetails.assistantMessageTextAtom(threadRef, streamingSource.itemId)
+      : noStreamingText,
+  );
+  const liveLabel = liveText !== null ? formatLiveThoughtPreview(liveText) || undefined : undefined;
+  const label =
+    props.entry.providerStartingLabel ?? liveLabel ?? props.entry.label ?? m(msg("Thinking"));
   return (
     <View
       layout={{
@@ -1145,27 +1168,36 @@ function ThinkingRow(props: { readonly entry: Extract<ThreadFeedEntry, { type: "
       <ShimmerWorkContent active label={label} icon="brain" />
     </View>
   );
-}
+});
 
 const WorkToggle = memo(function WorkToggle(props: {
   readonly entry: Extract<ThreadFeedEntry, { type: "work-toggle" }>;
 }) {
   const theme = useTheme();
-  const { toggleGroup } = useActions();
+  const { threadRef, toggleGroup } = useActions();
   const { entry } = props;
+  const liveReasoningText = useAtomValue(
+    entry.streamingThoughtItemId !== undefined
+      ? environmentThreadDetails.reasoningTextAtom(threadRef, entry.streamingThoughtItemId)
+      : noStreamingText,
+  );
+  const thought =
+    liveReasoningText !== null
+      ? formatLiveThoughtPreview(liveReasoningText) || entry.thought
+      : entry.thought;
   const icon = entry.toolSurface
     ? (ACTIVITY_SYMBOL[entry.toolSurface as ThreadFeedActivity["icon"]] ??
       summarySymbol(entry.summaryKind))
     : summarySymbol(entry.summaryKind);
   return (
     <View layout={WORK_TOGGLE_OUTER}>
-      {entry.thought ? (
+      {thought ? (
         <Pressable onPress={() => toggleGroup(entry.groupId)} layout={WORK_TOGGLE_THOUGHT}>
           <View layout={ICON_SLOT_TOP}>
             <Icon name="brain" size={14} color={theme.iconSubtle} />
           </View>
           <Text fontSize={14} color={theme.muted} numberOfLines={4} layout={FLEX_ONE}>
-            {entry.thought}
+            {thought}
           </Text>
         </Pressable>
       ) : null}
@@ -1234,10 +1266,11 @@ function FetchedWorkRowDetail(props: { readonly row: ThreadFeedActivity }) {
 function WorkRowDetail(props: {
   readonly row: ThreadFeedActivity;
   readonly fetched: DetailResult | null;
+  readonly liveReasoningText?: string | null;
 }) {
   const { row } = props;
   const m = useMessages();
-  const { threadRef } = useActions();
+  const { threadRef, workspaceRoot } = useActions();
   const theme = useTheme();
   const answer = row.workEntry.questionAnswer;
   if (answer) {
@@ -1273,7 +1306,10 @@ function WorkRowDetail(props: {
   const reasoning = row.projectedItem.item.type === "reasoning" ? row.projectedItem.item : null;
   if (reasoning) {
     const fetchedReasoning = fetchedItem?.type === "reasoning" ? fetchedItem : null;
-    const text = fetchedReasoning !== null ? fetchedReasoning.text : reasoning.text;
+    const text =
+      fetchedReasoning !== null
+        ? fetchedReasoning.text
+        : (props.liveReasoningText ?? reasoning.text);
     const status =
       !row.fetchesDetail || fetchedReasoning !== null
         ? null
@@ -1284,7 +1320,14 @@ function WorkRowDetail(props: {
             : m(msg("Loading output…"));
     return (
       <View layout={{ paddingLeft: 28, paddingTop: 4, paddingBottom: 4, gap: 6 }}>
-        {text ? <MessageMarkdown threadRef={threadRef} text={text} /> : null}
+        {text ? (
+          <MessageMarkdown
+            threadRef={threadRef}
+            workspaceRoot={workspaceRoot}
+            text={text}
+            streaming={reasoning.streaming}
+          />
+        ) : null}
         {status ? <DetailText text={status} /> : null}
       </View>
     );
@@ -1464,10 +1507,19 @@ const WorkRow = memo(function WorkRow(props: {
   }, []);
   const copied = copiedRowId === row.id;
   const item = row.projectedItem.item;
+  const liveReasoningText = useAtomValue(
+    row.lifecycleStatus === "inProgress" && item.type === "reasoning" && item.streaming
+      ? environmentThreadDetails.reasoningTextAtom(threadRef, item.id)
+      : noStreamingText,
+  );
   const mcpSignIn = useMcpSignIn(threadRef.environmentId, item);
   const openAgentThread = useOpenAgentThread();
   if (item.type === "error" && item.status === "failed") return <ErrorRow row={row} />;
-  const tool = resolveWorkEntryToolPresentation(row.workEntry);
+  const workEntry =
+    liveReasoningText !== null && liveReasoningText !== row.workEntry.detail
+      ? { ...row.workEntry, detail: liveReasoningText }
+      : row.workEntry;
+  const tool = resolveWorkEntryToolPresentation(workEntry);
   // apps/mobile's thread-read row: named after the thread it read, with an arrow that opens it.
   const readTarget = threadReadTarget(item, threadRef.environmentId);
   const readTitle =
@@ -1479,12 +1531,15 @@ const WorkRow = memo(function WorkRow(props: {
   // A finished agent's notice opens that agent's thread instead of expanding.
   const notifiedThreadId =
     item.type === "notification" ? notificationChildThreadId(item.source) : undefined;
-  const answer = row.workEntry.questionAnswer;
+  const answer = workEntry.questionAnswer;
   const answerPreview = answer
     ? getQuestionAnswerHistory(answer, userInputRequestQuestions(item), m).preview
     : null;
-  const label =
-    readTitle || (row.groupStandIn?.label ?? workEntryRowLabel(row.workEntry, expanded, m));
+  const label = readTitle || (row.groupStandIn?.label ?? workEntryRowLabel(workEntry, expanded, m));
+  const commandNotice =
+    !expanded && item.type === "notification" && item.summary === label
+      ? commandNotificationLabel(item)
+      : undefined;
   const usageLimit =
     item.type === "error" && item.failure.class === "usage_limit" && item.status !== "completed";
   const destructive =
@@ -1518,7 +1573,11 @@ const WorkRow = memo(function WorkRow(props: {
         const fetchedItem =
           cached !== null && AsyncResult.isSuccess(cached) && cached.value !== null
             ? (cached.value.item ?? null)
-            : null;
+            : item.type === "reasoning" &&
+                liveReasoningText !== null &&
+                liveReasoningText !== item.text
+              ? { ...item, text: liveReasoningText }
+              : null;
         copyWorkRow(
           {
             row,
@@ -1553,7 +1612,21 @@ const WorkRow = memo(function WorkRow(props: {
               color={tone ?? (failed ? `${theme.danger}66` : theme.iconSubtle)}
             />
           </View>
-          {answerPreview ? (
+          {commandNotice ? (
+            <View layout={{ flex: 1, flexDirection: "row", alignItems: "center" }}>
+              <Text
+                fontSize={14}
+                color={tone ?? theme.muted}
+                numberOfLines={1}
+                layout={FLEX_SHRINK}
+              >
+                {commandNotice.label}
+              </Text>
+              <Text fontSize={14} color={tone ?? theme.muted} numberOfLines={1}>
+                {commandNotice.suffix}
+              </Text>
+            </View>
+          ) : answerPreview ? (
             <View layout={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 6 }}>
               <Text fontSize={14} color={theme.muted} numberOfLines={1} layout={FLEX_SHRINK}>
                 {label}
@@ -1618,7 +1691,7 @@ const WorkRow = memo(function WorkRow(props: {
       {!expanded ? null : row.fetchesDetail ? (
         <FetchedWorkRowDetail row={row} />
       ) : (
-        <WorkRowDetail row={row} fetched={null} />
+        <WorkRowDetail row={row} fetched={null} liveReasoningText={liveReasoningText} />
       )}
     </View>
   );
@@ -1694,7 +1767,11 @@ function ProposedPlan(props: { readonly planId: string; readonly markdown: strin
             </Pressable>
           ) : null}
         </View>
-        <MessageMarkdown threadRef={threadRef} text={stripDisplayedPlanMarkdown(props.markdown)} />
+        <MessageMarkdown
+          threadRef={threadRef}
+          workspaceRoot={workspaceRoot}
+          text={stripDisplayedPlanMarkdown(props.markdown)}
+        />
         <View layout={{ flexDirection: "row" }}>
           <Button
             label={saving ? m(msg("Saving...")) : m(msg("Save to workspace"))}
@@ -1945,10 +2022,10 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
 }
 
 function SentMessageEntry(props: { readonly text: string }) {
-  const { threadRef } = useActions();
+  const { threadRef, workspaceRoot } = useActions();
   return (
     <View layout={SENT_MESSAGE_OUTER}>
-      <MessageMarkdown threadRef={threadRef} text={props.text} />
+      <MessageMarkdown threadRef={threadRef} workspaceRoot={workspaceRoot} text={props.text} />
     </View>
   );
 }
