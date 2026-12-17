@@ -191,9 +191,11 @@ const sshResolvedRemoteUrl = Effect.fn("RepositoryIdentityResolver.sshResolvedRe
   attributes: routineSpan,
 })(function* (remoteUrl: string, remotes: ReadonlyMap<string, string>) {
   const match = isSshRemoteUrl(remoteUrl) ? SSH_REMOTE.exec(remoteUrl.trim()) : null;
-  if (!match) return remoteUrl;
+  if (!match) return { url: remoteUrl, usedSshConfig: false };
   const [, scheme = "", user = "", host = "", rest = ""] = match;
-  if (sourceControlDefinitions.findByPublicHost(host)) return remoteUrl;
+  if (sourceControlDefinitions.findByPublicHost(host)) {
+    return { url: remoteUrl, usedSshConfig: false };
+  }
   const processRunner = yield* ProcessRunner.ProcessRunner;
   const result = yield* processRunner
     .run({
@@ -206,7 +208,9 @@ const sshResolvedRemoteUrl = Effect.fn("RepositoryIdentityResolver.sshResolvedRe
       routine: true,
     })
     .pipe(Effect.option);
-  if (result._tag === "None" || result.value.code !== 0) return remoteUrl;
+  if (result._tag === "None" || result.value.code !== 0) {
+    return { url: remoteUrl, usedSshConfig: true };
+  }
   const hostName = result.value.stdout
     .split("\n")
     .find((line) => line.startsWith("hostname "))
@@ -219,7 +223,7 @@ const sshResolvedRemoteUrl = Effect.fn("RepositoryIdentityResolver.sshResolvedRe
     IPV4.test(hostName) ||
     hostName === host.toLowerCase()
   )
-    return remoteUrl;
+    return { url: remoteUrl, usedSshConfig: true };
   const resolvedUrl = `${scheme}${user}${hostName}${rest}`;
   if (
     host.includes(".") &&
@@ -232,9 +236,9 @@ const sshResolvedRemoteUrl = Effect.fn("RepositoryIdentityResolver.sshResolvedRe
         parseGitRemoteHost(url)?.host === hostName,
     )
   ) {
-    return remoteUrl;
+    return { url: remoteUrl, usedSshConfig: true };
   }
-  return resolvedUrl;
+  return { url: resolvedUrl, usedSshConfig: true };
 });
 
 function buildRepositoryOrigin(
@@ -494,9 +498,28 @@ const resolveRepositoryIdentityFromCacheKey = Effect.fn(
   // Exits 1 when no key matches.
   const resolved =
     configResult._tag === "Some" && configResult.value.code === 0 ? configResult.value.stdout : "";
-  const version = resolved.split("\n").some((line) => /^remote\.[^ ]+\.url ?$/u.test(line))
-    ? yield* runGit(["version"])
-    : Option.none();
+  const hasEmptyRemoteUrl = resolved
+    .split("\n")
+    .some((line) => /^remote\.[^ ]+\.url ?$/u.test(line));
+  const version = hasEmptyRemoteUrl ? yield* runGit(["version"]) : Option.none();
+  const versionResolved =
+    !hasEmptyRemoteUrl ||
+    (version._tag === "Some" &&
+      version.value.code === 0 &&
+      !version.value.timedOut &&
+      !version.value.stdoutTruncated &&
+      !version.value.stdoutInvalidUtf8);
+  // The stamp cannot see a file that an include pulls in, so a config with one keeps retrying.
+  const stampCoversConfig =
+    configStamp !== undefined &&
+    versionResolved &&
+    configResult._tag === "Some" &&
+    (configResult.value.code === 0 || configResult.value.code === 1) &&
+    !configResult.value.timedOut &&
+    !configResult.value.stdoutTruncated &&
+    !configResult.value.stdoutInvalidUtf8 &&
+    !resolved.split("\n").some((line) => INCLUDE_CONFIG_LINE.test(line));
+  const stamp = stampCoversConfig ? configStamp : undefined;
   const emptyClears = version._tag === "Some" && gitVersionAtLeast(version.value.stdout, 46);
   const { remotes, fetchRemotes, hasLocalOrigin } = parseRemoteFetchUrls(
     remoteResult.value.stdout,
@@ -504,32 +527,39 @@ const resolveRepositoryIdentityFromCacheKey = Effect.fn(
   );
   const remote = pickPrimaryRemote(remotes, resolved);
   if (!remote) {
-    // The stamp cannot see a file that an include pulls in, so a config with one keeps retrying.
-    const stampCoversConfig =
-      configResult._tag === "Some" &&
-      (configResult.value.code === 0 || configResult.value.code === 1) &&
-      !resolved.split("\n").some((line) => INCLUDE_CONFIG_LINE.test(line));
-    return new Unresolved({ stamp: stampCoversConfig ? configStamp : undefined });
+    return new Unresolved({ stamp });
   }
   const originUrl = remotes.get("origin");
-  const keyUrl = yield* sshResolvedRemoteUrl(remote.remoteUrl, remotes);
-  const originKeyUrl =
+  const primaryResolved = yield* sshResolvedRemoteUrl(remote.remoteUrl, remotes);
+  const originResolved =
     originUrl === undefined || originUrl === remote.remoteUrl
-      ? keyUrl
+      ? primaryResolved
       : yield* sshResolvedRemoteUrl(originUrl, remotes);
+  const baseUsedSshConfig = primaryResolved.usedSshConfig || originResolved.usedSshConfig;
+  const withStamp = (
+    value: {
+      readonly identity: RepositoryIdentity;
+      readonly issueIdentity?: RepositoryIdentity | null;
+    },
+    usedSshConfig: boolean,
+  ): {
+    readonly identity: RepositoryIdentity;
+    readonly issueIdentity?: RepositoryIdentity | null;
+    readonly stamp?: string;
+  } => (stamp !== undefined && !usedSshConfig ? { ...value, stamp } : value);
   const identity = buildRepositoryIdentity({
     ...remote,
-    keyUrl,
+    keyUrl: primaryResolved.url,
     originUrl,
-    originKeyUrl,
+    originKeyUrl: originResolved.url,
     hasLocalOrigin,
     rootPath: cacheKey.rootPath,
   });
-  if (hasLocalOrigin) return { identity, issueIdentity: null };
+  if (hasLocalOrigin) return withStamp({ identity, issueIdentity: null }, baseUsedSshConfig);
   const selected = selectRequirementRemote(
     Array.from(fetchRemotes, ([name, url]) => ({ name, url })),
   );
-  if (!selected) return { identity, issueIdentity: null };
+  if (!selected) return withStamp({ identity, issueIdentity: null }, baseUsedSshConfig);
   if (
     identity.origin === undefined &&
     selected.remoteName === remote.remoteName &&
@@ -537,20 +567,21 @@ const resolveRepositoryIdentityFromCacheKey = Effect.fn(
     (selected.remoteName === "origin" ||
       selected.remoteUrl === fetchRemotes.get(selected.remoteName))
   )
-    return { identity };
+    return withStamp({ identity }, baseUsedSshConfig);
+  const issueResolved =
+    selected.remoteUrl === originUrl
+      ? originResolved
+      : yield* sshResolvedRemoteUrl(selected.remoteUrl, remotes);
   const issueIdentity = buildRepositoryIdentity({
     remoteName: selected.remoteName,
     remoteUrl: selected.remoteUrl,
-    keyUrl:
-      selected.remoteUrl === originUrl
-        ? originKeyUrl
-        : yield* sshResolvedRemoteUrl(selected.remoteUrl, remotes),
+    keyUrl: issueResolved.url,
     originUrl: undefined,
     originKeyUrl: undefined,
     hasLocalOrigin: false,
     rootPath: cacheKey.rootPath,
   });
-  return { identity, issueIdentity };
+  return withStamp({ identity, issueIdentity }, baseUsedSshConfig || issueResolved.usedSshConfig);
 });
 
 const unconfirmedProvider = Symbol("UnconfirmedProvider");
@@ -625,22 +656,72 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
     const gitDir = isBare ? rootPath : path.join(rootPath, ".git");
     const config = yield* statStamp(fileSystem, path.join(gitDir, "config"));
     if (!config?.startsWith("File:")) return undefined;
+    const remotes = yield* statStamp(fileSystem, path.join(gitDir, "remotes"));
+    if (remotes !== "missing") return undefined;
+    const branchesPath = path.join(gitDir, "branches");
+    const branches = yield* statStamp(fileSystem, branchesPath);
+    if (branches === undefined) return undefined;
+    if (branches !== "missing") {
+      if (!branches.startsWith("Directory:")) return undefined;
+      const entries = yield* fileSystem
+        .readDirectory(branchesPath)
+        .pipe(Effect.orElseSucceed(() => undefined));
+      if (entries === undefined || entries.length > 0) return undefined;
+    }
     const shared = yield* sharedConfigFiles;
     if (shared === undefined) return undefined;
     const stamps = yield* Effect.forEach(
       [path.join(gitDir, "config.worktree"), ...shared],
       (file) => statStamp(fileSystem, file),
     );
-    return stamps.includes(undefined) ? undefined : [config, ...stamps].join("|");
+    return stamps.includes(undefined) ? undefined : [config, branches, ...stamps].join("|");
   });
+
+  type ResolvedRemoteIdentity = Exclude<
+    Effect.Success<ReturnType<typeof resolveRepositoryIdentityFromCacheKey>>,
+    Unresolved
+  >;
+  const stampedKeyOf = (cacheKey: RepositoryIdentityCacheKey) =>
+    `${cacheKey.isBare ? "bare" : "work"}\0${cacheKey.rootPath}`;
+  const stampedRemoteIdentities = new Map<
+    string,
+    { readonly stamp: string; readonly value: ResolvedRemoteIdentity }
+  >();
+  let refreshGeneration = 0;
 
   const remoteIdentityCache = yield* Cache.makeWith(
     (cacheKey: RepositoryIdentityCacheKey) =>
-      // Stamped before Git reads the files, so a write in between changes the next comparison.
-      configStamp(cacheKey).pipe(
-        Effect.flatMap((stamp) => resolveRepositoryIdentityFromCacheKey(cacheKey, stamp)),
-        Effect.provideService(ProcessRunner.ProcessRunner, processRunner),
-      ),
+      Effect.gen(function* () {
+        const generationBefore = refreshGeneration;
+        const stampedKey = stampedKeyOf(cacheKey);
+        // Stamped before Git reads the files, so a write in between changes the next comparison.
+        const stamp = yield* configStamp(cacheKey);
+        if (stamp !== undefined && refreshGeneration === generationBefore) {
+          const entry = stampedRemoteIdentities.get(stampedKey);
+          if (entry !== undefined && entry.stamp === stamp) {
+            stampedRemoteIdentities.delete(stampedKey);
+            stampedRemoteIdentities.set(stampedKey, entry);
+            return entry.value;
+          }
+        }
+        const result = yield* resolveRepositoryIdentityFromCacheKey(cacheKey, stamp).pipe(
+          Effect.provideService(ProcessRunner.ProcessRunner, processRunner),
+        );
+        if (refreshGeneration === generationBefore) {
+          if (result instanceof Unresolved || result.stamp === undefined) {
+            stampedRemoteIdentities.delete(stampedKey);
+          } else if (cacheCapacity > 0) {
+            stampedRemoteIdentities.delete(stampedKey);
+            while (stampedRemoteIdentities.size >= cacheCapacity) {
+              const oldestKey = stampedRemoteIdentities.keys().next().value;
+              if (oldestKey === undefined) break;
+              stampedRemoteIdentities.delete(oldestKey);
+            }
+            stampedRemoteIdentities.set(stampedKey, { stamp: result.stamp, value: result });
+          }
+        }
+        return result;
+      }),
     { capacity: cacheCapacity, timeToLive },
   );
 
@@ -664,7 +745,11 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
       }
       if (cacheKey !== undefined) {
         if (cacheKey === null) return null;
-        if (options?.refresh) yield* Cache.invalidate(remoteIdentityCache, cacheKey);
+        if (options?.refresh) {
+          refreshGeneration += 1;
+          stampedRemoteIdentities.delete(stampedKeyOf(cacheKey));
+          yield* Cache.invalidate(remoteIdentityCache, cacheKey);
+        }
         const cached = Option.getOrUndefined(yield* Cache.getOption(remoteIdentityCache, cacheKey));
         if (cached instanceof Unresolved && cached.stamp !== undefined) {
           if (cached.stamp === (yield* configStamp(cacheKey))) return null;
