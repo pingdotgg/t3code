@@ -6,6 +6,8 @@ import { expect, it, vi } from "vite-plus/test";
 
 import {
   addPastedTextAttachment,
+  addVoiceRecording,
+  removeDraftAttachment,
   readDraftAttachments,
   restoreDraftAttachments,
   takeDraftAttachments,
@@ -22,13 +24,23 @@ const { registry, phaseAtoms, configAtoms, runAttachmentUploadCycle, uploadCache
   }),
 );
 
-vi.mock("app-t3uikit", () => ({ T3UIKit: vi.fn() }));
+const importAttachmentFiles = vi.hoisted(() => vi.fn());
+vi.mock("app-t3uikit", () => ({
+  T3UIKit: class {
+    importAttachmentFiles = importAttachmentFiles;
+  },
+}));
 vi.mock("./preferences.ts", () => ({
   readPreferences: () => ({ resizeImageAttachments: true }),
 }));
 vi.mock("../platform/native.ts", () => ({
   randomUUID: () => "id",
-  t3Platform: () => ({ writeCacheFile: async () => {}, uploadCacheFile, cancelUpload: () => {} }),
+  t3Platform: () => ({
+    removeCacheFiles: async () => {},
+    writeCacheFile: async () => {},
+    uploadCacheFile,
+    cancelUpload: () => {},
+  }),
 }));
 vi.mock("../ui/uikit.ts", () => ({ showAlert: async () => {} }));
 vi.mock("../i18n/messages.ts", () => ({ m: String }));
@@ -223,4 +235,41 @@ it("keeps a refused send's finished upload when its attachments go back in the d
 
   expect(await uploadAttachmentsForSend(environmentId, [photo])).toMatchObject({ _tag: "Ready" });
   expect(runAttachmentUploadCycle).toHaveBeenCalledTimes(1);
+});
+
+it("uploads the cached M4A unchanged without decoding the recording", async () => {
+  const { environmentId } = environment("audio", "reconnecting", {
+    environment: { capabilities: { fileAttachments: { maxUploadBytes: 1000000 } } },
+  });
+  const path = "composer-attachments/copy.m4a";
+  importAttachmentFiles.mockResolvedValueOnce({
+    attachments: [{ path, sizeBytes: 436537, thumbnailPath: "", width: 0, height: 0 }],
+  });
+  const decode = vi.fn();
+  const name = "recording-1734300000000-51408ms.m4a";
+  await addVoiceRecording({
+    key: "audio",
+    environmentId,
+    path: "/tmp/voice clip.m4a",
+    m4aName: name,
+    decode,
+    signal: new AbortController().signal,
+    maxBytes: 1000000,
+    existingCount: 0,
+  });
+  expect(importAttachmentFiles).toHaveBeenCalledWith(
+    ["file:///tmp/voice%20clip.m4a"],
+    expect.anything(),
+  );
+  expect(decode).not.toHaveBeenCalled();
+  const attachments = readDraftAttachments("audio");
+  expect(attachments).toMatchObject([{ path, name, mimeType: "audio/mp4", sizeBytes: 436537 }]);
+  runAttachmentUploadCycle.mockReturnValue(
+    Effect.succeed({ status: "uploaded", attachmentId: "voice-id" }),
+  );
+  expect(await uploadAttachmentsForSend(environmentId, attachments)).toMatchObject({
+    _tag: "Ready",
+    references: [{ id: "voice-id", name, mimeType: "audio/mp4", sizeBytes: 436537 }],
+  });
+  removeDraftAttachment("audio", environmentId, attachments[0]!.id);
 });

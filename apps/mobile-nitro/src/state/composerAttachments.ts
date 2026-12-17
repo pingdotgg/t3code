@@ -549,13 +549,60 @@ const ATTACHMENT_LIMIT_MESSAGE = msg`You can attach up to ${{ max: PROVIDER_SEND
 export async function addVoiceRecording(input: {
   readonly key: string;
   readonly environmentId: EnvironmentId;
-  readonly pcm: ArrayBuffer;
+  readonly path: string;
+  readonly m4aName: string | null;
+  readonly decode: () => Promise<ArrayBuffer>;
   readonly signal: AbortSignal;
   readonly maxBytes: number;
   readonly existingCount: number;
 }): Promise<void> {
   if (input.signal.aborted) return;
-  const pcm = new Uint8Array(input.pcm);
+  const limit = clampFileAttachmentUploadBytes(input.maxBytes);
+  const attachment = input.m4aName
+    ? await copyM4aRecording(input.path, input.m4aName, limit)
+    : await saveWavRecording(await input.decode(), limit);
+  const existing = readDraftAttachments(input.key);
+  if (
+    input.signal.aborted ||
+    existing.length + input.existingCount >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS
+  ) {
+    await t3Platform().removeCacheFiles(attachment.path);
+    if (input.signal.aborted) return;
+    throw new VoiceTranscriptionError({
+      code: "transcription-failed",
+      message: mNow(ATTACHMENT_LIMIT_MESSAGE),
+    });
+  }
+  setDraft(input.key, input.environmentId, [...existing, attachment]);
+}
+
+async function copyM4aRecording(
+  path: string,
+  name: string,
+  limit: number,
+): Promise<DraftAttachment> {
+  picker ??= new T3UIKit();
+  const [file] = (
+    await picker.importAttachmentFiles([`file://${encodeURI(path)}`], pickerOptions(1))
+  ).attachments;
+  if (!file) {
+    throw new VoiceTranscriptionError({
+      code: "transcription-failed",
+      message: mNow(msg("This recording couldn’t be read. Try recording again.")),
+    });
+  }
+  if (file.sizeBytes > limit) {
+    await t3Platform().removeCacheFiles(file.path);
+    throw new VoiceTranscriptionError({
+      code: "transcription-failed",
+      message: fileAttachmentTooLargeMessage(mNow(msg("Audio")), limit, mNow),
+    });
+  }
+  return { ...file, id: randomUUID(), kind: "file", name, mimeType: "audio/mp4" };
+}
+
+async function saveWavRecording(buffer: ArrayBuffer, limit: number): Promise<DraftAttachment> {
+  const pcm = new Uint8Array(buffer);
   if (!pcm.length || pcm.length % 2) {
     throw new VoiceTranscriptionError({
       code: "transcription-failed",
@@ -564,7 +611,6 @@ export async function addVoiceRecording(input: {
   }
   const wav = encodeSpeechWav({ s16le: pcm });
   const name = `recording-${Date.now()}.wav`;
-  const limit = clampFileAttachmentUploadBytes(input.maxBytes);
   if (wav.byteLength > limit) {
     throw new VoiceTranscriptionError({
       code: "transcription-failed",
@@ -574,32 +620,17 @@ export async function addVoiceRecording(input: {
   const id = randomUUID();
   const path = `composer-attachments/${id}-${name}`;
   await t3Platform().writeCacheFileBytes(path, wav.buffer);
-  const existing = readDraftAttachments(input.key);
-  if (
-    input.signal.aborted ||
-    existing.length + input.existingCount >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS
-  ) {
-    await t3Platform().removeCacheFiles(path);
-    if (input.signal.aborted) return;
-    throw new VoiceTranscriptionError({
-      code: "transcription-failed",
-      message: mNow(ATTACHMENT_LIMIT_MESSAGE),
-    });
-  }
-  setDraft(input.key, input.environmentId, [
-    ...existing,
-    {
-      id,
-      kind: "file",
-      path,
-      name,
-      mimeType: "audio/wav",
-      sizeBytes: wav.byteLength,
-      width: 0,
-      height: 0,
-      thumbnailPath: "",
-    },
-  ]);
+  return {
+    id,
+    kind: "file",
+    path,
+    name,
+    mimeType: "audio/wav",
+    sizeBytes: wav.byteLength,
+    width: 0,
+    height: 0,
+    thumbnailPath: "",
+  };
 }
 
 /** apps/mobile's onNativePasteImages: pasted or dropped images join the draft, fitted like picks. */

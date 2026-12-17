@@ -41,7 +41,9 @@ export function useVoiceSource(
     peaks: number[];
   } | null>(null);
   const source = file ?? src;
-  const stream = typeof source === "string" && (cached !== undefined || (duration ?? 0) > 60);
+  const compressed = name.endsWith(".m4a");
+  const stream =
+    typeof source === "string" && (compressed || cached !== undefined || (duration ?? 0) > 60);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- owns the local playback URL and aborts history reads on unmount
   useEffect(() => {
@@ -56,7 +58,7 @@ export function useVoiceSource(
               return response.blob();
             })
           : input;
-      const values = cached ?? recordingPeaks(await blob.arrayBuffer());
+      const values = compressed ? [] : (cached ?? recordingPeaks(await blob.arrayBuffer()));
       if (controller.signal.aborted) return;
       url = URL.createObjectURL(blob);
       setPreview({ source: input, url, peaks: values });
@@ -69,7 +71,7 @@ export function useVoiceSource(
       controller.abort();
       if (url) URL.revokeObjectURL(url);
     };
-  }, [cached, duration, source, stream]);
+  }, [cached, compressed, duration, source, stream]);
 
   if (preview && preview.source === source) return preview;
   return { url: duration == null || stream ? src : undefined, peaks: cached };

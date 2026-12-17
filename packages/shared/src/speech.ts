@@ -240,12 +240,41 @@ export function encodeSpeechWav(samples: Float32Array | { readonly s16le: Uint8A
   return new Uint8Array(buffer);
 }
 
-/** Recorder WAVs have a fixed 44-byte header and 32,000 bytes per second. */
+export function voiceM4aMode(capabilities: object | undefined) {
+  const mode = capabilities && "voiceM4a" in capabilities ? capabilities.voiceM4a : undefined;
+  return mode === "decode" || mode === "passthrough" ? mode : undefined;
+}
+
+// Codex and Antigravity already accept AAC. Generic ACP needs a host that can produce WAV.
+export function m4aRecordingName(
+  path: string,
+  driver: string | undefined,
+  durationMillis: number | undefined,
+  createdAt: number,
+  capabilities?: object,
+) {
+  if (
+    !path.endsWith(".m4a") ||
+    (driver !== "codex" && driver !== "antigravity" && voiceM4aMode(capabilities) !== "decode")
+  )
+    return null;
+  const ms = Math.round(durationMillis ?? 0);
+  return Number.isSafeInteger(ms) && ms > 0 && ms < 1_000_000_000
+    ? `recording-${createdAt}-${ms}ms.m4a`
+    : null;
+}
+
+/** M4A is variable-rate. Recorder WAVs have a 44-byte header and 32,000 bytes per second. */
 export function voiceMessageDuration(file: {
   readonly name: string;
   readonly mimeType?: string | undefined;
   readonly sizeBytes: number;
 }): number | null {
+  if (file.name.endsWith(".m4a")) {
+    if (file.sizeBytes <= 0 || (file.mimeType && file.mimeType !== "audio/mp4")) return null;
+    const match = /^recording-\d{13}-([1-9]\d{0,8})ms\.m4a$/.exec(file.name);
+    return match ? Number(match[1]) / 1_000 : null;
+  }
   if (
     (file.mimeType && file.mimeType !== "audio/wav") ||
     !/^(?:Voice(?: [1-9]\d*)?|recording-\d{13})\.wav$/.test(file.name) ||
@@ -270,23 +299,25 @@ export function speechPcm16ToFloat32(bytes: Uint8Array): Uint8Array<ArrayBuffer>
   return new Uint8Array(pcm.buffer);
 }
 
+export type SpeechUpload = SpeechPcm | { readonly m4a: Uint8Array };
+const M4A_FLAG = 0x4000_0000;
 const PCM16_FLAG = 0x8000_0000;
 
 /**
- * Binary requests contain a four-byte JSON length, UTF-8 options, then unencoded PCM. The length's
- * top bit marks 16-bit PCM, so a server that reads only Float32 rejects the request as too long.
+ * The high bits of the JSON length mark PCM16 or M4A. Older hosts reject unknown encodings
+ * as oversized metadata instead of interpreting compressed data as samples.
  */
 export function encodeSpeechPcmRequest(
-  pcm: SpeechPcm,
+  pcm: SpeechUpload,
   options: SpeechTranscriptionOptions,
 ): Uint8Array<ArrayBuffer> {
   const metadata = textEncoder.encode(encodeOptions(options));
   if (metadata.byteLength > SPEECH_MAX_OPTIONS_BYTES)
     throw new Error("Speech options are too large.");
-  const pcm16 = "s16le" in pcm;
-  const audio = pcm16 ? pcm.s16le : pcm;
+  const flag = "m4a" in pcm ? M4A_FLAG : "s16le" in pcm ? PCM16_FLAG : 0;
+  const audio = "m4a" in pcm ? pcm.m4a : "s16le" in pcm ? pcm.s16le : pcm;
   const body = new Uint8Array(4 + metadata.byteLength + audio.byteLength);
-  new DataView(body.buffer).setUint32(0, metadata.byteLength + (pcm16 ? PCM16_FLAG : 0), true);
+  new DataView(body.buffer).setUint32(0, metadata.byteLength + flag, true);
   body.set(metadata, 4);
   body.set(audio, 4 + metadata.byteLength);
   return body;
