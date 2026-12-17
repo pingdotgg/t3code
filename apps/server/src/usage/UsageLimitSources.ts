@@ -20,6 +20,7 @@ import {
   httpQuotaAccountProviderInstanceIds,
   hubRoutes,
   readHttpQuotaAccountBinding,
+  windowLimitsModel,
 } from "@t3tools/shared/usageLimits";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -43,7 +44,6 @@ import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretReso
 import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
 import { resolveSettingsSecrets } from "../secrets/settingsSecretValue.ts";
 import * as Settings from "../serverSettings.ts";
-import { windowLimitsModel } from "../provider/claudeUsageLimits.ts";
 import { makeCliproxyApi } from "./cliproxyApi.ts";
 import { readMeituanOidcAccounts } from "./meituanOidcUsage.ts";
 

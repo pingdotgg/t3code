@@ -33,6 +33,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { routineSpan } from "@t3tools/shared/observability";
 
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
+import { usageProbeTime } from "@t3tools/provider-core/server/usageLimits";
 import * as ModelManifest from "./ModelManifest.ts";
 import { applyProviderCompatibility } from "./providerCompatibility.ts";
 import * as ServerConfig from "../config.ts";
@@ -482,7 +483,11 @@ export const mergeProviderSnapshot = (
 const haveProvidersChanged = (
   previousProviders: ReadonlyArray<ServerProvider>,
   nextProviders: ReadonlyArray<ServerProvider>,
-): boolean => !Equal.equals(previousProviders, nextProviders);
+): boolean =>
+  !Equal.equals(previousProviders, nextProviders) ||
+  nextProviders.some(
+    (provider, index) => usageProbeTime(provider) !== usageProbeTime(previousProviders[index]!),
+  );
 
 const readAdapterCapabilities = (
   instance: ProviderInstance,
