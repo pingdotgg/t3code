@@ -41,3 +41,13 @@ AutoFill and the linked Mac login avoid the clipboard. Passwords with leading or
 In the Mac development app, enable View > Check 1Password on Incoming Secret Requests on each participating Mac. While the same live request is open on both Macs, each can start its own CLI sign-in check. The check reads no vault item and never submits an answer. A warm session may skip Touch ID. When the host accepts a reply, including one from iPhone, the other cards close and T3 stops its pending checks. 1Password controls dismissal of its own windows. The setting resets on app restart.
 
 For compatible remote tasks, ask the agent to use `request_secret`. Running `op` directly or choosing a server-side reference can still open a prompt on the host. A local answer cannot approve or dismiss that prompt.
+
+## When you paste API keys
+
+On web and desktop, paste one key per line, on its own or as `NAME=value`. Recognized keys appear as chips. Other lines stay in the draft, so check them before sending. Detection covers common key formats, including OpenRouter, Anthropic, OpenAI and GitHub. It can miss unfamiliar formats and keys embedded in prose. Public variables such as `VITE_*` are skipped. Older servers paste everything as text.
+
+- Select a chip to check the value, rename it or remove it. If two keys have the same name, rename one or choose **Replace existing** on the duplicate.
+- Choose **Secure key** or **Secure all** to save each key in a private file on the server. The agent can read the files for about 24 hours. Review your message before sending. It includes the names and file references. To switch machines, remove those references from the draft and secure the keys again on the new machine.
+- **Paste as is** puts the full key in your draft after confirmation. **Ctrl+Shift+V** (**Cmd+Shift+V** on macOS) skips detection entirely.
+- If the agent is asking for a secret, pasting a single key fills an empty hidden field on that request. You still choose whether to save it.
+- If a question requires a minimum number of selections, pasted keys stay in your thread draft. Review them after you answer the question.

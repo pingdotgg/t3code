@@ -39,7 +39,15 @@ import {
   MinusIcon,
   ShieldCheckIcon,
 } from "lucide-react";
-import { useContext, useEffect, useId, useRef, useState, type FormEvent } from "react";
+import {
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import { flushSync } from "react-dom";
 
 import { environmentThreadStateAtom } from "../../state/threads";
@@ -89,6 +97,18 @@ export function SecretRequestCard(props: {
       item={item}
     />
   );
+}
+
+type FillSecret = (value: string) => boolean;
+const pendingRequests = new Map<string, Set<FillSecret>>();
+
+export function fillPendingSecretRequest(
+  environmentId: EnvironmentId,
+  threadId: string,
+  value: string,
+) {
+  const requests = pendingRequests.get(`${environmentId}\u0000${threadId}`);
+  return requests ? [...requests].reverse().some((fill) => fill(value)) : false;
 }
 
 const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];
@@ -211,6 +231,33 @@ function PendingSecretRequestForm(props: {
       ? secretRequestAnswerInput(item, { type: "save", values }) !== null
       : reference.trim().length > 0;
 
+  const formRef = useRef<HTMLFormElement>(null);
+  const fill = useEffectEvent((value: string) => {
+    if (inFlight.current || source !== null) return false;
+    const index = inputs.findIndex(
+      (input) => input.secret && !secretRequestValue(values, input.key),
+    );
+    const input = inputs[index];
+    if (!input) return false;
+    flushSync(() => {
+      setError(null);
+      setValues((current) => ({ ...current, [input.key]: value }));
+    });
+    formRef.current?.ownerDocument.getElementById(inputId(index))?.focus();
+    return true;
+  });
+  const requestKey = `${props.environmentId}\u0000${item.threadId}`;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- register the mounted request as a paste target for this thread
+  useEffect(() => {
+    const requests = pendingRequests.get(requestKey) ?? new Set<FillSecret>();
+    const take = (value: string) => fill(value);
+    pendingRequests.set(requestKey, requests.add(take));
+    return () => {
+      requests.delete(take);
+      if (!requests.size) pendingRequests.delete(requestKey);
+    };
+  }, [requestKey]);
+
   const send = async (reply: SecretRequestReply, localGeneration?: number) => {
     const input = secretRequestAnswerInput(item, reply);
     if (input === null || inFlight.current) return;
@@ -275,6 +322,7 @@ function PendingSecretRequestForm(props: {
 
   return (
     <form
+      ref={formRef}
       data-v2-item-type={item.type}
       className="flex min-w-0 flex-col rounded-xl border border-border/60 bg-card p-1"
       onSubmit={onSubmit}

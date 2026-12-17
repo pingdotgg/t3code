@@ -178,7 +178,9 @@ const legacyFonts: Record<string, string> = {
 const legacyImages: Record<string, string> = { "image/jpg": "image/jpeg" };
 function normalizeImageMime(mime: string | undefined) {
   const normalized = mime?.trim().toLowerCase();
-  return normalized && Object.hasOwn(legacyImages, normalized) ? legacyImages[normalized]! : mime;
+  return normalized && Object.hasOwn(legacyImages, normalized)
+    ? legacyImages[normalized]!
+    : normalized;
 }
 const audiovisual: Record<string, string> = {
   mp3: "audio/mpeg",
@@ -255,8 +257,9 @@ const attr = (name: string, value: string | undefined) =>
   value === undefined ? "" : ` ${name}="${escape(value)}"`;
 const urlFragment = (href: string) => /#.*/s.exec(href.trim())?.[0] ?? "";
 const extension = (path: string) => path.split(".").at(-1)?.toLowerCase() ?? "";
+const normalizeTitleSpace = (value: string) => value.replace(/\s+/g, " ").trim();
 const shortTitle = (value: string) => {
-  const characters = Array.from(value.replace(/\s+/g, " ").trim().slice(0, 122));
+  const characters = Array.from(normalizeTitleSpace(value).slice(0, 122));
   let end = 0;
   for (let length = 0; end < characters.length; end++) {
     length += characters[end]!.length;
@@ -287,6 +290,37 @@ function navLabelText(node: XmlNode): string {
   if (node.name === "img")
     return node.attrs.alt?.trim() ? node.attrs.alt : (node.attrs.title ?? "");
   return node.name === "#text" ? node.text : node.children.map(navLabelText).join("");
+}
+
+// Resolve references once per navigation document, including labels after the table of contents.
+function navLinkTitles(root: XmlNode, links: XmlNode[]) {
+  const requested = new Set(
+    links.flatMap((link) => link.attrs["aria-labelledby"]?.split(/\s+/) ?? []),
+  );
+  requested.delete("");
+  const titles = new Map<string, string>();
+  function visit(node: XmlNode) {
+    if (omitted.has(tagName(node))) return;
+    const id = node.attrs.id;
+    if (id && requested.delete(id)) {
+      // A referenced element names itself by its own aria-label before its contents.
+      const title =
+        normalizeTitleSpace(node.attrs["aria-label"] ?? "") ||
+        normalizeTitleSpace(navLabelText(node));
+      if (title) titles.set(id, title.slice(0, 122));
+    }
+    if (requested.size) for (const child of node.children) visit(child);
+  }
+  if (requested.size) visit(root);
+  return (link: XmlNode) => {
+    const refs = link.attrs["aria-labelledby"]?.split(/\s+/) ?? [];
+    return shortTitle(
+      [...new Set(refs)]
+        .map((id) => titles.get(id))
+        .filter(Boolean)
+        .join(" "),
+    );
+  };
 }
 
 async function readXmlText(archive: JSZip, path: string) {
@@ -544,12 +578,18 @@ export async function openEpub(archive: JSZip) {
 
   const chapterTitles: (string | undefined)[] = Array.from({ length: chapters.length });
   const contents = new Map<string, EpubLocation & { title: string }>();
-  function addContents(base: string, href: string | undefined, label: XmlNode | undefined) {
+  function addContents(
+    base: string,
+    href: string | undefined,
+    label: XmlNode | undefined,
+    referencedTitle?: string,
+  ) {
     const location = href && resolve(base, href);
     if (!location || !label) return;
     const title =
       label.name === "a"
-        ? (shortTitle(label.attrs["aria-label"] ?? "") ??
+        ? (referencedTitle ??
+          shortTitle(label.attrs["aria-label"] ?? "") ??
           shortTitle(navLabelText(label)) ??
           shortTitle(label.attrs.title ?? ""))
         : shortTitle(text(label));
@@ -570,7 +610,11 @@ export async function openEpub(archive: JSZip) {
       const toc = find(root, "nav").find((node) =>
         node.attrs["epub:type"]?.split(/\s+/).includes("toc"),
       );
-      if (toc) for (const link of find(toc, "a")) addContents(path, link.attrs.href, link);
+      if (toc) {
+        const links = find(toc, "a");
+        const referencedTitle = navLinkTitles(root, links);
+        for (const link of links) addContents(path, link.attrs.href, link, referencedTitle(link));
+      }
     } else {
       function walk(node: XmlNode) {
         if (node.name === "navPoint")

@@ -140,6 +140,7 @@ import { primaryServerKeybindingsAtom } from "~/state/server";
 import { hasCommandForKeyDown } from "~/shortcuts/dispatcher";
 import { fileDisplayName } from "@t3tools/shared/path";
 import { WorkspaceEntryTooltip } from "./chat/WorkspaceEntryIcon";
+import { SavedSecretChip } from "./chat/SavedSecretChip";
 import { FileTagChipContent } from "./chat/FileTagChip";
 import { SkillChipPopover, skillPopoverDescription } from "./chat/SkillInlineText";
 import { AssistantCitationChip } from "./chat/AssistantCitationChip";
@@ -190,7 +191,7 @@ export interface ComposerPromptEditorHandle {
   focus: () => void;
   focusAt: (cursor: number) => void;
   focusAtEnd: () => void;
-  pasteAtCodeBlockEnd: (clipboardData: DataTransfer) => boolean;
+  pasteAtCodeBlockEnd: (text: string) => boolean;
   readSelectionRange: () => { start: number; end: number };
   captureAttachmentInsertion: () => ComposerAttachmentInsertion | undefined;
   waitForComposition: (signal: AbortSignal) => Promise<void> | undefined;
@@ -364,6 +365,30 @@ function resolvedThemeFromDocument(): "light" | "dark" {
 
 const CHIP_NODE_SELECTION_CLASS_NAME =
   "relative inline-flex min-w-0 max-w-full select-none items-baseline data-[composer-chip-selected]:after:pointer-events-none data-[composer-chip-selected]:after:absolute data-[composer-chip-selected]:after:inset-0 data-[composer-chip-selected]:after:rounded-sm data-[composer-chip-selected]:after:bg-[Highlight] data-[composer-chip-selected]:after:opacity-30 data-[composer-chip-selected]:after:content-['']";
+
+const ComposerSecretExtension = Node.create({
+  name: "composer-secret",
+  group: "inline",
+  inline: true,
+  atom: true,
+  addAttributes() {
+    return { name: { default: "" }, source: { default: "" } };
+  },
+  renderHTML({ node }) {
+    return ["span", {}, node.attrs.source];
+  },
+  addNodeView() {
+    return ReactNodeViewRenderer(ComposerSecretNodeView);
+  },
+});
+
+function ComposerSecretNodeView({ node }: NodeViewProps) {
+  return (
+    <NodeViewWrapper as="span" className={CHIP_NODE_SELECTION_CLASS_NAME}>
+      <SavedSecretChip name={node.attrs.name} />
+    </NodeViewWrapper>
+  );
+}
 
 const ComposerMentionExtension = Node.create({
   name: "composer-mention",
@@ -1230,6 +1255,7 @@ function createComposerExtensions(richText: boolean) {
     ComposerUndoGroupingExtension,
     ComposerTextDirectionExtension,
     ComposerMentionExtension,
+    ComposerSecretExtension,
     ComposerSkillExtension,
     ComposerModelExtension,
     ComposerCitationExtension,
@@ -1572,6 +1598,7 @@ function ComposerPromptEditorTiptapInner(
     let text = importPastedComposerText(paste, readCallbacks().importContextFragment);
     const tokens = literalText ? [] : collectComposerPromptInlineTokens(`${text}\n`);
     const isChip = (token: (typeof tokens)[number] | undefined) =>
+      token?.type === "secret" ||
       token?.type === "mention" ||
       (token?.type === "skill" && skillLabelFor(token.value) !== null) ||
       (token?.type === "model" && isKnownModel(token.instanceId, token.model));
@@ -1782,11 +1809,26 @@ function ComposerPromptEditorTiptapInner(
               event.stopPropagation();
               const backward =
                 event.key === "Home" || event.key === "ArrowUp" || event.key === backArrow;
-              selection.modify(
-                event.shiftKey ? "extend" : "move",
-                backward ? "backward" : "forward",
-                boundary,
-              );
+              const alter = event.shiftKey ? "extend" : "move";
+              for (;;) {
+                const { focusNode, focusOffset } = selection;
+                selection.modify(alter, backward ? "backward" : "forward", boundary);
+                // Chromium does not move forward from just before a chip that starts a
+                // line, so step over the chip and retry.
+                const chip = focusNode?.childNodes[focusOffset];
+                if (
+                  backward ||
+                  !focusNode ||
+                  selection.focusNode !== focusNode ||
+                  selection.focusOffset !== focusOffset ||
+                  !(chip instanceof HTMLElement) ||
+                  chip.isContentEditable
+                ) {
+                  break;
+                }
+                if (event.shiftKey) selection.extend(focusNode, focusOffset + 1);
+                else selection.collapse(focusNode, focusOffset + 1);
+              }
               if (selection.anchorNode && selection.focusNode) {
                 const tr = view.state.tr.setSelection(
                   TextSelection.create(
@@ -2245,7 +2287,7 @@ function ComposerPromptEditorTiptapInner(
     selectionRangeRef.current = { start, end };
     setIsEmpty(value.length === 0);
     const rootElement = editor.view.dom;
-    const isFocused = Boolean(rootElement && document.activeElement === rootElement);
+    const isFocused = rootElement.ownerDocument.activeElement === rootElement;
     if (!initialSelection && previousSnapshot.value === value && !isFocused) return;
 
     const restoreSavedDraftState = (localSetAside: { key: string; state: EditorState } | null) => {
@@ -2516,12 +2558,11 @@ function ComposerPromptEditorTiptapInner(
               ),
         );
       },
-      pasteAtCodeBlockEnd: (clipboardData) => {
+      pasteAtCodeBlockEnd: (text) => {
         if (!editor?.isEditable) return false;
         const { view } = editor;
         const end = Selection.atEnd(view.state.doc);
         if (!end.$from.parent.type.spec.code) return false;
-        const text = readPastedPlainText(clipboardData);
         if (!text) return false;
         view.focus();
         view.dispatch(
