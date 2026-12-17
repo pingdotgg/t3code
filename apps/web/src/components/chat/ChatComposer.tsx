@@ -3896,10 +3896,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const pickComposerFolderStable = useStableCallback(pickComposerFolder);
 
   const offerToStorePastedSecret = (
-    text: string,
+    clipboard: PastedComposerClipboard,
     selection: { readonly start: number; readonly end: number } | null,
   ): boolean => {
-    const paste = detectPastedSecrets(text);
+    const paste = detectPastedSecrets(clipboard.text);
     if (!paste) return false;
     const [first] = paste.secrets;
     if (
@@ -3922,9 +3922,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       id: nextKeyId.current++,
     }));
     setPendingKeys((current) => [...current, ...added]);
-    if (paste.text && selection) applyPromptReplacement(selection.start, selection.end, paste.text);
-    else if (paste.text) insertComposerTextAtEnd(paste.text);
-    else focusComposer();
+    const remaining = importPastedComposerText(
+      { text: paste.text, context: clipboard.context },
+      importContextFragment,
+    );
+    if (selection && (remaining || selection.start !== selection.end)) {
+      applyPromptReplacement(selection.start, selection.end, remaining);
+    } else if (remaining) {
+      insertComposerTextAtEnd(remaining);
+    } else {
+      focusComposer();
+    }
     return true;
   };
   const offerToStorePastedSecretStable = useStableCallback(offerToStorePastedSecret);
@@ -3951,11 +3959,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
   });
   const currentSecretOwner = useStableCallback(() => secretOwner);
-  const secureKeys = async () => {
-    if (!canStorePastedSecrets || duplicateNames || savingRef.current) return;
-    savingRef.current = true;
-    setSavingKeys(true);
-    pendingDraftWork.begin(attachmentTargetKey);
+  const saveKeys = async () => {
     try {
       const saved = [];
       for (const key of keys) {
@@ -3979,11 +3983,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         const ids = new Set(saved.map((key) => key.id));
         setPendingKeys((current) => current.filter((key) => !ids.has(key.id)));
       }
-    } finally {
+    } catch {
+      toastManager.add({ type: "error", title: gt`Could not secure all keys. Try again.` });
+    }
+  };
+  const secureKeys = () => {
+    if (!canStorePastedSecrets || duplicateNames || savingRef.current) return;
+    savingRef.current = true;
+    setSavingKeys(true);
+    pendingDraftWork.begin(attachmentTargetKey);
+    void saveKeys().finally(() => {
       pendingDraftWork.end(attachmentTargetKey);
       savingRef.current = false;
       setSavingKeys(false);
-    }
+    });
   };
   const secureKeysStable = useStableCallback(secureKeys);
 
@@ -4071,17 +4084,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     const bypassAutoAttachment = consumePasteAsTextShortcut(pasteAsTextShortcutUntilRef);
     const routed = routeClipboardFiles(event.clipboardData, bypassAutoAttachment, readClipboard);
-    if (routed.handled) {
+    if (routed.handled || (!bypassAutoAttachment && offerToStorePastedSecret(routed.paste, readLiveComposerSelection()))) {
       event.preventDefault();
       event.stopPropagation();
       return;
     }
     if (routed.paste.context?.records.length) return;
-    if (!bypassAutoAttachment && offerToStorePastedSecret(routed.paste.text, readLiveComposerSelection())) {
-      event.preventDefault();
-      event.stopPropagation();
-      return;
-    }
     if (!foldPastedText(routed.paste.text, bypassAutoAttachment)) {
       return;
     }
@@ -4393,12 +4401,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         if (!canInsertComposerText) return false;
         const shortcutArmed = consumePasteAsTextShortcut(pasteAsTextShortcutUntilRef);
         const bypassAutoAttachment = options.bypassAutoAttachment || shortcutArmed;
-        if (
-          !bypassAutoAttachment &&
-          offerToStorePastedSecretStable(clipboardData.getData("text/plain"), null)
-        ) {
-          return true;
-        }
         const routed = routeClipboardFilesStable(
           clipboardData,
           bypassAutoAttachment,
@@ -4408,6 +4410,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         );
         if (routed.handled) return true;
         const paste = routed.paste;
+        if (!bypassAutoAttachment && offerToStorePastedSecretStable(paste, null)) return true;
         if (composerEditorRef.current?.pasteAtCodeBlockEnd(clipboardData)) return true;
         if (paste.context?.records.length) {
           return insertComposerTextAtEndStable(paste.text, { clipboardPaste: paste });
