@@ -297,6 +297,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       stateDir,
       processEnv,
     );
+    // Without the profile, a check's label is the plan the sign-in token was issued with.
+    const checkReadProfile = yield* Ref.make(false);
     // A probe holds the organization ID only if access was allowed, so a changed answer probes again.
     const resolveCapabilities = usageAccess.pipe(
       Effect.flatMap((allowed) =>
@@ -305,12 +307,18 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       // The plan is read on every check: the profile can change while the probe is still cached.
       Effect.zipWith(readAccount, ({ capabilities }, account) => {
         const savedPlan = hasEnvironmentToken ? undefined : claudeSavedPlan(capabilities, account);
-        return savedPlan === undefined ? capabilities : { ...capabilities, savedPlan };
+        return {
+          account,
+          capabilities: savedPlan === undefined ? capabilities : { ...capabilities, savedPlan },
+        };
       }),
+      Effect.tap(({ account }) => Ref.set(checkReadProfile, account !== undefined)),
+      Effect.map(({ capabilities }) => capabilities),
       Effect.provideService(FileSystem.FileSystem, fileSystem),
     );
 
-    const checkProvider = catalogService.refreshInBackground.pipe(
+    const checkProvider = Ref.set(checkReadProfile, false).pipe(
+      Effect.andThen(catalogService.refreshInBackground),
       Effect.andThen(
         modelCatalog.pipe(
           Effect.flatMap((catalog) =>
@@ -440,6 +448,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
           Effect.map(stampIdentity),
         ),
       checkProvider,
+      checkObservedPlan: Ref.get(checkReadProfile),
       checkUsageLimits,
       invalidateUsageCache: Cache.invalidateAll(capabilitiesProbeCache),
       awaitEnrichmentOnRefresh: true,

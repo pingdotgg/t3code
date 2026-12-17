@@ -104,6 +104,12 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   readonly haveSettingsChanged: (previous: Settings, next: Settings) => boolean;
   readonly initialSnapshot: (settings: Settings) => Effect.Effect<ServerProvider>;
   readonly checkProvider: Effect.Effect<ServerProvider, ServerSettingsError>;
+  /**
+   * Read after each `checkProvider`: true when that check read the plan from its source, so its
+   * label is newer than a usage label stored before the check began. Otherwise a check's label
+   * may be a fallback, and the label stored with retained usage stands.
+   */
+  readonly checkObservedPlan?: Effect.Effect<boolean>;
   readonly checkUsageLimits?: Effect.Effect<UsageLimitsProbeResult>;
   /** While usage reads probeFailed, the interval reruns only `checkUsageLimits`, not the full check. */
   readonly recoverUsageOnInterval?: boolean;
@@ -325,6 +331,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     const probedSnapshot = yield* input.checkProvider.pipe(
       Effect.provideService(DeferringFailedCheck, options?.deferFailure === true),
     );
+    const observedPlan = input.checkObservedPlan ? yield* input.checkObservedPlan : false;
     // One failed periodic check over a ready provider is often transient; recheck before showing it.
     if (
       options?.deferFailure === true &&
@@ -371,10 +378,10 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
             probedSnapshot.auth.type !== previous.type
               ? undefined
               : state.snapshot.auth.workspaceId;
-          // Usage can be retained from before this check; a plan the check names itself is newer
-          // than a label stored before it began, but not than one that arrived while it ran.
+          // Usage can be retained from before this check; a plan the check observed is newer than
+          // a label stored before it began, but not than one that arrived while it ran.
           const supersededLabel =
-            typeof state.usageAuthLabel === "string" &&
+            observedPlan &&
             state.usageAuthLabel === beforeProbe.usageAuthLabel &&
             probedSnapshot.auth.label !== undefined;
           const usageAuthLabel =

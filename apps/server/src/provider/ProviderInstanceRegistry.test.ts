@@ -817,6 +817,8 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
           label: "Claude Team Subscription",
           workspaceId: "fake-org",
         });
+        // Nor does a full check that could not read it replace the plan with the token's.
+        expect((yield* instance!.snapshot.refresh).auth.label).toBe("Claude Team Subscription");
 
         yield* saveProfile("claude_pro");
         expect((yield* refreshLimits).auth.label).toBe("Claude Pro Subscription");

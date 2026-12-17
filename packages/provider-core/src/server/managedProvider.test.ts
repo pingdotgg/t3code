@@ -706,9 +706,9 @@ describe("makeManagedServerProvider", () => {
     ).pipe(Effect.provide(layerAlwaysRunTest)),
   );
 
-  it.effect(
-    "a check's own plan replaces a usage label stored before it, not one stored during it",
-    () =>
+  it.effect.each([true, false])(
+    "a check that observed the plan (%s) replaces a usage label stored before it, not one stored during it",
+    (observedPlan) =>
       Effect.scoped(
         Effect.gen(function* () {
           const gate = yield* Ref.make<{
@@ -741,6 +741,7 @@ describe("makeManagedServerProvider", () => {
                 },
               } satisfies ServerProvider),
             ),
+            checkObservedPlan: Effect.succeed(observedPlan),
             refreshOnInterval: false,
           });
           yield* Stream.take(provider.streamChanges, 1).pipe(Stream.runDrain);
@@ -755,7 +756,8 @@ describe("makeManagedServerProvider", () => {
 
           yield* reportUsage(5, "tier-1");
           const afterStored = yield* provider.refresh;
-          assert.strictEqual(afterStored.auth.label, "Plus");
+          // A check whose label may be a fallback keeps the label of the usage it retains.
+          assert.strictEqual(afterStored.auth.label, observedPlan ? "Plus" : "tier-1");
           assert.strictEqual(afterStored.usageLimits?.windows[0]?.usedPercent, 5);
 
           const held = {
@@ -768,6 +770,14 @@ describe("makeManagedServerProvider", () => {
           yield* reportUsage(7, "tier-2");
           yield* Deferred.succeed(held.release, undefined);
           assert.strictEqual((yield* Fiber.join(refresh)).auth.label, "tier-2");
+
+          // The retained label is still known as the usage report's, so a report without one clears it.
+          yield* provider.applyUsageLimits({
+            checkedAt: "2026-04-10T00:08:00.000Z",
+            windows: [{ id: "five_hour", kind: "session", label: "Session", usedPercent: 8 }],
+            complete: true,
+          });
+          assert.isUndefined((yield* provider.getSnapshot).auth.label);
         }),
       ).pipe(Effect.provide(layerAlwaysRunTest)),
   );
