@@ -283,11 +283,27 @@ describe("pull request body segmentation", () => {
     ]);
   });
 
-  it("does not spend the parse budget on comments that hide no media", () => {
+  it("keeps the parse budget for code spans after a comment", () => {
     const example = "Example `code\nhttps://example.org/old.mp4\nend`";
-    for (const comment of ["Release preview <!-- note -->", "Release preview <!--\nTODO\n-->"]) {
-      const body = `${comment}\n${"word ".repeat(3265)}\n\n${example}`;
+    for (const comment of [
+      "Release preview <!-- note -->",
+      "Release preview <!--\nTODO\n-->",
+      "Preview <!--\nhttps://example.org/hidden.mp4\n-->",
+    ]) {
+      const body = `${comment}\n${"word ".repeat(3260)}\n\n${example}\n\n<!-- note -->`;
       expect(split(body).filter((segment) => segment.kind === "attachment")).toEqual([]);
+    }
+  });
+
+  it("does not let a numbered fence inside a comment swallow later media", () => {
+    const live = "https://example.org/live.mp4";
+    for (const body of [
+      `Release notes <!--\n2. \`\`\`\n   -->\n\n   ${live}`,
+      `Release notes <!--\n2. \`\`\`\n   x -->\n   ${live}`,
+    ]) {
+      expect(split(body).filter((segment) => segment.kind === "attachment")).toEqual([
+        { id: expect.any(String), kind: "attachment", url: live, media: "video" },
+      ]);
     }
   });
 

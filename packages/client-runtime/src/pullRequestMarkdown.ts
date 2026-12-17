@@ -148,6 +148,16 @@ const TAG_WITH_BACKTICK_PATTERN = /<[A-Za-z/!?][^<>`]*`[^<>]*>/u;
  * starts. `first` is the earliest line still pending as Markdown. Runs pair as Markdown pairs
  * them, so a paragraph whose code spans all closed costs no parse and keeps its media.
  */
+function paragraphCommentEnds(lines: ReadonlyArray<string>): Int32Array {
+  const ends = new Int32Array(lines.length + 1).fill(-1);
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const line = lines[index]!;
+    if (line.includes("-->")) ends[index] = index;
+    else if (!BLANK_LINE_PATTERN.test(line)) ends[index] = ends[index + 1]!;
+  }
+  return ends;
+}
+
 function mayStartInCodeSpan(lines: ReadonlyArray<string>, first: number, index: number): boolean {
   let start = index;
   const earliest = Math.max(first, index - CODE_SPAN_MAX_LINES);
@@ -455,7 +465,10 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
   let flowLine: ReturnType<typeof markdownFlowLineLookup> | undefined;
   let tableScannedThrough = -1;
   let lineStart = baseOffset;
-  const lastCommentEnd = body.lastIndexOf("-->");
+  // Comments get their own parse budget so they never starve the code-span lookups above.
+  let commentLine: ReturnType<typeof markdownFlowLineLookup> | undefined;
+  // Per line, the first line at or after it in the same paragraph holding `-->`, or -1.
+  let commentEndLine: Int32Array | undefined;
   // Whether a `<!--` after prose on an earlier line of this paragraph is still unclosed.
   let proseCommentOpen = false;
   for (let index = 0; index < lines.length; lineStart += lines[index]!.length + 1, index += 1) {
@@ -510,7 +523,8 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
       if (canBeProse || canBeIndentedCode || canBeNested) {
         const kind = (flowLine ??= markdownFlowLineLookup(body))(index + 1);
         if (
-          (canBeProse && (kind === "paragraph" || kind === "inline-code")) ||
+          (canBeProse &&
+            (kind === "paragraph" || kind === "inline-code" || kind === "inline-comment")) ||
           (canBeIndentedCode && kind === "indented-code") ||
           kind === "code-end"
         ) {
@@ -593,12 +607,12 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
       continue;
     }
     // Only the parse can tell a comment opened after prose from a literal `<!--`, and it is
-    // asked only when a later `-->` could close one.
+    // asked only when a `-->` later in the paragraph could close one.
     if (
       (bareAttachment !== null || isVideoTag) &&
       proseCommentOpen &&
-      lastCommentEnd >= lineStart - baseOffset &&
-      (flowLine ??= markdownFlowLineLookup(body))(index + 1) === "inline-comment"
+      (commentEndLine ??= paragraphCommentEnds(lines))[index]! >= 0 &&
+      (commentLine ??= markdownFlowLineLookup(body))(index + 1) === "inline-comment"
     ) {
       markdown.push(line);
       continue;
