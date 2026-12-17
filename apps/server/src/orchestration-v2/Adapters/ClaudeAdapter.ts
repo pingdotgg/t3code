@@ -13175,18 +13175,22 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               message.scope !== "local" &&
               input.replayed !== true
             ) {
-              const slug = (id: string) =>
-                resolveClaudeReportedModelSlug(modelCatalog, id.trim().replace(/\[1m\]$/i, ""));
+              const wireId = (id: string) => id.trim().replace(/\[1m\]$/i, "");
+              const slug = (id: string) => resolveClaudeReportedModelSlug(modelCatalog, wireId(id));
               const from = slug(message.original_model);
               const to = slug(message.fallback_model);
               const selection = context.input.modelSelection;
-              if (from && to && from !== to && from === slug(liveQuery.selection.apiModelId)) {
+              const routedCatalog =
+                from && to && from !== to ? yield* routedCatalogFor(liveQuery) : undefined;
+              // A routed family alias such as `opus` can point at a model other than its catalog owner.
+              const liveModel =
+                routedCatalog?.models.find(
+                  (entry) => entry.apiModel === wireId(liveQuery.selection.apiModelId),
+                )?.model.slug ?? slug(liveQuery.selection.apiModelId);
+              if (routedCatalog && from === liveModel) {
                 // The CLI switched but kept its effort and settings: the next turn applies the thread's.
                 liveQuery.selection = {
-                  ...compileClaudeModelSelection(
-                    { ...selection, model: to },
-                    yield* routedCatalogFor(liveQuery),
-                  ),
+                  ...compileClaudeModelSelection({ ...selection, model: to }, routedCatalog),
                   queryIdentity: "",
                 };
                 autoCompactThresholds.delete(liveQuery.nativeThreadId);
