@@ -70,6 +70,7 @@ import {
   toolGroupAction,
   toolGroupSummaryKind,
   workEntriesViewedImages,
+  workEntryCommandDescription,
   workEntryDisplayIndicatesToolFailure,
   workEntryFileLabel,
   workEntryIndicatesToolFailure,
@@ -1389,6 +1390,10 @@ function displayLabel(
   }
   const presentation = resolveWorkEntryToolPresentation(entry, undefined, resolve);
   if (presentation) return presentation.displayName;
+  if (entry.itemType === "command_execution") {
+    const description = workEntryCommandDescription(entry, resolve);
+    if (description) return description;
+  }
   if (entry.command?.trim()) return commandDisplayText(entry.command);
   const commandless = commandlessCommandLabel(
     entry,
@@ -1563,6 +1568,8 @@ export function liveWorkEntryLabel(
     resolve,
   );
   if (tool) return tool.displayName;
+  const description = workEntryCommandDescription(presentation, resolve);
+  if (description) return description;
   const command = presentation.command?.trim();
   if (command) {
     // A bare command on a Windows host runs in cmd or PowerShell, where `\` separates paths.

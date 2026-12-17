@@ -1461,6 +1461,32 @@ it("a rewound turn's context usage no longer fills the context meter (#50794)", 
   assert.isNull(usage("rolled_back"));
 });
 
+it("names a command by the provider's description, as apps/web (#57448)", () => {
+  const snapshot = (status: "running" | "completed") =>
+    projectThreadSnapshot({
+      ...projection,
+      runs: [run("run-1", 1, status, "msg-user")],
+      visibleTurnItems: [
+        item(0, {
+          id: "cmd-1",
+          type: "command_execution",
+          input: "vp test run src",
+          description: "Run the unit tests",
+          status,
+        }),
+      ],
+    }).rows.find((row) => row._tag === "WorkGroup");
+  const live = snapshot("running");
+  assert(live?._tag === "WorkGroup");
+  assert.strictEqual(
+    liveWorkEntryLabel(live.entries[0]!, mSource, "", true),
+    "Running · Run the unit tests",
+  );
+  const done = snapshot("completed");
+  assert(done?._tag === "WorkGroup");
+  assert.strictEqual(workEntryLabel(done.entries[0]!, mSource), "Run the unit tests");
+});
+
 it("says whether a lone file change created or edited its file, as apps/web (#57460)", () => {
   const label = (operation: "create" | "edit", status: "completed" | "running") => {
     const snapshot = projectThreadSnapshot({
