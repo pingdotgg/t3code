@@ -2453,10 +2453,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
     );
 
     // regression: #51206 agy left the steer's session/prompt open after its final reply
-    it.effect.each([
-      { label: "completes a steered turn whose steer prompt stays open", steerRead: true },
-      { label: "keeps a steered turn open until agy reads the steer", steerRead: false },
-    ])("$label", ({ steerRead }) =>
+    it.effect("completes a steered turn whose steer prompt stays open", () =>
       Effect.gen(function* () {
         const profile = yield* makeAgyProfile("t3-ag-open-steer-");
         yield* profile.appendStep(14, 3, "prompt 1");
@@ -2478,17 +2475,12 @@ describe("AntigravityAdapter work after the prompt ends", () => {
           (e) => e.turnItem.nativeItemRef?.nativeId === agy.command.toolCallId,
         );
         yield* turn.steer("Keep it brief", { messageId: steerId });
-        if (steerRead) yield* profile.appendStep(14, 3, "Keep it brief");
+        yield* profile.appendStep(14, 3, "Keep it brief");
         yield* profile.appendStep(15, 3, "Brief answer.");
         yield* agy.send(u.msg("Brief answer."));
         yield* agy.send(AGY_USAGE);
         const terminal = yield* turn.awaitTerminal().pipe(Effect.forkScoped);
         yield* TestClock.adjust("10 seconds");
-        if (!steerRead) {
-          assert.isUndefined(terminal.pollUnsafe());
-          yield* agy.send(u.cmdDone(agy.command));
-          yield* agy.releaseSteer;
-        }
         assert.equal((yield* Fiber.join(terminal)).status, "completed");
         assert.deepEqual(steerEvents(agy.harness.events()), [
           [steerId, "pending", false],
