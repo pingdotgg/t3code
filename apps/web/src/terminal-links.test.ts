@@ -347,6 +347,19 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ['fr.po:8: keyword "msgi" unknown', "fr.po:8"],
+    ["messages.pot:8: duplicate message definition...", "messages.pot:8"],
+  ])("opens the gettext catalog in %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
+  it("leaves a gettext catalog name without a line message unlinked", () => {
+    expect(extractTerminalLinks("see fr.po:8 for details")).toEqual([]);
+  });
+
+  it.each([
     ["lua: main.lua:12: attempt to call a nil value (global 'foo')", "main.lua:12"],
     ["\tmain.lua:12: in main chunk", "main.lua:12"],
   ])("opens the Lua file in %j at its line", (line, text) => {
