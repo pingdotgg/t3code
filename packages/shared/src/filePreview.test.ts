@@ -287,6 +287,8 @@ describe("attachment preview classification", () => {
     ["LaunchScreen.xib", "", "text"],
     ["App.xcscheme", "application/octet-stream", "text"],
     ["contents.xcworkspacedata", "", "text"],
+    ["PrivacyInfo.xcprivacy", "application/octet-stream", "text"],
+    ["Localizable.xcstrings", "", "text"],
     ["AppDelegate.mm", "", "text"],
     ["Card.astro", "application/octet-stream", "text"],
     ["show.html.erb", "", "text"],
