@@ -64,6 +64,7 @@ export type T3McpToolSummaryAction =
   | "environment-link"
   | "environment-unlink"
   | "environment-update"
+  | "environment-rebuild"
   | "theme-read"
   | "theme-set"
   | "widget-set"
@@ -451,6 +452,10 @@ const T3_MCP_TOOL_DEFINITIONS = {
   t3_worktree_list: tool(["List", "Listing", "Listed", "workspace branches"], "worktree-list"),
   t3_preview_list: tool(["List", "Listing", "Listed", "preview tabs"], "browser", "browser"),
   t3_preview_close: tool(["Close", "Closing", "Closed", "a preview tab"], "browser", "browser"),
+  t3_environment_rebuild: tool(
+    ["Rebuild", "Rebuilding", "Rebuilt", "source server"],
+    "environment-rebuild",
+  ),
   t3_environment_read: tool(
     ["Read", "Reading", "Read", "environment preferences"],
     "environment-read",

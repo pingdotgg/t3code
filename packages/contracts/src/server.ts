@@ -1585,6 +1585,14 @@ export const ServerSelfUpdateResult = Schema.Struct({
 });
 export type ServerSelfUpdateResult = typeof ServerSelfUpdateResult.Type;
 
+export const ServerSourceRebuildResult = Schema.Struct({
+  status: Schema.Literal("scheduled"),
+  unit: Schema.String,
+  logPath: Schema.String,
+  statusPath: Schema.String,
+});
+export type ServerSourceRebuildResult = typeof ServerSourceRebuildResult.Type;
+
 export const DesktopUpdateCommitInput = Schema.Struct({
   requestId: TrimmedNonEmptyString,
 });

@@ -5134,6 +5134,24 @@
     " na hoście serwera albo zapisz tutaj token."
   ],
   "98ab3de98919a4ea": ["Nie udało się zweryfikować ", ["provider"], ". ", ["detail"]],
+  "f788f93fc3f1a4da": "Registered an event wait",
+  "4d7064e806d4ecb6": "Tried to register an event wait",
+  "0cfc0057800b30ca": "Signaled an event",
+  "c9017c222711428d": "Tried to signal an event",
+  "6b0c96e43178c876": "Canceled an event wait",
+  "e361a438ae097025": "Tried to cancel an event wait",
+  "cbe18d5bf5fabbae": "Ran a Git action",
+  "87d876120c87bfcd": "Tried to run a Git action",
+  "0d5a5eb92813cbc6": "Read Git status",
+  "df59223fc3e61f41": "Tried to read Git status",
+  "bc3ce937f6d5c42b": "Pulled Git changes",
+  "c8e6b32910c66fbb": "Tried to pull Git changes",
+  "c060ae3cac3f5168": "Rewrote commits",
+  "6cbdba1535e1e273": "Tried to rewrite commits",
+  "b8a1dd761eea6bd8": "Managed a branch stack",
+  "1058df875e5f5da1": "Tried to manage a branch stack",
+  "74c866829979769d": "Regenerated a change request description",
+  "b9f2baf1104f49fc": "Tried to regenerate a change request description",
   "449bdf8b5897d197": [
     [
       "count",
@@ -8425,14 +8443,11 @@
   ],
   "874f580f14f98712": "Brak lokalnych commitów do wypchnięcia.",
   "b13035c4c3e6ccae": ["Push i utwórz ", ["shortLabel"]],
-  "1c62465168172651": "Synchronizuj gałąź",
-  "a4cec41b7334e4c0": "Gałąź rozbiegła się z upstreamem. Najpierw zrób rebase/scal.",
   "ffc50cdf55ade72c": "Pull",
   "773c05ddfc6e1fd3": "Gałąź jest aktualna. Nic nie trzeba robić.",
   "4ff099da295322ea": "Worktree jest czysty. Wprowadź zmiany przed commitem.",
   "3185100fcff5e9b5": "Commit jest obecnie niedostępny.",
   "208b09bf47d09af2": "Odłączony HEAD: przełącz się na gałąź przed pushem.",
-  "4c0ada2e443d6ec8": "Zcommituj lub stashuj lokalne zmiany przed pushem.",
   "967be4590b4e8cee": "Gałąź jest za upstreamem. Zrób pull/rebase przed pushem.",
   "2f6451d740159f3f": "Dodaj zdalne „origin” przed pushem.",
   "ab6c5c4ec7614435": "Push jest obecnie niedostępny.",
@@ -8828,7 +8843,13 @@
   "82aeb2358dc16045": ["Oczekiwanie na ", ["groups"]],
   "1bd9dfcadea4c554": ["Uruchomiono ", ["groups"]],
   "5caab9cd43475707": ["Czeka na ciebie · ", ["kind"]],
-  "ece450a743ee54dc": ["Czeka na ciebie · ", { "i": 1, "v": "v" }],
+  "ece450a743ee54dc": [
+    "Czeka na ciebie · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3e1325a7c4923f84": "Czeka na ciebie",
   "94d9357656f20c22": ["Czeka na ciebie · ", ["tasks"]],
   "d0a56145cb89b208": "Oczekiwanie na subagenta",
@@ -10985,6 +11006,15 @@
     ["provider"],
     "."
   ],
+  "ab176e33176bfbb3": "Register an event wait",
+  "932d17d959d64acb": "Signal an event",
+  "f1ef121b87a014d1": "Cancel an event wait",
+  "1019ecc26372b6f1": "Run a Git action",
+  "97aa23ff6309047a": "Pull Git changes",
+  "091ff8448af90adf": "Rewrite commits",
+  "4b347b8a597f94ca": "Manage a branch stack",
+  "6e36a4207a34ccac": "Regenerate a change request description",
+  "baaa4001bb651858": "Hand off thread to an existing worktree",
   "dd12e4956281f080": "Podłącz pull requesta",
   "ed7f90b692b42cde": "Podłącz pull requesty",
   "766eecc1c2a407e8": "Odłącz pull requesta",
@@ -11080,6 +11110,7 @@
   "bfe15d7f26aa7012": "Wyświetl listę gałęzi obszaru roboczego",
   "509b376752a0aaac": "Wyświetl listę kart podglądu",
   "289a225a6b746ff3": "Zamknij kartę podglądu",
+  "2600b9951aafa63c": "Przebuduj serwer ze źródeł",
   "71eba0368e8e3de1": "Przeczytaj preferencje środowiska",
   "4feb18d51be76d7b": "Wyświetl listę podłączonych środowisk",
   "5c45e4a749201072": "Poproś o podłączenie środowiska",
@@ -11464,6 +11495,8 @@
   ],
   "aa738d5fa6a52e05": "To połączenie nie może zmieniać załączników.",
   "887ada5ce3e05577": "Usuń załączniki z kompozytora przed edytowaniem tej wiadomości.",
+  "adb5ece9f90ee85b": "Could not load thread",
+  "03734500b29b2e20": "Loading thread…",
   "47405be6479f2642": "Wątek",
   "3326a14ee3ac5341": "Dodaj do czatu",
   "3751256d2cd6d469": "Skopiuj pełną ścieżkę",
@@ -13686,6 +13719,7 @@
   "3554fbab5a8480ce": "Wymagane zatwierdzenie",
   "a5060e6a344b5097": "Proces dostawcy dla tego żądania nie jest już dostępny. Przerwij lub uruchom ponownie, aby kontynuować.",
   "72eea7fa7943b0d7": "To połączenie nie może odpowiadać na zatwierdzenia.",
+  "8ce8de303ddd34bc": "Stop requested",
   "87b0fa38f9b4a6f9": "Zatrzymaj",
   "6f4adb92c63e4dd7": [
     [
@@ -13846,6 +13880,7 @@
   "ded43a280aed9f20": "Otwórz wątek",
   "5097fdc4275cdf52": "Automatyzacja",
   "7635dd64bbbe10ec": "Otwórz automatyzację",
+  "ce37b670d44e2764": "Incomplete response",
   "36e611becc48c0fc": "Brak skryptów projektu",
   "e4cc0c9d2dab4b7a": "Ten projekt nie ma jeszcze zapisanych skryptów",
   "ff14af278ec777a8": ["Odrzuć wiadomość od ", ["guestName"]],
@@ -14048,6 +14083,19 @@
   ],
   "ef26178bd63b5b75": "Zwija działające wątki.",
   "59f956b4745a8a17": "Rozwija działające wątki.",
+  "8a329628332c7054": "Watching",
+  "0e7ec1f5ff7836be": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " watching thread"],
+        "other": [["count"], " watching threads"]
+      }
+    ]
+  ],
+  "7bee2cb614881b3a": "Collapses the watching threads.",
+  "77c27a908def6fcf": "Expands the watching threads.",
   "e590a7ed65dffcee": [
     [
       "count",
@@ -14520,7 +14568,6 @@
       }
     ]
   ],
-  "02696cd6db3aca1f": "Wszystkie połączone środowiska",
   "a5e29a3587e3625c": [["project"], " · Zarchiwizowane"],
   "5b447cf6a1f6c98e": "Zamknij dokument prawny",
   "911df238f32f635f": "Otwieraj dokumenty prawne w zewnętrznej przeglądarce",
@@ -14534,8 +14581,17 @@
   "795d309da3ee9571": "Gałąź bazowa worktree",
   "f85f86d550f7586e": "Nazwa gałęzi worktree",
   "cc6d02876c26af67": "Anuluj commit",
+  "085d07358060b661": "Grouping instructions",
+  "9715c4ae6d9d5018": "Describe the desired commit sequence…",
+  "75073f82ae5c9841": "Group by directory",
+  "186854fb71f1d42f": "Rebuild history",
+  "04340f84051277df": "Create logical commits",
+  "b0a2d5197a3da0e6": "Commit on current branch",
+  "6f973de755415124": "Create feature branch & commit",
   "7842a9e016fbdf50": "Jesteś na domyślnej gałęzi. Możesz utworzyć nową gałąź przy commitowaniu.",
+  "a36121287f9c68e6": "Grouping instructions (optional)",
   "2e463c1f880b8d56": "Treść commita",
+  "39bc6e052e84839e": "Leave empty to use Source Control settings.",
   "9370fdce25dca815": "Zostaw puste, aby wygenerować treść automatycznie.",
   "1effc18e30eeb787": [
     {
@@ -14558,7 +14614,19 @@
       "v": "v"
     }
   ],
+  "36d8ebc408962ce5": "Group by directory",
   "3cfe94b56a7f1e0a": "Brak zmienionych plików do commitowania.",
+  "df6dad594cd78417": "Excluded",
+  "6f71d716b08f86cf": [
+    "Push directly to ",
+    ["branchName"],
+    " without creating a ",
+    ["shortLabel"],
+    ", or create a feature branch for the full action."
+  ],
+  "37b85b57320fcf7a": "Commit & push on current branch",
+  "b6cde2883deb054f": "Push on current branch",
+  "e7ea26e167758e80": "Push on new branch",
   "615c79bda1e1db07": [
     [
       "count",
@@ -14571,6 +14639,9 @@
       }
     ]
   ],
+  "988be3865ba45edf": "Cancel split",
+  "8a703b8a93e89acc": "Commit",
+  "054bbd9ebfbd513d": "Commit dialog…",
   "7fc716a043339639": "Zbadaj diffy wymian",
   "c8bdf26aca4d8003": [
     [

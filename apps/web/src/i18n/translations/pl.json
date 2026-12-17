@@ -523,6 +523,24 @@
     " na hoście serwera albo zapisz tutaj token."
   ],
   "98ab3de98919a4ea": ["Nie udało się zweryfikować ", ["provider"], ". ", ["detail"]],
+  "f788f93fc3f1a4da": "Registered an event wait",
+  "4d7064e806d4ecb6": "Tried to register an event wait",
+  "0cfc0057800b30ca": "Signaled an event",
+  "c9017c222711428d": "Tried to signal an event",
+  "6b0c96e43178c876": "Canceled an event wait",
+  "e361a438ae097025": "Tried to cancel an event wait",
+  "cbe18d5bf5fabbae": "Ran a Git action",
+  "87d876120c87bfcd": "Tried to run a Git action",
+  "0d5a5eb92813cbc6": "Read Git status",
+  "df59223fc3e61f41": "Tried to read Git status",
+  "bc3ce937f6d5c42b": "Pulled Git changes",
+  "c8e6b32910c66fbb": "Tried to pull Git changes",
+  "c060ae3cac3f5168": "Rewrote commits",
+  "6cbdba1535e1e273": "Tried to rewrite commits",
+  "b8a1dd761eea6bd8": "Managed a branch stack",
+  "1058df875e5f5da1": "Tried to manage a branch stack",
+  "74c866829979769d": "Regenerated a change request description",
+  "b9f2baf1104f49fc": "Tried to regenerate a change request description",
   "449bdf8b5897d197": [
     [
       "count",
@@ -3879,14 +3897,11 @@
   ],
   "874f580f14f98712": "Brak lokalnych commitów do przesłania.",
   "b13035c4c3e6ccae": ["Push i utwórz ", ["shortLabel"]],
-  "1c62465168172651": "Synchronizuj gałąź",
-  "a4cec41b7334e4c0": "Gałąź rozbiegła się z upstream. Najpierw zrób rebase/merge.",
   "ffc50cdf55ade72c": "Pull",
   "773c05ddfc6e1fd3": "Gałąź jest aktualna. Nie trzeba nic robić.",
   "4ff099da295322ea": "W worktree nie ma zmian. Wprowadź zmiany przed commitowaniem.",
   "3185100fcff5e9b5": "Commit jest obecnie niedostępny.",
   "208b09bf47d09af2": "Detached HEAD: przełącz się na gałąź przed pushem.",
-  "4c0ada2e443d6ec8": "Zrób commit lub stash lokalnych zmian przed pushem.",
   "967be4590b4e8cee": "Gałąź jest w tyle za upstream. Zrób pull/rebase przed pushem.",
   "2f6451d740159f3f": "Dodaj zdalne repozytorium \"origin\" przed pushem.",
   "ab6c5c4ec7614435": "Push jest obecnie niedostępny.",
@@ -6494,6 +6509,15 @@
     ["provider"],
     "."
   ],
+  "ab176e33176bfbb3": "Register an event wait",
+  "932d17d959d64acb": "Signal an event",
+  "f1ef121b87a014d1": "Cancel an event wait",
+  "1019ecc26372b6f1": "Run a Git action",
+  "97aa23ff6309047a": "Pull Git changes",
+  "091ff8448af90adf": "Rewrite commits",
+  "4b347b8a597f94ca": "Manage a branch stack",
+  "6e36a4207a34ccac": "Regenerate a change request description",
+  "baaa4001bb651858": "Hand off thread to an existing worktree",
   "dd12e4956281f080": "Powiąż pull request",
   "ed7f90b692b42cde": "Powiąż pull requesty",
   "766eecc1c2a407e8": "Odwiąż pull request",
@@ -6589,6 +6613,7 @@
   "bfe15d7f26aa7012": "Wyświetl listę gałęzi workspace",
   "509b376752a0aaac": "Wyświetl listę kart podglądu",
   "289a225a6b746ff3": "Zamknij kartę podglądu",
+  "2600b9951aafa63c": "Przebuduj serwer ze źródeł",
   "71eba0368e8e3de1": "Przeczytaj preferencje środowiska",
   "4feb18d51be76d7b": "Wyświetl listę powiązanych środowisk",
   "5c45e4a749201072": "Poproś o powiązanie środowiska",
@@ -7199,7 +7224,8 @@
   "b1c1e5a7e24221a9": ["Poprzedni worktree (", ["branch"], ")"],
   "f21a2cf51b1d4f5b": "Poprzedni worktree",
   "08313078e159e90b": "Wybierz referencję",
-  "f652df7b3176c9d3": ["Z ", ["branch"], " (remote)"],
+  "5959b5fb6df3aa0a": [["branch"], " (remote)"],
+  "46df8cdde109de0e": [["branch"], " from ", ["baseRef"]],
   "26219f91e1ed3059": ["Z ", ["branch"]],
   "3751256d2cd6d469": "Skopiuj pełną ścieżkę",
   "59761d631db4f3bb": "Clipboard API jest niedostępne podczas kopiowania ścieżki workspace.",
@@ -7249,6 +7275,14 @@
     ]
   ],
   "cfda2965d282afc2": ["Gałąź: ", ["branch"]],
+  "9bc800087a0fa7e5": [
+    "Create worktree branch \"",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "\""
+  ],
   "56e37d3423dd9ed7": [
     "Utwórz nową referencję \"",
     {
@@ -7376,6 +7410,7 @@
   "7ce4baaec52762dd": "Wróć do głównego okna, aby uruchomić czat boczny.",
   "04c97ae61f290b83": "Czaty boczne uruchamiają się po pierwszej wiadomości.",
   "48b6684ebd5e0190": "Dostępne po skonfigurowaniu worktree wątku.",
+  "df5383b30bcd228b": "Could not promote the side chat.",
   "f8abce94738017ae": "Nie udało się skompaktować kontekstu.",
   "b5c3bd0f05b3cde3": "Czat nie jest teraz gotowy do przyjmowania danych wejściowych.",
   "a4207f6bc2774754": [
@@ -7728,7 +7763,7 @@
       }
     ]
   ],
-  "af9108e599eef9ba": "Ukryj drzewo plików",
+  "a41c70804e131681": "Show diffs",
   "58087f17fa326f0f": "Pokaż drzewo plików",
   "0940e342864b9ff4": "Wyświetlanie zmian śledzonych. Nie udało się wczytać zmian nieśledzonych. Odśwież, aby ponowić.",
   "528d326efd26ea0b": "Wyświetlanie zmian śledzonych. Sprawdzanie plików nieśledzonych...",
@@ -7757,7 +7792,6 @@
     ]
   ],
   "311f529785cd0043": "Pokaż pliki testowe",
-  "5b7b7366f302e12a": "Zmień rozmiar listy plików zmian",
   "9223c987b1aa4fd1": [["section"], ": pliki"],
   "3e9ddb26c2c59bcc": "Zmiany",
   "d293587abc871e7c": "Niezcommitowane",
@@ -7874,31 +7908,7 @@
     ],
     " jest obecnie niedostępne."
   ],
-  "b87a3af9ef659e2f": [
-    "Utwórz i checkoutnij refa przed pushem lub otwarciem ",
-    [
-      "term",
-      "select",
-      {
-        "cr": "zgłoszenia zmian",
-        "mr": "merge requesta",
-        "other": "pull requesta"
-      }
-    ],
-    "."
-  ],
-  "3df90f5b06721f36": [
-    "Commit, push i ",
-    [
-      "term",
-      "select",
-      {
-        "cr": "zgłoszenie zmian",
-        "mr": "MR",
-        "other": "PR"
-      }
-    ]
-  ],
+  "e62c599a262cf49e": "Create feature branch",
   "c81b748d11429657": "Opublikuj repozytorium",
   "7f15d170cbbd82d3": [
     "Push i utwórz ",
@@ -7912,7 +7922,6 @@
       }
     ]
   ],
-  "6078e9c80c32167c": "Synchronizuj ref",
   "351b04db6c0f7bf3": "Pull",
   "8d21a36c50817d28": "Commit i push na domyślny ref?",
   "af57c02fba4796eb": [
@@ -8010,7 +8019,7 @@
     " nie jest uwierzytelniony. Otwórz Ustawienia -> Kontrola wersji i zgłoszenia, aby uzyskać wskazówki konfiguracji."
   ],
   "3166aac59e03e6b1": "Zcommituj zmiany",
-  "0d2abe793e7a4c71": "Przejrzyj i potwierdź swój commit. Zostaw komunikat pusty, aby wygenerować go automatycznie.",
+  "b8bd69c6bd2c2eaa": "Choose files and create a single commit or a sequence of logical commits. Nothing is pushed.",
   "c1899370994a56c8": "Dostawca",
   "5278f972c1aa05e9": "Repozytorium",
   "138b1600461284c3": "Podsumowanie",
@@ -8043,6 +8052,7 @@
       }
     ]
   ],
+  "b1996aa1743a635b": "Git status refresh failed",
   "a5dfa0d399b56a1b": "Pull nie powiódł się",
   "3e45feb875ee8e83": "Pobrano",
   "629d11d746318d75": "Już aktualne",
@@ -8052,29 +8062,22 @@
   "a2387337845d97a8": "Otwieranie w edytorze jest niedostępne.",
   "f82a455291991916": "Nie udało się otworzyć pliku",
   "6a79152ed8331ff2": "Inicjalizacja gita nie powiodła się",
-  "e6283a02e2eee449": [
-    "Odłączony HEAD: utwórz i checkoutnij gałąź, aby włączyć działania push i ",
-    [
-      "term",
-      "select",
-      {
-        "cr": "zgłoszenie zmian",
-        "mr": "merge request",
-        "other": "pull request"
-      }
-    ],
-    "."
-  ],
+  "77a835a389966652": "Behind upstream. Pull/rebase first.",
   "dd0d376a9100cb49": ["Działania git dla ", ["name"]],
   "2baafdd458681dbe": "Działania git",
-  "ef55448144914e38": "Opcje działań git",
   "8f4547d7366e4b98": "(odłączony HEAD)",
   "3e3cc42a6d8bb601": "Uwzględnij wszystkie pliki",
   "0e45d94d1401d20c": ["(", ["selected"], " z ", ["total"], ")"],
   "303ee22b55e168c0": ["Uwzględnij ", ["path"]],
   "89a3fea6475d9385": ["Otwórz ", ["path"], " w edytorze"],
   "b8d3d9ed62bb71cf": "Zostaw puste, aby wygenerować automatycznie",
+  "b0a2d5197a3da0e6": "Commit on current branch",
+  "6f973de755415124": "Create feature branch & commit",
+  "d61fcc5af307f1de": "Push commits",
   "63a7449d504a9ef5": "Wykonać działanie na domyślnej gałęzi?",
+  "b6cde2883deb054f": "Push on current branch",
+  "e7ea26e167758e80": "Push on new branch",
+  "a18ad88dc339fecb": "Check out feature branch & continue",
   "2c9f15303f6643dd": "Dostawca",
   "662ee5f0f9e31760": "Widoczność",
   "18c4c0ec6803e392": "Zaawansowane",
@@ -8101,11 +8104,10 @@
   "77b5f98f1f9a4ca7": "Dalej",
   "5148c9a30e4a5260": "Publikowanie...",
   "59bb4331e9a8536d": "Opublikuj",
+  "70a292334d93255f": "Rewrite commits",
   "f22254f79a6d8ae3": "Opublikuj repozytorium...",
-  "895e269833827873": "Za upstreamem. Najpierw pull/rebase.",
   "f1f3d81d2a97f0ed": "Inicjalizowanie...",
   "463a465f7da99e88": "Zainicjalizuj git",
-  "f138b297bd462725": "Opcje działań git",
   "52a49c91029053f0": "Folder",
   "49ab62abc64e7594": "Domyślna gałąź",
   "105f99a4e5b6c362": "Pliki",
@@ -8114,10 +8116,8 @@
   "f780864e3218484a": "brak",
   "df6dad594cd78417": "Wykluczone",
   "983426d3b3735ae3": "Komunikat commita (opcjonalnie)",
-  "bc8c52fd255ea8d0": "Commit na nowej gałęzi",
-  "0bafdf01b3799538": "Commit",
+  "519ec66932ac6e85": "Commit",
   "2d786f6466f42ba1": "Przerwij",
-  "809d74fd98dd8b0f": "Checkoutnij gałąź funkcjonalności i kontynuuj",
   "cfb1a85746fe42a4": "Dodawanie gwiazdki…",
   "567b7f461cf778d0": "Dzięki za gwiazdkę!",
   "db949852ac5b4c41": "To naprawdę pomaga T3 Code rosnąć.",
@@ -8216,7 +8216,6 @@
   "b811b5f23bd8c714": ["Uprawnienia dla ", ["label"], " uległy zmianie"],
   "84e3d9146dd3e79f": "To połączenie nadal używa starych uprawnień, więc niektóre działania mogą już być niedostępne. Sparuj ponownie, używając nowego linku z potrzebnymi uprawnieniami.",
   "0456cc6a5159b7f9": "Otwórz Udostępnianie i dostęp",
-  "5f1f54e42cd5b57a": "Poprzedni katalog roboczy",
   "68b22e747355ffc4": ["Klonowanie ", ["name"]],
   "744985ab3a0d1e4e": "Anuluj",
   "60bbf444f2350154": "Nie udało się anulować klonowania",
@@ -8754,6 +8753,7 @@
   "b655b62eded46c1a": "Nie udało się wczytać starszych wątków. Ponów",
   "08ff4b5e32bc46b8": "Brak pasujących projektów.",
   "6392f9e0f61ae70c": "Nie ma jeszcze projektów",
+  "acf61e222a12bbef": "Show all threads",
   "19df05d390e2c3ae": "Pokaż wszystkie projekty",
   "84fa7d3765db7e84": "Nie ma jeszcze wątków",
   "5a1318ba39deca58": [
@@ -9298,7 +9298,11 @@
           [
             "term",
             "select",
-            { "cr": "change requesty", "mr": "merge requesty", "other": "pull requesty" }
+            {
+              "cr": "change requesty",
+              "mr": "merge requesty",
+              "other": "pull requesty"
+            }
           ]
         ],
         "many": [
@@ -9307,7 +9311,11 @@
           [
             "term",
             "select",
-            { "cr": "change requestów", "mr": "merge requestów", "other": "pull requestów" }
+            {
+              "cr": "change requestów",
+              "mr": "merge requestów",
+              "other": "pull requestów"
+            }
           ]
         ],
         "one": [
@@ -9316,7 +9324,11 @@
           [
             "term",
             "select",
-            { "cr": "change request", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -9325,7 +9337,11 @@
           [
             "term",
             "select",
-            { "cr": "change requesta", "mr": "merge requesta", "other": "pull requesta" }
+            {
+              "cr": "change requesta",
+              "mr": "merge requesta",
+              "other": "pull requesta"
+            }
           ]
         ]
       }
@@ -11041,6 +11057,7 @@
   "e2e660429c930759": "Kopiuj dla aplikacji czatu",
   "7b8a7cd89a22d822": "Kopiuj jako PNG",
   "392217ef284328ee": ["Przeczytaj wątek na ", ["label"]],
+  "adb5ece9f90ee85b": "Could not load thread",
   "ef2f7c9e97179446": ["Pozwolić ", ["server"], " uruchomić ", ["tool"], "?"],
   "f068d785016c5b55": ["Wysłać tę wiadomość z ", ["server"], "?"],
   "87a3348166130447": ["Zapisać ", ["names"], " z ", ["server"], "?"],
@@ -11410,6 +11427,7 @@
   "a64b88f40d61fcbb": "To trwale wyczyści jego historię rozmowy.",
   "a35ead4a249eb413": "Nie udało się usunąć czatu bocznego",
   "1c6364f171ad0ff0": "Dodaje ten czat boczny do następnej wiadomości głównego wątku.",
+  "f8858e5bee58e150": "Side chat actions",
   "45c215da3febd92d": "Usuń czat boczny",
   "62f78eb2a68beddf": "Zamknij czat boczny",
   "a5e57fdfde50aade": "Dodaj do czatu",
@@ -11946,6 +11964,8 @@
   "7ac4455553fe632a": "Kontynuuj",
   "dbdefddd97dbdbac": "Przenieś wątek",
   "2eb5dc55455e0d27": "(pusta odpowiedź)",
+  "824996b77e4ab79c": "T3 Code: Incomplete response",
+  "c8a5f6014cd62bc7": "Incomplete response",
   "afe99176d9110617": "Forkuj z tej odpowiedzi",
   "11fc20f20336b19a": "Odpowiedz na tę odpowiedź",
   "f6958f38dc87c712": "Forkuj z tej odpowiedzi",
@@ -12012,6 +12032,7 @@
   "6c7a46304d5a10a9": ["Osiągnięto limit użycia. Ponów po ", ["resetTime"], "."],
   "1879b8ed43369156": "Osiągnięto limit użycia.",
   "f6d3932712b66fe8": [["label"], ", wywołanie narzędzia nie powiodło się"],
+  "e648389bedf40658": [["label"], ", tool call running"],
   "e294915783acc627": "Wywołanie narzędzia nie powiodło się",
   "8ecb601325fea12b": ["Otwórz ", ["title"]],
   "bbe34284050132a0": "Otwórz utworzony wątek",
@@ -14758,7 +14779,17 @@
   "ec4bf0bce12d6b9c": "Podlinkowywanie...",
   "3e42814d5a07cf27": "Podlinkuj",
   "2fa87a620c5db1e0": "Podlinkuj pull requesta",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " chce scalić do ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " chce scalić do ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Nie udało się zapisać dostępu opiekuna",
   "0132728080519974": [
     "Nie udało się skopiować linku do ",
@@ -15056,7 +15087,6 @@
       }
     ]
   ],
-  "050b22cc7940fd2c": "Zmień rozmiar plików PR Code",
   "c55f7505a683844c": [
     "Pliki ",
     [
@@ -16604,7 +16634,14 @@
   "90084d8fffa782d8": "Powiązane przez Ciebie",
   "d7ed527e069220cf": "Utworzone z tego wątku",
   "8f6d43742110dd63": "Powiązane przez agenta",
-  "a3d03da7c8b9912e": ["powiązano", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "powiązano",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Znalezione w stacku",
   "edd5611a96a67013": "Odrzucone",
   "3d6039f3e56f6448": "Oczekiwanie na stan hosta",
@@ -17380,7 +17417,12 @@
     [
       "count",
       "plural",
-      { "few": "sekundy", "many": "sekund", "one": "sekunda", "other": "sekundy" }
+      {
+        "few": "sekundy",
+        "many": "sekund",
+        "one": "sekunda",
+        "other": "sekundy"
+      }
     ]
   ],
   "ec045fc4902f8611": "Interwał sprawdzania stanu dostawcy",
@@ -20957,6 +20999,14 @@
       ]
     }
   ],
+  "3bfe5f9fa2ad3169": [
+    "Changes waiting to sync on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " environments."
+  ],
   "a8c2b705bbb43a80": "Nie znaleziono dopasowań.",
   "9918143fb25b59c9": "Sekcje ustawień",
   "37f93cf8a394f529": "Szukaj",
@@ -23176,6 +23226,7 @@
     ]
   ],
   "5d951bbad16901a1": "Przypięty",
+  "9386315e11eaed10": ["Filter threads: ", ["filters"]],
   "c44f94c59e5d5430": [
     [
       "count",
@@ -25379,8 +25430,21 @@
   "a0a40e4f3b7652dd": [["label"], ": wpisy"],
   "6bfbb7478e35f0f6": "słownik",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" przez ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " przez ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Nie udało się wstawić instrukcji umiejętności. Wybierz kompletny, czytelny lokalny plik umiejętności.",
   "215ec8bfe5df602c": "Nadal trwa wstawianie instrukcji umiejętności do tej wiadomości.",

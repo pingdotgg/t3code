@@ -506,6 +506,24 @@
     " en el host del servidor o guarda un token aquí."
   ],
   "98ab3de98919a4ea": ["No se pudo verificar ", ["provider"], ". ", ["detail"]],
+  "f788f93fc3f1a4da": "Registered an event wait",
+  "4d7064e806d4ecb6": "Tried to register an event wait",
+  "0cfc0057800b30ca": "Signaled an event",
+  "c9017c222711428d": "Tried to signal an event",
+  "6b0c96e43178c876": "Canceled an event wait",
+  "e361a438ae097025": "Tried to cancel an event wait",
+  "cbe18d5bf5fabbae": "Ran a Git action",
+  "87d876120c87bfcd": "Tried to run a Git action",
+  "0d5a5eb92813cbc6": "Read Git status",
+  "df59223fc3e61f41": "Tried to read Git status",
+  "bc3ce937f6d5c42b": "Pulled Git changes",
+  "c8e6b32910c66fbb": "Tried to pull Git changes",
+  "c060ae3cac3f5168": "Rewrote commits",
+  "6cbdba1535e1e273": "Tried to rewrite commits",
+  "b8a1dd761eea6bd8": "Managed a branch stack",
+  "1058df875e5f5da1": "Tried to manage a branch stack",
+  "74c866829979769d": "Regenerated a change request description",
+  "b9f2baf1104f49fc": "Tried to regenerate a change request description",
   "449bdf8b5897d197": [
     [
       "count",
@@ -3222,14 +3240,11 @@
   ],
   "874f580f14f98712": "No hay commits locales para hacer push.",
   "b13035c4c3e6ccae": ["Push y crear ", ["shortLabel"]],
-  "1c62465168172651": "Sincronizar rama",
-  "a4cec41b7334e4c0": "La rama ha divergido de upstream. Haz rebase o merge primero.",
   "ffc50cdf55ade72c": "Hacer pull",
   "773c05ddfc6e1fd3": "La rama está actualizada. No hace falta hacer nada.",
   "4ff099da295322ea": "El worktree está limpio. Haz cambios antes de hacer commit.",
   "3185100fcff5e9b5": "El commit no está disponible en este momento.",
   "208b09bf47d09af2": "HEAD desacoplado: haz checkout de una rama antes de hacer push.",
-  "4c0ada2e443d6ec8": "Haz commit o stash de los cambios locales antes de hacer push.",
   "967be4590b4e8cee": "La rama está por detrás de upstream. Haz pull o rebase antes de hacer push.",
   "2f6451d740159f3f": "Añade un remoto \"origin\" antes de hacer push.",
   "ab6c5c4ec7614435": "El push no está disponible en este momento.",
@@ -5781,6 +5796,15 @@
     ["provider"],
     "."
   ],
+  "ab176e33176bfbb3": "Register an event wait",
+  "932d17d959d64acb": "Signal an event",
+  "f1ef121b87a014d1": "Cancel an event wait",
+  "1019ecc26372b6f1": "Run a Git action",
+  "97aa23ff6309047a": "Pull Git changes",
+  "091ff8448af90adf": "Rewrite commits",
+  "4b347b8a597f94ca": "Manage a branch stack",
+  "6e36a4207a34ccac": "Regenerate a change request description",
+  "baaa4001bb651858": "Hand off thread to an existing worktree",
   "dd12e4956281f080": "Vincular una pull request",
   "ed7f90b692b42cde": "Vincular pull requests",
   "766eecc1c2a407e8": "Desvincular una pull request",
@@ -5876,6 +5900,7 @@
   "bfe15d7f26aa7012": "Listar ramas del espacio de trabajo",
   "509b376752a0aaac": "Listar pestañas de vista previa",
   "289a225a6b746ff3": "Cerrar una pestaña de vista previa",
+  "2600b9951aafa63c": "Recompilar el servidor desde el código fuente",
   "71eba0368e8e3de1": "Leer las preferencias del entorno",
   "4feb18d51be76d7b": "Listar entornos vinculados",
   "5c45e4a749201072": "Pedir vincular un entorno",
@@ -6469,7 +6494,8 @@
   "b1c1e5a7e24221a9": ["Worktree anterior (", ["branch"], ")"],
   "f21a2cf51b1d4f5b": "Worktree anterior",
   "08313078e159e90b": "Seleccionar ref",
-  "f652df7b3176c9d3": ["Desde ", ["branch"], " (remota)"],
+  "5959b5fb6df3aa0a": [["branch"], " (remote)"],
+  "46df8cdde109de0e": [["branch"], " from ", ["baseRef"]],
   "26219f91e1ed3059": ["Desde ", ["branch"]],
   "3751256d2cd6d469": "Copiar ruta completa",
   "59761d631db4f3bb": "La API del portapapeles no está disponible al copiar la ruta del espacio de trabajo.",
@@ -6516,6 +6542,14 @@
     ]
   ],
   "cfda2965d282afc2": ["Rama: ", ["branch"]],
+  "9bc800087a0fa7e5": [
+    "Create worktree branch \"",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "\""
+  ],
   "56e37d3423dd9ed7": [
     "Crear la ref \"",
     {
@@ -6641,6 +6675,7 @@
   "7ce4baaec52762dd": "Vuelve a la ventana principal para iniciar un chat lateral.",
   "04c97ae61f290b83": "Los chats laterales empiezan después del primer mensaje.",
   "48b6684ebd5e0190": "Disponible cuando el worktree del hilo esté configurado.",
+  "df5383b30bcd228b": "Could not promote the side chat.",
   "f8abce94738017ae": "No se pudo compactar el contexto.",
   "b5c3bd0f05b3cde3": "El chat no está listo para aceptar entradas ahora mismo.",
   "a4207f6bc2774754": [
@@ -6979,7 +7014,7 @@
       }
     ]
   ],
-  "af9108e599eef9ba": "Ocultar árbol de archivos",
+  "a41c70804e131681": "Show diffs",
   "58087f17fa326f0f": "Mostrar árbol de archivos",
   "0940e342864b9ff4": "Se muestran los cambios con seguimiento. No se pudieron cargar los cambios sin seguimiento. Actualiza para reintentarlo.",
   "528d326efd26ea0b": "Se muestran los cambios con seguimiento. Comprobando archivos sin seguimiento...",
@@ -7006,7 +7041,6 @@
     ]
   ],
   "311f529785cd0043": "Mostrar archivos de prueba",
-  "5b7b7366f302e12a": "Cambiar el tamaño de los archivos de Cambios",
   "9223c987b1aa4fd1": ["Archivos de ", ["section"]],
   "3e9ddb26c2c59bcc": "Cambios",
   "d293587abc871e7c": "Sin commit",
@@ -7123,31 +7157,7 @@
     ],
     " no está disponible ahora mismo."
   ],
-  "b87a3af9ef659e2f": [
-    "Crea una ref y haz checkout antes de hacer push o abrir una ",
-    [
-      "term",
-      "select",
-      {
-        "cr": "solicitud de cambios",
-        "mr": "merge request",
-        "other": "pull request"
-      }
-    ],
-    "."
-  ],
-  "3df90f5b06721f36": [
-    "Commit, push y ",
-    [
-      "term",
-      "select",
-      {
-        "cr": "solicitud de cambios",
-        "mr": "MR",
-        "other": "PR"
-      }
-    ]
-  ],
+  "e62c599a262cf49e": "Create feature branch",
   "c81b748d11429657": "Publicar repositorio",
   "7f15d170cbbd82d3": [
     "Push y crear ",
@@ -7161,7 +7171,6 @@
       }
     ]
   ],
-  "6078e9c80c32167c": "Sincronizar ref",
   "351b04db6c0f7bf3": "Hacer pull",
   "8d21a36c50817d28": "¿Hacer commit y push a la ref predeterminada?",
   "af57c02fba4796eb": [
@@ -7259,7 +7268,7 @@
     " no está autenticado. Abre Ajustes -> Control de versiones e issues para ver cómo configurarlo."
   ],
   "3166aac59e03e6b1": "Hacer commit de los cambios",
-  "0d2abe793e7a4c71": "Revisa y confirma tu commit. Deja el mensaje en blanco para generarlo automáticamente.",
+  "b8bd69c6bd2c2eaa": "Choose files and create a single commit or a sequence of logical commits. Nothing is pushed.",
   "c1899370994a56c8": "Proveedor",
   "5278f972c1aa05e9": "Repositorio",
   "138b1600461284c3": "Resumen",
@@ -7292,6 +7301,7 @@
     ],
     " creada"
   ],
+  "b1996aa1743a635b": "Git status refresh failed",
   "a5dfa0d399b56a1b": "Falló el pull",
   "3e45feb875ee8e83": "Pull completado",
   "629d11d746318d75": "Ya está actualizado",
@@ -7301,29 +7311,22 @@
   "a2387337845d97a8": "No se pueden abrir editores.",
   "f82a455291991916": "No se puede abrir el archivo",
   "6a79152ed8331ff2": "Falló la inicialización de Git",
-  "e6283a02e2eee449": [
-    "HEAD desacoplado: crea una rama y haz checkout para activar las acciones de push y de ",
-    [
-      "term",
-      "select",
-      {
-        "cr": "solicitud de cambios",
-        "mr": "merge request",
-        "other": "pull request"
-      }
-    ],
-    "."
-  ],
+  "77a835a389966652": "Behind upstream. Pull/rebase first.",
   "dd0d376a9100cb49": ["Acciones de Git para ", ["name"]],
   "2baafdd458681dbe": "Acciones de Git",
-  "ef55448144914e38": "Opciones de acciones de Git",
   "8f4547d7366e4b98": "(HEAD desacoplado)",
   "3e3cc42a6d8bb601": "Incluir todos los archivos",
   "0e45d94d1401d20c": ["(", ["selected"], " de ", ["total"], ")"],
   "303ee22b55e168c0": ["Incluir ", ["path"]],
   "89a3fea6475d9385": ["Abrir ", ["path"], " en el editor"],
   "b8d3d9ed62bb71cf": "Déjalo vacío para generarlo automáticamente",
+  "b0a2d5197a3da0e6": "Commit on current branch",
+  "6f973de755415124": "Create feature branch & commit",
+  "d61fcc5af307f1de": "Push commits",
   "63a7449d504a9ef5": "¿Ejecutar la acción en la rama predeterminada?",
+  "b6cde2883deb054f": "Push on current branch",
+  "e7ea26e167758e80": "Push on new branch",
+  "a18ad88dc339fecb": "Check out feature branch & continue",
   "2c9f15303f6643dd": "Proveedor",
   "662ee5f0f9e31760": "Visibilidad",
   "18c4c0ec6803e392": "Avanzado",
@@ -7350,11 +7353,10 @@
   "77b5f98f1f9a4ca7": "Siguiente",
   "5148c9a30e4a5260": "Publicando...",
   "59bb4331e9a8536d": "Publicar",
+  "70a292334d93255f": "Rewrite commits",
   "f22254f79a6d8ae3": "Publicar repositorio...",
-  "895e269833827873": "Por detrás de upstream. Haz pull o rebase primero.",
   "f1f3d81d2a97f0ed": "Inicializando...",
   "463a465f7da99e88": "Inicializar Git",
-  "f138b297bd462725": "Opciones de acciones de Git",
   "52a49c91029053f0": "Carpeta",
   "49ab62abc64e7594": "Rama predeterminada",
   "105f99a4e5b6c362": "Archivos",
@@ -7363,10 +7365,8 @@
   "f780864e3218484a": "ninguno",
   "df6dad594cd78417": "Excluido",
   "983426d3b3735ae3": "Mensaje del commit (opcional)",
-  "bc8c52fd255ea8d0": "Hacer commit en una rama nueva",
-  "0bafdf01b3799538": "Hacer commit",
+  "519ec66932ac6e85": "Commit",
   "2d786f6466f42ba1": "Abortar",
-  "809d74fd98dd8b0f": "Hacer checkout de la rama de funcionalidad y continuar",
   "cfb1a85746fe42a4": "Dando estrella…",
   "567b7f461cf778d0": "¡Gracias por la estrella!",
   "db949852ac5b4c41": "Ayuda mucho a que T3 Code crezca.",
@@ -7455,7 +7455,6 @@
   "b811b5f23bd8c714": ["Los permisos de ", ["label"], " han cambiado"],
   "84e3d9146dd3e79f": "Esta conexión aún usa los permisos anteriores, así que puede que algunas acciones ya no estén disponibles. Vuelve a emparejar con un enlace nuevo que tenga los permisos que necesitas.",
   "0456cc6a5159b7f9": "Abrir Compartir y acceso",
-  "5f1f54e42cd5b57a": "Worktree anterior",
   "68b22e747355ffc4": ["Clonando ", ["name"]],
   "744985ab3a0d1e4e": "Cancelar",
   "60bbf444f2350154": "No se pudo cancelar la clonación",
@@ -7978,6 +7977,7 @@
   "b655b62eded46c1a": "No se pudieron cargar los hilos anteriores. Reintentar",
   "08ff4b5e32bc46b8": "No hay proyectos que coincidan.",
   "6392f9e0f61ae70c": "Aún no hay proyectos",
+  "acf61e222a12bbef": "Show all threads",
   "19df05d390e2c3ae": "Mostrar todos los proyectos",
   "84fa7d3765db7e84": "Aún no hay hilos",
   "5a1318ba39deca58": [
@@ -8400,7 +8400,11 @@
           [
             "term",
             "select",
-            { "cr": "solicitud de cambios", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "solicitud de cambios",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8409,7 +8413,11 @@
           [
             "term",
             "select",
-            { "cr": "solicitudes de cambios", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "solicitudes de cambios",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -10039,6 +10047,7 @@
   "e2e660429c930759": "Copiar para apps de chat",
   "7b8a7cd89a22d822": "Copiar como PNG",
   "392217ef284328ee": ["Leer el hilo en ", ["label"]],
+  "adb5ece9f90ee85b": "Could not load thread",
   "ef2f7c9e97179446": ["¿Permitir que ", ["server"], " ejecute ", ["tool"], "?"],
   "f068d785016c5b55": ["¿Enviar este mensaje desde ", ["server"], "?"],
   "87a3348166130447": ["¿Guardar ", ["names"], " desde ", ["server"], "?"],
@@ -10396,6 +10405,7 @@
   "a64b88f40d61fcbb": "Esto borra de forma permanente su historial de conversación.",
   "a35ead4a249eb413": "No se pudo eliminar el chat lateral",
   "1c6364f171ad0ff0": "Añade este chat lateral al próximo mensaje del hilo principal.",
+  "f8858e5bee58e150": "Side chat actions",
   "45c215da3febd92d": "Eliminar chat lateral",
   "62f78eb2a68beddf": "Cerrar chat lateral",
   "a5e57fdfde50aade": "Añadir al chat",
@@ -10920,6 +10930,8 @@
   "7ac4455553fe632a": "Continuar",
   "dbdefddd97dbdbac": "Mover hilo",
   "2eb5dc55455e0d27": "(respuesta vacía)",
+  "824996b77e4ab79c": "T3 Code: Incomplete response",
+  "c8a5f6014cd62bc7": "Incomplete response",
   "afe99176d9110617": "Bifurcar desde esta respuesta",
   "11fc20f20336b19a": "Responder a esta respuesta",
   "f6958f38dc87c712": "Bifurcar desde esta respuesta",
@@ -10990,6 +11002,7 @@
   ],
   "1879b8ed43369156": "Se alcanzó el límite de uso.",
   "f6d3932712b66fe8": [["label"], ", falló la llamada a herramienta"],
+  "e648389bedf40658": [["label"], ", tool call running"],
   "e294915783acc627": "Falló la llamada a herramienta",
   "8ecb601325fea12b": ["Abrir ", ["title"]],
   "bbe34284050132a0": "Abrir el hilo creado",
@@ -13614,7 +13627,17 @@
   "ec4bf0bce12d6b9c": "Vinculando...",
   "3e42814d5a07cf27": "Vincular",
   "2fa87a620c5db1e0": "Vincular pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " quiere fusionar en ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " quiere fusionar en ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "No se pudo guardar el acceso de los mantenedores",
   "0132728080519974": [
     "No se pudo copiar el enlace de la ",
@@ -13878,7 +13901,6 @@
       }
     ]
   ],
-  "050b22cc7940fd2c": "Cambiar el tamaño de los archivos de código de la PR",
   "c55f7505a683844c": [
     "Archivos de la ",
     [
@@ -15264,7 +15286,14 @@
   "90084d8fffa782d8": "Vinculada por ti",
   "d7ed527e069220cf": "Creada desde este hilo",
   "8f6d43742110dd63": "Vinculada por el agente",
-  "a3d03da7c8b9912e": ["vinculada", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "vinculada",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Encontrada en la pila",
   "edd5611a96a67013": "Descartada",
   "3d6039f3e56f6448": "Esperando el estado del host",
@@ -15297,10 +15326,24 @@
   "5f029a6440de2840": "Elementos vinculados no disponibles",
   "f4c3f09d10b451b3": "El entorno del hilo no está disponible.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " vinculada"], "other": [["count"], " vinculadas"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " vinculada"],
+        "other": [["count"], " vinculadas"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " abierta"], "other": [["count"], " abiertas"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " abierta"],
+        "other": [["count"], " abiertas"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Siguiendo: el agente se activa cuando terminan las comprobaciones, alguien comenta o la rama tiene conflictos",
   "15a560968264b0ed": "Abrir",
@@ -15990,7 +16033,16 @@
   "e05df18a60c4310e": "Política compartida",
   "1a242d5421628927": "Controla si el trabajo en segundo plano puede ejecutarse cuando vence un intervalo suscrito.",
   "77fdf9a4e5c0285d": "Actualiza en segundo plano el estado de las ramas remotas.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "segundo", "other": "segundos" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "segundo",
+        "other": "segundos"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervalo de estado de los proveedores",
   "bae66b38e31db722": "Actualiza la disponibilidad, las versiones y el estado de autenticación de los proveedores. Las actualizaciones del catálogo de modelos siguen a las comprobaciones de actualización de proveedores.",
   "4105164e21ea3baf": "Monitor de energía del host",
@@ -19467,6 +19519,14 @@
       ]
     }
   ],
+  "3bfe5f9fa2ad3169": [
+    "Changes waiting to sync on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " environments."
+  ],
   "a8c2b705bbb43a80": "No se encontraron coincidencias.",
   "9918143fb25b59c9": "Secciones de ajustes",
   "37f93cf8a394f529": "Buscar",
@@ -21553,6 +21613,7 @@
     ]
   ],
   "5d951bbad16901a1": "Fijados",
+  "9386315e11eaed10": ["Filter threads: ", ["filters"]],
   "c44f94c59e5d5430": [
     [
       "count",
@@ -23676,8 +23737,21 @@
   "a0a40e4f3b7652dd": ["Entradas del ", ["label"]],
   "6bfbb7478e35f0f6": "diccionario",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" a través de ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " a través de ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "No se pudieron insertar las instrucciones de la habilidad. Elige un archivo de habilidad local completo y legible.",
   "215ec8bfe5df602c": "Aún se están insertando las instrucciones de la habilidad en este mensaje.",

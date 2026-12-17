@@ -4829,6 +4829,24 @@
     " ツールを使ってサインインするか、ここにトークンを保存してください。"
   ],
   "98ab3de98919a4ea": [["provider"], " を確認できませんでした。", ["detail"]],
+  "f788f93fc3f1a4da": "Registered an event wait",
+  "4d7064e806d4ecb6": "Tried to register an event wait",
+  "0cfc0057800b30ca": "Signaled an event",
+  "c9017c222711428d": "Tried to signal an event",
+  "6b0c96e43178c876": "Canceled an event wait",
+  "e361a438ae097025": "Tried to cancel an event wait",
+  "cbe18d5bf5fabbae": "Ran a Git action",
+  "87d876120c87bfcd": "Tried to run a Git action",
+  "0d5a5eb92813cbc6": "Read Git status",
+  "df59223fc3e61f41": "Tried to read Git status",
+  "bc3ce937f6d5c42b": "Pulled Git changes",
+  "c8e6b32910c66fbb": "Tried to pull Git changes",
+  "c060ae3cac3f5168": "Rewrote commits",
+  "6cbdba1535e1e273": "Tried to rewrite commits",
+  "b8a1dd761eea6bd8": "Managed a branch stack",
+  "1058df875e5f5da1": "Tried to manage a branch stack",
+  "74c866829979769d": "Regenerated a change request description",
+  "b9f2baf1104f49fc": "Tried to regenerate a change request description",
   "449bdf8b5897d197": [
     [
       "count",
@@ -7258,14 +7276,11 @@
   ],
   "874f580f14f98712": "プッシュするローカルコミットがありません。",
   "b13035c4c3e6ccae": ["プッシュして ", ["shortLabel"], " を作成"],
-  "1c62465168172651": "ブランチを同期",
-  "a4cec41b7334e4c0": "ブランチがアップストリームから分岐しています。先にリベースまたはマージしてください。",
   "ffc50cdf55ade72c": "プル",
   "773c05ddfc6e1fd3": "ブランチは最新です。操作は不要です。",
   "4ff099da295322ea": "ワークツリーに変更はありません。コミットする前に変更を加えてください。",
   "3185100fcff5e9b5": "現在コミットできません。",
   "208b09bf47d09af2": "デタッチされた HEAD: プッシュする前にブランチをチェックアウトしてください。",
-  "4c0ada2e443d6ec8": "プッシュする前に、ローカルの変更をコミットまたはスタッシュしてください。",
   "967be4590b4e8cee": "ブランチがアップストリームより遅れています。プッシュする前にプルまたはリベースしてください。",
   "2f6451d740159f3f": "プッシュする前に \"origin\" リモートを追加してください。",
   "ab6c5c4ec7614435": "現在プッシュできません。",
@@ -7646,7 +7661,13 @@
   "82aeb2358dc16045": [["groups"], " を待っています"],
   "1bd9dfcadea4c554": [["groups"], " を実行中"],
   "5caab9cd43475707": ["あなたの操作待ち · ", ["kind"]],
-  "ece450a743ee54dc": ["あなたの操作待ち · ", { "i": 1, "v": "v" }],
+  "ece450a743ee54dc": [
+    "あなたの操作待ち · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3e1325a7c4923f84": "対応待ち",
   "94d9357656f20c22": ["あなたの操作待ち · ", ["tasks"]],
   "d0a56145cb89b208": "サブエージェントを待っています",
@@ -9745,6 +9766,15 @@
     ["provider"],
     " に送信します。"
   ],
+  "ab176e33176bfbb3": "Register an event wait",
+  "932d17d959d64acb": "Signal an event",
+  "f1ef121b87a014d1": "Cancel an event wait",
+  "1019ecc26372b6f1": "Run a Git action",
+  "97aa23ff6309047a": "Pull Git changes",
+  "091ff8448af90adf": "Rewrite commits",
+  "4b347b8a597f94ca": "Manage a branch stack",
+  "6e36a4207a34ccac": "Regenerate a change request description",
+  "baaa4001bb651858": "Hand off thread to an existing worktree",
   "dd12e4956281f080": "プルリクエストをリンク",
   "ed7f90b692b42cde": "プルリクエストをリンク",
   "766eecc1c2a407e8": "プルリクエストのリンクを解除",
@@ -9840,6 +9870,7 @@
   "bfe15d7f26aa7012": "ワークスペースのブランチを一覧表示",
   "509b376752a0aaac": "プレビュータブを一覧表示",
   "289a225a6b746ff3": "プレビュータブを閉じる",
+  "2600b9951aafa63c": "ソースからサーバーを再ビルド",
   "71eba0368e8e3de1": "環境の設定を読み取る",
   "4feb18d51be76d7b": "リンク済みの環境を一覧表示",
   "5c45e4a749201072": "環境のリンクを求める",
@@ -10194,6 +10225,8 @@
   ],
   "aa738d5fa6a52e05": "この接続では添付ファイルを変更できません。",
   "887ada5ce3e05577": "このメッセージを編集する前に、入力欄から添付ファイルを削除してください。",
+  "adb5ece9f90ee85b": "Could not load thread",
+  "03734500b29b2e20": "Loading thread…",
   "47405be6479f2642": "スレッド",
   "3326a14ee3ac5341": "チャットに追加",
   "3751256d2cd6d469": "フルパスをコピー",
@@ -12003,6 +12036,7 @@
   "3554fbab5a8480ce": "承認が必要です",
   "a5060e6a344b5097": "このリクエストのプロバイダープロセスは利用できなくなりました。続行するには実行を中断するか再起動してください。",
   "72eea7fa7943b0d7": "この接続では承認に応答できません。",
+  "8ce8de303ddd34bc": "Stop requested",
   "87b0fa38f9b4a6f9": "停止",
   "6f4adb92c63e4dd7": [
     [
@@ -12141,6 +12175,7 @@
   "ded43a280aed9f20": "スレッドを開く",
   "5097fdc4275cdf52": "自動化",
   "7635dd64bbbe10ec": "自動化を開く",
+  "ce37b670d44e2764": "Incomplete response",
   "36e611becc48c0fc": "プロジェクトのスクリプトはありません",
   "e4cc0c9d2dab4b7a": "このプロジェクトにはまだ保存されたスクリプトがありません",
   "ff14af278ec777a8": [["guestName"], " からのメッセージを破棄"],
@@ -12319,6 +12354,19 @@
   ],
   "ef26178bd63b5b75": "作業中のスレッドを折りたたみます。",
   "59f956b4745a8a17": "作業中のスレッドを展開します。",
+  "8a329628332c7054": "Watching",
+  "0e7ec1f5ff7836be": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " watching thread"],
+        "other": [["count"], " watching threads"]
+      }
+    ]
+  ],
+  "7bee2cb614881b3a": "Collapses the watching threads.",
+  "77c27a908def6fcf": "Expands the watching threads.",
   "e590a7ed65dffcee": [
     [
       "count",
@@ -12754,7 +12802,6 @@
       }
     ]
   ],
-  "02696cd6db3aca1f": "接続済みのすべての環境",
   "a5e29a3587e3625c": [["project"], " · アーカイブ済み"],
   "5b447cf6a1f6c98e": "法的文書を閉じる",
   "911df238f32f635f": "法的文書を外部ブラウザーで開く",
@@ -12768,8 +12815,17 @@
   "795d309da3ee9571": "ワークツリーのベースブランチ",
   "f85f86d550f7586e": "ワークツリーのブランチ名",
   "cc6d02876c26af67": "コミットをキャンセル",
+  "085d07358060b661": "Grouping instructions",
+  "9715c4ae6d9d5018": "Describe the desired commit sequence…",
+  "75073f82ae5c9841": "Group by directory",
+  "186854fb71f1d42f": "Rebuild history",
+  "04340f84051277df": "Create logical commits",
+  "b0a2d5197a3da0e6": "Commit on current branch",
+  "6f973de755415124": "Create feature branch & commit",
   "7842a9e016fbdf50": "デフォルトブランチにいます。コミット時に新しいブランチを作成できます。",
+  "a36121287f9c68e6": "Grouping instructions (optional)",
   "2e463c1f880b8d56": "コミットメッセージ",
+  "39bc6e052e84839e": "Leave empty to use Source Control settings.",
   "9370fdce25dca815": "空のままにすると、メッセージを自動生成します。",
   "1effc18e30eeb787": [
     {
@@ -12792,7 +12848,19 @@
       "v": "v"
     }
   ],
+  "36d8ebc408962ce5": "Group by directory",
   "3cfe94b56a7f1e0a": "コミットする変更ファイルはありません。",
+  "df6dad594cd78417": "Excluded",
+  "6f71d716b08f86cf": [
+    "Push directly to ",
+    ["branchName"],
+    " without creating a ",
+    ["shortLabel"],
+    ", or create a feature branch for the full action."
+  ],
+  "37b85b57320fcf7a": "Commit & push on current branch",
+  "b6cde2883deb054f": "Push on current branch",
+  "e7ea26e167758e80": "Push on new branch",
   "615c79bda1e1db07": [
     [
       "count",
@@ -12802,6 +12870,9 @@
       }
     ]
   ],
+  "988be3865ba45edf": "Cancel split",
+  "8a703b8a93e89acc": "Commit",
+  "054bbd9ebfbd513d": "Commit dialog…",
   "7fc716a043339639": "ターンの差分を確認",
   "c8bdf26aca4d8003": [
     [
@@ -12910,7 +12981,13 @@
   "e94e473de6830d10": "グループ",
   "a65290b28738cfdc": "グループを更新できませんでした",
   "fd27cb192580730f": [
-    ["count", "plural", { "other": [["count"], " 件のスレッドを更新できませんでした"] }]
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 件のスレッドを更新できませんでした"]
+      }
+    ]
   ],
   "c2cb29128044e0d2": "新しいグループ",
   "2cec26b48868bb17": "作成",
@@ -12918,7 +12995,15 @@
   "3399ff8d8652ca56": "スレッドは現在の一覧に残ります。",
   "9f93cd2411723c4a": "スレッドを長押しし、「その他」→「グループに追加」を選びます。グループ内なら「その他」→「グループ」を選びます。フォークとエージェントが開始したスレッドは自動で加わります。サブエージェントは別扱いです。",
   "3842b7c563d94e76": "スレッドを長押しし、「その他」（「整理」があればその中）で「グループに追加」か「グループに移動」を選びます。フォークとエージェントが開始したスレッドは自動で加わります。サブエージェントは別扱いです。",
-  "47cd1f3aafc890ef": [["count", "plural", { "other": ["スレッド ", ["shown"], " 件"] }]],
+  "47cd1f3aafc890ef": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["スレッド ", ["shown"], " 件"]
+      }
+    ]
+  ],
   "5ca008b1629ffacb": ["プルリクエスト：", ["count"]],
   "3e9a8eef15d24479": "グループのスレッドを表示します。",
   "5de57696f3ecc2e5": "グループのスレッドを隠します。",
@@ -13480,10 +13565,22 @@
   "3b2d9ef9d4799c03": "スレッドを開くとき",
   "a4b4399b75cd2179": "末尾に移動する代わりに、最後に送ったメッセージを上部に表示し、その下に返信を表示します。",
   "d181b3bad4079daa": [
-    ["count", "plural", { "other": [["count"], " 件の T3 フィードバックを作成しました"] }]
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 件の T3 フィードバックを作成しました"]
+      }
+    ]
   ],
   "e7c9da1231bedb7a": [
-    ["count", "plural", { "other": [["count"], " 件の T3 フィードバックの作成を試みました"] }]
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 件の T3 フィードバックの作成を試みました"]
+      }
+    ]
   ],
   "99d5c1ebf7b55fa5": [
     [
@@ -13500,10 +13597,22 @@
     ]
   ],
   "7691b8f075264bbf": [
-    ["count", "plural", { "other": ["T3 ツールを ", ["count"], " 回検索しました"] }]
+    [
+      "count",
+      "plural",
+      {
+        "other": ["T3 ツールを ", ["count"], " 回検索しました"]
+      }
+    ]
   ],
   "8da6d26f2524bdc3": [
-    ["count", "plural", { "other": ["T3 ツールの検索を ", ["count"], " 回試みました"] }]
+    [
+      "count",
+      "plural",
+      {
+        "other": ["T3 ツールの検索を ", ["count"], " 回試みました"]
+      }
+    ]
   ],
   "0bbbf11cb77ddc50": [
     [

@@ -501,6 +501,24 @@
     " på servervärden eller spara en token här."
   ],
   "98ab3de98919a4ea": ["Kunde inte verifiera ", ["provider"], ". ", ["detail"]],
+  "f788f93fc3f1a4da": "Registered an event wait",
+  "4d7064e806d4ecb6": "Tried to register an event wait",
+  "0cfc0057800b30ca": "Signaled an event",
+  "c9017c222711428d": "Tried to signal an event",
+  "6b0c96e43178c876": "Canceled an event wait",
+  "e361a438ae097025": "Tried to cancel an event wait",
+  "cbe18d5bf5fabbae": "Ran a Git action",
+  "87d876120c87bfcd": "Tried to run a Git action",
+  "0d5a5eb92813cbc6": "Read Git status",
+  "df59223fc3e61f41": "Tried to read Git status",
+  "bc3ce937f6d5c42b": "Pulled Git changes",
+  "c8e6b32910c66fbb": "Tried to pull Git changes",
+  "c060ae3cac3f5168": "Rewrote commits",
+  "6cbdba1535e1e273": "Tried to rewrite commits",
+  "b8a1dd761eea6bd8": "Managed a branch stack",
+  "1058df875e5f5da1": "Tried to manage a branch stack",
+  "74c866829979769d": "Regenerated a change request description",
+  "b9f2baf1104f49fc": "Tried to regenerate a change request description",
   "449bdf8b5897d197": [
     [
       "count",
@@ -3205,14 +3223,11 @@
   ],
   "874f580f14f98712": "Inga lokala commits att pusha.",
   "b13035c4c3e6ccae": ["Pusha och skapa ", ["shortLabel"]],
-  "1c62465168172651": "Synka gren",
-  "a4cec41b7334e4c0": "Grenen har divergerat från upstream. Rebasa/merga först.",
   "ffc50cdf55ade72c": "Pulla",
   "773c05ddfc6e1fd3": "Grenen är uppdaterad. Ingen åtgärd behövs.",
   "4ff099da295322ea": "Worktree är ren. Gör ändringar innan du committar.",
   "3185100fcff5e9b5": "Commit är inte tillgängligt just nu.",
   "208b09bf47d09af2": "Frånkopplat HEAD: checka ut en gren innan du pushar.",
-  "4c0ada2e443d6ec8": "Committa eller stasha lokala ändringar innan du pushar.",
   "967be4590b4e8cee": "Grenen ligger efter upstream. Pulla/rebasa innan du pushar.",
   "2f6451d740159f3f": "Lägg till en ”origin”-remote innan du pushar.",
   "ab6c5c4ec7614435": "Push är inte tillgängligt just nu.",
@@ -5752,6 +5767,15 @@
     ["provider"],
     "."
   ],
+  "ab176e33176bfbb3": "Register an event wait",
+  "932d17d959d64acb": "Signal an event",
+  "f1ef121b87a014d1": "Cancel an event wait",
+  "1019ecc26372b6f1": "Run a Git action",
+  "97aa23ff6309047a": "Pull Git changes",
+  "091ff8448af90adf": "Rewrite commits",
+  "4b347b8a597f94ca": "Manage a branch stack",
+  "6e36a4207a34ccac": "Regenerate a change request description",
+  "baaa4001bb651858": "Hand off thread to an existing worktree",
   "dd12e4956281f080": "Länka en pull request",
   "ed7f90b692b42cde": "Länka pull requests",
   "766eecc1c2a407e8": "Ta bort länk till en pull request",
@@ -5847,6 +5871,7 @@
   "bfe15d7f26aa7012": "Lista arbetsytans grenar",
   "509b376752a0aaac": "Lista förhandsvisningsflikar",
   "289a225a6b746ff3": "Stäng en förhandsvisningsflik",
+  "2600b9951aafa63c": "Bygg om servern från källkod",
   "71eba0368e8e3de1": "Läs miljöinställningar",
   "4feb18d51be76d7b": "Lista länkade miljöer",
   "5c45e4a749201072": "Be om att länka en miljö",
@@ -6412,7 +6437,8 @@
   "b1c1e5a7e24221a9": ["Föregående worktree (", ["branch"], ")"],
   "f21a2cf51b1d4f5b": "Föregående worktree",
   "08313078e159e90b": "Välj ref",
-  "f652df7b3176c9d3": ["Från ", ["branch"], " (fjärr)"],
+  "5959b5fb6df3aa0a": [["branch"], " (remote)"],
+  "46df8cdde109de0e": [["branch"], " from ", ["baseRef"]],
   "26219f91e1ed3059": ["Från ", ["branch"]],
   "3751256d2cd6d469": "Kopiera fullständig sökväg",
   "59761d631db4f3bb": "Urklipps-API:t är inte tillgängligt vid kopiering av arbetsytans sökväg.",
@@ -6460,6 +6486,14 @@
     ]
   ],
   "cfda2965d282afc2": ["Gren: ", ["branch"]],
+  "9bc800087a0fa7e5": [
+    "Create worktree branch \"",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "\""
+  ],
   "56e37d3423dd9ed7": [
     "Skapa ny ref ”",
     {
@@ -6585,6 +6619,7 @@
   "7ce4baaec52762dd": "Återgå till huvudfönstret för att starta en sidochatt.",
   "04c97ae61f290b83": "Sidochattar startar efter det första meddelandet.",
   "48b6684ebd5e0190": "Tillgängligt när trådens worktree har konfigurerats.",
+  "df5383b30bcd228b": "Could not promote the side chat.",
   "f8abce94738017ae": "Det gick inte att komprimera kontexten.",
   "b5c3bd0f05b3cde3": "Chatten kan inte ta emot inmatning just nu.",
   "a4207f6bc2774754": [
@@ -6918,7 +6953,7 @@
       }
     ]
   ],
-  "af9108e599eef9ba": "Dölj filträd",
+  "a41c70804e131681": "Show diffs",
   "58087f17fa326f0f": "Visa filträd",
   "0940e342864b9ff4": "Visar spårade ändringar. Ospårade ändringar kunde inte läsas in. Uppdatera för att försöka igen.",
   "528d326efd26ea0b": "Visar spårade ändringar. Kontrollerar ospårade filer...",
@@ -6945,7 +6980,6 @@
     ]
   ],
   "311f529785cd0043": "Visa testfiler",
-  "5b7b7366f302e12a": "Ändra storlek på ändrade filer",
   "9223c987b1aa4fd1": [["section"], "-filer"],
   "3e9ddb26c2c59bcc": "Ändringar",
   "d293587abc871e7c": "Ej committat",
@@ -7062,31 +7096,7 @@
     ],
     " är inte tillgängligt just nu."
   ],
-  "b87a3af9ef659e2f": [
-    "Skapa och checka ut en ref innan du pushar eller öppnar en ",
-    [
-      "term",
-      "select",
-      {
-        "cr": "ändringsbegäran",
-        "mr": "merge request",
-        "other": "pull request"
-      }
-    ],
-    "."
-  ],
-  "3df90f5b06721f36": [
-    "Committa, pusha och ",
-    [
-      "term",
-      "select",
-      {
-        "cr": "ändringsbegäran",
-        "mr": "MR",
-        "other": "PR"
-      }
-    ]
-  ],
+  "e62c599a262cf49e": "Create feature branch",
   "c81b748d11429657": "Publicera repo",
   "7f15d170cbbd82d3": [
     "Pusha och skapa ",
@@ -7100,7 +7110,6 @@
       }
     ]
   ],
-  "6078e9c80c32167c": "Synka ref",
   "351b04db6c0f7bf3": "Pulla",
   "8d21a36c50817d28": "Committa och pusha till standard-ref?",
   "af57c02fba4796eb": [
@@ -7198,7 +7207,7 @@
     " är inte autentiserad. Öppna Inställningar -> Versionshantering och ärenden för hjälp med konfigurationen."
   ],
   "3166aac59e03e6b1": "Committa ändringar",
-  "0d2abe793e7a4c71": "Granska och bekräfta din commit. Lämna meddelandet tomt för att generera ett automatiskt.",
+  "b8bd69c6bd2c2eaa": "Choose files and create a single commit or a sequence of logical commits. Nothing is pushed.",
   "c1899370994a56c8": "Leverantör",
   "5278f972c1aa05e9": "Repo",
   "138b1600461284c3": "Sammanfattning",
@@ -7231,6 +7240,7 @@
       }
     ]
   ],
+  "b1996aa1743a635b": "Git status refresh failed",
   "a5dfa0d399b56a1b": "Pull misslyckades",
   "3e45feb875ee8e83": "Pullat",
   "629d11d746318d75": "Redan uppdaterad",
@@ -7240,29 +7250,22 @@
   "a2387337845d97a8": "Det går inte att öppna redigeraren.",
   "f82a455291991916": "Det gick inte att öppna filen",
   "6a79152ed8331ff2": "Git-initieringen misslyckades",
-  "e6283a02e2eee449": [
-    "Frånkopplat HEAD: skapa och checka ut en gren för att aktivera push och åtgärder för ",
-    [
-      "term",
-      "select",
-      {
-        "cr": "ändringsbegäran",
-        "mr": "merge request",
-        "other": "pull request"
-      }
-    ],
-    "."
-  ],
+  "77a835a389966652": "Behind upstream. Pull/rebase first.",
   "dd0d376a9100cb49": ["Git-åtgärder för ", ["name"]],
   "2baafdd458681dbe": "Git-åtgärder",
-  "ef55448144914e38": "Alternativ för Git-åtgärder",
   "8f4547d7366e4b98": "(frånkopplat HEAD)",
   "3e3cc42a6d8bb601": "Ta med alla filer",
   "0e45d94d1401d20c": ["(", ["selected"], " av ", ["total"], ")"],
   "303ee22b55e168c0": ["Ta med ", ["path"]],
   "89a3fea6475d9385": ["Öppna ", ["path"], " i redigeraren"],
   "b8d3d9ed62bb71cf": "Lämna tomt för att generera automatiskt",
+  "b0a2d5197a3da0e6": "Commit on current branch",
+  "6f973de755415124": "Create feature branch & commit",
+  "d61fcc5af307f1de": "Push commits",
   "63a7449d504a9ef5": "Köra åtgärden på standardgrenen?",
+  "b6cde2883deb054f": "Push on current branch",
+  "e7ea26e167758e80": "Push on new branch",
+  "a18ad88dc339fecb": "Check out feature branch & continue",
   "2c9f15303f6643dd": "Leverantör",
   "662ee5f0f9e31760": "Synlighet",
   "18c4c0ec6803e392": "Avancerat",
@@ -7289,11 +7292,10 @@
   "77b5f98f1f9a4ca7": "Nästa",
   "5148c9a30e4a5260": "Publicerar...",
   "59bb4331e9a8536d": "Publicera",
+  "70a292334d93255f": "Rewrite commits",
   "f22254f79a6d8ae3": "Publicera repo...",
-  "895e269833827873": "Ligger efter upstream. Pulla/rebasa först.",
   "f1f3d81d2a97f0ed": "Initierar...",
   "463a465f7da99e88": "Initiera Git",
-  "f138b297bd462725": "Alternativ för Git-åtgärder",
   "52a49c91029053f0": "Mapp",
   "49ab62abc64e7594": "Standardgren",
   "105f99a4e5b6c362": "Filer",
@@ -7302,10 +7304,8 @@
   "f780864e3218484a": "inga",
   "df6dad594cd78417": "Exkluderade",
   "983426d3b3735ae3": "Commit-meddelande (valfritt)",
-  "bc8c52fd255ea8d0": "Committa på ny gren",
-  "0bafdf01b3799538": "Committa",
+  "519ec66932ac6e85": "Commit",
   "2d786f6466f42ba1": "Avbryt",
-  "809d74fd98dd8b0f": "Checka ut funktionsgren och fortsätt",
   "cfb1a85746fe42a4": "Stjärnmärker…",
   "567b7f461cf778d0": "Tack för stjärnan!",
   "db949852ac5b4c41": "Det hjälper verkligen T3 Code att växa.",
@@ -7394,7 +7394,6 @@
   "b811b5f23bd8c714": ["Behörigheterna har ändrats för ", ["label"]],
   "84e3d9146dd3e79f": "Den här anslutningen använder fortfarande de gamla behörigheterna, så vissa åtgärder kanske inte längre är tillgängliga. Parkoppla igen med en ny länk med de behörigheter du behöver.",
   "0456cc6a5159b7f9": "Öppna Delning och åtkomst",
-  "5f1f54e42cd5b57a": "Föregående worktree",
   "68b22e747355ffc4": ["Klonar ", ["name"]],
   "744985ab3a0d1e4e": "Avbryt",
   "60bbf444f2350154": "Det gick inte att avbryta kloningen",
@@ -7916,6 +7915,7 @@
   "b655b62eded46c1a": "Kunde inte läsa in äldre trådar. Försök igen",
   "08ff4b5e32bc46b8": "Inga matchande projekt.",
   "6392f9e0f61ae70c": "Inga projekt än",
+  "acf61e222a12bbef": "Show all threads",
   "19df05d390e2c3ae": "Visa alla projekt",
   "84fa7d3765db7e84": "Inga trådar än",
   "5a1318ba39deca58": [
@@ -8338,7 +8338,11 @@
           [
             "term",
             "select",
-            { "cr": "ändringsbegäran", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "ändringsbegäran",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8347,7 +8351,11 @@
           [
             "term",
             "select",
-            { "cr": "ändringsbegäranden", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "ändringsbegäranden",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -9999,6 +10007,7 @@
   "e2e660429c930759": "Kopiera för chattappar",
   "7b8a7cd89a22d822": "Kopiera som PNG",
   "392217ef284328ee": ["Läs tråden på ", ["label"]],
+  "adb5ece9f90ee85b": "Could not load thread",
   "ef2f7c9e97179446": ["Tillåta ", ["server"], " att köra ", ["tool"], "?"],
   "f068d785016c5b55": ["Skicka det här meddelandet från ", ["server"], "?"],
   "87a3348166130447": ["Spara ", ["names"], " från ", ["server"], "?"],
@@ -10361,6 +10370,7 @@
   "a64b88f40d61fcbb": "Det här rensar dess konversationshistorik permanent.",
   "a35ead4a249eb413": "Kunde inte ta bort sidochatten",
   "1c6364f171ad0ff0": "Lägger till den här sidochatten i huvudtrådens nästa meddelande.",
+  "f8858e5bee58e150": "Side chat actions",
   "45c215da3febd92d": "Ta bort sidochatt",
   "62f78eb2a68beddf": "Stäng sidochatt",
   "a5e57fdfde50aade": "Lägg till i chatten",
@@ -10889,6 +10899,8 @@
   "7ac4455553fe632a": "Fortsätt",
   "dbdefddd97dbdbac": "Flytta tråd",
   "2eb5dc55455e0d27": "(tomt svar)",
+  "824996b77e4ab79c": "T3 Code: Incomplete response",
+  "c8a5f6014cd62bc7": "Incomplete response",
   "afe99176d9110617": "Forka från det här svaret",
   "11fc20f20336b19a": "Svara på det här svaret",
   "f6958f38dc87c712": "Forka från det här svaret",
@@ -10955,6 +10967,7 @@
   "6c7a46304d5a10a9": ["Användningsgränsen har nåtts. Försök igen efter ", ["resetTime"], "."],
   "1879b8ed43369156": "Användningsgränsen har nåtts.",
   "f6d3932712b66fe8": [["label"], ", verktygsanropet misslyckades"],
+  "e648389bedf40658": [["label"], ", tool call running"],
   "e294915783acc627": "Verktygsanropet misslyckades",
   "8ecb601325fea12b": ["Öppna ", ["title"]],
   "bbe34284050132a0": "Öppna skapad tråd",
@@ -13550,7 +13563,17 @@
   "ec4bf0bce12d6b9c": "Länkar...",
   "3e42814d5a07cf27": "Länka",
   "2fa87a620c5db1e0": "Länka pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " vill merga in i ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " vill merga in i ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Kunde inte spara underhållaråtkomst",
   "0132728080519974": [
     "Kunde inte kopiera länken till ",
@@ -13818,7 +13841,6 @@
       }
     ]
   ],
-  "050b22cc7940fd2c": "Ändra storlek på PR-kodfiler",
   "c55f7505a683844c": [
     "Filer i ",
     [
@@ -15201,7 +15223,14 @@
   "90084d8fffa782d8": "Länkad av dig",
   "d7ed527e069220cf": "Skapad från den här tråden",
   "8f6d43742110dd63": "Länkad av agenten",
-  "a3d03da7c8b9912e": ["länkad", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "länkad",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Hittad i stacken",
   "edd5611a96a67013": "Avfärdad",
   "3d6039f3e56f6448": "Väntar på värdens status",
@@ -15233,10 +15262,24 @@
   "5f029a6440de2840": "Länkade objekt är inte tillgängliga",
   "f4c3f09d10b451b3": "Trådens miljö är inte tillgänglig.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " länkad"], "other": [["count"], " länkade"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " länkad"],
+        "other": [["count"], " länkade"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " öppen"], "other": [["count"], " öppna"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " öppen"],
+        "other": [["count"], " öppna"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Bevakar: agenten vaknar när kontrollerna är klara, någon kommenterar eller grenen får konflikter",
   "15a560968264b0ed": "Öppna",
@@ -15915,7 +15958,16 @@
   "e05df18a60c4310e": "Delad policy",
   "1a242d5421628927": "Styr om bakgrundsarbete får köras efter att ett prenumererat intervall har utlösts.",
   "77fdf9a4e5c0285d": "Uppdatera status för fjärrgrenar i bakgrunden.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "sekund", "other": "sekunder" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "sekund",
+        "other": "sekunder"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervall för leverantörshälsa",
   "bae66b38e31db722": "Uppdatera leverantörernas tillgänglighet, versioner och autentiseringsstatus. Uppdateringar av modellkatalogen följer leverantörens uppdateringskontroller.",
   "4105164e21ea3baf": "Strömövervakning av värd",
@@ -19362,6 +19414,14 @@
       ]
     }
   ],
+  "3bfe5f9fa2ad3169": [
+    "Changes waiting to sync on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " environments."
+  ],
   "a8c2b705bbb43a80": "Inga träffar hittades.",
   "9918143fb25b59c9": "Inställningsavsnitt",
   "37f93cf8a394f529": "Sök",
@@ -21449,6 +21509,7 @@
     ]
   ],
   "5d951bbad16901a1": "Fäst",
+  "9386315e11eaed10": ["Filter threads: ", ["filters"]],
   "c44f94c59e5d5430": [
     [
       "count",
@@ -23513,8 +23574,21 @@
   "a0a40e4f3b7652dd": ["Poster i ", ["label"]],
   "6bfbb7478e35f0f6": "ordlistan",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" via ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " via ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Det gick inte att infoga färdighetens instruktioner. Välj en fullständig, läsbar lokal färdighetsfil.",
   "215ec8bfe5df602c": "Infogar fortfarande färdighetens instruktioner i det här meddelandet.",
