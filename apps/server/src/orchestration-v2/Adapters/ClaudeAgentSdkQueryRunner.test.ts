@@ -756,6 +756,9 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
           marker,
           run: ({ args }) => Effect.succeed(output(args.includes("-E") ? extended : command)),
         }).pipe(Effect.provideService(HostProcess.UserId, 501));
+      assert.deepEqual(yield* unmarked("", ""), { marked: [], complete: true });
+      const malformed = "4242 ? sleep 600";
+      assert.deepEqual(yield* unmarked(malformed, malformed), { marked: [], complete: false });
       assert.deepEqual(yield* unmarked("4242 501 sleep 600", "4242 501 sleep 600"), {
         marked: [],
         complete: false,

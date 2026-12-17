@@ -1,14 +1,35 @@
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 import type * as ProcessRunner from "../processRunner.ts";
 
-const commandLines = (raw: string) => {
+const decodeRow = Schema.decodeUnknownOption(
+  Schema.Tuple([
+    Schema.NumberFromString.check(Schema.isInt32(), Schema.isGreaterThan(0)),
+    Schema.NumberFromString.check(Schema.isUint32()),
+    Schema.String,
+  ]),
+);
+
+const commandLines = (result: ProcessRunner.ProcessRunOutput) => {
   const lines = new Map<number, { userId: number; command: string }>();
-  for (const line of raw.split("\n")) {
-    const match = /^\s*(\d+)\s+(\d+)\s(.*)$/.exec(line);
-    if (match) lines.set(Number(match[1]), { userId: Number(match[2]), command: match[3]! });
+  // ps can exit 1 when a requested process has exited. Keep valid rows for cleanup.
+  let complete =
+    (result.code === 0 || result.code === 1) &&
+    !result.stdoutTruncated &&
+    !result.stdoutInvalidUtf8;
+  for (const line of result.stdout.split("\n")) {
+    if (!line) continue;
+    const row = decodeRow(/^\s*(\d+)\s+(\d+)\s(.*)$/.exec(line)?.slice(1));
+    if (Option.isNone(row)) {
+      complete = false;
+      continue;
+    }
+    const [pid, userId, command] = row.value;
+    lines.set(pid, { userId, command });
   }
-  return lines;
+  return { lines, complete };
 };
 
 /**
@@ -35,12 +56,12 @@ export const readMacOsProcessEnvironments = Effect.fnUntraced(function* (input: 
         timeout: "5 seconds",
         maxOutputBytes: 8 * 1024 * 1024,
       })
-      .pipe(Effect.map((result) => commandLines(result.stdout)));
+      .pipe(Effect.map(commandLines));
   const [extended, plain] = yield* Effect.all([read(true), read(false)], { concurrency: 2 });
-  return input.pids.flatMap((pid) => {
-    const full = extended.get(pid);
-    const args = plain.get(pid);
-    // A process absent from both snapshots has exited.
+  const rows = input.pids.flatMap((pid) => {
+    const full = extended.lines.get(pid);
+    const args = plain.lines.get(pid);
+    // Only a complete scan can establish that an absent process exited.
     const row = full ?? args;
     if (!row) return [];
     const environment =
@@ -52,4 +73,5 @@ export const readMacOsProcessEnvironments = Effect.fnUntraced(function* (input: 
         : undefined;
     return [{ pid, userId: row.userId, environment }];
   });
+  return { rows, complete: extended.complete && plain.complete };
 });

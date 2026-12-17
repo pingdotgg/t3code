@@ -1444,6 +1444,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       return new Map(read.flatMap(Option.toArray));
     }
     const rows = yield* readMacOsProcessEnvironments({ run: processRunner.run, pids }).pipe(
+      Effect.map((scan) => scan.rows),
       Effect.orElseSucceed(() => []),
     );
     const variables = new Map<number, ReadonlyMap<string, string>>();

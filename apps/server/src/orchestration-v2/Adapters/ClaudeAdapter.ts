@@ -1785,12 +1785,12 @@ export const markedMacOsProcesses = Effect.fnUntraced(
     readonly marker: string;
   }) {
     const userId = yield* HostProcess.UserId;
-    const processes = yield* readMacOsProcessEnvironments({
+    const scan = yield* readMacOsProcessEnvironments({
       run: input.run,
       pids: input.rows.map((row) => row.pid),
     });
     const marked = new Set(
-      processes.flatMap(({ pid, environment }) =>
+      scan.rows.flatMap(({ pid, environment }) =>
         environment?.split(/\s+/).includes(input.marker) ? [pid] : [],
       ),
     );
@@ -1807,9 +1807,11 @@ export const markedMacOsProcesses = Effect.fnUntraced(
         ),
     );
     // ps omits other users' environments. An unreadable job of our own still rules out reuse.
-    const complete = processes.every(
-      (row) => !!row.environment || (userId !== undefined && row.userId !== userId),
-    );
+    const complete =
+      scan.complete &&
+      scan.rows.every(
+        (row) => !!row.environment || (userId !== undefined && row.userId !== userId),
+      );
     return { marked: selected.marked, complete: complete && selected.complete };
   },
   Effect.orElseSucceed(() => ({ marked: [], complete: false })),
