@@ -67,6 +67,19 @@ describe("startThreadVisitedMigration", () => {
     expect(runAtomCommand).not.toHaveBeenCalled();
   });
 
+  it("checks a changed row when its visit becomes unset without changing its id", () => {
+    const thread = makeThreadFixture({ lastVisitedAt: localVisit });
+    const other = { ...thread, environmentId: EnvironmentId.make("remote") };
+    using migration = setup([thread, other]);
+    migration.setThreads([thread, { ...other, lastVisitedAt: null }]);
+    expect(vi.mocked(runAtomCommand).mock.calls.map((call) => call[2])).toEqual([
+      {
+        environmentId: other.environmentId,
+        input: { threadId: other.id, visitedAt: localVisit },
+      },
+    ]);
+  });
+
   it("seeds unset visits once per environment and thread", () => {
     const thread = makeThreadFixture({ lastVisitedAt: null });
     const remote = { ...thread, environmentId: EnvironmentId.make("remote") };
