@@ -454,6 +454,43 @@ describe("handoff budget", () => {
       candidates
         .filter((m) => m.kind === "user_message" || m.kind === "assistant_message")
         .map((m) => m.itemId);
+    it("reserves the latest user slot for an instruction before a usage-limit resume", () => {
+      const instruction = user(2, "Keep the public API unchanged.\n" + "x".repeat(1_000));
+      const resume = { ...user(203, "Continue where you left off."), usageLimitResume: true };
+      const candidates = [
+        user(1, "Review the export"),
+        instruction,
+        ...Array.from({ length: 200 }, (_, i) => assistant(i + 3, "x".repeat(400))),
+        resume,
+      ];
+      const selected = selectHistory({ messages: candidates, coverage: "runs 1-203", budget });
+      assert.isAbove(selected.omittedItems, 0);
+      assert.include(selected.messages, instruction);
+      assert.include(selected.messages, resume);
+      assert.isAtMost(historyCost(selected.messages, selected.context), budget);
+    });
+
+    it("keeps the last file change when a later command and conversation fill the budget", () => {
+      const paths = Array.from({ length: 24 }, (_, i) => `src/file${i}.ts`);
+      const edit: OrchestrationV2HistoricalMessage = {
+        ...assistant(2, `File change: ${paths.join(", ")}`),
+        kind: "file_change",
+      };
+      const check = command(204, 1, "Tests passed");
+      const candidates = [
+        user(1, "Fix the export"),
+        edit,
+        ...Array.from({ length: 200 }, (_, i) => assistant(i + 3, "x".repeat(200))),
+        check,
+        assistant(204, "Done"),
+      ];
+      const selected = selectHistory({ messages: candidates, coverage: "runs 1-204", budget });
+      assert.isAbove(selected.omittedItems, 0);
+      assert.include(selected.messages, edit);
+      assert.include(selected.messages, check);
+      assert.isAtMost(historyCost(selected.messages, selected.context), budget);
+    });
+
     it("keeps every plan ahead of capped command output, and the latest command outcome", () => {
       const candidates = [1, 2, 3, 4, 5, 6].flatMap((run) => [
         user(run, `Write plan ${run}, run the command, then reply DONE_${run}.`),
@@ -813,7 +850,7 @@ describe("handoff delivery", () => {
             budget: 16_000,
             alreadyDeliveredItemIds: new Set<string>(),
             summaries: () => Effect.sync(() => currentSummaries),
-            inject: (input: ProviderAdapter.ProviderAdapterV2HistoricalContext) => {
+            inject: (input: ProviderAdapter.ProviderAdapterHistoricalContext) => {
               verbatim = input.messages.map((entry) => entry.itemId);
               context = input.context;
               return Effect.succeed(native);
@@ -1037,7 +1074,7 @@ describe("handoff delivery", () => {
     Effect.gen(function* () {
       const unknown = message("item:unknown", "user", "Unverified legacy message");
       const savedMessages = [...messages, unknown];
-      let captured: ProviderAdapter.ProviderAdapterV2HistoricalContext | undefined;
+      let captured: ProviderAdapter.ProviderAdapterHistoricalContext | undefined;
       const result = yield* deliverContextHandoffs({
         handoffs: [{ ...handoff, history: { ...handoff.history!, messages: savedMessages } }],
         providerThread,
@@ -1094,7 +1131,7 @@ describe("handoff delivery", () => {
         const summaryText =
           "Main thread activity since this side chat's starting point:\n- User: Never run local tests.";
         const { history: _history, ...legacy } = handoff;
-        let captured: ProviderAdapter.ProviderAdapterV2HistoricalContext | undefined;
+        let captured: ProviderAdapter.ProviderAdapterHistoricalContext | undefined;
         const result = yield* deliverContextHandoffs({
           handoffs: [{ ...legacy, summaryText }],
           providerThread,
@@ -1126,7 +1163,7 @@ describe("handoff delivery", () => {
         providerThread,
         budget: 16_000,
         alreadyDeliveredItemIds: new Set<string>(),
-        inject: (value: ProviderAdapter.ProviderAdapterV2HistoricalContext) =>
+        inject: (value: ProviderAdapter.ProviderAdapterHistoricalContext) =>
           Effect.sync(() => {
             history.push(...historyResponseItems(value.messages, value.context));
             return true;
@@ -1240,7 +1277,11 @@ describe("handoff delivery", () => {
         id: ContextHandoffId.make("handoff:two"),
         history: {
           ...handoff.history!,
-          messages: [...messages, message("item:three", "assistant", "Latest result")],
+          messages: [
+            ...messages,
+            message("item:three", "assistant", "Latest result"),
+            { ...message("item:four", "user", "Continue"), runId: RunId.make("run:next") },
+          ],
         },
       };
       let delivered: ReadonlyArray<unknown> = [];
@@ -1261,6 +1302,9 @@ describe("handoff delivery", () => {
       assert.notInclude(serialized, "Preserve every line");
       assert.equal(serialized.split("Partial work").length - 1, 1);
       assert.include(serialized, "Latest result");
+      assert.equal(serialized.split("run=run:source").length - 1, 1);
+      assert.include(serialized, "item=item:three");
+      assert.include(serialized, "run=run:next");
     }),
   );
 
@@ -1272,7 +1316,7 @@ describe("handoff delivery", () => {
         let forgotten = false;
         const evidenceRequests: Array<ReadonlyArray<string>> = [];
         const viewed: Array<ReadonlyArray<string>> = [];
-        const injected: Array<ProviderAdapter.ProviderAdapterV2HistoricalContext> = [];
+        const injected: Array<ProviderAdapter.ProviderAdapterHistoricalContext> = [];
         const input = {
           providerThread,
           budget: 2_500,
@@ -1288,7 +1332,7 @@ describe("handoff delivery", () => {
             Effect.sync(() => {
               viewed.push(selected.map((candidate) => candidate.itemId));
             }),
-          inject: (value: ProviderAdapter.ProviderAdapterV2HistoricalContext) =>
+          inject: (value: ProviderAdapter.ProviderAdapterHistoricalContext) =>
             Effect.sync(() => {
               injected.push(value);
               return true;
@@ -1612,13 +1656,15 @@ describe("handoff delivery", () => {
         const tail =
           tailCount === 0
             ? [message("item:many-kept", "user", "kept")]
-            : Array.from({ length: tailCount }, (_, index) =>
-                message(
+            : Array.from({ length: tailCount }, (_, index) => ({
+                ...message(
                   `item:tail-${indexText(index)}`,
                   index % 2 === 0 ? "user" : "assistant",
                   "k".repeat(grows ? 1 : 64),
                 ),
-              );
+                // Distinct runs keep the full source labels in this tight budget.
+                runId: RunId.make(`run:tail-${index}`),
+              }));
         const idFor = (index: number) => `summary:${index.toString(16).padStart(64, "0")}`;
         const source: OrchestrationV2ContextHandoff = {
           ...handoff,

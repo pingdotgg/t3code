@@ -2,10 +2,9 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { withoutPromptLinkParams } from "@t3tools/shared/promptLinks";
 import { parseThreadLinkPrompt } from "@t3tools/shared/promptLinksCopy";
 import { useLocation, useNavigate } from "@tanstack/react-router";
-import { msg } from "gt-react";
+import { useMessages, msg } from "gt-react";
 import { useEffect } from "react";
 
-import { m } from "../../i18n/messages";
 import { getFormattingLocale } from "../../i18n/runtime";
 import { isThreadRoutePathname } from "../../threadRoutes";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -15,6 +14,7 @@ import { useRawLocationSearch } from "./useRawLocationSearch";
 const handledLinkKeys = new Set<string>();
 
 export function ThreadLinkPrompt({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+  const m = useMessages();
   const navigate = useNavigate();
   const search = useRawLocationSearch();
   const location = useLocation({
@@ -42,14 +42,14 @@ export function ThreadLinkPrompt({ threadRef }: { readonly threadRef: ScopedThre
           }),
         );
       } else if (parsed.value !== null) {
-        placeLinkedPrompt(threadRef, parsed.value);
+        placeLinkedPrompt(threadRef, parsed.value, undefined, m);
       }
     }
     void navigate({
       href: `${location.pathname}${withoutPromptLinkParams(search)}`,
       replace: true,
     });
-  }, [location, navigate, search, threadRef]);
+  }, [m, location, navigate, search, threadRef]);
 
   return null;
 }

@@ -1,4 +1,8 @@
-import { forkSession, getSessionMessages } from "@anthropic-ai/claude-agent-sdk";
+import {
+  forkSession,
+  getSessionMessages,
+  getSubagentMessages,
+} from "@anthropic-ai/claude-agent-sdk";
 import * as Schema from "effect/Schema";
 
 // Bundled import.meta.main is always true; imports must have no side effects.
@@ -9,6 +13,8 @@ const decodeHistoryOptions = Schema.decodeSync(
       includeSystemMessages: Schema.optionalKey(Schema.Boolean),
       upToMessageId: Schema.optionalKey(Schema.String),
       title: Schema.optionalKey(Schema.String),
+      agentId: Schema.optionalKey(Schema.String),
+      limit: Schema.optionalKey(Schema.Number),
     }),
   ),
 );
@@ -18,8 +24,12 @@ export async function runClaudeHistoryWorker(
   sessionId: string | undefined,
   rawOptions: string | undefined,
 ): Promise<void> {
-  const options = decodeHistoryOptions(rawOptions ?? "{}");
+  const { agentId, ...options } = decodeHistoryOptions(rawOptions ?? "{}");
   if (!sessionId) throw new Error("Claude history session id is required.");
+  if (method === "getSubagentMessages" && agentId !== undefined) {
+    process.stdout.write(JSON.stringify(await getSubagentMessages(sessionId, agentId, options)));
+    return;
+  }
   if (method === "getSessionMessages") {
     process.stdout.write(JSON.stringify(await getSessionMessages(sessionId, options)));
     return;

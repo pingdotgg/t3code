@@ -1,6 +1,7 @@
 import type { ModelSelection, ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
-import { msg } from "gt-react";
-import { m, type MessageResolver } from "../../i18n/messages";
+import { mSource, msg } from "gt-react";
+
+import type { MessageResolver } from "../../i18n/messages";
 import {
   resolveSelectableProviderInstanceEntry,
   type ProviderInstanceEntry,
@@ -55,7 +56,7 @@ export function resolveContextWindowModelDisplayName(
 export function formatContextWindowCompactionMessage(
   modelDisplayName: string | null | undefined,
   autoCompactThreshold?: number | null,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
   locale?: string,
 ): string {
   if (typeof autoCompactThreshold === "number" && autoCompactThreshold > 0) {

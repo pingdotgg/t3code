@@ -9,19 +9,18 @@ import { ProviderInstanceId, type ProviderReplayEntry } from "@t3tools/contracts
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import {
   makeClaudeQueryOptions,
   makeClaudeUserMessage,
   type ClaudeAgentSdkQueryOptions,
-} from "../src/orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+} from "../src/orchestration-v2/Adapters/ClaudeAdapter.ts";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import { makeCheckpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 
 const SCENARIO = "thread_fork_native_fork_local_rollback";
 const DEFAULT_OUTPUT = new URL(
-  "../src/orchestration-v2/testkit/fixtures/thread_fork_native_fork_local_rollback/claude_transcript.ndjson",
+  "../testkit/fixtures/thread_fork_native_fork_local_rollback/claude_transcript.ndjson",
   import.meta.url,
 ).pathname;
 const CLAUDE_PROVIDER = "claudeAgent" as const;
@@ -142,7 +141,6 @@ function queryOptions(input: {
 }): ClaudeAgentSdkQueryOptions {
   return {
     ...makeClaudeQueryOptions({
-      platform: Effect.runSync(HostProcess.Platform),
       modelSelection: MODEL_SELECTION,
       cwd: input.cwd,
       nativeThreadId: input.nativeThreadId,

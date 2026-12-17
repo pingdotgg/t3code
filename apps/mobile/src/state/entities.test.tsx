@@ -24,10 +24,12 @@ vi.mock("../native/ProjectChipIconImages", () => ({
 vi.mock("./threads", () => {
   const shell = Atom.make<{ title: string } | null>(null);
   const absent = Atom.make(null);
+  const threadShellAtom = (ref: ScopedThreadRef) => (ref.threadId === childId ? shell : absent);
   return {
     environmentThreadDetails: {},
     environmentThreadShells: {
-      threadShellAtom: (ref: ScopedThreadRef) => (ref.threadId === childId ? shell : absent),
+      threadShellAtom,
+      quietThreadShellAtom: threadShellAtom,
     },
     threadFamilies: {
       mount: (registry: AtomRegistry.AtomRegistry, _env: EnvironmentId, id: ThreadId) => {

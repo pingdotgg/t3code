@@ -6,11 +6,15 @@ import {
   type ChatAttachment,
   type ModelSelection,
   TextGenerationError,
-  TextGenerationOperation,
+  type TextGenerationOperation,
 } from "@t3tools/contracts";
 import { formatGeneratedBranchName, sanitizeFeatureBranchName } from "@t3tools/shared/git";
 import { extractJsonObject } from "@t3tools/shared/schemaJson";
 
+import {
+  supportedTextGenerationOperations,
+  type TextGenerationSupport,
+} from "./textGenerationSupport.ts";
 import type { ProviderTextGeneration, ProviderTextGenerationRuntime } from "./textGeneration.ts";
 import { buildModelEvaluationPrompt, validateModelEvaluationVerdict } from "./modelEvaluation.ts";
 import {
@@ -140,10 +144,7 @@ const generatedThreadTitle = (raw: string) => {
 export function fromRunner(
   name: string,
   runner: Runner,
-  options: {
-    readonly supportsInvestigation: boolean;
-    readonly supportsBlindEvaluation?: boolean;
-    readonly supportsConversationSummary?: boolean;
+  options: TextGenerationSupport & {
     readonly enforcesOutputSchema?: boolean;
     readonly timesResponse?: boolean;
   } = { supportsInvestigation: false },
@@ -377,17 +378,7 @@ export function fromRunner(
   });
 
   return {
-    supportedOperations: TextGenerationOperation.literals.filter(
-      (operation) =>
-        (operation !== "generateReviewGuide" || options.supportsInvestigation) &&
-        // The standing check must not see tools or workspace instructions either.
-        ((operation !== "generateModelEvaluation" &&
-          operation !== "checkFactStanding" &&
-          operation !== "curateProjectMemory") ||
-          options.supportsBlindEvaluation === true) &&
-        (operation !== "generateConversationSummary" ||
-          options.supportsConversationSummary !== false),
-    ),
+    supportedOperations: supportedTextGenerationOperations(options),
     generateCommitMessage,
     generatePrContent,
     generateBranchName,

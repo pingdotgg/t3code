@@ -15,7 +15,7 @@ import {
 } from "@t3tools/shared/model";
 
 import { formatTokens } from "@t3tools/shared/usageFormat";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { isReasoningSelect } from "./modelTraits.ts";
@@ -78,7 +78,7 @@ export function resolvePendingHandoff(
 /** The timeline receipt for a conversation T3 restarted from summaries. */
 export function contextRestartReceipt(
   restart: OrchestrationV2ContextRestart,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ) {
   return {
     label: resolve(msg("Restarted from summaries")),
@@ -165,10 +165,9 @@ function resolveEffort(
 ): { readonly value: string; readonly label: string } | undefined {
   const model = models?.find((candidate) => candidate.slug === selection.model);
   if (model === undefined) {
-    // Pi states its effort as `thinking`; the catalog would otherwise mark it a reasoning control.
-    const value = [...REASONING_EFFORT_OPTION_IDS, "thinking"]
-      .map((id) => getModelSelectionStringOptionValue(selection, id))
-      .find((candidate) => candidate !== undefined);
+    const value = REASONING_EFFORT_OPTION_IDS.map((id) =>
+      getModelSelectionStringOptionValue(selection, id),
+    ).find((candidate) => candidate !== undefined);
     return value === undefined ? undefined : { value, label: statedEffortLabel(value) };
   }
   const descriptor = model.capabilities?.optionDescriptors?.find(isReasoningSelect);

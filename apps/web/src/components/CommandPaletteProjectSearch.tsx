@@ -17,7 +17,7 @@ import { useHandleNewThread } from "~/hooks/useHandleNewThread";
 import type { MessageResolver } from "~/i18n/messages";
 import { randomUUID } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
-import { useProjects, useThreadShells } from "~/state/entities";
+import { useProjects, usePaletteThreadShells } from "~/state/entities";
 import { orchestrationEnvironment } from "~/state/orchestration";
 import { projectCode } from "~/state/projectCode";
 import { projectKnowledge } from "~/state/projectKnowledge";
@@ -199,7 +199,7 @@ function useFactGroup(target: ProjectSearchTarget, query: string | null): GroupS
 function useConversationGroup(target: ProjectSearchTarget, query: string | null): GroupState {
   const m = useMessages();
   const navigate = useNavigate();
-  const threads = useThreadShells();
+  const threads = usePaletteThreadShells();
   const config = useAtomValue(serverEnvironment.configValueAtom(target.environmentId));
   const search = useEnvironmentQuery(
     query === null

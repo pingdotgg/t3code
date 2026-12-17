@@ -1,3 +1,4 @@
+import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import type { EnvironmentId, PullRequestChangeBreakdown, PullRequestRef } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { FlaskConicalOffIcon } from "lucide-react";
@@ -43,6 +44,7 @@ export function PullRequestChangeBreakdownStat({
   className,
   eager = false,
   excludeTestFiles = false,
+  formatCount = formatDiffCount,
 }: {
   environmentId: EnvironmentId;
   reference: PullRequestRef;
@@ -51,6 +53,7 @@ export function PullRequestChangeBreakdownStat({
   className: string;
   eager?: boolean;
   excludeTestFiles?: boolean;
+  formatCount?: (count: number) => string;
 }) {
   const gt = useGT();
   const [requested, setRequested] = useState(eager);
@@ -82,6 +85,7 @@ export function PullRequestChangeBreakdownStat({
               {...shownTotals}
               className={className}
               showZero={filteredTotals !== null}
+              formatCount={formatCount}
             />
             {status !== null ? <span className="sr-only">{status}</span> : null}
           </span>
@@ -93,6 +97,7 @@ export function PullRequestChangeBreakdownStat({
             breakdown={breakdown}
             total={shownTotals}
             excludeTestFiles={filteredTotals !== null}
+            formatCount={formatCount}
           />
         </TooltipPopup>
       ) : query.isPending ? (
@@ -111,10 +116,12 @@ export function PullRequestChangeBreakdownStat({
  * details card. It reads on mount, so it costs the host a request only once the card opens.
  */
 export function PullRequestChangeBreakdownRows({
+  formatCount,
   environmentId,
   reference,
   className,
 }: {
+  formatCount: (count: number) => string;
   environmentId: EnvironmentId;
   reference: PullRequestRef;
   className: string;
@@ -125,7 +132,7 @@ export function PullRequestChangeBreakdownRows({
   if (!query.data) return null;
   return (
     <div className={className}>
-      <ChangeBreakdownGrid breakdown={query.data} />
+      <ChangeBreakdownGrid formatCount={formatCount} breakdown={query.data} />
     </div>
   );
 }

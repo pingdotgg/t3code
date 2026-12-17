@@ -87,6 +87,7 @@ function EnvironmentEvaluationSettings(props: {
   projectSelected: boolean;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const { environmentId, label } = props;
   const config = useEnvironmentServerConfig(environmentId);
   const canWrite = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
@@ -183,7 +184,7 @@ function EnvironmentEvaluationSettings(props: {
       title: gt`Use text generation model`,
       state: settings.modelEvaluationModelSelection === null ? "on" : undefined,
     },
-    ...buildModelMenuActions(groupByProvider(models), selection),
+    ...buildModelMenuActions(groupByProvider(models), selection, m),
   ];
   return (
     <SettingsSection

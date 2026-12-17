@@ -4,7 +4,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { CliProxyConnection } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { msg, useGT } from "gt-react-native";
+import { type M, msg, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
 
@@ -13,7 +13,6 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { SecretTextInput } from "../../components/ui/SecretTextInput";
-import { m } from "../../i18n/messages";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ConnectionFormField } from "../connection/ConnectionFormField";
@@ -21,7 +20,7 @@ import type { SettingsTarget } from "./settings-environment-filter";
 import { SettingsSection } from "./components/SettingsSection";
 import { planCliProxyConnectionSave } from "./cli-proxy";
 
-const saveFailure = (result: Parameters<typeof squashAtomCommandFailure>[0]) => {
+const saveFailure = (result: Parameters<typeof squashAtomCommandFailure>[0], m: M) => {
   const error = squashAtomCommandFailure(result);
   return error instanceof Error ? error.message : m(msg("The settings could not be saved."));
 };
@@ -34,6 +33,7 @@ export function CliProxyConnectionSection({
   readonly environment: SettingsTarget;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const { environmentId } = environment;
   const saved = environment.serverConfig.settings.cliProxy;
   const canUpdate = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
@@ -62,7 +62,7 @@ export function CliProxyConnectionSection({
     });
     setSaving(false);
     if (result._tag !== "Success") {
-      if (!isAtomCommandInterrupted(result)) setFailure(saveFailure(result));
+      if (!isAtomCommandInterrupted(result)) setFailure(saveFailure(result, m));
       return;
     }
     setDraft(null);
@@ -71,6 +71,7 @@ export function CliProxyConnectionSection({
     if (!draft) return;
     const plan = planCliProxyConnectionSave({
       current: saved,
+      resolve: m,
       addressesText: draft.addresses,
       keyDraft: draft.key,
     });

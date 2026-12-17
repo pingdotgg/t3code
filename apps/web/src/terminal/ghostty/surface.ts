@@ -3,7 +3,7 @@ import {
   countThreadSearchOccurrences,
   findThreadSearchOccurrences,
 } from "@t3tools/shared/threadSearch";
-import { isMacPlatform } from "../../lib/utils";
+import { isMacPlatform, isWindowsPlatform } from "../../lib/utils";
 import { SELECTION_MULTI_CLICK_INTERVAL_MS } from "../../lib/selectionActions";
 import {
   collectWrappedTerminalLinkLine,
@@ -20,6 +20,7 @@ import {
   type GhosttyTheme,
 } from "./core";
 import {
+  cssColor,
   measureGhosttyCell,
   renderGhosttySnapshot,
   terminalGridSize,
@@ -29,8 +30,7 @@ import {
 import symbolsFontUrl from "./fonts/SymbolsNerdFontMono-Regular.woff2?url";
 import { isMonospaceFamily } from "../../appearanceFonts";
 import { observeResize } from "../../lib/observeResize";
-import { msg, onCurrentMessagesChange } from "gt-react";
-import { m } from "../../i18n/messages";
+import { getLocale, getMessages, msg, onLocaleChange } from "gt-react";
 
 const DEFAULT_TERMINAL_FONT_SIZE = 12;
 const MIN_TERMINAL_FONT_SIZE = 6;
@@ -338,7 +338,9 @@ export function terminalLinkAtPositionWithRange(
     const fallback = shorter && contains(shorter) ? linkOf({ kind: "path", ...shorter }) : null;
     return { text: match.text, range, ...(fallback ? { fallback } : {}) };
   };
-  const match = extractTerminalLinks(wrappedLine.text, folder).find(contains);
+  const match = extractTerminalLinks(wrappedLine.text, folder, continuesBelowViewport).find(
+    contains,
+  );
   if (!match || (match.end === wrappedLine.text.length && continuesBelowViewport)) return null;
   return linkOf(match);
 }
@@ -394,7 +396,10 @@ function isTerminalPasteShortcut(
     return event.shiftKey && !event.ctrlKey && !event.metaKey;
   }
   if (!keys.has("v")) return false;
-  return isMacPlatform(platform) ? event.metaKey : event.ctrlKey && event.shiftKey;
+  if (isMacPlatform(platform)) return event.metaKey;
+  // Windows terminals paste on Ctrl+V; Linux terminals keep it for the shell's ^V.
+  if (isWindowsPlatform(platform)) return event.ctrlKey && !event.altKey && !event.metaKey;
+  return event.ctrlKey && event.shiftKey;
 }
 
 // X11/Wayland expects middle-click paste; macOS and Windows use it for autoscroll.
@@ -750,8 +755,10 @@ export class GhosttyTerminalSurface {
     input.autocapitalize = "off";
     input.autocomplete = "off";
     input.spellcheck = false;
+    input.wrap = "off";
     input.style.cssText =
-      "position:absolute;left:4px;top:4px;width:1px;height:1px;opacity:0;padding:0;border:0;resize:none;pointer-events:none;";
+      "position:absolute;left:4px;top:4px;width:1px;height:1px;opacity:0;padding:0;border:0;resize:none;pointer-events:none;" +
+      "field-sizing:content;overflow:hidden;outline:none;";
 
     const scrollbar = document.createElement("div");
     scrollbar.className =
@@ -764,19 +771,24 @@ export class GhosttyTerminalSurface {
     scrollbarThumb.className =
       "absolute inset-x-px top-0 rounded-[3px] bg-[var(--app-scrollbar-thumb)] transition-[background-color] duration-[120ms] ease-[ease-out] group-hover:bg-[var(--app-scrollbar-thumb-hover)] group-focus-visible:bg-[var(--app-scrollbar-thumb-hover)]";
     scrollbar.append(scrollbarThumb);
-    const updateAccessibleNames = () => {
+    const updateAccessibleNames = async () => {
+      const locale = getLocale();
+      const m = await getMessages();
+      if (locale !== getLocale()) return;
       input.setAttribute("aria-label", m(msg("Terminal input")));
       scrollbar.setAttribute("aria-label", m(msg("Terminal scrollback")));
     };
-    updateAccessibleNames();
     mount.replaceChildren(canvas, input, scrollbar);
 
     const context = canvas.getContext("2d", { alpha: false });
     if (!context) throw new Error("Canvas 2D is unavailable");
     context.fillStyle = `rgb(${options.theme.background.r}, ${options.theme.background.g}, ${options.theme.background.b})`;
     context.fillRect(0, 0, canvas.width, canvas.height);
-    const stopObservingI18n = onCurrentMessagesChange(updateAccessibleNames);
+    const stopObservingI18n = onLocaleChange(() => {
+      void updateAccessibleNames();
+    });
     try {
+      await updateAccessibleNames();
       const fontSize = terminalFontSize(options.font?.size);
       try {
         // Load bundled fonts before measuring; fallback metrics would size the wrong grid.
@@ -830,6 +842,7 @@ export class GhosttyTerminalSurface {
     this.forceFullRender = true;
     this.scrollbarDirty = true;
     if (!visible) {
+      if (this.composing) this.input.style.opacity = "0";
       this.linkActivationRequestId += 1;
       this.clearHoveredLink();
       this.linkRowStability = [];
@@ -905,6 +918,7 @@ export class GhosttyTerminalSurface {
 
   private applyFontMetrics(): void {
     this.metrics = measureGhosttyCell(this.context, this.fontSize, this.fontFamily);
+    if (this.composing) this.sizeComposition();
     this.core.resize(this.cols, this.rows, this.metrics.width, this.metrics.height);
     this.inputLeft = -1;
     this.inputTop = -1;
@@ -1401,6 +1415,7 @@ export class GhosttyTerminalSurface {
   };
 
   private readonly onBlur = () => {
+    if (this.composing) this.input.style.opacity = "0";
     this.setFocused(false);
     this.pasteShortcutGesture = null;
     this.refreshHoveredLink();
@@ -1474,10 +1489,34 @@ export class GhosttyTerminalSurface {
     this.clearPrimedCopy();
     this.clearCompositionInputSuppression();
     this.composing = true;
+    // The PTY only receives committed text. Let the native textarea draw the
+    // preedit and its selection at the cursor until the IME commits or cancels.
+    this.sizeComposition();
+    this.positionInput();
   };
+
+  private sizeComposition(): void {
+    const style = this.input.style;
+    style.font = `${this.fontSize}px/${this.metrics.height}px ${this.fontFamily}`;
+    if (style.fieldSizing === "content") {
+      style.width = "auto";
+      return;
+    }
+
+    // Without field-sizing, auto reserves 20 columns. Measure the actual text
+    // and leave one pixel for the caret without forcing a DOM layout.
+    this.context.save();
+    this.context.font = style.font;
+    const width = this.context.measureText(this.input.value).width;
+    this.context.restore();
+    style.width = `${Math.ceil(width) + 1}px`;
+  }
 
   private readonly onCompositionEnd = (event: CompositionEvent) => {
     this.composing = false;
+    this.input.style.opacity = "0";
+    this.input.style.width = "1px";
+    this.input.style.transform = "";
     const data = this.input.value || event.data;
     if (data.length > 0) this.options.onData(data);
     this.input.value = "";
@@ -1490,7 +1529,11 @@ export class GhosttyTerminalSurface {
 
   private readonly onInput = (event: Event) => {
     const inputEvent = event as InputEvent;
-    if (this.composing || inputEvent.isComposing) return;
+    if (this.composing) {
+      if (this.input.style.fieldSizing !== "content") this.sizeComposition();
+      return;
+    }
+    if (inputEvent.isComposing) return;
     const data = this.input.value || inputEvent.data || "";
     if (data === this.compositionInputToSuppress && isTerminalCompositionCommitInput(inputEvent)) {
       this.clearCompositionInputSuppression();
@@ -2284,11 +2327,23 @@ export class GhosttyTerminalSurface {
 
   private positionInput(): void {
     const snapshot = this.snapshot;
-    if (!snapshot || !snapshot.cursorVisible || snapshot.cursorX < 0 || snapshot.cursorY < 0) {
+    if (!snapshot || snapshot.cursorX < 0 || snapshot.cursorY < 0) {
+      if (this.composing) this.input.style.opacity = "0";
       return;
     }
     const left = CONTENT_PADDING + snapshot.cursorX * this.metrics.width;
     const top = this.originY + snapshot.cursorY * this.metrics.height;
+    if (this.composing) {
+      const style = this.input.style;
+      style.opacity = this.focused && this.visible ? "1" : "0";
+      style.color = cssColor(snapshot.foreground);
+      style.backgroundColor = cssColor(snapshot.background);
+      // Let the field grow with the preedit, shifting left only at the right edge.
+      const gridWidth = this.cols * this.metrics.width;
+      const remaining = gridWidth - snapshot.cursorX * this.metrics.width;
+      style.maxWidth = `${gridWidth}px`;
+      style.transform = `translateX(min(0px, calc(${remaining}px - 100%)))`;
+    }
     if (left === this.inputLeft && top === this.inputTop) return;
     this.inputLeft = left;
     this.inputTop = top;

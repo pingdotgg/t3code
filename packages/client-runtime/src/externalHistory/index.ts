@@ -6,7 +6,7 @@ import {
   WS_METHODS,
 } from "@t3tools/contracts";
 import type { Atom } from "effect/reactivity";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { createEnvironmentRpcQueryAtomFamily } from "../state/runtime.ts";
@@ -30,7 +30,7 @@ export function externalHistoryRangeLabel(
     readonly text: string;
     readonly totalChars: number;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   const start = source.text.length === 0 ? source.textOffset : source.textOffset + 1;
   return resolve(
@@ -58,7 +58,7 @@ export function externalHistorySearchFilters(
 
 export function externalHistorySourceStatusLabel(
   status: ExternalHistorySource["status"],
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   return resolve(
     {
@@ -71,7 +71,7 @@ export function externalHistorySourceStatusLabel(
 
 export function externalHistoryRoleLabel(
   role: ExternalHistoryMatch["role"],
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   return resolve({ user: msg("User"), assistant: msg("Assistant"), tool: msg("Tool") }[role]);
 }

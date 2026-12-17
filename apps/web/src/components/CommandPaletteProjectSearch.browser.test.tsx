@@ -161,7 +161,9 @@ vi.mock(
     ({
       useProjects: () => [],
       useThreadProjection: () => null,
-      useThreadShells: () => [{ environmentId: "env", id: "thread-b", title: "Auth refresh bug" }],
+      usePaletteThreadShells: () => [
+        { environmentId: "env", id: "thread-b", title: "Auth refresh bug" },
+      ],
     }) as never,
 );
 vi.mock(import("../hooks/useHandleNewThread"), () => ({ useHandleNewThread: () => ({}) }) as never);

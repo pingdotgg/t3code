@@ -7,9 +7,9 @@ import {
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ServerCommand,
 } from "@t3tools/contracts";
+import * as Quiescence from "@t3tools/shared/Quiescence";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
-import * as Stream from "effect/Stream";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -21,7 +21,10 @@ import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
+import * as Stream from "effect/Stream";
+
 import * as Orchestrator from "./Orchestrator.ts";
+
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
 import * as WorktreeBranches from "./WorktreeBranches.ts";
@@ -31,6 +34,8 @@ it.effect.each(["safe", "conflict", "default", "held", "replaced", "busy", "unbo
   (scenario) => {
     const writable = scenario === "safe" || scenario === "conflict";
     const branch = scenario === "default" ? "main" : "union";
+    const quiescence = Quiescence.makeController();
+    let linkResolutions = 0;
     const reconciled = Deferred.makeUnsafe<void>();
     const commands: OrchestrationV2ServerCommand[] = [];
     const thread = (id: string, branch: string, worktreePath: string | null) =>
@@ -74,6 +79,7 @@ it.effect.each(["safe", "conflict", "default", "held", "replaced", "busy", "unbo
     return Effect.gen(function* () {
       yield* Layer.build(WorktreeBranchSync.layer);
       yield* Deferred.await(reconciled);
+      yield* quiescence.awaitIdle;
       assert.deepEqual(
         commands.map((command) => {
           assert.equal(command.type, "thread.metadata.update");
@@ -99,8 +105,16 @@ it.effect.each(["safe", "conflict", "default", "held", "replaced", "busy", "unbo
           Layer.provideMerge(
             Layer.mergeAll(
               Path.layer,
+              Layer.succeed(Quiescence.Quiescence, quiescence.tracker),
               FileSystem.layerNoop({
-                realPath: (path) => Effect.succeed(path === "/link/worktree" ? "/worktree" : path),
+                realPath: (path) =>
+                  Effect.succeed(
+                    path === "/link/worktree"
+                      ? linkResolutions++ === 0
+                        ? "/elsewhere"
+                        : "/worktree"
+                      : path,
+                  ),
               }),
               Layer.mock(ProjectStore.ProjectStoreV2)({
                 getShell: () =>

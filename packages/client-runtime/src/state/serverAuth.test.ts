@@ -23,15 +23,17 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import {
   AVAILABLE_CONNECTION_STATE,
   PrimaryConnectionTarget,
+  type NetworkStatus,
   type PreparedConnection,
   type SupervisorConnectionState,
 } from "../connection/model.ts";
+import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as Persistence from "../platform/persistence.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
-import { createServerEnvironmentAtoms } from "./server.ts";
+import { createServerEnvironmentAtoms, EnvironmentServers } from "./server.ts";
 
 const target = new PrimaryConnectionTarget({
   environmentId: EnvironmentId.make("auth-environment"),
@@ -119,19 +121,27 @@ it.effect("waits for a newly configured provider and preserves its active auth s
       retryNow: Effect.void,
       setDiscoveredRoutes: () => Effect.void,
     });
-    const environments = EnvironmentRegistry.EnvironmentRegistry.of({
+    const environments = Layer.mock(EnvironmentRegistry.EnvironmentRegistry)({
+      networkStatus: yield* SubscriptionRef.make<NetworkStatus>("online"),
+      entries: yield* SubscriptionRef.make<ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>>(
+        new Map(),
+      ),
       run: (_environmentId, effect) =>
         Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
       followStream: (_environmentId, stream) =>
         Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-    } as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+    });
     const runtime = Atom.runtime(
-      Layer.merge(
-        Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environments),
-        Layer.mock(Persistence.EnvironmentCacheStore)({
-          loadServerConfig: () => Effect.succeedNone,
-          saveServerConfig: () => Effect.void,
-        }),
+      EnvironmentServers.layer().pipe(
+        Layer.provideMerge(
+          Layer.merge(
+            environments,
+            Layer.mock(Persistence.EnvironmentCacheStore)({
+              loadServerConfig: () => Effect.succeedNone,
+              saveServerConfig: () => Effect.void,
+            }),
+          ),
+        ),
       ),
     );
     const initialConfigValueAtom = Atom.make(config);

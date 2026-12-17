@@ -29,6 +29,7 @@ import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { isSpeechPlatformSupported } from "../speech/platform.ts";
+import { opensWindowsDrivePaths } from "../workspace/hostDrivePath.ts";
 import { resolveServerEnvironmentLabel } from "./ServerEnvironmentLabel.ts";
 import { detectServerEnvironmentMachineKind } from "./ServerEnvironmentMachine.ts";
 
@@ -217,6 +218,7 @@ export const make = Effect.gen(function* () {
     serverConfig.desktopTelemetryControlFd !== undefined;
 
   const databaseMigration = databaseMigrationHead(serverConfig.dbPath);
+  const windowsDrivePaths = yield* opensWindowsDrivePaths();
   const baseDescriptor: Omit<ExecutionEnvironmentDescriptor, "label" | "platform"> = {
     environmentId,
     serverVersion: packageJson.version,
@@ -235,6 +237,7 @@ export const make = Effect.gen(function* () {
       issues: true,
       linkedThreadRefreshes: true,
       issueLinkedThreads: true,
+      gitLabIssueSummaries: true,
       issueTrackerAccounts: true,
       sideChats: true,
       vcsBranchStatus: true,
@@ -256,6 +259,7 @@ export const make = Effect.gen(function* () {
       projectCodeFileHistory: true,
       projectCodeIndexEvents: true,
       requiredWorktreeBootstrap: true,
+      worktreeLaunchWithoutBaseRef: true,
       threadSettlement: true,
       threadAutoSettlement: true,
       storageCleanup: true,
@@ -264,6 +268,7 @@ export const make = Effect.gen(function* () {
       otlpEndpointCheck: true,
       skillsLibrary: true,
       textGeneratorUpdates: true,
+      agentMcpServerUpdates: true,
       secretSourceCheck: true,
       projectWorktreeCleanup: true,
       settledWorktreeCleanup: true,
@@ -305,11 +310,13 @@ export const make = Effect.gen(function* () {
       projectOrganization: true,
       ignoredFileListing: true,
       ignoredFileSearch: true,
+      windowsDrivePaths,
       triage: true,
       oneTimeSchedules: true,
       modelEvaluations: true,
       freshContext: true,
       scheduledTaskThreadModes: true,
+      scheduledTaskSendMode: true,
       scheduledTaskGateScripts: true,
       npmReleaseLookup: true,
       voiceTranscription: isSpeechPlatformSupported(hostPlatform, hostArchitecture, hostLibc),

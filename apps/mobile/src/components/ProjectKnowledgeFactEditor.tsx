@@ -2,8 +2,8 @@ import { useEffect, useState } from "react";
 import { View } from "react-native";
 import type { KnowledgeFactSource, ProjectFact } from "@t3tools/contracts";
 import { KNOWLEDGE_FACT_KIND_LABEL } from "@t3tools/client-runtime/projectKnowledge";
-import { msg, T, useGT, useMessages } from "gt-react-native";
-import { m, type MessageResolver } from "../i18n/messages";
+import { mSource, msg, T, useGT, useMessages } from "gt-react-native";
+import type { MessageResolver } from "../i18n/messages";
 
 import { AppText, AppTextInput } from "./ui/AppText";
 import { Button } from "./ui/Button";
@@ -36,7 +36,7 @@ const parseLabels = (value: string) =>
     ),
   ].slice(0, 32);
 
-export const factEditorTitle = (mode: FactEditorMode, resolve: MessageResolver = m) =>
+export const factEditorTitle = (mode: FactEditorMode, resolve: MessageResolver = mSource) =>
   mode.kind === "edit"
     ? resolve(msg("Edit fact"))
     : mode.kind === "supersede"

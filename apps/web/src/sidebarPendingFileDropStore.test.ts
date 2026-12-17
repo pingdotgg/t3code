@@ -18,7 +18,7 @@ function makeEntry(
   files: File[],
 ): Omit<SidebarPendingFileDrop, "id"> {
   return {
-    threadRef: scopeThreadRef(environmentId as EnvironmentId, ThreadId.make(threadId)),
+    target: scopeThreadRef(environmentId as EnvironmentId, ThreadId.make(threadId)),
     files,
   };
 }
@@ -28,7 +28,7 @@ function fileNames(files: File[]): string[] {
 }
 
 function refOf(environmentId: string, threadId: string) {
-  return makeEntry(environmentId, threadId, []).threadRef;
+  return makeEntry(environmentId, threadId, []).target;
 }
 
 beforeEach(() => {

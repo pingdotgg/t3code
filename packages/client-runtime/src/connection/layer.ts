@@ -27,7 +27,7 @@ import * as RpcSession from "../rpc/session.ts";
 
 const isEnvironmentId = Schema.is(EnvironmentId);
 
-export const watchDiscoveredCompatibility = Effect.fn("connection.watchDiscoveredCompatibility")(
+const watchDiscoveredCompatibility = Effect.fn("connection.watchDiscoveredCompatibility")(
   function* () {
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
@@ -84,7 +84,7 @@ export const watchDiscoveredCompatibility = Effect.fn("connection.watchDiscovere
  * Cuts a T3 Connect environment's retry backoff short once a fresh discovery health check
  * confirms the host is online again, such as when the user refocuses the app.
  */
-export const wakeBackedOffDiscoveredEnvironments = Effect.fn(
+const wakeBackedOffDiscoveredEnvironments = Effect.fn(
   "connection.wakeBackedOffDiscoveredEnvironments",
 )(function* () {
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
@@ -132,7 +132,7 @@ export const wakeBackedOffDiscoveredEnvironments = Effect.fn(
  * connects to all of them. A listing saves only in the relay generation it started in, so a
  * listing still in memory does not undo the sign-out cleanup.
  */
-export const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnvironments")(
+const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnvironments")(
   function* () {
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
@@ -227,44 +227,46 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
       yield* watchDiscoveredCompatibility().pipe(Effect.forkScoped);
       yield* registry.start;
       const lan = yield* ClientCapabilities.LanDiscoverySource;
-      const connectivity = yield* Connectivity.Connectivity;
-      const wakeups = yield* Wakeups.ConnectionWakeups;
-      const refresh = yield* Queue.dropping<void>(1);
-      yield* lan.services.pipe(
-        Stream.runForEach((services) => {
-          const candidates = new Map<EnvironmentId, string[]>();
-          for (const service of services.slice(0, 128)) {
-            if (
-              !isEnvironmentId(service.environmentId) ||
-              !Number.isInteger(service.port) ||
-              service.port < 1 ||
-              service.port > 65535
-            )
-              continue;
-            const urls = candidates.get(service.environmentId) ?? [];
-            for (const address of service.addresses.slice(0, 32))
-              urls.push(`http://${address}:${service.port}/`);
-            candidates.set(service.environmentId, urls);
-          }
-          return registry.setDiscoveredCandidates(candidates);
-        }),
-        Effect.forkScoped,
-      );
-      yield* Stream.mergeAll(
-        [
-          Stream.make(undefined),
-          Stream.tick("30 seconds").pipe(Stream.as(undefined)),
-          connectivity.changes.pipe(Stream.as(undefined)),
-          wakeups.changes,
-        ],
-        { concurrency: "unbounded" },
-      ).pipe(
-        Stream.runForEach(() => Queue.offer(refresh, undefined)),
-        Effect.forkScoped,
-      );
-      yield* Effect.forever(Queue.take(refresh).pipe(Effect.andThen(lan.refresh))).pipe(
-        Effect.forkScoped,
-      );
+      if (lan.services !== undefined) {
+        const connectivity = yield* Connectivity.Connectivity;
+        const wakeups = yield* Wakeups.ConnectionWakeups;
+        const refresh = yield* Queue.dropping<void>(1);
+        yield* lan.services.pipe(
+          Stream.runForEach((services) => {
+            const candidates = new Map<EnvironmentId, string[]>();
+            for (const service of services.slice(0, 128)) {
+              if (
+                !isEnvironmentId(service.environmentId) ||
+                !Number.isInteger(service.port) ||
+                service.port < 1 ||
+                service.port > 65535
+              )
+                continue;
+              const urls = candidates.get(service.environmentId) ?? [];
+              for (const address of service.addresses.slice(0, 32))
+                urls.push(`http://${address}:${service.port}/`);
+              candidates.set(service.environmentId, urls);
+            }
+            return registry.setDiscoveredCandidates(candidates);
+          }),
+          Effect.forkScoped,
+        );
+        yield* Stream.mergeAll(
+          [
+            Stream.make(undefined),
+            Stream.tick("30 seconds").pipe(Stream.as(undefined)),
+            connectivity.changes.pipe(Stream.as(undefined)),
+            wakeups.changes,
+          ],
+          { concurrency: "unbounded" },
+        ).pipe(
+          Stream.runForEach(() => Queue.offer(refresh, undefined)),
+          Effect.forkScoped,
+        );
+        yield* Effect.forever(Queue.take(refresh).pipe(Effect.andThen(lan.refresh))).pipe(
+          Effect.forkScoped,
+        );
+      }
 
       yield* wakeBackedOffDiscoveredEnvironments().pipe(Effect.forkScoped);
       // Platform environments are applied first, or this machine's own environment, which the
@@ -288,8 +290,10 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
       );
     }).pipe(Effect.withSpan("clientRuntime.connection.application.start")),
   );
+  const layerServerConfigSubscription = Layer.succeed(RpcSession.ServerConfigSubscription, options);
   return layerConnectionStartup.pipe(
     Layer.provideMerge(layerConnectionServices),
+    Layer.provideMerge(layerServerConfigSubscription),
     Layer.provideMerge(
       RemoteEnvironmentAuthorization.layerWithOptions(
         options.directWebSocketHeaders === true ? { directWebSocketHeaders: true } : {},

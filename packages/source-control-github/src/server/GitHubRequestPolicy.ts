@@ -64,7 +64,7 @@ export class GitHubApiRateLimitError extends Schema.TaggedError<GitHubApiRateLim
     host: Schema.String,
     operation: Schema.String,
     retryAt: Schema.optionalKey(Schema.Finite),
-    resource: Schema.optional(Schema.String),
+    resource: Schema.optionalKey(Schema.String),
   },
 ) {
   override get message(): string {
@@ -199,7 +199,7 @@ interface RateLimitResponse {
   readonly body?: string;
 }
 
-export function isSecondaryRateLimited(input: RateLimitResponse): boolean {
+function isSecondaryRateLimited(input: RateLimitResponse): boolean {
   return (
     input.headers["retry-after"] !== undefined ||
     /secondary rate limit/i.test(input.body ?? "") ||
@@ -214,9 +214,11 @@ export function isSecondaryRateLimited(input: RateLimitResponse): boolean {
  * limit only when its quota, body or GraphQL errors name one (older hosts say "abuse detection
  * mechanism"): a proxy in front of GitHub Enterprise can refuse with `Retry-After` alone.
  */
-export function isRateLimited(input: RateLimitResponse & { readonly status: number }): boolean {
+export function rateLimitTag(
+  input: RateLimitResponse & { readonly status: number },
+): "RateLimited" | "SecondaryRateLimited" | undefined {
   const { status, headers, graphqlErrors: errors } = input;
-  return (
+  const limited =
     status === 429 ||
     (errors !== undefined &&
       errors.length > 0 &&
@@ -231,8 +233,15 @@ export function isRateLimited(input: RateLimitResponse & { readonly status: numb
     (status === 403 &&
       (headers["x-ratelimit-remaining"] === "0" ||
         namesLimit(input.body) ||
-        (errors ?? []).some((error) => namesLimit(error.message))))
-  );
+        (errors ?? []).some((error) => namesLimit(error.message))));
+  if (!limited) return undefined;
+  const secondary = (text: unknown) =>
+    typeof text === "string" && /secondary rate limit|abuse detection mechanism/i.test(text);
+  return headers["retry-after"] !== undefined ||
+    secondary(input.body) ||
+    errors?.some((error) => secondary(error.message))
+    ? "SecondaryRateLimited"
+    : "RateLimited";
 }
 
 function namesLimit(text: unknown): boolean {
@@ -249,8 +258,7 @@ export type GitHubAnswer<A> = {
       /** GitHub left part of the answer out as not found or forbidden for this credential. */
       readonly withheld?: boolean;
     }
-  | { readonly _tag: "RateLimited"; readonly secondary?: boolean }
-  | { readonly _tag: "Unauthorized" | "NotFound" }
+  | { readonly _tag: "RateLimited" | "SecondaryRateLimited" | "Unauthorized" | "NotFound" }
   | { readonly _tag: "Failed"; readonly messages?: ReadonlyArray<string> | undefined }
 );
 
@@ -431,7 +439,7 @@ export const make = Effect.gen(function* () {
       answer: GitHubAnswer<A>,
       held: ChosenCredential,
     ) {
-      yield* quota.observe(host, answer.headers);
+      const exhausted = yield* quota.observe(host, answer.headers);
       yield* Effect.annotateCurrentSpan({
         ...(answer.status === undefined ? {} : { "http.response.status_code": answer.status }),
         ...rateLimitAttributes(answer.headers),
@@ -441,11 +449,11 @@ export const make = Effect.gen(function* () {
           yield* limits.recordSuccess({ ...key, lease: leases.host });
           yield* limits.recordSuccess({ ...resourceKey, lease: leases.resource });
           return answer.value;
+        case "SecondaryRateLimited":
         case "RateLimited": {
           const now = yield* Clock.currentTimeMillis;
-          const primary = answer.headers["x-ratelimit-remaining"] === "0";
-          const secondary =
-            !primary || answer.secondary === true || answer.headers["retry-after"] !== undefined;
+          const primary = exhausted === input.resource;
+          const secondary = !primary || answer._tag === "SecondaryRateLimited";
           const proposedRetryAt = retryAtFrom(answer.headers, now);
           if (primary) {
             yield* limits.recordRateLimit({
@@ -459,7 +467,9 @@ export const make = Effect.gen(function* () {
             yield* limits.recordRateLimit({
               ...key,
               lease: leases.host,
-              retryAt: SourceControlRateLimit.retryAtFromHeader(answer.headers["retry-after"], now),
+              retryAt: primary
+                ? SourceControlRateLimit.retryAtFromHeader(answer.headers["retry-after"], now)
+                : proposedRetryAt,
               minimumCooldownMs: MINIMUM_RATE_LIMIT_COOLDOWN_MS,
             });
           }

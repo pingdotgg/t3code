@@ -8,7 +8,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import type { Atom } from "effect/reactivity";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
@@ -100,10 +100,7 @@ const SCORE_LABELS = {
   })`Verification`,
 } as const;
 
-export function modelEvaluationScoreRows(
-  guidance: ModelEvaluationGuidance,
-  resolve: M = mFallback,
-) {
+export function modelEvaluationScoreRows(guidance: ModelEvaluationGuidance, resolve: M = mSource) {
   return Object.entries(SCORE_LABELS).map(([key, label]) => {
     const dimension = key as keyof typeof SCORE_LABELS;
     const score = guidance.meanScores[dimension];

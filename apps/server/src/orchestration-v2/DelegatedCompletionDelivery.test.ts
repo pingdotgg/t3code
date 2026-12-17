@@ -50,14 +50,14 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
-import { limitRecoveryCommand } from "./UsageLimitRecoveryWorker.ts";
-import * as ProviderTurnStartServiceTestkit from "./ProviderTurnStartService.testkit.ts";
+import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
+import * as ProviderTurnStartServiceTestkit from "../../testkit/ProviderTurnStartFixtures.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -93,9 +93,9 @@ const layerCheckpointStoreTest = CheckpointStore.layer.pipe(
 
 const driver = ProviderDriverKind.make("codex");
 const childSessionCapabilities = {
-  ...CodexProviderCapabilitiesV2,
+  ...CodexProviderCapabilities,
   sessions: {
-    ...CodexProviderCapabilitiesV2.sessions,
+    ...CodexProviderCapabilities.sessions,
     supportsMultipleProviderThreadsPerSession: false,
   },
 };
@@ -104,7 +104,7 @@ const sessionsRunningNativeSubagents = new Set<ProviderSessionId>();
 const orchestrationAdapter = {
   instanceId: modelSelection.instanceId,
   driver,
-  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
   openSession: (input) =>
     Effect.map(
@@ -131,9 +131,9 @@ const orchestrationAdapter = {
           hasPendingBackgroundWork: Effect.sync(() =>
             sessionsRunningNativeSubagents.has(input.providerSessionId),
           ),
-        }) as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime,
+        }) as unknown as ProviderAdapter.ProviderAdapterSessionRuntime,
     ),
-} as ProviderAdapter.ProviderAdapterV2["Service"];
+} as ProviderAdapter.ProviderAdapter["Service"];
 const providerInstance = {
   instanceId: modelSelection.instanceId,
   driverKind: driver,

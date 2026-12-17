@@ -516,7 +516,7 @@ const make = Effect.gen(function* () {
       const effects = modelEvaluationEffects({ ...input, settings: yield* settings.getSettings });
       if (effects.length === 0) return;
       yield* outbox.enqueue(effects);
-      yield* outbox.notifyAvailable(effects.length);
+      yield* outbox.notifyAvailable(["maintenance"], effects.length);
     },
     (effect, { runId }) =>
       effect.pipe(Effect.mapError((cause) => new ModelEvaluationPassError({ runId, cause }))),
@@ -713,7 +713,7 @@ const make = Effect.gen(function* () {
           }),
         ),
       );
-      if (retry) yield* outbox.notifyAvailable(1);
+      if (retry) yield* outbox.notifyAvailable(["maintenance"], 1);
     },
     (effect, { runId }) =>
       effect.pipe(
@@ -759,7 +759,7 @@ const make = Effect.gen(function* () {
         const pending = effects.flat();
         if (pending.length === 0) return;
         yield* outbox.enqueue(pending);
-        yield* outbox.notifyAvailable(pending.length);
+        yield* outbox.notifyAvailable(["maintenance"], pending.length);
       },
       (effect, input) =>
         effect.pipe(

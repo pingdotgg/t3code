@@ -21,7 +21,6 @@ import { useState } from "react";
 
 import { requestConfirmDialog } from "../../confirmDialog";
 import { mergeEnvironmentSettings } from "../../hooks/useSettings";
-import { m } from "../../i18n/messages";
 import { getCustomModelOptionsByInstance } from "../../modelSelection";
 import { useProjects } from "../../state/entities";
 import { useEnvironmentProviders } from "../../state/environments";
@@ -349,6 +348,7 @@ function ProjectEvaluationReport(props: {
   const canClear = useAtomValue(modelEvaluations.clear.permissionAtom(props.environmentId));
   const clear = useAtomCommand(modelEvaluations.clear, { reportFailure: false });
   const [clearing, setClearing] = useState(false);
+  const m = useMessages();
   const clearHistory = async () => {
     const message = m(msg`Clear model evaluations for ${{
       project: props.projectTitle,

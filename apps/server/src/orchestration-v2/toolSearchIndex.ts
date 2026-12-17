@@ -38,25 +38,13 @@ export const toolSearchIndexExists = (sql: SqlClient.SqlClient) =>
     SELECT 1 AS found FROM sqlite_master WHERE name = 'orchestration_v2_tool_search'
   `.pipe(Effect.map((rows) => rows.length > 0));
 
-export const indexToolItem = Effect.fnUntraced(function* (
-  sql: SqlClient.SqlClient,
-  item: OrchestrationV2TurnItem,
-) {
-  if (!(yield* toolSearchIndexExists(sql))) return;
-  const rows = yield* sql<{ readonly rowid: number }>`
-    SELECT rowid FROM orchestration_v2_projection_turn_items WHERE turn_item_id = ${item.id}
-  `;
-  const rowid = rows[0]?.rowid;
-  if (rowid === undefined) return;
+export function indexToolItem(sql: SqlClient.SqlClient, item: OrchestrationV2TurnItem) {
+  const rowid = sql`SELECT rowid FROM orchestration_v2_projection_turn_items WHERE turn_item_id = ${item.id}`;
   const text = toolSearchText(item);
-  if (text === null) {
-    yield* sql`DELETE FROM orchestration_v2_tool_search WHERE rowid = ${rowid}`;
-  } else {
-    yield* sql`
-      INSERT OR REPLACE INTO orchestration_v2_tool_search (rowid, text) VALUES (${rowid}, ${text})
-    `;
-  }
-});
+  return text === null
+    ? sql`DELETE FROM orchestration_v2_tool_search WHERE rowid = (${rowid})`
+    : sql`INSERT OR REPLACE INTO orchestration_v2_tool_search (rowid, text) VALUES ((${rowid}), ${text})`;
+}
 
 export const backfillToolSearchBatch = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
   return yield* sql.withTransaction(

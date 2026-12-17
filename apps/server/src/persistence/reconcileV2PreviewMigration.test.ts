@@ -7,7 +7,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { DEFERRED_COMMAND_MESSAGE_CONDITION } from "../orchestration-v2/deferredCommandMessage.ts";
 
-import { migrationManifest, runMigrations, skippedV2Migrations } from "./Migrations.ts";
+import { checkMigrationHistory, migrationManifest, runMigrations } from "./Migrations.ts";
 import PullRequestFilesViewed from "./Migrations/053_PullRequestFilesViewed.ts";
 import RemoveRedundantProjectionIndexes from "./Migrations/056_RemoveRedundantProjectionIndexes.ts";
 import OrchestrationV2 from "./Migrations/055_OrchestrationV2.ts";
@@ -84,6 +84,20 @@ const upstreamHistory = [
     "StripStoredToolOutputImageBytes",
     "RefreshLinkLabelSearchText",
     "ScheduledTaskGateScript",
+    "DropUnusedNodeAndTurnItemIndexes",
+    "EffectClaimIndex",
+    "ActiveShellIndexDelegatedFrom",
+    "TurnItemFoldPlanningIndexes",
+    "LimitRecoveryWakeIndex",
+    "PendingHandoffIndex",
+    "ThreadWorktreeLookupIndex",
+    "IssueThreadIndex",
+    "ScheduledTaskSendMode",
+    "SubagentResultTransferIndex",
+    "EffectOutboxPruneIndex",
+    "WorkflowStepThreadIndex",
+    "HomeWidgets",
+    "HomeWidgetInlineWorkOutput",
   ].map((name, index) => ({ id: 68 + index, name })),
 ];
 
@@ -216,6 +230,20 @@ describe("V2 preview upgrade", () => {
         [157, "RemoveGroupConversations"],
         [158, "RefreshLinkLabelSearchText"],
         [159, "ScheduledTaskGateScript"],
+        [160, "DropUnusedNodeAndTurnItemIndexes"],
+        [161, "EffectClaimIndex"],
+        [162, "ActiveShellIndexDelegatedFrom"],
+        [163, "TurnItemFoldPlanningIndexes"],
+        [164, "LimitRecoveryWakeIndex"],
+        [165, "PendingHandoffIndex"],
+        [166, "ThreadWorktreeLookupIndex"],
+        [167, "IssueThreadIndex"],
+        [168, "ScheduledTaskSendMode"],
+        [169, "SubagentResultTransferIndex"],
+        [170, "EffectOutboxPruneIndex"],
+        [171, "WorkflowStepThreadIndex"],
+        [172, "HomeWidgets"],
+        [173, "HomeWidgetInlineWorkOutput"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
@@ -398,6 +426,20 @@ describe("V2 preview upgrade", () => {
         [157, "RemoveGroupConversations"],
         [158, "RefreshLinkLabelSearchText"],
         [159, "ScheduledTaskGateScript"],
+        [160, "DropUnusedNodeAndTurnItemIndexes"],
+        [161, "EffectClaimIndex"],
+        [162, "ActiveShellIndexDelegatedFrom"],
+        [163, "TurnItemFoldPlanningIndexes"],
+        [164, "LimitRecoveryWakeIndex"],
+        [165, "PendingHandoffIndex"],
+        [166, "ThreadWorktreeLookupIndex"],
+        [167, "IssueThreadIndex"],
+        [168, "ScheduledTaskSendMode"],
+        [169, "SubagentResultTransferIndex"],
+        [170, "EffectOutboxPruneIndex"],
+        [171, "WorkflowStepThreadIndex"],
+        [172, "HomeWidgets"],
+        [173, "HomeWidgetInlineWorkOutput"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
@@ -407,7 +449,9 @@ describe("V2 preview upgrade", () => {
     (historyKind) =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
-        for (const through of [102, 103, 104, 105, 106, 107, 119, 120, 121, 128, 131]) {
+        for (const through of [
+          102, 103, 104, 105, 106, 107, 119, 120, 121, 128, 131, 135, 136, 144, 149,
+        ]) {
           const history = upstreamHistory
             .filter(({ id }) => id <= through && (historyKind !== "gap" || id !== 70))
             .map((row) =>
@@ -415,7 +459,10 @@ describe("V2 preview upgrade", () => {
                 ? { ...row, name: "UnknownFork" }
                 : row,
             );
-          assert.strictEqual(skippedV2Migrations(history).length > 0, historyKind !== "valid");
+          assert.strictEqual(
+            checkMigrationHistory(history).reason !== undefined,
+            historyKind !== "valid",
+          );
         }
         yield* runMigrations({ toMigrationInclusive: 67 });
         yield* Migrator.make({})({
@@ -448,7 +495,7 @@ describe("V2 preview upgrade", () => {
       }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
-  it.effect.each([121, 128, 143])(
+  it.effect.each([121, 128, 143, 159])(
     "appends the new upstream migrations to an existing fork database at %s",
     (through) =>
       Effect.gen(function* () {

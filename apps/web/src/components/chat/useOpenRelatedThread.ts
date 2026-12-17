@@ -4,8 +4,7 @@ import { type SideThreadOpenIntent, sideThreadKindOf } from "@t3tools/client-run
 import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { useRef } from "react";
-import { msg } from "gt-react";
-import { m } from "../../i18n/messages";
+import { msg, useMessages } from "gt-react";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { readThreadShell, waitForThreadShell } from "../../state/entities";
 import { environmentShell } from "../../state/shell";
@@ -25,6 +24,7 @@ export function useOpenRelatedThread(input: {
 }) {
   const { environmentId, routeThreadKey, currentRouteThreadKeyRef, panelRef, parentThreadId } =
     input;
+  const m = useMessages();
   const view = useOwnerWindow();
   const navigate = useNavigate();
   const router = useRouter();

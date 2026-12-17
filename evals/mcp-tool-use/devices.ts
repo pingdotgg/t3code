@@ -20,6 +20,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as ByteSize from "effect/ByteSize";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -42,7 +43,8 @@ import type * as DeviceHost from "../../apps/server/src/device/DeviceHost.ts";
 import * as DeviceService from "../../apps/server/src/device/DeviceService.ts";
 import * as McpHttpServer from "../../apps/server/src/mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../../apps/server/src/mcp/McpInvocationContext.ts";
-import { liveThreadsLayer } from "../../apps/server/src/mcp/McpToolAccess.testkit.ts";
+import * as ThreadManagement from "../../apps/server/src/orchestration-v2/ThreadManagementService.ts";
+import { liveThreadShell } from "../../apps/server/src/mcp/McpToolAccess.testkit.ts";
 import { DeviceToolkit } from "../../apps/server/src/mcp/toolkits/device/tools.ts";
 import * as ProjectService from "../../apps/server/src/project/ProjectService.ts";
 import { ServerSettingsService } from "../../apps/server/src/serverSettings.ts";
@@ -683,6 +685,23 @@ export const makeDeviceTools = Effect.fn("evaluateMcpToolUse.makeDeviceTools")(f
   }
   const config = ServerConfig.layerTest(environment.cwd, `${home}/.t3`);
   const files = FileSystem.layerNoop({
+    lstat: () =>
+      Effect.succeed({
+        type: "Directory" as const,
+        mode: 0o700,
+        size: ByteSize.zero,
+        dev: 0n,
+        mtime: Option.none(),
+        atime: Option.none(),
+        birthtime: Option.none(),
+        ino: Option.none(),
+        nlink: Option.none(),
+        uid: Option.none(),
+        gid: Option.none(),
+        rdev: Option.none(),
+        blksize: Option.none(),
+        blocks: Option.none(),
+      }),
     makeDirectory: () => Effect.void,
     writeFileString: () => Effect.void,
     chmod: () => Effect.void,
@@ -776,7 +795,9 @@ export const makeDeviceTools = Effect.fn("evaluateMcpToolUse.makeDeviceTools")(f
       Layer.provideMerge(devices),
       Layer.provideMerge(
         Layer.mergeAll(
-          liveThreadsLayer,
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            getThreadShell: (threadId) => Effect.succeed(liveThreadShell(threadId)),
+          }),
           Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
           ServerSettingsService.layerTest({
             enableDeviceSupport: true,

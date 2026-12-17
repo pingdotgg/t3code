@@ -8,7 +8,7 @@ import {
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
-import * as Stream from "effect/Stream";
+import type * as Stream from "effect/Stream";
 
 import type { ConnectionAttemptError } from "../connection/model.ts";
 
@@ -54,6 +54,15 @@ export class AnalyticsDevice extends Context.Reference<{
 }>("@t3tools/client-runtime/platform/capabilities/AnalyticsDevice", {
   defaultValue: () => ({ id: Effect.succeedNone }),
 }) {}
+
+/**
+ * The client's timeline draws history gaps. A thread whose newest turn is too long to load
+ * then opens with that turn's prompt, a gap, and its latest rows.
+ */
+export class TimelineHistoryGaps extends Context.Reference<boolean>(
+  "@t3tools/client-runtime/platform/capabilities/TimelineHistoryGaps",
+  { defaultValue: () => false },
+) {}
 
 export class ClientPresentation extends Context.Service<
   ClientPresentation,
@@ -109,8 +118,8 @@ export class LanDiscoveryVerifier extends Context.Reference<{
 }) {}
 
 export class LanDiscoverySource extends Context.Reference<{
-  readonly services: Stream.Stream<ReadonlyArray<LanDiscoveryService>>;
+  readonly services: Stream.Stream<ReadonlyArray<LanDiscoveryService>> | undefined;
   readonly refresh: Effect.Effect<void>;
 }>("@t3tools/client-runtime/platform/capabilities/LanDiscoverySource", {
-  defaultValue: () => ({ services: Stream.empty, refresh: Effect.void }),
+  defaultValue: () => ({ services: undefined, refresh: Effect.void }),
 }) {}

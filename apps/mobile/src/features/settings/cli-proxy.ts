@@ -1,7 +1,7 @@
 import type { CliProxyConnection, ProviderInstanceConfig } from "@t3tools/contracts";
-import { msg } from "gt-react-native";
+import { mSource, msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 const MAX_ADDRESSES = 4;
 const ADDRESS_PATTERN = /^https?:\/\/[^/?#@\\\s]+(?:\/v1|\/)?$/i;
@@ -14,7 +14,7 @@ function normalizeAddress(value: string): string | null {
 
 export function parseCliProxyAddresses(
   text: string,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): { readonly addresses: ReadonlyArray<string> } | { readonly error: string } {
   const typed = text.split(",").flatMap((part) => part.trim() || []);
   const addresses: string[] = [];
@@ -53,7 +53,7 @@ export function planCliProxyConnectionSave(input: {
   readonly keyDraft: string;
   readonly resolve?: MessageResolver;
 }): { readonly connection: CliProxyConnection | undefined } | { readonly error: string } {
-  const resolve = input.resolve ?? m;
+  const resolve = input.resolve ?? mSource;
   const parsed = parseCliProxyAddresses(input.addressesText, resolve);
   if ("error" in parsed) return parsed;
   const savedAddresses = input.current?.addresses ?? [];

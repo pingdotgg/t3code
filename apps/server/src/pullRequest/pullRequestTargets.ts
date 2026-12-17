@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
-import { type PullRequestTarget, resolveTarget, type ResolvedTarget } from "./pullRequestTarget.ts";
+import { resolveTarget, type ResolvedTarget } from "./pullRequestTarget.ts";
 import { ownPullRequestRepositories, pullRequestSyncKey } from "./pullRequestSyncKey.ts";
 
 export type { PullRequestTargetError } from "./pullRequestTarget.ts";
@@ -19,18 +19,7 @@ export class PullRequestProjectNotFoundError extends Schema.TaggedError<PullRequ
 
 export type ResolvedPullRequestTarget = ResolvedTarget;
 
-/** `resolveTarget`, with a bare number naming a pull request in the project's own repository. */
-export const resolvePullRequestTarget = Effect.fn("PullRequestTargets.resolve")(function* (
-  input: PullRequestTarget,
-  project: OrchestrationProjectShell | undefined,
-) {
-  const repository =
-    input.repository ??
-    (input.url !== undefined || project?.repositoryIdentity == null
-      ? undefined
-      : (sourceControlDefinitions.repositorySelector(project.repositoryIdentity) ?? undefined));
-  return yield* resolveTarget({ ...input, repository }, project);
-});
+export const resolvePullRequestTarget = resolveTarget;
 
 /** The project whose checkout and credentials read this pull request, the caller's when it fits. */
 export function projectForPullRequest(

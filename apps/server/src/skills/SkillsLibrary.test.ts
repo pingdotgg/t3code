@@ -235,6 +235,7 @@ it.layer(NodeServices.layer)("SkillsLibrary", (it) => {
           ).toBe(yield* fs.realPath(outside));
           expect(
             (yield* discoverAntigravitySkills({
+              expandsHome: true,
               cwd: path.join(home, "project"),
               userHome: home,
               profileDirectory,
@@ -313,6 +314,7 @@ it.layer(NodeServices.layer)("SkillsLibrary", (it) => {
           }
           expect(
             (yield* discoverAntigravitySkills({
+              expandsHome: true,
               cwd: path.join(home, "project"),
               userHome: home,
               profileDirectory: path.join(home, "private-profile"),

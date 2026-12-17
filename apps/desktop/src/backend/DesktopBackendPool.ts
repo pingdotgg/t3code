@@ -267,7 +267,7 @@ export const layer = Layer.effect(
       if (Option.isNone(session)) {
         yield* electronDialog.showErrorBox(
           m(msg("This T3 home is unavailable")),
-          DesktopHomeOwner.homeOwnedMessage(owner),
+          DesktopHomeOwner.homeOwnedMessage(owner, environment.baseDir),
         );
         yield* electronApp.quit;
         return false;
@@ -320,10 +320,17 @@ export const layer = Layer.effect(
           Effect.andThen(desktopWindow.handleBackendNotReady),
         ),
       onPreflightFailed: handlePrimaryPreflightFailure,
-      onStateDirOwned: () => {
-        // The window may already have read the endpoint selected for the child that lost the lock.
-        reloadMainOnReady = true;
-        return connectToHomeOwner.pipe(Effect.asVoid);
+      onStateDirOwned: (run) => {
+        if (run.runningDistro === undefined) {
+          reloadMainOnReady = true;
+          return connectToHomeOwner.pipe(Effect.asVoid);
+        }
+        return electronDialog
+          .showErrorBox(
+            m(msg("This T3 home is unavailable")),
+            DesktopHomeOwner.unknownHomeOwnerMessage(run.wslT3Home ?? null),
+          )
+          .pipe(Effect.andThen(electronApp.quit));
       },
     });
 

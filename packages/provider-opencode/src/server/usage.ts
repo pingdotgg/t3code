@@ -403,18 +403,6 @@ const preciseStat = (target: string) =>
 const isNotFound = (cause: PlatformError.PlatformError) => cause.reason._tag === "NotFound";
 const MESSAGE_PAGE_SIZE = 64;
 
-const isSymbolicLink = Effect.fnUntraced(function* (path: string) {
-  const fileSystem = yield* FileSystem.FileSystem;
-  return yield* Effect.isSuccess(fileSystem.readLink(path));
-});
-
-const entryInfo = Effect.fn("entryInfo")(function* (path: string) {
-  const fileSystem = yield* FileSystem.FileSystem;
-  if (yield* isSymbolicLink(path))
-    return { type: "SymbolicLink" as const, mtime: Option.none<Date>() };
-  return yield* fileSystem.stat(path);
-});
-
 const LEGACY_STAT_CONCURRENCY = 4;
 
 // Batch stats so huge directories do not stay in memory.
@@ -452,7 +440,7 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
       Effect.filter(
         names.filter((name) => OPENCODE_DB_NAME_PATTERN.test(name)),
         (name) =>
-          entryInfo(path.join(root, name)).pipe(
+          fileSystem.lstat(path.join(root, name)).pipe(
             Effect.map((info) => info.type === "File"),
             Effect.catchTags({
               PlatformError: (cause) =>
@@ -718,34 +706,35 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
   while (directories.length > 0) {
     const directory = directories.pop()!;
     yield* Effect.gen(function* () {
-      const names = yield* fileSystem.readDirectory(directory);
-      for (let start = 0; start < names.length; start += LEGACY_STAT_BATCH) {
-        const batch = names.slice(start, start + LEGACY_STAT_BATCH);
-        const entries = batch.map((name) => path.join(directory, name));
-        // stat follows symlinks; avoid expensive readLink failures unless link identity matters.
+      const entries = yield* fileSystem.readDirectoryEntries(directory);
+      for (let start = 0; start < entries.length; start += LEGACY_STAT_BATCH) {
+        const batch = entries.slice(start, start + LEGACY_STAT_BATCH).filter(({ name, type }) => {
+          if (type === "Directory") {
+            directories.push(path.join(directory, name));
+            return false;
+          }
+          if (type === "Unknown") return true;
+          if (type !== "File" || !name.endsWith(".json")) return false;
+          return !found || !seen.has(`opencode:${name.slice(0, -5)}`);
+        });
+        // Only message files need a modification time. Never follow links in the legacy tree.
         const infos = yield* Effect.forEach(
-          entries,
-          (entry) =>
-            fileSystem.stat(entry).pipe(
+          batch,
+          ({ name }) =>
+            fileSystem.lstat(path.join(directory, name)).pipe(
               Effect.catchTags({
                 PlatformError: (cause) =>
-                  isNotFound(cause)
-                    ? Effect.succeed(null)
-                    : isSymbolicLink(entry).pipe(
-                        Effect.flatMap((link) =>
-                          link ? Effect.succeed(null) : Effect.fail(cause),
-                        ),
-                      ),
+                  isNotFound(cause) ? Effect.succeed(null) : Effect.fail(cause),
               }),
               Effect.exit,
             ),
           { concurrency: LEGACY_STAT_CONCURRENCY },
         );
-        for (const [index, name] of batch.entries()) {
-          const entry = entries[index]!;
+        for (const [index, { name }] of batch.entries()) {
+          const entry = path.join(directory, name);
           const info = yield* infos[index]!;
           if (info?.type === "Directory") {
-            if (!(yield* isSymbolicLink(entry))) directories.push(entry);
+            directories.push(entry);
           } else if (info?.type === "File" && name.endsWith(".json")) {
             const id = name.slice(0, -5);
             // Messages cannot postdate file mtime; older files hold no in-window usage.
@@ -753,7 +742,6 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
               seen.has(`opencode:${id}`) ||
               Option.exists(info.mtime, (mtime) => mtime.getTime() < sinceMs);
             if (found && skip) continue;
-            if (yield* isSymbolicLink(entry)) continue;
             found = true;
             if (skip) continue;
             const file = { path: entry, records: [] as UsageRecord[] };

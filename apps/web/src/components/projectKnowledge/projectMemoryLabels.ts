@@ -1,6 +1,6 @@
 import type { KnowledgeSelection, ProjectFact, ProjectFactId } from "@t3tools/contracts";
-import { msg } from "gt-react";
-import { m, type MessageResolver } from "../../i18n/messages";
+import { mSource, msg } from "gt-react";
+import type { MessageResolver } from "../../i18n/messages";
 
 // Facts carry UUIDs; the prefix is enough to tell linked facts apart.
 export const shortFactId = (id: ProjectFactId) => id.slice(0, 8);
@@ -26,7 +26,7 @@ const STATUS_BADGE = {
   },
 } as const;
 
-export const factStatusBadge = (fact: ProjectFact, resolve: MessageResolver = m) => {
+export const factStatusBadge = (fact: ProjectFact, resolve: MessageResolver = mSource) => {
   const badge = STATUS_BADGE[fact.status];
   return { ...badge, label: resolve(badge.label) };
 };

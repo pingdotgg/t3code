@@ -3,6 +3,7 @@ import {
   T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
+  t3CodeOrchestrationSections,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import { SKILL_TRAILING_PUNCTUATION } from "@t3tools/shared/composerInlineTokens";
@@ -41,6 +42,68 @@ const PI_SUBAGENT_INSTRUCTIONS =
 
 // Pi changes models and thinking levels in the running session; leave those to its native prompt.
 const PI_RUNTIME_INSTRUCTIONS = buildRuntimeInstructions({ harness: "Pi" });
+// Pi serializes the first 2,000 characters of a tool result. Keep that prefix intact
+// and show a bounded continuation only to the summarizer on the copy.
+export const T3_PI_CACHE_SESSION_ID_ENV = "T3_PI_CACHE_SESSION_ID";
+
+/**
+ * Loaded into a prompt-suggestion copy of a session: nothing the prediction asks for may run,
+ * and requests carry the live session's id, which providers like OpenAI key their cache on.
+ */
+export const PI_T3_SUGGESTION_GUARD_EXTENSION_SOURCE = `\
+const LIVE_SESSION_ID = process.env[${JSON.stringify("T3_PI_CACHE_SESSION_ID")}];
+
+export default function t3SuggestionGuard(pi) {
+  pi.on("tool_call", () => ({
+    block: true,
+    reason: "Tools are unavailable while predicting the next prompt.",
+  }));
+  if (!LIVE_SESSION_ID) return;
+  const own = (ctx) => ctx.sessionManager.getSessionId();
+  pi.on("before_provider_request", (event, ctx) =>
+    event.payload?.prompt_cache_key === own(ctx)
+      ? { ...event.payload, prompt_cache_key: LIVE_SESSION_ID }
+      : undefined,
+  );
+  pi.on("before_provider_headers", (event, ctx) => {
+    for (const [name, value] of Object.entries(event.headers)) {
+      if (value === own(ctx)) event.headers[name] = LIVE_SESSION_ID;
+    }
+  });
+}
+`;
+
+export const PI_T3_COMPACTION_EXTENSION_SOURCE = `\
+import * as Pi from "@earendil-works/pi-coding-agent";
+
+function preserveToolOutput(preparation) {
+  const withTail = (message) => {
+    if (message.role !== "toolResult" || !Array.isArray(message.content) ||
+        !message.content.every((part) => part?.type === "text" && typeof part.text === "string")) return [message];
+    const output = message.content.map((part) => part.text).join("");
+    if (output.length <= 2000 || Pi.serializeConversation?.([message])?.includes(output)) return [message];
+    const tail = output.slice(Math.max(2000, output.length - 750)).toWellFormed();
+    const text = "[end of preceding tool result]\\n" + tail;
+    return [message, { ...message, content: [{ type: "text", text }] }];
+  };
+  preparation.messagesToSummarize = preparation.messagesToSummarize.flatMap(withTail);
+  preparation.turnPrefixMessages = preparation.turnPrefixMessages.flatMap(withTail);
+}
+
+export default function t3Compaction(pi: Pi.ExtensionAPI) {
+  pi.on("session_before_compact", ({ preparation }) => {
+    const { messagesToSummarize, turnPrefixMessages, settings, tokensBefore } = preparation;
+    const messages = [...messagesToSummarize, ...turnPrefixMessages];
+    // With a large new prompt Pi may only be summarizing a tiny preceding turn.
+    // Wait until the cut advances past enough history to leave space for another step.
+    const minimum = Math.min(settings?.keepRecentTokens ?? 0, tokensBefore / 10);
+    if (Pi.estimateTokens && messages.reduce((sum, message) => sum + Pi.estimateTokens(message), 0) < minimum) {
+      return { cancel: true };
+    }
+    preserveToolOutput(preparation);
+  });
+}
+`;
 
 export const PI_T3_MCP_EXTENSION_SOURCE = `\
 import { stripFrontmatter, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -60,6 +123,7 @@ const BROWSER_TOOLS_ENV = ${JSON.stringify(T3_MCP_BROWSER_TOOLS_ENV)};
 const ORCHESTRATION_INSTRUCTIONS = ${JSON.stringify(`${PI_RUNTIME_INSTRUCTIONS}\n\n${T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim()}\n\n${PI_SUBAGENT_INSTRUCTIONS}`)};
 const BROWSER_INSTRUCTIONS = ${JSON.stringify(T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim())};
 const DEVICE_INSTRUCTIONS = ${JSON.stringify(T3_CODE_DEVICE_TOOL_INSTRUCTIONS)};
+const DELEGATE_ONLY_INSTRUCTIONS = ${JSON.stringify(`${PI_RUNTIME_INSTRUCTIONS}\n\n${t3CodeOrchestrationSections(false).join("\n\n")}\n\n${PI_SUBAGENT_INSTRUCTIONS}`)};
 const SERVICE_TIER_COMMAND = ${JSON.stringify(PI_T3_SERVICE_TIER_COMMAND)};
 const PREPARED_COMPACTION_COMMAND = ${JSON.stringify(PI_T3_PREPARED_COMPACTION_COMMAND)};
 const COMPACTION_POINT_STATUS = ${JSON.stringify(PI_T3_COMPACTION_POINT_STATUS)};
@@ -507,8 +571,9 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     preparedCompaction = undefined;
   });
   pi.on("session_before_compact", (event, ctx) => {
+    if (event.customInstructions) return;
     const prepared = preparedCompaction;
-    if (prepared === undefined || event.customInstructions) return;
+    if (prepared === undefined) return;
     if (ctx.model?.provider + "/" + ctx.model?.id !== prepared.model) return;
     if (ctx.sessionManager.getSessionFile() !== prepared.sessionFile) return;
     const entries = event.branchEntries;
@@ -526,7 +591,11 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     const reserve = event.preparation.settings?.reserveTokens;
     if (!Number.isFinite(reserve) || reserve < 0) return;
     // Written so a missing or non-numeric value never counts as fitting.
-    if (!(after < (contextWindow ?? Number.NaN) - reserve)) return;
+    const point = (contextWindow ?? Number.NaN) - reserve;
+    const room = event.reason === "threshold"
+      ? Math.min(event.preparation.settings.keepRecentTokens ?? 0, point / 10)
+      : 0;
+    if (!(after < point - room)) return;
     return {
       compaction: {
         summary: prepared.summary,
@@ -760,7 +829,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   // mcp.json configures it; retry a failed connection at session_start.
   await ensureStarted().catch(() => undefined);
 
-  const reconcileDiscovery = (ctx: Pick<ExtensionContext, "model">) => {
+  const reconcileDiscovery = (ctx?: Pick<ExtensionContext, "model">) => {
     if (!supportsExposure) return;
     // A disabled or replaced search builtin cannot discover deferred tools.
     const hasToolSearch = hasBuiltinToolSearch();
@@ -771,7 +840,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     // in history or guidance. Eagerly load T3 schemas, including after tree
     // restores, while retaining deferred exposure for Pi's allowlist rules.
     // Pi still applies --tools/--exclude-tools to this active loadout.
-    const eagerSchemas = ctx.model?.api === "openai-completions";
+    const eagerSchemas = ctx?.model?.api === "openai-completions";
     const required = [
       ...(hasToolSearch ? ["tool_search"] : []),
       ...(eagerSchemas ? catalog.map((tool) => "mcp__t3-code__" + tool.name) : []),
@@ -817,7 +886,9 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   pi.on("session_tree", (_event, ctx) => reconcileDiscovery(ctx));
   pi.on("model_select", (_event, ctx) => reconcileDiscovery(ctx));
   pi.on("session_start", async (_event, ctx) => {
-    reconcileDiscovery(ctx);
+    // T3 selects the thread's model over RPC after session_start. Eager tools
+    // loaded for Pi's default model would stay active after that switch.
+    reconcileDiscovery();
     try {
       await ensureStarted();
     } catch (error) {
@@ -838,7 +909,8 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
       return undefined;
     }
     reconcileDiscovery(ctx);
-    const instructions = ORCHESTRATION_INSTRUCTIONS
+    const orchestration = pi.getActiveTools().includes("subagent") ? ORCHESTRATION_INSTRUCTIONS : DELEGATE_ONLY_INSTRUCTIONS;
+    const instructions = orchestration
       + (env(BROWSER_TOOLS_ENV) === "1" ? "\\n\\n" + BROWSER_INSTRUCTIONS : "")
       + (env(DEVICE_TOOLS_ENV) === "1" ? "\\n\\n" + DEVICE_INSTRUCTIONS : "");
     const sections = event.systemPromptOptions?.sections;

@@ -2,6 +2,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import {
   isProviderTextGenerationCapable,
+  isProviderCheckoutInvestigationCapable,
   type ProviderInstanceId,
   type ServerSettings,
   type SourceControlWritingStyleMode,
@@ -117,8 +118,13 @@ export function SourceControlWritingSettingsSection() {
   const textGenerationProviders = serverProviders.filter((provider) =>
     isProviderTextGenerationCapable(provider),
   );
+  const reviewGuideProviders = textGenerationProviders.filter(
+    (provider) =>
+      isProviderCheckoutInvestigationCapable(provider) &&
+      isProviderTextGenerationCapable(provider, "generateReviewGuide"),
+  );
   const instanceEntries = providerInstanceEntriesFor(
-    textGenerationProviders,
+    reviewGuideProviders,
     settings,
     target?.projectId ?? null,
   );
@@ -173,18 +179,21 @@ export function SourceControlWritingSettingsSection() {
   const reviewGuideModelDisabledReason = useScopedModelDisabledReason(settings, instanceEntries, [
     "generateReviewGuide",
   ]);
-  const reviewGuideProviders = projectEffectiveTextGenerationProviders.filter((provider) =>
-    isProviderTextGenerationCapable(provider, "generateReviewGuide"),
+  // Resolve against agents this project can use, so the fallback never lands on one it turned off.
+  const projectAgentProviders = reviewGuideProviders.filter((provider) =>
+    instanceEntries.some(
+      (entry) => entry.instanceId === provider.instanceId && entry.enabled && entry.isAvailable,
+    ),
   );
   const initialReviewGuideSelection = (() => {
-    if (reviewGuideProviders.length === 0) return;
+    if (projectAgentProviders.length === 0) return;
     const preferred = resolveAppModelSelectionState(
       { ...settings, textGenerationModelSelection: activeSelection },
-      reviewGuideProviders,
+      projectAgentProviders,
     );
     if (reviewGuideModelDisabledReason(preferred.instanceId, preferred.model) === null)
       return preferred;
-    for (const provider of reviewGuideProviders) {
+    for (const provider of projectAgentProviders) {
       const candidate = resolveAppModelSelectionState(settings, [provider]);
       if (reviewGuideModelDisabledReason(candidate.instanceId, candidate.model) === null)
         return candidate;
@@ -203,12 +212,6 @@ export function SourceControlWritingSettingsSection() {
     (entry) => entry.instanceId === activeSelection.instanceId,
   );
   const usesReviewGuideModel = settings.reviewGuideModelSelection !== null;
-  // Resolve against agents this project can use, so the fallback never lands on one it turned off.
-  const projectAgentProviders = textGenerationProviders.filter((provider) =>
-    instanceEntries.some(
-      (entry) => entry.instanceId === provider.instanceId && entry.enabled && entry.isAvailable,
-    ),
-  );
   const reviewGuideSelection = resolveAppModelSelectionState(
     {
       ...settings,
@@ -301,6 +304,7 @@ export function SourceControlWritingSettingsSection() {
             {editingAllInstructions ? (
               <>
                 <Textarea
+                  dir="auto"
                   value={allInstructions ?? ""}
                   onChange={(event) => setAllInstructions(event.target.value)}
                   rows={4}
@@ -341,6 +345,7 @@ export function SourceControlWritingSettingsSection() {
         ) : style.mode === "custom" ? (
           <div className="mt-3 max-w-2xl pb-3.5">
             <Textarea
+              dir="auto"
               key={style.customInstructions}
               ref={customInstructionsRef}
               defaultValue={style.customInstructions}
@@ -508,6 +513,7 @@ export function SourceControlWritingSettingsSection() {
           >
             <div className="mt-3 max-w-2xl pb-3.5">
               <Textarea
+                dir="auto"
                 key={`${scopeKey}:${mixedReviewGuideInstructions}:${settings.reviewGuideInstructions}`}
                 aria-label={gt`Review guide instructions`}
                 onChange={() => {

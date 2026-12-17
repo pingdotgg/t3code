@@ -20,7 +20,6 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
-import { chatMarkdownImageSources } from "@t3tools/shared/markdownPipeline";
 import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -35,10 +34,12 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { base64UrlDecodeUtf8, base64UrlEncode, timingSafeEqualBase64Url } from "../auth/utils.ts";
+import * as HistoryReads from "../diagnostics/HistoryReads.ts";
 import * as PayloadSigner from "../auth/PayloadSigner.ts";
 import {
   attachmentFileExtension,
   createAttachmentId,
+  removeAttachmentFiles,
   resolveAttachmentPath,
   resolveAttachmentPathById,
   threadHtmlRenderAttachmentIds,
@@ -236,6 +237,7 @@ const rowWithoutFileText = <Row extends { readonly item: OrchestrationV2TurnItem
 ): Row => ({ ...row, item: withoutFileText(row.item) });
 
 const make = Effect.gen(function* () {
+  const observe = yield* HistoryReads.HistoryReads;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const commandOutputs = yield* CommandOutputHub.CommandOutputHub;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
@@ -416,12 +418,7 @@ const make = Effect.gen(function* () {
         const path = resolveAttachmentPath({ attachmentsDir, attachment });
         return path === null
           ? Effect.void
-          : fileSystem
-              .remove(path, { force: true })
-              .pipe(
-                Effect.andThen(fileSystem.remove(`${path}.txt`, { force: true })),
-                Effect.ignore,
-              );
+          : removeAttachmentFiles(fileSystem, path).pipe(Effect.ignore);
       },
       { discard: true },
     );
@@ -582,6 +579,7 @@ const make = Effect.gen(function* () {
       guestShareView(current, guestThreadModel(current.modelSelection, providers));
     const initialView = viewOf(snapshot.projection.thread);
     if (initialView === null) return yield* inactive;
+    observe?.("guestWindow", snapshot.projection.visibleTurnItems);
 
     const ended: GuestStreamEvent = { type: "ended" };
     const endsShare = endsShareFor(share.id);
@@ -718,7 +716,9 @@ const make = Effect.gen(function* () {
 
   const item = Effect.fn("GuestShareService.item")(function* (session: string, itemId: string) {
     const { item } = yield* threadItem(session, itemId);
-    return { item: projectTurnItemForDetail(withoutFileText(item)) };
+    const detail = projectTurnItemForDetail(withoutFileText(item));
+    observe?.("guestDetail", [detail]);
+    return { item: detail };
   });
 
   const history = Effect.fn("GuestShareService.history")(function* (
@@ -733,6 +733,7 @@ const make = Effect.gen(function* () {
       share.id,
       page.items.map((row) => row.item),
     );
+    observe?.("guestHistory", page.items);
     return { ...page, items: page.items.map(rowWithoutFileText) };
   });
 
@@ -807,12 +808,16 @@ const make = Effect.gen(function* () {
     const { share } = yield* authorize(session, "session");
     const mimeType = guestHostImageType(path);
     if (mimeType === null) return yield* unavailable;
-    const sent = sentImageReplies.get(share.id)?.replies.values() ?? [];
+    const sent = [...(sentImageReplies.get(share.id)?.replies.values() ?? [])];
+    if (sent.length === 0) return yield* unavailable;
+    const { chatMarkdownImageSources } = yield* Effect.promise(
+      () => import("@t3tools/shared/markdownPipeline"),
+    );
     // Each sent reply is parsed once, on the first request that needs it.
     if (
       !repliesShowImage(
         path,
-        [...sent],
+        sent,
         (reply) => (reply.sources ??= chatMarkdownImageSources(reply.text)),
       )
     ) {

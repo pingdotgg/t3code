@@ -63,10 +63,9 @@ export function makeHistorySupport(stores: {
       label: "Pi",
       open: stores.pi,
       roots: Effect.fn("ExternalHistory.piRoots")(function* ({ environment }) {
-        const path = yield* Path.Path;
         const home = yield* HostProcess.HomeDirectory;
         const platform = yield* HostProcess.Platform;
-        return [resolvePiSessionsDir(environment, piHome(environment, home, platform), path)];
+        return [yield* resolvePiSessionsDir(environment, piHome(environment, home, platform))];
       }),
     },
     opencode: {

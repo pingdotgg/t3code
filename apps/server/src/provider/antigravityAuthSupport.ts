@@ -287,9 +287,10 @@ export function antigravityUsageEnvironment(
     baseEnv.SSL_CERT_DIR === undefined
       ? { SSL_CERT_FILE: caBundlePath }
       : {}),
-    ...(home === undefined ? {} : { HOME: home, USERPROFILE: home }),
-    // The session's storage hint, so the read uses the same store: a token file where the CLI
-    // honors the hint, else the keyring entry every profile shares.
+    ...(home === undefined
+      ? {}
+      : { HOME: home, USERPROFILE: home, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" }),
+    // Keep the older storage hint for runtimes that predate AGY_CLI_FORCE_FILE_TOKEN_STORAGE.
     SSH_CONNECTION: baseEnv.SSH_CONNECTION || "127.0.0.1 0 127.0.0.1 0",
     AGY_ACP_FORCE_FILE_STORAGE: "1",
     AGY_CLI_DISABLE_AUTO_UPDATE: "true",
@@ -327,6 +328,11 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
   for (const [link, target, type] of [
     [links[0], targets[0], directoryType],
     [links[1], targets[1], directoryType],
+    [
+      path.join(input.profileDirectory, "config", "rules"),
+      path.join(userGemini, "config", "rules"),
+      directoryType,
+    ],
     // File symlinks need elevation or Developer Mode on Windows, so config files are copied there.
     ...(input.platform === "win32"
       ? []
@@ -339,6 +345,7 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
             ] as const,
         )),
   ] as const) {
+    const isSkillsDirectory = link === links[0] || link === links[1];
     const snapshotDirectory = path.join(
       input.profileDirectory,
       "t3-skill-snapshots",
@@ -355,7 +362,8 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
       });
       if (!(yield* fs.exists(target))) {
         if (existing?.isSymbolicLink()) yield* fs.remove(link);
-        if (type !== "file") yield* fs.remove(snapshotDirectory, { recursive: true, force: true });
+        if (isSkillsDirectory)
+          yield* fs.remove(snapshotDirectory, { recursive: true, force: true });
         return;
       }
       // Preserve private skills; only an empty harness placeholder is replaceable.
@@ -366,15 +374,14 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
           catch: (cause) => new AntigravitySkillLinkError({ link, cause }),
         });
       }
-      const readableTarget =
-        type === "file"
-          ? target
-          : yield* prepareAntigravitySkillSnapshot({
-              sourceDirectory: target,
-              snapshotDirectory,
-              libraryDirectory: path.join(input.userHome, ".agents", "skills"),
-              platform: input.platform,
-            });
+      const readableTarget = !isSkillsDirectory
+        ? target
+        : yield* prepareAntigravitySkillSnapshot({
+            sourceDirectory: target,
+            snapshotDirectory,
+            libraryDirectory: path.join(input.userHome, ".agents", "skills"),
+            platform: input.platform,
+          });
       const current = existing?.isSymbolicLink()
         ? path.resolve(path.dirname(link), yield* fs.readLink(link))
         : undefined;
@@ -386,7 +393,7 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
           catch: (cause) => new AntigravitySkillLinkError({ link, cause }),
         });
       }
-      if (type !== "file" && readableTarget !== snapshotDirectory)
+      if (isSkillsDirectory && readableTarget !== snapshotDirectory)
         yield* fs.remove(snapshotDirectory, { recursive: true, force: true });
     }).pipe(
       Effect.catch((cause) =>

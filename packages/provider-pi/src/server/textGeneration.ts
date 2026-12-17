@@ -15,7 +15,11 @@ import { parseGenericCliVersion } from "@t3tools/provider-core/server/snapshotPr
 import type { PiSettings } from "../settings.ts";
 
 import { makePiRpcConnection, piRecordField, piRecordString, resolvePiModelSlug } from "./rpc.ts";
-import { buildPiRpcLaunch, resolvePiLaunchArgs } from "./mcpInjection.ts";
+import {
+  buildPiRpcLaunch,
+  resolvePiLaunchArgs,
+  piSupportsSourceOnlyGeneration,
+} from "./mcpInjection.ts";
 import { runPiVersionCommand } from "./status.ts";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import { isPiThinkingLevel } from "./modelCapabilities.ts";
@@ -62,18 +66,7 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const resolvedLaunchArgs = resolvePiLaunchArgs(piSettings.launchArgs);
-  const supportsSourceOnlyGeneration =
-    resolvedLaunchArgs.ok &&
-    !resolvedLaunchArgs.args.some((argument) =>
-      [
-        "--system-prompt",
-        "--append-system-prompt",
-        "--prompt-template",
-        "--skill",
-        "--extension",
-        "-e",
-      ].includes(argument),
-    );
+  const supportsSourceOnlyGeneration = piSupportsSourceOnlyGeneration(resolvedLaunchArgs);
 
   const runPiJson: TextGenerationOperations.Runner = Effect.fn("PiTextGeneration.runPiJson")(
     function* (request) {

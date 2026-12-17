@@ -299,7 +299,7 @@ export function useImplementPlanInNewThread(input: ImplementPlanInNewThreadInput
       effort: sendCtx.selectedPromptEffort,
       text: buildPlanImplementationPrompt(planMarkdown),
     });
-    const nextThreadTitle = truncate(buildPlanImplementationThreadTitle(planMarkdown));
+    const nextThreadTitle = truncate(buildPlanImplementationThreadTitle(planMarkdown, m));
     const nextThreadModelSelection: ModelSelection = sendCtx.selectedModelSelection;
 
     sendInFlightRef.current = true;

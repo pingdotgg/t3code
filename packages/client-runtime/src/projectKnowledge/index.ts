@@ -13,7 +13,7 @@ import {
 } from "@t3tools/contracts";
 export { projectKnowledgeContextRecord } from "@t3tools/shared/composerContextReferences";
 import type { Atom } from "effect/reactivity";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M, Msg } from "gt-i18n";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
@@ -105,7 +105,7 @@ export function deliveredKnowledgeSnapshot(result: ProjectKnowledgeDeliveries, c
 
 export function deliveredKnowledgeNotes(
   snapshot: NonNullable<ReturnType<typeof deliveredKnowledgeSnapshot>>,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<string> {
   const notes: string[] = [];
   if (snapshot.recallFailed)
@@ -194,7 +194,7 @@ export const KNOWLEDGE_FACT_STATUS_LABEL: Record<ProjectFact["status"], string |
   })`forgotten`,
 };
 
-export function knowledgeOriginLabel(origin: KnowledgeOrigin, resolve: M = mFallback): string {
+export function knowledgeOriginLabel(origin: KnowledgeOrigin, resolve: M = mSource): string {
   switch (origin.kind) {
     case "user":
       return resolve(msg("User assertion"));
@@ -223,7 +223,7 @@ export function knowledgeOriginLabel(origin: KnowledgeOrigin, resolve: M = mFall
   }
 }
 
-export function assistedLearningRunLabel(run: AssistedLearningRun, resolve: M = mFallback): string {
+export function assistedLearningRunLabel(run: AssistedLearningRun, resolve: M = mSource): string {
   switch (run.result) {
     case "ran":
       return run.saved === 0
@@ -257,7 +257,7 @@ export function assistedLearningRunLabel(run: AssistedLearningRun, resolve: M = 
 /** The fact's recall eligibility as one line; the caller appends the formatted date. */
 export function projectFactVerdictLabel(
   verdict: ProjectFactVerdictRecord,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   switch (verdict.value) {
     case "standing":
@@ -315,7 +315,7 @@ export function canRestoreFactToRecall(fact: ProjectFact): boolean {
 
 export function memoryCurationRunLabel(
   run: NonNullable<ProjectKnowledgeStatus["curation"]>,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   const explanation =
     run.reason === "disabled"
@@ -359,7 +359,7 @@ export function memoryCurationRunLabel(
 
 export function projectFactHistoryLabel(
   entry: ProjectFactHistoryEntry,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   if (entry.memoryAction === "curated") return resolve(msg("Removed automatically"));
   if (entry.memoryAction === "restored") return resolve(msg("Restored to recall"));
@@ -425,7 +425,7 @@ export function projectFactTrustPoints(
 
 export function knowledgeConflictHintLabel(
   hint: KnowledgeConflictHint,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   switch (hint.kind) {
     case "duplicate":

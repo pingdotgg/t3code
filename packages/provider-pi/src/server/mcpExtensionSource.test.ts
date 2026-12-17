@@ -5,13 +5,17 @@ import * as NodeOS from "node:os";
 import * as NodeModule from "node:module";
 import * as NodeVM from "node:vm";
 import { assert, describe, it } from "@effect/vitest";
-import { T3_CODE_DEVICE_TOOL_INSTRUCTIONS } from "@t3tools/provider-core/server/orchestrationInstructions";
+import {
+  T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
+  t3CodeOrchestrationSections,
+} from "@t3tools/provider-core/server/orchestrationInstructions";
 import {
   buildRuntimeInstructions,
   PULL_REQUEST_LINKING_INSTRUCTIONS,
 } from "@t3tools/provider-core/server/runtimeInstructions";
 
 import {
+  PI_T3_COMPACTION_EXTENSION_SOURCE,
   PI_T3_COMPACTION_POINT_COMMAND,
   PI_T3_COMPACTION_POINT_STATUS,
   PI_T3_MCP_EXTENSION_SOURCE,
@@ -152,6 +156,22 @@ describe("Pi orchestration prompt section", () => {
       else assert.notInclude(instructions, T3_CODE_DEVICE_TOOL_INSTRUCTIONS);
     },
   );
+  it("routes delegation according to the active Pi tools on each turn", async () => {
+    const bridge = await loadMcpBridge({ activatesOnRegistration: true });
+    const sections: Record<string, string> = {};
+    const start = () =>
+      bridge.handlers.get("before_agent_start")!(
+        { systemPrompt: "base", systemPromptOptions: { sections } },
+        { ui: { notify: assert.fail } },
+      );
+    assert.isUndefined(await start());
+    assert.include(sections.t3_code_orchestration, t3CodeOrchestrationSections(false)[0]!);
+    assert.include(sections.t3_code_orchestration, PULL_REQUEST_LINKING_INSTRUCTIONS);
+
+    bridge.restoreActiveTools([...bridge.getActiveTools(), "subagent"]);
+    await start();
+    assert.include(sections.t3_code_orchestration, t3CodeOrchestrationSections(true)[0]!);
+  });
 });
 
 describe("Pi image media types", () => {
@@ -371,9 +391,12 @@ describe("Pi MCP tool exposure", () => {
       activatesOnRegistration: true,
     });
     const event = { systemPrompt: "" };
-    await bridge.handlers.get("session_start")!(event, discoveryContext);
-    assert.notInclude(bridge.getActiveTools(), "mcp__t3_code__delegate_task");
     const gatewayContext = { model: { api: "openai-completions" }, ui: { notify: assert.fail } };
+    await bridge.handlers.get("session_start")!(event, gatewayContext);
+    await bridge.handlers.get("model_select")!(event, discoveryContext);
+    await bridge.handlers.get("before_agent_start")!(event, discoveryContext);
+    assert.notInclude(bridge.declaredTools(), "mcp__t3-code__preview_snapshot");
+    assert.notInclude(bridge.getActiveTools(), "mcp__t3_code__delegate_task");
     await bridge.handlers.get("model_select")!(event, gatewayContext);
     bridge.restoreActiveTools(["read", "mcp__t3-code__task_status"]);
     await bridge.handlers.get("session_tree")!(event, gatewayContext);
@@ -883,10 +906,54 @@ describe("Pi background compaction", () => {
       ctx: unknown,
     ) => unknown;
     await command("", ctx);
+    // A foreground fallback must leave the full tool output for other extensions.
+    const text = "x".repeat(3000) + "last";
+    const messagesToSummarize = [{ role: "toolResult", content: [{ type: "text", text }] }];
+    const preparation = { messagesToSummarize, turnPrefixMessages: [] };
+    handlers.get("session_before_compact")!({ preparation, reason: "threshold" }, ctx);
+    assert.equal(preparation.messagesToSummarize[0]!.content[0]!.text, text);
     await command("off", ctx);
     handlers.get("agent_start")!({}, ctx);
     assert.deepEqual(statuses.at(-1), [PI_T3_COMPACTION_POINT_STATUS, undefined]);
     assert.equal(statuses.length, 2);
+  });
+
+  it("waits for a useful cut and shows both ends of long results to the summarizer", () => {
+    const source = NodeModule.stripTypeScriptTypes(
+      PI_T3_COMPACTION_EXTENSION_SOURCE.replace(/^import .*;$/gm, "").replace(
+        "export default function",
+        "function",
+      ),
+    );
+    const handlers = new Map<string, Handler>();
+    NodeVM.runInNewContext(`${source}\nt3Compaction(pi)`, {
+      pi: { on: (name: string, handler: Handler) => handlers.set(name, handler) },
+      Pi: {
+        estimateTokens: (message: { content: { text: string }[] }) =>
+          message.content[0]!.text.length / 4,
+      },
+    });
+    const hook = handlers.get("session_before_compact")!;
+    const result = (text: string) => ({ role: "toolResult", content: [{ type: "text", text }] });
+    const output = "start" + "x".repeat(1_500) + "required flag" + "y".repeat(11_000) + "done";
+    const original = result(output);
+    const preparation = {
+      settings: { keepRecentTokens: 3000 },
+      tokensBefore: 30_000,
+      messagesToSummarize: [result("short")],
+      turnPrefixMessages: [] as Array<typeof original>,
+    };
+    assert.deepEqual(hook({ preparation }, {}), { cancel: true });
+    preparation.turnPrefixMessages.push(original);
+    assert.isUndefined(hook({ preparation }, {}));
+    // Pi serializes only the first 2,000 characters of each tool result.
+    const visible = preparation.turnPrefixMessages
+      .map((message) => message.content[0]!.text.slice(0, 2000))
+      .join("\n");
+    assert.match(visible, /^start.*required flag.*done$/s);
+    assert.isAtMost(visible.length, 2800);
+    assert.equal(original.content[0]!.text, output);
+    assert.deepEqual(preparation.messagesToSummarize, [result("short")]);
   });
 
   it("uses a prepared compaction only while its cut is still current", async () => {
@@ -914,7 +981,7 @@ describe("Pi background compaction", () => {
         customInstructions?: string;
         sessionFile?: string;
         tokensBefore?: number;
-        settings?: { reserveTokens?: number };
+        settings?: { reserveTokens?: number; keepRecentTokens?: number };
         modelId?: string;
       } = {},
     ) =>
@@ -951,6 +1018,8 @@ describe("Pi background compaction", () => {
       { modelId: "small" },
       // 20k after the copy's compaction plus 170k since its cut does not fit under 183,616.
       { tokensBefore: 270_000 },
+      // It would fit once, but leave less than one retained step for the next tool call.
+      { tokensBefore: 262_000, settings: { reserveTokens: 16_384, keepRecentTokens: 3000 } },
       // A size Pi could not compute never counts as fitting.
       { tokensBefore: Number.NaN },
       { settings: {} },

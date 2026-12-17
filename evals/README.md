@@ -14,6 +14,7 @@ Write or run an eval when a change affects what a model sees or does: agent inst
 | [memory-standing-check](memory-standing-check/)   | Whether the blind standing check sets aside one task's limits and unnamed references while keeping durable project rules.                  |
 | [memory-curation](memory-curation/)               | Whether project memory curation retires transient or superseded facts while preserving protected, uncertain, and durable memories.         |
 | [model-evaluations](model-evaluations/)           | Whether blind judges use outcome evidence, respect task scope, ignore injected scoring instructions, and abstain when evidence is missing. |
+| [prompt-suggestions](prompt-suggestions/)         | Whether Tab predicts a human follow-up and stays quiet during routine PR updates.                                                          |
 | [voice-cleanup](voice-cleanup/)                   | Whether optional dictation cleanup edits only the spoken text and preserves its meaning.                                                   |
 | [test-signal](test-signal/)                       | Whether a cheap model running the test-signal check flags low-signal tests.                                                                |
 | [workflow-authoring](workflow-authoring/)         | Whether a model writes a working workflow file from the `t3-workflows` skill alone.                                                        |

@@ -480,7 +480,12 @@ describe("GitHubRest", () => {
             { message: "API rate limit exceeded" },
             {
               status: 403,
-              headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(reset) },
+              headers: {
+                "x-ratelimit-resource": "core",
+                "x-ratelimit-limit": "5000",
+                "x-ratelimit-remaining": "0",
+                "x-ratelimit-reset": String(reset),
+              },
             },
           )
         : json({ ok: true }),

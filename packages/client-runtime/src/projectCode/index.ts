@@ -10,7 +10,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
@@ -153,7 +153,7 @@ const FIRST_INDEX_BADGE: Record<"building" | "failed", ProjectCodeIndexBadge> = 
  */
 export function projectCodeIndexBadge(
   index: ProjectCodeIndexInfo | undefined,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ProjectCodeIndexBadge {
   const badge = describeIndexState(index, resolve);
   if (index?.refresh === undefined) return badge;

@@ -28,10 +28,9 @@ import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as Equal from "effect/Equal";
 import * as Cause from "effect/Cause";
 import { Atom } from "effect/reactivity";
-import { msg } from "gt-react";
+import { type M, mSource, getMessages, msg } from "gt-react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
-
+import { resolveVersionMismatch } from "../../versionSkew";
 import type { ResolvedSettingsScope } from "./settingsScope";
 
 export type ScopedSettingsPatch = ServerSettingsPatch & ClientSettingsPatch;
@@ -43,7 +42,8 @@ interface ScopedSettingsEnvironment {
   readonly serverConfig: {
     readonly settings: ServerSettings;
     readonly environment?: {
-      readonly capabilities: {
+      readonly serverVersion?: string;
+      readonly capabilities?: {
         readonly projectSettingsOverrides?: boolean | undefined;
         readonly projectKnowledgeAssistedLearning?: boolean | undefined;
         readonly projectKnowledgeCuration?: boolean | undefined;
@@ -238,11 +238,12 @@ export function scopedSettingsAreMixed(
 
 export function scopedAssistedLearningUnavailableReason(
   environments: readonly Pick<ScopedSettingsEnvironment, "label" | "serverConfig">[],
-  resolve: MessageResolver = m,
+  resolve: M = mSource,
 ): string | null {
   const unsupported = environments.filter(
     (environment) =>
-      environment.serverConfig?.environment?.capabilities.projectKnowledgeAssistedLearning !== true,
+      environment.serverConfig?.environment?.capabilities?.projectKnowledgeAssistedLearning !==
+      true,
   );
   if (unsupported.length === 0) return null;
   const labels = unsupported.map((environment) => environment.label).join(", ");
@@ -271,11 +272,11 @@ export function scopedAssistedLearningUnavailableReason(
 
 export function scopedMemoryCurationUnavailableReason(
   environments: readonly Pick<ScopedSettingsEnvironment, "label" | "serverConfig">[],
-  resolve: MessageResolver = m,
+  resolve: M = mSource,
 ): string | null {
   const unsupported = environments.filter(
     (environment) =>
-      environment.serverConfig?.environment?.capabilities.projectKnowledgeCuration !== true,
+      environment.serverConfig?.environment?.capabilities?.projectKnowledgeCuration !== true,
   );
   return unsupported.length === 0
     ? null
@@ -320,6 +321,7 @@ export function scopedSettingsSource(
 interface ScopedServerWrite {
   readonly environmentId: EnvironmentId;
   readonly label: string;
+  readonly serverVersion: string | undefined;
   readonly patch: ServerSettingsPatch;
   readonly previous: ServerSettings;
 }
@@ -346,6 +348,7 @@ function projectOverrideWrites(
     writes.set(member.environmentId, {
       environmentId: member.environmentId,
       label: environment.label,
+      serverVersion: environment.serverConfig.environment?.serverVersion,
       previous: settings,
       patch: {
         projectSettingsOverrides: {
@@ -370,6 +373,7 @@ export function planScopedSettingsPatch(
   environments: readonly ScopedSettingsEnvironment[],
   patch: ScopedSettingsPatch,
   options?: { readonly deviceOnly?: boolean },
+  m: M = mSource,
 ) {
   const isProjectScope = scope.kind === "project" || scope.kind === "checkout";
   const refusesClientKeys = isProjectScope && options?.deviceOnly !== true;
@@ -479,6 +483,7 @@ export function planScopedSettingsPatch(
                 {
                   environmentId: environment.environmentId,
                   label: environment.label,
+                  serverVersion: environment.serverConfig?.environment?.serverVersion,
                   previous,
                   patch: forDestination(
                     previous,
@@ -579,6 +584,7 @@ export function planScopedSettingsClear(
   environments: readonly ScopedSettingsEnvironment[],
   keys: readonly ProjectScopedServerSettingKey[],
   field?: SettingField,
+  m: M = mSource,
 ) {
   const serverWrites =
     scope.kind === "project" || scope.kind === "checkout"
@@ -642,6 +648,7 @@ export function planProjectOverridesClear(
   entries: readonly ProjectOverrideEntry[],
   keys: readonly ProjectScopedServerSettingKey[],
   field?: SettingField,
+  m: M = mSource,
 ) {
   const byId = new Map(environments.map((environment) => [environment.environmentId, environment]));
   const writes = new Map<EnvironmentId, ScopedServerWrite>();
@@ -653,6 +660,7 @@ export function planProjectOverridesClear(
     writes.set(environmentId, {
       environmentId,
       label: environment.label,
+      serverVersion: environment.serverConfig.environment?.serverVersion,
       previous: settings,
       patch: {
         projectSettingsOverrides: {
@@ -849,6 +857,7 @@ async function persistScopedSettingsPlan(
 ) {
   if (plan.hasClientWrite) persistClient(plan.clientPatch);
   const results = await Promise.allSettled(plan.serverWrites.map(persistWrite));
+  const m = await getMessages();
   // A queued write is replanned before it is sent, so judge the write that was sent.
   const writes = results.map((result, index) =>
     result.status === "fulfilled" ? result.value.write : plan.serverWrites[index]!,
@@ -868,7 +877,16 @@ async function persistScopedSettingsPlan(
       return [
         {
           ...environment,
-          message: m(msg("This environment does not support this setting. Update T3 Code on it.")),
+          // A newer server drops keys it retired, so only an older one is fixed by updating it.
+          message:
+            environment.serverVersion !== undefined &&
+            resolveVersionMismatch(environment.serverVersion) === null
+              ? m(
+                  msg(
+                    "This setting no longer exists in the T3 Code version this environment runs.",
+                  ),
+                )
+              : m(msg("This environment does not support this setting. Update T3 Code on it.")),
         },
       ];
     }

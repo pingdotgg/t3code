@@ -335,3 +335,19 @@ export function buildPiRpcLaunch(input: {
     },
   };
 }
+
+export function piSupportsSourceOnlyGeneration(resolvedLaunchArgs: PiLaunchArgsResolution) {
+  return (
+    resolvedLaunchArgs.ok &&
+    !resolvedLaunchArgs.args.some((argument) =>
+      [
+        "--system-prompt",
+        "--append-system-prompt",
+        "--prompt-template",
+        "--skill",
+        "--extension",
+        "-e",
+      ].includes(argument),
+    )
+  );
+}

@@ -1,6 +1,6 @@
 import { part, plural } from "gt-i18n";
 import type { SkillsLibraryStatus } from "@t3tools/contracts";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 export interface SkillsLibraryIssue {
@@ -13,7 +13,7 @@ export interface SkillsLibraryIssue {
 
 export function skillsLibraryIssues(
   status: SkillsLibraryStatus,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): SkillsLibraryIssue[] {
   return [
     ...status.conflicts.map((conflict) =>
@@ -57,7 +57,7 @@ export function skillsLibraryIssues(
 
 export function skillsLibraryIssueSummary(
   status: SkillsLibraryStatus,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | null {
   const parts = [
     status.conflicts.length === 0

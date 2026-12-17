@@ -10,6 +10,8 @@ mobile store apps, and npm package follow separate releases.
 
 ## Update everything at once
 
+The desktop app and servers running as a T3 Code background service download updates for their current track in advance. Preparing an update leaves the app and server running. Choose when to install it, since restarting can interrupt work. Nightly builds can download several times a day.
+
 Click the **Update** button at the bottom of the sidebar (web or desktop) to update outdated providers, behind servers, and the desktop app in one step.
 
 - Hover to preview what will update; click while running to view per-machine progress or retry failures.
@@ -38,16 +40,6 @@ settings, and data stay.
 
 - Threads waiting for your approval/answer/secret—or archived, snoozed, or settled—are not auto-resumed.
 - After 3 consecutive crash recoveries of an unfinished turn, the thread waits for your next message.
-- Updating from V1? Read [Threads from older T3 Code versions](./thread-migration.md).
-
-## Update a connected server manually
-
-| Situation                           | Action                                                                                                |
-| ----------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| Background service / desktop server | Click **Update server** in **Settings → Environments** (desktop hosts relaunch automatically).        |
-| Installed `t3` CLI                  | Run `t3 update <version>` on the host (then `t3 service restart` if you declined the restart prompt). |
-| `npx` server                        | Stop the server and relaunch with `npx t3@<version>` and your usual flags.                            |
-| Package manager (Nix, AUR)          | Update via your package manager.                                                                      |
 
 Updates from the previous orchestration system preserve conversation transcripts but cannot carry
 every kind of runtime history forward. Read [Threads from older T3 Code versions](./thread-migration.md)
@@ -94,7 +86,7 @@ release, the service can stay down after a crash or reboot until you run
 The npm update and relaunch actions apply to upstream npm installations.
 This fork does not publish `t3` to npm: use its
 [standalone installer](./install.md#command-line), or pull and rebuild a source
-checkout. Running `npx t3@<version>` selects upstream, not a fork release.
+checkout. Running `npx t3@<version>` selects upstream. For upstream Nix or AUR installs, use your package manager.
 
 ## If an update fails
 
@@ -126,8 +118,7 @@ from Applications again.
 
 If the desktop app's server keeps failing at startup, T3 Code shows a "T3 Code
 could not start" window instead of the app. If a newer version is available,
-choose **Update** to install it. If not, the window links to the last version
-that started on your computer in this fork's releases. Download and install it to go back. Use **Copy
+choose **Update** to install it. If the window reports an incompatible migration history, use the build that last wrote to the database or install a compatible update. Use **Copy
 details** to include the error in a bug report.
 
 ## Release sources and package registries
@@ -149,12 +140,11 @@ Machines without npm check the public npm registry directly for those providers.
 
 Open **Settings → Providers** and click **Update now** on individual providers or **Update all** across connected environments. Running chats keep using their current CLI until they end; new sessions and model catalogs refresh automatically. (Provider update checks in **Settings → Maintenance** must be enabled to fetch model catalog updates.)
 
+Turn on **Automatically update provider CLIs** in **Settings → Providers → Advanced** to install compatible updates per environment when no agent is working or waiting for your approval. A new release is installed once it has been out for a day, and a failed update is retried once a day later (requires provider update checks).
+
 ## Mobile updates
 
 - Update connected environments and providers from **Settings → Environments** on mobile.
-- Update the mobile app via the App Store or Google Play (background over-the-air updates apply on next app switch and preserve drafts/queued messages).
-
-## Troubleshooting
 
 The App Store and Google Play apps follow upstream releases. Those apps can also
 download updates in the background and apply them when you next leave the app.

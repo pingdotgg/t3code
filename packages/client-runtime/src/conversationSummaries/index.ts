@@ -8,7 +8,7 @@ import {
   type OrchestrationV2MessageProvenance,
 } from "@t3tools/contracts";
 import type { Atom } from "effect/reactivity";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { createEnvironmentRpcQueryAtomFamily } from "../state/runtime.ts";
@@ -36,7 +36,7 @@ export function createConversationSummariesAtoms<R, E>(
 
 export function conversationSummaryPassLabel(
   pass: ConversationSummaryPass,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   const waiting =
     pass.waitingMessages === 0
@@ -89,7 +89,7 @@ export interface ConversationSummarySourceCursor {
 export function messageAuthorLabel(
   role: "user" | "assistant",
   provenance?: OrchestrationV2MessageProvenance,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   if (provenance?.linkedSender !== undefined) {
     const sender = provenance.linkedSender;
@@ -116,7 +116,7 @@ export function messageAuthorLabel(
 export function conversationSummarySourceLabel(
   ref: ConversationSummarySourceRef,
   result: ConversationSummarySourceResult,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   if (result.state !== "available") return resolve(msg("Unavailable"));
   switch (result.role) {
@@ -139,7 +139,7 @@ export function conversationSummarySourceLabel(
 export function conversationSummarySourceRangeLabel(
   ref: ConversationSummarySourceRef,
   result: ConversationSummarySourceResult,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | null {
   if (result.state !== "available" || result.text.length === 0) return null;
   const textOffset = result.textOffset ?? 0;
