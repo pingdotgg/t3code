@@ -59,7 +59,7 @@ import { shouldShowThreadJumpHintsForModifiers } from "../keybindings";
 import { isTerminalFocused, subscribeToTerminalFocusChanges } from "../lib/terminalFocus";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { isModelPickerOpen, subscribeToModelPickerVisibility } from "../modelPickerVisibility";
-import { shortcutModifierStore } from "../shortcutModifierState";
+import { shortcutModifierStore, type ShortcutModifierState } from "../shortcutModifierState";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
 import {
@@ -903,6 +903,10 @@ type ThreadStatusInput = Pick<
     | undefined;
   blockedOnThreadWait?: boolean | undefined;
 };
+
+export function isQuickDeleteModifier(keys: ShortcutModifierState) {
+  return keys.shiftKey && !keys.altKey && !keys.ctrlKey && !keys.metaKey;
+}
 
 // Read at event time: subscribing Sidebar to terminal or modifier state re-renders every row.
 export function threadShortcutContext(routeThreadRef: ScopedThreadRef | null) {

@@ -59,6 +59,7 @@ import {
   PinOffIcon,
   SquarePenIcon,
   TerminalIcon,
+  Trash2Icon,
   Undo2Icon,
   UnplugIcon,
   XIcon,
@@ -115,6 +116,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-status";
 import {
   animateSidebarLayoutChanges,
+  isQuickDeleteModifier,
   resolveSidebarRowAccessibility,
   type SidebarDropVerb,
   type SidebarSection,
@@ -939,6 +941,7 @@ type SidebarThreadRowProps = {
     position: { x: number; y: number },
     source: ContextMenuSource,
   ) => void;
+  onDelete?: (threadRef: ScopedThreadRef) => void;
   onSettle: (threadRef: ScopedThreadRef) => void;
   onActionSweepStart: (
     threadRef: ScopedThreadRef,
@@ -1027,6 +1030,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     onCancelRename,
     onCommitRename,
     onContextMenu,
+    onDelete,
     onFileDropThreads,
     onRenameTitleChange,
     onSettle,
@@ -1848,6 +1852,33 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     reservesWrappedTitle: titleWraps && !titleGrows,
   })}rem`;
   const shows = (id: SidebarRowItemId) => !props.layout.hidden.some((token) => token.id === id);
+  const deleteButton =
+    onDelete && canOperateThread && !isRenaming && !snoozeMenuOpen && !sortable?.isDragging ? (
+      <SharedTooltipTrigger
+        side="right"
+        label={gt`This permanently clears conversation history for this thread.`}
+        render={
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label={gt`Delete ${{ title: thread.title }}`}
+            onPointerDown={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+            }}
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              if (isQuickDeleteModifier(event)) onDelete(threadRef);
+            }}
+            // Keep the press on this button if Shift is released before the pointer.
+            className="-mr-1 hidden h-5 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-destructive hover:bg-destructive/15 active:inline-flex group-data-quick-delete/thread-list:group-any-hover/sidebar-row:inline-flex"
+          />
+        }
+      >
+        <Trash2Icon aria-hidden className="size-3.5" />
+      </SharedTooltipTrigger>
+    ) : null;
 
   if (variant !== "card") {
     const outline = variant === "outline";
@@ -2135,7 +2166,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 {jumpHintLabel ? <JumpHintBadge label={jumpHintLabel} /> : null}
               </span>
             )}
-            {props.sweepAction !== null ? dragDestination : null}
+            {props.sweepAction !== null ? dragDestination : deleteButton}
           </div>
           {multiline ? metaLine : null}
         </ThreadHoverCardTrigger>
@@ -2309,7 +2340,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 {jumpHintLabel ? <JumpHintBadge label={jumpHintLabel} /> : null}
               </span>
             )}
-            {props.sweepAction !== null ? dragDestination : null}
+            {props.sweepAction !== null ? dragDestination : deleteButton}
           </div>
           {middleFolds ? null : (
             <div

@@ -1,15 +1,23 @@
 import { createMemoryHistory } from "@tanstack/react-router";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { commands, page, userEvent } from "vite-plus/test/browser";
 
+import "~/index.css";
 import { AppRoot } from "~/AppRoot";
 // The thread route loads ChatView lazily; its first transform would eat the test's timeout.
 import "~/components/ChatView";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { ensureLocalApi } from "~/localApi";
 import { getRouter } from "~/router";
+import { useThreadSelectionStore } from "~/threadSelectionStore";
 import {
+  answerRpc,
+  dispatchedCommands,
   ENVIRONMENT_ID,
   installFakeEnvironment,
   threadWithHistory,
@@ -86,4 +94,57 @@ it("keeps custom thread shortcuts working after the composer takes focus", async
   input.focus();
   await userEvent.keyboard("{Meta>}1{/Meta}");
   expect(router.history.location.pathname).toBe(path(second.id));
+});
+
+it("requires Shift on the delete button and deletes only that thread in a selection", async () => {
+  const first = threadWithHistory("first", 1);
+  const second = threadWithHistory("second", 1);
+  using _environment = installFakeEnvironment([first, second], { acceptCommands: true });
+  using _sessions = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, () =>
+    Effect.succeed({ providerSessions: [] }),
+  );
+  using confirm = vi.spyOn(ensureLocalApi().dialogs, "confirm").mockResolvedValue(false);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    confirmThreadDelete: true,
+  });
+  await page.viewport(1280, 800);
+  const path = `/${ENVIRONMENT_ID}/${first.id}`;
+  const router = getRouter(createMemoryHistory({ initialEntries: [path] }));
+  await router.load();
+  await using app = await render(<AppRoot router={router} />, { router: false });
+  const row = app.getByText(second.title, { exact: true });
+  const button = app.getByRole("button", { name: `Delete ${second.title}` });
+  const deletes = () => dispatchedCommands().filter((command) => command.type === "thread.delete");
+  const selection = () => useThreadSelectionStore.getState().selectedThreadKeys;
+  using _selection = {
+    [Symbol.dispose]: () => useThreadSelectionStore.getState().clearSelection(),
+  };
+  await userEvent.hover(row);
+  await expect.element(button).not.toBeInTheDocument();
+  await userEvent.keyboard("{Shift>}");
+  await expect.element(button).toBeVisible();
+  await userEvent.hover(button);
+  await commands.pointerDown();
+  try {
+    await userEvent.keyboard("{/Shift}");
+  } finally {
+    await commands.pointerUp();
+  }
+  await expect.element(button).not.toBeInTheDocument();
+  expect(router.history.location.pathname).toBe(path);
+  expect(deletes()).toEqual([]);
+
+  await userEvent.click(row, { modifiers: ["Shift"] });
+  expect(selection().size).toBe(2);
+  expect(deletes()).toEqual([]);
+  await userEvent.keyboard("{Shift>}");
+  await userEvent.click(button);
+  await userEvent.keyboard("{/Shift}");
+  const firstKey = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, first.id));
+  await vi.waitFor(() => expect(selection()).toEqual(new Set([firstKey])));
+  expect(deletes()).toMatchObject([{ threadId: second.id }]);
+  expect(confirm).not.toHaveBeenCalled();
+  expect(router.history.location.pathname).toBe(path);
 });
