@@ -661,18 +661,24 @@ async function startOnlineDatabaseBackup(
   };
 }
 
-async function databaseFilesVersion(dbPath: string): Promise<string> {
-  const versions: Array<string> = [];
-  for (const suffix of DB_FILE_SUFFIXES) {
-    const stat = await NodeFSP.stat(`${dbPath}${suffix}`, { bigint: true }).catch(
-      (cause: unknown) => {
-        if ((cause as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-        throw cause;
-      },
-    );
-    versions.push(stat ? `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}` : "missing");
+// A read transaction stops another process (a `t3` CLI command) closing the database from
+// checkpointing past the snapshot and deleting the WAL mid-copy. Leave out `-shm`, as the online
+// backup does: its backfill count could make SQLite trust pages the copy caught mid-checkpoint.
+async function openDatabaseSnapshot(
+  dbPath: string,
+): Promise<{ readonly close: () => void } | undefined> {
+  const { DatabaseSync } = await import("node:sqlite");
+  const snapshot = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    snapshot.exec("BEGIN");
+    snapshot.prepare("SELECT count(*) FROM sqlite_schema").get();
+    return snapshot;
+  } catch (cause) {
+    snapshot.close();
+    // SQLITE_NOTADB: nothing SQLite can lock, so copy the files as they are.
+    if (cause instanceof Error && "errcode" in cause && cause.errcode === 26) return undefined;
+    throw cause;
   }
-  return versions.join("/");
 }
 
 // Preserve completed backups; restarted trials may already have changed the live database.
@@ -685,36 +691,24 @@ async function backupDatabaseOnce(
   if (await pathExists(backupDir)) return;
 
   const stagingDir = `${backupDir}.staging`;
+  await NodeFSP.rm(stagingDir, { recursive: true, force: true });
+  await NodeFSP.mkdir(stagingDir, { recursive: true, mode: 0o700 });
   try {
     // SQLite keeps -wal and -shm beside the resolved file, not beside a symlink to it.
     const dbPath = await NodeFSP.realpath(pending.dbPath);
-    // Another process (a `t3` CLI command) that opens and closes the database checkpoints the WAL
-    // and deletes it; copy again whenever any file changed during the copy.
-    for (let attempt = 1; ; attempt++) {
-      await NodeFSP.rm(stagingDir, { recursive: true, force: true });
-      await NodeFSP.mkdir(stagingDir, { recursive: true, mode: 0o700 });
-      const before = await databaseFilesVersion(dbPath);
-      let vanished = false;
+    const snapshot = await openDatabaseSnapshot(dbPath);
+    try {
       for (const suffix of DB_FILE_SUFFIXES) {
         signal.throwIfAborted();
+        if (suffix === "-shm" && snapshot !== undefined) continue;
         const source = `${dbPath}${suffix}`;
         if (suffix !== "" && !(await pathExists(source))) continue;
         const destination = databaseBackupFile(stagingDir, suffix);
-        try {
-          await copyDatabaseFile(source, destination, signal);
-        } catch (cause) {
-          if (suffix === "" || (cause as NodeJS.ErrnoException).code !== "ENOENT") throw cause;
-          vanished = true;
-          break;
-        }
+        await copyDatabaseFile(source, destination, signal);
         await syncFile(destination);
       }
-      if (!vanished && (await databaseFilesVersion(dbPath)) === before) break;
-      if (attempt === 3) {
-        throw new Error(
-          `${dbPath} kept changing while it was copied; another process has it open.`,
-        );
-      }
+    } finally {
+      snapshot?.close();
     }
     await syncDirectory(stagingDir);
     await NodeFSP.rename(stagingDir, backupDir);
@@ -1475,7 +1469,7 @@ export class Launcher {
     } catch (error) {
       // A stop aborts the copy and leaves the update pending for the next start.
       if (this.#stopRequested) return;
-      process.stderr.write(
+      this.#log(
         `[service-launcher] Backing up the database before the update failed: ${error instanceof Error ? error.message : String(error)}\n`,
       );
       await this.#returnToPrevious(pending, "failed", "db-backup-failed");
