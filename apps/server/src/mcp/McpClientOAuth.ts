@@ -279,7 +279,13 @@ export class McpClientOAuth extends Context.Service<
 
 const make = Effect.gen(function* () {
   const store = yield* ServerSecretStore.ServerSecretStore;
-  const http = yield* HttpClient.HttpClient;
+  // Agents connecting to these servers trust the OS store, so sign-in and status checks do too.
+  const systemTrust = yield* Effect.acquireRelease(Effect.sync(makeSystemTrustFetch), ({ close }) =>
+    Effect.promise(close),
+  );
+  const http = HttpClient.transform(yield* HttpClient.HttpClient, (response) =>
+    response.pipe(Effect.provideService(FetchHttpClient.Fetch, systemTrust.fetch)),
+  );
   const digest = yield* Digest.Digest;
   const random = yield* SecureRandom.SecureRandom;
   const pending = new Map<string, PendingSignIn>();
@@ -797,7 +803,12 @@ const make = Effect.gen(function* () {
     }
   });
 
-  const probe = (url: string) =>
+  /**
+   * Whether anything answers at the server's address, whatever the status, or a certificate this
+   * server doesn't trust stopped the request. HEAD, since a GET to an MCP endpoint may open an
+   * event stream nobody reads; even a 405 is an answer.
+   */
+  const answers = (url: string) =>
     http.execute(HttpClientRequest.head(url)).pipe(
       Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
       Effect.provideService(HttpClient.TracerPropagationEnabled, false),
@@ -815,25 +826,6 @@ const make = Effect.gen(function* () {
             : ("noAnswer" as const),
         );
       }),
-    );
-
-  /**
-   * Whether anything answers at the server's address, whatever the status, or a certificate
-   * neither Node nor the OS trusts stopped the request. HEAD, since a GET to an MCP endpoint may
-   * open an event stream nobody reads; even a 405 is an answer. Agents connecting to the server
-   * trust the OS store, so a certificate only it trusts still counts as an answer.
-   */
-  const answers = (url: string) =>
-    probe(url).pipe(
-      Effect.filterOrElse(
-        (answer) => answer !== "untrustedCertificate",
-        () =>
-          Effect.acquireUseRelease(
-            Effect.sync(makeSystemTrustFetch),
-            ({ fetch }) => probe(url).pipe(Effect.provideService(FetchHttpClient.Fetch, fetch)),
-            ({ close }) => Effect.promise(close),
-          ),
-      ),
     );
 
   const status = Effect.fn("McpClientOAuth.status")(function* (server: ResolvedMcpServer) {
