@@ -244,7 +244,8 @@ export function ComposerEditor({
             );
             return;
           }
-          const cursor = selected.start + next.length;
+          const hasTrailingSpace = props.value[selected.end] === " ";
+          const cursor = selected.start + next.length + (hasTrailingSpace ? 1 : 0);
           if (draftKey)
             rememberComposerDraftSelection(draftKey, text, { start: cursor, end: cursor });
           changeText(text);
