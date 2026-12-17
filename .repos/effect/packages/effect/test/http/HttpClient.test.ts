@@ -6,8 +6,10 @@ import {
   Deferred,
   Duration,
   Effect,
+  Equal,
   Exit,
   Fiber,
+  Hash,
   Layer,
   Option,
   Redacted,
@@ -17,7 +19,15 @@ import {
   Scope,
   Stream
 } from "effect"
-import { Cookies, HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse, UrlParams } from "effect/http"
+import {
+  Cookies,
+  HttpClient,
+  HttpClientError,
+  HttpClientRequest,
+  HttpClientResponse,
+  HttpTraceContext,
+  UrlParams
+} from "effect/http"
 import { CircuitBreaker, RateLimiter } from "effect/persistence"
 import { TestClock } from "effect/testing"
 import * as Tracer from "effect/Tracer"
@@ -150,6 +160,34 @@ const classifierCases: ReadonlyArray<{
 ]
 
 describe("HttpClient", () => {
+  describe("HttpClientErrorSchema", () => {
+    it("falls back to the kind when the cause message is missing or empty", () => {
+      for (const props of [{}, { cause: {} }, { cause: { message: "" } }]) {
+        const error = new HttpClientError.HttpClientErrorSchema({ kind: "TransportError", ...props })
+        assert.strictEqual(error.message, "TransportError")
+      }
+    })
+
+    it("preserves the encoded fields without adding a message field", () => {
+      const error = new HttpClientError.HttpClientErrorSchema({
+        kind: "TransportError",
+        cause: { message: "connection refused" }
+      })
+      assert.strictEqual(error.message, "connection refused")
+      const encoded = Schema.encodeSync(HttpClientError.HttpClientErrorSchema)(error)
+
+      assert.deepStrictEqual(encoded, {
+        _tag: "HttpError",
+        kind: "TransportError",
+        cause: { message: "connection refused" }
+      })
+      assert.strictEqual(
+        Schema.decodeSync(HttpClientError.HttpClientErrorSchema)(encoded).message,
+        "connection refused"
+      )
+    })
+  })
+
   it.effect("preserves the response stream after JSON serialization", () =>
     Effect.gen(function*() {
       const response = HttpClientResponse.fromWeb(
@@ -164,6 +202,27 @@ describe("HttpClient", () => {
         bytes.concat(Array.from(chunk)))
       assert.deepStrictEqual(bytes, Array.from(new TextEncoder().encode("data: hello\n\n")))
     }))
+
+  it("HttpClientResponse.link resolves the first matching link against the request URL", () => {
+    const request = HttpClientRequest.get("https://example.com/items")
+    const response = HttpClientResponse.fromWeb(
+      request,
+      new Response(null, {
+        headers: {
+          link: "<https://other.example/>; rel=\"next\"; anchor=\"#frag\", " +
+            "</items?page=2>; title=\"Page 2, continued; details\"; rel=\"next last\""
+        }
+      })
+    )
+
+    assert.deepStrictEqual(
+      Option.map(HttpClientResponse.link(response, "next"), (url) => url.href),
+      Option.some("https://example.com/items?page=2")
+    )
+    assert.isTrue(
+      Option.isNone(HttpClientResponse.link(HttpClientResponse.fromWeb(request, new Response(null)), "next"))
+    )
+  })
 
   it.skipIf(process.versions.bun !== undefined || process.versions.deno !== undefined)(
     "does not retain unread responses without FinalizationRegistry",
@@ -595,6 +654,18 @@ Missing key
         assert.strictEqual(typeof request.headers.traceparent, "string")
       }))
 
+    it.effect("omits trace headers when tracing is disabled", () =>
+      Effect.gen(function*() {
+        const { client, sent } = makeCapturingClient()
+
+        yield* client.get("http://test/").pipe(Effect.withTracerEnabled(false))
+
+        const request = sent()
+        assert(request !== undefined)
+        assert.isUndefined(request.headers.b3)
+        assert.isUndefined(request.headers.traceparent)
+      }))
+
     it.effect("omits trace headers when propagation is disabled and keeps the client span", () =>
       Effect.gen(function*() {
         const { client, sent } = makeCapturingClient()
@@ -618,6 +689,24 @@ Missing key
         assert(clientSpan !== undefined)
       }))
   })
+
+  it.effect("withBaggage forwards non-empty CurrentBaggage unless the request sets baggage", () =>
+    Effect.gen(function*() {
+      const sent = (headers?: Record<string, string>) => {
+        let baggage: string | undefined
+        return HttpClient.make((request) => {
+          baggage = request.headers.baggage
+          return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null)))
+        }).pipe(HttpClient.withBaggage).get("http://test/", { headers }).pipe(Effect.map(() => baggage))
+      }
+      assert.isUndefined(yield* sent())
+      const withTenant = Effect.provideService(
+        HttpTraceContext.CurrentBaggage,
+        HttpTraceContext.baggageFromHeader("tenant=acme;ttl=30")
+      )
+      assert.strictEqual(yield* withTenant(sent()), "tenant=acme;ttl=30")
+      assert.strictEqual(yield* withTenant(sent({ baggage: "explicit=1" })), "explicit=1")
+    }))
 
   describe("HttpClientError", () => {
     it.effect("does not expose Redacted query params", () =>
@@ -665,6 +754,135 @@ Missing key
 
         strictEqual(error.message, "Transport error (GET http://test/path?token=REDACTED&sig=sig-visible)")
       }).pipe(Effect.provideService(UrlParams.CurrentRedactedNames, ["token"])))
+
+    it.effect("redacts query params using the redacted names active when the error is created", () =>
+      Effect.gen(function*() {
+        const request = HttpClientRequest.get("http://test/path?token=token-secret")
+        const error = yield* Effect.sync(() =>
+          new HttpClientError.HttpClientError({
+            reason: new HttpClientError.TransportError({ request })
+          })
+        ).pipe(Effect.provideService(UrlParams.CurrentRedactedNames, ["token"]))
+
+        strictEqual(error.message, "Transport error (GET http://test/path?token=REDACTED)")
+        assert.notInclude(JSON.stringify(error), "token-secret")
+      }))
+    it.live("keeps the redaction of an earlier execution when the request is reused", () =>
+      Effect.gen(function*() {
+        // Fails from a timer callback, outside the request fiber, like native
+        // transports do.
+        const client = HttpClient.make((request) =>
+          Effect.callback<never, HttpClientError.HttpClientError>((resume) => {
+            setTimeout(() =>
+              resume(Effect.fail(
+                new HttpClientError.HttpClientError({
+                  reason: new HttpClientError.TransportError({ request })
+                })
+              )), 0)
+          })
+        )
+        const request = HttpClientRequest.get("http://test/path?token=token-secret")
+        const message = "Transport error (GET http://test/path?token=REDACTED)"
+
+        const error = yield* client.execute(request).pipe(
+          Effect.flip,
+          Effect.provideService(UrlParams.CurrentRedactedNames, ["token"])
+        )
+        strictEqual(error.message, message)
+
+        yield* client.execute(request).pipe(Effect.flip)
+
+        strictEqual(error.message, message)
+        assert.notInclude(JSON.stringify(error), "token-secret")
+      }).pipe(Effect.provideService(HttpClient.TracerPropagationEnabled, false)))
+
+    it.live("adds the redacted names of the fiber that renders the error", () =>
+      Effect.gen(function*() {
+        const client = HttpClient.make((request) =>
+          Effect.callback<never, HttpClientError.HttpClientError>((resume) => {
+            setTimeout(() =>
+              resume(Effect.fail(
+                new HttpClientError.HttpClientError({
+                  reason: new HttpClientError.TransportError({ request })
+                })
+              )), 0)
+          })
+        )
+        const error = yield* client.get("http://test/path?token=token-secret&key=key-secret").pipe(
+          Effect.flip,
+          Effect.provideService(UrlParams.CurrentRedactedNames, ["token"])
+        )
+
+        const [message, json] = yield* Effect.sync(() => [error.message, JSON.stringify(error)]).pipe(
+          Effect.provideService(UrlParams.CurrentRedactedNames, ["key"])
+        )
+        strictEqual(message, "Transport error (GET http://test/path?token=REDACTED&key=REDACTED)")
+        assert.notInclude(json, "token-secret")
+        assert.notInclude(json, "key-secret")
+      }))
+
+    it.effect("compares errors equal when only the redacted names of their executions differ", () =>
+      Effect.gen(function*() {
+        const client = HttpClient.make((request) =>
+          Effect.fail(new HttpClientError.HttpClientError({ reason: new HttpClientError.TransportError({ request }) }))
+        )
+        const request = HttpClientRequest.get("http://test/path")
+
+        const a = yield* client.execute(request).pipe(
+          Effect.flip,
+          Effect.provideService(UrlParams.CurrentRedactedNames, ["foo"])
+        )
+        const b = yield* client.execute(request).pipe(
+          Effect.flip,
+          Effect.provideService(UrlParams.CurrentRedactedNames, ["bar"])
+        )
+
+        strictEqual(a.message, b.message)
+        assert.isTrue(Equal.equals(a, b))
+        strictEqual(Hash.hash(a), Hash.hash(b))
+      }).pipe(Effect.provideService(HttpClient.TracerPropagationEnabled, false)))
+
+    it.effect("compares errors equal when the names of the fiber that renders them redact them the same", () =>
+      Effect.gen(function*() {
+        const client = HttpClient.make((request) =>
+          Effect.fail(new HttpClientError.HttpClientError({ reason: new HttpClientError.TransportError({ request }) }))
+        )
+        const request = HttpClientRequest.get("http://test/path?token=token-secret")
+
+        const a = yield* client.execute(request).pipe(
+          Effect.flip,
+          Effect.provideService(UrlParams.CurrentRedactedNames, ["token"])
+        )
+        const b = yield* client.execute(request).pipe(
+          Effect.flip,
+          Effect.provideService(UrlParams.CurrentRedactedNames, [])
+        )
+
+        yield* Effect.sync(() => {
+          strictEqual(a.message, b.message)
+          assert.isTrue(Equal.equals(a, b))
+          strictEqual(Hash.hash(a), Hash.hash(b))
+        }).pipe(Effect.provideService(UrlParams.CurrentRedactedNames, ["token"]))
+      }).pipe(Effect.provideService(HttpClient.TracerPropagationEnabled, false)))
+
+    it.effect("keeps the redaction of an earlier execution when the runner returns the same response", () =>
+      Effect.gen(function*() {
+        const request = HttpClientRequest.get("http://test/path?token=token-secret&key=key-secret")
+        const response = HttpClientResponse.fromWeb(request, new Response("not-json"))
+        const client = HttpClient.make(() => Effect.succeed(response))
+
+        const first = yield* client.execute(request).pipe(
+          Effect.provideService(UrlParams.CurrentRedactedNames, ["token"])
+        )
+        yield* client.execute(request).pipe(
+          Effect.provideService(UrlParams.CurrentRedactedNames, ["key"])
+        )
+        const error = yield* Effect.flip(first.json)
+
+        strictEqual(error.reason._tag, "DecodeError")
+        assert.notInclude(error.message, "token-secret")
+        assert.notInclude(JSON.stringify(error), "token-secret")
+      }))
   })
 
   describe("followRedirects", () => {
@@ -685,27 +903,30 @@ Missing key
         assert.strictEqual(response, recovered)
       }))
 
-    it.effect("preserves credential headers on same-origin redirects", () =>
+    it.effect("preserves credential and baggage headers on same-origin redirects", () =>
       Effect.gen(function*() {
         const { client, requests } = yield* makeRedirectClient(302, "https://origin.test/destination")
         yield* client.get("https://origin.test/start", {
           headers: {
             Authorization: "Bearer secret",
+            Baggage: "tenant=acme",
             Cookie: "session=secret"
           }
         })
 
         const redirected = (yield* Ref.get(requests))[1]
         assert.strictEqual(redirected.headers.authorization, "Bearer secret")
+        assert.strictEqual(redirected.headers.baggage, "tenant=acme")
         assert.strictEqual(redirected.headers.cookie, "session=secret")
       }))
 
-    it.effect("strips credential headers on cross-origin redirects", () =>
+    it.effect("strips credential and baggage headers on cross-origin redirects", () =>
       Effect.gen(function*() {
         const { client, requests } = yield* makeRedirectClient(302, "https://redirect.test/destination")
         yield* client.get("https://origin.test/start", {
           headers: {
             Authorization: "Bearer secret",
+            Baggage: "tenant=acme",
             Cookie: "session=secret",
             "Proxy-Authorization": "Basic secret",
             "X-Test": "retained"
@@ -714,6 +935,7 @@ Missing key
 
         const redirected = (yield* Ref.get(requests))[1]
         assert.isUndefined(redirected.headers.authorization)
+        assert.isUndefined(redirected.headers.baggage)
         assert.isUndefined(redirected.headers.cookie)
         assert.isUndefined(redirected.headers["proxy-authorization"])
         assert.strictEqual(redirected.headers["x-test"], "retained")
@@ -900,6 +1122,49 @@ Missing key
           strictEqual((yield* Fiber.join(fiber)).status, 200)
         })
     )
+
+    describe("retryAfterAtMost", () => {
+      it.effect.each(["response-only", "errors-only"] as const)(
+        "stops without sleeping when Retry-After exceeds the limit with retryOn %s",
+        (retryOn) =>
+          Effect.gen(function*() {
+            const { attempts, client } = yield* makeSequenceClient([
+              { status: 503, headers: { "retry-after": "60" } },
+              { status: 200 }
+            ])
+            const retryClient = (retryOn === "errors-only" ? HttpClient.filterStatusOk(client) : client).pipe(
+              HttpClient.retryTransient({
+                retryOn,
+                times: 1,
+                schedule: Schedule.forever.pipe(Schedule.while(HttpClient.retryAfterAtMost("30 seconds")))
+              })
+            )
+
+            // A retry sleep would block here because TestClock is not advanced.
+            const request = retryClient.get("http://test/")
+            if (retryOn === "errors-only") {
+              const error = yield* Effect.flip(request)
+              strictEqual(error.reason._tag, "StatusCodeError")
+              strictEqual(error.response?.status, 503)
+            } else {
+              strictEqual((yield* request).status, 503)
+            }
+            strictEqual(yield* Ref.get(attempts), 1)
+          })
+      )
+
+      it("compares the requested delay with a zero limit", () => {
+        const request = HttpClientRequest.get("http://test/")
+        const response = (headers: Record<string, string>) =>
+          HttpClientResponse.fromWeb(request, new Response(null, { status: 503, headers }))
+        const atMostZero = HttpClient.retryAfterAtMost(0)
+        const check = (input: HttpClientResponse.HttpClientResponse, now: number) =>
+          atMostZero({ input, now, attempt: 1, start: 0, elapsed: 0, elapsedSincePrevious: 0 })
+        const dated = response({ "retry-after": "Thu, 01 Jan 1970 00:00:01 GMT" })
+
+        assert.deepStrictEqual([check(dated, 999), check(dated, 1000), check(response({}), 0)], [false, true, true])
+      })
+    })
   })
 
   describe("timeout", () => {
@@ -1002,6 +1267,33 @@ Missing key
   })
 
   describe("withRateLimiter", () => {
+    it.effect("carries the request and the original store failure in a TransportError", () =>
+      Effect.gen(function*() {
+        const cause = new RateLimiter.RateLimiterError({
+          reason: new RateLimiter.RateLimitStoreError({ message: "store unavailable" })
+        })
+        const { store } = yield* RateLimiter.makeMemoryStore
+        const limiter = yield* RateLimiter.make.pipe(Effect.provideService(RateLimiter.RateLimiterStore, {
+          ...store,
+          tokenBucket: () => Effect.fail(cause)
+        }))
+        const { client } = yield* makeStatusClient(200)
+        const limited = client.pipe(HttpClient.withRateLimiter({
+          failsWith: "HttpClientError",
+          limiter,
+          key: "test",
+          algorithm: "token-bucket",
+          limit: 1,
+          window: "1 minute"
+        }))
+        const request = HttpClientRequest.get("http://test/")
+        const error = yield* Effect.flip(limited.execute(request))
+        assert.isTrue(HttpClientError.isHttpClientError(error))
+        assert.instanceOf(error.reason, HttpClientError.TransportError)
+        assert.strictEqual(error.reason.request, request)
+        assert.strictEqual(error.reason.cause, cause)
+      }))
+
     it.effect("delays requests above the configured limit", () =>
       Effect.gen(function*() {
         const attempts = yield* Ref.make(0)
@@ -2400,6 +2692,96 @@ Missing key
       assert.isFalse(signal.aborted)
       yield* Scope.close(scope, Exit.void)
       assert.isTrue(signal.aborted)
+    }))
+
+  it.effect("keeps a redirect scoped when withScope is applied outside followRedirects", () =>
+    Effect.gen(function*() {
+      const final = yield* Deferred.make<AbortSignal>()
+      const client = HttpClient.make((request, _url, signal) =>
+        request.url.endsWith("/start")
+          ? Effect.succeed(
+            HttpClientResponse.fromWeb(request, new Response(null, { status: 302, headers: { location: "/final" } }))
+          )
+          : Effect.andThen(Deferred.succeed(final, signal), Effect.never)
+      ).pipe(
+        HttpClient.followRedirects(),
+        HttpClient.withScope
+      )
+
+      const scope = yield* Scope.make()
+      yield* client.get("https://origin.test/start").pipe(Scope.provide(scope), Effect.forkChild)
+      const signal = yield* Deferred.await(final)
+      assert.isFalse(signal.aborted)
+      yield* Scope.close(scope, Exit.void)
+      assert.isTrue(signal.aborted)
+    }))
+
+  it.effect("keeps separate withScope owners for concurrent runs of one response effect", () =>
+    Effect.gen(function*() {
+      const signals = new Map<number, AbortSignal>()
+      const dispatched = yield* Deferred.make<void>()
+      const arrived = yield* Ref.make(0)
+      const bothArrived = yield* Deferred.make<void>()
+      const client = HttpClient.make((_request, _url, signal, fiber) => {
+        signals.set(fiber.id, signal)
+        return Effect.andThen(signals.size === 2 ? Deferred.succeed(dispatched, void 0) : Effect.void, Effect.never)
+      }).pipe(
+        // Hold both runs between withScope and dispatch until both have entered
+        HttpClient.transformResponse((effect) =>
+          Ref.updateAndGet(arrived, (n) => n + 1).pipe(
+            Effect.flatMap((n) => n === 2 ? Deferred.succeed(bothArrived, void 0) : Effect.void),
+            Effect.andThen(Deferred.await(bothArrived)),
+            Effect.andThen(effect)
+          )
+        ),
+        HttpClient.withScope
+      )
+      const effect = client.get("https://origin.test/slow")
+
+      const scopeA = yield* Scope.make()
+      const scopeB = yield* Scope.make()
+      const fiberA = yield* effect.pipe(Scope.provide(scopeA), Effect.forkChild)
+      const fiberB = yield* effect.pipe(Scope.provide(scopeB), Effect.forkChild)
+      yield* Deferred.await(dispatched)
+      yield* Scope.close(scopeA, Exit.void)
+      assert.isTrue(signals.get(fiberA.id)!.aborted)
+      assert.isFalse(signals.get(fiberB.id)!.aborted)
+    }))
+
+  it.effect("aborts a withScope request interrupted before its response", () =>
+    Effect.gen(function*() {
+      const started = yield* Deferred.make<AbortSignal>()
+      const client = HttpClient.make((_request, _url, signal) =>
+        Effect.andThen(Deferred.succeed(started, signal), Effect.never)
+      ).pipe(HttpClient.withScope)
+
+      const scope = yield* Scope.make()
+      const fiber = yield* client.get("https://origin.test/slow").pipe(Scope.provide(scope), Effect.forkChild)
+      const signal = yield* Deferred.await(started)
+      yield* Fiber.interrupt(fiber)
+      assert.isTrue(signal.aborted)
+    }))
+
+  it.effect("withCookiesRef stores same-name cookies set for different paths in one response", () =>
+    Effect.gen(function*() {
+      const jar = yield* Ref.make<ReadonlyArray<Cookies.Cookie>>([])
+      const seen: Array<string | undefined> = []
+      const client = HttpClient.withCookiesRef(
+        HttpClient.make((request) => {
+          seen.push(request.headers.cookie)
+          const headers = new Headers()
+          headers.append("set-cookie", "token=root; Path=/")
+          headers.append("set-cookie", "token=api; Path=/api")
+          return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { headers })))
+        }),
+        jar
+      )
+
+      yield* client.get("https://example.com/login")
+      yield* client.get("https://example.com/api/users")
+      yield* client.get("https://example.com/")
+
+      assert.deepStrictEqual(seen, [undefined, "token=api; token=root", "token=root"])
     }))
 
   it("reads cookies when Headers has no getSetCookie", () => {

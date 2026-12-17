@@ -1,83 +1,70 @@
-import { resolveLocale } from "@t3tools/client-runtime/locales";
-import { getTranslationsSnapshot } from "gt-react";
+import { onLocaleChange, setLocale } from "gt-react";
 
-import {
-  getClientSettings,
-  subscribeClientSettings,
-  updateClientSettings,
-} from "../hooks/useSettings";
-import { initializeI18n } from "./initializeI18n";
-import { DEFAULT_LOCALE, SUPPORTED_LOCALES } from "./locales";
-import { setActiveLocale } from "./messages";
+import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings";
+import { DEFAULT_LOCALE, resolveWebLocaleSelection } from "./locales";
 
-type LocaleTranslations = Awaited<ReturnType<typeof getTranslationsSnapshot>>;
-
-export interface I18nSnapshot {
-  readonly locale: string;
-  readonly translations: LocaleTranslations;
-}
-
-const loadedTranslations: LocaleTranslations = { [DEFAULT_LOCALE]: {} };
-const pendingLoads = new Map<string, Promise<void>>();
 const listeners = new Set<() => void>();
-let snapshot: I18nSnapshot = { locale: DEFAULT_LOCALE, translations: { ...loadedTranslations } };
-let requestedLocale = DEFAULT_LOCALE;
+let formattingLocale: string | undefined;
+let requested: ReturnType<typeof resolveWebLocaleSelection> | undefined;
+let pending = Promise.resolve();
+let started = false;
 
-function loadLocale(locale: string): Promise<void> {
-  if (locale in loadedTranslations) return Promise.resolve();
-  let load = pendingLoads.get(locale);
-  if (!load) {
-    // GT resolves a failed load to an empty catalog. Leave it uncached: English renders now
-    // and the next request retries.
-    load = getTranslationsSnapshot(locale).then((loaded) => {
-      pendingLoads.delete(locale);
-      const translations = loaded[locale];
-      if (translations && Object.keys(translations).length > 0) {
-        loadedTranslations[locale] = translations;
-      }
-    });
-    pendingLoads.set(locale, load);
+async function activate(selection: ReturnType<typeof resolveWebLocaleSelection>): Promise<void> {
+  let next = selection.formattingLocale;
+  try {
+    await setLocale(selection.catalogLocale);
+  } catch (error) {
+    if (requested !== selection) return;
+    console.warn("Could not load language", selection.catalogLocale, error);
+    // A failed switch keeps the working catalog. On startup a stale cookie isn't a loaded catalog.
+    if (started) return;
+    await setLocale(DEFAULT_LOCALE);
+    next = undefined;
   }
-  return load;
+  if (requested !== selection) return;
+  started = true;
+  applyFormatting(next);
 }
 
-function activateLocale(locale: string): void {
-  if (requestedLocale !== locale) return;
-  if (snapshot.locale === locale && snapshot.translations[locale] === loadedTranslations[locale]) {
-    return;
-  }
-  snapshot = { locale, translations: { ...loadedTranslations } };
-  setActiveLocale(locale);
-  document.documentElement.lang = locale;
+function applyFormatting(next: string | undefined) {
+  if (formattingLocale === next) return;
+  formattingLocale = next;
   for (const listener of listeners) listener();
 }
 
 function applyLanguageSetting(): void {
   // Not desktopBridge.getSystemLocale(): that is the regional/time locale, not the UI language.
-  requestedLocale = resolveLocale(
+  const selection = resolveWebLocaleSelection(
     getClientSettings().language,
     navigator.languages,
-    SUPPORTED_LOCALES,
-    DEFAULT_LOCALE,
+    window.desktopBridge?.getPreferredSystemLanguages(),
   );
-  void whenLocaleReady();
-}
-
-/** GT's own locale setters write the saved setting, which stays the only source of truth. */
-export function persistGTLocale(locale: string): void {
-  void updateClientSettings({ language: locale });
+  if (
+    requested?.catalogLocale === selection.catalogLocale &&
+    requested.formattingLocale === selection.formattingLocale
+  )
+    return;
+  requested = selection;
+  pending = activate(selection);
 }
 
 export function startI18n(): void {
-  initializeI18n(persistGTLocale);
+  // GT notifies the provider before setLocale resolves; the same catalog can also change region without notifying.
+  onLocaleChange((locale) => {
+    if (requested?.catalogLocale === locale) applyFormatting(requested.formattingLocale);
+  });
   subscribeClientSettings(applyLanguageSetting);
+  window.addEventListener("languagechange", applyLanguageSetting);
   applyLanguageSetting();
 }
 
-/** Resolves once the requested locale's translations are ready; immediate for English. */
-export function whenLocaleReady(): Promise<void> {
-  const locale = requestedLocale;
-  return loadLocale(locale).then(() => activateLocale(locale));
+export async function whenLocaleReady(): Promise<void> {
+  // Settings hydration can supersede the initial selection while its catalog loads.
+  let current;
+  do {
+    current = pending;
+    await current;
+  } while (current !== pending);
 }
 
 export function subscribeI18n(listener: () => void): () => void {
@@ -87,6 +74,6 @@ export function subscribeI18n(listener: () => void): () => void {
   };
 }
 
-export function getI18nSnapshot(): I18nSnapshot {
-  return snapshot;
+export function getFormattingLocale(): string | undefined {
+  return formattingLocale;
 }

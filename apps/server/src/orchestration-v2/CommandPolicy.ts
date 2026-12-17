@@ -5,16 +5,25 @@ import {
   OrchestrationV2ProviderCapabilities,
   type OrchestrationV2GoalCommand,
   type OrchestrationV2ProviderGoalStatus,
+  type ModelSelection,
   type OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
   ProviderInstanceId,
+  type RunId,
   ThreadId,
 } from "@t3tools/contracts";
+import { isSlashCommand } from "@t3tools/shared/composerTrigger";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+
+export const CanRememberProjectApproval = Context.Reference<boolean>(
+  "t3/orchestration-v2/CanRememberProjectApproval",
+  { defaultValue: () => false },
+);
 
 export const SteeringExecutionPolicyV2 = Schema.Literals(["active_steering", "interrupt_restart"]);
 export type SteeringExecutionPolicyV2 = typeof SteeringExecutionPolicyV2.Type;
@@ -59,6 +68,17 @@ type MessageDispatchMode = Extract<
   { readonly type: "message.dispatch" }
 >["dispatchMode"];
 
+/**
+ * A message that signs a provider account out at turn start, as `providerAuthLogout` does.
+ * With attachments the same text is an ordinary prompt.
+ */
+export function isProviderSignOutPrompt(message: {
+  readonly text: string;
+  readonly attachments: ReadonlyArray<ChatAttachment>;
+}): boolean {
+  return message.attachments.length === 0 && message.text.trim().toLowerCase() === "/logout";
+}
+
 export function isNativeMaintenanceCommand(message: {
   readonly text: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
@@ -90,6 +110,25 @@ export function goalCommandStopsActiveRun(
   }
 }
 
+export function resolveMessageDispatch(
+  projection: OrchestrationV2ThreadProjection,
+  message: Pick<
+    Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+    "dispatchMode" | "deliveryIntent" | "text" | "attachments"
+  >,
+): MessageDispatchMode {
+  const mode = resolveMessageDispatchIntent(
+    projection,
+    message.dispatchMode,
+    message.deliveryIntent,
+  );
+  // A provider runs a steered command in place of the turn's task, so commands wait.
+  return mode.type === "steer_active" && isSlashCommand(message)
+    ? { type: "queue_after_active" }
+    : mode;
+}
+
+/** How a message joins active work when it is free to steer. */
 export function resolveMessageDispatchIntent(
   projection: OrchestrationV2ThreadProjection,
   requestedMode: MessageDispatchMode,
@@ -123,6 +162,20 @@ export function isActiveRun(run: OrchestrationV2Run): boolean {
   );
 }
 
+/**
+ * Providers that key forks on native turn ids can only fork a busy source from a turn with one;
+ * a synthetic or missing boundary would fork the live conversation, including the running turn.
+ */
+export function canForkBusySourceNatively(
+  capabilities: OrchestrationV2ProviderCapabilities,
+  hasNativeTurnBoundary: boolean,
+): boolean {
+  return (
+    capabilities.threads.canForkWhileSourceRunning === true &&
+    (hasNativeTurnBoundary || !capabilities.turns.exposesNativeTurnId)
+  );
+}
+
 /** The run a follow-up to a finished child binds to: the latest active one, else the last that ran. */
 export function followUpOwnerRun(
   runs: ReadonlyArray<OrchestrationV2Run>,
@@ -143,7 +196,7 @@ export function providerSwitchWaitsForTurn(
 }
 
 export function providerTurnCapabilities(
-  projection: OrchestrationV2ThreadProjection,
+  projection: Pick<OrchestrationV2ThreadProjection, "providerThreads" | "providerSessions">,
   run: OrchestrationV2Run,
 ) {
   const providerThread = projection.providerThreads.find(
@@ -156,6 +209,45 @@ export function providerTurnCapabilities(
           (candidate) => candidate.id === providerThread.providerSessionId,
         );
   return providerSession?.capabilities.turns;
+}
+
+/**
+ * Whether a scheduled task's automatic send may join the target turn right now. It joins only a
+ * turn that takes it as is: never one that waits on a request, compacts, would restart or
+ * interrupt tools for it (attachments included), would switch model, or runs while the user
+ * holds the queue.
+ */
+export function unattendedSteerAllowed(
+  projection: Pick<
+    OrchestrationV2ThreadProjection,
+    | "runs"
+    | "messages"
+    | "providerTurns"
+    | "providerThreads"
+    | "providerSessions"
+    | "runtimeRequests"
+  >,
+  targetRunId: RunId,
+  modelSelection: ModelSelection,
+  hasAttachments: boolean,
+): boolean {
+  const target = projection.runs.find((run) => run.id === targetRunId);
+  if (target?.status !== "running") return false;
+  const targetMessage = projection.messages.find((message) => message.id === target.userMessageId);
+  const turns = providerTurnCapabilities(projection, target);
+  return (
+    targetMessage !== undefined &&
+    !isNativeMaintenanceCommand(targetMessage) &&
+    projection.providerTurns.some(
+      (turn) => turn.runAttemptId === target.activeAttemptId && turn.status === "running",
+    ) &&
+    !projection.runtimeRequests.some((request) => request.status === "pending") &&
+    !projection.runs.some((run) => run.status === "queued" && run.queueHeld === true) &&
+    turns?.supportsActiveSteering === true &&
+    turns.activeSteeringInterruptsTools !== true &&
+    !(hasAttachments && turns.activeSteeringAcceptsAttachments === false) &&
+    modelSelectionsEqual(target.modelSelection, modelSelection)
+  );
 }
 
 function resolveDeliveryIntent(
@@ -226,9 +318,10 @@ export interface CommandPolicyV2Shape {
     input: CapabilityCheckInput & {
       readonly sameProvider: boolean;
       readonly hasStrongNativeSource: boolean;
+      readonly hasNativeTurnBoundary: boolean;
       readonly sourceRunStatus: OrchestrationV2Run["status"];
       readonly fromSpecificTurn: boolean;
-      /** Later source runs are still active; providers cannot fork a thread mid-turn. */
+      /** Later source runs are still active. */
       readonly sourceBusy: boolean;
     },
   ) => Effect.Effect<ForkExecutionPolicyV2, CommandPolicyV2Error>;
@@ -395,7 +488,8 @@ const decideForkExecution: CommandPolicyV2Shape["decideForkExecution"] = (input)
     (input.sourceRunStatus === "completed" || input.sourceRunStatus === "waiting") &&
     input.sameProvider &&
     input.hasStrongNativeSource &&
-    (!input.sourceBusy || input.capabilities.threads.canForkWhileSourceRunning === true) &&
+    (!input.sourceBusy ||
+      canForkBusySourceNatively(input.capabilities, input.hasNativeTurnBoundary)) &&
     input.capabilities.threads.canForkThread &&
     (!input.fromSpecificTurn || input.capabilities.threads.canForkFromTurn) &&
     input.capabilities.identity.nativeThreadIds === "strong";

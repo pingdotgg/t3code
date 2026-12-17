@@ -8,31 +8,27 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import {
+  allowsPreviewTunnel,
   EnvironmentId,
   ThreadId,
-  type ComposerContextRecord,
   type ScopedProjectRef,
   type ScopedThreadRef,
   type ServerConfig,
 } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { quietThreadShellList } from "@t3tools/client-runtime/state/threads";
 import {
   guessThreadLinkRef,
   hasThreadLinks,
-  parseThreadLinkHref,
-  relabelThreadLinks,
   threadLinkCandidates,
   threadLinkRefs,
   type ThreadLink,
 } from "@t3tools/shared/threadLinks";
+import { relabelThreadLinks } from "@t3tools/shared/threadLinksCopy";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { msg, useMessages } from "gt-react-native";
+import { msg, useGT, useMessages } from "gt-react-native";
 
-import { threadChipTargets } from "../lib/enrichedLinkPresentation";
-import { resolveProjectChipIcon } from "../lib/projectIcon";
-import { projectGlyphImageAtom, projectGlyphKey } from "../native/ProjectChipIconImages";
-import { projectFaviconUrlAtom } from "./assets";
 import { orchestrationEnvironment } from "./orchestration";
 import { environmentProjects } from "./projects";
 import { environmentServerConfigsAtom, serverEnvironment } from "./server";
@@ -40,6 +36,9 @@ import { environmentThreadDetails, environmentThreadShells } from "./threads";
 
 const EMPTY_PROJECT_ATOM = Atom.make<EnvironmentProject | null>(null).pipe(
   Atom.withLabel("mobile-project:empty"),
+);
+const EMPTY_THREAD_SHELLS_ATOM = Atom.make<ReadonlyArray<EnvironmentThreadShell>>([]).pipe(
+  Atom.withLabel("mobile-thread-shells:empty"),
 );
 const EMPTY_THREAD_SHELL_ATOM = Atom.make<EnvironmentThreadShell | null>(null).pipe(
   Atom.withLabel("mobile-thread-shell:empty"),
@@ -93,81 +92,6 @@ const threadLinkTitlesAtom = Atom.family((key: string) => {
   }).pipe(Atom.withLabel(`mobile-thread-link-titles:${key}`));
 });
 
-const decodeThreadChipTargets = Schema.decodeUnknownSync(
-  Schema.Array(
-    Schema.Struct({
-      href: Schema.String,
-      environmentId: EnvironmentId,
-      threadId: ThreadId,
-      link: Schema.Boolean,
-    }),
-  ),
-);
-
-const threadProjectChipIconAtom = Atom.family((key: string) => {
-  const ref = scopeThreadRef(...decodeThreadKey(JSON.parse(key)));
-  return Atom.make((get): string | null => {
-    const shell = get(environmentThreadShells.threadShellAtom(ref));
-    const metadata =
-      shell ??
-      AsyncResult.getOrElse(
-        get(
-          orchestrationEnvironment.threadLinkMetadata({
-            environmentId: ref.environmentId,
-            input: { threadIds: [ref.threadId] },
-          }),
-        ),
-        () => null,
-      )?.[ref.threadId];
-    const project = metadata?.projectId
-      ? get(
-          environmentProjects.projectAtom({
-            environmentId: ref.environmentId,
-            projectId: metadata.projectId,
-          }),
-        )
-      : null;
-    const icon = resolveProjectChipIcon(
-      project,
-      get(serverEnvironment.configValueAtom(ref.environmentId))?.scratchWorkspaceRoot,
-      () =>
-        project
-          ? get(
-              projectFaviconUrlAtom({
-                environmentId: ref.environmentId,
-                cwd: project.workspaceRoot,
-                faviconPath: project.faviconPath,
-              }),
-            )
-          : null,
-    );
-    if (!icon) return null;
-    if (icon.kind === "favicon") return icon.uri;
-    return AsyncResult.getOrElse(get(projectGlyphImageAtom(projectGlyphKey(icon))), () => null);
-  }).pipe(Atom.withLabel(`mobile-thread-project-chip-icon:${key}`));
-});
-
-const EMPTY_THREAD_CHIP_ICONS: ReadonlyMap<string, string> = new Map();
-const EMPTY_THREAD_CHIP_ICONS_ATOM = Atom.make(EMPTY_THREAD_CHIP_ICONS).pipe(
-  Atom.withLabel("mobile-thread-chip-icons:empty"),
-);
-
-const threadChipIconsAtom = Atom.family((key: string) => {
-  const targets = decodeThreadChipTargets(JSON.parse(key));
-  return Atom.make((get) => {
-    const icons = new Map<string, string>();
-    for (const target of targets) {
-      const link = target.link ? parseThreadLinkHref(target.href) : null;
-      const ref =
-        (link ? resolveThreadLink(get, link, target.environmentId) : null) ??
-        scopeThreadRef(target.environmentId, target.threadId);
-      const icon = get(threadProjectChipIconAtom(threadKey(ref)));
-      if (icon) icons.set(target.href, icon);
-    }
-    return icons;
-  }).pipe(Atom.withLabel(`mobile-thread-chip-icons:${key}`));
-});
-
 export function waitForProject(
   ref: ScopedProjectRef,
   timeoutMs = 10_000,
@@ -201,8 +125,36 @@ export function useThreadShells(): ReadonlyArray<EnvironmentThreadShell> {
 }
 
 /** Thread shells minus those the tag filter hides, for lists that show threads to the user. */
-export function useVisibleThreadShells(): ReadonlyArray<EnvironmentThreadShell> {
-  return useAtomValue(environmentThreadShells.visibleThreadShellsAtom);
+export function useVisibleThreadShells(enabled = true): ReadonlyArray<EnvironmentThreadShell> {
+  return useAtomValue(
+    enabled ? environmentThreadShells.visibleThreadShellsAtom : EMPTY_THREAD_SHELLS_ATOM,
+  );
+}
+
+// Only the scheduled task destination screen reads this, so it reseeds from live rows on each open.
+const destinationThreadShellsAtom = quietThreadShellList(
+  environmentThreadShells.visibleThreadShellsAtom,
+);
+
+/** Visible thread shells held through streaming ticks and recorded opens. */
+export function useDestinationThreadShells(): ReadonlyArray<EnvironmentThreadShell> {
+  return useAtomValue(destinationThreadShellsAtom);
+}
+
+// Only the command palette reads this, and it mounts only while open, so it reseeds from live
+// rows on each open. It ranks Recent Threads by recorded opens, so it follows them.
+const paletteThreadShellsAtom = quietThreadShellList(
+  environmentThreadShells.visibleThreadShellsAtom,
+  { followOpens: true },
+);
+
+/** Visible thread shells held through streaming ticks while mounted. */
+export function usePaletteThreadShells(): ReadonlyArray<EnvironmentThreadShell> {
+  return useAtomValue(paletteThreadShellsAtom);
+}
+
+export function readThreadShell(ref: ScopedThreadRef): EnvironmentThreadShell | null {
+  return appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
 }
 
 /** Tasks linked environments run for a listed thread, by thread key; lists show them under it. */
@@ -231,27 +183,57 @@ export function useQuietThreadShell(ref: ScopedThreadRef | null): EnvironmentThr
   );
 }
 
+/** One field of the quiet shell; re-renders only when the selected value changes. */
+export function useQuietThreadShellSelector<A>(
+  ref: ScopedThreadRef | null,
+  select: (shell: EnvironmentThreadShell | null) => A,
+): A {
+  return useAtomValue(
+    ref === null ? EMPTY_THREAD_SHELL_ATOM : environmentThreadShells.quietThreadShellAtom(ref),
+    select,
+  );
+}
+
 export function useChildThreadInputs(ref: ScopedThreadRef) {
   return useAtomValue(environmentThreadShells.childThreadInputsAtom(ref));
 }
 
-export function useSideChats(ref: ScopedThreadRef) {
-  return useAtomValue(environmentThreadShells.sideChatsAtom(ref));
+const EMPTY_SIDE_CHATS = Atom.make<ReadonlyArray<EnvironmentThreadShell>>([]);
+
+export function useSideChats(ref: ScopedThreadRef | null) {
+  return useAtomValue(ref === null ? EMPTY_SIDE_CHATS : environmentThreadShells.sideChatsAtom(ref));
 }
 
-export function useLiveThreadLinkLabels(markdown: string, environmentId: EnvironmentId): string {
+const NO_LINKED_ENVIRONMENTS: ReadonlyMap<EnvironmentId, string> = new Map();
+
+/** `linked` names the machines `environmentId` links to, whose threads open read-only. */
+export function useLiveThreadLinkLabels(
+  markdown: string,
+  environmentId: EnvironmentId,
+  linked = NO_LINKED_ENVIRONMENTS,
+): string {
   const resolve = useMessages();
+  const gt = useGT();
   const titles = useAtomValue(
     hasThreadLinks(markdown)
       ? threadLinkTitlesAtom(JSON.stringify(threadLinkRefs(markdown, environmentId).map(threadKey)))
       : EMPTY_THREAD_LINK_TITLES_ATOM,
   );
-  return relabelThreadLinks(markdown, environmentId, (ref) => {
-    const title = titles.get(threadKey(ref));
-    return title === FALLBACK_THREAD_TITLE
-      ? resolve(msg("Thread", { $context: "fallback title of a linked thread" }))
-      : title;
-  });
+  return relabelThreadLinks(
+    markdown,
+    environmentId,
+    (ref, label) => {
+      const title = titles.get(threadKey(ref));
+      if (typeof title === "string") return title;
+      // A thread only the message's environment can reach keeps its written name.
+      const machine = linked.get(ref.environmentId);
+      if (machine !== undefined) {
+        return label?.trim() || gt`Thread on ${{ label: machine }}`;
+      }
+      return title && resolve(msg({ context: "fallback title of a linked thread" })`Thread`);
+    },
+    resolve,
+  );
 }
 
 /** Keyed reads; every thread is read only to place a v1 link its message's environment lacks. */
@@ -261,7 +243,7 @@ export function resolveThreadLink(
   messageEnvironmentId: EnvironmentId,
 ): ScopedThreadRef | null {
   const known = threadLinkCandidates(link, messageEnvironmentId).find((ref) => {
-    if (read(environmentThreadShells.threadShellAtom(ref)) !== null) return true;
+    if (read(environmentThreadShells.threadWorkspaceAtom(ref)) !== null) return true;
     const metadata = read(
       orchestrationEnvironment.threadLinkMetadata({
         environmentId: ref.environmentId,
@@ -276,19 +258,6 @@ export function resolveThreadLink(
     : scopeThreadRef(link.environmentId, link.threadId);
 }
 
-export function useThreadChipIcons(
-  environmentId: EnvironmentId,
-  markdown: string,
-  records?: ReadonlyArray<ComposerContextRecord>,
-): ReadonlyMap<string, string> {
-  const targets = threadChipTargets(environmentId, markdown, records);
-  return useAtomValue(
-    targets.length === 0
-      ? EMPTY_THREAD_CHIP_ICONS_ATOM
-      : threadChipIconsAtom(JSON.stringify(targets)),
-  );
-}
-
 export function useEnvironmentServerConfig(
   environmentId: EnvironmentId | null,
 ): ServerConfig | null {
@@ -297,6 +266,12 @@ export function useEnvironmentServerConfig(
       ? EMPTY_SERVER_CONFIG_ATOM
       : serverEnvironment.configValueAtom(environmentId),
   );
+}
+
+/** Whether the environment turned its preview tunnel off; false until its config loads. */
+export function useEnvironmentPreviewTunnelOff(environmentId: EnvironmentId | null): boolean {
+  const config = useEnvironmentServerConfig(environmentId);
+  return config !== null && !allowsPreviewTunnel(config);
 }
 
 export function useServerConfigs(): ReadonlyMap<EnvironmentId, ServerConfig> {

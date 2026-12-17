@@ -11,6 +11,10 @@
       "types": "./src/server/adapter.ts",
       "import": "./src/server/adapter.ts"
     },
+    "./server/capabilities": {
+      "types": "./src/server/capabilities.ts",
+      "import": "./src/server/capabilities.ts"
+    },
     "./server/clientPolicy": {
       "types": "./src/server/clientPolicy.ts",
       "import": "./src/server/clientPolicy.ts"
@@ -19,6 +23,10 @@
       "types": "./src/server/clientTerminals.ts",
       "import": "./src/server/clientTerminals.ts"
     },
+    "./server/elicitationForm": {
+      "types": "./src/server/elicitationForm.ts",
+      "import": "./src/server/elicitationForm.ts"
+    },
     "./server/mcpOverAcpBridge": {
       "types": "./src/server/mcpOverAcpBridge.ts",
       "import": "./src/server/mcpOverAcpBridge.ts"
@@ -26,6 +34,10 @@
     "./server/nativeLogging": {
       "types": "./src/server/nativeLogging.ts",
       "import": "./src/server/nativeLogging.ts"
+    },
+    "./server/posixProcessTree": {
+      "types": "./src/server/posixProcessTree.ts",
+      "import": "./src/server/posixProcessTree.ts"
     },
     "./server/runtimeModel": {
       "types": "./src/server/runtimeModel.ts",
@@ -38,10 +50,13 @@
     "./server/stderr": {
       "types": "./src/server/stderr.ts",
       "import": "./src/server/stderr.ts"
+    },
+    "./testing": {
+      "types": "./src/testing.ts",
+      "import": "./src/testing.ts"
     }
   },
   "scripts": {
-    "typecheck": "effect-tsgo tsrs --noEmit",
     "test": "vp test run --config ../../vite.config.ts --dir ."
   },
   "dependencies": {

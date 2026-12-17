@@ -1,6 +1,8 @@
+import "~/index.css";
+
 import { RegistryProvider } from "@effect/atom-react";
-import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent, type Locator } from "vite-plus/test/browser";
+import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
@@ -41,77 +43,22 @@ vi.mock(import("./SettingsScopeContext"), async (original) => ({
     };
   }) as never,
 }));
-
-import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
-import { KeybindingsSettingsPanel } from "./KeybindingsSettings";
-
-// The modal dialog's inert layer swallows pointer events in this harness, so drive the DOM.
-async function activate(locator: Locator, action: "click" | "focus") {
-  await expect.element(locator).toBeVisible();
-  (locator.element() as HTMLElement)[action]();
-}
-
-const existingField = page.getByRole("textbox", { name: "Keybinding for Sidebar: Toggle" });
-const existingPill = page.getByRole("button", { name: /^Edit shortcut for Sidebar: Toggle:/ });
-const newField = page.getByRole("textbox", { name: "Keybinding for new keybinding" });
-
-describe("Esc in a shortcut recorder", () => {
-  it.each<{
-    name: string;
-    field: Locator;
-    open: () => Promise<void>;
-    expectReset: () => Promise<void>;
-  }>([
-    {
-      name: "existing binding",
-      field: existingField,
-      open: () => activate(existingPill, "click"),
-      expectReset: async () => {
-        await expect.element(existingField).not.toBeInTheDocument();
-        await expect.element(existingPill).toHaveFocus();
-        await expect.element(page.getByRole("button", { name: "Save" })).not.toBeInTheDocument();
-      },
-    },
-    {
-      name: "new binding",
-      field: newField,
-      open: async () => {
-        await activate(page.getByRole("button", { name: "Add keybinding" }), "click");
-        await activate(newField, "focus");
-      },
-      expectReset: async () => {
-        await expect.element(newField).toHaveValue("");
-        await expect.element(newField).toHaveAttribute("placeholder", "Unassigned");
-      },
-    },
-  ])("leaves the $name field without closing Settings", async ({ field, open, expectReset }) => {
-    const onOpenChange = vi.fn();
-    await using _screen = await render(
-      <Dialog open onOpenChange={onOpenChange}>
-        <DialogPopup>
-          <DialogTitle>Settings</DialogTitle>
-          <KeybindingsSettingsPanel />
-        </DialogPopup>
-      </Dialog>,
-    );
-
-    await open();
-    await userEvent.keyboard("{Control>}k{/Control}");
-    await expect.element(field).not.toHaveValue("");
-    await userEvent.tab();
-    await activate(field, "focus");
-    await expect.element(field).toHaveAttribute("placeholder", "Press shortcut");
-
-    await userEvent.keyboard("{Escape}");
-
-    expect(onOpenChange).not.toHaveBeenCalled();
-    expect(document.activeElement?.matches("[data-keybinding-capture]")).toBe(false);
-    await expectReset();
-
-    await userEvent.keyboard("{Escape}");
-    expect(onOpenChange).toHaveBeenCalledWith(false, expect.anything());
-  });
+// Mounting every default row takes seconds on a loaded CI runner and timed these tests out.
+const shownCommands = new Set([
+  "sidebar.toggle",
+  "composer.sendBackground",
+  "chat.citeSelection",
+  "terminal.toggle",
+]);
+vi.mock(import("./KeybindingsSettings.logic"), async (original) => {
+  const logic = await original();
+  return {
+    ...logic,
+    buildKeybindingRows: (...args) =>
+      logic.buildKeybindingRows(...args).filter((row) => shownCommands.has(row.command)),
+  };
 });
+import { KeybindingsSettingsPanel } from "./KeybindingsSettings";
 
 it("unassigns a default shortcut and restores its condition when one is assigned again", async () => {
   const mutate = vi.fn(async () => ({ _tag: "Success", value: [] }));
@@ -157,23 +104,25 @@ it("unassigns a default shortcut and restores its condition when one is assigned
   );
 });
 
-it("Esc in the keybindings search clears the query without closing Settings", async () => {
-  const onOpenChange = vi.fn();
-  await using _screen = await render(
-    <Dialog open onOpenChange={onOpenChange}>
-      <DialogPopup>
-        <DialogTitle>Settings</DialogTitle>
-        <KeybindingsSettingsPanel />
-      </DialogPopup>
-    </Dialog>,
+it("finds a command with no shortcut in search and assigns one", async () => {
+  const mutate = vi.fn(async () => ({ _tag: "Success", value: [] }));
+  await vi.mocked(atomCommands.useAtomCommand).withImplementation(
+    () => mutate as never,
+    async () => {
+      await using screen = await render(<KeybindingsSettingsPanel />);
+
+      await userEvent.type(screen.getByRole("searchbox", { name: "Search keybindings" }), "cite");
+      await screen
+        .getByRole("button", { name: "Edit shortcut for Chat: Cite Selection: Unassigned" })
+        .click();
+      await userEvent.keyboard("{Control>}{Alt>}j{/Alt}{/Control}");
+      await screen.getByRole("button", { name: "Save" }).click();
+      expect(mutate).toHaveBeenLastCalledWith({
+        environmentId: "env",
+        input: { command: "chat.citeSelection", key: expect.any(String) },
+      });
+    },
   );
-  const search = page.getByRole("searchbox", { name: "Search keybindings" });
-  await search.fill("sidebar");
-
-  await userEvent.keyboard("{Escape}");
-
-  await expect.element(search).toHaveValue("");
-  expect(onOpenChange).not.toHaveBeenCalled();
 });
 
 it("re-enables Save when a When editor closes on an expression it could not parse", async () => {

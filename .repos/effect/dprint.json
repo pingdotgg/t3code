@@ -13,7 +13,7 @@
     "arrowFunction.useParentheses": "force"
   },
   "excludes": [
-    "LLMS.md",
+    "**/LLMS.md",
     "**/dist",
     "**/build",
     "**/docs",
@@ -22,6 +22,7 @@
     "**/CHANGELOG.md",
     "packages/effect/src/StandardSchema.ts",
     "packages/tools/graphql-generator/test/generated/**/*.graphql.ts",
+    "packages/effect/src/protobuf/ProtobufDescriptorProto.ts",
     "!scratchpad/**/*",
     "**/.*",
     "!.agents",

@@ -16,7 +16,9 @@ export function fileBreadcrumbs(projectName: string, relativePath: string): File
   const windowsPath = isWindowsAbsolutePath(relativePath);
   const separator = windowsPath ? "\\" : "/";
   // `\` is a legal filename character outside Windows paths.
-  const parts = relativePath.split(windowsPath ? /[\\/]/ : "/").filter(Boolean);
+  // The server reads `~\` as home; the rest keeps the usual relative-path spelling.
+  const homePath = relativePath.startsWith("~\\") ? `~/${relativePath.slice(2)}` : relativePath;
+  const parts = homePath.split(windowsPath ? /[\\/]/ : "/").filter(Boolean);
   const root = relativePath.startsWith("\\\\") ? "\\\\" : relativePath.startsWith("/") ? "/" : "";
   return [
     ...(hostPath ? [] : [{ label: projectName, path: "", kind: "project" as const }]),
@@ -60,7 +62,8 @@ export function trailChildOf(folder: string, trail: string): string | null {
 
 export function joinHostPath(folder: string, relativePath: string): string {
   const separator = isWindowsAbsolutePath(folder) ? "\\" : "/";
-  const base = folder.endsWith(separator) ? folder : `${folder}${separator}`;
+  const root = separator === "/" ? folder : folder.replaceAll("/", separator);
+  const base = root.endsWith(separator) ? root : `${root}${separator}`;
   return base + relativePath.split("/").join(separator);
 }
 

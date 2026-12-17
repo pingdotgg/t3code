@@ -18,7 +18,7 @@ import {
 } from "effect/graphql";
 import { HttpClient } from "effect/http";
 import * as Headers from "effect/http/Headers";
-import { IssueTrackerKind } from "@t3tools/contracts";
+import { LINEAR_KIND } from "../shared/issueUrl.ts";
 import { IssueTrackerError } from "@t3tools/source-control-core/server/IssueTracker";
 import * as IssueTrackerHost from "@t3tools/source-control-core/server/IssueTrackerHost";
 
@@ -53,7 +53,7 @@ export type { LinearWorkflowState } from "./LinearApi.graphql.ts";
 export type LinearAttachment = Attachment;
 export type LinearHistoryEntry = IssueHistory;
 
-export const KIND = IssueTrackerKind.make("linear");
+export const KIND = LINEAR_KIND;
 const DEFAULT_API_URL = "https://api.linear.app/graphql";
 
 const LinearApiConfig = Config.all({
@@ -78,7 +78,7 @@ export interface LinearTemplate extends Omit<Template, "templateData"> {
 }
 
 type LinearTeamDetail = T3Team.Result["teams"]["nodes"][number];
-type LinearIssueDetail = NonNullable<T3Issue.Result["issue"]>;
+type LinearIssueDetail = Omit<NonNullable<T3Issue.Result["issue"]>, "allLabels">;
 
 /** The team with the workspace-wide labels that any of its issues may also carry. */
 export interface LinearTeamScope {
@@ -97,6 +97,8 @@ export class LinearApi extends Context.Service<
     readonly viewer: (token?: string) => Effect.Effect<
       {
         readonly viewer: LinearUser;
+        /** The workspace's URL key, the first path segment of its issue links. */
+        readonly workspace: string;
         readonly teams: ReadonlyArray<{
           readonly id: string;
           readonly key: string;
@@ -259,15 +261,14 @@ export const make = Effect.gen(function* () {
   );
 
   const storedToken = (operation: string) =>
-    host.credentials
-      .get(KIND)
-      .pipe(
-        Effect.flatMap(
-          Effect.fromOption(() =>
-            fail(operation, "unauthenticated", "Linear is not connected on this server."),
-          ),
+    host.credentials.get(KIND).pipe(
+      Effect.flatMap(
+        Effect.fromOption(() =>
+          fail(operation, "unauthenticated", "Linear is not connected on this server."),
         ),
-      );
+      ),
+      Effect.map((credential) => credential.token),
+    );
 
   const call = Effect.fn("LinearApi.call")(function* <A>(
     operation: string,
@@ -295,7 +296,11 @@ export const make = Effect.gen(function* () {
 
   const viewer: LinearApi["Service"]["viewer"] = (token) =>
     call("viewer", (linear) => linear.T3Viewer(), token).pipe(
-      Effect.map((data) => ({ viewer: data.viewer, teams: data.teams.nodes })),
+      Effect.map((data) => ({
+        viewer: data.viewer,
+        workspace: data.organization.urlKey,
+        teams: data.teams.nodes,
+      })),
     );
 
   const listIssues: LinearApi["Service"]["listIssues"] = (input) =>
@@ -315,7 +320,8 @@ export const make = Effect.gen(function* () {
 
   const getIssue: LinearApi["Service"]["getIssue"] = (identifier, comments) =>
     call("getIssue", (linear) => linear.T3Issue({ id: identifier, comments })).pipe(
-      Effect.map((data) => data.issue),
+      // Label edits replace the whole set, so the detail carries every label, not the first 50.
+      Effect.map(({ issue: { allLabels, ...issue } }) => ({ ...issue, labels: allLabels })),
       // Linear answers an unknown identifier with an error and no data, not with null.
       Effect.catchIf(
         (error) => error.reason === "failed" && /not found/i.test(error.detail),
