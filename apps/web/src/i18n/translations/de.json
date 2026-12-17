@@ -9564,6 +9564,7 @@
   "bbe74fb72b580e54": "Ordner kann nicht hinzugefügt werden",
   "3d8f1885a3a44cc6": "Ordner können nur auf einem Server referenziert werden, der auf diesem Computer läuft",
   "06b27eebdd3f33be": "Ordnerauswahl konnte nicht geöffnet werden",
+  "107939c6a1f8b95e": "Diese Antwort erfordert eine Auswahl. Prüfe die eingefügten Schlüssel nach dem Antworten in deinem Entwurf.",
   "ceb38970ff933095": "Nicht alle Schlüssel konnten geschützt werden. Versuche es erneut.",
   "e09777ac514010b6": "Thread-Kontext wird geladen…",
   "479375e8d537cea3": [
@@ -23775,6 +23776,7 @@
     { "t": "span", "i": 2, "c": [" über ", { "i": 3, "v": "v" }] }
   ],
   "1d39176684bf17b3": "Die Skill-Anweisungen konnten nicht eingefügt werden. Wähle eine vollständige, lesbare lokale Skill-Datei.",
+  "c626556267b04869": "Das Diktat wurde nicht gesendet. Sichere oder entferne die Schlüssel im ursprünglichen Entwurf und sende ihn erneut.",
   "215ec8bfe5df602c": "Die Skill-Anweisungen werden noch in diese Nachricht eingefügt.",
   "3f03e263cdc77407": "Sende erneut, sobald sie im Entwurf erscheinen."
 }

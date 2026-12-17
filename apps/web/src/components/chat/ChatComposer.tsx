@@ -2890,10 +2890,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           submitComposerRef.current(dispatchMode, submissionIntent, { afterDictation: true });
           return;
         }
+        if (!capturedDetachedSend || !capturedSendContext) return;
+        if (hasPendingKeys(queuedOwnerKey)) {
+          toastManager.add({
+            type: "info",
+            title: gt`Dictation wasn’t sent. Secure or remove the keys in the original draft, then send again.`,
+          });
+          return;
+        }
         if (
-          !capturedDetachedSend ||
-          !capturedSendContext ||
-          hasPendingKeys(queuedOwnerKey) ||
           pendingDraftWork.has(queuedOwnerKey) ||
           countPreparingComposerImages(queuedOwnerKey) > 0
         ) {
@@ -3609,6 +3614,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     return typeof converted === "string" && converted.length > 0 ? converted : null;
   };
 
+  const requiresSelections =
+    activePendingProgress?.activeQuestion?.multiSelect === true &&
+    activePendingProgress.activeQuestion.required === true &&
+    activePendingProgress.activeQuestion.minSelections !== undefined;
+
   const canUseLocalFileFallback = (target: FolderDropTarget = resolveFolderTarget()) =>
     canFallbackLocalFileToPath({
       runtimeMode: compatibleRuntimeMode,
@@ -3618,11 +3628,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       canInsertComposerText:
         acceptsComposerText &&
         (activePendingProgress?.selectedOptionValues.length ?? 0) === 0 &&
-        !(
-          activePendingProgress?.activeQuestion?.multiSelect === true &&
-          activePendingProgress.activeQuestion.required === true &&
-          activePendingProgress.activeQuestion.minSelections !== undefined
-        ),
+        !requiresSelections,
       target,
     });
 
@@ -3918,16 +3924,26 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       return true;
     }
     if (!canStorePastedSecrets) return false;
-    setPendingKeys((current) => {
-      const firstId = (current.at(-1)?.id ?? 0) + 1;
-      return [
-        ...current,
-        ...paste.secrets.map((secret, index) => ({
-          ...secret,
-          id: firstId + index,
-        })),
-      ];
-    });
+    setPendingKeys(
+      (current) => {
+        const firstId = (current.at(-1)?.id ?? 0) + 1;
+        return [
+          ...current,
+          ...paste.secrets.map((secret, index) => ({
+            ...secret,
+            id: firstId + index,
+          })),
+        ];
+      },
+      requiresSelections ? composerDraftTargetKey : attachmentTargetKey,
+    );
+    if (requiresSelections) {
+      toastManager.add({
+        type: "info",
+        title: gt`This answer requires a selection. Review the pasted keys in your draft after answering.`,
+      });
+      if (!paste.text) return true;
+    }
     const remaining = importPastedComposerText(
       { text: paste.text, context: clipboard.context },
       importContextFragment,

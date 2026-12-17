@@ -9327,6 +9327,7 @@
   "bbe74fb72b580e54": "Unable to add folder",
   "3d8f1885a3a44cc6": "Folders can only be referenced on a server running on this computer",
   "06b27eebdd3f33be": "Couldn't open the folder picker",
+  "107939c6a1f8b95e": "This answer requires a selection. Review the pasted keys in your draft after answering.",
   "ceb38970ff933095": "Could not secure all keys. Try again.",
   "e09777ac514010b6": "Loading thread context…",
   "479375e8d537cea3": [
@@ -23400,6 +23401,7 @@
     { "t": "span", "i": 2, "c": [" ", "via", " ", { "i": 3, "v": "v" }] }
   ],
   "1d39176684bf17b3": "Couldn't insert skill instructions. Choose a complete, readable local skill file.",
+  "c626556267b04869": "Dictation wasn’t sent. Secure or remove the keys in the original draft, then send again.",
   "215ec8bfe5df602c": "Still inserting skill instructions into this message.",
   "3f03e263cdc77407": "Send again once they appear in the draft."
 }

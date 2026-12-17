@@ -9510,6 +9510,7 @@
   "bbe74fb72b580e54": "Não foi possível adicionar a pasta",
   "3d8f1885a3a44cc6": "Só é possível referenciar pastas em um servidor rodando neste computador",
   "06b27eebdd3f33be": "Não foi possível abrir o seletor de pastas",
+  "107939c6a1f8b95e": "Esta resposta exige uma seleção. Confira as chaves coladas no rascunho depois de responder.",
   "ceb38970ff933095": "Não foi possível proteger todas as chaves. Tente novamente.",
   "e09777ac514010b6": "Carregando o contexto da thread…",
   "479375e8d537cea3": [
@@ -23713,6 +23714,7 @@
     { "t": "span", "i": 2, "c": [" via ", { "i": 3, "v": "v" }] }
   ],
   "1d39176684bf17b3": "Não foi possível inserir as instruções da habilidade. Escolha um arquivo de habilidade local completo e legível.",
+  "c626556267b04869": "O ditado não foi enviado. Proteja ou remova as chaves do rascunho original e envie novamente.",
   "215ec8bfe5df602c": "Ainda inserindo as instruções da habilidade nesta mensagem.",
   "3f03e263cdc77407": "Envie novamente quando elas aparecerem no rascunho."
 }

@@ -21,12 +21,12 @@ export function isPendingKey(owner: string, key: PastedKey) {
 
 export function usePendingKeys(draft: string, owner: string) {
   const keys = useKeys((state) => state.get(owner)?.keys ?? empty);
-  const update = (change: (current: Keys) => Keys) => {
+  const update = (change: (current: Keys) => Keys, target = owner) => {
     useKeys.setState((state) => {
       const next = new Map(state);
-      const updated = change(state.get(owner)?.keys ?? empty);
-      if (updated.length) next.set(owner, { draft, keys: updated });
-      else next.delete(owner);
+      const updated = change(state.get(target)?.keys ?? empty);
+      if (updated.length) next.set(target, { draft, keys: updated });
+      else next.delete(target);
       return next;
     }, true);
   };
