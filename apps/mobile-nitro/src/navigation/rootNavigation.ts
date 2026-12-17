@@ -528,6 +528,9 @@ export function openAppLink(link: AppLink): void {
         (route) =>
           route.name === (detail === null ? "Thread" : detail.name) &&
           isThread(route) &&
+          (!("deviceKey" in link) || routeParams(route).deviceKey === link.deviceKey) &&
+          (!("terminalId" in link) || routeParams(route).terminalId === link.terminalId) &&
+          (!("tabId" in link) || routeParams(route).tabId === link.tabId) &&
           (link.kind !== "thread-file" || routeParams(route).path === link.path) &&
           (link.kind !== "thread-mcp-app" || routeParams(route).itemId === link.itemId),
       );
