@@ -162,6 +162,7 @@ import Migration0143 from "./Migrations/143_FreshContextRunIndex.ts";
 import Migration0144 from "./Migrations/144_WorkflowRunsParentWaitIndex.ts";
 import Migration0145 from "./Migrations/145_LiveRunForkIndex.ts";
 import Migration0146 from "./Migrations/146_ProjectSettledThreadsIndex.ts";
+import Migration0147 from "./Migrations/147_TimelineHistoryReadIndexes.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -311,6 +312,7 @@ const migrationEntries = [
   [144, "WorkflowRunsParentWaitIndex", Migration0144],
   [145, "LiveRunForkIndex", Migration0145],
   [146, "ProjectSettledThreadsIndex", Migration0146],
+  [147, "TimelineHistoryReadIndexes", Migration0147],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
