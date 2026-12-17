@@ -1199,15 +1199,41 @@ it.effect("clears a task list from before a resume or rewind once Copilot has no
     yield* change();
     assert.deepEqual(lists, [""]);
     yield* change(todo("kept", "01"), todo("old", "20"));
-    const at = (id: string, second: string) => ({
-      ...event("user.message"),
-      id,
+    const write = (id: string, second: string) => ({
+      ...event("assistant.message", {
+        content: "",
+        toolRequests: [
+          {
+            toolCallId: id,
+            name: "sql",
+            arguments: { query: `UPDATE todos SET status = 'done' WHERE id = '${id}'` },
+          },
+        ],
+      }),
       timestamp: `2026-01-01T10:00:${second}.500Z`,
     });
-    fakes.setHistory([at("u1", "01"), at("u2", "19")] as ReadonlyArray<SessionEvent>);
+    const turn = (id: string) => ({ ...event("user.message"), id });
+    fakes.setHistory([
+      turn("u1"),
+      write("kept", "01"),
+      turn("u2"),
+      write("old", "20"),
+    ] as ReadonlyArray<SessionEvent>);
+    yield* TestClock.setTime(Date.parse("2026-01-01T10:00:30Z"));
     yield* runtime.copilotSdk.rollback("u1");
-    yield* change(todo("kept", "01"), todo("old", "20"), todo("new", "40"));
+    const todos = [todo("kept", "01"), todo("old", "20"), todo("new", "40")];
+    yield* change(...todos);
     assert.deepEqual(lists, ["", "kept,old", "kept,new"]);
+    // One the model takes up again is back, and a change between turns waits for the next message.
+    fakes.emit(write("old", "41") as SessionEvent);
+    fakes.emit(event("session.todos_changed"));
+    yield* Effect.yieldNow;
+    assert.lengthOf(lists, 3);
+    const prompt = yield* startPrompt(runtime);
+    fakes.emit(event("user.message"));
+    fakes.emit(event("session.idle"));
+    yield* Fiber.join(prompt);
+    assert.deepEqual(lists.slice(3), ["kept,old,new"]);
   }).pipe(Effect.scoped),
 );
 

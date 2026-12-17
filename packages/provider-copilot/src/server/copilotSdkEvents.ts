@@ -601,7 +601,7 @@ export function makeCopilotSdkEventTranslator(options: { readonly replay?: boole
 }
 
 /** Calls that come with an answer without being more work. */
-const BOOKKEEPING_TOOLS = new Set(["task_complete", "report_intent", "sql"]);
+const BOOKKEEPING_TOOLS = new Set(["task_complete", "report_intent"]);
 
 /** Autopilot reports what it did in a summary, which is shown only when no reply says so. */
 export function makeCopilotAutopilotSummary() {
@@ -618,7 +618,12 @@ export function makeCopilotAutopilotSummary() {
           return;
         case "tool.execution_start":
           // Text ahead of more work is progress, not the answer.
-          if (!BOOKKEEPING_TOOLS.has(event.data.toolName)) answered = false;
+          if (
+            !BOOKKEEPING_TOOLS.has(event.data.toolName) &&
+            todoWrite(event.data.toolName, event.data.arguments) === undefined
+          ) {
+            answered = false;
+          }
           return;
         case "user.message":
           summary = undefined;
@@ -782,26 +787,44 @@ export function copilotSdkTodoPlan(todos: ReadonlyArray<CopilotSdkTodo>): AcpSch
   };
 }
 
+/** The query of a call that changes the todo table; other SQL is work like any other. */
+const todoWrite = (toolName: string, input: unknown) => {
+  if (toolName !== "sql") return undefined;
+  const query = stringField(unknownRecord(input), "query") ?? "";
+  return /\btodo(s|_deps)\b/i.test(query) && !/^\s*select\b/i.test(query) ? query : undefined;
+};
+
 /**
- * Todos of turns a rewind or fork left out. Copilot cuts the history but not the table, so such a
- * row was made in a gap: no work in that second, and next comes a new message or nothing.
+ * Which todos belong to the conversation. A rewind or fork cuts Copilot's history but not its todo
+ * table, so a row from before `since` counts only when a call still in the history wrote it: one
+ * that names its id, or one that ran in the second the row was made.
  */
-export function copilotDiscardedTodos(
-  todos: ReadonlyArray<CopilotSdkTodo>,
-  history: ReadonlyArray<SessionEvent>,
-): ReadonlyArray<CopilotSdkTodo> {
-  const work = history
-    .filter(({ type }) => /^(user|assistant|tool)\./.test(type))
-    .map((event) => ({
-      at: Date.parse(event.timestamp),
-      isMessage: event.type === "user.message" && isMainAgent(event),
-    }));
-  return todos.filter(({ createdAt }) => {
+export function makeCopilotTodoScope(history: ReadonlyArray<SessionEvent> = [], since = 0) {
+  const writes = new Map<string, { readonly query: string; readonly from: number; to: number }>();
+  const observe = (event: SessionEvent) => {
+    // Compaction drops `tool.execution_start` from the open session's history, not these.
+    if (event.type === "assistant.message") {
+      const at = Date.parse(event.timestamp);
+      for (const call of event.data.toolRequests ?? []) {
+        const query = todoWrite(call.name, call.arguments);
+        if (query !== undefined) writes.set(call.toolCallId, { query, from: at, to: at });
+      }
+    } else if (event.type === "tool.execution_complete") {
+      const write = writes.get(event.data.toolCallId);
+      if (write !== undefined) write.to = Date.parse(event.timestamp);
+    }
+  };
+  history.forEach(observe);
+  const includes = ({ id, createdAt }: CopilotSdkTodo) => {
     const second = Date.parse(`${createdAt?.replace(" ", "T")}Z`);
-    if (Number.isNaN(second)) return false;
-    const next = work.find(({ at }) => at >= second);
-    return next === undefined || (next.isMessage && next.at >= second + 1000);
-  });
+    if (Number.isNaN(second) || second >= since) return true;
+    return [...writes.values()].some(
+      ({ query, from, to }) =>
+        (from < Math.min(second + 1000, since) && to >= second) ||
+        (id !== undefined && (query.includes(`'${id}'`) || query.includes(`"${id}"`))),
+    );
+  };
+  return { observe, includes };
 }
 
 /** The UI document a finished MCP tool returned, shaped for T3's app snapshot. */

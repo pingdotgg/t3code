@@ -18,7 +18,6 @@ import {
   copilotSdkMcpAppDocument,
   copilotSdkMcpServers,
   copilotSdkProposedPlan,
-  copilotDiscardedTodos,
   copilotSdkTodoPlan,
   copilotSessionApproval,
   copilotSkillCommandNames,
@@ -26,6 +25,7 @@ import {
   copilotSlashCommand,
   makeCopilotAutopilotSummary,
   makeCopilotSdkEventTranslator,
+  makeCopilotTodoScope,
 } from "./copilotSdkEvents.ts";
 
 const event = (type: string, data: unknown = {}, agentId?: string) =>
@@ -489,7 +489,11 @@ it("keeps Autopilot's summary only when no reply says what it did", () => {
   assert.isTrue(summary(text, work, silent, finish, done()));
   assert.isTrue(summary(text, nudge, work, silent, finish, done()));
   assert.isFalse(summary(text, finish, done()));
-  assert.isFalse(summary(text, event("tool.execution_start", { toolName: "sql" }), finish, done()));
+  const sql = (query: string) =>
+    event("tool.execution_start", { toolName: "sql", arguments: { query } });
+  assert.isFalse(summary(text, sql("UPDATE todos SET status = 'done'"), finish, done()));
+  assert.isTrue(summary(text, sql("SELECT count(*) FROM todos"), finish, done()));
+  assert.isTrue(summary(text, sql("INSERT INTO results VALUES (1)"), finish, done()));
   assert.isFalse(summary(text, nudge, silent, finish, done()));
   assert.isFalse(summary(silent, finish, done(), text));
   assert.isFalse(summary(silent, finish, done(false)));
@@ -497,26 +501,40 @@ it("keeps Autopilot's summary only when no reply says what it did", () => {
   assert.isFalse(summary(silent, { ...done(), agentId: "child" } as SessionEvent));
 });
 
-it("tells the todos of turns that a rewind or fork left out", () => {
-  const at = (seconds: string, type: string) =>
-    ({ ...event(type), timestamp: `2026-01-01T10:00:${seconds}Z` }) as SessionEvent;
-  const todo = (id: string, seconds: string) => ({ id, createdAt: `2026-01-01 10:00:${seconds}` });
-  const todos = [todo("kept", "02"), todo("discarded", "20"), { id: "undated" }];
-  const kept = [
-    at("01.500", "user.message"),
-    at("02.100", "tool.execution_start"),
-    at("02.200", "tool.execution_complete"),
+it("keeps a todo from before a rewind or fork only when a call still in the history wrote it", () => {
+  const at = (time: string, type: string, data: object, agentId?: string) =>
+    ({ ...event(type, data, agentId), timestamp: `2026-01-01T10:00:${time}Z` }) as SessionEvent;
+  const call = (toolCallId: string, from: string, to: string, query: string, agentId?: string) => [
+    at(
+      from,
+      "assistant.message",
+      { content: "", toolRequests: [{ toolCallId, name: "sql", arguments: { query } }] },
+      agentId,
+    ),
+    at(to, "tool.execution_complete", { toolCallId }, agentId),
   ];
-  const discarded = (...history: ReadonlyArray<SessionEvent>) =>
-    copilotDiscardedTodos(todos, history).map(({ id }) => id);
-  assert.deepEqual(discarded(...kept), ["discarded"]);
+  const todo = (id: string, second: string) => ({ id, createdAt: `2026-01-01 10:00:${second}` });
+  const todos = [todo("kept", "02"), todo("old", "20"), todo("new", "50"), { id: "undated" }];
+  const shown = (...calls: ReadonlyArray<ReadonlyArray<SessionEvent>>) =>
+    todos
+      .filter(makeCopilotTodoScope(calls.flat(), Date.parse("2026-01-01T10:00:40.500Z")).includes)
+      .map(({ id }) => id);
+  const unnamed = "INSERT INTO todos (id) SELECT lower(hex(randomblob(4)))";
+  assert.deepEqual(shown(call("a", "01.900", "02.100", unnamed)), ["kept", "new", "undated"]);
+  // Other activity in the same second says nothing about the row.
   assert.deepEqual(
-    discarded(...kept, at("25.000", "session.resume"), at("30.000", "user.message")),
-    ["discarded"],
+    shown(
+      call("a", "01.900", "02.100", unnamed, "child"),
+      [at("20.100", "tool.execution_start", { toolCallId: "x", toolName: "bash" })],
+      call("b", "20.100", "20.200", "SELECT * FROM todos WHERE id = 'old'"),
+    ),
+    ["kept", "new", "undated"],
   );
-  // A long call records nothing while it runs.
-  assert.deepEqual(discarded(...kept, at("30.000", "tool.execution_complete")), []);
-  assert.deepEqual(discarded(...kept, at("20.900", "user.message")), []);
+  // A later turn took the discarded one up again.
+  assert.deepEqual(
+    shown(call("c", "39.000", "39.100", "UPDATE todos SET status = 'done' WHERE id = 'old'")),
+    ["old", "new", "undated"],
+  );
 });
 
 it("lists Copilot's todos as tasks", () => {

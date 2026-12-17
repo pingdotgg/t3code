@@ -121,7 +121,8 @@ calls on its own, including in Supervised mode, so open only projects you trust.
 
 ## Rewind, forks, compaction, and commands
 
-- **Edit from here** rewinds the conversation, and Copilot forgets the turns you removed.
+- **Edit from here** rewinds the conversation, and Copilot forgets the turns you removed. Only its task
+  list remembers: a task you keep stays done if a removed turn finished it.
 - Fork a thread from any Copilot response.
 - `/compact` compacts the conversation.
 - Copilot's own slash commands appear in the composer, except those T3 Code replaces: use the

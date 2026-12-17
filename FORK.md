@@ -71,10 +71,10 @@ the provider adds over upstream, diff that commit. Almost all of it is `packages
 - **MCP servers sign in from the thread**, and one turned off in T3 Code does not start.
 - **Cards close when Copilot settles them itself**, as newer CLIs do for what an "Always allow" covers.
 - **Shared code we change for this:** `effect-acp` (a request the agent withdraws), `provider-acp`
-  (live output, Cancel, withdrawn requests and replies, MCP sign-in, lost
-  runtimes, empty compactions), `ProviderTurnStartService` and `Orchestrator` (a session the
-  provider rewound itself keeps its history), and in the web app steering, emptied task lists and
-  the **Turn on** button beside a turned-off MCP server.
+  (live output, Cancel, withdrawn requests and replies, MCP sign-in, lost runtimes, empty
+  compactions), `ProviderTurnStartService` and `Orchestrator` (a session the provider rewound
+  itself keeps its history), and in the web app steering, emptied task lists and the **Turn on**
+  button beside a turned-off MCP server.
 - Tests for the above, and additions to `docs/user/providers-copilot.md`.
 
 sensslen's own branch now covers what we used to carry besides: read-only shell commands skipping

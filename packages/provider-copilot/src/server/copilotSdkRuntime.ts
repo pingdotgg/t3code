@@ -11,6 +11,7 @@ import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRunti
 import { unknownRecord } from "@t3tools/provider-acp/server/clientPolicy";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { AgentScopeThreadId } from "@t3tools/shared/AgentScope";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -37,7 +38,6 @@ import {
   type CopilotSdkCommand,
   type CopilotSdkModelCatalog,
   type CopilotSdkSession,
-  type CopilotSdkTodo,
   type CopilotSdkSessionConfig,
 } from "./copilotSdkClient.ts";
 import {
@@ -58,7 +58,6 @@ import {
   copilotSdkInjectedSteerId,
   copilotSdkMcpServers,
   copilotSdkPrompt,
-  copilotDiscardedTodos,
   copilotSdkTodoPlan,
   copilotSessionApproval,
   copilotSlashCommand,
@@ -68,6 +67,7 @@ import {
   currentAutoTier,
   makeCopilotAutopilotSummary,
   makeCopilotSdkEventTranslator,
+  makeCopilotTodoScope,
   makeInitializeResult,
   stringField,
   t3OwnedCopilotCommand,
@@ -462,35 +462,26 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
 
   /** One read covers every change that came in before it. */
   let todosChanged = false;
-  let discardedTodos: ReadonlyArray<CopilotSdkTodo> = [];
+  let todoScope = makeCopilotTodoScope();
   /** Unknown after a resume or rewind: the thread can show an older list, so even none is news. */
   let shownTodos: AcpSchema.SessionUpdate | undefined;
-  const readTodos = (source: CopilotSdkSession) =>
-    sdk("plan/readSqlTodos", () => source.todos()).pipe(
+  const publishTodos = Effect.fnUntraced(function* (source: CopilotSdkSession) {
+    todosChanged = false;
+    const todos = yield* sdk("plan/readSqlTodos", () => source.todos()).pipe(
       Effect.timeout(TODOS_TIMEOUT),
       Effect.option,
     );
-  const publishTodos = Effect.fnUntraced(function* (source: CopilotSdkSession) {
-    todosChanged = false;
-    const todos = yield* readTodos(source);
     if (session !== source || todos._tag === "None") return;
-    // Once the model changes a discarded todo, it is working on it again.
-    const plan = copilotSdkTodoPlan(
-      todos.value.filter((todo) => !discardedTodos.some((old) => Equal.equals(old, todo))),
-    );
+    const plan = copilotSdkTodoPlan(todos.value.filter(todoScope.includes));
     if (Equal.equals(plan, shownTodos)) return;
     shownTodos = plan;
     yield* emit(source.sessionId, plan);
   });
-  const discardTodosOutside = Effect.fnUntraced(function* (
-    source: CopilotSdkSession,
-    history: ReadonlyArray<SessionEvent>,
-  ) {
-    const todos = yield* readTodos(source);
-    if (session !== source) return;
-    discardedTodos = todos._tag === "None" ? [] : copilotDiscardedTodos(todos.value, history);
-    shownTodos = undefined;
-  });
+  const scopeTodosTo = (history: ReadonlyArray<SessionEvent>) =>
+    Effect.map(Clock.currentTimeMillis, (now) => {
+      todoScope = makeCopilotTodoScope(history, now);
+      shownTodos = undefined;
+    });
 
   const settlePrompt = (result: Effect.Effect<AcpSchema.PromptResponse, AcpErrors.AcpError>) => {
     const prompt = activePrompt;
@@ -535,6 +526,7 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     }
     if (session !== source) return;
     autopilotSummary.observe(event);
+    todoScope.observe(event);
     for (const update of translate(event)) {
       if (
         (event.type === "abort" || event.type === "assistant.idle") &&
@@ -570,9 +562,10 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       unannouncedSignIns = unannouncedSignIns.filter((name) => name !== serverName);
       signInNotices.delete(serverName);
     }
-    // Between turns the thread would drop the list.
+    // Between turns the thread would drop the list, so the next message brings a late change.
     if (
-      event.type === "session.todos_changed" &&
+      (event.type === "session.todos_changed" || event.type === "user.message") &&
+      event.agentId === undefined &&
       todosChanged &&
       prompt !== undefined &&
       prompt === activePrompt
@@ -1122,7 +1115,8 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       signInNotices.clear();
       unannouncedSignIns = [];
       shownTodos = undefined;
-      discardedTodos = [];
+      todosChanged = false;
+      todoScope = makeCopilotTodoScope();
     }
     const off = next.on((event) => observe(next, event));
     unsubscribe = () => {
@@ -1211,7 +1205,7 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     const replay = makeCopilotSdkEventTranslator({ replay: true });
     const replayedSummary = makeCopilotAutopilotSummary();
     const history = yield* boundedRpc("session/load", () => next.history());
-    yield* discardTodosOutside(next, history);
+    yield* scopeTodosTo(history);
     for (const event of history) {
       // History leaves out Autopilot's stop, so its turn ends where the next message begins.
       if (
@@ -1497,7 +1491,7 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       if (boundary !== undefined) {
         yield* sdk("copilot/rollback", () => active.truncate(boundary));
         const cut = history.findIndex((event) => event.id === boundary);
-        yield* discardTodosOutside(active, history.slice(0, cut));
+        yield* scopeTodosTo(history.slice(0, cut));
       }
     }),
     stopTask: Effect.fnUntraced(function* (taskId) {
