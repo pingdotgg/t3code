@@ -118,7 +118,12 @@ const creationStartedAtom = Atom.family(({ environmentId, threadId }: ScopedThre
   ),
 );
 
-export const unsentNewChatsReadyAtom = Atom.make(false).pipe(Atom.keepAlive);
+const unsentNewChatsReadyAtom = Atom.make(false).pipe(Atom.keepAlive);
+export const newChatReadyAtom = Atom.family((key: string) =>
+  Atom.make(
+    (get) => get(unsentNewChatsReadyAtom) || !get(composerDraftsAtom)[key]?.newChatFromCache,
+  ),
+);
 
 export const pendingTasksAtom = Atom.family((activeDraftId: ThreadId | undefined) => {
   const saved = Atom.map(composerDraftsAtom, (drafts) =>
@@ -131,10 +136,10 @@ export const pendingTasksAtom = Atom.family((activeDraftId: ThreadId | undefined
     ),
   );
   return Atom.make((get) => {
-    if (!get(unsentNewChatsReadyAtom)) return get(queuedTasksAtom);
     const drafts = get(saved).flatMap(({ text, newChat }) => {
-      if (!newChat || get(creationStartedAtom(newChat))) return [];
+      if (!newChat) return [];
       const draftKey = `${newChat.environmentId}:${newChat.threadId}`;
+      if (!get(newChatReadyAtom(draftKey)) || get(creationStartedAtom(newChat))) return [];
       const attachments = get(draftAttachmentsAtom(draftKey));
       if (text.trim() === "" && attachments.length === 0) return [];
       return [
@@ -160,8 +165,9 @@ export async function restoreUnsentNewChats(): Promise<void> {
   const [outboxReady] = await Promise.all([startThreadOutbox(), waitForComposerDraftsLoaded()]);
   if (!outboxReady || appAtomRegistry.get(unsentNewChatsReadyAtom)) return;
   const drafts = appAtomRegistry.get(composerDraftsAtom);
-  for (const [key, { newChat, newChatPicks }] of Object.entries(drafts)) {
-    if (!newChat || !newChatPicks || appAtomRegistry.get(creationStartedAtom(newChat))) continue;
+  for (const [key, { newChat, newChatPicks, newChatFromCache }] of Object.entries(drafts)) {
+    if (!newChatFromCache || !newChat || !newChatPicks) continue;
+    if (appAtomRegistry.get(creationStartedAtom(newChat))) continue;
     const { attachments, ...picks } = newChatPicks;
     // A composer opened before the file was read keeps what was picked in it since.
     const settings = composerSettingsAtom(newChat);

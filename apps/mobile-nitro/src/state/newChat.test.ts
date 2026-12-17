@@ -143,6 +143,11 @@ it("reopens only the unsent draft and keeps its content when switching environme
   await restoring;
   expect(pending()).toEqual([]);
   expect(restoreDraftAttachments).not.toHaveBeenCalled();
+  const saved = drafts.readComposerDraft("env:unsent").newChat!;
+  const fresh = { ...saved, threadId: ThreadId.make("fresh") };
+  drafts.setComposerDraftText("env:fresh", "Typed offline");
+  drafts.setNewChatTarget(fresh, { runtimeMode: "approval-required", attachments: [] });
+  expect(pending()).toMatchObject([{ title: "Typed offline", draft: fresh }]);
   await restoreUnsentNewChats();
   expect(appAtomRegistry.get(unsentSettings)).toEqual({
     modelSelection: { instanceId: "claude", model: "haiku" },
@@ -150,10 +155,10 @@ it("reopens only the unsent draft and keeps its content when switching environme
   });
   expect(restoreDraftAttachments).toHaveBeenCalledWith("env:unsent", "env", [photo]);
   expect(restoreDraftAttachments).toHaveBeenCalledTimes(1);
-  const saved = drafts.readComposerDraft("env:unsent").newChat!;
+  expect(appAtomRegistry.get(pendingTasksAtom(saved.threadId))).toMatchObject([{ draft: fresh }]);
+  drafts.forgetNewChatTarget("env:fresh");
   expect(saved.baseBranch).toBe("release");
   expect(pending()).toMatchObject([{ title: "Check the build", draft: saved }]);
-  expect(appAtomRegistry.get(pendingTasksAtom(saved.threadId))).toEqual([]);
 
   appAtomRegistry.set(newChatDraftAtom, saved);
   const other = EnvironmentId.make("other");

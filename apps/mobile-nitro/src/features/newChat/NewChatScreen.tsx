@@ -32,10 +32,10 @@ import { readEnvironmentReady } from "../../state/threadOutbox.ts";
 import {
   type NewChatDraft,
   newChatDraftAtom,
+  newChatReadyAtom,
   resetNewChat,
   sendNewChat,
   startNewChat,
-  unsentNewChatsReadyAtom,
   updateNewChat,
 } from "../../state/newChat.ts";
 import { projectCloneAtom } from "../../state/projectClones.ts";
@@ -184,9 +184,9 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       : composerSettingsAtom({ environmentId, threadId: draft.threadId }),
   );
   const hasContent = hasText || attachments.length > 0;
-  const draftsReady = useAtomValue(unsentNewChatsReadyAtom);
+  const draftReady = useAtomValue(newChatReadyAtom(draftKey));
   useEffect(() => {
-    if (submitting || !draftsReady) return;
+    if (submitting || !draftReady) return;
     // An emptied draft leaves Unsent, so removed attachments do not return on relaunch.
     if (!hasContent) forgetNewChatTarget(draftKey);
     else if (environmentId !== null && projectId !== undefined) {
@@ -195,7 +195,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   }, [
     draft,
     draftKey,
-    draftsReady,
+    draftReady,
     environmentId,
     projectId,
     submitting,

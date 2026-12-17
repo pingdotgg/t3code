@@ -64,6 +64,7 @@ const NewChatPicks = Schema.Struct({
 
 export interface ComposerDraft {
   readonly newChat?: typeof NewChat.Type;
+  readonly newChatFromCache?: true;
   readonly newChatPicks?: typeof NewChatPicks.Type;
   readonly text: string;
   readonly records: ReadonlyArray<ComposerContextRecord>;
@@ -119,7 +120,7 @@ function load() {
           saved[key] = {
             text: draft.text,
             records: draft.context?.records ?? [],
-            ...(draft.newChat ? { newChat: draft.newChat } : {}),
+            ...(draft.newChat ? { newChat: draft.newChat, newChatFromCache: true } : {}),
             ...(draft.newChatPicks ? { newChatPicks: draft.newChatPicks } : {}),
           };
         }
