@@ -331,7 +331,9 @@ describe("scan cache round trip", () => {
       provider: "grok",
     });
     const encoded = parse(makeScanCacheWriter()(original, {}));
-    expect(decodeScanCache({ ...encoded, version }, TEST_FORMAT_MAP)).toEqual(
+    expect(
+      decodeScanCache({ ...encoded, version, grokTurnFallback: undefined }, TEST_FORMAT_MAP),
+    ).toEqual(
       new Map([
         [
           "/grok/updates.jsonl",
