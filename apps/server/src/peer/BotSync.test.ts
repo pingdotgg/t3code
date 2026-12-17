@@ -57,11 +57,16 @@ const open = Effect.fn("test.openBot")(function* (dir: string, id: EnvironmentId
       ],
     });
   }
-  const say = (index: number, text: string, role: "user" | "assistant" = "user") => {
+  const say = (
+    index: number,
+    text: string,
+    role: "user" | "assistant" = "user",
+    prefix = "test",
+  ) => {
     const now = DateTime.makeUnsafe(index * 1000);
     const run = makeRun(threadId, RunId.make(`local:${index}`), now, { ordinal: index + 1 });
     const events = importedMessageEvents({
-      prefix: "test",
+      prefix,
       threadId,
       index,
       ...(index === 0 ? { stableKey: "copied" } : {}),
@@ -171,6 +176,12 @@ it.live(
               yield* fs.remove(policyFile);
               yield* left.say(2, "offline A");
               yield* right.say(3, "offline B", "assistant");
+              yield* right.say(
+                4,
+                "private progress",
+                "assistant",
+                "native-item:message%3Athinking%3A1",
+              );
               yield* fs.writeFileString(left.file("note.md"), "left");
               yield* fs.writeFileString(right.file("note.md"), "right");
               yield* fs.remove(left.file("delete.txt"));
@@ -190,6 +201,7 @@ it.live(
                 "common",
                 "offline A",
                 "offline B",
+                ...(side === right ? ["private progress"] : []),
               ]);
               expect(yield* fs.exists(side.file("delete.txt"))).toBe(false);
               expect(yield* fs.readFileString(side.file("keep.txt"))).toBe("edited");

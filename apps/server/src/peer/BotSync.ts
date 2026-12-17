@@ -142,7 +142,8 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
         (item.type !== "user_message" && item.type !== "assistant_message") ||
         item.status !== "completed" ||
         (item.runId && excluded.has(item.runId)) ||
-        (item.type === "assistant_message" && (item.streaming || item.id.includes(":thinking:"))) ||
+        (item.type === "assistant_message" &&
+          (item.streaming || /(?:%3A|:)thinking(?:%3A|:)/i.test(item.id))) ||
         !item.text ||
         Documents.sensitive(item.text)
       )
