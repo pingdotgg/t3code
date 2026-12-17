@@ -644,6 +644,24 @@ function parsePsExecutablePaths(psCommOutput: string): ReadonlyMap<number, strin
   return executables;
 }
 
+// GnuPG starts these per-user daemons under whichever job first runs gpg. They serve every app and
+// hold the passphrase cache, so they are not the CLI's to stop.
+const GNUPG_USER_DAEMON = /(?:^|\/)(?:gpg-agent|dirmngr|keyboxd|scdaemon)$/;
+
+/** Drops GnuPG's daemons from `rows` by `ps` executable. An unknown executable stays in. */
+function withoutGnuPgDaemons(
+  rows: ReadonlyArray<ClaudeProcessRow>,
+  readExecutables: (pids: ReadonlyArray<number>) => Effect.Effect<string>,
+): Effect.Effect<ReadonlyArray<ClaudeProcessRow>> {
+  if (rows.length === 0) return Effect.succeed(rows);
+  return readExecutables(rows.map((row) => row.pid)).pipe(
+    Effect.map((psCommOutput) => {
+      const executables = parsePsExecutablePaths(psCommOutput);
+      return rows.filter((row) => !GNUPG_USER_DAEMON.test(executables.get(row.pid) ?? ""));
+    }),
+  );
+}
+
 function findProcessRootInTable(
   row: ClaudeProcessRow,
   byPid: ReadonlyMap<number, ClaudeProcessRow>,
@@ -1702,6 +1720,19 @@ export const makeClaudeQueryRunner = (
         ),
       );
     };
+    // macOS prints the executable's path as `comm`, Linux its name.
+    const readExecutables = (pids: ReadonlyArray<number>) =>
+      processRunner
+        .run({
+          command: "ps",
+          args: ["-ww", "-o", "pid=,comm=", "-p", pids.join(",")],
+          timeout: "5 seconds",
+        })
+        // `ps -p` exits 1 when any pid has exited but still lists the rest.
+        .pipe(
+          Effect.map((comm) => comm.stdout),
+          Effect.orElseSucceed(() => ""),
+        );
     /** Which rows still carry `marker` (`NAME=value`) in their launch environment. */
     const withMarker = (rows: ReadonlyArray<ClaudeProcessRow>, marker: string) => {
       if (rows.length === 0) return Effect.succeed([]);
@@ -1726,23 +1757,17 @@ export const makeClaudeQueryRunner = (
         })
         .pipe(
           Effect.flatMap((result) =>
-            selectMarkedMacOsDescendants(rows, result.stdout, marker, (pids) =>
-              processRunner
-                .run({
-                  command: "ps",
-                  args: ["-ww", "-o", "pid=,comm=", "-p", pids.join(",")],
-                  timeout: "5 seconds",
-                })
-                // `ps -p` exits 1 when any pid has exited but still lists the rest.
-                .pipe(
-                  Effect.map((comm) => comm.stdout),
-                  Effect.orElseSucceed(() => ""),
-                ),
-            ),
+            selectMarkedMacOsDescendants(rows, result.stdout, marker, readExecutables),
           ),
           Effect.orElseSucceed(() => []),
         );
     };
+    const killLeftovers = (rows: ReadonlyArray<ClaudeProcessRow>) =>
+      withoutGnuPgDaemons(rows, readExecutables).pipe(
+        Effect.map((killable) => {
+          for (const row of killable) killClaudeDescendant(row);
+        }),
+      );
     const trackDescendants = (cliPid: number, marker: string) => {
       const tracker = descendantPoll.track(cliPid);
       const work = () => {
@@ -1753,13 +1778,10 @@ export const makeClaudeQueryRunner = (
       // A detached job (`nohup … &`) can leave the tree before a poll sees it and sit in its dead
       // shell's group, so what started since the CLI is also checked for the CLI's marker.
       const stop = tracker.leftovers.pipe(
-        Effect.flatMap(({ tracked, startedSince }) => {
-          for (const row of tracked) killClaudeDescendant(row);
-          return withMarker(startedSince, marker);
-        }),
-        Effect.map((rows) => {
-          for (const row of rows) killClaudeDescendant(row);
-        }),
+        Effect.flatMap(({ tracked, startedSince }) =>
+          killLeftovers(tracked).pipe(Effect.andThen(withMarker(startedSince, marker))),
+        ),
+        Effect.flatMap(killLeftovers),
       );
       return { refresh: tracker.refresh, work, settle: tracker.settle, stop };
     };

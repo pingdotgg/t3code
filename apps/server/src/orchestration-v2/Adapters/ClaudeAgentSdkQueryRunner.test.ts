@@ -600,6 +600,61 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
     }),
   );
 
+  // gpg starts its agent under the job that first signs, and every app shares it afterwards. The
+  // stand-in echoes its FIFO, so an answer after the cleanup shows it was left running.
+  it.effect("leaves a GnuPG daemon the CLI started running when the session closes", () =>
+    Effect.gen(function* () {
+      const cli = fakeClaudeCli(
+        [
+          'dir=$(dirname "$0")',
+          `perl -e 'setpgrp(0, 0); exec @ARGV' sleep 600 > "$dir/alive" &`,
+          'echo $! > "$dir/leftover.pid"',
+          // The file's name is what `ps` reports; a multi-call `cat` still needs its own as argv[0].
+          'ln -s "$(command -v cat)" "$dir/gpg-agent"',
+          `perl -e 'setpgrp(0, 0); exec { shift } @ARGV' "$dir/gpg-agent" cat < "$dir/ask" > "$dir/answer" &`,
+          'echo $! > "$dir/daemon.pid"',
+          "cat > /dev/null",
+        ].join("\n"),
+      );
+      const dir = NodePath.dirname(cli);
+      const file = (name: string) => NodePath.join(dir, name);
+      NodeChildProcess.execFileSync("mkfifo", [file("alive"), file("ask"), file("answer")]);
+      const alive = NodeFS.createReadStream(file("alive"));
+      const ask = NodeFS.createWriteStream(file("ask"));
+      const answer = NodeFS.createReadStream(file("answer"), "utf8");
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          for (const name of ["leftover.pid", "daemon.pid"]) {
+            try {
+              process.kill(Number(NodeFS.readFileSync(file(name), "utf8")), "SIGKILL");
+            } catch {}
+          }
+          ask.destroy();
+          NodeFS.rmSync(dir, { recursive: true, force: true });
+        }),
+      );
+      const leftoverStopped = new Promise<void>((resolve) => alive.once("close", () => resolve()));
+      alive.resume();
+      // A write the daemon was killed before reading fails with EPIPE; the closed answer reports it.
+      ask.on("error", () => {});
+      const echoed = (text: string) => {
+        const reply = new Promise<string>((resolve) => {
+          answer.once("data", (chunk) => resolve(String(chunk)));
+          answer.once("close", () => resolve("closed"));
+        });
+        ask.write(text);
+        return Effect.promise(() => reply);
+      };
+
+      const session = yield* openFakeCli(cli).pipe(Effect.provide(realQueryRunner));
+      // The first answer means the stand-in has replaced the shell that started it.
+      assert.strictEqual(yield* echoed("started\n"), "started\n");
+      yield* session.close;
+      yield* Effect.promise(() => leftoverStopped);
+      assert.strictEqual(yield* echoed("still here\n"), "still here\n");
+    }),
+  );
+
   const processRow = (pid: number, ppid: number, startedSecond: number) => ({
     pid,
     ppid,
