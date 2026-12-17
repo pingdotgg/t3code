@@ -1,5 +1,5 @@
 import { resolveSidebarRowLayout, type SidebarRowLayout } from "../threadRowLayout.ts";
-import type { ThreadGroup } from "@t3tools/contracts";
+import type { ProjectIconColor, ThreadGroup } from "@t3tools/contracts";
 import {
   legacyThreadPullRequestKey,
   resolveThreadCurrentPullRequestLink,
@@ -10,6 +10,14 @@ import type { EnvironmentThreadShell } from "./models.ts";
 import type { ThreadListSection } from "./threadList.ts";
 
 type Grouped = { readonly group?: ThreadGroup | null | undefined };
+
+export function threadGroupIcons(threads: readonly Listed[]) {
+  const icons = new Map<string, NonNullable<ThreadGroup["icon"]>>();
+  for (const { group, archivedAt } of threads) {
+    if (archivedAt === null && group?.icon && !icons.has(group.id)) icons.set(group.id, group.icon);
+  }
+  return icons;
+}
 
 export function threadGroups<T extends Grouped>(threads: readonly T[]) {
   const groups = new Map<string, T[]>();
@@ -153,10 +161,14 @@ export interface ThreadGroupRow {
   /** The group name and member count, on the first row of the group only. */
   readonly heading: string | null;
   readonly differences: GroupDifferences;
+  readonly color: ProjectIconColor | undefined;
 }
 
 export function groupRowsEqual(a: ThreadGroupRow | undefined, b: ThreadGroupRow | undefined) {
-  return a === b || (a?.heading === b?.heading && a?.differences === b?.differences);
+  return (
+    a === b ||
+    (a?.heading === b?.heading && a?.differences === b?.differences && a?.color === b?.color)
+  );
 }
 
 // Native virtual lists render a heading with the first row so that shelf offsets
@@ -164,11 +176,13 @@ export function groupRowsEqual(a: ThreadGroupRow | undefined, b: ThreadGroupRow 
 // shelf when `threads` is one page of it: a group with members below the page counts as "3+".
 export function threadGroupRows(
   threads: readonly EnvironmentThreadShell[],
+  icons: ReturnType<typeof threadGroupIcons>,
   loaded: readonly EnvironmentThreadShell[] = threads,
 ) {
   const rows = new Map<EnvironmentThreadShell, ThreadGroupRow>();
   const loadedGroups = loaded === threads ? null : threadGroups(loaded);
   for (const [id, members] of threadGroups(threads)) {
+    const icon = icons.get(id);
     const differences = groupDifferences(members, (t) => `${t.environmentId}:${t.projectId}`);
     const more = (loadedGroups?.get(id)?.length ?? 0) > members.length ? "+" : "";
     for (const thread of members) {
@@ -176,6 +190,7 @@ export function threadGroupRows(
         heading:
           thread === members[0] ? `${thread.group!.name}  ·  ${members.length}${more}` : null,
         differences,
+        color: icon && icon.kind !== "emoji" ? icon.color : undefined,
       });
     }
   }
