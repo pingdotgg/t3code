@@ -377,6 +377,7 @@ function SidebarSortableContext({
   settledVisibleCount,
   routeThreadKey,
   snoozedThreadCount,
+  nest,
 }: Required<
   Omit<Parameters<typeof createSidebarSortingStrategy>[0], "cardHeight" | "slimHeight">
 > & {
@@ -392,6 +393,7 @@ function SidebarSortableContext({
         settledVisibleCount,
         routeThreadKey,
         snoozedThreadCount,
+        nest,
       })
     : IDLE_SORTING_STRATEGY;
   return (
@@ -4003,6 +4005,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 settledVisibleCount={settledVisibleCount}
                 routeThreadKey={routeRowThreadKey}
                 snoozedThreadCount={snoozedThreads.length}
+                nest={dragState?.nest === true}
               >
                 <ul
                   ref={attachTreeRef}

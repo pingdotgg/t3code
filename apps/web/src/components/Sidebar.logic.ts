@@ -292,9 +292,9 @@ const hiddenIn = (item: SidebarListItem | undefined, group: string) =>
 
 /**
  * Where a drag over `overId` puts the dragged row. A thread joins a group under its heading, between
- * its members, or with `nest` (pointer moved right) under an open group's last member; elsewhere it
- * leaves its group. A heading moves with its members, never into another group. In Active, groups
- * list above ungrouped threads, so a drop across that line returns null.
+ * its members, or under an open group's last member with `nest` (pointer moved right); elsewhere it
+ * leaves its group. A heading never moves into another group. In Active, groups list above
+ * ungrouped threads, so a drop across that line ends the group above it, or returns null.
  */
 export function resolveSidebarDropTarget(
   items: readonly SidebarListItem[],
@@ -314,6 +314,18 @@ export function resolveSidebarDropTarget(
   const down = overIndex > activeIndex;
   let at = down ? Math.max(activeIndex, overIndex - block.length + 1) : overIndex;
   const prior = rest[at - 1];
+  // A thread from Pinned or Active can end an open group it lands right under.
+  const ends = (item: SidebarListItem | undefined) =>
+    (active.section === "pinned" || active.section === "active") &&
+    item?.kind === "thread" &&
+    item.group !== undefined &&
+    rest.some(
+      (heading) =>
+        heading.kind === "group" &&
+        heading.group === item.group &&
+        heading.section === item.section &&
+        !heading.collapsed,
+    );
   if (active.kind === "group") {
     const host = prior?.kind === "marker" ? undefined : prior?.group;
     if (host !== undefined && inGroup(rest[at], host)) {
@@ -324,8 +336,10 @@ export function resolveSidebarDropTarget(
       }
     }
   } else if (over.kind === "group" && !down) {
-    // A collapsed heading takes the drop, whichever member the open thread leaves visible.
-    if (over.collapsed || !inGroup(items[overIndex + 1], over.group)) at += 1;
+    // A collapsed heading takes the drop, whichever member the open thread leaves visible. With
+    // `nest`, the slot above a heading under an open group's last member stays in that group.
+    if (!(nest && ends(prior)) && (over.collapsed || !inGroup(items[overIndex + 1], over.group)))
+      at += 1;
   } else if (down && over.kind === "thread" && over.group !== undefined) {
     // Below a collapsed group's visible row, the drop lands past the rows it hides.
     while (hiddenIn(rest[at], over.group)) at += 1;
@@ -359,25 +373,14 @@ export function resolveSidebarDropTarget(
   const before = moved[at - 1];
   const after = moved[at + block.length];
   const own = active.kind === "group" ? active.group : (active.group ?? null);
-  const nests = (group: string) =>
-    nest &&
-    over.kind !== "group" &&
-    (active.section === "pinned" || active.section === "active") &&
-    moved.some(
-      (item) =>
-        item.kind === "group" &&
-        item.group === group &&
-        item.section === section &&
-        !item.collapsed,
-    );
-  const group =
+  const placed =
     active.kind === "group" || section === "settled" || overIndex === activeIndex
       ? own
       : before?.kind === "group"
         ? before.group
         : before?.kind === "thread" &&
             before.group !== undefined &&
-            (inGroup(after, before.group) || before.group === own || nests(before.group))
+            (inGroup(after, before.group) || before.group === own || (nest && ends(before)))
           ? before.group
           : null;
   const loose = (item: SidebarListItem | undefined) =>
@@ -391,10 +394,16 @@ export function resolveSidebarDropTarget(
     );
   // Active lists groups before ungrouped threads, so a row cannot land on the other side of that line.
   const crosses =
-    group === null
+    placed === null
       ? below?.kind === "group" || (below?.kind === "thread" && !loose(below))
       : loose(before);
-  if (section === "active" && crosses) return null;
+  // Under an open group's last member, a thread that cannot stay ungrouped ends that group.
+  const ending =
+    section === "active" && crosses && placed === null && before?.kind === "thread" && ends(before)
+      ? before.group
+      : undefined;
+  if (section === "active" && crosses && ending === undefined) return null;
+  const group = ending ?? placed;
   // The first member of a row's unit: the row itself, or the first member of its group.
   const lead = (index: number, step: 1 | -1): string | null => {
     const item = moved[index];

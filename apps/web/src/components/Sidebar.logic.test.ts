@@ -756,6 +756,41 @@ describe("Working shelf (beta)", () => {
             true,
           ),
         ).toMatchObject({ group: null });
+        // A collapsed group below: its heading is the target for the slot under g2.
+        const later: readonly SidebarListItem[] = [
+          marker("pinned-divider"),
+          heading("G"),
+          member("g1", "G"),
+          member("g2", "G"),
+          heading("Later", true),
+          member("l1", "Later", true),
+          row("a", "active"),
+        ];
+        expect(resolveSidebarDropTarget(later, "a", "heading:Later", true)).toMatchObject({
+          group: "G",
+          activeOrder: ["g1", "g2", "a", "l1"],
+        });
+        expect(resolveSidebarDropTarget(later, "a", "heading:Later")).toMatchObject({
+          group: "Later",
+        });
+        // Another open group below: ungrouped would cross into the groups, so the slot ends G.
+        const two: readonly SidebarListItem[] = [
+          marker("pinned-header"),
+          row("p", "pinned"),
+          marker("pinned-divider"),
+          heading("G"),
+          member("g1", "G"),
+          member("g2", "G"),
+          heading("H"),
+          member("h1", "H"),
+          row("a", "active"),
+        ];
+        expect(resolveSidebarDropTarget(two, "a", "heading:H")).toMatchObject({
+          group: "G",
+          activeOrder: ["g1", "g2", "a", "h1"],
+        });
+        expect(resolveSidebarDropTarget(two, "a", "heading:H", true)).toMatchObject({ group: "G" });
+        expect(resolveSidebarDropTarget(two, "p", "g2")).toMatchObject({ group: "G" });
       });
 
       it("offers a new thread only where one can start, and names machines when they differ", () => {
