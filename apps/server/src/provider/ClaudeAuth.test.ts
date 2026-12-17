@@ -18,17 +18,19 @@ const owner = "session-1";
 const PRINTED_URL = "https://claude.ai/oauth/authorize?abc123";
 const OPENED_URL =
   "https://claude.com/cai/oauth/authorize?code=true&redirect_uri=http%3A%2F%2Flocalhost%3A40123%2Fcallback&state=s";
+const OPENED_CODE_URL =
+  "https://claude.ai/oauth/authorize?code=true&redirect_uri=https%3A%2F%2Fconsole.anthropic.com%2Foauth%2Fcode%2Fcallback&state=s";
 
 // Mirrors `claude auth` 2.1.337 over pipes: a link, a prompt, then the code on stdin.
 // In "browser" mode it opens $BROWSER and waits for the localhost callback, a FIFO here.
-const fakeClaude = (dir: string) => `#!/bin/sh
+const fakeClaude = (dir: string, openedUrl = OPENED_URL) => `#!/bin/sh
 dir='${dir}'
 case "$1 $2" in
 "auth login")
   echo "$3" > "$dir/method"
   echo $$ > "$dir/pid"
   echo "Opening browser to sign in…"
-  if [ -n "$BROWSER" ] && [ "$BROWSER" != true ]; then "$BROWSER" '${OPENED_URL}'; fi
+  if [ -n "$BROWSER" ] && [ "$BROWSER" != true ]; then "$BROWSER" '${openedUrl}'; fi
   echo "If the browser didn't open, visit:"
   echo '${PRINTED_URL}'
   printf 'Paste code here if prompted > '
@@ -51,12 +53,12 @@ esac
 `;
 
 const makeHarness = Effect.fn("ClaudeAuth.test.makeHarness")(function* (
-  options: { readonly statusSaysSignedOut?: boolean } = {},
+  options: { readonly statusSaysSignedOut?: boolean; readonly openedUrl?: string } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
   const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-auth-" });
   const binaryPath = `${dir}/claude`;
-  const script = fakeClaude(dir);
+  const script = fakeClaude(dir, options.openedUrl);
   yield* fs.writeFileString(
     binaryPath,
     options.statusSaysSignedOut ? script.replace('touch "$dir/signed-in"', ":") : script,
@@ -118,6 +120,27 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude Code si
       assert.strictEqual((yield* finished).phase, "succeeded");
       assert.strictEqual((yield* fs.readFileString(`${dir}/method`)).trim(), "--claudeai");
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.live(
+    "accepts a pasted auth code in server mode when the opened URL uses a code callback",
+    () =>
+      Effect.gen(function* () {
+        const { fs, dir, controller, waiting, finished } = yield* makeHarness({
+          openedUrl: OPENED_CODE_URL,
+        });
+        yield* controller.start(owner, Effect.void, undefined, undefined, "server");
+        const prompt = yield* waiting;
+        assert.deepInclude(prompt.interaction, {
+          type: "browser",
+          url: OPENED_CODE_URL,
+          acceptsCallback: true,
+          callbackKind: "code",
+        });
+        yield* controller.complete(owner, { flowId: prompt.flowId!, callbackUrl: "good-code" });
+        assert.strictEqual((yield* finished).phase, "succeeded");
+        assert.strictEqual(yield* fs.readFileString(`${dir}/received`), "good-code");
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
   it.live("fails without echoing a rejected code", () =>
