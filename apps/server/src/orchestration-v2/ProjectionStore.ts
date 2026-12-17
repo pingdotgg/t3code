@@ -683,6 +683,8 @@ export interface ShellSnapshotOptions {
   /** Also the threads in folders inside `worktreePath`. */
   readonly threadIds?: ReadonlyArray<ThreadId>;
   readonly groupId?: string;
+  /** Excludes subagents and side chats using the active shell index. */
+  readonly listedOnly?: boolean;
 }
 
 /** What a shell subscriber's trims read from an active thread, without building its shell. */
@@ -11591,7 +11593,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         listedOnly = false,
         awarenessOnly = false,
       }: ShellSnapshotOptions & {
-        readonly listedOnly?: boolean;
         readonly awarenessOnly?: boolean;
       } = {},
     ) =>
@@ -11782,7 +11783,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   : sql``
             }${
               unsettledOnly
-                ? sql` AND ${indexedField("$.settledAt")} IS NULL AND ${indexedField("$.settledOverride")} IS NOT 'settled'`
+                ? sql` AND ${indexedField("$.settledOverride")} IS NOT 'settled' AND (${indexedField("$.settledAt")} IS NULL OR ${indexedField("$.settledOverride")} = 'active')`
                 : sql``
             }${
               familyOf === undefined

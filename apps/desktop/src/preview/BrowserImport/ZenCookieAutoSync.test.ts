@@ -109,6 +109,8 @@ const withService = <A, E>(
     readonly policyLayer?: Layer.Layer<DesktopManagedPolicy.DesktopManagedPolicy>;
     readonly debounceMs?: number;
     readonly onCopyFile?: (fromPath: string) => void;
+    readonly onReadFileString?: (filePath: string) => void;
+    readonly onGetSession?: () => void;
   },
   use: (service: ZenCookieAutoSync.ZenCookieAutoSync["Service"]) => Effect.Effect<A, E>,
 ) =>
@@ -119,13 +121,16 @@ const withService = <A, E>(
     Effect.provide(
       ZenCookieAutoSync.layerWithOptions({
         ...(input.debounceMs === undefined ? {} : { debounceMs: input.debounceMs }),
-        getSession: () => Effect.succeed(input.session),
+        getSession: () => {
+          input.onGetSession?.();
+          return Effect.succeed(input.session);
+        },
       }).pipe(
         Layer.provide(input.policyLayer ?? DesktopManagedPolicy.layerTest(input.policy)),
         Layer.provide(Layer.succeed(HostProcess.Environment, { HOME: input.home })),
         Layer.provide(Layer.succeed(HostProcess.Platform, "darwin")),
         Layer.provide(
-          input.onCopyFile === undefined
+          input.onCopyFile === undefined && input.onReadFileString === undefined
             ? NodeServices.layer
             : Layer.effect(
                 FileSystem.FileSystem,
@@ -134,6 +139,10 @@ const withService = <A, E>(
                   copyFile: (fromPath, toPath) =>
                     Effect.sync(() => input.onCopyFile?.(fromPath)).pipe(
                       Effect.andThen(fileSystem.copyFile(fromPath, toPath)),
+                    ),
+                  readFileString: (path, encoding) =>
+                    Effect.sync(() => input.onReadFileString?.(path)).pipe(
+                      Effect.andThen(fileSystem.readFileString(path, encoding)),
                     ),
                 })),
               ).pipe(Layer.provideMerge(NodeServices.layer)),
@@ -621,6 +630,135 @@ describe("ZenCookieAutoSync", () => {
               const forced = yield* service.syncNow();
               assert.equal(forced.skipped, 1);
               assert.lengthOf(copiedDatabases, 4);
+            }),
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "reuses the resolved database path and skips getSession when target container cookies are unchanged",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* zenFixture();
+        const fake = cookieSession();
+        let profilesIniReads = 0;
+        let sessionCalls = 0;
+        const copiedDatabases: Array<string> = [];
+        yield* withService(
+          {
+            home: fixture.home,
+            session: fake.session,
+            policy: allow(),
+            onReadFileString: (filePath) => {
+              if (filePath.endsWith("profiles.ini")) profilesIniReads += 1;
+            },
+            onCopyFile: (fromPath) => {
+              if (fromPath.endsWith("cookies.sqlite")) copiedDatabases.push(fromPath);
+            },
+            onGetSession: () => {
+              sessionCalls += 1;
+            },
+          },
+          (service) =>
+            Effect.gen(function* () {
+              yield* service.configure({
+                environmentId: "env1",
+                enabled: true,
+                mappings: [mapping],
+              });
+              assert.equal(profilesIniReads, 1);
+              assert.equal(sessionCalls, 1);
+              assert.lengthOf(copiedDatabases, 1);
+
+              yield* service.syncBeforeNavigate("env1");
+              assert.equal(profilesIniReads, 1);
+              assert.equal(sessionCalls, 1);
+              assert.lengthOf(copiedDatabases, 1);
+
+              // Modify the database in another container so the file fingerprint changes while
+              // the watched default container (0) keeps the exact same cookies.
+              yield* Effect.sync(() => {
+                const database = new NodeSqlite.DatabaseSync(fixture.database);
+                database
+                  .prepare(
+                    "insert into moz_cookies (host, name, value, path, expiry, isSecure, isHttpOnly, sameSite, originAttributes) values (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                  )
+                  .run(
+                    "example.test",
+                    "other-container",
+                    "v3",
+                    "/",
+                    1_800_000_000,
+                    1,
+                    0,
+                    1,
+                    "^userContextId=2",
+                  );
+                database.close();
+              });
+
+              yield* service.syncBeforeNavigate("env1");
+              const forced = yield* service.syncNow();
+              assert.equal(forced.imported, 0);
+              assert.equal(profilesIniReads, 1);
+              assert.equal(sessionCalls, 1);
+              assert.lengthOf(copiedDatabases, 3);
+            }),
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "invalidates the cached database path when the database disappears and the profile leaves profiles.ini",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* zenTwoProfileFixture();
+        const fileSystem = yield* FileSystem.FileSystem;
+        const fake = cookieSession();
+        let profilesIniReads = 0;
+        const copiedDatabases: Array<string> = [];
+        yield* withService(
+          {
+            home: fixture.home,
+            session: fake.session,
+            policy: allow(),
+            onReadFileString: (filePath) => {
+              if (filePath.endsWith("profiles.ini")) profilesIniReads += 1;
+            },
+            onCopyFile: (fromPath) => {
+              if (fromPath.endsWith("cookies.sqlite")) copiedDatabases.push(fromPath);
+            },
+          },
+          (service) =>
+            Effect.gen(function* () {
+              yield* service.configure({
+                environmentId: "env1",
+                enabled: true,
+                mappings: [mapping],
+              });
+              assert.equal(profilesIniReads, 1);
+              assert.lengthOf(copiedDatabases, 1);
+
+              const root = `${fixture.home}/Library/Application Support/zen`;
+              const removedDatabase = `${root}/Profiles/zen.default/cookies.sqlite`;
+              yield* fileSystem.remove(removedDatabase);
+              yield* fileSystem.writeFileString(`${removedDatabase}-wal`, "orphan-wal");
+              yield* fileSystem.writeFileString(
+                `${root}/profiles.ini`,
+                "[Profile1]\nName=Work\nIsRelative=1\nPath=Profiles/zen.work\n",
+              );
+
+              yield* service.syncBeforeNavigate("env1");
+              assert.equal(profilesIniReads, 2);
+              assert.lengthOf(copiedDatabases, 1);
+              assert.isNull((yield* service.getStatus).lastError);
+
+              // Recreating the file outside the allowlist must not bypass profile validation.
+              yield* writeDatabase(removedDatabase, [{ name: "rogue", value: "v9" }]);
+              const forced = yield* service.syncNow();
+              assert.equal(forced.imported, 0);
+              assert.equal(profilesIniReads, 3);
+              assert.lengthOf(copiedDatabases, 1);
             }),
         );
       }).pipe(Effect.provide(NodeServices.layer)),

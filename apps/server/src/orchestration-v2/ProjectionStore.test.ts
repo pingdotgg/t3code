@@ -17289,6 +17289,124 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
               (op.p4.includes("$.settledAt") || op.p4.includes("$.settledOverride")),
           ),
         );
+
+        const subagentId = ThreadId.make("thread:active-shell-subagent");
+        const sideChatId = ThreadId.make("thread:active-shell-side-chat");
+        const activeOverrideWithTimestampId = ThreadId.make("thread:active-shell-active-override");
+        const settledThreadId = ThreadId.make("thread:active-shell-settled");
+        for (const [id, lineage, settledOverride, settledAt] of [
+          [
+            subagentId,
+            {
+              parentThreadId: threadId,
+              rootThreadId: threadId,
+              relationshipToParent: "subagent" as const,
+            },
+            null,
+            null,
+          ],
+          [
+            sideChatId,
+            {
+              parentThreadId: threadId,
+              rootThreadId: threadId,
+              relationshipToParent: null,
+              sideChat: true,
+            },
+            null,
+            null,
+          ],
+          [
+            activeOverrideWithTimestampId,
+            {
+              parentThreadId: null,
+              rootThreadId: activeOverrideWithTimestampId,
+              relationshipToParent: null,
+            },
+            "active" as const,
+            now,
+          ],
+          [
+            settledThreadId,
+            {
+              parentThreadId: null,
+              rootThreadId: settledThreadId,
+              relationshipToParent: null,
+            },
+            null,
+            now,
+          ],
+        ] as const) {
+          yield* store.apply({
+            id: EventId.make(`event:${id}:created`),
+            type: "thread.created",
+            threadId: id,
+            occurredAt: now,
+            payload: {
+              createdBy: "user",
+              creationSource: "web",
+              id,
+              projectId: ProjectId.make("project:active-shell-delegated-from"),
+              title: String(id),
+              providerInstanceId,
+              modelSelection,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+              activeProviderThreadId: null,
+              lineage,
+              forkedFrom: null,
+              lastVisitedAt: null,
+              settledOverride,
+              settledAt,
+              archivedAt: null,
+              createdAt: now,
+              updatedAt: now,
+              deletedAt: null,
+            },
+          });
+        }
+
+        for (const snapshotOptions of [
+          { location: "active", listedOnly: true },
+          { location: "active", listedOnly: true, unsettledOnly: true },
+        ] as const) {
+          const listedTrace = traceSqlStatements();
+          const listedSnapshot = yield* store
+            .getShellSnapshot(snapshotOptions)
+            .pipe(Effect.withTracer(listedTrace.tracer));
+          const listedIds = new Set(listedSnapshot.threads.map((thread) => thread.id));
+          assert.isTrue(listedIds.has(threadId));
+          assert.isTrue(listedIds.has(activeOverrideWithTimestampId));
+          assert.isFalse(listedIds.has(subagentId));
+          assert.isFalse(listedIds.has(sideChatId));
+          assert.equal(listedIds.has(settledThreadId), !("unsettledOnly" in snapshotOptions));
+
+          const listedQuery = listedTrace.statements.find((statement) =>
+            statement.includes("FROM orchestration_v2_projection_threads t"),
+          );
+          assert.isDefined(listedQuery);
+          const listedPlan = (yield* sql.unsafe<{ readonly detail: string }>(
+            `EXPLAIN QUERY PLAN ${listedQuery}`,
+          ))
+            .map((row) => row.detail)
+            .join("\n");
+          assert.include(listedPlan, "orchestration_v2_projection_threads_active_shell_idx");
+          const listedBytecode = yield* sql.unsafe<{ readonly p4: string | null }>(
+            `EXPLAIN ${listedQuery}`,
+          );
+          assert.isFalse(
+            listedBytecode.some(
+              (op) =>
+                typeof op.p4 === "string" &&
+                (op.p4.includes("$.lineage.relationshipToParent") ||
+                  op.p4.includes("$.lineage.sideChat") ||
+                  op.p4.includes("$.settledAt") ||
+                  op.p4.includes("$.settledOverride")),
+            ),
+          );
+        }
       }),
   );
 

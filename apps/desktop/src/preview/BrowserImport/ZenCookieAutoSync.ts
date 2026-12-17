@@ -55,6 +55,7 @@ export interface ZenCookieAutoSyncOptions {
 
 interface ManagedMapping {
   readonly mapping: ZenCookieAutoSyncMapping;
+  resolvedDatabasePath: string | null;
   watcher: NodeFS.FSWatcher | null;
   /** macOS reports no directory event for an in-place WAL append, so files are watched too. */
   readonly fileWatchers: Map<string, NodeFS.FSWatcher>;
@@ -218,6 +219,13 @@ const make = Effect.fn("ZenCookieAutoSync.make")(function* (options: ZenCookieAu
     );
   });
 
+  const resolveEntryDatabasePath = Effect.fnUntraced(function* (entry: ManagedMapping) {
+    if (entry.resolvedDatabasePath !== null) return entry.resolvedDatabasePath;
+    const resolved = yield* databasePath(entry.mapping);
+    if (resolved !== undefined) entry.resolvedDatabasePath = resolved;
+    return resolved;
+  });
+
   const fileFingerprint = Effect.fn("ZenCookieAutoSync.fileFingerprint")(function* (
     database: string,
   ) {
@@ -246,32 +254,44 @@ const make = Effect.fn("ZenCookieAutoSync.make")(function* (options: ZenCookieAu
     entry: ManagedMapping,
     cookies: ReadonlyArray<ImportedCookie>,
   ) {
-    const session = yield* sessionFor(entry.mapping);
-    if (session === undefined) return { imported: 0, skipped: cookies.length, failed: true };
-    let imported = 0;
-    let skipped = 0;
     const written = new Map<string, string>();
+    const pending: Array<{
+      readonly cookie: ImportedCookie;
+      readonly key: string;
+      readonly fingerprint: string;
+    }> = [];
     for (const cookie of cookies) {
       const key = cookieKey(cookie);
       const fingerprint = cookieFingerprint(cookie);
       if (entry.cookies.get(key) === fingerprint) {
         written.set(key, fingerprint);
-        continue;
+      } else {
+        pending.push({ cookie, key, fingerprint });
       }
+    }
+    if (pending.length === 0) {
+      entry.cookies = written;
+      return { imported: 0, skipped: 0, failed: false };
+    }
+    const session = yield* sessionFor(entry.mapping);
+    if (session === undefined) return { imported: 0, skipped: pending.length, failed: true };
+    let imported = 0;
+    let skipped = 0;
+    for (const item of pending) {
       const ok = yield* Effect.tryPromise({
         try: () =>
           session.cookies.set({
-            url: cookie.url,
-            name: cookie.name,
-            value: cookie.value,
-            ...(cookie.domain === undefined ? {} : { domain: cookie.domain }),
-            path: cookie.path,
-            secure: cookie.secure,
-            httpOnly: cookie.httpOnly,
-            sameSite: cookie.sameSite,
-            ...(cookie.expirationDate === undefined
+            url: item.cookie.url,
+            name: item.cookie.name,
+            value: item.cookie.value,
+            ...(item.cookie.domain === undefined ? {} : { domain: item.cookie.domain }),
+            path: item.cookie.path,
+            secure: item.cookie.secure,
+            httpOnly: item.cookie.httpOnly,
+            sameSite: item.cookie.sameSite,
+            ...(item.cookie.expirationDate === undefined
               ? {}
-              : { expirationDate: cookie.expirationDate }),
+              : { expirationDate: item.cookie.expirationDate }),
           }),
         catch: (cause) => new ZenCookieWriteError({ cause }),
       }).pipe(
@@ -280,7 +300,7 @@ const make = Effect.fn("ZenCookieAutoSync.make")(function* (options: ZenCookieAu
       );
       if (ok) {
         imported += 1;
-        written.set(key, fingerprint);
+        written.set(item.key, item.fingerprint);
       } else {
         skipped += 1;
       }
@@ -300,15 +320,30 @@ const make = Effect.fn("ZenCookieAutoSync.make")(function* (options: ZenCookieAu
     return yield* entry.semaphore.withPermits(1)(
       Effect.gen(function* () {
         if (entry.cancelled) return { imported: 0, skipped: 0, changed: false };
-        const database = yield* databasePath(entry.mapping);
+        const hadCachedPath = entry.resolvedDatabasePath !== null;
+        let database = yield* resolveEntryDatabasePath(entry);
         if (database === undefined) return { imported: 0, skipped: 0, changed: false };
-        const fingerprint = yield* fileFingerprint(database);
+        let fingerprint = yield* fileFingerprint(database);
+        if (fingerprint.startsWith("missing|") && hadCachedPath) {
+          entry.resolvedDatabasePath = null;
+          database = yield* resolveEntryDatabasePath(entry);
+          if (database === undefined) return { imported: 0, skipped: 0, changed: false };
+          fingerprint = yield* fileFingerprint(database);
+        }
         if (!force && fingerprint === entry.fileFingerprint) {
           return { imported: 0, skipped: 0, changed: false };
         }
         const cookies = yield* readFirefoxCookies(database, {
           userContextId: entry.mapping.sourceContainerId,
-        }).pipe(Effect.scoped, Effect.provide(platformContext));
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(platformContext),
+          Effect.tapError(() =>
+            Effect.sync(() => {
+              entry.resolvedDatabasePath = null;
+            }),
+          ),
+        );
         const result = yield* writeCookies(entry, cookies);
         // Retry a partial write once on the same file fingerprint, then settle until the database changes
         // so permanently rejected cookies do not re-copy SQLite on every navigation or fs event.
@@ -434,7 +469,7 @@ const make = Effect.fn("ZenCookieAutoSync.make")(function* (options: ZenCookieAu
   };
 
   const watchEntry = Effect.fnUntraced(function* (entry: ManagedMapping) {
-    const database = yield* databasePath(entry.mapping);
+    const database = yield* resolveEntryDatabasePath(entry);
     if (database === undefined) return;
     const path = yield* Path.Path;
     yield* Effect.sync(() => {
@@ -512,6 +547,7 @@ const make = Effect.fn("ZenCookieAutoSync.make")(function* (options: ZenCookieAu
             : previousBySignature.get(mappingSignature(mapping));
           return {
             mapping,
+            resolvedDatabasePath: null,
             watcher: null,
             fileWatchers: new Map(),
             timer: null,
