@@ -114,6 +114,7 @@ interface SendOptions {
   readonly stopBackgroundWork?: true;
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly notification?: OrchestrationV2Notification;
+  readonly explicitQueue?: true;
 }
 
 const dispatchMessage = (
@@ -141,6 +142,7 @@ const dispatchMessage = (
   ...(options.stopBackgroundWork === undefined ? {} : { stopBackgroundWork: true }),
   ...(options.scheduledTaskId === undefined ? {} : { scheduledTaskId: options.scheduledTaskId }),
   ...(options.notification === undefined ? {} : { notification: options.notification }),
+  ...(options.explicitQueue === undefined ? {} : { explicitQueue: options.explicitQueue }),
   dispatchMode,
   createdBy: options.createdBy ?? "user",
   creationSource: options.creationSource ?? "web",

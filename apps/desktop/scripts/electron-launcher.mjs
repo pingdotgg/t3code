@@ -23,7 +23,7 @@ const APP_BUNDLE_ID = isDevelopment
 const APP_PROTOCOL_SCHEMES = isDevelopment
   ? [INSTALL_IDENTITY.devUrlScheme]
   : [INSTALL_IDENTITY.urlScheme];
-const LAUNCHER_VERSION = 21;
+const LAUNCHER_VERSION = 22;
 const developmentMacIconPngPath = NodePath.join(
   repoRoot,
   "assets",
@@ -272,9 +272,7 @@ function resolveMacBundleInfoPlistStrings(executableName) {
     CFBundleIdentifier: APP_BUNDLE_ID,
     CFBundleExecutable: executableName,
     CFBundleIconFile: "icon.icns",
-    NSScreenCaptureUsageDescription: `${INSTALL_IDENTITY.productName} uses screen access for window snapshots and to start chat minimap audio sync. Sync stops video immediately.`,
-    NSAudioCaptureUsageDescription:
-      "The chat minimap reacts to system audio, including calls and alerts. Audio stays on this Mac and is never saved.",
+    NSScreenCaptureUsageDescription: `${INSTALL_IDENTITY.productName} captures the active window when you use the snapshot shortcut.`,
     NSDocumentsFolderUsageDescription: `${INSTALL_IDENTITY.productName} reads project files you open in the desktop app.`,
   };
 }

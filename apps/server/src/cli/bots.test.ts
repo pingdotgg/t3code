@@ -12,9 +12,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as TestConsole from "effect/testing/TestConsole";
-import { Command } from "effect/cli";
 
-import { cli } from "../binCli.ts";
+import { runCliWith } from "../binCli.ts";
 
 const HEADER =
   "owner,sand_agent_id,automation_id,name,other_names,state,trigger_type,scope,execution_runtime,creation_source,created_in_window,first_seen,last_seen,last_action,events,owner_inferred";
@@ -51,14 +50,9 @@ it.effect("t3 bots import-plan prints dry-run counts and changes nothing", () =>
         ],
       }),
     );
-    yield* Command.runWith(cli, { version: "0.0.0" })([
-      "bots",
-      "import-plan",
-      "--inventory",
-      inventory,
-      "--export",
-      selfExport,
-    ]);
+    yield* runCliWith(["bots", "import-plan", "--inventory", inventory, "--export", selfExport], {
+      version: "0.0.0",
+    });
     const output = JSON.parse((yield* TestConsole.logLines).join("\n"));
     // No T3 bot is mapped from the CLI, so the routine that would otherwise be created waits on a mapping.
     assert.deepStrictEqual(output, {

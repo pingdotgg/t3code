@@ -304,9 +304,11 @@ const CommandPaletteResultRow = memo(function CommandPaletteResultRow(props: {
     ? shortcutLabelForCommand(
         props.keybindings,
         props.item.shortcutCommand,
-        props.item.shortcutCommand.startsWith("split.")
-          ? { context: { splitViewActive: true } }
-          : undefined,
+        props.item.shortcutContext
+          ? { context: props.item.shortcutContext }
+          : props.item.shortcutCommand.startsWith("split.")
+            ? { context: { splitViewActive: true } }
+            : undefined,
       )
     : null;
   const showSplitHint =

@@ -483,7 +483,10 @@ describe("Codex usage history", () => {
         .map((row) => row.detail)
         .join("\n");
       assert.notInclude(plan, "CORRELATED SCALAR SUBQUERY");
-      assert.match(plan, /SEARCH event USING INDEX .*stream_id=\?/);
+      assert.match(
+        plan,
+        /SEARCH event USING INDEX orchestration_events_v2_run_updated_idx \(stream_id=\?\)/,
+      );
     }).pipe(Effect.provide(historyLayer)),
   );
 });
@@ -2803,6 +2806,123 @@ describe("UsageService", () => {
       }).pipe(
         Effect.scoped,
         Effect.provide(layerService({ prefix: "usage-incremental", home, settings })),
+      );
+    }),
+  );
+
+  it.effect.each(["readable", "malformed", "unreadable"] as const)(
+    "upgrades a v20 cache with the usage saved in its %s changes file",
+    (changesFile) =>
+      Effect.gen(function* () {
+        const { transcript, settings, home } = yield* setup;
+        const paths = Array.from({ length: 16 }, (_, i) =>
+          NodePath.join(NodePath.dirname(transcript), `session-${i}.jsonl`),
+        );
+        yield* Effect.forEach(paths, (file, i) =>
+          Effect.promise(() => NodeFSP.writeFile(file, claudeLine(i, 1))),
+        );
+        yield* Effect.gen(function* () {
+          const { stateDir } = yield* ServerConfig.ServerConfig;
+          const cachePath = NodePath.join(stateDir, SCAN_CACHE_FILE_NAME);
+          const legacyPath = NodePath.join(stateDir, "usage-scan-cache-v20.json");
+          const cacheFiles = Effect.promise(async () =>
+            (await NodeFSP.readdir(stateDir))
+              .filter((name) => name.startsWith("usage-scan-cache-v20"))
+              .toSorted(),
+          );
+          const service = yield* UsageService.make;
+          yield* service.readSummary(WINDOW);
+          yield* service.awaitPersisted;
+          yield* Effect.promise(() => NodeFSP.appendFile(paths[0]!, claudeLine(20, 2)));
+          assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 18);
+          yield* service.awaitPersisted;
+
+          let legacyChanges = "";
+          yield* Effect.promise(async () => {
+            for (const suffix of ["", ".changes"]) {
+              const document = decodeUnknownJsonString(
+                await NodeFSP.readFile(`${cachePath}${suffix}`, "utf8"),
+              ) as object;
+              legacyChanges = encodeUnknownJsonString({ ...document, version: 20 });
+              await NodeFSP.writeFile(`${legacyPath}${suffix}`, legacyChanges);
+              await NodeFSP.rm(`${cachePath}${suffix}`);
+            }
+            for (const file of paths) await NodeFSP.rm(file);
+            if (changesFile === "readable") return;
+            await NodeFSP.rm(`${legacyPath}.changes`);
+            if (changesFile === "malformed") await NodeFSP.writeFile(`${legacyPath}.changes`, "{");
+            else await NodeFSP.mkdir(`${legacyPath}.changes`);
+          });
+
+          if (changesFile !== "readable") {
+            const upgraded = yield* UsageService.make;
+            assert.strictEqual(totalOutputTokens(yield* upgraded.readSummary(WINDOW)), 16);
+            yield* upgraded.awaitPersisted;
+            yield* Effect.promise(() => NodeFSP.stat(cachePath));
+            assert.deepStrictEqual(yield* cacheFiles, [
+              "usage-scan-cache-v20.json",
+              "usage-scan-cache-v20.json.changes",
+            ]);
+            yield* Effect.promise(async () => {
+              await NodeFSP.rm(`${legacyPath}.changes`, { recursive: true });
+              await NodeFSP.writeFile(`${legacyPath}.changes`, legacyChanges);
+            });
+          }
+
+          const merged = yield* UsageService.make;
+          assert.strictEqual(totalOutputTokens(yield* merged.readSummary(WINDOW)), 18);
+          yield* merged.awaitPersisted;
+          assert.deepStrictEqual(yield* cacheFiles, []);
+          const restarted = yield* UsageService.make;
+          assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 18);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(layerService({ prefix: "usage-v20-changes-upgrade", home, settings })),
+        );
+      }),
+  );
+
+  it.effect("keeps usage that only an older server's v20 snapshot holds", () =>
+    Effect.gen(function* () {
+      const { transcript, settings, home } = yield* setup;
+      const deleted = NodePath.join(NodePath.dirname(transcript), "deleted.jsonl");
+      yield* Effect.promise(async () => {
+        await NodeFSP.writeFile(transcript, claudeLine(1, 10));
+        await NodeFSP.writeFile(deleted, claudeLine(2, 5));
+      });
+      yield* Effect.gen(function* () {
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        const cachePath = NodePath.join(stateDir, SCAN_CACHE_FILE_NAME);
+        const legacyPath = NodePath.join(stateDir, "usage-scan-cache-v20.json");
+        const older = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* older.readSummary(WINDOW)), 15);
+        yield* older.awaitPersisted;
+        const legacySnapshot = yield* Effect.promise(async () => {
+          const document = decodeUnknownJsonString(
+            await NodeFSP.readFile(cachePath, "utf8"),
+          ) as object;
+          await NodeFSP.rm(cachePath);
+          await NodeFSP.rm(deleted);
+          return encodeUnknownJsonString({ ...document, version: 20 });
+        });
+
+        const current = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* current.readSummary(WINDOW)), 10);
+        yield* current.awaitPersisted;
+        yield* Effect.promise(() => NodeFSP.writeFile(legacyPath, legacySnapshot));
+
+        const merged = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* merged.readSummary(WINDOW)), 15);
+        yield* merged.awaitPersisted;
+        assert.notInclude(
+          yield* Effect.promise(() => NodeFSP.readdir(stateDir)),
+          "usage-scan-cache-v20.json",
+        );
+        const restarted = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 15);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(layerService({ prefix: "usage-v20-snapshot-merge", home, settings })),
       );
     }),
   );

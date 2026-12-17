@@ -30,9 +30,9 @@ import {
 } from "../bots/toolPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TeamRelay from "../teamRelay/TeamRelay.ts";
-import { AntigravityProviderCapabilities } from "./Adapters/AntigravityAdapter.ts";
+import { AntigravityProviderCapabilities } from "../provider/acp/AntigravityConfig.ts";
 import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapter.ts";
-import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 

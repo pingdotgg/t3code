@@ -86,6 +86,7 @@ The last matching rule in `keybindings.json` wins, even across different command
 - `thread.popout` (desktop only) opens the thread in its own window or returns it to the main window. Enable **Settings → Labs → Thread pop-out windows** and assign a shortcut to use it.
 - `thread.regenerateTitle`: Regenerates the focused thread's title (unbound by default).
 - `thread.previous` / `thread.next` (`mod+shift+[` / `mod+shift+]`, or `Alt+Up` / `Alt+Down`): Moves through the threads in sidebar order, switching the focused split pane. `Alt+Up/Down` works from the composer and anywhere outside the terminal and other text fields; in the composer, `Alt+Up` edits your last queued message instead when there is one. On the Messaging page the same keys switch conversations.
+- `thread.previousTurn` / `thread.nextTurn` (unbound by default): Jumps to the previous or next prompt in the open thread, like the minimap arrows.
 - `thread.toggleRead` (unbound by default): Marks the focused thread's latest result read or unread.
 - `chat.citeSelection`: Cites the text selected in an assistant message, like clicking **Cite** (unbound by default).
 - `thread.undo` (`mod+z`): Undoes recent sidebar actions (unpin, settle, snooze, archive, discard draft) within 5 seconds, including consecutive actions of the same kind.
