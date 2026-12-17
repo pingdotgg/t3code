@@ -2015,7 +2015,9 @@ export class GhosttyTerminalSurface {
 
   // Cancelling auxclick is what stops Firefox's PRIMARY paste event.
   private readonly onAuxClick = (event: MouseEvent) => {
-    if (event.button === 1 && this.middleClickHandled) event.preventDefault();
+    if (event.button !== 1) return;
+    if (this.middleClickHandled) event.preventDefault();
+    this.middleClickHandled = false;
   };
 
   private readonly onContextMenu = (event: MouseEvent) => {
