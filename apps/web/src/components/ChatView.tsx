@@ -3421,11 +3421,12 @@ export default function ChatView(props: ChatViewProps) {
           return false;
         }
         // Escape closes the usage-limits panel the user opened before it stops the turn.
-        // A pending question's drawer hides the panel, so Escape stops the turn then.
+        // A pending question's drawer or a maximized right panel hides it; Escape stops the turn then.
         if (
           event.key === "Escape" &&
           usageLimitsBanner !== null &&
-          pendingUserInputs.length === 0
+          pendingUserInputs.length === 0 &&
+          !rightPanelMaximized
         ) {
           closeUsageLimits();
           return;
