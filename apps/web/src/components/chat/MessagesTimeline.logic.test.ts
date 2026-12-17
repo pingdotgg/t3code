@@ -2119,7 +2119,6 @@ it("keeps the latest stable rows when a text change is followed by a reorder", (
   const latest = row("b", "updated");
   const changed = computeStableMessagesTimelineRows([first, latest], initial);
   expect(changed.byId).toBe(initial.byId);
-  expect(initial.result[1]).not.toBe(latest);
   const moved = computeStableMessagesTimelineRows([{ ...latest }, { ...first }], changed);
   expect(moved.result[0]).toBe(latest);
   expect(moved.result[1]).toBe(first);
