@@ -6565,11 +6565,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 Object.fromEntries(payload.item.changes.map(({ path, kind }) => [path, kind])),
               );
               if (!codexItemStatus(payload.item.status).completed) {
-                // Keep paths/kinds for failure settlement without retaining patch bodies.
-                context.runningFileChangeItems.set(payload.item.id, {
-                  ...payload.item,
-                  changes: payload.item.changes.map(({ path, kind }) => ({ path, kind, diff: "" })),
-                });
+                context.runningFileChangeItems.set(payload.item.id, payload.item);
               }
               yield* emitFileChangeArtifacts(context, payload.item);
               return;
