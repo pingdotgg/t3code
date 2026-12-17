@@ -1070,8 +1070,30 @@ const RelayHealthGroup = HttpApiGroup.make("health")
   )
   .annotate(OpenApi.Description, "Service health and readiness.");
 
+/**
+ * A relay mint verification key. Keys other than the one an environment pinned at link time carry
+ * an endorsement signed by an earlier key, so environments can follow a rotation without relinking.
+ */
+export const RelayCloudMintKey = Schema.Struct({
+  kid: TrimmedNonEmptyString,
+  publicKey: TrimmedNonEmptyString,
+  endorsement: Schema.optional(TrimmedNonEmptyString),
+});
+export type RelayCloudMintKey = typeof RelayCloudMintKey.Type;
+
+export const RelayCloudMintKeysResponse = Schema.Struct({
+  keys: Schema.Array(RelayCloudMintKey),
+});
+export type RelayCloudMintKeysResponse = typeof RelayCloudMintKeysResponse.Type;
+
+export const RELAY_CLOUD_MINT_KEYS_PATH = "/.well-known/t3-cloud-mint-keys";
+
 const RelayMetadataGroup = HttpApiGroup.make("metadata")
   .add(
+    HttpApiEndpoint.get("cloudMintKeys", RELAY_CLOUD_MINT_KEYS_PATH, {
+      success: RelayCloudMintKeysResponse,
+      error: RelayInternalError,
+    }).annotate(OpenApi.Summary, "List cloud mint verification keys"),
     HttpApiEndpoint.get("authorizationServer", "/.well-known/oauth-authorization-server", {
       success: RelayAuthorizationServerMetadata,
     }).annotate(OpenApi.Summary, "Read OAuth authorization-server metadata"),

@@ -24,6 +24,12 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   bound to the request nonce and client proof key so nothing behind the tunnel can impersonate the
   environment ([`CloudLink.ts`](../../apps/server/src/cloud/CloudLink.ts),
   [`EnvironmentConnector.ts`](../../infra/relay/src/environments/EnvironmentConnector.ts)).
+- **Mint key rotation follows signatures, not TLS.** An environment pins the relay's mint key at
+  link time. Relay tokens name their key by `kid`; for an unknown one the environment fetches the
+  relay's key list and trusts only keys endorsed, through a chain, by a key it already trusts
+  ([`CloudMintKeys.ts`](../../apps/server/src/cloud/CloudMintKeys.ts)). Unknown `kid`s arrive on
+  public webhook headers, so refetching is rate limited. Endorsement covers planned rotation, not a
+  stolen key: whoever holds it can endorse their own, so recovering from theft means relinking.
 - **Explicit trust assumption & device approval.** DPoP protects an honest exchange, not a
   compromised relay signing key. Enabling `requireConnectDeviceApproval` shifts trust from the relay
   to approved DPoP key thumbprints: untrusted keys mint credentials that cannot be spent until

@@ -4,16 +4,15 @@ import {
   normalizeRelayIssuer,
   RELAY_HOOK_DELIVERY_HEADER,
   RELAY_HOOK_DELIVERY_TYP,
-  verifyRelayJwt,
 } from "@t3tools/shared/relayJwt";
 import * as Context from "effect/Context";
-import * as Signature from "effect/crypto/Signature";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import { CLOUD_MINT_PUBLIC_KEY, RELAY_ISSUER_SECRET, RELAY_URL_SECRET } from "../cloud/config.ts";
+import * as CloudMintKeys from "../cloud/CloudMintKeys.ts";
+import { RELAY_ISSUER_SECRET, RELAY_URL_SECRET } from "../cloud/config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 
 /** Covers the relay's 24-hour hold plus a margin. */
@@ -37,7 +36,7 @@ export class RelayDeliveryProof extends Context.Service<
 const make = Effect.gen(function* () {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const environment = yield* ServerEnvironment.ServerEnvironment;
-  const signature = yield* Signature.Signature;
+  const mintKeys = yield* CloudMintKeys.CloudMintKeys;
   const verify: RelayDeliveryProof["Service"]["verify"] = Effect.fn("webhook.verifyRelayDelivery")(
     function* (input) {
       const proof = input.headers[RELAY_HOOK_DELIVERY_HEADER];
@@ -46,22 +45,20 @@ const make = Effect.gen(function* () {
       if (proof === undefined || deliveryId === undefined || receivedAt === undefined) {
         return Option.none();
       }
-      const publicKey = text(yield* secrets.get(CLOUD_MINT_PUBLIC_KEY));
       const issuer = Option.orElse(text(yield* secrets.get(RELAY_ISSUER_SECRET)), () =>
         Option.none<string>(),
       );
       const relayUrl = text(yield* secrets.get(RELAY_URL_SECRET));
       const relayIssuer = Option.isSome(issuer) ? issuer : relayUrl;
-      if (Option.isNone(publicKey) || Option.isNone(relayIssuer)) return Option.none();
+      if (Option.isNone(relayIssuer)) return Option.none();
       const environmentId = yield* environment.getEnvironmentId;
-      const payload = yield* verifyRelayJwt(RelayHookDeliveryProofPayload, {
-        publicKey: publicKey.value,
+      const payload = yield* mintKeys.verify(RelayHookDeliveryProofPayload, {
         token: proof,
         typ: RELAY_HOOK_DELIVERY_TYP,
         issuer: normalizeRelayIssuer(relayIssuer.value),
         audience: `t3-env:${environmentId}`,
         maxTokenAge: MAX_PROOF_AGE,
-      }).pipe(Effect.provideService(Signature.Signature, signature), Effect.option);
+      });
       // The proof must name exactly this delivery, so it cannot be lifted onto another one.
       if (
         Option.isNone(payload) ||
@@ -79,4 +76,6 @@ const make = Effect.gen(function* () {
   return RelayDeliveryProof.of({ verify });
 });
 
-export const layer = Layer.effect(RelayDeliveryProof, make);
+export const layer = Layer.effect(RelayDeliveryProof, make).pipe(
+  Layer.provide(CloudMintKeys.layer),
+);

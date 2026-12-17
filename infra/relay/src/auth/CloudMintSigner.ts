@@ -2,10 +2,13 @@ import {
   importRelayPrivateKey,
   importRelayPublicKey,
   RelayJwtError,
+  relayKeyId,
   signRelayJwt,
   verifyRelayJwt,
 } from "@t3tools/shared/relayJwt";
+import type { RelayCloudMintKey } from "@t3tools/contracts/relay";
 import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
 import * as Signature from "effect/crypto/Signature";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -33,6 +36,8 @@ export class CloudMintSigner extends Context.Service<
         readonly maxTokenAge?: Duration.Input;
       },
     ) => Effect.Effect<A, RelayJwtError>;
+    /** Keys environments may verify relay tokens with, served at the cloud mint keys endpoint. */
+    readonly keys: Effect.Effect<ReadonlyArray<RelayCloudMintKey>, RelayJwtError>;
   }
 >()("t3code-relay/auth/CloudMintSigner") {}
 
@@ -55,10 +60,14 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const config = yield* RelayConfiguration.RelayConfiguration;
     const signature = yield* Signature.Signature;
+    const digest = yield* Digest.Digest;
     const privateKey = cacheSuccess(
       importRelayPrivateKey(Redacted.value(config.cloudMintPrivateKey)),
     );
     const publicKey = cacheSuccess(importRelayPublicKey(config.cloudMintPublicKey));
+    const kid = cacheSuccess(
+      relayKeyId(config.cloudMintPublicKey).pipe(Effect.provideService(Digest.Digest, digest)),
+    );
 
     return CloudMintSigner.of({
       sign: Effect.fn("CloudMintSigner.sign")(function* (input) {
@@ -67,7 +76,12 @@ export const layer = Layer.effect(
             (cause) => new RelayJwtError({ operation: "sign", typ: input.typ, cause }),
           ),
         );
-        return yield* signRelayJwt({ ...input, privateKey: key }).pipe(
+        const keyId = yield* kid.pipe(
+          Effect.mapError(
+            (cause) => new RelayJwtError({ operation: "sign", typ: input.typ, cause }),
+          ),
+        );
+        return yield* signRelayJwt({ ...input, kid: keyId, privateKey: key }).pipe(
           Effect.provideService(Signature.Signature, signature),
         );
       }),
@@ -87,6 +101,10 @@ export const layer = Layer.effect(
           Effect.provideService(Signature.Signature, signature),
         );
       }),
+      keys: kid.pipe(
+        Effect.map((keyId) => [{ kid: keyId, publicKey: config.cloudMintPublicKey }]),
+        Effect.mapError((cause) => new RelayJwtError({ operation: "sign", cause })),
+      ),
     });
   }),
 );
