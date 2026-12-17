@@ -11,7 +11,9 @@ const foldThreadSearchCase = (text: string) =>
 
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // A decomposed match must end on a whole character: ᄒ+ᅡ (하) is also how ᄒ+ᅡ+ᆫ (한) starts.
-const WHOLE_CHARACTER_END = "(?![\\p{M}\\u1160-\\u11FF\\uD7B0-\\uD7FF])";
+const DECOMPOSED_CHARACTER = "[\\p{M}\\u1160-\\u11FF\\uD7B0-\\uD7FF]";
+const WHOLE_CHARACTER_END = `(?!${DECOMPOSED_CHARACTER})`;
+const ENDS_DECOMPOSED = new RegExp(`${DECOMPOSED_CHARACTER}$`, "u");
 // As in composed text, a match never ends on a letter that the next mark (U+0300 and up) composes with.
 const splitsCharacter = (text: string, end: number) =>
   text.charCodeAt(end) >= 0x300 && text.slice(end - 1, end + 1).normalize("NFC").length === 1;
@@ -40,6 +42,7 @@ function compileThreadSearchQuery(query: string): CompiledThreadSearchQuery {
     const alternatives = forms.map((form) => form.split(/\s+/).map(escapeRegExp).join("\\s+"));
     const decomposed = forms.indexOf(foldThreadSearchCase(query.normalize("NFD")));
     if (forms.length > 1) alternatives[decomposed] += WHOLE_CHARACTER_END;
+    if (forms.length > 2 && ENDS_DECOMPOSED.test(folded)) alternatives[0] += WHOLE_CHARACTER_END;
     pattern = new RegExp(`${anchor}(?:${alternatives.join("|")})`, "gu");
   }
   cachedQuery = { query, folded, pattern };
