@@ -7,10 +7,16 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import { AcpRequestError } from "effect-acp/errors";
+import { expect, it } from "vite-plus/test";
 
 import { AcpRegistrySettings } from "../settings.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
-import { ACP_REGISTRY_PROVIDER, makeAcpRegistryAdapter } from "./adapter.ts";
+import {
+  ACP_REGISTRY_PROVIDER,
+  acpRegistryPromptFailure,
+  makeAcpRegistryAdapter,
+} from "./adapter.ts";
 
 const FIXTURE_SETTINGS = Schema.decodeSync(AcpRegistrySettings)({
   enabled: true,
@@ -45,4 +51,36 @@ AdapterContract.suite("AcpRegistryAdapter", {
       }),
   }),
   layer: acpRegistryLayer,
+});
+
+it("preserves Devin's retryable flag on prompt errors", () => {
+  const error = new AcpRequestError({
+    code: -32021,
+    method: "session/prompt",
+    errorMessage: "The model ended its turn without a response.",
+    data: { "cognition.ai/errorKind": "empty_response", "cognition.ai/retryable": true },
+  });
+
+  expect(acpRegistryPromptFailure("devin", error)).toMatchObject({
+    class: "provider_error",
+    code: "-32021",
+    retryable: true,
+  });
+  expect(acpRegistryPromptFailure("other", error).retryable).toBeNull();
+  expect(
+    acpRegistryPromptFailure("devin", new AcpRequestError({ ...error, method: "session/new" }))
+      .retryable,
+  ).toBeNull();
+  expect(
+    acpRegistryPromptFailure(
+      "devin",
+      new AcpRequestError({ ...error, data: { "cognition.ai/retryable": false } }),
+    ).retryable,
+  ).toBe(false);
+  expect(
+    acpRegistryPromptFailure(
+      "devin",
+      new AcpRequestError({ ...error, data: { "cognition.ai/retryable": "true" } }),
+    ).retryable,
+  ).toBeNull();
 });

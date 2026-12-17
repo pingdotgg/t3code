@@ -119,8 +119,18 @@ export function registerMistralVibeAcpExtensions(context: AcpAdapterExtensionCon
 }
 
 export function acpRegistryPromptFailure(agentId: string, cause: unknown) {
+  const retryable =
+    agentId === "devin" &&
+    isAcpRequestError(cause) &&
+    cause.method === "session/prompt" &&
+    typeof cause.data === "object" &&
+    cause.data !== null &&
+    "cognition.ai/retryable" in cause.data
+      ? cause.data["cognition.ai/retryable"]
+      : undefined;
   return makeProviderFailure({
     cause,
+    retryable: typeof retryable === "boolean" ? retryable : null,
     ...(isAcpRequestError(cause)
       ? {
           message: cause.errorMessage,
