@@ -503,6 +503,32 @@ it.effect("decodes negotiated PCM16 and leaves out partial text the client decli
   }).pipe(Effect.scoped, Effect.provide(layer));
 });
 
+it.effect("a streamed dictation honors dictionary terms the streaming decoder ignored", () => {
+  const { native, layer } = makeHarness();
+  return Effect.gen(function* () {
+    const speech = yield* SpeechService.SpeechService;
+    native.supportsVocabulary = true;
+    // What Parakeet produced for one recording with these terms as vocabulary: streaming
+    // decoding ignored them, a full-recording pass applied them.
+    native.finish.mockResolvedValueOnce(
+      "Use OPIS for planning, DeepSeq for implementation and Fable for review.",
+    );
+    native.transcribe.mockResolvedValueOnce({
+      text: "Use Opus for planning, DeepSeek for implementation and Fable for review.",
+    });
+    const stream = yield* speech.startStream({
+      ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+      speechCustomWords: [
+        { term: "Opus", aliases: [] },
+        { term: "DeepSeek", aliases: [] },
+        { term: "Fable", aliases: [] },
+      ],
+    });
+    yield* stream.feed(pcm());
+    expect(yield* stream.finish).toContain("DeepSeek for implementation");
+  }).pipe(Effect.scoped, Effect.provide(layer));
+});
+
 it.effect("matches straight and curly apostrophes in exact dictionary entries", () => {
   const { native, layer } = makeHarness();
   return Effect.gen(function* () {
