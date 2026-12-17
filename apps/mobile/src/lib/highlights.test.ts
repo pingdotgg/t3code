@@ -19,19 +19,25 @@ describe("highlightCode", () => {
       "second`; // done",
       "",
     ].join("\n");
+    const markdown = "*text* and **bold** [Example](https://example.com/foo(test)bar)";
 
-    for (const [scheme, theme] of [
-      ["light", pierreLight],
-      ["dark", pierreDark],
+    for (const [lang, source] of [
+      ["tsx", code],
+      ["markdown", markdown],
     ] as const) {
-      const expected = codeToTokens(code, { lang: "tsx", theme }).tokens.map((line) =>
-        line.map((token) => ({
-          content: token.content,
-          color: token.color ?? null,
-          fontStyle: token.fontStyle ?? null,
-        })),
-      );
-      expect(highlightCode(code, "tsx", scheme)).toEqual(expected);
+      for (const [scheme, theme] of [
+        ["light", pierreLight],
+        ["dark", pierreDark],
+      ] as const) {
+        const expected = codeToTokens(source, { lang, theme }).tokens.map((line) =>
+          line.map((token) => ({
+            content: token.content,
+            color: token.color ?? null,
+            fontStyle: token.fontStyle ?? null,
+          })),
+        );
+        expect(highlightCode(source, lang, scheme)).toEqual(expected);
+      }
     }
   });
 });
