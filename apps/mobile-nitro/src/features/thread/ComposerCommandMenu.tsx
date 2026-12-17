@@ -1037,6 +1037,12 @@ export const ComposerCommandMenu = memo(
         unmount?.();
       };
     }, [environmentId, instanceId, cwd, open]);
+    const query = props.trigger?.query ?? null;
+    // Remounting the atom reuses its cached plan, so typing in the menu rechecks the snapshot explicitly.
+    useEffect(() => {
+      if (query === null || !cwd || !instanceId) return;
+      appAtomRegistry.refresh(providerWorkspaceSnapshotRefresh({ environmentId, instanceId, cwd }));
+    }, [environmentId, instanceId, cwd, query]);
     if (props.trigger === null) return null;
     return (
       <MenuPopover
