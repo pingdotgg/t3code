@@ -1336,8 +1336,19 @@ function CheckoutGitActionsControl({
 
     if (result._tag === "Failure") {
       if (isAtomCommandInterrupted(result)) {
-        if (featureBranch && createdBranch && branchFollower?.canFollow()) {
-          branchFollower.follow(createdBranch);
+        if (featureBranch && createdBranch && gitCwd !== null && branchFollower?.canFollow()) {
+          const status = await refreshVcsStatus({
+            environmentId: activeEnvironmentId,
+            input: { cwd: gitCwd, localOnly: true },
+          });
+          if (
+            status._tag === "Success" &&
+            !("omitted" in status.value) &&
+            status.value.refName === createdBranch &&
+            branchFollower.canFollow()
+          ) {
+            branchFollower.follow(createdBranch);
+          }
         }
         requestVcsStatusRefresh(refreshVcsStatus, activeEnvironmentId, gitCwd);
         return false;
