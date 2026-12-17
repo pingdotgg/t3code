@@ -204,24 +204,20 @@ describe("sortInboxThreadsByReturn", () => {
     ]);
     const idle = { ...origin, id: ThreadId.make("idle"), latestRun: null, activeOrderKey: null };
     expect(order([idle, other, child])).toEqual(["other", "idle", "child"]);
+  });
 
-    // Older threads reopened after the group was arranged join below its members.
-    const moved = { ...origin, activeOrderAt: at(13) };
-    const reopened = { ...thread("reopened", false), unsettledAt: at(14), group };
-    expect(sortInboxThreadsByReturn([reopened, child, other, moved])).toEqual([
-      other,
-      moved,
-      child,
-      reopened,
-    ]);
-    const another = { ...thread("another", false), unsettledAt: at(15), group };
-    expect(sortInboxThreadsByReturn([another, reopened, child, other, moved])).toEqual([
-      other,
-      moved,
-      child,
-      reopened,
-      another,
-    ]);
+  it("lists a reopened first thread first again in its arranged group", () => {
+    const arranged = { id: "arranged", name: "Arranged" };
+    // Settling cleared A's key; B kept the key from dragging the group.
+    const a = { ...thread("a", false), createdAt: at(1), unsettledAt: at(5), group: arranged };
+    const b = {
+      ...thread("b", false),
+      createdAt: at(2),
+      activeOrderKey: "t",
+      activeOrderAt: at(4),
+      group: arranged,
+    };
+    expect(sortInboxThreadsByReturn([b, a]).map((entry) => entry.id)).toEqual(["a", "b"]);
   });
 });
 
