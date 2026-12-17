@@ -17,6 +17,7 @@ import * as Ref from "effect/Ref";
 import * as McpClientOAuth from "./McpClientOAuth.ts";
 import type { McpThreadInvocationScope } from "./McpInvocationContext.ts";
 import { parseCredentialDestination } from "./mcpUpstreamDestination.ts";
+import { StdioRoutes } from "./StdioMcp.ts";
 import { agentTools } from "./resolveAgentTools.ts";
 
 export const MCP_GATEWAY_PATH_PREFIX = "/mcp/up/";
@@ -30,6 +31,7 @@ interface ThreadBinding {
   /** The provider session credential the routed URLs were issued with. */
   readonly credentialId: string;
   readonly providerInstanceId: ProviderInstanceId;
+  readonly stdio: StdioRoutes;
   /** HTTP servers the gateway may sign in to, as configured, secrets materialized. */
   readonly candidates: ReadonlyMap<string, McpGatewayUpstream>;
   /** The subset the session was pointed at the gateway for. */
@@ -74,6 +76,11 @@ export class McpGateway extends Context.Service<
      * for pointed at the gateway. Off, or for another provider, the tools come back unchanged.
      */
     readonly route: (input: McpGatewayRouteInput) => Effect.Effect<McpProviderSessionTools>;
+    /** Only the Claude adapter registers command servers, once it knows the CLI environment. */
+    readonly stdio: (
+      threadId: ThreadId,
+      credentialId: string,
+    ) => Effect.Effect<StdioRoutes | undefined>;
     /** A server T3 itself signs in to for this thread's gateway sessions on this provider. */
     readonly signInTarget: (
       threadId: ThreadId,
@@ -132,6 +139,12 @@ const make = Effect.gen(function* () {
     });
   });
 
+  const revoke = (binding: ThreadBinding) => {
+    for (const route of binding.stdio.values()) route.close();
+    binding.stdio.clear();
+    return Deferred.succeed(binding.revoked, undefined);
+  };
+
   /** Removes bindings matching `drop` and ends their relays. */
   const removeWhere = (drop: (threadId: ThreadId, binding: ThreadBinding) => boolean) =>
     Ref.modify(bindings, (map) => {
@@ -145,7 +158,7 @@ const make = Effect.gen(function* () {
       return [removed, removed.length === 0 ? map : next] as const;
     }).pipe(
       Effect.flatMap((removed) =>
-        Effect.forEach(removed, (binding) => Deferred.succeed(binding.revoked, undefined), {
+        Effect.forEach(removed, revoke, {
           discard: true,
         }),
       ),
@@ -194,6 +207,7 @@ const make = Effect.gen(function* () {
         providerInstanceId: input.providerInstanceId,
         candidates,
         routed,
+        stdio: new StdioRoutes(),
         sessions: new Map(),
         signInRequired: new Set(),
         revoked: freshRevoked,
@@ -202,7 +216,7 @@ const make = Effect.gen(function* () {
     });
     if (displaced !== undefined) {
       // A changed or raced route ends the displaced binding's relays immediately.
-      yield* Deferred.succeed(displaced.revoked, undefined);
+      yield* revoke(displaced);
     }
     return agentTools(servers, input.tools.disabledSkills, input.tools.disabledAgentMcpServers);
   });
@@ -261,6 +275,10 @@ const make = Effect.gen(function* () {
 
   return McpGateway.of({
     route,
+    stdio: Effect.fn("McpGateway.stdio")(function* (threadId, credentialId) {
+      const binding = (yield* Ref.get(bindings)).get(threadId);
+      return binding?.credentialId === credentialId ? binding.stdio : undefined;
+    }),
     signInTarget,
     upstream,
     signInRequired: Effect.fn("McpGateway.signInRequired")(function* (
