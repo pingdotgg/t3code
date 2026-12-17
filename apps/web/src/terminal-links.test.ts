@@ -446,6 +446,25 @@ describe("extractTerminalLinks", () => {
     });
   });
 
+  it.each([
+    ["possible bashism in build.sh line 3 (exponentiation is not POSIX):", "build.sh"],
+    [
+      "possible bashism in build.sh line 4 (alternative test command ([[ foo ]] should be [ foo ])):",
+      "build.sh",
+    ],
+    ["possible bashism in postinst line 3 (exponentiation is not POSIX):", "postinst"],
+  ])("opens the script of the checkbashisms warning %j at its line", (line, path) => {
+    const row = /line (\d+)/u.exec(line)?.[1];
+    expect(extractTerminalLinks(line)).toEqual([
+      {
+        kind: "path",
+        text: `${path}:${row}`,
+        start: line.indexOf(path),
+        end: line.indexOf(path) + path.length,
+      },
+    ]);
+  });
+
   it("leaves a bare name before other text after a line number unlinked", () => {
     expect(extractTerminalLinks("notes.md:3: parser error in the plan")).toEqual([]);
   });
