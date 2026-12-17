@@ -8431,7 +8431,11 @@
           [
             "term",
             "select",
-            { "cr": "demande de modification", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "demande de modification",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8440,7 +8444,11 @@
           [
             "term",
             "select",
-            { "cr": "demandes de modification", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "demandes de modification",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -13673,7 +13681,17 @@
   "ec4bf0bce12d6b9c": "Association...",
   "3e42814d5a07cf27": "Associer",
   "2fa87a620c5db1e0": "Associer une pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " veut fusionner dans ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " veut fusionner dans ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Impossible d’enregistrer l’accès des mainteneurs",
   "0132728080519974": [
     "Impossible de copier le lien de la ",
@@ -15325,7 +15343,14 @@
   "90084d8fffa782d8": "Associée par vous",
   "d7ed527e069220cf": "Créée depuis ce fil",
   "8f6d43742110dd63": "Associée par l’agent",
-  "a3d03da7c8b9912e": ["associée", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "associée",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Trouvée dans la pile",
   "edd5611a96a67013": "Écartée",
   "3d6039f3e56f6448": "En attente de l’état de l’hôte",
@@ -15358,10 +15383,24 @@
   "5f029a6440de2840": "Éléments associés indisponibles",
   "f4c3f09d10b451b3": "L’environnement du fil n’est pas disponible.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " associée"], "other": [["count"], " associées"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " associée"],
+        "other": [["count"], " associées"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " ouverte"], "other": [["count"], " ouvertes"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ouverte"],
+        "other": [["count"], " ouvertes"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Surveillance : l’agent se réveille quand les checks se terminent, que quelqu’un commente ou que la branche entre en conflit",
   "15a560968264b0ed": "Ouvrir",
@@ -16054,7 +16093,16 @@
   "e05df18a60c4310e": "Politique partagée",
   "1a242d5421628927": "Détermine si le travail en arrière-plan peut s’exécuter après le déclenchement d’un intervalle abonné.",
   "77fdf9a4e5c0285d": "Actualiser l’état des branches distantes en arrière-plan.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "seconde", "other": "secondes" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "seconde",
+        "other": "secondes"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervalle de santé des fournisseurs",
   "bae66b38e31db722": "Actualise la disponibilité, les versions et l’état d’authentification des fournisseurs. Les mises à jour du catalogue de modèles suivent les vérifications de mise à jour des fournisseurs.",
   "4105164e21ea3baf": "Moniteur d’alimentation de l’hôte",
@@ -23767,8 +23815,21 @@
   "a0a40e4f3b7652dd": ["Entrées du ", ["label"]],
   "6bfbb7478e35f0f6": "dictionnaire",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" via ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " via ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Impossible d'insérer les instructions de la compétence. Choisissez un fichier de compétence local complet et lisible.",
   "215ec8bfe5df602c": "Insertion des instructions de la compétence dans ce message en cours.",
@@ -23795,107 +23856,558 @@
   "18c244507f0e3256": [["name"], " : indisponible"],
   "6c0d89629b4f6808": [
     "Là depuis le ",
-    { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } },
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
     ", avant l’ouverture de l’alpha."
   ],
   "9d82082a67439b2a": [
     "Là depuis le ",
-    { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } },
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
     ", avant l’ouverture de la bêta."
   ],
   "429d3d9f75a85862": [
     "Arrivé le ",
-    { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } },
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
     ", pendant la bêta."
+  ],
+  "b7c30c1c458a7c81": [
+    "of API work,",
+    " ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        "$",
+        {
+          "i": 2,
+          "v": "v"
+        }
+      ]
+    },
+    " ",
+    "per merged PR across",
+    " ",
+    {
+      "t": "b",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    " ",
+    "tokens."
+  ],
+  "53f1cde973cd866b": [
+    "of API work,",
+    " ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        "$",
+        {
+          "i": 2,
+          "v": "v"
+        }
+      ]
+    },
+    " ",
+    "per prompt across",
+    " ",
+    {
+      "t": "b",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    " ",
+    "tokens."
   ],
   "3bbf79d2260dc97f": [
     "de travail API, pour ",
-    { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } },
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
     " tokens."
   ],
   "6f9e5d18bf858ea4": [
     "tokens traités · ",
-    { "t": "b", "i": 1, "c": [{ "i": 2, "v": "v" }, " %"] },
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        {
+          "i": 2,
+          "v": "v"
+        },
+        " %"
+      ]
+    },
     " de succès du cache"
   ],
   "50e5f5ae4af7b85a": [
     "tokens traités sur ",
-    { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } },
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
     " prompts."
   ],
   "5e3b5edcee8a5a7e": [
     "prompts envoyés sur ",
-    { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } },
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
     " fils."
   ],
   "e4edfa2802407a1c": [
-    { "t": "span", "i": 1, "c": { "i": 2, "v": "v" } },
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
     " économisés par le cache"
   ],
   "d64527b78e5b618d": [
-    { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } },
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
     " jamais facturés · ",
-    { "i": 3, "v": "v" },
+    {
+      "i": 3,
+      "v": "v"
+    },
     " % cache"
   ],
   "7575f288e5ef5059": [
-    { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } },
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
     " jamais facturés · ",
-    { "i": 3, "v": "v" },
+    {
+      "i": 3,
+      "v": "v"
+    },
     " % de succès du cache"
   ],
   "7c6a9829a5edf628": [
-    { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } },
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
     " tokens traités · abonnement perso"
   ],
   "438913543b464370": [
-    { "t": "b", "i": 1, "c": [{ "i": 2, "v": "v" }, " %"] },
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        {
+          "i": 2,
+          "v": "v"
+        },
+        " %"
+      ]
+    },
     " servis depuis le cache de prompts"
   ],
+  "8bb3d8fabb8058a8": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "from 1 prompt"
+  ],
+  "88066085ee6914be": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
+    " ",
+    "agent-to-agent prompts"
+  ],
+  "5b504217094b5540": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "subagents spawned"
+  ],
+  "669394f8aab93a3e": [
+    "widest fan-out",
+    " ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "from 1 prompt"
+  ],
+  "5929e87d0ab7804f": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
+    " ",
+    "of prompts were agents briefing agents"
+  ],
+  "3e93ea0e9d27d3a6": [
+    "of agent work compressed into ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": "one hour"
+    },
+    " (",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ")."
+  ],
+  "a0f4a01b0dea6eb5": [
+    "of agent work compressed into ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": "one 60-minute hour"
+    },
+    "."
+  ],
+  "04b068b16833148c": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "from phone"
+  ],
+  "5ffc42a6a9e4b439": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "live steers"
+  ],
+  "f75d2fd80d4c62fb": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "failed cmds"
+  ],
+  "226d3c0ddf3f5d01": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "rollbacks"
+  ],
+  "6052393b13f21707": "AGENT TIME ALL YEAR",
+  "1769ce5ff35f915a": "PARALLELISM",
   "9165be401b962343": [
     "Plus long run solo · ",
-    { "t": "b", "i": 1, "c": [{ "i": 2, "v": "v" }, " %"] },
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        {
+          "i": 2,
+          "v": "v"
+        },
+        " %"
+      ]
+    },
     " d’un jour"
   ],
-  "ca02a251b61969d0": ["Vos prompts culminent ", { "t": "b", "i": 1, "c": "avant 9 h" }, "."],
+  "ca02a251b61969d0": [
+    "Vos prompts culminent ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": "avant 9 h"
+    },
+    "."
+  ],
   "050760e73befee5e": [
     "Vos prompts culminent ",
-    { "t": "b", "i": 1, "c": "entre 9 h et midi" },
+    {
+      "t": "b",
+      "i": 1,
+      "c": "entre 9 h et midi"
+    },
     "."
   ],
   "2b2338c737152daf": [
     "Vos prompts culminent ",
-    { "t": "b", "i": 1, "c": "entre midi et 17 h" },
+    {
+      "t": "b",
+      "i": 1,
+      "c": "entre midi et 17 h"
+    },
     "."
   ],
   "5d6b24439157c50d": [
     "Vos prompts culminent ",
-    { "t": "b", "i": 1, "c": "entre 17 h et 20 h" },
+    {
+      "t": "b",
+      "i": 1,
+      "c": "entre 17 h et 20 h"
+    },
     "."
   ],
-  "3c3f5b62b9f789b1": ["Vos prompts culminent ", { "t": "b", "i": 1, "c": "après 20 h" }, "."],
-  "1ecc6600d166a73e": [{ "t": "b", "i": 1, "c": { "i": 2, "v": "v" } }, " par prompt."],
-  "4e214a7ea58b8773": ["exécutions d’agents sur ", { "t": "b", "i": 1, "c": "1" }, " fil."],
+  "3c3f5b62b9f789b1": [
+    "Vos prompts culminent ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": "après 20 h"
+    },
+    "."
+  ],
+  "3aa0a1810d399916": "PRs merged this year.",
+  "e06cda182ed8ca68": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        "+",
+        {
+          "i": 2,
+          "v": "v"
+        }
+      ]
+    },
+    " ",
+    "/",
+    " ",
+    {
+      "t": "b",
+      "i": 3,
+      "c": [
+        "−",
+        {
+          "i": 4,
+          "v": "v"
+        }
+      ]
+    },
+    " ",
+    "lines."
+  ],
+  "2038baef6a58224a": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "deleted more code than they added."
+  ],
+  "584f1d4cc4c06c57": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "agent actions per prompt."
+  ],
+  "12c2182dab027aa8": [
+    "lines added,",
+    " ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        "−",
+        {
+          "i": 2,
+          "v": "v"
+        }
+      ]
+    },
+    " ",
+    "deleted."
+  ],
+  "1ecc6600d166a73e": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " par prompt."
+  ],
+  "4e214a7ea58b8773": [
+    "exécutions d’agents sur ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": "1"
+    },
+    " fil."
+  ],
   "8cb144b6f7591d73": [
     "exécutions d’agents sur ",
-    { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } },
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
     " fils."
   ],
   "7b8cd686db0b862c": [
-    ["count", "plural", { "one": [["formatted"], " jour"], "other": [["formatted"], " jours"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " jour"],
+        "other": [["formatted"], " jours"]
+      }
+    ]
   ],
   "fa1d044cfa2effef": [
-    ["count", "plural", { "one": [["formatted"], " fil"], "other": [["formatted"], " fils"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " fil"],
+        "other": [["formatted"], " fils"]
+      }
+    ]
   ],
   "a8e582926c060b3c": [
     [
       "count",
       "plural",
-      { "one": [["formatted"], " sous-agent"], "other": [["formatted"], " sous-agents"] }
+      {
+        "one": [["formatted"], " sous-agent"],
+        "other": [["formatted"], " sous-agents"]
+      }
     ]
   ],
   "af5df4482c837fb2": [
-    ["count", "plural", { "one": [["formatted"], " prompt"], "other": [["formatted"], " prompts"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " prompt"],
+        "other": [["formatted"], " prompts"]
+      }
+    ]
   ],
   "76849f77dcd74b79": "Avant",
   "e5c030bda7493a5c": "Promotion",
@@ -23910,73 +24422,156 @@
   "1279628537023cc1": ".",
   "22eea5d4330d36d6": "Pas d’heure préférée. Vous promptez à toute heure.",
   "c7a89b2968c9a569": [
-    ["count", "plural", { "one": [["formatted"], " agent"], "other": [["formatted"], " agents"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " agent"],
+        "other": [["formatted"], " agents"]
+      }
+    ]
   ],
   "a13794e9d4276db3": [
     [
       "count",
       "plural",
-      { "one": [["formatted"], " pull request"], "other": [["formatted"], " pull requests"] }
+      {
+        "one": [["formatted"], " pull request"],
+        "other": [["formatted"], " pull requests"]
+      }
     ]
   ],
   "b4cd0298809c0bfc": [
     [
       "count",
       "plural",
-      { "one": [["formatted"], " commande"], "other": [["formatted"], " commandes"] }
+      {
+        "one": [["formatted"], " commande"],
+        "other": [["formatted"], " commandes"]
+      }
     ]
   ],
   "b92d66889a7b8bc6": [
     [
       "count",
       "plural",
-      { "one": [["formatted"], " modification"], "other": [["formatted"], " modifications"] }
+      {
+        "one": [["formatted"], " modification"],
+        "other": [["formatted"], " modifications"]
+      }
     ]
   ],
   "da9df67e20d80789": [
     [
       "count",
       "plural",
-      { "one": [["formatted"], " recherche"], "other": [["formatted"], " recherches"] }
+      {
+        "one": [["formatted"], " recherche"],
+        "other": [["formatted"], " recherches"]
+      }
     ]
   ],
   "188a6d239e86929b": [
-    ["count", "plural", { "one": [["formatted"], " outil"], "other": [["formatted"], " outils"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " outil"],
+        "other": [["formatted"], " outils"]
+      }
+    ]
   ],
   "02f9351bafd1b5c8": [
     [
       "count",
       "plural",
-      { "one": [["formatted"], " exécution"], "other": [["formatted"], " exécutions"] }
+      {
+        "one": [["formatted"], " exécution"],
+        "other": [["formatted"], " exécutions"]
+      }
     ]
   ],
   "8bc53ecb65e679b2": [
     [
       "count",
       "plural",
-      { "one": [["formatted"], " fil à la fois"], "other": [["formatted"], " fils à la fois"] }
+      {
+        "one": [["formatted"], " fil à la fois"],
+        "other": [["formatted"], " fils à la fois"]
+      }
     ]
   ],
   "beb3cab2623bc251": [
     [
       "count",
       "plural",
-      { "one": [["formatted"], "× relais"], "other": [["formatted"], "× relais"] }
+      {
+        "one": [["formatted"], "× relais"],
+        "other": [["formatted"], "× relais"]
+      }
     ]
   ],
-  "11e5b3f6b91ff8f1": [["count", "plural", { "one": "fil", "other": "fils" }]],
-  "00206b6e8a67534b": [["count", "plural", { "one": "prompt", "other": "prompts" }]],
+  "11e5b3f6b91ff8f1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "fil",
+        "other": "fils"
+      }
+    ]
+  ],
+  "00206b6e8a67534b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "prompt",
+        "other": "prompts"
+      }
+    ]
+  ],
+  "7ade99271fdc8029": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "PR merged",
+        "other": "PRs merged"
+      }
+    ]
+  ],
+  "269d72b910ec85d4": "lines",
   "7eb2e275ef60f487": [
     [
       "count",
       "plural",
-      { "one": "relais entre fournisseurs", "other": "relais entre fournisseurs" }
+      {
+        "one": "relais entre fournisseurs",
+        "other": "relais entre fournisseurs"
+      }
     ]
   ],
   "790c36e77ba59822": [
-    ["count", "plural", { "one": "agent à la fois.", "other": "agents à la fois." }]
+    [
+      "count",
+      "plural",
+      {
+        "one": "agent à la fois.",
+        "other": "agents à la fois."
+      }
+    ]
   ],
-  "174cbe6ea44d745b": [["count", "plural", { "one": "Agent au pic", "other": "Agents au pic" }]],
+  "174cbe6ea44d745b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Agent au pic",
+        "other": "Agents au pic"
+      }
+    ]
+  ],
   "f4db17bebe1a5c6c": "Connecter l’utilisation",
   "87a60ab4fc9c58ae": [["cost"], " de valeur API"],
   "ec23f43ac3f2e157": "Tokens frais",
@@ -24021,6 +24616,8 @@
   "0eec6a9ab4ea405b": "tokens traités",
   "b09e333b84d74571": [["amount"], " économisés"],
   "443d5c52dc005bbd": [["pct"], " % cache · ", ["amount"], " économisés · abonnement perso"],
+  "b30a2247ae0ed7af": [["perPr"], "/PR · ", ["amount"], " saved · BYO"],
+  "ed3c177e45fe3bf5": [["perPrompt"], "/prompt · ", ["amount"], " saved · BYO"],
   "67e21fb1996aee93": [["tokens"], " tokens · abonnement perso"],
   "b7f0a1f7adf3e8a0": [["pct"], " % de succès du cache · abonnement perso"],
   "444bf9a81cb8dce2": [
@@ -24038,5 +24635,7 @@
   "12ec22e19f277bed": "Aucune donnée de modèle",
   "f4e3b1aa090bfdb7": [["duration"], " en solo · ", ["stops"], "×"],
   "20b9cec73faace70": [["duration"], " en solo au plus long"],
+  "ecb636198e9c551f": [["duration"], " peak hr · ", ["stops"], "×"],
+  "9dbe1017b99cbbea": [["duration"], " peak hr · ", ["ratio"], "×"],
   "b6b669fc364e18e1": ["· pic à ", ["peak"]]
 }

@@ -9280,7 +9280,11 @@
           [
             "term",
             "select",
-            { "cr": "change requesty", "mr": "merge requesty", "other": "pull requesty" }
+            {
+              "cr": "change requesty",
+              "mr": "merge requesty",
+              "other": "pull requesty"
+            }
           ]
         ],
         "many": [
@@ -9289,7 +9293,11 @@
           [
             "term",
             "select",
-            { "cr": "change requestów", "mr": "merge requestów", "other": "pull requestów" }
+            {
+              "cr": "change requestów",
+              "mr": "merge requestów",
+              "other": "pull requestów"
+            }
           ]
         ],
         "one": [
@@ -9298,7 +9306,11 @@
           [
             "term",
             "select",
-            { "cr": "change request", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -9307,7 +9319,11 @@
           [
             "term",
             "select",
-            { "cr": "change requesta", "mr": "merge requesta", "other": "pull requesta" }
+            {
+              "cr": "change requesta",
+              "mr": "merge requesta",
+              "other": "pull requesta"
+            }
           ]
         ]
       }
@@ -14739,7 +14755,17 @@
   "ec4bf0bce12d6b9c": "Podlinkowywanie...",
   "3e42814d5a07cf27": "Podlinkuj",
   "2fa87a620c5db1e0": "Podlinkuj pull requesta",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " chce scalić do ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " chce scalić do ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Nie udało się zapisać dostępu opiekuna",
   "0132728080519974": [
     "Nie udało się skopiować linku do ",
@@ -16585,7 +16611,14 @@
   "90084d8fffa782d8": "Powiązane przez Ciebie",
   "d7ed527e069220cf": "Utworzone z tego wątku",
   "8f6d43742110dd63": "Powiązane przez agenta",
-  "a3d03da7c8b9912e": ["powiązano", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "powiązano",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Znalezione w stacku",
   "edd5611a96a67013": "Odrzucone",
   "3d6039f3e56f6448": "Oczekiwanie na stan hosta",
@@ -17361,7 +17394,12 @@
     [
       "count",
       "plural",
-      { "few": "sekundy", "many": "sekund", "one": "sekunda", "other": "sekundy" }
+      {
+        "few": "sekundy",
+        "many": "sekund",
+        "one": "sekunda",
+        "other": "sekundy"
+      }
     ]
   ],
   "ec045fc4902f8611": "Interwał sprawdzania stanu dostawcy",
@@ -25360,8 +25398,21 @@
   "a0a40e4f3b7652dd": [["label"], ": wpisy"],
   "6bfbb7478e35f0f6": "słownik",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" przez ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " przez ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Nie udało się wstawić instrukcji umiejętności. Wybierz kompletny, czytelny lokalny plik umiejętności.",
   "215ec8bfe5df602c": "Nadal trwa wstawianie instrukcji umiejętności do tej wiadomości.",
@@ -25388,95 +25439,517 @@
   "18c244507f0e3256": [["name"], ": niedostępne"],
   "6c0d89629b4f6808": [
     "Z nami od ",
-    { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } },
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
     ", jeszcze przed startem alfy."
   ],
   "9d82082a67439b2a": [
     "Z nami od ",
-    { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } },
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
     ", jeszcze przed startem bety."
   ],
   "429d3d9f75a85862": [
     "Dołączono ",
-    { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } },
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
     ", w trakcie bety."
+  ],
+  "b7c30c1c458a7c81": [
+    "of API work,",
+    " ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        "$",
+        {
+          "i": 2,
+          "v": "v"
+        }
+      ]
+    },
+    " ",
+    "per merged PR across",
+    " ",
+    {
+      "t": "b",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    " ",
+    "tokens."
+  ],
+  "53f1cde973cd866b": [
+    "of API work,",
+    " ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        "$",
+        {
+          "i": 2,
+          "v": "v"
+        }
+      ]
+    },
+    " ",
+    "per prompt across",
+    " ",
+    {
+      "t": "b",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    " ",
+    "tokens."
   ],
   "3bbf79d2260dc97f": [
     "pracy API, za ",
-    { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } },
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
     " tokenów."
   ],
   "6f9e5d18bf858ea4": [
     "przetworzonych tokenów · ",
-    { "t": "b", "i": 1, "c": [{ "i": 2, "v": "v" }, "%"] },
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
     " trafień w cache"
   ],
   "50e5f5ae4af7b85a": [
     "przetworzonych tokenów w ",
-    { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } },
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
     " promptach."
   ],
   "5e3b5edcee8a5a7e": [
     "wysłanych promptów w ",
-    { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } },
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
     " wątkach."
   ],
   "e4edfa2802407a1c": [
-    { "t": "span", "i": 1, "c": { "i": 2, "v": "v" } },
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
     " zaoszczędzone dzięki cache"
   ],
   "d64527b78e5b618d": [
-    { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } },
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
     " bez opłat · ",
-    { "i": 3, "v": "v" },
+    {
+      "i": 3,
+      "v": "v"
+    },
     "% cache"
   ],
   "7575f288e5ef5059": [
-    { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } },
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
     " bez opłat · ",
-    { "i": 3, "v": "v" },
+    {
+      "i": 3,
+      "v": "v"
+    },
     "% trafień w cache"
   ],
   "7c6a9829a5edf628": [
-    { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } },
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
     " przetworzonych tokenów · własna subskrypcja"
   ],
-  "438913543b464370": [{ "t": "b", "i": 1, "c": [{ "i": 2, "v": "v" }, "%"] }, " z cache promptów"],
+  "438913543b464370": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
+    " z cache promptów"
+  ],
+  "8bb3d8fabb8058a8": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "from 1 prompt"
+  ],
+  "88066085ee6914be": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
+    " ",
+    "agent-to-agent prompts"
+  ],
+  "5b504217094b5540": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "subagents spawned"
+  ],
+  "669394f8aab93a3e": [
+    "widest fan-out",
+    " ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "from 1 prompt"
+  ],
+  "5929e87d0ab7804f": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
+    " ",
+    "of prompts were agents briefing agents"
+  ],
+  "3e93ea0e9d27d3a6": [
+    "of agent work compressed into ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": "one hour"
+    },
+    " (",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ")."
+  ],
+  "a0f4a01b0dea6eb5": [
+    "of agent work compressed into ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": "one 60-minute hour"
+    },
+    "."
+  ],
+  "04b068b16833148c": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "from phone"
+  ],
+  "5ffc42a6a9e4b439": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "live steers"
+  ],
+  "f75d2fd80d4c62fb": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "failed cmds"
+  ],
+  "226d3c0ddf3f5d01": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "rollbacks"
+  ],
+  "6052393b13f21707": "AGENT TIME ALL YEAR",
+  "1769ce5ff35f915a": "PARALLELISM",
   "9165be401b962343": [
     "Najdłuższa samodzielna praca · ",
-    { "t": "b", "i": 1, "c": [{ "i": 2, "v": "v" }, "%"] },
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
     " doby"
   ],
   "ca02a251b61969d0": [
     "Szczyt Twoich promptów przypada ",
-    { "t": "b", "i": 1, "c": "przed 9:00" },
+    {
+      "t": "b",
+      "i": 1,
+      "c": "przed 9:00"
+    },
     "."
   ],
   "050760e73befee5e": [
     "Szczyt Twoich promptów przypada ",
-    { "t": "b", "i": 1, "c": "między 9:00 a 12:00" },
+    {
+      "t": "b",
+      "i": 1,
+      "c": "między 9:00 a 12:00"
+    },
     "."
   ],
   "2b2338c737152daf": [
     "Szczyt Twoich promptów przypada ",
-    { "t": "b", "i": 1, "c": "między 12:00 a 17:00" },
+    {
+      "t": "b",
+      "i": 1,
+      "c": "między 12:00 a 17:00"
+    },
     "."
   ],
   "5d6b24439157c50d": [
     "Szczyt Twoich promptów przypada ",
-    { "t": "b", "i": 1, "c": "między 17:00 a 20:00" },
+    {
+      "t": "b",
+      "i": 1,
+      "c": "między 17:00 a 20:00"
+    },
     "."
   ],
   "3c3f5b62b9f789b1": [
     "Szczyt Twoich promptów przypada ",
-    { "t": "b", "i": 1, "c": "po 20:00" },
+    {
+      "t": "b",
+      "i": 1,
+      "c": "po 20:00"
+    },
     "."
   ],
-  "1ecc6600d166a73e": [{ "t": "b", "i": 1, "c": { "i": 2, "v": "v" } }, " na każdy prompt."],
-  "4e214a7ea58b8773": ["uruchomień agentów w ", { "t": "b", "i": 1, "c": "1" }, " wątku."],
+  "3aa0a1810d399916": "PRs merged this year.",
+  "e06cda182ed8ca68": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        "+",
+        {
+          "i": 2,
+          "v": "v"
+        }
+      ]
+    },
+    " ",
+    "/",
+    " ",
+    {
+      "t": "b",
+      "i": 3,
+      "c": [
+        "−",
+        {
+          "i": 4,
+          "v": "v"
+        }
+      ]
+    },
+    " ",
+    "lines."
+  ],
+  "2038baef6a58224a": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "deleted more code than they added."
+  ],
+  "584f1d4cc4c06c57": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "agent actions per prompt."
+  ],
+  "12c2182dab027aa8": [
+    "lines added,",
+    " ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        "−",
+        {
+          "i": 2,
+          "v": "v"
+        }
+      ]
+    },
+    " ",
+    "deleted."
+  ],
+  "1ecc6600d166a73e": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " na każdy prompt."
+  ],
+  "4e214a7ea58b8773": [
+    "uruchomień agentów w ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": "1"
+    },
+    " wątku."
+  ],
   "8cb144b6f7591d73": [
     "uruchomień agentów w ",
-    { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } },
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
     " wątkach."
   ],
   "7b8cd686db0b862c": [
@@ -25648,15 +26121,40 @@
     ]
   ],
   "11e5b3f6b91ff8f1": [
-    ["count", "plural", { "one": "wątek", "few": "wątki", "many": "wątków", "other": "wątku" }]
+    [
+      "count",
+      "plural",
+      {
+        "one": "wątek",
+        "few": "wątki",
+        "many": "wątków",
+        "other": "wątku"
+      }
+    ]
   ],
   "00206b6e8a67534b": [
     [
       "count",
       "plural",
-      { "one": "prompt", "few": "prompty", "many": "promptów", "other": "promptu" }
+      {
+        "one": "prompt",
+        "few": "prompty",
+        "many": "promptów",
+        "other": "promptu"
+      }
     ]
   ],
+  "7ade99271fdc8029": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "PR merged",
+        "other": "PRs merged"
+      }
+    ]
+  ],
+  "269d72b910ec85d4": "lines",
   "7eb2e275ef60f487": [
     [
       "count",
@@ -25737,6 +26235,8 @@
   "0eec6a9ab4ea405b": "przetworzonych tokenów",
   "b09e333b84d74571": [["amount"], " oszczędności"],
   "443d5c52dc005bbd": [["pct"], "% cache · ", ["amount"], " oszczędności · własna subskrypcja"],
+  "b30a2247ae0ed7af": [["perPr"], "/PR · ", ["amount"], " saved · BYO"],
+  "ed3c177e45fe3bf5": [["perPrompt"], "/prompt · ", ["amount"], " saved · BYO"],
   "67e21fb1996aee93": [["tokens"], " tokenów · własna subskrypcja"],
   "b7f0a1f7adf3e8a0": [["pct"], "% trafień w cache promptów · własna subskrypcja"],
   "444bf9a81cb8dce2": [
@@ -25756,5 +26256,7 @@
   "12ec22e19f277bed": "Brak danych o modelach",
   "f4e3b1aa090bfdb7": [["duration"], " solo · ", ["stops"], "×"],
   "20b9cec73faace70": [["duration"], " – najdłużej solo"],
+  "ecb636198e9c551f": [["duration"], " peak hr · ", ["stops"], "×"],
+  "9dbe1017b99cbbea": [["duration"], " peak hr · ", ["ratio"], "×"],
   "b6b669fc364e18e1": ["· szczyt ", ["peak"]]
 }

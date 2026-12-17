@@ -46,6 +46,29 @@ const white = (a: number) => `rgba(255,255,255,${a})`;
 const ink = (a: number) => `rgba(14,16,21,${a})`;
 const espresso = (a: number) => `rgba(25,20,18,${a})`;
 
+function formatCompactCount(n: number): string {
+  const abs = Math.abs(n);
+  if (abs >= 1_000_000) return `${(abs / 1_000_000).toFixed(1)}M`;
+  if (abs >= 10_000) return `${Math.round(abs / 1_000)}K`;
+  if (abs >= 1_000) return `${(abs / 1_000).toFixed(1)}K`;
+  return abs.toLocaleString("en-US");
+}
+
+function formatCompactDuration(seconds: number): string {
+  const mins = Math.max(1, Math.round(seconds / 60));
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  if (h <= 0) return `${m}m`;
+  if (m === 0) return `${h}h`;
+  return `${h}h ${m}m`;
+}
+
+function formatUnitUsd(value: number): string {
+  if (value >= 100) return `$${Math.round(value).toLocaleString("en-US")}`;
+  if (value >= 1) return `$${value.toFixed(2)}`;
+  return `$${value.toFixed(2)}`;
+}
+
 /* Provider colours retuned for paper: [spectrum strip, ledger numeral]. */
 export function graphicModelInk(
   provider: UsageProviderKind | null,
@@ -249,7 +272,11 @@ function tileValue(k: Kit, R: Rect, model: WrappedStoryModel, hideMoney: boolean
   o.push({ k: "rect", x: x + pad, y: pillY, w: iw, h: pillH, r: 12, fill: PAPER });
   const pillText = !val.effectiveHideMoney
     ? val.savingsUsd > 0
-      ? c.cacheSavedByo(val.cacheHitPct, val.savingsStr)
+      ? model.mergedPullRequests > 0 && val.costUsd > 0
+        ? c.costPerPrByo(formatUnitUsd(val.costUsd / model.mergedPullRequests), val.savingsStr)
+        : model.prompts > 0 && val.costUsd > 0
+          ? c.costPerPromptByo(formatUnitUsd(val.costUsd / model.prompts), val.savingsStr)
+          : c.cacheSavedByo(val.cacheHitPct, val.savingsStr)
       : c.tokensByo(val.tokensStr)
     : val.hasTokens && val.cacheHitPct > 0
       ? c.cacheHitRateByo(val.cacheHitPct)
@@ -421,17 +448,28 @@ function timeLockup(c: WrappedCopy, port: boolean, R: Rect, model: WrappedStoryM
   const solo = deriveSoloShare(model.longestTurnSeconds);
   const stops = Math.max(0, model.interruptedRuns);
   const heroS = fit(hero, port ? 132 : 148, 700, false, -0.06, iw);
+  const hasBusiestHour = model.busiestHourAgentSeconds > 3600;
+  const peakHrStr = hasBusiestHour ? formatCompactDuration(model.busiestHourAgentSeconds) : null;
+  const parallelRatio =
+    model.wallClockActiveSeconds > 0 && model.activeAgentSeconds > model.wallClockActiveSeconds
+      ? (model.activeAgentSeconds / model.wallClockActiveSeconds).toFixed(1)
+      : null;
   const detail =
-    stops > 0
-      ? c.soloWithStops(solo.durationStr, stops.toLocaleString("en-US"))
-      : c.longestSolo(solo.durationStr);
+    peakHrStr && stops > 0
+      ? c.peakHourWithStops(peakHrStr, stops.toLocaleString("en-US"))
+      : peakHrStr && parallelRatio
+        ? c.peakHourParallel(peakHrStr, parallelRatio)
+        : stops > 0
+          ? c.soloWithStops(solo.durationStr, stops.toLocaleString("en-US"))
+          : c.longestSolo(solo.durationStr);
+  const showStopSquare = stops > 0;
   const detailS = fit(
     detail,
     port ? 32 : 28,
     600,
     false,
     -0.015,
-    stops > 0 ? iw - (port ? 36 : 32) : iw,
+    showStopSquare ? iw - (port ? 36 : 32) : iw,
   );
   const detailInk = inkBounds(detail, detailS, 600, false);
   const bases = stack([inkBounds(hero, heroS, 700, false), detailInk], [port ? 28 : 26]);
@@ -623,25 +661,42 @@ function tileRhythm(k: Kit, R: Rect, model: WrappedStoryModel) {
   label(bx + bw + axisS * 0.06, "11P", "end");
 }
 
-/* 02 · Origin. */
+/* 02 · Shipped / Origin totals. */
 function tileTotals(k: Kit, R: Rect, model: WrappedStoryModel) {
   const { o, port, light } = k;
   const { x, y, w, h } = R;
   const pad = PAD;
   block(k, R, BONE, light ? ink(0.1) : undefined);
 
-  const promptsStr = model.prompts.toLocaleString("en-US");
-  const threadsStr = model.threads.toLocaleString("en-US");
-  const promptsUnit = k.c.promptsUnit(model.prompts);
-  const threadsUnit = k.c.threadsUnit(model.threads);
+  const hasLines = model.linesAdded > 0 || model.linesDeleted > 0;
+  const linesStr = `+${formatCompactCount(model.linesAdded)}/−${formatCompactCount(model.linesDeleted)}`;
+  const primaryVal =
+    model.mergedPullRequests > 0
+      ? model.mergedPullRequests.toLocaleString("en-US")
+      : model.prompts.toLocaleString("en-US");
+  const primaryUnit =
+    model.mergedPullRequests > 0
+      ? k.c.prsMergedUnit(model.mergedPullRequests)
+      : k.c.promptsUnit(model.prompts);
+  const secondaryVal = hasLines
+    ? linesStr
+    : model.mergedPullRequests > 0
+      ? model.prompts.toLocaleString("en-US")
+      : model.threads.toLocaleString("en-US");
+  const secondaryUnit = hasLines
+    ? k.c.linesUnit
+    : model.mergedPullRequests > 0
+      ? k.c.promptsUnit(model.prompts)
+      : k.c.threadsUnit(model.threads);
+
   const baseNs = port ? 88 : 104;
   const baseLs = port ? 32 : 32;
   const maxPairW = port ? w * 0.46 - pad - 12 : w - pad * 2;
   const pairWidth = (val: string, unit: string, ns: number, ls: number) =>
     measure(val, ns, 700, false, -0.055) + ns * 0.14 + measure(unit, ls, 600, false, -0.02);
   const widest = Math.max(
-    pairWidth(promptsStr, promptsUnit, baseNs, baseLs),
-    pairWidth(threadsStr, threadsUnit, baseNs, baseLs),
+    pairWidth(primaryVal, primaryUnit, baseNs, baseLs),
+    pairWidth(secondaryVal, secondaryUnit, baseNs, baseLs),
   );
   const scale = widest > maxPairW ? maxPairW / widest : 1;
   const ns = Math.floor(baseNs * scale);
@@ -652,17 +707,17 @@ function tileTotals(k: Kit, R: Rect, model: WrappedStoryModel) {
     const vw = measure(value, ns, 700, false, -0.055);
     o.push(text(origin + vw + ns * 0.14, base, unit, ls, 600, ink(0.66), { track: -0.02 }));
   };
-  const capH = inkBounds(promptsStr, ns, 700, false).ascent;
+  const capH = inkBounds(primaryVal, ns, 700, false).ascent;
   if (port) {
     const base = y + (h + capH) / 2;
-    stat(x + pad, base, promptsStr, promptsUnit);
+    stat(x + pad, base, primaryVal, primaryUnit);
     /* The second figure starts on the left edge of the right-hand column of tiles above. */
-    stat(x + (w + TILE_GAP) / 2 + pad, base, threadsStr, threadsUnit);
+    stat(x + (w + TILE_GAP) / 2 + pad, base, secondaryVal, secondaryUnit);
   } else {
     const rowGap = Math.round(ns * 1.06);
     const firstBase = y + (h - (capH + rowGap)) / 2 + capH;
-    stat(x + pad, firstBase, promptsStr, promptsUnit);
-    stat(x + pad, firstBase + rowGap, threadsStr, threadsUnit);
+    stat(x + pad, firstBase, primaryVal, primaryUnit);
+    stat(x + pad, firstBase + rowGap, secondaryVal, secondaryUnit);
   }
 }
 

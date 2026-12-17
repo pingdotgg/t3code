@@ -9,6 +9,7 @@ import {
   type WrappedDailyUsage,
   type WrappedModelUsage,
   type WrappedProjectStat,
+  type WrappedProviderRelay,
   type WrappedProviderUsage,
   type WrappedSummary,
   type WrappedUsageStatus,
@@ -234,6 +235,18 @@ export function mergeWrappedSummaries(
   let completedRuns = 0;
   let interruptedRuns = 0;
   let userMessages = 0;
+  let humanPrompts = 0;
+  let agentPrompts = 0;
+  let mobilePrompts = 0;
+  let liveSteers = 0;
+  let maxSubagentFanOut = 0;
+  let failedCommands = 0;
+  let rollbacks = 0;
+  let usageLimitHits = 0;
+  let wallClockActiveSeconds = 0;
+  let busiestHourAgentSeconds = 0;
+  let busiestHourAt: string | null = null;
+  const relayMap = new Map<string, WrappedProviderRelay>();
   let activeAgentSeconds = 0;
   let longestTurnSeconds = 0;
   let peakConcurrentAgents = 0;
@@ -264,6 +277,11 @@ export function mergeWrappedSummaries(
   };
   const shipping = {
     linkedPullRequests: 0,
+    mergedPullRequests: 0,
+    netDeletingPullRequests: 0,
+    linesAdded: 0,
+    linesDeleted: 0,
+    filesEdited: 0,
     threadsWithPullRequests: 0,
     workflowRuns: 0,
     scheduledTaskRuns: 0,
@@ -341,6 +359,30 @@ export function mergeWrappedSummaries(
     completedRuns += o.completedRuns;
     interruptedRuns += o.interruptedRuns ?? 0;
     userMessages += o.userMessages;
+    humanPrompts += o.humanPrompts ?? 0;
+    agentPrompts += o.agentPrompts ?? 0;
+    mobilePrompts += o.mobilePrompts ?? 0;
+    liveSteers += o.liveSteers ?? 0;
+    if ((o.maxSubagentFanOut ?? 0) > maxSubagentFanOut) {
+      maxSubagentFanOut = o.maxSubagentFanOut ?? 0;
+    }
+    failedCommands += o.failedCommands ?? 0;
+    rollbacks += o.rollbacks ?? 0;
+    usageLimitHits += o.usageLimitHits ?? 0;
+    wallClockActiveSeconds += o.wallClockActiveSeconds ?? 0;
+    if ((o.busiestHourAgentSeconds ?? 0) > busiestHourAgentSeconds) {
+      busiestHourAgentSeconds = o.busiestHourAgentSeconds ?? 0;
+      busiestHourAt = o.busiestHourAt ?? null;
+    }
+    for (const relay of o.providerRelays ?? []) {
+      const key = `${relay.from}->${relay.to}`;
+      const existing = relayMap.get(key);
+      relayMap.set(key, {
+        from: relay.from,
+        to: relay.to,
+        count: (existing?.count ?? 0) + relay.count,
+      });
+    }
     activeAgentSeconds += o.activeAgentSeconds;
     if (o.longestTurnSeconds > longestTurnSeconds) longestTurnSeconds = o.longestTurnSeconds;
     const envPeak = o.peakConcurrentAgents ?? 0;
@@ -386,6 +428,11 @@ export function mergeWrappedSummaries(
     tools.secretRequests += o.tools.secretRequests;
 
     shipping.linkedPullRequests += o.shipping.linkedPullRequests;
+    shipping.mergedPullRequests += o.shipping.mergedPullRequests ?? 0;
+    shipping.netDeletingPullRequests += o.shipping.netDeletingPullRequests ?? 0;
+    shipping.linesAdded += o.shipping.linesAdded ?? 0;
+    shipping.linesDeleted += o.shipping.linesDeleted ?? 0;
+    shipping.filesEdited += o.shipping.filesEdited ?? 0;
     shipping.threadsWithPullRequests += o.shipping.threadsWithPullRequests;
     shipping.workflowRuns += o.shipping.workflowRuns;
     shipping.scheduledTaskRuns += o.shipping.scheduledTaskRuns;
@@ -736,6 +783,20 @@ export function mergeWrappedSummaries(
       completedRuns,
       interruptedRuns,
       userMessages,
+      humanPrompts,
+      agentPrompts,
+      mobilePrompts,
+      liveSteers,
+      maxSubagentFanOut,
+      failedCommands,
+      rollbacks,
+      usageLimitHits,
+      wallClockActiveSeconds,
+      busiestHourAgentSeconds,
+      busiestHourAt,
+      providerRelays: Array.from(relayMap.values())
+        .sort((a, b) => b.count - a.count)
+        .slice(0, 6),
       activeAgentSeconds,
       longestTurnSeconds,
       peakConcurrentAgents,

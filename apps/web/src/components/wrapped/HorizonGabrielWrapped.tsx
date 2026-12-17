@@ -158,10 +158,48 @@ const SLIDES: readonly Slide[] = [
   },
 ];
 const LAST = SLIDES.length - 1;
-const FULL_ORDER: readonly number[] = SLIDES.map((_, index) => index);
+const FULL_ORDER: readonly number[] = [0, 7, 3, 4, 6, 2, 1, 5, 8];
 /* A recap built only from hosts older than Wrapped has usage but no threads or runs, so it keeps
    the two slides usage alone can fill: API value and models. */
 const USAGE_ONLY_ORDER: readonly number[] = [2, 6];
+
+function formatCompactLines(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${Math.round(n / 1_000)}K`;
+  return n.toLocaleString("en-US");
+}
+
+function formatHourMinutes(seconds: number): string {
+  const mins = Math.max(1, Math.round(seconds / 60));
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  if (h > 0 && m > 0) return `${h}h ${m}m`;
+  if (h > 0) return `${h}h`;
+  return `${m}m`;
+}
+
+function providerDisplayName(provider: string): string {
+  switch (provider) {
+    case "claude":
+      return "Claude";
+    case "codex":
+      return "Codex";
+    case "cursor":
+      return "Cursor";
+    case "antigravity":
+      return "Antigravity";
+    case "grok":
+      return "Grok";
+    case "opencode":
+      return "OpenCode";
+    case "pi":
+      return "Pi";
+    case "muse":
+      return "Muse Code";
+    default:
+      return provider;
+  }
+}
 
 const slideVars = (s: Slide): CSSProperties =>
   cssVars({
@@ -697,13 +735,39 @@ function ValueBeat({ model, vp, hideMoney, onOpenUsage, copy }: BeatProps) {
         </div>
         <p className="hz-statement hz-gap hz-fade" style={d(300)}>
           {!val.effectiveHideMoney ? (
-            <T>
-              of API work, for{" "}
-              <b>
-                <Var>{val.tokensStr}</Var>
-              </b>{" "}
-              tokens.
-            </T>
+            model.mergedPullRequests > 0 ? (
+              <T>
+                of API work,{" "}
+                <b>
+                  $<Var>{Math.max(1, Math.round(val.costUsd / model.mergedPullRequests))}</Var>
+                </b>{" "}
+                per merged PR across{" "}
+                <b>
+                  <Var>{val.tokensStr}</Var>
+                </b>{" "}
+                tokens.
+              </T>
+            ) : model.prompts > 0 ? (
+              <T>
+                of API work,{" "}
+                <b>
+                  $<Var>{(val.costUsd / model.prompts).toFixed(2)}</Var>
+                </b>{" "}
+                per prompt across{" "}
+                <b>
+                  <Var>{val.tokensStr}</Var>
+                </b>{" "}
+                tokens.
+              </T>
+            ) : (
+              <T>
+                of API work, for{" "}
+                <b>
+                  <Var>{val.tokensStr}</Var>
+                </b>{" "}
+                tokens.
+              </T>
+            )
           ) : val.hasTokens ? (
             val.cacheHitPct > 0 ? (
               <T>
@@ -934,8 +998,10 @@ function FleetBeat({ model, vp, onHold, copy }: BeatProps) {
   const peakSubagents = Math.max(0, model.peakConcurrentSubagents);
   const groups = buildFleetGroups(peakThreads, peakSubagents, 6);
   const rule = portrait ? 4 : 5;
-  const copyBottom = top + hero + (portrait ? statement * 1.3 + 12 : 0);
-  const lanesTop = Math.round(copyBottom + (portrait ? 60 : 8));
+  const hasCrewMeta = model.maxSubagentFanOut >= 2 || model.agentPrompts > 0;
+  const copyBottom =
+    top + hero + (portrait ? statement * 1.3 + 12 : 0) + (hasCrewMeta ? (portrait ? 38 : 30) : 0);
+  const lanesTop = Math.round(copyBottom + (portrait ? 60 : hasCrewMeta ? 56 : 8));
   const lanesBottom = hy - 22;
   const px = Math.round(w * (portrait ? 0.58 : 0.62));
   const fleet = buildFleet(groups, w, lanesTop, lanesBottom, px, portrait);
@@ -973,24 +1039,98 @@ function FleetBeat({ model, vp, onHold, copy }: BeatProps) {
             <p className="hz-statement hz-fade" style={{ marginTop: 4, ...d(300) }}>
               <b>{agentsLine}</b>
             </p>
+            {model.maxSubagentFanOut >= 2 || model.agentPrompts > 0 ? (
+              <p
+                className="hz-mono hz-fade"
+                style={{
+                  marginTop: 10,
+                  whiteSpace: "normal",
+                  lineHeight: 1.45,
+                  ...d(420),
+                }}
+              >
+                {model.maxSubagentFanOut >= 2 ? (
+                  <T>
+                    <b>
+                      <Var>{model.maxSubagentFanOut}</Var>
+                    </b>{" "}
+                    from 1 prompt
+                  </T>
+                ) : null}
+                {model.maxSubagentFanOut >= 2 && model.agentPrompts > 0 ? " · " : null}
+                {model.agentPrompts > 0 && model.humanPrompts + model.agentPrompts > 0 ? (
+                  <T>
+                    <b>
+                      <Var>
+                        {Math.round(
+                          (model.agentPrompts / (model.humanPrompts + model.agentPrompts)) * 100,
+                        )}
+                      </Var>
+                      %
+                    </b>{" "}
+                    agent-to-agent prompts
+                  </T>
+                ) : null}
+              </p>
+            ) : null}
           </>
         ) : (
-          <Mask ms={140}>
-            <span className="hz-hero" style={inkInset(String(peakAgents))}>
-              <Count to={peakAgents} ms={200} dur={800} />
-            </span>
-            <span
-              className="hz-statement hz-fade"
-              style={{
-                display: "inline-block",
-                marginLeft: "0.6em",
-                ...(lineSize < statement ? { fontSize: lineSize } : {}),
-                ...d(420),
-              }}
-            >
-              <b>{agentsLine}</b>
-            </span>
-          </Mask>
+          <>
+            <Mask ms={140}>
+              <span className="hz-hero" style={inkInset(String(peakAgents))}>
+                <Count to={peakAgents} ms={200} dur={800} />
+              </span>
+              <span
+                className="hz-statement hz-fade"
+                style={{
+                  display: "inline-block",
+                  marginLeft: "0.6em",
+                  ...(lineSize < statement ? { fontSize: lineSize } : {}),
+                  ...d(420),
+                }}
+              >
+                <b>{agentsLine}</b>
+              </span>
+            </Mask>
+            {model.maxSubagentFanOut >= 2 || model.agentPrompts > 0 ? (
+              <p className="hz-mono hz-fade" style={{ marginTop: 12, ...d(520) }}>
+                {model.subagentsSpawned > 0 ? (
+                  <T>
+                    <b>
+                      <Var>{model.subagentsSpawned.toLocaleString("en-US")}</Var>
+                    </b>{" "}
+                    subagents spawned
+                  </T>
+                ) : null}
+                {model.subagentsSpawned > 0 && model.maxSubagentFanOut >= 2 ? " · " : null}
+                {model.maxSubagentFanOut >= 2 ? (
+                  <T>
+                    widest fan-out{" "}
+                    <b>
+                      <Var>{model.maxSubagentFanOut}</Var>
+                    </b>{" "}
+                    from 1 prompt
+                  </T>
+                ) : null}
+                {model.agentPrompts > 0 && model.humanPrompts + model.agentPrompts > 0 ? (
+                  <>
+                    {" · "}
+                    <T>
+                      <b>
+                        <Var>
+                          {Math.round(
+                            (model.agentPrompts / (model.humanPrompts + model.agentPrompts)) * 100,
+                          )}
+                        </Var>
+                        %
+                      </b>{" "}
+                      of prompts were agents briefing agents
+                    </T>
+                  </>
+                ) : null}
+              </p>
+            ) : null}
+          </>
         )}
       </div>
 
@@ -1158,12 +1298,30 @@ const CORAL = "#FB7185";
 function TimeBeat({ model, vp, copy }: BeatProps) {
   const { w, h, m, portrait, hy, top, hero } = vp;
   const heroInfo = formatHoursHero(model.activeAgentSeconds);
+  const hasBusiestHour = model.busiestHourAgentSeconds > 3600;
+  const busiestHourStr = formatHourMinutes(model.busiestHourAgentSeconds);
+  const parallelism =
+    model.wallClockActiveSeconds > 60
+      ? Math.max(1, model.activeAgentSeconds / model.wallClockActiveSeconds)
+      : 1;
+  const parallelismStr = parallelism.toFixed(1);
   const soloInfo = deriveSoloShare(model.longestTurnSeconds);
   const stops = Math.max(0, model.interruptedRuns);
   const fullDays = model.activeAgentSeconds / 86_400;
   const workWeeks = model.activeAgentSeconds / (40 * 3600);
   const daysStr = fullDays.toFixed(1);
   const weeksStr = workWeeks.toFixed(1);
+  const busiestHourDateStr = (() => {
+    if (!model.busiestHourAt) return null;
+    const ms = Date.parse(model.busiestHourAt);
+    if (!Number.isFinite(ms)) return null;
+    return new Intl.DateTimeFormat("en-US", {
+      timeZone: model.timeZone,
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+    }).format(ms);
+  })();
 
   const rule = portrait ? 4 : 5;
   const rw = Math.round(w - m * 2);
@@ -1196,15 +1354,86 @@ function TimeBeat({ model, vp, copy }: BeatProps) {
   return (
     <>
       <div className="hz-copy">
-        <div className="hz-hero" style={inkInset(String(heroInfo.count))}>
+        <div
+          className="hz-hero"
+          style={inkInset(hasBusiestHour ? busiestHourStr : String(heroInfo.count))}
+        >
           <Mask ms={140}>
-            <Count to={heroInfo.count} ms={200} />
-            {heroInfo.unit}
+            {hasBusiestHour ? (
+              busiestHourStr
+            ) : (
+              <>
+                <Count to={heroInfo.count} ms={200} />
+                {heroInfo.unit}
+              </>
+            )}
           </Mask>
         </div>
         <p className="hz-statement hz-gap hz-fade" style={d(300)}>
-          {copy.workedAutonomously}
+          {hasBusiestHour ? (
+            busiestHourDateStr ? (
+              <T>
+                of agent work compressed into <b>one hour</b> (<Var>{busiestHourDateStr}</Var>).
+              </T>
+            ) : (
+              <T>
+                of agent work compressed into <b>one 60-minute hour</b>.
+              </T>
+            )
+          ) : (
+            copy.workedAutonomously
+          )}
         </p>
+        {model.failedCommands > 0 || model.rollbacks > 0 || model.mobilePrompts > 0 ? (
+          <p
+            className="hz-mono hz-fade"
+            style={{
+              marginTop: 12,
+              whiteSpace: portrait ? "normal" : "nowrap",
+              lineHeight: 1.5,
+              ...d(440),
+            }}
+          >
+            {model.mobilePrompts > 0 ? (
+              <T>
+                <b>
+                  <Var>{model.mobilePrompts.toLocaleString("en-US")}</Var>
+                </b>{" "}
+                from phone
+              </T>
+            ) : null}
+            {model.mobilePrompts > 0 && model.liveSteers > 0 ? " · " : null}
+            {model.liveSteers > 0 ? (
+              <T>
+                <b>
+                  <Var>{model.liveSteers.toLocaleString("en-US")}</Var>
+                </b>{" "}
+                live steers
+              </T>
+            ) : null}
+            {(model.mobilePrompts > 0 || model.liveSteers > 0) &&
+            (model.failedCommands > 0 || model.rollbacks > 0)
+              ? " · "
+              : null}
+            {model.failedCommands > 0 ? (
+              <T>
+                <b>
+                  <Var>{model.failedCommands.toLocaleString("en-US")}</Var>
+                </b>{" "}
+                failed cmds
+              </T>
+            ) : null}
+            {model.failedCommands > 0 && model.rollbacks > 0 ? " · " : null}
+            {model.rollbacks > 0 ? (
+              <T>
+                <b>
+                  <Var>{model.rollbacks.toLocaleString("en-US")}</Var>
+                </b>{" "}
+                rollbacks
+              </T>
+            ) : null}
+          </p>
+        ) : null}
       </div>
 
       {!portrait && model.activeAgentSeconds >= 3600 ? (
@@ -1230,10 +1459,10 @@ function TimeBeat({ model, vp, copy }: BeatProps) {
                 lineHeight: 0.94,
               }}
             >
-              {daysStr}d
+              {hasBusiestHour ? heroInfo.text : `${daysStr}d`}
             </div>
             <div className="hz-mono" style={{ marginTop: 10, fontSize: labelSize }}>
-              {copy.fullDays}
+              {hasBusiestHour ? <T>AGENT TIME ALL YEAR</T> : copy.fullDays}
             </div>
           </div>
           <div style={{ textAlign: "right" }}>
@@ -1246,10 +1475,10 @@ function TimeBeat({ model, vp, copy }: BeatProps) {
                 lineHeight: 0.94,
               }}
             >
-              {weeksStr}w
+              {hasBusiestHour ? `${parallelismStr}×` : `${weeksStr}w`}
             </div>
             <div className="hz-mono" style={{ marginTop: 10, fontSize: labelSize }}>
-              {copy.workWeeks}
+              {hasBusiestHour ? <T>PARALLELISM</T> : copy.workWeeks}
             </div>
           </div>
         </div>
@@ -1752,8 +1981,16 @@ function ModelsBeat({ model, vp, onOpenUsage, copy }: BeatProps) {
   const yTop = hy + stripH / 2 + 8;
   const yRun = hy + stripH / 2 + 32;
   const r = 9;
-  const handoffs = Math.max(0, model.providerHandoffs);
-  const conduit = handoffs > 0 ? resolveConduit(segs, copy.providerHandoffs) : null;
+  const topRelay = model.providerRelays[0] ?? null;
+  const handoffs = topRelay ? topRelay.count : Math.max(0, model.providerHandoffs);
+  const rawConduit = topRelay !== null ? resolveConduit(segs, copy.providerHandoffs) : null;
+  const conduit =
+    rawConduit && topRelay
+      ? {
+          ...rawConduit,
+          label: `${providerDisplayName(topRelay.from)} → ${providerDisplayName(topRelay.to)}`,
+        }
+      : null;
 
   const iw = w - m * 2;
   const baseLeadSize = portrait
@@ -2005,10 +2242,24 @@ function LeverageBeat({ model, vp, copy }: BeatProps) {
   const iw = w - m * 2;
   const rule = portrait ? 4 : 5;
 
+  const hasMergedPrs = model.mergedPullRequests > 0;
+  const hasLines = model.linesAdded > 0 || model.linesDeleted > 0;
   const hasToolCalls = model.toolCalls > 0;
-  const heroValue = hasToolCalls ? model.toolCalls : model.runs;
-  const isCompact = heroValue >= 1_000_000;
-  const heroStr = isCompact ? formatCompactActions(heroValue) : heroValue.toLocaleString("en-US");
+  const heroValue = hasMergedPrs
+    ? model.mergedPullRequests
+    : hasLines
+      ? model.linesAdded
+      : hasToolCalls
+        ? model.toolCalls
+        : model.runs;
+  const isCompact = !hasMergedPrs && heroValue >= 1_000_000;
+  const heroStr = hasMergedPrs
+    ? heroValue.toLocaleString("en-US")
+    : hasLines
+      ? `+${formatCompactLines(heroValue)}`
+      : isCompact
+        ? formatCompactActions(heroValue)
+        : heroValue.toLocaleString("en-US");
   const heroSize = fit(heroStr, hero, 700, false, -0.055, portrait ? iw : iw * 0.6);
 
   const rawRatio = hasToolCalls && model.prompts > 0 ? model.toolCalls / model.prompts : 0;
@@ -2096,12 +2347,92 @@ function LeverageBeat({ model, vp, copy }: BeatProps) {
       <div className="hz-copy" style={portrait ? undefined : { maxWidth: Math.round(iw * 0.62) }}>
         <div
           className="hz-hero"
-          style={{ fontSize: heroSize, ...inkInset(isCompact ? heroStr : String(heroValue)) }}
+          style={{
+            fontSize: heroSize,
+            ...inkInset(hasLines && !hasMergedPrs ? heroStr : String(heroValue)),
+          }}
         >
-          <Mask ms={140}>{isCompact ? heroStr : <Count to={heroValue} ms={200} dur={1400} />}</Mask>
+          <Mask ms={140}>
+            {hasLines && !hasMergedPrs ? (
+              heroStr
+            ) : isCompact ? (
+              heroStr
+            ) : (
+              <Count to={heroValue} ms={200} dur={1200} />
+            )}
+          </Mask>
         </div>
         <p className="hz-statement hz-gap hz-fade" style={d(320)}>
-          {hasToolCalls ? (
+          {hasMergedPrs ? (
+            <>
+              <T>PRs merged this year.</T>
+              {hasLines ? (
+                <>
+                  {portrait ? <br /> : " "}
+                  <span className="hz-fade" style={d(900)}>
+                    <T>
+                      <b>
+                        +<Var>{formatCompactLines(model.linesAdded)}</Var>
+                      </b>{" "}
+                      /{" "}
+                      <b>
+                        −<Var>{formatCompactLines(model.linesDeleted)}</Var>
+                      </b>{" "}
+                      lines.
+                    </T>
+                  </span>
+                </>
+              ) : null}
+              {model.netDeletingPullRequests > 0 ? (
+                <>
+                  <br />
+                  <span className="hz-fade" style={d(1300)}>
+                    <T>
+                      <b>
+                        <Var>{model.netDeletingPullRequests.toLocaleString("en-US")}</Var>
+                      </b>{" "}
+                      deleted more code than they added.
+                    </T>
+                  </span>
+                </>
+              ) : showRatio ? (
+                <>
+                  <br />
+                  <span className="hz-fade" style={d(1300)}>
+                    <T>
+                      <b>
+                        <Var>{ratioRounded.toLocaleString("en-US")}</Var>
+                      </b>{" "}
+                      agent actions per prompt.
+                    </T>
+                  </span>
+                </>
+              ) : null}
+            </>
+          ) : hasLines ? (
+            <>
+              <T>
+                lines added,{" "}
+                <b>
+                  −<Var>{formatCompactLines(model.linesDeleted)}</Var>
+                </b>{" "}
+                deleted.
+              </T>
+              {showRatio ? (
+                <>
+                  {portrait ? <br /> : " "}
+                  <span className="hz-fade" style={d(1300)}>
+                    <T>
+                      <b>
+                        <Var>{ratioRounded.toLocaleString("en-US")}</Var>
+                      </b>{" "}
+                      agent actions per prompt.
+                    </T>
+                  </span>
+                </>
+              ) : null}
+            </>
+          ) : hasToolCalls ? (
             <>
               {copy.actionsTaken}
               {showRatio ? (
@@ -2492,6 +2823,9 @@ export function HorizonGabrielWrapped({
   const lastBeat = order.at(-1) ?? LAST;
   const [cur, setCur] = useState<Mounted>(() => {
     const requested = initialBeat(initialBeatIndex);
+    if (initialBeatIndex === 1 && order.length > 1 && !model.isUsageOnly) {
+      return { i: order[1]!, run: 1 };
+    }
     return { i: order.includes(requested) ? requested : firstBeat, run: 1 };
   });
   const [curtain, setCurtain] = useState<Curtain | null>(null);

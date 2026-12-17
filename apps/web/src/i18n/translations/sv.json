@@ -8322,7 +8322,11 @@
           [
             "term",
             "select",
-            { "cr": "ändringsbegäran", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "ändringsbegäran",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8331,7 +8335,11 @@
           [
             "term",
             "select",
-            { "cr": "ändringsbegäranden", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "ändringsbegäranden",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -13533,7 +13541,17 @@
   "ec4bf0bce12d6b9c": "Länkar...",
   "3e42814d5a07cf27": "Länka",
   "2fa87a620c5db1e0": "Länka pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " vill merga in i ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " vill merga in i ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Kunde inte spara underhållaråtkomst",
   "0132728080519974": [
     "Kunde inte kopiera länken till ",
@@ -15184,7 +15202,14 @@
   "90084d8fffa782d8": "Länkad av dig",
   "d7ed527e069220cf": "Skapad från den här tråden",
   "8f6d43742110dd63": "Länkad av agenten",
-  "a3d03da7c8b9912e": ["länkad", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "länkad",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Hittad i stacken",
   "edd5611a96a67013": "Avfärdad",
   "3d6039f3e56f6448": "Väntar på värdens status",
@@ -15216,10 +15241,24 @@
   "5f029a6440de2840": "Länkade objekt är inte tillgängliga",
   "f4c3f09d10b451b3": "Trådens miljö är inte tillgänglig.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " länkad"], "other": [["count"], " länkade"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " länkad"],
+        "other": [["count"], " länkade"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " öppen"], "other": [["count"], " öppna"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " öppen"],
+        "other": [["count"], " öppna"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Bevakar: agenten vaknar när kontrollerna är klara, någon kommenterar eller grenen får konflikter",
   "15a560968264b0ed": "Öppna",
@@ -15898,7 +15937,16 @@
   "e05df18a60c4310e": "Delad policy",
   "1a242d5421628927": "Styr om bakgrundsarbete får köras efter att ett prenumererat intervall har utlösts.",
   "77fdf9a4e5c0285d": "Uppdatera status för fjärrgrenar i bakgrunden.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "sekund", "other": "sekunder" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "sekund",
+        "other": "sekunder"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervall för leverantörshälsa",
   "bae66b38e31db722": "Uppdatera leverantörernas tillgänglighet, versioner och autentiseringsstatus. Uppdateringar av modellkatalogen följer leverantörens uppdateringskontroller.",
   "4105164e21ea3baf": "Strömövervakning av värd",
@@ -23496,8 +23544,21 @@
   "a0a40e4f3b7652dd": ["Poster i ", ["label"]],
   "6bfbb7478e35f0f6": "ordlistan",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" via ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " via ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Det gick inte att infoga färdighetens instruktioner. Välj en fullständig, läsbar lokal färdighetsfil.",
   "215ec8bfe5df602c": "Infogar fortfarande färdighetens instruktioner i det här meddelandet.",
@@ -23524,110 +23585,557 @@
   "18c244507f0e3256": [["name"], ": inte tillgänglig"],
   "6c0d89629b4f6808": [
     "Här sedan ",
-    { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } },
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
     ", innan alfan öppnade."
   ],
   "9d82082a67439b2a": [
     "Här sedan ",
-    { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } },
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
     ", innan betan öppnade."
   ],
   "429d3d9f75a85862": [
     "Gick med ",
-    { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } },
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
     ", under betan."
+  ],
+  "b7c30c1c458a7c81": [
+    "of API work,",
+    " ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        "$",
+        {
+          "i": 2,
+          "v": "v"
+        }
+      ]
+    },
+    " ",
+    "per merged PR across",
+    " ",
+    {
+      "t": "b",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    " ",
+    "tokens."
+  ],
+  "53f1cde973cd866b": [
+    "of API work,",
+    " ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        "$",
+        {
+          "i": 2,
+          "v": "v"
+        }
+      ]
+    },
+    " ",
+    "per prompt across",
+    " ",
+    {
+      "t": "b",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    " ",
+    "tokens."
   ],
   "3bbf79d2260dc97f": [
     "i API-arbete, för ",
-    { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } },
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
     " token."
   ],
   "6f9e5d18bf858ea4": [
     "token bearbetade · ",
-    { "t": "b", "i": 1, "c": [{ "i": 2, "v": "v" }, " %"] },
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        {
+          "i": 2,
+          "v": "v"
+        },
+        " %"
+      ]
+    },
     " cacheträffar"
   ],
   "50e5f5ae4af7b85a": [
     "token bearbetade över ",
-    { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } },
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
     " prompter."
   ],
   "5e3b5edcee8a5a7e": [
     "prompter skickade över ",
-    { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } },
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
     " trådar."
   ],
   "e4edfa2802407a1c": [
-    { "t": "span", "i": 1, "c": { "i": 2, "v": "v" } },
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
     " sparat tack vare cache"
   ],
   "d64527b78e5b618d": [
-    { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } },
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
     " aldrig debiterat · ",
-    { "i": 3, "v": "v" },
+    {
+      "i": 3,
+      "v": "v"
+    },
     " % cache"
   ],
   "7575f288e5ef5059": [
-    { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } },
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
     " aldrig debiterat · ",
-    { "i": 3, "v": "v" },
+    {
+      "i": 3,
+      "v": "v"
+    },
     " % cacheträffar"
   ],
   "7c6a9829a5edf628": [
-    { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } },
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
     " token bearbetade · eget abonnemang"
   ],
   "438913543b464370": [
-    { "t": "b", "i": 1, "c": [{ "i": 2, "v": "v" }, " %"] },
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        {
+          "i": 2,
+          "v": "v"
+        },
+        " %"
+      ]
+    },
     " från promptcachen"
   ],
+  "8bb3d8fabb8058a8": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "from 1 prompt"
+  ],
+  "88066085ee6914be": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
+    " ",
+    "agent-to-agent prompts"
+  ],
+  "5b504217094b5540": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "subagents spawned"
+  ],
+  "669394f8aab93a3e": [
+    "widest fan-out",
+    " ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "from 1 prompt"
+  ],
+  "5929e87d0ab7804f": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
+    " ",
+    "of prompts were agents briefing agents"
+  ],
+  "3e93ea0e9d27d3a6": [
+    "of agent work compressed into ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": "one hour"
+    },
+    " (",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ")."
+  ],
+  "a0f4a01b0dea6eb5": [
+    "of agent work compressed into ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": "one 60-minute hour"
+    },
+    "."
+  ],
+  "04b068b16833148c": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "from phone"
+  ],
+  "5ffc42a6a9e4b439": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "live steers"
+  ],
+  "f75d2fd80d4c62fb": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "failed cmds"
+  ],
+  "226d3c0ddf3f5d01": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "rollbacks"
+  ],
+  "6052393b13f21707": "AGENT TIME ALL YEAR",
+  "1769ce5ff35f915a": "PARALLELISM",
   "9165be401b962343": [
     "Längsta solokörning · ",
-    { "t": "b", "i": 1, "c": [{ "i": 2, "v": "v" }, " %"] },
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        {
+          "i": 2,
+          "v": "v"
+        },
+        " %"
+      ]
+    },
     " av ett dygn"
   ],
-  "ca02a251b61969d0": ["Dina prompter toppar ", { "t": "b", "i": 1, "c": "före kl. 9" }, "."],
+  "ca02a251b61969d0": [
+    "Dina prompter toppar ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": "före kl. 9"
+    },
+    "."
+  ],
   "050760e73befee5e": [
     "Dina prompter toppar ",
-    { "t": "b", "i": 1, "c": "mellan kl. 9 och 12" },
+    {
+      "t": "b",
+      "i": 1,
+      "c": "mellan kl. 9 och 12"
+    },
     "."
   ],
   "2b2338c737152daf": [
     "Dina prompter toppar ",
-    { "t": "b", "i": 1, "c": "mellan kl. 12 och 17" },
+    {
+      "t": "b",
+      "i": 1,
+      "c": "mellan kl. 12 och 17"
+    },
     "."
   ],
   "5d6b24439157c50d": [
     "Dina prompter toppar ",
-    { "t": "b", "i": 1, "c": "mellan kl. 17 och 20" },
+    {
+      "t": "b",
+      "i": 1,
+      "c": "mellan kl. 17 och 20"
+    },
     "."
   ],
-  "3c3f5b62b9f789b1": ["Dina prompter toppar ", { "t": "b", "i": 1, "c": "efter kl. 20" }, "."],
-  "1ecc6600d166a73e": [{ "t": "b", "i": 1, "c": { "i": 2, "v": "v" } }, " per prompt."],
-  "4e214a7ea58b8773": ["agentkörningar i ", { "t": "b", "i": 1, "c": "1" }, " tråd."],
+  "3c3f5b62b9f789b1": [
+    "Dina prompter toppar ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": "efter kl. 20"
+    },
+    "."
+  ],
+  "3aa0a1810d399916": "PRs merged this year.",
+  "e06cda182ed8ca68": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        "+",
+        {
+          "i": 2,
+          "v": "v"
+        }
+      ]
+    },
+    " ",
+    "/",
+    " ",
+    {
+      "t": "b",
+      "i": 3,
+      "c": [
+        "−",
+        {
+          "i": 4,
+          "v": "v"
+        }
+      ]
+    },
+    " ",
+    "lines."
+  ],
+  "2038baef6a58224a": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "deleted more code than they added."
+  ],
+  "584f1d4cc4c06c57": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "agent actions per prompt."
+  ],
+  "12c2182dab027aa8": [
+    "lines added,",
+    " ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        "−",
+        {
+          "i": 2,
+          "v": "v"
+        }
+      ]
+    },
+    " ",
+    "deleted."
+  ],
+  "1ecc6600d166a73e": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " per prompt."
+  ],
+  "4e214a7ea58b8773": [
+    "agentkörningar i ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": "1"
+    },
+    " tråd."
+  ],
   "8cb144b6f7591d73": [
     "agentkörningar i ",
-    { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } },
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
     " trådar."
   ],
   "7b8cd686db0b862c": [
-    ["count", "plural", { "one": [["formatted"], " dag"], "other": [["formatted"], " dagar"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " dag"],
+        "other": [["formatted"], " dagar"]
+      }
+    ]
   ],
   "fa1d044cfa2effef": [
-    ["count", "plural", { "one": [["formatted"], " tråd"], "other": [["formatted"], " trådar"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " tråd"],
+        "other": [["formatted"], " trådar"]
+      }
+    ]
   ],
   "a8e582926c060b3c": [
     [
       "count",
       "plural",
-      { "one": [["formatted"], " subagent"], "other": [["formatted"], " subagenter"] }
+      {
+        "one": [["formatted"], " subagent"],
+        "other": [["formatted"], " subagenter"]
+      }
     ]
   ],
   "af5df4482c837fb2": [
     [
       "count",
       "plural",
-      { "one": [["formatted"], " prompt"], "other": [["formatted"], " prompter"] }
+      {
+        "one": [["formatted"], " prompt"],
+        "other": [["formatted"], " prompter"]
+      }
     ]
   ],
   "76849f77dcd74b79": "Före",
@@ -23643,74 +24151,155 @@
   "1279628537023cc1": ".",
   "22eea5d4330d36d6": "Ingen favorittimme. Du promptar dygnet runt.",
   "c7a89b2968c9a569": [
-    ["count", "plural", { "one": [["formatted"], " agent"], "other": [["formatted"], " agenter"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " agent"],
+        "other": [["formatted"], " agenter"]
+      }
+    ]
   ],
   "a13794e9d4276db3": [
     [
       "count",
       "plural",
-      { "one": [["formatted"], " pull request"], "other": [["formatted"], " pull requests"] }
+      {
+        "one": [["formatted"], " pull request"],
+        "other": [["formatted"], " pull requests"]
+      }
     ]
   ],
   "b4cd0298809c0bfc": [
     [
       "count",
       "plural",
-      { "one": [["formatted"], " kommando"], "other": [["formatted"], " kommandon"] }
+      {
+        "one": [["formatted"], " kommando"],
+        "other": [["formatted"], " kommandon"]
+      }
     ]
   ],
   "b92d66889a7b8bc6": [
     [
       "count",
       "plural",
-      { "one": [["formatted"], " ändring"], "other": [["formatted"], " ändringar"] }
+      {
+        "one": [["formatted"], " ändring"],
+        "other": [["formatted"], " ändringar"]
+      }
     ]
   ],
   "da9df67e20d80789": [
     [
       "count",
       "plural",
-      { "one": [["formatted"], " sökning"], "other": [["formatted"], " sökningar"] }
+      {
+        "one": [["formatted"], " sökning"],
+        "other": [["formatted"], " sökningar"]
+      }
     ]
   ],
   "188a6d239e86929b": [
     [
       "count",
       "plural",
-      { "one": [["formatted"], " verktyg"], "other": [["formatted"], " verktyg"] }
+      {
+        "one": [["formatted"], " verktyg"],
+        "other": [["formatted"], " verktyg"]
+      }
     ]
   ],
   "02f9351bafd1b5c8": [
     [
       "count",
       "plural",
-      { "one": [["formatted"], " körning"], "other": [["formatted"], " körningar"] }
+      {
+        "one": [["formatted"], " körning"],
+        "other": [["formatted"], " körningar"]
+      }
     ]
   ],
   "8bc53ecb65e679b2": [
     [
       "count",
       "plural",
-      { "one": [["formatted"], " tråd samtidigt"], "other": [["formatted"], " trådar samtidigt"] }
+      {
+        "one": [["formatted"], " tråd samtidigt"],
+        "other": [["formatted"], " trådar samtidigt"]
+      }
     ]
   ],
   "beb3cab2623bc251": [
     [
       "count",
       "plural",
-      { "one": [["formatted"], "× överlämning"], "other": [["formatted"], "× överlämningar"] }
+      {
+        "one": [["formatted"], "× överlämning"],
+        "other": [["formatted"], "× överlämningar"]
+      }
     ]
   ],
-  "11e5b3f6b91ff8f1": [["count", "plural", { "one": "tråd", "other": "trådar" }]],
-  "00206b6e8a67534b": [["count", "plural", { "one": "prompt", "other": "prompter" }]],
+  "11e5b3f6b91ff8f1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "tråd",
+        "other": "trådar"
+      }
+    ]
+  ],
+  "00206b6e8a67534b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "prompt",
+        "other": "prompter"
+      }
+    ]
+  ],
+  "7ade99271fdc8029": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "PR merged",
+        "other": "PRs merged"
+      }
+    ]
+  ],
+  "269d72b910ec85d4": "lines",
   "7eb2e275ef60f487": [
-    ["count", "plural", { "one": "leverantörsbyte", "other": "leverantörsbyten" }]
+    [
+      "count",
+      "plural",
+      {
+        "one": "leverantörsbyte",
+        "other": "leverantörsbyten"
+      }
+    ]
   ],
   "790c36e77ba59822": [
-    ["count", "plural", { "one": "agent åt gången.", "other": "agenter samtidigt." }]
+    [
+      "count",
+      "plural",
+      {
+        "one": "agent åt gången.",
+        "other": "agenter samtidigt."
+      }
+    ]
   ],
   "174cbe6ea44d745b": [
-    ["count", "plural", { "one": "Agent i toppen", "other": "Agenter i toppen" }]
+    [
+      "count",
+      "plural",
+      {
+        "one": "Agent i toppen",
+        "other": "Agenter i toppen"
+      }
+    ]
   ],
   "f4db17bebe1a5c6c": "Anslut användning",
   "87a60ab4fc9c58ae": [["cost"], " i API-värde"],
@@ -23756,6 +24345,8 @@
   "0eec6a9ab4ea405b": "token bearbetade",
   "b09e333b84d74571": [["amount"], " sparat"],
   "443d5c52dc005bbd": [["pct"], " % cache · ", ["amount"], " sparat · eget abonnemang"],
+  "b30a2247ae0ed7af": [["perPr"], "/PR · ", ["amount"], " saved · BYO"],
+  "ed3c177e45fe3bf5": [["perPrompt"], "/prompt · ", ["amount"], " saved · BYO"],
   "67e21fb1996aee93": [["tokens"], " token · eget abonnemang"],
   "b7f0a1f7adf3e8a0": [["pct"], " % promptcacheträffar · eget abonnemang"],
   "444bf9a81cb8dce2": [
@@ -23773,5 +24364,7 @@
   "12ec22e19f277bed": "Inga modelldata",
   "f4e3b1aa090bfdb7": [["duration"], " solo · ", ["stops"], "×"],
   "20b9cec73faace70": [["duration"], " längsta solo"],
+  "ecb636198e9c551f": [["duration"], " peak hr · ", ["stops"], "×"],
+  "9dbe1017b99cbbea": [["duration"], " peak hr · ", ["ratio"], "×"],
   "b6b669fc364e18e1": ["· topp ", ["peak"]]
 }

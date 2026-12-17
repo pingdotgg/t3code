@@ -13746,7 +13746,17 @@
   "ec4bf0bce12d6b9c": "Wird verknüpft...",
   "3e42814d5a07cf27": "Verknüpfen",
   "2fa87a620c5db1e0": "Pull Request verknüpfen",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " möchte mergen in ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " möchte mergen in ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Maintainer-Zugriff konnte nicht gespeichert werden",
   "0132728080519974": [
     [
@@ -15318,7 +15328,14 @@
   "90084d8fffa782d8": "Von dir verknüpft",
   "d7ed527e069220cf": "Aus diesem Thread erstellt",
   "8f6d43742110dd63": "Vom Agenten verknüpft",
-  "a3d03da7c8b9912e": ["verknüpft", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "verknüpft",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Im Stack gefunden",
   "edd5611a96a67013": "Verworfen",
   "3d6039f3e56f6448": "Warte auf Status des Hosts",
@@ -15347,10 +15364,24 @@
   "5f029a6440de2840": "Verknüpfte Elemente nicht verfügbar",
   "f4c3f09d10b451b3": "Die Umgebung des Threads ist nicht verfügbar.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " verknüpft"], "other": [["count"], " verknüpft"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " verknüpft"],
+        "other": [["count"], " verknüpft"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " offen"], "other": [["count"], " offen"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " offen"],
+        "other": [["count"], " offen"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Beobachtet: Der Agent wird geweckt, wenn Checks fertig sind, jemand kommentiert oder der Branch Konflikte hat",
   "15a560968264b0ed": "Öffnen",
@@ -16047,7 +16078,16 @@
   "e05df18a60c4310e": "Gemeinsame Richtlinie",
   "1a242d5421628927": "Steuert, ob Hintergrundarbeit laufen darf, nachdem ein abonniertes Intervall ausgelöst wurde.",
   "77fdf9a4e5c0285d": "Status der Remote-Branches im Hintergrund aktualisieren.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "Sekunde", "other": "Sekunden" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Sekunde",
+        "other": "Sekunden"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervall für Anbieterzustand",
   "bae66b38e31db722": "Verfügbarkeit, Versionen und Anmeldestatus der Anbieter aktualisieren. Aktualisierungen des Modellkatalogs folgen den Update-Prüfungen der Anbieter.",
   "4105164e21ea3baf": "Energiemonitor des Hosts",
@@ -23730,8 +23770,21 @@
   "a0a40e4f3b7652dd": [["label"], ": Einträge"],
   "6bfbb7478e35f0f6": "Wörterbuch",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" über ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " über ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Die Skill-Anweisungen konnten nicht eingefügt werden. Wähle eine vollständige, lesbare lokale Skill-Datei.",
   "215ec8bfe5df602c": "Die Skill-Anweisungen werden noch in diese Nachricht eingefügt.",
@@ -23758,112 +23811,558 @@
   "18c244507f0e3256": [["name"], ": nicht verfügbar"],
   "6c0d89629b4f6808": [
     "Dabei seit ",
-    { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } },
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
     ", noch vor dem Start der Alpha."
   ],
   "9d82082a67439b2a": [
     "Dabei seit ",
-    { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } },
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
     ", noch vor dem Start der Beta."
   ],
   "429d3d9f75a85862": [
     "Seit ",
-    { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } },
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
     " dabei, während der Beta."
+  ],
+  "b7c30c1c458a7c81": [
+    "of API work,",
+    " ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        "$",
+        {
+          "i": 2,
+          "v": "v"
+        }
+      ]
+    },
+    " ",
+    "per merged PR across",
+    " ",
+    {
+      "t": "b",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    " ",
+    "tokens."
+  ],
+  "53f1cde973cd866b": [
+    "of API work,",
+    " ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        "$",
+        {
+          "i": 2,
+          "v": "v"
+        }
+      ]
+    },
+    " ",
+    "per prompt across",
+    " ",
+    {
+      "t": "b",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    " ",
+    "tokens."
   ],
   "3bbf79d2260dc97f": [
     "an API-Arbeit, für ",
-    { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } },
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
     " Tokens."
   ],
   "6f9e5d18bf858ea4": [
     "Tokens verarbeitet · ",
-    { "t": "b", "i": 1, "c": [{ "i": 2, "v": "v" }, " %"] },
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        {
+          "i": 2,
+          "v": "v"
+        },
+        " %"
+      ]
+    },
     " Cache-Trefferquote"
   ],
   "50e5f5ae4af7b85a": [
     "Tokens verarbeitet, in ",
-    { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } },
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
     " Prompts."
   ],
   "5e3b5edcee8a5a7e": [
     "Prompts gesendet, in ",
-    { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } },
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
     " Threads."
   ],
-  "e4edfa2802407a1c": [{ "t": "span", "i": 1, "c": { "i": 2, "v": "v" } }, " durch Cache gespart"],
+  "e4edfa2802407a1c": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " durch Cache gespart"
+  ],
   "d64527b78e5b618d": [
-    { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } },
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
     " nie berechnet · ",
-    { "i": 3, "v": "v" },
+    {
+      "i": 3,
+      "v": "v"
+    },
     " % Cache"
   ],
   "7575f288e5ef5059": [
-    { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } },
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
     " nie berechnet · ",
-    { "i": 3, "v": "v" },
+    {
+      "i": 3,
+      "v": "v"
+    },
     " % Cache-Treffer"
   ],
   "7c6a9829a5edf628": [
-    { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } },
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
     " Tokens verarbeitet · eigenes Abo"
   ],
   "438913543b464370": [
-    { "t": "b", "i": 1, "c": [{ "i": 2, "v": "v" }, " %"] },
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        {
+          "i": 2,
+          "v": "v"
+        },
+        " %"
+      ]
+    },
     " aus dem Prompt-Cache"
   ],
+  "8bb3d8fabb8058a8": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "from 1 prompt"
+  ],
+  "88066085ee6914be": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
+    " ",
+    "agent-to-agent prompts"
+  ],
+  "5b504217094b5540": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "subagents spawned"
+  ],
+  "669394f8aab93a3e": [
+    "widest fan-out",
+    " ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "from 1 prompt"
+  ],
+  "5929e87d0ab7804f": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
+    " ",
+    "of prompts were agents briefing agents"
+  ],
+  "3e93ea0e9d27d3a6": [
+    "of agent work compressed into ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": "one hour"
+    },
+    " (",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ")."
+  ],
+  "a0f4a01b0dea6eb5": [
+    "of agent work compressed into ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": "one 60-minute hour"
+    },
+    "."
+  ],
+  "04b068b16833148c": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "from phone"
+  ],
+  "5ffc42a6a9e4b439": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "live steers"
+  ],
+  "f75d2fd80d4c62fb": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "failed cmds"
+  ],
+  "226d3c0ddf3f5d01": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "rollbacks"
+  ],
+  "6052393b13f21707": "AGENT TIME ALL YEAR",
+  "1769ce5ff35f915a": "PARALLELISM",
   "9165be401b962343": [
     "Längster Alleingang · ",
-    { "t": "b", "i": 1, "c": [{ "i": 2, "v": "v" }, " %"] },
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        {
+          "i": 2,
+          "v": "v"
+        },
+        " %"
+      ]
+    },
     " eines Tages"
   ],
   "ca02a251b61969d0": [
     "Deine Prompts erreichen ihren Höhepunkt ",
-    { "t": "b", "i": 1, "c": "vor 9 Uhr" },
+    {
+      "t": "b",
+      "i": 1,
+      "c": "vor 9 Uhr"
+    },
     "."
   ],
   "050760e73befee5e": [
     "Deine Prompts erreichen ihren Höhepunkt ",
-    { "t": "b", "i": 1, "c": "zwischen 9 und 12 Uhr" },
+    {
+      "t": "b",
+      "i": 1,
+      "c": "zwischen 9 und 12 Uhr"
+    },
     "."
   ],
   "2b2338c737152daf": [
     "Deine Prompts erreichen ihren Höhepunkt ",
-    { "t": "b", "i": 1, "c": "zwischen 12 und 17 Uhr" },
+    {
+      "t": "b",
+      "i": 1,
+      "c": "zwischen 12 und 17 Uhr"
+    },
     "."
   ],
   "5d6b24439157c50d": [
     "Deine Prompts erreichen ihren Höhepunkt ",
-    { "t": "b", "i": 1, "c": "zwischen 17 und 20 Uhr" },
+    {
+      "t": "b",
+      "i": 1,
+      "c": "zwischen 17 und 20 Uhr"
+    },
     "."
   ],
   "3c3f5b62b9f789b1": [
     "Deine Prompts erreichen ihren Höhepunkt ",
-    { "t": "b", "i": 1, "c": "nach 20 Uhr" },
+    {
+      "t": "b",
+      "i": 1,
+      "c": "nach 20 Uhr"
+    },
     "."
   ],
-  "1ecc6600d166a73e": [{ "t": "b", "i": 1, "c": { "i": 2, "v": "v" } }, " pro Prompt."],
-  "4e214a7ea58b8773": ["Agenten-Ausführungen in ", { "t": "b", "i": 1, "c": "1" }, " Thread."],
+  "3aa0a1810d399916": "PRs merged this year.",
+  "e06cda182ed8ca68": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        "+",
+        {
+          "i": 2,
+          "v": "v"
+        }
+      ]
+    },
+    " ",
+    "/",
+    " ",
+    {
+      "t": "b",
+      "i": 3,
+      "c": [
+        "−",
+        {
+          "i": 4,
+          "v": "v"
+        }
+      ]
+    },
+    " ",
+    "lines."
+  ],
+  "2038baef6a58224a": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "deleted more code than they added."
+  ],
+  "584f1d4cc4c06c57": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "agent actions per prompt."
+  ],
+  "12c2182dab027aa8": [
+    "lines added,",
+    " ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        "−",
+        {
+          "i": 2,
+          "v": "v"
+        }
+      ]
+    },
+    " ",
+    "deleted."
+  ],
+  "1ecc6600d166a73e": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " pro Prompt."
+  ],
+  "4e214a7ea58b8773": [
+    "Agenten-Ausführungen in ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": "1"
+    },
+    " Thread."
+  ],
   "8cb144b6f7591d73": [
     "Agenten-Ausführungen in ",
-    { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } },
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
     " Threads."
   ],
   "7b8cd686db0b862c": [
-    ["count", "plural", { "one": [["formatted"], " Tag"], "other": [["formatted"], " Tage"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " Tag"],
+        "other": [["formatted"], " Tage"]
+      }
+    ]
   ],
   "fa1d044cfa2effef": [
-    ["count", "plural", { "one": [["formatted"], " Thread"], "other": [["formatted"], " Threads"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " Thread"],
+        "other": [["formatted"], " Threads"]
+      }
+    ]
   ],
   "a8e582926c060b3c": [
     [
       "count",
       "plural",
-      { "one": [["formatted"], " Subagent"], "other": [["formatted"], " Subagenten"] }
+      {
+        "one": [["formatted"], " Subagent"],
+        "other": [["formatted"], " Subagenten"]
+      }
     ]
   ],
   "af5df4482c837fb2": [
-    ["count", "plural", { "one": [["formatted"], " Prompt"], "other": [["formatted"], " Prompts"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " Prompt"],
+        "other": [["formatted"], " Prompts"]
+      }
+    ]
   ],
   "76849f77dcd74b79": "Vor",
   "e5c030bda7493a5c": "Jahrgang",
@@ -23878,36 +24377,73 @@
   "1279628537023cc1": ".",
   "22eea5d4330d36d6": "Keine Lieblingsstunde. Du promptest rund um die Uhr.",
   "c7a89b2968c9a569": [
-    ["count", "plural", { "one": [["formatted"], " Agent"], "other": [["formatted"], " Agenten"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " Agent"],
+        "other": [["formatted"], " Agenten"]
+      }
+    ]
   ],
   "a13794e9d4276db3": [
     [
       "count",
       "plural",
-      { "one": [["formatted"], " Pull Request"], "other": [["formatted"], " Pull Requests"] }
+      {
+        "one": [["formatted"], " Pull Request"],
+        "other": [["formatted"], " Pull Requests"]
+      }
     ]
   ],
   "b4cd0298809c0bfc": [
-    ["count", "plural", { "one": [["formatted"], " Befehl"], "other": [["formatted"], " Befehle"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " Befehl"],
+        "other": [["formatted"], " Befehle"]
+      }
+    ]
   ],
   "b92d66889a7b8bc6": [
     [
       "count",
       "plural",
-      { "one": [["formatted"], " Änderung"], "other": [["formatted"], " Änderungen"] }
+      {
+        "one": [["formatted"], " Änderung"],
+        "other": [["formatted"], " Änderungen"]
+      }
     ]
   ],
   "da9df67e20d80789": [
-    ["count", "plural", { "one": [["formatted"], " Suche"], "other": [["formatted"], " Suchen"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " Suche"],
+        "other": [["formatted"], " Suchen"]
+      }
+    ]
   ],
   "188a6d239e86929b": [
-    ["count", "plural", { "one": [["formatted"], " Tool"], "other": [["formatted"], " Tools"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " Tool"],
+        "other": [["formatted"], " Tools"]
+      }
+    ]
   ],
   "02f9351bafd1b5c8": [
     [
       "count",
       "plural",
-      { "one": [["formatted"], " Ausführung"], "other": [["formatted"], " Ausführungen"] }
+      {
+        "one": [["formatted"], " Ausführung"],
+        "other": [["formatted"], " Ausführungen"]
+      }
     ]
   ],
   "8bc53ecb65e679b2": [
@@ -23924,19 +24460,72 @@
     [
       "count",
       "plural",
-      { "one": [["formatted"], "× Übergabe"], "other": [["formatted"], "× Übergaben"] }
+      {
+        "one": [["formatted"], "× Übergabe"],
+        "other": [["formatted"], "× Übergaben"]
+      }
     ]
   ],
-  "11e5b3f6b91ff8f1": [["count", "plural", { "one": "Thread", "other": "Threads" }]],
-  "00206b6e8a67534b": [["count", "plural", { "one": "Prompt", "other": "Prompts" }]],
+  "11e5b3f6b91ff8f1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Thread",
+        "other": "Threads"
+      }
+    ]
+  ],
+  "00206b6e8a67534b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Prompt",
+        "other": "Prompts"
+      }
+    ]
+  ],
+  "7ade99271fdc8029": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "PR merged",
+        "other": "PRs merged"
+      }
+    ]
+  ],
+  "269d72b910ec85d4": "lines",
   "7eb2e275ef60f487": [
-    ["count", "plural", { "one": "Anbieterwechsel", "other": "Anbieterwechsel" }]
+    [
+      "count",
+      "plural",
+      {
+        "one": "Anbieterwechsel",
+        "other": "Anbieterwechsel"
+      }
+    ]
   ],
   "790c36e77ba59822": [
-    ["count", "plural", { "one": "Agent zur gleichen Zeit.", "other": "Agenten gleichzeitig." }]
+    [
+      "count",
+      "plural",
+      {
+        "one": "Agent zur gleichen Zeit.",
+        "other": "Agenten gleichzeitig."
+      }
+    ]
   ],
   "174cbe6ea44d745b": [
-    ["count", "plural", { "one": "Agent in der Spitze", "other": "Agenten in der Spitze" }]
+    [
+      "count",
+      "plural",
+      {
+        "one": "Agent in der Spitze",
+        "other": "Agenten in der Spitze"
+      }
+    ]
   ],
   "f4db17bebe1a5c6c": "Nutzung verbinden",
   "87a60ab4fc9c58ae": [["cost"], " API-Wert"],
@@ -23982,6 +24571,8 @@
   "0eec6a9ab4ea405b": "Tokens verarbeitet",
   "b09e333b84d74571": [["amount"], " gespart"],
   "443d5c52dc005bbd": [["pct"], " % Cache · ", ["amount"], " gespart · eigenes Abo"],
+  "b30a2247ae0ed7af": [["perPr"], "/PR · ", ["amount"], " saved · BYO"],
+  "ed3c177e45fe3bf5": [["perPrompt"], "/prompt · ", ["amount"], " saved · BYO"],
   "67e21fb1996aee93": [["tokens"], " Tokens · eigenes Abo"],
   "b7f0a1f7adf3e8a0": [["pct"], " % Prompt-Cache-Treffer · eigenes Abo"],
   "444bf9a81cb8dce2": [
@@ -23999,5 +24590,7 @@
   "12ec22e19f277bed": "Keine Modelldaten",
   "f4e3b1aa090bfdb7": [["duration"], " allein · ", ["stops"], "×"],
   "20b9cec73faace70": [["duration"], " längster Alleingang"],
+  "ecb636198e9c551f": [["duration"], " peak hr · ", ["stops"], "×"],
+  "9dbe1017b99cbbea": [["duration"], " peak hr · ", ["ratio"], "×"],
   "b6b669fc364e18e1": ["· Spitze ", ["peak"]]
 }

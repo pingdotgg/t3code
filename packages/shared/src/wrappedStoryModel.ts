@@ -1,5 +1,5 @@
 import { DateTime } from "effect";
-import type { UsageProviderKind } from "@t3tools/contracts";
+import type { UsageProviderKind, WrappedProviderRelay } from "@t3tools/contracts";
 
 import { formatModelSlugName } from "./model.ts";
 import type { WrappedMergedSummary } from "./wrappedMerge.ts";
@@ -71,6 +71,25 @@ export interface WrappedStoryModel {
   readonly searches: number;
   readonly dynamicTools: number;
   readonly linkedPullRequests: number;
+  readonly mergedPullRequests: number;
+  readonly netDeletingPullRequests: number;
+  readonly linesAdded: number;
+  readonly linesDeleted: number;
+  readonly filesEdited: number;
+  readonly humanPrompts: number;
+  readonly agentPrompts: number;
+  readonly mobilePrompts: number;
+  readonly liveSteers: number;
+  readonly maxSubagentFanOut: number;
+  readonly failedCommands: number;
+  readonly rollbacks: number;
+  readonly usageLimitHits: number;
+  readonly worktreeThreads: number;
+  readonly forkThreads: number;
+  readonly wallClockActiveSeconds: number;
+  readonly busiestHourAgentSeconds: number;
+  readonly busiestHourAt: string | null;
+  readonly providerRelays: readonly WrappedProviderRelay[];
   readonly subagentsSpawned: number;
   readonly activeAgentHours: number;
   readonly activeAgentSeconds: number;
@@ -464,7 +483,9 @@ export function buildWrappedStoryModel(summary: WrappedMergedSummary): WrappedSt
     }
   }
 
-  const prompts = o.userMessages > 0 ? o.userMessages : o.totalRuns;
+  const humanPrompts = o.humanPrompts ?? 0;
+  const prompts =
+    humanPrompts > 0 ? humanPrompts : o.userMessages > 0 ? o.userMessages : o.totalRuns;
   const activeDays = active.length;
   const hasActivity = prompts > 0 || o.totalRuns > 0 || o.userThreads > 0;
   // Every host is on a build older than Wrapped: tokens, cost and models, but no threads or runs.
@@ -517,6 +538,25 @@ export function buildWrappedStoryModel(summary: WrappedMergedSummary): WrappedSt
     searches: o.tools.fileSearches + o.tools.webSearches,
     dynamicTools: o.tools.dynamicTools,
     linkedPullRequests: o.shipping.linkedPullRequests,
+    mergedPullRequests: o.shipping.mergedPullRequests ?? 0,
+    netDeletingPullRequests: o.shipping.netDeletingPullRequests ?? 0,
+    linesAdded: o.shipping.linesAdded ?? 0,
+    linesDeleted: o.shipping.linesDeleted ?? 0,
+    filesEdited: o.shipping.filesEdited ?? 0,
+    humanPrompts,
+    agentPrompts: o.agentPrompts ?? 0,
+    mobilePrompts: o.mobilePrompts ?? 0,
+    liveSteers: o.liveSteers ?? 0,
+    maxSubagentFanOut: o.maxSubagentFanOut ?? 0,
+    failedCommands: o.failedCommands ?? 0,
+    rollbacks: o.rollbacks ?? 0,
+    usageLimitHits: o.usageLimitHits ?? 0,
+    worktreeThreads: o.worktreeThreads,
+    forkThreads: o.forkThreads,
+    wallClockActiveSeconds: o.wallClockActiveSeconds ?? 0,
+    busiestHourAgentSeconds: o.busiestHourAgentSeconds ?? 0,
+    busiestHourAt: o.busiestHourAt ?? null,
+    providerRelays: o.providerRelays ?? [],
     subagentsSpawned: o.tools.subagentsSpawned,
     activeAgentHours,
     activeAgentSeconds: o.activeAgentSeconds,

@@ -53,11 +53,23 @@ export type WrappedToolStats = typeof WrappedToolStats.Type;
 
 export const WrappedShippingStats = Schema.Struct({
   linkedPullRequests: NonNegativeInt,
+  mergedPullRequests: Schema.optional(NonNegativeInt),
+  netDeletingPullRequests: Schema.optional(NonNegativeInt),
+  linesAdded: Schema.optional(NonNegativeInt),
+  linesDeleted: Schema.optional(NonNegativeInt),
+  filesEdited: Schema.optional(NonNegativeInt),
   threadsWithPullRequests: NonNegativeInt,
   workflowRuns: NonNegativeInt,
   scheduledTaskRuns: NonNegativeInt,
 });
 export type WrappedShippingStats = typeof WrappedShippingStats.Type;
+
+export const WrappedProviderRelay = Schema.Struct({
+  from: UsageProviderKind,
+  to: UsageProviderKind,
+  count: NonNegativeInt,
+});
+export type WrappedProviderRelay = typeof WrappedProviderRelay.Type;
 
 export const WrappedModeStats = Schema.Struct({
   fullAccessThreads: NonNegativeInt,
@@ -92,6 +104,18 @@ export const WrappedOrchestrationStats = Schema.Struct({
   completedRuns: NonNegativeInt,
   interruptedRuns: Schema.optional(NonNegativeInt),
   userMessages: NonNegativeInt,
+  humanPrompts: Schema.optional(NonNegativeInt),
+  agentPrompts: Schema.optional(NonNegativeInt),
+  mobilePrompts: Schema.optional(NonNegativeInt),
+  liveSteers: Schema.optional(NonNegativeInt),
+  maxSubagentFanOut: Schema.optional(NonNegativeInt),
+  failedCommands: Schema.optional(NonNegativeInt),
+  rollbacks: Schema.optional(NonNegativeInt),
+  usageLimitHits: Schema.optional(NonNegativeInt),
+  wallClockActiveSeconds: Schema.optional(NonNegativeInt),
+  busiestHourAgentSeconds: Schema.optional(NonNegativeInt),
+  busiestHourAt: Schema.optional(Schema.NullOr(Schema.String)),
+  providerRelays: Schema.optional(Schema.Array(WrappedProviderRelay)),
   activeAgentSeconds: NonNegativeInt,
   longestTurnSeconds: NonNegativeInt,
   peakConcurrentAgents: Schema.optional(NonNegativeInt),

@@ -3,12 +3,14 @@ import {
   UsageDay,
   WrappedReadError,
   compareWrappedModelUsage,
+  type UsageProviderKind,
   type UsageSummary,
   type WrappedDailyActivity,
   type WrappedDailyUsage,
   type WrappedModelUsage,
   type WrappedOrchestrationStats,
   type WrappedProjectStat,
+  type WrappedProviderRelay,
   type WrappedProviderUsage,
   type WrappedSummary,
   type WrappedSummaryInput,
@@ -191,28 +193,66 @@ function getFastYearCalendar(year: number, timeZone: string): FastYearCalendar {
   return calendar;
 }
 
-function extractPullRequestKeys(payload: Record<string, unknown>): ReadonlyArray<string> {
-  const keys: string[] = [];
+interface ExtractedPullRequest {
+  readonly key: string;
+  readonly merged: boolean;
+  readonly mergedAt: string | null;
+  readonly additions: number | null;
+  readonly deletions: number | null;
+}
+
+function extractPullRequestDetails(
+  payload: Record<string, unknown>,
+): ReadonlyArray<ExtractedPullRequest> {
+  const results: ExtractedPullRequest[] = [];
   const collect = (value: unknown) => {
     if (typeof value !== "object" || value === null) return;
     const rec = value as Record<string, unknown>;
     const url = typeof rec.url === "string" ? rec.url.trim() : "";
     const repo = typeof rec.repository === "string" ? rec.repository.trim() : "";
     const num = typeof rec.number === "number" ? rec.number : null;
+    let key = "";
     if (repo.length > 0 && num !== null && Number.isInteger(num)) {
       const host =
         typeof rec.host === "string" && rec.host.trim().length > 0 ? rec.host.trim() : "github.com";
-      keys.push(`${host}/${repo}#${num}`);
+      key = `${host}/${repo}#${num}`;
     } else if (url.length > 0) {
-      keys.push(url);
+      key = url;
     }
+    if (!key) return;
+    const snap =
+      typeof rec.snapshot === "object" && rec.snapshot !== null
+        ? (rec.snapshot as Record<string, unknown>)
+        : rec;
+    const state = typeof snap.state === "string" ? snap.state.toLowerCase() : "";
+    const mergedAt = typeof snap.mergedAt === "string" ? snap.mergedAt : null;
+    const merged = state === "merged" || mergedAt !== null;
+    const additions =
+      typeof snap.additions === "number" && Number.isFinite(snap.additions) ? snap.additions : null;
+    const deletions =
+      typeof snap.deletions === "number" && Number.isFinite(snap.deletions) ? snap.deletions : null;
+    results.push({ key, merged, mergedAt, additions, deletions });
   };
   if (Array.isArray(payload.pullRequests)) {
     for (const item of payload.pullRequests) collect(item);
   }
   collect(payload.linkedPullRequest);
   collect(payload.branchPullRequest);
-  return keys;
+  return results;
+}
+
+function normalizeProviderKind(raw: string | null | undefined): UsageProviderKind | null {
+  if (!raw) return null;
+  const lower = raw.toLowerCase();
+  if (lower.includes("claude")) return "claude";
+  if (lower.includes("codex") || lower.includes("openai")) return "codex";
+  if (lower.includes("cursor")) return "cursor";
+  if (lower.includes("antigravity") || lower.includes("gemini")) return "antigravity";
+  if (lower.includes("grok")) return "grok";
+  if (lower.includes("opencode")) return "opencode";
+  if (lower.includes("pi")) return "pi";
+  if (lower.includes("muse")) return "muse";
+  return null;
 }
 
 function parseJsonObject(raw: string): Record<string, unknown> | null {
@@ -455,6 +495,30 @@ interface ProjectRow {
   readonly title: string;
 }
 
+interface CheckpointAggRow {
+  readonly linesAdded: number;
+  readonly linesDeleted: number;
+  readonly filesEdited: number;
+}
+
+interface PromptSignalAggRow {
+  readonly humanPrompts: number;
+  readonly agentPrompts: number;
+  readonly mobilePrompts: number;
+  readonly liveSteers: number;
+}
+
+interface FrictionAggRow {
+  readonly failedCommands: number;
+  readonly usageLimitHits: number;
+}
+
+interface RelayRow {
+  readonly fromProvider: string | null;
+  readonly toProvider: string | null;
+  readonly count: number;
+}
+
 export class WrappedService extends Context.Service<
   WrappedService,
   {
@@ -488,6 +552,12 @@ const make = Effect.gen(function* () {
       projectRows,
       workflowCountRows,
       scheduledTaskCountRows,
+      checkpointAggRows,
+      promptSignalRows,
+      maxFanOutRows,
+      frictionAggRows,
+      rollbackCountRows,
+      relayRows,
     ] = yield* Effect.all([
       // Guard json_extract with fast C-level instr() checks to skip JSON parsing on rows without each field.
       sql<ThreadProjectedRow>`
@@ -654,6 +724,86 @@ const make = Effect.gen(function* () {
           AND last_run_at >= ${utcStart}
           AND last_run_at < ${utcEnd}
       `,
+      // Aggregate checkpoint diff totals with per-checkpoint outlier cap so vendored lockfiles don't dominate.
+      sql<CheckpointAggRow>`
+        SELECT
+          COALESCE(SUM(MIN(COALESCE(CAST(json_extract(payload_json, '$.filesTotal.additions') AS INTEGER), 0), 50000)), 0) AS "linesAdded",
+          COALESCE(SUM(MIN(COALESCE(CAST(json_extract(payload_json, '$.filesTotal.deletions') AS INTEGER), 0), 50000)), 0) AS "linesDeleted",
+          COALESCE(SUM(COALESCE(CAST(json_extract(payload_json, '$.filesTotal.count') AS INTEGER), 0)), 0) AS "filesEdited"
+        FROM orchestration_v2_projection_checkpoints
+        WHERE status = 'ready'
+          AND captured_at >= ${utcStart}
+          AND captured_at < ${utcEnd}
+          AND instr(payload_json, '"filesTotal"') > 0
+      `,
+      // Distinguish human prompts vs agent-to-agent prompts, mobile prompts, and live steers.
+      sql<PromptSignalAggRow>`
+        SELECT
+          COALESCE(SUM(CASE WHEN instr(ti.payload_json, '"createdBy":"agent"') = 0 THEN 1 ELSE 0 END), 0) AS "humanPrompts",
+          COALESCE(SUM(CASE WHEN instr(ti.payload_json, '"createdBy":"agent"') > 0 THEN 1 ELSE 0 END), 0) AS "agentPrompts",
+          COALESCE(SUM(CASE WHEN instr(ti.payload_json, '"creationSource":"mobile"') > 0 THEN 1 ELSE 0 END), 0) AS "mobilePrompts",
+          COALESCE(SUM(CASE WHEN instr(ti.payload_json, '"inputIntent":"steer"') > 0 OR instr(ti.payload_json, '"inputIntent":"promoted_queued_to_steer"') > 0 THEN 1 ELSE 0 END), 0) AS "liveSteers"
+        FROM orchestration_v2_projection_runs r
+        INNER JOIN orchestration_v2_projection_threads t
+          ON t.thread_id = r.thread_id
+        INNER JOIN orchestration_v2_projection_turn_items ti
+          ON ti.run_id = r.run_id
+        WHERE t.deleted_at IS NULL
+          AND r.requested_at >= ${utcStart}
+          AND r.requested_at < ${utcEnd}
+          AND ti.type = 'user_message'
+      `,
+      // Widest subagent fan-out from a single run.
+      sql<CountRow>`
+        SELECT COALESCE(MAX(cnt), 0) AS "count"
+        FROM (
+          SELECT COUNT(*) AS cnt
+          FROM orchestration_v2_projection_subagents
+          WHERE run_id IS NOT NULL
+            AND updated_at >= ${utcStart}
+            AND updated_at < ${utcEnd}
+          GROUP BY run_id
+        )
+      `,
+      // Failed commands and usage/rate limit hits.
+      sql<FrictionAggRow>`
+        SELECT
+          COALESCE(SUM(CASE WHEN ti.type = 'command_execution' AND instr(ti.payload_json, '"exitCode"') > 0 AND COALESCE(CAST(json_extract(ti.payload_json, '$.exitCode') AS INTEGER), 0) > 0 THEN 1 ELSE 0 END), 0) AS "failedCommands",
+          COALESCE(SUM(CASE WHEN ti.type = 'error' AND (instr(ti.payload_json, 'usage_limit') > 0 OR instr(ti.payload_json, 'rate_limit') > 0) THEN 1 ELSE 0 END), 0) AS "usageLimitHits"
+        FROM orchestration_v2_projection_runs r
+        INNER JOIN orchestration_v2_projection_threads t
+          ON t.thread_id = r.thread_id
+        INNER JOIN orchestration_v2_projection_turn_items ti
+          ON ti.run_id = r.run_id
+        WHERE t.deleted_at IS NULL
+          AND r.requested_at >= ${utcStart}
+          AND r.requested_at < ${utcEnd}
+          AND ti.type IN ('command_execution', 'error')
+      `,
+      // Time-travel checkpoint rollbacks.
+      sql<CountRow>`
+        SELECT COUNT(*) AS "count"
+        FROM orchestration_v2_events
+        WHERE event_type = 'checkpoint.rollback-requested'
+          AND occurred_at >= ${utcStart}
+          AND occurred_at < ${utcEnd}
+      `,
+      // Real cross-provider handoffs from context transfers.
+      sql<RelayRow>`
+        SELECT
+          source_provider AS "fromProvider",
+          target_provider AS "toProvider",
+          COUNT(*) AS "count"
+        FROM orchestration_v2_projection_context_transfers
+        WHERE updated_at >= ${utcStart}
+          AND updated_at < ${utcEnd}
+          AND source_provider IS NOT NULL
+          AND target_provider IS NOT NULL
+          AND source_provider != target_provider
+        GROUP BY source_provider, target_provider
+        ORDER BY COUNT(*) DESC
+        LIMIT 8
+      `,
     ]).pipe(Effect.mapError((cause) => new WrappedReadError({ stage: "sqlite", cause })));
 
     const projectTitles = new Map<string, string>();
@@ -674,7 +824,7 @@ const make = Effect.gen(function* () {
     let planModeThreads = 0;
     let firstThreadAt: string | null = null;
 
-    const distinctPrs = new Set<string>();
+    const distinctPrs = new Map<string, ExtractedPullRequest>();
     const threadMeta = new Map<string, { projectId: string; title: string; isSubagent: boolean }>();
     const projectStats = new Map<string, { threads: number; runs: number }>();
     const dailyThreads = new Int32Array(dayCount);
@@ -724,11 +874,19 @@ const make = Effect.gen(function* () {
       if (row.prJson !== null) {
         const prPayload = parseJsonObject(row.prJson);
         if (prPayload !== null) {
-          const prKeys = extractPullRequestKeys(prPayload);
-          if (prKeys.length > 0) {
+          const prs = extractPullRequestDetails(prPayload);
+          if (prs.length > 0) {
             threadsWithPullRequests += 1;
-            for (let k = 0; k < prKeys.length; k++) {
-              distinctPrs.add(prKeys[k]!);
+            for (let k = 0; k < prs.length; k++) {
+              const pr = prs[k]!;
+              const prev = distinctPrs.get(pr.key);
+              if (
+                prev === undefined ||
+                (pr.merged && !prev.merged) ||
+                (pr.additions !== null && prev.additions === null)
+              ) {
+                distinctPrs.set(pr.key, pr);
+              }
             }
           }
         }
@@ -767,17 +925,18 @@ const make = Effect.gen(function* () {
         lastActivityTs = activityTs;
       }
 
+      const meta = threadMeta.get(row.threadId);
+      const isSubagent = meta?.isSubagent ?? false;
       const dayIdx = packed >> 11;
       const minuteOfDay = packed & 0x7ff;
       const hour = (minuteOfDay / 60) | 0;
-      hourlyRunsTyped[hour] = (hourlyRunsTyped[hour] ?? 0) + 1;
-      minuteHistogram[minuteOfDay] = (minuteHistogram[minuteOfDay] ?? 0) + 1;
+      if (!isSubagent) {
+        hourlyRunsTyped[hour] = (hourlyRunsTyped[hour] ?? 0) + 1;
+        minuteHistogram[minuteOfDay] = (minuteHistogram[minuteOfDay] ?? 0) + 1;
+      }
       dailyRuns[dayIdx] = (dailyRuns[dayIdx] ?? 0) + 1;
 
       runsPerThread.set(row.threadId, (runsPerThread.get(row.threadId) ?? 0) + 1);
-
-      const meta = threadMeta.get(row.threadId);
-      const isSubagent = meta?.isSubagent ?? false;
       if (meta && !isSubagent) {
         let proj = projectStats.get(meta.projectId);
         if (proj === undefined) {
@@ -806,9 +965,31 @@ const make = Effect.gen(function* () {
     let peakConcurrentThreads = 0;
     let peakConcurrentSubagents = 0;
     let peakConcurrentTs = -1;
+    let prevSweepTs = -1;
+    let wallClockActiveMs = 0;
+    const hourAgentMs = new Map<number, number>();
     for (let i = 0; i < sweepLen; i++) {
       const key = activeSweep[i]!;
       const code = key % 4;
+      const ts = (key - code) / 4;
+      const activeTotal = activeThreads + activeSubagents;
+      if (prevSweepTs >= 0 && ts > prevSweepTs && activeTotal > 0) {
+        const dt = ts - prevSweepTs;
+        wallClockActiveMs += dt;
+        // Distribute active agent-ms across UTC clock hours for busiest-hour detection.
+        let cursor = prevSweepTs;
+        while (cursor < ts) {
+          const hrBucket = Math.floor(cursor / 3_600_000);
+          const nextBoundary = (hrBucket + 1) * 3_600_000;
+          const segEnd = Math.min(ts, nextBoundary);
+          hourAgentMs.set(
+            hrBucket,
+            (hourAgentMs.get(hrBucket) ?? 0) + (segEnd - cursor) * activeTotal,
+          );
+          cursor = segEnd;
+        }
+      }
+      prevSweepTs = ts;
       const delta = code >= 2 ? 1 : -1;
       if ((code & 1) === 1) activeSubagents += delta;
       else activeThreads += delta;
@@ -817,16 +998,71 @@ const make = Effect.gen(function* () {
         peakConcurrentAgents = total;
         peakConcurrentThreads = activeThreads;
         peakConcurrentSubagents = activeSubagents;
-        peakConcurrentTs = (key - code) / 4;
+        peakConcurrentTs = ts;
       }
     }
     const peakConcurrentAt =
       peakConcurrentTs >= 0 ? DateTime.formatIso(DateTime.makeUnsafe(peakConcurrentTs)) : null;
+    const wallClockActiveSeconds = Math.round(wallClockActiveMs / 1000);
+    let busiestHourBucket = -1;
+    let busiestHourMs = 0;
+    for (const [hrBucket, ms] of hourAgentMs.entries()) {
+      if (ms > busiestHourMs) {
+        busiestHourMs = ms;
+        busiestHourBucket = hrBucket;
+      }
+    }
+    const busiestHourAgentSeconds = Math.round(busiestHourMs / 1000);
+    const busiestHourAt =
+      busiestHourBucket >= 0
+        ? DateTime.formatIso(DateTime.makeUnsafe(busiestHourBucket * 3_600_000))
+        : null;
+
+    let mergedPullRequests = 0;
+    let netDeletingPullRequests = 0;
+    for (const pr of distinctPrs.values()) {
+      if (!pr.merged) continue;
+      if (pr.mergedAt !== null) {
+        const mergedMs = Date.parse(pr.mergedAt);
+        if (
+          Number.isFinite(mergedMs) &&
+          (mergedMs < calendar.yearStartUtcMs || mergedMs >= calendar.yearEndUtcMs)
+        ) {
+          continue;
+        }
+      }
+      mergedPullRequests += 1;
+      if (pr.additions !== null && pr.deletions !== null && pr.deletions > pr.additions) {
+        netDeletingPullRequests += 1;
+      }
+    }
+
+    const relayMap = new Map<string, WrappedProviderRelay>();
+    for (const row of relayRows) {
+      const from = normalizeProviderKind(row.fromProvider);
+      const to = normalizeProviderKind(row.toProvider);
+      if (!from || !to || from === to) continue;
+      const relayKey = `${from}->${to}`;
+      const existing = relayMap.get(relayKey);
+      const count = Number(row.count);
+      relayMap.set(relayKey, { from, to, count: (existing?.count ?? 0) + count });
+    }
+    const providerRelays = Array.from(relayMap.values())
+      .toSorted((a, b) => b.count - a.count)
+      .slice(0, 6);
+
+    const checkpointAgg = checkpointAggRows[0];
+    const promptSignal = promptSignalRows[0];
+    const frictionAgg = frictionAggRows[0];
 
     // Exact median from O(1440) minute histogram — avoids O(N log N) sort over 100k+ timestamps.
     let medianPromptMinute: number | null = null;
-    if (totalRuns > 0) {
-      const targetIndex = Math.floor(totalRuns / 2);
+    let humanRunCount = 0;
+    for (let m = 0; m < 1440; m++) {
+      humanRunCount += minuteHistogram[m]!;
+    }
+    if (humanRunCount > 0) {
+      const targetIndex = Math.floor(humanRunCount / 2);
       let seen = 0;
       for (let m = 0; m < 1440; m++) {
         seen += minuteHistogram[m]!;
@@ -903,6 +1139,18 @@ const make = Effect.gen(function* () {
       completedRuns,
       interruptedRuns,
       userMessages: Number(userMessageRows[0]?.count ?? 0),
+      humanPrompts: Number(promptSignal?.humanPrompts ?? 0),
+      agentPrompts: Number(promptSignal?.agentPrompts ?? 0),
+      mobilePrompts: Number(promptSignal?.mobilePrompts ?? 0),
+      liveSteers: Number(promptSignal?.liveSteers ?? 0),
+      maxSubagentFanOut: Number(maxFanOutRows[0]?.count ?? 0),
+      failedCommands: Number(frictionAgg?.failedCommands ?? 0),
+      rollbacks: Number(rollbackCountRows[0]?.count ?? 0),
+      usageLimitHits: Number(frictionAgg?.usageLimitHits ?? 0),
+      wallClockActiveSeconds,
+      busiestHourAgentSeconds,
+      busiestHourAt,
+      providerRelays,
       activeAgentSeconds,
       longestTurnSeconds,
       peakConcurrentAgents,
@@ -931,6 +1179,11 @@ const make = Effect.gen(function* () {
       },
       shipping: {
         linkedPullRequests: distinctPrs.size,
+        mergedPullRequests,
+        netDeletingPullRequests,
+        linesAdded: Number(checkpointAgg?.linesAdded ?? 0),
+        linesDeleted: Number(checkpointAgg?.linesDeleted ?? 0),
+        filesEdited: Number(checkpointAgg?.filesEdited ?? 0),
         threadsWithPullRequests,
         workflowRuns: Number(workflowCountRows[0]?.count ?? 0),
         scheduledTaskRuns: Number(scheduledTaskCountRows[0]?.count ?? 0),

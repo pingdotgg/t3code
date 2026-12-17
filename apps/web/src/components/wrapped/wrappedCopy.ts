@@ -147,6 +147,9 @@ function buildWrappedCopy(gt: GT) {
     /* ── Unit words; the figure is drawn on its own, in bold ── */
     threadsUnit: (count: number) => gt`${plural({ count }, { one: "thread", other: "threads" })}`,
     promptsUnit: (count: number) => gt`${plural({ count }, { one: "prompt", other: "prompts" })}`,
+    prsMergedUnit: (count: number) =>
+      gt`${plural({ count }, { one: "PR merged", other: "PRs merged" })}`,
+    linesUnit: gt`lines`,
     daysUnit: (count: number) => gt`${plural({ count }, { one: "day", other: "days" })}`,
     providerHandoffsUnit: (count: number) =>
       gt`${plural({ count }, { one: "provider handoff", other: "provider handoffs" })}`,
@@ -209,6 +212,10 @@ function buildWrappedCopy(gt: GT) {
     amountSaved: (amount: string) => gt`${{ amount }} saved`,
     cacheSavedByo: (pct: number, amount: string) =>
       gt`${{ pct }}% cache · ${{ amount }} saved · BYO sub`,
+    costPerPrByo: (perPr: string, amount: string) =>
+      gt`${{ perPr }}/PR · ${{ amount }} saved · BYO`,
+    costPerPromptByo: (perPrompt: string, amount: string) =>
+      gt`${{ perPrompt }}/prompt · ${{ amount }} saved · BYO`,
     tokensByo: (tokens: string) => gt`${{ tokens }} tokens · BYO sub`,
     cacheHitRateByo: (pct: number) => gt`${{ pct }}% prompt cache hit rate · BYO sub`,
     byoDays: (count: number) =>
@@ -224,6 +231,10 @@ function buildWrappedCopy(gt: GT) {
     cardNoModelData: gt`No model data`,
     soloWithStops: (duration: string, stops: string) => gt`${{ duration }} solo · ${{ stops }}×`,
     longestSolo: (duration: string) => gt`${{ duration }} longest solo`,
+    peakHourWithStops: (duration: string, stops: string) =>
+      gt`${{ duration }} peak hr · ${{ stops }}×`,
+    peakHourParallel: (duration: string, ratio: string) =>
+      gt`${{ duration }} peak hr · ${{ ratio }}×`,
     peakTail: (peak: string) => gt`· ${{ peak }} peak`,
   } as const;
 }
