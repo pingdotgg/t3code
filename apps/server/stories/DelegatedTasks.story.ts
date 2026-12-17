@@ -38,6 +38,41 @@ describe("Spec: Delegated Completion Delivery", () => {
   });
 
   it.effect(
+    "[#58127] a fork's send to the parent's finished child does not wake the parent",
+    () => {
+      const parent = Thread.ref("fork-send-parent");
+      const child = Thread.ref("fork-send-child");
+      const fork = Thread.ref("fork-send-fork");
+      return story(
+        Story.runningTurn(parent, "delegate a review"),
+        Story.when(Thread.delegate(parent, "review diff", { as: child, completionWake: "always" })),
+        Story.turnStarts(child, /review diff/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.emit(Provider.assistantMessage(child, "DIFF_REVIEWED")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /DIFF_REVIEWED/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.runs(parent, ["completed", "completed"]),
+
+        Story.when(Thread.fork(parent, fork, { title: "Fork" })),
+        Story.when(
+          Thread.send(child, "review the follow-up", {
+            senderThreadId: fork,
+            createdBy: "agent",
+            creationSource: "mcp",
+          }),
+        ),
+        Story.turnStarts(child, /review the follow-up/),
+        Story.emit(Provider.assistantMessage(child, "FOLLOWUP_REVIEWED")),
+        Story.emit(Provider.turnCompleted(child)),
+
+        // The fork asked for the follow-up; the idle parent did not and must stay idle.
+        Story.runs(parent, ["completed", "completed"]),
+      );
+    },
+  );
+
+  it.effect(
     "wakes an idle parent when an async delegated child finishes and marks delivery delivered",
     () => {
       const parent = Thread.ref("wake-parent");
