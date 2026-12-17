@@ -197,6 +197,7 @@ function reviewFileQueries({
   scope,
   requested,
 }: {
+  files: ReturnType<typeof sortedReviewFiles>;
   environmentId: EnvironmentId | undefined;
   cwd: string | undefined;
   source: ReviewDiffPreviewSource | null;
@@ -205,7 +206,6 @@ function reviewFileQueries({
   previewInput: ReviewDiffPreviewInput | undefined;
   scope: string;
   requested: { scope: string; paths: string[] };
-  files: ReturnType<typeof sortedReviewFiles>;
 }) {
   const paths = new Set([
     ...files.slice(0, INITIAL_FILE_COUNT).map((file) => file.path),
