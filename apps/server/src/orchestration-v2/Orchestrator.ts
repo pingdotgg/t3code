@@ -1115,6 +1115,23 @@ function legacyPullRequestLink(
 const DELEGATED_RESULT_INLINE_BYTES = 16_000;
 const QUEUED_TURN_STEER_WINDOW_MS = 5 * 60_000;
 
+/** A queued turn waited long enough that no agent's automatic steer may overtake it. */
+function hasOverdueQueuedTurn(
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  now: DateTime.Utc,
+  exceptRunId?: RunId,
+): boolean {
+  return runs.some(
+    (run) =>
+      run.id !== exceptRunId &&
+      run.status === "queued" &&
+      run.queueHeld !== true &&
+      run.steerWhenReadyRunId === undefined &&
+      DateTime.toEpochMillis(now) - DateTime.toEpochMillis(run.requestedAt) >=
+        QUEUED_TURN_STEER_WINDOW_MS,
+  );
+}
+
 function delegatedCompletionWakeDetail(
   taskIds: ReadonlyArray<string>,
   tasks: ReadonlyArray<OrchestrationV2Subagent>,
@@ -8676,15 +8693,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const pendingRuns = projection.runs.filter(
         (run) => run.status === "queued" && run.queueHeld !== true,
       );
-      const now = DateTime.toEpochMillis(yield* DateTime.now);
       const queuedRuns = pendingRuns.filter((run) => run.explicitQueue !== true);
-      if (
-        pendingRuns.some(
-          (run) =>
-            run.steerWhenReadyRunId === undefined &&
-            now - DateTime.toEpochMillis(run.requestedAt) >= QUEUED_TURN_STEER_WINDOW_MS,
-        )
-      ) {
+      if (hasOverdueQueuedTurn(projection.runs, yield* DateTime.now)) {
         dispatchMode = { type: "queue_after_active" };
       } else if (queuedRuns.length > 0) {
         const queuedMessages = yield* projectionStore
@@ -13735,10 +13745,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       cause: "The current turn can't take this message as is, so it stays queued.",
     });
     // Unlike Send now, a scheduled task's promotion never skips, stops, reorders or restarts.
+    // Like an agent's auto send, it never overtakes a queued turn that has waited too long.
     if (
       command.unattended === true &&
       (parsedGoalCommand !== null ||
         isSlashCommand(queuedMessage) ||
+        (queuedMessage.createdBy === "agent" &&
+          hasOverdueQueuedTurn(projection.runs, now, queuedRun.id)) ||
         !unattendedSteerAllowed(
           projection,
           command.targetRunId,

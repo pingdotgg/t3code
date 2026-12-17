@@ -664,6 +664,10 @@ describe("Regressions: Steering & Stop Safety", () => {
       Story.call(Provider.steerTurn, { threadId: target }),
       Story.succeed(Provider.steerTurn),
       Story.runs(target, ["running", "queued", "queued"]),
+      // A scheduled retry cannot promote the agent's copy past the overdue turn either.
+      Story.when(Thread.promoteQueued(target, 1, { unattended: true })),
+      Story.rejected("OrchestratorDispatchError", /stays queued/),
+      Story.runs(target, ["running", "queued", "queued"]),
 
       Story.emit(Provider.turnCompleted(target)),
       Story.turnStarts(target, /next task/),
