@@ -16,6 +16,8 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
+import { ChildProcessSpawner } from "effect/process";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -25,6 +27,7 @@ import { ProviderEventLoggers } from "@t3tools/provider-core/server/ProviderEven
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
 import * as PortScanner from "../../preview/PortScanner.ts";
+import * as ProcessRunner from "../../processRunner.ts";
 import {
   ClaudeAgentSdkQueryRunner,
   type ClaudeAgentSdkBindings,
@@ -32,6 +35,9 @@ import {
   layerQueryRunner,
   makeClaudeDescendantPoll,
   makeLayerQueryRunner,
+  markedLinuxProcesses,
+  markedMacOsProcesses,
+  readCgroupTreeMembers,
   selectMarkedMacOsDescendants,
   spawnClaudeProcessGroup,
 } from "./ClaudeAdapter.ts";
@@ -692,6 +698,116 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       assert.isTrue(yield* session.jobsRunSince(turnStart));
       yield* session.close;
     }),
+  );
+
+  // A marked job that launchd adopted is spared only when its executable is an app's.
+  it.effect("counts a job as running when the macOS marker sweep cannot finish", () =>
+    Effect.gen(function* () {
+      const marker = "T3_TEST_MARKER=1";
+      const rows = [{ pid: 4242, ppid: 1, pgid: 4242, startTimeSeconds: 0 }];
+      const output = (stdout: string) => ({
+        stdout,
+        stderr: "",
+        code: ChildProcessSpawner.ExitCode(0),
+        timedOut: false,
+        stdoutTruncated: false,
+        stderrTruncated: false,
+        stdoutInvalidUtf8: false,
+        stderrInvalidUtf8: false,
+      });
+      const timedOut = new ProcessRunner.ProcessTimeoutError({
+        command: "ps",
+        argumentCount: 6,
+        timeoutMs: 5_000,
+      });
+      const sweep = (answers: { readonly environments: boolean; readonly executables: boolean }) =>
+        markedMacOsProcesses({
+          rows,
+          marker,
+          run: (input) =>
+            input.args[0] === "-E"
+              ? answers.environments
+                ? Effect.succeed(output(`4242 sleep 600 ${marker}`))
+                : Effect.fail(timedOut)
+              : answers.executables
+                ? Effect.succeed(output("4242 /bin/sleep"))
+                : Effect.fail(timedOut),
+        });
+
+      assert.deepEqual(yield* sweep({ environments: true, executables: true }), {
+        marked: rows,
+        complete: true,
+      });
+      assert.deepEqual(yield* sweep({ environments: false, executables: true }), {
+        marked: [],
+        complete: false,
+      });
+      assert.deepEqual(yield* sweep({ environments: true, executables: false }), {
+        marked: [],
+        complete: false,
+      });
+    }),
+  );
+
+  // A job that made itself undumpable keeps its environment from its own user. So does a zombie,
+  // which has exited.
+  it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+    "counts an unreadable live process of this user as a possible job, and no other",
+    () =>
+      Effect.gen(function* () {
+        const job = NodeChildProcess.spawn("sleep", ["30"], { detached: true, stdio: "ignore" });
+        yield* Effect.addFinalizer(() => Effect.sync(() => job.kill()));
+        const exited = NodeChildProcess.spawnSync("true").pid;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const denyingEnvironments = (zombie?: number) =>
+          FileSystem.FileSystem.of({
+            ...fileSystem,
+            readFileString: (path, encoding) =>
+              path.endsWith("/environ")
+                ? Effect.fail(
+                    PlatformError.systemError({
+                      _tag: "PermissionDenied",
+                      module: "FileSystem",
+                      method: "readFileString",
+                      pathOrDescriptor: path,
+                    }),
+                  )
+                : path === `/proc/${zombie}/stat`
+                  ? Effect.succeed(`${zombie} (sleep) Z 1 ${zombie} ${zombie} 0 -1`)
+                  : fileSystem.readFileString(path, encoding),
+          });
+        const row = (pid: number) => ({ pid, ppid: 1, pgid: pid, startTimeSeconds: 0 });
+        const sweep = (pids: ReadonlyArray<number>, zombie?: number) =>
+          markedLinuxProcesses({
+            fileSystem: denyingEnvironments(zombie),
+            rows: pids.map(row),
+            marker: "T3_TEST_MARKER=1",
+          });
+
+        assert.deepEqual(yield* sweep([exited]), { marked: [], complete: true });
+        assert.deepEqual(yield* sweep([job.pid!]), { marked: [], complete: false });
+        assert.deepEqual(yield* sweep([job.pid!], job.pid!), { marked: [], complete: true });
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("reads the processes of a cgroup and of every cgroup below it", () =>
+    Effect.gen(function* () {
+      const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cgroup-"));
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => NodeFS.rmSync(root, { recursive: true, force: true })),
+      );
+      NodeFS.mkdirSync(NodePath.join(root, "container", "inner"), { recursive: true });
+      NodeFS.writeFileSync(NodePath.join(root, "cgroup.procs"), "100\n");
+      NodeFS.writeFileSync(NodePath.join(root, "cgroup.stat"), "nr_descendants 2\n");
+      NodeFS.writeFileSync(NodePath.join(root, "container", "cgroup.procs"), "200\n201\n");
+      NodeFS.writeFileSync(NodePath.join(root, "container", "inner", "cgroup.procs"), "300\n");
+      const fileSystem = yield* FileSystem.FileSystem;
+      const members = yield* readCgroupTreeMembers({ fileSystem, root });
+      assert.deepEqual(
+        [...members].toSorted((a, b) => a - b),
+        [100, 200, 201, 300],
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   // In a scope the CLI's cgroup answers. The test's CLI shares the runner's cgroup, so only a

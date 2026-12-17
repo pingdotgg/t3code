@@ -5036,6 +5036,91 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
       }).pipe(Effect.provide(layerAdapterTest)),
     );
 
+    // A session cron lives in the CLI, so only closing the CLI ends it, as on main. A cron that
+    // Claude created since the last Stop hook shows in no Stop hook yet.
+    it.effect.each([
+      { cron: "reported by a Stop hook" },
+      { cron: "created in the stopped turn" },
+      { cron: "created during the Stop" },
+      { cron: "created in an earlier turn" },
+    ] as const)("closes the CLI at once when the thread has a session cron ($cron)", ({ cron }) =>
+      Effect.gen(function* () {
+        let duringStop: Effect.Effect<void> = Effect.void;
+        const h = yield* makeClaudeHarness({
+          query: {
+            onInterrupt: (claude) => Effect.andThen(duringStop, claude.emit(interruptResult)),
+          },
+        });
+        const cronCreate = F.assistantToolUse({
+          id: "toolu_cron_create_1",
+          name: "CronCreate",
+          input: { cron: "0 * * * *", prompt: "Check the deploy.", recurring: true },
+        });
+        if (cron === "created in an earlier turn") {
+          yield* startEchoedTurn(h, "Check the deploy every hour.");
+          yield* h.claude.emitAndWait(cronCreate);
+          assert.equal((yield* h.finishTurn()).status, "completed");
+        }
+        yield* startEchoedTurn(h, "Think for a long time.");
+        if (cron === "created in the stopped turn") yield* h.claude.emitAndWait(cronCreate);
+        if (cron === "created during the Stop") duringStop = h.claude.emit(cronCreate);
+        if (cron === "reported by a Stop hook") {
+          const summary: SessionCronSummary = {
+            id: "35f28405",
+            schedule: "0 * * * *",
+            recurring: true,
+            prompt: "Check the deploy.",
+          };
+          yield* Effect.forEach(
+            (h.claude.latestOptions()?.hooks?.Stop ?? []).flatMap((m) => m.hooks),
+            (hook) =>
+              Effect.promise((signal) =>
+                hook(
+                  {
+                    hook_event_name: "Stop",
+                    session_id: NATIVE_SESSION,
+                    transcript_path: "/tmp/transcript.jsonl",
+                    cwd: "/tmp",
+                    stop_hook_active: false,
+                    session_crons: [summary],
+                  },
+                  undefined,
+                  { signal },
+                ),
+              ),
+            { concurrency: "unbounded", discard: true },
+          );
+        }
+        yield* interrupt(h);
+        assert.equal(h.claude.closeCount(), 1);
+        assert.equal(
+          (yield* h.awaitTerminal(cron === "created in an earlier turn" ? 2 : 1)).status,
+          "interrupted",
+        );
+      }).pipe(Effect.provide(layerAdapterTest)),
+    );
+
+    // The result drops a steer offered during the Stop unread, but a kept CLI would run it.
+    it.effect("closes the CLI when a steer arrives during the Stop", () =>
+      Effect.gen(function* () {
+        let steerDuringStop: Effect.Effect<void> = Effect.void;
+        const h = yield* makeClaudeHarness({
+          query: {
+            onInterrupt: (claude) => Effect.andThen(steerDuringStop, claude.emit(interruptResult)),
+          },
+        });
+        const turn = yield* h.startTurn("Think for a long time.");
+        yield* h.claude.emitAndWait(
+          F.assistantText("Thinking it over.", { userMessageUuids: [h.claude.promptUuid(0)] }),
+        );
+        steerDuringStop = h.steerTurn(turn, "Also check the tests.").pipe(Effect.orDie);
+        yield* interrupt(h);
+        assert.equal(h.claude.offers().length, 2);
+        assert.equal(h.claude.closeCount(), 1);
+        assert.equal((yield* h.awaitTerminal(1)).status, "interrupted");
+      }).pipe(Effect.provide(layerAdapterTest)),
+    );
+
     // A `setsid`, `nohup` or `( … &)` job from a foreground Bash call is in no roster.
     it.effect("closes the CLI when a job the stopped turn detached still runs", () =>
       Effect.gen(function* () {
