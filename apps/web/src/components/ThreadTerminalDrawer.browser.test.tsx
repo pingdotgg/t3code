@@ -28,6 +28,7 @@ const fixture = vi.hoisted(() => ({
   statusByThreadId: new Map<string, "starting" | "running" | "exited">(),
   supportsConditionalWrites: true,
   pendingSurfaces: [] as Array<() => void>,
+  emitFocusInput: false,
   typeIntoSurface: null as ((data: string) => void) | null,
   pressKey: null as ((event: KeyboardEvent) => boolean) | null,
   writes: [] as Array<{ threadId: string; data: string; expectedPid?: number }>,
@@ -87,10 +88,13 @@ const fixture = vi.hoisted(() => ({
 }));
 
 // Every other surface method is a no-op; `then` stays undefined so awaiting the surface resolves to it.
-const createFakeSurface = (): object =>
+const createFakeSurface = (options: GhosttyTerminalSurfaceOptions): object =>
   new Proxy(
     {
       input: document.createElement("textarea"),
+      focus: () => {
+        if (fixture.emitFocusInput) options.onData("\u001b[I");
+      },
       write: (data: string) => fixture.messages.push(data),
       resetAndWrite: (data: string) => fixture.resets.push(data),
       setSharedGrid: (grid: { cols: number; rows: number } | null) =>
@@ -114,7 +118,7 @@ vi.mock("~/terminal/ghostty/surface", () => ({
         fixture.pendingSurfaces.push(() => {
           fixture.typeIntoSurface = options.onData;
           fixture.pressKey = options.beforeKey ?? null;
-          resolve(createFakeSurface());
+          resolve(createFakeSurface(options));
         });
       }),
   },
@@ -378,6 +382,7 @@ function setup(originalStatus: "starting" | "exited" = "exited") {
     [other.threadId, "running"],
   ]);
   fixture.pendingSurfaces = [];
+  fixture.emitFocusInput = false;
   fixture.typeIntoSurface = null;
   fixture.pressKey = null;
   fixture.writes = [];
@@ -420,6 +425,21 @@ it("drops input until the shell runs instead of failing a write for every key", 
     { threadId: original.threadId, data: "ready" },
     { threadId: original.threadId, data: "\u000c" },
   ]);
+});
+
+it("accepts focus reports when a terminal finishes loading while focused", async () => {
+  const { other: threadRef } = setup();
+  fixture.emitFocusInput = true;
+  await using _screen = await render(<Drawer threadRef={threadRef} onCloseTerminal={() => {}} />);
+  const mount = fixture.surfaceMounts.at(-1)!;
+  mount.focus();
+  expect(document.activeElement).toBe(mount);
+  await act(async () => {
+    fixture.pendingSurfaces.shift()?.();
+  });
+  await vi.waitFor(() =>
+    expect(fixture.writes).toContainEqual(expect.objectContaining({ data: "\u001b[I" })),
+  );
 });
 
 it("closes an exited terminal on its own thread after navigating to one reusing its ID", async () => {
