@@ -478,6 +478,7 @@ describe("DocumentText", () => {
               `<w:p><eq:oMath>${fraction(half, mathRun("3"))}${mathRun("; stack ")}${fraction(mathRun("n"), mathRun("k"), '<eq:fPr><eq:type eq:val="noBar"/></eq:fPr>')}</eq:oMath></w:p>` +
               `<w:p><eq:oMath>${fraction(mathRun("1"), mathRun("x"))}${mathRun("y vs ")}${fraction(mathRun("1"), mathRun("xy"))}</eq:oMath></w:p>` +
               `<w:p><eq:oMath xmlns:eq="urn:other">${half}</eq:oMath></w:p>` +
+              `<w:p><eq:oMath>${mathRun("2")}<eq:rad><eq:radPr><eq:degHide/></eq:radPr><eq:deg>${mathRun("3")}</eq:deg><eq:e>${half}</eq:e></eq:rad></eq:oMath></w:p>` +
               "</w:body></w:document>",
             "word/media/black.bmp": "\0".repeat(64 * 1024),
             "word/embeddings/unused.bin": "\0".repeat(33 * 1024 * 1024),
@@ -489,6 +490,7 @@ describe("DocumentText", () => {
             "Callout box",
             "Open T3 & Co first.\n\nLogo",
             "Yield 1/2; scale by (a+b)/(2c)\nAdd 2 1/2 cups\n(1/2)/3; stack (n, k)\n1/x y vs 1/xy\n12",
+            "2 sqrt(1/2)",
           ],
           absent: [
             "$500",
@@ -535,6 +537,7 @@ describe("DocumentText", () => {
               '<a:p><a:r><a:t>10</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>6</a:t></a:r><a:r><a:t> vs 106 requests</a:t></a:r></a:p>' +
               '<a:p><a:r><a:t>10</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>−</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>3</a:t></a:r><a:r><a:t> vs 10−3</a:t></a:r></a:p>' +
               `<a:p><a:r><a:t>Scale by </a:t></a:r><eq:oMath>${compound}</eq:oMath></a:p>` +
+              `<a:p><eq:oMath><eq:rad><eq:deg>${mathRun("3")}</eq:deg><eq:e>${mathRun("125")}</eq:e></eq:rad></eq:oMath></a:p>` +
               `<a:p><eq:oMath>${fraction(mathRun("1"), mathRun("𝑥"))}${mathRun("𝑦 vs ")}${fraction(mathRun("1"), mathRun("𝑥𝑦"))}</eq:oMath></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`,
             "ppt/slides/_rels/slide1.xml.rels":
               '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="notes" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notes1.xml"/></Relationships>',
@@ -542,7 +545,7 @@ describe("DocumentText", () => {
               '<p:notes xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="2" name="Notes"/><p:cNvSpPr/><p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>Confirm the due date.</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:notes>',
           },
           expected: [
-            "## Slide 1\nTitle One\nInvoice INV-0042\n10⁶ vs 106 requests\n10⁻³ vs 10−3\nScale by (a+b)/(2c)\n1/𝑥 𝑦 vs 1/𝑥𝑦\nNotes:\nConfirm the due date.",
+            "## Slide 1\nTitle One\nInvoice INV-0042\n10⁶ vs 106 requests\n10⁻³ vs 10−3\nScale by (a+b)/(2c)\nroot[3](125)\n1/𝑥 𝑦 vs 1/𝑥𝑦\nNotes:\nConfirm the due date.",
           ],
         },
         {
@@ -668,6 +671,7 @@ describe("DocumentText", () => {
           if (item.ext === "docx") {
             NodeFS.writeFileSync(path + ".txt", "Openfirst.");
             NodeFS.writeFileSync(path + "-v2.txt", "Yield 12");
+            NodeFS.writeFileSync(path + "-v3.txt", "23 1/2");
           }
           if (item.ext === "odt") NodeFS.writeFileSync(path + ".txt", "103 L vs 103 L");
           if (item.ext === "odp") NodeFS.writeFileSync(path + ".txt", "<slide-name> / 1");
@@ -678,6 +682,7 @@ describe("DocumentText", () => {
           if (item.ext === "pptx") {
             NodeFS.writeFileSync(path + ".txt", "106 vs 106 requests");
             NodeFS.writeFileSync(path + "-v2.txt", "10−3 vs 10−3");
+            NodeFS.writeFileSync(path + "-v3.txt", "3125");
           }
           if (item.ext === "epub") {
             NodeFS.writeFileSync(path + ".txt", 'payload = """A\n\nB"""');
@@ -688,8 +693,8 @@ describe("DocumentText", () => {
           const sidecar =
             item.ext === "epub"
               ? path + "-v5.txt"
-              : item.ext === "pptx"
-                ? path + "-v3.txt"
+              : item.ext === "pptx" || item.ext === "docx"
+                ? path + "-v4.txt"
                 : extractedTextPath(path);
           expect(yield* documents.ensure(path)).toBe(sidecar);
           expect(NodeFS.readFileSync(sidecar, "utf8")).toBe(extracted);
