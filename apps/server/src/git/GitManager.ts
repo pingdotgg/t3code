@@ -2097,6 +2097,14 @@ export const make = Effect.gen(function* () {
     cwd: string,
   ): shared is SharedPrLookupGitReads =>
     shared !== null && shared.open && shared.cwd === cwd && prLookupEpoch(cwd) === shared.epoch;
+  const canReuseRememberedPrLookupGitState = (
+    shared: SharedPrLookupGitReads | null,
+    cwd: string,
+  ): shared is SharedPrLookupGitReads =>
+    isActivePrLookupGitReads(shared, cwd) &&
+    shared.useRememberedGitState &&
+    !shared.freshGitState &&
+    !shared.queriedProvider;
   // Branch remote and remote URLs that local status just read, reused by the PR lookups that
   // follow it (turn end runs the status lookup and the thread's PR backfill) instead of reading again.
   const localStatusGitReads = new Map<
@@ -2729,6 +2737,15 @@ export const make = Effect.gen(function* () {
           ),
         );
     });
+  const readRememberedLookupRemotes = (cwd: string, operation: string, reuseRemembered: boolean) =>
+    reuseRemembered
+      ? rememberPrLookupGitState(
+          cwd,
+          "remotes",
+          false,
+          readLookupRemotes(cwd, operation).pipe(Effect.map((names) => names.join("\n"))),
+        ).pipe(Effect.map((remotes) => parseRemoteNames(remotes ?? "")))
+      : readLookupRemotes(cwd, operation);
   const readLookupConfigValue = (cwd: string, key: string) =>
     Effect.flatMap(prLookupGitReads, (shared) => {
       if (isActivePrLookupGitReads(shared, cwd)) {
@@ -3045,28 +3062,69 @@ export const make = Effect.gen(function* () {
         return selectPreferredRemote(cached);
       }
     }
-    const remoteNames = yield* readLookupRemotes(
+    const canReuseRemembered = canReuseRememberedPrLookupGitState(shared, cwd);
+    const remoteNames = yield* readRememberedLookupRemotes(
       cwd,
       "GitManager.findRemoteTrackingRemote.remotes",
+      canReuseRemembered,
     );
     if (remoteNames.length === 0) return null;
-    const refs = new Set(
-      (yield* gitCore.execute({
-        operation: "GitManager.findRemoteTrackingRemote.refs",
-        cwd,
-        args: [
-          "for-each-ref",
-          "--format=%(refname)",
-          ...remoteNames.map((name) => `refs/remotes/${name}/${branch}`),
-        ],
-        timeoutMs: 5_000,
-        routine: true,
-      })).stdout
-        .split("\n")
-        .map(trimAsciiWhitespace)
-        .filter((ref) => ref.length > 0),
-    );
-    const matching = remoteNames.filter((name) => refs.has(`refs/remotes/${name}/${branch}`));
+
+    let matching: ReadonlyArray<string> | undefined;
+    if (canReuseRemembered) {
+      const remoteTrackingRefOids = yield* readAllRemoteTrackingRefOids(cwd, false);
+      if (remoteTrackingRefOids !== null) {
+        matching =
+          remoteTrackingRefOids.length === 0
+            ? []
+            : remoteNames.filter(
+                (name) =>
+                  findRefOid(remoteTrackingRefOids, `refs/remotes/${name}/${branch}`) !== undefined,
+              );
+      }
+    }
+    if (matching === undefined) {
+      const refs = new Set(
+        (yield* gitCore.execute({
+          operation: "GitManager.findRemoteTrackingRemote.refs",
+          cwd,
+          args: [
+            "for-each-ref",
+            "--format=%(refname)",
+            ...remoteNames.map((name) => `refs/remotes/${name}/${branch}`),
+          ],
+          timeoutMs: 5_000,
+          routine: true,
+        })).stdout
+          .split("\n")
+          .map(trimAsciiWhitespace)
+          .filter((ref) => ref.length > 0),
+      );
+      matching = remoteNames.filter((name) => refs.has(`refs/remotes/${name}/${branch}`));
+      if (!canReuseRemembered) {
+        if (matching.length > 0) {
+          const hasRemotesKey = `${cwd}\u0000hasRemoteTrackingRefs`;
+          if (prLookupGitStateByKey.get(hasRemotesKey)?.value === "0") {
+            prLookupGitStateByKey.delete(hasRemotesKey);
+          }
+        }
+        const cachedRemotesKey = `${cwd}\u0000remoteTrackingRefOids`;
+        const cachedRemotes = prLookupGitStateByKey.get(cachedRemotesKey);
+        if (cachedRemotes !== undefined && cachedRemotes.value !== null) {
+          const cachedRemoteOids = cachedRemotes.value;
+          if (
+            remoteNames.some((name) => {
+              const remoteRef = `refs/remotes/${name}/${branch}`;
+              return (
+                (findRefOid(cachedRemoteOids, remoteRef) !== undefined) !== refs.has(remoteRef)
+              );
+            })
+          ) {
+            prLookupGitStateByKey.delete(cachedRemotesKey);
+          }
+        }
+      }
+    }
     if (isActivePrLookupGitReads(shared, cwd) && !shared.queriedProvider) {
       shared.remoteTrackingRemotesByBranch.set(branch, matching);
     }
@@ -3078,23 +3136,12 @@ export const make = Effect.gen(function* () {
   })(function* (cwd: string, branch: string) {
     const localRef = `refs/heads/${branch}`;
     const shared = yield* prLookupGitReads;
-    const canReuseRemembered =
-      isActivePrLookupGitReads(shared, cwd) &&
-      shared.useRememberedGitState &&
-      !shared.freshGitState &&
-      !shared.queriedProvider;
-    const remoteNames = canReuseRemembered
-      ? parseRemoteNames(
-          (yield* rememberPrLookupGitState(
-            cwd,
-            "remotes",
-            false,
-            readLookupRemotes(cwd, "GitManager.findPublishedBranchRemote.remotes").pipe(
-              Effect.map((names) => names.join("\n")),
-            ),
-          )) ?? "",
-        )
-      : yield* readLookupRemotes(cwd, "GitManager.findPublishedBranchRemote.remotes");
+    const canReuseRemembered = canReuseRememberedPrLookupGitState(shared, cwd);
+    const remoteNames = yield* readRememberedLookupRemotes(
+      cwd,
+      "GitManager.findPublishedBranchRemote.remotes",
+      canReuseRemembered,
+    );
     if (remoteNames.length === 0) return null;
 
     let oidByRef: Map<string, string> | undefined;
@@ -3325,11 +3372,32 @@ export const make = Effect.gen(function* () {
         }
       }
 
-      const [tracksAnyRemote, trackedRemote] = yield* Effect.all(
-        [readHasRemoteTrackingRefs, findRemoteTrackingRemote(cwd, headContext.headBranch, null)],
-        { concurrency: "unbounded" },
-      );
-      return tracksAnyRemote && trackedRemote === null;
+      const trackedRemote = yield* findRemoteTrackingRemote(cwd, headContext.headBranch, null);
+      if (trackedRemote !== null) {
+        return false;
+      }
+
+      const shared = yield* prLookupGitReads;
+      if (canReuseRememberedPrLookupGitState(shared, cwd)) {
+        const allRemoteTrackingRefOids = yield* readAllRemoteTrackingRefOids(cwd, false);
+        if (allRemoteTrackingRefOids !== null) {
+          return allRemoteTrackingRefOids.trim().length > 0;
+        }
+      }
+
+      const tracksAnyRemote = yield* readHasRemoteTrackingRefs;
+      if (isActivePrLookupGitReads(shared, cwd) && shared.freshGitState) {
+        const cachedRemotesKey = `${cwd}\u0000remoteTrackingRefOids`;
+        const cachedRemotes = prLookupGitStateByKey.get(cachedRemotesKey);
+        if (
+          cachedRemotes !== undefined &&
+          cachedRemotes.value !== null &&
+          cachedRemotes.value.trim().length > 0 !== tracksAnyRemote
+        ) {
+          prLookupGitStateByKey.delete(cachedRemotesKey);
+        }
+      }
+      return tracksAnyRemote;
     }).pipe(Effect.orElseSucceed(() => false));
   });
 
