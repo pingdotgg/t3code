@@ -29,6 +29,7 @@ function sendInput(
   overrides: {
     readonly usedTokens?: number;
     readonly promptCacheTtlMs?: number;
+    readonly promptCacheExpiresAt?: string;
     readonly now?: string;
     readonly settings?: Partial<ServerSettings>;
     readonly source?: ProviderInstanceId;
@@ -108,6 +109,9 @@ function sendInput(
           ...(overrides.promptCacheTtlMs === undefined
             ? {}
             : { promptCacheTtlMs: overrides.promptCacheTtlMs }),
+          ...(overrides.promptCacheExpiresAt === undefined
+            ? {}
+            : { promptCacheExpiresAt: overrides.promptCacheExpiresAt }),
         },
       },
     ],
@@ -188,6 +192,13 @@ describe("compactBeforeSendTokens", () => {
   it.each([
     { name: "a stale Claude thread over 200K", expected: true },
     { name: "within the fallback TTL", now: "2026-10-30T15:23:02.000Z", expected: false },
+    {
+      name: "once the cache expires, timed from the request rather than the usage update",
+      promptCacheTtlMs: 300_000,
+      promptCacheExpiresAt: "2026-10-30T14:25:01.000Z",
+      now: "2026-10-30T14:25:01.000Z",
+      expected: true,
+    },
     { name: "under 200K", usedTokens: 150_000, expected: false },
     { name: "with idle compaction off", settings: { idleCompaction: "off" }, expected: false },
     { name: "on a Codex thread", source: codex, selected: codex, expected: false },
