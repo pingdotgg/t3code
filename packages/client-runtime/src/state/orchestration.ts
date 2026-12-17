@@ -208,6 +208,10 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       label: "environment-data:orchestration:force-stop-thread",
       tag: ORCHESTRATION_V2_WS_METHODS.forceStopThread,
     }),
+    archiveOlderThreads: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:orchestration:archive-older-threads",
+      tag: ORCHESTRATION_V2_WS_METHODS.archiveOlderThreads,
+    }),
     turnItem: (target: {
       readonly environmentId: EnvironmentId;
       readonly input: OrchestrationV2GetTurnItemInput;

@@ -1,6 +1,7 @@
 import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
 
 import type {
+  OrchestrationV2ArchiveOlderThreadsTarget,
   OrchestrationV2ThreadLinkMetadata,
   GuestShareId,
   OrchestrationV2SearchThreadInput,
@@ -229,6 +230,7 @@ import {
   type ProjectionRecords,
   type ProjectionCheckpointContext,
   type OlderSettledThreadsListing,
+  type ArchiveOlderThreadsPlan,
   type ActiveShellIndexEntry,
   type ActiveThreadListEntry,
   type OlderSettledThreadsQuery,
@@ -648,6 +650,21 @@ export interface OrchestratorV2Shape {
   readonly listOlderSettledThreads: (
     query: OlderSettledThreadsQuery,
   ) => Effect.Effect<OlderSettledThreadsListing, OrchestratorV2Error>;
+  readonly planArchiveOlderThreads: (
+    target: OrchestrationV2ArchiveOlderThreadsTarget,
+  ) => Effect.Effect<ArchiveOlderThreadsPlan, OrchestratorV2Error>;
+  readonly archiveThreadIfEligible: (input: {
+    readonly commandId: CommandId;
+    readonly threadId: ThreadId;
+    readonly expectedSection: "settled" | "active";
+  }) => Effect.Effect<
+    | { readonly outcome: "archived" }
+    | {
+        readonly outcome: "skipped";
+        readonly reason: "running" | "delegated_tasks" | "pinned" | "unavailable";
+      },
+    OrchestratorV2Error
+  >;
   readonly readShellSnapshot: (
     options?: ShellSnapshotOptions,
   ) => Effect.Effect<
@@ -1893,6 +1910,16 @@ const hasRunningDelegatedTasks = (subagents: ReadonlyArray<OrchestrationV2Subage
     (task) =>
       task.origin === "app_owned" &&
       task.childThreadId !== null &&
+      isOrchestrationV2WorkActive(task.status),
+  );
+
+const hasRunningDelegatedTasksForBulkArchive = (
+  subagents: ReadonlyArray<OrchestrationV2Subagent>,
+) =>
+  subagents.some(
+    (task) =>
+      task.origin === "app_owned" &&
+      (task.childThreadId !== null || task.remoteChild !== undefined) &&
       isOrchestrationV2WorkActive(task.status),
   );
 
@@ -20381,6 +20408,71 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return projectionStore
         .listOlderSettledThreads(query)
         .pipe(Effect.mapError(shellProjectionError));
+    }),
+    planArchiveOlderThreads: Effect.fn("OrchestratorV2.planArchiveOlderThreads")(function (target) {
+      return projectionStore
+        .planArchiveOlderThreads(target)
+        .pipe(Effect.mapError(shellProjectionError));
+    }),
+    archiveThreadIfEligible: Effect.fn("OrchestratorV2.archiveThreadIfEligible")(function* ({
+      commandId,
+      threadId,
+      expectedSection,
+    }) {
+      return yield* threadDispatch.withLock(
+        threadId,
+        Effect.gen(function* () {
+          const thread = yield* findThread(threadId);
+          const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+          if (
+            thread === null ||
+            thread.deletedAt !== null ||
+            thread.archivedAt !== null ||
+            isBotThreadId(thread.id) ||
+            !isListedThreadLineage(thread.lineage) ||
+            thread.delegatedFrom != null ||
+            (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs) ||
+            (expectedSection === "settled" && thread.settledOverride !== "settled") ||
+            (expectedSection === "active" && thread.settledOverride === "settled")
+          ) {
+            return { outcome: "skipped" as const, reason: "unavailable" as const };
+          }
+          if (thread.pinnedAt != null) {
+            return { outcome: "skipped" as const, reason: "pinned" as const };
+          }
+          const records = yield* projectionStore
+            .getThreadRecords(threadId, ["runs", "subagents"], {
+              runStatuses: ["preparing", "starting", "running", "waiting"],
+              archiveWorkOnly: true,
+              omitSettledSubagents: true,
+            })
+            .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+          if (records.runs.some(isActiveRun)) {
+            return { outcome: "skipped" as const, reason: "running" as const };
+          }
+          if (hasRunningDelegatedTasksForBulkArchive(records.subagents)) {
+            return { outcome: "skipped" as const, reason: "delegated_tasks" as const };
+          }
+          const cascadeIds = yield* liveSideChatIds(threadId);
+          const command: OrchestrationV2Command = {
+            type: "thread.archive",
+            commandId,
+            threadId,
+          };
+          return yield* cascadeIds
+            .reduceRight(
+              (locked, cascadeId) => threadDispatch.withLock(cascadeId, locked),
+              dispatchCommandWithReceipt(command, cascadeIds),
+            )
+            .pipe(
+              Effect.as({ outcome: "archived" as const }),
+              Effect.catchTags({
+                OrchestratorThreadAboveModeLimitError: () =>
+                  Effect.succeed({ outcome: "skipped" as const, reason: "unavailable" as const }),
+              }),
+            );
+        }),
+      );
     }),
     readShellSnapshot: Effect.fn("OrchestratorV2.readShellSnapshot")(function (options) {
       return projectionStore

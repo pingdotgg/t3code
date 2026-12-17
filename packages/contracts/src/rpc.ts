@@ -307,6 +307,7 @@ import {
 import {
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationGetWorkflowScriptError,
+  OrchestrationV2ArchiveOlderThreadsError,
   OrchestrationV2GetNativeChildWorkError,
   OrchestrationV2StopWorkflowError,
   OrchestrationV2ForceStopThreadError,
@@ -2429,6 +2430,15 @@ const WsOrchestrationV2GetOlderSettledThreadsRpc = Rpc.make(
   },
 );
 
+const WsOrchestrationV2ArchiveOlderThreadsRpc = Rpc.make(
+  ORCHESTRATION_V2_WS_METHODS.archiveOlderThreads,
+  {
+    payload: OrchestrationV2RpcSchemas.archiveOlderThreads.input,
+    success: OrchestrationV2RpcSchemas.archiveOlderThreads.output,
+    error: Schema.Union([OrchestrationV2ArchiveOlderThreadsError, EnvironmentAuthorizationError]),
+  },
+);
+
 const WsOrchestrationV2GetThreadProjectionRpc = Rpc.make(
   ORCHESTRATION_V2_WS_METHODS.getThreadProjection,
   {
@@ -3020,6 +3030,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2GetThreadLinkMetadataRpc,
   WsOrchestrationV2GetWorktreeThreadIdsRpc,
   WsOrchestrationV2GetOlderSettledThreadsRpc,
+  WsOrchestrationV2ArchiveOlderThreadsRpc,
   WsOrchestrationV2GetThreadProjectionRpc,
   WsOrchestrationV2LaunchThreadRpc,
   WsOrchestrationV2SubscribeShellRpc,

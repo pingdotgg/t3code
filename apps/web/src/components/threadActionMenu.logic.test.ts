@@ -96,6 +96,7 @@ describe("buildSidebarThreadMenuItems", () => {
       canContinueElsewhere: true,
       canMoveWorkspace: true,
       confirmsDelete: true,
+      canArchiveOlder: true,
     });
     const disabled = (list: ReadonlyArray<ContextMenuItem>): string[] =>
       list.flatMap((item) => [
@@ -111,7 +112,23 @@ describe("buildSidebarThreadMenuItems", () => {
       "move-workspace",
       "continue-elsewhere",
       "archive",
+      "archive-older",
       "delete",
     ]);
+  });
+
+  it("places archive-older right below archive and keeps it enabled while the anchor is running", () => {
+    const items = buildSidebarThreadMenuItems({
+      ...baseState,
+      isRunning: true,
+      confirmsDelete: false,
+      canArchiveOlder: true,
+    });
+    const ids = items.map((item) => item.id);
+    const archiveIndex = ids.indexOf("archive");
+    expect(archiveIndex).toBeGreaterThan(-1);
+    expect(ids[archiveIndex + 1]).toBe("archive-older");
+    expect(items[archiveIndex]?.disabled).toBe(true);
+    expect(items[archiveIndex + 1]?.disabled).toBeUndefined();
   });
 });

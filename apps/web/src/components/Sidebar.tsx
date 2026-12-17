@@ -171,6 +171,7 @@ import {
 import { environmentPresentations } from "../state/presentation";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { environmentProjects, projectIconFallbacksByKeyAtom } from "../state/projects";
+import { orchestrationEnvironment } from "../state/orchestration";
 import { threadEnvironment } from "../state/threads";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
 import { useThreadSearch } from "../state/queries";
@@ -194,6 +195,11 @@ import {
 import type { SidebarThreadSummary } from "../types";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
 import { cn } from "~/lib/utils";
+import { openArchiveOlderThreadsDialog } from "./ArchiveOlderThreadsDialog";
+import {
+  buildArchiveOlderThreadsPlanRequest,
+  canShowArchiveOlderMenuItem,
+} from "./archiveOlderThreads.logic";
 import {
   buildDraftActionMenuItems,
   buildGroupMenuItems,
@@ -641,6 +647,7 @@ function useSidebarThreads(input: {
     expanded: settledShelfExpanded,
     visibleCount: settledVisibleCount,
   });
+  const unloadedSettledCount = olderSettledShelf.unloadedCount(partition.visibleThreads);
   const shelves = deriveThreadListShelves({
     workingThreads,
     snoozedThreads,
@@ -652,7 +659,7 @@ function useSidebarThreads(input: {
     parkedRouteThreadKey: shelfRouteThreadKey,
     settledLimit: settledVisibleCount,
     isListedSettled: olderSettledShelf.isListed,
-    unloadedSettledCount: olderSettledShelf.unloadedCount(partition.visibleThreads),
+    unloadedSettledCount,
   });
   const olderSettledFailed = useOlderSettledShelfGrowth(
     olderSettledShelf,
@@ -682,6 +689,7 @@ function useSidebarThreads(input: {
           return {
             group: folder.group,
             collapsed,
+            allThreads: folder.threads,
             threads: listsAll
               ? folder.threads
               : [
@@ -729,6 +737,7 @@ function useSidebarThreads(input: {
     settledCount,
     olderSettledShelf,
     olderSettledFailed,
+    unloadedSettledCount,
     hiddenSettledCount,
     showMoreSettled: () =>
       setSettledCountByScope((current) =>
@@ -1596,6 +1605,7 @@ export default function Sidebar({
     settledCount,
     olderSettledShelf,
     olderSettledFailed,
+    unloadedSettledCount,
     hiddenSettledCount,
     showMoreSettled,
     settledShelfExpanded,
@@ -3536,6 +3546,36 @@ export default function Sidebar({
         );
         // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
         const wasPoppedOut = isThreadPoppedOut(threadRef);
+        const section = sectionByThreadKey.get(threadKey);
+        const boringFolder =
+          section === "active" && projectFolders !== null
+            ? (() => {
+                const found = projectFolders.find((folder) =>
+                  folder.allThreads.some((candidate) => threadShellKey(candidate) === threadKey),
+                );
+                return found
+                  ? { displayName: found.group.displayName, threads: found.allThreads }
+                  : null;
+              })()
+            : null;
+        const canArchiveOlder = canShowArchiveOlderMenuItem({
+          fromSearch: Boolean(fromSearch),
+          section,
+          anchor: thread,
+          threadTab,
+          excludeAgentCreated,
+          scopedProjectGroups,
+          boringFolder,
+          activeThreads,
+          settledThreads,
+          unloadedSettledCount,
+          olderSettledFailed,
+          noProjectTabKeys,
+          connectedEnvironmentIds,
+          serverConfigs,
+          environmentLabelOf: (environmentId) =>
+            environmentLabelById.get(environmentId) ?? environmentId,
+        });
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
             buildSidebarThreadMenuItems(
@@ -3579,6 +3619,7 @@ export default function Sidebar({
                 },
                 snoozePresets,
                 confirmsDelete: confirmThreadDelete,
+                canArchiveOlder,
               },
               messages,
             ),
@@ -3732,6 +3773,31 @@ export default function Sidebar({
                 }),
               );
               return;
+            }
+            return;
+          }
+          case "archive-older": {
+            if (section !== "settled" && section !== "active") return;
+            const planRequest = buildArchiveOlderThreadsPlanRequest({
+              section,
+              anchor: thread,
+              threadTab,
+              excludeAgentCreated,
+              scopedProjectGroups,
+              boringFolder,
+              activeThreads,
+              noProjectTabKeys,
+              connectedEnvironmentIds,
+              serverConfigs,
+              environmentLabelOf: (environmentId) =>
+                environmentLabelById.get(environmentId) ?? environmentId,
+              canOperateEnvironment: (environmentId) =>
+                appAtomRegistry.get(
+                  orchestrationEnvironment.archiveOlderThreads.permissionAtom(environmentId),
+                ),
+            });
+            if (planRequest !== null) {
+              openArchiveOlderThreadsDialog(planRequest);
             }
             return;
           }

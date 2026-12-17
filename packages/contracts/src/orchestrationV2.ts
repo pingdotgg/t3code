@@ -4421,6 +4421,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   getThreadLinkMetadata: "orchestration.getThreadLinkMetadata",
   getWorktreeThreadIds: "orchestration.getWorktreeThreadIds",
   getOlderSettledThreads: "orchestration.getOlderSettledThreads",
+  archiveOlderThreads: "orchestration.archiveOlderThreads",
   getThreadProjection: "orchestration.getThreadProjection",
   getWorkflowScript: "orchestration.getWorkflowScript",
   getNativeChildWork: "orchestration.getNativeChildWork",
@@ -4716,6 +4717,82 @@ export const OrchestrationV2OlderSettledThreadsPage = withCompactShellWire(
 );
 export type OrchestrationV2OlderSettledThreadsPage =
   typeof OrchestrationV2OlderSettledThreadsPage.Type;
+
+export const OrchestrationV2ArchiveOlderThreadsTarget = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("settled_before"),
+    before: OrchestrationV2OlderSettledCursor,
+    anchorThreadId: Schema.optionalKey(ThreadId),
+    includeAnchor: Schema.optionalKey(Schema.Boolean),
+    /** Every project when absent. */
+    projectIds: Schema.optionalKey(Schema.Array(ProjectId)),
+    /** Leaves out these projects (for example, scratch projects on the Projects tab). */
+    excludedProjectIds: Schema.optionalKey(Schema.Array(ProjectId)),
+    /** Leaves out threads an agent created. */
+    excludeAgentCreated: Schema.optionalKey(Schema.Boolean),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("active_threads"),
+    threadIds: Schema.Array(ThreadId),
+    anchorThreadId: Schema.optionalKey(ThreadId),
+    includeAnchor: Schema.optionalKey(Schema.Boolean),
+  }),
+]);
+export type OrchestrationV2ArchiveOlderThreadsTarget =
+  typeof OrchestrationV2ArchiveOlderThreadsTarget.Type;
+
+export const OrchestrationV2ArchiveOlderThreadsInput = Schema.Struct({
+  dryRun: Schema.Boolean,
+  target: OrchestrationV2ArchiveOlderThreadsTarget,
+});
+export type OrchestrationV2ArchiveOlderThreadsInput =
+  typeof OrchestrationV2ArchiveOlderThreadsInput.Type;
+
+export const OrchestrationV2ArchiveOlderThreadsSkipped = Schema.Struct({
+  running: NonNegativeInt,
+  delegatedTasks: NonNegativeInt,
+  pinned: NonNegativeInt,
+  unavailable: NonNegativeInt,
+});
+export type OrchestrationV2ArchiveOlderThreadsSkipped =
+  typeof OrchestrationV2ArchiveOlderThreadsSkipped.Type;
+
+export const OrchestrationV2ArchiveOlderAnchorStatus = Schema.Literals([
+  "eligible",
+  "running",
+  "delegated_tasks",
+  "pinned",
+  "unavailable",
+]);
+export type OrchestrationV2ArchiveOlderAnchorStatus =
+  typeof OrchestrationV2ArchiveOlderAnchorStatus.Type;
+
+export const OrchestrationV2ArchiveOlderThreadsResult = Schema.Struct({
+  dryRun: Schema.Boolean,
+  /** Eligible strictly older threads (excluding the anchor) on dry-run; total attempted on execute. */
+  eligibleCount: NonNegativeInt,
+  archivedCount: NonNegativeInt,
+  skipped: OrchestrationV2ArchiveOlderThreadsSkipped,
+  /** Present when `target.anchorThreadId` was provided. */
+  anchorStatus: Schema.optionalKey(OrchestrationV2ArchiveOlderAnchorStatus),
+  anchorArchived: Schema.Boolean,
+});
+export type OrchestrationV2ArchiveOlderThreadsResult =
+  typeof OrchestrationV2ArchiveOlderThreadsResult.Type;
+
+export class OrchestrationV2ArchiveOlderThreadsError extends Schema.TaggedError<OrchestrationV2ArchiveOlderThreadsError>()(
+  "OrchestrationV2ArchiveOlderThreadsError",
+  {
+    dryRun: Schema.Boolean,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    return this.dryRun
+      ? "Failed to count older threads to archive."
+      : "Failed to archive older threads.";
+  }
+}
 
 /** Active and archived threads on a worktree path or in a folder inside it, including subagent children a shell may leave out. */
 export const OrchestrationV2WorktreeThreadIds = Schema.Struct({
@@ -5276,6 +5353,10 @@ export const OrchestrationV2RpcSchemas = {
   getOlderSettledThreads: {
     input: OrchestrationV2GetOlderSettledThreadsInput,
     output: OrchestrationV2OlderSettledThreadsPage,
+  },
+  archiveOlderThreads: {
+    input: OrchestrationV2ArchiveOlderThreadsInput,
+    output: OrchestrationV2ArchiveOlderThreadsResult,
   },
   getThreadProjection: {
     input: OrchestrationV2GetThreadProjectionInput,
