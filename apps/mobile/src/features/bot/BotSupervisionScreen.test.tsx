@@ -9,9 +9,11 @@ const { Children, mocks } = vi.hoisted(() => ({
     alert: vi.fn(),
     confirm: vi.fn(),
     refresh: vi.fn(),
+    insets: { top: 0, right: 0, bottom: 0, left: 0 },
     overview: null as unknown,
     overviewPending: false,
     overviewError: null as string | null,
+    laneRead: null as unknown,
     watchdog: null as unknown,
     watchdogPending: false,
     watchdogError: null as string | null,
@@ -37,8 +39,18 @@ const { Children, mocks } = vi.hoisted(() => ({
 
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
-  View: ({ children, className }: { children?: ReactNode; className?: string }) => (
-    <div className={className}>{children}</div>
+  View: ({
+    children,
+    className,
+    style,
+  }: {
+    children?: ReactNode;
+    className?: string;
+    style?: Record<string, unknown>;
+  }) => (
+    <div className={className} style={style as never}>
+      {children}
+    </div>
   ),
   TextInput: () => <input />,
   ActivityIndicator: () => <span data-testid="activity-indicator" />,
@@ -74,11 +86,15 @@ vi.mock("react-native", () => ({
   ScrollView: ({
     children,
     refreshControl,
+    className,
+    nestedScrollEnabled,
   }: {
     children?: ReactNode;
     refreshControl?: ReactNode;
+    className?: string;
+    nestedScrollEnabled?: boolean;
   }) => (
-    <div>
+    <div className={className} data-nested-scroll-enabled={String(nestedScrollEnabled === true)}>
       {refreshControl}
       {children}
     </div>
@@ -92,6 +108,9 @@ vi.mock("react-native", () => ({
       refresh
     </button>
   ),
+}));
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => mocks.insets,
 }));
 vi.mock("@legendapp/list/react-native", () => ({
   LegendList: ({
@@ -271,6 +290,9 @@ vi.mock("../../state/query", () => ({
         error: mocks.workItemsError,
       };
     }
+    if (atom?.kind === "laneRead") {
+      return { data: mocks.laneRead, refresh: mocks.refresh, isPending: false, error: null };
+    }
     if (atom?.kind === "watchdog") {
       return {
         data: mocks.watchdog,
@@ -287,6 +309,7 @@ vi.mock("../../state/server", () => {
   return {
     serverEnvironment: {
       botWatchdogAction: token("watchdogAction"),
+      botLaneRead: () => token("laneRead"),
       botRouterDismissInboxItem: token("dismiss"),
       botRouterDismissInboxItems: token("dismissMany"),
       mutateWorkItem: token("mutateWorkItem"),
@@ -318,6 +341,7 @@ vi.mock("../../state/use-atom-command", () => ({
     return mocks.commands[kind] ?? mocks.mailbox[kind] ?? vi.fn(async () => ({ _tag: "Success" }));
   },
 }));
+// oxlint-disable-next-line t3code/no-mock-soup-in-tests -- records todo prompts sent to the composer draft store in this mocked harness.
 vi.mock("../../state/use-composer-drafts", () => ({
   appendComposerDraftText: mocks.appendDraft,
   getComposerDraftSnapshot: () => ({ text: "" }),
@@ -391,6 +415,60 @@ const multiProjectTriageItem = {
       { projectId: PROJECT, projectTitle: "Business A" },
       { projectId: OTHER_PROJECT, projectTitle: "Business B" },
     ],
+  },
+};
+
+const deliveryItem = {
+  id: "delivery:1",
+  kind: "delivery_attention" as const,
+  targetThreadId: THREAD,
+  targetTitle: "Ship the delivery",
+  laneThreadId: null,
+  summary: "Server English summary",
+  detail: null,
+  requestId: null,
+  createdAt: "2026-01-01T00:00:00Z",
+  resolvedAt: null,
+  delivery: {
+    workItemId: WorkItemId.make("wi:delivery"),
+    projectId: PROJECT,
+    workItemVersion: 1,
+    scopeRevision: 1,
+    provider: "meituan" as const,
+    issueId: "42",
+    issueUrl: "https://ones.example/issues/42",
+    repository: "acme/app",
+    reason: "needs_confirmation" as const,
+    progress: "awaiting_merge" as const,
+    requiredPullRequests: 2,
+    mergedPullRequests: 1,
+    changedServices: 0,
+    releasedServices: 0,
+    canConfirmScope: true,
+    canRefreshDelivery: true,
+    pullRequests: [{ url: "https://github.com/acme/app/pull/118", merged: true }],
+    services: [],
+  },
+};
+
+const issueCreateItem = {
+  id: "issue-create:1",
+  kind: "issue_create_confirm" as const,
+  targetThreadId: null,
+  targetTitle: "Create the issue",
+  laneThreadId: null,
+  summary: "",
+  detail: null,
+  requestId: null,
+  createdAt: "2026-01-01T00:00:00Z",
+  resolvedAt: null,
+  issueCreate: {
+    projectId: PROJECT,
+    projectTitle: "Business A",
+    tracker: "meituan",
+    scope: "repo-scope",
+    title: "Create this issue",
+    body: "A detailed body preview that should stay truncated to two lines on the card.",
   },
 };
 
@@ -519,9 +597,11 @@ beforeEach(() => {
   mocks.alert.mockClear();
   mocks.confirm.mockReset();
   mocks.refresh.mockClear();
+  mocks.insets = { top: 0, right: 0, bottom: 0, left: 0 };
   mocks.overview = overview;
   mocks.overviewPending = false;
   mocks.overviewError = null;
+  mocks.laneRead = null;
   mocks.watchdog = null;
   mocks.watchdogPending = false;
   mocks.watchdogError = null;
@@ -594,12 +674,23 @@ describe("BotMissionInspector queue tab", () => {
 
     expect(buttonByLabel("Needs your call")).toBeDefined();
     expect(buttonByLabel("Active & deliveries")).toBeDefined();
-    expect(buttonByLabel("Needs your call")?.className).toContain("min-h-11");
+    expect(buttonByLabel("Needs your call")?.className).toContain("min-h-9");
+    expect(buttonByLabel("Needs your call")?.className).toContain("bg-card");
+    expect(
+      [...container.querySelectorAll("div")].some((node) =>
+        node.className.includes("rounded-xl border border-border/60 bg-subtle p-1"),
+      ),
+    ).toBe(true);
     expect(container.textContent).toContain("New issue");
     const title = [...container.querySelectorAll("span")].find(
       (node) => node.textContent === "Fix the narrow card",
     );
     expect(title?.dataset.lines).toBe("1");
+    const card = [...container.querySelectorAll("div")].find((node) =>
+      node.className.includes("border-b border-border/60 py-3.5"),
+    );
+    expect(card).toBeDefined();
+    expect(card?.className).not.toContain("rounded-2xl");
     expect(container.textContent).toContain("#2048001");
     expect(container.textContent).toContain("The card overflows on narrow screens.");
     expect(container.querySelectorAll('[data-tone="primary"]')).toHaveLength(1);
@@ -862,6 +953,191 @@ describe("BotMissionInspector queue tab", () => {
       input: { itemIds: ["ms:1", "m:2", "m:1"] },
     });
   });
+
+  it("hides recent updates while decisions still need a call", () => {
+    mocks.overview = {
+      ...overview,
+      inboxItems: [
+        approvalItem,
+        {
+          id: "m:1",
+          kind: "mention",
+          targetThreadId: THREAD,
+          targetTitle: "Sync upstream",
+          laneThreadId: null,
+          summary: "Mentioned",
+          detail: null,
+          requestId: null,
+          createdAt: "2026-01-01T02:00:00Z",
+          resolvedAt: null,
+        },
+      ],
+    };
+    renderInspector();
+    expect(container.textContent).toContain("Run the test command");
+    expect(container.textContent).not.toContain("Recent updates");
+  });
+
+  it("renders zero-service Meituan delivery summaries with PR and service metadata", () => {
+    mocks.overview = { ...overview, inboxItems: [deliveryItem] };
+    renderInspector();
+
+    expect(container.textContent).toContain("Delivery check");
+    expect(container.textContent).toContain(
+      "Confirm PR-only delivery for #42 (1/2 PRs merged, no MCM services).",
+    );
+    expect(container.textContent).toContain("app #118 · Merged");
+    expect(container.textContent).toContain("No MCM services (PR-only)");
+    expect(container.textContent).not.toContain("Server English summary");
+  });
+
+  it("renders delivery overflow badges when preview lists are truncated", () => {
+    const pullRequests = Array.from({ length: 6 }, (_, index) => ({
+      url: `https://github.com/acme/app/pull/${index + 1}`,
+      merged: false,
+    }));
+    const services = [
+      { appkey: "acme.api", target: "prod", released: false },
+      { appkey: "acme.api", target: "staging", released: true },
+      ...Array.from({ length: 4 }, (_, index) => ({
+        appkey: `acme.app${index}`,
+        target: "prod",
+        released: false,
+      })),
+    ];
+    mocks.overview = {
+      ...overview,
+      inboxItems: [
+        {
+          ...deliveryItem,
+          delivery: {
+            ...deliveryItem.delivery,
+            reason: "awaiting_plan",
+            progress: "awaiting_plan",
+            requiredPullRequests: 8,
+            mergedPullRequests: 0,
+            changedServices: 8,
+            releasedServices: 1,
+            canConfirmScope: false,
+            canCreateMcm: true,
+            canSkipRelease: true,
+            pullRequests,
+            services,
+          },
+        },
+      ],
+    };
+    renderInspector();
+
+    expect(container.textContent).toContain("acme.api · prod");
+    expect(container.textContent).toContain("acme.api · staging");
+    expect(container.textContent?.match(/\+2/g)).toHaveLength(2);
+  });
+
+  it("renders a compact issue preview with tracker, project, scope and truncated body", () => {
+    mocks.overview = { ...overview, inboxItems: [issueCreateItem] };
+    renderInspector();
+
+    expect(container.textContent).toContain("Create issue");
+    expect(container.textContent).toContain("ONES");
+    expect(container.textContent).toContain("Business A");
+    expect(container.textContent).toContain("repo-scope");
+    const body = [...container.querySelectorAll("span")].find((node) =>
+      node.textContent?.startsWith("A detailed body preview"),
+    );
+    expect(body).toBeDefined();
+    expect(body?.dataset.lines).toBe("2");
+  });
+
+  it("explains when an approval can no longer be answered inline", () => {
+    mocks.overview = {
+      ...overview,
+      inboxItems: [
+        {
+          ...approvalItem,
+          approval: { ...approvalItem.approval, responseCapability: "not_resumable" as const },
+        },
+      ],
+    };
+    renderInspector();
+
+    expect(container.textContent).toContain(
+      "This request can no longer be approved here. Open the thread to continue.",
+    );
+    expect(buttonByLabel("Open thread")).toBeDefined();
+    expect(buttonByLabel("Allow")).toBeUndefined();
+  });
+
+  it("hints to reply in the original thread when no quick options are available", () => {
+    mocks.overview = {
+      ...overview,
+      inboxItems: [
+        {
+          ...userInputItem,
+          userInput: {
+            ...userInputItem.userInput,
+            questions: [
+              {
+                ...userInputItem.userInput.questions[0]!,
+                options: [],
+              },
+            ],
+          },
+        },
+      ],
+    };
+    renderInspector();
+
+    expect(container.textContent).toContain("Reply in the original thread to answer.");
+    expect(buttonByLabel("Open thread")).toBeDefined();
+  });
+
+  it("keeps an explicit Open supervision action and Dismiss for lane attention", () => {
+    const laneAttentionItem = {
+      id: "lane:1",
+      kind: "lane_attention" as const,
+      targetThreadId: THREAD,
+      targetTitle: "Lane needs attention",
+      laneThreadId: LANE,
+      summary: "Lane stalled",
+      detail: null,
+      requestId: null,
+      createdAt: "2026-01-01T00:00:00Z",
+      resolvedAt: null,
+    };
+    mocks.overview = {
+      ...overview,
+      inboxItems: [laneAttentionItem],
+      lanes: [
+        {
+          targetThreadId: THREAD,
+          laneThreadId: LANE,
+          targetTitle: "Lane needs attention",
+          laneStatus: null,
+          laneExists: true,
+          bypassedEventCount: 0,
+          escalatedEventCount: 0,
+          lastEventAt: null,
+          lastEventSummary: null,
+          lanePath: null,
+          targetStatus: "running",
+        },
+      ],
+    };
+    renderInspector();
+
+    expect(buttonByLabel("Open supervision")).toBeDefined();
+    expect(buttonByLabel("Dismiss")).toBeDefined();
+    act(() => buttonByLabel("Open supervision")!.click());
+    expect(mocks.onOpenThread).toHaveBeenCalledWith(LANE);
+
+    mocks.onOpenThread.mockClear();
+    mocks.overview = { ...overview, inboxItems: [laneAttentionItem], lanes: [] };
+    renderInspector();
+    expect(buttonByLabel("Open supervision")).toBeUndefined();
+    act(() => buttonByLabel("Open thread")!.click());
+    expect(mocks.onOpenThread).toHaveBeenCalledWith(THREAD);
+  });
 });
 
 describe("BotMissionInspector fleet tab", () => {
@@ -974,6 +1250,14 @@ describe("BotMissionInspector fleet tab", () => {
         },
       ],
     };
+    mocks.laneRead = {
+      threadId: THREAD,
+      path: ".t3/bot/lanes/thread.md",
+      exists: true,
+      content:
+        "# Bot Lane: Stuck work\n- Branch: lg/stuck\n\n## Goal\n\nDrive delivery to completion\n",
+      updatedAt: null,
+    };
     openFleet();
 
     act(() => buttonByAriaLabel("Stuck work")!.click());
@@ -981,8 +1265,15 @@ describe("BotMissionInspector fleet tab", () => {
 
     act(() => buttonByLabel("Supervision")!.click());
     expect(container.textContent).toContain("No supervision events yet.");
+    expect(container.textContent).toContain("Supervision goal");
+    expect(container.textContent).toContain("Drive delivery to completion");
     await act(async () => buttonByLabel("Pause supervision")!.click());
     expect(mocks.updateSupervision).toHaveBeenCalledWith(ENV, THREAD, "pause");
+    const dock = [...container.querySelectorAll("div")].find((node) =>
+      node.className.includes("border-t border-border/60 bg-screen"),
+    );
+    expect(dock).toBeDefined();
+    expect(dock?.querySelector('input[aria-label="New todo"]')).not.toBeNull();
   });
 
   it("offers Unmute inside the drawer for a muted row whose circuit is closed", async () => {
@@ -1087,6 +1378,11 @@ describe("BotMissionInspector fleet tab", () => {
 
     expect(container.textContent).toContain("Draft the release notes");
     expect(container.textContent).toContain("Business A");
+    const todoScroll = container.querySelector<HTMLElement>(
+      '.max-h-36[data-nested-scroll-enabled="true"]',
+    );
+    expect(todoScroll).not.toBeNull();
+    expect(todoScroll?.textContent).toContain("Draft the release notes");
     await act(async () => buttonByLabel("Start thread")!.click());
     expect(mocks.appendDraft).toHaveBeenCalledWith(
       expect.any(String),
@@ -1124,6 +1420,17 @@ describe("BotMissionInspector fleet tab", () => {
         title: "Follow up on tests",
       }),
     });
+  });
+
+  it("pads the fixed todo dock above the bottom safe area", () => {
+    mocks.insets = { top: 0, right: 0, bottom: 24, left: 0 };
+    openFleet();
+
+    const dock = [...container.querySelectorAll<HTMLElement>("div")].find((node) =>
+      node.className.includes("border-t border-border/60 bg-screen"),
+    );
+    expect(dock).toBeDefined();
+    expect(dock?.style.paddingBottom).toBe("24px");
   });
 
   it("skips workItemsLive and disables todo creation when work items are unsupported", () => {

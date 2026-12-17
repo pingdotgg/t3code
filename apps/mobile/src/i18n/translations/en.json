@@ -6,7 +6,7 @@
   "7463f235e8461310": "Needs confirmation",
   "d4d183f798063b88": "Supervision",
   "a0c32c9651332f0f": "Mention",
-  "3cfb8bf4deb0d26b": "Delivery",
+  "56c3b13e8577388f": "Delivery check",
   "cf52c8d1ae0fb151": "Create issue",
   "f38af02444b12ce8": "New issue",
   "45694b93a2f11e41": "Allow",
@@ -39,6 +39,58 @@
   "69c7bd4434658b26": "Saved to To do",
   "3dd156a886a0c670": "Ignored",
   "58d2f89f470f1f63": "Dismissed",
+  "d2667c3defa9c14a": "the interrupted task could not be resumed automatically",
+  "5b90a19bc857de4e": "the task stopped making progress",
+  "5418cd0953ca85ce": "the task stayed queued without starting",
+  "df046c0fd0a5a79e": "a background subagent stopped reporting back",
+  "91846641b33e1db9": "the Bot could not recover itself",
+  "6705ebaa4aec0b08": "the same failure repeated",
+  "e35aa2bd0855448a": [
+    "Confirm PR-only delivery for #",
+    ["issueId"],
+    " (",
+    ["merged"],
+    "/",
+    ["required"],
+    " PRs merged, no MCM services)."
+  ],
+  "999f40a673dce7bd": [
+    "Confirm delivery scope for #",
+    ["issueId"],
+    ": ",
+    [
+      "prCount",
+      "plural",
+      {
+        "one": [["prCount"], " PR"],
+        "other": [["prCount"], " PRs"]
+      }
+    ],
+    " and ",
+    [
+      "serviceCount",
+      "plural",
+      {
+        "one": [["serviceCount"], " changed service"],
+        "other": [["serviceCount"], " changed services"]
+      }
+    ],
+    "."
+  ],
+  "1ba098c2e3d313e7": [
+    "Confirm delivery scope for #",
+    ["issueId"],
+    ": ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " PR"],
+        "other": [["count"], " PRs"]
+      }
+    ],
+    "."
+  ],
   "1a2b68082e99f6b1": "Supervision error",
   "41b0854544ece37e": [
     [
@@ -6554,20 +6606,57 @@
     ["issueId"],
     "; open the session or skip release to finish."
   ],
-  "8fcd92e80f8a3498": [
-    "All required pull requests for #",
+  "1808c52b96bc27fa": [
+    "All required PRs for #",
     ["issueId"],
-    " are merged; ",
+    " are merged; create an MCM plan for ",
     [
       "count",
       "plural",
       {
-        "one": ["create an MCM plan for ", ["count"], " changed service"],
-        "other": ["create an MCM plan for ", ["count"], " changed services"]
+        "one": [["count"], " service"],
+        "other": [["count"], " services"]
       }
     ],
     " or skip release to finish."
   ],
+  "72889c3f80d31056": [
+    "All delivery steps for #",
+    ["issueId"],
+    " are complete, but the ONES completion state is missing. Choose a completed state to finish."
+  ],
+  "862edfcdd1a3d24b": ["Delivery sync failed for #", ["issueId"], ": ", ["error"]],
+  "1ea9d500ed817f41": ["Delivery sync failed for #", ["issueId"], "."],
+  "d9668071ccc90928": ["Delivery exception on #", ["issueId"], ": ", ["error"]],
+  "518effff51bd2a44": ["Delivery sync reported an exception for #", ["issueId"], "."],
+  "e4adaf21c36c5b5d": [["appName"], ": ", ["reason"]],
+  "307700bae39791ff": "Requests approval to run a command.",
+  "12f0c6d486795cbe": "Requests approval to access or modify files.",
+  "15bb150a4f5da2d9": "Waiting for your approval to continue.",
+  "7a7c14717bcf2a76": "Waiting for your answer to continue.",
+  "28c859dd8bd17fd6": ["New issue ", ["key"], " is ready for triage."],
+  "bccdc3cabd3d706d": ["Confirm creating ", ["tracker"], " issue in ", ["scope"], ": ", ["title"]],
+  "bb67adcdbe3e9627": ["Confirm creating ", ["tracker"], " issue: ", ["title"]],
+  "c7b531dcd9ffbc72": [
+    "Auto-retry paused after ",
+    ["attempts"],
+    "/",
+    ["max"],
+    " failed recovery attempts: ",
+    ["reason"],
+    "."
+  ],
+  "84baa2333caecc21": [
+    "Auto-retry paused after ",
+    ["attempts"],
+    "/",
+    ["max"],
+    " failed recovery attempts."
+  ],
+  "11d61c123013af22": "Auto-retry paused after repeated failures. Review and resume when ready.",
+  "140911a2b1ea09ab": "Inspection detected stalled progress. Confirm to resume.",
+  "100e5214c35bf0c2": ["Automatic resume was withheld: ", ["reason"]],
+  "3cf7b570ee237caa": "Automatic recovery requires your confirmation before resuming.",
   "88520f583bd9918c": "Hide details",
   "c1e424b1544bf550": "Details",
   "ebdacb96fa2d82b1": "Allow for session",
@@ -6577,6 +6666,14 @@
   "b3b64259d6648e1d": "Decline",
   "cf66e9be22570fa6": "Mute 1h",
   "46f91eae2220c770": "Open deliveries",
+  "d60b6b409d88cae5": "Merged",
+  "5fd976cf4c845daa": "Awaiting merge",
+  "637062fe11f657ac": ["+", ["count"]],
+  "0fffdb73d513d796": "Released",
+  "e20faf973717832d": "Awaiting release",
+  "98ce9c2bd1695306": "No MCM services (PR-only)",
+  "2c10c4eeba1b1d7e": "This request can no longer be approved here. Open the thread to continue.",
+  "230191522c11bdd8": "Reply in the original thread to answer.",
   "e2b8b44f3a238cca": "Problem",
   "bf2ea6863629db33": "Files",
   "b803ef611bdcd5e1": "No files inferred yet",
@@ -6599,6 +6696,7 @@
   "5a06944b3cd8eb05": "Stalled",
   "ef84de1d6d09d9da": "Muted",
   "abf353ad9fc0ef97": "Unknown",
+  "2d275ac95a516a2a": "Supervision goal",
   "da538f16f19de0d3": "Loading…",
   "274d58df44f692d0": "All caught up",
   "4c7d7576543dd60b": "Nothing needs your call right now.",
@@ -6734,6 +6832,7 @@
   "18f7f54dec798575": "Could not dismiss",
   "6ab739d0cf2da4f0": "Could not dismiss all items",
   "3ed5fd8f21977301": "Some items could not be dismissed. Try again.",
+  "3fe1dd9959c066f5": "Delivery scope confirmed, but refreshing delivery status failed.",
   "1158ccee433d49e4": "Could not confirm the delivery scope",
   "b08cb9566845b8b2": "Could not refresh delivery",
   "e1f56be642be4aaa": "Could not create the issue",

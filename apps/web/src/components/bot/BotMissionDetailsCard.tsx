@@ -1,8 +1,7 @@
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import type { ComponentProps, RefObject } from "react";
+import type { RefObject } from "react";
 
-import { ThreadDetailsCard } from "../chat/ThreadDetailsCard";
 import { THREAD_DETAILS_CARD_GAP } from "../chat/threadDetailsCardLayout";
 import { Popover, PopoverCreateHandle, PopoverPopup } from "../ui/popover";
 import { ScrollArea } from "../ui/scroll-area";
@@ -18,21 +17,13 @@ export type BotMissionDetailsView = "mission" | "memory";
 export interface BotMissionDetailsState {
   readonly runtime: BotMissionPanelRuntime;
   readonly view: BotMissionDetailsView;
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
   readonly missionTab: BotMissionPanelTab;
   readonly memoryTab: BotMemoryTab;
   readonly onViewChange: (view: BotMissionDetailsView) => void;
   readonly onMissionTabChange: (tab: BotMissionPanelTab) => void;
   readonly onMemoryTabChange: (tab: BotMemoryTab) => void;
-}
-
-interface BotMissionDetailsCardProps extends Pick<
-  ComponentProps<typeof ThreadDetailsCard>,
-  "anchor" | "handle"
-> {
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
-  readonly details: BotMissionDetailsState;
-  readonly onHandoffStarted?: (() => void) | undefined;
 }
 
 function BotMissionDetailsBody({
@@ -62,32 +53,24 @@ function BotMissionDetailsBody({
   );
 }
 
-export function BotMissionDetailsCard({
+/** Fixed desktop right sidebar for the `/bot` mission panel. */
+export function BotMissionSidebar({
   environmentId,
-  threadId,
-  anchor,
-  handle,
   details,
   onHandoffStarted,
-}: BotMissionDetailsCardProps) {
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly details: BotMissionDetailsState;
+  readonly onHandoffStarted?: (() => void) | undefined;
+}) {
   return (
-    <ThreadDetailsCard
-      threadRef={{ environmentId, threadId }}
-      anchor={anchor}
-      handle={handle}
-      wide
-      contentKey={`bot-mission:${details.view}:${
-        details.view === "mission" ? details.missionTab : details.memoryTab
-      }`}
-    >
-      {() => (
-        <BotMissionDetailsBody
-          environmentId={environmentId}
-          details={details}
-          onHandoffStarted={onHandoffStarted}
-        />
-      )}
-    </ThreadDetailsCard>
+    <BotMissionPanel
+      environmentId={environmentId}
+      {...details.runtime}
+      activeTab={details.missionTab}
+      onTabChange={details.onMissionTabChange}
+      onHandoffStarted={onHandoffStarted}
+    />
   );
 }
 

@@ -16,6 +16,9 @@ import {
 import {
   BOT_ROUTER_INBOX_KIND_LABELS,
   canDismissBotRouterInboxItem,
+  formatBotInboxSummary,
+  formatDeliveryPullRequestShortRef,
+  formatIssueTrackerLabel,
   type BotRouterUpdateGroup,
 } from "@t3tools/client-runtime/bot-inbox";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -39,7 +42,7 @@ import {
   type WorkItemSummary,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { msg, useGT, useMessages, type Msg } from "gt-react";
+import { msg, part, plural, useGT, useMessages, type Msg } from "gt-react";
 import {
   ArrowUpRightIcon,
   CheckIcon,
@@ -66,6 +69,7 @@ import { Input } from "../ui/input";
 import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Spinner } from "../ui/spinner";
 import { stackedThreadToast, toastManager } from "../ui/toast";
+import { contractLinePreview, parseLaneContract } from "./botSuperAgent.logic";
 import type { BotInboxActions } from "./useBotInboxActions";
 
 export type BotMissionPanelTab = "queue" | "fleet";
@@ -135,19 +139,21 @@ const WATCHDOG_TONE_DOT: Readonly<Record<WatchdogTone, string>> = {
   danger: "bg-destructive",
 };
 
-function kindBadgeVariant(
-  kind: BotRouterInboxItem["kind"],
-): "warning" | "destructive" | "default" | "secondary" {
-  switch (kind) {
+function kindBadgeVariant(item: BotRouterInboxItem): "error" | "info" | "warning" | "secondary" {
+  switch (item.kind) {
     case "watchdog_circuit_open":
-      return "destructive";
+      return "error";
+    case "delivery_attention":
+      return item.delivery?.reason === "delivery_exception" ||
+        item.delivery?.reason === "sync_error"
+        ? "error"
+        : "info";
     case "approval":
     case "watchdog_confirmation":
     case "lane_attention":
       return "warning";
     case "user_input":
-    case "delivery_attention":
-      return "default";
+      return "info";
     default:
       return "secondary";
   }
@@ -260,13 +266,13 @@ export function BotMissionPanel({
       aria-label={gt`Mission panel`}
       data-bot-mission-panel={activeTab}
       tabIndex={-1}
-      className="flex min-w-0 flex-col outline-none"
+      className="flex h-full min-h-0 min-w-0 flex-col outline-none"
     >
-      <div className="flex shrink-0 items-center border-b border-border/60 p-2">
+      <div className="flex h-12 shrink-0 items-center border-b border-border/60 px-4">
         <div
           role="tablist"
           aria-label={gt`Mission tabs`}
-          className="flex min-w-0 flex-1 items-center gap-0.5 rounded-lg bg-muted/60 p-0.5"
+          className="flex min-w-0 flex-1 items-center gap-0.5 rounded-lg border border-border/60 bg-muted/60 p-0.75"
         >
           <button
             type="button"
@@ -276,7 +282,7 @@ export function BotMissionPanel({
             className={cn(
               "inline-flex min-w-0 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
               activeTab === "queue"
-                ? "bg-background text-foreground shadow-2xs ring-1 ring-border/50"
+                ? "bg-background text-foreground shadow-2xs"
                 : "text-muted-foreground hover:text-foreground",
             )}
           >
@@ -295,7 +301,7 @@ export function BotMissionPanel({
             className={cn(
               "inline-flex min-w-0 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
               activeTab === "fleet"
-                ? "bg-background text-foreground shadow-2xs ring-1 ring-border/50"
+                ? "bg-background text-foreground shadow-2xs"
                 : "text-muted-foreground hover:text-foreground",
             )}
           >
@@ -380,7 +386,7 @@ function MissionQueueTab({
 
   if (loading) {
     return (
-      <div className="flex items-center gap-2 px-3 py-4 text-xs text-muted-foreground">
+      <div className="flex min-h-0 flex-1 items-center gap-2 px-4 py-4 text-xs text-muted-foreground">
         <Spinner size="xs" />
         <span>{gt`Loading what needs your call…`}</span>
       </div>
@@ -389,7 +395,7 @@ function MissionQueueTab({
 
   if (failure !== null) {
     return (
-      <div className="p-2.5">
+      <div className="min-h-0 flex-1 overflow-y-auto p-4">
         <div
           role="alert"
           className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 px-2.5 py-2 text-xs"
@@ -407,10 +413,12 @@ function MissionQueueTab({
 
   if (firstTimeEmpty) {
     return (
-      <div className="flex flex-col items-center justify-center gap-1.5 px-4 py-6 text-center">
-        <InboxIcon aria-hidden strokeWidth={1.5} className="size-7 text-muted-foreground/70" />
-        <p className="text-sm font-medium text-foreground">{gt`Nothing waiting for your call`}</p>
-        <p className="text-xs text-muted-foreground">
+      <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 py-9 text-center">
+        <div className="mb-3 flex size-10 items-center justify-center rounded-xl bg-muted text-muted-foreground">
+          <InboxIcon aria-hidden strokeWidth={1.5} className="size-5" />
+        </div>
+        <p className="text-sm font-semibold text-foreground">{gt`Nothing waiting for your call`}</p>
+        <p className="mt-1.5 max-w-64 text-xs leading-relaxed text-muted-foreground">
           {gt`@mention ${{ name: botName }} in any thread or add a to-do to put it under supervision.`}
         </p>
       </div>
@@ -418,11 +426,17 @@ function MissionQueueTab({
   }
 
   return (
-    <div className="flex flex-col gap-2 p-2.5">
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-2.5">
       {needsYou.length === 0 ? (
-        <div className="flex items-center gap-2 rounded-lg border border-border/60 bg-success/5 px-2.5 py-2">
-          <CircleCheckIcon aria-hidden strokeWidth={1.5} className="size-4 shrink-0 text-success" />
-          <span className="min-w-0 text-xs font-medium text-foreground">{gt`All caught up`}</span>
+        <div className="flex flex-col items-center px-1 py-8 text-center">
+          <div className="mb-3 flex size-10 items-center justify-center rounded-xl bg-success/10 text-success">
+            <CircleCheckIcon aria-hidden strokeWidth={1.5} className="size-5" />
+          </div>
+          <p className="text-sm font-semibold text-foreground">{gt`All caught up`}</p>
+          <p className="mt-1.5 max-w-64 text-xs leading-relaxed text-muted-foreground">
+            {gt`No approvals, questions, or blockers need your decision right now.`}
+          </p>
+          {updates.length > 0 ? <RecentUpdates inbox={inbox} updates={updates} /> : null}
         </div>
       ) : (
         needsYou.map((item) => (
@@ -435,7 +449,6 @@ function MissionQueueTab({
           />
         ))
       )}
-      {updates.length > 0 ? <RecentUpdates inbox={inbox} updates={updates} /> : null}
     </div>
   );
 }
@@ -450,17 +463,18 @@ function RecentUpdates({
   const gt = useGT();
   const m = useMessages();
   return (
-    <section className="flex flex-col gap-1.5 pt-1">
+    <section className="mt-5 flex w-full flex-col gap-1 border-t border-border/60 pt-3.5 text-left">
       <h3 className="px-1 text-2xs font-medium text-muted-foreground">{gt`Recent updates`}</h3>
       {updates.map((group) => {
         const busy = inbox.busyGroupKeys.has(group.key) || inbox.clearingAllUpdates;
         const timeLabel = formatRelativeTimeLabel(group.latestCreatedAt, undefined, m);
-        const summary = group.items[0]?.summary ?? "";
+        const firstItem = group.items[0];
+        const summary = firstItem === undefined ? "" : formatBotInboxSummary(firstItem, m);
         return (
           <div
             key={group.key}
             data-bot-update-group-key={group.key}
-            className="flex min-w-0 items-center gap-2 rounded-lg border border-border/60 bg-background/50 px-2.5 py-1.5"
+            className="flex min-w-0 items-start gap-2 rounded-md px-1 py-1 transition-colors hover:bg-accent/40"
           >
             <button
               type="button"
@@ -470,18 +484,18 @@ function RecentUpdates({
               }}
               className="flex min-w-0 flex-1 cursor-pointer flex-col gap-0.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default"
             >
-              <div className="flex min-w-0 items-center gap-2">
+              <div className="flex min-w-0 items-baseline gap-2">
+                {timeLabel !== "" ? (
+                  <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
+                    {timeLabel}
+                  </span>
+                ) : null}
                 <span
                   data-privacy="title"
                   className="min-w-0 flex-1 truncate text-xs font-medium text-foreground"
                 >
                   {group.targetTitle}
                 </span>
-                {timeLabel !== "" ? (
-                  <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
-                    {timeLabel}
-                  </span>
-                ) : null}
               </div>
               {summary.trim() !== "" ? (
                 <span
@@ -529,6 +543,7 @@ function MissionDecisionCard({
 
   const triage = item.kind === "triage_proposal" ? item.triage : undefined;
   const delivery = item.delivery;
+  const issueCreate = item.kind === "issue_create_confirm" ? item.issueCreate : undefined;
   const candidateProjects = triage?.candidateProjects ?? [];
   const hasProjectChoices = candidateProjects.length > 1;
   const selectedCandidate = candidateProjects.find(
@@ -556,9 +571,16 @@ function MissionDecisionCard({
   const openThreadId = primaryOpenThreadId ?? requestThreadId;
   const laneThreadId = item.laneThreadId;
   const laneExists = laneThreadId !== null && inbox.existingLaneIds.has(String(laneThreadId));
-  const summaryBody =
-    item.summary.trim() !== "" ? item.summary : (triage?.problemSummary ?? item.detail ?? "");
+  const summaryBody = formatBotInboxSummary(item, m);
   const timeLabel = formatRelativeTimeLabel(item.createdAt, undefined, m);
+  const deliveryPullRequests = delivery?.pullRequests ?? [];
+  const deliveryServices = delivery?.services ?? [];
+  const hiddenPullRequests =
+    delivery === undefined
+      ? 0
+      : Math.max(0, delivery.requiredPullRequests - deliveryPullRequests.length);
+  const hiddenServices =
+    delivery === undefined ? 0 : Math.max(0, delivery.changedServices - deliveryServices.length);
 
   const openItemThread = (threadId: ThreadId) => {
     if (botLaneTargetThreadId(threadId) !== null) {
@@ -606,6 +628,7 @@ function MissionDecisionCard({
     approval.responseCapability === "live" &&
     inbox.permissions.canRespondToRuntimeRequest &&
     requestThreadId !== null;
+  const approvalUnavailable = approval !== undefined && approval.responseCapability !== "live";
   const approvalSessionOption = approval?.options?.find(
     (option) => option.decision === "acceptForSession",
   );
@@ -614,6 +637,7 @@ function MissionDecisionCard({
   const approvalPrompt = approval?.prompt?.trim() ?? "";
 
   const firstQuestion = item.kind === "user_input" ? item.userInput?.questions[0] : undefined;
+  const userInputQuestions = item.kind === "user_input" ? (item.userInput?.questions ?? []) : [];
   const quickQuestion =
     firstQuestion !== undefined &&
     item.userInput !== undefined &&
@@ -626,39 +650,70 @@ function MissionDecisionCard({
     firstQuestion.options.length <= 4
       ? firstQuestion
       : null;
+  const userInputHint =
+    item.kind === "user_input" && quickQuestion === null
+      ? firstQuestion?.multiSelect === true
+        ? gt`This question asks for multiple selections. Open the thread to answer.`
+        : userInputQuestions.length > 1
+          ? gt`${{ count: userInputQuestions.length }} questions in this request. Open the thread to answer.`
+          : item.userInput?.responseCapability === "not_resumable"
+            ? gt`This question can no longer be answered here. Open the thread to continue.`
+            : gt`Reply in the original thread to continue.`
+      : null;
 
-  const onboardingKinds =
-    item.kind === "delivery_attention" ||
-    item.kind === "issue_create_confirm" ||
-    item.kind === "lane_attention";
-  const showRefreshInMenu =
-    delivery !== undefined &&
-    delivery.canRefreshDelivery &&
-    inbox.permissions.canRefreshDelivery &&
-    !(primary !== null && primary.kind === "refresh_delivery");
   const showSkipRelease =
     delivery !== undefined &&
     delivery.canSkipRelease === true &&
     inbox.permissions.canSkipRelease &&
     inbox.permissions.canRefreshDelivery;
   const canDismissItem = inbox.permissions.canDismiss && canDismissBotRouterInboxItem(item);
-  const showOpenRequirement = delivery !== undefined;
   const showOpenSupervision = laneExists && laneThreadId !== null;
-  const showOnboardingOverflow =
-    onboardingKinds &&
-    (showOpenRequirement || showRefreshInMenu || showOpenSupervision || canDismissItem);
-  const showTriageOverflow = triage !== undefined;
   const canMute = inbox.permissions.canAct && targetThreadId !== null;
   const showApprovalActions = item.kind === "approval" && approvalLive;
+  const showPrimaryOpenThread =
+    item.kind === "user_input" && quickQuestion === null && openThreadId !== null;
+
+  const isWatchdogItem =
+    item.kind === "watchdog_circuit_open" || item.kind === "watchdog_confirmation";
+  const watchdogFingerprint = isWatchdogItem ? (item.watchdog?.fingerprint?.trim() ?? "") : "";
+  const watchdogDetail = isWatchdogItem ? (item.detail?.trim() ?? "") : "";
+  const showWatchdogFingerprint =
+    watchdogFingerprint !== "" && !summaryBody.includes(watchdogFingerprint);
+  const showWatchdogDetail =
+    watchdogDetail !== "" &&
+    watchdogDetail !== watchdogFingerprint &&
+    !summaryBody.includes(watchdogDetail);
+
+  const issueTrackerLabel =
+    issueCreate === undefined ? null : formatIssueTrackerLabel(issueCreate.tracker);
+  const issueTargetLabel =
+    issueCreate === undefined
+      ? null
+      : [issueCreate.projectTitle, issueCreate.scope]
+          .filter((part): part is string => part !== undefined && part.trim() !== "")
+          .join(" · ");
+
+  const trailingOpenThreadId = showPrimaryOpenThread
+    ? null
+    : item.kind === "lane_attention" && !showOpenSupervision
+      ? null
+      : openThreadId;
+
+  const dismissButton = canDismissItem ? (
+    <Button size="xs" variant="outline" disabled={anyBusy} onClick={() => void inbox.dismiss(item)}>
+      {activeAction === "dismiss" ? <Spinner size="xs" /> : null}
+      {gt`Dismiss`}
+    </Button>
+  ) : null;
 
   return (
     <article
       data-bot-inbox-card-id={item.id}
-      className="flex min-w-0 flex-col gap-2 rounded-xl border border-border/70 bg-card/60 p-2.5"
+      className="flex min-w-0 flex-col gap-2 border-b border-border/60 px-1 py-3 first:pt-1.5 last:border-b-0"
     >
       <div className="flex min-w-0 items-center gap-2">
         <span className="flex shrink-0">
-          <Badge variant={kindBadgeVariant(item.kind)} size="sm">
+          <Badge variant={kindBadgeVariant(item)} size="sm">
             {m(BOT_ROUTER_INBOX_KIND_LABELS[item.kind])}
           </Badge>
         </span>
@@ -684,6 +739,59 @@ function MissionDecisionCard({
         </p>
       ) : null}
 
+      {item.kind === "delivery_attention" && delivery !== undefined ? (
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          {deliveryPullRequests.map((pr) => {
+            const prState = pr.merged ? gt`Merged` : gt`Awaiting merge`;
+            return (
+              <Badge
+                key={pr.url}
+                variant={pr.merged ? "success" : "secondary"}
+                size="sm"
+                data-privacy="title"
+              >
+                {gt`${{ ref: formatDeliveryPullRequestShortRef(pr.url) }} · ${{ state: prState }}`}
+              </Badge>
+            );
+          })}
+          {hiddenPullRequests > 0 ? (
+            <Badge variant="secondary" size="sm">
+              {gt`+${{ count: hiddenPullRequests }}`}
+            </Badge>
+          ) : null}
+          {delivery.provider === "meituan" && delivery.changedServices === 0 ? (
+            <Badge variant="secondary" size="sm">{gt`No MCM services (PR-only)`}</Badge>
+          ) : deliveryServices.length > 0 ? (
+            <>
+              {deliveryServices.map((service) => (
+                <Badge
+                  key={`${service.appkey}/${service.target}`}
+                  variant={service.released ? "success" : "secondary"}
+                  size="sm"
+                >
+                  <span className="font-mono">{service.appkey}</span> · {service.target}
+                </Badge>
+              ))}
+              {hiddenServices > 0 ? (
+                <Badge variant="secondary" size="sm">
+                  {gt`+${{ count: hiddenServices }}`}
+                </Badge>
+              ) : null}
+            </>
+          ) : delivery.provider === "meituan" && delivery.changedServices > 0 ? (
+            <Badge variant="secondary" size="sm">
+              {gt`${plural(
+                { count: delivery.changedServices },
+                {
+                  one: part`${{ count: delivery.changedServices }} changed service`,
+                  other: part`${{ count: delivery.changedServices }} changed services`,
+                },
+              )}`}
+            </Badge>
+          ) : null}
+        </div>
+      ) : null}
+
       {item.kind === "approval" && approvalPrompt !== "" ? (
         <div
           data-privacy="message"
@@ -693,13 +801,61 @@ function MissionDecisionCard({
         </div>
       ) : null}
 
-      {firstQuestion !== undefined ? (
-        <p
-          data-privacy="message"
-          className="line-clamp-2 text-xs font-medium leading-relaxed text-foreground/90"
-        >
-          {firstQuestion.question}
+      {approvalUnavailable ? (
+        <p className="text-2xs leading-relaxed text-muted-foreground">
+          {gt`This request can no longer be approved here. Open the thread to continue.`}
         </p>
+      ) : null}
+
+      {userInputHint !== null ? (
+        <p className="text-2xs leading-relaxed text-muted-foreground">{userInputHint}</p>
+      ) : null}
+
+      {showWatchdogFingerprint || showWatchdogDetail ? (
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-2xs text-muted-foreground">
+          {showWatchdogFingerprint ? (
+            <span className="min-w-0 font-mono break-all">{watchdogFingerprint}</span>
+          ) : null}
+          {showWatchdogDetail ? (
+            <span data-privacy="message" className="min-w-0 break-words">
+              {watchdogDetail}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+
+      {issueCreate !== undefined ? (
+        <div className="flex min-w-0 flex-col gap-1.5 rounded-lg border border-border/60 bg-muted/30 px-2.5 py-2 text-2xs">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            {issueTrackerLabel !== null ? (
+              <Badge variant="secondary" size="sm">
+                {issueTrackerLabel}
+              </Badge>
+            ) : null}
+            {issueTargetLabel !== null && issueTargetLabel !== "" ? (
+              <span data-privacy="project" className="min-w-0 truncate text-muted-foreground">
+                {issueTargetLabel}
+              </span>
+            ) : null}
+          </div>
+          {issueCreate.body !== undefined && issueCreate.body.trim() !== "" ? (
+            <p
+              data-privacy="message"
+              className="line-clamp-2 leading-relaxed break-words whitespace-pre-wrap text-muted-foreground"
+            >
+              {issueCreate.body.trim()}
+            </p>
+          ) : null}
+          {(issueCreate.labels ?? []).length > 0 ? (
+            <div className="flex flex-wrap items-center gap-1">
+              {(issueCreate.labels ?? []).map((label) => (
+                <Badge key={label} variant="secondary" size="sm">
+                  {label}
+                </Badge>
+              ))}
+            </div>
+          ) : null}
+        </div>
       ) : null}
 
       {triage !== undefined && triageExpanded ? (
@@ -894,47 +1050,45 @@ function MissionDecisionCard({
                 {gt`Save to To do`}
               </Button>
             ) : null}
-            {showTriageOverflow ? (
-              <Menu>
-                <MenuTrigger
-                  render={
-                    <Button
-                      size="icon-xs"
-                      variant="ghost-muted"
+            <Menu>
+              <MenuTrigger
+                render={
+                  <Button
+                    size="icon-xs"
+                    variant="ghost-muted"
+                    disabled={anyBusy}
+                    aria-label={gt`More actions`}
+                  />
+                }
+              >
+                <EllipsisIcon className="size-3.5" aria-hidden />
+              </MenuTrigger>
+              <MenuPopup align="end">
+                <MenuItem onClick={() => setTriageExpanded((value) => !value)}>
+                  {triageExpanded ? gt`Hide details` : gt`Details`}
+                </MenuItem>
+                {inbox.permissions.canActOnTriage ? (
+                  <>
+                    <MenuItem
                       disabled={anyBusy}
-                      aria-label={gt`More actions`}
-                    />
-                  }
-                >
-                  <EllipsisIcon className="size-3.5" aria-hidden />
-                </MenuTrigger>
-                <MenuPopup align="end">
-                  <MenuItem onClick={() => setTriageExpanded((value) => !value)}>
-                    {triageExpanded ? gt`Hide details` : gt`Details`}
-                  </MenuItem>
-                  {inbox.permissions.canActOnTriage ? (
-                    <>
-                      <MenuItem
-                        disabled={anyBusy}
-                        onClick={() => void inbox.runTriageAction(item, "clarify")}
-                      >
-                        {gt`Clarify`}
-                      </MenuItem>
-                      <MenuItem
-                        disabled={anyBusy}
-                        onClick={() => void inbox.runTriageAction(item, "ignore")}
-                      >
-                        {gt`Ignore`}
-                      </MenuItem>
-                    </>
-                  ) : null}
-                </MenuPopup>
-              </Menu>
-            ) : null}
+                      onClick={() => void inbox.runTriageAction(item, "clarify")}
+                    >
+                      {gt`Clarify`}
+                    </MenuItem>
+                    <MenuItem
+                      disabled={anyBusy}
+                      onClick={() => void inbox.runTriageAction(item, "ignore")}
+                    >
+                      {gt`Ignore`}
+                    </MenuItem>
+                  </>
+                ) : null}
+              </MenuPopup>
+            </Menu>
           </>
         ) : null}
 
-        {onboardingKinds ? (
+        {item.kind === "delivery_attention" && delivery !== undefined ? (
           <>
             {primary !== null ? (
               <Button size="xs" variant="default" disabled={anyBusy} onClick={primary.run}>
@@ -953,53 +1107,52 @@ function MissionDecisionCard({
                 {gt`Skip release & finish`}
               </Button>
             ) : null}
-            {showOnboardingOverflow ? (
-              <Menu>
-                <MenuTrigger
-                  render={
-                    <Button
-                      size="icon-xs"
-                      variant="ghost-muted"
-                      disabled={anyBusy}
-                      aria-label={gt`More actions`}
-                    />
-                  }
-                >
-                  <EllipsisIcon className="size-3.5" aria-hidden />
-                </MenuTrigger>
-                <MenuPopup align="end">
-                  {showOpenRequirement ? (
-                    <MenuItem disabled={anyBusy} onClick={() => inbox.viewRequirement(item)}>
-                      {gt`View requirement`}
-                    </MenuItem>
-                  ) : null}
-                  {showRefreshInMenu ? (
-                    <MenuItem
-                      disabled={anyBusy}
-                      onClick={() => void inbox.refreshDeliveryStatus(item)}
-                    >
-                      {gt`Refresh delivery`}
-                    </MenuItem>
-                  ) : null}
-                  {showOpenSupervision && laneThreadId !== null ? (
-                    <MenuItem onClick={() => onOpenLane(laneThreadId)}>
-                      {gt`Open supervision`}
-                    </MenuItem>
-                  ) : null}
-                  {canDismissItem ? (
-                    <MenuItem disabled={anyBusy} onClick={() => void inbox.dismiss(item)}>
-                      {gt`Dismiss`}
-                    </MenuItem>
-                  ) : null}
-                </MenuPopup>
-              </Menu>
+            {!showSkipRelease || openThreadId === null ? (
+              <Button size="xs" variant="outline" onClick={() => inbox.viewRequirement(item)}>
+                {gt`View requirement`}
+              </Button>
             ) : null}
           </>
         ) : null}
 
-        {openThreadId !== null ? (
+        {item.kind === "issue_create_confirm" ? (
+          <>
+            {primary !== null ? (
+              <Button size="xs" variant="default" disabled={anyBusy} onClick={primary.run}>
+                {primary.busy ? <Spinner size="xs" /> : null}
+                {primary.label}
+              </Button>
+            ) : null}
+            {dismissButton}
+          </>
+        ) : null}
+
+        {item.kind === "lane_attention" ? (
+          <>
+            {showOpenSupervision && laneThreadId !== null ? (
+              <Button size="xs" variant="default" onClick={() => onOpenLane(laneThreadId)}>
+                {gt`Open supervision`}
+              </Button>
+            ) : openThreadId !== null ? (
+              <Button size="xs" variant="default" onClick={() => openItemThread(openThreadId)}>
+                {gt`Open thread`}
+                <ArrowUpRightIcon aria-hidden strokeWidth={1.5} />
+              </Button>
+            ) : null}
+            {dismissButton}
+          </>
+        ) : null}
+
+        {showPrimaryOpenThread && openThreadId !== null ? (
+          <Button size="xs" variant="default" onClick={() => openItemThread(openThreadId)}>
+            {gt`Open thread`}
+            <ArrowUpRightIcon aria-hidden strokeWidth={1.5} />
+          </Button>
+        ) : null}
+
+        {trailingOpenThreadId !== null ? (
           <span className="ml-auto flex shrink-0">
-            <Button size="xs" variant="ghost" onClick={() => openItemThread(openThreadId)}>
+            <Button size="xs" variant="ghost" onClick={() => openItemThread(trailingOpenThreadId)}>
               {gt`Open thread`}
               <ArrowUpRightIcon aria-hidden strokeWidth={1.5} />
             </Button>
@@ -1168,9 +1321,9 @@ function MissionFleetTab({
   };
 
   return (
-    <div className="flex min-w-0 flex-col">
-      <div className="flex min-w-0 flex-col">
-        <div className="flex shrink-0 flex-col gap-2 border-b border-border/60 px-3 py-2">
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-2.5">
+        <div className="flex shrink-0 flex-col gap-2 border-b border-border/60 pb-2">
           <div className="flex min-w-0 items-center justify-between gap-2">
             <span className="min-w-0 truncate text-xs tabular-nums text-muted-foreground">
               {summaryLabel}
@@ -1248,7 +1401,7 @@ function MissionFleetTab({
           ) : null}
         </div>
 
-        <div className="flex flex-col gap-3 p-2.5">
+        <div className="flex flex-col gap-3 pt-2.5 pb-1">
           {fleet.activeRows.length === 0 ? (
             <p className="py-2 text-center text-xs text-muted-foreground">
               {gt`No active supervision sessions.`}
@@ -1322,7 +1475,7 @@ function MissionFleetTab({
                           data-privacy="project"
                           className="max-w-40 min-w-0 truncate font-mono"
                         >
-                          {row.projectTitle}
+                          {row.projectIsScratch === true ? gt`No project` : row.projectTitle}
                         </span>
                       ) : null}
                       {prLabel !== null && firstPr !== null ? (
@@ -1361,6 +1514,9 @@ function MissionFleetTab({
                               {row.faultSummary}
                             </p>
                           </div>
+                        ) : null}
+                        {row.laneExists ? (
+                          <FleetLaneGoal environmentId={environmentId} threadId={row.threadId} />
                         ) : null}
                         {row.lastEventSummary !== null ? (
                           <div className="flex flex-col gap-0.5">
@@ -1547,7 +1703,7 @@ function MissionFleetTab({
                             data-privacy="project"
                             className="truncate font-mono text-2xs text-muted-foreground"
                           >
-                            {row.projectTitle}
+                            {row.projectIsScratch === true ? gt`No project` : row.projectTitle}
                           </span>
                         ) : null}
                       </div>
@@ -1580,6 +1736,30 @@ function MissionFleetTab({
         onRefreshWorkItems={refreshWorkItems}
         onHandoffStarted={onHandoffStarted}
       />
+    </div>
+  );
+}
+
+function FleetLaneGoal({
+  environmentId,
+  threadId,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+}) {
+  const gt = useGT();
+  const laneQuery = useEnvironmentQuery(
+    serverEnvironment.botLaneRead({ environmentId, input: { threadId } }),
+  );
+  const contract = parseLaneContract(laneQuery.data?.content ?? null);
+  const goal = contractLinePreview(contract.goal);
+  if (goal === null) return null;
+  return (
+    <div className="flex flex-col gap-0.5">
+      <span className="text-2xs font-medium text-muted-foreground">{gt`Supervision goal`}</span>
+      <p data-privacy="message" className="text-xs leading-relaxed break-words text-foreground/90">
+        {goal}
+      </p>
     </div>
   );
 }
@@ -1702,7 +1882,7 @@ function MissionTodoDock({
   return (
     <section
       aria-label={gt`To do`}
-      className="flex shrink-0 flex-col gap-1.5 border-t border-border/60 p-2.5"
+      className="flex shrink-0 flex-col gap-1.5 border-t border-border px-4 py-3"
     >
       <div className="flex min-w-0 items-center gap-2">
         <h3 className="text-xs font-medium text-foreground">{gt`To do`}</h3>

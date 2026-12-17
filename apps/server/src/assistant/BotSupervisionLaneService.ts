@@ -14,6 +14,7 @@ import {
   type BotRouterInboxItem,
   BotRouterInboxItemKind,
   type BotRouterInboxUserInputPayload,
+  BotRouterInboxWatchdogPayload,
   type BotRouterOverviewSnapshot,
   type BotSupervisionLaneSummary,
   type BranchIssueRef,
@@ -74,6 +75,7 @@ import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
+import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
 import * as DeliveryAutomation from "../work-items/DeliveryAutomationService.ts";
@@ -89,6 +91,7 @@ import { resolveBotWorkspaceDir } from "./botCharter.ts";
 
 const MAX_INBOX_ITEMS = 100;
 const MAX_DELIVERY_BLOCKERS = 20;
+const MAX_DELIVERY_PREVIEW_ITEMS = 6;
 const MAX_LANE_ESCALATION_TOKENS = 500;
 const INBOX_STATE_VERSION = 1;
 const APPROVAL_PROMPT_MAX_CHARS = 1_600;
@@ -108,6 +111,7 @@ const PersistedInboxEntry = Schema.Struct({
   resolvedAtMs: Schema.NullOr(Schema.Number),
   updatedSeq: Schema.Number,
   issueCreate: Schema.optional(BotRouterInboxIssueCreatePayload),
+  watchdog: Schema.optional(BotRouterInboxWatchdogPayload),
 });
 type PersistedInboxEntry = typeof PersistedInboxEntry.Type;
 
@@ -126,6 +130,20 @@ const boundedOptionalText = (value: string | undefined, maxChars: number): strin
   if (trimmed === undefined || trimmed.length === 0) return undefined;
   return trimmed.length <= maxChars ? trimmed : `${trimmed.slice(0, maxChars - 1)}…`;
 };
+
+const sameWatchdogPayload = (
+  left: BotRouterInboxWatchdogPayload | undefined,
+  right: BotRouterInboxWatchdogPayload | undefined,
+): boolean =>
+  left === right ||
+  (left !== undefined &&
+    right !== undefined &&
+    left.faultKind === right.faultKind &&
+    left.recoveryCount === right.recoveryCount &&
+    left.maxRecoveryAttempts === right.maxRecoveryAttempts &&
+    left.tier2Stagnant === right.tier2Stagnant &&
+    left.withheldReason === right.withheldReason &&
+    left.fingerprint === right.fingerprint);
 
 export const botLaneDispatchFailedDedupeKey = (targetThreadId: ThreadId): string =>
   `${String(targetThreadId)}\0lane_dispatch_failed`;
@@ -157,6 +175,7 @@ interface InboxEntry {
   updatedSeq: number;
   readonly delivery?: BotRouterInboxDeliveryPayload | undefined;
   issueCreate?: BotRouterInboxIssueCreatePayload | undefined;
+  watchdog?: BotRouterInboxWatchdogPayload | undefined;
 }
 
 export interface BotSupervisionLaneDispatchInput {
@@ -177,6 +196,7 @@ export interface BotSupervisionRecordEscalationInput {
   readonly detail?: string | null | undefined;
   readonly requestId?: RuntimeRequestId | null | undefined;
   readonly dedupeKey?: string | undefined;
+  readonly watchdog?: BotRouterInboxWatchdogPayload | undefined;
 }
 
 export interface BotSupervisionResolveInboxInput {
@@ -342,6 +362,7 @@ const make = Effect.gen(function* () {
   const threadIssues = yield* Effect.serviceOption(ThreadIssueService.ThreadIssueService);
   const triage = yield* Effect.serviceOption(BotIssueTriageService);
   const serverEnvironment = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironment);
+  const projectService = yield* Effect.serviceOption(ProjectService.ProjectService);
 
   // Serializes async lane launch/bind I/O only; pure in-memory inbox/lane mutations execute inside
   // synchronous steps so streamDomainEvents and overview reads never stall behind lane launches.
@@ -423,6 +444,7 @@ const make = Effect.gen(function* () {
             resolvedAtMs: entry.resolvedAtMs,
             updatedSeq: entry.updatedSeq,
             ...(entry.issueCreate === undefined ? {} : { issueCreate: entry.issueCreate }),
+            ...(entry.watchdog === undefined ? {} : { watchdog: entry.watchdog }),
           }));
         inbox.splice(0, inbox.length, ...entries);
         for (const entry of entries) {
@@ -459,6 +481,7 @@ const make = Effect.gen(function* () {
             resolvedAtMs: entry.resolvedAtMs,
             updatedSeq: entry.updatedSeq,
             ...(entry.issueCreate === undefined ? {} : { issueCreate: entry.issueCreate }),
+            ...(entry.watchdog === undefined ? {} : { watchdog: entry.watchdog }),
           }));
         yield* writeFileStringAtomically({
           filePath,
@@ -788,6 +811,20 @@ const make = Effect.gen(function* () {
     "BotSupervisionLaneService.proposeIssueCreate",
   )(function* (input) {
     const dedupeKey = issueDedupeKey(input);
+    let resolvedInput = input;
+    if (input.projectTitle === undefined && Option.isSome(projectService)) {
+      const project = yield* Effect.suspend(() =>
+        projectService.value.getById(input.projectId),
+      ).pipe(
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeedNone,
+        ),
+        Effect.orElseSucceed(() => Option.none()),
+      );
+      if (Option.isSome(project)) {
+        resolvedInput = { ...input, projectTitle: project.value.title };
+      }
+    }
     const laneThreadId =
       input.sourceThreadId !== undefined && (yield* isSupervisedThread(input.sourceThreadId))
         ? botLaneThreadIdFor(input.sourceThreadId)
@@ -801,10 +838,11 @@ const make = Effect.gen(function* () {
       );
       inboxMutationSeq += 1;
       if (existing !== undefined) {
-        existing.targetTitle = input.title;
-        existing.summary = `Create ${input.tracker} issue: ${input.title}`;
-        existing.detail = input.body === undefined ? null : truncate(input.body, 280);
-        existing.issueCreate = input;
+        existing.targetTitle = resolvedInput.title;
+        existing.summary = `Create ${resolvedInput.tracker} issue: ${resolvedInput.title}`;
+        existing.detail =
+          resolvedInput.body === undefined ? null : truncate(resolvedInput.body, 280);
+        existing.issueCreate = resolvedInput;
         existing.updatedSeq = inboxMutationSeq;
         return toInboxItemOf(existing);
       }
@@ -812,16 +850,16 @@ const make = Effect.gen(function* () {
         id: newId,
         kind: "issue_create_confirm",
         dedupeKey,
-        targetThreadId: input.sourceThreadId ?? null,
-        targetTitle: input.title,
+        targetThreadId: resolvedInput.sourceThreadId ?? null,
+        targetTitle: resolvedInput.title,
         laneThreadId,
-        summary: `Create ${input.tracker} issue: ${input.title}`,
-        detail: input.body === undefined ? null : truncate(input.body, 280),
+        summary: `Create ${resolvedInput.tracker} issue: ${resolvedInput.title}`,
+        detail: resolvedInput.body === undefined ? null : truncate(resolvedInput.body, 280),
         requestId: null,
         createdAtMs: atMs,
         resolvedAtMs: null,
         updatedSeq: inboxMutationSeq,
-        issueCreate: input,
+        issueCreate: resolvedInput,
       };
       inbox.push(entry);
       trimInbox();
@@ -1619,7 +1657,8 @@ const make = Effect.gen(function* () {
         existing !== undefined &&
         existing.targetTitle === input.targetTitle &&
         existing.summary === input.summary &&
-        existing.detail === nextDetail
+        existing.detail === nextDetail &&
+        sameWatchdogPayload(existing.watchdog, input.watchdog)
       ) {
         return null;
       }
@@ -1632,6 +1671,7 @@ const make = Effect.gen(function* () {
         existing.targetTitle = input.targetTitle;
         existing.summary = input.summary;
         existing.detail = nextDetail;
+        existing.watchdog = input.watchdog;
         existing.createdAtMs = atMs;
         existing.updatedSeq = state.updatedSeq;
         return state.laneThreadId;
@@ -1649,6 +1689,7 @@ const make = Effect.gen(function* () {
         createdAtMs: atMs,
         resolvedAtMs: null,
         updatedSeq: state.updatedSeq,
+        ...(input.watchdog === undefined ? {} : { watchdog: input.watchdog }),
       });
       trimInbox();
       return state.laneThreadId;
@@ -2083,6 +2124,7 @@ const make = Effect.gen(function* () {
           : IsoDateTime.make(DateTime.formatIso(DateTime.makeUnsafe(entry.resolvedAtMs))),
       ...(entry.delivery === undefined ? {} : { delivery: entry.delivery }),
       ...(entry.issueCreate === undefined ? {} : { issueCreate: entry.issueCreate }),
+      ...(entry.watchdog === undefined ? {} : { watchdog: entry.watchdog }),
     };
   };
 
@@ -2443,6 +2485,32 @@ const make = Effect.gen(function* () {
             ...(attention.activeMcmThreadId === undefined
               ? {}
               : { activeMcmThreadId: attention.activeMcmThreadId }),
+            pullRequests: item
+              .delivery!.scope.requiredPullRequests.slice(0, MAX_DELIVERY_PREVIEW_ITEMS)
+              .map((url) => ({
+                url,
+                merged: item.delivery!.evidence.pullRequests.some(
+                  (pr) => pr.url === url && pr.merged,
+                ),
+              })),
+            ...(item.delivery!.issue.provider === "meituan"
+              ? {
+                  services: item
+                    .delivery!.scope.changedServices.slice(0, MAX_DELIVERY_PREVIEW_ITEMS)
+                    .map((service) => ({
+                      appkey: service.appkey,
+                      target: service.target,
+                      released: item.delivery!.evidence.releases.some(
+                        (release) =>
+                          release.completed &&
+                          release.appkey === service.appkey &&
+                          release.target === service.target &&
+                          release.revision === service.revision,
+                      ),
+                    })),
+                }
+              : {}),
+            errorDetail: item.delivery!.evidence.anomaly ?? item.delivery!.syncError ?? null,
           } satisfies BotRouterInboxDeliveryPayload,
         } satisfies BotRouterInboxItem);
       }

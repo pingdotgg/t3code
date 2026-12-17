@@ -23,7 +23,10 @@ import {
   formatBotInboxPrimaryActionLabel,
   formatBotInboxSettledActionLabel,
   formatBotInboxSubject,
+  formatBotInboxSummary,
   formatBotSupervisionLaneHeadline,
+  formatDeliveryPullRequestShortRef,
+  formatIssueTrackerLabel,
   hasBotSupervisionLaneError,
   hasQueueDockContent,
   parseBotInstructionBullets,
@@ -71,7 +74,7 @@ describe("bot inbox", () => {
       watchdog_confirmation: "Needs confirmation",
       lane_attention: "Supervision",
       mention: "Mention",
-      delivery_attention: "Delivery",
+      delivery_attention: "Delivery check",
       issue_create_confirm: "Create issue",
       triage_proposal: "New issue",
     };
@@ -488,6 +491,303 @@ describe("bot inbox subject", () => {
       formatBotInboxSubject(deliveryItem({ canConfirmScope: true, canRefreshDelivery: true })),
     ).toBe("ONES #42 · Ship it");
     expect(formatBotInboxSubject(item("plain", "approval"))).toBe("plain");
+  });
+
+  it("maps every tracker id to one stable product label", () => {
+    expect(formatIssueTrackerLabel("meituan")).toBe("ONES");
+    expect(formatIssueTrackerLabel("github")).toBe("GitHub");
+    expect(formatIssueTrackerLabel("gitlab")).toBe("GitLab");
+    expect(formatIssueTrackerLabel("linear")).toBe("Linear");
+    expect(formatIssueTrackerLabel("jira")).toBe("jira");
+  });
+});
+
+describe("bot inbox summary", () => {
+  const withItem = (
+    kind: BotRouterInboxItemKind,
+    overrides: Partial<BotRouterInboxItem>,
+  ): BotRouterInboxItem => ({ ...item(kind, kind), ...overrides });
+
+  const deliverySummary = (overrides: {
+    provider?: "meituan" | "github";
+    reason?: string;
+    requiredPullRequests?: number;
+    mergedPullRequests?: number;
+    changedServices?: number;
+    activeMcmThreadId?: ThreadId;
+    errorDetail?: string | null;
+  }) =>
+    withItem("delivery_attention", {
+      targetTitle: "Ship it",
+      summary: "Server English summary",
+      delivery: {
+        provider: overrides.provider ?? "meituan",
+        issueId: "42",
+        reason: overrides.reason ?? "needs_confirmation",
+        requiredPullRequests: overrides.requiredPullRequests ?? 2,
+        mergedPullRequests: overrides.mergedPullRequests ?? 1,
+        changedServices: overrides.changedServices ?? 2,
+        errorDetail: overrides.errorDetail ?? null,
+        ...(overrides.activeMcmThreadId === undefined
+          ? {}
+          : { activeMcmThreadId: overrides.activeMcmThreadId }),
+      } as never,
+    });
+
+  it("localizes every delivery reason and provider shape", () => {
+    expect(
+      formatBotInboxSummary(
+        deliverySummary({ provider: "meituan", changedServices: 0, requiredPullRequests: 2 }),
+      ),
+    ).toBe("Confirm PR-only delivery for #42 (1/2 PRs merged, no MCM services).");
+    expect(formatBotInboxSummary(deliverySummary({ provider: "meituan" }))).toBe(
+      "Confirm delivery scope for #42: 2 PRs and 2 changed services.",
+    );
+    expect(
+      formatBotInboxSummary(
+        deliverySummary({ provider: "meituan", requiredPullRequests: 1, changedServices: 3 }),
+      ),
+    ).toBe("Confirm delivery scope for #42: 1 PR and 3 changed services.");
+    expect(
+      formatBotInboxSummary(
+        deliverySummary({ provider: "meituan", requiredPullRequests: 2, changedServices: 1 }),
+      ),
+    ).toBe("Confirm delivery scope for #42: 2 PRs and 1 changed service.");
+    expect(
+      formatBotInboxSummary(
+        deliverySummary({ provider: "github", requiredPullRequests: 1, changedServices: 0 }),
+      ),
+    ).toBe("Confirm delivery scope for #42: 1 PR.");
+    expect(
+      formatBotInboxSummary(
+        deliverySummary({ reason: "awaiting_plan", activeMcmThreadId: ThreadId.make("t-1") }),
+      ),
+    ).toBe("An MCM plan session is running for #42; open the session or skip release to finish.");
+    expect(
+      formatBotInboxSummary(
+        deliverySummary({ reason: "awaiting_plan", changedServices: 1, requiredPullRequests: 0 }),
+      ),
+    ).toBe(
+      "All required PRs for #42 are merged; create an MCM plan for 1 service or skip release to finish.",
+    );
+    expect(formatBotInboxSummary(deliverySummary({ reason: "missing_completion_state" }))).toBe(
+      "All delivery steps for #42 are complete, but the ONES completion state is missing. Choose a completed state to finish.",
+    );
+    expect(
+      formatBotInboxSummary(deliverySummary({ reason: "sync_error", errorDetail: "timeout" })),
+    ).toBe("Delivery sync failed for #42: timeout");
+    expect(formatBotInboxSummary(deliverySummary({ reason: "sync_error" }))).toBe(
+      "Delivery sync failed for #42.",
+    );
+    expect(
+      formatBotInboxSummary(
+        deliverySummary({ reason: "delivery_exception", errorDetail: "reopened" }),
+      ),
+    ).toBe("Delivery exception on #42: reopened");
+    expect(formatBotInboxSummary(deliverySummary({ reason: "delivery_exception" }))).toBe(
+      "Delivery sync reported an exception for #42.",
+    );
+  });
+
+  it("never passes through server English for approvals, questions, triage, or issue proposals", () => {
+    expect(
+      formatBotInboxSummary(
+        withItem("approval", {
+          summary: 'Waiting for human approval on "rm -rf"',
+          approval: {
+            requestId: "req:1",
+            requestKind: "command",
+            responseCapability: "live",
+            appName: "Terminal",
+            reason: "allow rm",
+          } as never,
+        }),
+      ),
+    ).toBe("Terminal: allow rm");
+    expect(
+      formatBotInboxSummary(
+        withItem("approval", {
+          approval: {
+            requestId: "req:1",
+            requestKind: "file-read",
+            responseCapability: "live",
+          } as never,
+        }),
+      ),
+    ).toBe("Requests approval to access or modify files.");
+    expect(
+      formatBotInboxSummary(
+        withItem("approval", {
+          approval: {
+            requestId: "req:1",
+            requestKind: "command",
+            responseCapability: "live",
+          } as never,
+        }),
+      ),
+    ).toBe("Requests approval to run a command.");
+    expect(
+      formatBotInboxSummary(
+        withItem("approval", {
+          approval: {
+            requestId: "req:1",
+            requestKind: "permission",
+            responseCapability: "live",
+          } as never,
+        }),
+      ),
+    ).toBe("Waiting for your approval to continue.");
+    expect(
+      formatBotInboxSummary(
+        withItem("user_input", {
+          summary: 'Asked a question on "Thread"',
+          userInput: {
+            requestId: "req:2",
+            responseCapability: "live",
+            questions: [{ question: " Which branch?", header: "Branch", options: [] }],
+          } as never,
+        }),
+      ),
+    ).toBe("Which branch?");
+    expect(
+      formatBotInboxSummary(
+        withItem("user_input", {
+          summary: 'Asked a question on "Thread"',
+          userInput: {
+            requestId: "req:2",
+            responseCapability: "live",
+            questions: [],
+          } as never,
+        }),
+      ),
+    ).toBe("Waiting for your answer to continue.");
+    expect(
+      formatBotInboxSummary(
+        withItem("triage_proposal", {
+          triage: {
+            displayKey: "#2048001",
+            problemSummary: "Checkout crashes on empty cart.",
+          } as never,
+        }),
+      ),
+    ).toBe("Checkout crashes on empty cart.");
+    expect(
+      formatBotInboxSummary(
+        withItem("triage_proposal", {
+          triage: { displayKey: "#2048001", problemSummary: "" } as never,
+        }),
+      ),
+    ).toBe("New issue #2048001 is ready for triage.");
+    expect(
+      formatBotInboxSummary(
+        withItem("issue_create_confirm", {
+          summary: "Create meituan issue: Fix checkout",
+          issueCreate: {
+            projectId: "project",
+            tracker: "meituan",
+            scope: "Checkout",
+            title: "Fix checkout",
+          } as never,
+        }),
+      ),
+    ).toBe("Confirm creating ONES issue in Checkout: Fix checkout");
+    expect(
+      formatBotInboxSummary(
+        withItem("issue_create_confirm", {
+          issueCreate: {
+            projectId: "project",
+            tracker: "github",
+            title: "Add retry",
+          } as never,
+        }),
+      ),
+    ).toBe("Confirm creating GitHub issue: Add retry");
+  });
+
+  it("localizes watchdog payloads and falls back when structured fields are absent", () => {
+    expect(
+      formatBotInboxSummary(
+        withItem("watchdog_circuit_open", {
+          summary: "Recovery attempt limit reached",
+          detail: "restart_orphan:abc",
+          watchdog: {
+            faultKind: "restart_orphan",
+            recoveryCount: 2,
+            maxRecoveryAttempts: 3,
+            fingerprint: "restart_orphan:abc",
+          },
+        }),
+      ),
+    ).toBe(
+      "Auto-retry paused after 2/3 failed recovery attempts: the interrupted task could not be resumed automatically.",
+    );
+    expect(
+      formatBotInboxSummary(
+        withItem("watchdog_circuit_open", {
+          summary: "Recovery attempt limit reached",
+          detail: null,
+          watchdog: { recoveryCount: 3, maxRecoveryAttempts: 3 },
+        }),
+      ),
+    ).toBe("Auto-retry paused after 3/3 failed recovery attempts.");
+    expect(
+      formatBotInboxSummary(
+        withItem("watchdog_circuit_open", {
+          summary: "Recovery attempt limit reached",
+        }),
+      ),
+    ).toBe("Auto-retry paused after repeated failures. Review and resume when ready.");
+    expect(
+      formatBotInboxSummary(
+        withItem("watchdog_confirmation", {
+          watchdog: { tier2Stagnant: true },
+        }),
+      ),
+    ).toBe("Inspection detected stalled progress. Confirm to resume.");
+    expect(
+      formatBotInboxSummary(
+        withItem("watchdog_confirmation", {
+          watchdog: { faultKind: "restart_orphan", withheldReason: "high-risk boundary" },
+        }),
+      ),
+    ).toBe("Automatic resume was withheld: high-risk boundary");
+    expect(
+      formatBotInboxSummary(
+        withItem("watchdog_confirmation", { summary: "Automatic resume withheld" }),
+      ),
+    ).toBe("Automatic recovery requires your confirmation before resuming.");
+  });
+
+  it("keeps free-form supervision summaries and extracts short PR references", () => {
+    expect(
+      formatBotInboxSummary(
+        withItem("lane_attention", { summary: "  Lane blocked on tests  ", detail: null }),
+      ),
+    ).toBe("Lane blocked on tests");
+    expect(
+      formatBotInboxSummary(withItem("lane_attention", { summary: "  ", detail: "Run details" })),
+    ).toBe("Run details");
+    expect(formatDeliveryPullRequestShortRef("https://github.com/acme/app/pull/118")).toBe(
+      "app #118",
+    );
+    expect(formatDeliveryPullRequestShortRef("https://github.com/acme/app/pull/1")).toBe("app #1");
+    expect(
+      formatDeliveryPullRequestShortRef(
+        "https://dev.sankuai.com/code/repo-detail/sa/beidou-bigdata/pr/118/overview",
+      ),
+    ).toBe("beidou-bigdata #118");
+    expect(
+      formatDeliveryPullRequestShortRef(
+        "https://dev.sankuai.com/code/repo-detail/sa/beidou-bigdata/pr/118",
+      ),
+    ).toBe("beidou-bigdata #118");
+    expect(
+      formatDeliveryPullRequestShortRef(
+        "https://gitlab.example.com/group/repo/-/merge_requests/42",
+      ),
+    ).toBe("repo #42");
+    expect(formatDeliveryPullRequestShortRef("https://example.com/pull/9")).toBe("#9");
+    expect(formatDeliveryPullRequestShortRef("not a url")).toBe("not a url");
   });
 });
 

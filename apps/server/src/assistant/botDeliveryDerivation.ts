@@ -140,10 +140,12 @@ export function deriveDeliveryAttention(item: WorkItem): BotDeliveryAttention | 
     // With no PR or changed service recorded there is nothing to confirm yet; an unconfirmable
     // card would only add inbox noise around work that has not produced deliverable changes.
     if (requiredPullRequests === 0 && changedServices === 0) return null;
-    const confirmable = requiredPullRequests > 0 && (provider !== "meituan" || changedServices > 0);
+    const confirmable = requiredPullRequests > 0;
     const summary =
       provider === "meituan"
-        ? `Confirm the delivery scope for ${issue}: ${requiredPullRequests} required pull request${requiredPullRequests === 1 ? "" : "s"} and ${changedServices} changed service${changedServices === 1 ? "" : "s"}.`
+        ? changedServices === 0
+          ? `Confirm the delivery scope for ${issue}: ${requiredPullRequests} required pull request${requiredPullRequests === 1 ? "" : "s"}, no MCM services (PR-only delivery).`
+          : `Confirm the delivery scope for ${issue}: ${requiredPullRequests} required pull request${requiredPullRequests === 1 ? "" : "s"} and ${changedServices} changed service${changedServices === 1 ? "" : "s"}.`
         : `Confirm the delivery scope for ${issue}: ${requiredPullRequests} required pull request${requiredPullRequests === 1 ? "" : "s"}.`;
     return attention("needs_confirmation", summary, confirmable, false);
   }

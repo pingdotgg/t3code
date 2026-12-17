@@ -48,14 +48,12 @@ import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useThreadPopout } from "../../threadPopoutStore";
 import ChatView, { type BotDetailsPanelControls } from "../ChatView";
-import { PanelLayoutControls } from "../chat/PanelLayoutControls";
 import { PoppedOutThreadState } from "../ThreadPopoutHost";
 import { useOpenThreadFamily } from "../ThreadRouteView";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { Button } from "../ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../ui/menu";
-import { PopoverCreateHandle } from "../ui/popover";
 import { SidebarInset } from "../ui/sidebar";
 import { Spinner } from "../ui/spinner";
 import { BotLaneView } from "./BotLaneView";
@@ -73,6 +71,7 @@ import {
   BotRouterHeaderAddon,
   BotRouterHeaderTrailing,
 } from "./BotRouterHeader";
+import { BotSideSheets, type BotSideSheet } from "./BotSideSheets";
 import { BotWatchdogPanel } from "./BotWatchdogPanel";
 import { BOT_TOPBAR_ROW_CLASS } from "./botTopbar";
 import { useBotInboxActions, type BotInboxActions } from "./useBotInboxActions";
@@ -436,8 +435,11 @@ function BotRouterView({
   const [detailsView, setDetailsView] = useState<BotMissionDetailsView>("mission");
   const [missionTab, setMissionTab] = useState<BotMissionPanelTab>("queue");
   const [memoryTab, setMemoryTab] = useState<BotMemoryTab>("memory");
+  const [missionPanelOpen, setMissionPanelOpen] = useState(() =>
+    typeof window === "undefined" ? true : !window.matchMedia("(max-width: 767px)").matches,
+  );
+  const [sideSheet, setSideSheet] = useState<BotSideSheet | null>(null);
   const [fallbackDetailsOpen, setFallbackDetailsOpen] = useState(false);
-  const [fallbackPopoverHandle] = useState(PopoverCreateHandle);
   const fallbackHeaderRef = useRef<HTMLElement | null>(null);
   const ensuredAttemptKeyRef = useRef<string | null>(null);
 
@@ -529,74 +531,64 @@ function BotRouterView({
     presentation: "popover",
     setOpen: setFallbackDetailsOpen,
   };
-  const openMissionPanel = (tab: BotMissionPanelTab, controls: BotDetailsPanelControls) => {
+  const openMissionPanel = (tab: BotMissionPanelTab) => {
+    setMissionTab(tab);
+    setMissionPanelOpen(true);
+  };
+  const openFallbackMissionPanel = (tab: BotMissionPanelTab, controls: BotDetailsPanelControls) => {
     setDetailsView("mission");
     setMissionTab(tab);
     controls.setOpen(true);
   };
   const openMemoryPanel = (controls: BotDetailsPanelControls) => {
     if (controls.open && detailsView === "memory") {
-      if (controls.presentation === "popover") {
-        controls.setOpen(false);
-      } else {
-        setDetailsView("mission");
-      }
+      controls.setOpen(false);
       return;
     }
     setDetailsView("memory");
     controls.setOpen(true);
   };
-  const renderHeaderAddon = (controls: BotDetailsPanelControls) => (
+  const toggleSideSheet = (sheet: BotSideSheet) => {
+    setSideSheet((current) => (current === sheet ? null : sheet));
+  };
+  const headerAddonFor = (onOpenMissionPanel: (tab: BotMissionPanelTab) => void) => (
     <BotRouterHeaderAddon
       pendingCount={pendingCount}
       runningCount={laneSummary.runningCount}
       supervisedCount={laneSummary.total}
       hasDanger={inbox.badge.danger || laneSummary.failedCount > 0}
       environmentSelector={environmentSelector}
-      onOpenMissionPanel={(tab) => openMissionPanel(tab, controls)}
+      onOpenMissionPanel={onOpenMissionPanel}
     />
   );
-  const renderHeaderTrailing = (controls: BotDetailsPanelControls) => (
-    <BotRouterHeaderTrailing
-      memoryActive={controls.open && detailsView === "memory"}
-      onOpenMemory={() => openMemoryPanel(controls)}
-    />
-  );
-  const fallbackThreadPanelBadge =
-    inbox.badge.count > 0
-      ? {
-          count: inbox.badge.count,
-          tone: inbox.badge.danger
-            ? ("danger" as const)
-            : inbox.badge.urgent
-              ? ("warning" as const)
-              : ("default" as const),
-        }
-      : null;
   const fallbackTrailing = (
     <div className="flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]">
-      {renderHeaderTrailing(fallbackControls)}
-      <PanelLayoutControls
-        shortcuts={undefined}
-        showThreadPanelControl
-        showTerminalControl={false}
-        showRightPanelControl={false}
-        terminalAvailable={false}
-        terminalOpen={false}
-        terminalShortcutLabel={null}
-        threadPanelOpen={fallbackDetailsOpen}
-        threadPanelPresentation="popover"
-        threadPanelPopoverHandle={fallbackPopoverHandle}
-        threadPanelShortcutLabel={null}
-        threadPanelBadge={fallbackThreadPanelBadge}
-        rightPanelAvailable={false}
-        rightPanelOpen={false}
-        rightPanelShortcutLabel={null}
-        onToggleTerminal={() => {}}
-        onToggleThreadPanel={() => setFallbackDetailsOpen((open) => !open)}
-        onToggleRightPanel={() => {}}
+      <BotRouterHeaderTrailing
+        memoryActive={fallbackDetailsOpen && detailsView === "memory"}
+        onOpenMemory={() => openMemoryPanel(fallbackControls)}
+        settingsActive={sideSheet === "settings"}
+        onOpenSettings={() => toggleSideSheet("settings")}
+        missionPanelOpen={fallbackDetailsOpen && detailsView === "mission"}
+        pendingCount={pendingCount}
+        hasDanger={inbox.badge.danger}
+        onToggleMissionPanel={() => {
+          setDetailsView("mission");
+          setFallbackDetailsOpen((open) => !open);
+        }}
       />
     </div>
+  );
+  const readyTrailing = (
+    <BotRouterHeaderTrailing
+      memoryActive={sideSheet === "memory"}
+      onOpenMemory={() => toggleSideSheet("memory")}
+      settingsActive={sideSheet === "settings"}
+      onOpenSettings={() => toggleSideSheet("settings")}
+      missionPanelOpen={missionPanelOpen}
+      pendingCount={pendingCount}
+      hasDanger={inbox.badge.danger}
+      onToggleMissionPanel={() => setMissionPanelOpen((open) => !open)}
+    />
   );
   const missionPanelRuntime: BotMissionPanelRuntime = {
     botName,
@@ -613,6 +605,8 @@ function BotRouterView({
   const missionDetails: BotMissionDetailsState = {
     runtime: missionPanelRuntime,
     view: detailsView,
+    open: missionPanelOpen,
+    onOpenChange: setMissionPanelOpen,
     missionTab,
     memoryTab,
     onViewChange: setDetailsView,
@@ -630,7 +624,7 @@ function BotRouterView({
               headerRef={fallbackHeaderRef}
               botName={botName}
               botIcon={botIcon}
-              addon={renderHeaderAddon(fallbackControls)}
+              addon={headerAddonFor((tab) => openFallbackMissionPanel(tab, fallbackControls))}
               trailing={fallbackTrailing}
             />
             <PoppedOutThreadState threadRef={activeThreadRef} />
@@ -643,8 +637,8 @@ function BotRouterView({
             routeKind="server"
             botPage
             hideLegacyBotDetails
-            botHeaderAddon={renderHeaderAddon}
-            botHeaderTrailing={renderHeaderTrailing}
+            botHeaderAddon={headerAddonFor(openMissionPanel)}
+            botHeaderTrailing={readyTrailing}
             botMissionDetails={missionDetails}
           />
         ) : (
@@ -653,7 +647,7 @@ function BotRouterView({
               headerRef={fallbackHeaderRef}
               botName={botName}
               botIcon={botIcon}
-              addon={renderHeaderAddon(fallbackControls)}
+              addon={headerAddonFor((tab) => openFallbackMissionPanel(tab, fallbackControls))}
               trailing={fallbackTrailing}
             />
             <Empty className="flex-1">
@@ -696,7 +690,6 @@ function BotRouterView({
           <BotMissionFallbackPopover
             environmentId={environmentId}
             anchor={fallbackHeaderRef}
-            handle={fallbackPopoverHandle}
             open={fallbackDetailsOpen}
             onOpenChange={setFallbackDetailsOpen}
             details={missionDetails}
@@ -704,6 +697,15 @@ function BotRouterView({
           />
         ) : null}
       </div>
+      <BotSideSheets
+        environmentId={environmentId}
+        botName={botName}
+        botIcon={botIcon}
+        open={sideSheet}
+        onOpenChange={setSideSheet}
+        memoryTab={memoryTab}
+        onMemoryTabChange={setMemoryTab}
+      />
     </div>
   );
 }
