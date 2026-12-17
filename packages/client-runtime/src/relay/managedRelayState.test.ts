@@ -4,6 +4,7 @@ import {
   type RelayClientEnvironmentRecord,
 } from "@t3tools/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
@@ -147,6 +148,34 @@ describe("createManagedRelayQueryManager", () => {
       expect(yield* session.readClerkToken()).toBe(token);
       expect(readClerkToken).toHaveBeenCalledTimes(1);
     }),
+  );
+
+  it.effect(
+    "returns a still-valid token inside the renewal window while refreshing it in the background",
+    () =>
+      Effect.gen(function* () {
+        const nowMillis = yield* Clock.currentTimeMillis;
+        const first = clerkToken(Math.floor(nowMillis / 1_000) + 20);
+        const second = clerkToken(Math.floor(nowMillis / 1_000) + 3_620);
+        const secondRead = Promise.withResolvers<string | null>();
+        const readClerkToken = vi
+          .fn<() => Promise<string | null>>()
+          .mockImplementationOnce(() => Promise.resolve(first))
+          .mockImplementationOnce(() => secondRead.promise);
+        const session = createManagedRelaySession({ accountId: "account-1", readClerkToken });
+
+        expect(yield* session.readClerkToken()).toBe(first);
+        expect(readClerkToken).toHaveBeenCalledTimes(1);
+
+        // Within 30 s of expiry the cached token still answers without waiting on Clerk.
+        expect(yield* session.readClerkToken()).toBe(first);
+        expect(readClerkToken).toHaveBeenCalledTimes(2);
+
+        secondRead.resolve(second);
+        yield* Effect.promise(() => secondRead.promise);
+        expect(yield* session.readClerkToken()).toBe(second);
+        expect(readClerkToken).toHaveBeenCalledTimes(2);
+      }),
   );
 
   it.effect("replaces a Clerk token read that has not answered after 4 seconds", () =>

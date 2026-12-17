@@ -371,6 +371,8 @@ export class ManagedRelayDpopSigner extends Context.Service<
 >()("@t3tools/client-runtime/relay/managedRelay/ManagedRelayDpopSigner") {}
 
 const MANAGED_RELAY_REQUEST_TIMEOUT_MS = 10_000;
+// Renew a DPoP access token shortly before expiry rather than after a relay rejection.
+const ACCESS_TOKEN_RENEWAL_SKEW_MS = 30_000;
 
 export interface ManagedRelayAccessTokenCacheEntry {
   readonly accountId: string;
@@ -565,7 +567,7 @@ function tokenMatches(
     token.clientId === input.clientId &&
     token.relayUrl === input.relayUrl &&
     token.thumbprint === input.thumbprint &&
-    token.expiresAtMillis > input.nowMillis + 5_000 &&
+    token.expiresAtMillis > input.nowMillis + ACCESS_TOKEN_RENEWAL_SKEW_MS &&
     input.scopes.every((scope) => token.scopes.includes(scope))
   );
 }
@@ -765,7 +767,7 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
         Effect.gen(function* () {
           const lookupMillis = yield* Clock.currentTimeMillis;
           const activeTokens = tokens.filter(
-            (token) => token.expiresAtMillis > lookupMillis + 5_000,
+            (token) => token.expiresAtMillis > lookupMillis + ACCESS_TOKEN_RENEWAL_SKEW_MS,
           );
           const cached = activeTokens.find((token) =>
             tokenMatches(token, { ...match, nowMillis: lookupMillis }),

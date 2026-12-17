@@ -687,12 +687,12 @@ describe("RelayEnvironmentDiscovery", () => {
             yield* TestClock.adjust("2 seconds");
             yield* harness.wake("application-focused");
           }
-          yield* TestClock.adjust("9 seconds");
+          yield* TestClock.adjust("99 seconds");
           expect(yield* Ref.get(harness.listCalls)).toBe(1);
 
           yield* TestClock.adjust("1 second");
           yield* harness.awaitListCalls(2);
-          yield* TestClock.adjust("60 seconds");
+          yield* TestClock.adjust("180 seconds");
           expect(yield* Ref.get(harness.listCalls)).toBe(2);
         }).pipe(Effect.provide(harness.layer), Effect.scoped);
       }),
@@ -708,7 +708,7 @@ describe("RelayEnvironmentDiscovery", () => {
           yield* harness.wake("application-active");
           yield* harness.awaitListCalls(2);
 
-          yield* TestClock.adjust("60 seconds");
+          yield* TestClock.adjust("180 seconds");
           expect(yield* Ref.get(harness.listCalls)).toBe(2);
         }).pipe(Effect.provide(harness.layer), Effect.scoped);
       }),
@@ -731,7 +731,7 @@ describe("RelayEnvironmentDiscovery", () => {
               status(environment, "online"),
             );
           }
-          yield* TestClock.adjust("29 seconds");
+          yield* TestClock.adjust("119 seconds");
           expect(yield* Ref.get(harness.listCalls)).toBe(2);
 
           yield* TestClock.adjust("1 second");
@@ -747,7 +747,7 @@ describe("RelayEnvironmentDiscovery", () => {
         yield* Ref.set(harness.listedEnvironments, [host]);
         yield* Effect.gen(function* () {
           const discovery = yield* settle(harness);
-          yield* TestClock.adjust("30 seconds");
+          yield* TestClock.adjust("120 seconds");
 
           const held = yield* harness.holdStatuses;
           yield* harness.wake("application-focused");

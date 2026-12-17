@@ -56,15 +56,25 @@ const EMPTY_THREAD_PREVIEW_STATE: ThreadPreviewState = Object.freeze({
   serverRevision: 0,
 });
 
+/** Inactive preview threads kept in memory; active or open-tab threads are never evicted. */
+export const MAX_INACTIVE_PREVIEW_THREADS = 24;
+
 const emptyPreviewStateAtom = Atom.make<ThreadPreviewState>(EMPTY_THREAD_PREVIEW_STATE).pipe(
   Atom.withLabel("preview:empty-thread"),
 );
 
+// One bounded map holds every thread's preview state. Per-thread keepAlive atoms previously
+// retained every thread ever visited; a derived atom still lets callers subscribe per thread.
+const previewStatesAtom = Atom.make<ReadonlyMap<string, ThreadPreviewState>>(new Map()).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("preview:thread-states"),
+);
+
 export const previewStateAtom = Atom.family((threadKey: string) =>
-  Atom.make<ThreadPreviewState>(EMPTY_THREAD_PREVIEW_STATE).pipe(
-    Atom.keepAlive,
-    Atom.withLabel(`preview:thread:${threadKey}`),
-  ),
+  Atom.make(
+    (get): ThreadPreviewState =>
+      get(previewStatesAtom).get(threadKey) ?? EMPTY_THREAD_PREVIEW_STATE,
+  ).pipe(Atom.withLabel(`preview:thread:${threadKey}`)),
 );
 
 // Only Electron needs this cross-thread index; separate it to avoid unrelated preview subscriptions.
@@ -97,6 +107,14 @@ export const previewThreadRefsAtom = Atom.make<ReadonlyMap<string, ScopedThreadR
   new Map(),
 ).pipe(Atom.keepAlive, Atom.withLabel("preview:thread-refs"));
 
+const previewThreadRecency = new Map<string, number>();
+let previewThreadUseSequence = 0;
+
+function touchPreviewThread(threadKey: string): void {
+  previewThreadUseSequence += 1;
+  previewThreadRecency.set(threadKey, previewThreadUseSequence);
+}
+
 function syncActivePreviewThread(threadKey: string, state: ThreadPreviewState): void {
   const active = Object.keys(state.sessions).length > 0;
   appAtomRegistry.update(activePreviewThreadKeysAtom, (current) => {
@@ -108,6 +126,51 @@ function syncActivePreviewThread(threadKey: string, state: ThreadPreviewState): 
   });
 }
 
+const currentPreviewState = (threadKey: string): ThreadPreviewState =>
+  appAtomRegistry.get(previewStatesAtom).get(threadKey) ?? EMPTY_THREAD_PREVIEW_STATE;
+
+const previewThreadIsActive = (threadKey: string): boolean => {
+  if (appAtomRegistry.get(activePreviewThreadKeysAtom).keys.has(threadKey)) return true;
+  const state = currentPreviewState(threadKey);
+  return (
+    Object.keys(state.sessions).length > 0 ||
+    Object.keys(state.desktopByTabId).length > 0 ||
+    state.closingTabIds.size > 0 ||
+    state.suppressedTabIds.size > 0
+  );
+};
+
+/** Evicts the least recently written inactive thread states once the retained set exceeds its cap. */
+function pruneInactivePreviewThreads(): void {
+  const refs = appAtomRegistry.get(previewThreadRefsAtom);
+  if (refs.size <= MAX_INACTIVE_PREVIEW_THREADS) return;
+  const inactive = [...refs.keys()]
+    .filter((threadKey) => !previewThreadIsActive(threadKey))
+    .toSorted(
+      (left, right) =>
+        (previewThreadRecency.get(left) ?? 0) - (previewThreadRecency.get(right) ?? 0),
+    );
+  const evicted = new Set(inactive.slice(0, refs.size - MAX_INACTIVE_PREVIEW_THREADS));
+  if (evicted.size === 0) return;
+  const nextRefs = new Map(refs);
+  const nextStates = new Map(appAtomRegistry.get(previewStatesAtom));
+  for (const threadKey of evicted) {
+    nextRefs.delete(threadKey);
+    nextStates.delete(threadKey);
+    previewThreadRecency.delete(threadKey);
+  }
+  appAtomRegistry.set(previewStatesAtom, nextStates);
+  appAtomRegistry.set(previewThreadRefsAtom, nextRefs);
+}
+
+function removePreviewThreadRef(threadKey: string): void {
+  const refs = appAtomRegistry.get(previewThreadRefsAtom);
+  if (!refs.has(threadKey)) return;
+  const next = new Map(refs);
+  next.delete(threadKey);
+  appAtomRegistry.set(previewThreadRefsAtom, next);
+}
+
 function updateThreadPreviewState(
   ref: ScopedThreadRef,
   update: (current: ThreadPreviewState) => ThreadPreviewState,
@@ -117,13 +180,16 @@ function updateThreadPreviewState(
   appAtomRegistry.update(previewThreadRefsAtom, (refs) =>
     refs.has(threadKey) ? refs : new Map(refs).set(threadKey, ref),
   );
-  const atom = previewStateAtom(threadKey);
-  let nextState = appAtomRegistry.get(atom);
-  const changed = appAtomRegistry.modify(atom, (current) => {
-    nextState = update(current);
-    return [nextState !== current, nextState];
-  });
-  if (changed) syncActivePreviewThread(threadKey, nextState);
+  const current = currentPreviewState(threadKey);
+  const next = update(current);
+  if (next !== current) {
+    const nextStates = new Map(appAtomRegistry.get(previewStatesAtom));
+    nextStates.set(threadKey, next);
+    appAtomRegistry.set(previewStatesAtom, nextStates);
+    syncActivePreviewThread(threadKey, next);
+  }
+  touchPreviewThread(threadKey);
+  pruneInactivePreviewThreads();
 }
 
 const latestSnapshot = (
@@ -534,17 +600,20 @@ export function isPreviewSupportedInRuntime(): boolean {
 
 /** Releases desktop-host pages as well as local session state. */
 export function clearThreadPreviewState(ref: ScopedThreadRef): void {
-  updateThreadPreviewState(ref, (current) =>
-    Object.keys(current.sessions).length === 0 ? current : EMPTY_THREAD_PREVIEW_STATE,
-  );
+  const threadKey = scopedThreadKey(ref);
+  const states = new Map(appAtomRegistry.get(previewStatesAtom));
+  if (states.delete(threadKey)) appAtomRegistry.set(previewStatesAtom, states);
+  removePreviewThreadRef(threadKey);
+  previewThreadRecency.delete(threadKey);
+  syncActivePreviewThread(threadKey, EMPTY_THREAD_PREVIEW_STATE);
 }
 
 export function resetPreviewStateForTests(): void {
-  for (const threadKey of appAtomRegistry.get(previewThreadRefsAtom).keys()) {
-    appAtomRegistry.set(previewStateAtom(threadKey), EMPTY_THREAD_PREVIEW_STATE);
-  }
+  appAtomRegistry.set(previewStatesAtom, new Map());
   appAtomRegistry.set(previewThreadRefsAtom, new Map());
   appAtomRegistry.set(activePreviewThreadKeysAtom, { keys: new Set<string>() });
+  previewThreadRecency.clear();
+  previewThreadUseSequence = 0;
 }
 
 export const __testing = {

@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- fs.watch has no Effect wrapper; this service owns and closes the handles.
 // oxlint-disable effecttsgo/global-timers, effecttsgo/global-date -- debounce timers and user-facing timestamps run outside the Effect clock.
 import type {
+  BrowserImportSourceProfile,
   ZenCookieAutoSyncMapping,
   ZenCookieAutoSyncNowResult,
   ZenCookieAutoSyncSettings,
@@ -31,8 +32,10 @@ import {
   type BrowserImportSourceDefinition,
 } from "./Sources.ts";
 
-/** A running browser flushes its WAL in bursts; a debounce folds one edit into one sync. */
-const DEBOUNCE_MS = 3_000;
+/** A running browser flushes its WAL in bursts; a 30s debounce avoids copying SQLite on every burst. */
+const DEBOUNCE_MS = 30_000;
+/** Background watcher syncs stop once no preview navigation has touched the mapping for this long. */
+const BACKGROUND_SYNC_IDLE_MS = 5 * 60_000;
 const SYNC_BUDGET = "2 seconds";
 const WATCHED_FILES: ReadonlySet<string> = new Set([
   "cookies.sqlite",
@@ -51,6 +54,10 @@ export interface ZenCookieAutoSyncOptions {
   /** Tests fold one real edit in milliseconds; production keeps the burst-folding default. */
   readonly debounceMs?: number;
   readonly getSession: BrowserSession.BrowserSession["Service"]["getSession"];
+  /** Tests advance activity time without waiting; production uses the wall clock. */
+  readonly nowMs?: () => number;
+  /** Tests observe background watcher passes; production leaves this unset. */
+  readonly onBackgroundSyncComplete?: () => void;
 }
 
 interface ManagedMapping {
@@ -66,6 +73,8 @@ interface ManagedMapping {
   skippedFingerprint: string | null;
   /** Cookie identity to full-property fingerprint for cookies already written. */
   cookies: Map<string, string>;
+  /** Last configure or navigation time; background watcher syncs go quiet after a long idle. */
+  lastActivityAtMs: number;
   readonly semaphore: Semaphore.Semaphore;
   cancelled: boolean;
 }
@@ -124,6 +133,7 @@ export class ZenCookieAutoSync extends Context.Service<
 
 const make = Effect.fn("ZenCookieAutoSync.make")(function* (options: ZenCookieAutoSyncOptions) {
   const debounceMs = options.debounceMs ?? DEBOUNCE_MS;
+  const nowMs = options.nowMs ?? Date.now;
   const managedPolicy = yield* DesktopManagedPolicy.DesktopManagedPolicy;
   const getSession = options.getSession;
   // Fail closed on a policy that cannot be read. The policy service caches its own read, so
@@ -151,6 +161,9 @@ const make = Effect.fn("ZenCookieAutoSync.make")(function* (options: ZenCookieAu
   let mappings: ReadonlyArray<ManagedMapping> = [];
   let activeSignature: string | null = null;
   let activeEnvironmentId: string | null = null;
+  // Reuse the profile listing for the active configuration; configure and a vanished
+  // database path invalidate it so profile edits are still noticed.
+  let sourceProfilesCache = new Map<string, ReadonlyArray<BrowserImportSourceProfile>>();
 
   const definitionFor = (
     sourceId: ZenCookieAutoSyncMapping["sourceId"],
@@ -197,7 +210,21 @@ const make = Effect.fn("ZenCookieAutoSync.make")(function* (options: ZenCookieAu
     environmentId = null;
     activeSignature = null;
     activeEnvironmentId = null;
+    sourceProfilesCache = new Map();
   };
+
+  const sourceProfilesFor = Effect.fnUntraced(function* (
+    definition: BrowserImportSourceDefinition,
+  ) {
+    const cached = sourceProfilesCache.get(definition.id);
+    if (cached !== undefined) return cached;
+    const profiles = yield* listSourceProfiles(definition, pathContext, {
+      includeCookieCounts: false,
+      includeContainers: false,
+    }).pipe(Effect.provide(platformContext));
+    sourceProfilesCache.set(definition.id, profiles);
+    return profiles;
+  });
 
   const databasePath = Effect.fnUntraced(function* (mapping: ZenCookieAutoSyncMapping) {
     const definition = definitionFor(mapping.sourceId);
@@ -206,17 +233,20 @@ const make = Effect.fn("ZenCookieAutoSync.make")(function* (options: ZenCookieAu
       return undefined;
     // The mapping arrives over IPC and from saved settings; only a listed profile may be watched,
     // so a relative `../` or absolute path cannot point at an arbitrary database.
-    const profiles = yield* listSourceProfiles(definition, pathContext, {
-      includeCookieCounts: false,
-      includeContainers: false,
-    }).pipe(Effect.provide(platformContext));
+    const profiles = yield* sourceProfilesFor(definition);
     const profile = profiles.find(
       (candidate) => candidate.directory === mapping.sourceProfileDirectory,
     );
-    if (profile === undefined) return undefined;
-    return yield* resolveCookieDatabase(definition, pathContext, profile.directory).pipe(
+    if (profile === undefined) {
+      // Drop the listing so a later configure or navigation rescans when profiles change.
+      sourceProfilesCache.delete(definition.id);
+      return undefined;
+    }
+    const database = yield* resolveCookieDatabase(definition, pathContext, profile.directory).pipe(
       Effect.provide(platformContext),
     );
+    if (database === undefined) sourceProfilesCache.delete(definition.id);
+    return database;
   });
 
   const resolveEntryDatabasePath = Effect.fnUntraced(function* (entry: ManagedMapping) {
@@ -315,17 +345,28 @@ const make = Effect.fn("ZenCookieAutoSync.make")(function* (options: ZenCookieAu
     return { imported, skipped, failed: false };
   });
 
-  const syncEntry = Effect.fnUntraced(function* (entry: ManagedMapping, force: boolean) {
+  const syncEntry = Effect.fnUntraced(function* (
+    entry: ManagedMapping,
+    force: boolean,
+    background = false,
+  ) {
     if (entry.cancelled) return { imported: 0, skipped: 0, changed: false };
     return yield* entry.semaphore.withPermits(1)(
       Effect.gen(function* () {
         if (entry.cancelled) return { imported: 0, skipped: 0, changed: false };
+        // A watcher-only pass while no preview has navigated recently would keep copying
+        // SQLite every time the browser background-writes its WAL. Navigations and explicit
+        // syncs still restore the background pass.
+        if (background && nowMs() - entry.lastActivityAtMs >= BACKGROUND_SYNC_IDLE_MS) {
+          return { imported: 0, skipped: 0, changed: false };
+        }
         const hadCachedPath = entry.resolvedDatabasePath !== null;
         let database = yield* resolveEntryDatabasePath(entry);
         if (database === undefined) return { imported: 0, skipped: 0, changed: false };
         let fingerprint = yield* fileFingerprint(database);
         if (fingerprint.startsWith("missing|") && hadCachedPath) {
           entry.resolvedDatabasePath = null;
+          sourceProfilesCache.delete(entry.mapping.sourceId);
           database = yield* resolveEntryDatabasePath(entry);
           if (database === undefined) return { imported: 0, skipped: 0, changed: false };
           fingerprint = yield* fileFingerprint(database);
@@ -341,6 +382,7 @@ const make = Effect.fn("ZenCookieAutoSync.make")(function* (options: ZenCookieAu
           Effect.tapError(() =>
             Effect.sync(() => {
               entry.resolvedDatabasePath = null;
+              sourceProfilesCache.delete(entry.mapping.sourceId);
             }),
           ),
         );
@@ -386,6 +428,7 @@ const make = Effect.fn("ZenCookieAutoSync.make")(function* (options: ZenCookieAu
     entry: ManagedMapping,
     force: boolean,
     record = true,
+    background = false,
   ) {
     // The managed policy is re-read on every sync, so a watcher that fires after an admin denies
     // cookie import must stop the watchers instead of copying more cookies.
@@ -394,7 +437,7 @@ const make = Effect.fn("ZenCookieAutoSync.make")(function* (options: ZenCookieAu
       yield* Ref.set(statusRef, disabledStatus());
       return { imported: 0, skipped: 0, changed: false, failed: true };
     }
-    const outcome = yield* syncEntry(entry, force).pipe(
+    const outcome = yield* syncEntry(entry, force, background).pipe(
       Effect.map((result) => ({ ok: true as const, result })),
       Effect.catch((cause) => Effect.succeed({ ok: false as const, cause })),
     );
@@ -420,7 +463,11 @@ const make = Effect.fn("ZenCookieAutoSync.make")(function* (options: ZenCookieAu
       entry.timer = null;
       if (entry.cancelled) return;
       // A watcher callback is a runtime boundary; the captured context carries the platform services.
-      Effect.runForkWith(platformContext)(runEntry(entry, false));
+      Effect.runForkWith(platformContext)(
+        runEntry(entry, false, true, true).pipe(
+          Effect.tap(() => Effect.sync(() => options.onBackgroundSyncComplete?.())),
+        ),
+      );
     }, debounceMs);
     entry.timer.unref?.();
   };
@@ -554,6 +601,7 @@ const make = Effect.fn("ZenCookieAutoSync.make")(function* (options: ZenCookieAu
             fileFingerprint: previous?.fileFingerprint ?? null,
             skippedFingerprint: previous?.skippedFingerprint ?? null,
             cookies: previous === undefined ? new Map() : new Map(previous.cookies),
+            lastActivityAtMs: nowMs(),
             semaphore,
             cancelled: false,
           };
@@ -606,6 +654,8 @@ const make = Effect.fn("ZenCookieAutoSync.make")(function* (options: ZenCookieAu
                 .scope === scopeKey,
           );
     if (targets.length === 0) return;
+    const activityAt = nowMs();
+    for (const entry of targets) entry.lastActivityAtMs = activityAt;
     yield* Ref.update(statusRef, (status) => ({ ...status, syncing: true }));
     yield* Effect.forEach(
       targets,
@@ -623,6 +673,8 @@ const make = Effect.fn("ZenCookieAutoSync.make")(function* (options: ZenCookieAu
       yield* Ref.set(statusRef, disabledStatus());
       return { imported: 0, totalSynced: 0, skipped: 0, syncedAt: nowIso() };
     }
+    const activityAt = nowMs();
+    for (const entry of mappings) entry.lastActivityAtMs = activityAt;
     yield* Ref.update(statusRef, (status) => ({ ...status, syncing: true }));
     let imported = 0;
     let skipped = 0;
