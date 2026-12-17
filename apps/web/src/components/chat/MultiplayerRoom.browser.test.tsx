@@ -2,6 +2,8 @@ import "~/index.css";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
+import { directRoom } from "./directRoom";
+import { readProjectFile } from "./projectLink";
 import { MultiplayerRoom } from "./MultiplayerRoom";
 
 it("publishes only reviewed text and never forwards a room message automatically", async () => {
@@ -42,7 +44,9 @@ it("publishes only reviewed text and never forwards a room message automatically
   }
 });
 
-it("connects two chat dialogs without a folder and only exchanges explicit posts", async () => {
+it("keeps agent drafts private and allows revocable, read-only project access", async ({
+  onTestFinished,
+}) => {
   const quote = vi.fn(() => true);
   await using screen = await render(
     <>
@@ -90,10 +94,107 @@ it("connects two chat dialogs without a folder and only exchanges explicit posts
   await open(0);
   await expect.element(page.getByText("Use clip two", { exact: true })).toBeVisible();
   expect(quote).not.toHaveBeenCalled();
+
+  const disk = await navigator.storage.getDirectory();
+  const project = await disk.getDirectoryHandle("Project", { create: true });
+  const nested = await project.getDirectoryHandle("Footage", { create: true });
+  const result = await disk.getFileHandle("download.txt", { create: true });
+  onTestFinished(async () => {
+    vi.unstubAllGlobals();
+    await disk.removeEntry("Project", { recursive: true });
+    await disk.removeEntry("download.txt");
+  });
+  const contents = "storyboard " + "a".repeat(88000) + " finish";
+  const file = await nested.getFileHandle("notes.txt", { create: true });
+  const writer = await file.createWritable();
+  await writer.write(contents);
+  await writer.close();
+  await nested.getFileHandle(".env", { create: true });
+  await nested.getFileHandle("private.pem", { create: true });
+  vi.stubGlobal("showDirectoryPicker", async () => project);
+  vi.stubGlobal("showSaveFilePicker", async () => result);
+  await click("Share project folder");
+  await click("Share read-only");
+  await userEvent.keyboard("{Escape}");
+  await open(1);
+  await click("Browse files");
+  await click("Footage");
+  await click("notes.txt");
+  await expect.element(page.getByText("First 32 KB only")).toBeVisible();
+  await expect.element(page.getByText(".env")).not.toBeInTheDocument();
+  await expect.element(page.getByText("private.pem")).not.toBeInTheDocument();
+  await click("Save as");
+  await expect.poll(async () => (await result.getFile()).size).toBe(contents.length);
+  expect(await (await result.getFile()).text()).toBe(contents);
+  await userEvent.keyboard("{Escape}");
+  await open(0);
+  await click("Stop sharing");
+  await userEvent.keyboard("{Escape}");
+  await open(1);
+  await expect.element(page.getByRole("button", { name: "notes.txt" })).not.toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
+  await open(0);
   await click("Leave room");
   await userEvent.keyboard("{Escape}");
   await open(1);
   await expect
     .element(page.getByText("Connection ended. Start a new invite to reconnect."))
     .toBeVisible();
+});
+
+it("revokes file handles between chunks and rejects peer paths", async ({ onTestFinished }) => {
+  const disk = await navigator.storage.getDirectory();
+  const project = await disk.getDirectoryHandle("Revocation", { create: true });
+  onTestFinished(() => disk.removeEntry("Revocation", { recursive: true }));
+  const file = await project.getFileHandle("file.txt", { create: true });
+  const source = await file.createWritable();
+  await source.write("x".repeat(90000));
+  await source.close();
+  const invite = Promise.withResolvers<string>();
+  const answer = Promise.withResolvers<string>();
+  const ready = Promise.withResolvers<void>();
+  const shared = Promise.withResolvers<string>();
+  const host = directRoom({
+    stun: false,
+    receive: vi.fn(),
+    folder: vi.fn(),
+    status(state, code) {
+      if (state === "invite" && code) invite.resolve(code);
+      if (state === "connected") ready.resolve();
+    },
+  });
+  onTestFinished(() => host.close());
+  const guest = directRoom({
+    stun: false,
+    invite: await invite.promise,
+    receive: vi.fn(),
+    folder(root) {
+      if (root) shared.resolve(root.id);
+    },
+    status(state, code) {
+      if (state === "answer" && code) answer.resolve(code);
+    },
+  });
+  onTestFinished(() => guest.close());
+  await host.accept(await answer.promise);
+  await ready.promise;
+  host.files.share(project);
+  const id = await shared.promise;
+  expect((await guest.files.request("../file.txt", 0)).kind).toBe("error");
+  const list = await guest.files.request(id, 0);
+  if (list.kind !== "list" || !list.items[0]) throw new Error("Missing file");
+  const handle = list.items[0].id;
+  const target = await project.getFileHandle("copy.txt", { create: true });
+  const writer = await target.createWritable();
+  const revoke = vi.fn(() => host.files.share());
+  try {
+    await expect(
+      readProjectFile(guest.files, handle, new AbortController().signal, writer, revoke),
+    ).rejects.toThrow();
+    expect(revoke).toHaveBeenCalledTimes(1);
+  } finally {
+    await writer.abort();
+  }
+  expect((await target.getFile()).size).toBe(0);
+  expect((await guest.files.request(handle, 0)).kind).toBe("error");
 });

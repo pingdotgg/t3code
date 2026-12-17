@@ -1,8 +1,11 @@
+import type { SharedProjectItem } from "@t3tools/contracts";
+import { ProjectShare } from "./ProjectShare";
+import type { ProjectLink } from "./projectLink";
 import { json, pattern, type Entry } from "@t3tools/shared/roomEntry";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
-import { UsersIcon } from "lucide-react";
+import { UsersIcon, FolderIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "../ui/button";
 import {
@@ -62,6 +65,9 @@ export function MultiplayerRoom({ latestReply, onQuote }: Props) {
   const [incoming, setIncoming] = useState("");
   const [stun, setStun] = useState(false);
   const [invalid, setInvalid] = useState(false);
+  const [files, setFiles] = useState<ProjectLink>();
+  const [shared, setShared] = useState<string>();
+  const [remote, setRemote] = useState<SharedProjectItem | null>(null);
   const [copied, setCopied] = useState(false);
   const connected = state === "connected";
   const active = room || connected;
@@ -74,6 +80,9 @@ export function MultiplayerRoom({ latestReply, onQuote }: Props) {
   function leave() {
     peer.current?.close();
     peer.current = null;
+    setFiles(undefined);
+    setShared(undefined);
+    setRemote(null);
     setState(undefined);
     setOutgoing("");
     setIncoming("");
@@ -98,12 +107,17 @@ export function MultiplayerRoom({ latestReply, onQuote }: Props) {
           setInvalid(false);
           setCopied(false);
           if (next === "ended") {
+            setFiles(undefined);
+            setShared(undefined);
+            setRemote(null);
             setPosts([]);
             setDraft("");
           }
         },
+        folder: setRemote,
         receive: append,
       });
+      setFiles(peer.current.files);
       setIncoming("");
       setState("preparing");
     } catch {
@@ -196,7 +210,7 @@ export function MultiplayerRoom({ latestReply, onQuote }: Props) {
           aria-label={gt`Multiplayer`}
           onClick={() => setOpen(true)}
         >
-          <UsersIcon />
+          {shared ? <FolderIcon /> : <UsersIcon />}
           <span className="hidden lg:inline">{gt`Multiplayer`}</span>
         </Button>
       </div>
@@ -206,7 +220,11 @@ export function MultiplayerRoom({ latestReply, onQuote }: Props) {
             <DialogTitle>
               {connected ? gt`Direct chat` : (room?.name ?? gt`Multiplayer`)}
             </DialogTitle>
-            <DialogDescription>{gt`Only posts are shared. Names are unverified. Incoming messages never run an agent.`}</DialogDescription>
+            <DialogDescription>
+              {connected
+                ? gt`Names are unverified. Incoming messages never run an agent.`
+                : gt`Only posts are shared. Names are unverified. Incoming messages never run an agent.`}
+            </DialogDescription>
           </DialogHeader>
           <DialogPanel>
             <div className="flex min-h-0 flex-col gap-3">
@@ -227,6 +245,14 @@ export function MultiplayerRoom({ latestReply, onQuote }: Props) {
                       onClick={leave}
                     >{gt`Leave room`}</Button>
                   </div>
+                  {connected && files && (
+                    <ProjectShare
+                      link={files}
+                      shared={shared}
+                      onShare={setShared}
+                      remote={remote}
+                    />
+                  )}
                   <Textarea
                     rows={3}
                     aria-label={gt`Message the room`}

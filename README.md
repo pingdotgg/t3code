@@ -18,6 +18,14 @@ Open **Multiplayer** on both computers. For different networks, both people can 
 
 Use a trusted private channel for the exchange. Codes include network information. Pending invitations expire after five minutes. Leave the dialog closed to keep chatting later in the same thread. Leaving the room, reloading or switching threads ends the session. Direct chat keeps up to 80 posts in memory and never writes to a room folder. Some networks block peer connections. Try a shared private network or the folder option below.
 
+### Share a project in direct chat
+
+Either participant can select **Share project folder** in Chrome or Edge. Choose a dedicated folder containing only material you want to share, check the name, then select **Share read-only**. Keep the thread open. Closing the dialog leaves sharing active.
+
+The other person selects **Browse files**. Opening a directory lists its contents. Clicking a file requests its first 32 KB for text preview. **Save as** streams the selected file to a locally chosen destination. Large transfers can be slow because each chunk waits for a network round trip. Keep the dialog open while saving. **Refresh** requests the current directory again.
+
+**Stop sharing** revokes access for future reads. The peer may keep data already received. Hidden entries, dependencies and some common credential filenames are filtered, but ordinary files may contain secrets. Check all subfolders before sharing. Access does not include a remote shell, an agent, a writable mount or automatic project sync.
+
 ### Folder room
 
 Choose the same private synced folder as your teammate. Enter a display name and post a message. The open room follows the latest 80 posts. Rejoin after changing threads or reloading.
@@ -51,6 +59,6 @@ To read without posting, substitute `watch` or `history` for `join` and omit `--
 
 Folder rooms rely on folder permissions. Messages are plaintext. Everyone with write access can change history or impersonate a display name. Use only with trusted teammates. Review the conversation before using `/context`, which sends recent messages to your provider. Revoke access through the folder owner. Copies already synced may remain.
 
-Existing T3 remote controls are unchanged. Do not pair someone to your agent host for this feature. There is no account verification, shared editor, media transfer or distributed rendering yet.
+Existing T3 remote controls are unchanged. Do not pair someone to your agent host for this feature. There is no account verification, shared editor or distributed rendering yet.
 
 The source is [MIT licensed](LICENSE). Upstream marks remain subject to the [branding policy](TRADEMARK.md). This repository has no T-Infinity binary release yet.

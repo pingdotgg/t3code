@@ -1,3 +1,5 @@
+import type { SharedProjectItem } from "@t3tools/contracts";
+import { createProjectLink } from "./projectLink";
 import { json, type Entry } from "@t3tools/shared/roomEntry";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
@@ -32,6 +34,7 @@ export function directRoom(options: {
   invite?: string;
   stun: boolean;
   status: (state: DirectState, code?: string) => void;
+  folder: (root: SharedProjectItem | null) => void;
   receive: (entry: Entry) => void;
 }) {
   const offer = options.invite === undefined ? undefined : parseCode(options.invite, "offer");
@@ -40,6 +43,8 @@ export function directRoom(options: {
     iceServers: options.stun ? [{ urls: "stun:stun.l.google.com:19302" }] : [],
   });
   const channel = peer.createDataChannel("room", { negotiated: true, id: 0 });
+  const fileChannel = peer.createDataChannel("files", { negotiated: true, id: 2 });
+  const files = createProjectLink(fileChannel, options.folder);
   let closed = false;
   let expiry = window.setTimeout(end, 300000);
   let gatherTimer: number | undefined;
@@ -49,6 +54,7 @@ export function directRoom(options: {
     closed = true;
     window.clearTimeout(expiry);
     finishGathering?.();
+    files.close();
     channel.close();
     peer.close();
   }
@@ -62,8 +68,8 @@ export function directRoom(options: {
   peer.onconnectionstatechange = () => {
     if (peer.connectionState === "failed" || peer.connectionState === "disconnected") end();
   };
-  channel.onopen = () => {
-    if (closed) return;
+  channel.onopen = fileChannel.onopen = () => {
+    if (closed || channel.readyState !== "open" || fileChannel.readyState !== "open") return;
     window.clearTimeout(expiry);
     options.status("connected");
   };
@@ -101,6 +107,7 @@ export function directRoom(options: {
   }
   void prepare().catch(end);
   return {
+    files,
     close,
     async accept(code: string) {
       const answer = parseCode(code, "answer");
