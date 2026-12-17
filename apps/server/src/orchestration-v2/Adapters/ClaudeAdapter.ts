@@ -994,6 +994,17 @@ const isProviderAdapterRollbackThreadError = Schema.is(
   ProviderAdapter.ProviderAdapterRollbackThreadError,
 );
 
+// Native installs run Claude Code as its own background app, so macOS checks its folder
+// access instead of T3 Code's; Full Disk Access is the list it can be added to by hand.
+const CLAUDE_APP_BUNDLE = /^(.+?\.app)\/Contents\/MacOS\//u;
+
+function claudeAppAccessGuidance(program: string | undefined): string | undefined {
+  const bundle = program === undefined ? undefined : CLAUDE_APP_BUNDLE.exec(program)?.[1];
+  return bundle === undefined
+    ? undefined
+    : `give Claude Code Full Disk Access under System Settings > Privacy & Security (add ${bundle} with the + button)`;
+}
+
 function queryRunnerError(cause: unknown, method: string): ClaudeAgentSdkQueryRunnerError {
   return isClaudeAgentSdkQueryRunnerError(cause)
     ? cause
@@ -2230,7 +2241,10 @@ export const makeClaudeQueryRunner = (
                       : startupExit !== undefined
                         ? new ClaudeCodeStartupExitError({
                             status: startupExit.status,
-                            guidance: providerProcessExitGuidance(stderrTail),
+                            guidance: providerProcessExitGuidance(
+                              stderrTail,
+                              claudeAppAccessGuidance(input.program),
+                            ),
                             cause,
                           })
                         : cause,
@@ -16492,6 +16506,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                       retryMcpInBackground: (name) =>
                         stalledMcpServers.has(startupKey(queryOptions, program, name)),
                     }),
+                  ...(program === undefined ? {} : { program }),
                   ...(turnInput.resume ? { resume: true } : {}),
                   onStartupPhase: (phase) => reportStartupPhase(phase ?? openPhase),
                 })
