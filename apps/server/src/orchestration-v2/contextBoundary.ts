@@ -1,4 +1,5 @@
 import type {
+  OrchestrationV2ProviderThread,
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
@@ -78,4 +79,47 @@ export function turnItemsSinceContextBoundary(
     boundary,
     turnItems: projection.turnItems.filter((item) => item.runId !== null && kept.has(item.runId)),
   };
+}
+
+/**
+ * Root provider threads another one has compacted past: resuming one would bring back the
+ * history that compaction dropped, so a switch back starts a new session from a handoff instead.
+ */
+export function providerThreadsRetiredByCompaction(
+  projection: Pick<OrchestrationV2ThreadProjection, "thread" | "providerThreads" | "runs">,
+  completedCompactions: ReadonlyArray<OrchestrationV2TurnItem>,
+): ReadonlySet<OrchestrationV2ProviderThread["id"]> {
+  const roots = projection.providerThreads.filter(
+    (providerThread) =>
+      providerThread.appThreadId === projection.thread.id && providerThread.ownerNodeId === null,
+  );
+  const rootIds = new Set(roots.map((providerThread) => providerThread.id));
+  const ordinalOf = new Map(
+    projection.runs.flatMap((run) =>
+      run.status === "rolled_back" ? [] : [[run.id, run.ordinal] as const],
+    ),
+  );
+  const compactedAt = new Map<OrchestrationV2ProviderThread["id"], number>();
+  for (const item of completedCompactions) {
+    if (item.type !== "compaction" || item.status !== "completed") continue;
+    if (item.providerThreadId === null || !rootIds.has(item.providerThreadId)) continue;
+    const ordinal = item.runId === null ? undefined : ordinalOf.get(item.runId);
+    if (ordinal === undefined) continue;
+    compactedAt.set(
+      item.providerThreadId,
+      Math.max(ordinal, compactedAt.get(item.providerThreadId) ?? 0),
+    );
+  }
+  const retired = new Set<OrchestrationV2ProviderThread["id"]>();
+  for (const providerThread of roots) {
+    const lastRunOrdinal = providerThread.lastRunOrdinal;
+    if (lastRunOrdinal === null) continue;
+    for (const [compactedId, ordinal] of compactedAt) {
+      if (compactedId !== providerThread.id && ordinal > lastRunOrdinal) {
+        retired.add(providerThread.id);
+        break;
+      }
+    }
+  }
+  return retired;
 }
