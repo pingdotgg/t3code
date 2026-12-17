@@ -13,7 +13,7 @@ import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { T, useGT, Var } from "gt-react";
 import { FolderPlusIcon, ListTreeIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 import { openCommandPalette } from "~/commandPaletteBus";
 import { shortcutLabelForCommand } from "~/keybindings";
@@ -153,6 +153,12 @@ export function DraftHeroHeadline({
   // a project clears the pending request, and the draft session is compared
   // against the store when the scratch project arrives.
   const pendingScratchRef = useRef<symbol | null>(null);
+  const latestDraftIdRef = useRef<DraftId | null>(draftId);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks the committed draft id so an in-flight scratch open cannot retarget a different draft
+  useLayoutEffect(() => {
+    latestDraftIdRef.current = draftId;
+    pendingScratchRef.current = null;
+  }, [draftId]);
   const draftTargetKey = () => {
     const session = draftId ? useComposerDraftStore.getState().getDraftSession(draftId) : null;
     return session
@@ -176,9 +182,15 @@ export function DraftHeroHeadline({
     }
     const request = Symbol("scratch");
     pendingScratchRef.current = request;
+    const requestedDraftId = draftId;
     const requestedTarget = draftTargetKey();
     const project = await openScratchProject(scratchTargetEnvironmentId);
-    if (!project || pendingScratchRef.current !== request || draftTargetKey() !== requestedTarget) {
+    if (
+      !project ||
+      pendingScratchRef.current !== request ||
+      latestDraftIdRef.current !== requestedDraftId ||
+      draftTargetKey() !== requestedTarget
+    ) {
       return false;
     }
     pendingScratchRef.current = null;
@@ -188,6 +200,7 @@ export function DraftHeroHeadline({
 
   const projectSelector = shouldShowProjectMenu ? (
     <DraftHeroProjectPicker
+      draftId={draftId}
       pickableGroups={pickableGroups}
       activeProjectRef={activeProjectRef}
       activeProjectKey={activeProjectKey}
@@ -283,6 +296,7 @@ export function DraftHeroHeadline({
 }
 
 function DraftHeroProjectPicker({
+  draftId,
   pickableGroups,
   activeProjectRef,
   activeProjectKey,
@@ -296,6 +310,7 @@ function DraftHeroProjectPicker({
   onSelectProject,
   onOpenAddProject,
 }: {
+  readonly draftId: DraftId | null;
   readonly pickableGroups: readonly SidebarProjectSnapshot[];
   readonly activeProjectRef: ScopedProjectRef | null;
   readonly activeProjectKey: string;
@@ -315,8 +330,15 @@ function DraftHeroProjectPicker({
     : (resolvedProjectTitle ?? gt`Choose a project`);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [popupMounted, setPopupMounted] = useState(false);
-  const hasPopupContent = pickerOpen || popupMounted;
   const [pickerQuery, setPickerQuery] = useState("");
+  const [shownDraftId, setShownDraftId] = useState(draftId);
+  if (shownDraftId !== draftId) {
+    setShownDraftId(draftId);
+    setPickerOpen(false);
+    setPopupMounted(false);
+    setPickerQuery("");
+  }
+  const hasPopupContent = pickerOpen || popupMounted;
   const baseFilter = ComboboxPrimitive.useFilter();
   const combobox = useVirtualizedCombobox();
   const { canPinProjectGroup, toggleProjectGroupPin } = useProjectPin();

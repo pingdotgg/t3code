@@ -2292,6 +2292,11 @@ function ComposerPromptEditorTiptapInner(
     };
 
     isApplyingControlledUpdateRef.current = true;
+    // End an active IME session before swapping EditorState so compositionend cannot land in the next draft.
+    const blurredForComposition = draftChanged && editor.view.composing && isFocused;
+    if (blurredForComposition) {
+      rootElement.blur();
+    }
     const pendingCitation =
       !draftChanged && citationRequestRef.current?.value === value
         ? citationRequestRef.current
@@ -2359,6 +2364,9 @@ function ComposerPromptEditorTiptapInner(
       );
     }
     selectMarkdownOffset(editor, value, start, end);
+    if (blurredForComposition && !editor.isDestroyed) {
+      rootElement.focus({ preventScroll: true });
+    }
     const map = serializeEditorDoc(editor.state.doc);
     if (isFocused) scrollTiptapCaretIntoView(editor);
     // A redraw later in this commit drops the editor's scroll offset, so reveal on the next frame.

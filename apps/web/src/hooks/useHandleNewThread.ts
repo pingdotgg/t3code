@@ -132,18 +132,8 @@ export function createNewThreadHandler(router: AnyRouter) {
       getDraftSessionByLogicalProjectKey,
       getDraftSession,
       getDraftThread,
-      applyStickyState,
-      setDraftThreadContext,
       setLogicalProjectDraftThreadId,
-      setModelSelection,
-      setPrompt,
     } = useComposerDraftStore.getState();
-    // Never over text the user wrote: a draft can gain some while this awaits.
-    const seedPrompt = (draftId: DraftId) => {
-      if (options?.prompt === undefined) return;
-      if (composerDraftHasUserContent(getComposerDraft(draftId))) return;
-      setPrompt(draftId, options.prompt);
-    };
     const currentRouteTarget = getCurrentRouteTarget();
     const carrySourceShell =
       currentRouteTarget?.kind === "server" ? readThreadShell(currentRouteTarget.threadRef) : null;
@@ -320,28 +310,13 @@ export function createNewThreadHandler(router: AnyRouter) {
             workspaceExplicit: false,
           };
         }
-        if (workspaceContext) {
-          setDraftThreadContext(emptyStoredDraftThread.draftId, {
-            ...workspaceContext,
-            ...(!isDraftAlreadyOpen ? { runtimeMode: defaultRuntimeMode } : {}),
-            ...(carryInteractionMode ? { interactionMode: carryInteractionMode } : {}),
-          });
-        }
-        if (
+        const shouldApplyModelSelection =
           !isDraftAlreadyOpen ||
-          !hasExplicitComposerModelSelection(getComposerDraft(emptyStoredDraftThread.draftId))
-        ) {
-          applyStickyState(emptyStoredDraftThread.draftId);
-          const modelSelectionOverride = resolveModelSelectionOverride(
-            emptyStoredDraftThread.draftId,
-          );
-          if (modelSelectionOverride) {
-            setModelSelection(emptyStoredDraftThread.draftId, modelSelectionOverride, {
-              replaceOptions: true,
-            });
-          }
-        }
-        // Remapping physical projects clears workspace context; preserve the branch and worktree.
+          !hasExplicitComposerModelSelection(getComposerDraft(emptyStoredDraftThread.draftId));
+        const modelSelectionOverride = shouldApplyModelSelection
+          ? resolveModelSelectionOverride(emptyStoredDraftThread.draftId)
+          : null;
+        // Coalesce context, sticky model, override, mapping, and seeded prompt into one store update.
         setLogicalProjectDraftThreadId(
           logicalProjectKey,
           projectRef,
@@ -353,13 +328,15 @@ export function createNewThreadHandler(router: AnyRouter) {
             ...(carryInteractionMode ? { interactionMode: carryInteractionMode } : {}),
             // Also takes the group's current name.
             ...(group ? { group } : {}),
+            ...(shouldApplyModelSelection ? { applySticky: true } : {}),
+            ...(modelSelectionOverride ? { modelSelection: modelSelectionOverride } : {}),
+            ...(options?.prompt !== undefined ? { seedPrompt: options.prompt } : {}),
           },
         );
         const opened = {
           draftId: emptyStoredDraftThread.draftId,
           threadId: emptyStoredDraftThread.threadId,
         };
-        seedPrompt(emptyStoredDraftThread.draftId);
         applyProjectFile?.(emptyStoredDraftThread.draftId);
         const routeTargetAfterWrites = getCurrentRouteTarget();
         if (
@@ -386,22 +363,14 @@ export function createNewThreadHandler(router: AnyRouter) {
       latestActiveDraftThread.promotedTo == null &&
       !composerDraftHasUserContent(getComposerDraft(currentRouteTarget.draftId))
     ) {
-      if (
-        hasBranchOption ||
-        hasWorktreePathOption ||
-        hasEnvModeOption ||
-        hasStartFromOriginOption
-      ) {
-        setDraftThreadContext(currentRouteTarget.draftId, pickExplicitWorkspaceOptions(options));
-      }
       setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, currentRouteTarget.draftId, {
         threadId: latestActiveDraftThread.threadId,
         createdAt: latestActiveDraftThread.createdAt,
         runtimeMode: latestActiveDraftThread.runtimeMode,
         interactionMode: latestActiveDraftThread.interactionMode,
         ...pickExplicitWorkspaceOptions(options),
+        ...(options?.prompt !== undefined ? { seedPrompt: options.prompt } : {}),
       });
-      seedPrompt(currentRouteTarget.draftId);
       return Promise.resolve({
         draftId: currentRouteTarget.draftId,
         threadId: latestActiveDraftThread.threadId,
@@ -414,6 +383,7 @@ export function createNewThreadHandler(router: AnyRouter) {
     return (async () => {
       const defaultEnvMode = options?.envMode === undefined ? resolveDefaultEnvMode() : null;
       const initialEnvMode = options?.envMode ?? defaultEnvMode?.envMode ?? "local";
+      const modelSelectionOverride = resolveModelSelectionOverride(draftId);
       setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, draftId, {
         threadId,
         createdAt,
@@ -427,13 +397,10 @@ export function createNewThreadHandler(router: AnyRouter) {
         runtimeMode: defaultRuntimeMode,
         ...(carryInteractionMode ? { interactionMode: carryInteractionMode } : {}),
         ...(group ? { group } : {}),
+        applySticky: true,
+        ...(modelSelectionOverride ? { modelSelection: modelSelectionOverride } : {}),
+        ...(options?.prompt !== undefined ? { seedPrompt: options.prompt } : {}),
       });
-      applyStickyState(draftId);
-      const modelSelectionOverride = resolveModelSelectionOverride(draftId);
-      if (modelSelectionOverride) {
-        setModelSelection(draftId, modelSelectionOverride, { replaceOptions: true });
-      }
-      seedPrompt(draftId);
       defaultEnvMode?.applyProjectFile(draftId);
       await router.navigate({
         to: "/draft/$draftId",

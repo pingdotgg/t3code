@@ -683,6 +683,12 @@ interface ComposerDraftStoreState {
       checkoutPullRequest?: DraftCheckoutPullRequest | null;
       /** Omitted keeps the draft's group. */
       group?: ThreadGroup | null;
+      /** Applies sticky provider/model selection before any `modelSelection` override. */
+      applySticky?: boolean;
+      /** Optional model selection override applied with `replaceOptions: true`. */
+      modelSelection?: ModelSelection | null;
+      /** Seeds the draft prompt only when the draft has no user content yet. */
+      seedPrompt?: string;
     },
   ) => void;
   setProjectDraftThreadId: (
@@ -3128,14 +3134,26 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           if (normalizedLogicalProjectKey.length === 0 || draftId.length === 0) {
             return;
           }
+          const normalizedModelSelection =
+            options?.modelSelection !== undefined
+              ? normalizeModelSelection(options.modelSelection)
+              : undefined;
           set((state) => {
             const existingThread = state.draftThreadsByThreadKey[draftId];
+            const effectiveEnvironmentSelection =
+              options?.environmentSelection ??
+              (existingThread !== undefined &&
+              (options?.branch != null || options?.worktreePath != null)
+                ? "manual"
+                : undefined);
             const nextDraftThread = createDraftThreadState(
               projectRef,
               options?.threadId ?? existingThread?.threadId ?? ThreadId.make(draftId),
               normalizedLogicalProjectKey,
               existingThread,
-              options,
+              effectiveEnvironmentSelection === undefined
+                ? options
+                : { ...options, environmentSelection: effectiveEnvironmentSelection },
             );
             const mappingKey = draftMappingKey(
               normalizedLogicalProjectKey,
@@ -3150,66 +3168,152 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               ([logicalKey, mappedDraftId]) =>
                 mappedDraftId !== draftId || logicalKey === mappingKey,
             );
-            if (
+            const threadMappingChanged = !(
               hasSameLogicalMapping &&
               hasNoStaleMappingsForDraft &&
               draftThreadsEqual(existingThread, nextDraftThread)
-            ) {
-              return state;
-            }
-            const nextLogicalProjectDraftThreadKeyByLogicalProjectKey: Record<string, string> =
-              Object.fromEntries(
+            );
+
+            let nextLogicalProjectDraftThreadKeyByLogicalProjectKey =
+              state.logicalProjectDraftThreadKeyByLogicalProjectKey;
+            let nextDraftThreadsByThreadKey = state.draftThreadsByThreadKey;
+            let nextDraftsByThreadKey = state.draftsByThreadKey;
+
+            if (threadMappingChanged) {
+              nextLogicalProjectDraftThreadKeyByLogicalProjectKey = Object.fromEntries(
                 Object.entries(state.logicalProjectDraftThreadKeyByLogicalProjectKey).filter(
                   ([logicalKey, mappedDraftId]) =>
                     mappedDraftId !== draftId || logicalKey === mappingKey,
                 ),
               );
-            nextLogicalProjectDraftThreadKeyByLogicalProjectKey[mappingKey] = draftId;
-            const nextDraftThreadsByThreadKey: Record<string, DraftThreadState> = {
-              ...state.draftThreadsByThreadKey,
-              [draftId]: nextDraftThread,
-            };
-            const existingDraft = state.draftsByThreadKey[draftId];
-            let nextDraftsByThreadKey = state.draftsByThreadKey;
-            if (
-              existingThread &&
-              existingThread.environmentId !== projectRef.environmentId &&
-              existingDraft !== undefined
-            ) {
-              const nextDraft = clearStaleFileUploadMetadata(
-                existingDraft,
-                projectRef.environmentId,
+              nextLogicalProjectDraftThreadKeyByLogicalProjectKey[mappingKey] = draftId;
+              nextDraftThreadsByThreadKey = {
+                ...state.draftThreadsByThreadKey,
+                [draftId]: nextDraftThread,
+              };
+              const existingDraft = state.draftsByThreadKey[draftId];
+              if (
+                existingThread &&
+                existingThread.environmentId !== projectRef.environmentId &&
+                existingDraft !== undefined
+              ) {
+                const nextDraft = clearStaleFileUploadMetadata(
+                  existingDraft,
+                  projectRef.environmentId,
+                );
+                if (nextDraft !== existingDraft) {
+                  nextDraftsByThreadKey = {
+                    ...nextDraftsByThreadKey,
+                    [draftId]: nextDraft,
+                  };
+                }
+              }
+              const previousDraftThread =
+                previousThreadKeyForLogicalProject === undefined
+                  ? undefined
+                  : nextDraftThreadsByThreadKey[previousThreadKeyForLogicalProject];
+              // Keep populated drafts unmapped: sidebar rows still expose them when a new draft is opened.
+              if (
+                previousThreadKeyForLogicalProject &&
+                previousThreadKeyForLogicalProject !== draftId &&
+                !isComposerThreadKeyInUse(
+                  nextLogicalProjectDraftThreadKeyByLogicalProjectKey,
+                  previousThreadKeyForLogicalProject,
+                ) &&
+                !isDraftThreadPromoting(previousDraftThread) &&
+                !composerDraftHasUserContent(
+                  state.draftsByThreadKey[previousThreadKeyForLogicalProject],
+                ) &&
+                !draftThreadHasOpenPreview(previousDraftThread)
+              ) {
+                delete nextDraftThreadsByThreadKey[previousThreadKeyForLogicalProject];
+                if (nextDraftsByThreadKey[previousThreadKeyForLogicalProject] !== undefined) {
+                  nextDraftsByThreadKey = { ...nextDraftsByThreadKey };
+                  delete nextDraftsByThreadKey[previousThreadKeyForLogicalProject];
+                }
+              }
+            }
+
+            const existingComposerDraft = nextDraftsByThreadKey[draftId];
+            let nextComposerDraft = existingComposerDraft;
+            let composerDraftChanged = false;
+
+            if (options?.applySticky) {
+              const base = nextComposerDraft ?? createEmptyThreadDraft();
+              const stickyMap = compactModelSelectionByProvider(
+                state.stickyModelSelectionByProvider,
               );
-              if (nextDraft !== existingDraft) {
+              const stickyActiveProvider = state.stickyActiveProvider;
+              if (
+                !Equal.equals(base.modelSelectionByProvider, stickyMap) ||
+                base.activeProvider !== stickyActiveProvider ||
+                base.modelSelectionExplicit !== undefined
+              ) {
+                const { modelSelectionExplicit: _modelSelectionExplicit, ...retained } = base;
+                nextComposerDraft = {
+                  ...retained,
+                  modelSelectionByProvider: stickyMap,
+                  activeProvider: stickyActiveProvider,
+                };
+                composerDraftChanged = true;
+              }
+            }
+
+            if (normalizedModelSelection !== undefined) {
+              if (nextComposerDraft !== undefined || normalizedModelSelection !== null) {
+                const base = nextComposerDraft ?? createEmptyThreadDraft();
+                const nextMap = { ...base.modelSelectionByProvider };
+                if (normalizedModelSelection) {
+                  nextMap[normalizedModelSelection.instanceId] =
+                    normalizedModelSelection as ModelSelection;
+                }
+                const nextActiveProvider =
+                  normalizedModelSelection?.instanceId ?? base.activeProvider;
+                if (
+                  !Equal.equals(base.modelSelectionByProvider, nextMap) ||
+                  base.activeProvider !== nextActiveProvider ||
+                  base.modelSelectionExplicit
+                ) {
+                  const { modelSelectionExplicit: _previousExplicit, ...restBase } = base;
+                  nextComposerDraft = {
+                    ...restBase,
+                    modelSelectionByProvider: nextMap,
+                    activeProvider: nextActiveProvider,
+                  };
+                  composerDraftChanged = true;
+                }
+              }
+            }
+
+            if (
+              options?.seedPrompt !== undefined &&
+              !composerDraftHasUserContent(nextComposerDraft) &&
+              (nextComposerDraft?.prompt ?? "") !== options.seedPrompt
+            ) {
+              const base = nextComposerDraft ?? createEmptyThreadDraft();
+              nextComposerDraft = {
+                ...base,
+                prompt: options.seedPrompt,
+              };
+              composerDraftChanged = true;
+            }
+
+            if (composerDraftChanged && nextComposerDraft !== undefined) {
+              if (shouldRemoveDraft(nextComposerDraft)) {
+                if (nextDraftsByThreadKey[draftId] !== undefined) {
+                  nextDraftsByThreadKey = { ...nextDraftsByThreadKey };
+                  delete nextDraftsByThreadKey[draftId];
+                }
+              } else {
                 nextDraftsByThreadKey = {
-                  ...state.draftsByThreadKey,
-                  [draftId]: nextDraft,
+                  ...nextDraftsByThreadKey,
+                  [draftId]: nextComposerDraft,
                 };
               }
             }
-            const previousDraftThread =
-              previousThreadKeyForLogicalProject === undefined
-                ? undefined
-                : nextDraftThreadsByThreadKey[previousThreadKeyForLogicalProject];
-            // Keep populated drafts unmapped: sidebar rows still expose them when a new draft is opened.
-            if (
-              previousThreadKeyForLogicalProject &&
-              previousThreadKeyForLogicalProject !== draftId &&
-              !isComposerThreadKeyInUse(
-                nextLogicalProjectDraftThreadKeyByLogicalProjectKey,
-                previousThreadKeyForLogicalProject,
-              ) &&
-              !isDraftThreadPromoting(previousDraftThread) &&
-              !composerDraftHasUserContent(
-                state.draftsByThreadKey[previousThreadKeyForLogicalProject],
-              ) &&
-              !draftThreadHasOpenPreview(previousDraftThread)
-            ) {
-              delete nextDraftThreadsByThreadKey[previousThreadKeyForLogicalProject];
-              if (state.draftsByThreadKey[previousThreadKeyForLogicalProject] !== undefined) {
-                nextDraftsByThreadKey = { ...nextDraftsByThreadKey };
-                delete nextDraftsByThreadKey[previousThreadKeyForLogicalProject];
-              }
+
+            if (!threadMappingChanged && nextDraftsByThreadKey === state.draftsByThreadKey) {
+              return state;
             }
             return {
               draftsByThreadKey: nextDraftsByThreadKey,

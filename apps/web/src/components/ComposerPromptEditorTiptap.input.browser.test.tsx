@@ -1179,3 +1179,54 @@ it.each([
     expect(editor.state.selection.anchor).toBe(collapsed ? end : 1);
   },
 );
+
+it("ends active IME composition cleanly when switching drafts in a reused editor", async () => {
+  const editorRef = createRef<ComposerPromptEditorHandle>();
+  const onChange = vi.fn();
+  const renderDraft = (draftKey: string, value: string) => (
+    <ComposerPromptEditor
+      draftKey={draftKey}
+      editorRef={editorRef}
+      value={value}
+      cursor={value.length}
+      richTextEnabled={false}
+      contextRecords={new Map()}
+      skills={[]}
+      disabled={false}
+      placeholder=""
+      onChange={onChange}
+      onPaste={() => {}}
+      onCommandKeyDown={() => false}
+    />
+  );
+  await using screen = await render(renderDraft("draft-a", "draft a"));
+  const dom = screen.container.querySelector<HTMLElement>('.ProseMirror[contenteditable="true"]')!;
+  await act(async () => {
+    editorRef.current!.focusAtEnd();
+  });
+  await vi.waitFor(() => expect(document.activeElement).toBe(dom));
+
+  const blurSpy = vi.spyOn(dom, "blur");
+  // Simulate a real IME committing composed text into the outgoing DOM node on blur.
+  const onBlur = () => {
+    const p = dom.querySelector("p");
+    if (p) p.textContent = `${p.textContent ?? ""}漢字`;
+    dom.dispatchEvent(new CompositionEvent("compositionupdate", { data: "漢字" }));
+    dom.dispatchEvent(new CompositionEvent("compositionend", { data: "漢字" }));
+  };
+  dom.addEventListener("blur", onBlur, { once: true });
+  await act(async () => {
+    dom.dispatchEvent(new CompositionEvent("compositionstart"));
+  });
+  onChange.mockClear();
+
+  await screen.rerender(renderDraft("draft-b", ""));
+
+  expect(blurSpy).toHaveBeenCalledTimes(1);
+  expect(document.activeElement).toBe(dom);
+  expect(editorRef.current!.readSnapshot().value).toBe("");
+  expect(onChange).not.toHaveBeenCalled();
+  // Typing after ProseMirror's post-compositionend flush stays isolated in draft-b.
+  await userEvent.keyboard("ok");
+  await vi.waitFor(() => expect(editorRef.current!.readSnapshot().value).toBe("ok"));
+});
