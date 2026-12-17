@@ -960,6 +960,7 @@ function ThreadSettingsOptionsItem(props: {
               {reasoning.label}
             </Text>
             <SegmentedControl
+              size="large"
               variant="card"
               selected={effort}
               options={choices.map((choice) => ({

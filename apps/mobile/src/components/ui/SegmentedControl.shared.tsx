@@ -101,7 +101,14 @@ export function SegmentedControl<Value extends string | number>(
     Platform.OS,
     themeId,
   );
-  const minHeight = props.size === "compact" ? 32 : Platform.OS === "android" ? 40 : 36;
+  const minHeight =
+    props.size === "large"
+      ? 52
+      : props.size === "compact"
+        ? 32
+        : Platform.OS === "android"
+          ? 40
+          : 36;
 
   return (
     <View collapsable={false} className={props.className}>
