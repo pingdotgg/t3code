@@ -18,6 +18,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import { create } from "zustand";
+import { movePendingKeys, pendingKeyOwners } from "./components/chat/pendingKeys";
 import {
   DraftId,
   questionAttachmentDraftEnvironmentPrefix,
@@ -272,6 +273,7 @@ function pruneResolvedQuestionAttachmentDrafts(
   const keys = new Set([
     ...Object.keys(useComposerDraftStore.getState().draftsByThreadKey),
     ...Object.keys(useQuestionAttachmentPreparation.getState().counts),
+    ...pendingKeyOwners(),
   ]);
   const prefix = questionAttachmentDraftPrefix(environmentId, threadId);
   for (const key of resolvedQuestionDraftKeys(keys, prefix, pendingRequestIds)) {
@@ -320,14 +322,16 @@ function returnUnsentAnswersToThreadDraft(
 
   const threadPrefix = questionAttachmentDraftPrefix(environmentId, threadId);
   const preparingKeys = Object.keys(useQuestionAttachmentPreparation.getState().counts);
+  const keyOwners = [...pendingKeyOwners()];
   const otherRequestKeys = new Set(
     resolvedQuestionDraftKeys(
-      [...preparingKeys, ...Object.keys(store.draftsByThreadKey)],
+      [...preparingKeys, ...keyOwners, ...Object.keys(store.draftsByThreadKey)],
       threadPrefix,
       unansweredRequestIds,
     ),
   );
   const wasUnanswered = (key: string) => key.startsWith(threadPrefix) && !otherRequestKeys.has(key);
+  for (const key of keyOwners.filter(wasUnanswered)) movePendingKeys(key, scopedThreadKey(target));
   for (const key of preparingKeys.filter(wasUnanswered)) {
     movePreparingComposerImagesToThread(key, target);
   }

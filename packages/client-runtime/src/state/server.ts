@@ -2380,7 +2380,10 @@ export function createServerEnvironmentAtoms<R, E>(
           JSON.stringify([environmentId, input.threadId, input.turnItemId]),
       },
     }),
-
+    storePastedSecret: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:secrets:store-pasted",
+      tag: WS_METHODS.secretsStorePasted,
+    }),
     checkOtlpEndpoint: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:check-otlp-endpoint",
       tag: WS_METHODS.serverCheckOtlpEndpoint,

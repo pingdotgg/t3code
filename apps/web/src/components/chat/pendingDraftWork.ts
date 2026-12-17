@@ -1,3 +1,8 @@
+import { msg } from "gt-react";
+import type { MessageResolver } from "~/i18n/messages";
+import { hasPendingKeys } from "./pendingKeys";
+import { toastManager } from "../ui/toast";
+
 // Count per draft so overlapping pastes cannot release each other and strand chips.
 class PendingDraftWork {
   private readonly counts = new Map<string, number>();
@@ -19,3 +24,19 @@ class PendingDraftWork {
 
 // Keep claims across composer remounts.
 export const pendingDraftWork = new PendingDraftWork();
+export function notifyIfDraftWorkPending(draftKey: string, resolve: MessageResolver): boolean {
+  if (hasPendingKeys(draftKey)) {
+    toastManager.add({
+      type: "info",
+      title: resolve(msg("Secure or remove pending keys before sending.")),
+    });
+    return true;
+  }
+  if (!pendingDraftWork.has(draftKey)) return false;
+  toastManager.add({
+    type: "info",
+    title: resolve(msg("Still bringing attached context into this message.")),
+    description: resolve(msg("Send again once its chip resolves.")),
+  });
+  return true;
+}

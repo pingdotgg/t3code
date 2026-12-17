@@ -35,6 +35,7 @@ import {
   useAttachmentUploadStore,
 } from "../../lib/attachmentUploadQueue";
 import { composerDraftContentChanged } from "./composerSend.logic";
+import { notifyIfDraftWorkPending } from "./pendingDraftWork";
 import {
   buildPendingUserInputAnswers,
   setPendingUserInputCustomAnswer,
@@ -481,6 +482,7 @@ export function usePendingThreadRequests(input: {
         );
         return;
       }
+      if (questionDrafts.some(({ target }) => notifyIfDraftWorkPending(target, m))) return;
       const result = await respondToThreadUserInput({
         environmentId,
         input: {
