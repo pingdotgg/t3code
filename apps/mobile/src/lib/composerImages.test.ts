@@ -121,6 +121,10 @@ vi.mock("./uuid", () => ({
   uuidv4: () => "attachment-id",
 }));
 
+vi.mock("../features/voice-input/voiceDestination", () => ({ decodeRecording: vi.fn() }));
+vi.mock("../state/use-composer-drafts", () => ({ appendComposerDraftAttachments: vi.fn() }));
+
+import { attachVoiceRecording } from "../features/voice-input/rawAudio";
 import { convertPastedImagesToAttachments } from "./composerImages";
 
 const STORED = "file:///documents/t3-composer-attachments/attachment-id";
@@ -295,4 +299,31 @@ describe("composerStripAttachments", () => {
     ]);
     expect(strip({ status: "ready" })).toEqual(["img-1"]);
   });
+});
+
+it("keeps size and empty-file validation messages when attaching an M4A recording", async () => {
+  const uri = "file:///voice.m4a";
+  files.set(uri, { base64: "AAAA", deleted: false });
+  const attach = () =>
+    attachVoiceRecording({
+      uri,
+      draftKey: "thread",
+      driver: "codex",
+      audioDrivers: ["codex"],
+      capabilities: {},
+      durationMillis: 1000,
+      maxBytes: 2,
+      signal: new AbortController().signal,
+      readExistingCount: () => 0,
+    });
+  await expect(attach()).rejects.toMatchObject({
+    _tag: "VoiceTranscriptionError",
+    message: expect.stringContaining("exceeds the 2 bytes attachment limit"),
+  });
+  files.set(uri, { base64: "", deleted: false });
+  await expect(attach()).rejects.toMatchObject({
+    _tag: "VoiceTranscriptionError",
+    message: expect.stringContaining("is empty or could not be read"),
+  });
+  files.delete(uri);
 });

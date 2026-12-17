@@ -843,6 +843,9 @@ export const Composer = memo(function Composer(props: {
                 durationMillis,
                 Date.now(),
                 picks.config?.environment.capabilities,
+                picks.options
+                  .filter((option) => option.supportsAudioInput)
+                  .map((option) => option.driver),
               ),
               decode: () => getNativeVoice().decodeRecording(path),
               signal,

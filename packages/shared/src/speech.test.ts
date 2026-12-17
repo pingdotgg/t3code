@@ -225,6 +225,14 @@ it("only sends M4A to WAV-only agents when the host can decode it", () => {
   );
 });
 
+it("keeps a stopped draft usable after switching from Codex to an audio-capable ACP agent", () => {
+  const name = (voiceM4a: string, drivers: string[]) =>
+    m4aRecordingName("clip.m4a", "codex", 1234, 1734300000000, { voiceM4a }, drivers);
+  expect(name("passthrough", ["codex", "acp"])).toBeNull();
+  expect(name("decode", ["codex", "acp"])).toMatch(/\.m4a$/);
+  expect(name("passthrough", ["codex", "antigravity"])).toMatch(/\.m4a$/);
+});
+
 it("marks compressed dictation separately from both PCM encodings", () => {
   const bytes = new Uint8Array([3, 2, 1]);
   const body = encodeSpeechPcmRequest({ m4a: bytes }, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);

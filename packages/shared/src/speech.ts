@@ -245,17 +245,22 @@ export function voiceM4aMode(capabilities: object | undefined) {
   return mode === "decode" || mode === "passthrough" ? mode : undefined;
 }
 
-// Codex and Antigravity already accept AAC. Generic ACP needs a host that can produce WAV.
+const acceptsM4a = (driver: string | undefined) => driver === "codex" || driver === "antigravity";
+
+// The attachment can upload before the user switches agents. Without host conversion,
+// keep it playable by every selectable audio model.
 export function m4aRecordingName(
   path: string,
   driver: string | undefined,
   durationMillis: number | undefined,
   createdAt: number,
   capabilities?: object,
+  audioDrivers: readonly string[] = [],
 ) {
   if (
     !path.endsWith(".m4a") ||
-    (driver !== "codex" && driver !== "antigravity" && voiceM4aMode(capabilities) !== "decode")
+    (voiceM4aMode(capabilities) !== "decode" &&
+      (!acceptsM4a(driver) || !audioDrivers.every(acceptsM4a)))
   )
     return null;
   const ms = Math.round(durationMillis ?? 0);

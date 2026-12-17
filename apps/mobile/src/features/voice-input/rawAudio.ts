@@ -9,6 +9,7 @@ import { translatableMessage } from "@t3tools/client-runtime/errors";
 import { getMessages, msg } from "gt-react-native";
 
 import {
+  isComposerFileValidationError,
   createComposerFileAttachment,
   createGeneratedComposerAttachment,
   removePersistedComposerAttachmentFile,
@@ -21,6 +22,7 @@ export async function attachVoiceRecording(input: {
   readonly draftKey: string;
   readonly uri: string;
   readonly driver: string | undefined;
+  readonly audioDrivers: readonly string[];
   readonly capabilities: object | undefined;
   readonly durationMillis: number | undefined;
   readonly signal: AbortSignal;
@@ -37,6 +39,7 @@ export async function attachVoiceRecording(input: {
       input.durationMillis,
       Date.now(),
       input.capabilities,
+      input.audioDrivers,
     );
     const attachment = name
       ? await createComposerFileAttachment({
@@ -64,6 +67,11 @@ export async function attachVoiceRecording(input: {
         ),
       });
     }
+  } catch (error) {
+    if (isComposerFileValidationError(error)) {
+      throw new VoiceTranscriptionError({ code: "transcription-failed", message: error.message });
+    }
+    throw error;
   } finally {
     operation.finish();
   }
