@@ -3405,6 +3405,11 @@ it.layer(
         plan: "Max",
       },
       {
+        subscriptionType: "Claude Max 20x Subscription",
+        profile: { organizationType: "claude_max" },
+        plan: "Ultra",
+      },
+      {
         subscriptionType: "Claude Team",
         profile: {
           organizationType: "claude_team",

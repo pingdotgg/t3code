@@ -144,7 +144,7 @@ function claudeSubscriptionPlan(value: unknown) {
   }
 }
 
-function profileSubscriptionPlan(account: ClaudeOauthAccount) {
+function profileSubscriptionPlan(account: ClaudeOauthAccount, sdkPlan: string | undefined) {
   const organization = claudeSubscriptionPlan(account.organizationType);
   // A Console/API organization must not inherit a consumer plan from another field.
   if (!organization && nonEmptyProbeString(account.organizationType)) {
@@ -159,7 +159,9 @@ function profileSubscriptionPlan(account: ClaudeOauthAccount) {
     claudeSubscriptionPlan(account.organizationRateLimitTier) ??
     claudeSubscriptionPlan(account.planDisplayName);
   if (organization === "Max") {
-    return tier === "Ultra" ? "Ultra" : "Max";
+    // Without a Max tier in the profile, the SDK still tells 5x from 20x.
+    if (tier === "Ultra" || tier === "Max") return tier;
+    return sdkPlan === "Ultra" ? "Ultra" : "Max";
   }
   return tier;
 }
@@ -198,8 +200,8 @@ function claudeSubscriptionAuth(
   profile: ClaudeOauthAccount | undefined,
 ) {
   if (!sdkSubscriptionType) return undefined;
-  const plan =
-    (profile && profileSubscriptionPlan(profile)) ?? claudeSubscriptionPlan(sdkSubscriptionType);
+  const sdkPlan = claudeSubscriptionPlan(sdkSubscriptionType);
+  const plan = (profile && profileSubscriptionPlan(profile, sdkPlan)) ?? sdkPlan;
   return {
     type: plan?.toLowerCase() ?? sdkSubscriptionType,
     label: formatClaudeSubscriptionAuthLabel(plan ?? sdkSubscriptionType),
