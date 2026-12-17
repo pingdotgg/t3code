@@ -49,7 +49,10 @@ export function agentTools(
   skills: ReadonlyArray<string>,
   agentServersOff: ReadonlyArray<string> = [],
 ): McpProviderSessionTools {
-  const disabledSkills = [...new Set(skills)].toSorted();
+  // Agents match skill names literally, so an off switch covers both Unicode forms.
+  const disabledSkills = [
+    ...new Set(skills.flatMap((name) => [name, name.normalize("NFC"), name.normalize("NFD")])),
+  ].toSorted();
   const disabledAgentMcpServers = [...new Set(agentServersOff)].toSorted();
   const fingerprint =
     servers.length === 0 && disabledSkills.length === 0 && disabledAgentMcpServers.length === 0
