@@ -676,9 +676,12 @@ function isWholeWordRange(
 
 function withDirectoryAncestors(entries: ReadonlyArray<ProjectEntry>): ProjectEntry[] {
   const entryByPath = new Map(entries.map((entry) => [entry.path, entry]));
+  // An indexed parent may still need its own ancestors. Stop only at an expanded chain.
+  const expanded = new Set<string>();
   for (const entry of entries) {
     let parentPath = parentPathOf(entry.path);
-    while (parentPath) {
+    while (parentPath && !expanded.has(parentPath)) {
+      expanded.add(parentPath);
       if (!entryByPath.has(parentPath)) {
         entryByPath.set(parentPath, { path: parentPath, kind: "directory" });
       }
