@@ -1,10 +1,19 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { CodexSettings } from "@t3tools/contracts";
+import {
+  CodexSettings,
+  EnvironmentId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+} from "@t3tools/contracts";
+import { collectLimitNotices } from "@t3tools/shared/usageLimitsCopy";
 import * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -25,7 +34,11 @@ import {
 
 const defaultCodexSettings = Schema.decodeSync(CodexSettings)({});
 
-function makeFakeCodexAppServers() {
+function makeFakeCodexAppServers(
+  configReadFailure?: "error" | "timeout",
+  accountType: "chatgpt" | "apiKey" = "chatgpt",
+) {
+  const configRequested = Deferred.makeUnsafe<void>();
   const helpers: Array<{
     readonly codexHome: unknown;
     readonly crash: Effect.Effect<void>;
@@ -73,8 +86,9 @@ function makeFakeCodexAppServers() {
       };
       helpers.push(helper);
       yield* Effect.addFinalizer(() => Effect.sync(() => (helper.closed = true)));
-      const respond = (id: unknown, result: unknown) =>
-        Queue.offer(output, new TextEncoder().encode(`${JSON.stringify({ id, result })}\n`));
+      const send = (frame: unknown) =>
+        Queue.offer(output, new TextEncoder().encode(`${JSON.stringify(frame)}\n`));
+      const respond = (id: unknown, result: unknown) => send({ id, result });
       return ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(900_000_000 + helpers.length),
         exitCode: Deferred.await(exited),
@@ -105,8 +119,24 @@ function makeFakeCodexAppServers() {
               if (frame.method === "account/read") {
                 return startupWork.holdAccount
                   ? Deferred.succeed(startupWork.accountRequested, undefined)
-                  : respond(frame.id, { account: null, requiresOpenaiAuth: true });
+                  : respond(frame.id, {
+                      account: !configReadFailure
+                        ? null
+                        : accountType === "apiKey"
+                          ? { type: "apiKey" }
+                          : { type: "chatgpt", email: "test@example.com", planType: "plus" },
+                      requiresOpenaiAuth: true,
+                    });
               }
+              if (frame.method === "config/read") {
+                return configReadFailure === "timeout"
+                  ? Deferred.succeed(configRequested, undefined)
+                  : send({
+                      id: frame.id,
+                      error: { code: -32603, message: "Could not read config" },
+                    });
+              }
+              if (frame.method === "model/list") return respond(frame.id, { data: [] });
               helper.requests.push(frame.params);
               return respond(frame.id, {
                 data: (frame.params?.cwds ?? []).map((cwd) => ({
@@ -135,7 +165,7 @@ function makeFakeCodexAppServers() {
       });
     }),
   );
-  return { helpers, spawner, startupWork };
+  return { helpers, spawner, startupWork, configRequested };
 }
 
 it.effect("reuses one Codex skills helper per launch until it idles out", () =>
@@ -208,6 +238,79 @@ it.effect("closing the provider stops a probed Codex during or after the probe",
     yield* Scope.close(duringProbe, Exit.void);
     assert.strictEqual(helpers[1]!.closed, true);
   }).pipe(Effect.provide(NodeServices.layer), Effect.provideService(HostProcess.Platform, "linux")),
+);
+
+it.effect.each(["error", "timeout"] as const)(
+  "shows a Limits notice for signed-in Codex when config/read ends in %s",
+  (configReadFailure) =>
+    Effect.gen(function* () {
+      const { spawner, configRequested } = makeFakeCodexAppServers(configReadFailure);
+      const fetchedAt = DateTime.formatIso(yield* DateTime.now);
+      const check = yield* checkCodexProviderStatus(
+        { ...defaultCodexSettings, setupMode: "existing" },
+        undefined,
+        {},
+      ).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.provideService(
+          FileSystem.FileSystem,
+          FileSystem.makeNoop({
+            readFileString: () => Effect.succeed(JSON.stringify({ fetched_at: fetchedAt })),
+          }),
+        ),
+        Effect.forkScoped,
+      );
+      if (configReadFailure === "timeout") {
+        yield* Deferred.await(configRequested);
+        yield* TestClock.adjust("3 seconds");
+      }
+      const status = yield* Fiber.join(check);
+      assert.strictEqual(status.status, "ready");
+      assert.strictEqual(status.auth.status, "authenticated");
+      assert.strictEqual(status.auth.label, "ChatGPT Plus Subscription");
+      assert.strictEqual(status.usageLimits?.unavailable?.reason, "probeFailed");
+      assert.deepStrictEqual(
+        collectLimitNotices(
+          new Map([
+            [
+              EnvironmentId.make("local"),
+              {
+                entry: { target: { label: "Local" } },
+                serverConfig: {
+                  providers: [
+                    {
+                      ...status,
+                      instanceId: ProviderInstanceId.make("codex"),
+                      driver: ProviderDriverKind.make("codex"),
+                    },
+                  ],
+                },
+              },
+            ],
+          ]),
+        ),
+        ["Codex: Codex did not answer the config request."],
+      );
+    }).pipe(
+      Effect.provide(NodeServices.layer),
+      Effect.provideService(HostProcess.Platform, "win32"),
+    ),
+);
+
+it.effect("keeps API-key Codex out of Limits when config/read fails", () =>
+  Effect.gen(function* () {
+    const { spawner } = makeFakeCodexAppServers("error", "apiKey");
+    const status = yield* checkCodexProviderStatus(
+      { ...defaultCodexSettings, setupMode: "existing" },
+      undefined,
+      {},
+    ).pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.provideService(FileSystem.FileSystem, FileSystem.makeNoop({})),
+    );
+    assert.strictEqual(status.usageLimits?.unavailable?.reason, "unsupported");
+    assert.isUndefined(status.usageLimits?.unavailable?.message);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.provideService(HostProcess.Platform, "win32")),
 );
 
 it("maps current Codex model capability fields", () => {
