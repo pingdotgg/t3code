@@ -113,6 +113,54 @@ export const PEER_LINK_THREAD_STREAM_ROUTE = `${PEER_LINK_THREAD_ROUTE_PREFIX}/s
 export const PEER_LINK_THREAD_HISTORY_ROUTE = `${PEER_LINK_THREAD_ROUTE_PREFIX}/history`;
 export const PEER_LINK_THREAD_ITEM_ROUTE = `${PEER_LINK_THREAD_ROUTE_PREFIX}/item`;
 
+export const BOT_SYNC_ROUTE = "/api/links/bot-sync/v1";
+const BotDigest = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/));
+const BotDocument = Schema.Struct({
+  path: Schema.String,
+  hash: BotDigest,
+  text: Schema.optionalKey(Schema.String),
+});
+export type BotDocument = typeof BotDocument.Type;
+const BotChange = Schema.Struct({
+  path: Schema.String,
+  expected: Schema.NullOr(BotDigest),
+  text: Schema.NullOr(Schema.String),
+});
+export type BotChange = typeof BotChange.Type;
+const BotMessage = Schema.Struct({
+  key: BotDigest,
+  role: Schema.Literals(["user", "assistant"]),
+  text: Schema.String,
+  createdAt: Schema.String.check(Schema.isPattern(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/)),
+});
+export type BotMessage = typeof BotMessage.Type;
+const botAddresses = { from: EnvironmentId, to: EnvironmentId };
+export const BotSyncRequest = Schema.Union([
+  Schema.Struct({
+    ...botAddresses,
+    type: Schema.Literal("compare"),
+    known: Schema.Array(BotDigest),
+    files: Schema.Array(BotDocument),
+  }),
+  Schema.Struct({
+    ...botAddresses,
+    type: Schema.Literal("apply"),
+    folderId: BotDigest,
+    messages: Schema.Array(BotMessage),
+    changes: Schema.Array(BotChange),
+  }),
+]);
+export type BotSyncRequest = typeof BotSyncRequest.Type;
+export const BotSyncResult = Schema.Struct({
+  ...botAddresses,
+  folderId: BotDigest,
+  blocked: Schema.Array(BotDigest),
+  known: Schema.Array(BotDigest),
+  messages: Schema.Array(BotMessage),
+  files: Schema.Array(BotDocument),
+});
+export type BotSyncResult = typeof BotSyncResult.Type;
+
 /** A thread on a linked environment, as a client of this environment names it. */
 export const PeerLinkThreadInput = Schema.Struct({
   /** The linked environment the thread lives in. */

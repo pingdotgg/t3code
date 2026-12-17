@@ -30,6 +30,7 @@ export type RunStatusSpec = OrchestrationV2Run["status"] | `${OrchestrationV2Run
 export type RejectionTag = Orchestrator.OrchestratorV2Error["_tag"];
 
 export type Step =
+  | { readonly _tag: "History"; readonly events: ReadonlyArray<OrchestrationV2DomainEvent> }
   | { readonly _tag: "When"; readonly commands: ReadonlyArray<CommandBuilder> }
   | { readonly _tag: "Rejected"; readonly errorTag: RejectionTag; readonly message?: RegExp }
   | { readonly _tag: "Call"; readonly op: ProviderOp; readonly args?: unknown }

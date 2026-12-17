@@ -42,6 +42,8 @@ export const describeStep = (step: Step): string => {
       return `${describeOp(step.op)}${step.args === undefined ? "" : ` ${summarize(step.args)}`}`;
     case "Answer":
       return `${describeOp(step.op)} → ${step.summary}`;
+    case "History":
+      return `append ${step.events.length} history events`;
     case "Emit":
       return `${step.event.threadId}: ${step.event.label}`;
     case "Projection":

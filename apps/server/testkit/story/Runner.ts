@@ -285,6 +285,10 @@ const run = Effect.fn("Story.run")(function* (
         yield* step.answer(calls);
         return yield* settle;
       }
+      case "History": {
+        yield* eventSink.write({ events: step.events }).pipe(Effect.orDie);
+        return yield* settle;
+      }
       case "Emit": {
         const threadId = resolve(step.event.threadId);
         touched.add(threadId);

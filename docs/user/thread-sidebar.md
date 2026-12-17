@@ -30,6 +30,41 @@ The bot is one conversation with your agent that never ends, for quick questions
 - **Long conversations**: When the agent compacts the bot's context, your next message starts a **New session** in the same conversation. The new session gets a summary, the earlier messages (yours in full, the bot's replies shortened), and the way to read the full history. `/clear` starts a new session without them.
 - The bot doesn't appear in the thread list or search, and you can't archive or delete it.
 
+### Sync the bot between trusted machines
+
+This fork can copy bot conversations and documents between two hosts. Sync is off by default. Each host keeps its own thread and agent session. After syncing, choose the other host in the bot header to continue there even if the first host goes offline. When they reconnect, each host appends the messages it missed. The two branches can appear in a different order on each host.
+
+1. Open the bot on both hosts. Use dedicated folders on the same filesystem as each host's T3 Code data. Back up both folders first. Do not use a home directory, a repository or a folder with secrets.
+2. [Link the hosts](./remote-access.md) **once**, from A to B, with **Full access**. Only do this with machines you trust with all your work. Full access grants much more than bot sync. One link carries changes in both directions.
+3. Read each host's ID from `environment-id` beside `settings.json` (normally in `~/.t3/userdata`). On B, use `t3 auth session list --json` to identify the new link by creation time and client label. Use its `sessionId`, not a token or pairing code. Do not approve a session you cannot identify.
+4. Create `bot-sync.jsonc` beside each host's `settings.json`. Use the absolute physical path of its own bot folder. Replace the sample IDs and paths below.
+
+On A:
+
+```jsonc
+{
+  "folder": "/home/alex/.t3/bot",
+  "outbound": ["B-environment-id"],
+  "inbound": [],
+}
+```
+
+On B:
+
+```jsonc
+{
+  "folder": "/Users/alex/.t3/bot",
+  "outbound": [],
+  "inbound": [{ "environmentId": "A-environment-id", "sessionId": "link-session-id-on-B" }],
+}
+```
+
+The servers sync periodically while both bots are idle. Large histories can take several passes. Confirm a test message and a file arrived before going offline. Remove either policy file to stop syncing. To revoke access, also unlink the hosts. Existing copies remain. Pairing again requires approving the new session.
+
+- **Conversation:** The next ordinary prompt includes recent imported text as quotations with source thread IDs. Older messages stay readable in the thread. Attachments, tools, schedules, pending requests, agent-initiated turns and provider sessions stay local. Clearing context or rewinding on one host does not erase copies on the other.
+- **Documents:** Sync covers non-executable UTF-8 text (`.txt`, `.md`, `.markdown`, `.rst`, `.csv`, `.tsv`) up to 1 MiB per file. It skips hidden files, links, known instruction files, common credential patterns and machine state. Filters cannot recognize arbitrary secrets in prose or files. Keep sensitive content out of both bots and treat received documents as untrusted data.
+- **Conflicts:** A one-sided deletion propagates. An edit survives a concurrent deletion. If both hosts edit a file, B's version keeps the name and A's becomes a `.conflict-…txt` copy on both hosts. Copy what you need into the original. Conflict copies stay local after creation. Replaced and deleted originals remain in `bot-backups` beside the policy file, named by the SHA-256 hash of the relative path and a unique suffix. Review and prune these backups yourself.
+
 ### Start in the background and multi-model runs
 
 - **Background start** (web/desktop): Press `Cmd+Enter` (macOS) or `Ctrl+Enter` (Windows/Linux) in a new thread to submit it and immediately open another draft with the same workspace mode and base branch.
