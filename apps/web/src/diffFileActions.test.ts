@@ -15,25 +15,73 @@ describe("openDiffFilePrimaryAction", () => {
     useRightPanelStore.setState({ byThreadKey: {}, threadPanelVisibilityByThreadKey: {} });
   });
 
-  it("opens repository-relative diff files from a nested project", () => {
+  it("keeps a literal tilde folder inside the repository when opening in the editor", () => {
     const openInEditor = vi.fn();
 
     openDiffFilePrimaryAction({
-      threadRef: THREAD_REF,
-      filePath: "frontend/Dockerfile",
-      activeCwd: "/repo/frontend",
-      repositoryRoot: "/repo",
+      threadRef: null,
+      filePath: "~/notes.txt",
+      activeCwd: "/home/alex/repo",
       openInEditor,
     });
 
-    expect(
-      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, THREAD_REF),
-    ).toMatchObject({
-      isOpen: true,
-      activeSurfaceId: "file:Dockerfile",
+    expect(openInEditor).toHaveBeenCalledExactlyOnceWith("/home/alex/repo/~/notes.txt", {
+      exactPath: true,
     });
-    expect(openInEditor).not.toHaveBeenCalled();
   });
+
+  it.each([
+    {
+      filePath: "frontend/Dockerfile",
+      activeCwd: "/repo/frontend",
+      repositoryRoot: "/repo",
+      fileCwd: undefined,
+      expected: "Dockerfile",
+    },
+    {
+      filePath: "src/policy.ts",
+      activeCwd: "/repo",
+      repositoryRoot: "/repo",
+      fileCwd: "/repo/packages/auth",
+      expected: "packages/auth/src/policy.ts",
+    },
+    {
+      filePath: "src/policy.ts",
+      activeCwd: "/repo/packages",
+      repositoryRoot: "/repo",
+      fileCwd: "/repo/packages/auth",
+      expected: "auth/src/policy.ts",
+    },
+    {
+      filePath: "notes:1-2",
+      activeCwd: "/repo",
+      repositoryRoot: "/repo",
+      fileCwd: "/repo/packages/auth",
+      expected: "packages/auth/notes:1-2",
+    },
+  ])(
+    "opens a diff in its workspace at $expected",
+    ({ filePath, activeCwd, repositoryRoot, fileCwd, expected }) => {
+      const openInEditor = vi.fn();
+
+      openDiffFilePrimaryAction({
+        threadRef: THREAD_REF,
+        filePath,
+        activeCwd,
+        repositoryRoot,
+        fileCwd,
+        openInEditor,
+      });
+
+      expect(
+        selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, THREAD_REF),
+      ).toMatchObject({
+        isOpen: true,
+        activeSurfaceId: `file:${expected}`,
+      });
+      expect(openInEditor).not.toHaveBeenCalled();
+    },
+  );
 
   it("opens a file outside the thread's folder by its exact name in the editor", () => {
     const openInEditor = vi.fn();

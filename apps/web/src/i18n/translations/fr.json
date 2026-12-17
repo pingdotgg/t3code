@@ -23815,5 +23815,10 @@
   "1d39176684bf17b3": "Impossible d'insérer les instructions de la compétence. Choisissez un fichier de compétence local complet et lisible.",
   "c626556267b04869": "La dictée n’a pas été envoyée. Sécurisez ou retirez les clés du brouillon d’origine, puis renvoyez-le.",
   "215ec8bfe5df602c": "Insertion des instructions de la compétence dans ce message en cours.",
-  "3f03e263cdc77407": "Renvoyez quand elles apparaissent dans le brouillon."
+  "3f03e263cdc77407": "Renvoyez quand elles apparaissent dans le brouillon.",
+  "0ce183679c6173d4": "Dépôt de l’espace de travail",
+  "aa1c6de0d98da98a": "La détection des dépôts est incomplète.",
+  "72d2f90292ea3040": "Examiner le dépôt du fil",
+  "5bac367702e955b5": "Aucun dépôt correspondant.",
+  "1b727bb3d57c58f2": "Rechercher un dépôt..."
 }

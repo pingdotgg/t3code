@@ -4955,6 +4955,7 @@ const layerWsRpc = (
             vcsProvisioning
               .initRepository(input)
               .pipe(Effect.tap(() => refreshStatusForCwd(input.cwd))),
+          [WS_METHODS.reviewGetRepositories]: (input) => review.getRepositories(input),
           [WS_METHODS.reviewGetBranchCommits]: (input) => review.getBranchCommits(input),
           [WS_METHODS.reviewGetDiffFileContents]: (input) => review.getDiffFileContents(input),
           [WS_METHODS.previewOpen]: (input) => previewManager.open(input),

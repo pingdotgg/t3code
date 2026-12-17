@@ -14416,5 +14416,9 @@
   "1200e62a6d540c14": [["hop"], " · Não verificado"],
   "35191466396e93e0": ["+", ["percent"], "% agora"],
   "eb1790e015a8b351": ["+", ["percent"], "% Renova em instantes"],
-  "8e371011c030c973": ["+", ["percent"], "% em ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], "% em ", ["duration"]],
+  "fd1b49d6dd870060": "Selecionar repositório Git",
+  "0ce183679c6173d4": "Repositório do espaço de trabalho",
+  "72d2f90292ea3040": "Revisar o repositório da conversa",
+  "aa1c6de0d98da98a": "A detecção de repositórios está incompleta."
 }

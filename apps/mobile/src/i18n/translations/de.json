@@ -14469,5 +14469,9 @@
   "1200e62a6d540c14": [["hop"], " · Nicht geprüft"],
   "35191466396e93e0": ["+", ["percent"], " % jetzt"],
   "eb1790e015a8b351": ["+", ["percent"], " % Wird gleich zurückgesetzt"],
-  "8e371011c030c973": ["+", ["percent"], " % in ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], " % in ", ["duration"]],
+  "fd1b49d6dd870060": "Git-Repository auswählen",
+  "0ce183679c6173d4": "Repository des Arbeitsbereichs",
+  "72d2f90292ea3040": "Repository des Threads prüfen",
+  "aa1c6de0d98da98a": "Die Suche nach Repositorys ist unvollständig."
 }

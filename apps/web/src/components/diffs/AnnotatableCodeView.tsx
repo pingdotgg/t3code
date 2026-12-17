@@ -169,6 +169,7 @@ interface AnnotatableCodeViewProps {
     collapsed: boolean;
   }>;
   pendingFiles: ReadonlyArray<FileDiffMetadata>;
+  filePathPrefix?: string | undefined;
   sectionId: string;
   sectionTitle: string;
   composerDraftTarget: ScopedThreadRef | DraftId;
@@ -199,6 +200,7 @@ export function AnnotatableCodeView({
   environmentId,
   projectId,
   codeViewKey,
+  filePathPrefix,
   files,
   pendingFiles,
   sectionId,
@@ -236,6 +238,8 @@ export function AnnotatableCodeView({
   } | null>(null);
   const [draftTextStore] = useState(createDraftTextStore);
 
+  const commentPath = (filePath: string) =>
+    filePathPrefix ? filePathPrefix + "/" + filePath : filePath;
   const filesByKey = new Map(files.map((file) => [file.fileKey, file]));
   const selectedFileDiff = selectedLines ? filesByKey.get(selectedLines.id)?.fileDiff : undefined;
   if (selectedLines && selectedFileDiff && !draft && options.diffStyle === "unified") {
@@ -283,8 +287,10 @@ export function AnnotatableCodeView({
     }
     if (!hasSectionDiffComment) return;
     const filesByPath = new Map<string, (typeof files)[number]>();
+    const prefix = filePathPrefix ? filePathPrefix + "/" : "";
     for (const candidate of files) {
-      if (!filesByPath.has(candidate.filePath)) filesByPath.set(candidate.filePath, candidate);
+      const path = prefix + candidate.filePath;
+      if (!filesByPath.has(path)) filesByPath.set(path, candidate);
     }
     let moved = false;
     const next = reviewComments.map((comment) => {
@@ -299,7 +305,7 @@ export function AnnotatableCodeView({
       return { ...comment, ...relocated };
     });
     if (moved) setReviewComments(composerDraftTarget, next);
-  }, [composerDraftTarget, files, reviewComments, sectionId, setReviewComments]);
+  }, [composerDraftTarget, filePathPrefix, files, reviewComments, sectionId, setReviewComments]);
 
   const draftEntry = draft ? draftAnnotation(draft.comment) : null;
   const commentsByFilePath =
@@ -320,7 +326,7 @@ export function AnnotatableCodeView({
   }
   const items: CodeViewDiffItem<DiffCommentAnnotationGroup>[] = files.map(
     ({ fileDiff, filePath, fileKey, fileVersion, collapsed }) => {
-      const fileComments = commentsByFilePath?.get(filePath);
+      const fileComments = commentsByFilePath?.get(commentPath(filePath));
       const hasDraftForFile = draftEntry !== null && draft?.fileKey === fileKey;
       const imagePath = imagePreviewPath?.(fileDiff) ?? null;
       let annotations: DiffCommentLineAnnotation[];
@@ -404,7 +410,7 @@ export function AnnotatableCodeView({
       id,
       sectionId,
       sectionTitle,
-      filePath,
+      filePath: commentPath(filePath),
       fileDiff: item.fileDiff,
       range,
       text: "",

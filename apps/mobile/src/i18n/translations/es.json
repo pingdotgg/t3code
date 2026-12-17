@@ -14432,5 +14432,9 @@
   "1200e62a6d540c14": [["hop"], " · Sin comprobar"],
   "35191466396e93e0": ["+", ["percent"], " % ahora"],
   "eb1790e015a8b351": ["+", ["percent"], " % Se restablece en un momento"],
-  "8e371011c030c973": ["+", ["percent"], " % en ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], " % en ", ["duration"]],
+  "fd1b49d6dd870060": "Seleccionar repositorio Git",
+  "0ce183679c6173d4": "Repositorio del espacio de trabajo",
+  "72d2f90292ea3040": "Revisar el repositorio del hilo",
+  "aa1c6de0d98da98a": "La detección de repositorios está incompleta."
 }

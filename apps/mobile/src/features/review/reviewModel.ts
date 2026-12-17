@@ -15,7 +15,6 @@ export type ReviewSectionKind = "turn" | "working-tree" | "branch-range";
 export type ReviewGitSectionKind = Exclude<ReviewSectionKind, "turn">;
 type ReviewGitSource = ReviewDiffPreviewSource & { readonly kind: ReviewGitSectionKind };
 
-const CHANGES_SECTION_ID = "git:branch-range";
 const GIT_SECTION_KINDS = ["working-tree", "branch-range"] as const;
 const GIT_PLACEHOLDER_TITLES = {
   "working-tree": msg({ context: "diff section: working tree" })`Uncommitted`,
@@ -44,6 +43,28 @@ export interface ReviewSectionItem {
   readonly repositoryGroups?: ReadonlyArray<ReviewRepositoryGroup>;
   /** Repositories the turn changed that have nothing recorded before it to compare with. */
   readonly unlistedRepositories?: ReadonlyArray<string>;
+}
+
+export function reviewGitSectionId(kind: ReviewGitSectionKind, repositoryPath?: string) {
+  return repositoryPath ? `git:${kind}:${repositoryPath}` : `git:${kind}`;
+}
+
+export function reviewRepositoryDiscoveryVisibility(
+  selected: Pick<ReviewSectionItem, "id" | "kind"> | null,
+  savedSectionId: string | null,
+  repositoryUnresolved: boolean,
+) {
+  // An unresolved repository can leave a turn selected as a fallback.
+  const showRecovery =
+    repositoryUnresolved && !(selected?.kind === "turn" && selected.id === savedSectionId);
+  return {
+    showRecovery,
+    showError:
+      selected === null ||
+      showRecovery ||
+      selected.kind === "working-tree" ||
+      selected.kind === "branch-range",
+  };
 }
 
 export interface ReviewRenderableHunkRow {
@@ -592,6 +613,7 @@ export function reviewTurnDiffsBySectionId(
 }
 
 export function buildReviewSectionItems(input: {
+  readonly repositoryPath?: string;
   readonly checkpoints: ReadonlyArray<ThreadCheckpointSummary>;
   readonly gitSections: ReadonlyArray<ReviewDiffPreviewSource>;
   readonly turnDiffById: Readonly<Record<string, string | undefined>>;
@@ -622,13 +644,14 @@ export function buildReviewSectionItems(input: {
   );
 
   const gitItems = GIT_SECTION_KINDS.flatMap<ReviewSectionItem>((kind) => {
+    const id = reviewGitSectionId(kind, input.repositoryPath);
     const section = input.gitSections.find(
       (candidate): candidate is ReviewGitSource => candidate.kind === kind,
     );
     if (section) {
       return [
         {
-          id: `git:${kind}`,
+          id,
           kind,
           title: section.title,
           subtitle: gitSubtitle(section, resolve),
@@ -645,7 +668,7 @@ export function buildReviewSectionItems(input: {
       ? []
       : [
           {
-            id: `git:${kind}`,
+            id,
             kind,
             title: resolve(GIT_PLACEHOLDER_TITLES[kind]),
             subtitle: null,
@@ -669,7 +692,7 @@ export function getDefaultReviewSectionId(
   return (
     (
       sections.find((section) => section.kind === kind) ??
-      sections.find((section) => section.id === CHANGES_SECTION_ID) ??
+      sections.find((section) => section.kind === "branch-range") ??
       sections[0]
     )?.id ?? null
   );

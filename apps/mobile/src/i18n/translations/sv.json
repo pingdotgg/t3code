@@ -14285,5 +14285,9 @@
   "1200e62a6d540c14": [["hop"], " · Inte kontrollerad"],
   "35191466396e93e0": ["+", ["percent"], " % nu"],
   "eb1790e015a8b351": ["+", ["percent"], " % Återställs strax"],
-  "8e371011c030c973": ["+", ["percent"], " % om ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], " % om ", ["duration"]],
+  "fd1b49d6dd870060": "Välj Git-repo",
+  "0ce183679c6173d4": "Arbetsytans repo",
+  "72d2f90292ea3040": "Granska trådens repo",
+  "aa1c6de0d98da98a": "Sökningen efter repon är ofullständig."
 }

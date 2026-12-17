@@ -14477,5 +14477,9 @@
   "1200e62a6d540c14": [["hop"], " · Non vérifié"],
   "35191466396e93e0": ["+", ["percent"], " % maintenant"],
   "eb1790e015a8b351": ["+", ["percent"], " % Réinitialisation imminente"],
-  "8e371011c030c973": ["+", ["percent"], " % dans ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], " % dans ", ["duration"]],
+  "fd1b49d6dd870060": "Choisir un dépôt Git",
+  "0ce183679c6173d4": "Dépôt de l’espace de travail",
+  "72d2f90292ea3040": "Examiner le dépôt du fil",
+  "aa1c6de0d98da98a": "La détection des dépôts est incomplète."
 }

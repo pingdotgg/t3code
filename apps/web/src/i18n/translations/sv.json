@@ -23544,5 +23544,10 @@
   "1d39176684bf17b3": "Det gick inte att infoga färdighetens instruktioner. Välj en fullständig, läsbar lokal färdighetsfil.",
   "c626556267b04869": "Dikteringen skickades inte. Spara nycklarna säkert eller ta bort dem från det ursprungliga utkastet och skicka igen.",
   "215ec8bfe5df602c": "Infogar fortfarande färdighetens instruktioner i det här meddelandet.",
-  "3f03e263cdc77407": "Skicka igen när de visas i utkastet."
+  "3f03e263cdc77407": "Skicka igen när de visas i utkastet.",
+  "0ce183679c6173d4": "Arbetsytans repo",
+  "aa1c6de0d98da98a": "Sökningen efter repon är ofullständig.",
+  "72d2f90292ea3040": "Granska trådens repo",
+  "5bac367702e955b5": "Inget matchande repo.",
+  "1b727bb3d57c58f2": "Sök efter repo..."
 }
