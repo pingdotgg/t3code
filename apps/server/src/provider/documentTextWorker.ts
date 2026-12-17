@@ -2694,28 +2694,20 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       if (notesCut) throw new Truncation("XML node limit");
     } else if ([".odt", ".ods", ".odp"].includes(extension)) {
       const odfFamily = (): OdfStyleFamily => ({ common: new Map(), automatic: new Map() });
+      // Impress saves raised runs with the same text styles as Writer.
       const odfTextStyles: OdfTextStyles | undefined =
-        extension === ".odt" ? { text: odfFamily(), paragraph: odfFamily() } : undefined;
-      if (odfTextStyles) {
-        const namedStyles = files.get(part("styles.xml"));
-        if (namedStyles !== undefined) {
-          try {
-            xml(namedStyles, extension, undefined, odfTextStyles);
-          } catch {
-            // A partial or oversized optional styles part must not hide otherwise readable text.
-            odfTextStyles.text = odfFamily();
-            odfTextStyles.paragraph = odfFamily();
-          }
-        }
-      }
+        extension === ".ods" ? undefined : { text: odfFamily(), paragraph: odfFamily() };
       // Layers are declared in styles.xml and referenced by draw:layer on each object.
       const odfHiddenLayers = extension === ".odp" ? new Set<string>() : undefined;
-      const layerStyles = odfHiddenLayers && files.get(part("styles.xml"));
-      if (odfHiddenLayers && layerStyles !== undefined) {
+      const namedStyles = odfTextStyles && files.get(part("styles.xml"));
+      if (odfTextStyles && namedStyles !== undefined) {
         try {
-          xml(layerStyles, extension, undefined, undefined, odfHiddenLayers);
+          xml(namedStyles, extension, undefined, odfTextStyles, odfHiddenLayers);
         } catch {
-          odfHiddenLayers.clear();
+          // A partial or oversized optional styles part must not hide otherwise readable text.
+          odfTextStyles.text = odfFamily();
+          odfTextStyles.paragraph = odfFamily();
+          odfHiddenLayers?.clear();
         }
       }
       const content = readText("content.xml", undefined, odfTextStyles, odfHiddenLayers);
