@@ -321,6 +321,24 @@ index b6e0a3892eb5416b1badf447d4f8c4e4baef828c..4660fb4b7b49ec44e78fb413a543dd5f
            builder.setWeight(weight);
            builder.setItalic(isItalic);
            typeface = builder.build();
+diff --git a/android/src/main/java/com/horcrux/svg/TextView.java b/android/src/main/java/com/horcrux/svg/TextView.java
+index fdf5cb2a063ad4578ae99b563f428636a848d4d9..0f014208105fc298cad3c11b77fc2dcba5c701d2 100644
+--- a/android/src/main/java/com/horcrux/svg/TextView.java
++++ b/android/src/main/java/com/horcrux/svg/TextView.java
+@@ -71,7 +71,12 @@ class TextView extends GroupView {
+   }
+ 
+   public void setMethod(@Nullable String alignment) {
+-    mAlignmentBaseline = AlignmentBaseline.getEnum(alignment);
++    try {
++      mAlignmentBaseline = AlignmentBaseline.getEnum(alignment);
++    } catch (IllegalArgumentException e) {
++      // an unknown alignment (e.g. alignment-baseline="inherit") falls back instead of crashing
++      mAlignmentBaseline = AlignmentBaseline.baseline;
++    }
+     invalidate();
+   }
+ 
 diff --git a/apple/Text/RNSVGGlyphContext.mm b/apple/Text/RNSVGGlyphContext.mm
 index 7e6d475be0e8489ce0c23d3cedb8742e7b2b9357..1c98e26ab70c2496a92c5a01fd9da075affe07fe 100644
 --- a/apple/Text/RNSVGGlyphContext.mm
