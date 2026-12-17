@@ -7,16 +7,16 @@ import {
 import { stripInlineContextReferences } from "~/lib/composerContextReferences";
 import type { Nodes } from "hast";
 import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
+import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 
-import { markdownHtmlComments, markdownTree } from "~/markdown/wordsHast";
+import { isMarkdownHardBreak, markdownHtmlComments, markdownTree } from "~/markdown/wordsHast";
 import { PREVIEW_BLOCK_TAGS } from "./pullRequestMarkdown.logic";
 import { markdownProseDirection, type TextDirection } from "~/textDirection";
 import {
   sourceControlClients,
   type ChangeRequestTerminology,
 } from "@t3tools/client-runtime/source-control-clients";
-import { projectChangeRequestUrl } from "@t3tools/client-runtime/change-request-links";
 import * as Schema from "effect/Schema";
 import type { AsyncResult } from "effect/reactivity";
 import {
@@ -54,9 +54,9 @@ import {
   visibleThreadPullRequests,
 } from "@t3tools/client-runtime/thread-pull-requests";
 
-import { msg, select } from "gt-react";
+import { type M, mSource, msg, select } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { inferReviewCommentFenceLanguage, type ReviewCommentContext } from "~/reviewCommentContext";
 
 import { changeRequestTermKind } from "./changeRequestTerm";
@@ -251,7 +251,10 @@ export function threadPullRequestPanelTarget(thread: {
   return thread.linkedPullRequest ?? thread.branchPullRequest ?? null;
 }
 
-export function pullRequestHandoffLabels(inThisThread: boolean, resolve: MessageResolver = m) {
+export function pullRequestHandoffLabels(
+  inThisThread: boolean,
+  resolve: MessageResolver = mSource,
+) {
   // Beside a composer a remark's Fix shares its header with Add to chat.
   return inThisThread
     ? {
@@ -335,7 +338,7 @@ export function classifyPullRequestChecks(
 
 export function describePullRequestChecks(
   checks: ReadonlyArray<PullRequestCheck>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (checks.length === 0) return resolve(msg("No checks reported"));
   const failed = checks.filter(
@@ -536,19 +539,20 @@ export function groupPullRequestTimelineConversations(
   events: ReadonlyArray<PullRequestTimelineEvent>,
 ): ReadonlyArray<PullRequestTimelineRow> {
   const rows: PullRequestTimelineRow[] = [];
+  let group: PullRequestTimelineEvent[] | undefined;
   for (const event of events) {
     if (
       (event.kind === "comment" || event.kind === "review") &&
       event.thread === undefined &&
       pullRequestReviewOutcome(event.reviewState) === null
     ) {
-      const last = rows.at(-1);
-      if (last?.kind === "comments") {
-        rows[rows.length - 1] = { kind: "comments", events: [...last.events, event] };
-      } else {
-        rows.push({ kind: "comments", events: [event] });
+      if (!group) {
+        group = [];
+        rows.push({ kind: "comments", events: group });
       }
+      group.push(event);
     } else {
+      group = undefined;
       rows.push({ kind: "event", event });
     }
   }
@@ -795,7 +799,12 @@ function markdownExcerpt(
       const first = paragraph?.tagName === "p" ? paragraph.children[0] : undefined;
       if (first?.type === "text") {
         const marker = GITHUB_ALERT_MARKER.exec(first.value);
-        if (marker && (/[\r\n]$/.test(marker[0]) || paragraph?.children.length === 1)) {
+        if (
+          marker &&
+          (/[\r\n]$/.test(marker[0]) ||
+            paragraph?.children.length === 1 ||
+            isMarkdownHardBreak(paragraph?.children[1]))
+        ) {
           first.value = first.value.slice(marker[0].length);
         }
       }
@@ -814,13 +823,18 @@ function markdownExcerpt(
   if (text.length <= LINK_EXCERPT_LENGTH) {
     return { excerpt: text, direction: markdownProseDirection(shown) };
   }
-  let end = LINK_EXCERPT_LENGTH - 1;
-  // Never end on a lone high surrogate.
-  const last = text.charCodeAt(end - 1);
-  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+  // Cut on a whole grapheme, so a flag or joined emoji at the cut is not left in half.
+  const characters = Array.from(text);
+  let end = 0;
+  for (let units = 0; end < characters.length; end++) {
+    units += characters[end]!.length;
+    if (units > LINK_EXCERPT_LENGTH - 1) break;
+  }
+  end = graphemeCutIndex(characters, end);
+  const kept = trimCutPrefix(characters.slice(0, end).join(""), characters[end] ?? "");
   return {
-    excerpt: `${text.slice(0, end).trimEnd()}…`,
-    direction: markdownProseDirection(shown.slice(0, end)),
+    excerpt: `${kept}…`,
+    direction: markdownProseDirection(shown.slice(0, kept.length)),
   };
 }
 
@@ -878,7 +892,7 @@ export function buildPullRequestTimeline(
     "provider" | "createdAt" | "author" | "commits" | "comments" | "mergedAt" | "closedAt"
   > &
     Partial<Pick<PullRequestDetailView, "reviewThreads" | "overviewThreads">>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<PullRequestTimelineEvent> {
   const term = changeRequestTermKind(sourceControlClients.get(detail.provider).changeRequest);
   return [
@@ -1011,13 +1025,15 @@ const FINDING_BODY_MAX_LENGTH = 1_000;
 function bounded(value: string): string {
   const trimmed = value.trim();
   if (trimmed.length <= FINDING_BODY_MAX_LENGTH) return trimmed;
-  let end = FINDING_BODY_MAX_LENGTH - 3;
-  const previous = trimmed.charCodeAt(end - 1);
-  const next = trimmed.charCodeAt(end);
-  if (previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
-    end -= 1;
+  // Cut on a whole grapheme, so a flag or joined emoji at the cut is not left in half.
+  const characters = Array.from(trimmed);
+  let end = 0;
+  for (let units = 0; end < characters.length; end++) {
+    units += characters[end]!.length;
+    if (units > FINDING_BODY_MAX_LENGTH - 3) break;
   }
-  return `${trimmed.slice(0, end).trimEnd()}...`;
+  end = graphemeCutIndex(characters, end);
+  return `${trimCutPrefix(characters.slice(0, end).join(""), characters[end] ?? "")}...`;
 }
 
 function boundedField(value: string): string {
@@ -1438,11 +1454,17 @@ function remarkText(remark: string, review: ReadonlyArray<string>): string {
     COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS - after.length - 200,
   );
   if (remark.length <= room) return `${remark}\n\n${after}`;
-  let end = room;
-  const last = remark.charCodeAt(end - 1);
-  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
-  const omitted = remark.length - end;
-  return `${remark.slice(0, end)}\n… ${omitted} more characters of the review summary are omitted; read it at the review link.\n\n${after}`;
+  // Cut on a whole grapheme, so a flag or joined emoji at the cut is not left in half.
+  const characters = Array.from(remark);
+  let end = 0;
+  for (let units = 0; end < characters.length; end++) {
+    units += characters[end]!.length;
+    if (units > room) break;
+  }
+  end = graphemeCutIndex(characters, end);
+  const kept = trimCutPrefix(characters.slice(0, end).join(""), characters[end] ?? "");
+  const omitted = remark.length - kept.length;
+  return `${kept}\n… ${omitted} more characters of the review summary are omitted; read it at the review link.\n\n${after}`;
 }
 
 /** A GitHub review summary's link and the line comments it posted, which live in other threads. */
@@ -1664,7 +1686,7 @@ export function readableFailure(failure: unknown, hint: string): string {
 
 const isGitCommandError = Schema.is(GitCommandError);
 
-export function checkoutFailureDescription(failure: unknown): string {
+export function checkoutFailureDescription(failure: unknown, m: M): string {
   const description = isGitCommandError(failure)
     ? failure.reason === undefined
       ? failure.detail
@@ -1742,36 +1764,6 @@ export function resolvePullRequestReferenceHost(
   if (reference.host !== undefined || !identity?.provider) return reference;
   const host = sourceControlClients.get(identity.provider).checkoutChangeRequestHost(identity);
   return host === null ? reference : { ...reference, host };
-}
-
-/**
- * The provider that serves a reference and its page there. A reference naming another host than
- * the project's (a TanStack Source PR in a GitHub checkout) belongs to that host, not the project.
- */
-export function pullRequestReferenceHostTarget(
-  reference: PullRequestRef,
-  identity: RepositoryIdentity | null | undefined,
-): { readonly provider: SourceControlProviderKind | undefined; readonly url: string | null } {
-  // Only another forge's own public host is foreign: a self-hosted project host has no public
-  // definition, and stays the project's.
-  const definition =
-    reference.host === undefined
-      ? undefined
-      : sourceControlClients.findByPublicHost(reference.host);
-  if (reference.host === undefined || !definition || definition.kind === identity?.provider) {
-    return {
-      provider: identity?.provider,
-      url: projectChangeRequestUrl(identity, reference.repository, reference.number),
-    };
-  }
-  return {
-    provider: definition.kind,
-    url: definition.changeRequestUrl({
-      host: reference.host,
-      repository: reference.repository,
-      number: reference.number,
-    }),
-  };
 }
 
 interface PullRequestDetailSnapshotRef {

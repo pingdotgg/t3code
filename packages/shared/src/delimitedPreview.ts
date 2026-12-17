@@ -62,6 +62,7 @@ export function parseDelimitedPreview(
     else truncated = true;
     cell = "";
   };
+  const boundary = delimiter === "," ? /[",\r\n]/g : delimiter === ";" ? /[";\r\n]/g : /["\t\r\n]/g;
   for (let index = rowStart; index < text.length; index++) {
     const char = text[index];
     if (char === '"') {
@@ -86,8 +87,15 @@ export function parseDelimitedPreview(
         if (rows.length === maxRows)
           return { rows, truncated: truncated || index < text.length - 1 };
       }
-    } else if (cell.length <= maxCellLength) cell += char;
-    else truncated = true;
+    } else {
+      boundary.lastIndex = index + 1;
+      const next = boundary.exec(text)?.index ?? text.length;
+      // Keep one code unit past the limit so endCell still sees and reports the overflow.
+      if (cell.length <= maxCellLength)
+        cell += text.slice(index, Math.min(next, index + maxCellLength + 1 - cell.length));
+      else truncated = true;
+      index = next - 1;
+    }
   }
   if (rowStart < text.length) {
     endCell();
@@ -185,7 +193,7 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
       }
       if (dataRecords > 0) return quotedDelimiter ?? ",";
       if (inHeader) return ",";
-      if (inputComplete) return headerSemicolons > headerCommas ? ";" : ",";
+      if (inputComplete) return quotedDelimiter ?? (headerSemicolons > headerCommas ? ";" : ",");
       // Trust a comma-free header unless the partial record already rules it out.
       return headerCommas === 0 && semicolons <= headerSemicolons ? ";" : ",";
     },

@@ -296,6 +296,23 @@ describe("serializeRenderedMarkdownFragment", () => {
     expect(serializeTableElementToMarkdown(table as unknown as Element)).toBe(expectedTable);
   });
 
+  it("keeps numeric superscripts distinct from ordinary digits when pasted back", () => {
+    const sup = (value: string) => new FakeElement("SUP").append(new FakeText(value));
+    const value = new FakeElement("SPAN").append(
+      new FakeText("109 vs 10"),
+      sup("9"),
+      new FakeText(" and 10"),
+      sup("-6"),
+    );
+    const expected = "109 vs 10⁹ and 10⁻⁶";
+    const copied = serializeRenderedMarkdownFragment(asNode(value));
+    expect(textOf(readUserBack(copied))).toBe(expected);
+    const table = renderedTable([new FakeText("Values")], [value]);
+    expect(serializeTableElementToMarkdown(table as unknown as Element)).toBe(
+      `| Values |\n| --- |\n| ${expected} |`,
+    );
+  });
+
   it("copies a bare web address as shown when its destination is the normalized spelling", () => {
     const container = new FakeElement("DIV").append(
       new FakeElement("A", [], { href: "https://de.wikipedia.org/wiki/Stra%C3%9Fe" }).append(
@@ -307,18 +324,18 @@ describe("serializeRenderedMarkdownFragment", () => {
     );
   });
 
-  it("keeps a copied bare URL separate from a following wildcard", () => {
+  it.each(["* only", "获取文档"])("keeps %s outside the copied URL", (suffix) => {
     const url = "https://example.com/api/";
     const anchor = new FakeElement("A", [], { href: url }).append(new FakeText(url));
     const container = new FakeElement("DIV").append(
       new FakeText("CORS allows "),
       anchor,
-      new FakeText("* only"),
+      new FakeText(suffix),
     );
 
     const paragraph = readUserBack(serializeRenderedMarkdownFragment(asNode(container)));
     expect(elementsOf(paragraph)[0]?.properties.href).toBe(url);
-    expect(textOf(paragraph)).toBe(`CORS allows ${url}* only`);
+    expect(textOf(paragraph)).toBe(`CORS allows ${url}${suffix}`);
   });
 
   it.each([
@@ -549,6 +566,45 @@ describe("copying a table as CSV", () => {
     );
   });
 
+  it("keeps checked and unchecked table cells distinct from empty cells", () => {
+    const checked = new FakeElement("INPUT", [], { type: "checkbox" });
+    checked.checked = true;
+    const table = renderedTable(
+      [new FakeText("Done")],
+      [checked],
+      [new FakeElement("INPUT", [], { type: "checkbox" })],
+      [new FakeElement("INPUT", [], { type: "text" })],
+    ) as unknown as Element;
+
+    expect(serializeTableElementToCsv(table)).toBe("Done\n[x]\n[ ]\n");
+    expect(serializeTableElementToMarkdown(table)).toBe(
+      "| Done |\n| --- |\n| [x] |\n| [ ] |\n|  |",
+    );
+  });
+
+  it("keeps repeated spaces inside inline code distinct in copied CSV", () => {
+    const code = (value: string) => new FakeElement("CODE").append(new FakeText(value));
+    const table = renderedTable(
+      [new FakeText("Case"), new FakeText("Value")],
+      [new FakeText("A"), code('"a b"')],
+      [new FakeText("B"), code('"a  b"')],
+      [new FakeText("C"), code('"a,b"')],
+      [new FakeText("D"), new FakeText("a  b")],
+      [new FakeText("E"), code(" a ")],
+      [new FakeText("F"), new FakeText("\u00a0")],
+      [new FakeText("G"), new FakeText("\u00a0a \u00a0\t\r\n\u00a0b\u00a0")],
+    ) as unknown as Element;
+
+    // Inline code is verbatim, so B's two spaces survive; prose in D, F and G still collapses.
+    // E's edge spaces are quoted so a CSV reader keeps them.
+    expect(serializeTableElementToCsv(table)).toBe(
+      'Case,Value\nA,"""a b"""\nB,"""a  b"""\nC,"""a,b"""\nD,a b\nE," a "\nF,\nG,a b',
+    );
+    expect(serializeTableElementForChat(table).text).toMatch(/"a {2}b"/);
+    expect(serializeTableElementToHtml(table)).toMatch(/a&nbsp;&nbsp;b/);
+    expect(serializeTableElementToHtml(table)).toMatch(/>&nbsp;a /);
+  });
+
   it("keeps each column's left, centre and right alignment in copied Markdown", () => {
     // The chat renders a GFM column alignment as the cell's text-align style.
     const th = (value: string, textAlign: string) =>
@@ -563,6 +619,23 @@ describe("copying a table as CSV", () => {
     // An RTL table moves an unmarked column to the right, so an explicit left must survive.
     expect(serializeTableElementToMarkdown(table as unknown as Element).split("\n")[1]).toBe(
       "| :--- | :---: | ---: | --- |",
+    );
+  });
+
+  it("keeps literal backslashes before pipes in inline code without shifting the next cell", () => {
+    const patterns = [String.raw`red\|blue`, String.raw`red\\|blue`, String.raw`red\\\|blue`];
+    const table = renderedTable(
+      [new FakeText("Regex"), new FakeText("Matches")],
+      ...patterns.map((pattern) => [
+        new FakeElement("CODE").append(new FakeText(pattern)),
+        new FakeText("red|blue"),
+      ]),
+    );
+
+    const parsed = readBack(serializeTableElementToMarkdown(table as unknown as Element));
+    const rows = elementsOf(elementsOf(parsed)[1]!);
+    expect(rows.map((row) => elementsOf(row).map(textOf))).toEqual(
+      patterns.map((pattern) => [pattern, "red|blue"]),
     );
   });
 
