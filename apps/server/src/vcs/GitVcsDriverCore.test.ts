@@ -7841,6 +7841,286 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           );
         }),
     );
+    it.effect(
+      "defers same-second new worktree index refreshes while preserving post-rollover, rollback, edits, staging, locks, split-index, and removal",
+      () =>
+        Effect.gen(function* () {
+          const checkoutSecond = 1_700_000_000;
+          const cwd = yield* makeTmpDir();
+          const { initialBranch } = yield* initRepoWithCommit(cwd);
+          yield* writeTextFile(cwd, "tracked.txt", "aaaa\n");
+          yield* git(cwd, ["add", "tracked.txt"]);
+          yield* git(cwd, ["commit", "-m", "add tracked"]);
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const delegateSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+          const worktrees = yield* makeTmpDir("git-worktrees-");
+
+          const indexMtimeSecond = (wt: string) =>
+            git(wt, ["rev-parse", "--git-path", "index"]).pipe(
+              Effect.map((rel) =>
+                Number(
+                  NodeFS.statSync(path.resolve(wt, rel), { bigint: true }).mtimeNs / 1_000_000_000n,
+                ),
+              ),
+            );
+
+          const makeRefreshDriver = (options?: {
+            readonly onRefresh?: () => Effect.Effect<void>;
+            readonly keepStaleMtimeOnRefresh?: boolean;
+          }) =>
+            Effect.gen(function* () {
+              const refreshes: Array<{ indexFile: string | undefined }> = [];
+              const backgroundDone = yield* Deferred.make<void>();
+              const spawner = ChildProcessSpawner.make((command) => {
+                if (!ChildProcess.isStandardCommand(command)) return delegateSpawner.spawn(command);
+                const commandCwd =
+                  command.options.cwd === undefined ? undefined : String(command.options.cwd);
+                const stampWorktreeIndex = (wt: string) => {
+                  const idx = NodePath.resolve(
+                    wt,
+                    NodeChildProcess.execFileSync("git", ["rev-parse", "--git-path", "index"], {
+                      cwd: wt,
+                      encoding: "utf8",
+                    }).trim(),
+                  );
+                  if (NodeFS.existsSync(idx))
+                    NodeFS.utimesSync(idx, checkoutSecond, checkoutSecond);
+                  const tracked = NodePath.join(wt, "tracked.txt");
+                  if (NodeFS.existsSync(tracked)) {
+                    NodeFS.utimesSync(tracked, checkoutSecond, checkoutSecond);
+                  }
+                };
+                if (
+                  commandCwd !== undefined &&
+                  command.args.includes("rev-parse") &&
+                  command.args.includes("index")
+                ) {
+                  stampWorktreeIndex(commandCwd);
+                }
+                if (command.args.includes("update-index") && command.args.includes("--refresh")) {
+                  refreshes.push({
+                    indexFile:
+                      command.options.env?.GIT_INDEX_FILE === undefined
+                        ? undefined
+                        : String(command.options.env.GIT_INDEX_FILE),
+                  });
+                  return (options?.onRefresh ? options.onRefresh() : Effect.void).pipe(
+                    Effect.andThen(delegateSpawner.spawn(command)),
+                    Effect.map((handle) =>
+                      options?.keepStaleMtimeOnRefresh && commandCwd !== undefined
+                        ? ChildProcessSpawner.makeHandle({
+                            ...handle,
+                            exitCode: handle.exitCode.pipe(
+                              Effect.tap(() => Effect.sync(() => stampWorktreeIndex(commandCwd))),
+                            ),
+                          })
+                        : handle,
+                    ),
+                  );
+                }
+                return delegateSpawner.spawn(command);
+              });
+              const spyFs = FileSystem.make({
+                ...fs,
+                remove: (target, removeOptions) =>
+                  fs
+                    .remove(target, removeOptions)
+                    .pipe(
+                      Effect.ensuring(
+                        target.includes(".t3-refresh-") && !target.endsWith(".lock")
+                          ? Deferred.succeed(backgroundDone, undefined).pipe(Effect.asVoid)
+                          : Effect.void,
+                      ),
+                    ),
+              });
+              const driver = yield* makeGitVcsDriverCore().pipe(
+                Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+                Effect.provideService(FileSystem.FileSystem, spyFs),
+                Effect.provide(layerServerConfig),
+              );
+              return {
+                driver,
+                refreshes,
+                awaitBackground: () => Deferred.await(backgroundDone),
+              };
+            });
+
+          // 1. Same-second checkout defers to one background copy/swap and preserves same-second edits.
+          {
+            const { driver, refreshes, awaitBackground } = yield* makeRefreshDriver();
+            yield* TestClock.setTime(checkoutSecond * 1000 + 200);
+            const wt = path.join(worktrees, "deferred-edit");
+            yield* driver.createWorktree({
+              cwd,
+              path: wt,
+              refName: initialBranch,
+              newRefName: "feature/deferred-edit",
+            });
+            assert.equal(refreshes.length, 0);
+            yield* git(wt, ["config", "core.trustctime", "false"]);
+            yield* writeTextFile(wt, "tracked.txt", "bbbb\n");
+            NodeFS.utimesSync(path.join(wt, "tracked.txt"), checkoutSecond, checkoutSecond);
+            yield* TestClock.adjust("850 millis");
+            yield* awaitBackground();
+            assert.equal(refreshes.length, 1);
+            assert.isDefined(refreshes[0]!.indexFile);
+            assert.isAbove(yield* indexMtimeSecond(wt), checkoutSecond);
+            assert.equal(yield* git(wt, ["diff", "--name-only"]), "tracked.txt");
+          }
+
+          // 2. Post-rollover (including inside the 50ms kernel tick margin) refreshes immediately once.
+          {
+            const { driver, refreshes } = yield* makeRefreshDriver();
+            yield* TestClock.setTime((checkoutSecond + 1) * 1000 + 15);
+            const wt = path.join(worktrees, "post-rollover");
+            yield* driver.createWorktree({
+              cwd,
+              path: wt,
+              refName: initialBranch,
+              newRefName: "feature/post-rollover",
+            });
+            assert.equal(refreshes.length, 1);
+            assert.isUndefined(refreshes[0]!.indexFile);
+            assert.isAbove(yield* indexMtimeSecond(wt), checkoutSecond);
+            yield* TestClock.adjust("2 seconds");
+            assert.equal(refreshes.length, 1);
+          }
+
+          // 3. Synchronous rollback waits out the checkout second and refreshes once before returning.
+          {
+            const { driver, refreshes } = yield* makeRefreshDriver();
+            yield* TestClock.setTime(checkoutSecond * 1000 + 200);
+            const wt = path.join(worktrees, "rollback");
+            const fiber = yield* driver
+              .createWorktree(
+                { cwd, path: wt, refName: initialBranch, newRefName: "feature/rollback" },
+                { refreshIndexBeforeReturning: true },
+              )
+              .pipe(Effect.forkChild);
+            yield* TestClock.adjust("850 millis");
+            yield* Fiber.join(fiber);
+            assert.equal(refreshes.length, 1);
+            assert.isUndefined(refreshes[0]!.indexFile);
+            assert.isAbove(yield* indexMtimeSecond(wt), checkoutSecond);
+          }
+
+          // 4. A newer user index skips the background copy; concurrent staging aborts the swap.
+          {
+            const { driver, refreshes, awaitBackground } = yield* makeRefreshDriver();
+            yield* TestClock.setTime(checkoutSecond * 1000 + 200);
+            const wt = path.join(worktrees, "newer-user-index");
+            yield* driver.createWorktree({
+              cwd,
+              path: wt,
+              refName: initialBranch,
+              newRefName: "feature/newer-user-index",
+            });
+            yield* writeTextFile(wt, "staged.txt", "staged\n");
+            yield* git(wt, ["add", "staged.txt"]);
+            yield* TestClock.adjust("850 millis");
+            yield* awaitBackground();
+            assert.equal(refreshes.length, 0);
+            assert.include(yield* git(wt, ["diff", "--cached", "--name-only"]), "staged.txt");
+          }
+          {
+            const refreshStarted = yield* Deferred.make<void>();
+            const releaseRefresh = yield* Deferred.make<void>();
+            const { driver, awaitBackground } = yield* makeRefreshDriver({
+              onRefresh: () =>
+                Deferred.succeed(refreshStarted, undefined).pipe(
+                  Effect.andThen(Deferred.await(releaseRefresh)),
+                ),
+            });
+            yield* TestClock.setTime(checkoutSecond * 1000 + 200);
+            const wt = path.join(worktrees, "concurrent-stage");
+            yield* driver.createWorktree({
+              cwd,
+              path: wt,
+              refName: initialBranch,
+              newRefName: "feature/concurrent-stage",
+            });
+            yield* TestClock.adjust("850 millis");
+            yield* Deferred.await(refreshStarted);
+            yield* writeTextFile(wt, "concurrent.txt", "kept\n");
+            yield* git(wt, ["add", "concurrent.txt"]);
+            yield* Deferred.succeed(releaseRefresh, undefined);
+            yield* awaitBackground();
+            assert.include(yield* git(wt, ["diff", "--cached", "--name-only"]), "concurrent.txt");
+          }
+
+          // 5. Existing index.lock is preserved and split-index copies never expire the shared index.
+          {
+            yield* git(cwd, ["config", "core.splitIndex", "true"]);
+            yield* git(cwd, ["config", "splitIndex.sharedIndexExpire", "now"]);
+            yield* git(cwd, ["config", "splitIndex.maxPercentChange", "0"]);
+            const { driver, awaitBackground } = yield* makeRefreshDriver();
+            yield* TestClock.setTime(checkoutSecond * 1000 + 200);
+            const wt = path.join(worktrees, "split-and-lock");
+            yield* driver.createWorktree({
+              cwd,
+              path: wt,
+              refName: initialBranch,
+              newRefName: "feature/split-and-lock",
+            });
+            const indexPath = path.resolve(
+              wt,
+              yield* git(wt, ["rev-parse", "--git-path", "index"]),
+            );
+            NodeFS.utimesSync(
+              path.join(wt, "tracked.txt"),
+              checkoutSecond - 10,
+              checkoutSecond - 10,
+            );
+            yield* fs.writeFileString(`${indexPath}.lock`, "held-by-git");
+            yield* TestClock.adjust("850 millis");
+            yield* awaitBackground();
+            assert.equal(yield* fs.readFileString(`${indexPath}.lock`), "held-by-git");
+            yield* fs.remove(`${indexPath}.lock`);
+            assert.equal(yield* git(wt, ["status", "--porcelain"]), "");
+            yield* git(cwd, ["config", "--unset", "core.splitIndex"]);
+            yield* git(cwd, ["config", "--unset", "splitIndex.sharedIndexExpire"]);
+            yield* git(cwd, ["config", "--unset", "splitIndex.maxPercentChange"]);
+          }
+
+          // 6. Unusual filesystem clocks (ahead/behind) run once without sleeping; removal stops pending work.
+          {
+            const { driver, refreshes } = yield* makeRefreshDriver({
+              keepStaleMtimeOnRefresh: true,
+            });
+            yield* TestClock.setTime(0);
+            yield* driver.createWorktree({
+              cwd,
+              path: path.join(worktrees, "clock-ahead"),
+              refName: initialBranch,
+              newRefName: "feature/clock-ahead",
+            });
+            yield* TestClock.setTime((checkoutSecond + 10) * 1000);
+            yield* driver.createWorktree({
+              cwd,
+              path: path.join(worktrees, "clock-behind"),
+              refName: initialBranch,
+              newRefName: "feature/clock-behind",
+            });
+            assert.equal(refreshes.length, 2);
+          }
+          {
+            const { driver, refreshes, awaitBackground } = yield* makeRefreshDriver();
+            yield* TestClock.setTime(checkoutSecond * 1000 + 200);
+            const wt = path.join(worktrees, "removed-early");
+            yield* driver.createWorktree({
+              cwd,
+              path: wt,
+              refName: initialBranch,
+              newRefName: "feature/removed-early",
+            });
+            yield* driver.removeWorktree({ cwd, path: wt, force: true });
+            yield* awaitBackground();
+            yield* TestClock.adjust("2 seconds");
+            assert.equal(refreshes.length, 0);
+          }
+        }),
+    );
     it.effect.each(["commit"] as const)(
       "creates a worktree from a %s without recording it as a PR base",
       (kind) =>
