@@ -2826,7 +2826,16 @@
   "fa8574804caba656": ["Dormindo em ", ["step"]],
   "2f83677044ff3a39": ["Na fila de ", ["pool"]],
   "9857884318f5d36c": ["Executa ", ["run"]],
-  "b587ba15d20394a8": [["count"], " execuções em andamento"],
+  "9be4e622660e62f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " execução em andamento"],
+        "other": [["count"], " execuções em andamento"]
+      }
+    ]
+  ],
   "6826ad7049c1da32": "Aguardando",
   "3f4c4394275ba960": ["Aguardando ", ["step"]],
   "96e261ec462ae465": "Concluída",
@@ -4162,11 +4171,22 @@
   "9993eae2878cea04": "Compactando o contexto",
   "652d49a870f94e28": ["Contexto compactado de ", ["before"], " → ", ["after"], " tokens"],
   "16c02d4e869171fd": "Contexto compactado",
+  "5ef0f0c490befdec": ["Recusado · ", ["label"]],
+  "dd7a0e610bf902ea": ["Interrompido · ", ["label"]],
+  "9853fc48123a72bc": ["Falha · ", ["label"]],
   "72161971be7a78f6": "Executando comando",
   "0ab0a23e9ef2d537": "Comando com falha",
   "f1a5c9265c6696b0": "Comando recusado",
   "0e2fac3a29f00795": "Comando interrompido",
   "88a050751d858e0e": "Comando executado",
+  "07376fb60aafbb40": ["Recusado · ", ["path"]],
+  "fab434b13ad60559": ["Interrompido · ", ["path"]],
+  "ab679a5ba95bf9b2": ["Falha ao criar ", ["label"]],
+  "ff98175d9ea0ed3b": ["Falha ao editar ", ["label"]],
+  "2c35be7a859941f0": ["Criando ", ["label"]],
+  "be81ceabbb653b72": ["Editando ", ["label"]],
+  "0f8f5455c3cd666f": ["Criou ", ["label"]],
+  "e33b2780c2056117": ["Editou ", ["label"]],
   "c86bded629290a45": [
     [
       "count",
@@ -4249,7 +4269,6 @@
     ]
   ],
   "55be5bf2ac6ed38e": [["first"], " e ", ["second"]],
-  "b3b574a4fc90cc14": [["items"], " e ", ["last"]],
   "645318050ff9cf71": "Raciocínio",
   "fa44b4c161a9e427": ["Raciocínio (×", ["count"], ")"],
   "db156f54150910d9": [
@@ -7220,7 +7239,6 @@
   "463fcb12d9b63828": "Não foi possível aplicar a seleção de modelo",
   "7e29ccd5cb6fa639": ["A escolha de modelo não foi salva. ", ["detail"]],
   "988da29897defaed": "Tente novamente.",
-  "823d3d690f50920d": "Não foi possível iniciar a sincronização com o áudio do sistema. Verifique as permissões de acesso à tela e ao áudio do sistema.",
   "4ba4497d44b69930": "Não foi possível abrir a resposta citada",
   "7675677d0e0f3d4d": "Esta thread não está mais disponível",
   "98fc8937fe327596": "O título da thread não pode ficar vazio",
@@ -8501,6 +8519,7 @@
       }
     ]
   ],
+  "acd51e3666266cfb": "Escolher modelo",
   "23272f8283b03525": "Pesquisar modelos...",
   "a08041ce01ad26cd": "Pesquisar modelos",
   "245c4473a9c5c88f": "Modelos",
@@ -8986,6 +9005,7 @@
   "c434c1207160aeb8": "Mostrar no Finder",
   "7049e87ccfd8354b": "Mostrar no Explorador de Arquivos",
   "abd263217b93c3fc": "Mostrar em Arquivos",
+  "fa7de5b27d4622aa": "Abrir em uma nova aba",
   "c505637f45050dc1": "Abrir pré-visualização",
   "6d55f7af5d5b5d2c": "Abrir",
   "6bf73d8f769e6ec7": "Abrir com",
@@ -12878,7 +12898,6 @@
   "b39959839820cb3f": "Formata matemática em LaTeX, como $x^2$ ou \\[x^2\\], nas mensagens e nas pré-visualizações de Markdown. O editor de mensagens mantém o código TeX editável.",
   "fbf55f7b88a7ed01": "Redefinir a renderização de matemática para o padrão",
   "742e09370bcf1022": "Renderizar matemática",
-  "73b77a70fe8f8de2": "Quando visível, o minimapa acompanha automaticamente todo o áudio deste dispositivo, incluindo chamadas e alertas. É preciso acessar a tela para iniciar. O vídeo para imediatamente. O áudio fica neste dispositivo e nunca é salvo.",
   "d63c0bde4186681f": "Define a velocidade de abertura e fechamento dos painéis.",
   "2d88cd7fbd517a40": "Redefinir as animações do painel para o padrão",
   "a7bf434e6b31c8fd": "Duração da animação dos painéis",
@@ -13404,7 +13423,6 @@
   "b5c67211f1634ede": "personalizar layout barra lateral thread linha cartão branch worktree ambiente máquina projeto pull request issues terminais agentes ocultar mover",
   "a9c3ac6e1ee4a822": "esforço de raciocínio pensamento barras gráfico palavra rótulo nível editor de mensagens",
   "d588ba32a73e7116": "latex tex katex equações fórmulas markdown",
-  "4e3942af3dfcf2dc": "Sincronizar o minimapa com o áudio do sistema",
   "083607c9731cf2e5": "dev nightly latest canal arte pílula rótulo ocultar nenhum",
   "d63f5cf5fed19b5b": "tipografia família tamanho sistema sans",
   "12133f2f0cd67b83": "tipografia família tamanho editor de mensagens entrada",
@@ -16743,6 +16761,10 @@
   "cbb2708b99542877": "Ações de script",
   "5a73088ccb8d2596": ["vs ", ["ref"]],
   "3b533ffe8f8e843e": "Revertido",
+  "10646f7795b3c9a1": "Resolvido (nativo)",
+  "51b1b6bc6e23c1e5": "Resolvido (portátil)",
+  "928638086d11a534": "Consumido",
+  "7d547d8ad2bdb1a6": "Substituído",
   "560be3ec0622a04c": "em execução",
   "f854bef94bef8739": "com falha",
   "5eec9a47686ed263": "parada",

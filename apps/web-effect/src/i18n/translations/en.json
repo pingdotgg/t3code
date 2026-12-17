@@ -2777,7 +2777,16 @@
   "fa8574804caba656": ["Sleeping at ", ["step"]],
   "2f83677044ff3a39": ["Queued for ", ["pool"]],
   "9857884318f5d36c": ["Runs ", ["run"]],
-  "b587ba15d20394a8": [["count"], " runs under way"],
+  "9be4e622660e62f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " run under way"],
+        "other": [["count"], " runs under way"]
+      }
+    ]
+  ],
   "6826ad7049c1da32": "Waiting",
   "3f4c4394275ba960": ["Waiting for ", ["step"]],
   "96e261ec462ae465": "Finished",
@@ -4038,11 +4047,22 @@
   "9993eae2878cea04": "Compacting context",
   "652d49a870f94e28": ["Context compacted ", ["before"], " → ", ["after"], " tokens"],
   "16c02d4e869171fd": "Context compacted",
+  "5ef0f0c490befdec": ["Declined · ", ["label"]],
+  "dd7a0e610bf902ea": ["Stopped · ", ["label"]],
+  "9853fc48123a72bc": ["Failed · ", ["label"]],
   "72161971be7a78f6": "Running command",
   "0ab0a23e9ef2d537": "Failed command",
   "f1a5c9265c6696b0": "Declined command",
   "0e2fac3a29f00795": "Stopped command",
   "88a050751d858e0e": "Ran command",
+  "07376fb60aafbb40": ["Declined · ", ["path"]],
+  "fab434b13ad60559": ["Stopped · ", ["path"]],
+  "ab679a5ba95bf9b2": ["Failed to create ", ["label"]],
+  "ff98175d9ea0ed3b": ["Failed to edit ", ["label"]],
+  "2c35be7a859941f0": ["Creating ", ["label"]],
+  "be81ceabbb653b72": ["Editing ", ["label"]],
+  "0f8f5455c3cd666f": ["Created ", ["label"]],
+  "e33b2780c2056117": ["Edited ", ["label"]],
   "c86bded629290a45": [
     [
       "count",
@@ -4125,7 +4145,6 @@
     ]
   ],
   "55be5bf2ac6ed38e": [["first"], " and ", ["second"]],
-  "b3b574a4fc90cc14": [["items"], ", and ", ["last"]],
   "645318050ff9cf71": "Thought",
   "fa44b4c161a9e427": ["Thought (×", ["count"], ")"],
   "db156f54150910d9": [
@@ -7056,7 +7075,6 @@
   "463fcb12d9b63828": "Could not apply model selection",
   "7e29ccd5cb6fa639": ["This model pick was not saved. ", ["detail"]],
   "988da29897defaed": "Try again.",
-  "823d3d690f50920d": "Could not start system audio sync. Check screen and system audio permissions.",
   "4ba4497d44b69930": "Could not open the cited response",
   "7675677d0e0f3d4d": "This thread is no longer available",
   "98fc8937fe327596": "Thread title cannot be empty",
@@ -8227,6 +8245,7 @@
       }
     ]
   ],
+  "acd51e3666266cfb": "Choose model",
   "23272f8283b03525": "Search models...",
   "a08041ce01ad26cd": "Search models",
   "245c4473a9c5c88f": "Models",
@@ -8700,6 +8719,7 @@
   "c434c1207160aeb8": "Reveal in Finder",
   "7049e87ccfd8354b": "Reveal in File Explorer",
   "abd263217b93c3fc": "Reveal in Files",
+  "fa7de5b27d4622aa": "Open in new tab",
   "c505637f45050dc1": "Open preview",
   "6d55f7af5d5b5d2c": "Open",
   "6bf73d8f769e6ec7": "Open with",
@@ -12533,7 +12553,6 @@
   "b39959839820cb3f": "Typeset LaTeX math, such as $x^2$ or \\[x^2\\], in messages and Markdown previews. The composer keeps TeX source editable.",
   "fbf55f7b88a7ed01": "Reset math rendering to default",
   "742e09370bcf1022": "Render math",
-  "73b77a70fe8f8de2": "When the minimap is in view, automatically follow all audio on this device, including calls and alerts. Screen access is required to start. Video stops immediately. Audio stays on this device and is never saved.",
   "d63c0bde4186681f": "Set how fast panels open and close.",
   "2d88cd7fbd517a40": "Reset panel animations to default",
   "a7bf434e6b31c8fd": "Panel animation duration",
@@ -13059,7 +13078,6 @@
   "b5c67211f1634ede": "customize layout sidebar thread row card line branch worktree environment machine project pull request issues terminals agents hide move",
   "a9c3ac6e1ee4a822": "reasoning effort thinking bars graph word label level composer",
   "d588ba32a73e7116": "latex tex katex equations formulas markdown",
-  "4e3942af3dfcf2dc": "Sync minimap to system audio",
   "083607c9731cf2e5": "dev nightly latest channel artwork pill label hide none",
   "d63f5cf5fed19b5b": "typography family size system sans",
   "12133f2f0cd67b83": "typography family size composer input",
@@ -16255,6 +16273,10 @@
   "cbb2708b99542877": "Script actions",
   "5a73088ccb8d2596": ["vs ", ["ref"]],
   "3b533ffe8f8e843e": "Reverted",
+  "10646f7795b3c9a1": "Resolved (native)",
+  "51b1b6bc6e23c1e5": "Resolved (portable)",
+  "928638086d11a534": "Consumed",
+  "7d547d8ad2bdb1a6": "Superseded",
   "560be3ec0622a04c": "running",
   "f854bef94bef8739": "failed",
   "5eec9a47686ed263": "stopped",
