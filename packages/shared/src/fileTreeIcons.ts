@@ -4,7 +4,7 @@ import { VIDEO_FILE_EXTENSIONS } from "./video.ts";
 // and language icons, and the file names and extensions that use them. Shaped as
 // @pierre/trees' FileTreeIcons; each app passes it to createFileTreeIconResolver.
 
-export const DOCUMENT_ICON_COLORS: Readonly<Record<string, string>> = {
+const DOCUMENT_ICON_COLORS: Readonly<Record<string, string>> = {
   "t3-file-icon-pdf": "light-dark(#d52c36, #ff6762)",
   "t3-file-icon-word": "light-dark(#1a85d4, #69b1ff)",
   "t3-file-icon-spreadsheet": "light-dark(#199f43, #5ecc71)",
