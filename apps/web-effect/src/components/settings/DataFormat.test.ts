@@ -35,6 +35,9 @@ it.effect(
       assert.strictEqual(formatCpuTime(5_400, mSource), "1.50h");
       assert.strictEqual(formatDiagnosticsDuration(1_999.6), "2 s");
       assert.strictEqual(formatDurationMicros(1_999_999), "2 s");
+      // A unit is picked after rounding, so a collection near one second reads 1 s.
+      assert.strictEqual(formatDurationMicros(999_995), "1 s");
+      assert.strictEqual(formatDurationMicros(999.6), "1 ms");
       assert.isTrue(yield* loadLocale("de"));
       assert.strictEqual(formatCpuPercent(12.34), "12,3");
       assert.strictEqual(formatCount(12_345), "12.345");
