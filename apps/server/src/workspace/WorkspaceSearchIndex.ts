@@ -2145,14 +2145,35 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
   // each read retries until one is in place. Subscribing waits on fff's picker lock, which its
   // watcher holds while it indexes a new folder, so it runs off the JS thread.
   let unwatch: WatchUnsubscribe | undefined;
-  yield* Effect.addFinalizer(() => Effect.sync(() => unwatch?.()));
+  let watchClosed = false;
+  let pendingWatch: Promise<boolean> | undefined;
+  yield* Effect.addFinalizer(() =>
+    Effect.sync(() => {
+      watchClosed = true;
+      unwatch?.();
+    }),
+  );
+  // Callers share one attempt that settles outside their fibers, so an interrupted read cannot
+  // drop a subscription and concurrent reads cannot open a second one.
   const ensureWatching = Effect.fn("WorkspaceSearchIndex.ensureWatching")(function* () {
     if (unwatch) return true;
-    const result = yield* Effect.promise(() =>
-      finder.watchAsync(onWatchBatch).catch(() => undefined),
-    );
-    if (result?.ok) unwatch = result.value;
-    return unwatch !== undefined;
+    if (watchClosed) return false;
+    const attempt = (pendingWatch ??= finder
+      .watchAsync(onWatchBatch)
+      .then((result) => {
+        if (!result.ok) return false;
+        if (watchClosed) {
+          result.value();
+          return false;
+        }
+        unwatch = result.value;
+        return true;
+      })
+      .catch(() => false)
+      .finally(() => {
+        pendingWatch = undefined;
+      }));
+    return yield* Effect.promise(() => attempt);
   });
   const indexScope = yield* Effect.scope;
   const startSymlinkScan = Effect.fn("WorkspaceSearchIndex.startSymlinkScan")(function* () {
