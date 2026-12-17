@@ -4795,7 +4795,6 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
 
         const { terminal } = yield* thread.turn("Generate three.");
         assert.equal(terminal.status, "completed");
-        // Detached image work legitimately outlives its turn.
         assert.deepEqual(statuses(), ["completed", "running", "completed"]);
         assert.isTrue(yield* hasPendingBackgroundWork);
 
