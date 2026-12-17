@@ -6,6 +6,7 @@ import {
   type AuthMcpClientAccess,
   EnvironmentId,
   EventId,
+  type ExecutionEnvironmentDescriptor,
   managedPolicyDeniedMessage,
   MessageId,
   type OrchestrationV2DomainEvent,
@@ -57,7 +58,10 @@ import * as PeerMcpClient from "./PeerMcpClient.ts";
 import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "./PeerLinks.testkit.ts";
 
 const laptop = descriptorOf("environment-laptop", "Laptop");
-const box = descriptorOf("environment-box", "Box");
+const box = {
+  ...descriptorOf("environment-box", "Box"),
+  platform: { os: "darwin", arch: "arm64", machine: "mac-studio" },
+} satisfies ExecutionEnvironmentDescriptor;
 const boxProject = ProjectId.make("project:box");
 const boxThread = ThreadId.make("thread:box-auto");
 const boxRun = RunId.make("run:box-auto");
@@ -629,7 +633,13 @@ it.effect("an agent here works on a linked environment's threads within its own 
       expect(listed.structuredContent).toMatchObject({
         environmentId: laptop.environmentId,
         links: [
-          { environmentId: box.environmentId, label: "Box", status: "reachable", access: "auto" },
+          {
+            environmentId: box.environmentId,
+            label: "Box",
+            status: "reachable",
+            access: "auto",
+            platform: box.platform,
+          },
         ],
       });
 
@@ -757,6 +767,7 @@ it.effect(
           .toMatchObject([
             { environmentId: box.environmentId, status: "unreachable", lastError: message },
           ]);
+        expect.soft(links[0]).not.toHaveProperty("platform");
         expect.soft(yield* Ref.get(b.probes)).toBe(0);
         expect(yield* Ref.get(b.bearers)).toHaveLength(0);
       }),
