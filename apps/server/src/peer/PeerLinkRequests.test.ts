@@ -863,6 +863,14 @@ it.effect("naming a machine that is already linked returns the link at once, wit
         access: "auto",
       });
       expect(yield* cardOf(a)).toBeUndefined();
+      const same = yield* a.call({ environmentId: box.environmentId, requestedAccess: "auto" });
+      expect(same.structuredContent).toMatchObject({ status: "linked" });
+      // More access than the link allows asks the user.
+      const more = yield* a.call({
+        environmentId: box.environmentId,
+        requestedAccess: "full-access",
+      });
+      expect(more.structuredContent).toMatchObject({ status: "pending" });
 
       // Not both: the address could name another machine than the id.
       const both = yield* a.call({ environmentId: box.environmentId, url: b.url });
