@@ -4412,6 +4412,32 @@ const layerWsRpc = (
             withPullRequestViewer(input, pullRequests.checks(input)),
           [WS_METHODS.pullRequestsActivity]: (input) =>
             withPullRequestViewer(input, openedPullRequestRead(pullRequests.activity(input))),
+          [WS_METHODS.pullRequestsArtifacts]: (input) =>
+            withPullRequestViewer(input, pullRequests.artifacts(input)).pipe(
+              Effect.map(({ items, hasNextPage }) => {
+                const requested = input.html;
+                if (requested) {
+                  const report = items.find(
+                    (item) =>
+                      item.number === requested.number && item.updatedAt === requested.updatedAt,
+                  );
+                  return { items: [], hasNextPage, html: report?.html };
+                }
+                return {
+                  items: items.map(
+                    ({ number, name, author, commitSha, markdown, html, updatedAt }) => ({
+                      number,
+                      name,
+                      author,
+                      commitSha,
+                      markdown,
+                      htmlUpdatedAt: html === undefined ? undefined : updatedAt,
+                    }),
+                  ),
+                  hasNextPage,
+                };
+              }),
+            ),
           [WS_METHODS.pullRequestsReviewGuide]: (input) =>
             withPullRequestViewer(input, reviewGuides.get(input)),
           [WS_METHODS.pullRequestsGenerateReviewGuide]: (input) =>

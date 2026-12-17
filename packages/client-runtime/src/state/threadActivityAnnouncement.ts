@@ -195,10 +195,8 @@ export function offeredPromptSuggestion<Suggestion extends { readonly runId: Run
     const run = latestExecutedRun(runs.filter((candidate) => candidate.status !== "rolled_back"));
     return run === null ? null : { runId: run.id, status: run.status };
   };
-  const run =
-    latestRun?.status === "rolled_back"
-      ? latestExecutedKeptRun()
-      : announcedRun(latestRun ?? null, runs);
+  const announced = announcedRun(latestRun ?? null, runs);
+  const run = announced?.status === "rolled_back" ? latestExecutedKeptRun() : announced;
   const skippedUnseenRun =
     latestRun != null &&
     run?.runId !== latestRun.runId &&

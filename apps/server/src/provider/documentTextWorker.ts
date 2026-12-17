@@ -41,6 +41,8 @@ const OFFICE_MATH_NAMESPACES = new Set([
   "http://purl.oclc.org/ooxml/officeDocument/math",
 ]);
 const OFFICE_MATH_ELEMENTS = new Set([
+  "m",
+  "mr",
   "f",
   "num",
   "den",
@@ -51,7 +53,10 @@ const OFFICE_MATH_ELEMENTS = new Set([
   "e",
   "radPr",
   "degHide",
+  "sSub",
+  "sSubSup",
   "sSup",
+  "sub",
   "sup",
 ]);
 const WORD_DRAWING_NAMESPACES = new Set([
@@ -89,7 +94,7 @@ const MARKUP_COMPATIBILITY_NS = "http://schemas.openxmlformats.org/markup-compat
 const EPUB_TEXT_MEDIA_TYPES = new Set(["application/xhtml+xml", "image/svg+xml"]);
 const EPUB_OPS_NS = "http://www.idpf.org/2007/ops";
 const MATHML_NS = "http://www.w3.org/1998/Math/MathML";
-const MATHML_EXPRESSIONS = new Set(["mfrac", "msup", "msqrt", "mroot"]);
+const MATHML_EXPRESSIONS = new Set(["mfrac", "msup", "msub", "msubsup", "msqrt", "mroot"]);
 const SVG_NS = "http://www.w3.org/2000/svg";
 const ODF_DRAW_NS = "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0";
 const ODF_DRAW_OOO_NS = "http://openoffice.org/2010/draw";
@@ -165,8 +170,8 @@ interface XmlNode {
   truncated?: boolean;
   imageDescription?: string;
   pptxHidden?: boolean;
-  pptxRaised?: boolean;
-  pptxRaisedSign?: XmlNode;
+  pptxScript?: "superscript" | "subscript" | undefined;
+  pptxScriptSign?: XmlNode;
   docxHidden?: boolean;
   docxHiddenContent?: boolean;
   wordPictureDescription?: string;
@@ -187,13 +192,14 @@ interface XmlNode {
   epubTable?: boolean;
   mathmlFirstChildSeen?: boolean;
   epubBlock?: boolean;
+  epubScript?: "superscript" | "subscript" | undefined;
   odfInlineParagraphs?: boolean;
   odfFloating?: boolean;
   odtTable?: boolean;
   odfParagraphHidden?: boolean;
   odfStyleHidden?: boolean;
   odfSpanHidden?: boolean;
-  odfSuperscript?: boolean;
+  odfScript?: OdfScript;
   odfSlideName?: string;
   odfSlideNameField?: boolean;
 }
@@ -321,6 +327,30 @@ function formatOfficeMathFraction(node: XmlNode) {
   }
 }
 
+function formatOfficeMathMatrix(node: XmlNode) {
+  if (!node.hasText) return;
+  const matrix: XmlNode["children"] = ["["];
+  for (const row of node.children) {
+    if (typeof row === "string") return;
+    if (row.name !== "mr" || row.officeMath !== "element") {
+      if (row.hasText) return;
+      continue;
+    }
+    if (matrix.length > 1) matrix.push(", ");
+    matrix.push("[");
+    // Keep empty entries in place so later values stay in their original columns.
+    for (const [index, cell] of row.children.entries()) {
+      if (typeof cell === "string" || cell.name !== "e" || cell.officeMath !== "element") return;
+      if (index) matrix.push(", ");
+      matrix.push(cell);
+    }
+    matrix.push("]");
+  }
+  matrix.push("]");
+  node.mathExpression = true;
+  node.children = matrix;
+}
+
 function formatOfficeMathRadical(node: XmlNode) {
   const parts = children(node).filter((child) => child.officeMath === "element");
   const base = parts.find((child) => child.name === "e");
@@ -344,18 +374,25 @@ function isPrimeScript(node: XmlNode) {
   return text(node).every((part) => typeof part === "string" && /^[\s′″‴⁗']*$/u.test(part));
 }
 
-function formatOfficeMathPower(node: XmlNode) {
+function formatOfficeMathScript(node: XmlNode) {
   const parts = children(node).filter((child) => child.officeMath === "element");
   const base = parts.find((child) => child.name === "e");
-  const exponent = parts.find((child) => child.name === "sup");
-  if (!base || !exponent || !hasVisibleText(base) || !hasVisibleText(exponent)) return;
+  const sub = parts.find((child) => child.name === "sub");
+  const sup = parts.find((child) => child.name === "sup");
+  if (!base || !hasVisibleText(base)) return;
+  if (node.name === "sSup" ? sub !== undefined : !sub || !hasVisibleText(sub)) return;
+  if (node.name === "sSub" ? sup !== undefined : !sup || !hasVisibleText(sup)) return;
   for (const child of node.children) {
-    if (child === base || child === exponent) continue;
+    if (child === base || child === sub || child === sup) continue;
     if (typeof child === "string" || child.hasText) return;
   }
-  if (isPrimeScript(exponent)) return;
+  const prime = sup && isPrimeScript(sup);
+  if (prime && !sub) return;
   node.mathExpression = true;
-  node.children = [...groupOfficeMathOperand(base), "^", ...groupOfficeMathOperand(exponent)];
+  node.children = groupOfficeMathOperand(base);
+  if (sub) node.children.push("_", ...groupOfficeMathOperand(sub));
+  if (prime) node.children.push(sup);
+  else if (sup) node.children.push("^", ...groupOfficeMathOperand(sup));
 }
 
 function formatMathmlExpression(node: XmlNode, thickness: string | undefined) {
@@ -369,31 +406,39 @@ function formatMathmlExpression(node: XmlNode, thickness: string | undefined) {
     return;
   }
 
-  const [left, right, extra] = operands;
-  if (!left || !right || extra || !hasVisibleText(left) || !hasVisibleText(right)) return;
+  const [left, right, upper] = operands;
+  if (
+    !left ||
+    !right ||
+    operands.length !== (node.name === "msubsup" ? 3 : 2) ||
+    !operands.every(hasVisibleText)
+  )
+    return;
   if (node.name === "mroot") {
     node.mathExpression = true;
     node.children = ["root[", right, "](", left, ")"];
     return;
   }
 
-  const power = node.name === "msup";
-  if (power && isPrimeScript(right)) return;
+  const fraction = node.name === "mfrac";
+  if (node.name === "msup" && isPrimeScript(right)) return;
   node.mathExpression = true;
-  if (!power && /^[+-]?(?:0+(?:\.0+)?|\.0+)(?:[a-z]+|%)?$/i.test(thickness?.trim() ?? "")) {
+  if (fraction && /^[+-]?(?:0+(?:\.0+)?|\.0+)(?:[a-z]+|%)?$/i.test(thickness?.trim() ?? "")) {
     node.children = [left, ", ", right];
   } else {
     const group = (operand: XmlNode) => {
       let token: XmlNode | undefined = operand;
       while (token?.name === "mrow" && token.children.length === 1) token = children(token)[0];
       // In (x+1)^2 the base can be just the closing parenthesis.
-      if (power && token?.name === "mo") return [operand];
+      if (!fraction && token?.name === "mo") return [operand];
       return groupMathOperand(
         operand,
         token && ["mi", "mn", "mtext"].includes(token.name) ? token : undefined,
       );
     };
-    node.children = [...group(left), power ? "^" : "/", ...group(right)];
+    const operator = fraction ? "/" : node.name === "msup" ? "^" : "_";
+    node.children = [...group(left), operator, ...group(right)];
+    if (upper) node.children.push(...(isPrimeScript(upper) ? [upper] : ["^", ...group(upper)]));
   }
 }
 
@@ -412,12 +457,14 @@ function odfAttribute(
   )?.[1];
 }
 
+// false is an explicit baseline position, which overrides a raised or lowered parent style.
+type OdfScript = "superscript" | "subscript" | false;
+
 interface OdfTextStyle {
   parent: string | undefined;
   hidden: boolean | undefined;
-  superscript: boolean | undefined;
-  resolvedHidden?: boolean | undefined;
-  resolvedSuperscript?: boolean | undefined;
+  script: OdfScript | undefined;
+  resolved: Partial<Pick<OdfTextStyle, "hidden" | "script">>;
 }
 
 // ODF 1.3 Part 3 §19.510: parent-style-name names a common style, never an automatic one.
@@ -427,20 +474,19 @@ interface OdfStyleFamily {
 }
 type OdfTextStyles = Record<"text" | "paragraph", OdfStyleFamily>;
 
-function odfTextProperty(
+function odfTextProperty<K extends "hidden" | "script">(
   styles: OdfStyleFamily,
   name: string | undefined,
-  property: "hidden" | "superscript",
+  property: K,
 ) {
   if (name === undefined) return;
-  const resolved = property === "hidden" ? "resolvedHidden" : "resolvedSuperscript";
   let style = styles.automatic.get(name) ?? styles.common.get(name);
-  if (!style || resolved in style) return style?.[resolved];
+  if (!style || property in style.resolved) return style?.resolved[property];
   const visited = new Set<OdfTextStyle>();
-  let value: boolean | undefined;
+  let value: OdfTextStyle[K] | undefined;
   while (style && !visited.has(style)) {
-    if (resolved in style) {
-      value = style[resolved];
+    if (property in style.resolved) {
+      value = style.resolved[property];
       break;
     }
     visited.add(style);
@@ -448,7 +494,7 @@ function odfTextProperty(
     if (value !== undefined) break;
     style = style.parent === undefined ? undefined : styles.common.get(style.parent);
   }
-  for (const visitedStyle of visited) visitedStyle[resolved] = value;
+  for (const visitedStyle of visited) visitedStyle.resolved[property] = value;
   return value;
 }
 
@@ -650,9 +696,9 @@ function xml(
     }
     if (odfTextStyles) {
       if (parent.odfSpanHidden) node.odfSpanHidden = true;
-      // A raised span covers its links and nested spans, but not paragraphs in notes it holds.
-      if (parent.odfSuperscript && node.name !== "p" && node.name !== "h")
-        node.odfSuperscript = true;
+      // A raised or lowered span covers its links and nested spans, but not paragraphs in notes it holds.
+      if (parent.odfScript && node.name !== "p" && node.name !== "h")
+        node.odfScript = parent.odfScript;
       const styles = odfTextStyles[node.name === "span" ? "text" : "paragraph"];
       if (
         (node.name === "span" || node.name === "p" || node.name === "h") &&
@@ -662,9 +708,8 @@ function xml(
         const style = odfAttribute(tag.attributes, "style-name", stack);
         const hidden = odfTextProperty(styles, style, "hidden");
         if (hidden !== undefined) node.odfSpanHidden = hidden;
-        const superscript =
-          node.name === "span" ? odfTextProperty(styles, style, "superscript") : undefined;
-        if (superscript !== undefined) node.odfSuperscript = superscript;
+        const script = node.name === "span" ? odfTextProperty(styles, style, "script") : undefined;
+        if (script !== undefined) node.odfScript = script;
       }
       if (
         node.name === "text-properties" &&
@@ -674,10 +719,17 @@ function xml(
         const position = odfAttribute(tag.attributes, "text-position", stack, ODF_STYLE_NS)
           ?.trim()
           .split(/\s+/, 1)[0];
-        if (position)
-          parent.odfSuperscript =
-            position === "super" ||
-            (/^\+?(?:\d+(?:\.\d*)?|\.\d+)%$/.test(position) && Number.parseFloat(position) > 0);
+        if (position) {
+          const offset = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)%$/.test(position)
+            ? Number.parseFloat(position)
+            : 0;
+          parent.odfScript =
+            position === "super" || offset > 0
+              ? "superscript"
+              : position === "sub" || offset < 0
+                ? "subscript"
+                : false;
+        }
         const display = odfAttribute(tag.attributes, "display", stack)?.trim();
         if (display === "none" || display === "true") parent.odfStyleHidden = display === "none";
       }
@@ -725,6 +777,13 @@ function xml(
       isXhtmlElement(tag.name, stack, rootTagName)
     )
       node.epubBlock = true;
+    if (
+      extension === ".epub" &&
+      (node.name === "sup" || node.name === "sub" || parent.epubScript) &&
+      isXhtmlElement(tag.name, stack, rootTagName)
+    )
+      node.epubScript =
+        node.name === "sup" ? "superscript" : node.name === "sub" ? "subscript" : parent.epubScript;
     if (
       (node.name === "AlternateContent" || node.name === "Choice") &&
       namespaceOf(tag.name, stack) === MARKUP_COMPATIBILITY_NS
@@ -819,7 +878,8 @@ function xml(
           odfTextStyles[family][parent.name === "styles" ? "common" : "automatic"].set(name, {
             parent: odfAttribute(tag.attributes, "parent-style-name", scope, ODF_STYLE_NS),
             hidden: node.odfStyleHidden,
-            superscript: node.odfSuperscript,
+            script: node.odfScript,
+            resolved: {},
           });
         }
       }
@@ -859,26 +919,35 @@ function xml(
       if (node.name === "rPr" && tag.attributes.baseline) {
         const baseline = tag.attributes.baseline.trim();
         // DrawingML stores percentages in thousandths or with an explicit % sign.
-        parent.pptxRaised =
-          /^\+?\d+(?:(?:\.\d+)?%)?$/u.test(baseline) &&
-          Number.parseFloat(baseline) > 0 &&
+        const shift = Number.parseFloat(baseline);
+        parent.pptxScript =
+          /^[+-]?\d+(?:(?:\.\d+)?%)?$/u.test(baseline) &&
+          shift !== 0 &&
           DRAWINGML_NAMESPACES.has(namespaceOf(tag.name, [...stack, node]) ?? "") &&
-          DRAWINGML_NAMESPACES.has(namespaceOf(openTags.at(-1)!.name, stack) ?? "");
+          DRAWINGML_NAMESPACES.has(namespaceOf(openTags.at(-1)!.name, stack) ?? "")
+            ? shift > 0
+              ? "superscript"
+              : "subscript"
+            : undefined;
       }
       if (
-        parent.pptxRaised &&
+        parent.pptxScript &&
         node.name === "t" &&
         DRAWINGML_NAMESPACES.has(namespaceOf(tag.name, [...stack, node]) ?? "")
       ) {
         const value = node.children.join("");
-        if (/^[+−-]$/u.test(value)) parent.pptxRaisedSign = node;
+        if (/^[+−-]$/u.test(value)) parent.pptxScriptSign = node;
         else if (/^[+−-]?\d+$/u.test(value)) {
           // Preserve the printed digits without guessing whether this is a power or a note.
-          node.children = [scriptNumber(value)];
-          // A formatting change can split the raised sign and digits into adjacent runs.
+          node.children = [scriptNumber(value, parent.pptxScript)];
+          // A formatting change can split the shifted sign and digits into adjacent runs.
           const previous = stack.at(-2)?.children.at(-2);
-          const sign = typeof previous === "string" ? undefined : previous?.pptxRaisedSign;
-          if (sign && /^\d/u.test(value)) sign.children = [scriptNumber(sign.children.join(""))];
+          const sign =
+            typeof previous === "string" || previous?.pptxScript !== parent.pptxScript
+              ? undefined
+              : previous.pptxScriptSign;
+          if (sign && /^\d/u.test(value))
+            sign.children = [scriptNumber(sign.children.join(""), parent.pptxScript)];
         }
       }
     }
@@ -1093,8 +1162,10 @@ function xml(
       const scope = [...stack, node];
       if (OFFICE_MATH_NAMESPACES.has(namespaceOf(tag.name, scope) ?? "")) {
         if (node.name === "f") formatOfficeMathFraction(node);
+        else if (node.name === "m") formatOfficeMathMatrix(node);
         else if (node.name === "rad") formatOfficeMathRadical(node);
-        else if (node.name === "sSup") formatOfficeMathPower(node);
+        else if (node.name === "sSup" || node.name === "sSub" || node.name === "sSubSup")
+          formatOfficeMathScript(node);
         else if (node.name === "type" || node.name === "degHide") {
           const value = Object.entries(tag.attributes).find(
             ([name]) =>
@@ -1168,10 +1239,13 @@ function xml(
   const text = (value: string) => {
     const node = stack.at(-1)!;
     if (node.odfSpanHidden) return;
-    // Keep raised numbers distinct from adjacent digits without interpreting them as powers.
+    // Keep raised and lowered numbers distinct from adjacent digits without interpreting them as powers.
     // A sign can arrive in its own callback (separate span or CDATA), so it converts alone too.
-    if (node.odfSuperscript && value.length <= MAX_OUTPUT && /^(?:[+−-]?\d+|[+−-])$/.test(value))
-      value = scriptNumber(value);
+    if (node.odfScript && value.length <= MAX_OUTPUT && /^(?:[+−-]?\d+|[+−-])$/.test(value))
+      value = scriptNumber(value, node.odfScript);
+    // XHTML can place the sign on either side of the digits, as in 10⁻³ and Ca²⁺.
+    if (node.epubScript && value.length <= MAX_OUTPUT && /^[\d+−\s-]+$/u.test(value))
+      value = scriptNumber(value, node.epubScript);
     // Keep whitespace in Word, DrawingML and math text runs (<w:t>, <a:t>, <m:t>).
     if (office && node.name !== "t" && /^[\t\n\r ]*$/.test(value)) return;
     node.children.push(value);
@@ -1246,8 +1320,8 @@ function scriptNumber(value: string, script: "superscript" | "subscript" = "supe
   return value
     .slice(0, MAX_OUTPUT)
     .replaceAll(/\d/g, (digit) => digits[Number(digit)]!)
-    .replace(/^[−-]/, sub ? "₋" : "⁻")
-    .replace(/^\+/, sub ? "₊" : "⁺");
+    .replaceAll(/[−-]/g, sub ? "₋" : "⁻")
+    .replaceAll("+", sub ? "₊" : "⁺");
 }
 
 function pptxFirstSlideNumber(value: string | undefined) {
@@ -1801,7 +1875,7 @@ function* table(node: XmlNode): Generator<TextPart, void> {
     const skipped = row.name === "tr" ? wordSkippedColumns(row) : 0;
     for (let index = 0; index < repeat; index++) {
       if (++rowCount > 10_000) throw new Truncation("Row limit");
-      if (node.odtTable && rowCount === 1) yield LINE_START;
+      if (rowCount === 1) yield LINE_START;
       let column = skipped;
       let gap = skipped;
       for (const cell of cells) {
