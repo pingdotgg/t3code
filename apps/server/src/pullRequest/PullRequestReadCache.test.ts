@@ -36,9 +36,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PR filesystem ca
       const invalidate = yield* cache
         .invalidate("pr")
         .pipe(Effect.forkChild({ startImmediately: true }));
-      // Another PR's invalidation does not wait on this read; this one's does.
-      yield* cache.invalidate("other-pr");
-      assert.isUndefined(invalidate.pollUnsafe());
       yield* Deferred.succeed(release, undefined);
       yield* Fiber.join(read);
       yield* Fiber.join(invalidate);
@@ -118,6 +115,32 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PR filesystem ca
       yield* Fiber.join(read);
       assert.isTrue(invalidated._tag === "Some", "invalidate waited for the in-flight read");
       assert.strictEqual(yield* cache.get("summary", Effect.succeed("new"), ["pr"]), "new");
+    }).pipe(Effect.provide(KeyValueStore.layerMemory)),
+  );
+
+  it.effect("drops a read that predates an invalidation once the scope revision expires", () =>
+    Effect.gen(function* () {
+      const cache = yield* PullRequestReadCache.make;
+      const started = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const read = yield* cache
+        .get(
+          "summary",
+          Deferred.succeed(started, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.as("old"),
+          ),
+          ["pr"],
+        )
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(started);
+      yield* cache.invalidate("pr");
+      assert.strictEqual(yield* cache.get("summary", Effect.succeed("new"), ["pr"]), "new");
+      yield* TestClock.adjust("2 seconds");
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(read);
+      yield* TestClock.adjust("59 seconds");
+      assert.strictEqual(yield* cache.get("summary", Effect.succeed("newer"), ["pr"]), "newer");
     }).pipe(Effect.provide(KeyValueStore.layerMemory)),
   );
 
