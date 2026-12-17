@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   editedThreadGroup,
+  groupIconColorLabels,
   groupIconNames,
   groupIconSvg,
 } from "@t3tools/client-runtime/thread-group-editor";
@@ -15,7 +16,7 @@ import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { Button } from "../../ui/Button.tsx";
-import { Pressable } from "../../ui/Pressable.tsx";
+import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { ThreadGroupGlyph } from "../../ui/ProjectFavicon.tsx";
 import { svgImageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
@@ -64,6 +65,16 @@ export function ThreadGroupEditSheet() {
         ? m(msg("Emoji"))
         : m(msg("Letters"));
   const names = draft.mode === "lucide" ? groupIconNames(search) : [];
+  const tileButton = (title: string, selected: boolean, onPress: () => void) => (
+    <MenuOverlay
+      items={[]}
+      onSelect={() => {}}
+      onPress={onPress}
+      accessibilityTitle={
+        selected ? m(msg`${{ title }} (selected)`) : m(msg`${{ title }} (not selected)`)
+      }
+    />
+  );
   const inputStyle = { background: theme.inputBackground, cornerRadius: 12 };
   return (
     <ScrollPage lazy gap={14} paddingHorizontal={20} paddingTop={16} paddingBottom={32}>
@@ -98,13 +109,7 @@ export function ThreadGroupEditSheet() {
       {draft.mode !== "emoji" ? (
         <View layout={grid}>
           {ProjectIconColor.literals.map((color) => (
-            <Pressable
-              key={color}
-              layout={tile}
-              onPress={() =>
-                setDraft({ ...draft, color, iconName: draft.iconName ?? "folder-code" })
-              }
-            >
+            <View key={color} layout={tile}>
               <View
                 layout={{
                   width: 32,
@@ -120,7 +125,10 @@ export function ThreadGroupEditSheet() {
                   style={{ cornerRadius: 12, background: PROJECT_ICON_COLORS[color] }}
                 />
               </View>
-            </Pressable>
+              {tileButton(m(groupIconColorLabels[color]), draft.color === color, () =>
+                setDraft({ ...draft, color, iconName: draft.iconName ?? "folder-code" }),
+              )}
+            </View>
           ))}
         </View>
       ) : null}
@@ -132,14 +140,12 @@ export function ThreadGroupEditSheet() {
             </Text>
           ) : null}
           {names.map((name) => (
-            <Pressable
-              key={name}
-              layout={tile}
-              style={draft.iconName === name ? inputStyle : {}}
-              onPress={() => setDraft({ ...draft, iconName: name })}
-            >
+            <View key={name} layout={tile} style={draft.iconName === name ? inputStyle : {}}>
               <ThreadGroupIcon icon={{ kind: "lucide", name, color: draft.color }} size={22} />
-            </Pressable>
+              {tileButton(name, draft.iconName === name, () =>
+                setDraft({ ...draft, iconName: name }),
+              )}
+            </View>
           ))}
         </View>
       ) : null}
