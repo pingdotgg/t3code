@@ -23,8 +23,18 @@ import { buildModelOptions, findModelOption } from "../features/modelPicker/mode
 import { armLiveActivityForLocalWork } from "../features/notifications/pushRegistration.ts";
 import { m as mNow } from "../i18n/messages.ts";
 import { randomUUID } from "../platform/native.ts";
-import { type DraftAttachment, draftAttachmentsAtom } from "./composerAttachments.ts";
-import { type ComposerDraft, composerDraftsAtom, forgetNewChatTarget } from "./composerDrafts.ts";
+import {
+  type DraftAttachment,
+  draftAttachmentsAtom,
+  readDraftAttachments,
+  restoreDraftAttachments,
+} from "./composerAttachments.ts";
+import {
+  type ComposerDraft,
+  composerDraftsAtom,
+  forgetNewChatTarget,
+  waitForComposerDraftsLoaded,
+} from "./composerDrafts.ts";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { readPreferences, savePreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -123,6 +133,24 @@ export const pendingTasksAtom = Atom.family((activeDraftId: ThreadId | undefined
 });
 
 export type PendingTask = Atom.Type<ReturnType<typeof pendingTasksAtom>>[number];
+
+/** Gives each unsent new chat back the model, permissions and files it was saved with. */
+export async function restoreUnsentNewChats(): Promise<void> {
+  await waitForComposerDraftsLoaded();
+  const drafts = appAtomRegistry.get(composerDraftsAtom);
+  for (const [key, { newChat, newChatPicks }] of Object.entries(drafts)) {
+    if (!newChat || !newChatPicks) continue;
+    const { attachments, ...picks } = newChatPicks;
+    // A composer opened before the file was read keeps what was picked in it since.
+    const settings = composerSettingsAtom(newChat);
+    if (Object.keys(appAtomRegistry.get(settings)).length === 0) {
+      appAtomRegistry.set(settings, picks);
+    }
+    if (readDraftAttachments(key).length === 0) {
+      restoreDraftAttachments(key, newChat.environmentId, attachments);
+    }
+  }
+}
 
 const sending = new Map<ThreadId, Promise<unknown>>();
 

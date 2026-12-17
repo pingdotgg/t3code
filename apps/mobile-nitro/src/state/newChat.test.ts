@@ -3,11 +3,24 @@ import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
-const { enqueueNewChat } = vi.hoisted(() => ({
+const { enqueueNewChat, restoreDraftAttachments } = vi.hoisted(() => ({
   enqueueNewChat: vi.fn<typeof import("./threadOutbox.ts").enqueueNewChat>(async () => ({
     queued: true,
   })),
+  restoreDraftAttachments: vi.fn(),
 }));
+
+const photo = {
+  id: "photo",
+  path: "composer-attachments/photo.png",
+  name: "photo.png",
+  mimeType: "image/png",
+  sizeBytes: 10,
+  kind: "image",
+  width: 1,
+  height: 1,
+  thumbnailPath: "",
+};
 
 vi.mock("../platform/native.ts", () => ({
   randomUUID: () => "thread",
@@ -19,14 +32,26 @@ vi.mock("../platform/native.ts", () => ({
         version: 1,
         drafts: {
           "env:existing": { text: "Follow-up" },
-          "env:unsent": { text: "Check the build", newChat },
+          "env:unsent": {
+            text: "Check the build",
+            newChat,
+            newChatPicks: {
+              modelSelection: { instanceId: "claude", model: "haiku" },
+              runtimeMode: "approval-required",
+              attachments: [photo],
+            },
+          },
         },
       });
     },
     writeCacheFile: async () => {},
   }),
 }));
-vi.mock("./composerAttachments.ts", () => ({ draftAttachmentsAtom: () => Atom.make([]) }));
+vi.mock("./composerAttachments.ts", () => ({
+  draftAttachmentsAtom: () => Atom.make([]),
+  readDraftAttachments: () => [],
+  restoreDraftAttachments,
+}));
 vi.mock("../features/modelPicker/modelOptions.ts", () => ({}));
 vi.mock("../features/notifications/pushRegistration.ts", () => ({
   armLiveActivityForLocalWork: () => {},
@@ -39,8 +64,10 @@ vi.mock("./preferences.ts", () => ({
 vi.mock("./server.ts", () => ({ serverEnvironment: { configValueAtom: () => Atom.make(null) } }));
 vi.mock("./threadOutbox.ts", () => ({ enqueueNewChat, pendingTasksAtom: Atom.make([]) }));
 vi.mock("./threads.ts", () => ({
-  composerSettingsAtom: () =>
-    Atom.make({ modelSelection: { instanceId: "codex", model: "gpt-5" } }),
+  composerSettingsAtom: ({ threadId }: { readonly threadId: string }) =>
+    threadId === "unsent"
+      ? unsentSettings
+      : Atom.make({ modelSelection: { instanceId: "codex", model: "gpt-5" } }),
   environmentProjects: {
     projectAtom: () =>
       Atom.make({ id: "project", title: "Project", workspaceRoot: "/repo", scripts: [] }),
@@ -58,12 +85,15 @@ import {
   newChatSent,
   pendingTasksAtom,
   resetNewChat,
+  restoreUnsentNewChats,
   sendNewChat,
   startNewChat,
   updateNewChat,
 } from "./newChat.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { addPullRequestContext } from "./reviewComments.ts";
+
+const unsentSettings = Atom.make<object>({}).pipe(Atom.keepAlive);
 
 const pullRequestReference = "https://github.com/acme/repo/pull/123";
 
@@ -99,6 +129,15 @@ it("keeps an unsent new chat reachable after opening another, without listing th
   expect(appAtomRegistry.get(pendingTasksAtom(ThreadId.make("unsent")))).toEqual([]);
   setComposerDraftText("env:unsent", " ");
   expect(appAtomRegistry.get(pendingTasksAtom(undefined))).toEqual([]);
+});
+
+it("gives a relaunched unsent new chat back its model, permissions and files", async () => {
+  await restoreUnsentNewChats();
+  expect(appAtomRegistry.get(unsentSettings)).toEqual({
+    modelSelection: { instanceId: "claude", model: "haiku" },
+    runtimeMode: "approval-required",
+  });
+  expect(restoreDraftAttachments).toHaveBeenCalledWith("env:unsent", "env", [photo]);
 });
 
 it("starts a pull request chat switched to the current checkout without the pull request", async () => {

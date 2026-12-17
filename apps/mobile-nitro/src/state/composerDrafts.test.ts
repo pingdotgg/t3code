@@ -6,6 +6,10 @@ import {
 import { AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
+const { writeCacheFile } = vi.hoisted(() => ({
+  writeCacheFile: vi.fn(async (_name: string, _contents: string) => {}),
+}));
+
 vi.mock("../platform/native.ts", () => ({
   t3Platform: () => ({
     readCacheFile: async () =>
@@ -19,7 +23,7 @@ vi.mock("../platform/native.ts", () => ({
           "env:typing~queued-edit~run-2": { text: "Other unsaved edit" },
         },
       }),
-    writeCacheFile: async () => {},
+    writeCacheFile,
   }),
 }));
 vi.mock("./registry.ts", () => ({ appAtomRegistry: AtomRegistry.make() }));
@@ -28,6 +32,7 @@ const {
   addComposerDraftRecord,
   clearComposerDraft,
   composerDraftContext,
+  flushComposerDrafts,
   readComposerDraft,
   restoreComposerDraft,
   setComposerDraftText,
@@ -73,4 +78,10 @@ it("returns an edit left open at quit to its thread's composer only when that is
   expect(readComposerDraft("env:idle~queued-edit~run-1").text).toBe("");
   expect(readComposerDraft("env:typing").text).toBe("Unsent draft");
   expect(readComposerDraft("env:typing~queued-edit~run-2").text).toBe("");
+});
+
+it("writes an edit at once when the app leaves the foreground", async () => {
+  setComposerDraftText("env:backgrounded", "Pasted just now");
+  await flushComposerDrafts();
+  expect(writeCacheFile.mock.lastCall?.[1]).toContain("Pasted just now");
 });
