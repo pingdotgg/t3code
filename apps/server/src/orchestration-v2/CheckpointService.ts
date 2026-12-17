@@ -398,8 +398,29 @@ export const layer: Layer.Layer<
       checkpointRefForScopeOrdinal(input).pipe(Effect.provideService(Digest.Digest, crypto));
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
     const workspaceLocks = yield* KeyedLock.make<string>();
+    const workspaceEpochs = new Map<string, number>();
     const withWorkspaceLock = <A, E, R>(cwd: string, effect: Effect.Effect<A, E, R>) =>
-      workspaceLocks.withLock(cwd, effect);
+      workspaceLocks.withLock(
+        cwd,
+        Effect.sync(() => {
+          workspaceEpochs.set(cwd, (workspaceEpochs.get(cwd) ?? 0) + 1);
+        }).pipe(Effect.andThen(effect)),
+      );
+    // Ephemeral handoff for equal initial baselines already queued on the workspace lock.
+    interface QueuedInitialBaseline {
+      sourceRef: CheckpointRef | null;
+      epoch: number;
+      waiters: number;
+      copyRefused: boolean;
+    }
+    const queuedInitialBaselines = new Map<string, QueuedInitialBaseline>();
+    const initialBaselineKey = (cwd: string, excludePaths: ReadonlyArray<string> | undefined) =>
+      JSON.stringify([
+        cwd,
+        excludePaths === undefined || excludePaths.length === 0
+          ? []
+          : [...new Set(excludePaths)].toSorted(),
+      ]);
 
     const captureTimeouts = yield* Cache.make<string, number>({
       capacity: 128,
@@ -548,57 +569,121 @@ export const layer: Layer.Layer<
       readonly ordinalWithinScope: number;
       readonly sourceOrdinalWithinScope?: number | undefined;
       readonly excludePaths: ReadonlyArray<string> | undefined;
-    }) =>
-      withWorkspaceLock(
-        input.scope.cwd,
-        Effect.gen(function* () {
-          if (!(yield* checkpointStore.isGitRepository(input.scope.cwd))) {
-            return;
+    }) => {
+      const shareable =
+        input.ordinalWithinScope === 0 && input.sourceOrdinalWithinScope === undefined;
+      const cohortKey = shareable
+        ? initialBaselineKey(input.scope.cwd, input.excludePaths)
+        : undefined;
+      return Effect.acquireUseRelease(
+        Effect.sync(() => {
+          if (cohortKey === undefined) return undefined;
+          let cohort = queuedInitialBaselines.get(cohortKey);
+          if (cohort === undefined) {
+            cohort = { sourceRef: null, epoch: -1, waiters: 0, copyRefused: false };
+            queuedInitialBaselines.set(cohortKey, cohort);
           }
+          cohort.waiters += 1;
+          return cohort;
+        }),
+        (cohort) => {
+          const body = Effect.gen(function* () {
+            // Detach before any Git read or capture so late callers never join an active snapshot.
+            if (cohort !== undefined && cohortKey !== undefined) {
+              if (queuedInitialBaselines.get(cohortKey) === cohort) {
+                queuedInitialBaselines.delete(cohortKey);
+              }
+            }
+            if (!(yield* checkpointStore.isGitRepository(input.scope.cwd))) {
+              return;
+            }
 
-          const checkpointRef = yield* checkpointRefFor({
-            scopeId: input.scope.id,
-            ordinalWithinScope: input.ordinalWithinScope,
-          });
-          const exists = yield* checkpointStore.hasCheckpointRef({
-            cwd: input.scope.cwd,
-            checkpointRef,
-          });
-          if (exists) {
-            return;
-          }
-          const copied =
-            input.sourceOrdinalWithinScope !== undefined &&
-            (yield* checkpointStore
-              .copyCheckpointRef({
-                cwd: input.scope.cwd,
-                fromCheckpointRef: yield* checkpointRefFor({
-                  scopeId: input.scope.id,
-                  ordinalWithinScope: input.sourceOrdinalWithinScope,
-                }),
-                toCheckpointRef: checkpointRef,
-              })
-              .pipe(
-                Effect.timeout(BASELINE_CAPTURE_BUDGET),
-                Effect.orElseSucceed(() => false),
-              ));
-          if (copied) return;
-
-          if (yield* skipBaselineAfterRepeatedTimeouts(input)) return;
-
-          yield* captureWorkspaceCheckpoint(
-            {
+            const checkpointRef = yield* checkpointRefFor({
+              scopeId: input.scope.id,
+              ordinalWithinScope: input.ordinalWithinScope,
+            });
+            const exists = yield* checkpointStore.hasCheckpointRef({
               cwd: input.scope.cwd,
               checkpointRef,
-              ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
-            },
-            true,
-          ).pipe(
-            Effect.catchTags({
-              VcsUnsupportedOperationError: () => Effect.void,
-            }),
-          );
-        }),
+            });
+            if (exists) {
+              return;
+            }
+            const currentEpoch = workspaceEpochs.get(input.scope.cwd) ?? 0;
+            const sharedSourceRef =
+              cohort !== undefined &&
+              !cohort.copyRefused &&
+              cohort.sourceRef !== null &&
+              cohort.epoch === currentEpoch
+                ? cohort.sourceRef
+                : undefined;
+            const fromCheckpointRef =
+              input.sourceOrdinalWithinScope !== undefined
+                ? yield* checkpointRefFor({
+                    scopeId: input.scope.id,
+                    ordinalWithinScope: input.sourceOrdinalWithinScope,
+                  })
+                : sharedSourceRef;
+            const copyOutcome =
+              fromCheckpointRef === undefined
+                ? "none"
+                : yield* checkpointStore
+                    .copyCheckpointRef({
+                      cwd: input.scope.cwd,
+                      fromCheckpointRef,
+                      toCheckpointRef: checkpointRef,
+                    })
+                    .pipe(
+                      Effect.timeout(BASELINE_CAPTURE_BUDGET),
+                      Effect.match({
+                        onFailure: () => "error" as const,
+                        onSuccess: (ok) => (ok ? ("copied" as const) : ("refused" as const)),
+                      }),
+                    );
+            if (copyOutcome === "copied") return;
+            if (
+              copyOutcome === "refused" &&
+              sharedSourceRef !== undefined &&
+              cohort !== undefined
+            ) {
+              cohort.copyRefused = true;
+            }
+
+            if (yield* skipBaselineAfterRepeatedTimeouts(input)) return;
+
+            let unsupported = false;
+            yield* captureWorkspaceCheckpoint(
+              {
+                cwd: input.scope.cwd,
+                checkpointRef,
+                ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
+              },
+              true,
+            ).pipe(
+              Effect.catchTags({
+                VcsUnsupportedOperationError: () =>
+                  Effect.sync(() => {
+                    unsupported = true;
+                  }),
+              }),
+            );
+            if (!unsupported && cohort !== undefined && !cohort.copyRefused) {
+              cohort.sourceRef = checkpointRef;
+              cohort.epoch = currentEpoch;
+            }
+          });
+          return shareable
+            ? workspaceLocks.withLock(input.scope.cwd, body)
+            : withWorkspaceLock(input.scope.cwd, body);
+        },
+        (cohort) =>
+          Effect.sync(() => {
+            if (cohort === undefined || cohortKey === undefined) return;
+            cohort.waiters -= 1;
+            if (cohort.waiters <= 0 && queuedInitialBaselines.get(cohortKey) === cohort) {
+              queuedInitialBaselines.delete(cohortKey);
+            }
+          }),
       ).pipe(
         Effect.mapError(
           (cause) =>
@@ -609,6 +694,7 @@ export const layer: Layer.Layer<
             }),
         ),
       );
+    };
 
     // With no ref to copy, the skip needs no lock: waiting on another thread's capture only to
     // learn it would hold this turn start for that capture's whole timeout.

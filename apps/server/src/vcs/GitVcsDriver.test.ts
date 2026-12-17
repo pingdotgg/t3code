@@ -2202,6 +2202,17 @@ it.effect("restores and deletes checkpoints inside populated submodules", () =>
     for (const file of files) assert.isFalse(yield* fileSystem.exists(`${file}.added`));
 
     yield* git(root, ["rm", "--", ".gitmodules"]);
+    // Missing .gitmodules does not prove no indexed submodules; copy must still refuse.
+    assert.isFalse(
+      yield* driver.checkpoints.copyCheckpointRef({
+        cwd: root,
+        fromCheckpointRef: checkpointRef,
+        toCheckpointRef: copyRef,
+      }),
+    );
+    assert.isFalse(
+      yield* driver.checkpoints.hasCheckpointRef({ cwd: root, checkpointRef: copyRef }),
+    );
     yield* driver.checkpoints.deleteCheckpointRefs({ cwd: root, checkpointRefs: [checkpointRef] });
     for (const cwd of [root, path.join(root, "library"), path.join(root, "library", "nested")]) {
       const ref = yield* git(cwd, ["for-each-ref", "refs/t3"]);
