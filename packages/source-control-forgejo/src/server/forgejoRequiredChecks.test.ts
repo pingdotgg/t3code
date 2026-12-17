@@ -17,10 +17,6 @@ it.each([
   ["ci/\\{x,y\\}\\*", "ci/{x,y}*", true],
   ["ci/\\{x,y\\}\\*", "ci/x", false],
   ["deploy, }", "deploy, }", true],
-  ["x{}y", "xy", false],
-  ["x{,}y", "xy", false],
-  ["x{{,},}y", "xy", false],
-  ["x{a,}{b,}y", "xy", false],
 ] as const)("pattern %s matching %s marks it required: %s", (pattern, name, matches) => {
   assert.deepStrictEqual(
     required(pattern, name),
@@ -37,3 +33,28 @@ it.each([
 it.each(["ci/[a-zA-Z]", "ci/[]", "ci/[z-a]", "ci/[abc"])("ignores uncompilable %s", (pattern) => {
   assert.deepStrictEqual(required(pattern, "ci/a"), [["ci/a", undefined]]);
 });
+
+it.each(["x{}y", "x{,}y", "x{{,},}y", "x{a,}{b,}y", "ci/build{,-beta}", "ci/{a,"])(
+  "keeps ambiguous empty alternative %s pending and every check gating",
+  (pattern) => {
+    const checks = [
+      { name: "ci/build", status: "pending", description: null, url: null },
+      { name: "ci/build-beta", status: "success", description: null, url: null },
+    ] as const;
+    assert.deepStrictEqual(
+      markRequiredForgejoChecks(checks, {
+        enable_status_check: true,
+        status_check_contexts: ["ci/build-*", pattern],
+      }),
+      [
+        ...checks,
+        {
+          name: pattern,
+          status: "pending",
+          description: "Required check pattern cannot be evaluated.",
+          url: null,
+        },
+      ],
+    );
+  },
+);

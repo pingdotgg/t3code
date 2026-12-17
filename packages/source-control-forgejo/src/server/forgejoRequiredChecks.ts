@@ -15,10 +15,11 @@ type GlobNode =
 const ANY: GlobNode = { kind: "any" };
 const literal = (char: string): GlobNode => ({ kind: "one", test: (c) => c === char });
 
-// Forgejo compiles each context with gobwas/glob and no separator: `*` and `**` match any run,
-// `/` included. This follows gobwas' lexer, including its quirks: one range or one character list
-// per class, `\` escapes, and an unclosed `{` closes at the end. `null` is a compile error.
-function parseGlob(glob: string): Array<GlobNode> | null {
+// Forgejo compiles contexts with gobwas/glob, no separator: `*` matches any run, `/` included.
+// This follows its lexer: one range or char list per class, `\` escapes, unclosed `{` closes at
+// the end. `null` is a compile error. Empty alternatives match inconsistently (`ci/b{,-x}` matches
+// `ci/b`, `x{a,}{b,}y` misses `xy`), so a pattern with one is `"ambiguous"`.
+function parseGlob(glob: string): Array<GlobNode> | null | "ambiguous" {
   const chars = Array.from(glob);
   const root: Array<GlobNode> = [];
   const open: Array<{ alternatives: Array<Array<GlobNode>>; parent: Array<GlobNode> }> = [];
@@ -34,9 +35,11 @@ function parseGlob(glob: string): Array<GlobNode> | null {
       open.push({ alternatives, parent: sequence });
       sequence = alternatives[0]!;
     } else if (char === "," && open.length > 0) {
+      if (sequence.length === 0) return "ambiguous";
       sequence = [];
       open.at(-1)!.alternatives.push(sequence);
     } else if (char === "}" && open.length > 0) {
+      if (sequence.length === 0) return "ambiguous";
       sequence = open.pop()!.parent;
     } else if (char === "[") {
       const not = chars[i] === "!";
@@ -63,7 +66,7 @@ function parseGlob(glob: string): Array<GlobNode> | null {
       if (i < chars.length) sequence.push(literal(chars[i++]!));
     } else sequence.push(literal(char));
   }
-  return root;
+  return open.length > 0 && sequence.length === 0 ? "ambiguous" : root;
 }
 
 // Tracks every reachable name offset instead of backtracking: O(pattern × name) per match.
@@ -82,13 +85,10 @@ function reachable(
         if (current[k] && node.test(text[k]!)) next[k + 1] = 1;
       }
     } else {
-      // gobwas matches empty alternatives inconsistently (`x{}y` and `x{a,}{b,}y` miss `xy`), so
-      // they match nothing here: a required check stays pending rather than passing early.
       for (const alternative of node.alternatives) {
-        if (alternative.length > 0)
-          reachable(alternative, current, text).forEach((on, k) => {
-            if (on) next[k] = 1;
-          });
+        reachable(alternative, current, text).forEach((on, k) => {
+          if (on) next[k] = 1;
+        });
       }
     }
     current = next;
@@ -109,11 +109,25 @@ export function markRequiredForgejoChecks(
 ): ReadonlyArray<PullRequestCheck> {
   const contexts = branch.enable_status_check ? (branch.status_check_contexts ?? []) : [];
   if (contexts.length === 0) return checks;
+  const parsed = [...new Set(contexts)].map((name) => ({ name, glob: parseGlob(name) }));
+  const ambiguous = parsed.filter(({ glob }) => glob === "ambiguous");
+  if (ambiguous.length > 0) {
+    // Forgejo gates on every check a pattern matches, so a partial match set could pass early.
+    // Keep all observed checks gating, but never pass a policy we cannot evaluate.
+    return [
+      ...checks,
+      ...ambiguous.map(({ name }) => ({
+        name,
+        status: "pending" as const,
+        description: "Required check pattern cannot be evaluated.",
+        url: null,
+      })),
+    ];
+  }
   // Forgejo skips a context that fails to compile, so it never gates the merge.
-  const patterns = [...new Set(contexts)].flatMap((name) => {
-    const glob = parseGlob(name);
-    return glob ? [{ name, glob }] : [];
-  });
+  const patterns = parsed.flatMap(({ name, glob }) =>
+    Array.isArray(glob) ? [{ name, glob }] : [],
+  );
   const marked = checks.map((check) =>
     patterns.some(({ glob }) => matchesContext(glob, check.name))
       ? { ...check, required: true }
