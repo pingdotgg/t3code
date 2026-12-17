@@ -48,13 +48,11 @@ import {
 } from "@t3tools/provider-core/server/snapshotProbe";
 import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
 import {
-  makeUnavailableUsageLimits,
   resolveUsageLimitsAfterProbe,
   withUsageAccess,
 } from "@t3tools/provider-core/server/usageLimits";
 
 import { antigravityThinkingConfig } from "./acp/AntigravityConfig.ts";
-import type { AntigravityAccountIneligible } from "./antigravityUsageLimits.ts";
 
 const EMPTY_MODEL_CAPABILITIES = createModelCapabilities({ optionDescriptors: [] });
 const MAX_WORKSPACE_SNAPSHOTS = 32;
@@ -263,6 +261,8 @@ export class AntigravityProbeIncompatibility extends Schema.TaggedError<Antigrav
 type AntigravityUsageResult = ServerProviderUsageLimits & {
   /** Present on successful quota reads, even when agy could not identify the account. */
   readonly cliEmail?: string | undefined;
+  /** Google's reason for refusing the account. The limits are then unavailable with it. */
+  readonly ineligible?: string | undefined;
 };
 
 interface AntigravityProviderOptions {
@@ -273,7 +273,7 @@ interface AntigravityProviderOptions {
     EffectAcpErrors.AcpError | ProviderSetupError | AntigravityProbeIncompatibility
   >;
   readonly supportsTextGeneration: Effect.Effect<boolean>;
-  readonly probeUsage?: Effect.Effect<AntigravityUsageResult, AntigravityAccountIneligible>;
+  readonly probeUsage?: Effect.Effect<AntigravityUsageResult>;
   /** Whether the user lets `probeUsage` read the sign-in. Absent means not allowed. */
   readonly usageAccess?: Effect.Effect<boolean>;
   readonly clearUsage?: Effect.Effect<void>;
@@ -425,28 +425,11 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     yield* FiberHandle.run(
       usageRead,
       withUsageAccess(usageAccess, options.probeUsage).pipe(
-        Effect.map((result: AntigravityUsageResult) => ({ result, ineligible: undefined })),
-        Effect.catchTags({
-          AntigravityAccountIneligible: ({ detail }) =>
-            Effect.map(DateTime.now, (now) => ({
-              // Not probeFailed: that keeps earlier windows, which would hide the refusal in Limits.
-              result: makeUnavailableUsageLimits({
-                checkedAt: DateTime.formatIso(now),
-                reason: "unsupported",
-                message: detail,
-              }),
-              ineligible: detail,
-            })),
-        }),
-        Effect.flatMap(({ result, ineligible }) =>
+        Effect.flatMap((result: AntigravityUsageResult) =>
           SubscriptionRef.update(metadata, (state) => {
-            const { cliEmail, ...probed }: AntigravityUsageResult = result;
+            const { cliEmail, ineligible, ...probed } = result;
             // A read that failed for another reason, such as a timeout, does not lift a refusal.
-            if (
-              ineligible === undefined &&
-              state.ineligible !== undefined &&
-              probed.unavailable?.reason === "probeFailed"
-            )
+            if (state.ineligible !== undefined && probed.unavailable?.reason === "probeFailed")
               return state;
             const { draft } = state;
             const cliRead = "cliEmail" in result && draft.auth.status !== "unauthenticated";

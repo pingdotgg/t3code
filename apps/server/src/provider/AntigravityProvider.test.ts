@@ -33,7 +33,6 @@ import {
   buildAntigravityModelsFromSession,
   makeAntigravityProvider,
 } from "./AntigravityProvider.ts";
-import { AntigravityAccountIneligible } from "./antigravityUsageLimits.ts";
 import { mergeProviderSnapshot } from "./ProviderRegistry.ts";
 
 const decodeSettings = Schema.decodeSync(AntigravitySettings);
@@ -54,6 +53,14 @@ const initializeResult = {
     version: "1.5.12",
   },
 } satisfies EffectAcpSchema.InitializeResponse;
+
+const refusedUsage = (detail: string) =>
+  ({
+    checkedAt: "2026-10-09T12:00:00.000Z",
+    windows: [],
+    unavailable: { reason: "unsupported", message: detail },
+    ineligible: detail,
+  }) satisfies ServerProviderUsageLimits & { readonly ineligible: string };
 
 const modelOptions = [
   { value: "gemini-3.8-flash-high", name: "Gemini 3.8 Flash (High)" },
@@ -155,7 +162,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     readonly auth?: { readonly type: string; readonly label: string };
     readonly enabled?: boolean;
     readonly safe?: boolean;
-    readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits, AntigravityAccountIneligible>;
+    readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;
     readonly readAccountEmail?: Effect.Effect<string | undefined>;
     readonly usageAccess?: Effect.Effect<boolean>;
     readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
@@ -1056,9 +1063,9 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         checkedAt: "2026-10-09T12:00:00.000Z",
         windows: [{ id: "gemini-5h", kind: "session", label: "Gemini · 5-hour", usedPercent: 10 }],
       } satisfies ServerProviderUsageLimits;
-      const usage = yield* Ref.make<
-        Effect.Effect<ServerProviderUsageLimits, AntigravityAccountIneligible>
-      >(Effect.succeed(limits));
+      const usage = yield* Ref.make<Effect.Effect<ServerProviderUsageLimits>>(
+        Effect.succeed(limits),
+      );
       const harness = yield* makeHarness({ probeUsage: Ref.get(usage).pipe(Effect.flatten) });
       const first = yield* harness.nextPublish((snapshot) => !!snapshot.usageLimits);
       yield* harness.initialize;
@@ -1067,7 +1074,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       const refreshUsage = harness.provider.snapshot.refreshUsage!;
 
       // The earlier windows must not hide the refusal.
-      yield* Ref.set(usage, Effect.fail(new AntigravityAccountIneligible({ detail })));
+      yield* Ref.set(usage, Effect.succeed(refusedUsage(detail)));
       const refused = yield* harness.nextPublish((snapshot) => !!snapshot.usageLimits?.unavailable);
       yield* refreshUsage({ fresh: true });
       const snapshot = (yield* refused)!;
@@ -1125,9 +1132,9 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       Effect.gen(function* () {
         const detail = "Your current account is not eligible for Antigravity.";
         let email = refusedEmail;
-        const usage = yield* Ref.make<
-          Effect.Effect<ServerProviderUsageLimits, AntigravityAccountIneligible>
-        >(Effect.fail(new AntigravityAccountIneligible({ detail })));
+        const usage = yield* Ref.make<Effect.Effect<ServerProviderUsageLimits>>(
+          Effect.succeed(refusedUsage(detail)),
+        );
         const harness = yield* makeHarness({
           readAccountEmail: Effect.sync(() => email),
           probeUsage: Ref.get(usage).pipe(Effect.flatten),
