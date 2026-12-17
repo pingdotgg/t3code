@@ -39,11 +39,11 @@ const feedbackOff = ({ tool }: { readonly tool: string }) =>
   Effect.fail(new ThreadToolFailedError({ tool, detail: FEEDBACK_OFF_MESSAGE }));
 
 class FeedbackListError extends Schema.TaggedError<FeedbackListError>()("FeedbackListError", {
-  detail: Schema.String,
+  cause: Schema.Defect(),
 }) {
   override readonly [Runtime.errorReported] = false;
   override get message(): string {
-    return this.detail;
+    return "Could not list this machine's feedback reports.";
   }
 }
 
@@ -127,7 +127,7 @@ const feedbackListCommand = Command.make("list", { ...authLocationFlags, json: j
             ? error.message
             : `Could not read this machine's feedback reports: ${firstLine(failure)}`;
         return Console.error(detail).pipe(
-          Effect.andThen(Effect.fail(new FeedbackListError({ detail }))),
+          Effect.andThen(Effect.fail(new FeedbackListError({ cause: error }))),
         );
       }),
     ),
