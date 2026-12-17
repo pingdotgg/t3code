@@ -1,7 +1,9 @@
+import type { DesktopUpdateState } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import {
   isServerNetworkAccessible,
   resolveCurrentOriginPairingUrl,
+  resolveLocalVersionStatusLabel,
   selectQrEndpointOption,
   togglePairingScopeSelection,
 } from "./ConnectionsSettings.logic";
@@ -85,5 +87,62 @@ describe("isServerNetworkAccessible", () => {
     { authPolicy: "loopback-browser", directEndpoints: served, expected: true },
   ] as const)("$authPolicy with $directEndpoints.length endpoints", (row) => {
     expect(isServerNetworkAccessible(row)).toBe(row.expected);
+  });
+});
+
+describe("resolveLocalVersionStatusLabel", () => {
+  const baseState: DesktopUpdateState = {
+    enabled: true,
+    channel: "latest",
+    status: "up-to-date",
+    currentVersion: "0.1.16",
+    hostArch: "arm64",
+    appArch: "arm64",
+    runningUnderArm64Translation: false,
+    availableVersion: null,
+    downloadedVersion: null,
+    downloadPercent: null,
+    checkedAt: "2026-12-17T00:00:00.000Z",
+    message: null,
+    errorContext: null,
+    canRetry: false,
+    releaseNotes: [],
+    omittedReleaseCount: 0,
+  };
+
+  it("reports a check error instead of Up to date when an update check fails", () => {
+    expect(
+      resolveLocalVersionStatusLabel({
+        ...baseState,
+        status: "error",
+        errorContext: "check",
+        message: "getaddrinfo ENOTFOUND releases.t3.codes",
+        canRetry: true,
+      }),
+    ).toBe("Could not check for updates");
+  });
+
+  it("reports Update failed for non-check errors without a known version", () => {
+    expect(
+      resolveLocalVersionStatusLabel({
+        ...baseState,
+        status: "error",
+        errorContext: "download",
+        message: "Download failed",
+        canRetry: false,
+      }),
+    ).toBe("Update failed");
+  });
+
+  it("preserves available/downloaded labels on retryable failures with a known version", () => {
+    expect(
+      resolveLocalVersionStatusLabel({
+        ...baseState,
+        status: "error",
+        errorContext: "download",
+        availableVersion: "0.1.17",
+        canRetry: true,
+      }),
+    ).toBe("Update 0.1.17 available");
   });
 });
