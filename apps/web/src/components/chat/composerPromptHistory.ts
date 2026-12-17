@@ -92,6 +92,7 @@ function trailingLegacyContext(text: string) {
 }
 
 function stripTrailingReviewComments(prompt: string): string {
+  if (!prompt.trimEnd().endsWith("</review_comment>")) return prompt;
   let cut = prompt.length;
   for (const { start, end } of legacyReviewCommentSpans(prompt).toReversed()) {
     if (prompt.slice(end, cut).trim().length > 0) break;
@@ -139,11 +140,12 @@ export function recallableComposerPrompt(
     }
     const legacy = trailingLegacyContext(prompt);
     if (legacy) {
-      // A metadata-free annotation after another bare opening tag is a literal example, not context.
+      // A metadata-free annotation nesting or following another opening tag is a literal example.
       if (
         legacy.tag === "preview_annotation" &&
         !/^(?:Id|Page|Comment|Targets): /m.test(legacy.body) &&
-        /^<preview_annotation>\s*$/m.test(`${legacy.before}\n${legacy.body}`)
+        (/^<preview_annotation>\s*$/m.test(legacy.body) ||
+          (legacy.before.endsWith("\n") && legacy.before.includes("<preview_annotation>\n")))
       )
         break;
       const headers = Array.from(legacy.body.matchAll(/^- (.+):$/gm), (match) => match[1]!);

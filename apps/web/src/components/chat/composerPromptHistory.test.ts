@@ -59,6 +59,8 @@ describe("recallableComposerPrompt", () => {
     const examples =
       "Compare these examples:\n<preview_annotation>\nA\n</preview_annotation>\n<preview_annotation>\nB\n</preview_annotation>";
     expect(recallableComposerPrompt(examples)).toBe(examples);
+    const inline = examples.replace(":\n<", ": <");
+    expect(recallableComposerPrompt(inline)).toBe(inline);
   });
 });
 
