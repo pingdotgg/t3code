@@ -301,6 +301,70 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
       ),
     )
     assertTrue(manager.activeNotifications.isEmpty())
+
+    // Visible thread A when aggregate {A, B} arrives counts as pre-handled; opening B clears it.
+    val visA = """["env","vis-a"]"""
+    val visB = """["env","vis-b"]"""
+    AgentNotifications.setThreadOnScreen("/threads/env/vis-a", context)
+    lifecycle.currentState = Lifecycle.State.RESUMED
+    AgentNotifications.receive(
+      context,
+      update("agg-vis", false) - "alert_group" + mapOf(
+        "updated_at" to (now + 700).toString(),
+        "alert_thread_groups" to "$visA\n$visB",
+        "alert_paths" to "/threads/env/vis-a\n/threads/env/vis-b",
+        "alert_title" to "2 agents finished",
+        "alert_path" to "/",
+        "retract_handled" to "true",
+      ),
+    )
+    assertEquals(1, manager.activeNotifications.size)
+    AgentNotifications.setThreadOnScreen("/threads/env/vis-b", context)
+    assertTrue(manager.activeNotifications.isEmpty())
+    lifecycle.currentState = Lifecycle.State.CREATED
+
+    // Reconciles and cancels group summary when all aggregate children are retracted.
+    val sumA = """["env","sum-a"]"""
+    val sumB = """["env","sum-b"]"""
+    val sumC = """["env","sum-c"]"""
+    val sumD = """["env","sum-d"]"""
+    AgentNotifications.receive(
+      context,
+      update("sum-ab", false) - "alert_group" + mapOf(
+        "updated_at" to (now + 800).toString(),
+        "alert_thread_groups" to "$sumA\n$sumB",
+        "alert_paths" to "/threads/env/sum-a\n/threads/env/sum-b",
+        "alert_title" to "2 agents finished",
+        "alert_body" to "A, B",
+        "alert_path" to "/",
+        "retract_handled" to "true",
+      ),
+    )
+    AgentNotifications.receive(
+      context,
+      update("sum-cd", false) - "alert_group" + mapOf(
+        "updated_at" to (now + 850).toString(),
+        "alert_thread_groups" to "$sumC\n$sumD",
+        "alert_paths" to "/threads/env/sum-c\n/threads/env/sum-d",
+        "alert_title" to "2 agents finished",
+        "alert_body" to "C, D",
+        "alert_path" to "/",
+        "retract_handled" to "true",
+      ),
+    )
+    assertTrue(manager.activeNotifications.any { it.tag == "t3-agent-alert-summary:t3-agent-alert" })
+    for ((offset, group) in listOf(sumA, sumB, sumC, sumD).withIndex()) {
+      AgentNotifications.receive(
+        context,
+        mapOf(
+          "device_id" to "device",
+          "user_hash" to userHash,
+          "updated_at" to (now + 900 + offset).toString(),
+          "dismiss_thread_group" to group,
+        ),
+      )
+    }
+    assertTrue(manager.activeNotifications.isEmpty())
   }
 
   @Test
