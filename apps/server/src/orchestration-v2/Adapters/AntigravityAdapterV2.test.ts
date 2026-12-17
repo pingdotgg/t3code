@@ -7876,6 +7876,87 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  // regression: #51206 agy left the steer's session/prompt open after its final reply
+  it.effect("completes a steered turn whose steer prompt stays open", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-ag-open-steer-" });
+      const conversations = path.join(profile, "antigravity-acp", "conversations");
+      yield* fileSystem.makeDirectory(conversations, { recursive: true });
+      const databasePath = path.join(conversations, "mock-session-1.db");
+      const appendUserStep = (index: number, text: string) => {
+        const database = new NodeSqlite.DatabaseSync(databasePath);
+        try {
+          database.exec(
+            "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_format INTEGER, step_payload BLOB)",
+          );
+          database
+            .prepare("INSERT INTO steps VALUES (?, ?, ?, ?, ?)")
+            .run(index, 14, 3, 0, Buffer.from(text));
+        } finally {
+          database.close();
+        }
+      };
+      appendUserStep(0, "prompt 1");
+      const opened = yield* openSessionWithRunningCommand(
+        { WaitMsBeforeAsync: 500 },
+        undefined,
+        { agentVersion: "1.5.11", holdsFirstPrompt: true },
+        {
+          profileDirectory: profile,
+          skipInitialReply: true,
+          skipInitialUsage: true,
+          hasPendingReply: () => Effect.succeed(false),
+        },
+      );
+      const steerId = MessageId.make("message-antigravity-open-steer");
+      yield* opened.startTurn(1, false);
+      const began = yield* opened.until(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.nativeItemRef?.nativeId === opened.shell.toolCallId,
+      );
+      const running = began.find((event) => event.type === "provider_turn.updated");
+      if (running === undefined) throw new Error("Missing provider turn");
+      const terminal = yield* opened.throughTerminal.pipe(Effect.forkScoped);
+      yield* opened.session.steerTurn({
+        threadId: opened.threadId,
+        runId: RunId.make("run-antigravity-wake-1"),
+        providerThread: opened.providerThread,
+        providerTurnId: running.providerTurn.id,
+        message: {
+          createdBy: "user",
+          creationSource: "web",
+          messageId: steerId,
+          text: "Keep it brief",
+          attachments: [],
+          createdAt: yield* DateTime.now,
+        },
+      });
+      appendUserStep(1, "Keep it brief");
+      writePlannerStep(databasePath, 2);
+      yield* opened.send({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "Brief answer." },
+      });
+      yield* opened.send(opened.usage);
+      yield* TestClock.adjust("10 seconds");
+      const rest = yield* Fiber.join(terminal);
+      const done = rest.findLast((event) => event.type === "turn.terminal");
+      assert.equal(done?.type === "turn.terminal" ? done.status : undefined, "completed");
+      const steers = [...began, ...rest].flatMap((event) =>
+        event.type === "turn.steer.updated"
+          ? [[event.messageId, event.status, event.pending] as const]
+          : [],
+      );
+      assert.deepEqual(steers, [
+        [steerId, "pending", false],
+        [steerId, "completed", false],
+      ]);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   // regression: #47620 Stop on an unsettled prompt must recycle the desynchronized agy process.
   it.effect("recycles the Antigravity runtime after Stop on an unsettled prompt", () =>
     Effect.gen(function* () {
