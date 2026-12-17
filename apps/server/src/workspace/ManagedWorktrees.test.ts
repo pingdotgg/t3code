@@ -38,7 +38,7 @@ import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAda
 import { planWorkspaceBinding } from "../orchestration-v2/WorkspaceBinding.ts";
 import { workspaceFixture, workspaceThreadFixture } from "../../testkit/workspaceFixtures.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
-import { traceSqlRouting } from "../persistence/testkit/SqliteRouting.ts";
+import { layerReaderDatabase, traceSqlRouting } from "../persistence/testkit/SqliteRouting.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -48,19 +48,22 @@ import * as ManagedWorktrees from "./ManagedWorktrees.ts";
 import * as WorkspaceRepositoryResolver from "./WorkspaceRepositoryResolver.ts";
 import { withWorkspaceLease } from "./workspaceLease.ts";
 
-const infrastructure = Layer.mergeAll(
-  GitVcsDriver.layer,
-  WorkspaceRepositoryResolver.layer.pipe(
-    Layer.provide(GitVcsDriver.layer),
-    Layer.provide(Layer.succeed(HostProcess.Platform, "darwin")),
-  ),
-  ProjectStore.layer,
-).pipe(
-  Layer.provideMerge(Sqlite.layerMemory),
-  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "managed-worktrees-" })),
-  Layer.provide(VcsProcess.layer),
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-);
+const makeInfrastructure = <E, R>(sqliteLayer: Layer.Layer<SqlClient.SqlClient, E, R>) =>
+  Layer.mergeAll(
+    GitVcsDriver.layer,
+    WorkspaceRepositoryResolver.layer.pipe(
+      Layer.provide(GitVcsDriver.layer),
+      Layer.provide(Layer.succeed(HostProcess.Platform, "darwin")),
+    ),
+    ProjectStore.layer,
+  ).pipe(
+    Layer.provideMerge(sqliteLayer),
+    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "managed-worktrees-" })),
+    Layer.provide(VcsProcess.layer),
+    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
+const infrastructure = makeInfrastructure(Sqlite.layerMemory);
+const readerInfrastructure = makeInfrastructure(layerReaderDatabase);
 
 const encodeThread = Schema.encodeEffect(Schema.fromJsonString(OrchestrationV2AppThread));
 const decodeIdentity = Schema.decodeUnknownSync(
@@ -1770,6 +1773,80 @@ it.live(
         assert.isTrue(yield* fs.exists(resources[0]!.checkoutRoot));
       }).pipe(Effect.provide(context.layer));
     }).pipe(Effect.provide(infrastructure), Effect.scoped),
+);
+
+it.live(
+  "restore and targeted list query snapshots on reader connections without decoding unrelated snapshots",
+  () =>
+    Effect.gen(function* () {
+      const context = yield* fixture();
+      const { fs, persist, resources, sql, thread } = context;
+      const memberThread = {
+        ...thread,
+        id: ThreadId.make(`${thread.id}-member`),
+        workspace: undefined,
+        worktreePath: resources[0]!.checkoutRoot,
+      };
+      yield* persist(memberThread);
+
+      yield* Effect.gen(function* () {
+        const service = yield* ManagedWorktrees.ManagedWorktrees;
+        const [group] = yield* service.list({});
+        assert.isDefined(group);
+        const removed = yield* service.remove({ targets: [group!], deleteIgnoredFiles: true });
+        assert.equal(removed[0]!.outcome, "removed", removed[0]!.detail);
+
+        // Unrelated rows: one matches the member thread ID by prefix only, and one is invalid JSON.
+        // Targeted SQL filtering must reject both before Schema decoding runs.
+        yield* sql`
+          INSERT INTO managed_worktree_snapshots (group_id, payload_json)
+          VALUES
+            (${"prefix-match-group"}, ${JSON.stringify({
+              id: "prefix-match-group",
+              threads: [{ id: `${memberThread.id}-sibling` }],
+              resources: "invalid",
+            })}),
+            (${"unmatched-corrupt-group"}, ${"{not-json"})
+        `;
+
+        const { queries, trace } = traceSqlRouting();
+
+        yield* trace(service.restore({ threadId: ThreadId.make(`${memberThread.id}-missing`) }));
+        const listed = yield* trace(service.list({}));
+        assert.lengthOf(listed, 1);
+        assert.equal(listed[0]!.id, group!.id);
+
+        yield* trace(service.restore({ threadId: memberThread.id }));
+
+        for (const resource of resources) {
+          assert.isTrue(yield* fs.exists(resource.checkoutRoot));
+        }
+        const remainingGroups = yield* sql<{ group_id: string }>`
+          SELECT group_id FROM managed_worktree_snapshots ORDER BY group_id
+        `;
+        assert.deepEqual(
+          remainingGroups.map((row) => row.group_id),
+          ["prefix-match-group", "unmatched-corrupt-group"],
+        );
+
+        const snapshotReads = queries.filter(
+          (entry) =>
+            entry.query.trimStart().startsWith("SELECT") &&
+            entry.query.includes("managed_worktree_snapshots"),
+        );
+        assert.lengthOf(snapshotReads, 4);
+        for (const entry of snapshotReads) {
+          assert.include(entry.query, "WHERE");
+          assert.equal(entry.connection, "reader");
+        }
+
+        const scopeReads = queries.filter((entry) =>
+          entry.query.includes("orchestration_v2_projection_checkpoint_scopes"),
+        );
+        assert.lengthOf(scopeReads, 1);
+        assert.equal(scopeReads[0]!.connection, "reader");
+      }).pipe(Effect.provide(context.layer));
+    }).pipe(Effect.provide(readerInfrastructure), Effect.scoped),
 );
 
 it.live(

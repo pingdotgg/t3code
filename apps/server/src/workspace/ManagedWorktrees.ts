@@ -94,6 +94,8 @@ const Snapshot = Schema.Struct({
 type Snapshot = typeof Snapshot.Type;
 type CleanupThread = OrchestrationV2AppThreadJson;
 const snapshotJson = Schema.fromJsonString(Snapshot);
+const decodeSnapshot = Schema.decodeEffect(snapshotJson);
+const SNAPSHOT_GROUP_BATCH_SIZE = 500;
 const decodeThread = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2AppThreadJson),
 );
@@ -289,13 +291,67 @@ const make = Effect.gen(function* () {
     const payload = yield* Schema.encodeEffect(snapshotJson)(snapshot);
     yield* sql`INSERT INTO managed_worktree_snapshots (group_id, payload_json) VALUES (${snapshot.id}, ${payload}) ON CONFLICT(group_id) DO UPDATE SET payload_json = excluded.payload_json`;
   });
-  const snapshots = Effect.fn("ManagedWorktrees.snapshots")(function* () {
+  const snapshots = Effect.fn("ManagedWorktrees.snapshots")(function* (
+    groupIds?: ReadonlySet<string>,
+  ) {
+    if (groupIds === undefined) {
+      const rows = yield* sql<{
+        payload_json: string;
+      }>`SELECT payload_json FROM managed_worktree_snapshots`.pipe(NodeSqliteClient.readOnly);
+      return yield* Effect.forEach(rows, (row) => decodeSnapshot(row.payload_json));
+    }
+    if (groupIds.size === 0) return [];
+    const ids = [...groupIds];
+    const results: Snapshot[] = [];
+    for (let start = 0; start < ids.length; start += SNAPSHOT_GROUP_BATCH_SIZE) {
+      const batch = ids.slice(start, start + SNAPSHOT_GROUP_BATCH_SIZE);
+      const rows = yield* sql<{
+        payload_json: string;
+      }>`SELECT payload_json FROM managed_worktree_snapshots WHERE ${sql.in("group_id", batch)}`.pipe(
+        NodeSqliteClient.readOnly,
+      );
+      const decoded = yield* Effect.forEach(rows, (row) => decodeSnapshot(row.payload_json));
+      results.push(...decoded);
+    }
+    return results;
+  });
+  const findSnapshotByGroupId = Effect.fn("ManagedWorktrees.findSnapshotByGroupId")(function* (
+    groupId: string,
+  ) {
     const rows = yield* sql<{
       payload_json: string;
-    }>`SELECT payload_json FROM managed_worktree_snapshots`;
-    return yield* Effect.forEach(rows, (row) =>
-      Schema.decodeEffect(snapshotJson)(row.payload_json),
+    }>`SELECT payload_json FROM managed_worktree_snapshots WHERE group_id = ${groupId} LIMIT 1`.pipe(
+      NodeSqliteClient.readOnly,
     );
+    const row = rows[0];
+    return row === undefined ? undefined : yield* decodeSnapshot(row.payload_json);
+  });
+  const findSnapshotForThread = Effect.fn("ManagedWorktrees.findSnapshotForThread")(function* (
+    threadId: ThreadId,
+  ) {
+    const rows = yield* sql<{
+      payload_json: string;
+    }>`
+      SELECT payload_json
+      FROM managed_worktree_snapshots
+      WHERE instr(payload_json, json_quote(${threadId})) > 0
+        AND CASE
+          WHEN json_valid(payload_json) THEN
+            CASE
+              WHEN json_type(payload_json, '$.threads') = 'array' THEN
+                EXISTS (
+                  SELECT 1
+                  FROM json_each(payload_json, '$.threads')
+                  WHERE type = 'object' AND json_extract(value, '$.id') = ${threadId}
+                )
+              ELSE 0
+            END
+          ELSE 0
+        END
+      LIMIT 1
+    `.pipe(NodeSqliteClient.readOnly);
+    const row = rows[0];
+    return row === undefined ? undefined : yield* decodeSnapshot(row.payload_json);
   });
   const readThreads = Effect.fn("ManagedWorktrees.readThreads")(function* (
     includeProjectThreads = false,
@@ -745,7 +801,9 @@ const make = Effect.gen(function* () {
     const history = yield* sql<{
       thread_id: string;
       payload_json: string;
-    }>`SELECT s.thread_id, s.payload_json FROM orchestration_v2_projection_checkpoint_scopes s JOIN orchestration_v2_projection_threads t ON t.thread_id = s.thread_id WHERE t.deleted_at IS NULL`;
+    }>`SELECT s.thread_id, s.payload_json FROM orchestration_v2_projection_checkpoint_scopes s JOIN orchestration_v2_projection_threads t ON t.thread_id = s.thread_id WHERE t.deleted_at IS NULL`.pipe(
+      NodeSqliteClient.readOnly,
+    );
     const historyPaths = Schema.fromJsonString(
       Schema.Struct({
         cwd: Schema.optional(Schema.String),
@@ -815,14 +873,10 @@ const make = Effect.gen(function* () {
         }),
       { concurrency: 4 },
     );
-    const saved = yield* snapshots();
-    const relevantSaved =
-      options?.targetGroupIds === undefined
-        ? saved
-        : saved.filter((snapshot) => options.targetGroupIds!.has(snapshot.id));
+    const saved = yield* snapshots(options?.targetGroupIds);
     const commonDirs = [
       ...new Set(
-        relevantSaved.flatMap((snapshot) =>
+        saved.flatMap((snapshot) =>
           snapshot.resources.map((resource) => resource.identity.commonDir),
         ),
       ),
@@ -1550,9 +1604,7 @@ const make = Effect.gen(function* () {
   const restore = Effect.fn("ManagedWorktrees.restore")(function* (
     input: ManagedWorktreesRestoreInput,
   ) {
-    const saved = (yield* snapshots()).find((item) =>
-      item.threads.some((thread) => thread.id === input.threadId),
-    );
+    const saved = yield* findSnapshotForThread(input.threadId);
     if (!saved) return;
     const group = (yield* inventory()).find((entry) => entry.id === saved.id);
     if (!group)
@@ -1569,7 +1621,7 @@ const make = Effect.gen(function* () {
         group.paths,
         Effect.gen(function* () {
           yield* assertIdle(group, { allowOwedDelegatedCompletion: true });
-          let snapshot = (yield* snapshots()).find((item) => item.id === saved.id);
+          let snapshot = yield* findSnapshotByGroupId(saved.id);
           if (!snapshot) return;
           for (const resource of snapshot.resources) {
             if (yield* fs.exists(resource.identity.checkoutRoot)) {
