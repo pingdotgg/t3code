@@ -1693,6 +1693,31 @@ it.effect("lists external worktrees and branches even within the ref snapshot re
   }).pipe(Effect.provide(layerTest), Effect.scoped),
 );
 
+it.effect("lists a branch being rebased or bisected with its detached worktree", () =>
+  Effect.gen(function* () {
+    const cwd = yield* makeTmpDir();
+    const path = yield* Path.Path;
+    const rebasing = path.join(cwd, "rebasing");
+    const bisecting = path.join(cwd, "bisecting");
+    yield* initRepoWithCommit(cwd);
+    yield* git(cwd, ["worktree", "add", "-b", "rebasing", rebasing]);
+    yield* git(cwd, ["worktree", "add", "-b", "bisecting", bisecting]);
+    // The exec step fails, so the rebase stops with HEAD detached.
+    yield* git(rebasing, ["rebase", "--exec", "false", "--root"]).pipe(Effect.ignore);
+    yield* git(bisecting, ["commit", "--allow-empty", "-m", "one"]);
+    yield* git(bisecting, ["commit", "--allow-empty", "-m", "two"]);
+    yield* git(bisecting, ["bisect", "start", "HEAD", "HEAD~2"]);
+
+    const refs = yield* (yield* GitVcsDriver.GitVcsDriver).listRefs({ cwd, refresh: true });
+    assert.deepStrictEqual(
+      ["rebasing", "bisecting"].map(
+        (name) => refs.refs.find((ref) => ref.name === name)?.worktreePath,
+      ),
+      [rebasing, bisecting],
+    );
+  }).pipe(Effect.provide(layerTest), Effect.scoped),
+);
+
 it.effect("ignores worktree metadata for directories that no longer exist", () =>
   Effect.scoped(
     Effect.gen(function* () {
