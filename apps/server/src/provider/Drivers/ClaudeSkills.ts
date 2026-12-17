@@ -1,10 +1,16 @@
+// oxlint-disable effecttsgo/node-builtin-import -- settings reads open with O_NONBLOCK, which Effect's FileSystem cannot pass
+import * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
+
 import type { ClaudeSettings, ServerProviderSkill } from "@t3tools/contracts";
 import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
@@ -255,12 +261,49 @@ function parseSkillOverride(value: typeof SkillOverrideValue.Type): SkillOverrid
   }
 }
 
+// A settings file iCloud has evicted, or a FIFO, can hold a libuv pool thread in open(2) or read(2)
+// until the OS answers; no interruption frees it. One lane caps what such files can take from the
+// four-thread pool, and the timeout lets the caller skip the file while the detached read waits.
+const settingsReadLane = Semaphore.makeUnsafe(1);
+const SETTINGS_READ_TIMEOUT = "2 seconds";
+
+const readSettingsFile = (settingsPath: string) =>
+  Effect.uninterruptibleMask((restore) =>
+    restore(settingsReadLane.take(1)).pipe(
+      Effect.andThen(
+        Effect.forkDetach(
+          Effect.ensuring(
+            Effect.tryPromise({
+              try: async () => {
+                const handle = await NodeFSP.open(
+                  settingsPath,
+                  NodeFS.constants.O_RDONLY | (NodeFS.constants.O_NONBLOCK ?? 0),
+                );
+                try {
+                  if (!(await handle.stat()).isFile()) return undefined;
+                  return await handle.readFile("utf8");
+                } finally {
+                  await handle.close();
+                }
+              },
+              catch: () => undefined,
+            }),
+            settingsReadLane.release(1),
+          ),
+        ),
+      ),
+      Effect.flatMap((fiber) => restore(Fiber.join(fiber))),
+    ),
+  ).pipe(
+    Effect.timeout(SETTINGS_READ_TIMEOUT),
+    Effect.orElseSucceed(() => undefined),
+  );
+
 const readSkillSettings = Effect.fn("readSkillSettings")(function* (
   configDirPath: string,
   cwd: string | undefined,
   environment: NodeJS.ProcessEnv,
 ) {
-  const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
   const overridesByName = new Map<string, SkillOverride>();
@@ -281,9 +324,7 @@ const readSkillSettings = Effect.fn("readSkillSettings")(function* (
     environment,
     repositoryRoot,
   )) {
-    const contents = yield* fileSystem
-      .readFileString(settingsPath)
-      .pipe(Effect.orElseSucceed(() => undefined));
+    const contents = yield* readSettingsFile(settingsPath);
     if (contents === undefined) {
       continue;
     }
@@ -810,7 +851,6 @@ export const readClaudeSettingsEnv = Effect.fn("readClaudeSettingsEnv")(function
   cwd: string | undefined,
   environment: NodeJS.ProcessEnv,
 ): Effect.fn.Return<typeof SettingsEnv.Type, never, FileSystem.FileSystem | Path.Path> {
-  const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
   const configDirPath = yield* resolveClaudeConfigDirPath(config, environment, cwd);
@@ -822,9 +862,7 @@ export const readClaudeSettingsEnv = Effect.fn("readClaudeSettingsEnv")(function
     platform,
     environment,
   )) {
-    const contents = yield* fileSystem
-      .readFileString(settingsPath)
-      .pipe(Effect.orElseSucceed(() => undefined));
+    const contents = yield* readSettingsFile(settingsPath);
     if (contents === undefined) continue;
     const parsed = yield* decodeSettingsEnv(contents).pipe(Effect.orElseSucceed(() => undefined));
     Object.assign(settingsEnv, parsed?.env);
@@ -842,13 +880,12 @@ export const readClaudeUserSettings = Effect.fn("readClaudeUserSettings")(functi
   cwd: string | undefined,
   environment: NodeJS.ProcessEnv,
 ): Effect.fn.Return<Record<string, unknown> | undefined, never, FileSystem.FileSystem | Path.Path> {
-  const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const configDirPath = yield* resolveClaudeConfigDirPath(config, environment, cwd);
-  return yield* fileSystem.readFileString(path.join(configDirPath, "settings.json")).pipe(
-    Effect.flatMap(decodeSettingsRecord),
-    Effect.orElseSucceed(() => undefined),
-  );
+  const contents = yield* readSettingsFile(path.join(configDirPath, "settings.json"));
+  return contents === undefined
+    ? undefined
+    : yield* decodeSettingsRecord(contents).pipe(Effect.orElseSucceed(() => undefined));
 });
 
 /** The host of an `ANTHROPIC_BASE_URL` that is not Anthropic's own API. */
