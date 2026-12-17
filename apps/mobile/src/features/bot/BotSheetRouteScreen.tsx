@@ -52,6 +52,7 @@ import { serverEnvironment } from "../../state/server";
 import { useEnvironmentShellReadiness } from "../../state/shell";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useRemoteEnvironmentRuntime } from "../../state/use-remote-environment-registry";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { scheduledTaskDefaultModel } from "../settings/scheduledTaskDraft";
 import { openSettings } from "../settings/settings-navigation";
 import { ComposerAutoFocusContext } from "../threads/ThreadComposer";
@@ -63,7 +64,10 @@ const OPEN_TIMING = { duration: 280, easing: Easing.out(Easing.cubic) };
 const CLOSE_TIMING = { duration: 220, easing: Easing.in(Easing.cubic) };
 const DRAG_CLOSE_DISTANCE = 72;
 const DRAG_CLOSE_VELOCITY = 700;
-const BACKDROP_OPACITY = 0.35;
+const BACKDROP_COLOR = {
+  light: "rgba(0, 0, 0, 0.35)",
+  dark: "rgba(128, 128, 128, 0.38)",
+} as const;
 const SHEET_TOP_GAP = 48;
 const HOST_BAR = { hostBar: true } as const;
 
@@ -73,6 +77,7 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
+  const { themeAppearance } = useAppearancePreferences();
   const offset = useSharedValue(height);
   const leaving = useRef(false);
   const environmentId = EnvironmentId.make(props.route.params.environmentId);
@@ -119,7 +124,7 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
       }),
   );
   const backdropStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(offset.value, [0, height], [BACKDROP_OPACITY, 0], Extrapolation.CLAMP),
+    opacity: interpolate(offset.value, [0, height], [1, 0], Extrapolation.CLAMP),
   }));
   const sheetStyle = useAnimatedStyle(() => ({ transform: [{ translateY: offset.value }] }));
 
@@ -131,7 +136,10 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
   return (
     <View className="flex-1">
       <GestureDetector gesture={tapBackdrop}>
-        <Animated.View className="absolute inset-0 bg-black" style={backdropStyle} />
+        <Animated.View
+          className="absolute inset-0"
+          style={[{ backgroundColor: BACKDROP_COLOR[themeAppearance] }, backdropStyle]}
+        />
       </GestureDetector>
       <Animated.View
         className="flex-1 overflow-hidden rounded-t-[28px] bg-screen"
