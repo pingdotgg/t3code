@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { act, fakeTimers, render } from "../../test/render";
 import { LIVE_REFRESH_MIN_INTERVAL_MS, useLiveRefresh } from "./useLiveRefresh";
 
+import { OwnerWindowContext } from "../lib/ownerWindow";
+
 function Probe(props: {
   readonly refresh: (() => boolean | void) | null;
   readonly viewKey: string;
@@ -40,6 +42,29 @@ describe("useLiveRefresh", () => {
     await act(() => vi.advanceTimersByTime(1));
     await screen.rerender(probe(true));
     expect(refresh).toHaveBeenCalledTimes(2);
+  });
+
+  it("resumes only the window that received input after going idle", async () => {
+    const view = window.open("about:blank", "", "popup,width=480,height=320");
+    if (!view) throw new Error("expected a pop-out window");
+    using _popout = { [Symbol.dispose]: () => view.close() };
+    using _timers = fakeTimers({ now: 1_000_000 });
+    const main = vi.fn();
+    const popout = vi.fn();
+    await using _screen = await render(
+      <>
+        <Probe refresh={main} viewKey="main-idle" intervalMs={null} />
+        <OwnerWindowContext value={view}>
+          <Probe refresh={popout} viewKey="popout-idle" intervalMs={null} />
+        </OwnerWindowContext>
+      </>,
+      { router: false },
+    );
+
+    await act(() => vi.advanceTimersByTime(7 * 60_000));
+    view.document.dispatchEvent(new Event("keydown"));
+    expect(popout).toHaveBeenCalledOnce();
+    expect(main).not.toHaveBeenCalled();
   });
 
   it("with intervalMs null, never refreshes on a timer", async () => {
