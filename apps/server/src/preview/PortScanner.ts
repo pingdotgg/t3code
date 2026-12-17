@@ -670,6 +670,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   // only requests made before its socket snapshot. An exit during a scan needs another.
   let requestedAgentScan = 1;
   let completedAgentScan = 0;
+  let ancestorRetryScan = 0;
 
   const readAgentThreads = Effect.fn("PortDiscovery.readAgentThreads")(function* (
     pids: ReadonlyArray<number>,
@@ -723,6 +724,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
           Effect.map((result) => parsePsEnvironmentRows(result.stdout)),
         );
       const rows = new Map(yield* readEnvironmentRows(unread));
+      const listenerCount = rows.size;
       const helperGroups = new Map<number, number>();
       let hidden = new Map(
         [...rows].flatMap(([pid, row]) =>
@@ -779,6 +781,11 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
         else if (isServerSpawnedChild(parent, process.pid, launcherPid)) {
           rows.set(pid, { ...rows.get(pid)!, threadId: null });
         }
+      }
+      // Retry once per scan request even after agent exit, without polling a missing parent forever.
+      if (rows.size < listenerCount && requestedAgentScan !== ancestorRetryScan) {
+        requestedAgentScan += 1;
+        ancestorRetryScan = requestedAgentScan;
       }
       const starterPids = [
         ...new Set(

@@ -1178,7 +1178,7 @@ effectIt.effect(
 
     return Effect.gen(function* () {
       const scanner = yield* PortScanner.PortDiscovery;
-      scanner.trackAgent();
+      scanner.trackAgent()();
       yield* scanner.retain;
       const first = yield* scanner.scan();
       rows["4300"] =
