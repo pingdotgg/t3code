@@ -1056,25 +1056,25 @@ function QuickDeleteButton({
   threadRef,
   title,
   onDelete,
-  gt,
+  messages,
 }: {
   hover: ReturnType<typeof createQuickDeleteHover>;
   threadRef: ScopedThreadRef;
   title: string;
   onDelete: (threadRef: ScopedThreadRef) => void;
-  gt: ReturnType<typeof useGT>;
+  messages: MessageResolver;
 }) {
   const visible = useSyncExternalStore(hover.subscribe, hover.getSnapshot);
   if (!visible) return null;
   return (
     <SharedTooltipTrigger
       side="right"
-      label={gt`This permanently clears conversation history for this thread.`}
+      label={messages(msg`This permanently clears conversation history for this thread.`)}
       render={
         <button
           type="button"
           tabIndex={-1}
-          aria-label={gt`Delete ${{ title }}`}
+          aria-label={messages(msg`Delete ${{ title }}`)}
           onPointerDown={(event) => {
             event.preventDefault();
             event.stopPropagation();
@@ -1939,7 +1939,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         threadRef={threadRef}
         title={thread.title}
         onDelete={onDelete}
-        gt={gt}
+        messages={messages}
       />
     ) : null;
 
