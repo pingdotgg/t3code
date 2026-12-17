@@ -93,18 +93,17 @@ it.effect("Details streams a running command's output under its command", () =>
     const play = yield* HtmlPlay.make(Hosted, { canForceStop: true });
     yield* play.expect(Locator.text("Running · Audit")).toExist();
     yield* play.click(button("Details"));
-    yield* play.expect(HtmlLocator.role("dialog")).toExist();
+    // apps/web shows the work inline under the line, not in a dialog.
+    yield* play.expect(HtmlLocator.role("region", { name: "Background work" })).toExist();
+    yield* play.expect(button("Hide")).toHaveAttributes({ "aria-expanded": "true" });
     // The command reads as words whether or not the grammar has loaded.
     yield* play.expect(Locator.text("audit.py")).toExist();
     yield* play
       .expect(HtmlLocator.role("region", { name: "Output" }))
       .toHaveText("Earlier output not showncollecting 6 modules");
-    yield* play.expect(Locator.text("Earlier output not shown")).toExist();
-    yield* play.click(button("Close"));
-    yield* play.expect(HtmlLocator.role("dialog")).toBeAbsent();
-    yield* play
-      .expect(button("Details"))
-      .toHaveAttributes({ "aria-haspopup": "dialog", "aria-expanded": "false" });
+    yield* play.click(button("Hide"));
+    yield* play.expect(HtmlLocator.role("region", { name: "Background work" })).toBeAbsent();
+    yield* play.expect(button("Details")).toHaveAttributes({ "aria-expanded": "false" });
   }).pipe(
     Effect.provide(
       LayersFixtures.makeTestWith(
