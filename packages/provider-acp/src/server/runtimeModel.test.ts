@@ -1416,8 +1416,15 @@ describe("extractMcpToolCallIdentity", () => {
       tool: "html_render",
       input: { path: "/tmp/p.html" },
     });
+    expect(identity('set -e\nacp-mcp-call html_render \'{"path":"/tmp/p.html"}\'')).toEqual({
+      server: "t3-code",
+      tool: "html_render",
+      input: { path: "/tmp/p.html" },
+    });
     expect(identity('grep -c "acp-mcp-call" notes.txt')).toBeUndefined();
-    expect(identity("cat <<'EOF' > run.sh\nacp-mcp-call html_render\nEOF")).toBeUndefined();
+    expect(
+      identity("cat <<'EOF' > run.sh\nacp-mcp-call html_render -\necho done\nEOF"),
+    ).toBeUndefined();
   });
 
   it("recovers T3 identity from pi-acp title-only fallback execs", () => {

@@ -1051,9 +1051,10 @@ export interface AcpMcpToolCallIdentity {
   readonly input?: Record<string, unknown>;
 }
 
-// The call must start on the first line; its arguments may span lines (heredocs, multi-line JSON,
-// truncation suffixes). A heredoc body that only mentions acp-mcp-call stays a command.
-const ACP_MCP_FALLBACK_CALL =
+const ACP_MCP_FALLBACK_CALL = /(?:^|[\s"'=])acp-mcp-call[\s"']+([A-Za-z0-9_.-]+)(?:\s+(.+?))?\s*$/u;
+// A call on the first line may carry multi-line arguments (heredocs, multi-line JSON, truncation
+// suffixes). Requiring the first line keeps heredoc bodies that only mention acp-mcp-call commands.
+const ACP_MCP_FALLBACK_MULTILINE_CALL =
   /^[^\n]*?(?:^|[\t "'=])acp-mcp-call[\s"']+([A-Za-z0-9_.-]+)(?:\s+(.+?))?\s*$/su;
 
 function acpMcpFallbackInput(value: string | undefined): Record<string, unknown> | undefined {
@@ -1265,7 +1266,8 @@ export function extractMcpToolCallIdentity(
     ...(options?.embeddedTerminalCommands ?? []),
   ];
   for (const command of commands) {
-    const match = ACP_MCP_FALLBACK_CALL.exec(command);
+    const match =
+      ACP_MCP_FALLBACK_CALL.exec(command) ?? ACP_MCP_FALLBACK_MULTILINE_CALL.exec(command);
     // Commands that only mention acp-mcp-call (`grep "acp-mcp-call" notes.txt`) are not T3 calls.
     if (
       match?.[1] !== undefined &&
