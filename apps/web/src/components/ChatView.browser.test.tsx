@@ -807,6 +807,47 @@ it("copies the Markdown selected in a thread pop-out", async () => {
   expect(clipboardData.getData("text/plain")).toBe(answer);
 });
 
+it("focuses the composer without accepting a suggestion when clicking the Tab hint", async () => {
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+  };
+  const thread = threadWithHistory("thread-desktop-suggestion", 1);
+  using _environment = installFakeEnvironment([thread], {
+    settings: { promptSuggestionsEnabled: true },
+  });
+  using _suggestion = answerRpc(ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion, () =>
+    Stream.make({ runId: thread.runs[0]!.id, text: "Run the checks" }).pipe(
+      Stream.concat(Stream.never),
+    ),
+  );
+  await page.viewport(1280, 800);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const hint = page.getByText("⇥ Tab", { exact: true });
+  await expect.element(hint).toBeVisible();
+  hint.element().scrollIntoView({ block: "center" });
+  const bounds = hint.element().getBoundingClientRect();
+  const target = document.elementFromPoint(
+    bounds.x + bounds.width / 2,
+    bounds.y + bounds.height / 2,
+  );
+  expect(target).not.toBeNull();
+  await userEvent.click(target!);
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toHaveFocus();
+  expect(editor.element().textContent).toBe("");
+  await userEvent.keyboard("{Tab}");
+  await expect.element(editor).toHaveTextContent("Run the checks");
+});
+
 it("shows and accepts a suggested prompt on touch-only iPad and collapsed phone composers", async () => {
   const viewport = { width: window.innerWidth, height: window.innerHeight };
   await using _viewport = {
