@@ -370,12 +370,19 @@ export function makeAntigravityAcpAdapterFlavor(
     deferMcpTools: "proxy",
     sessionCarriesPullRequestLinking: antigravityAppendsSystemPrompt,
     makeRuntime,
-    buildAttachmentPrompt: ({ text, attachments, resolveAttachmentPath, promptCapabilities }) =>
+    buildAttachmentPrompt: ({
+      text,
+      attachments,
+      resolveAttachmentPath,
+      promptCapabilities,
+      model,
+    }) =>
       buildAntigravityPrompt({
         input: text,
         attachments,
         resolveAttachmentPath,
         promptCapabilities,
+        model,
       }).pipe(
         Effect.map((blocks) => (text.trim() ? blocks.slice(1) : blocks)),
         Effect.provideService(FileSystem.FileSystem, options.fileSystem),

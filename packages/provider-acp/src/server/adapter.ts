@@ -482,6 +482,7 @@ export interface AcpAdapterFlavor {
     readonly attachments: ReadonlyArray<ChatAttachment>;
     readonly resolveAttachmentPath: (attachment: ChatAttachment) => string | null;
     readonly promptCapabilities: EffectAcpSchema.AgentCapabilities["promptCapabilities"];
+    readonly model?: string | undefined;
   }) => Effect.Effect<ReadonlyArray<EffectAcpSchema.ContentBlock>, EffectAcpErrors.AcpError>;
   readonly promptFailure?: (cause: unknown) => OrchestrationV2ProviderFailure;
   /** The flavor's runtime refuses a version the policy rates broken when it starts. */
@@ -12173,12 +12174,21 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             }
             return blocks;
           }
+          const configOptions = runtime === undefined ? undefined : yield* runtime.getConfigOptions;
+          const modelOption =
+            findModelConfigOption(configOptions) ??
+            configOptions?.find((option) => option.id === "model" && option.type === "select");
+          const model =
+            (modelOption?.type === "select" ? modelOption.currentValue : undefined) ??
+            setup?.sessionSetupResult.models?.currentModelId ??
+            (yield* Ref.get(activeSelection))?.model;
           return yield* flavor
             .buildAttachmentPrompt({
               text: messageText,
               attachments,
               resolveAttachmentPath: host.resolveAttachmentPath,
               promptCapabilities,
+              model,
             })
             .pipe(
               Effect.mapError(

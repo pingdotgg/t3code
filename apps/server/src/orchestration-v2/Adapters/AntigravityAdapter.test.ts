@@ -1185,6 +1185,95 @@ describe("AntigravityAdapter client file system", () => {
   );
 });
 
+describe("AntigravityAdapter audio attachments", () => {
+  it.effect(
+    "omits native audio prompt blocks on third-party models and keeps them on Gemini models",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const host = yield* ProviderHost.ProviderHost;
+        const audio = ChatFileAttachment.make({
+          type: "file",
+          id: "thread-00000000-0000-4000-8000-000000000099-wav",
+          name: "Voice.wav",
+          mimeType: "audio/wav",
+          sizeBytes: 4,
+        });
+        const audioPath = host.resolveAttachmentPath(audio)!;
+        const audioBytes = Buffer.from("RIFF");
+        yield* fileSystem.writeFile(audioPath, audioBytes);
+
+        const mixedModels = [
+          { modelId: "gemini-4-neon", name: "Gemini 4 Neon" },
+          { modelId: "claude-opus-5-5", name: "Claude Opus 5.5" },
+        ] as const;
+        const mixedConfigOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption> = [
+          {
+            id: "model",
+            name: "Model",
+            category: "model",
+            type: "select",
+            currentValue: "gemini-4-neon",
+            options: mixedModels.map((m) => ({ value: m.modelId, name: m.name })),
+          },
+        ];
+
+        const prompts: Array<Omit<EffectAcpSchema.PromptRequest, "sessionId">> = [];
+        const agy = yield* openAgyHarness({
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("antigravity-test"),
+            model: "claude-opus-5-5",
+          },
+          runtime: {
+            initializeResult: agyInit("1.5.11", {
+              agentCapabilities: {
+                loadSession: true,
+                promptCapabilities: { image: true, audio: true, embeddedContext: true },
+              },
+            }),
+            configOptions: mixedConfigOptions,
+            models: { currentModelId: "gemini-4-neon", availableModels: [...mixedModels] },
+            onPrompt: (req) => {
+              prompts.push(req);
+              return Effect.succeed(END_TURN);
+            },
+          },
+        });
+
+        const thirdPartyTurn = yield* agy.thread.startTurn("Listen to this", {
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("antigravity-test"),
+            model: "claude-opus-5-5",
+          },
+          attachments: [audio],
+        });
+        assert.equal((yield* thirdPartyTurn.awaitTerminal()).status, "completed");
+
+        const geminiTurn = yield* agy.thread.startTurn("Listen to this", {
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("antigravity-test"),
+            model: "gemini-4-neon",
+          },
+          attachments: [audio],
+        });
+        assert.equal((yield* geminiTurn.awaitTerminal()).status, "completed");
+
+        assert.equal(prompts.length, 2);
+        assert.deepEqual(
+          prompts[0]!.prompt.filter((b) => b.type === "audio"),
+          [],
+        );
+        assert.isTrue(
+          prompts[0]!.prompt.some((b) => b.type === "text" && b.text.includes(audioPath)),
+        );
+        assert.deepEqual(
+          prompts[1]!.prompt.filter((b) => b.type === "audio"),
+          [{ type: "audio", data: audioBytes.toString("base64"), mimeType: "audio/wav" }],
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+});
+
 describe("AntigravityAdapter workspace changes", () => {
   it.effect("confines file requests to the workspace of the turn in progress", () =>
     Effect.gen(function* () {
