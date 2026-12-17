@@ -58,6 +58,7 @@ import * as AsarSafeFileSystem from "./AsarSafeFileSystem.ts";
 import * as ProcessLauncher from "./process/ProcessLauncher.ts";
 import * as SpawnWorker from "./process/SpawnWorker.ts";
 import * as NodePtyAdapter from "./terminal/NodePtyAdapter.ts";
+import * as SidecarPtyAdapter from "./terminal/SidecarPtyAdapter.ts";
 import * as PullRequestHttp from "./pullRequest/http.ts";
 import * as PreviewHttp from "./preview/http.ts";
 import * as ThreadBrowser from "./preview/ThreadBrowser.ts";
@@ -319,7 +320,9 @@ const layerProviderEventLoggers = Layer.effect(
   }),
 );
 
-const layerPtyAdapter = NodePtyAdapter.layer;
+// sidecar is opt-in while it proves parity; node-pty stays the default.
+const layerPtyAdapter =
+  process.env["T3_PTY_ADAPTER"] === "sidecar" ? SidecarPtyAdapter.layer : NodePtyAdapter.layer;
 
 const layerServerSettings = ServerSettings.layer.pipe(
   Layer.provide(ServerSecretStore.layer),

@@ -1,4 +1,5 @@
 import * as NodeModule from "node:module";
+import { provisionIslandModule } from "@t3tools/shared/islandDeps";
 
 // createRequire preserves adjacent Webpack chunks and native modules in bundled/SEA builds.
 const requireCursorSdk = NodeModule.createRequire(import.meta.url);
@@ -7,6 +8,8 @@ let sqlite: typeof import("@cursor/sdk/sqlite") | undefined;
 
 export function loadCursorSdk(): typeof import("@cursor/sdk") {
   if (sdk !== undefined) return sdk;
+  provisionIslandModule("@cursor/sdk");
+  provisionIslandModule("zod");
   const start = performance.now();
   sdk = requireCursorSdk("@cursor/sdk") as typeof import("@cursor/sdk");
   if (process.env.T3CODE_STARTUP_PROFILE_DIR) {
@@ -17,6 +20,8 @@ export function loadCursorSdk(): typeof import("@cursor/sdk") {
 
 export function loadCursorSqlite(): typeof import("@cursor/sdk/sqlite") {
   if (sqlite !== undefined) return sqlite;
+  provisionIslandModule("@cursor/sdk");
+  provisionIslandModule("zod");
   const start = performance.now();
   sqlite = requireCursorSdk("@cursor/sdk/sqlite") as typeof import("@cursor/sdk/sqlite");
   if (process.env.T3CODE_STARTUP_PROFILE_DIR) {

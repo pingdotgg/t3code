@@ -764,6 +764,10 @@
     "./turnFoldReplies": {
       "types": "./src/turnFoldReplies.ts",
       "import": "./src/turnFoldReplies.ts"
+    },
+    "./islandDeps": {
+      "types": "./src/islandDeps.ts",
+      "import": "./src/islandDeps.ts"
     }
   },
   "scripts": {

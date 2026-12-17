@@ -48,6 +48,14 @@ export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(func
   const environmentIdentity = yield* ServerEnvironment.ServerEnvironmentIdentity;
   const environmentId = yield* environmentIdentity.getEnvironmentId;
   const invocation = yield* resolveSelfInvocation();
+  const nativeTokenCommand =
+    invocation.entrypoint === undefined
+      ? path.join(path.dirname(invocation.command), "managed-chatgpt-token-worker-native")
+      : undefined;
+  const useNativeTokenCommand =
+    nativeTokenCommand !== undefined &&
+    (yield* fs.exists(nativeTokenCommand).pipe(Effect.orElseSucceed(() => false)));
+  const tokenCommand = useNativeTokenCommand ? nativeTokenCommand : invocation.command;
   const auth = yield* makeCodexChatGptAuth({
     instanceId: options.instanceId,
     defaultReturnUrl: new URL(
@@ -88,13 +96,10 @@ export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(func
     );
     const credentials = yield* auth.access;
     const profileKey = yield* auth.profileKey(credentials);
-    const authArgs = selfInvocationArgs(invocation, [
-      "__managed-chatgpt-token",
-      endpoint,
-      options.instanceId,
-      environmentId,
-      profileKey,
-    ]);
+    const tokenArgs = [endpoint, options.instanceId, environmentId, profileKey];
+    const authArgs = useNativeTokenCommand
+      ? tokenArgs
+      : selfInvocationArgs(invocation, ["__managed-chatgpt-token", ...tokenArgs]);
     yield* materializeCodexShadowHome(homeLayout).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
@@ -133,7 +138,7 @@ export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(func
         setupMode: "managed",
         binaryPath: executable.executablePath,
         homePath,
-        launchArgs: managedCodexLaunchArgs(invocation.command, authArgs),
+        launchArgs: managedCodexLaunchArgs(tokenCommand, authArgs),
       }),
       environment,
       revision: profileKey,

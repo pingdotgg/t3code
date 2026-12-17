@@ -1568,15 +1568,30 @@ const runClaudeWorker = Effect.fn("runClaudeWorker")(function* (input: {
         ),
       ];
   const executablePath = yield* HostProcess.ExecutablePath;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const nativeWorkerPath = path.join(path.dirname(executablePath), "claude-history-worker-native");
+  const useNativeWorker =
+    (yield* HostProcess.IsExecutable) &&
+    (yield* fileSystem.exists(nativeWorkerPath).pipe(Effect.orElseSucceed(() => false)));
+  const spawnedExecutable = useNativeWorker ? nativeWorkerPath : executablePath;
   const result = yield* spawnAndCollect(
-    executablePath,
+    spawnedExecutable,
     ChildProcess.make(
-      executablePath,
-      [...workerArguments, input.method, input.sessionId, encodeClaudeJson(input.options ?? {})],
+      spawnedExecutable,
+      [
+        ...(useNativeWorker ? [] : workerArguments),
+        input.method,
+        input.sessionId,
+        encodeClaudeJson(input.options ?? {}),
+      ],
       {
         env: {
           ...input.environment,
           ELECTRON_RUN_AS_NODE: "1",
+          // The worker reuses the server executable's libnode pack.
+          ...(useNativeWorker
+            ? { SCRIPTC_LIBNODE: input.environment.SCRIPTC_LIBNODE ?? `${executablePath}.libnode` }
+            : {}),
         },
       },
     ),
@@ -1796,6 +1811,7 @@ export const makeClaudeQueryRunner = (
           Effect.flatMap(decodeClaudeHistoryMessages),
           Effect.mapError((cause) => queryRunnerError(cause, "getSessionMessages")),
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),
         );
         const boundary =
@@ -2373,6 +2389,7 @@ export const makeClaudeQueryRunner = (
         Effect.flatMap(decodeClaudeSubagentMessages),
         Effect.mapError((cause) => queryRunnerError(cause, "getSubagentMessages")),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
       );
     });
@@ -2451,6 +2468,7 @@ export const makeClaudeQueryRunner = (
             })
           : yield* forkClaudeSessionInWorker(input).pipe(
               Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
               Effect.provideService(Path.Path, path),
               Effect.mapError((cause) => queryRunnerError(cause, "forkSession")),
             );
@@ -16532,6 +16550,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               pdfReservation,
             }).pipe(
               Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
               Effect.provideService(Path.Path, path),
             );
             // Claude holds slash-prefixed prompts for a separate turn even at "next" priority.

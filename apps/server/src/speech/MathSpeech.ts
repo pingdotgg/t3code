@@ -1,5 +1,6 @@
 import * as NodeModule from "node:module";
 import type { SpeechMathRequest } from "@t3tools/contracts";
+import { provisionIslandModule } from "@t3tools/shared/islandDeps";
 import { speakTex } from "@t3tools/shared/read-aloud";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -30,7 +31,17 @@ let engine: Promise<SpeechRuleEngine> | undefined;
 // Its Node build finds its rules beside itself, and single-executables cannot import disk packages.
 const loadEngine = () =>
   (engine ??= (async () => {
-    const packagePath = NodeModule.findPackageJSON("speech-rule-engine", import.meta.url);
+    const findPackage = () => {
+      try {
+        return NodeModule.findPackageJSON("speech-rule-engine", import.meta.url);
+      } catch {
+        return undefined;
+      }
+    };
+    let packagePath = findPackage();
+    if (!packagePath && provisionIslandModule("speech-rule-engine")) {
+      packagePath = findPackage();
+    }
     if (!packagePath) throw new Error("Speech Rule Engine is unavailable.");
     return NodeModule.createRequire(packagePath)("./lib/sre.js") as SpeechRuleEngine;
   })());
