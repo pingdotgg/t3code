@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
@@ -930,6 +931,74 @@ body:
           url: "https://github.com/acme/web/pull/50",
         },
       });
+    }),
+  );
+
+  it.effect("caches viewer login per host and credential until invalidated or expired", () =>
+    Effect.gen(function* () {
+      let token = "first-token";
+      let shouldFail = false;
+      const requests: Array<{ readonly url: string; readonly auth: string | undefined }> = [];
+      const http = HttpClient.make((request) => {
+        if (request.body._tag !== "Uint8Array") {
+          return Effect.die("Expected a GraphQL JSON request.");
+        }
+        const { query } = decodeVariables(new TextDecoder().decode(request.body.body));
+        expect(query).toContain("query IssueViewer");
+        const auth = request.headers.authorization;
+        requests.push({ url: request.url, auth });
+        if (shouldFail) {
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(request, new Response("upstream error", { status: 500 })),
+          );
+        }
+        const login = auth === "Bearer first-token" ? "julius" : "theo";
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            new Response(JSON.stringify({ data: { viewer: { login } } }), {
+              headers: { "content-type": "application/json" },
+            }),
+          ),
+        );
+      });
+      const api = yield* GitHubIssueTracker.make.pipe(Effect.provide(transport(http, () => token)));
+
+      const concurrent = yield* Effect.all(
+        [
+          api.getViewer({ cwd: "/w", host: "GitHub.com" }),
+          api.getViewer({ cwd: "/w", host: "github.com:443" }),
+          api.getViewer({ cwd: "/w", host: "github.com" }),
+        ],
+        { concurrency: "unbounded" },
+      );
+      expect(concurrent).toEqual(["julius", "julius", "julius"]);
+      expect(yield* api.getViewer({ cwd: "/w", host: "github.com" })).toBe("julius");
+      expect(requests).toEqual([
+        { url: "https://api.github.com/graphql", auth: "Bearer first-token" },
+      ]);
+
+      token = "second-token";
+      expect(yield* api.getViewer({ cwd: "/w", host: "github.com" })).toBe("theo");
+      expect(requests).toHaveLength(2);
+      expect(requests[1]).toEqual({
+        url: "https://api.github.com/graphql",
+        auth: "Bearer second-token",
+      });
+
+      token = "third-token";
+      shouldFail = true;
+      expect(yield* Effect.flip(api.getViewer({ cwd: "/w", host: "github.com" }))).toMatchObject({
+        operation: "getViewer",
+        reason: "failed",
+      });
+      shouldFail = false;
+      expect(yield* api.getViewer({ cwd: "/w", host: "github.com" })).toBe("theo");
+      expect(requests).toHaveLength(4);
+
+      yield* TestClock.adjust("10 minutes");
+      expect(yield* api.getViewer({ cwd: "/w", host: "github.com" })).toBe("theo");
+      expect(requests).toHaveLength(5);
     }),
   );
 });
