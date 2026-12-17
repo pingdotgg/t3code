@@ -57,6 +57,47 @@ import {
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { Spinner } from "./ui/spinner";
 
+// Open layers that take Escape before the bot pane, even when focus is outside them
+// (for instance a popover with `initialFocus={false}` opened after the pane).
+const OPEN_ESCAPE_LAYER_SELECTOR = [
+  '[role="dialog"][aria-modal="true"]',
+  "dialog[open]",
+  '[data-slot="alert-dialog-popup"][data-open]',
+  '[data-slot="command-dialog-popup"][data-open]',
+  '[data-slot="dialog-popup"][data-open]',
+  '[data-slot="sheet-popup"][data-open]',
+  '[data-slot="sidebar"][data-mobile="true"][data-open]',
+  '[data-slot="menu-popup"][data-open]',
+  '[data-slot="select-popup"][data-open]',
+  '[data-slot="popover-popup"][data-open]',
+  '[data-slot="combobox-popup"][data-open]',
+  '[data-slot="autocomplete-popup"][data-open]',
+  '[data-context-menu="true"]',
+  '[data-composer-stash-drawer="true"]',
+  "[data-mcp-app-fullscreen]",
+].join(",");
+
+function shouldCancelBotPaneEscape(event: KeyboardEvent, popup: HTMLDivElement | null): boolean {
+  if (event.repeat || event.isComposing || event.keyCode === 229) return true;
+  if (popup !== null && popup.closest("[inert]") !== null) return true;
+  const { target } = event;
+  const targetElement = target instanceof Element ? target : null;
+  const inEditor =
+    targetElement !== null &&
+    Boolean(popup?.contains(targetElement)) &&
+    targetElement.closest(".ProseMirror") !== null;
+  if (event.defaultPrevented && !inEditor) return true;
+  if (targetElement !== null) {
+    if (targetElement.closest("[data-keybinding-capture]") !== null) return true;
+    const dialog = targetElement.closest('[role="dialog"], [role="alertdialog"], dialog[open]');
+    if (dialog !== null && dialog !== popup) return true;
+  }
+  const doc = popup?.ownerDocument ?? document;
+  return Array.from(doc.querySelectorAll(OPEN_ESCAPE_LAYER_SELECTOR)).some(
+    (layer) => layer !== popup && layer.closest("[inert], [hidden]") === null,
+  );
+}
+
 /**
  * The bot's conversation as a sheet over the main pane, below the title bar. The page waits
  * behind it as it was, its top showing above the sheet. The sidebar stays live beside it: its bot
@@ -82,26 +123,22 @@ export function BotPaneView({ target }: { readonly target: BotTarget }) {
       {container === null ? null : (
         <DialogPrimitive.Root
           open={open}
-          // Not modal: the sidebar beside the pane stays usable, and presses there never close it.
+          // Not modal: the sidebar beside the pane stays usable, and clicks there never close it.
           modal={false}
           disablePointerDismissal
           onOpenChange={(nextOpen, eventDetails) => {
             if (nextOpen) return;
-            // Base UI's dismiss handler fires on held Esc repeats, on an Esc a control already
-            // used, and on an Esc pressed outside the pane, in the sidebar or a popup. ProseMirror
-            // cancels every Esc in the editor, so there the composer stops the propagation of an
-            // Esc it used, and a cancelled one is still the pane's.
-            if (eventDetails.reason === "escape-key") {
-              const { event } = eventDetails;
-              const { target } = event;
-              const outside =
-                target instanceof Node &&
-                target !== document.body &&
-                !popupRef.current?.contains(target);
-              const inEditor = target instanceof Element && target.closest(".ProseMirror");
-              if (event.repeat || outside || (event.defaultPrevented && !inEditor)) {
-                return eventDetails.cancel();
-              }
+            // Base UI's dismiss fires on held Esc repeats, bare IME keyCode 229, already-handled
+            // Esc, and before popups opened after the pane. ProseMirror cancels every Esc, so in
+            // the pane's editor the composer stops propagation when it uses Esc and a cancelled
+            // one is still ours.
+            if (
+              eventDetails.reason === "escape-key" &&
+              shouldCancelBotPaneEscape(eventDetails.event, popupRef.current)
+            ) {
+              eventDetails.cancel();
+              eventDetails.allowPropagation();
+              return;
             }
             closeBotPane();
           }}
