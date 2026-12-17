@@ -1380,7 +1380,10 @@ if (context.update?.status === "pending") {
   if (paths.bystander) {
     // The bystander closes after the restore and before this server opens the database.
     writeFileSync(paths.root + "/close-bystander", "");
-    while (!existsSync(paths.root + "/bystander-closed")) await new Promise((r) => setTimeout(r, 5));
+    const deadline = Date.now() + 30_000;
+    while (!existsSync(paths.root + "/bystander-closed") && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
     const db = new DatabaseSync(paths.databasePath);
     db.exec("INSERT INTO orchestration_events (payload) VALUES ('after rollback')");
     db.close();

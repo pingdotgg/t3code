@@ -788,25 +788,39 @@ async function restoreDatabaseBackup(
   await NodeFSP.rm(mainTarget, { force: true }).catch((error: unknown) => {
     if (!heldOpenOnWindows(error)) throw error;
   });
-  for (const suffix of ["-wal", "-shm"] as const) {
-    await NodeFSP.rm(`${mainTarget}${suffix}`, { force: true });
-    await NodeFSP.rm(`${pending.dbPath}${suffix}`, { force: true });
-  }
-  await copyDatabaseFile(mainBackup, staged);
-  // Creation applies the umask and a fallback copy takes the backup's mode; an in-place copy kept
-  // the exact mode.
-  await NodeFSP.chmod(staged, mode & 0o777);
-  const walBackup = databaseBackupFile(backupDir, "-wal");
+  const removeSidecars = async () => {
+    for (const suffix of ["-wal", "-shm"] as const) {
+      await NodeFSP.rm(`${mainTarget}${suffix}`, { force: true });
+      await NodeFSP.rm(`${pending.dbPath}${suffix}`, { force: true });
+    }
+  };
+  await removeSidecars();
   let separateWal = false;
-  if (await pathExists(walBackup)) {
-    await copyDatabaseFile(walBackup, `${staged}-wal`);
-    separateWal = !(await applyStagedWal(staged));
+  try {
+    await copyDatabaseFile(mainBackup, staged);
+    // Creation applies the umask and a fallback copy takes the backup's mode; an in-place copy
+    // kept the exact mode.
+    await NodeFSP.chmod(staged, mode & 0o777);
+    const walBackup = databaseBackupFile(backupDir, "-wal");
+    if (await pathExists(walBackup)) {
+      await copyDatabaseFile(walBackup, `${staged}-wal`);
+      separateWal = !(await applyStagedWal(staged));
+    }
+    await syncFile(staged);
+    if (separateWal) await syncFile(`${staged}-wal`);
+    // Rename into the symlink target; renaming over the link would replace it.
+    await replaceFile(staged, mainTarget);
+    // A process that opened the path during the copy created a database there with its own WAL.
+    // The rename replaced that database; its WAL would replay into the restored one.
+    await removeSidecars();
+    if (separateWal) await replaceFile(`${staged}-wal`, `${mainTarget}-wal`);
+  } catch (error) {
+    // A leftover copy would hold the free space the next start waits for. The retry starts over.
+    for (const suffix of DB_FILE_SUFFIXES) {
+      await NodeFSP.rm(`${staged}${suffix}`, { force: true }).catch(() => undefined);
+    }
+    throw error;
   }
-  await syncFile(staged);
-  if (separateWal) await syncFile(`${staged}-wal`);
-  // Rename into the symlink target; renaming over the link would replace it.
-  await replaceFile(staged, mainTarget);
-  if (separateWal) await replaceFile(`${staged}-wal`, `${mainTarget}-wal`);
   for (const directory of directories) await syncDirectory(directory);
 }
 
