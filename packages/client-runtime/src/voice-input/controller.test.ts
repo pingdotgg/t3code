@@ -225,6 +225,10 @@ describe("environment voice input", () => {
 describe("resolveTranscriptCommit", () => {
   it.each([
     ["Hello", "world", "Hello world"],
+    ["Привет", "мир", "Привет мир"],
+    ["Γεια", "σου", "Γεια σου"],
+    ["שלום", "עולם", "שלום עולם"],
+    ["코드를", "검토해 주세요", "코드를 검토해 주세요"],
     ["আগে", "কোড দেখো", "আগে কোড দেখো"],
     ["पहले", "कोड देखो", "पहले कोड देखो"],
     ["मैं ठीक हूँ।", "आप कैसे हैं", "मैं ठीक हूँ। आप कैसे हैं"],
@@ -244,6 +248,10 @@ describe("resolveTranscriptCommit", () => {
 
   it.each([
     ["Korean", "코드를", 3, "검토해 주세요", "ko_KR", "코드를 검토해 주세요"],
+    ["Cyrillic after the caret", "мир", 0, "Привет", "auto", "Привет мир"],
+    ["Greek after the caret", "σου", 0, "Γεια", "auto", "Γεια σου"],
+    ["Hebrew after the caret", "עולם", 0, "שלום", "auto", "שלום עולם"],
+    ["Korean after the caret", "검토해 주세요", 0, "코드를", "auto", "코드를 검토해 주세요"],
     ["a non-ASCII word after the caret", "Änderungen", 0, "Weitere", "de_DE", "Weitere Änderungen"],
     ["Bangla after the caret", "কোডটা", 0, "আগে", "auto", "আগে কোডটা"],
     ["Hindi after the caret", "कोड देखो", 0, "पहले", "auto", "पहले कोड देखो"],
