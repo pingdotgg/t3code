@@ -139,7 +139,7 @@ describe("ProviderContinuationService", () => {
   );
 
   it.effect(
-    "after a handoff, sends the notice as text through the adapter's guard, then retires its wake",
+    "after a handoff, sends the notice as text through the adapter's guard and keeps its wake latched",
     () =>
       Effect.gen(function* () {
         yield* createThread(threadId);
@@ -172,11 +172,11 @@ describe("ProviderContinuationService", () => {
             },
           ],
         });
-        // As adapters do: the guard and the clear share one permit and one piece of wake state.
+        // As adapters do: the guard and both callbacks share one permit and one latch.
         const permit = yield* Semaphore.make(1);
-        const wake = yield* Ref.make({ current: true, retired: 0 });
+        const wake = yield* Ref.make({ latched: true, dispatched: 0, retired: 0 });
         const retired = yield* Deferred.make<void>();
-        yield* (yield* ProviderContinuationRequests.ProviderContinuationRequests).offer({
+        const offerWake = (yield* ProviderContinuationRequests.ProviderContinuationRequests).offer({
           threadId,
           providerThreadId,
           driver,
@@ -184,17 +184,26 @@ describe("ProviderContinuationService", () => {
           dispatchIfCurrent: (dispatch) =>
             permit.withPermit(
               Effect.gen(function* () {
-                if (!(yield* Ref.get(wake)).current) return Option.none();
-                return Option.some(yield* dispatch);
+                if (!(yield* Ref.get(wake)).latched) return Option.none();
+                const dispatched = yield* dispatch;
+                yield* Ref.update(wake, (state) => ({
+                  ...state,
+                  dispatched: state.dispatched + 1,
+                }));
+                return Option.some(dispatched);
               }),
             ),
+          // Resetting the latch here lets the wake's next frame offer a second notice.
           clearIfCurrent: () =>
+            permit.withPermit(Ref.update(wake, (state) => ({ ...state, latched: false }))),
+          onHandedOff: () =>
             permit.withPermit(
-              Ref.update(wake, (state) => ({ current: false, retired: state.retired + 1 })).pipe(
+              Ref.update(wake, (state) => ({ ...state, retired: state.retired + 1 })).pipe(
                 Effect.andThen(Deferred.succeed(retired, undefined)),
               ),
             ),
         });
+        yield* offerWake;
         yield* Deferred.await(retired);
 
         const projection = yield* (yield* Orchestrator.OrchestratorV2).getThreadProjection(
@@ -204,7 +213,7 @@ describe("ProviderContinuationService", () => {
           projection.messages.map((message) => message.creationSource),
           ["server"],
         );
-        assert.equal((yield* Ref.get(wake)).retired, 1);
+        assert.deepEqual(yield* Ref.get(wake), { latched: true, dispatched: 1, retired: 1 });
         assert.equal(projection.thread.activeProviderThreadId, handoffTarget);
       }).pipe(Effect.provide(harnessLayer("continuation-after-handoff")), Effect.scoped),
   );

@@ -31,6 +31,12 @@ export interface ProviderContinuationRequest {
     effect: Effect.Effect<A, E, R>,
   ) => Effect.Effect<Option.Option<A>, E, R>;
   readonly clearIfCurrent?: () => Effect.Effect<void>;
+  /**
+   * Called once the notice was committed for another provider, which took the thread over and reads
+   * it as text. Drop what the wake buffered, but keep the request latched: later output of the same
+   * wake must not offer again.
+   */
+  readonly onHandedOff?: () => Effect.Effect<void>;
   /** Called when the run this request dispatched ends without starting, such as a cancelled queued run. */
   readonly onRunEndedWithoutStarting?: () => Effect.Effect<void>;
 }

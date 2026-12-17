@@ -31,6 +31,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FiberSet from "effect/FiberSet";
@@ -1004,10 +1005,58 @@ export const layerWithOptions = (
         event: ProviderAdapter.ProviderAdapterEvent,
       ) {
         const signal = { type: "event", event } as const;
+        let delivered = false;
         for (const { queue, accept } of (yield* Ref.get(subscribers)).values()) {
-          if (accept === undefined || accept(event)) yield* Queue.offer(queue, signal);
+          if (accept === undefined || accept(event)) {
+            delivered = (yield* Queue.offer(queue, signal)) || delivered;
+          }
         }
+        return delivered;
       });
+
+      // A session can outlive every run's subscription and still start background work. Only the
+      // roster is taken from the adapter's snapshot; the stored row keeps its run ownership.
+      const persistUnconsumedRoster = Effect.fn("ProviderSessionManager.persistUnconsumedRoster")(
+        function* (
+          providerSessionId: ProviderSessionId,
+          snapshot: OrchestrationV2ProviderThread & { readonly appThreadId: ThreadId },
+        ) {
+          const threadId = snapshot.appThreadId;
+          const tasks = snapshot.pendingBackgroundTasks ?? [];
+          for (let attempt = 0; attempt < 3; attempt++) {
+            const projection = yield* projectionStore.getThreadRecords(threadId, [
+              "providerThreads",
+            ]);
+            const stored = projection.providerThreads.find(
+              (candidate) => candidate.id === snapshot.id,
+            );
+            if (stored === undefined || Equal.equals(stored.pendingBackgroundTasks ?? [], tasks)) {
+              return;
+            }
+            const now = yield* DateTime.now;
+            const { committed } = yield* eventSink.writeIfProviderThreadUnchanged({
+              expected: stored,
+              events: [
+                {
+                  id: yield* idAllocator.allocate.event({ threadId, providerSessionId }),
+                  type: "provider-thread.updated",
+                  threadId,
+                  driver: stored.driver,
+                  providerInstanceId: stored.providerInstanceId,
+                  occurredAt: now,
+                  keepsActiveProviderThread: true,
+                  payload: { ...stored, pendingBackgroundTasks: tasks, updatedAt: now },
+                },
+              ],
+            });
+            if (committed) return;
+          }
+          yield* Effect.logWarning("orchestration-v2.provider-session-unconsumed-roster-conflict", {
+            providerSessionId,
+            providerThreadId: snapshot.id,
+          });
+        },
+      );
 
       const failSubscribers = Effect.fn("ProviderSessionManager.failSubscribers")(function* (
         entry: LiveSessionEntry,
@@ -3504,8 +3553,39 @@ export const layerWithOptions = (
                           ),
                         );
                     }).pipe(entry.requestEventPermit.withPermits(1));
-                  } else {
-                    yield* publishToSubscribers(entry.eventSubscribers, event);
+                  } else if (
+                    !(yield* publishToSubscribers(entry.eventSubscribers, event)) &&
+                    event.type === "provider_thread.updated" &&
+                    event.providerThread.appThreadId !== null
+                  ) {
+                    const providerThread = {
+                      ...event.providerThread,
+                      appThreadId: event.providerThread.appThreadId,
+                    };
+                    yield* Effect.gen(function* () {
+                      const current = (yield* Ref.get(sessions)).get(
+                        sessionKey(entry.runtime.providerSessionId),
+                      );
+                      if (
+                        current?.runtime !== entry.runtime ||
+                        !current.attachedThreadIds.has(providerThread.appThreadId)
+                      )
+                        return;
+                      yield* persistUnconsumedRoster(
+                        entry.runtime.providerSessionId,
+                        providerThread,
+                      ).pipe(
+                        Effect.mapError(
+                          (cause) =>
+                            new ProviderAdapter.ProviderAdapterEventStreamError({
+                              driver: entry.runtime.driver,
+                              providerSessionId: entry.runtime.providerSessionId,
+                              raisedByT3: true,
+                              cause,
+                            }),
+                        ),
+                      );
+                    }).pipe(entry.requestEventPermit.withPermits(1));
                   }
                   yield* releaseLiveOutput;
                   if (nativeEvent.type === "turn_item.updated") {

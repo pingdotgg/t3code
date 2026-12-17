@@ -1847,6 +1847,90 @@ it.effect("ProviderSessionManagerV2 interrupts event subscriptions on server shu
   }),
 );
 
+it.effect("persists a roster no run consumes without undoing a handoff", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread-unconsumed-background-roster");
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId,
+      });
+      const previous = makeProviderThread({ idAllocator, threadId, providerSessionId, now });
+      const current = makeProviderThread({
+        idAllocator,
+        threadId,
+        providerSessionId,
+        now,
+        nativeThreadId: "handoff-target",
+      });
+      const storedDefaults = {
+        pendingBackgroundTasks: [],
+        contextUsage: null,
+        nativeMetadata: null,
+        goal: null,
+      };
+      yield* eventSink.write({
+        events: [
+          yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
+          // Stored rows carry the schema's defaults, as rows written from provider events do.
+          ...[{ ...previous, ...storedDefaults, lastRunOrdinal: 1 }, current].map((payload) => ({
+            id: EventId.make(`event:${payload.id}`),
+            type: "provider-thread.updated" as const,
+            threadId,
+            occurredAt: now,
+            payload,
+          })),
+        ],
+      });
+      yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+      const queue = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId))!;
+      const afterSequence = yield* eventSink.latestSequence({ threadId });
+      const task = { taskId: "background-command", kind: "command" } as const;
+      // No run subscribes; the adapter's snapshot is behind the stored row.
+      yield* Queue.offer(queue, {
+        type: "provider_thread.updated",
+        driver: CODEX_DRIVER,
+        providerThread: { ...previous, pendingBackgroundTasks: [task] },
+      });
+      yield* eventSink
+        .stream({ threadId, afterSequence, eventType: "provider-thread.updated" })
+        .pipe(Stream.take(1), Stream.runDrain);
+
+      const stored = yield* projections.getThreadProjection(threadId);
+      assert.equal(stored.thread.activeProviderThreadId, current.id);
+      const storedPrevious = stored.providerThreads.find(
+        (candidate) => candidate.id === previous.id,
+      );
+      assert.deepEqual(
+        storedPrevious?.pendingBackgroundTasks?.map((pending) => pending.taskId),
+        [task.taskId],
+      );
+      assert.equal(storedPrevious?.lastRunOrdinal, 1);
+
+      // The same roster again changes nothing, so it writes nothing.
+      const sequence = yield* eventSink.latestSequence({ threadId });
+      yield* Queue.offer(queue, {
+        type: "provider_thread.updated",
+        driver: CODEX_DRIVER,
+        providerThread: { ...previous, pendingBackgroundTasks: [task] },
+      });
+      yield* manager.close(providerSessionId);
+      const later = Array.from(
+        yield* (yield* EventStore.EventStoreV2)
+          .read({ threadId, afterSequence: sequence, eventType: "provider-thread.updated" })
+          .pipe(Stream.runCollect),
+      );
+      assert.lengthOf(later, 1);
+    }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 60_000 })));
+  }),
+);
+
 it.effect("ProviderSessionManagerV2 drains subscribers when the provider stops", () =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);

@@ -238,7 +238,7 @@ export const layer = Layer.effectDiscard(
           return;
         }
         // Another provider owns the thread now. It cannot ingest what the requester buffered, so it
-        // gets the notice as text and the requester's wake is retired once the notice is committed.
+        // gets the notice as text and the requester drops its buffer once the notice is committed.
         const handedOff =
           projection.thread.activeProviderThreadId !== null &&
           projection.thread.activeProviderThreadId !== request.providerThreadId;
@@ -273,12 +273,9 @@ export const layer = Layer.effectDiscard(
               handedOff ? Effect.void : releaseIfNeverStarted(request, messageId, dispatched),
             ),
           );
-        // After the adapter's guard returns: its guard reads the state the clear resets, and both
-        // can take the same permit.
+        // After the adapter's guard returns: the callback can take the permit the guard holds.
         const retireHandedOffWake =
-          handedOff && request.clearIfCurrent !== undefined
-            ? request.clearIfCurrent()
-            : Effect.void;
+          handedOff && request.onHandedOff !== undefined ? request.onHandedOff() : Effect.void;
         // Catch after dispatchIfCurrent so adapters see raw failures first; clearIfCurrent is idempotent and covers others.
         const logInstanceDisabled = (
           error: ThreadManagementService.ThreadManagementProviderInstanceDisabledError,
