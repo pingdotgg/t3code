@@ -118,9 +118,8 @@ function documentLinkPath(path: string, directory: string | null) {
   if (directory === null) return path;
   const resolved = resolveMarkdownLinkPath(path, directory);
   const parent = directory.startsWith("/") ? POSIX_PARENT_SEGMENT : PARENT_SEGMENT;
-  return isAbsolutePath(directory) && !isAbsolutePath(path) && parent.test(resolved)
-    ? null
-    : resolved;
+  // Absolute and `~` targets come back as written, and are not this folder's to judge.
+  return isAbsolutePath(directory) && resolved !== path && parent.test(resolved) ? null : resolved;
 }
 
 /**
