@@ -143,6 +143,22 @@ export interface BulkThreadActionsPlan {
   readonly secondaryAction: BulkSecondaryThreadAction;
 }
 
+/**
+ * Mark unread rewinds the visit to just before the latest run ended, and a stopped or cancelled
+ * run never reads as unread, so only a run that finished on its own can be marked unread.
+ */
+export function canMarkThreadUnread(
+  thread: Pick<EnvironmentThreadShell, "latestRun" | "runtime">,
+): boolean {
+  const run = thread.latestRun;
+  return (
+    run?.completedAt != null &&
+    run.status !== "interrupted" &&
+    run.status !== "cancelled" &&
+    threadRuntimeCanArchive(thread.runtime)
+  );
+}
+
 export function resolveBulkThreadActions(input: {
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly now: string;
@@ -194,11 +210,7 @@ export function resolveBulkThreadActions(input: {
     if (canOperate && titleRegenSupported && thread.titleRegeneration == null) {
       regenerateTitle.push(thread);
     }
-    if (
-      canOperate &&
-      thread.latestRun?.completedAt != null &&
-      threadRuntimeCanArchive(thread.runtime)
-    ) {
+    if (canOperate && canMarkThreadUnread(thread)) {
       markUnread.push(thread);
     }
     if (canOperate && threadRuntimeCanArchive(thread.runtime)) {
