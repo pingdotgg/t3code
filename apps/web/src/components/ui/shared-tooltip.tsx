@@ -75,7 +75,7 @@ interface SharedTooltipApi {
   show(anchor: HTMLElement, content: SharedTooltipContent, immediate: boolean): void;
   refresh(anchor: HTMLElement, content: SharedTooltipContent): void;
   hide(anchor: HTMLElement): void;
-  blur(anchor: HTMLElement): void;
+  blur(anchor: HTMLElement, next: EventTarget | null): void;
   /** A press closes it at once, as Base UI's closeOnClick does. */
   dismiss(anchor: HTMLElement): void;
   /** An unmounting trigger drops its own pending open and closes the popup only if it is its. */
@@ -329,9 +329,16 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
         commit({ ...active, ...content });
       },
       hide,
-      blur(anchor) {
+      blur(anchor, next) {
         // A menu moves focus to the item under the pointer, which blurs the trigger it just left.
-        if (safePolygon.current?.anchor === anchor) return;
+        const guard = safePolygon.current;
+        if (
+          guard?.anchor === anchor &&
+          next instanceof Node &&
+          (guard.pending?.contains(next) || popupRef.current?.contains(next))
+        ) {
+          return;
+        }
         hide(anchor);
       },
       dismiss(anchor) {
@@ -500,7 +507,7 @@ export function useSharedTooltip(
         api.show(event.currentTarget, content, true);
       }
     },
-    onBlur: (event) => api.blur(event.currentTarget),
+    onBlur: (event) => api.blur(event.currentTarget, event.relatedTarget),
     onPointerDown: (event) => api.dismiss(event.currentTarget),
   };
 }
