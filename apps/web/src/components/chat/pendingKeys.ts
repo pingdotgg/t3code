@@ -6,6 +6,10 @@ const empty: Keys = [];
 // Pending values must survive composer remounts but never enter persisted drafts or undo history.
 const useKeys = create<ReadonlyMap<string, { draft: string; keys: Keys }>>(() => new Map());
 
+export function pendingKeyOwners() {
+  return useKeys.getState().keys();
+}
+
 export function hasPendingKeys(owner: string) {
   return useKeys.getState().has(owner);
 }

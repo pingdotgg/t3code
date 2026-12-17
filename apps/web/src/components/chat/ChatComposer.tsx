@@ -3972,7 +3972,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           environmentId,
           input: { threadId: activeThreadId ?? routeThreadRef.threadId, value: key.value },
         });
-        if (!composerMountedRef.current || attachmentTargetKey !== attachmentTargetKeyRef.current)
+        if (
+          !composerMountedRef.current ||
+          attachmentTargetKey !== attachmentTargetKeyRef.current ||
+          (draftId &&
+            useComposerDraftStore.getState().getDraftSession(draftId)?.environmentId !==
+              environmentId)
+        )
           return;
         if (result._tag !== "Success") {
           toastManager.add({ type: "error", title: gt`Could not secure all keys. Try again.` });

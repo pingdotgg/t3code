@@ -183,10 +183,15 @@ const FENCE_CLOSER = /^[ \t>]*(`{3,}|~{3,})[ \t]*$/;
 // Parsed rather than matched: a fence ends with its list item or blockquote, and a four-space
 // indent is not one. Context extraction counts only closed fences: chips are appended at the end
 // of the prompt, and an unclosed fence above them would run to the end and silently drop their
-// context. Completion (`unclosed`) also treats a fence still being typed as code.
-function codeRanges(markdown: string, inline = false, unclosed = false) {
+// context. Completion also treats a fence still being typed as code.
+function codeRanges(
+  markdown: string,
+  mode: "fences" | "inline" | "completion" | "display" = "fences",
+) {
   const ranges: Array<{ start: number; end: number }> = [];
-  if (!markdown.includes(inline ? "`" : "```") && !markdown.includes("~~~")) return ranges;
+  const inline = mode !== "fences";
+  if (mode !== "display" && !markdown.includes(inline ? "`" : "```") && !markdown.includes("~~~"))
+    return ranges;
   // Remark omits the leading BOM from its offsets.
   const sourceOffset = markdown.startsWith("\uFEFF") ? 1 : 0;
   const visit = (node: Nodes) => {
@@ -195,7 +200,7 @@ function codeRanges(markdown: string, inline = false, unclosed = false) {
       if (position?.start.offset === undefined || position.end.offset === undefined) return;
       const start = position.start.offset + sourceOffset;
       const end = position.end.offset + sourceOffset;
-      if (node.type === "inlineCode") {
+      if (node.type === "inlineCode" || mode === "display") {
         ranges.push({ start, end });
         return;
       }
@@ -216,7 +221,7 @@ function codeRanges(markdown: string, inline = false, unclosed = false) {
         valueLines + 2 <= sourceLines
       ) {
         ranges.push({ start, end });
-      } else if (unclosed && opener !== undefined) {
+      } else if (mode === "completion" && opener !== undefined) {
         // Include the end offset: the caret sits there while typing in the fence.
         ranges.push({ start, end: end + 1 });
       }
@@ -229,12 +234,14 @@ function codeRanges(markdown: string, inline = false, unclosed = false) {
 }
 
 export function markdownCodeRanges(markdown: string) {
-  return codeRanges(markdown, true, true);
+  return codeRanges(markdown, "display");
 }
 
 /** Completion stays out of Markdown code, as the web editor's code check does for its rich text. */
 export function isInsideMarkdownCode(markdown: string, cursor: number): boolean {
-  return markdownCodeRanges(markdown).some(({ start, end }) => start < cursor && cursor < end);
+  return codeRanges(markdown, "completion").some(
+    ({ start, end }) => start < cursor && cursor < end,
+  );
 }
 
 export function collectComposerContextReferences(
@@ -497,7 +504,7 @@ export function projectComposerContextForProvider(input: {
     recordsById.set(record.contextId, recordsById.has(record.contextId) ? undefined : record);
   }
   // Drafts keep a chip the user wrapped in backticks; only an unbound link there is an example.
-  const inline = codeRanges(input.text, true);
+  const inline = codeRanges(input.text, "inline");
   const isExample = ({ contextId, start, end }: ComposerContextReferenceOccurrence) =>
     !recordsById.has(contextId) && inline.some((code) => code.start <= start && end <= code.end);
   const body = expandAssistantCitationsForProvider(

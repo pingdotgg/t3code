@@ -19,6 +19,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { create } from "zustand";
+import { pendingKeyOwners } from "./components/chat/pendingKeys";
 import {
   type ComposerThreadTarget,
   composerTargetKey,
@@ -372,6 +373,7 @@ function pruneResolvedQuestionAttachmentDrafts(
   const keys = new Set([
     ...Object.keys(useComposerDraftStore.getState().draftsByThreadKey),
     ...Object.keys(useQuestionAttachmentPreparation.getState().counts),
+    ...pendingKeyOwners(),
   ]);
   const prefix = questionAttachmentDraftPrefix(environmentId, threadId);
   for (const key of resolvedQuestionDraftKeys(keys, prefix, pendingRequestIds)) {
