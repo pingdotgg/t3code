@@ -16,6 +16,15 @@ const STDERR_TAIL_CHARS = 2000;
 // Git's own removal and the checks that mirror it share one bound.
 export const WORKTREE_REMOVE_TIMEOUT_MS = 5 * 60_000;
 
+// Only this process can still be creating a worktree whose lock carries its prefix; any other
+// `t3-create-` lock was left by a server that stopped before releasing it. The start time keeps
+// a restarted server that reuses its pid (as in a container) from owning the old locks.
+const CREATION_LOCK_PREFIX = "t3-create-";
+const ownCreationLockPrefix = `${CREATION_LOCK_PREFIX}${process.pid}.${Math.round(performance.timeOrigin)}-`;
+export const creationLockReason = (id: string) => `${ownCreationLockPrefix}${id}`;
+const isStaleCreationLock = (reason: string) =>
+  reason.startsWith(CREATION_LOCK_PREFIX) && !reason.startsWith(ownCreationLockPrefix);
+
 /**
  * git-annex replaces a linked worktree's `.git` file with a symlink to its admin
  * directory, so its symlinks into `.git/annex` resolve. Git then refuses to remove it.
@@ -251,11 +260,17 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
       Option.map((text) => text.trim()),
       Option.getOrElse(() => ""),
     );
-    return yield* refuse(
-      reason === ""
-        ? "cannot remove a locked working tree;\nuse 'remove -f -f' to override or unlock first"
-        : `cannot remove a locked working tree, lock reason: ${reason}\nuse 'remove -f -f' to override or unlock first`,
-    );
+    // Removing the file is all `git worktree unlock` does.
+    if (isStaleCreationLock(reason))
+      yield* fileSystem
+        .remove(lockFile)
+        .pipe(Effect.mapError((error) => refuse(`cannot unlock '${worktreePath}'`, error)));
+    else
+      return yield* refuse(
+        reason === ""
+          ? "cannot remove a locked working tree;\nuse 'remove -f -f' to override or unlock first"
+          : `cannot remove a locked working tree, lock reason: ${reason}\nuse 'remove -f -f' to override or unlock first`,
+      );
   }
   if (!input.force) {
     // Bound like Git's own check, so `core.worktree` can't point it elsewhere.
