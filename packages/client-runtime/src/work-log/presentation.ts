@@ -17,6 +17,7 @@ import {
   type T3McpToolSummaryAction,
 } from "@t3tools/shared/t3McpToolPresentation";
 import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
+import { formatConjunctionList } from "@t3tools/client-runtime/list-format";
 import { resolveMediaSource } from "@t3tools/client-runtime/media-source";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
@@ -24,6 +25,7 @@ import { formatTokens } from "@t3tools/shared/usageFormat";
 import {
   classifyToolActivity,
   collectToolFilePaths,
+  fileChangeOperation,
   formatSearchToolLabel,
 } from "@t3tools/shared/toolActivity";
 import { toolOutputIndicatesFailure } from "@t3tools/shared/toolOutput";
@@ -270,6 +272,19 @@ export function liveActivityToolStatus(status: string | undefined, presentTense:
   return "completed";
 }
 
+export function workEntryCommandDescription(entry: WorkLogPresentationEntry, resolve: M) {
+  const item = entry.structuredPayload;
+  if (item?.type !== "command_execution") return undefined;
+  const label = item.description?.trim();
+  if (!label) return undefined;
+  const status = entry.toolLifecycleStatus;
+  if (status === "declined") return resolve(msg`Declined · ${{ label }}`);
+  if (status === "stopped") return resolve(msg`Stopped · ${{ label }}`);
+  if (status === "inProgress") return resolve(msg`Running · ${{ label }}`);
+  if (workEntryDisplayIndicatesToolFailure(entry)) return resolve(msg`Failed · ${{ label }}`);
+  return label;
+}
+
 export function genericCommandStatusLabel(
   status: ReturnType<typeof liveActivityToolStatus>,
   resolve: M = mSource,
@@ -448,6 +463,38 @@ function workLogEntryIsLocalCodeSearch(entry: WorkLogPresentationEntry): boolean
     (entry.itemType === "web_search" &&
       /\bgrep\b/i.test(normalizeCompactToolLabel(entry.toolTitle ?? entry.label)))
   );
+}
+
+export function workEntryFileAction(entry: WorkLogPresentationEntry) {
+  const item = entry.structuredPayload;
+  if (item?.type !== "file_change") return undefined;
+  const action = fileChangeOperation(item);
+  return action === "create" || action === "edit" ? action : undefined;
+}
+
+export function workEntryFileLabel(
+  entry: WorkLogPresentationEntry,
+  resolve: M,
+  label = entry.changedFiles?.[0],
+): string | undefined {
+  const action = workEntryFileAction(entry);
+  if (!action || !label) return undefined;
+  const status = entry.toolLifecycleStatus;
+  if (status === "declined") return resolve(msg`Declined · ${{ path: label }}`);
+  if (status === "stopped") return resolve(msg`Stopped · ${{ path: label }}`);
+  if (status === "failed")
+    return action === "create"
+      ? resolve(msg`Failed to create ${{ label }}`)
+      : resolve(msg`Failed to edit ${{ label }}`);
+  if (status === "inProgress")
+    return action === "create"
+      ? resolve(msg`Creating ${{ label }}`)
+      : resolve(msg`Editing ${{ label }}`);
+  if (status === "completed")
+    return action === "create"
+      ? resolve(msg`Created ${{ label }}`)
+      : resolve(msg`Edited ${{ label }}`);
+  return undefined;
 }
 
 export function toolGroupAction(entry: WorkLogPresentationEntry): ToolGroupAction {
@@ -777,12 +824,11 @@ function toolGroupActionLabel(action: ToolGroupAction, count: number, resolve: M
   }
 }
 
-function joinClauses(items: ReadonlyArray<string>, resolve: M): string {
-  if (items.length < 2) return items[0] ?? "";
+function joinClauses(items: ReadonlyArray<string>, resolve: M, locale = "en"): string {
   if (items.length === 2) {
     return resolve(msg`${{ first: items[0]! }} and ${{ second: items[1]! }}`);
   }
-  return resolve(msg`${{ items: items.slice(0, -1).join(", ") }}, and ${{ last: items.at(-1)! }}`);
+  return formatConjunctionList(items, locale, resolve);
 }
 
 function t3ToolSummaryCall(entry: WorkLogPresentationEntry): T3ToolSummaryCall {
@@ -925,7 +971,7 @@ export function summarizeToolGroup(
   if (sources.size > 0) {
     const sourceValues = [...sources.values()];
     const sourceNames = [...new Set(sourceValues.map((source) => source.name))];
-    const names = joinClauses(sourceNames, resolve);
+    const names = joinClauses(sourceNames, resolve, locale);
     const allIntegrations = sourceValues.every((source) => source.kind === "integration");
     labels.unshift(
       allIntegrations
@@ -971,7 +1017,7 @@ export function summarizeToolGroup(
       ? label
       : label.charAt(0).toLowerCase() + label.slice(1),
   );
-  const summary = joinClauses(sentenceLabels, resolve);
+  const summary = joinClauses(sentenceLabels, resolve, locale);
   return { summary, hasFailure: summaries.some((group) => group.failedCount > 0) };
 }
 

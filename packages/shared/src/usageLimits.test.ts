@@ -106,6 +106,46 @@ describe("new thread model fallback", () => {
       }).selection,
     ).toEqual(selection);
   });
+  const monthlySpend = {
+    id: "monthly_spend",
+    kind: "monthly",
+    label: "Monthly spend",
+    usedPercent: 100,
+  } as const;
+  const spentSession = { ...window, usedPercent: 100 };
+  it.each([
+    [
+      "with room in its plan windows",
+      [
+        { ...window, usedPercent: 18 },
+        { id: "seven_day", kind: "weekly", label: "Weekly", usedPercent: 4 },
+        monthlySpend,
+      ],
+      undefined,
+      null,
+    ],
+    [
+      "with an exhausted session",
+      [monthlySpend, spentSession],
+      spentSession,
+      spentSession.resetsAt,
+    ],
+    ["with only a monthly spend cap", [monthlySpend], monthlySpend, null],
+  ] as const)("resolves a Claude default %s", (_name, windows, expectedWindow, resetsAt) => {
+    const claude = { ...available, usageLimits: { checkedAt: available.checkedAt, windows } };
+    const result = resolveNewThreadModelSelection({
+      defaultSelection: fallback,
+      fallbackSelection: selection,
+      providers: [claude, provider({})],
+      now,
+    });
+    expect(result).toEqual(
+      expectedWindow
+        ? { selection, fallback: { provider: claude, resetsAt } }
+        : { selection: fallback, fallback: null },
+    );
+    expect(exhaustedUsageWindow(claude, now)).toEqual(expectedWindow);
+  });
   it.each([undefined])("treats an unknown reset as exhausted: %s", (resetsAt) => {
     expect(
       exhaustedUsageWindow(
@@ -687,6 +727,51 @@ describe("pools", () => {
         (window) => window.id,
       ),
     ).toEqual(["weekly", "weekly:secondary"]);
+  });
+
+  it("keeps Codex monthly subscription usage separate from individual credit caps", () => {
+    const monthly = {
+      id: "primary",
+      kind: "monthly",
+      label: "Monthly",
+      usedPercent: 20,
+      windowDurationMins: 30 * 24 * 60,
+    } as const;
+    const individual = {
+      id: "individual",
+      kind: "monthly",
+      label: "Monthly credit limit",
+      usedPercent: 100,
+    } as const;
+    const account = (id: string, windows: LimitAccount["limits"]["windows"]): LimitAccount => ({
+      key: id,
+      driver: ProviderDriverKind.make("codex"),
+      displayName: id,
+      email: undefined,
+      plan: undefined,
+      accentColor: undefined,
+      environments: [],
+      sourceLabel: null,
+      redeem: null,
+      limits: { checkedAt, windows },
+    });
+
+    for (const accounts of [
+      [account("a", [monthly]), account("b", [individual])],
+      [account("a", [individual]), account("b", [monthly])],
+      [account("a", [monthly, individual]), account("b", [individual])],
+      [account("a", [individual, monthly]), account("b", [monthly])],
+    ]) {
+      const [pool] = collectLimitPools(accounts, now);
+      const rows = new Map(pool?.windows.map((row) => [row.id, row]));
+      expect(rows.size).toBe(2);
+      const subscription = rows.get("monthly");
+      const credits = rows.get("monthly:individual");
+      expect(subscription).toMatchObject({ label: "Monthly", remainingPercent: 80 });
+      expect(credits).toMatchObject({ label: "Monthly credit limit", remainingPercent: 0 });
+      expect(subscription?.members.every((member) => member.window.id === "primary")).toBe(true);
+      expect(credits?.members.every((member) => member.window.id === "individual")).toBe(true);
+    }
   });
 
   it("weights pooled Codex quota and resets by each account's plan capacity", () => {
