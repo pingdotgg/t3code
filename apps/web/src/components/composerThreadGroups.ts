@@ -1,10 +1,12 @@
 import { type Editor, Extension } from "@tiptap/core";
 import type { ComposerContextId, ThreadGroup } from "@t3tools/contracts";
 import {
+  collectComposerContextReferences,
   sanitizeComposerContextLabel,
   THREAD_GROUP_CONTEXT_KIND,
   threadGroupReferenceRuns,
 } from "@t3tools/shared/composerContextReferences";
+import { Mark, type Node as ProseMirrorNode, type NodeType } from "@tiptap/pm/model";
 import type { EditorState, Transaction } from "@tiptap/pm/state";
 import { Plugin } from "@tiptap/pm/state";
 
@@ -17,21 +19,87 @@ declare module "@tiptap/core" {
 }
 
 interface ChildSpan {
+  readonly node: ProseMirrorNode;
   readonly pos: number;
-  readonly size: number;
   readonly start: number;
   readonly end: number;
 }
 
+function groupAtom(type: NodeType, group: ThreadGroup, source: string, marks: readonly Mark[]) {
+  return type.create(
+    {
+      kind: THREAD_GROUP_CONTEXT_KIND,
+      contextId: group.id,
+      label: sanitizeComposerContextLabel(group.name, "thread"),
+      source,
+    },
+    null,
+    marks,
+  );
+}
+
+/** The group a chip's source still forms as a whole, or null once it no longer holds together. */
+function wholeRunGroup(source: string, groupOf: GroupOf) {
+  const [run, ...rest] = threadGroupReferenceRuns(source, groupOf);
+  return run && rest.length === 0 && run.start === 0 && run.end === source.length
+    ? run.group
+    : null;
+}
+
+/** A group chip that no longer resolves goes back to the thread chips and spaces its source holds. */
+function expandedNodes(type: NodeType, node: ProseMirrorNode) {
+  const source = String(node.attrs.source);
+  const nodes: ProseMirrorNode[] = [];
+  let offset = 0;
+  for (const reference of collectComposerContextReferences(source)) {
+    const between = source.slice(offset, reference.start);
+    if (between) nodes.push(type.schema.text(between, node.marks));
+    nodes.push(
+      type.create(
+        {
+          kind: reference.kind,
+          contextId: reference.contextId,
+          label: reference.label,
+          source: reference.source,
+        },
+        null,
+        node.marks,
+      ),
+    );
+    offset = reference.end;
+  }
+  return nodes;
+}
+
 /**
- * Turns each run of thread chips from one group into a single group chip. Its source keeps every
- * reference, so the sent prompt is unchanged. A merged chip never splits, so it stays as dropped.
+ * Keeps each run of thread chips from one group as a single group chip, and splits a group chip
+ * whose threads no longer share a group. Every chip's source keeps its references, so the prompt
+ * never changes. A run merges only when its chips and spaces carry the same marks.
  */
-export function mergeThreadGroupRuns(state: EditorState, groupOf: GroupOf): Transaction | null {
+export function reconcileThreadGroups(state: EditorState, groupOf: GroupOf): Transaction | null {
   const type = state.schema.nodes["composer-context-reference"];
   if (!type) return null;
-  const replacements: Array<{ from: number; to: number; source: string; group: ThreadGroup }> = [];
-  state.doc.descendants((block, blockPos) => {
+  const tr = state.tr;
+  state.doc.descendants((node, pos) => {
+    if (node.type !== type || node.attrs.kind !== THREAD_GROUP_CONTEXT_KIND) return;
+    const group = wholeRunGroup(String(node.attrs.source), groupOf);
+    const label = group && sanitizeComposerContextLabel(group.name, "thread");
+    if (!group) {
+      tr.replaceWith(
+        tr.mapping.map(pos),
+        tr.mapping.map(pos + node.nodeSize),
+        expandedNodes(type, node),
+      );
+    } else if (group.id !== node.attrs.contextId || label !== node.attrs.label) {
+      tr.setNodeMarkup(tr.mapping.map(pos), undefined, {
+        ...node.attrs,
+        contextId: group.id,
+        label,
+      });
+    }
+  });
+  const replacements: Array<{ from: number; to: number; node: ProseMirrorNode }> = [];
+  tr.doc.descendants((block, blockPos) => {
     if (!block.isTextblock) return true;
     let threadChips = 0;
     block.forEach((child) => {
@@ -47,44 +115,32 @@ export function mergeThreadGroupRuns(state: EditorState, groupOf: GroupOf): Tran
         : child.type === type
           ? String(child.attrs.source)
           : "\n";
-      if (child.type === type) {
-        spans.push({
-          pos: blockPos + 1 + offset,
-          size: child.nodeSize,
-          start: text.length,
-          end: text.length + piece.length,
-        });
-      }
+      spans.push({
+        node: child,
+        pos: blockPos + 1 + offset,
+        start: text.length,
+        end: text.length + piece.length,
+      });
       text += piece;
     });
     for (const run of threadGroupReferenceRuns(text, groupOf)) {
-      const first = spans.find((span) => span.start === run.start);
-      const last = spans.find((span) => span.end === run.end);
-      if (!first || !last || first === last) continue;
+      const inRun = spans.filter((span) => span.start >= run.start && span.end <= run.end);
+      const first = inRun[0];
+      const last = inRun.at(-1);
+      if (!first || !last || first === last || first.start !== run.start || last.end !== run.end) {
+        continue;
+      }
+      if (!inRun.every((span) => Mark.sameSet(span.node.marks, first.node.marks))) continue;
       replacements.push({
         from: first.pos,
-        to: last.pos + last.size,
-        source: text.slice(run.start, run.end),
-        group: run.group,
+        to: last.pos + last.node.nodeSize,
+        node: groupAtom(type, run.group, text.slice(run.start, run.end), first.node.marks),
       });
     }
     return false;
   });
-  if (replacements.length === 0) return null;
-  const tr = state.tr;
-  for (const { from, to, source, group } of replacements.toReversed()) {
-    tr.replaceWith(
-      from,
-      to,
-      type.create({
-        kind: THREAD_GROUP_CONTEXT_KIND,
-        contextId: group.id,
-        label: sanitizeComposerContextLabel(group.name, "thread"),
-        source,
-      }),
-    );
-  }
-  return tr;
+  for (const { from, to, node } of replacements.toReversed()) tr.replaceWith(from, to, node);
+  return tr.docChanged ? tr : null;
 }
 
 export const ComposerThreadGroupExtension = Extension.create<
@@ -101,7 +157,7 @@ export const ComposerThreadGroupExtension = Extension.create<
       new Plugin({
         appendTransaction: (transactions, _, state) =>
           transactions.some((tr) => tr.docChanged)
-            ? mergeThreadGroupRuns(state, storage.groupOf)
+            ? reconcileThreadGroups(state, storage.groupOf)
             : null,
       }),
     ];
@@ -113,8 +169,8 @@ export function setComposerThreadGroupResolver(editor: Editor, groupOf: GroupOf)
 }
 
 /**
- * Merges what a draft swap or late records left unmerged. It stays out of undo history: undoing it
- * would split the chip, and the plugin would merge it again on the same keystroke.
+ * Reconciles what a draft swap, late records or a group change left behind. It stays out of undo
+ * history: undoing it would only be reconciled again on the next keystroke.
  */
 export function syncComposerThreadGroups(editor: Editor, groupOf: GroupOf): void {
   setComposerThreadGroupResolver(editor, groupOf);
@@ -122,7 +178,10 @@ export function syncComposerThreadGroups(editor: Editor, groupOf: GroupOf): void
   // there leaves the DOM showing the old chips.
   queueMicrotask(() => {
     if (editor.isDestroyed || editor.view.composing) return;
-    const tr = mergeThreadGroupRuns(editor.state, editor.storage["composer-thread-groups"].groupOf);
+    const tr = reconcileThreadGroups(
+      editor.state,
+      editor.storage["composer-thread-groups"].groupOf,
+    );
     if (tr) editor.view.dispatch(tr.setMeta("addToHistory", false));
   });
 }

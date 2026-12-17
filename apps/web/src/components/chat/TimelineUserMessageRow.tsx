@@ -19,7 +19,8 @@ import {
   splitUserMessageFileQuotes,
 } from "@t3tools/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
-import { readThreadShell, useQuietThreadShellSelector } from "../../state/entities";
+import { useQuietThreadShellSelector, useThreadGroups } from "../../state/entities";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { useEnvironment, useEnvironmentMachines } from "../../state/environments";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { useEnvironmentQuery } from "../../state/query";
@@ -693,12 +694,19 @@ function UserTimelineRow({
     senderRef !== null &&
     (row.message.linkedSender === undefined || linkedSenderEnvironment !== null);
   const resolvedContext = resolveUserMessageContext({ ...row.message, text: userMessage.text });
-  const body = splitUserMessageFileQuotes(resolvedContext.text, resolvedContext.records);
-  const threadGroups = collapseThreadGroupReferences(
-    body.text,
-    resolvedContext.recordsById,
-    (record) => readThreadShell(record)?.group,
+  const groupsByThread = useThreadGroups(
+    resolvedContext.records.flatMap((candidate) => {
+      const record = asKnownContextRecord(candidate);
+      return record?.kind === "thread" ? [record] : [];
+    }),
   );
+  // Before file quotes leave the text: a quote between two references keeps them apart.
+  const threadGroups = collapseThreadGroupReferences(
+    resolvedContext.text,
+    resolvedContext.recordsById,
+    (record) => groupsByThread.get(threadKey(record)),
+  );
+  const body = splitUserMessageFileQuotes(threadGroups.text, resolvedContext.records);
   const annotationImages = new Map(
     resolvedContext.records.flatMap((candidate) => {
       const record = asKnownContextRecord(candidate);
@@ -1367,7 +1375,7 @@ function UserTimelineRow({
               {fileCardsOnly || audioOnly ? null : (
                 <div onCopyCapture={onBodyCopyCapture}>
                   <CollapsibleUserMessageBody
-                    text={threadGroups.text}
+                    text={body.text}
                     quotes={body.quotes}
                     renderContextReference={renderContextReference}
                     skills={ctx.skills}

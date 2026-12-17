@@ -5,7 +5,7 @@ import { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { EditorState, TextSelection } from "@tiptap/pm/state";
 import { describe, expect, it, onTestFinished } from "vite-plus/test";
 import { collapseExpandedComposerCursor, pastedPathQueryLength } from "./composer-logic";
-import { mergeThreadGroupRuns } from "./components/composerThreadGroups";
+import { reconcileThreadGroups } from "./components/composerThreadGroups";
 
 import {
   buildDocJson,
@@ -806,29 +806,56 @@ describe("surroundSelectionWithMark", () => {
 });
 
 describe("thread group chips", () => {
-  it("merges a group's adjacent thread chips without changing the prompt", () => {
-    const ref = (id: string) => `[Ticket ${id}](t3-context://v1/thread/${id})`;
-    const value = `Look at ${ref("a")} ${ref("b")} ${ref("c")}\nCompare ${ref("a")} with ${ref("b")}`;
-    const doc = ProseMirrorNode.fromJSON(
-      schema,
-      buildDocJson(value, () => null),
-    );
-    const group = { id: "g1", name: "Agent demo" };
-    const state = EditorState.create({ schema, doc });
-    const merged = mergeThreadGroupRuns(state, () => group)!.doc;
+  const ref = (id: string) => `[Ticket ${id}](t3-context://v1/thread/${id})`;
+  const chipsOf = (doc: ProseMirrorNode) => {
     const chips: unknown[][] = [];
-    merged.descendants((node) => {
+    doc.descendants((node: ProseMirrorNode) => {
       if (node.type.name === "composer-context-reference") {
         chips.push([node.attrs.kind, node.attrs.label]);
       }
     });
-    expect(chips).toEqual([
+    return chips;
+  };
+  const stateOf = (value: string) =>
+    EditorState.create({
+      schema,
+      doc: ProseMirrorNode.fromJSON(
+        schema,
+        buildDocJson(value, () => null),
+      ),
+    });
+
+  it("merges a group's adjacent thread chips, and splits them again, without changing the prompt", () => {
+    const value = `Look at ${ref("a")} ${ref("b")} ${ref("c")}\nCompare ${ref("a")} with ${ref("b")}`;
+    const state = stateOf(value);
+    const merged = state.apply(
+      reconcileThreadGroups(state, () => ({ id: "g1", name: "Agent demo" }))!,
+    );
+    expect(chipsOf(merged.doc)).toEqual([
       ["thread-group", "Agent demo"],
       ["thread", "Ticket a"],
       ["thread", "Ticket b"],
     ]);
-    const map = serializeEditorDoc(merged);
-    expect(map.value).toBe(value);
-    expect(map.contextIds).toEqual(serializeEditorDoc(doc).contextIds);
+    expect(serializeEditorDoc(merged.doc).value).toBe(value);
+    expect(serializeEditorDoc(merged.doc).contextIds).toEqual(
+      serializeEditorDoc(state.doc).contextIds,
+    );
+
+    const split = merged.apply(reconcileThreadGroups(merged, () => null)!);
+    expect(chipsOf(split.doc)).toEqual(chipsOf(state.doc));
+    expect(serializeEditorDoc(split.doc).value).toBe(value);
+  });
+
+  it("keeps formatting: a bold run merges bold, a run with mixed marks stays apart", () => {
+    const group = () => ({ id: "g1", name: "Agent demo" });
+    const bold = `**${ref("a")} ${ref("b")}**`;
+    const state = stateOf(bold);
+    const merged = state.apply(reconcileThreadGroups(state, group)!);
+    expect(merged.doc.firstChild?.firstChild?.marks.map((mark) => mark.type.name)).toEqual([
+      "bold",
+    ]);
+    expect(chipsOf(merged.doc)).toEqual([["thread-group", "Agent demo"]]);
+    expect(serializeEditorDoc(merged.doc).value).toBe(bold);
+    expect(reconcileThreadGroups(stateOf(`**${ref("a")}** ${ref("b")}`), group)).toBeNull();
   });
 });

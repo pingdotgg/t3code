@@ -75,6 +75,7 @@ describe("labels and reference links", () => {
     expect(runs(`Check ${ref("a")} and how it relates to ${ref("b")}`)).toEqual([]);
     expect(runs(`${ref("a")}\n${ref("b")} ${ref("x")} ${ref("free")} ${ref("c")}`)).toEqual([]);
     expect(runs(`${ref("a")} ![b](t3-context://v1/thread/b) ${ref("c")}`)).toEqual([]);
+    expect(runs(`\`${ref("a")} ${ref("b")}\``)).toEqual([]);
   });
 
   it("recognizes a prompt made only of image references", () => {

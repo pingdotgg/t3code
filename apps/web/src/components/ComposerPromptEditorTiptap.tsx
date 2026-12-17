@@ -191,7 +191,8 @@ import {
   syncComposerThreadGroups,
 } from "./composerThreadGroups";
 import { ComposerThreadGroupChip } from "./ThreadGroupContextChip";
-import { readThreadShell } from "~/state/entities";
+import { useThreadGroups } from "~/state/entities";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 export interface ComposerPromptEditorHandle {
@@ -2169,12 +2170,17 @@ function ComposerPromptEditorTiptapInner(
     }
   }, [disabled, editor]);
 
+  const groupsByThread = useThreadGroups(
+    [...contextRecords.values()].flatMap((entry) =>
+      entry.kind === "thread" ? [entry.record] : [],
+    ),
+  );
   const threadGroupOf = (contextId: string) => {
     const entry = contextRecords.get(contextId);
-    return entry?.kind === "thread" ? readThreadShell(entry.record)?.group : null;
+    return entry?.kind === "thread" ? groupsByThread.get(threadKey(entry.record)) : null;
   };
   // Runs before the controlled-value effect below, so a drop's merge joins the drop's undo step.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands the Tiptap thread-group plugin this render's context records
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands the Tiptap thread-group plugin this render's context records and thread groups
   useLayoutEffect(() => {
     if (editor) setComposerThreadGroupResolver(editor, threadGroupOf);
   }, [editor, threadGroupOf]);
@@ -2432,7 +2438,7 @@ function ComposerPromptEditorTiptapInner(
     value,
   ]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- merges thread chips from one group in the Tiptap document, including drafts swapped in without a transaction and records that arrive after their chips
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reconciles group chips in the Tiptap document with drafts swapped in without a transaction, records that arrive after their chips, and thread group changes
   useLayoutEffect(() => {
     if (!editor || literalText) return;
     syncComposerThreadGroups(editor, threadGroupOf);

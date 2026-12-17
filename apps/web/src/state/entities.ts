@@ -22,7 +22,12 @@ import {
   parseThreadKey,
   threadKey,
 } from "@t3tools/client-runtime/state/entities";
-import type { ScopedProjectRef, ScopedThreadRef, ThreadIssueLink } from "@t3tools/contracts";
+import type {
+  ScopedProjectRef,
+  ScopedThreadRef,
+  ThreadGroup,
+  ThreadIssueLink,
+} from "@t3tools/contracts";
 import type {
   EnvironmentId,
   OrchestrationV2ProjectedTurnItem,
@@ -223,6 +228,30 @@ const threadIssueLinksAtom = Atom.family((key: string) =>
 /** The thread's linked issues, holding through shell changes that leave them alone. */
 export function useThreadIssueLinks(ref: ScopedThreadRef): ReadonlyArray<ThreadIssueLink> {
   return useAtomValue(threadIssueLinksAtom(threadKey(ref)));
+}
+
+// A string compares by value, so chips re-render only when a group, its name or its icon changes.
+const threadGroupsAtom = Atom.family((keys: string) =>
+  Atom.make((get) =>
+    JSON.stringify(
+      keys
+        .split("\n")
+        .map((key) => [
+          key,
+          get(environmentThreadShells.quietThreadShellAtom(parseThreadKey(key)))?.group ?? null,
+        ]),
+    ),
+  ).pipe(Atom.withLabel(`web-thread-groups:${keys}`)),
+);
+const NO_THREAD_GROUPS_ATOM = Atom.make("[]").pipe(Atom.withLabel("web-thread-groups:none"));
+
+/** The group of each thread, by `threadKey`; a group shown for several threads needs two. */
+export function useThreadGroups(
+  refs: ReadonlyArray<ScopedThreadRef>,
+): ReadonlyMap<string, ThreadGroup | null> {
+  const keys = refs.length > 1 ? [...new Set(refs.map(threadKey))].toSorted().join("\n") : "";
+  const json = useAtomValue(keys ? threadGroupsAtom(keys) : NO_THREAD_GROUPS_ATOM);
+  return new Map(JSON.parse(json) as Array<[string, ThreadGroup | null]>);
 }
 
 /** Every thread shell, held through streaming ticks and recorded opens unless `live` is set. */
