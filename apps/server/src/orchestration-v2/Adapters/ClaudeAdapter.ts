@@ -13181,10 +13181,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               const selection = context.input.modelSelection;
               if (from && to && from !== to && from === slug(liveQuery.selection.apiModelId)) {
                 // The CLI already switched. A newer pending user pick still applies at settle.
-                liveQuery.selection = compileClaudeModelSelection(
-                  { ...selection, model: to },
-                  yield* routedCatalogFor(liveQuery),
-                );
+                const catalog = yield* routedCatalogFor(liveQuery);
+                const next = compileClaudeModelSelection({ ...selection, model: to }, catalog);
+                // Live mid-turn option changes are not in `selection`; the next turn applies them.
+                liveQuery.selection =
+                  liveQuery.selection.queryIdentity ===
+                  compileClaudeModelSelection(selection, catalog).queryIdentity
+                    ? next
+                    : { ...next, queryIdentity: "" };
                 autoCompactThresholds.delete(liveQuery.nativeThreadId);
                 autoCompactThresholdReads.delete(context);
                 yield* emitProviderEvent({

@@ -4145,6 +4145,10 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         }) satisfies SDKMessage;
       yield* h.startTurn("Hello.", { modelSelection: opus });
       yield* h.claude.emitAndWait(fallback("local"));
+      yield* h.finishTurn();
+      assert.lengthOf(h.harness.eventsOf("thread_model_selection.updated"), 0);
+
+      yield* h.startTurn("Again.", { modelSelection: opus });
       yield* h.claude.emitAndWait(fallback("session"));
       yield* h.finishTurn();
       assert.deepEqual(
