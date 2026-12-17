@@ -4044,9 +4044,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           followsGroupDrag={outline !== undefined && outline === draggedOutline}
                           dragInGroup={
                             dragState?.activeKey === threadKey &&
-                            dragTargetSection !== null &&
-                            dragTargetSection !== "snoozed" &&
-                            dragTargetSection !== "working"
+                            (dragTargetSection === "pinned" ||
+                              dragTargetSection === "active" ||
+                              (dragTargetSection === "settled" && section !== "settled"))
                               ? dragTargetSection !== "settled" && dragState.targetGroup !== null
                               : null
                           }
