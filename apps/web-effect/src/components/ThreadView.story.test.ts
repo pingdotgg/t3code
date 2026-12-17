@@ -17,7 +17,6 @@ import { HtmlCommand } from "effect/ui/html";
 import { Story } from "effect/ui/testing";
 
 import { memoryStorage } from "../domain/composer/appsWebDrafts.test-fixtures.ts";
-import { MinimapSystemAudio } from "../lib/minimapAudioSync.ts";
 import { snapshotFromDetail } from "../domain/thread/timeline.ts";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import { citationPath } from "../lib/markdown/citations.ts";
@@ -1573,33 +1572,6 @@ describe("ThreadView handoff", () => {
           }),
         );
     }),
-  );
-
-  it.effect(
-    "a minimap that cannot follow system audio turns sync off and says why, as apps/web (#55355)",
-    () =>
-      Effect.gen(function* () {
-        const s = yield* Story.make(ThreadView, props);
-        s.shared(MinimapSystemAudio, true)
-          .loaded("worktreeSetup", null)
-          .loaded("childInputs", [])
-          .keepPending("config")
-          .keepPending("serverOrigin")
-          .keepPending("settings")
-          .loaded("thread", snapshot([["m-1", "hello"]]))
-          .send(ThreadViewMessage.FailedMinimapAudioSync())
-          .expectExact(MinimapSystemAudio.set(false))
-          .sent(
-            Toast.Owner,
-            Toast.add({
-              id: "minimap-system-audio",
-              variant: "error",
-              title:
-                "Could not start system audio sync. Check screen and system audio permissions.",
-            }),
-          )
-          .resolve(MinimapSystemAudio.set(false), Component.noop);
-      }),
   );
 
   it.effect("dismissing a failed move clears it on the environment for every client (#51141)", () =>

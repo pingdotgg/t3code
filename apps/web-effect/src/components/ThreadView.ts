@@ -177,12 +177,7 @@ import {
 } from "./panel/openChangeRequest.ts";
 import { OpenExternal } from "./pullRequest/listShared.ts";
 import { Icons } from "./Icons.ts";
-import {
-  MinimapGutterBand,
-  ThreadAsk,
-  ThreadRequest,
-  ThreadViewMessage,
-} from "./thread/messages.ts";
+import { ThreadAsk, ThreadRequest, ThreadViewMessage } from "./thread/messages.ts";
 import { PoppedOutThreadAction } from "./thread/PoppedOutThreadState.ts";
 import {
   CiteSelectionToolbar,
@@ -223,7 +218,6 @@ import {
 import type { SidebarMenuItem } from "./sidebar/sidebarMenus.ts";
 import { nativeItem } from "./sidebar/sidebarNativeMenu.ts";
 import { isElectron } from "../lib/desktop.ts";
-import { MinimapSystemAudio } from "../lib/minimapAudioSync.ts";
 import { nativeMenu, ShowNativeMenu } from "./desktop/menus/nativeMenu.ts";
 import { StartNativeFileDrag } from "./desktop/drag/nativeFileDrag.ts";
 import { ThreadDetailsCard } from "./thread/ThreadDetailsCard.ts";
@@ -537,8 +531,6 @@ export const ThreadViewModel = Schema.Struct({
   findRevealEntryId: Schema.NullOr(Schema.String),
   /** The minimap strip under the pointer, whose turn previews beside it. */
   minimapHover: Schema.NullOr(Schema.String),
-  /** What the gutter left of the chat lane fits of the minimap, as TrackMinimapGutter measures it. */
-  minimapGutter: MinimapGutterBand,
   /** The first timeline item on screen, where a new find search starts. */
   firstVisibleRowId: Schema.NullOr(Schema.String),
   /** An ask of the composer it has not reported handled: insert, load a queued message, focus. */
@@ -2222,7 +2214,6 @@ const ThreadViewBase = Html.component({
   events: ThreadViewEvents,
   reads: {
     i18n: I18n,
-    minimapSystemAudio: MinimapSystemAudio,
     lastInvokedScripts: StoredLastInvokedScripts,
     dismissedBranchMismatches: DismissedBranchMismatches,
     dismissedThreadHandoffs: DismissedThreadHandoffs,
@@ -2374,7 +2365,6 @@ const ThreadViewBase = Html.component({
         findNavigation: 0,
         findServer: null,
         minimapHover: null,
-        minimapGutter: "none",
         findRevealEntryId: null,
         firstVisibleRowId: null,
         composerRequest: null,
@@ -3201,18 +3191,6 @@ const ThreadViewBase = Html.component({
         $.run(LoadFoldWork.make({ threadId: $.props.threadId, anchorIds })),
       HoveredMinimapTurn: ($, { rowId }) =>
         rowId === $.model.minimapHover ? $ : $.evolve({ minimapHover: rowId }),
-      ChangedMinimapGutter: ($, { band }) => $.evolve({ minimapGutter: band }),
-      FailedMinimapAudioSync: ($) =>
-        $.run(MinimapSystemAudio.set(false)).send(
-          Toast.Owner,
-          Toast.add({
-            id: "minimap-system-audio",
-            variant: "error",
-            title: messagesFor($.reads.i18n.locale)(
-              msg("Could not start system audio sync. Check screen and system audio permissions."),
-            ),
-          }),
-        ),
       SteppedMinimapTurn: ($, { rowId }) =>
         $.evolve({ minimapHover: rowId }).run(
           HtmlCommand.focus(MinimapStripRef.at(rowId), () => Component.noop),
@@ -4456,9 +4434,6 @@ const ThreadViewBase = Html.component({
               renderMinimap(h, snapshot.rows, m, {
                 hoverRowId: model.minimapHover,
                 currentRowId: minimapTurnAt(snapshot.rows, model.firstVisibleRowId),
-                gutter: model.minimapGutter,
-                syncAudio: isElectron && h.reads.minimapSystemAudio,
-                onScreen: !hidden,
               }),
 
             // Mounted only while this thread is on screen so hidden kept threads don't retain
@@ -4645,7 +4620,6 @@ const ThreadViewBase = Html.component({
                               ),
                             ),
                         h.div
-                          .attr("data-timeline-lane", "")
                           .class("mx-auto flex min-h-full max-w-[46rem] flex-col gap-4")
                           .onMount(
                             HighlightFindMatches({

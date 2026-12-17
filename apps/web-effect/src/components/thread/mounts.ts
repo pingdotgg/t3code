@@ -20,7 +20,6 @@ import {
   transitionThreadHistoryAutoLoad,
 } from "@t3tools/client-runtime/state/threads";
 import { MessagesSquare, Quote, Volume2 } from "lucide";
-import type { MinimapGutterBand } from "./messages.ts";
 import {
   cardFitsAt,
   cardLaneAnchor,
@@ -29,8 +28,6 @@ import {
   type LaneTransition,
 } from "./chatCanvasLane.ts";
 import { createPageScrollController, getTimelinePageScrollKey } from "./pageScroll.ts";
-import { watchAudioPlayback } from "../../lib/mediaAudible.ts";
-import { addMinimapAudioRail, removeMinimapAudioRail } from "../../lib/minimapAudioSync.ts";
 
 import { findRangesIn, revealFolded } from "../../lib/findRuns.ts";
 import { focusedSelection } from "../../lib/ownerWindow.ts";
@@ -816,137 +813,33 @@ export const RevealCitation = Mount.makeStream(
     ),
 );
 
-/** apps/web: the arrows fit at 46px; from 48px the rail shows without hover. */
-const minimapGutterBand = (gutter: number): MinimapGutterBand =>
-  gutter >= 48 ? "persistent" : gutter >= 46 ? "navigation" : gutter > 0 ? "narrow" : "none";
-
-/**
- * apps/web TimelineMinimap's frame: the minimap fills the gutter left of the chat lane, from the
- * header's top to the timeline's bottom, and a wheel over it scrolls the timeline beside it
- * (forwardWheelToTimeline). Sizes are written here so resizing never re-renders the thread;
- * only a change of band (what fits in the gutter) is reported.
- */
-export const TrackMinimapGutter = Mount.makeStream(
-  "TrackMinimapGutter",
+/** apps/web forwardWheelToTimeline: a wheel over the minimap scrolls the timeline beside it. */
+export const ForwardMinimapWheel = Mount.make(
+  "ForwardMinimapWheel",
   { args: {} },
   (node: HTMLElement) =>
-    Stream.callback<MinimapGutterBand>((queue) =>
-      Effect.acquireRelease(
-        Effect.sync(() => {
-          const canvas = node.parentElement;
-          const view = node.ownerDocument.defaultView;
-          const timelineOf = () =>
-            canvas?.querySelector<HTMLElement>("[data-thread-timeline]") ?? null;
-          const onWheel = (event: WheelEvent) => {
-            // Shift-wheel scrolls sideways; trackpads can add vertical noise to a horizontal swipe.
-            const horizontal = event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY);
-            if (event.defaultPrevented || event.ctrlKey || event.deltaY === 0 || horizontal) return;
-            const timeline = timelineOf();
-            if (!timeline) return;
-            event.preventDefault();
-            const unit =
-              event.deltaMode === WheelEvent.DOM_DELTA_LINE
-                ? 16
-                : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
-                  ? timeline.clientHeight
-                  : 1;
-            timeline.scrollBy({ top: event.deltaY * unit });
-          };
-          node.addEventListener("wheel", onWheel, { passive: false });
-          let reported: MinimapGutterBand | null = null;
-          const measure = () => {
-            const timeline = timelineOf();
-            const lane = timeline?.querySelector<HTMLElement>("[data-timeline-lane]");
-            if (!canvas || !timeline || !lane) return;
-            const frame = canvas.getBoundingClientRect();
-            // A kept-alive thread in the background measures 0; its last layout stands.
-            if (frame.width === 0) return;
-            const gutter = Math.max(0, lane.getBoundingClientRect().left - frame.left);
-            const bottom = Math.max(0, frame.bottom - timeline.getBoundingClientRect().bottom);
-            node.style.width = `${gutter}px`;
-            node.style.bottom = `${bottom}px`;
-            const band = minimapGutterBand(gutter);
-            if (band !== reported) {
-              reported = band;
-              Queue.offerUnsafe(queue, band);
-            }
-          };
-          if (!canvas || !view) return { onWheel, observer: null, attributes: null };
-          // The lane moves when the canvas resizes, the composer grows, or the details card or a
-          // floating preview changes the lane's insets on the canvas.
-          const observer = new view.ResizeObserver(measure);
-          observer.observe(canvas);
-          const timeline = timelineOf();
-          if (timeline) observer.observe(timeline);
-          const attributes = new MutationObserver(measure);
-          attributes.observe(canvas, {
-            attributes: true,
-            attributeFilter: ["style", "data-details-inline"],
-          });
-          return { onWheel, observer, attributes };
-        }),
-        ({ onWheel, observer, attributes }) =>
-          Effect.sync(() => {
-            node.removeEventListener("wheel", onWheel);
-            observer?.disconnect();
-            attributes?.disconnect();
-          }),
-      ).pipe(Effect.andThen(Effect.never)),
-    ),
-);
-
-/**
- * apps/web observeMinimapWave: the wave beside a persistent minimap shows only while this window
- * is visible and focused, and marks itself `data-in-view` while on screen; the CSS plays it only
- * while something is audible. With `sync`, the rail also follows system audio while the wave is
- * on screen and motion is allowed, and "failed" reports that the stream could not start.
- */
-export const ObserveMinimapWave = Mount.makeStream(
-  "ObserveMinimapWave",
-  { args: { sync: Schema.Boolean } },
-  (wave: HTMLElement, initial) =>
-    Stream.callback<"failed">((queue) =>
-      Effect.acquireRelease(
-        Effect.sync(() => {
-          const view = wave.ownerDocument.defaultView;
-          const rail = wave.parentElement;
-          if (!view || !rail) return null;
-          const motion = initial.sync ? view.matchMedia("(prefers-reduced-motion: reduce)") : null;
-          const stopAudible = watchAudioPlayback();
-          let following = false;
-          const update = () => {
-            const { document } = view;
-            wave.hidden = document.visibilityState !== "visible" || !document.hasFocus();
-            if (!motion) return;
-            const follow = !wave.hidden && wave.hasAttribute("data-in-view") && !motion.matches;
-            if (follow === following) return;
-            following = follow;
-            if (follow) addMinimapAudioRail(rail, () => Queue.offerUnsafe(queue, "failed"));
-            else removeMinimapAudioRail(rail);
-          };
-          update();
-          motion?.addEventListener("change", update);
-          view.document.addEventListener("visibilitychange", update);
-          view.addEventListener("focus", update);
-          view.addEventListener("blur", update);
-          const observer = new view.IntersectionObserver((entries) => {
-            wave.toggleAttribute("data-in-view", entries.at(-1)?.isIntersecting ?? false);
-            update();
-          });
-          observer.observe(wave);
-          return () => {
-            motion?.removeEventListener("change", update);
-            view.document.removeEventListener("visibilitychange", update);
-            view.removeEventListener("focus", update);
-            view.removeEventListener("blur", update);
-            observer.disconnect();
-            removeMinimapAudioRail(rail);
-            stopAudible();
-          };
-        }),
-        (stop) => Effect.sync(() => stop?.()),
-      ).pipe(Effect.andThen(Effect.never)),
-    ),
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        const onWheel = (event: WheelEvent) => {
+          // Shift-wheel scrolls sideways; trackpads can add vertical noise to a horizontal swipe.
+          const horizontal = event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY);
+          if (event.defaultPrevented || event.ctrlKey || event.deltaY === 0 || horizontal) return;
+          const timeline = node.parentElement?.querySelector<HTMLElement>("[data-thread-timeline]");
+          if (!timeline) return;
+          event.preventDefault();
+          const unit =
+            event.deltaMode === WheelEvent.DOM_DELTA_LINE
+              ? 16
+              : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+                ? timeline.clientHeight
+                : 1;
+          timeline.scrollBy({ top: event.deltaY * unit });
+        };
+        node.addEventListener("wheel", onWheel, { passive: false });
+        return onWheel;
+      }),
+      (onWheel) => Effect.sync(() => node.removeEventListener("wheel", onWheel)),
+    ).pipe(Effect.as(Component.noop)),
 );
 
 // apps/web CommandOutputPanel FOLLOW_SLACK_PX: this close to the bottom still counts as following.

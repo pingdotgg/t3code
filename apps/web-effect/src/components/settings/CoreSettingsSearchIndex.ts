@@ -184,12 +184,6 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     to: "appearance",
     searchTerms: [msg("latex tex katex equations formulas markdown")],
   },
-  {
-    id: "minimap-system-audio",
-    title: msg("Sync minimap to system audio"),
-    to: "appearance",
-    requires: ["desktopOnly"],
-  },
   { id: "panel-animations", title: msg("Panel animations"), to: "appearance" },
   {
     id: "environment-identification",

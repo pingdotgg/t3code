@@ -46,7 +46,6 @@ import {
 
 import { Icons } from "../Icons.ts";
 import { isElectron } from "../../lib/desktop.ts";
-import { MinimapSystemAudioSwitch } from "./MinimapSystemAudioSwitch.ts";
 import {
   CoreFormMessage,
   resolveCopy,
@@ -1671,18 +1670,6 @@ function AppearanceSettingsView(h: CoreFormH, context: CoreFormContext) {
             onToggle: setClient({ mathRenderingEnabled: !client.mathRenderingEnabled }),
           }),
         }),
-        isElectron
-          ? Settings.Row(h, {
-              id: "minimap-system-audio",
-              title: settingTitle("minimap-system-audio", m),
-              description: m(
-                msg(
-                  "When the minimap is in view, automatically follow all audio on this device, including calls and alerts. Screen access is required to start. Video stops immediately. Audio stays on this device and is never saved.",
-                ),
-              ),
-              controls: [MinimapSystemAudioSwitch(h, { key: "minimap-system-audio" })],
-            })
-          : null,
         Settings.AdvancedFold(h, {
           open: model.open["appearance-advanced"] === true,
           onToggle: toggleFold("appearance-advanced"),
