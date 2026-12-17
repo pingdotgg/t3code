@@ -18,6 +18,7 @@ import { ChevronDownIcon, ChevronUpIcon, MinusIcon, PlusIcon, XIcon } from "luci
 import { Button } from "~/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
 import { cn } from "~/lib/utils";
+import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { resolveShortcutCommand } from "~/keybindings";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { observeResize } from "~/lib/observeResize";
@@ -702,7 +703,8 @@ export default function PdfViewer(props: {
           event.keyCode === 229
         )
           return;
-        if (!(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return;
+        if (!isElementOfAnyWindow(event.target) || !event.currentTarget.contains(event.target))
+          return;
         if (findOpen && event.key === "Escape") {
           event.preventDefault();
           event.stopPropagation();
