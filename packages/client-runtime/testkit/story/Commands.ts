@@ -19,10 +19,12 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import type * as Rpc from "effect/rpc/Rpc";
 
 import {
   requestGuarded,
@@ -32,6 +34,7 @@ import {
   type EnvironmentUnaryRpcTag,
 } from "../../src/rpc/client.ts";
 import { createCommandPermissions } from "../../src/state/commandPermissions.ts";
+import { createExtensionRpcQueryAtomFamily } from "../../src/state/extension.ts";
 import type { EnvironmentProject } from "../../src/state/models.ts";
 import { createPeerLinkEnvironmentAtoms } from "../../src/state/peerLinks.ts";
 import { createProjectEnvironmentAtoms } from "../../src/state/projectCommands.ts";
@@ -40,6 +43,7 @@ import type { FakeHost, FakeHostOptions, FakeSessionOverride } from "../FakeHost
 import { Client, Host, doStep, expectStep } from "./Actors.ts";
 import {
   awaitAtom,
+  awaitAtomSettled,
   awaitAtomSuccess,
   createStoryStore,
   makeAtomRuntime,
@@ -377,6 +381,40 @@ export const Commands = {
   ): StoryStep =>
     check(`${method} denied on ${hostRef.environmentId}`, (state, ctx) =>
       assertPermission(state, ctx, hostRef, method, false, options),
+    ),
+
+  /** Reads an extension RPC through a fresh query atom, as an add-on's `host.query` does. */
+  expectExtensionRead: (
+    hostRef: HostRef,
+    rpc: Rpc.Any,
+    input: unknown,
+    expected: { readonly value: unknown } | { readonly deniedScope: AuthEnvironmentScope },
+  ): StoryStep =>
+    check(`${rpc._tag} read on ${hostRef.environmentId}`, (state, ctx) =>
+      Effect.gen(function* () {
+        const atom = createExtensionRpcQueryAtomFamily(ctx.runtime.atomRuntime, {
+          label: rpc._tag,
+          rpc,
+        })({ environmentId: hostRef.environmentId, input: input as never });
+        const unmount = state.atomRegistry.mount(atom);
+        try {
+          const result = yield* awaitAtomSettled(state.atomRegistry, atom);
+          if ("value" in expected) {
+            expect(result).toMatchObject({ _tag: "Success", value: expected.value });
+            return;
+          }
+          expect(AsyncResult.isFailure(result)).toBe(true);
+          const error = AsyncResult.isFailure(result)
+            ? (Cause.findErrorOption(result.cause).pipe(Option.getOrUndefined) as
+                | EnvironmentAuthorizationError
+                | undefined)
+            : undefined;
+          expect(error?._tag).toBe("EnvironmentAuthorizationError");
+          expect(error?.requiredPermission).toBe(expected.deniedScope);
+        } finally {
+          unmount();
+        }
+      }),
     ),
 
   servePeerLinks: (hostRef: HostRef, linkedPeer: PeerLinkSummaryType): StoryStep =>

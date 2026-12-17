@@ -1068,9 +1068,31 @@ export function createEnvironmentRpcQueryAtomFamily<
       input: EnvironmentRpcInput<TTag>,
       emit: (value: EnvironmentRpcSuccess<TTag>) => Effect.Effect<void>,
       previous: Option.Option<EnvironmentRpcSuccess<TTag>>,
-    ) => options.execute?.(input, emit, previous) ?? request(options.tag, input),
+    ) => options.execute?.(input, emit, previous) ?? guardedQuery(runtime, options.tag, input),
   });
 }
+
+/**
+ * Extension RPCs (`ext.<id>.*`) need the owner's scopes even to read, so a query checks this
+ * session's grants as a command does. Untraced: the request owns the EnvironmentRpc.request span.
+ */
+const guardedQuery = Effect.fnUntraced(function* <
+  R,
+  ER,
+  TTag extends Exclude<EnvironmentUnaryRpcTag, ClientGuardedRpcTag>,
+>(
+  runtime: Atom.AtomRuntime<EnvironmentRegistry.EnvironmentRegistry | R, ER>,
+  tag: TTag,
+  input: EnvironmentRpcInput<TTag>,
+) {
+  const registry = yield* AtomRegistry.AtomRegistry;
+  return yield* request(tag, input).pipe(
+    Effect.provideService(RpcPermissionGuard, {
+      authorize: (id, method, payload) =>
+        createCommandPermissions(runtime, method).authorize(registry, id, payload),
+    }),
+  );
+});
 
 export function createEnvironmentRpcSubscriptionAtomFamily<
   R,
