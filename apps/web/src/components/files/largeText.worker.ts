@@ -104,15 +104,15 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
             headers: input.allowLargeFile ? {} : { Range: `bytes=0-${limit}` },
             cache: "no-store",
           });
+  if (!response.ok) void response.body?.cancel().catch(() => undefined);
   if (response.status === 416 && response.headers.get("content-range") === "bytes */0") {
-    await response.body?.cancel();
     response = new Response(new Blob([]));
   }
   if (response.status === 413) throw new PreviewError({ code: "document-too-large" });
   if (!response.ok || !response.body) throw new PreviewError({ code: "document-unavailable" });
   const total = filePreviewResponseSize(response);
   if (total !== undefined && total > limit) {
-    await response.body.cancel();
+    void response.body.cancel().catch(() => undefined);
     throw new PreviewError({ code: "document-too-large", sizeBytes: total });
   }
   const reader = response.body.getReader();
@@ -164,9 +164,10 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
     }
     const separator = delimiter?.charCodeAt(0);
     while (true) {
-      const { value, done } = prefix ? { value: prefix, done: false } : await reader.read();
+      const next = prefix ? { value: prefix, done: false as const } : await reader.read();
       prefix = undefined;
-      if (done) break;
+      if (next.done) break;
+      const value = next.value;
       if (size + value.length > limit) throw new PreviewError({ code: "document-too-large" });
       chunks.push({ start: size, blob: new Blob([value]) });
       await checkEncoding(value);
@@ -265,7 +266,7 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
     meta();
     await page(0);
   } finally {
-    await reader.cancel();
+    void reader.cancel().catch(() => undefined);
   }
 }
 self.addEventListener("message", (event: MessageEvent<TextPreviewRequest>) => {

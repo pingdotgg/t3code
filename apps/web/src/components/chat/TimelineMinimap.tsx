@@ -18,18 +18,19 @@ import { observeResize } from "~/lib/observeResize";
 
 // A release outside the window can skip `mouseup`, so the next button-free
 // `mousemove` also counts.
-function onMouseButtonsReleased(onRelease: () => void): () => void {
+function onMouseButtonsReleased(target: HTMLElement, onRelease: () => void): () => void {
+  const view = target.ownerDocument.defaultView ?? window;
   const check = (event: globalThis.MouseEvent) => {
     if (event.buttons !== 0) return;
     stop();
     onRelease();
   };
   const stop = () => {
-    window.removeEventListener("mouseup", check);
-    window.removeEventListener("mousemove", check);
+    view.removeEventListener("mouseup", check);
+    view.removeEventListener("mousemove", check);
   };
-  window.addEventListener("mouseup", check);
-  window.addEventListener("mousemove", check);
+  view.addEventListener("mouseup", check);
+  view.addEventListener("mousemove", check);
   return stop;
 }
 
@@ -44,7 +45,11 @@ export function TimelineMinimap({
 }: {
   hasPersistentGutter: boolean;
   hitStrip: { left: number; width: number };
-  ref: Ref<{ setCurrentIndex(index: number | null): void; setAtEnd(atEnd: boolean): void }>;
+  ref: Ref<{
+    setCurrentIndex(index: number | null): void;
+    setAtEnd(atEnd: boolean): void;
+    step(direction: "previous" | "next"): boolean;
+  }>;
   items: ReadonlyArray<TimelineMinimapItem>;
   stripMap: Map<string, HTMLSpanElement>;
   onWheel: (event: WheelEvent) => void;
@@ -55,7 +60,6 @@ export function TimelineMinimap({
   // Owned here, not by the timeline, so scroll and streaming re-render only the minimap.
   const [currentIndex, setCurrentIndex] = useState<number | null>(null);
   const [atEnd, setAtEnd] = useState(false);
-  useImperativeHandle(ref, () => ({ setCurrentIndex, setAtEnd }));
   const wheelTargetRef = (node: HTMLDivElement | null) => {
     if (!node) return;
     node.addEventListener("wheel", onWheel, { passive: false });
@@ -91,6 +95,15 @@ export function TimelineMinimap({
     resolvedCurrentIndex === null ? null : (items[resolvedCurrentIndex - 1] ?? null);
   const nextItem =
     resolvedCurrentIndex === null || atEnd ? null : (items[resolvedCurrentIndex + 1] ?? null);
+  useImperativeHandle(ref, () => ({
+    setCurrentIndex,
+    setAtEnd,
+    step: (direction) => {
+      const item = direction === "previous" ? previousItem : nextItem;
+      if (item) onSelect(item);
+      return item !== null;
+    },
+  }));
 
   // A rail too short for every item groups neighbours onto one strip; the pointer and
   // keyboard still resolve single items.
@@ -149,17 +162,17 @@ export function TimelineMinimap({
             hitStripWidth > 0 && !passThrough ? "pointer-events-auto" : "pointer-events-none",
           )}
           ref={railRef}
-          onMouseDown={() => {
+          onMouseDown={(event) => {
             if (pressedOnStripRef.current) return;
             pressedOnStripRef.current = true;
-            onMouseButtonsReleased(() => {
+            onMouseButtonsReleased(event.currentTarget, () => {
               pressedOnStripRef.current = false;
             });
           }}
           onMouseMove={(event) => {
             if (event.buttons === 0 || pressedOnStripRef.current || passThrough) return;
             setPassThrough(true);
-            onMouseButtonsReleased(() => setPassThrough(false));
+            onMouseButtonsReleased(event.currentTarget, () => setPassThrough(false));
           }}
           style={{
             height: resolveTimelineMinimapHeightStyle(items.length),

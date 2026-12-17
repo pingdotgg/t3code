@@ -78,7 +78,12 @@ const queuedRunId = (
   indexOrRunId: number | RunId,
 ): RunId | undefined =>
   typeof indexOrRunId === "number"
-    ? projection.runs.filter((run) => run.status === "queued")[indexOrRunId]?.id
+    ? projection.runs
+        .filter((run) => run.status === "queued")
+        .toSorted(
+          (left, right) =>
+            (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal),
+        )[indexOrRunId]?.id
     : indexOrRunId;
 
 const orFail = <A>(value: A | undefined, message: string): Effect.Effect<A, StepFailed> =>

@@ -1,4 +1,6 @@
 import { promptLinkSearchFromQuery } from "../features/prompt-links/prompt-link-model.ts";
+import type { SourceControlProviderKind } from "@t3tools/contracts";
+
 import type { ServerSettingsPage, SettingsRoutes } from "../routes.ts";
 
 /**
@@ -90,11 +92,17 @@ export type SettingsLinkScreen =
   | { readonly name: "ServerSettings"; readonly page: ServerSettingsPage }
   | { readonly name: "ScheduledTaskNew"; readonly environmentId?: string }
   | {
+      readonly name: "SourceControlProvider";
+      readonly environmentId: string;
+      readonly kind: SourceControlProviderKind;
+    }
+  | {
       readonly name: Exclude<
         keyof SettingsRoutes,
         | "Environment"
         | "AddEnvironment"
         | "ServerSettings"
+        | "SourceControlProvider"
         | "VoiceModels"
         | "CloudVoice"
         | "ScheduledTask"
@@ -136,6 +144,7 @@ const SETTINGS_PAGES: Readonly<Record<string, SettingsLinkScreen>> = {
   worktrees: { name: "ServerSettings", page: "worktrees" },
   maintenance: { name: "ServerSettings", page: "maintenance" },
   "scheduled-tasks": { name: "ScheduledTasks" },
+  "home-widgets": { name: "HomeWidgets" },
   project: { name: "Projects" },
   about: { name: "About" },
   "client-storage": { name: "ClientStorage" },

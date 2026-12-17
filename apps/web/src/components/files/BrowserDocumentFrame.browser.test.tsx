@@ -16,6 +16,7 @@ import { render } from "../../../test/render";
 
 import { HtmlRenderDialog } from "../chat/HtmlRenderDialog";
 import { BrowserDocumentFrame, HtmlRenderDocument } from "./BrowserDocumentFrame";
+import { PreviewPositionKey } from "./previewPosition";
 
 const links = vi.hoisted(() => ({
   openLink: vi.fn(async () => undefined),
@@ -273,6 +274,56 @@ describe("HtmlRenderDocument", () => {
     await frame.getByAltText("Top").click();
     await expect.element(page.getByRole("dialog").getByRole("img", { name: "Top" })).toBeVisible();
   });
+
+  it("leaves images the page zooms in place to the page", async () => {
+    const swatch = (color: string) =>
+      `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="${color}"/></svg>`)}`;
+    const html = injectHtmlRenderBootstrap(`<!doctype html><html><head><style>
+      img { display: block; width: 40px; height: 40px; }
+      #eased { transition: transform 1s 200ms; }
+      #eased.zoomed { transform: scale(2); }
+      #faded { transition: filter 1s; }
+      #faded.selected { filter: brightness(0.5); }
+    </style></head><body>
+      <img id="resized" alt="Resized" src="${swatch("#1b7a8c")}">
+      <img id="eased" alt="Eased" src="${swatch("#d97706")}">
+      <img id="faded" alt="Faded" src="${swatch("#2d6a4f")}">
+      <script>
+        document.getElementById("resized").addEventListener("click", (event) => {
+          event.currentTarget.style.width = "80px";
+          parent.postMessage("zoomed resized", "*");
+        });
+        document.getElementById("eased").addEventListener("click", (event) => {
+          event.currentTarget.classList.add("zoomed");
+          parent.postMessage("zoomed eased", "*");
+        });
+        document.getElementById("faded").addEventListener("click", (event) => {
+          event.currentTarget.classList.add("selected");
+        });
+      </script>
+    </body></html>`);
+    const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+    const reported = vi.fn();
+    const listener = new AbortController();
+    using _listener = { [Symbol.dispose]: () => listener.abort() };
+    window.addEventListener("message", (event) => reported(event.data), {
+      signal: listener.signal,
+    });
+    await using screen = await render(
+      <HtmlRenderDocument src={src} title="Zoom" className="h-72 w-60" />,
+    );
+
+    const frame = page.frameLocator(screen.getByTitle("Zoom"));
+    await frame.getByAltText("Resized").click();
+    await vi.waitFor(() => expect(reported).toHaveBeenCalledWith("zoomed resized"));
+    await frame.getByAltText("Eased").click();
+    await vi.waitFor(() => expect(reported).toHaveBeenCalledWith("zoomed eased"));
+    await frame.getByAltText("Faded").click();
+    await expect
+      .element(page.getByRole("dialog").getByRole("img", { name: "Faded" }))
+      .toBeVisible();
+  });
 });
 
 const scrollIntoViewPage = injectHtmlRenderBootstrap(`<!doctype html><html><head><style>
@@ -412,6 +463,57 @@ describe("BrowserDocumentFrame", () => {
       reports.filter((report) => report.source === shown).map((report) => report.y),
       "the next revision was uncovered before it took the reader's position",
     ).toContain(1200);
+  });
+
+  it("reopens a page where the reader left it after switching threads", async () => {
+    const tall = '<div style="height:5000px">report</div>';
+    using pages = (() => {
+      const urls = [
+        `${tall}<script>addEventListener("load",()=>scrollTo(0,1200))</script>`,
+        tall,
+        tall,
+      ].map((body) =>
+        URL.createObjectURL(new Blob([body + FILE_PREVIEW_SCROLL_SCRIPT], { type: "text/html" })),
+      );
+      return { urls, [Symbol.dispose]: () => urls.forEach((url) => URL.revokeObjectURL(url)) };
+    })();
+    const [first, second, other] = pages.urls as [string, string, string];
+    const reports: Array<{ source: MessageEventSource | null; y: number }> = [];
+    const onMessage = (event: MessageEvent) => {
+      const scroll = readFilePreviewScroll(event.data);
+      if (scroll !== undefined) reports.push({ source: event.source, y: scroll.y });
+    };
+    window.addEventListener("message", onMessage);
+    using _listener = { [Symbol.dispose]: () => window.removeEventListener("message", onMessage) };
+    // Each visit mints a new URL, so only the preview's position key identifies the file.
+    const frame = (positionKey: string, src: string) => (
+      <PreviewPositionKey key={src} value={positionKey}>
+        <div className="flex h-75 w-100 flex-col">
+          <BrowserDocumentFrame
+            src={src}
+            title="Report"
+            pdf={false}
+            documentKey={`${src}:1`}
+            documentId={src}
+          />
+        </div>
+      </PreviewPositionKey>
+    );
+    await using screen = await render(frame("thread-a:report.html", first));
+    await vi.waitFor(() => expect(reports.map((report) => report.y)).toContain(1200));
+
+    await screen.rerender(frame("thread-b:report.html", other));
+    const iframe = () => screen.container.querySelector("iframe")!;
+    await vi.waitFor(() => expect(iframe().src).toBe(other));
+    await screen.rerender(frame("thread-a:report.html", second));
+    await vi.waitFor(() => expect(iframe().src).toBe(second));
+    const shown = iframe().contentWindow;
+    await vi.waitFor(() =>
+      expect(
+        reports.filter((report) => report.source === shown).map((report) => report.y),
+        "the reopened page started from the top",
+      ).toContain(1200),
+    );
   });
 
   it("opens the next revision where the reader left the page in a thread pop-out", async () => {

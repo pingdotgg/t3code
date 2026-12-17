@@ -147,6 +147,7 @@ it("fits the width, then finds split and rotated text and jumps to its page", as
 
     await userEvent.keyboard("{Escape}");
     await expect.element(find).not.toBeInTheDocument();
+    await vi.waitFor(() => expect(region.querySelector(".pdf-find-match")).toBeNull());
     await expect.element(screen.getByRole("region", { name: "Planning PDF" })).toHaveFocus();
     await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
     await expect.element(find).toHaveFocus();

@@ -9,6 +9,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
@@ -200,6 +201,57 @@ export function createThreadFamilyAtoms<R, ER, E>(
     return release;
   };
 
+  /**
+   * `read()` once the thread's family is merged in, or once its read fails or `timeoutMs` passes,
+   * for a handler that needs a row the shell left out (a finished subagent) once.
+   */
+  const readWithFamily = <A>(
+    registry: AtomRegistry.AtomRegistry,
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+    read: () => A,
+    timeoutMs = 5_000,
+    signal?: AbortSignal,
+  ): Promise<A> => {
+    if (signal?.aborted) {
+      return Promise.resolve().then(read);
+    }
+    const release = mount(registry, environmentId, threadId);
+    return new Promise<A>((resolve, reject) => {
+      let done = false;
+      let unsubscribe: (() => void) | undefined;
+      let timeoutFiber: Fiber.Fiber<void> | undefined;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        signal?.removeEventListener("abort", finish);
+        if (timeoutFiber !== undefined) {
+          Effect.runFork(Fiber.interrupt(timeoutFiber));
+        }
+        unsubscribe?.();
+        try {
+          resolve(read());
+        } catch (error) {
+          reject(error);
+        } finally {
+          release();
+        }
+      };
+      signal?.addEventListener("abort", finish, { once: true });
+      timeoutFiber = Effect.runFork(
+        Effect.sleep(timeoutMs).pipe(Effect.andThen(Effect.sync(finish))),
+      );
+      unsubscribe = registry.subscribe(
+        familyAtom(familyKey(environmentId, threadId)),
+        (result) => {
+          if (threadFamilyRead(result) !== "pending") finish();
+        },
+        { immediate: true },
+      );
+      if (done) unsubscribe();
+    });
+  };
+
   const mountAtom = Atom.family((key: string) => {
     const [environmentId, threadId] = JSON.parse(key) as [EnvironmentId, ThreadId, string];
     return Atom.make((get) => {
@@ -271,6 +323,7 @@ export function createThreadFamilyAtoms<R, ER, E>(
       mountAtom(JSON.stringify([environmentId, threadId, scope])),
     mount,
     mountRows,
+    readWithFamily,
     refresh,
   };
 }

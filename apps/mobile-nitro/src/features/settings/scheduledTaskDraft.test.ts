@@ -199,7 +199,7 @@ describe("scheduledTaskDraft", () => {
     });
   });
 
-  it("takes a webhook limit saved elsewhere while its filters are being edited", () => {
+  it("keeps webhook settings saved elsewhere while its filters are being edited", () => {
     const webhook = {
       ...task,
       schedule: {
@@ -213,12 +213,19 @@ describe("scheduledTaskDraft", () => {
       ...filter,
       value: "reopened",
     }));
+    const dedupe = { replayKey: "{{headers.delivery-id}}" };
     const rebased = rebaseScheduledTaskEditorSession(
       { ...opened, draft: { ...opened.draft, schedule: { ...opened.draft.schedule, filters } } },
-      { ...webhook, schedule: { ...webhook.schedule, maxDeliveryAgeMinutes: 5 } },
+      { ...webhook, schedule: { ...webhook.schedule, maxDeliveryAgeMinutes: 5, dedupe } },
     );
-    expect(rebased.draft.schedule).toMatchObject({ maxDeliveryAgeMinutes: "5", filters });
-    expect(scheduleFromDraft(rebased.draft.schedule)).toMatchObject({
+    expect(rebased.draft.schedule).toMatchObject({
+      maxDeliveryAgeMinutes: "5",
+      replayKey: dedupe.replayKey,
+      filters,
+    });
+    expect(scheduleFromDraft(rebased.draft.schedule)).toStrictEqual({
+      type: "webhook",
+      signature: null,
       maxDeliveryAgeMinutes: 5,
       filters: [{ path: "body.action", op: "equals", value: "reopened" }],
     });
