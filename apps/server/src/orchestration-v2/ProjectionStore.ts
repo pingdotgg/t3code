@@ -849,6 +849,7 @@ export interface ProjectionStoreV2Shape {
   readonly listActiveThreads: (
     projectId?: ProjectId,
     liveCandidatesOnly?: boolean,
+    excludeSubagents?: boolean,
   ) => Effect.Effect<ReadonlyArray<ActiveThreadListEntry>, ProjectionStoreV2Error>;
   /** Older settled thread ids below a cursor, newest settle first, and per-project counts. */
   readonly listOlderSettledThreads: (
@@ -13200,6 +13201,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const listActiveThreads = Effect.fn("ProjectionStore.listActiveThreads")(function* (
       projectId?: ProjectId,
       liveCandidatesOnly?: boolean,
+      excludeSubagents?: boolean,
     ) {
       // After ANALYZE SQLite can scan the table and parse every payload for PR links.
       // The active shell index stores whether a thread has links.
@@ -13244,6 +13246,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           AND t.archived_at IS NULL
           ${projectId === undefined ? sql`` : sql`AND t.project_id = ${projectId}`}
           ${liveCandidatesOnly ? sql`AND (${mayBeLiveSql})` : sql``}
+          ${
+            excludeSubagents
+              ? sql`AND json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'`
+              : sql``
+          }
       `;
       return rows.map((row): ActiveThreadListEntry => ({
         id: ThreadId.make(row.thread_id),

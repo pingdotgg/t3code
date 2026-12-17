@@ -20,7 +20,7 @@ import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
 import { vi } from "vite-plus/test";
 
-import type { McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
+import { AcpMcpBridgeError, type McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
 import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
@@ -83,6 +83,7 @@ it.effect("list includes delegated threads across pages and still leaves out sub
       delegatedFrom: { environmentId: "env-1", threadId: "remote", title: "Remote" },
     };
     const subagent = { ...item("child"), parentThreadId: "root", relationshipToParent: "subagent" };
+    const listCalls: Array<Readonly<Record<string, unknown>>> = [];
     yield* Command.runWith(threadCommand, { version: "0.0.0" })([
       "list",
       "--project",
@@ -99,8 +100,18 @@ it.effect("list includes delegated threads across pages and still leaves out sub
               nextCursor: null,
             },
           });
-        if (tool === "t3_thread_list") {
-          const all = args.includeSubagents ? [root, subagent, delegated] : [root];
+        if (tool === "t3_thread_list_without_subagents" || tool === "t3_thread_list") {
+          listCalls.push({ tool, ...args });
+          // A server older than the tool answers the way Effect's MCP server words an unknown tool.
+          if (tool === "t3_thread_list_without_subagents") {
+            return Effect.fail(
+              new AcpMcpBridgeError({
+                message: "invalid params",
+                rpcError: { code: -32602, message: `Tool '${tool}' not found` },
+              }),
+            );
+          }
+          const all = [root, subagent, delegated];
           const cursor = Number(args.cursor);
           return Effect.succeed({
             structuredContent: {
@@ -121,6 +132,14 @@ it.effect("list includes delegated threads across pages and still leaves out sub
     assert.deepStrictEqual(
       listed.map((entry) => entry.threadId),
       ["root", "delegated"],
+    );
+    assert.deepStrictEqual(
+      listCalls.map(({ tool, cursor }) => ({ tool, cursor })),
+      [
+        { tool: "t3_thread_list_without_subagents", cursor: 0 },
+        { tool: "t3_thread_list", cursor: 0 },
+        { tool: "t3_thread_list", cursor: 2 },
+      ],
     );
   }).pipe(
     Effect.scoped,
@@ -202,7 +221,7 @@ it.effect("list --json lists every pull request linked to a thread, not the 5-en
               nextCursor: null,
             },
           });
-        if (tool === "t3_thread_list")
+        if (tool === "t3_thread_list_without_subagents")
           return Effect.succeed({
             structuredContent: {
               projectId,
@@ -296,7 +315,7 @@ it.effect("list shows that a thread is waiting for an answer, not only that it i
               nextCursor: null,
             },
           });
-        if (tool === "t3_thread_list")
+        if (tool === "t3_thread_list_without_subagents")
           return Effect.succeed({
             structuredContent: {
               projectId,

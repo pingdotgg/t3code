@@ -256,6 +256,21 @@ const ThreadListTool = Tool.make("t3_thread_list", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true);
 
+// `t3 thread list` prints delegated threads but not sub-agents, which `includeSubagents` cannot express.
+const ThreadListWithoutSubagentsTool = Tool.make("t3_thread_list_without_subagents", {
+  description: "`t3_thread_list` without sub-agent threads.",
+  parameters: OrchestratorMcpThreadListInput,
+  success: OrchestratorMcpThreadListResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "List T3 threads without sub-agents")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromThreads);
+
 const ThreadReadTool = Tool.make("t3_thread_read", {
   description:
     "Read any thread by id. View `messages` (default) or `activity` (all items). Newest first; older: `beforePosition=earlierPosition`; from the start: `afterPosition=-1`, then `nextPosition`. Cut-off text: `itemId`, `textOffset=nextTextOffset`. Reading a child's final result marks it delivered. In your reply, name it as its `link` verbatim.",
@@ -409,6 +424,7 @@ export const OrchestratorToolkit = Toolkit.make(
   RequestSecretTool,
   CreateThreadsTool,
   ThreadListTool,
+  ThreadListWithoutSubagentsTool,
   ThreadReadTool,
   ThreadUpdateTool,
   ThreadSendTool,
