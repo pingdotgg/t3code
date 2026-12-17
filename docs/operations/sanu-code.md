@@ -16,25 +16,30 @@ This links `sanucode` and its alias `sn` in `~/.local/bin` to that checkout, so 
 updates the command. `sn help` lists every command. Sanu Code runs on the Node version pinned in
 `package.json`, even when a Node version manager such as nvm selects another one.
 
-| Command    | Does                                                                                           |
-| ---------- | ---------------------------------------------------------------------------------------------- |
-| `sn build` | Builds the Sanu Code app and puts it in `/Applications` (macOS)                                |
-| `sn app`   | Opens the desktop app straight from the checkout                                               |
-| `sn`       | Opens the web app at `http://localhost:5733`. Open the `pairingUrl` it prints once per browser |
+| Command     | Does                                                                                           |
+| ----------- | ---------------------------------------------------------------------------------------------- |
+| `sn build`  | Builds the Sanu Code app (macOS)                                                               |
+| `sn update` | Installs that build in `/Applications` and restarts Sanu Code                                  |
+| `sn app`    | Opens the desktop app straight from the checkout                                               |
+| `sn`        | Opens the web app at `http://localhost:5733`. Open the `pairingUrl` it prints once per browser |
 
 The app, `sn app`, and `sn` share their data and port, so run one at a time. `sn app` and `sn` run
 only while their command does; keep its terminal open while you need it, including from your phone.
 
 ## The Sanu Code app
 
-`sn build` makes Sanu Code a regular Mac app with its own name, data, and port, so it sits beside
-T3 Code in `/Applications`. The build needs Rust and the Xcode Command Line Tools, names anything
-missing, and takes several minutes. Quit Sanu Code before you run it. Keep the Clerk keys from
+`sn build` makes Sanu Code a regular Mac app with its own name, data, and port, and `sn update`
+installs it beside T3 Code in `/Applications`. The build needs Rust and the Xcode Command Line Tools, names anything
+missing, and takes several minutes. Sanu Code can stay open while it builds, but `sn` and `sn app`
+cannot, because the build replaces the dependencies they run on. Keep the Clerk keys from
 `.env.example` out of your `.env`: with them, Sanu Code shows a T3 Connect sign-in that cannot
 finish.
 
-The app does not update itself: run `git pull`, then `sn build`. It is unsigned, so macOS may ask
-again for permissions such as folder access after each build. Once you use the app, stop using
+To update, run `git pull` and `sn build`, then `sn update`. `sn update` quits Sanu Code, installs
+the build, and opens the app again, so an agent in Sanu Code can run it as its last step; its turn
+ends when the app quits. It needs `tmux` (`brew install tmux`) and logs to
+`~/.sanucode/update.log`. The app is unsigned, so macOS may ask again for permissions such as
+folder access after each update. Once you use the app, stop using
 `sn app`: each encrypts saved connections with its own key, so neither can read the other's. If
 saved connections stop loading or saving, quit Sanu Code, rename
 `~/.sanucode/userdata/connection-catalog.json`, and pair them again.
@@ -90,7 +95,7 @@ unique to this fork only work on machines that run Sanu Code.
 
 ## Day to day
 
-- Update with `git pull` in the checkout, then run `sn build` again or restart `sn`.
+- Update with `git pull` in the checkout, then run `sn build` and `sn update`, or restart `sn`.
 - Keep T3 Code installed as a fallback, but never run agents in the same worktree from both apps.
 - Once you stop using T3 Code, remove its environment from your phone and other clients.
 
