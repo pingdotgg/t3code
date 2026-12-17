@@ -76,6 +76,8 @@ const launch = Effect.fn("launch")(function* (command: ReadonlyArray<string>, re
             process.execPath,
             ["--input-type=module", "-e", serverScript],
             {
+              // The script's imports resolve from here, wherever the test runner was started.
+              cwd: import.meta.dirname,
               env: { ...process.env, COMMAND: JSON.stringify(command) },
               stdio: ["ignore", "pipe", "inherit"],
             },
