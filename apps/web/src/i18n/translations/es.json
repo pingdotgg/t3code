@@ -10560,7 +10560,7 @@
       }
     ]
   ],
-  "84abaaf04253aea5": "El trabajo espera una CPU libre o el disco, así que los agentes van lentos.",
+  "99c6ab1ff52234cd": "Los agentes esperan a que se libere una CPU.",
   "74e11fa4858279e7": "Memoria",
   "1c528b5b00db717f": [["available"], " disponibles"],
   "2a38ecc77815d9a8": "Los agentes esperan una y otra vez mientras el sistema libera memoria.",
@@ -21455,11 +21455,14 @@
   "c153f5c952ec25fd": [["count"], " máquinas necesitan atención"],
   "dbf65348c52b51c2": [["count"], " máquinas tienen poca memoria"],
   "a7bebb258ce00a08": [["count"], " máquinas casi no tienen espacio en disco"],
+  "6f55a9718bb84fea": ["La E/S de disco es lenta en ", ["count"], " equipos"],
   "363c45212a7c270b": [["count"], " máquinas están sobrecargadas"],
   "a5f1381358ff85c4": "Poca memoria",
   "17cd422cc04c96ad": [["name"], " tiene poca memoria"],
   "73c1c19ec2b2398d": "Casi sin espacio en disco",
   "ac73cf5a2fe2e009": [["name"], " casi no tiene espacio en disco"],
+  "1b0ff0cf485e7b3e": "E/S de disco lenta",
+  "65ef13ccbd93f939": ["E/S de disco lenta en ", ["name"]],
   "d931ea4a823c5243": "Equipo sobrecargado",
   "20de429f218cecde": [["name"], " está sobrecargado"],
   "cc68f10e6c5a1150": "Los agentes esperan una y otra vez mientras el sistema libera memoria, así que pueden dejar de responder. Detener el agente más grande ayuda al resto.",
@@ -21470,7 +21473,6 @@
     " donde T3 Code guarda sus datos y worktrees. Los agentes fallan cuando se llena. Elimina los worktrees que ya no necesites."
   ],
   "79c1175191d93fb9": "El trabajo espera una CPU libre la mayor parte del tiempo, así que los agentes y las compilaciones van lentos.",
-  "a6932d527b6e3772": "El trabajo espera la mayor parte del tiempo a lecturas y escrituras del disco, así que los agentes van lentos.",
   "3bcac46e6636e88c": [
     [
       "count",
@@ -23170,7 +23172,11 @@
   "dad537d19fd2b20d": [["free"], " libres de ", ["total"]],
   "5e392fe6184a9cfd": [["percent"], "% usado"],
   "41301931ddd142c7": [["used"], " de ", ["total"], " usados, ", ["free"], " libres"],
+  "1e8399e4f616e26d": "E/S de disco",
+  "e81be58088ff16e6": "Muy lenta",
+  "b17e82879dfcb862": "Lenta",
   "8c4d63afc3ec27fc": "Poco espacio en disco",
+  "95c0e51ca32b6923": "Los agentes esperan a que se completen las lecturas y escrituras en disco.",
   "efe351f7ec99eea8": "No se pudo leer esta respuesta.",
   "15dd6ee655517763": "No se pudo reanudar la lectura.",
   "f6b33f6c6ccc404d": "Acciones de selección",

@@ -11578,7 +11578,7 @@
       }
     ]
   ],
-  "84abaaf04253aea5": "Praca czeka na wolny procesor lub na dysk, więc agenci działają wolno.",
+  "99c6ab1ff52234cd": "Agenci czekają na wolny procesor.",
   "74e11fa4858279e7": "Pamięć",
   "1c528b5b00db717f": ["Dostępne: ", ["available"]],
   "2a38ecc77815d9a8": "Agenci ciągle czekają, aż system zwolni pamięć.",
@@ -23061,6 +23061,7 @@
       }
     ]
   ],
+  "6f55a9718bb84fea": ["Wolne operacje dyskowe na maszynach (", ["count"], ")"],
   "363c45212a7c270b": [
     [
       "count",
@@ -23077,6 +23078,8 @@
   "17cd422cc04c96ad": [["name"], " ma mało pamięci"],
   "73c1c19ec2b2398d": "Prawie brak miejsca na dysku",
   "ac73cf5a2fe2e009": ["Na ", ["name"], " prawie brak miejsca na dysku"],
+  "1b0ff0cf485e7b3e": "Wolne operacje dyskowe",
+  "65ef13ccbd93f939": ["Wolne operacje dyskowe na ", ["name"]],
   "d931ea4a823c5243": "Maszyna przeciążona",
   "20de429f218cecde": [["name"], " jest przeciążona"],
   "cc68f10e6c5a1150": "Agenci ciągle czekają, aż system zwolni pamięć, więc mogą przestać odpowiadać. Zatrzymanie największego agenta pomoże pozostałym.",
@@ -23087,7 +23090,6 @@
     " tam, gdzie T3 Code trzyma dane i worktree. Gdy miejsce się skończy, agenci przestaną działać. Usuń niepotrzebne worktree."
   ],
   "79c1175191d93fb9": "Praca przez większość czasu czeka na wolny procesor, więc agenci i kompilacje działają wolno.",
-  "a6932d527b6e3772": "Praca przez większość czasu czeka na odczyty i zapisy dysku, więc agenci działają wolno.",
   "3bcac46e6636e88c": [
     [
       "count",
@@ -24854,7 +24856,11 @@
   "dad537d19fd2b20d": [["free"], " wolne z ", ["total"]],
   "5e392fe6184a9cfd": ["Zajęto ", ["percent"], "%"],
   "41301931ddd142c7": ["Zajęto ", ["used"], " z ", ["total"], ", ", ["free"], " wolne"],
+  "1e8399e4f616e26d": "Operacje dysku",
+  "e81be58088ff16e6": "Bardzo wolne",
+  "b17e82879dfcb862": "Wolne",
   "8c4d63afc3ec27fc": "Mało miejsca na dysku",
+  "95c0e51ca32b6923": "Agenci czekają na odczyt i zapis danych na dysku.",
   "efe351f7ec99eea8": "Nie udało się odczytać tej odpowiedzi.",
   "15dd6ee655517763": "Nie udało się wznowić mowy.",
   "f6b33f6c6ccc404d": "Działania na zaznaczeniu",
