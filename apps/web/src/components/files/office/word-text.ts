@@ -66,7 +66,7 @@ function bodyAfter(page: DisplayPage, position: number) {
   for (const primitive of page.primitives) {
     if (primitive.kind !== "text" && primitive.kind !== "glyphRun") continue;
     const start = primitive.docStart;
-    if (start === undefined || !(start >= position) || (first && start >= first.start)) continue;
+    if (start === undefined || start < position || (first && start >= first.start)) continue;
     const piece = toPiece(primitive);
     if (!piece) continue;
     first = { start, y: piece.rect.y };
