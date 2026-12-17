@@ -169,6 +169,21 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["bad.js: line 1, col 10, Missing semicolon.", "bad.js", "bad.js:1"],
+    [
+      "app.min.js: line 12, col 3, Expected an assignment or function call.",
+      "app.min.js",
+      "app.min.js:12",
+    ],
+    ["src/bad.js: line 1, col 10, Missing semicolon.", "src/bad.js", "src/bad.js:1"],
+  ])("opens the file of the JSHint error %j at its line", (line, path, text) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + path.length },
+    ]);
+  });
+
+  it.each([
     ['│   on main.tf line 5, in resource "null_resource" "x":', "main.tf", "main.tf:5"],
     ['  on broken.tf line 1, in resource "null_resource" "y":', "broken.tf", "broken.tf:1"],
     ["  on vars.tf line 12:", "vars.tf", "vars.tf:12"],
