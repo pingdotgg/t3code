@@ -19,9 +19,12 @@ import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.ViewGroup
 import android.view.ViewOutlineProvider
+import android.view.ViewTreeObserver
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
+import android.view.animation.PathInterpolator
 import androidx.core.view.ViewCompat
 import androidx.dynamicanimation.animation.FloatValueHolder
 import androidx.dynamicanimation.animation.SpringAnimation
@@ -183,6 +186,9 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
     if (offset < 0f) resolvedActions.getOrNull(0) else if (offset > 0f) resolvedActions.getOrNull(1) else null
 
   fun resetSnap() {
+    gone = false
+    gapClose?.release(restore = false)
+    gapClose = null
     springAnim?.cancel()
     springAnim = null
     flyAnim?.cancel()
@@ -196,7 +202,75 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
   fun closeAnimated() {
     armed = false
     flyAnim?.cancel()
+    // A row that went away and comes back (its action failed) reopens its place first.
+    gone = false
+    gapClose?.release(restore = true)
+    gapClose = null
     animateOffsetTo(0f)
+  }
+
+  private var gapClose: GapClose? = null
+  /** The row went off the edge; its pill stays hidden while the list takes it away. */
+  private var gone = false
+
+  /**
+   * The rows below a swiped-away row slide up at once, like Gmail, rather than after the list's
+   * update round-trips. When that update lands, the list moves them to where they already are: its
+   * animator counts a row's translation as where it starts. A row the list moved, or let go of,
+   * takes its translation back at the next layout.
+   */
+  private inner class GapClose(private val list: ViewGroup, cell: View) : ViewTreeObserver.OnGlobalLayoutListener {
+    private val moved = ArrayList<Pair<View, Int>>()
+    private val giveUp = Runnable { closeAnimated() }
+
+    init {
+      val height = cell.height.toFloat()
+      for (i in 0 until list.childCount) {
+        val row = list.getChildAt(i)
+        if (row === cell || row.top < cell.bottom) continue
+        moved += row to row.top
+        row.animate().translationY(-height).setDuration(GAP_CLOSE_MS).setInterpolator(EMPHASIZED_DECELERATE).start()
+      }
+      list.viewTreeObserver.addOnGlobalLayoutListener(this)
+      // An action that never removes the row (the list kept it) shows it again.
+      postDelayed(giveUp, GAP_GIVE_UP_MS)
+    }
+
+    override fun onGlobalLayout() {
+      moved.removeAll { (row, top) ->
+        val settled = row.parent !== list || row.top != top
+        if (settled) {
+          row.animate().cancel()
+          row.translationY = 0f
+        }
+        settled
+      }
+      if (moved.isEmpty()) release(restore = false)
+    }
+
+    fun release(restore: Boolean) {
+      removeCallbacks(giveUp)
+      if (list.viewTreeObserver.isAlive) list.viewTreeObserver.removeOnGlobalLayoutListener(this)
+      for ((row, _) in moved) {
+        row.animate().cancel()
+        if (restore) row.animate().translationY(0f).setDuration(GAP_CLOSE_MS).setInterpolator(EMPHASIZED_DECELERATE).start()
+        else row.translationY = 0f
+      }
+      moved.clear()
+      if (gapClose === this) gapClose = null
+    }
+  }
+
+  private fun closeGap() {
+    var cell: View = this
+    var list = parent as? ViewGroup
+    while (list != null && !list.javaClass.name.endsWith("RecyclerView")) {
+      cell = list
+      list = list.parent as? ViewGroup
+    }
+    if (list == null) return
+    gapClose?.release(restore = false)
+    gapClose = GapClose(list, cell)
   }
 
   private fun setOffset(next: Float) {
@@ -283,6 +357,7 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
 
   override fun onDetachedFromWindow() {
     super.onDetachedFromWindow()
+    gapClose?.release(restore = false)
     springAnim?.cancel()
     flyAnim?.cancel()
     iconAnim?.cancel()
@@ -290,7 +365,7 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
 
   override fun dispatchDraw(canvas: Canvas) {
     val action = actionFor(offsetPx)
-    if (action != null && abs(offsetPx) > 0.5f) drawBackdrop(canvas, action)
+    if (action != null && abs(offsetPx) > 0.5f && !gone) drawBackdrop(canvas, action)
     super.dispatchDraw(canvas)
   }
 
@@ -426,7 +501,12 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
         gravity = if (direction < 0f) Gravity.END else Gravity.START,
       ) { id -> onAction?.callAndForget(id) }
     } else if (action.fullSwipe == "dismiss") {
-      flyOff(direction, velocity) { onAction?.callAndForget(action.id) }
+      flyOff(direction, velocity) {
+        gone = true
+        invalidate()
+        closeGap()
+        onAction?.callAndForget(action.id)
+      }
     } else {
       animateOffsetTo(0f)
       onAction?.callAndForget(action.id)
@@ -453,6 +533,9 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
     const val PILL_GAP_DP = 6f
     const val PILL_EDGE_DP = 4f
     const val PILL_INSET_DP = 4f
+    const val GAP_CLOSE_MS = 300L
+    const val GAP_GIVE_UP_MS = 4000L
+    val EMPHASIZED_DECELERATE = PathInterpolator(0.05f, 0.7f, 0.1f, 1f)
   }
 
   private fun pierreIcon(systemImage: String): Drawable? {
