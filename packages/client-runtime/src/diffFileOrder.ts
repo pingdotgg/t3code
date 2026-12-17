@@ -118,8 +118,11 @@ function importedPaths(
     if (!line.includes('"') && !line.includes("'")) return;
     for (const match of line.matchAll(IMPORT_SPECIFIER)) {
       // Bundler queries such as `?worker` or `?url` name the same file.
-      const specifier = (match[1] ?? match[2] ?? "").replace(/\?.*$/, "");
-      const isRelative = specifier.startsWith(".");
+      const request = (match[1] ?? match[2] ?? "").replace(/\?.*$/, "");
+      const isRelative = request.startsWith(".");
+      // CommonJS treats # as part of the filename, unlike relative ES module URLs.
+      const specifier =
+        isRelative && !match[0].startsWith("require") ? request.replace(/#.*$/, "") : request;
       const resolvedPath = isRelative ? resolveRelative(path, specifier) : specifier;
       if (specifier === "" || resolvedPath === null) continue;
       const resolved = stripModuleExtension(resolvedPath);

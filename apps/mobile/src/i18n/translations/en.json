@@ -1142,6 +1142,8 @@
   "f4cb675704a7484e": "Reload the changes before adding line comments.",
   "f54278ce75bb9ab5": "Jump to file",
   "0ad6e26fba455611": "Changed files",
+  "21143872c444ccc5": "Could not load artifacts",
+  "3a72b1fe5eb40903": "No artifacts for this revision",
   "61ae015856b50086": "Couldn't load changes",
   "7bd4bc60d5154717": "Loading changes",
   "0a0fade1731c8f3d": "No text changes",
@@ -1295,6 +1297,7 @@
   "f1a92226021b1db2": "Private",
   "635cf59a04929016": ["Updated ", ["time"], " ago"],
   "d87f14c8d9a1e099": "Overview",
+  "bbb056dfb2f5537f": "Artifacts",
   "1fbb9b3b758e0d32": "Guide",
   "abe99a26b344810d": "Approve workflows",
   "b0476c8482e006fa": [
@@ -1633,6 +1636,8 @@
   "cbe632ee7db74b5b": "More activity is available on the provider.",
   "9cafaac53d033b63": "Allow edits from maintainers",
   "30eb15110eddb5cc": ["Open on ", ["provider"]],
+  "8a1f9bbe21d7c3c8": "Previous",
+  "5eb8c8980296dbfb": "Next",
   "78b926809086135f": "Deleting…",
   "7d0b5223ec4c79e0": "Reconnect to delete this branch.",
   "6c9068d271f17f91": [

@@ -18,6 +18,11 @@ export interface WorkspaceEntryCandidate {
   readonly kind: "file" | "directory";
 }
 
+interface WorkspaceSearch {
+  readonly root: string;
+  readonly entries: ReadonlyArray<WorkspaceEntryCandidate>;
+}
+
 function basenameOfPath(path: string): string {
   const separatorIndex = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
   return separatorIndex >= 0 ? path.slice(separatorIndex + 1) : path;
@@ -101,10 +106,18 @@ function workspaceQualifiedPathMatches(
   const strippedMatch =
     stripped === null ? null : pickStrippedWorkspaceMatch(stripped, cwd, entries);
   if (strippedMatch !== null) return [strippedMatch];
-  const suffix = relativePath.replaceAll("\\", "/");
+  return suffixMatches(relativePath, entries, (path) => path.replaceAll("\\", "/"));
+}
+
+function suffixMatches(
+  relativePath: string,
+  entries: ReadonlyArray<WorkspaceEntryCandidate>,
+  key: (path: string) => string,
+): ReadonlyArray<string> {
+  const suffix = key(relativePath);
   return entries.flatMap((entry) => {
     if (entry.kind !== "file") return [];
-    const path = entry.path.replaceAll("\\", "/");
+    const path = key(entry.path);
     return path === suffix || path.endsWith(`/${suffix}`) ? [entry.path] : [];
   });
 }
@@ -130,10 +143,7 @@ function pickStrippedWorkspaceMatch(
  */
 export function pickProjectLinkMatch(
   relativePath: string,
-  searches: ReadonlyArray<{
-    readonly root: string;
-    readonly entries: ReadonlyArray<WorkspaceEntryCandidate>;
-  }>,
+  searches: ReadonlyArray<WorkspaceSearch>,
 ): string | null {
   const target = relativePath.trim();
   const isBasename = needsWorkspaceBasenameLookup(target);
@@ -165,6 +175,34 @@ export function pickProjectLinkMatch(
       for (const entry of entries) {
         if (isFoldedMatch(entry)) addMatch(resolveWorkspaceFilePath(entry.path, root));
       }
+    }
+  }
+  return matches.size === 1 ? ([...matches.values()][0] ?? null) : null;
+}
+
+/**
+ * The one file a path with a folder names once case is ignored, as Windows reads paths: in the
+ * thread's workspace, else its absolute path across `projects`. Callers try it only after every
+ * lookup that keeps case has missed, so it never replaces a file a link spells exactly.
+ */
+export function pickCaseInsensitiveLinkMatch(
+  relativePath: string,
+  own: WorkspaceSearch,
+  projects: ReadonlyArray<WorkspaceSearch>,
+): string | null {
+  const target = relativePath.trim();
+  if (needsWorkspaceBasenameLookup(target)) return null;
+  const matchesIn = ({ root, entries }: WorkspaceSearch) =>
+    isWindowsAbsolutePath(root)
+      ? suffixMatches(target, entries, (path) => path.replaceAll("\\", "/").toLowerCase())
+      : [];
+  const ownMatches = matchesIn(own);
+  if (ownMatches.length === 1) return ownMatches[0] ?? null;
+  const matches = new Map<string, string>();
+  for (const search of [own, ...projects]) {
+    for (const match of matchesIn(search)) {
+      const path = resolveWorkspaceFilePath(match, search.root);
+      matches.set(path.replaceAll("/", "\\"), path);
     }
   }
   return matches.size === 1 ? ([...matches.values()][0] ?? null) : null;

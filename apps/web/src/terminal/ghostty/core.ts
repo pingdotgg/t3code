@@ -206,6 +206,8 @@ export interface GhosttyMouseInput {
   readonly screenHeight: number;
   readonly cellWidth: number;
   readonly cellHeight: number;
+  readonly cols: number;
+  readonly rows: number;
   readonly paddingLeft: number;
   readonly paddingRight: number;
   readonly paddingTop: number;
@@ -241,6 +243,7 @@ function encoderAxis(
   position: number,
   screen: number,
   cell: number,
+  cells: number,
   paddingStart: number,
   paddingEnd: number,
   pixelReports: boolean,
@@ -251,10 +254,13 @@ function encoderAxis(
   }
   const scale = wholeCell / cell;
   const start = Math.round(paddingStart);
-  const end = Math.round(paddingEnd);
+  // Use the known cell count: deriving it from padding arithmetic can drop the last cell.
+  const grid = Math.min(cells, Math.floor((screen - paddingStart - paddingEnd) / cell)) * wholeCell;
+  // Space past the grid (a narrower shared PTY) is padding, so clicks there clamp to the edge.
+  const end = Math.max(Math.round(paddingEnd), Math.ceil((screen - paddingStart) * scale) - grid);
   return {
     position: Math.max(0, start + (position - paddingStart) * scale),
-    screen: start + end + Math.floor((screen - paddingStart - paddingEnd) / cell) * wholeCell,
+    screen: start + grid + end,
     cell: wholeCell,
     paddingStart: start,
     paddingEnd: end,
@@ -798,6 +804,7 @@ export class GhosttyTerminalCore {
       input.x,
       input.screenWidth,
       input.cellWidth,
+      input.cols,
       input.paddingLeft,
       input.paddingRight,
       pixelReports,
@@ -806,6 +813,7 @@ export class GhosttyTerminalCore {
       input.y,
       input.screenHeight,
       input.cellHeight,
+      input.rows,
       input.paddingTop,
       input.paddingBottom,
       pixelReports,
