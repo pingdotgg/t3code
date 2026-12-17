@@ -14,7 +14,12 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, sdk = [31])
 class GoogleVoiceTranscriberTest {
   @Test
   fun dropsRegionalPreferenceExtensionsFromTheSpeechLocale() {
@@ -120,20 +125,34 @@ class GoogleVoiceTranscriberTest {
   }
 
   @Test
-  fun prefersRegionalEnglishAndPreparesTheSameFallbackItProbed() = runBlocking {
+  fun prefersExactRegionsAndFallsBackWithinTheSameLanguageAndScript() = runBlocking {
     val basic = SpeechRecognizerOptions.Mode.MODE_BASIC
+    val models = setOf(
+      "en-US", "en-GB", "es-ES", "fr-FR", "fr-CA", "de-DE", "hi-IN", "zh-Hant-TW"
+    )
     fun client(locale: Locale, mode: Int): GoogleSpeechClient =
-      if (mode == basic && (locale == Locale.UK || locale == Locale.US)) {
+      if (mode == basic && locale.toLanguageTag() in models) {
         Client(FeatureStatus.DOWNLOADABLE)
       } else {
         Client(FeatureStatus.UNAVAILABLE)
       }
 
-    val english = Locale.forLanguageTag("en-GE")
-    assertTrue(isGoogleVoiceTranscriptionSupported(english, ::client))
-    assertEquals(Locale.US to basic, prepareGoogleVoiceTranscription(english, ::client))
-    assertEquals(Locale.UK to basic, prepareGoogleVoiceTranscription(Locale.UK, ::client))
-    assertFalse(isGoogleVoiceTranscriptionSupported(Locale.FRENCH, ::client))
+    for ((requested, expected) in listOf(
+      "en-GE" to "en-US",
+      "en-GB" to "en-GB",
+      "es-MX" to "es-ES",
+      "fr-SN" to "fr-FR",
+      "fr-CA" to "fr-CA",
+      "de-LU" to "de-DE",
+      "zh-Hant-HK" to "zh-Hant-TW"
+    )) {
+      val locale = Locale.forLanguageTag(requested)
+      assertTrue(requested, isGoogleVoiceTranscriptionSupported(locale, ::client))
+      val model = prepareGoogleVoiceTranscription(locale, ::client)
+      assertEquals(requested, Locale.forLanguageTag(expected) to basic, model)
+    }
+    assertFalse(isGoogleVoiceTranscriptionSupported(Locale.forLanguageTag("hi-Latn-IN"), ::client))
+    assertFalse(isGoogleVoiceTranscriptionSupported(Locale.forLanguageTag("ka-GE"), ::client))
   }
 
   @Test
