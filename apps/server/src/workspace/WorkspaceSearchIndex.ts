@@ -520,14 +520,22 @@ function mayHaveMoreLineContent(line: string): boolean {
 }
 
 // The JS word check decides, on every hit in the line.
+// With `wholeWord`, a rejected hit is retried one character on, so `a-a` still finds the
+// overlapping whole word in `xa-a-a`.
 function findWordRanges(
   line: string,
   word: RegExp,
+  wholeWord: boolean,
 ): Array<{ readonly start: number; readonly end: number }> {
-  return Array.from(line.matchAll(word), (match) => ({
-    start: match.index,
-    end: match.index + match[0].length,
-  }));
+  const ranges: Array<{ readonly start: number; readonly end: number }> = [];
+  word.lastIndex = 0;
+  for (let match = word.exec(line); match !== null; match = word.exec(line)) {
+    const range = { start: match.index, end: match.index + match[0].length };
+    if (!wholeWord) ranges.push(range);
+    else if (isWholeWordRange(line, range)) ranges.push(range);
+    else word.lastIndex = range.start + (codePointAt(line, range.start)?.length ?? 1);
+  }
+  return ranges;
 }
 
 function mapContentMatchRanges(
@@ -1903,17 +1911,14 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
           ? CONTENT_LINE_MAX_LENGTH - 1
           : CONTENT_LINE_MAX_LENGTH,
       );
-      const ranges = (
-        literal
-          ? Array.from((input.wholeWord ? line : lineContent).matchAll(literal), (match) => ({
-              start: match.index,
-              end: match.index + match[0].length,
-            }))
-          : // A match can take in the `\r` of a CRLF line, which `line` leaves out.
-            locateRegexMatches(rawLine, regexMatches.get(key)).flatMap(({ start, end }) =>
+      const ranges = literal
+        ? findWordRanges(input.wholeWord ? line : lineContent, literal, input.wholeWord)
+        : // A match can take in the `\r` of a CRLF line, which `line` leaves out.
+          locateRegexMatches(rawLine, regexMatches.get(key))
+            .flatMap(({ start, end }) =>
               start < line.length ? [{ start, end: Math.min(end, line.length) }] : [],
             )
-      ).filter((range) => !input.wholeWord || isWholeWordRange(line, range));
+            .filter((range) => !input.wholeWord || isWholeWordRange(line, range));
       const fileMatches = matchesPerFile.get(relativePath) ?? 0;
       // Git's -w treats non-ASCII letters as separators. If rejected rows used up -m,
       // the index must check for whole words later in the file.
@@ -2507,10 +2512,13 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
           : undefined;
 
       const itemRanges = visibleItems.map((match) =>
-        (wholeWordPrefilter
-          ? findWordRanges(match.lineContent, wholeWordPrefilter.word)
-          : mapContentMatchRanges(match.lineContent, match.matchRanges, rawLines?.get(match))
-        ).filter((range) => !input.wholeWord || isWholeWordRange(match.lineContent, range)),
+        wholeWordPrefilter
+          ? findWordRanges(match.lineContent, wholeWordPrefilter.word, true)
+          : mapContentMatchRanges(
+              match.lineContent,
+              match.matchRanges,
+              rawLines?.get(match),
+            ).filter((range) => !input.wholeWord || isWholeWordRange(match.lineContent, range)),
       );
       if (input.wholeWord) {
         const edgeMatches = new Map<GrepMatch, number>();

@@ -740,6 +740,7 @@ it.live(
         path.join(cwd, "fields.ts"),
         `${"user.identity, user.name字段\n".repeat(110)}userXid, user.id, user.name\n`,
       );
+      yield* fileSystem.writeFileString(path.join(cwd, "dashes.ts"), "xa-a-a\n");
       yield* fileSystem.writeFileString(path.join(cwd, "out/dense.ts"), "igncap\n".repeat(150));
       yield* fileSystem.writeFileString(path.join(cwd, "other.ts"), "overcap\nexactcap\nigncap\n");
 
@@ -782,6 +783,10 @@ it.live(
         expect(yield* search("user.id", { wholeWord: true })).toMatchObject({
           matches: [{ lineNumber: 111, matchRanges: [{ start: 9, end: 16 }] }],
           truncated: false,
+        });
+
+        expect(yield* search("a-a", { wholeWord: true })).toMatchObject({
+          matches: [{ path: "dashes.ts", matchRanges: [{ start: 3, end: 6 }] }],
         });
 
         const ignored = yield* search("igncap");
