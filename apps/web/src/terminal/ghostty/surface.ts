@@ -644,6 +644,7 @@ export class GhosttyTerminalSurface {
   private originY = CONTENT_PADDING;
   private mountHeight = 0;
   private selectionEnd: { x: number; y: number } | null = null;
+  private selectionPressCell: { x: number; y: number } | null = null;
   private selectionAnchorScreen: { x: number; y: number } | null = null;
   private selectionMode: "cell" | "word" | "line" = "cell";
   private selectionBase: {
@@ -1656,6 +1657,7 @@ export class GhosttyTerminalSurface {
   private beginSelection(event: { clientX: number; clientY: number }, clickCount: number): void {
     const cell = this.cellAt(event.clientX, event.clientY);
     this.selectionMoved = false;
+    this.selectionPressCell = cell;
     this.selectionMode = clickCount >= 3 ? "line" : clickCount === 2 ? "word" : "cell";
     const range =
       this.selectionMode === "line"
@@ -1750,8 +1752,17 @@ export class GhosttyTerminalSurface {
     const bounds = this.canvas.getBoundingClientRect();
     const top = Math.max(bounds.top, 0) + CONTENT_PADDING;
     const bottom = Math.min(bounds.bottom, window.innerHeight) - CONTENT_PADDING;
-    this.setSelectionAutoscroll(terminalSelectionAutoscrollRows(event.clientY, top, bottom));
+    const autoscrollRows = terminalSelectionAutoscrollRows(event.clientY, top, bottom);
+    this.setSelectionAutoscroll(autoscrollRows);
     const cell = this.cellAt(event.clientX, event.clientY);
+    // Jitter inside the pressed cell keeps a double-click able to become a triple-click.
+    if (
+      autoscrollRows !== 0 ||
+      cell.x !== this.selectionPressCell?.x ||
+      cell.y !== this.selectionPressCell.y
+    ) {
+      this.selectionClickSequence = null;
+    }
     if (cell.x === this.selectionEnd?.x && cell.y === this.selectionEnd.y) return;
     this.extendSelectionTo(event.clientX, event.clientY);
   };
