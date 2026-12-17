@@ -3818,7 +3818,15 @@ const make = Effect.gen(function* () {
       return { waitingOnSession: false, waitingOnTerminal: false };
     let waitingOnSession = false;
     let waitingOnTerminal = false;
-    const snapshot = yield* readThreads();
+    const projects = yield* projectStore.listShells();
+    const readCachedThreads = yield* Effect.cachedWithTTL(
+      projections.getShellSnapshot().pipe(
+        NodeSqliteClient.readOnly,
+        Effect.map((snapshot) => [...snapshot.threads, ...snapshot.archivedThreads]),
+        Effect.withSpan("StorageCleanup.readMergedBranchThreads"),
+      ),
+      (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
+    );
     const managedRoots = yield* Effect.forEach(
       managedWorktreesDirectories(
         settings,
@@ -3945,7 +3953,7 @@ const make = Effect.gen(function* () {
       }
       return branches;
     });
-    const enabledProjects = snapshot.projects.filter((project) => enabled(settings, project.id));
+    const enabledProjects = projects.filter((project) => enabled(settings, project.id));
     const probedProjects = yield* Effect.forEach(
       enabledProjects,
       (project) => {
@@ -4170,7 +4178,7 @@ const make = Effect.gen(function* () {
                 branch.worktreePath !== null &&
                 (yield* containsProjectRoot(
                   yield* worktreePaths(branch.worktreePath),
-                  snapshot.projects,
+                  projects,
                   projectRealPathCache,
                 ))
               )
@@ -4311,9 +4319,10 @@ const make = Effect.gen(function* () {
                 const cachedRetention = yield* workspaceReferenceProtection(cachedReferences);
                 if (cachedRetention !== null) return cachedRetention;
                 // Only unarchived, undeleted threads keep a branch or worktree in use.
+                const threads = yield* readCachedThreads;
                 const paths = yield* projections.getThreadWorktreePaths({ includeArchived: true });
                 const ids = new Set([
-                  ...snapshot.threads
+                  ...threads
                     .filter(
                       (thread) => thread.projectId === project.id && thread.branch === branch.name,
                     )
