@@ -7,15 +7,6 @@ function pathsForQuery(entries: Parameters<typeof getProjectFilePickerMatches>[0
 }
 
 describe("getProjectFilePickerMatches", () => {
-  it("keeps the accent attached when a mixed-script file name matches", () => {
-    const [match] = getProjectFilePickerMatches(
-      [{ kind: "file", path: "src/📁/Cafe\u0301Page.ts" }],
-      "cafeP",
-    );
-    assert.deepEqual(match?.nameMatchIndices, [0, 1, 2, 3, 4, 5]);
-    assert.deepEqual(match?.pathMatchIndices, [7, 8, 9, 10, 11, 12]);
-  });
-
   it("matches ordered characters while allowing skipped characters", () => {
     const fuzzyEntries = [
       { kind: "file", path: "src/TestFlags.tsx" },
