@@ -166,8 +166,12 @@ export async function restoreUnsentNewChats(): Promise<void> {
   if (!outboxReady || appAtomRegistry.get(unsentNewChatsReadyAtom)) return;
   const drafts = appAtomRegistry.get(composerDraftsAtom);
   for (const [key, { newChat, newChatPicks, newChatFromCache }] of Object.entries(drafts)) {
-    if (!newChatFromCache || !newChat || !newChatPicks) continue;
-    if (appAtomRegistry.get(creationStartedAtom(newChat))) continue;
+    if (!newChatFromCache || !newChat) continue;
+    if (appAtomRegistry.get(creationStartedAtom(newChat))) {
+      forgetNewChatTarget(key);
+      continue;
+    }
+    if (!newChatPicks) continue;
     const { attachments, ...picks } = newChatPicks;
     // A composer opened before the file was read keeps what was picked in it since.
     const settings = composerSettingsAtom(newChat);

@@ -73,7 +73,7 @@ vi.mock("./threadOutbox.ts", () => ({
   enqueueNewChat,
   pendingTasksAtom: Atom.make([]),
   startThreadOutbox: vi.fn(async () => true).mockImplementationOnce(() => outboxReady.promise),
-  threadPendingMessageAtom: (key: string) => Atom.make(key === "env:queued" ? {} : null),
+  threadPendingMessageAtom: (key: string) => (key === "env:queued" ? queued : Atom.make(null)),
 }));
 vi.mock("./threads.ts", () => ({
   environmentThreadShells: {
@@ -108,6 +108,7 @@ import { appAtomRegistry } from "./registry.ts";
 import { addPullRequestContext } from "./reviewComments.ts";
 
 const unsentSettings = Atom.make<object>({}).pipe(Atom.keepAlive);
+const queued = Atom.make<object | null>({}).pipe(Atom.keepAlive);
 const outboxReady = Promise.withResolvers<boolean>();
 
 const pullRequestReference = "https://github.com/acme/repo/pull/123";
@@ -155,7 +156,9 @@ it("reopens only the unsent draft and keeps its content when switching environme
   });
   expect(restoreDraftAttachments).toHaveBeenCalledWith("env:unsent", "env", [photo]);
   expect(restoreDraftAttachments).toHaveBeenCalledTimes(1);
+  appAtomRegistry.set(queued, null);
   expect(appAtomRegistry.get(pendingTasksAtom(saved.threadId))).toMatchObject([{ draft: fresh }]);
+  expect(drafts.readComposerDraft("env:sent")).toEqual({ text: "Sent", records: [] });
   drafts.forgetNewChatTarget("env:fresh");
   expect(saved.baseBranch).toBe("release");
   expect(pending()).toMatchObject([{ title: "Check the build", draft: saved }]);
