@@ -5,6 +5,7 @@ import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -658,6 +659,52 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
             .pipe(Effect.flip),
         ).toEqual({ remote: null, reason: "unavailable" });
       }).pipe(Effect.provide(ProcessRunner.layer)),
+  );
+
+  it.effect("caches missing directories and resolved repository roots with their TTLs", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-repository-identity-cache-test-",
+      });
+      const missingRoot = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-repository-identity-missing-test-",
+      });
+      yield* git(cwd, ["init"]);
+      yield* git(cwd, ["remote", "add", "origin", "git@github.com:T3Tools/t3code.git"]);
+      const missing = path.join(missingRoot, "missing");
+      const runner = yield* ProcessRunner.ProcessRunner;
+      const runs = yield* Ref.make<ReadonlyArray<ReadonlyArray<string>>>([]);
+      const resolver = yield* RepositoryIdentityResolver.make().pipe(
+        Effect.provideService(ProcessRunner.ProcessRunner, {
+          run: (input) =>
+            Ref.update(runs, (current) => [...current, input.args]).pipe(
+              Effect.andThen(runner.run(input)),
+            ),
+        }),
+      );
+      const runCount = Effect.map(Ref.get(runs), (current) => current.length);
+
+      expect(yield* resolver.resolve(missing)).toBeNull();
+      expect(yield* runCount).toBe(0);
+      // The missing-directory miss is cached briefly, so creating it does not re-probe yet.
+      yield* fileSystem.makeDirectory(missing);
+      expect(yield* resolver.resolve(missing)).toBeNull();
+      expect(yield* runCount).toBe(0);
+      yield* TestClock.adjust("2 minutes");
+      expect(yield* resolver.resolve(missing)).toBeNull();
+      expect(yield* runCount).toBeGreaterThan(0);
+
+      const first = yield* resolver.resolve(cwd);
+      expect(first?.canonicalKey).toBe("github.com/t3tools/t3code");
+      const afterFirst = yield* runCount;
+      expect((yield* resolver.resolve(cwd))?.canonicalKey).toBe("github.com/t3tools/t3code");
+      expect(yield* runCount).toBe(afterFirst);
+      yield* TestClock.adjust("16 minutes");
+      expect((yield* resolver.resolve(cwd))?.canonicalKey).toBe("github.com/t3tools/t3code");
+      expect(yield* runCount).toBeGreaterThan(afterFirst);
+    }).pipe(Effect.provide(ProcessRunner.layer)),
   );
 
   it.effect("ignores local-path remotes such as GitButler's gb-local", () =>

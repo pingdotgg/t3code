@@ -3910,6 +3910,225 @@ it.layer(
       }),
     );
 
+    it.effect("bounds a stalled provider probe and still refreshes other instances", () =>
+      Effect.gen(function* () {
+        const driver = ProviderDriverKind.make("codex");
+        const stalledId = ProviderInstanceId.make("codex_stalled");
+        const healthyId = ProviderInstanceId.make("codex_healthy");
+        const makeProvider = (instanceId: ProviderInstanceId, version: string) =>
+          ({
+            instanceId,
+            driver,
+            status: "ready",
+            enabled: true,
+            installed: true,
+            auth: { status: "authenticated" },
+            checkedAt: "2026-06-10T00:00:00.000Z",
+            version,
+            models: [],
+            slashCommands: [],
+            skills: [],
+          }) as const satisfies ServerProvider;
+        const stalledBefore = makeProvider(stalledId, "1.0.0");
+        const healthyBefore = makeProvider(healthyId, "1.0.0");
+        const healthyAfter = makeProvider(healthyId, "1.1.0");
+        const healthyStarted = yield* Deferred.make<void>();
+        const releaseHealthy = yield* Deferred.make<void>();
+        const healthyFinished = yield* Deferred.make<void>();
+        const healthyProbes = yield* Ref.make(0);
+        const healthySnapshot = yield* Ref.make<ServerProvider>(healthyBefore);
+        const makeInstance = (
+          provider: ServerProvider,
+          refresh: Effect.Effect<ServerProvider>,
+          getSnapshot: Effect.Effect<ServerProvider> = Effect.succeed(provider),
+        ) =>
+          ({
+            instanceId: provider.instanceId,
+            driverKind: driver,
+            continuationIdentity: {
+              driverKind: driver,
+              continuationKey: `codex:instance:${provider.instanceId}`,
+            },
+            displayName: undefined,
+            enabled: true,
+            snapshot: {
+              resolveMaintenance: () =>
+                Effect.succeed(
+                  makeManualOnlyProviderMaintenanceCapabilities({
+                    provider: driver,
+                    packageName: null,
+                  }),
+                ),
+              getSnapshot,
+              refresh,
+              streamChanges: Stream.empty,
+              applyUsageLimits: () => Effect.void,
+            },
+            orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
+            textGeneration: {} as ProviderInstance["textGeneration"],
+          }) satisfies ProviderInstance;
+        const instances = [
+          makeInstance(stalledBefore, Effect.never),
+          makeInstance(
+            healthyBefore,
+            Deferred.succeed(healthyStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseHealthy)),
+              Effect.tap(() => Ref.update(healthyProbes, (count) => count + 1)),
+              Effect.tap(() => Ref.set(healthySnapshot, healthyAfter)),
+              Effect.tap(() => Deferred.succeed(healthyFinished, undefined)),
+              Effect.as(healthyAfter),
+            ),
+            Ref.get(healthySnapshot),
+          ),
+        ];
+        const instanceRegistryLayer = Layer.succeed(
+          ProviderInstanceRegistry.ProviderInstanceRegistry,
+          {
+            getInstance: (requestedId) =>
+              Effect.succeed(instances.find((instance) => instance.instanceId === requestedId)),
+            listInstances: Effect.succeed(instances),
+            listUnavailable: Effect.succeed([]),
+            streamChanges: Stream.empty,
+            subscribeChanges: Effect.flatMap(PubSub.unbounded<void>(), PubSub.subscribe),
+          },
+        );
+        const layerModelManifest = Layer.succeed(ModelManifest.ModelManifest, {
+          current: Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
+          refresh: Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
+          forceRefresh: Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
+          refreshOnDemand: Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
+          refreshInBackground: Effect.void,
+        });
+        const scope = yield* Scope.make();
+        yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
+        const runtimeServices = yield* Layer.build(
+          ProviderRegistry.layer.pipe(
+            Layer.provide(layerUnusedMutator),
+            Layer.provide(layerModelManifest),
+            Layer.provideMerge(instanceRegistryLayer),
+            Layer.provideMerge(
+              ServerConfig.layerTest(process.cwd(), {
+                prefix: "t3-provider-registry-probe-timeout-",
+              }),
+            ),
+            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          ),
+        ).pipe(Scope.provide(scope));
+
+        yield* Effect.gen(function* () {
+          const registry = yield* ProviderRegistry.ProviderRegistry;
+          const refreshing = yield* registry.refresh().pipe(Effect.forkChild);
+          yield* Deferred.await(healthyStarted);
+          yield* Effect.yieldNow;
+          yield* Deferred.succeed(releaseHealthy, undefined);
+          yield* Deferred.await(healthyFinished);
+          yield* TestClock.adjust("2 minutes");
+          const providers = yield* Fiber.join(refreshing);
+          assert.strictEqual(yield* Ref.get(healthyProbes), 1);
+          assert.deepStrictEqual(
+            providers
+              .map((provider) => [provider.instanceId, provider.version])
+              .toSorted(([left], [right]) => String(left).localeCompare(String(right))),
+            [
+              [healthyId, "1.1.0"],
+              [stalledId, "1.0.0"],
+            ],
+          );
+        }).pipe(Effect.provide(runtimeServices));
+      }),
+    );
+
+    it.effect("shares one in-flight probe between concurrent targeted refreshes", () =>
+      Effect.gen(function* () {
+        const driver = ProviderDriverKind.make("codex");
+        const instanceId = ProviderInstanceId.make("codex");
+        const provider = {
+          instanceId,
+          driver,
+          status: "ready",
+          enabled: true,
+          installed: true,
+          auth: { status: "authenticated" },
+          checkedAt: "2026-06-10T00:00:00.000Z",
+          version: "1.0.0",
+          models: [],
+          slashCommands: [],
+          skills: [],
+        } as const satisfies ServerProvider;
+        const refreshed = { ...provider, version: "1.0.1" } as const satisfies ServerProvider;
+        const probeStarted = yield* Deferred.make<void>();
+        const releaseProbe = yield* Deferred.make<void>();
+        const refreshCalls = yield* Ref.make(0);
+        const instance = {
+          instanceId,
+          driverKind: driver,
+          continuationIdentity: {
+            driverKind: driver,
+            continuationKey: "codex:instance:codex",
+          },
+          displayName: undefined,
+          enabled: true,
+          snapshot: {
+            resolveMaintenance: () =>
+              Effect.succeed(
+                makeManualOnlyProviderMaintenanceCapabilities({
+                  provider: driver,
+                  packageName: null,
+                }),
+              ),
+            getSnapshot: Effect.succeed(refreshed),
+            refresh: Ref.update(refreshCalls, (count) => count + 1).pipe(
+              Effect.andThen(Deferred.succeed(probeStarted, undefined)),
+              Effect.andThen(Deferred.await(releaseProbe)),
+              Effect.as(refreshed),
+            ),
+            streamChanges: Stream.empty,
+            applyUsageLimits: () => Effect.void,
+          },
+          orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
+          textGeneration: {} as ProviderInstance["textGeneration"],
+        } satisfies ProviderInstance;
+        const instanceRegistryLayer = Layer.succeed(
+          ProviderInstanceRegistry.ProviderInstanceRegistry,
+          {
+            getInstance: (requestedId) =>
+              Effect.succeed(requestedId === instanceId ? instance : undefined),
+            listInstances: Effect.succeed([instance]),
+            listUnavailable: Effect.succeed([]),
+            streamChanges: Stream.empty,
+            subscribeChanges: Effect.flatMap(PubSub.unbounded<void>(), PubSub.subscribe),
+          },
+        );
+        const scope = yield* Scope.make();
+        yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
+        const runtimeServices = yield* Layer.build(
+          ProviderRegistry.layer.pipe(
+            Layer.provide(layerUnusedMutator),
+            Layer.provideMerge(instanceRegistryLayer),
+            Layer.provideMerge(
+              ServerConfig.layerTest(process.cwd(), {
+                prefix: "t3-provider-registry-targeted-refresh-",
+              }),
+            ),
+            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          ),
+        ).pipe(Scope.provide(scope));
+
+        yield* Effect.gen(function* () {
+          const registry = yield* ProviderRegistry.ProviderRegistry;
+          const first = yield* registry.refreshInstance(instanceId).pipe(Effect.forkChild);
+          yield* Deferred.await(probeStarted);
+          const second = yield* registry.refreshInstance(instanceId).pipe(Effect.forkChild);
+          for (let index = 0; index < 20; index++) yield* Effect.yieldNow;
+          assert.strictEqual(yield* Ref.get(refreshCalls), 1);
+          yield* Deferred.succeed(releaseProbe, undefined);
+          expect(yield* Fiber.join(first)).toEqual([expect.objectContaining(refreshed)]);
+          expect(yield* Fiber.join(second)).toEqual([expect.objectContaining(refreshed)]);
+          assert.strictEqual(yield* Ref.get(refreshCalls), 1);
+        }).pipe(Effect.provide(runtimeServices));
+      }),
+    );
+
     it.effect("ignores a probe from an instance that settings replaced mid-refresh", () =>
       Effect.gen(function* () {
         const scenario = Effect.fn(function* (

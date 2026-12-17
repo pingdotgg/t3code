@@ -677,6 +677,35 @@ it.effect("asks again once discovery finds a new sign-in, not on every discovery
   ),
 );
 
+it.effect("bounds each provider discovery probe so one stalled CLI does not hold the answer", () =>
+  Effect.gen(function* () {
+    const registry = yield* makeRegistry({
+      remotes: [],
+      discovery: [
+        {
+          type: "managed-cli",
+          kind: kind("github"),
+          label: "GitHub",
+          installHint: "Install GitHub.",
+          probe: () => Effect.never,
+          refineUnknownRemote: () => Effect.succeed(null),
+        },
+        claimingCli("gitlab"),
+      ],
+    });
+    const discovering = yield* registry.discover.pipe(Effect.forkChild);
+    yield* TestClock.adjust("5 seconds");
+    const items = yield* Fiber.join(discovering);
+    const github = items.find((item) => item.kind === kind("github"));
+    assert.strictEqual(github?.status, "missing");
+    assert.match(
+      Option.getOrElse(github?.detail ?? Option.none<string>(), () => ""),
+      /timed out/i,
+    );
+    assert.strictEqual(items.find((item) => item.kind === kind("gitlab"))?.status, "available");
+  }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
+);
+
 it.effect("answers discovery without waiting on a hosting API that stalls", () =>
   Effect.gen(function* () {
     const registry = yield* makeRegistry({

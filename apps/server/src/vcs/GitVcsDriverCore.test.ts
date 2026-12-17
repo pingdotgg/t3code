@@ -192,6 +192,66 @@ it.effect("runs background Git in its own lane so user commands never queue behi
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
+it.effect(
+  "caps routine Git commands in a low-concurrency lane without blocking interactive calls",
+  () =>
+    Effect.gen(function* () {
+      const gate = yield* Deferred.make<void>();
+      const starts = yield* Queue.unbounded<string>();
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.gen(function* () {
+          yield* Queue.offer(
+            starts,
+            ChildProcess.isStandardCommand(command) ? String(command.args[0]) : "",
+          );
+          return ChildProcessSpawner.makeHandle({
+            ...makeSuccessfulHandle("ok"),
+            exitCode: Deferred.await(gate).pipe(Effect.as(ChildProcessSpawner.ExitCode(0))),
+          });
+        }),
+      );
+      const driver = yield* makeGitVcsDriverCore().pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.provide(layerServerConfig),
+      );
+      const run = (args: ReadonlyArray<string>, routine: boolean) =>
+        driver.execute({
+          operation: "test.gitRoutineLane",
+          cwd: "/repo",
+          args,
+          ...(routine ? { routine: true } : {}),
+        });
+      const routine = yield* Effect.forEach(
+        Array.from({ length: 8 }),
+        () => run(["routine"], true),
+        {
+          concurrency: "unbounded",
+        },
+      ).pipe(Effect.forkChild);
+      assert.deepStrictEqual(yield* Queue.takeN(starts, 4), [
+        "routine",
+        "routine",
+        "routine",
+        "routine",
+      ]);
+
+      const foreground = yield* Effect.forEach(
+        Array.from({ length: 4 }),
+        () => run(["foreground"], false),
+        { concurrency: "unbounded" },
+      ).pipe(Effect.forkChild);
+      assert.deepStrictEqual(yield* Queue.takeBetween(starts, 4, Number.POSITIVE_INFINITY), [
+        "foreground",
+        "foreground",
+        "foreground",
+        "foreground",
+      ]);
+      yield* Deferred.succeed(gate, undefined);
+      assert.equal((yield* Fiber.join(routine)).length, 8);
+      assert.equal((yield* Fiber.join(foreground)).length, 4);
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
 describe("Git output collection", () => {
   // Git writes in arbitrary chunk sizes; one byte per chunk splits every
   // multibyte character across reads.
@@ -1457,6 +1517,65 @@ describe("pullCurrentBranch", () => {
 
         assert.isFalse(yield* fileSystem.exists(lastHooksDir));
       }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("serves stale poll status while refreshing the upstream in the background", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { cwd, initialBranch, remoteHead } = yield* cloneBehindRemote;
+        const targetPath = NodeFS.realpathSync.native(cwd);
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const fetchStarted = yield* Deferred.make<void>();
+        const releaseFetch = yield* Deferred.make<void>();
+        const fetchFinished = yield* Deferred.make<void>();
+        yield* Effect.addFinalizer(() => Deferred.succeed(releaseFetch, undefined));
+        let targetFetches = 0;
+        const spawner = ChildProcessSpawner.make((command) =>
+          Effect.gen(function* () {
+            const isTargetFetch =
+              ChildProcess.isStandardCommand(command) &&
+              command.args.includes("fetch") &&
+              NodeFS.realpathSync.native(String(command.options.cwd)) === targetPath;
+            if (isTargetFetch) {
+              targetFetches++;
+              yield* Deferred.succeed(fetchStarted, undefined);
+              yield* Deferred.await(releaseFetch);
+            }
+            const handle = yield* delegate.spawn(command);
+            if (!isTargetFetch) return handle;
+            return ChildProcessSpawner.makeHandle({
+              ...handle,
+              exitCode: handle.exitCode.pipe(
+                Effect.tap(() => Deferred.succeed(fetchFinished, undefined)),
+              ),
+            });
+          }),
+        );
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+
+        const first = yield* driver.readStatusPoll(cwd, initialBranch, true);
+        assert.isNotNull(first);
+        assert.equal(first.details.behindCount, 0);
+        yield* Deferred.await(fetchStarted);
+        assert.equal(targetFetches, 1);
+
+        const second = yield* driver.readStatusPoll(cwd, initialBranch, true);
+        assert.isNotNull(second);
+        assert.equal(second.details.behindCount, 0);
+        assert.equal(targetFetches, 1);
+
+        yield* Deferred.succeed(releaseFetch, undefined);
+        yield* Deferred.await(fetchFinished);
+        const refreshed = yield* driver.statusDetailsRemote(cwd, { refreshUpstream: false });
+        assert.equal(refreshed.behindCount, 1);
+        assert.equal(
+          yield* git(cwd, ["rev-parse", `refs/remotes/origin/${initialBranch}`]),
+          remoteHead,
+        );
+      }),
+    ).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("does not scan the working tree to pull", () =>

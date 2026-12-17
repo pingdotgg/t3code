@@ -212,6 +212,9 @@ const retainSelectDefaults = (
 };
 
 const MAX_WORKSPACE_SNAPSHOTS_PER_PROVIDER = 16;
+// Bounds one provider's probe so a stalled CLI cannot hold a whole refresh pass open.
+// Provider probes already carry their own 4-25s budgets; this leaves room for those plus enrichment.
+const PROVIDER_REFRESH_TIMEOUT = Duration.seconds(65);
 
 function dropProviderWorkspaceSnapshot(provider: ServerProvider, cwd: string): ServerProvider {
   return provider.workspaceSnapshots?.some((snapshot) => snapshot.cwd === cwd)
@@ -873,21 +876,82 @@ export const layer = Layer.effect(
         .getInstance(instance.instanceId)
         .pipe(Effect.map((current) => current === instance));
 
-    const refreshOneSource = Effect.fn("refreshOneSource")(function* (instance: ProviderInstance) {
+    const refreshOneSourceProbe = Effect.fn("refreshOneSource.probe")(function* (
+      instance: ProviderInstance,
+    ) {
       const providerSource = buildSnapshotSource(instance);
       // Enrichment can publish a newer snapshot before refresh returns its pre-enrichment probe.
       const probe = yield* providerSource.refresh.pipe(
         Effect.andThen(providerSource.getSnapshot),
+        Effect.timeoutOption(PROVIDER_REFRESH_TIMEOUT),
         Effect.exit,
       );
       // Settings can replace or remove the instance mid-probe; its late result or failure is stale.
       if (!(yield* isCurrentInstance(instance))) {
         return yield* Ref.get(providersRef);
       }
-      const nextProvider = yield* probe;
-      return yield* correlateSnapshotWithSource(providerSource, nextProvider).pipe(
-        Effect.flatMap(syncProvider),
+      return yield* Exit.match(probe, {
+        onFailure: (cause) => Effect.failCause(cause),
+        onSuccess: (nextProvider) =>
+          Option.isNone(nextProvider)
+            ? Effect.logWarning("provider refresh timed out; preserving cached snapshot", {
+                instanceId: instance.instanceId,
+              }).pipe(Effect.andThen(Ref.get(providersRef)))
+            : correlateSnapshotWithSource(providerSource, nextProvider.value).pipe(
+                Effect.flatMap(syncProvider),
+              ),
+      });
+    });
+
+    interface RefreshOneInFlight {
+      readonly instance: ProviderInstance;
+      readonly completion: Deferred.Deferred<ReadonlyArray<ServerProvider>>;
+    }
+    type RefreshOneClaim =
+      | {
+          readonly kind: "join";
+          readonly completion: Deferred.Deferred<ReadonlyArray<ServerProvider>>;
+        }
+      | {
+          readonly kind: "owner";
+          readonly completion: Deferred.Deferred<ReadonlyArray<ServerProvider>>;
+        };
+    const refreshOneInFlightRef = yield* Ref.make<
+      ReadonlyMap<ProviderInstanceId, RefreshOneInFlight>
+    >(new Map());
+
+    // One probe per live instance at a time: concurrent target/untargeted refreshes share it.
+    const refreshOneSource = Effect.fn("refreshOneSource")(function* (instance: ProviderInstance) {
+      const claimed = yield* Ref.modify(
+        refreshOneInFlightRef,
+        (
+          inFlight,
+        ): readonly [RefreshOneClaim, ReadonlyMap<ProviderInstanceId, RefreshOneInFlight>] => {
+          const existing = inFlight.get(instance.instanceId);
+          if (existing !== undefined && existing.instance === instance) {
+            return [{ kind: "join", completion: existing.completion }, inFlight];
+          }
+          const completion = Deferred.makeUnsafe<ReadonlyArray<ServerProvider>>();
+          const next = new Map(inFlight);
+          next.set(instance.instanceId, { instance, completion });
+          return [{ kind: "owner", completion }, next];
+        },
       );
+      if (claimed.kind === "join") {
+        return yield* Deferred.await(claimed.completion);
+      }
+      const { completion } = claimed;
+      yield* refreshOneSourceProbe(instance).pipe(
+        Effect.onExit((exit) =>
+          Ref.update(refreshOneInFlightRef, (inFlight) =>
+            inFlight.get(instance.instanceId)?.completion === completion
+              ? new Map([...inFlight].filter(([instanceId]) => instanceId !== instance.instanceId))
+              : inFlight,
+          ).pipe(Effect.andThen(Deferred.done(completion, exit))),
+        ),
+        Effect.forkDetach,
+      );
+      return yield* Deferred.await(completion);
     });
 
     type RefreshAllCompletion = Deferred.Deferred<ReadonlyArray<ServerProvider>>;
@@ -979,10 +1043,26 @@ export const layer = Layer.effect(
               syncLiveSourcesAndContinue.pipe(
                 Effect.andThen(Ref.get(liveSubsRef)),
                 Effect.flatMap((instances) =>
-                  Effect.forEach(instances.values(), (instance) => refreshOneSource(instance), {
-                    concurrency: "unbounded",
-                    discard: true,
-                  }),
+                  Effect.forEach(
+                    instances.values(),
+                    (instance) =>
+                      refreshOneSource(instance).pipe(
+                        Effect.catchCause((cause) => {
+                          if (Cause.hasInterruptsOnly(cause)) return Effect.interrupt;
+                          return Effect.logWarning(
+                            "provider refresh failed; preserving cached snapshot",
+                            {
+                              instanceId: instance.instanceId,
+                              cause: Cause.pretty(cause),
+                            },
+                          );
+                        }),
+                      ),
+                    {
+                      concurrency: "unbounded",
+                      discard: true,
+                    },
+                  ),
                 ),
                 Effect.andThen(Ref.get(providersRef)),
                 Effect.tap(() => Ref.set(probedManifestUpdatedAt, updatedAt)),
