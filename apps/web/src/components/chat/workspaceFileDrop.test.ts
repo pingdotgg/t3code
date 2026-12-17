@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { splitTransferredFiles } from "./workspaceFileDrop";
+import { makeWorkspaceFileDropHandlers, splitTransferredFiles } from "./workspaceFileDrop";
 
 describe("splitTransferredFiles", () => {
   it("separates copied folders from files before attachment validation", () => {
@@ -34,5 +34,42 @@ describe("splitTransferredFiles", () => {
         ],
       }),
     ).toEqual({ files: [emptyFile, image], folders: [folder], unreadyImages: 0 });
+  });
+});
+
+describe("makeWorkspaceFileDropHandlers", () => {
+  it("reports unready images on drop instead of ignoring them", () => {
+    const addedFiles: File[][] = [];
+    const addedFolders: File[][] = [];
+    const unreadyCounts: number[] = [];
+    const handlers = makeWorkspaceFileDropHandlers({
+      setDragActive: () => {},
+      addFiles: (files) => addedFiles.push(files),
+      addFolders: (folders) => addedFolders.push(folders),
+      onUnreadyImages: (count) => unreadyCounts.push(count),
+    });
+
+    handlers.onDrop({
+      dataTransfer: {
+        types: ["Files"],
+        files: [],
+        items: [
+          {
+            kind: "file",
+            type: "image/png",
+            getAsFile: () => null,
+            webkitGetAsEntry: () => null,
+          },
+        ],
+        dropEffect: "none",
+      },
+      relatedTarget: null,
+      currentTarget: { contains: () => false },
+      preventDefault: () => {},
+    });
+
+    expect(addedFiles).toEqual([]);
+    expect(addedFolders).toEqual([]);
+    expect(unreadyCounts).toEqual([1]);
   });
 });
