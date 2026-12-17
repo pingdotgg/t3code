@@ -1,3 +1,4 @@
+import { normalizeSearchText } from "@t3tools/shared/searchRanking";
 import {
   adjacentGroupMembers,
   placePinnedGroups,
@@ -667,16 +668,6 @@ export function threadSearchSubjectOf(
     activityAt: activity === null ? null : Date.parse(activity),
   };
 }
-
-/** apps/web's normalizeSearchText: accents dropped, lower case, spaces collapsed. */
-const normalizeSearchText = (value: string) =>
-  value
-    .normalize("NFKD")
-    .replace(/\p{M}/gu, "")
-    .toLowerCase()
-    .replace(/ς/g, "σ")
-    .replace(/\s+/g, " ")
-    .trim();
 
 /** apps/web's pullRequestMatchesSearchQuery: every word of `query` is in a linked pull request. */
 export function pullRequestMatchesSearchQuery(thread: SidebarThread, query: string): boolean {

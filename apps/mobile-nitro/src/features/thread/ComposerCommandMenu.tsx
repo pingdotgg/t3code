@@ -1024,13 +1024,14 @@ export const ComposerCommandMenu = memo(
     useEffect(() => {
       if (!cwd || !instanceId) return;
       let unmount: (() => void) | null = null;
+      const refreshAtom = providerWorkspaceSnapshotRefresh({ environmentId, instanceId, cwd });
       const start = () => {
-        unmount = appAtomRegistry.mount(
-          providerWorkspaceSnapshotRefresh({ environmentId, instanceId, cwd }),
-        );
+        unmount = appAtomRegistry.mount(refreshAtom);
       };
       if (open) {
         start();
+        // A mount reuses the atom's last plan; opening the menu is the check that renews it.
+        appAtomRegistry.refresh(refreshAtom);
         return () => unmount?.();
       }
       const timer = setTimeout(start, WORKSPACE_REFRESH_DEFER_MS);

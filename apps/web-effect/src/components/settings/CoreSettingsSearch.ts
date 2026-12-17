@@ -1,3 +1,4 @@
+import { normalizeSearchText } from "@t3tools/shared/searchRanking";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 
 import { isElectron } from "../../lib/desktop.ts";
@@ -353,16 +354,6 @@ export function settingTitle(id: string, resolve: Messages = mSource): string {
 export function sectionLabel(section: string, resolve: Messages = mSource): string {
   const label = SETTINGS_BREADCRUMB_LABELS[section];
   return label === undefined ? section : resolve(label);
-}
-
-export function normalizeSearchText(value: string): string {
-  return value
-    .normalize("NFKD")
-    .replace(/\p{M}/gu, "")
-    .toLowerCase()
-    .replace(/ς/g, "σ")
-    .replace(/\s+/g, " ")
-    .trim();
 }
 
 /** Matches the English text and, through `translate`, the active language, as apps/web does. */

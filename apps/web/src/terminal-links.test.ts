@@ -168,6 +168,13 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks(line).map((link) => link.text)).toEqual([text]);
   });
 
+  it("opens the file of a JSHint error at its line", () => {
+    const line = "bad.js: line 1, col 10, Missing semicolon.";
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: "bad.js:1", start: 0, end: "bad.js".length },
+    ]);
+  });
+
   it.each([
     ['│   on main.tf line 5, in resource "null_resource" "x":', "main.tf", "main.tf:5"],
     ['  on broken.tf line 1, in resource "null_resource" "y":', "broken.tf", "broken.tf:1"],
@@ -254,6 +261,16 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks("In file included from notes.md:3,", undefined, true)).toEqual([]);
   });
 
+  it("opens the source of a gdb frame at its line", () => {
+    expect(extractTerminalLinks("#1  0x0000555555555154 in main () at m.c:6")).toEqual([
+      { kind: "path", text: "m.c:6", start: 37, end: 42 },
+    ]);
+  });
+
+  it("leaves a bare name after an at that is not a gdb frame unlinked", () => {
+    expect(extractTerminalLinks("failed at notes.md:3")).toEqual([]);
+  });
+
   it("opens the script of a GNU sed error at its line", () => {
     expect(extractTerminalLinks("sed: file fix.sed line 2: unterminated `s' command")).toEqual([
       { kind: "path", text: "fix.sed:2", start: 10, end: 17 },
@@ -274,6 +291,36 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks('gawk: cmd. line:1: BEGIN { print "x }')).toEqual([]);
   });
 
+  it("opens the script of a psql error at its line", () => {
+    expect(extractTerminalLinks('psql:bad.sql:2: ERROR:  syntax error at or near "selec"')).toEqual(
+      [{ kind: "path", text: "bad.sql:2", start: 5, end: 14 }],
+    );
+  });
+
+  it("leaves a psql location unlinked on a row the viewport cuts off", () => {
+    expect(extractTerminalLinks("psql:bad.sql:2: ERROR:", undefined, true)).toEqual([]);
+  });
+
+  it.each([
+    ["bad.xml:3: parser error : Opening and ending tag mismatch: b line 2 and a", "bad.xml:3"],
+    [
+      "ok.xml:2: element b: Schemas validity error : Element 'b': This element is not expected. Expected is ( c ).",
+      "ok.xml:2",
+    ],
+  ])("opens the document of the xmllint error %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
+  it("leaves an xmllint location unlinked on a row the viewport cuts off", () => {
+    expect(extractTerminalLinks("bad.xml:3: parser error : x", undefined, true)).toEqual([]);
+  });
+
+  it("leaves a bare name before other text after a line number unlinked", () => {
+    expect(extractTerminalLinks("notes.md:3: parser error in the plan")).toEqual([]);
+  });
+
   it.each([
     ["test_app.py:12: AssertionError", "test_app.py:12"],
     ['app.py:12: error: Name "x" is not defined  [name-defined]', "app.py:12"],
@@ -292,6 +339,8 @@ describe("extractTerminalLinks", () => {
   it.each([
     ["    math_test.go:12: Add(1, 2) = 4; want 3", "math_test.go:12"],
     ["10:00:00 main.go:12: listening on :8080", "main.go:12"],
+    ["go.mod:4: unknown directive: bogus", "go.mod:4"],
+    ["go.work:2: unknown directive: bogus", "go.work:2"],
   ])("opens the Go file in %j at its line", (line, text) => {
     const start = line.indexOf(text);
     expect(extractTerminalLinks(line)).toEqual([
@@ -301,6 +350,42 @@ describe("extractTerminalLinks", () => {
 
   it("leaves a Go file name without a line message unlinked", () => {
     expect(extractTerminalLinks("see main.go:12 for details")).toEqual([]);
+    expect(extractTerminalLinks("see go.mod:4 for details")).toEqual([]);
+  });
+
+  it.each([
+    ['fr.po:8: keyword "msgi" unknown', "fr.po:8"],
+    ["messages.pot:8: duplicate message definition...", "messages.pot:8"],
+  ])("opens the gettext catalog in %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
+  it("leaves a gettext catalog name without a line message unlinked", () => {
+    expect(extractTerminalLinks("see fr.po:8 for details")).toEqual([]);
+  });
+
+  it.each([
+    [
+      'README.md:3 error MD022/blanks-around-headings Headings should be surrounded by blank lines [Expected: 1; Actual: 0; Above] [Context: "## H"]',
+      "README.md:3",
+    ],
+    [
+      'guide.markdown:1 MD041/first-line-heading/first-line-h1 First line in a file should be a top-level heading [Context: "Text"]',
+      "guide.markdown:1",
+    ],
+  ])("opens the Markdown file in markdownlint's %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)[0]).toEqual({
+      kind: "path",
+      text,
+      start: 0,
+      end: text.length,
+    });
+  });
+
+  it("leaves a Markdown file name without a markdownlint rule unlinked", () => {
+    expect(extractTerminalLinks("see README.md:3 error in the docs")).toEqual([]);
   });
 
   it.each([
@@ -323,11 +408,34 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["deploy.sh:2: command not found: foo_missing_cmd", "deploy.sh:2"],
+    ["build.zsh:2: parse error near `\\n'", "build.zsh:2"],
+    ["setup.bash:2: command not found: foo_missing_cmd", "setup.bash:2"],
+  ])("opens the zsh script in %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
+  it.each([
     ["scanner.l:2: unrecognized rule", "scanner.l:2"],
     ["lexer.ll:3: undefined definition {nodef}", "lexer.ll:3"],
   ])("opens the flex scanner in %j at its line", (line, text) => {
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
+  it.each([
+    ["configure.ac:12: error: possibly undefined macro: AC_FOO", "configure.ac:12"],
+    ["Makefile.am:3: error: 'foo_SOURCES' is used but 'foo' is undefined", "Makefile.am:3"],
+    ["m4:macros.m4:5: Warning: too many arguments to builtin `len'", "macros.m4:5"],
+    ["hello.cob:5: error: syntax error, unexpected Identifier", "hello.cob:5"],
+    ["PAYROLL.CBL:12: warning: line not terminated by a newline", "PAYROLL.CBL:12"],
+  ])("opens the Autotools or COBOL file in %j at its line", (line, text) => {
+    const start = line.indexOf(text);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + text.length },
     ]);
   });
 
@@ -497,6 +605,7 @@ describe("extractTerminalLinks", () => {
     ["    at main (", "file:///tmp/esm/boom.mjs#v1:2:9", ")", "file:///tmp/esm/boom.mjs#L2C9"],
     ["**", "file:///tmp/esm/boom.mjs:2:9", "**", "file:///tmp/esm/boom.mjs#L2C9"],
     ["render@", "file:///tmp/esm/boom.mjs:2:9", "", "file:///tmp/esm/boom.mjs#L2C9"],
+    ["+", "file:///tmp/esm/boom.mjs:2:9", "", "file:///tmp/esm/boom.mjs#L2C9"],
     [
       "    at main (",
       "file:///c%3A/my%20app/boom.mjs:10:15",
@@ -662,6 +771,12 @@ describe("extractTerminalLinks", () => {
       "src/Program.fs:10:5",
     ],
     ["src/Module.vb(10,5)", ": error BC30451: 'x' is not declared.", "src/Module.vb:10:5"],
+    [
+      "Program.cs(12,5)",
+      ": warning CA1822: Member 'Run' does not access instance data",
+      "Program.cs:12:5",
+    ],
+    ["src/Foo.cs(3,1)", ": warning IDE0005: Using directive is unnecessary.", "src/Foo.cs:3:1"],
     ["main.d(12,5)", ": Error: undefined identifier `x`", "main.d:12:5"],
     ["source/app.d(3)", ": Deprecation: use `y` instead", "source/app.d:3"],
     ["main.pas(12,5)", ' Error: Identifier not found "x"', "main.pas:12:5"],
@@ -752,6 +867,7 @@ describe("extractTerminalLinks", () => {
 
   it.each([
     ["[error] src/bad.js: SyntaxError: Unexpected token (2:11)", "src/bad.js", "2:11"],
+    ["[error] bad.js: SyntaxError: Unexpected token (2:11)", "bad.js", "2:11"],
     ["[error] src/bad.js: SyntaxError: Unexpected token (2:11) later", "src/bad.js", null],
   ])("opens the path in the Prettier error %j at its line and column", (line, path, position) => {
     const start = line.indexOf(path);

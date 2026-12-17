@@ -416,6 +416,24 @@ describe("GhosttyTerminalCore snapshots", () => {
     expect(core.snapshot()).toEqual(reference.snapshot());
   });
 
+  it("batches drawing inside a synchronized frame without extending its deadline across a reopen", async () => {
+    const core = await createCore();
+    const reference = await createCore();
+    const open = "\x1b[?2026h";
+    const draw = "\x1b[1;1H\x1b[2K\x1b[32mhello\x1b[0m";
+    const ended = vi.fn();
+    core.write(open);
+    const mode = vi.spyOn(core, "isSynchronizedOutput");
+    core.write(draw.repeat(10) + "\x1b[?202", ended);
+    expect(mode.mock.calls.length).toBeLessThanOrEqual(3);
+    expect(ended).not.toHaveBeenCalled();
+    core.write("6l" + draw + open, ended);
+    expect(ended).toHaveBeenCalledTimes(1);
+    expect(core.isSynchronizedOutput()).toBe(true);
+    reference.write(open + draw.repeat(10) + "\x1b[?2026l" + draw + open);
+    expect(core.snapshot()).toEqual(reference.snapshot());
+  });
+
   it("answers an OSC 11 background query with the theme background", async () => {
     const replies: string[] = [];
     const core = await createCore((data) => replies.push(data));
@@ -426,6 +444,17 @@ describe("GhosttyTerminalCore snapshots", () => {
     });
     core.write("\x1b]11;?\x1b\\");
     expect(replies.join("")).toMatch(/^\x1b\]11;rgb:ffff\/ffff\/ffff(\x07|\x1b\\)$/);
+  });
+
+  it("pastes Windows CRLF clipboard text as one Enter per line", async () => {
+    const core = await createCore();
+    expect(core.encodePaste("echo one \\\r\n  two\r\n")).toBe("echo one \\\r  two\r");
+  });
+
+  it("bracket-pastes Windows CRLF clipboard text with one line break per line", async () => {
+    const core = await createCore();
+    core.write("\x1b[?2004h");
+    expect(core.encodePaste("echo one \\\r\n  two")).toBe("\x1b[200~echo one \\\n  two\x1b[201~");
   });
 
   it("recovers a lagging renderer once from bounded output and resumes appending", async () => {
