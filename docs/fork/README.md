@@ -93,3 +93,5 @@ Each entry uses these sections:
   active, [#328](https://github.com/TrogonStack/t3code/pull/328)
 - **0061** [TrogonAI is a provider of its own](./0061-trogonai-provider.md)
   active, [#330](https://github.com/TrogonStack/t3code/pull/330)
+- **0062** [Search shows a thread's newest match](./0062-search-shows-the-newest-match.md)
+  active, [#336](https://github.com/TrogonStack/t3code/pull/336)

@@ -832,7 +832,15 @@ export const make = Effect.gen(function* () {
     yield* legacyImporter.ensureTranscript(threadId);
     const projection = yield* threadProjections.getThreadRecords(
       threadId,
-      ["runs", "attempts", "nodes", "runtimeRequests", "subagents", "providerSessions"],
+      [
+        "runs",
+        "attempts",
+        "nodes",
+        "providerTurns",
+        "runtimeRequests",
+        "subagents",
+        "providerSessions",
+      ],
       // The plan cancels only active runs' work, so finished runs' history stays unread.
       { recentCommandRuns: { keepRunIds: [] }, runtimeRequestStatuses: ["pending"] },
     );

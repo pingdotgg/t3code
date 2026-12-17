@@ -16,6 +16,13 @@ describe("isClosedCodeFence", () => {
       expect(isClosedCodeFence(pre, source, content.value)).toBe(closed);
     }
   });
+
+  it("does not treat a lone opener as its own closer", () => {
+    const source = "```";
+    const [pre] = markdownTree(source).children;
+    if (pre?.type !== "element") throw new Error("Expected a parsed code block");
+    expect(isClosedCodeFence(pre, source, "")).toBe(false);
+  });
 });
 
 describe("isClosedCodeFence in a blockquote", () => {

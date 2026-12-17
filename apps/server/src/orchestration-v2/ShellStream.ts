@@ -16,6 +16,7 @@ import {
   isListedThreadLineage,
   isProjectCoordinatorThread,
   isLiveSubagentShell,
+  isMovedThreadId,
   isOlderSettledThreadShell,
   OrchestrationProjectShell as ProjectShellSchema,
 } from "@t3tools/contracts";
@@ -385,6 +386,8 @@ function omitOlderSettledShellsWith(
     (thread) =>
       !canOmitOlderSettledShell(thread, beforeMs, facts.reachableCoordinators) ||
       thread.pinnedAt != null ||
+      // Clients hide the copy a move left in the linked environment only while they hold this row.
+      isMovedThreadId(thread.id) ||
       (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs) ||
       isLiveSubagentShell(thread) ||
       ancestorIds.has(thread.id) ||
@@ -475,6 +478,7 @@ function selectSubscriberThreads(
       : !options.omitOlderSettled ||
           !canOmitOlderSettledShell(entry, beforeMs, facts.reachableCoordinators) ||
           entry.pinnedAt != null ||
+          isMovedThreadId(entry.id) ||
           entry.snoozedUntil != null ||
           entry.mayBeLive ||
           entry.hasRemoteTasks ||
