@@ -9,12 +9,36 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import { Atom } from "effect/reactivity";
 
+import { isBranchPullRequestLinkedElsewhere } from "../threadPullRequests.ts";
+
 import type { AtomCommand } from "./runtime.ts";
 
 interface PendingThreadUpdate {
   readonly threadId: ThreadId;
   readonly apply: (thread: OrchestrationV2ThreadShell) => OrchestrationV2ThreadShell;
   sequence?: number;
+}
+
+type Threads = OrchestrationV2ShellSnapshot["threads"];
+const releasedThreads = new WeakMap<Threads, Threads>();
+const releasedRows = new WeakMap<Threads[number], Threads[number]>();
+
+/** Drops each branch pull request that another thread on the same shared checkout linked. */
+function withoutBranchPullRequestsLinkedElsewhere(snapshot: OrchestrationV2ShellSnapshot) {
+  const source = snapshot.threads;
+  let threads = releasedThreads.get(source);
+  if (threads === undefined) {
+    threads = source.map((thread) => {
+      const branch = thread.branchPullRequest;
+      if (!branch || !isBranchPullRequestLinkedElsewhere(source, thread, branch)) return thread;
+      let row = releasedRows.get(thread);
+      if (!row) releasedRows.set(thread, (row = { ...thread, branchPullRequest: null }));
+      return row;
+    });
+    if (threads.every((thread, index) => thread === source[index])) threads = source;
+    releasedThreads.set(source, threads);
+  }
+  return threads === source ? snapshot : { ...snapshot, threads };
 }
 
 export function createOptimisticThreadLifecycle(
@@ -29,7 +53,8 @@ export function createOptimisticThreadLifecycle(
     Atom.make((get) => {
       const snapshot = get(sourceSnapshotAtom(environmentId));
       const pending = get(pendingAtom(environmentId));
-      if (snapshot === null || pending.length === 0) return snapshot;
+      if (snapshot === null) return snapshot;
+      if (pending.length === 0) return withoutBranchPullRequestsLinkedElsewhere(snapshot);
       const byThread = new Map<ThreadId, PendingThreadUpdate[]>();
       for (const update of pending) {
         if (update.sequence !== undefined && update.sequence <= snapshot.snapshotSequence) continue;
@@ -37,8 +62,8 @@ export function createOptimisticThreadLifecycle(
         updates.push(update);
         byThread.set(update.threadId, updates);
       }
-      if (byThread.size === 0) return snapshot;
-      return {
+      if (byThread.size === 0) return withoutBranchPullRequestsLinkedElsewhere(snapshot);
+      return withoutBranchPullRequestsLinkedElsewhere({
         ...snapshot,
         threads: snapshot.threads.map((thread) =>
           (byThread.get(thread.id) ?? []).reduce(
@@ -46,7 +71,7 @@ export function createOptimisticThreadLifecycle(
             thread,
           ),
         ),
-      };
+      });
     }),
   );
 
