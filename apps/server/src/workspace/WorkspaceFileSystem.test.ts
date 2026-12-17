@@ -66,6 +66,33 @@ const writeTextFile = Effect.fn("writeTextFile")(function* (
 
 it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (it) => {
   describe("getMetadata", () => {
+    it.effect("recognizes extensionless Bun and Deno previews", () =>
+      Effect.gen(function* () {
+        const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const scripts = [
+          ["run-bun", "#!/usr/bin/env bun\n", "text/javascript"],
+          ["run-deno", "#!/usr/bin/env -S deno run\n", "text/javascript"],
+        ] as const;
+        for (const [name, contents] of scripts) yield* writeTextFile(cwd, name, contents);
+
+        const custom = "#!/usr/bin/env deno-helper\n";
+        yield* writeTextFile(cwd, "run-helper", custom);
+        const result = yield* service.getMetadata({
+          paths: [...scripts.map(([name]) => path.join(cwd, name)), path.join(cwd, "run-helper")],
+        });
+        expect(result.entries).toEqual([
+          ...scripts.map(([, contents, mimeType]) => ({
+            kind: "file",
+            byteLength: contents.length,
+            mimeType,
+          })),
+          { kind: "file", byteLength: custom.length },
+        ]);
+      }),
+    );
+
     it.effect(
       "reports actual kinds for extensionless files, dotfiles, and dotted directories",
       () =>
