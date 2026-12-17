@@ -888,8 +888,10 @@ async function restoreDatabaseBackup(
       } else {
         // The main file goes last: a copy that falls back to this process closes a descriptor
         // on it, which drops the lock, and macOS `cp -c` replaces the file the lock is on.
-        // Empty the old file first, so the WAL has the space a main-file-first copy frees.
-        await runCp(["/dev/null", mainTarget]);
+        // Empty the old file first, so the WAL has the space a main-file-first copy frees. Not
+        // on macOS: a connection left on an emptied old file would delete the WAL beside it.
+        // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone launcher has no Effect runtime.
+        if (process.platform !== "darwin") await runCp(["/dev/null", mainTarget]);
         await copyWal();
         await copyDatabaseFile(mainBackup, mainTarget);
       }
