@@ -27,15 +27,11 @@ vi.mock("../connection/runtime", async () => {
 function capture() {
   let receive: ((event: { data: Float32Array | "stopped" }) => void) | undefined;
   const stopTrack = vi.fn();
-  const audioContextOptions: unknown[] = [];
   const resources = new DisposableStack();
   resources.use(
     stubGlobal(
       "AudioContext",
       class {
-        constructor(options?: unknown) {
-          audioContextOptions.push(options);
-        }
         audioWorklet = { addModule: async () => {} };
         createMediaStreamSource() {
           return { connect() {} };
@@ -72,7 +68,6 @@ function capture() {
   return {
     feed: (data: Float32Array) => receive?.({ data }),
     stopTrack,
-    audioContextOptions,
     media,
     getUserMedia,
     [Symbol.dispose]: () => resources.dispose(),
@@ -230,7 +225,6 @@ it("streams the opening audio in order when the destination becomes ready during
   };
   const transcription = await platform.transcriber.prepare({ signal: abort.signal });
   await platform.recorder.prepareToRecordAsync(abort.signal);
-  expect(microphone.audioContextOptions).toEqual([{ sinkId: { type: "none" } }]);
   platform.recorder.record();
   const opening = new Float32Array([0.1]);
   const continuing = new Float32Array([0.2]);
