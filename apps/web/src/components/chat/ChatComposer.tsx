@@ -3853,33 +3853,24 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
   const pickComposerFolderStable = useStableCallback(pickComposerFolder);
 
-  const onComposerPaste = (
-    event: React.ClipboardEvent<HTMLElement>,
+  /** Attaches what a paste carries as files; `handled` means nothing is left to insert as text. */
+  const routeClipboardFiles = (
+    clipboardData: DataTransfer,
+    bypassAutoAttachment: boolean,
     readClipboard: (plainTextOnly: boolean) => PastedComposerClipboard,
-  ) => {
-    if (speechInput.freezesEditor) {
-      event.preventDefault();
-      return;
-    }
-    const { files, folders, unreadyImages } = splitTransferredFiles(event.clipboardData);
-    const bypassAutoAttachment = consumePasteAsTextShortcut(pasteAsTextShortcutUntilRef);
-    if (
-      clipboardImageNotReady({
-        types: event.clipboardData.types,
-        files,
-        folders,
-        unreadyImages,
-      })
-    ) {
-      event.preventDefault();
-      event.stopPropagation();
+    options?: { readonly appendAtEnd?: boolean },
+  ): { handled: true } | { handled: false; paste: PastedComposerClipboard } => {
+    const appendAtEnd = options?.appendAtEnd ?? false;
+    const { files, folders, unreadyImages } = splitTransferredFiles(clipboardData);
+    if (clipboardImageNotReady({ types: clipboardData.types, files, folders, unreadyImages })) {
       setThreadError(
         activeThreadId,
         m(msg("The pasted image has not finished copying. Paste again in a moment.")),
       );
-      return;
+      if (appendAtEnd) focusComposer();
+      return { handled: true };
     }
-    const plainText = event.clipboardData.getData("text/plain");
+    const plainText = clipboardData.getData("text/plain");
     const paste = readClipboard(bypassAutoAttachment);
     const pastedContext = Boolean(paste.context?.records.length);
     // A copied draft brings its pictures and files as records; the clipboard's copies would repeat them.
@@ -3889,7 +3880,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const canAttachFiles = !pastedContextHasFiles && activeThreadId !== null && files.length > 0;
     const htmlImageContent =
       canAttachFiles && plainText.length > 0
-        ? clipboardHtmlImageContent(event.clipboardData.getData("text/html"))
+        ? clipboardHtmlImageContent(clipboardData.getData("text/html"))
         : "none";
     if (
       folders.length > 0 ||
@@ -3902,28 +3893,57 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           htmlIsOnlyImage: htmlImageContent === "only-image",
         }))
     ) {
-      event.preventDefault();
-      event.stopPropagation();
+      if (appendAtEnd) composerEditorRef.current?.focusAtEnd();
       if (folders.length > 0) addComposerFoldersStable(folders);
       if (files.length > 0) {
-        void addComposerAttachments(files, { skipImageInlineChip: bypassAutoAttachment });
+        const draftKey = attachmentTargetKeyRef.current;
+        void addComposerAttachments(files, {
+          skipImageInlineChip: bypassAutoAttachment,
+        }).then((inserted) => {
+          if (!appendAtEnd || inserted) return;
+          const sameDraft =
+            composerMountedRef.current && attachmentTargetKeyRef.current === draftKey;
+          if (sameDraft) focusComposer();
+        });
       }
+      return { handled: true };
+    }
+    if (!pastedContextHasFiles) {
+      const imagesBesideText = imagesToAttachBesidePastedText({
+        files,
+        plainText,
+        bypassAutoAttachment,
+        // Text that resolved to chips is the message, not the URL a Copy Image puts beside its <img>.
+        htmlHasImageAndText:
+          htmlImageContent === "image-and-text" ||
+          (pastedContext && htmlImageContent === "only-image"),
+      });
+      if (imagesBesideText.length > 0) {
+        if (appendAtEnd) composerEditorRef.current?.focusAtEnd();
+        void addComposerAttachments(imagesBesideText);
+      }
+    }
+    return { handled: false, paste };
+  };
+  const routeClipboardFilesStable = useStableCallback(routeClipboardFiles);
+
+  const onComposerPaste = (
+    event: React.ClipboardEvent<HTMLElement>,
+    readClipboard: (plainTextOnly: boolean) => PastedComposerClipboard,
+  ) => {
+    if (speechInput.freezesEditor) {
+      event.preventDefault();
       return;
     }
-
-    if (pastedContextHasFiles) return;
-    const imagesBesideText = imagesToAttachBesidePastedText({
-      files,
-      plainText,
-      bypassAutoAttachment,
-      // Text that resolved to chips is the message, not the URL a Copy Image puts beside its <img>.
-      htmlHasImageAndText:
-        htmlImageContent === "image-and-text" ||
-        (pastedContext && htmlImageContent === "only-image"),
-    });
-    if (imagesBesideText.length > 0) void addComposerAttachments(imagesBesideText);
-    if (pastedContext) return;
-    if (!foldPastedText(paste.text, bypassAutoAttachment)) {
+    const bypassAutoAttachment = consumePasteAsTextShortcut(pasteAsTextShortcutUntilRef);
+    const routed = routeClipboardFiles(event.clipboardData, bypassAutoAttachment, readClipboard);
+    if (routed.handled) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    if (routed.paste.context?.records.length) return;
+    if (!foldPastedText(routed.paste.text, bypassAutoAttachment)) {
       return;
     }
 
@@ -4234,11 +4254,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         if (!canInsertComposerText) return false;
         const shortcutArmed = consumePasteAsTextShortcut(pasteAsTextShortcutUntilRef);
         const bypassAutoAttachment = options.bypassAutoAttachment || shortcutArmed;
-        if (composerEditorRef.current?.pasteAtCodeBlockEnd(clipboardData)) return true;
-        const paste = readPastedComposerClipboard(
+        const routed = routeClipboardFilesStable(
           clipboardData,
-          bypassAutoAttachment || isLiteralPendingAnswer,
+          bypassAutoAttachment,
+          (plainTextOnly) =>
+            readPastedComposerClipboard(clipboardData, plainTextOnly || isLiteralPendingAnswer),
+          { appendAtEnd: true },
         );
+        if (routed.handled) return true;
+        const paste = routed.paste;
+        if (composerEditorRef.current?.pasteAtCodeBlockEnd(clipboardData)) return true;
         if (paste.context?.records.length) {
           return insertComposerTextAtEndStable(paste.text, { clipboardPaste: paste });
         }
@@ -4529,6 +4554,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       selectedProviderModels,
       compactThreadContextStable,
       isComposerCollapsedMobile,
+      routeClipboardFilesStable,
     ],
   );
 
