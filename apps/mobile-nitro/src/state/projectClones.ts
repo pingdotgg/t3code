@@ -48,7 +48,7 @@ export function listedCloneStarts(environmentId: EnvironmentId): ReadonlySet<str
   return new Set(AsyncResult.getOrElse(result, () => []).map((clone) => clone.startedAt));
 }
 
-/** Resolves with the project's clone once it stops running, or null after five minutes. */
+/** Resolves with the project's clone once it stops running, or null when removed or after five minutes. */
 export function waitForProjectClone(
   environmentId: EnvironmentId,
   projectId: ProjectId,
@@ -62,6 +62,9 @@ export function waitForProjectClone(
       state.phase !== "running" &&
       !earlierStarts.has(state.startedAt);
     const current = appAtomRegistry.get(atom);
+    const isNewClone = (state: ProjectCloneState) =>
+      state !== null && state !== "pending" && !earlierStarts.has(state.startedAt);
+    let seen = isNewClone(current);
     if (done(current)) {
       resolve(current);
       return;
@@ -71,7 +74,8 @@ export function waitForProjectClone(
       resolve(null);
     }, 300_000);
     const unsubscribe = appAtomRegistry.subscribe(atom, (next) => {
-      if (!done(next)) return;
+      if (isNewClone(next)) seen = true;
+      if (!done(next) && !(next === null && seen)) return;
       clearTimeout(timer);
       unsubscribe();
       resolve(next);
