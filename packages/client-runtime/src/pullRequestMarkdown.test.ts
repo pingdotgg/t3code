@@ -413,6 +413,27 @@ describe("media tables", () => {
       [[`attachment:${before}`], [`attachment:${after}`]],
     ]);
   });
+
+  it("lifts Markdown video embeds with size attributes, but keeps images and pipe tables as markdown", () => {
+    const video = "https://example.com/demo.mp4";
+    const image = "https://example.com/shot.png";
+    expect(split(`![demo](${video}){width=250 height=400}`)).toEqual([
+      { id: "attachment:0", kind: "attachment", url: video, media: "video", label: "demo" },
+    ]);
+    const imageEmbed = `![shot](${image}){width=250}`;
+    expect(split(imageEmbed)).toEqual([
+      { id: "markdown:0", kind: "markdown", text: imageEmbed, sourceOffset: 0 },
+    ]);
+    // Pipe tables keep the Markdown table renderer (copy, scroll, alignment) and their links.
+    for (const table of [
+      `| Demo | Score |\n| --- | ---: |\n| ${video} | 12 |`,
+      `| File | Format |\n| --- | ---: |\n| [Download original](${image}) | PNG |`,
+    ]) {
+      expect(split(table)).toEqual([
+        { id: "markdown:0", kind: "markdown", text: table, sourceOffset: 0 },
+      ]);
+    }
+  });
 });
 
 describe("change request reference autolinks", () => {

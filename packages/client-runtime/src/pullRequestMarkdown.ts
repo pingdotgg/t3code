@@ -194,11 +194,22 @@ function mayStartInCodeSpan(lines: ReadonlyArray<string>, first: number, index: 
   return false;
 }
 
-function standaloneMarkdownLink(trimmed: string): { label: string; url: string } | null {
-  if (!trimmed.startsWith("[")) return null;
+const MEDIA_ATTRIBUTES_PATTERN =
+  /^\s*\{\s*(?:width|height)\s*=\s*[\w.%-]+(?:\s+(?:width|height)\s*=\s*[\w.%-]+)*\s*\}$/iu;
+
+function standaloneMarkdownLink(
+  trimmed: string,
+): { label: string; url: string; isImage: boolean } | null {
+  const isImage = trimmed.startsWith("![");
+  if (!isImage && !trimmed.startsWith("[")) return null;
+  const openBracket = isImage ? 1 : 0;
   // A label may nest balanced brackets; an escaped `\]` or one inside a code span never closes it.
   let closeBracket = -1;
-  for (let index = 1, depth = 0; index < trimmed.length && closeBracket < 0; index += 1) {
+  for (
+    let index = openBracket + 1, depth = 0;
+    index < trimmed.length && closeBracket < 0;
+    index += 1
+  ) {
     const character = trimmed[index];
     if (character === "\\") index += 1;
     else if (character === "`") index = codeSpanEnd(trimmed, index) - 1;
@@ -207,7 +218,11 @@ function standaloneMarkdownLink(trimmed: string): { label: string; url: string }
   }
   if (closeBracket < 0 || trimmed[closeBracket + 1] !== "(") return null;
   const destination = markdownLinkDestinationScanner(trimmed)(closeBracket + 1);
-  if (destination === null || destination.end !== trimmed.length) return null;
+  if (destination === null) return null;
+  if (destination.end !== trimmed.length) {
+    const trailing = trimmed.slice(destination.end);
+    if (!isImage || !MEDIA_ATTRIBUTES_PATTERN.test(trailing)) return null;
+  }
   let hasCharacterReference = false;
   const url = trimmed
     .slice(destination.hrefStart, destination.hrefEnd)
@@ -216,7 +231,9 @@ function standaloneMarkdownLink(trimmed: string): { label: string; url: string }
       hasCharacterReference = true;
       return token;
     });
-  return url && !hasCharacterReference ? { label: trimmed.slice(1, closeBracket), url } : null;
+  return url && !hasCharacterReference
+    ? { label: trimmed.slice(openBracket + 1, closeBracket), url, isImage }
+    : null;
 }
 
 function attachmentFromLine(
@@ -235,6 +252,8 @@ function attachmentFromLine(
       ? "image"
       : sourceControlClients.mediaUrl(url)?.kind;
   if (media === undefined) return null;
+  // Regular Markdown images stay Markdown so inline image renderers, galleries, and copy stay intact.
+  if (link?.isImage && media !== "video") return null;
   const label = link?.label.trim();
   return label ? { url, media, label } : { url, media };
 }
