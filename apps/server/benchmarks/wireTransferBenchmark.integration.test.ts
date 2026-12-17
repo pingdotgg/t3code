@@ -133,6 +133,7 @@ const CLIENT_BOUNDED_OPT_INS = {
   deferTurns: "1",
   pruneOffWindowMessages: "1",
   historyGap: "1",
+  contextCategories: "1",
 } satisfies Required<typeof EnvironmentOrchestrationThreadBoundedSnapshotQuery.Type>;
 const CLIENT_HISTORY_OPT_INS = {
   dedupeBodies: "1",
