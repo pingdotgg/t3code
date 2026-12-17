@@ -62,4 +62,43 @@ describe("modelSwitchSince", () => {
       modelSwitchSince({ runs: [run("first", 1, "a")], turnItems: shown("first") }, selection("a")),
     ).toEqual({});
   });
+
+  it("anchors on an async answer that started its own run, while skipping folded in-run answers", () => {
+    const [first, newRunAnswer, queuedAnswer, liveAnswer] = shown(
+      "first",
+      "async-answer:req-1",
+      "async-answer:req-2",
+      "async-answer:req-live",
+    );
+    expect(
+      modelSwitchSince(
+        {
+          runs: [run("first", 1, "a"), run("async-answer:req-1", 2, "b")],
+          turnItems: [
+            first!,
+            newRunAnswer!,
+            { ...liveAnswer!, inputIntent: "steer" },
+          ] as OrchestrationV2ThreadProjection["turnItems"],
+        },
+        selection("a"),
+      ),
+    ).toEqual({ modelSwitch: { from: selection("b"), to: selection("a") } });
+    expect(
+      modelSwitchSince(
+        {
+          runs: [
+            run("first", 1, "a"),
+            run("async-answer:req-2", 2, "b"),
+            run("async-answer:req-live", 3, "c"),
+          ],
+          turnItems: [
+            first!,
+            { ...queuedAnswer!, inputIntent: "queued_turn", status: "completed" },
+            { ...liveAnswer!, inputIntent: "steer" },
+          ] as OrchestrationV2ThreadProjection["turnItems"],
+        },
+        selection("c"),
+      ),
+    ).toEqual({ modelSwitch: { from: selection("b"), to: selection("c") } });
+  });
 });

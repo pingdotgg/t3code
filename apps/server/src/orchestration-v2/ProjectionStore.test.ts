@@ -1714,7 +1714,7 @@ it.effect("command reads narrow records and prompts without compaction", () =>
           id: TurnItemId.make(`item:compacted:prompt-${ordinal}`),
           type: "user_message",
           messageId: MessageId.make(`async-answer:${ordinal}`),
-          inputIntent: "turn_start",
+          inputIntent: "steer",
           text: `Answer ${ordinal}`,
           attachments: [],
         },
