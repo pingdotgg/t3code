@@ -1,9 +1,6 @@
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
-import {
-  markdownLinkDestinationScanner,
-  UNFINISHED_DRIVE_PATH,
-} from "@t3tools/shared/markdownLinks";
+import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
 import { INDEX_DROPPED_ACCENTS } from "@t3tools/shared/paletteSearch";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -91,32 +88,13 @@ const readableText = (row: string) =>
 // holds the label as it reads, so search can find the name as typed. As CommonMark allows, a label
 // may hold balanced brackets or nested images, an address balanced or escaped parentheses, or spaces
 // inside <...> (as file citations and image embeds write it), and either address may carry a "title".
-const decodeLinkLabel = (label: string) => {
-  // As the thread shows it (remarkKeepWindowsPaths), escapes in a drive path like `C:\me\.t3` stay.
-  // One forward pass: each colon is tested once with the characters around it.
-  let scanned = 0;
-  let wordStart = 0;
-  let inDrivePath = false;
-  return label.replace(
-    /\\([!-/:-@[-`{-~])|&#9(1|3);/g,
-    (match, escaped: string | undefined, code: string | undefined, offset: number) => {
-      if (escaped === undefined) return code === "1" ? "[" : "]";
-      for (; scanned < offset; scanned += 1) {
-        if (/\s/.test(label[scanned]!)) {
-          wordStart = scanned + 1;
-          inDrivePath = false;
-        } else if (!inDrivePath && label[scanned] === ":") {
-          const around = label.slice(
-            Math.max(wordStart, scanned - 2),
-            Math.min(offset, scanned + 2),
-          );
-          inDrivePath = UNFINISHED_DRIVE_PATH.test(around);
-        }
-      }
-      return inDrivePath ? match : escaped;
-    },
+const decodeLinkLabel = (label: string) =>
+  label.replace(
+    // A drive path like `C:\me\.t3` keeps its escapes, as the thread shows it (remarkKeepWindowsPaths).
+    /(?<!\w)[A-Za-z]:(?=[\\/])\S*|\\([!-/:-@[-`{-~])|&#9(1|3);/g,
+    (match, escaped?: string, code?: string) =>
+      escaped ?? (code === undefined ? match : code === "1" ? "[" : "]"),
   );
-};
 
 const indexLineBackticks = (text: string, start: number, limit: number) => {
   const runs = new Map<number, number[]>();
