@@ -257,10 +257,27 @@ export function pdfFindIncludes(text: string, query: string) {
 
 /** Which text runs hold part of a case-insensitive match, when pdf.js splits words across spans. */
 export function pdfFindMatchRuns(runs: readonly string[], query: string) {
-  const { text, owner } = pdfFindText(runs);
   const needle = foldPdfFindCharacters(query).replace(/\s+/g, " ");
+  if (!needle.trim()) return runs.map(() => false);
+  if (!needle.includes(" ")) {
+    const page = runs.join("");
+    // ASCII folding preserves offsets. A single word can't cross collapsed whitespace.
+    if (!/[^\x00-\x7f]/.test(page) && !page.includes("-\n")) {
+      const lower = page.toLowerCase();
+      let end = 0;
+      let match = lower.indexOf(needle);
+      return runs.map((run) => {
+        const start = end;
+        end += run.length;
+        while (match !== -1 && match + needle.length <= start) {
+          match = lower.indexOf(needle, match + needle.length);
+        }
+        return run.length > 0 && match !== -1 && match < end;
+      });
+    }
+  }
+  const { text, owner } = pdfFindText(runs);
   const hits = runs.map(() => false);
-  if (!needle.trim()) return hits;
   for (
     let match = text.indexOf(needle);
     match !== -1;

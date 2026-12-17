@@ -51,6 +51,8 @@ const OFFICE_MATH_ELEMENTS = new Set([
   "e",
   "radPr",
   "degHide",
+  "sSup",
+  "sup",
 ]);
 const WORD_DRAWING_NAMESPACES = new Set([
   "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing",
@@ -334,6 +336,25 @@ function formatOfficeMathRadical(node: XmlNode) {
       : ["sqrt(", base, ")"];
 }
 
+// A derivative's primes already read correctly inline, even when split across runs.
+function isPrimeScript(node: XmlNode) {
+  return text(node).every((part) => typeof part === "string" && /^[\s′″‴⁗']*$/u.test(part));
+}
+
+function formatOfficeMathPower(node: XmlNode) {
+  const parts = children(node).filter((child) => child.officeMath === "element");
+  const base = parts.find((child) => child.name === "e");
+  const exponent = parts.find((child) => child.name === "sup");
+  if (!base || !exponent || !hasVisibleText(base) || !hasVisibleText(exponent)) return;
+  for (const child of node.children) {
+    if (child === base || child === exponent) continue;
+    if (typeof child === "string" || child.hasText) return;
+  }
+  if (isPrimeScript(exponent)) return;
+  node.mathExpression = true;
+  node.children = [...groupOfficeMathOperand(base), "^", ...groupOfficeMathOperand(exponent)];
+}
+
 function formatMathmlExpression(node: XmlNode, thickness: string | undefined) {
   if (node.children.some((child) => typeof child === "string" && child.trim())) return;
   const operands = children(node);
@@ -354,9 +375,7 @@ function formatMathmlExpression(node: XmlNode, thickness: string | undefined) {
   }
 
   const power = node.name === "msup";
-  // A derivative's primes already read correctly inline. KaTeX can split them across tokens.
-  if (power && text(right).every((part) => typeof part === "string" && /^[\s′″‴⁗']*$/u.test(part)))
-    return;
+  if (power && isPrimeScript(right)) return;
   node.mathExpression = true;
   if (!power && /^[+-]?(?:0+(?:\.0+)?|\.0+)(?:[a-z]+|%)?$/i.test(thickness?.trim() ?? "")) {
     node.children = [left, ", ", right];
@@ -832,15 +851,29 @@ function xml(
       }
     }
     if (extension === ".pptx" && node.name === "cNvPr") {
-      const hidden = tag.attributes.hidden?.trim();
       const drawing = stack.at(-2);
       if (
         drawing &&
-        (hidden === "true" || hidden === "1") &&
         PPTX_DRAWING_PROPERTIES.get(drawing.name) === parent.name &&
         PRESENTATIONML_NAMESPACES.has(namespaceOf(tag.name, [...stack, node]) ?? "")
       ) {
-        drawing.pptxHidden = true;
+        if (XML_SCHEMA_TRUE.test(tag.attributes.hidden ?? "")) drawing.pptxHidden = true;
+        const description = tag.attributes.descr?.trim();
+        // Picture names and source filenames are not slide content.
+        if (
+          drawing.name === "pic" &&
+          !drawing.pptxHidden &&
+          description &&
+          !IMAGE_PATH.test(description) &&
+          !isDecorativePicture(node) &&
+          PRESENTATIONML_NAMESPACES.has(namespaceOf(openTags.at(-1)!.name, stack) ?? "") &&
+          PRESENTATIONML_NAMESPACES.has(
+            namespaceOf(openTags.at(-2)!.name, stack.slice(0, -1)) ?? "",
+          )
+        ) {
+          drawing.children.unshift({ name: "p", attrs: {}, children: [description] });
+          drawing.hasText = true;
+        }
       }
     }
     if (
@@ -1029,6 +1062,7 @@ function xml(
       if (OFFICE_MATH_NAMESPACES.has(namespaceOf(tag.name, scope) ?? "")) {
         if (node.name === "f") formatOfficeMathFraction(node);
         else if (node.name === "rad") formatOfficeMathRadical(node);
+        else if (node.name === "sSup") formatOfficeMathPower(node);
         else if (node.name === "type" || node.name === "degHide") {
           const value = Object.entries(tag.attributes).find(
             ([name]) =>

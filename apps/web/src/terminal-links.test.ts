@@ -358,10 +358,20 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it("opens the file of a codespell typo at its line", () => {
+    expect(extractTerminalLinks("README.md:1: teh ==> the")).toEqual([
+      { kind: "path", text: "README.md:1", start: 0, end: 11 },
+    ]);
+  });
+
   it("links nothing for hadolint's standard input", () => {
     expect(extractTerminalLinks("-:2 DL3008 warning: Pin versions in apt get install.")).toEqual(
       [],
     );
+  });
+
+  it("links nothing for a codespell typo on standard input", () => {
+    expect(extractTerminalLinks("-:1: teh ==> the")).toEqual([]);
   });
 
   it("leaves a bare name before other text after a line number unlinked", () => {
@@ -650,6 +660,8 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["    at main (", "/tmp/Hello World/main.cjs:2:9", ")", "/tmp/Hello World/main.cjs:2:9"],
+    ["    at ", "file:///tmp/what's-new/main.mjs:2:9", "", "file:///tmp/what's-new/main.mjs#L2C9"],
     ["    at main (", "file:///tmp/esm/boom.mjs:2:9", ")", "file:///tmp/esm/boom.mjs#L2C9"],
     ["    at main (", "file:///tmp/esm/boom.mjs#v1:2:9", ")", "file:///tmp/esm/boom.mjs#L2C9"],
     ["**", "file:///tmp/esm/boom.mjs:2:9", "**", "file:///tmp/esm/boom.mjs#L2C9"],
@@ -661,7 +673,7 @@ describe("extractTerminalLinks", () => {
       ")",
       "file:///c:/my%20app/boom.mjs#L10C15",
     ],
-  ])("opens the Node ESM stack frame %s%s%s at its location", (prefix, frame, suffix, target) => {
+  ])("opens the Node stack frame %s%s%s at its location", (prefix, frame, suffix, target) => {
     const links = extractTerminalLinks(`${prefix}${frame}${suffix}`);
     expect(links).toEqual([
       { kind: "path", text: target, start: prefix.length, end: prefix.length + frame.length },
@@ -706,6 +718,31 @@ describe("extractTerminalLinks", () => {
       expect(
         extractTerminalLinks(`${text} - error TS2322: Type 'number' is not assignable`),
       ).toEqual([{ kind: "path", text, start: 0, end: text.length }]);
+    },
+  );
+
+  it.each([
+    ["src/my file.ts:3:7 - error TS2322: x", "src/my file.ts:3:7", ["src/my", "file.ts:3:7"]],
+    ["src/my file.ts(3,7): error TS2322: x", "src/my file.ts:3:7", ["src/my", "file.ts:3:7"]],
+    [
+      "[@t3tools/web#typecheck] src/a.ts(3,7): error TS2322: x",
+      "[@t3tools/web#typecheck] src/a.ts:3:7",
+      ["@t3tools/web", "src/a.ts:3:7"],
+    ],
+    [
+      "web typecheck src/a.ts(3,7): error TS2322: x",
+      "web typecheck src/a.ts:3:7",
+      ["src/a.ts:3:7"],
+    ],
+  ])(
+    "links the spaced tsc path in %j whole and keeps the paths inside it as fallbacks",
+    (line, text, inner) => {
+      expect(
+        extractTerminalLinks(line).map((link) => [
+          link.text,
+          (link.inner ?? []).map((path) => path.text),
+        ]),
+      ).toEqual([[text, inner]]);
     },
   );
 
