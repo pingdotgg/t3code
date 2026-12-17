@@ -619,6 +619,119 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect.each(["reconcile-retires-draining", "natural-drain-before-reconcile"] as const)(
+    "waits for draining async driver finalizers before reconcile finishes (%s)",
+    (mode) =>
+      Effect.gen(function* () {
+        const instanceId = ProviderInstanceId.make(`codex-async-close-${mode}`);
+        const v1CloseStarted = yield* Deferred.make<void>();
+        const releaseV1Close = yield* Deferred.make<void>();
+        const v2CloseStarted = yield* Deferred.make<void>();
+        const releaseV2Close = yield* Deferred.make<void>();
+        let createdCount = 0;
+        let v1Finalized = false;
+        const driver: AnyProviderDriver<CodexDriverEnv> = {
+          ...CodexDriver,
+          create: (input) =>
+            Effect.gen(function* () {
+              const index = ++createdCount;
+              if (index === 1) {
+                yield* Effect.addFinalizer(() =>
+                  Deferred.succeed(v1CloseStarted, undefined).pipe(
+                    Effect.andThen(Deferred.await(releaseV1Close)),
+                    Effect.andThen(
+                      Effect.sync(() => {
+                        v1Finalized = true;
+                      }),
+                    ),
+                  ),
+                );
+              } else if (index === 2 && mode === "reconcile-retires-draining") {
+                yield* Effect.addFinalizer(() =>
+                  Deferred.succeed(v2CloseStarted, undefined).pipe(
+                    Effect.andThen(Deferred.await(releaseV2Close)),
+                  ),
+                );
+              }
+              const instance = yield* CodexDriver.create(input);
+              return {
+                ...instance,
+                orchestrationAdapter: {
+                  ...instance.orchestrationAdapter,
+                  openSession: () => Effect.never,
+                },
+              };
+            }),
+        };
+        const base = {
+          driver: driver.driverKind,
+          enabled: false,
+          config: makeCodexConfig({ customModels: ["v1"] }),
+        };
+        const { registry, mutator } = yield* makeProviderInstanceRegistry({
+          drivers: [driver],
+          configMap: { [instanceId]: base },
+        });
+        const first = (yield* registry.getInstance(instanceId))!.orchestrationAdapter;
+        const sessionReleased = yield* Deferred.make<void>();
+        const holdFirst = yield* first
+          .openSession({
+            threadId: ThreadId.make("t1"),
+            providerSessionId: ProviderSessionId.make("s1"),
+            modelSelection: { instanceId, model: "v1" },
+            runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: null },
+          })
+          .pipe(
+            Effect.scoped,
+            Effect.ensuring(Deferred.succeed(sessionReleased, undefined)),
+            Effect.forkChild({ startImmediately: true }),
+          );
+
+        yield* mutator.reconcile({
+          [instanceId]: { ...base, config: makeCodexConfig({ customModels: ["v2"] }) },
+        });
+
+        if (mode === "reconcile-retires-draining") {
+          // Simulate ProviderSessionManager.releaseWhenRetired closing S1 as soon as retired fires.
+          yield* first.retired!.pipe(
+            Effect.andThen(Fiber.interrupt(holdFirst)),
+            Effect.forkChild({ startImmediately: true }),
+          );
+          const reconcileFiber = yield* mutator
+            .reconcile({})
+            .pipe(Effect.forkChild({ startImmediately: true }));
+          yield* Deferred.await(v2CloseStarted);
+          yield* Deferred.await(sessionReleased);
+          // S1's lease finalizer must not have stolen v1's Scope.close while v2 was closing.
+          expect(yield* Deferred.isDone(v1CloseStarted)).toBe(false);
+          yield* Deferred.succeed(releaseV2Close, undefined);
+          yield* Deferred.await(v1CloseStarted);
+          yield* Effect.yieldNow;
+          expect(reconcileFiber.pollUnsafe()).toBeUndefined();
+          expect(v1Finalized).toBe(false);
+          yield* Deferred.succeed(releaseV1Close, undefined);
+          yield* Fiber.join(reconcileFiber);
+          expect(v1Finalized).toBe(true);
+        } else {
+          // Natural drain starts closing v1's async finalizer just before reconcile arrives.
+          const drainInterrupt = yield* Fiber.interrupt(holdFirst).pipe(
+            Effect.forkChild({ startImmediately: true }),
+          );
+          yield* Deferred.await(v1CloseStarted);
+          const reconcileFiber = yield* mutator
+            .reconcile({})
+            .pipe(Effect.forkChild({ startImmediately: true }));
+          yield* Effect.yieldNow;
+          expect(reconcileFiber.pollUnsafe()).toBeUndefined();
+          expect(v1Finalized).toBe(false);
+          yield* Deferred.succeed(releaseV1Close, undefined);
+          yield* Fiber.join(reconcileFiber);
+          yield* Fiber.join(drainInterrupt);
+          expect(v1Finalized).toBe(true);
+        }
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("lists a blocked driver's instances as unavailable without running them", () =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("codex");

@@ -64,6 +64,7 @@ interface LiveEntry {
   readonly markRetired: () => void;
   readonly notifySuperseded: Effect.Effect<void>;
   readonly notifyRetired: Effect.Effect<void>;
+  readonly closeScope: Effect.Effect<void>;
   readonly setPresentation: (entry: ProviderInstanceConfig) => void;
 }
 
@@ -445,13 +446,34 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
   // their processes are stopped.
   const retired = yield* Deferred.make<void>();
   const superseded = yield* Deferred.make<void>();
+  const closed = yield* Deferred.make<void>();
   let isRetired = false;
   let isSuperseded = false;
+  let closing = false;
+  let sessions = 0;
+  let onDrained: (() => void) | undefined;
   const markRetired = () => {
     isRetired = true;
+    onDrained = undefined;
   };
   const notifyRetired = Deferred.done(retired, Exit.void).pipe(Effect.asVoid);
   const notifySuperseded = Deferred.done(superseded, Exit.void).pipe(Effect.asVoid);
+  // Single-flight scope close so concurrent callers (reconcile + natural drain) all await async finalizers.
+  const closeScope = Effect.suspend(() => {
+    if (closing) return Deferred.await(closed);
+    closing = true;
+    return Effect.uninterruptible(
+      Scope.close(childScope, Exit.void).pipe(
+        Effect.catchDefect((defect) =>
+          Effect.logWarning("Failed to close retired provider scope", {
+            instanceId: rawInstanceId,
+            defect,
+          }),
+        ),
+        Effect.ensuring(Deferred.done(closed, Exit.void)),
+      ),
+    );
+  });
   yield* Scope.addFinalizer(
     childScope,
     Effect.suspend(() => {
@@ -460,8 +482,6 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
     }),
   );
   const created = createResult.success;
-  let sessions = 0;
-  let onDrained: (() => void) | undefined;
   const lease = Effect.acquireRelease(
     Effect.sync(() => {
       if (onDrained || isRetired) return false;
@@ -472,20 +492,12 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
       Effect.suspend(() => {
         if (!acquired) return Effect.void;
         sessions--;
-        if (sessions !== 0 || !onDrained) return Effect.void;
-        onDrained();
+        if (sessions !== 0 || !onDrained || isRetired) return Effect.void;
+        const onClosed = onDrained;
         markRetired();
         return notifyRetired.pipe(
-          Effect.andThen(
-            Scope.close(childScope, Exit.void).pipe(
-              Effect.catchDefect((defect) =>
-                Effect.logWarning("Failed to close drained provider scope", {
-                  instanceId: rawInstanceId,
-                  defect,
-                }),
-              ),
-            ),
-          ),
+          Effect.andThen(closeScope),
+          Effect.ensuring(Effect.sync(onClosed)),
         );
       }),
   );
@@ -536,6 +548,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
       markRetired,
       notifySuperseded,
       notifyRetired,
+      closeScope,
     },
   };
 });
@@ -553,17 +566,8 @@ const makeReconcile = <R>(input: {
 ) => Effect.Effect<void, never, R | SecretResolver.SecretResolver>) => {
   const { state, driversById, blockedReason, parentScope } = input;
   const draining = new Set<LiveEntry>();
-  const closeScopes = (scopes: ReadonlyArray<Scope.Closeable>) =>
-    Effect.forEach(
-      scopes,
-      (scope) =>
-        Scope.close(scope, Exit.void).pipe(
-          Effect.catchDefect((defect) =>
-            Effect.logWarning("Failed to close retired provider scope", { defect }),
-          ),
-        ),
-      { discard: true },
-    );
+  const closeEntries = (entries: ReadonlyArray<LiveEntry>) =>
+    Effect.forEach(entries, (live) => live.closeScope, { discard: true });
   return (configMap, rebuild = new Set(), deferSecrets = false, carried = new Map()) =>
     Effect.gen(function* () {
       const previousEntries = yield* Ref.get(state.entries);
@@ -625,7 +629,7 @@ const makeReconcile = <R>(input: {
           return [removed, nextEntries] as const;
         });
         for (const live of retiredEntries) yield* live.notifyRetired;
-        yield* closeScopes(retiredEntries.map((live) => live.scope));
+        yield* closeEntries(retiredEntries);
       }).pipe(Effect.uninterruptible);
 
       const parkedSnapshot = (instanceId: ProviderInstanceId, entry: ProviderInstanceConfig) => {
@@ -776,7 +780,7 @@ const makeReconcile = <R>(input: {
         yield* Ref.set(state.secretsUnreadable, builtSecretsUnreadable);
         for (const live of retiredEntries) yield* live.notifyRetired;
         for (const live of supersededEntries) yield* live.notifySuperseded;
-        yield* closeScopes(retiredEntries.map((live) => live.scope));
+        yield* closeEntries(retiredEntries);
         if (entriesChanged || unavailableChanged) {
           yield* PubSub.publish(state.changes, undefined);
         }
