@@ -90,7 +90,16 @@ function parseTranscript(text: string, live = false): ReadonlyArray<Entry> | und
 
 // A fork can also be opened from Claude itself. Never append to or delete someone else's work.
 export function isUnusedClaudeCompaction(text: string, interruptedCut?: string) {
+  return unusedCompaction(parseTranscript(text), interruptedCut);
+}
+
+/** The copy's parsed entries for `claudePreparedCompactionTail`, when it is an unused compaction. */
+export function parseUnusedClaudeCompaction(text: string): ReadonlyArray<object> | undefined {
   const entries = parseTranscript(text);
+  return unusedCompaction(entries) ? entries : undefined;
+}
+
+function unusedCompaction(entries: ReadonlyArray<Entry> | undefined, interruptedCut?: string) {
   const title = entries?.findLast((entry) => field(entry, "type") === "custom-title");
   if (!entries || field(title, "customTitle") !== CLAUDE_COMPACTION_TITLE) return false;
   // Only cleanup may accept Claude's queued task notification: a failed copy is still
@@ -355,25 +364,24 @@ export function claudeCompactionCutPoint(transcript: string): string | undefined
 }
 
 /**
- * The lines that append the source's work after `cutPoint` to the compacted copy, or undefined
- * when the source no longer continues from the cut (compacted, rewound) or an entry is not one
- * this understands. Each appended entry is re-chained after the copy's newest entry and records
- * the source entry it came from, as Claude's own fork does.
+ * The source's work after `cutPoint` to append to the compacted copy, or undefined when the
+ * source no longer continues from the cut (compacted, rewound) or an entry is not one this
+ * understands. `lines` re-chains each appended entry after the copy's newest entry and records
+ * the source entry it came from, as Claude's own fork does; `size` is how many ids it takes.
  */
 export function claudePreparedCompactionTail(input: {
   readonly source: string;
   readonly sourceLive?: boolean;
   readonly settledCursor?: string | null | undefined;
-  readonly copy: string;
+  readonly copy: ReadonlyArray<object>;
   readonly sourceSessionId: string;
   readonly copySessionId: string;
   readonly cutPoint: string;
-  readonly newUuid: () => string;
 }) {
   const sourceEntries = parseTranscript(input.source, input.sourceLive);
-  const copyEntries = parseTranscript(input.copy);
+  const copyEntries = input.copy;
   const sourceChain = sourceEntries === undefined ? undefined : activeChain(sourceEntries);
-  if (sourceEntries === undefined || copyEntries === undefined || sourceChain === undefined) {
+  if (sourceEntries === undefined || sourceChain === undefined) {
     return undefined;
   }
   const cutIndex = sourceChain.findIndex((entry) => uuidOf(entry) === input.cutPoint);
@@ -393,8 +401,8 @@ export function claudePreparedCompactionTail(input: {
   )
     return undefined;
   const copyHead = copyEntries.findLast(isChainEntry);
-  let parentUuid = copyHead === undefined ? undefined : uuidOf(copyHead);
-  if (parentUuid === undefined) return undefined;
+  const copyHeadUuid = copyHead === undefined ? undefined : uuidOf(copyHead);
+  if (copyHeadUuid === undefined) return undefined;
 
   const tail = tailWithParallelCalls(sourceEntries, sourceChain, cutIndex, input.cutPoint);
   if (tail === undefined) return undefined;
@@ -423,40 +431,48 @@ export function claudePreparedCompactionTail(input: {
     }
   }
   if (results.size !== calls.size) return undefined;
-  const copiedUuids = new Map<string, string>();
-  const lines: Array<string> = [];
-  for (const entry of tail) {
-    if (field(entry, "sessionId") !== input.sourceSessionId) return undefined;
-    const sourceUuid = uuidOf(entry)!;
-    const uuid = input.newUuid();
-    copiedUuids.set(sourceUuid, uuid);
-    const {
-      logicalParentUuid: _logicalParent,
-      sourceToolAssistantUUID,
-      ...rest
-    } = entry as Record<string, unknown>;
-    const toolAssistant =
-      typeof sourceToolAssistantUUID === "string"
-        ? copiedUuids.get(sourceToolAssistantUUID)
-        : undefined;
-    lines.push(
-      JSON.stringify({
-        ...rest,
-        uuid,
-        parentUuid,
-        sessionId: input.copySessionId,
-        forkedFrom: { sessionId: input.sourceSessionId, messageUuid: sourceUuid },
-        ...(toolAssistant === undefined ? {} : { sourceToolAssistantUUID: toolAssistant }),
-      }),
-    );
-    parentUuid = uuid;
-  }
-  // Claude resumes at the newest last-prompt's leaf when the copy has one.
-  if (copyEntries.some((entry) => field(entry, "type") === "last-prompt") && tail.length > 0) {
-    lines.push(
-      JSON.stringify({ type: "last-prompt", leafUuid: parentUuid, sessionId: input.copySessionId }),
-    );
-  }
+  if (tail.some((entry) => field(entry, "sessionId") !== input.sourceSessionId)) return undefined;
+  const lines = (newUuid: () => string) => {
+    const copiedUuids = new Map<string, string>();
+    const rendered: Array<string> = [];
+    let parentUuid = copyHeadUuid;
+    for (const entry of tail) {
+      const sourceUuid = uuidOf(entry)!;
+      const uuid = newUuid();
+      copiedUuids.set(sourceUuid, uuid);
+      const {
+        logicalParentUuid: _logicalParent,
+        sourceToolAssistantUUID,
+        ...rest
+      } = entry as Record<string, unknown>;
+      const toolAssistant =
+        typeof sourceToolAssistantUUID === "string"
+          ? copiedUuids.get(sourceToolAssistantUUID)
+          : undefined;
+      rendered.push(
+        JSON.stringify({
+          ...rest,
+          uuid,
+          parentUuid,
+          sessionId: input.copySessionId,
+          forkedFrom: { sessionId: input.sourceSessionId, messageUuid: sourceUuid },
+          ...(toolAssistant === undefined ? {} : { sourceToolAssistantUUID: toolAssistant }),
+        }),
+      );
+      parentUuid = uuid;
+    }
+    // Claude resumes at the newest last-prompt's leaf when the copy has one.
+    if (copyEntries.some((entry) => field(entry, "type") === "last-prompt") && tail.length > 0) {
+      rendered.push(
+        JSON.stringify({
+          type: "last-prompt",
+          leafUuid: parentUuid,
+          sessionId: input.copySessionId,
+        }),
+      );
+    }
+    return rendered;
+  };
   // Claude relinks preserved messages from before the boundary when it resumes the copy.
   // Older versions only identify a segment, so keep the source's conservative budget there.
   const metadata = field(copyEntries[boundary], "compactMetadata");
@@ -465,9 +481,14 @@ export function claudePreparedCompactionTail(input: {
   if (Array.isArray(ids)) {
     const keep = new Set<unknown>(ids);
     const retained = copyEntries.filter((entry) => keep.has(uuidOf(entry)));
-    return { lines, retained: retained.length === keep.size ? retained.concat(tail) : undefined };
+    return {
+      size: tail.length,
+      lines,
+      retained: retained.length === keep.size ? retained.concat(tail) : undefined,
+    };
   }
   return {
+    size: tail.length,
     lines,
     retained: preserved || field(metadata, "preservedSegment") ? undefined : tail,
   };

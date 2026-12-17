@@ -1010,6 +1010,32 @@ export const Server = {
     });
   },
 
+  expectSkillMentions(
+    host: HostRef,
+    expected: ReadonlyArray<{
+      readonly instanceId: string;
+      readonly skills: ReadonlyArray<string>;
+    }>,
+  ): StoryStep {
+    const names = (
+      mentions: ReadonlyArray<{
+        readonly instanceId: string;
+        readonly skills: ReadonlyArray<{ readonly name: string }>;
+      }>,
+    ) =>
+      JSON.stringify(
+        mentions.map((entry) => [entry.instanceId, entry.skills.map((skill) => skill.name)]),
+      );
+    const wanted = JSON.stringify(expected.map((entry) => [entry.instanceId, entry.skills]));
+    return expectStep(`${host.environmentId} retained skill mentions`, (state) =>
+      awaitAtom(
+        booted(state).registry,
+        booted(state).atoms.skillMentionsAtom(host.environmentId),
+        (mentions) => names(mentions) === wanted,
+      ),
+    );
+  },
+
   pushConfigSnapshot(host: HostRef, update: (current: ServerConfig) => ServerConfig): StoryStep {
     return doStep(`push ServerConfig snapshot on ${host.environmentId}`, (state) => {
       const h = state.host(host);

@@ -566,7 +566,13 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(matches).toHaveLength(2);
     surface.revealMatch(matches[0]!, "error");
     expect(surface.findMatches("error")).toEqual(matches);
+    expect(surface.findMatches("build error")).toEqual([{ row: 0, index: 0 }]);
+    expect(surface.getSelection()).toBe("error");
+    expect(surface.findMatches("not present")).toHaveLength(0);
     expect(scan).toHaveBeenCalledTimes(1);
+    surface.clearFindCache();
+    expect(surface.findMatches("build")).toHaveLength(1);
+    expect(scan).toHaveBeenCalledTimes(2);
     surface.write("\r\nerror");
     expect(surface.findMatches("error")).toHaveLength(3);
     surface.resetAndWrite("12345678error");
@@ -591,6 +597,33 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(surface.getSelection()).toBe("row 6\nrow 7\nrow 8");
   });
 
+  it("reuses an OSC 8 hover range until output changes the viewport", async () => {
+    const harness = createHarness();
+    const surface = await harness.create();
+    const link = (label: string) => `\x1b]8;;https://t3.codes\x1b\\${label}\x1b]8;;\x1b\\`;
+    surface.write(link("terminal link"));
+    harness.flushFrame();
+    const lookup = vi.spyOn(GhosttyTerminalCore.prototype, "hyperlinkAt");
+    harness.pointer("pointermove", 5, 0);
+    lookup.mockClear();
+    harness.pointer("pointermove", 21, 0);
+    expect(lookup).toHaveBeenCalledTimes(1);
+
+    // Still the same URI and pointer cell, but the output shortened its range.
+    surface.write("\r\x1b[2K" + link("short"));
+    lookup.mockClear();
+    harness.pointer("pointermove", 21, 0);
+    expect(lookup.mock.calls.length).toBeGreaterThan(1);
+    harness.flushFrame();
+    harness.pointer("pointermove", 85, 0);
+    expect(harness.canvas.style.cursor).toBe("");
+
+    harness.pointer("pointermove", 5, 0);
+    lookup.mockClear();
+    harness.pointer("pointermove", 21, 0);
+    expect(lookup).toHaveBeenCalledTimes(1);
+  });
+
   it("scrolls when the wheel turns over the scrollbar", async () => {
     const harness = createHarness();
     const surface = await harness.create();
@@ -605,6 +638,23 @@ describe("GhosttyTerminalSurface visibility", () => {
     surface.scrollbar.dispatchEvent(wheel);
     expect(wheel.defaultPrevented).toBe(true);
     expect(harness.onData).toHaveBeenCalledWith(expect.stringContaining("\x1b[B"));
+  });
+
+  it("reports browser Back and Forward as side buttons rather than scrolls", async () => {
+    const harness = createHarness();
+    const surface = await harness.create();
+    surface.write("\x1b[?1000h\x1b[?1006h");
+    harness.flushFrame();
+    harness.pointer("pointerdown", 5, 8, {}, 3);
+    harness.pointer("pointerup", 5, 0, {}, 3);
+    harness.pointer("pointerdown", 5, 16, {}, 4);
+    harness.pointer("pointerup", 5, 0, {}, 4);
+    expect(harness.onData.mock.calls).toEqual([
+      ["\x1b[<128;1;1M"],
+      ["\x1b[<128;1;1m"],
+      ["\x1b[<129;1;1M"],
+      ["\x1b[<129;1;1m"],
+    ]);
   });
 
   it.each([
