@@ -11,6 +11,7 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { ScrollToEndButton, WorkspaceFileDropOverlay } from "./chat/TimelineOverlays";
+import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "./chat/composerFocusRedirect";
 import { usePasteToFocusComposer } from "./chat/usePasteToFocusComposer";
 import { useFocusComposerOnThreadOpen } from "./chat/useFocusComposerOnThreadOpen";
 import {
@@ -3307,6 +3308,8 @@ export default function ChatView(props: ChatViewProps) {
       !answerableApproval ||
       event.isComposing ||
       event.keyCode === 229 ||
+      // A dialog or menu may cover the approval; a chord must not answer it unseen.
+      ownerDocument.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null ||
       answerableApproval.options?.some((option) => option.decision === decision) === false
     )
       return false;
