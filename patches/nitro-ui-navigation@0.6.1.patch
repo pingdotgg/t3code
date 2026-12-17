@@ -4051,7 +4051,7 @@ index b9f79185701b9cc09c73b2583cc67bf3dceda556..6d238b6bb709ecebf3bf1b477985bf90
      back.isEnabled = screen.onAndroidBackPress != null
    }
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/NavigationStackScreenView.kt b/android/src/main/java/com/margelo/nitro/navigation/NavigationStackScreenView.kt
-index effd689d515c635b6acb4899d56199d7b12f768f..9ddedc075383675963d0366cc4828254224f0455 100644
+index effd689d515c635b6acb4899d56199d7b12f768f..83fe821e7cf10a468dcfc890c49ebc0bc11a0b7c 100644
 --- a/android/src/main/java/com/margelo/nitro/navigation/NavigationStackScreenView.kt
 +++ b/android/src/main/java/com/margelo/nitro/navigation/NavigationStackScreenView.kt
 @@ -1,39 +1,159 @@
@@ -4220,7 +4220,7 @@ index effd689d515c635b6acb4899d56199d7b12f768f..9ddedc075383675963d0366cc4828254
    }
  
    fun updateHeader(
-@@ -43,29 +163,174 @@ internal class NavigationStackScreenView(context: Context, val content: View) :
+@@ -43,29 +163,178 @@ internal class NavigationStackScreenView(context: Context, val content: View) :
      canGoBack: Boolean,
      onBack: View.OnClickListener?,
    ): Boolean {
@@ -4269,7 +4269,9 @@ index effd689d515c635b6acb4899d56199d7b12f768f..9ddedc075383675963d0366cc4828254
 +    val showToggle = !canGoBackState && !isPlaceholder && sidebarToggleState != null && sidebarToggleListener != null
 +    when {
 +      canGoBackState -> {
-+        toolbar.setNavigationIcon(com.margelo.nitroui.runtime.R.drawable.nitro_arrow_back)
++        // The app's Pierre back arrow, when it ships one; Nitro UI's own otherwise.
++        val backId = context.resources.getIdentifier("ic_t3_arrow_back", "drawable", context.packageName)
++        toolbar.setNavigationIcon(if (backId != 0) backId else com.margelo.nitroui.runtime.R.drawable.nitro_arrow_back)
 +        toolbar.navigationIcon?.mutate()?.setTint(tint)
 +        toolbar.navigationContentDescription = "Navigate up"
 +        toolbar.setNavigationOnClickListener(backListener)
@@ -4337,6 +4339,8 @@ index effd689d515c635b6acb4899d56199d7b12f768f..9ddedc075383675963d0366cc4828254
 +    toolbar.setTitleTextColor(fg)
 +    toolbar.setSubtitleTextColor(palette.headerMuted)
 +    toolbar.navigationIcon?.mutate()?.setTint(fg)
++    val moreId = context.resources.getIdentifier("ic_t3_more", "drawable", context.packageName)
++    if (moreId != 0) toolbar.overflowIcon = context.getDrawable(moreId)
 +    toolbar.overflowIcon?.mutate()?.setTint(fg)
 +    styleNavigationButton(palette)
 +    styleToolbarTextViews(fg, palette.headerMuted)
@@ -4406,7 +4410,7 @@ index effd689d515c635b6acb4899d56199d7b12f768f..9ddedc075383675963d0366cc4828254
    private fun headerTitle(title: String, tint: Int?): CharSequence {
      if (tint == null) return title
      val styled = SpannableString(title)
-@@ -74,8 +339,22 @@ internal class NavigationStackScreenView(context: Context, val content: View) :
+@@ -74,8 +343,22 @@ internal class NavigationStackScreenView(context: Context, val content: View) :
    }
  
    private fun updatePadding() {

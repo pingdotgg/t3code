@@ -45,10 +45,12 @@ it.effect("keeps artifacts private and limits CI reader credentials to reads", (
       Cache.layer.pipe(
         Layer.provide([
           Layer.succeed(Cache.Bindings, {
-            developerKeys: "{}",
-            readerKeys: JSON.stringify({
-              "ci-reader": "210eb3d2c67a7207923e1999751300a87a2dd22839b258b80c3d805a6fe64984",
-            }),
+            credentials: {
+              get: async (key: string) =>
+                key === "reader/ci-reader"
+                  ? "210eb3d2c67a7207923e1999751300a87a2dd22839b258b80c3d805a6fe64984"
+                  : null,
+            },
             ARTIFACTS: { get: vi.fn(async () => ({ size: 4, body: new Blob(["data"]).stream() })) },
             readLimit: { limit: async () => ({ success: true }) },
             storeLimit: { limit: async () => ({ success: true }) },
@@ -85,9 +87,8 @@ it.effect("rejects anonymous and invalid Basic requests before admission", () =>
       Cache.layer.pipe(
         Layer.provide([
           Layer.succeed(Cache.Bindings, {
-            developerKeys: "{}",
-            readerKeys: "{}",
-          } as Cache.Bindings["Service"]),
+            credentials: { get: async () => null },
+          } as unknown as Cache.Bindings["Service"]),
           Layer.succeed(Admission.Admission, {
             withPermit: () => Effect.die("Unauthenticated request reached admission"),
           }),
