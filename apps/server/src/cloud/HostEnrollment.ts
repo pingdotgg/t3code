@@ -32,7 +32,9 @@ import { acquireServiceSelectionLock } from "./serviceSelectionLock.ts";
  * normal link flow exactly once. See docs/internals/06_t3-connect.md.
  */
 
-const RETRY_HINT = "Run `t3 connect --for <email>` to ask again.";
+export const formatRetryHint = (connect: string) =>
+  `Run \`${connect} --for <email>\` to ask again.`;
+export const RETRY_HINT = formatRetryHint("t3 connect");
 
 /** `failed` is local only: the approval was spent but this machine did not finish linking. */
 export const LocalHostRequestStatus = Schema.Union([
