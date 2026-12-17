@@ -1694,6 +1694,153 @@ process.send({ type: "request-update", targetVersion: "1.1.0", dbPath: paths.dat
     }),
   );
 
+  it.effect.each(["copies", "rejects clone flags"] as const)(
+    "keeps WAL commits in the backup when another process closes the database mid-copy and cp %s",
+    (cp) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-backup-bystander-" });
+        const statePath = path.join(root, "runtime", "service-state.json");
+        const dbPath = path.join(root, "userdata", "state.sqlite");
+        yield* fs.makeDirectory(path.dirname(dbPath), { recursive: true });
+
+        // A server stopped with its latest commits only in the WAL.
+        const server = new NodeSqlite.DatabaseSync(dbPath);
+        server.exec("PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;");
+        server.exec(
+          "CREATE TABLE events (payload TEXT); INSERT INTO events VALUES ('checkpointed');",
+        );
+        server.exec("PRAGMA wal_checkpoint(TRUNCATE); INSERT INTO events VALUES ('only in WAL');");
+        for (const suffix of ["", "-wal", "-shm"]) {
+          yield* fs.copyFile(`${dbPath}${suffix}`, `${dbPath}${suffix}.left`);
+        }
+        server.close();
+        for (const suffix of ["", "-wal", "-shm"]) {
+          yield* fs.rename(`${dbPath}${suffix}.left`, `${dbPath}${suffix}`);
+        }
+
+        // A CLI command such as `t3 auth session issue` opens and closes the database mid-copy.
+        const bin = path.join(root, "bin");
+        yield* fs.makeDirectory(bin, { recursive: true });
+        yield* fs.writeFileString(
+          path.join(bin, "cp"),
+          `#!${process.execPath}
+const { copyFileSync } = require("node:fs");
+const args = process.argv.slice(2);
+const [source, destination] = args.slice(-2);
+const rejected = ${cp === "rejects clone flags"} && args.length > 2;
+if (!rejected) copyFileSync(source, destination);
+if (destination.endsWith("/database") || destination.endsWith("/database-wal")) {
+  const bystander = new (require("node:sqlite").DatabaseSync)(source.replace(/-wal$/, ""));
+  bystander.prepare("SELECT count(*) FROM sqlite_schema").get();
+  bystander.close();
+}
+process.exit(rejected ? 1 : 0);
+`,
+        );
+        yield* fs.chmod(path.join(bin, "cp"), 0o755);
+        // The launcher only shells out to cp on Linux and macOS.
+        vi.stubEnv("PATH", `${bin}:${(yield* HostProcess.Environment).PATH ?? ""}`);
+        yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
+
+        const childSource = `
+const context = JSON.parse(process.env.T3_SERVICE_LAUNCHER_CONTEXT);
+process.exit(context.update?.status === "pending" ? 1 : 0);
+`;
+        for (const version of ["1.0.0", "1.1.0"]) {
+          yield* writeFakeRuntime(
+            fs,
+            path,
+            path.join(root, "runtime", "versions", version),
+            childSource,
+          );
+        }
+        const pending = {
+          protocol: SERVICE_LAUNCHER_PROTOCOL,
+          activeVersion: "1.0.0",
+          update: {
+            id: "update-1",
+            fromVersion: "1.0.0",
+            targetVersion: "1.1.0",
+            dbPath,
+            status: "pending",
+          },
+        } as const;
+        yield* Effect.promise(() => writeServiceState(statePath, pending));
+        const launcher = new Launcher(root, pending, {
+          backupSpaceProbe: { canClone: async () => false },
+        });
+        yield* Effect.promise(() =>
+          launcher.run().then(
+            () => Promise.reject(new Error("launcher unexpectedly completed")),
+            () => Promise.resolve(),
+          ),
+        );
+
+        const state = yield* Effect.promise(() => readServiceState(statePath));
+        assert.equal(state.update?.status, "rolled-back");
+        const restored = new NodeSqlite.DatabaseSync(dbPath);
+        try {
+          assert.deepEqual(
+            restored
+              .prepare("SELECT payload FROM events ORDER BY rowid")
+              .all()
+              .map((row) => row.payload),
+            ["checkpointed", "only in WAL"],
+          );
+        } finally {
+          restored.close();
+        }
+      }),
+  );
+
+  it.effect("logs why the pre-update database backup failed", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-backup-failed-" });
+      const statePath = path.join(root, "runtime", "service-state.json");
+      const dbPath = path.join(root, "userdata", "missing.sqlite");
+      for (const version of ["1.0.0", "1.1.0"]) {
+        yield* writeFakeRuntime(
+          fs,
+          path,
+          path.join(root, "runtime", "versions", version),
+          "process.exit(0);",
+        );
+      }
+      const pending = {
+        protocol: SERVICE_LAUNCHER_PROTOCOL,
+        activeVersion: "1.0.0",
+        update: {
+          id: "update-1",
+          fromVersion: "1.0.0",
+          targetVersion: "1.1.0",
+          dbPath,
+          status: "pending",
+        },
+      } as const;
+      yield* Effect.promise(() => writeServiceState(statePath, pending));
+      const lines: Array<string> = [];
+      const launcher = new Launcher(root, pending, {
+        backupSpaceProbe: { canClone: async () => false },
+        writeLog: (line) => lines.push(line),
+      });
+      yield* Effect.promise(() => launcher.run().catch(() => undefined));
+
+      const state = yield* Effect.promise(() => readServiceState(statePath));
+      assert.equal(state.update?.status, "failed");
+      assert.equal(
+        state.update?.status === "failed" ? state.update.reason : undefined,
+        "db-backup-failed",
+      );
+      assert.isTrue(
+        lines.some((line) => line.includes("Backing up the database") && line.includes("ENOENT")),
+      );
+    }),
+  );
+
   it.effect("checks database backup space against clone or full-copy needs", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

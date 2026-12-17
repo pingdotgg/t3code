@@ -36,12 +36,23 @@ export function visiblePdfPages(
   scrollTop: number,
   viewportHeight: number,
 ) {
-  return ratios.flatMap((ratio, index) =>
-    offsets[index + 1]! >= scrollTop - viewportHeight &&
-    offsets[index]! <= scrollTop + viewportHeight * 3
-      ? [{ index, ratio }]
-      : [],
-  );
+  // Find the first page whose bottom touches the overscan area, then visit only that window.
+  let start = 0;
+  let end = ratios.length;
+  while (start < end) {
+    const mid = Math.floor((start + end) / 2);
+    if (offsets[mid + 1]! < scrollTop - viewportHeight) start = mid + 1;
+    else end = mid;
+  }
+  const pages: { index: number; ratio: number }[] = [];
+  for (
+    let index = start;
+    index < ratios.length && offsets[index]! <= scrollTop + viewportHeight * 3;
+    index++
+  ) {
+    pages.push({ index, ratio: ratios[index]! });
+  }
+  return pages;
 }
 
 export function pdfPageScrollTop(offsets: readonly number[], index: number) {
@@ -90,8 +101,10 @@ function foldPdfFindCharacters(text: string) {
   // NFC makes a letter and its separate accent the one character a query types. It follows the
   // lowercasing, which lets more compose (capital iota takes a diaeresis, lowercase an acute too),
   // and the dropped dot, which lets the marks behind it join the i.
+  // Limit NFKC to fullwidth letters and digits and Latin ligatures: 10² is not 102.
   return text
     .toLowerCase()
+    .replace(/[\uff10-\uff19\uff41-\uff5a\ufb00-\ufb06]/g, (char) => char.normalize("NFKC"))
     .normalize("NFC")
     .replace(/i\u0307/g, "i")
     .normalize("NFC")
