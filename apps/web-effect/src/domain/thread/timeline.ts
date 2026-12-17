@@ -2137,6 +2137,9 @@ function supersededAttemptFolds(
   unfoldedRuns: ReadonlySet<string>,
   retained: ReadonlySet<Entry>,
 ): Pick<AttemptFolds, "idOf" | "anchors"> {
+  if (!entries.some((entry) => entry.attempt?.status === "superseded")) {
+    return { idOf: NO_ATTEMPT_FOLDS.idOf, anchors: NO_ATTEMPT_FOLDS.anchors };
+  }
   const retainedAttempts = new Set(
     entries.flatMap((entry) =>
       entry.attempt !== null && retained.has(entry) ? [entry.attempt.id] : [],
