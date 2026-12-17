@@ -237,7 +237,8 @@ class GoogleVoiceTranscriberTest {
       val error = GenAiException(Exception("Preparation failed"), errorCode)
       val client = Client(FeatureStatus.DOWNLOADABLE, onDownload = { throw error })
       val result = runCatching {
-        prepareGoogleVoiceTranscription(Locale.US) { _, candidateMode ->
+        prepareGoogleVoiceTranscription(Locale.UK) { candidate, candidateMode ->
+          assertEquals(Locale.UK, candidate)
           assertEquals(SpeechRecognizerOptions.Mode.MODE_ADVANCED, candidateMode)
           client
         }
