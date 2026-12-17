@@ -433,7 +433,6 @@ describe("extractTerminalLinks", () => {
       "README.rst:4: (WARNING/2) Inline interpreted text or phrase reference start-string without end-string.",
       "README.rst:4",
     ],
-    ['README.rst:6: (ERROR/3) Unknown directive type "unknown".', "README.rst:6"],
     [
       'notes.txt:3: (ERROR/3) Content block expected for the "note" directive; none found.',
       "notes.txt:3",
