@@ -204,13 +204,14 @@ function decide(files, packages, full) {
 
 function main() {
   const args = process.argv.slice(2);
-  const pathsIndex = args.indexOf("--paths");
+  const paths0Index = args.indexOf("--paths0");
+  const pathsIndex = paths0Index === -1 ? args.indexOf("--paths") : paths0Index;
   const files =
     pathsIndex === -1
       ? null
       : fs
           .readFileSync(args[pathsIndex + 1], "utf8")
-          .split("\n")
+          .split(paths0Index === -1 ? "\n" : "\0")
           .filter(Boolean);
   const { affected, outputs } = decide(files, readWorkspace(), args.includes("--full"));
 
