@@ -226,7 +226,6 @@ function OptionMenu(props: {
     selected: boolean;
     onPress: () => void;
   }>;
-  readonly isLast?: boolean;
 }) {
   return (
     <Menu
@@ -248,19 +247,15 @@ function OptionMenu(props: {
         }
       }}
     >
-      <View
-        className={cn(
-          "min-h-[48px] flex-row items-center gap-2 ml-[16px] pr-[14px] py-[10px]",
-          !props.isLast && "border-b border-border-subtle",
-        )}
-      >
-        <Text className="shrink text-base text-foreground" numberOfLines={1}>
-          {props.label}
-        </Text>
-        <View className="grow" />
-        <Text className="shrink text-[15px] text-foreground-muted" numberOfLines={1}>
-          {props.value}
-        </Text>
+      <View className="min-h-[56px] flex-row items-center gap-2 px-3 py-2">
+        <View className="min-w-0 flex-1">
+          <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+            {props.label}
+          </Text>
+          <Text className="text-[15px] font-t3-medium text-foreground" numberOfLines={1}>
+            {props.value}
+          </Text>
+        </View>
         <SymbolView
           name={{ ios: "chevron.up.chevron.down", android: "keyboard_arrow_down" }}
           size={12}
@@ -278,7 +273,7 @@ function SwitchRow(props: {
   readonly onValueChange: (value: boolean) => void;
 }) {
   return (
-    <View className="ml-4 min-h-[48px] flex-row items-center justify-between gap-2 border-b border-border-subtle pr-3.5 py-2">
+    <View className="min-h-[56px] flex-row items-center justify-between gap-2 px-3 py-2">
       <Text className="shrink text-base text-foreground" numberOfLines={1}>
         {props.label}
       </Text>
@@ -845,7 +840,7 @@ function ThreadSettingsOptionsItem(props: {
         ) : null}
       </View>
       <Animated.View
-        className="overflow-hidden rounded-2xl bg-grouped-card"
+        className="flex-row flex-wrap gap-2"
         layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}
       >
         {session.displayedDescriptors.map((descriptor) => {
@@ -861,6 +856,7 @@ function ThreadSettingsOptionsItem(props: {
                 );
             return (
               <Animated.View
+                className="grow basis-[156px] overflow-hidden rounded-2xl bg-grouped-card"
                 key={descriptor.id}
                 entering={
                   props.animationsReady ? THREAD_SETTINGS_OPTION_ENTER_TRANSITION : undefined
@@ -901,6 +897,7 @@ function ThreadSettingsOptionsItem(props: {
           }
           return (
             <Animated.View
+              className="grow basis-[156px] overflow-hidden rounded-2xl bg-grouped-card"
               key={descriptor.id}
               entering={props.animationsReady ? THREAD_SETTINGS_OPTION_ENTER_TRANSITION : undefined}
               exiting={props.animationsReady ? THREAD_SETTINGS_OPTION_EXIT_TRANSITION : undefined}
@@ -914,9 +911,11 @@ function ThreadSettingsOptionsItem(props: {
             </Animated.View>
           );
         })}
-        <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
+        <Animated.View
+          className="grow basis-[156px] overflow-hidden rounded-2xl bg-grouped-card"
+          layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}
+        >
           <OptionMenu
-            isLast
             label={gt({ context: "agent permission mode setting" })`Runtime`}
             value={(() => {
               const label = session.runtimeModeChoices.find(
@@ -1092,7 +1091,7 @@ function ThreadSettingsMainContent(props: {
   const [height, setHeight] = useState(0);
   const searching = session.searchQuery.trim().length > 0;
   const pinsOptions =
-    !searching && height >= Math.max(400, 200 + session.displayedDescriptors.length * 50);
+    !searching && height >= Math.max(400, 200 + session.displayedDescriptors.length * 64);
   const showModel = !catalogItems.some(
     (item) => item.kind === "model" && session.isApplied(item.option),
   );
@@ -1176,52 +1175,57 @@ function ThreadSettingsMainContent(props: {
 
   return (
     <View
-      className="flex-1 flex-row bg-screen"
+      className="flex-1 bg-screen"
       style={[
         READABLE_WIDTH_STYLE,
         { paddingTop: props.topInset, paddingBottom: props.bottomInset },
       ]}
     >
-      <ModelRail />
-      <View className="my-2 w-px bg-foreground/[0.08]" />
       <View className="flex-1" onLayout={(event) => setHeight(event.nativeEvent.layout.height)}>
-        <View className="flex-1">
-          {
-            // oxlint-disable-next-line t3code/require-registered-list-scroll -- Sheet content; sheets sit outside workspace columns and keep their own header handling.
-            <AnimatedLegendList
-              alwaysBounceVertical
-              automaticallyAdjustsScrollIndicatorInsets
-              key={searching ? "search" : session.rail}
-              className="flex-1"
-              contentContainerStyle={{ paddingTop: 6, paddingBottom: pinsOptions ? 20 : 16 }}
-              contentInsetAdjustmentBehavior="never"
-              data={listItems}
-              estimatedItemSize={50}
-              extraData={animationsReady}
-              getItemType={(item) =>
-                item.kind === "model" && item.showProvider ? "favoriteModel" : item.kind
-              }
-              itemLayoutAnimation={THREAD_SETTINGS_CATALOG_LAYOUT_TRANSITION}
-              keyExtractor={(item) => item.key}
-              keyboardDismissMode="on-drag"
-              keyboardShouldPersistTaps="handled"
-              maintainVisibleContentPosition={THREAD_SETTINGS_MAINTAIN_VISIBLE_CONTENT_POSITION}
-              recycleItems
-              refreshControl={
-                session.environmentId ? (
-                  <RefreshControl refreshing={isRefreshingProviders} onRefresh={refreshProviders} />
-                ) : undefined
-              }
-              onLoad={() => setListLoaded(true)}
-              renderItem={renderCatalogItem}
-              showImmediately
-              showsVerticalScrollIndicator={false}
-            />
-          }
-          {props.topInset > 0 ? <PickerFade edge="top" colorClassName="accent-screen" /> : null}
-          {pinsOptions ? <PickerFade edge="bottom" colorClassName="accent-screen" /> : null}
-        </View>
         {pinsOptions ? options : null}
+        <View className="flex-1 flex-row">
+          <ModelRail />
+          <View className="my-2 w-px bg-foreground/[0.08]" />
+          <View className="flex-1">
+            {
+              // oxlint-disable-next-line t3code/require-registered-list-scroll -- Sheet content; sheets sit outside workspace columns and keep their own header handling.
+              <AnimatedLegendList
+                alwaysBounceVertical
+                automaticallyAdjustsScrollIndicatorInsets
+                key={searching ? "search" : session.rail}
+                className="flex-1"
+                contentContainerStyle={{ paddingTop: 6, paddingBottom: pinsOptions ? 20 : 16 }}
+                contentInsetAdjustmentBehavior="never"
+                data={listItems}
+                estimatedItemSize={50}
+                extraData={animationsReady}
+                getItemType={(item) =>
+                  item.kind === "model" && item.showProvider ? "favoriteModel" : item.kind
+                }
+                itemLayoutAnimation={THREAD_SETTINGS_CATALOG_LAYOUT_TRANSITION}
+                keyExtractor={(item) => item.key}
+                keyboardDismissMode="on-drag"
+                keyboardShouldPersistTaps="handled"
+                maintainVisibleContentPosition={THREAD_SETTINGS_MAINTAIN_VISIBLE_CONTENT_POSITION}
+                recycleItems
+                refreshControl={
+                  session.environmentId ? (
+                    <RefreshControl
+                      refreshing={isRefreshingProviders}
+                      onRefresh={refreshProviders}
+                    />
+                  ) : undefined
+                }
+                onLoad={() => setListLoaded(true)}
+                renderItem={renderCatalogItem}
+                showImmediately
+                showsVerticalScrollIndicator={false}
+              />
+            }
+            {props.topInset > 0 ? <PickerFade edge="top" colorClassName="accent-screen" /> : null}
+            {pinsOptions ? <PickerFade edge="bottom" colorClassName="accent-screen" /> : null}
+          </View>
+        </View>
       </View>
     </View>
   );
