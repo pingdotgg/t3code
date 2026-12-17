@@ -30,14 +30,16 @@ const STALLED_AFTER = "5 seconds";
 const readRegularFile = Effect.fnUntraced(function* (
   fileSystem: FileSystem.FileSystem,
   filePath: string,
+  required: boolean,
 ) {
   const info = yield* fileSystem.stat(filePath);
   if (info.type !== "File") {
     return yield* new ClaudeFileUnreadableError({ path: filePath, reason: "not-a-file" });
   }
   // macOS keeps the size of a file it evicted to iCloud and frees its blocks. Reading one waits
-  // for the download, which can take minutes.
+  // for the download, which can take minutes. A required read starts it, so a retry finds the file.
   if (
+    !required &&
     (yield* HostProcess.Platform) === "darwin" &&
     info.size > 0n &&
     Option.getOrUndefined(info.blocks) === 0n
@@ -69,7 +71,7 @@ export const makeClaudeFileReader = () => {
     const result: ReadResult = Deferred.makeUnsafe();
     inFlight.set(key, result);
     yield* Effect.gen(function* () {
-      const read = yield* Effect.forkDetach(readRegularFile(fileSystem, filePath));
+      const read = yield* Effect.forkDetach(readRegularFile(fileSystem, filePath, required));
       const settled = yield* Fiber.await(read).pipe(Effect.timeoutOption(STALLED_AFTER));
       if (Option.isSome(settled)) {
         yield* Deferred.done(result, settled.value);
@@ -116,7 +118,8 @@ export const makeClaudeFileReader = () => {
 
 /**
  * Reads a file Claude Code owns that can sit on storage which stops answering. Fails with
- * `ClaudeFileUnreadableError`, never `NotFound`, for a non-regular file, an evicted iCloud file,
- * and a read that does not finish. Pass `required` where the caller fails without the file.
+ * `ClaudeFileUnreadableError`, never `NotFound`, for a non-regular file, a read that does not
+ * finish and, unless `required`, an evicted iCloud file. Pass `required` where the caller acts on
+ * the content.
  */
 export const readClaudeFileString = makeClaudeFileReader();

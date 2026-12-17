@@ -4,9 +4,11 @@ import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { enrichProviderSnapshotWithVersionAdvisory } from "@t3tools/provider-core/server/maintenanceResolver";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -15,6 +17,7 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Sink from "effect/Sink";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import { readClaudeFileString } from "./claudeFileRead.ts";
 import { makeClaudeMaintenanceResolution } from "./ClaudeMaintenance.ts";
 
 const snapshot: ServerProvider = {
@@ -159,6 +162,39 @@ const fixture = Effect.fn("ClaudeMaintenance.test.fixture")(function* (
 });
 
 it.layer(NodeServices.layer)("ClaudeMaintenance", (it) => {
+  it.effect("reads the update channel while skill reads elsewhere are stuck", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture();
+      yield* f.fs.writeFileString(f.settingsPath, '{"autoUpdatesChannel":"stable"}');
+      // Skill scans stuck on other workspaces' storage fill the lanes optional reads share.
+      const stuck = yield* Deferred.make<void>();
+      const stuckFs = FileSystem.makeNoop({
+        stat: () =>
+          Effect.succeed({
+            type: "File",
+            size: 1n,
+            blocks: Option.some(8n),
+          } as FileSystem.File.Info),
+        readFileString: () => Deferred.await(stuck).pipe(Effect.as("")),
+      });
+      yield* Effect.forEach(["/stuck/a/SKILL.md", "/stuck/b/SKILL.md"], (skillPath) =>
+        readClaudeFileString(stuckFs, skillPath).pipe(
+          Effect.ignore,
+          Effect.forkChild({ startImmediately: true }),
+        ),
+      );
+      yield* TestClock.adjust("5 seconds");
+      const resolve = yield* f.makeResolution.pipe(
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make(() => Effect.die("no request expected")),
+        ),
+      );
+      expect((yield* resolve()).latestVersionCacheKey).toMatch(/\/stable$/);
+      yield* Deferred.succeed(stuck, undefined);
+    }),
+  );
+
   it.effect.each([
     {
       name: "stable channel",

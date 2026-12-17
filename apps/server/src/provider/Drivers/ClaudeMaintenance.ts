@@ -69,7 +69,7 @@ const readUpdateChannel = Effect.fn("ClaudeMaintenance.readUpdateChannel")(funct
       .map((name) => path.join(dropInDirectory, name)),
   ];
   const channels = yield* Effect.forEach(settingsPaths, (settingsPath) =>
-    readClaudeFileString(fs, settingsPath).pipe(
+    readClaudeFileString(fs, settingsPath, { required: true }).pipe(
       Effect.flatMap(Schema.decodeUnknownEffect(UpdateChannelSettings)),
       Effect.map((settings) => settings.autoUpdatesChannel),
       Effect.orElseSucceed(() => undefined),

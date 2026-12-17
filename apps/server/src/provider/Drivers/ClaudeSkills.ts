@@ -6,7 +6,7 @@ import * as Path from "effect/Path";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { readClaudeFileString } from "./claudeFileRead.ts";
+import { type ClaudeFileUnreadableError, readClaudeFileString } from "./claudeFileRead.ts";
 import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
@@ -844,18 +844,33 @@ const decodeSettingsRecord = Schema.decodeUnknownEffect(
   fromLenientJson(Schema.Record(Schema.String, Schema.Unknown)),
 );
 
-/** Claude's user settings file as written; undefined when it is missing or not a JSON object. */
+/**
+ * Claude's user settings file as written; undefined when it is missing or not a JSON object.
+ * Fails when the read does not finish, so a caller never takes a stuck file for no settings.
+ */
 export const readClaudeUserSettings = Effect.fn("readClaudeUserSettings")(function* (
   config: Pick<ClaudeSettings, "homePath">,
   cwd: string | undefined,
   environment: NodeJS.ProcessEnv,
-): Effect.fn.Return<Record<string, unknown> | undefined, never, FileSystem.FileSystem | Path.Path> {
+): Effect.fn.Return<
+  Record<string, unknown> | undefined,
+  ClaudeFileUnreadableError,
+  FileSystem.FileSystem | Path.Path
+> {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const configDirPath = yield* resolveClaudeConfigDirPath(config, environment, cwd);
-  return yield* readClaudeFileString(fileSystem, path.join(configDirPath, "settings.json")).pipe(
-    Effect.flatMap(decodeSettingsRecord),
-    Effect.orElseSucceed(() => undefined),
+  return yield* readClaudeFileString(fileSystem, path.join(configDirPath, "settings.json"), {
+    required: true,
+  }).pipe(
+    Effect.flatMap((contents) =>
+      decodeSettingsRecord(contents).pipe(Effect.orElseSucceed(() => undefined)),
+    ),
+    Effect.catchTags({ PlatformError: () => Effect.undefined }),
+    Effect.catchIf(
+      (error) => error.reason !== "stalled",
+      () => Effect.undefined,
+    ),
   );
 });
 

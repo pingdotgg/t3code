@@ -41,26 +41,33 @@ const reason = (read: ReturnType<ReturnType<typeof makeClaudeFileReader>>) =>
   );
 
 describe("readClaudeFileString", () => {
-  it.effect("does not open an evicted iCloud file or anything that is not a regular file", () =>
-    Effect.gen(function* () {
-      const read = makeClaudeFileReader();
-      const { fileSystem, reads } = yield* makeFileSystem([], {
-        "/repo/.claude/settings.local.json": { size: 5263n, blocks: Option.some(0n) },
-        "/repo/.claude/settings.json": { type: "FIFO" },
-        "/repo/.claude/empty.json": { size: 0n, blocks: Option.some(0n) },
-      });
+  it.effect(
+    "opens an evicted iCloud file only for a required read, and never a non-regular file",
+    () =>
+      Effect.gen(function* () {
+        const read = makeClaudeFileReader();
+        const { fileSystem, reads } = yield* makeFileSystem([], {
+          "/repo/.claude/settings.local.json": { size: 5263n, blocks: Option.some(0n) },
+          "/repo/.claude/settings.json": { type: "FIFO" },
+          "/repo/.claude/empty.json": { size: 0n, blocks: Option.some(0n) },
+        });
 
-      assert.strictEqual(
-        yield* reason(read(fileSystem, "/repo/.claude/settings.local.json")),
-        "cloud-placeholder",
-      );
-      assert.strictEqual(
-        yield* reason(read(fileSystem, "/repo/.claude/settings.json")),
-        "not-a-file",
-      );
-      yield* read(fileSystem, "/repo/.claude/empty.json");
-      assert.deepEqual(reads, ["/repo/.claude/empty.json"]);
-    }).pipe(Effect.provideService(HostProcess.Platform, "darwin")),
+        assert.strictEqual(
+          yield* reason(read(fileSystem, "/repo/.claude/settings.local.json")),
+          "cloud-placeholder",
+        );
+        assert.strictEqual(
+          yield* reason(read(fileSystem, "/repo/.claude/settings.json")),
+          "not-a-file",
+        );
+        yield* read(fileSystem, "/repo/.claude/empty.json");
+        assert.deepEqual(reads, ["/repo/.claude/empty.json"]);
+        // A file the caller cannot go on without is opened, which makes macOS fetch it.
+        assert.strictEqual(
+          yield* read(fileSystem, "/repo/.claude/settings.local.json", { required: true }),
+          "contents of /repo/.claude/settings.local.json",
+        );
+      }).pipe(Effect.provideService(HostProcess.Platform, "darwin")),
   );
 
   it.effect("one file that never answers costs one read and leaves other files readable", () =>

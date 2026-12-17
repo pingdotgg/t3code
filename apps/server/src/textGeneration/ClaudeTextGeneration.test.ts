@@ -7,14 +7,18 @@ import {
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { createModelSelection } from "@t3tools/shared/model";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
 import { expect } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
+import { readClaudeFileString } from "../provider/Drivers/claudeFileRead.ts";
 import {
   SYNTHETIC_CLAUDE_CAPABLE_MODEL,
   SYNTHETIC_CLAUDE_MODEL_CATALOG,
@@ -142,6 +146,24 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
           permissions: { allow: ["Bash(touch:*)"], deny: ["Read(./private/**)"] },
         }),
       );
+      // Skill scans stuck on other workspaces' storage fill the lanes optional reads share.
+      const stuck = yield* Deferred.make<void>();
+      const stuckFs = FileSystem.makeNoop({
+        stat: () =>
+          Effect.succeed({
+            type: "File",
+            size: 1n,
+            blocks: Option.some(8n),
+          } as FileSystem.File.Info),
+        readFileString: () => Deferred.await(stuck).pipe(Effect.as("")),
+      });
+      yield* Effect.forEach(["/stuck/a/SKILL.md", "/stuck/b/SKILL.md"], (skillPath) =>
+        readClaudeFileString(stuckFs, skillPath).pipe(
+          Effect.ignore,
+          Effect.forkChild({ startImmediately: true }),
+        ),
+      );
+      yield* TestClock.adjust("5 seconds");
       const settingsLog = path.join(root, "settings.json");
       const launchSettings = JSON.stringify({
         env: { SHARED: "launch" },
@@ -169,6 +191,7 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
         permissions: { deny: ["Read(./private/**)", "Read(./keys/**)"] },
         disableAllHooks: true,
       });
+      yield* Deferred.succeed(stuck, undefined);
     }),
   );
 

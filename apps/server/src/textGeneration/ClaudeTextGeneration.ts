@@ -284,6 +284,10 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
             yield* readClaudeUserSettings(claudeSettings, workingDirectory, claudeEnvironment).pipe(
               Effect.provideService(FileSystem.FileSystem, fileSystem),
               Effect.provideService(Path.Path, path),
+              // These are the only copy of the user's deny rules the investigation gets.
+              Effect.mapError(
+                (cause) => new TextGenerationError({ operation, detail: cause.message, cause }),
+              ),
             ),
             launchArgSettings,
           )
