@@ -124,6 +124,41 @@ it("scheduled tasks: a new task runs on weekdays and names what is missing as ap
   assert.isNull("input" in cleared ? cleared.input.gateScript : undefined);
 });
 
+it("scheduled tasks: renaming a webhook task leaves its stored dedupe settings alone, as apps/web", () => {
+  const saved = {
+    replayKey: "{{headers.delivery-id}}",
+    coalesceKey: "{{body.id}}",
+    coalesceWindowSeconds: "120",
+  };
+  const draft = {
+    ...newTaskDraft(project),
+    title: "Triage",
+    prompt: "Look at new issues",
+    scheduleMode: "webhook" as const,
+    ...saved,
+    savedReplayKey: saved.replayKey,
+    savedCoalesceKey: saved.coalesceKey,
+    savedCoalesceWindowSeconds: saved.coalesceWindowSeconds,
+  };
+  const schedule = (edited: typeof draft) => {
+    const result = draftToUpsert(edited, false);
+    return "input" in result ? result.input.schedule : null;
+  };
+  assert.isFalse("dedupe" in (schedule({ ...draft, title: "Renamed" }) ?? {}));
+  assert.deepStrictEqual(schedule({ ...draft, coalesceWindowSeconds: "240" }), {
+    type: "webhook",
+    signature: null,
+    maxDeliveryAgeMinutes: null,
+    dedupe: {
+      replayKey: saved.replayKey,
+      coalesceKey: saved.coalesceKey,
+      coalesceWindowSeconds: 240,
+    },
+  });
+  const cleared = schedule({ ...draft, replayKey: "", coalesceKey: "", coalesceWindowSeconds: "" });
+  assert.deepStrictEqual(cleared?.type === "webhook" ? cleared.dedupe : undefined, {});
+});
+
 it.effect(
   "threads: a model picker offers setup for a signed-out provider and opens its settings, as apps/web",
   () =>
