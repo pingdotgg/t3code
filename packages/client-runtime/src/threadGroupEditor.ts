@@ -9,8 +9,9 @@ import { countProjectMonogramGraphemes, projectMonogram } from "@t3tools/shared/
 import * as Schema from "effect/Schema";
 import emojiRegex from "emoji-regex";
 import { msg } from "gt-i18n";
-import { icons, type Icons } from "lucide";
+import { icons } from "lucide";
 import { searchIconNames } from "./iconSearch.ts";
+import { lucideIconSvg, lucideNodesSvg } from "./lucideIcon.ts";
 import type { EnvironmentThreadShell } from "./state/models.ts";
 import { threadGroupEditTargets, threadGroupIcons, threadGroupName } from "./state/threadGroups.ts";
 
@@ -36,7 +37,6 @@ export const groupIconColorLabels = {
 } as const;
 
 const isMonogram = Schema.is(ProjectMonogramText);
-const iconsByName: Icons = icons;
 const suggestions = [
   "folder-code",
   "bug",
@@ -81,21 +81,8 @@ export function groupIconNames(query: string): ReadonlyArray<string> {
 }
 
 export function groupIconSvg(icon: Extract<ProjectIconOverride, { kind: "lucide" }>) {
-  const key = icon.name
-    .split("-")
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join("");
-  const nodes = iconsByName[key] ?? icons.FolderCode;
   const color = PROJECT_ICON_COLORS[icon.color];
-  const body = nodes
-    .map(([tag, attrs]) => {
-      const attributes = Object.entries(attrs)
-        .map(([name, value]) => `${name}="${value}"`)
-        .join(" ");
-      return `<${tag} ${attributes}/>`;
-    })
-    .join("");
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${body.replaceAll("currentColor", color)}</svg>`;
+  return lucideIconSvg(icon.name, color) ?? lucideNodesSvg(icons.FolderCode, color);
 }
 
 interface Draft {

@@ -29,6 +29,6 @@ describe("resolveProjectChipIcon", () => {
         null,
         favicon,
       ),
-    ).toEqual({ kind: "monogram", text: "LP", color: "emerald" });
+    ).toEqual({ kind: "lucide", name: "rocket", text: "LP", color: "emerald" });
   });
 });
