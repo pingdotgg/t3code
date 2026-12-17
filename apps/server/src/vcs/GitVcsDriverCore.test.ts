@@ -769,6 +769,55 @@ it.effect.each(["an existing"] as const)(
     ).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("resolves repository paths when Git takes more than five seconds to start", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const started = yield* Deferred.make<void>();
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.gen(function* () {
+          const handle = yield* delegate.spawn(command);
+          if (
+            !ChildProcess.isStandardCommand(command) ||
+            !command.args.includes("--git-common-dir") ||
+            !command.args.includes("--show-toplevel")
+          ) {
+            return handle;
+          }
+          return ChildProcessSpawner.makeHandle({
+            ...handle,
+            exitCode: Deferred.succeed(started, undefined).pipe(
+              Effect.andThen(Effect.sleep("6 seconds")),
+              Effect.andThen(handle.exitCode),
+            ),
+          });
+        }),
+      );
+      const driver = yield* makeGitVcsDriverCore().pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+      const cwd = yield* makeTmpDir();
+      yield* initRepoWithCommit(cwd);
+      yield* writeTextFile(cwd, "new.txt", "new\n");
+      const preview = yield* driver
+        .getReviewDiffPreview({
+          cwd,
+          file: { path: "new.txt", previousPath: null, sourceKind: "working-tree" },
+        })
+        .pipe(Effect.forkChild);
+
+      yield* Deferred.await(started);
+      yield* TestClock.adjust("6 seconds");
+      assert.deepStrictEqual(
+        (yield* Fiber.join(preview)).sources
+          .find((source) => source.kind === "working-tree")
+          ?.files?.map((file) => file.path),
+        ["new.txt"],
+      );
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+
 it.effect.each(["on a branch", "detached", "unborn"] as const)(
   "reuses the cached repository layout for review requests when %s",
   (state) =>
