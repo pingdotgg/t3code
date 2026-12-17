@@ -1022,13 +1022,14 @@ function startInboxWatch(
   startedAt: string,
   once = false,
   checksPending?: boolean,
+  headSha?: string,
 ): ThreadPullRequestWatch {
   const last = link.watch ?? link.endedWatch;
   const previous =
     once || last?.inbox?.once || link.inboxNotice?.kind === "closed" ? undefined : last;
   const { snoozedAt: _, ...inbox } = previous?.inbox ?? {};
   return {
-    headSha: null,
+    headSha: once ? (headSha ?? link.snapshot?.headSha ?? link.watch?.headSha ?? null) : null,
     failedChecks: [],
     passed: false,
     passedChecks: [],
@@ -6365,6 +6366,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                         generation,
                         command.delivery === "snooze",
                         command.checksPending,
+                        command.headSha,
                       )
                   : existing.watch?.inbox && command.delivery !== "agent"
                     ? existing.watch
@@ -6424,7 +6426,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           const replaceSnooze =
             command.type === "thread.pull-request.watch" &&
             command.delivery === "snooze" &&
-            thread.snoozedUntil != null;
+            thread.snoozedUntil != null &&
+            DateTime.isGreaterThan(thread.snoozedUntil, now);
           const changed = withPullRequestWatch(
             final ? { ...existing, watch: final } : existing,
             replaceSnooze && watch?.inbox
@@ -6542,7 +6545,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const park =
           !command.inboxNotice &&
           thread.pinnedAt == null &&
-          thread.snoozedUntil == null &&
+          (thread.snoozedUntil == null || DateTime.isLessThanOrEqualTo(thread.snoozedUntil, now)) &&
           links.every(
             (link) => link === primary || (link.snapshot?.state === "merged" && !link.watch),
           ) &&

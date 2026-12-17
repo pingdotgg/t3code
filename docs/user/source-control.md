@@ -80,9 +80,11 @@ Without a supported hosting integration, the link is saved but its status cannot
 
 Open **Linked items** on web or desktop, or long-press a linked PR on mobile. Choose how long to wait.
 
-- **Snooze until next update** brings the thread back once for new feedback, a push, a conflict or a check result. It replaces an existing snooze timer and stops watching after the first update. **Wake thread** cancels the wait.
+- **Snooze until next update** brings the thread back once for new feedback, a push, a conflict or a failed check. Passing checks wake the thread when all required checks pass. If none are marked required, T3 waits for all checks to finish. It replaces an existing snooze timer and stops watching after the first update. **Wake thread** cancels the wait.
 - **Track & snooze** keeps watching through feedback and passing checks until the PR merges or closes. For a draft, **Track when ready** waits until the PR is ready for review. If the PR already needs attention, the thread stays visible.
 - **Watch with agent** sends updates to the agent. Switching to inbox tracking hands the PR to you.
+
+Tracking can start while a thread stays visible. For example, T3 keeps a pinned thread visible, as well as one that needs your attention or has another open PR.
 
 With ongoing inbox tracking, the following rules apply.
 

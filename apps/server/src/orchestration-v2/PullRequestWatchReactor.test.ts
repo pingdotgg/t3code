@@ -451,7 +451,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
     }),
   );
 
-  it.effect.each(["merged", "closed", "snooze", "wake"] as const)(
+  it.effect.each(["merged", "closed", "snooze", "wake", "push"] as const)(
     "tracks a PR without a provider run until %s",
     (terminal) =>
       Effect.gen(function* () {
@@ -491,7 +491,8 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
             repository: "pingdotgg/t3code",
             number: 12,
             watching,
-            delivery: terminal === "snooze" ? "snooze" : "inbox",
+            delivery: terminal === "snooze" || terminal === "push" ? "snooze" : "inbox",
+            ...(terminal === "push" && { headSha: "before-push" }),
             link: { url, source: "manual" },
           });
         if (terminal === "merged") {
@@ -542,6 +543,14 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         );
         const makeReactor = PullRequestWatchReactor.makeFromSource.pipe(Effect.provide(host));
         const first = yield* makeReactor;
+        if (terminal === "push") {
+          yield* first.sweep;
+          const awake = (yield* projection).thread;
+          assert.isNull(awake.snoozedUntil);
+          assert.isUndefined(awake.pullRequests?.[0]?.watch);
+          assert.include(awake.pullRequests?.[0]?.inboxNotice?.summary, "New commits");
+          return;
+        }
         if (terminal === "snooze") {
           detail = {
             ...detail,
