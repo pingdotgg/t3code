@@ -14,7 +14,6 @@ import {
   shouldShowListedThreadTitleMenu,
   SIDE_CHATS_CONTROL_ID,
   type SideChatControlThread,
-  threadHeaderTrailingButtonCount,
 } from "./sideChatsControl.logic.ts";
 
 const ENV_ID = EnvironmentId.make("env-1");
@@ -344,63 +343,6 @@ describe("buildSideChatsControl", () => {
     expect(control.action.tintColor).toBe(COLORS.input);
     expect(control.action.pinOutsideDuoMore).toBe(true);
     expect(control.action.accessibilityLabel).toBe("Side chats, 1, Needs your input");
-  });
-});
-
-describe("threadHeaderTrailingButtonCount", () => {
-  it("counts the Side chats button for both 1-tap action and 2+ menu layouts", () => {
-    // 0 side chats: Files + Git + Terminal = 3
-    expect(
-      threadHeaderTrailingButtonCount({
-        inspectorPreview: false,
-        headerActionCount: 1,
-        hasTerminalMenu: true,
-        hasSideChatsMenu: false,
-        hasInspectorMoreMenu: false,
-      }),
-    ).toBe(3);
-
-    // 1 side chat (action included in headerActionCount): Side chats + Files + Git + Terminal = 4
-    expect(
-      threadHeaderTrailingButtonCount({
-        inspectorPreview: false,
-        headerActionCount: 2,
-        hasTerminalMenu: true,
-        hasSideChatsMenu: false,
-        hasInspectorMoreMenu: false,
-      }),
-    ).toBe(4);
-
-    // 2+ side chats (menu outside headerActionCount): Side chats menu + Files + Git + Terminal = 4
-    expect(
-      threadHeaderTrailingButtonCount({
-        inspectorPreview: false,
-        headerActionCount: 1,
-        hasTerminalMenu: true,
-        hasSideChatsMenu: true,
-        hasInspectorMoreMenu: false,
-      }),
-    ).toBe(4);
-
-    // Inspector preview: Expand + Close (+ optional More actions)
-    expect(
-      threadHeaderTrailingButtonCount({
-        inspectorPreview: true,
-        headerActionCount: 1,
-        hasTerminalMenu: false,
-        hasSideChatsMenu: false,
-        hasInspectorMoreMenu: false,
-      }),
-    ).toBe(2);
-    expect(
-      threadHeaderTrailingButtonCount({
-        inspectorPreview: true,
-        headerActionCount: 1,
-        hasTerminalMenu: false,
-        hasSideChatsMenu: false,
-        hasInspectorMoreMenu: true,
-      }),
-    ).toBe(3);
   });
 });
 

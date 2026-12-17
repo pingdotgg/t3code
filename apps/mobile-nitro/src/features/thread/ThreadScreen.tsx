@@ -662,6 +662,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     setSeenSideChatPreviewKey(nextSeenSideChatPreviewKey);
   }
   const [hideDeletedPreviewKey, setHideDeletedPreviewKey] = useState<string | null>(null);
+  const handledDeletedPreviewKeyRef = useRef<string | null>(null);
   if (
     shouldClearPreviewedSideChat({
       previewTarget,
@@ -679,10 +680,17 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       setHideDeletedPreviewKey(previewTargetKey);
     }
   }
+  const hideInspector = split?.hideInspector;
   useEffect(() => {
-    if (hideDeletedPreviewKey === null) return;
-    split?.hideInspector();
-  }, [hideDeletedPreviewKey, split]);
+    if (
+      hideDeletedPreviewKey === null ||
+      handledDeletedPreviewKeyRef.current === hideDeletedPreviewKey
+    ) {
+      return;
+    }
+    handledDeletedPreviewKeyRef.current = hideDeletedPreviewKey;
+    hideInspector?.();
+  }, [hideDeletedPreviewKey, hideInspector]);
   const promptSuggestion = usePromptSuggestion(environmentId, shell, projection?.runs ?? []);
   const isProviderSubagent = shell !== null && isProviderNativeSubagentThread(shell.source);
   const handoffClosesComposer = shell !== null && threadHandoffClosesComposer(shell.handoff);
@@ -710,6 +718,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const openInspectorMode = useCallback(
     (mode: ThreadInspectorMode) => {
       if (!canUseInspector || split === null) return;
+      setHideDeletedPreviewKey(null);
       setChosenInspectorMode(mode);
       split.showInspector();
     },
@@ -721,6 +730,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       if (split.isInspectorVisible && activeInspectorMode === mode) {
         split.hideInspector();
       } else {
+        setHideDeletedPreviewKey(null);
         setChosenInspectorMode(mode);
         split.showInspector();
       }
@@ -738,6 +748,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         split.hideInspector();
         return;
       }
+      setHideDeletedPreviewKey(null);
       setPreviewTarget(target);
       setChosenInspectorMode("preview");
       split.showInspector();

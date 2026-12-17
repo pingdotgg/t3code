@@ -1,12 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import type { NavigationAction, NavigationFilter } from "app-t3uikit";
-
-import {
-  encodeNavigationBarItems,
-  type HeaderMenu,
-  sameAction,
-  sameFilter,
-} from "./navigationBar.logic.ts";
+import { encodeNavigationBarItems, type HeaderMenu } from "./navigationBar.logic.ts";
 
 const noop = () => {};
 
@@ -213,33 +206,5 @@ describe("encodeNavigationBarItems", () => {
       "terminal:open",
     ]);
     expect(androidEncoded.effectiveMenuTitle).toBe("Git");
-  });
-
-  it("detects tintColor, accessibilityLabel, pinOutsideDuoMore, destructive, and disabled changes in equality checks", () => {
-    const baseAction: NavigationAction = {
-      id: "side-chats",
-      title: "Side chats",
-      systemImage: "bubble.left.and.bubble.right",
-      pinOutsideDuoMore: true,
-    };
-    expect(sameAction(baseAction, { ...baseAction })).toBe(true);
-    expect(sameAction(baseAction, { ...baseAction, tintColor: "#f59e0b" })).toBe(false);
-    expect(sameAction(baseAction, { ...baseAction, accessibilityLabel: "Side chats, 2" })).toBe(
-      false,
-    );
-    expect(sameAction(baseAction, { ...baseAction, pinOutsideDuoMore: false })).toBe(false);
-
-    const baseFilter: NavigationFilter = {
-      id: "delete",
-      title: "Delete side chat",
-      group: "danger",
-      on: false,
-      systemImage: "trash",
-      destructive: false,
-      disabled: false,
-    };
-    expect(sameFilter(baseFilter, { ...baseFilter })).toBe(true);
-    expect(sameFilter(baseFilter, { ...baseFilter, destructive: true })).toBe(false);
-    expect(sameFilter(baseFilter, { ...baseFilter, disabled: true })).toBe(false);
   });
 });

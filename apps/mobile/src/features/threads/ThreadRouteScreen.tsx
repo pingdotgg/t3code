@@ -43,7 +43,6 @@ import {
   isProviderNativeSubagentThread,
   MessageId,
   type RunId,
-  type ScopedThreadRef,
   ThreadId,
   type ProjectScript,
 } from "@t3tools/contracts";
@@ -131,11 +130,7 @@ import {
   threadEnvironment,
   unconfirmedEnvironmentAtom,
 } from "../../state/threads";
-import {
-  type EnvironmentThreadStatus,
-  threadErrorText,
-  type ThreadSyncError,
-} from "@t3tools/client-runtime/state/threads";
+import { threadErrorText, type ThreadSyncError } from "@t3tools/client-runtime/state/threads";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { useProjects, useSideChats } from "../../state/entities";
 import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
@@ -155,16 +150,16 @@ import type { InspectorContent } from "../layout/inspector-panes";
 import {
   deletedSideChatRouteOutcome,
   reopenedThreadOutcome,
-  shouldClearPreviewedSideChat,
+  shouldClearPreviewedSideChatFromShell,
   threadDetailErrorIsCurrent,
   threadRouteConnectionWait,
   threadRouteIsHydrating,
   threadRouteOpensDraft,
   threadUnavailableReason,
-  type DeletedSideChatOutcome,
   type DeletedSideChatPresentation,
   type ThreadUnavailableReason,
 } from "./thread-route-hydration";
+import { DeletedSideChatExit, DeletedSideChatPreviewObserver } from "./deletedSideChat";
 import { ThreadHeader } from "./ThreadHeader";
 import { useThreadListActions } from "../home/useThreadListActions";
 import { resumeThread } from "@t3tools/client-runtime/state/resume-thread";
@@ -196,7 +191,6 @@ function firstRouteParam(value: string | string[] | undefined): string | null {
 
 const RECONNECT_ERROR_DELAY_MS = 5_000;
 const NO_ENVIRONMENT_ATOM = Atom.make(false);
-const EMPTY_PREVIEW_STATUS_ATOM = Atom.make<EnvironmentThreadStatus>("empty");
 const AVAILABLE_CONNECTION_STATE_ATOM: Atom.Atom<{
   readonly connectionState: EnvironmentConnectionPhase;
 }> = Atom.make({ connectionState: "available" as const });
@@ -489,39 +483,6 @@ function ReopenedThreadClose(props: {
   return <OpeningThreadLoadingScreen />;
 }
 
-function DeletedSideChatExit(props: {
-  readonly action: Exclude<DeletedSideChatOutcome, { readonly kind: "none" | "hide-docked" }>;
-  readonly onDismiss?: () => void;
-}) {
-  const navigation = useNavigation();
-  const isFocused = useIsFocused();
-  const exitedRef = useRef(false);
-  const leave = useEffectEvent(() => {
-    if (exitedRef.current || !navigation.isFocused()) return;
-    exitedRef.current = true;
-    if (props.action.kind === "dismiss") {
-      props.onDismiss?.();
-      return;
-    }
-    if (props.action.kind === "pop") {
-      navigation.goBack();
-      return;
-    }
-    navigation.dispatch(
-      StackActions.replace("Thread", {
-        environmentId: String(props.action.parent.environmentId),
-        threadId: String(props.action.parent.threadId),
-      }),
-    );
-  });
-  // Wait until this route is focused so dismissing or replacing acts on this route, not a screen above it.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- leaves this deleted side chat route once it is focused
-  useEffect(() => {
-    if (isFocused) leave();
-  }, [isFocused]);
-  return props.action.kind === "dismiss" ? null : <OpeningThreadLoadingScreen />;
-}
-
 export function ThreadRouteScreen(props: ThreadRouteScreenProps) {
   return (
     <ThreadScreenHost>
@@ -739,6 +700,7 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
             ? props.inspectorPresentation.onClose
             : undefined
         }
+        loadingView={<OpeningThreadLoadingScreen />}
       />
     );
   }
@@ -1037,15 +999,13 @@ function ThreadRouteContent(
   if (nextSeenSideChatPreviewKey !== seenSideChatPreviewKey) {
     setSeenSideChatPreviewKey(nextSeenSideChatPreviewKey);
   }
-  const previewIsKnownSideChat =
-    previewTargetKey !== null &&
-    (nextSeenSideChatPreviewKey === previewTargetKey || previewedShell?.lineage.sideChat === true);
-  const shouldClearPreviewFromShell = shouldClearPreviewedSideChat({
+  const previewHadSideChatShell =
+    previewTargetKey !== null && nextSeenSideChatPreviewKey === previewTargetKey;
+  const shouldClearPreviewFromShell = shouldClearPreviewedSideChatFromShell({
     previewTargetType: previewTarget?.type ?? null,
     previewedSideChat: previewedShell?.lineage.sideChat === true,
-    hadSideChatShell: previewTargetKey !== null && nextSeenSideChatPreviewKey === previewTargetKey,
+    hadSideChatShell: previewHadSideChatShell,
     previewedShellPresent: previewedShell !== null,
-    previewedDetailStatus: "empty",
     removedByShell: previewedRemovedByShell,
     parentShellPresent: selectedThread !== null,
   });
@@ -1770,10 +1730,14 @@ function ThreadRouteContent(
       {inspectorHeader}
       {previewThreadRef !== null && previewTargetKey !== null ? (
         <DeletedSideChatPreviewObserver
-          previewRef={previewThreadRef}
           previewKey={previewTargetKey}
-          shouldClearFromShell={shouldClearPreviewFromShell}
-          isKnownSideChat={previewIsKnownSideChat}
+          previewTargetType={previewTarget?.type ?? null}
+          previewedSideChat={previewedShell?.lineage.sideChat === true}
+          hadSideChatShell={previewHadSideChatShell}
+          previewedShellPresent={previewedShell !== null}
+          removedByShell={previewedRemovedByShell}
+          parentShellPresent={selectedThread !== null}
+          previewDetailStatusAtom={environmentThreadDetails.statusAtom(previewThreadRef)}
           onClear={() => navigation.setParams({ inspector: undefined })}
         />
       ) : null}
@@ -1979,37 +1943,4 @@ function ThreadRouteInspectorHeader(
     resolve: m,
   });
   return <ThreadInspectorHeader {...inspectorHeaderProps} titleMenuItems={titleMenuItems} />;
-}
-
-function DeletedSideChatPreviewObserver(props: {
-  readonly previewRef: ScopedThreadRef;
-  readonly previewKey: string;
-  readonly shouldClearFromShell: boolean;
-  readonly isKnownSideChat: boolean;
-  readonly onClear: () => void;
-}) {
-  const { toggleAuxiliaryPane } = useAdaptiveWorkspaceLayout();
-  const { panes } = useWorkspacePaneState();
-  const isFocused = useIsFocused();
-  const previewedDetailStatus = useAtomValue(
-    panes.auxiliaryPaneVisible || !isFocused
-      ? environmentThreadDetails.statusAtom(props.previewRef)
-      : EMPTY_PREVIEW_STATUS_ATOM,
-  );
-  const shouldClear =
-    props.shouldClearFromShell || (props.isKnownSideChat && previewedDetailStatus === "deleted");
-  const clearedKeyRef = useRef<string | null>(null);
-  const clearPreview = useEffectEvent((targetKey: string) => {
-    if (clearedKeyRef.current === targetKey) return;
-    clearedKeyRef.current = targetKey;
-    props.onClear();
-    if (panes.auxiliaryPaneVisible) {
-      toggleAuxiliaryPane();
-    }
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the parent route's inspector pointer and closes the inspector pane once the previewed side chat is deleted
-  useEffect(() => {
-    if (shouldClear) clearPreview(props.previewKey);
-  }, [shouldClear, props.previewKey]);
-  return null;
 }

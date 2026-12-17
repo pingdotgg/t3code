@@ -2,6 +2,9 @@ import * as NodeModule from "node:module";
 import * as React from "react";
 import { act, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
+import { Atom } from "effect/reactivity";
+import { RegistryProvider } from "@effect/atom-react";
+import type { EnvironmentThreadStatus } from "@t3tools/client-runtime/state/threads";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -9,34 +12,46 @@ const harness = vi.hoisted(() => ({
   dispatch: (_action: unknown) => {},
   getState: (): unknown => undefined,
   getRoute: (): unknown => undefined,
+  isFocused: true,
   inspectorSupported: true,
+  auxiliaryPaneVisible: true,
+  toggleAuxiliaryPane: () => {},
 }));
 
 vi.mock("react-native", () => ({ Platform: { OS: "ios" } }));
 vi.mock("../layout/AdaptiveWorkspaceLayout", () => ({
-  useWorkspacePaneState: () => ({ fileInspector: { supported: harness.inspectorSupported } }),
+  useAdaptiveWorkspaceLayout: () => ({ toggleAuxiliaryPane: harness.toggleAuxiliaryPane }),
+  useWorkspacePaneState: () => ({
+    fileInspector: { supported: harness.inspectorSupported },
+    panes: { auxiliaryPaneVisible: harness.auxiliaryPaneVisible },
+  }),
 }));
 vi.mock("@react-navigation/native", async () => {
   const { createRequire } = await import("node:module");
   const requireNavigation = createRequire(
     createRequire(import.meta.url).resolve("@react-navigation/native/package.json"),
   );
+  const { StackActions } = requireNavigation("@react-navigation/routers");
   return {
-    StackActions: requireNavigation("@react-navigation/routers").StackActions,
-    useNavigation: () => ({ dispatch: harness.dispatch, getState: harness.getState }),
+    StackActions,
+    useIsFocused: () => harness.isFocused,
+    useNavigation: () => ({
+      dispatch: harness.dispatch,
+      getState: harness.getState,
+      goBack: () => harness.dispatch(StackActions.pop()),
+      isFocused: () => harness.isFocused,
+    }),
     useRoute: () => harness.getRoute(),
   };
 });
 
+import { DeletedSideChatExit, DeletedSideChatPreviewObserver } from "./deletedSideChat";
 import {
   fileReturnToThreadAction,
   useOpenThreadInspector,
   useReturnToThread,
 } from "./thread-inspector-navigation";
-import {
-  deletedSideChatRouteOutcome,
-  shouldClearPreviewedSideChat,
-} from "./thread-route-hydration";
+import { deletedSideChatRouteOutcome } from "./thread-route-hydration";
 import { useOpenLinkedThread, useOpenLinkedThreadRead } from "./useOpenLinkedThread";
 
 const requireNavigation = NodeModule.createRequire(
@@ -258,13 +273,22 @@ it.each([{ confirmFrom: "parent", routes: ["Home", "Thread"] }])(
   },
 );
 
-it("returns a deleted pushed side chat to its parent thread by popping or replacing", () => {
+it("pops or replaces a deleted pushed side chat via DeletedSideChatExit only once focused", () => {
   using screen = setup(false, false, false);
   const envId = EnvironmentId.make(screen.source.environmentId);
   const parentId = ThreadId.make(screen.source.threadId);
   const sideChatId = ThreadId.make("side-chat");
+  const mountExit = () => {
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    return {
+      render: (node: React.ReactNode) => {
+        act(() => root.render(node));
+      },
+      [Symbol.dispose]: () => act(() => root.unmount()),
+    };
+  };
 
-  // Pushed from parent: popping lands back on the original parent route.
   screen.openLinked(String(sideChatId));
   expect(screen.state.routes.map((route) => route.name)).toEqual(["Home", "Thread", "Thread"]);
   const pushedOutcome = deletedSideChatRouteOutcome({
@@ -278,14 +302,23 @@ it("returns a deleted pushed side chat to its parent thread by popping or replac
     index: screen.state.index,
   });
   expect(pushedOutcome).toEqual({ kind: "pop" });
-  screen.dispatch(StackActions.pop());
+  if (pushedOutcome.kind === "none" || pushedOutcome.kind === "hide-docked") return;
+
+  {
+    using exitHost = mountExit();
+    harness.isFocused = false;
+    exitHost.render(<DeletedSideChatExit action={pushedOutcome} />);
+    expect(screen.state.routes.map((route) => route.name)).toEqual(["Home", "Thread", "Thread"]);
+
+    harness.isFocused = true;
+    exitHost.render(<DeletedSideChatExit action={pushedOutcome} />);
+  }
   expect(screen.state.routes.map((route) => route.name)).toEqual(["Home", "Thread"]);
   expect(screen.state.routes.at(-1)).toMatchObject({
     key: screen.parentKey,
     params: { ...screen.source, prompt: "retained prompt" },
   });
 
-  // Cold deep-link with no parent below replaces the deleted side chat with its captured parent.
   screen.dispatch(
     StackActions.replace("Thread", {
       environmentId: String(envId),
@@ -307,13 +340,12 @@ it("returns a deleted pushed side chat to its parent thread by popping or replac
     kind: "replace-parent",
     parent: { environmentId: envId, threadId: parentId },
   });
-  if (deepLinkedOutcome.kind === "replace-parent") {
-    screen.dispatch(
-      StackActions.replace("Thread", {
-        environmentId: String(deepLinkedOutcome.parent.environmentId),
-        threadId: String(deepLinkedOutcome.parent.threadId),
-      }),
-    );
+  if (deepLinkedOutcome.kind === "none" || deepLinkedOutcome.kind === "hide-docked") return;
+
+  {
+    using exitHost = mountExit();
+    harness.isFocused = true;
+    exitHost.render(<DeletedSideChatExit action={deepLinkedOutcome} />);
   }
   expect(screen.state.routes.map((route) => route.name)).toEqual(["Home", "Thread"]);
   expect(screen.state.routes.at(-1)?.params).toEqual({
@@ -322,7 +354,7 @@ it("returns a deleted pushed side chat to its parent thread by popping or replac
   });
 });
 
-it("dismisses a deleted maximized side chat and clears stale inspector params on the parent", () => {
+it("dismisses a deleted maximized side chat and clears stale inspector params via production effects", () => {
   using screen = setup(false, false, true);
   const envId = EnvironmentId.make(screen.source.environmentId);
   const parentId = ThreadId.make(screen.source.threadId);
@@ -332,6 +364,13 @@ it("dismisses a deleted maximized side chat and clears stale inspector params on
     environmentId: String(envId),
     threadId: String(sideChatId),
   };
+  let toggleCount = 0;
+  harness.auxiliaryPaneVisible = true;
+  harness.toggleAuxiliaryPane = () => {
+    toggleCount += 1;
+    harness.auxiliaryPaneVisible = false;
+  };
+  harness.isFocused = true;
 
   expect(screen.open(inspector)).toBe(true);
   screen.dispatch(
@@ -355,28 +394,54 @@ it("dismisses a deleted maximized side chat and clears stale inspector params on
     canGoBack: true,
   });
   expect(maximizedOutcome).toEqual({ kind: "dismiss" });
-  screen.dispatch(StackActions.pop());
+  if (maximizedOutcome.kind === "none" || maximizedOutcome.kind === "hide-docked") return;
 
-  // Parent is back on top with the stale inspector pointer, which deletion observation clears.
+  const exitHost = document.createElement("div");
+  const exitRoot = createRoot(exitHost);
+  act(() => {
+    exitRoot.render(
+      <DeletedSideChatExit
+        action={maximizedOutcome}
+        onDismiss={() => screen.dispatch(StackActions.pop())}
+      />,
+    );
+  });
+  act(() => exitRoot.unmount());
+
+  expect(screen.state.routes.map((route) => route.name)).toEqual(["Home", "Thread"]);
   const parentParams = screen.state.routes.at(-1)?.params as {
     readonly inspector?: { readonly type: "thread" | "linkedThread" | "device" | "localPreview" };
   };
   expect(parentParams.inspector).toEqual(inspector);
-  expect(
-    shouldClearPreviewedSideChat({
-      previewTargetType: parentParams.inspector?.type ?? null,
-      previewedSideChat: false,
-      hadSideChatShell: true,
-      previewedShellPresent: false,
-      previewedDetailStatus: "deleted",
-      removedByShell: true,
-      parentShellPresent: true,
-    }),
-  ).toBe(true);
-  screen.dispatch({
-    ...CommonActions.setParams({ inspector: undefined }),
-    source: screen.parentKey,
+
+  const deletedDetailStatusAtom = Atom.make<EnvironmentThreadStatus>("deleted");
+  const observerHost = document.createElement("div");
+  const observerRoot = createRoot(observerHost);
+  act(() => {
+    observerRoot.render(
+      <RegistryProvider>
+        <DeletedSideChatPreviewObserver
+          previewKey={`${envId}:${sideChatId}`}
+          previewTargetType={parentParams.inspector?.type ?? null}
+          previewedSideChat={false}
+          hadSideChatShell
+          previewedShellPresent={false}
+          removedByShell={false}
+          parentShellPresent
+          previewDetailStatusAtom={deletedDetailStatusAtom}
+          onClear={() =>
+            screen.dispatch({
+              ...CommonActions.setParams({ inspector: undefined }),
+              source: screen.parentKey,
+            })
+          }
+        />
+      </RegistryProvider>,
+    );
   });
+  act(() => observerRoot.unmount());
+
+  expect(toggleCount).toBe(1);
   expect(screen.state.routes.at(-1)).toMatchObject({
     key: screen.parentKey,
     params: { ...screen.source, prompt: "retained prompt", inspector: undefined },

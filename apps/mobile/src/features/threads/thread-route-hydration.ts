@@ -228,19 +228,31 @@ export function deletedSideChatRouteOutcome(input: {
   return input.canGoBack ? { kind: "pop" } : { kind: "none" };
 }
 
-export function shouldClearPreviewedSideChat(input: {
+export interface PreviewedSideChatShellState {
   readonly previewTargetType: ThreadInspectorTarget["type"] | null;
   readonly previewedSideChat: boolean;
   readonly hadSideChatShell: boolean;
   readonly previewedShellPresent: boolean;
-  readonly previewedDetailStatus: EnvironmentThreadStatus;
   readonly removedByShell?: boolean;
   readonly parentShellPresent: boolean;
-}): boolean {
+}
+
+export function shouldClearPreviewedSideChatFromShell(input: PreviewedSideChatShellState): boolean {
+  if (input.previewTargetType !== "thread") return false;
+  const isKnownSideChat = input.hadSideChatShell || input.previewedSideChat;
+  if (!isKnownSideChat) return false;
+  if (input.removedByShell === true) return true;
+  return input.hadSideChatShell && !input.previewedShellPresent && input.parentShellPresent;
+}
+
+export function shouldClearPreviewedSideChat(
+  input: PreviewedSideChatShellState & {
+    readonly previewedDetailStatus: EnvironmentThreadStatus;
+  },
+): boolean {
   if (input.previewTargetType !== "thread") return false;
   const isKnownSideChat = input.hadSideChatShell || input.previewedSideChat;
   if (!isKnownSideChat) return false;
   if (input.previewedDetailStatus === "deleted") return true;
-  if (input.removedByShell === true) return true;
-  return input.hadSideChatShell && !input.previewedShellPresent && input.parentShellPresent;
+  return shouldClearPreviewedSideChatFromShell(input);
 }

@@ -1,4 +1,4 @@
-import { act, createContext, type ReactNode } from "react";
+import { act, createContext, useRef, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import type { DeviceType } from "../../lib/device-type";
@@ -24,10 +24,13 @@ vi.mock("react-native", () => ({
   View: (props: { readonly children?: ReactNode }) => props.children,
 }));
 vi.mock("react-native-keyboard-controller", () => ({
+  // Mirror react-native-keyboard-controller's mount-only selector capture.
   useKeyboardState: (selector?: (state: { readonly isVisible: boolean }) => unknown) => {
+    const initialSelectorRef = useRef(selector);
     env.keyboardStateCalls += 1;
     const state = { isVisible: env.keyboardVisible };
-    return selector ? selector(state) : state;
+    const captured = initialSelectorRef.current;
+    return captured ? captured(state) : state;
   },
 }));
 vi.mock("@t3tools/client-runtime/mobile-thread-title", async () => {
@@ -353,9 +356,19 @@ it("keeps pinned Side chats outside More actions on unfolded Duo portrait even w
   const landscapeItems = trailingChildren(host);
   expect(landscapeItems).toHaveLength(1);
   expect(landscapeItems[0]?.getAttribute("data-title")).toBe("More actions");
+  const foldedMenuChildren = Array.from(landscapeItems[0]?.children ?? []);
+  expect(foldedMenuChildren[0]?.getAttribute("data-kind")).toBe("menu");
+  expect(foldedMenuChildren[0]?.getAttribute("data-title")).toBe("Side chats");
+  expect(Array.from(foldedMenuChildren[0]?.children ?? []).map((el) => el.textContent)).toEqual([
+    "Fix mobile build",
+    "Review layout",
+  ]);
+  expect(
+    foldedMenuChildren.slice(1).map((el) => el.getAttribute("data-title") || el.textContent),
+  ).toEqual(["Open files", "Git"]);
 });
 
-it("does not wrap 0 or 1 collapsible tool in More actions on Duo", () => {
+it("does not wrap 0 or 1 collapsible tool in More actions on Duo when keyboard is closed, and folds 1 tool plus pinned Side chats when keyboard opens", () => {
   env.usesNativeWorkspaceColumns = true;
   env.deviceType = "duo-folded";
   env.nativeMetrics = makeMetrics(390, 520);
@@ -369,7 +382,11 @@ it("does not wrap 0 or 1 collapsible tool in More actions on Duo", () => {
     trailingChildren(host).some((el) => el.getAttribute("data-title") === "More actions"),
   ).toBe(false);
 
-  mount(<AppBar title="Parent thread" actions={[filesAction, pinnedSideChatAction]} menus={[]} />);
+  const renderSingleToolWithSideChat = () =>
+    mount(
+      <AppBar title="Parent thread" actions={[filesAction, pinnedSideChatAction]} menus={[]} />,
+    );
+  renderSingleToolWithSideChat();
 
   const items = trailingChildren(host);
   expect(items).toHaveLength(2);
@@ -378,6 +395,16 @@ it("does not wrap 0 or 1 collapsible tool in More actions on Duo", () => {
     "Open files",
   ]);
   expect(items.some((el) => el.getAttribute("data-title") === "More actions")).toBe(false);
+
+  env.keyboardVisible = true;
+  renderSingleToolWithSideChat();
+  const keyboardOpenItems = trailingChildren(host);
+  expect(keyboardOpenItems).toHaveLength(1);
+  expect(keyboardOpenItems[0]?.getAttribute("data-title")).toBe("More actions");
+  expect(Array.from(keyboardOpenItems[0]?.children ?? []).map((el) => el.textContent)).toEqual([
+    "Side chats",
+    "Open files",
+  ]);
 });
 
 it("does not group trailing tools inside an inspector column on Duo", () => {
@@ -418,15 +445,17 @@ it("renders pinned Side chats action and menu in the same pre-tool-group slot on
   );
 
   const actionItems = trailingChildren(host);
+  // UIKit lays rightBarButtonItems out trailing-edge inward, so the higher index sits left of
+  // (before) workspace tools on horizontal iPhone/iPad headers.
   expect(actionItems.map((el) => el.getAttribute("data-label"))).toEqual([
-    "1 side chat, needs approval",
     "Open files",
     "Git",
+    "1 side chat, needs approval",
   ]);
-  expect(actionItems[0]?.getAttribute("data-kind")).toBe("button");
-  expect(actionItems[0]?.getAttribute("data-tint")).toBe("#f59e0b");
-  expect(actionItems[0]?.getAttribute("data-separate")).toBe("true");
-  expect(actionItems[1]?.getAttribute("data-separate")).toBe("false");
+  expect(actionItems[0]?.getAttribute("data-separate")).toBe("false");
+  expect(actionItems[2]?.getAttribute("data-kind")).toBe("button");
+  expect(actionItems[2]?.getAttribute("data-tint")).toBe("#f59e0b");
+  expect(actionItems[2]?.getAttribute("data-separate")).toBe("true");
   expect(env.titleMenuCalls.at(-1)?.trailingCount).toBe(3);
 
   mount(
@@ -441,16 +470,15 @@ it("renders pinned Side chats action and menu in the same pre-tool-group slot on
 
   const menuItems = trailingChildren(host);
   expect(menuItems.map((el) => el.getAttribute("data-label"))).toEqual([
-    "2 side chats, needs approval",
     "Open files",
     "Git",
+    "2 side chats, needs approval",
   ]);
-  expect(menuItems[0]?.getAttribute("data-kind")).toBe("menu");
-  expect(menuItems[0]?.getAttribute("data-title")).toBe("Side chats");
-  expect(menuItems[0]?.getAttribute("data-tint")).toBe("#f59e0b");
-  expect(menuItems[0]?.getAttribute("data-separate")).toBe("true");
+  expect(menuItems[2]?.getAttribute("data-kind")).toBe("menu");
+  expect(menuItems[2]?.getAttribute("data-title")).toBe("Side chats");
+  expect(menuItems[2]?.getAttribute("data-tint")).toBe("#f59e0b");
+  expect(menuItems[2]?.getAttribute("data-separate")).toBe("true");
   expect(env.titleMenuCalls.at(-1)?.trailingCount).toBe(3);
-  // Standard iPhone never subscribes to Duo layout metrics or keyboard visibility.
   expect(env.keyboardStateCalls).toBe(0);
   expect(env.nativeMetricsCalls).toBe(0);
 });

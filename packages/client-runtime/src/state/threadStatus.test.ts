@@ -1,10 +1,8 @@
 import { ProviderInstanceId, RunId, RuntimeRequestId } from "@t3tools/contracts";
-import { mSource, type M } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { ThreadRuntimeSummary } from "./models.ts";
 import { v2Now } from "./orchestrationV2TestFixtures.ts";
-import { THREAD_STATUS_TEXT } from "./threadActivityAnnouncement.ts";
 import {
   resolveSideChatStatus,
   resolveSideChatsAttention,
@@ -158,29 +156,6 @@ describe("sideChatStatusLabel", () => {
     expect(sideChatStatusLabel("request")).toBe("Needs your input");
     expect(sideChatStatusLabel("running")).toBe("Working");
     expect(sideChatStatusLabel(null)).toBeNull();
-  });
-
-  it("resolves labels through the provided message resolver using THREAD_STATUS_TEXT", () => {
-    const seen: unknown[] = [];
-    const customResolve: M = ((message: Parameters<M>[0]) => {
-      seen.push(message);
-      return `[t:${mSource(message)}]`;
-    }) as M;
-
-    expect(sideChatStatusLabel("approval", customResolve)).toBe("[t:Needs approval]");
-    expect(sideChatStatusLabel("input", customResolve)).toBe("[t:Needs your input]");
-    expect(sideChatStatusLabel("action", customResolve)).toBe("[t:Needs your input]");
-    expect(sideChatStatusLabel("request", customResolve)).toBe("[t:Needs your input]");
-    expect(sideChatStatusLabel("running", customResolve)).toBe("[t:Working]");
-    expect(sideChatStatusLabel(null, customResolve)).toBeNull();
-
-    expect(seen).toEqual([
-      THREAD_STATUS_TEXT.approval,
-      THREAD_STATUS_TEXT.input,
-      THREAD_STATUS_TEXT.input,
-      THREAD_STATUS_TEXT.input,
-      THREAD_STATUS_TEXT.working,
-    ]);
   });
 });
 

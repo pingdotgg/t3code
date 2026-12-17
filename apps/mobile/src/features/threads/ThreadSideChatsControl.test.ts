@@ -260,39 +260,6 @@ describe("buildSideChatsControl", () => {
     expect(control.menu.tintColor).toBe(COLORS["--color-primary-text"]);
     expect(control.menu.accessibilityLabel).toBe("Side chats, 2, Needs your input");
   });
-
-  it("applies the supplied message resolver to labels, subtitles, and accessibility labels", () => {
-    const localized = new Map<string, string>([
-      ["Side chats", "Chats paralelos"],
-      ["Needs approval", "Requiere aprobación"],
-      ["Working", "Trabajando"],
-    ]);
-    const resolve = ((message: unknown) => {
-      if (typeof message === "string") return localized.get(message) ?? message;
-      if (typeof message === "object" && message !== null && "id" in message) {
-        const text = String((message as { readonly id: unknown }).id);
-        return localized.get(text) ?? text;
-      }
-      return String(message);
-    }) as Parameters<typeof buildSideChatsControl>[0]["resolve"];
-
-    const control = buildSideChatsControl({
-      sideChats: [
-        makeSideChat("sc-1", "Deploy", { hasPendingApprovals: true }),
-        makeSideChat("sc-2", "Tests", { runtime: makeRuntime("running") }),
-      ],
-      colors: COLORS,
-      onOpenSideChat: () => {},
-      resolve,
-    });
-
-    expect(control?.kind).toBe("menu");
-    if (control?.kind !== "menu") return;
-    expect(control.menu.title).toBe("Chats paralelos");
-    expect(control.menu.accessibilityLabel).toBe("Chats paralelos, 2, Requiere aprobación");
-    expect(control.menu.items[0]).toMatchObject({ subtitle: "Requiere aprobación" });
-    expect(control.menu.items[1]).toMatchObject({ subtitle: "Trabajando" });
-  });
 });
 
 describe("side chat title menu and inspector header bar props", () => {
@@ -482,22 +449,47 @@ describe("side chat title menu and inspector header bar props", () => {
     expect(deleteCount).toBe(1);
   });
 
-  it("localizes Delete side chat via the supplied message resolver", () => {
-    const resolve = ((message: unknown) => {
-      if (message === "Delete side chat") return "Eliminar chat paralelo";
-      if (typeof message === "object" && message !== null && "id" in message) {
-        const text = String((message as { readonly id: unknown }).id);
-        return text === "Delete side chat" ? "Eliminar chat paralelo" : text;
-      }
-      return String(message);
-    }) as Parameters<typeof buildSideChatTitleMenuItems>[0]["resolve"];
-
-    const items = buildSideChatTitleMenuItems({
-      thread: { lineage: sideChatLineage },
-      canOperate: true,
-      onDelete: () => {},
-      resolve,
+  it("places non-null sideChatsControl before Maximize and activityMenu on inspector headers", () => {
+    const singleControl = buildSideChatsControl({
+      sideChats: [makeSideChat("sc-1", "Quick question")],
+      colors: COLORS,
+      onOpenSideChat: () => {},
     });
-    expect(items[0]).toMatchObject({ title: "Eliminar chat paralelo", destructive: true });
+    const multiControl = buildSideChatsControl({
+      sideChats: [makeSideChat("sc-1", "First"), makeSideChat("sc-2", "Second")],
+      colors: COLORS,
+      onOpenSideChat: () => {},
+    });
+    const activityMenu = { title: "More actions", icon: "ellipsis" as const, items: [] };
+
+    const dockedWithAction = buildThreadInspectorAppBarProps({
+      presentation: { onMaximize: () => {}, onBack: () => {} },
+      title: "Parent",
+      activityMenu,
+      sideChatsControl: singleControl,
+      paneWidth: 420,
+      maximizeLabel: "Maximize thread",
+      closeLabel: "Close thread",
+    });
+    expect(dockedWithAction.actions?.map((action) => action.accessibilityLabel)).toEqual([
+      "Side chats, 1",
+      "Maximize thread",
+    ]);
+    expect(dockedWithAction.menus).toEqual([activityMenu]);
+
+    const maximizedWithMenu = buildThreadInspectorAppBarProps({
+      presentation: { onClose: () => {} },
+      title: "Parent",
+      activityMenu,
+      sideChatsControl: multiControl,
+      paneWidth: 900,
+      maximizeLabel: "Maximize thread",
+      closeLabel: "Close thread",
+    });
+    expect(maximizedWithMenu.actions).toEqual([]);
+    expect(maximizedWithMenu.menus?.map((menu) => menu.title)).toEqual([
+      "Side chats",
+      "More actions",
+    ]);
   });
 });

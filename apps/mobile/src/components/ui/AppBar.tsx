@@ -127,6 +127,7 @@ interface TrailingToolbarProps {
   readonly pinnedMenus: ReadonlyArray<AppBarMenu>;
   readonly collapsibleActions: ReadonlyArray<AppBarAction>;
   readonly collapsibleMenus: ReadonlyArray<AppBarMenu>;
+  readonly verticalRail: boolean;
   readonly groupTrailing: boolean;
   readonly foldPinnedIntoMore: boolean;
   readonly moreActionsTitle: string;
@@ -170,12 +171,26 @@ function TrailingToolbar(props: TrailingToolbarProps) {
     return null;
   }
 
-  return (
-    <Toolbar placement="right">
+  const pinnedNodes = (
+    <>
       {visiblePinnedActions.map(renderHeaderAction)}
       {visiblePinnedMenus.map(createNativeHeaderMenu)}
+    </>
+  );
+  const collapsibleNodes = (
+    <>
       {visibleCollapsibleActions.map(renderHeaderAction)}
       {visibleCollapsibleMenus.map(createNativeHeaderMenu)}
+    </>
+  );
+
+  // UIKit lays rightBarButtonItems out from the trailing edge inward: index 0 is bottom on the
+  // Duo vertical rail (directly below More actions) and rightmost on horizontal bars (where higher
+  // indices sit left of / before workspace tools).
+  return (
+    <Toolbar placement="right">
+      {props.verticalRail ? pinnedNodes : collapsibleNodes}
+      {props.verticalRail ? collapsibleNodes : pinnedNodes}
       {props.trailing}
       {props.confirm?.loading ? (
         <Toolbar.Custom>
@@ -211,6 +226,22 @@ function TrailingToolbar(props: TrailingToolbarProps) {
   );
 }
 
+function ShortRailKeyboardTrailingToolbar(
+  props: Omit<TrailingToolbarProps, "groupTrailing" | "foldPinnedIntoMore">,
+) {
+  const keyboardVisible = useKeyboardState((state) => state.isVisible);
+  const collapsibleCount = props.collapsibleActions.length + props.collapsibleMenus.length;
+  const pinnedCount = props.pinnedActions.length + props.pinnedMenus.length;
+  const groupTrailing = (keyboardVisible ? pinnedCount + collapsibleCount : collapsibleCount) > 1;
+  return (
+    <TrailingToolbar
+      {...props}
+      groupTrailing={groupTrailing}
+      foldPinnedIntoMore={keyboardVisible}
+    />
+  );
+}
+
 function DuoFoldableTrailingToolbar(
   props: Omit<TrailingToolbarProps, "groupTrailing" | "foldPinnedIntoMore"> & {
     readonly deviceType: DeviceType;
@@ -220,9 +251,12 @@ function DuoFoldableTrailingToolbar(
   const shortRail =
     props.deviceType === "duo-folded" ||
     !(nativeMetrics !== null && nativeMetrics.height > nativeMetrics.width);
-  const keyboardVisible = useKeyboardState((state) => (shortRail ? state.isVisible : false));
+  if (shortRail) {
+    return <ShortRailKeyboardTrailingToolbar {...props} />;
+  }
+  const collapsibleCount = props.collapsibleActions.length + props.collapsibleMenus.length;
   return (
-    <TrailingToolbar {...props} groupTrailing foldPinnedIntoMore={shortRail && keyboardVisible} />
+    <TrailingToolbar {...props} groupTrailing={collapsibleCount > 1} foldPinnedIntoMore={false} />
   );
 }
 
@@ -308,12 +342,12 @@ export function AppBar(props: AppBarProps) {
   // and a Live Activity pushes them down further. More than one collapsible tool shares one menu
   // there, while pinned items sit below More actions (folding in only while the keyboard is open
   // on short Duo rails).
-  const groupTrailing =
+  const isDuoRail =
     usesNativeWorkspaceColumns &&
     isDuoDevice(deviceType) &&
     props.onClose === undefined &&
-    !ownsInspectorBar &&
-    collapsibleActions.length + collapsibleMenus.length > 1;
+    !ownsInspectorBar;
+  const groupTrailing = isDuoRail && collapsibleActions.length + collapsibleMenus.length > 1;
   const trailingCount =
     pinnedActions.length + pinnedMenus.length + collapsibleActions.length + collapsibleMenus.length;
   // Where the mail toolbar isn't used, the Duo keeps search at the bottom of the pane like its
@@ -338,6 +372,7 @@ export function AppBar(props: AppBarProps) {
     pinnedMenus,
     collapsibleActions,
     collapsibleMenus,
+    verticalRail: isDuoRail,
     moreActionsTitle: gt`More actions`,
     trailing: props.trailing,
     confirm: props.confirm,
@@ -448,7 +483,7 @@ export function AppBar(props: AppBarProps) {
           ) : null}
         </Toolbar>
       ) : null}
-      {groupTrailing && hasPinnedControls ? (
+      {isDuoRail && hasPinnedControls && trailingCount > 1 ? (
         <DuoFoldableTrailingToolbar deviceType={deviceType} {...sharedTrailingProps} />
       ) : (
         <TrailingToolbar
