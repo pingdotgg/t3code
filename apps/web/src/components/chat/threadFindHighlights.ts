@@ -53,6 +53,13 @@ export function collectThreadFindRanges(container: HTMLElement, query: string): 
       nodes = [];
     };
     const visit = (node: Node, inPre = false) => {
+      if (node.nodeType === 3) {
+        const value = node.nodeValue ?? "";
+        const start = text.length;
+        text += inPre ? value : value.replace(/\r?\n/g, " ");
+        nodes.push({ node, start, end: text.length });
+        return;
+      }
       const element = node.nodeType === 1 ? (node as Element) : null;
       if (element?.matches("svg")) return;
       if (element?.matches(`${THREAD_FIND_IGNORE_SELECTOR}, [role="toolbar"], .sr-only`)) {
@@ -62,13 +69,11 @@ export function collectThreadFindRanges(container: HTMLElement, query: string): 
       const tag = element?.tagName.toLowerCase() ?? "";
       const block = THREAD_FIND_BLOCK_TAGS.has(tag);
       if (block) flush();
-      if (node.nodeType === 3) {
-        const value = node.nodeValue ?? "";
-        const start = text.length;
-        text += inPre ? value : value.replace(/\r?\n/g, " ");
-        nodes.push({ node, start, end: text.length });
+      // A highlighted code block can have thousands of short token spans. Walk the
+      // sibling chain directly instead of asking every node for a live NodeList.
+      for (let child = node.firstChild; child; child = child.nextSibling) {
+        visit(child, inPre || tag === "pre");
       }
-      for (const child of node.childNodes) visit(child, inPre || tag === "pre");
       if (block) flush();
     };
     visit(scope);

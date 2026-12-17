@@ -23,6 +23,14 @@ describe("collectThreadFindRanges", () => {
     ]);
   });
 
+  it("walks nested token siblings across comments but stops at ignored content", () => {
+    const container = row(
+      "<pre><code><span>con<!--gap--><i>st</i></span> <span>n</span> = 1; " +
+        "<span>con</span><span data-thread-find-ignore>skip</span>st n</code></pre>",
+    );
+    const matches = collectThreadFindRanges(container, "const n");
+    expect(matches.map((match) => match.range.toString())).toEqual(["const n"]);
+  });
   it("skips text only screen readers get, such as the footnotes label", () => {
     const container = row(
       '<p>Release notes</p><section class="footnotes"><h2 class="sr-only">Footnotes</h2><ol><li><p>More notes</p></li></ol></section>',
