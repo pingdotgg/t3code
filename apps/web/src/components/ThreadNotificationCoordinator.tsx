@@ -45,7 +45,7 @@ import {
   type ThreadNotificationKind,
   type ThreadNotificationObservation,
 } from "./ThreadNotificationCoordinator.logic";
-import { syncTrayMark, trayMarkState } from "../sonderTray";
+import { resetTrayMark, syncTrayMark, trayLightsEnabled, trayMarkState } from "../sonderTray";
 import { isThreadPoppedOut, isThreadPopoutFocused, revealThreadPopout } from "../threadPopoutStore";
 import { pushCatchUpToPhone } from "./phonePush";
 import { toastManager } from "./ui/toast";
@@ -273,7 +273,12 @@ export function startThreadNotifications(
       openToasts.set(toastKey, [...(openToasts.get(toastKey) ?? []), toastId]);
       return;
     }
-    if (!(document.visibilityState === "visible" && document.hasFocus())) {
+    // With notifications off, an environment is watched for the tray; only a topic earns it a push.
+    const phoneAllowed =
+      mode !== "off" ||
+      inAppNotificationsEnabled ||
+      registry.get(ntfyEnvironmentIdsAtom).includes(environmentId);
+    if (phoneAllowed && !(document.visibilityState === "visible" && document.hasFocus())) {
       pushCatchUpToPhone({
         threadRef,
         threadTitle: thread.title,
@@ -466,9 +471,11 @@ export function startThreadNotifications(
     const enabled = notificationMode !== "off" || inAppNotificationsEnabled;
     if (!enabled) closeToasts(() => true);
     // With both off, present() reaches only the phone push, so a server with a topic is still watched.
-    const environmentIds = enabled
-      ? registry.get(environmentSummaries.environmentIdsAtom)
-      : registry.get(ntfyEnvironmentIdsAtom);
+    // The Windows tray lights follow every environment, so they stay on regardless.
+    const environmentIds =
+      enabled || trayLightsEnabled()
+        ? registry.get(environmentSummaries.environmentIdsAtom)
+        : registry.get(ntfyEnvironmentIdsAtom);
     const activeIds = new Set(environmentIds);
     for (const [environmentId, entry] of watched) {
       if (activeIds.has(environmentId)) continue;
@@ -574,6 +581,7 @@ export function startThreadNotifications(
     registry.subscribe(environmentThreadShells.threadRefsAtom, closeHiddenPending),
   ];
   const unsubscribeRoute = router.subscribe("onResolved", closeOpenedThreadToasts);
+  resetTrayMark();
   onSettings();
 
   return () => {
@@ -586,6 +594,7 @@ export function startThreadNotifications(
     unsubscribeRoute();
     for (const entry of watched.values()) entry.unsubscribe();
     watched.clear();
+    resetTrayMark();
     stopModeListeners();
     closeToasts(() => true);
   };

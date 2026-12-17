@@ -292,6 +292,20 @@ it.each(["hasPendingApprovals"] as const)(
   },
 );
 
+it("lights the Windows tray with notifications off, without showing any", async () => {
+  await using app = setup();
+  const setTrayImage = vi.fn((_payload: { image: string | null }) => Promise.resolve());
+  using _bridge = stubGlobal("desktopBridge", { getClientPlatform: () => "win32", setTrayImage });
+  state.mode = "off";
+  app.start();
+  state.shells.set("one", shell({ hasPendingApprovals: true }));
+  await vi.waitFor(() =>
+    expect(setTrayImage.mock.calls.at(-1)![0].image).toMatch(/^data:image\/png;base64,/),
+  );
+  expect(TestNotification.sent).toHaveLength(0);
+  expect(state.toast).not.toHaveBeenCalled();
+});
+
 it.each(["hasPendingApprovals"] as const)(
   "notifies once per %s request, not again as queued runs start behind it",
   async (flag) => {

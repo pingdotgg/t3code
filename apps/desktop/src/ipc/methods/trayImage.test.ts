@@ -12,6 +12,10 @@ describe("TrayImage payload", () => {
     });
   });
 
+  it("accepts null, which restores the app icon", () => {
+    expect(decode({ image: null })).toEqual({ image: null });
+  });
+
   it("rejects anything that is not a small PNG data URL", () => {
     for (const image of [
       "https://example.com/icon.png",
