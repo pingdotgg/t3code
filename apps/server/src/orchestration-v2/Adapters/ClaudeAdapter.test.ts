@@ -9405,14 +9405,21 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  const roster = (taskIds: ReadonlyArray<string>) =>
+    F.bgTasksChanged(
+      taskIds.map((task_id) => ({ task_id, task_type: "local_bash", description: task_id })),
+    );
+  const backgroundWaitCall = (taskIds: ReadonlyArray<string>) =>
+    F.assistantToolUse({
+      id: "toolu-background-wait-call",
+      name: "mcp__t3-code__t3_background_wait",
+      input: { taskIds },
+    });
+
   it.effect("holds only the background tasks the agent marks awaited, until they end", () =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness();
       const awaitTasks = h.runtime.awaitBackgroundTasks!;
-      const roster = (taskIds: ReadonlyArray<string>) =>
-        F.bgTasksChanged(
-          taskIds.map((task_id) => ({ task_id, task_type: "local_bash", description: task_id })),
-        );
       const marks = (tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>) =>
         tasks.map((t) => [t.taskId, t.awaited === true, t.needsUserAction === true]);
       let seenRosterEvents = 0;
@@ -9434,15 +9441,14 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       yield* h.claude.emit(roster([WAKE_TASK_ID, "dev-server"]));
       yield* nextRoster((t) => t.length === 2);
 
-      assert.deepStrictEqual(
-        (yield* awaitTasks({
-          providerThread: h.providerThread,
-          taskIds: [WAKE_TASK_ID, "already-finished"],
-          awaited: true,
-          needsUserAction: true,
-        })).matched,
-        [WAKE_TASK_ID],
-      );
+      const marking = yield* awaitTasks({
+        providerThread: h.providerThread,
+        taskIds: [WAKE_TASK_ID, "already-finished"],
+        awaited: true,
+        needsUserAction: true,
+      }).pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* h.claude.emit(backgroundWaitCall([WAKE_TASK_ID, "already-finished"]));
+      assert.deepStrictEqual((yield* Fiber.join(marking)).matched, [WAKE_TASK_ID]);
       assert.deepStrictEqual(marks(yield* nextRoster((t) => t.some((x) => x.awaited === true))), [
         [WAKE_TASK_ID, true, true],
         ["dev-server", false, false],
@@ -9510,24 +9516,63 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         ["dev-server", false, false],
         [WAKE_TASK_ID, false, false],
       ]);
-      assert.deepStrictEqual(
-        yield* awaitTasks({
-          providerThread: h.providerThread,
-          taskIds: ["never-listed"],
-          awaited: true,
-        }),
-        { matched: [], unmatchedKind: "never_listed" },
-      );
+      const guessed = yield* awaitTasks({
+        providerThread: h.providerThread,
+        taskIds: ["never-listed"],
+        awaited: true,
+      }).pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* h.claude.emit(backgroundWaitCall(["never-listed"]));
+      assert.deepStrictEqual(yield* Fiber.join(guessed), {
+        matched: [],
+        unmatchedKind: "never_listed",
+      });
       yield* h.claude.emit(wakeNotification);
       yield* nextRoster((t) => t.length === 1);
-      assert.deepStrictEqual(
-        yield* awaitTasks({
-          providerThread: h.providerThread,
-          taskIds: [WAKE_TASK_ID, "never-listed"],
-          awaited: true,
-        }),
-        { matched: [], unmatchedKind: "finished" },
-      );
+      const late = yield* awaitTasks({
+        providerThread: h.providerThread,
+        taskIds: [WAKE_TASK_ID, "never-listed"],
+        awaited: true,
+      }).pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* h.claude.emit(backgroundWaitCall([WAKE_TASK_ID, "never-listed"]));
+      assert.deepStrictEqual(yield* Fiber.join(late), { matched: [], unmatchedKind: "finished" });
+      yield* h.finishTurn();
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
+    {
+      name: "registers a wait that arrives before the stream delivers its task",
+      taskIds: [WAKE_TASK_ID],
+      read: [],
+      unread: [roster([WAKE_TASK_ID])],
+      matched: [WAKE_TASK_ID],
+    },
+    {
+      name: "refuses a task that never started once the stream reads the waiting call",
+      taskIds: ["never-started"],
+      read: [],
+      unread: [backgroundWaitCall(["never-started"])],
+      matched: [],
+    },
+    {
+      name: "holds a partial match until the stream delivers the other task",
+      taskIds: [WAKE_TASK_ID, "second-task"],
+      read: [roster([WAKE_TASK_ID])],
+      unread: [roster([WAKE_TASK_ID, "second-task"])],
+      matched: [WAKE_TASK_ID, "second-task"],
+    },
+  ])("$name", ({ taskIds, read, unread, matched }) =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Run the tests in the background.");
+      for (const frame of read) yield* h.claude.emitAndWait(frame);
+      const wait = yield* h.runtime.awaitBackgroundTasks!({
+        providerThread: h.providerThread,
+        taskIds,
+        awaited: true,
+      }).pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* h.claude.emitAll(unread);
+      assert.deepStrictEqual((yield* Fiber.join(wait)).matched, matched);
       yield* h.finishTurn();
     }).pipe(Effect.provide(layerAdapterTest)),
   );
