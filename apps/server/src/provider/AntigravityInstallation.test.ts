@@ -590,7 +590,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         version: nextVersion,
         executablePath: nextExecutablePath,
       });
-      // An older active release is reported as installed while the newer version stays offered.
+      // An older active release is reported as installed while the eligible release stays offered.
       const olderReleaseId = "4".repeat(64);
       yield* writeRelease(installation.managedDirectory, {
         releaseId: olderReleaseId,
@@ -603,16 +603,31 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         source: "managed",
         installedVersion: "1.5.2",
         executablePath: older.executablePath,
-        version: nextVersion,
+        version: previousVersion,
         canRemove: true,
       });
-      // Removing the active pointer externally clears the stale managed state.
+      // Removing the active pointer externally clears the installed state but keeps removal
+      // available while the versions directory still holds runtimes.
       yield* fs.remove(path.join(installation.managedDirectory, "active.json"), { force: true });
       expect(yield* installation.resolve().pipe(Effect.option)).toEqual(Option.none());
       expect(yield* installation.state).toMatchObject({
         source: null,
         installedVersion: null,
         executablePath: null,
+        version: previousVersion,
+        canRemove: true,
+      });
+      const versionsDirectory = path.join(installation.managedDirectory, "versions");
+      for (const entry of yield* fs.readDirectory(versionsDirectory)) {
+        yield* fs.chmod(path.join(versionsDirectory, entry), 0o700);
+      }
+      yield* fs.remove(installation.managedDirectory, { recursive: true, force: true });
+      expect(yield* installation.resolve().pipe(Effect.option)).toEqual(Option.none());
+      expect(yield* installation.state).toMatchObject({
+        source: null,
+        installedVersion: null,
+        executablePath: null,
+        version: previousVersion,
         canRemove: false,
       });
     }),

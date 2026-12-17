@@ -304,39 +304,50 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   const syncManagedState = Effect.fn("AntigravityInstallation.syncManagedState")(function* (
     installed: AntigravityExecutable | null,
   ) {
+    const eligibleVersion = Effect.gen(function* () {
+      const version = yield* SubscriptionRef.get(manifestVersion);
+      return version !== null && !(yield* isWithdrawn(version)) ? version : null;
+    });
     yield* SubscriptionRef.updateEffect(state, (current) => {
       if (isRunning(current)) return Effect.succeed(current);
       if (installed === null) {
-        if (
-          current.source == null &&
-          current.installedVersion === null &&
-          current.executablePath == null &&
-          !current.canRemove
-        ) {
-          return Effect.succeed(current);
-        }
-        return Effect.succeed({
-          ...current,
-          source: null,
-          installedVersion: null,
-          executablePath: null,
-          canRemove: false,
-        } satisfies ProviderInstallState);
+        return Effect.gen(function* () {
+          const canRemove = yield* holdsManagedRuntime;
+          const version = yield* eligibleVersion;
+          if (
+            current.source == null &&
+            current.installedVersion === null &&
+            current.executablePath == null &&
+            current.canRemove === canRemove &&
+            current.version === version
+          ) {
+            return current;
+          }
+          return {
+            ...current,
+            source: null,
+            installedVersion: null,
+            executablePath: null,
+            canRemove,
+            version,
+          } satisfies ProviderInstallState;
+        });
       }
       if (installed.version === null) return Effect.succeed(current);
       const installedVersion = installed.version;
       return Effect.gen(function* () {
         const withdrawn = yield* isWithdrawn(installedVersion);
+        const eligible = yield* eligibleVersion;
         const keepInstalled =
-          current.version !== null &&
-          compareSemverVersions(installedVersion, current.version) > 0 &&
-          !withdrawn;
+          !withdrawn &&
+          (eligible === null || compareSemverVersions(installedVersion, eligible) > 0);
+        const version = keepInstalled ? installedVersion : eligible;
         if (
           current.source === "managed" &&
           current.installedVersion === installedVersion &&
           current.executablePath === installed.executablePath &&
           current.canRemove &&
-          (!keepInstalled || current.version === installedVersion)
+          current.version === version
         ) {
           return current;
         }
@@ -346,7 +357,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           installedVersion,
           executablePath: installed.executablePath,
           canRemove: true,
-          ...(keepInstalled ? { version: installedVersion } : {}),
+          version,
         } satisfies ProviderInstallState;
       });
     });

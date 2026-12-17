@@ -742,15 +742,15 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           installedVersion: "1.5.18",
         });
         expect((yield* h.instance.snapshot.getSnapshot).versionAdvisory?.status).toBe("current");
-        // A replacement observed by resolve can lead state when active.json changes externally.
+        // A stale observation must not override an external rollback already synced to state.
         yield* SubscriptionRef.set(h.installState, outdatedManagedRuntime);
         h.controls.selected = yield* h.makeExecutable("1.5.18", { agentVersion: "1.5.18" });
         yield* h.instance.snapshot.refresh;
-        const externallyUpdated = yield* h.instance.snapshot.getSnapshot;
-        expect(externallyUpdated.version).toBe("1.5.18");
-        expect(externallyUpdated.versionAdvisory).toMatchObject({
-          status: "current",
-          currentVersion: "1.5.18",
+        const staleObservation = yield* h.instance.snapshot.getSnapshot;
+        expect(staleObservation.version).toBe("1.5.18");
+        expect(staleObservation.versionAdvisory).toMatchObject({
+          status: "behind_latest",
+          currentVersion: "1.5.17",
           latestVersion: "1.5.18",
         });
         yield* h.instance.invalidateCaches ?? Effect.void;

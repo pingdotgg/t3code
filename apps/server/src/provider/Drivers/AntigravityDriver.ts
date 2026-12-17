@@ -28,7 +28,6 @@ import {
   resolveSelfInvocation,
 } from "@t3tools/shared/nodeRuntime";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
-import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -339,24 +338,11 @@ function withVersionAdvisory(input: {
     };
   }
   if (state.installedVersion == null || state.version === null) return snapshot;
-  // A just-finished install updates state before the next probe replaces activeObservation, while
-  // an external replacement can update activeObservation before state catches up.
-  const observedVersion =
-    activeObservation?.executable.source === "managed"
-      ? activeObservation.executable.version
-      : null;
-  const observedManagedVersion =
-    observedVersion !== null &&
-    parseSemver(observedVersion) !== null &&
-    (parseSemver(state.installedVersion) === null ||
-      compareSemverVersions(observedVersion, state.installedVersion) > 0)
-      ? observedVersion
-      : state.installedVersion;
   return {
     ...snapshot,
     versionAdvisory: createProviderVersionAdvisory({
       driver: DRIVER,
-      currentVersion: observedManagedVersion,
+      currentVersion: state.installedVersion,
       latestVersion: state.version,
       checkedAt: snapshot.checkedAt,
       maintenanceCapabilities: antigravityManagedMaintenanceCapabilities(
