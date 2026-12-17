@@ -279,7 +279,7 @@ export function closedPullRequestNotice(
     at: DateTime.formatIso(DateTime.makeUnsafe(now)),
     summary: explanation
       ? `Closed without merging. ${explanation.author} (${explanation.at}): “${excerpt(explanation.text)}”`
-      : remarks === null
+      : remarks === null || !Number.isFinite(closedAt)
         ? "Closed without merging. Couldn’t verify the reason."
         : "Closed without merging. No explicit closing reason was identified in the PR discussion.",
     url: explanation?.url ?? link.url,

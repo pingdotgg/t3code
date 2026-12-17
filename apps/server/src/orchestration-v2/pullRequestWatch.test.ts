@@ -1086,6 +1086,14 @@ describe("closed inbox evidence", () => {
       "No explicit closing reason",
     );
     assert.include(
+      closedPullRequestNotice(
+        { ...link, snapshot: { ...link.snapshot!, closedAt: null } },
+        [explanation],
+        Date.parse(STARTED),
+      ).summary,
+      "Couldn’t verify",
+    );
+    assert.include(
       closedPullRequestNotice(link, null, Date.parse(STARTED)).summary,
       "Couldn’t verify",
     );
