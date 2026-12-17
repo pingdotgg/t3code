@@ -625,18 +625,17 @@ export const layer: Layer.Layer<
               ];
             }
             case "thread_model_selection.updated": {
-              const { instanceId, changes } = input.event;
+              const { instanceId, modelChange, changes } = input.event;
               const thread = yield* projections.getThread(input.event.threadId).pipe(
                 Effect.catchTags({
                   ProjectionStoreThreadNotFoundError: () => Effect.succeed(null),
                 }),
               );
               const current = thread?.modelSelection;
-              if (thread === null || current?.instanceId !== instanceId || !current.options) {
-                return [];
-              }
-              let changed = false;
-              const options = current.options.map((option) => {
+              if (thread === null || current?.instanceId !== instanceId) return [];
+              const model = modelChange?.from === current.model ? modelChange.to : current.model;
+              let changed = model !== current.model;
+              const options = current.options?.map((option) => {
                 const change = changes.find(
                   (candidate) => candidate.id === option.id && candidate.from === option.value,
                 );
@@ -650,7 +649,11 @@ export const layer: Layer.Layer<
                 yield* makeDomainEvent(input, {
                   type: "thread.model-selection-updated",
                   threadId: thread.id,
-                  payload: { ...thread, modelSelection: { ...current, options }, updatedAt: now },
+                  payload: {
+                    ...thread,
+                    modelSelection: { ...current, model, ...(options ? { options } : {}) },
+                    updatedAt: now,
+                  },
                   occurredAt: now,
                 }),
               ];
@@ -978,12 +981,18 @@ export const layer: Layer.Layer<
             effect.pipe(
               Effect.tap((storedEvents) =>
                 Effect.gen(function* () {
-                  if (
-                    storedEvents.length === 0 ||
-                    input.event.type !== "turn.terminal" ||
-                    input.event.status !== "failed" ||
-                    input.event.failure.class !== "usage_limit"
-                  )
+                  if (storedEvents.length === 0) return;
+                  // Native children report their final failure without a root terminal.
+                  const { event } = input;
+                  const terminal =
+                    event.type === "turn_item.updated" &&
+                    event.retryModel &&
+                    event.turnItem.type === "error"
+                      ? event.turnItem
+                      : event.type === "turn.terminal"
+                        ? event
+                        : undefined;
+                  if (terminal?.status !== "failed" || terminal.failure.class !== "usage_limit")
                     return;
                   const instance = yield* instances.getInstance(input.providerInstanceId);
                   if (!instance?.snapshot.refreshUsage) return;
