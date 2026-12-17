@@ -11,18 +11,15 @@ const LEVEL_CURVE = 0.75;
 // Fractions of the row over which bars fade in from the oldest end and out at the newest.
 const OLD_EDGE_FADE = 0.28;
 const NEW_EDGE_FADE = 0.06;
-// The symmetric row: one bar per 4px, a fixed height under reduced motion, and the time a
-// level takes to slide one bar along (the recorder adds a level every 50ms).
+// The symmetric row: one bar per 4px, and a fixed height under reduced motion.
 const SYMMETRIC_BAR_PITCH = 4;
 const SYMMETRIC_STILL_HEIGHT = 7;
-const SYMMETRIC_STEP_MS = 50;
-const SYMMETRIC_STILL_REDRAW_MS = 180;
 
 /**
  * One row of thin bars that scrolls the microphone level across its full width, in the
  * text color it inherits. It draws `history` (newest last) when it mounts and each time
- * `subscribe` notifies, outside React; the history lives with the recording, so a remounted row
- * shows the same bars.
+ * `subscribe` notifies, outside React and never on a timer; the history lives with the recording,
+ * so a remounted row shows the same bars.
  */
 export function VoiceLevelLine(props: {
   /** Notifies whenever `history`, which is mutated in place, gains a level. Absent, the bars hold still. */
@@ -30,8 +27,7 @@ export function VoiceLevelLine(props: {
   history: Float32Array;
   /**
    * Bars dissolve toward both ends, the older end more slowly, so a full-width row has no hard
-   * edge. `symmetric` instead tapers the bars' height toward both ends, as a capsule does, and
-   * glides each new level along between notifications.
+   * edge. `symmetric` instead tapers the bars' height toward both ends, as a capsule does.
    */
   fadeEdges?: boolean | "symmetric";
   className?: string;
@@ -48,15 +44,7 @@ export function VoiceLevelLine(props: {
     // A pop-out window has its own pixel ratio and styles.
     const view = canvas?.ownerDocument.defaultView;
     if (!canvas || !context || !view) return;
-    let lastStillDraw = -Infinity;
-    // `progress` runs from 0 to 1 as the newest level slides into its bar.
-    const draw = (progress = 1) => {
-      // Still bars only change opacity, so a few redraws a second are enough.
-      if (symmetric && prefersReducedMotion) {
-        const now = view.performance.now();
-        if (now - lastStillDraw < SYMMETRIC_STILL_REDRAW_MS) return;
-        lastStillDraw = now;
-      }
+    const draw = () => {
       const width = canvas.clientWidth;
       const height = canvas.clientHeight;
       const scale = view.devicePixelRatio || 1;
@@ -80,11 +68,8 @@ export function VoiceLevelLine(props: {
       // Hairlines on a high density screen read thinner, so the bars widen a touch there.
       const symmetricBarWidth = scale < 2 ? BAR_WIDTH : 2.15;
       for (let bar = 0; bar < bars; bar++) {
-        const index = history.length - bars + bar;
-        const sample = history[index] ?? 0;
-        const previous = progress === 1 ? sample : (history[index - 1] ?? 0);
         // Reduced motion holds every bar still and lets only its opacity follow the voice.
-        const level = prefersReducedMotion ? 0.4 : lift(previous + (sample - previous) * progress);
+        const level = prefersReducedMotion ? 0.4 : lift(history[history.length - bars + bar] ?? 0);
         const position = bars > 1 ? bar / (bars - 1) : 1;
         if (symmetric) {
           // 0 at either end, 1 at the center: the bars shorten toward the capsule's rounded ends.
@@ -118,32 +103,7 @@ export function VoiceLevelLine(props: {
       }
     };
     draw();
-    if (!subscribe || !symmetric || prefersReducedMotion) return subscribe?.(() => draw());
-
-    // Each new level slides in over the next few frames, so a crest travels smoothly past
-    // fixed bars. Frames run only for a moment after a level arrives, never while idle.
-    let frame = 0;
-    const unsubscribe = subscribe(() => {
-      view.cancelAnimationFrame(frame);
-      const start = view.performance.now();
-      let painted = start;
-      const advance = (now: number) => {
-        // About 60 draws a second at most, even on a 120Hz display.
-        if (now - painted < 15) {
-          frame = view.requestAnimationFrame(advance);
-          return;
-        }
-        painted = now;
-        const progress = Math.max(0, Math.min(1, (now - start) / SYMMETRIC_STEP_MS));
-        draw(progress);
-        if (progress < 1) frame = view.requestAnimationFrame(advance);
-      };
-      frame = view.requestAnimationFrame(advance);
-    });
-    return () => {
-      view.cancelAnimationFrame(frame);
-      unsubscribe();
-    };
+    return subscribe?.(draw);
   }, [prefersReducedMotion, history, subscribe, fadeEdges, symmetric]);
 
   return <canvas ref={canvasRef} aria-hidden className={cn("block min-w-0", props.className)} />;
