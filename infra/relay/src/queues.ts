@@ -15,3 +15,9 @@ export const RelayFcmDeliveryDeadLetterQueue = Cloudflare.Queues.Queue(
   "RelayFcmDeliveryDeadLetterQueue",
   { messageRetentionPeriod: DEAD_LETTER_RETENTION_SECONDS },
 );
+
+// Release jobs carry only ids, so their dead letters can stay for the default retention.
+export const RelayTunnelReleaseQueue = Cloudflare.Queues.Queue("RelayTunnelReleaseQueue");
+export const RelayTunnelReleaseDeadLetterQueue = Cloudflare.Queues.Queue(
+  "RelayTunnelReleaseDeadLetterQueue",
+);
