@@ -450,10 +450,11 @@ const migrationEntries = [
   ],
   [155, "WorkflowExpiryIndexes", () => import("./Migrations/155_WorkflowExpiryIndexes.ts")],
   [156, "WorkflowRunningStepIndex", () => import("./Migrations/156_WorkflowRunningStepIndex.ts")],
+  [157, "FreshContextRunIndex", () => import("./Migrations/157_FreshContextRunIndex.ts")],
   [
-    157,
+    158,
     "WorkflowRunsParentWaitIndex",
-    () => import("./Migrations/157_WorkflowRunsParentWaitIndex.ts"),
+    () => import("./Migrations/158_WorkflowRunsParentWaitIndex.ts"),
   ],
 ] as const;
 
