@@ -103,6 +103,8 @@ Why: drag a sidebar thread or a split pane out of the window into its own window
 ```
 apps/web/src/threadPopoutActions.ts
 apps/web/src/threadPopoutStore.ts
+apps/web/src/threadPopoutStore.test.ts
+docs/user/thread-sidebar.md
 apps/web/src/components/chat/ChatHeader.tsx
 apps/web/src/components/ThreadPopoutHost.tsx
 apps/web/src/composerDraftStore.ts

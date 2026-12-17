@@ -355,13 +355,24 @@ export function resolveSnoozePreset(
   // Durations and "Next week" don't name the wake day, so a wake on another day shows it.
   const labelNamesDay = setting.kind === "at" && !(daysAhead > 1 && setting.day === "monday");
   const time = formatTime(wake);
+  // A weekday alone is ambiguous a week or more out ("Thu" on a Thursday), so name the date.
+  const weekOut = addSnoozeDays(now, 7);
+  weekOut.setHours(0, 0, 0, 0);
+  const day: Intl.DateTimeFormatOptions =
+    wake < weekOut
+      ? { weekday: "short" }
+      : {
+          month: "short",
+          day: "numeric",
+          year: wake.getFullYear() === now.getFullYear() ? undefined : "numeric",
+        };
   return {
     id: snoozePresetId(setting),
     label,
     whenLabel:
       labelNamesDay || wake.toDateString() === now.toDateString()
         ? time
-        : `${wake.toLocaleDateString(locale, { weekday: "short" })} ${time}`,
+        : `${wake.toLocaleDateString(locale, day)} ${time}`,
     snoozedUntil: wake.toISOString(),
   };
 }

@@ -3778,7 +3778,10 @@ const withClaudeAppContext = (
   reservation: Effect.Success<ReturnType<typeof reserveClaudePdfBudget>>,
 ): SDKUserMessage => {
   const content = message.message.content;
-  if (appContext.length === 0 || (typeof content === "string" && content.startsWith("/"))) {
+  if (
+    appContext.length === 0 ||
+    (!message.client_composed && typeof content === "string" && content.startsWith("/"))
+  ) {
     return message;
   }
   const contextBlocks = appContext.map((entry) => {
@@ -4764,6 +4767,19 @@ function claudeCommandOutputText(output: ClaudeNativeToolOutput): string {
     }
   }
   return claudeNativeToolOutputText(output);
+}
+
+// WebFetch's structured result carries the fetched summary in `result` beside HTTP metadata.
+function claudeWebFetchOutputText(output: ClaudeNativeToolOutput): string {
+  const value = claudeNativeToolOutputValue(output);
+  if (output.type !== "structured_tool_use_result" || typeof value !== "object" || value === null) {
+    return claudeNativeToolOutputText(output);
+  }
+  const result = Reflect.get(value, "result");
+  if (typeof result === "string") return result;
+  return output.fallbackValue === undefined
+    ? claudeNativeToolOutputText(output)
+    : claudeSubagentRawResultText({ type: "content_block", value: output.fallbackValue });
 }
 
 // Claude Code wraps a foreground Agent result in notes for the parent model, not the report: the
@@ -8705,7 +8721,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ? claudeCommandOutputText(input.output)
               : itemType === "file_change"
                 ? claudeFileChangeText(input.output)
-                : claudeNativeToolOutputText(input.output);
+                : input.classification.normalizedName === "webfetch"
+                  ? claudeWebFetchOutputText(input.output)
+                  : claudeNativeToolOutputText(input.output);
           const turnItem: OrchestrationV2TurnItem =
             itemType === "command_execution"
               ? {
@@ -13250,6 +13268,37 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             (message.subtype === "model_refusal_fallback" ||
               (message.subtype === "informational" && message.level !== "info"))
           ) {
+            if (
+              message.subtype === "model_refusal_fallback" &&
+              message.scope !== "local" &&
+              input.replayed !== true
+            ) {
+              const slug = (id: string) =>
+                resolveClaudeReportedModelSlug(modelCatalog, id.trim().replace(/\[1m\]$/i, ""));
+              const from = slug(message.original_model);
+              const to = slug(message.fallback_model);
+              const selection = context.input.modelSelection;
+              if (from && to && from !== to && from === slug(liveQuery.selection.apiModelId)) {
+                // The CLI switched but kept its effort and settings: the next turn applies the thread's.
+                liveQuery.selection = {
+                  ...compileClaudeModelSelection(
+                    { ...selection, model: to },
+                    yield* routedCatalogFor(liveQuery),
+                  ),
+                  queryIdentity: "",
+                };
+                autoCompactThresholds.delete(liveQuery.nativeThreadId);
+                autoCompactThresholdReads.delete(context);
+                yield* emitProviderEvent({
+                  type: "thread_model_selection.updated",
+                  driver: CLAUDE_PROVIDER,
+                  threadId: context.input.threadId,
+                  instanceId: selection.instanceId,
+                  modelChange: { from, to },
+                  changes: [],
+                });
+              }
+            }
             context.assistant.noticeTexts.add(message.content);
             // A Stop hook's systemMessage arrives as a passive notice after every turn.
             // Warnings and notices that prevent continuation explain a blocked turn.
@@ -16612,14 +16661,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 existing.openedPermissionMode === currentTurn.queryPolicy.permissionMode)
                 ? steerSelection
                 : undefined;
-            const steerMessage = yield* makeClaudeUserMessageWithAttachments({
-              text: applyClaudePromptEffortPrefix(
-                turnInput.message.text,
-                (
-                  liveSteerSelection ??
-                  compileClaudeModelSelection(currentTurn.input.modelSelection, modelCatalog)
-                ).promptEffort,
-              ),
+            const promptText = applyClaudePromptEffortPrefix(
+              turnInput.message.text,
+              (
+                liveSteerSelection ??
+                compileClaudeModelSelection(currentTurn.input.modelSelection, modelCatalog)
+              ).promptEffort,
+            );
+            const prompt = yield* makeClaudeUserMessageWithAttachments({
+              text: promptText,
               attachments: turnInput.message.attachments,
               // "now" can interrupt a reply or a tool that cannot move to the background.
               priority: "next",
@@ -16631,6 +16681,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
               Effect.provideService(Path.Path, path),
             );
+            // Claude holds slash-prefixed prompts for a separate turn even at "next" priority.
+            // A second slash in the first word identifies a path, so send it literally.
+            const steerMessage: SDKUserMessage = /^\/[^\s/]*\//u.test(promptText)
+              ? { ...prompt, client_composed: true }
+              : prompt;
             // Notes this turn's prompt or an earlier steer already carried are not sent again.
             const appContext = turnInput.appContext ?? [];
             const seenAppContext =

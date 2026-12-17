@@ -146,6 +146,8 @@ type HistoryRow = Pick<
     readonly questionAnswer?: unknown;
     readonly input?: unknown;
     readonly isWorkspacePreparation?: boolean | undefined;
+    /** Fold planning has not read `toolName` or `isWorkspacePreparation` for this work row. */
+    readonly workDetailsUnread?: boolean | undefined;
     readonly isWorkflowSubagent?: boolean | undefined;
   };
 };
@@ -364,6 +366,12 @@ function isWorkspacePreparationItem(item: HistoryRow["item"]): boolean {
 
 function rowToTurnFoldReplyEntry(row: HistoryRow): TurnFoldReplyEntry | null {
   const { item } = row;
+  if (
+    item.workDetailsUnread === true &&
+    (item.type === "dynamic_tool" || item.type === "command_execution")
+  ) {
+    return { kind: "work", unread: true };
+  }
   if (item.type === "user_message") {
     return item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer"
       ? { kind: "steer" }
@@ -416,6 +424,7 @@ function computeCompletedRunTurnFoldInfo<Row extends HistoryRow>(
   items: ReadonlyArray<Row>,
   blocked: ReadonlySet<string>,
   turnFoldRunKeys?: ReadonlySet<string>,
+  onUnreadRow?: (row: Row) => void,
 ): ReadonlyMap<string, CompletedRunTurnFoldInfo<Row>> {
   const rowsByRunKey = new Map<string, Row[]>();
   for (const row of items) {
@@ -471,12 +480,22 @@ function computeCompletedRunTurnFoldInfo<Row extends HistoryRow>(
         : !hasNonBlankAsyncAssistant && terminalBlankFallbackIndex >= 0
           ? terminalBlankFallbackIndex
           : runRows.length;
-    const retainedAssistantIds = new Set(selectRetainedTurnFoldAssistantIds(replyEntries));
+    const onUnread =
+      onUnreadRow === undefined
+        ? undefined
+        : (entry: TurnFoldReplyEntry) =>
+            onUnreadRow(runRows[replyEntryRowIndex[replyEntries.indexOf(entry)]!]!);
+    const retainedAssistantIds = new Set(
+      selectRetainedTurnFoldAssistantIds(replyEntries, onUnread),
+    );
     if (hasTerminalAssistant) {
       retainedAssistantIds.add(String(runRows[terminalAssistantIndex]!.sourceItemId));
     }
     for (const id of finalAnswerIds) retainedAssistantIds.add(id);
-    for (const id of selectTurnFoldSteerAnswerIds(replyEntries, { includeConfirmingReply: true })) {
+    for (const id of selectTurnFoldSteerAnswerIds(replyEntries, {
+      includeConfirmingReply: true,
+      onUnread,
+    })) {
       retainedAssistantIds.add(id);
     }
     infoByRunKey.set(key, {
@@ -642,6 +661,8 @@ export function planDeferredWorkGroups<Row extends HistoryRow>(
     readonly latestStartedRunId?: string | null | undefined;
     readonly subagentMode?: "normal" | "include" | "exclude" | undefined;
     readonly turnFoldRunKeys?: ReadonlySet<string> | undefined;
+    /** Called for each row with `workDetailsUnread` whose details could change the plan. */
+    readonly onUnreadWorkRow?: ((row: Row) => void) | undefined;
   },
 ): ReadonlyArray<DeferredWorkGroup<Row>> {
   const inlineLimit = options?.inlineLimit ?? THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT;
@@ -651,7 +672,12 @@ export function planDeferredWorkGroups<Row extends HistoryRow>(
   const blocked = blockedTurnFoldRunIds(items);
   const runInfoByKey =
     mode === "turn"
-      ? computeCompletedRunTurnFoldInfo(items, blocked, options?.turnFoldRunKeys)
+      ? computeCompletedRunTurnFoldInfo(
+          items,
+          blocked,
+          options?.turnFoldRunKeys,
+          options?.onUnreadWorkRow,
+        )
       : undefined;
   const segments = new Map<string, number>();
   const groups = new Map<string, Row[]>();
