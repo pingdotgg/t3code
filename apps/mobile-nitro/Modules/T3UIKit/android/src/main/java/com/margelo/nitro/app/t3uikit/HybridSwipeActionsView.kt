@@ -365,6 +365,8 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
     // The drag starts from the finger, not from where it crossed the slop.
     downX -= offsetPx
     parent?.requestDisallowInterceptTouchEvent(true)
+    // The row's press ripple ends with the cancel this drag sends it; skip its fade like a list does.
+    post { for (i in 0 until childCount) getChildAt(i).jumpDrawablesToCurrentState() }
   }
 
   override fun onTouchEvent(event: MotionEvent): Boolean {
