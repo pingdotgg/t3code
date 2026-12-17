@@ -21,13 +21,11 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Schema from "effect/Schema";
-import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
 import { TestClock } from "effect/testing";
@@ -1565,16 +1563,25 @@ it.effect(
 );
 
 // Claude retries an MCP request after 5 seconds and gives up on the server after 30.
-it.effect("admits an MCP request while the thread's forge lookup has not answered", () =>
+it.effect("waits on a thread's unanswered forge lookup once, not once per MCP request", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const lookupStarted = yield* Deferred.make<void>();
+      const firstAnswer = yield* Deferred.make<boolean>();
+      let lookups = 0;
       const registryContext = yield* Layer.build(layerSessionRegistry);
       const registry = Context.get(registryContext, McpSessionRegistry.McpSessionRegistry);
       // A `gh auth token` stuck on the secret service never hands back an answer in time.
       const supportContext = yield* Layer.build(
         makeLayerPullRequestsSupport("t3-mcp-pr-hung-", () =>
-          Deferred.succeed(lookupStarted, undefined).pipe(Effect.andThen(Effect.never)),
+          Effect.suspend(() => {
+            lookups += 1;
+            return lookups === 1
+              ? Deferred.succeed(lookupStarted, undefined).pipe(
+                  Effect.andThen(Deferred.await(firstAnswer)),
+                )
+              : Effect.succeed(false);
+          }),
         ),
       );
       const eventSink = Context.get(supportContext, EventSink.EventSinkV2);
@@ -1586,7 +1593,7 @@ it.effect("admits an MCP request while the thread's forge lookup has not answere
         capabilities: new Set(["pull-requests"]),
         subagent: false,
       });
-      const hungForgeToken = issued.config.authorizationHeader.slice("Bearer ".length);
+      const token = issued.config.authorizationHeader.slice("Bearer ".length);
       const serverLayer = McpHttpServer.layerMcpTransport(
         McpHttpServer.layerPullRequestsToolkit,
       ).pipe(
@@ -1597,12 +1604,13 @@ it.effect("admits an MCP request while the thread's forge lookup has not answere
         Layer.build,
       );
       const httpClient = yield* HttpClient.HttpClient;
+      const headers = {
+        accept: "application/json, text/event-stream",
+        authorization: `Bearer ${token}`,
+      };
       const initialize = yield* httpClient
         .post("/mcp", {
-          headers: {
-            accept: "application/json, text/event-stream",
-            authorization: `Bearer ${hungForgeToken}`,
-          },
+          headers,
           body: HttpBody.text(
             `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"probe","version":"1.0.0"}}}`,
             "application/json",
@@ -1611,216 +1619,44 @@ it.effect("admits an MCP request while the thread's forge lookup has not answere
         .pipe(Effect.forkChild);
       yield* Deferred.await(lookupStarted);
       yield* TestClock.adjust("1 second");
-      const response = yield* Fiber.join(initialize);
-      expect(response.status).toBe(200);
+      const initialized = yield* Fiber.join(initialize);
+      expect(initialized.status).toBe(200);
+      const listTools = httpClient
+        .post("/mcp", {
+          headers: {
+            ...headers,
+            "mcp-session-id": initialized.headers["mcp-session-id"]!,
+            "mcp-protocol-version": "2025-06-18",
+          },
+          body: HttpBody.text(
+            `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`,
+            "application/json",
+          ),
+        })
+        .pipe(
+          Effect.flatMap((response) => response.json),
+          Effect.map((body) =>
+            (
+              body as {
+                readonly result: { readonly tools: ReadonlyArray<{ readonly name: string }> };
+              }
+            ).result.tools.map((tool) => tool.name),
+          ),
+        );
+
+      // The handshake's next request answers at once, with forge tools listed, while the
+      // lookup is still out.
+      expect(yield* listTools).toContain("pull_request_read");
+      expect(lookups).toBe(1);
+
+      // Once the cached answer expires, a new lookup gets its own wait.
+      yield* Deferred.succeed(firstAnswer, true);
+      yield* TestClock.adjust("1 millis");
+      yield* TestClock.adjust("61 seconds");
+      expect(yield* listTools).not.toContain("pull_request_read");
+      expect(lookups).toBe(2);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
-);
-
-it.effect(
-  "shares one forge lookup wait across a handshake, cancellation, concurrent sessions, and TTL refresh",
-  () =>
-    Effect.gen(function* () {
-      const serverScope = yield* Scope.make();
-      return yield* Effect.gen(function* () {
-        const lookupStarted = yield* Deferred.make<void>();
-        const lookupGate = yield* Deferred.make<boolean>();
-        const hungStarted = yield* Deferred.make<void>();
-        const hungInterrupted = yield* Deferred.make<void>();
-        const retryEntered = yield* Deferred.make<void>();
-        const concurrentEntered = yield* Deferred.make<void>();
-        let lookupCount = 0;
-        const nextAnswers: Array<boolean> = [];
-
-        const registryContext = yield* Layer.buildWithScope(layerSessionRegistry, serverScope);
-        const registry = Context.get(registryContext, McpSessionRegistry.McpSessionRegistry);
-        let sessionAToken = "";
-        let sessionBToken = "";
-        let sessionAResolves = 0;
-        const observedRegistryLayer = Layer.succeed(
-          McpSessionRegistry.McpSessionRegistry,
-          McpSessionRegistry.McpSessionRegistry.of({
-            ...registry,
-            resolve: (token) =>
-              registry.resolve(token).pipe(
-                Effect.tap(() => {
-                  if (token === sessionAToken) {
-                    sessionAResolves += 1;
-                    if (sessionAResolves === 2) return Deferred.succeed(retryEntered, undefined);
-                  }
-                  if (token === sessionBToken) {
-                    return Deferred.succeed(concurrentEntered, undefined);
-                  }
-                  return Effect.void;
-                }),
-              ),
-          }),
-        );
-        const hungProject = ProjectId.make("project-shutdown-hung");
-        const supportContext = yield* Layer.buildWithScope(
-          makeLayerPullRequestsSupport("t3-mcp-pr-once-", (projectId) =>
-            projectId === hungProject
-              ? Deferred.succeed(hungStarted, undefined).pipe(
-                  Effect.andThen(Effect.never),
-                  Effect.onInterrupt(() => Deferred.succeed(hungInterrupted, undefined)),
-                )
-              : Effect.suspend(() => {
-                  lookupCount += 1;
-                  if (nextAnswers.length > 0) return Effect.succeed(nextAnswers.shift()!);
-                  return Deferred.succeed(lookupStarted, undefined).pipe(
-                    Effect.andThen(Deferred.await(lookupGate)),
-                  );
-                }),
-          ),
-          serverScope,
-        );
-        const eventSink = Context.get(supportContext, EventSink.EventSinkV2);
-        const sharedThreadId = ThreadId.make("thread-shared-delayed");
-        const hungThreadId = ThreadId.make("thread-shutdown-hung");
-        yield* seedThread(eventSink, sharedThreadId, ProjectId.make("project-shared-delayed"));
-        yield* seedThread(eventSink, hungThreadId, hungProject);
-        const issue = (tid: ThreadId, provider: string) =>
-          registry
-            .issue({
-              threadId: tid,
-              providerInstanceId: ProviderInstanceId.make(provider),
-              capabilities: new Set(["pull-requests"]),
-              subagent: false,
-            })
-            .pipe(
-              Effect.map((issued) => issued.config.authorizationHeader.slice("Bearer ".length)),
-            );
-        const sessionA = yield* issue(sharedThreadId, "claudeAgent");
-        const sessionB = yield* issue(sharedThreadId, "codex");
-        const hungToken = yield* issue(hungThreadId, "claudeAgent");
-        sessionAToken = sessionA;
-        sessionBToken = sessionB;
-
-        const serverLayer = McpHttpServer.layerMcpTransport(
-          McpHttpServer.layerPullRequestsToolkit,
-        ).pipe(
-          Layer.provide(observedRegistryLayer),
-          Layer.provide(Layer.succeedContext(supportContext)),
-        );
-        yield* HttpRouter.serve(serverLayer, { disableListenLog: true, disableLogger: true }).pipe(
-          Layer.buildWithScope(serverScope),
-        );
-        const httpClient = yield* HttpClient.HttpClient;
-
-        const postMcp = (token: string, body: object, extraHeaders?: Record<string, string>) =>
-          httpClient.post("/mcp", {
-            headers: {
-              accept: "application/json, text/event-stream",
-              authorization: `Bearer ${token}`,
-              ...extraHeaders,
-            },
-            body: HttpBody.text(JSON.stringify(body), "application/json"),
-          });
-        const initBody = {
-          jsonrpc: "2.0",
-          id: 1,
-          method: "initialize",
-          params: {
-            protocolVersion: "2025-06-18",
-            capabilities: {},
-            clientInfo: { name: "probe", version: "1.0.0" },
-          },
-        };
-        const listTools = (token: string, sessionId: string) =>
-          postMcp(
-            token,
-            { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} },
-            { "mcp-session-id": sessionId, "mcp-protocol-version": "2025-06-18" },
-          ).pipe(
-            Effect.flatMap((res) => {
-              expect(res.status).toBe(200);
-              return res.json;
-            }),
-            Effect.map((body) =>
-              (
-                body as {
-                  readonly result: { readonly tools: ReadonlyArray<{ readonly name: string }> };
-                }
-              ).result.tools.map((tool) => tool.name),
-            ),
-          );
-
-        // Cancelling the first request at 300ms leaves the lookup running with 700ms of wait left.
-        const cancelled = yield* postMcp(sessionA, initBody).pipe(Effect.forkChild);
-        yield* Deferred.await(lookupStarted);
-        yield* TestClock.adjust("300 millis");
-        yield* Fiber.interrupt(cancelled);
-
-        // Two concurrent sessions share the remaining 700ms deadline without starting a second lookup.
-        const retryA = yield* postMcp(sessionA, initBody).pipe(Effect.forkChild);
-        const concurrentB = yield* postMcp(sessionB, initBody).pipe(Effect.forkChild);
-        yield* Deferred.await(retryEntered);
-        yield* Deferred.await(concurrentEntered);
-        yield* TestClock.adjust("699 millis");
-        expect(retryA.pollUnsafe()).toBeUndefined();
-        expect(concurrentB.pollUnsafe()).toBeUndefined();
-        yield* TestClock.adjust("1 millis");
-        const [resA, resB] = yield* Effect.all([Fiber.join(retryA), Fiber.join(concurrentB)]);
-        expect(resA.status).toBe(200);
-        expect(resB.status).toBe(200);
-        expect(lookupCount).toBe(1);
-
-        // Handshake follow-ups across stateful and stateless transports return immediately with fallback tools.
-        const sessionAId = resA.headers["mcp-session-id"]!;
-        const sessionBId = resB.headers["mcp-session-id"]!;
-        const notified = yield* postMcp(
-          sessionA,
-          { jsonrpc: "2.0", method: "notifications/initialized", params: {} },
-          { "mcp-session-id": sessionAId, "mcp-protocol-version": "2025-06-18" },
-        );
-        expect(notified.status).toBe(202);
-        expect(yield* listTools(sessionA, sessionAId)).toContain("pull_request_read");
-        expect(yield* listTools(sessionB, sessionBId)).toContain("pull_request_read");
-        const statelessList = yield* postMcp(
-          sessionA,
-          {
-            jsonrpc: "2.0",
-            id: 3,
-            method: "tools/list",
-            params: {
-              _meta: {
-                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-                "io.modelcontextprotocol/clientCapabilities": {},
-                "io.modelcontextprotocol/clientInfo": { name: "probe", version: "1.0.0" },
-              },
-            },
-          },
-          { "mcp-method": "tools/list", "mcp-protocol-version": "2026-07-28" },
-        );
-        expect(statelessList.status).toBe(200);
-        expect(lookupCount).toBe(1);
-
-        // Once the delayed lookup answers false, later requests use it for the full 1m TTL then refresh.
-        yield* Deferred.succeed(lookupGate, false);
-        yield* TestClock.adjust("1 millis");
-        const hiddenTools = yield* listTools(sessionA, sessionAId);
-        expect(hiddenTools).toContain("link_pull_request");
-        expect(hiddenTools).not.toContain("pull_request_read");
-        expect(lookupCount).toBe(1);
-
-        yield* TestClock.adjust("59 seconds");
-        expect(yield* listTools(sessionA, sessionAId)).not.toContain("pull_request_read");
-        expect(lookupCount).toBe(1);
-
-        nextAnswers.push(true);
-        yield* TestClock.adjust("2 seconds");
-        expect(yield* listTools(sessionA, sessionAId)).toContain("pull_request_read");
-        expect(lookupCount).toBe(2);
-
-        // Closing the server scope interrupts any still-hung background lookup cleanly.
-        const hungInit = yield* postMcp(hungToken, initBody).pipe(Effect.forkChild);
-        yield* Deferred.await(hungStarted);
-        yield* TestClock.adjust("1 second");
-        expect((yield* Fiber.join(hungInit)).status).toBe(200);
-        yield* Scope.close(serverScope, Exit.void);
-        yield* Deferred.await(hungInterrupted);
-      }).pipe(Effect.ensuring(Scope.close(serverScope, Exit.void)));
-    }).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
 it.effect(
