@@ -2525,7 +2525,6 @@ const make = Effect.gen(function* () {
         SELECT CASE WHEN json_valid(payload_json)
           THEN json_extract(payload_json, '$.forkedFrom.threadId') END
         FROM orchestration_v2_projection_threads
-          INDEXED BY orchestration_v2_projection_threads_live_run_fork_idx
         WHERE deleted_at IS NULL
           AND (CASE WHEN json_valid(payload_json)
             THEN json_extract(payload_json, '$.forkedFrom.type') END) = 'run'
