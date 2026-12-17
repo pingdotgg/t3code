@@ -15,6 +15,7 @@ import {
   agentDelegateWorktrees,
   agentWorkingDirectories,
   findAgentReplyFile,
+  pickWorkspaceLinkMatch,
   WORKSPACE_BASENAME_LOOKUP_LIMIT,
   workspaceLinkLookupQuery,
 } from "@t3tools/client-runtime/workspace-basename-lookup";
@@ -154,8 +155,9 @@ function threadFilePaths(
 type MessageReply = Pick<OrchestrationV2ProjectedTurnItem, "sourceThreadId" | "sourceItemId">;
 
 /**
- * apps/mobile's fallback for a relative path a reply cites that its workspace lacks: the folders
- * the agent worked in, then its delegates' worktrees. `null` when the workspace has it or none do.
+ * apps/mobile's fallback for a relative path a reply cites that its workspace lacks: the one file
+ * the workspace has that the path shortens, then the folders the agent worked in, then its
+ * delegates' worktrees. `null` when the workspace has the path as written or none do.
  */
 async function findReplyFile(
   threadRef: ScopedThreadRef,
@@ -173,6 +175,25 @@ async function findReplyFile(
     );
   const original = await metadataOf(resolveWorkspaceFilePath(relativePath, workspaceRoot));
   if (original._tag !== "Success" || original.value !== null) return null;
+  const searchRoot = (root: string) =>
+    executeAtomQuery(
+      appAtomRegistry,
+      projectEnvironment.searchEntries({
+        environmentId,
+        input: {
+          cwd: root,
+          query: workspaceLinkLookupQuery(relativePath, root) ?? relativePath,
+          kind: "file",
+          limit: WORKSPACE_BASENAME_LOOKUP_LIMIT,
+        },
+      }),
+      options,
+    ).then((result) => ({ root, entries: result._tag === "Success" ? result.value.entries : [] }));
+  if (workspaceLinkLookupQuery(relativePath, workspaceRoot) !== null) {
+    const own = await searchRoot(workspaceRoot);
+    const match = pickWorkspaceLinkMatch(relativePath, workspaceRoot, own.entries);
+    if (match !== null) return resolveWorkspaceFilePath(match, workspaceRoot);
+  }
   const items =
     appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(threadRef))?.projection
       .visibleTurnItems ?? [];
@@ -199,20 +220,6 @@ async function findReplyFile(
     );
     return paths[index] ?? null;
   };
-  const searchRoot = (root: string) =>
-    executeAtomQuery(
-      appAtomRegistry,
-      projectEnvironment.searchEntries({
-        environmentId,
-        input: {
-          cwd: root,
-          query: workspaceLinkLookupQuery(relativePath, root) ?? relativePath,
-          kind: "file",
-          limit: WORKSPACE_BASENAME_LOOKUP_LIMIT,
-        },
-      }),
-      options,
-    ).then((result) => ({ root, entries: result._tag === "Success" ? result.value.entries : [] }));
   return findAgentReplyFile(relativePath, [() => visited, delegates], literalFile, searchRoot);
 }
 

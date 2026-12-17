@@ -101,12 +101,17 @@ function workspaceQualifiedPathMatches(
   const strippedMatch =
     stripped === null ? null : pickStrippedWorkspaceMatch(stripped, cwd, entries);
   if (strippedMatch !== null) return [strippedMatch];
-  const suffix = workspacePathKey(relativePath, cwd);
-  return entries.flatMap((entry) => {
-    if (entry.kind !== "file") return [];
-    const path = workspacePathKey(entry.path, cwd);
-    return path === suffix || path.endsWith(`/${suffix}`) ? [entry.path] : [];
-  });
+  const suffixMatches = (key: (path: string) => string) => {
+    const suffix = key(relativePath);
+    return entries.flatMap((entry) => {
+      if (entry.kind !== "file") return [];
+      const path = key(entry.path);
+      return path === suffix || path.endsWith(`/${suffix}`) ? [entry.path] : [];
+    });
+  };
+  const exact = suffixMatches((path) => path.replaceAll("\\", "/"));
+  if (exact.length > 0 || !isWindowsAbsolutePath(cwd)) return exact;
+  return suffixMatches((path) => workspacePathKey(path, cwd));
 }
 
 function workspacePathKey(path: string, cwd: string): string {

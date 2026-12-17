@@ -53,9 +53,15 @@ describe("chat file links an agent shortened", () => {
     expect(
       pickWorkspaceLinkMatch(path, "C:\\acme", [
         ...entries,
-        { path: "other/Cloud/HTTP.ts", kind: "file" },
+        { path: "other/CLOUD/http.ts", kind: "file" },
       ]),
     ).toBeNull();
+    expect(
+      pickWorkspaceLinkMatch("components/Button.tsx", "C:\\acme", [
+        { path: "src/components/Button.tsx", kind: "file" },
+        { path: "src/legacy/components/button.tsx", kind: "file" },
+      ]),
+    ).toBe("src/components/Button.tsx");
   });
 
   it("opens nothing when the suffix names several files or splits a segment", () => {
