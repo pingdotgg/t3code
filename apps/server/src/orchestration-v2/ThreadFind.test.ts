@@ -4,6 +4,7 @@ import {
   MessageId,
   PlanId,
   RunId,
+  RuntimeRequestId,
   TurnItemId,
   type OrchestrationV2TurnItem,
   type OrchestrationV2Run,
@@ -340,6 +341,37 @@ describe("V2 thread find", () => {
         (yield* projection.searchThread({ threadId, query: "check", index: 99 })).activeIndex,
         3,
       );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("finds the question and same-run answer shown in an answered question card", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const card: OrchestrationV2TurnItem = {
+        ...item("question", 1, ""),
+        type: "user_input_request",
+        requestId: RuntimeRequestId.make("question"),
+        questions: [
+          {
+            id: "q",
+            header: "Pick",
+            question: "Which zorblatt should I use?",
+            options: [{ label: "Alpha", description: "Use alpha." }],
+          },
+        ],
+        questionAnswer: {
+          requestId: "question",
+          answers: { q: "quixmorn please" },
+          attachmentsByQuestionId: {},
+        },
+      };
+      yield* putItems([
+        card,
+        item("async-answer:question", 2, "quixmorn please", "user_message"),
+        item("reply", 3, "Done."),
+      ]);
+      for (const query of ["zorblatt", "quixmorn"])
+        assert.equal((yield* projection.searchThread({ threadId, query })).totalMatches, 1, query);
     }).pipe(Effect.provide(layerTest)),
   );
 
