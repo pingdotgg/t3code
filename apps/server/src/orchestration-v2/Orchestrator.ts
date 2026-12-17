@@ -643,6 +643,7 @@ export interface OrchestratorV2Shape {
   readonly listActiveThreads: (
     projectId?: ProjectId,
     liveCandidatesOnly?: boolean,
+    excludeSubagents?: boolean,
   ) => Effect.Effect<ReadonlyArray<ActiveThreadListEntry>, OrchestratorV2Error>;
   readonly listOlderSettledThreads: (
     query: OlderSettledThreadsQuery,
@@ -20307,9 +20308,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return projectionStore.listActiveShellIndex().pipe(Effect.mapError(shellProjectionError));
     }),
     listActiveThreads: Effect.fn("OrchestratorV2.listActiveThreads")(
-      function (projectId, liveCandidatesOnly) {
+      function (projectId, liveCandidatesOnly, excludeSubagents) {
         return projectionStore
-          .listActiveThreads(projectId, liveCandidatesOnly)
+          .listActiveThreads(projectId, liveCandidatesOnly, excludeSubagents)
           .pipe(Effect.mapError(shellProjectionError));
       },
     ),

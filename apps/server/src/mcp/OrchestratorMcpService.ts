@@ -4011,6 +4011,7 @@ const make = Effect.gen(function* () {
         .listProjectThreads({
           projectId: projectId ?? undefined,
           includeSubagents: input.includeSubagents !== false,
+          excludeSubagents: input.excludeSubagents === true,
           // The index can rule out inactive threads. Shells still determine the exact status.
           liveCandidatesOnly:
             statuses !== null &&

@@ -1060,9 +1060,10 @@ const threadListCommand = Command.make("list", {
         while (cursor !== null) {
           const page: OrchestratorMcpThreadListResult = yield* tools.call(
             "t3_thread_list",
-            { projectId: project.id, includeSubagents: true, limit: 100, cursor },
+            { projectId: project.id, excludeSubagents: true, limit: 100, cursor },
             OrchestratorMcpThreadListResult,
           );
+          // A server older than `excludeSubagents` ignores it and still sends sub-agents.
           threads.push(
             ...page.threads.filter((thread) => thread.relationshipToParent !== "subagent"),
           );

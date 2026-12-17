@@ -8623,6 +8623,17 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       assert.isFalse(projectCandidates.some((thread) => thread.id === forkThreadId));
       const ordinary = yield* projectionStore.listActiveThreads(projectId);
       assert.isTrue(ordinary.some((thread) => thread.id === forkThreadId));
+      const listedWithoutSubagents = () =>
+        projectionStore
+          .listActiveThreads(projectId, false, true)
+          .pipe(Effect.map((threads) => threads.map((thread) => thread.id)));
+      assert.includeMembers(yield* listedWithoutSubagents(), [activeThreadId, forkThreadId]);
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.lineage.relationshipToParent', 'subagent')
+        WHERE thread_id = ${forkThreadId}`;
+      const withoutSubagents = yield* listedWithoutSubagents();
+      assert.include(withoutSubagents, activeThreadId);
+      assert.notInclude(withoutSubagents, forkThreadId);
     }),
   );
 
