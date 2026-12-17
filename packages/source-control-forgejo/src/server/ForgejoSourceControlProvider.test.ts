@@ -231,38 +231,56 @@ const requiredChecksLayer = (
   });
 
 it.effect.each([
-  ["ci/required-deploy", true],
-  ["test-*", true],
-  ["ci/[ab]", false],
-] as const)("keeps missing required pattern %s pending (supported: %s)", ([missing, supported]) =>
-  Effect.gen(function* () {
-    const provider = yield* ForgejoPullRequestProvider.make;
-    const readChecks = provider.getChangeRequestChecks;
-    if (readChecks === undefined) return yield* Effect.die("checks read missing");
-    const summary = yield* readChecks(requiredChecksInput);
-    const detail = yield* provider.getChangeRequest(requiredChecksInput);
-    for (const checks of [summary.checks, detail.checks]) {
-      assert.deepStrictEqual(
-        checks.map((check) => [check.name, check.status, check.required]),
-        supported
-          ? [
-              ["ci/optional-lint", "failure", undefined],
-              ["ci/required-build", "success", true],
-              [missing, "pending", true],
-            ]
-          : [
-              ["ci/required-build", "success", undefined],
-              ["ci/optional-lint", "success", undefined],
-              [missing, "pending", undefined],
-            ],
-      );
-      if (!supported) {
-        assert.strictEqual(
-          checks.at(-1)?.description,
-          "Required check pattern cannot be evaluated.",
+  ["ci/required-*", "ci/required-deploy"],
+  ["ci/{required,gated}-[a-z]*", "ci/{deploy,release}"],
+] as const)(
+  "marks checks matching %s required and keeps missing %s pending",
+  ([pattern, missing]) =>
+    Effect.gen(function* () {
+      const provider = yield* ForgejoPullRequestProvider.make;
+      const readChecks = provider.getChangeRequestChecks;
+      if (readChecks === undefined) return yield* Effect.die("checks read missing");
+      const summary = yield* readChecks(requiredChecksInput);
+      const detail = yield* provider.getChangeRequest(requiredChecksInput);
+      for (const checks of [summary.checks, detail.checks]) {
+        assert.deepStrictEqual(
+          checks.map((check) => [check.name, check.status, check.required]),
+          [
+            ["ci/optional-lint", "failure", undefined],
+            ["ci/required-build", "success", true],
+            [missing, "pending", true],
+          ],
         );
       }
-    }
+    }).pipe(
+      Effect.provide(
+        requiredChecksLayer(
+          Effect.succeed({
+            name: "release/1.x",
+            protected: true,
+            enable_status_check: true,
+            status_check_contexts: [pattern, missing, missing],
+          }),
+        ),
+      ),
+    ),
+);
+
+it.effect.each([
+  ["wildcard alternative", "ci/{required-*,gate}"],
+  ["deeply nested braces", `${"{".repeat(1499)}xx${"}".repeat(1499)}`],
+] as const)("keeps a brace pattern with %s pending", ([, pattern]) =>
+  Effect.gen(function* () {
+    const provider = yield* ForgejoPullRequestProvider.make;
+    const { checks } = yield* provider.getChangeRequest(requiredChecksInput);
+    assert.deepStrictEqual(
+      checks.map((check) => [check.name, check.status, check.required, check.description]),
+      [
+        ["ci/required-build", "success", undefined, null],
+        ["ci/optional-lint", "success", undefined, null],
+        [pattern, "pending", undefined, "Required check pattern cannot be evaluated."],
+      ],
+    );
   }).pipe(
     Effect.provide(
       requiredChecksLayer(
@@ -270,11 +288,9 @@ it.effect.each([
           name: "release/1.x",
           protected: true,
           enable_status_check: true,
-          status_check_contexts: ["ci/required-*", missing, missing],
+          status_check_contexts: [pattern],
         }),
-        supported
-          ? requiredChecksStatuses
-          : requiredChecksStatuses.map((status) => ({ ...status, status: "success" })),
+        requiredChecksStatuses.map((status) => ({ ...status, status: "success" })),
       ),
     ),
   ),
@@ -350,6 +366,36 @@ it.effect.each([
       );
     }
   }).pipe(Effect.provide(requiredChecksLayer(Effect.succeed({}), statuses))),
+);
+
+it.effect.each([
+  ["wildcard alternative", "ci/{required-*,gate}"],
+  ["deeply nested braces", `${"{".repeat(1499)}xx${"}".repeat(1499)}`],
+] as const)("keeps a brace pattern with %s pending", ([, pattern]) =>
+  Effect.gen(function* () {
+    const provider = yield* ForgejoPullRequestProvider.make;
+    const { checks } = yield* provider.getChangeRequest(requiredChecksInput);
+    assert.deepStrictEqual(
+      checks.map((check) => [check.name, check.status, check.required, check.description]),
+      [
+        ["ci/required-build", "success", undefined, null],
+        ["ci/optional-lint", "success", undefined, null],
+        [pattern, "pending", undefined, "Required check pattern cannot be evaluated."],
+      ],
+    );
+  }).pipe(
+    Effect.provide(
+      requiredChecksLayer(
+        Effect.succeed({
+          name: "release/1.x",
+          protected: true,
+          enable_status_check: true,
+          status_check_contexts: [pattern],
+        }),
+        requiredChecksStatuses.map((status) => ({ ...status, status: "success" })),
+      ),
+    ),
+  ),
 );
 
 const forgejoMergeProvider = (repository: Effect.Effect<string, ForgejoCli.ForgejoCliError>) => {
