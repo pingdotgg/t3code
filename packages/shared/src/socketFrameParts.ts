@@ -32,7 +32,6 @@ function isSurrogatePairAt(text: string, index: number, code: number): boolean {
 
 // No JSON message starts with a record separator. It marks every part but the last.
 const PART_PREFIX = "\u001e";
-const NON_ASCII = /[^\0-\x7f]/;
 
 // The RPC client only counts frames that decode to messages as liveness, and
 // ignores pongs, so each held-back part reads to it as one.
@@ -48,19 +47,29 @@ export function splitSocketFrame(
   const parts: Array<string> = [];
   let start = 0;
   let index = 0;
-  // Each leading ASCII code unit is one byte. Resume byte counting at the first multibyte character.
-  if (Number.isInteger(partBytes) && partBytes > PART_PREFIX.length) {
-    const first = frame.search(NON_ASCII);
-    index = first === -1 ? frame.length : first;
-    const payload = partBytes - PART_PREFIX.length;
-    while (start + payload < index) {
-      parts.push(PART_PREFIX + frame.slice(start, start + payload));
-      start += payload;
-    }
-  }
-  let bytes = PART_PREFIX.length + (index - start);
+  const payload = partBytes - PART_PREFIX.length;
+  const nonAscii = Number.isInteger(payload) && payload > 0 ? /[^\0-\x7f]/g : null;
+  let bytes = PART_PREFIX.length;
   while (index < frame.length) {
     const code = frame.charCodeAt(index);
+    if (nonAscii !== null && code < 0x80 && frame.charCodeAt(index + 1) < 0x80) {
+      const runStart = index;
+      nonAscii.lastIndex = index + 2;
+      index = nonAscii.test(frame) ? nonAscii.lastIndex - 1 : frame.length;
+      const splitAt = runStart + Math.max(0, partBytes - bytes);
+      if (splitAt >= index) {
+        bytes += index - runStart;
+        continue;
+      }
+      parts.push(PART_PREFIX + frame.slice(start, splitAt));
+      start = splitAt;
+      while (start + payload < index) {
+        parts.push(PART_PREFIX + frame.slice(start, start + payload));
+        start += payload;
+      }
+      bytes = PART_PREFIX.length + (index - start);
+      continue;
+    }
     const pair = isSurrogatePairAt(frame, index, code);
     const size = pair ? 4 : code < 0x80 ? 1 : code < 0x800 ? 2 : 3;
     if (bytes + size > partBytes) {
