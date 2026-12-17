@@ -7,6 +7,9 @@ import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
+import { ProviderDriverKind, type ServerProviderModel } from "@t3tools/contracts";
+import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
+
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ModelManifest from "./ModelManifest.ts";
@@ -136,6 +139,65 @@ const layerService = (input: {
   );
 
 describe("ModelManifest service", () => {
+  const flash = "gemini-3.8-flash-high";
+  const neon = "gemini-4-neon";
+  for (const availability of ["native", "absent", "custom-only"] as const) {
+    it.effect(`resolves Antigravity chat after refresh with ${availability} Neon`, () =>
+      Effect.gen(function* () {
+        const service = yield* ModelManifest.make;
+        const refreshed = yield* service.refresh;
+        assert.strictEqual(refreshed.updatedAt, REMOTE_UPDATED_AT);
+        const catalog = ModelManifest.resolveProviderCatalog(
+          refreshed,
+          ProviderDriverKind.make("antigravity"),
+        );
+        if (!catalog) throw new Error("Missing Antigravity catalog");
+        assert.strictEqual(catalog.defaultChatModel, neon);
+        const runtime: ServerProviderModel[] = [
+          {
+            slug: flash,
+            name: "Flash",
+            isCustom: false,
+            capabilities: null,
+            isDefault: true,
+            aliases: ["provider-default"],
+          },
+        ];
+        if (availability !== "absent") {
+          runtime.push({
+            slug: neon,
+            name: "Neon",
+            isCustom: availability === "custom-only",
+            capabilities: null,
+          });
+        }
+        const models = ModelCatalog.applyCatalogDefault(runtime, catalog);
+        const expected = availability === "native" ? neon : flash;
+        assert.isTrue(catalog.models.some((entry) => entry.slug === expected));
+        assert.deepStrictEqual(
+          models.filter((model) => model.isDefault).map((model) => model.slug),
+          [expected],
+        );
+        assert.deepStrictEqual(
+          models.filter((model) => model.aliases?.includes("provider-default")).map((m) => m.slug),
+          [expected],
+        );
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerService({
+            prefix: `model-manifest-neon-${availability}`,
+            response: () =>
+              Response.json({
+                ...ModelManifest.BUNDLED_MODEL_MANIFEST,
+                updatedAt: REMOTE_UPDATED_AT,
+              }),
+          }),
+        ),
+      ),
+    );
+  }
+
   it.effect("prefers a fetched manifest over the bundle and caches it to disk", () =>
     Effect.gen(function* () {
       const service = yield* ModelManifest.make;
