@@ -2,7 +2,10 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { getThreadListOrderedSection } from "@t3tools/client-runtime/state/thread-list";
+import {
+  getThreadListOrderedSection,
+  threadListMoveSection,
+} from "@t3tools/client-runtime/state/thread-list";
 import {
   createPendingThreadOrder,
   createThreadMovePlanner,
@@ -762,12 +765,15 @@ export async function moveThread(input: Thread, direction: ThreadMoveDestination
   if (appAtomRegistry.get(steadyShellsHoldingAtom)) showLatestThreadRows();
   const holding = appAtomRegistry.get(steadyShellsHoldingEnvironmentIdsAtom);
   if (holding.has(thread.environmentId)) return false;
+  const nowIso = new Date().toISOString();
   const section =
     typeof direction === "object" && direction.section !== undefined
       ? direction.section
-      : thread.pinnedAt != null
-        ? "pinned"
-        : "active";
+      : threadListMoveSection({
+          thread,
+          threads: appAtomRegistry.get(steadyNavigationThreadShellsAtom),
+          now: nowIso,
+        });
   if (section === "settled") {
     if (!configLoaded(thread)) return false;
     appAtomRegistry.set(threadDropBusyAtom, true);
@@ -804,7 +810,6 @@ export async function moveThread(input: Thread, direction: ThreadMoveDestination
   }
   const shells = appAtomRegistry.get(environmentThreadShells.threadShellsAtom);
   const loaded = new Set(configs.keys());
-  const nowIso = new Date().toISOString();
   const ordered = getThreadListOrderedSection({
     threads: appAtomRegistry.get(steadyNavigationThreadShellsAtom),
     section,
@@ -892,10 +897,18 @@ async function sendMoves(
     const target = shellByKey.get(assignment.id);
     if (target === undefined) continue;
     if (pending !== null && !pending.isPending()) return false;
-    ThreadUndo.invalidate("pin", threadKey(target));
+    // An unpinned member of a pinned group has no key to reorder. The key pins it.
+    const pinsTarget = section === "pinned" && target.pinnedAt == null;
+    for (const kind of pinsTarget ? ["pin", "settle", "snooze"] : ["pin"]) {
+      ThreadUndo.invalidate(kind, threadKey(target));
+    }
     const result = await runAtomCommand(
       appAtomRegistry,
-      section === "pinned" ? threadEnvironment.reorderPin : threadEnvironment.reorderActive,
+      pinsTarget
+        ? threadEnvironment.pin
+        : section === "pinned"
+          ? threadEnvironment.reorderPin
+          : threadEnvironment.reorderActive,
       {
         environmentId: target.environmentId,
         input: { threadId: target.id, orderKey: assignment.orderKey },

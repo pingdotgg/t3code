@@ -488,6 +488,23 @@ export function getThreadListOrderedSection(input: {
   ];
 }
 
+/** The section a Move up or Move down plans in: a pinned group brings its unpinned members along. */
+export function threadListMoveSection(input: {
+  readonly thread: Pick<EnvironmentThreadShell, "environmentId" | "id" | "pinnedAt" | "group">;
+  readonly threads: readonly EnvironmentThreadShell[];
+  readonly now: string;
+  readonly queuedThreadKeys?: ReadonlySet<string>;
+}): "pinned" | "active" {
+  const { thread } = input;
+  if (thread.pinnedAt != null) return "pinned";
+  if (!thread.group) return "active";
+  return getThreadListOrderedSection({ ...input, section: "pinned" }).some(
+    (row) => row.id === thread.id && row.environmentId === thread.environmentId,
+  )
+    ? "pinned"
+    : "active";
+}
+
 export type ThreadListVariant = "card" | "slim" | "folder";
 export type ProjectFolderDot = "attention" | "failed" | "unread" | "working";
 

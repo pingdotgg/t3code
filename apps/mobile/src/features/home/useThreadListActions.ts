@@ -39,7 +39,7 @@ import {
   createThreadMovePlanner,
   threadDropLifecycle,
 } from "../threads/threadOrder";
-import { getThreadListOrderedSection } from "../threads/threadList";
+import { getThreadListOrderedSection, threadListMoveSection } from "../threads/threadList";
 import { threadCanArchive } from "./threadArchive";
 import { resolveThreadTitleRename } from "../threads/thread-title-rename";
 import { useStableCallback } from "../../lib/useStableCallback";
@@ -842,12 +842,12 @@ export function useThreadListActions(): {
     );
     if (!current || current.archivedAt !== null) return false;
     thread = current;
+    const now = new Date().toISOString();
+    const queuedThreadKeys = appAtomRegistry.get(queuedThreadKeysAtom);
     const section =
       typeof direction === "object" && direction.section !== undefined
         ? direction.section
-        : thread.pinnedAt != null
-          ? "pinned"
-          : "active";
+        : threadListMoveSection({ thread, threads: shells, now, queuedThreadKeys });
     if (section === "settled") {
       if (!environmentConfigLoaded(thread.environmentId)) return false;
       appAtomRegistry.set(threadDropBusyAtom, true);
@@ -886,8 +886,8 @@ export function useThreadListActions(): {
     const ordered = getThreadListOrderedSection({
       threads: shells,
       section,
-      now: new Date().toISOString(),
-      queuedThreadKeys: appAtomRegistry.get(queuedThreadKeysAtom),
+      now,
+      queuedThreadKeys,
     });
     const assignments = createThreadMovePlanner({
       allThreads: shells,
@@ -961,8 +961,15 @@ export function useThreadListActions(): {
         if (target === undefined) continue;
         if (!checkThreadOperationPermission(m, target, m(msg("Could not move thread"))))
           return false;
-        ThreadUndo.invalidate("pin", scopedThreadKey(target.environmentId, target.id));
-        const result = await reorder({
+        const targetKey = scopedThreadKey(target.environmentId, target.id);
+        ThreadUndo.invalidate("pin", targetKey);
+        // An unpinned member of a pinned group has no key to reorder. The key pins it.
+        const pinsTarget = section === "pinned" && target.pinnedAt == null;
+        if (pinsTarget) {
+          ThreadUndo.invalidate("settle", targetKey);
+          ThreadUndo.invalidate("snooze", targetKey);
+        }
+        const result = await (pinsTarget ? pinMutation : reorder)({
           environmentId: target.environmentId,
           input: { threadId: target.id, orderKey: assignment.orderKey },
         });

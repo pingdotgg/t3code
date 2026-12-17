@@ -333,7 +333,14 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
         placement:
           !target.thread || contentY < target.offset + target.height / 2 ? "before" : "after",
       };
+      // An unpinned member listed under its pinned group cannot be unpinned on its own.
       if (
+        target.section === "active" &&
+        current.sourceSection === "pinned" &&
+        current.thread.pinnedAt == null
+      ) {
+        destination = null;
+      } else if (
         target.section === "settled" ||
         (target.section === "active" && latest.current.activeAutoSorted)
       ) {
@@ -475,6 +482,12 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
                           label: string;
                         }>((section) => {
                           if (section === item.section) return [];
+                          if (
+                            section === "active" &&
+                            item.section === "pinned" &&
+                            thread.pinnedAt == null
+                          )
+                            return [];
                           const label = threadDragAction(item.section, section, m);
                           if (!label) return [];
                           if (section === "settled" || (section === "active" && activeAutoSorted))

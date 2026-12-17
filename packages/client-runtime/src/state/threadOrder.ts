@@ -350,9 +350,16 @@ export function reconcilePendingThreadOrder(
     const id = rowId(row);
     const before = pending.before.get(id);
     const current = savedOrder(row, pending.section);
-    if (before === undefined || current.anchor !== before.anchor || current.group !== before.group)
-      return null;
     const assigned = pending.assignments.get(id);
+    // An unpinned member of a pinned group is pinned by its own key write.
+    const pinnedByMove =
+      before?.anchor === "" && assigned !== undefined && current.key === assigned;
+    if (
+      before === undefined ||
+      (current.anchor !== before.anchor && !pinnedByMove) ||
+      current.group !== before.group
+    )
+      return null;
     if (assigned !== undefined && current.key === assigned) confirmed.add(id);
     else if (current.key !== before.key || confirmed.has(id)) return null;
   }

@@ -27,6 +27,7 @@ import {
   createMemoizedSettledThreadSorter,
   deriveThreadListShelves,
   getThreadListOrderedSection,
+  threadListMoveSection,
   layoutThreadGroupSection,
   layoutThreadListRowMenuActions,
   partitionThreadList,
@@ -285,7 +286,7 @@ export function threadListRowAccessibilityLabel(
     .join(", ");
 }
 
-export { getThreadListOrderedSection };
+export { getThreadListOrderedSection, threadListMoveSection };
 
 export interface ThreadListItem {
   readonly outline?: ThreadGroupRow | undefined;
