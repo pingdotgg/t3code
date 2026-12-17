@@ -143,7 +143,10 @@ export interface ThreadActionMenuState {
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
   /** Linked Linear issues the thread can still be mirrored to; the caller reads them live. */
-  readonly linearMirrorTargets?: ReadonlyArray<string>;
+  readonly linearMirrorTargets?: ReadonlyArray<{
+    readonly identifier: string;
+    readonly title: string;
+  }>;
   /** Only for the open thread's menu: elsewhere these shortcuts would act on another thread. */
   readonly shortcutLabel?: (command: KeybindingCommand) => string | null;
 }
@@ -328,28 +331,34 @@ export function joinMenuGroups<T extends string>(
     );
 }
 
-/** A submenu, or its only entry shown directly so a single choice needs no extra step. */
+export const MIRROR_LINEAR_ACTION_PREFIX = "mirror-linear:";
+
+/** Hidden, not disabled, without the operate scope: a read-only client has no use for it. */
 function mirrorLinearItems(
-  targets: ReadonlyArray<string>,
+  targets: NonNullable<ThreadActionMenuState["linearMirrorTargets"]>,
   resolve: MessageResolver,
 ): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
   const label = resolve(msg("Mirror to Linear"));
   const [only, ...more] = targets;
   if (only === undefined) return [];
-  if (more.length === 0) return [{ id: "mirror-linear", label, icon: "link-2", detail: only }];
+  if (more.length === 0) {
+    return [{ id: "mirror-linear", label, icon: "link-2", detail: only.identifier }];
+  }
   return [
     {
       id: "mirror-linear",
       label,
       icon: "link-2",
       children: targets.map((target) => ({
-        id: `mirror-linear:${target}` as const,
-        label: target,
+        id: `${MIRROR_LINEAR_ACTION_PREFIX}${target.identifier}` as const,
+        label: target.identifier,
+        detail: target.title,
       })),
     },
   ];
 }
 
+/** A submenu, or its only entry shown directly so a single choice needs no extra step. */
 function submenuOrSingle(
   item: ContextMenuItem<ThreadActionMenuId>,
   children: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>>,
@@ -647,7 +656,7 @@ export function buildThreadActionMenuItems(
     ...(state.canShareWithGuest
       ? [{ id: "share-guest" as const, label: resolve(msg("Share with guest")), icon: "user-plus" }]
       : []),
-    ...mirrorLinearItems(state.linearMirrorTargets ?? [], resolve),
+    ...(state.canOperate ? mirrorLinearItems(state.linearMirrorTargets ?? [], resolve) : []),
     ...(state.canMoveWorkspace
       ? [
           {

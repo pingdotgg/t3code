@@ -26,10 +26,12 @@ import { useRouter } from "@tanstack/react-router";
 import { msg } from "gt-react";
 
 import { pickSnoozePreset, resolveSnoozePresets } from "../components/Sidebar.snooze";
+import { useMirrorThreadToLinear } from "../components/linearAgent/LinearMirrorControl";
 import {
   buildThreadActionMenuItems,
   canMarkLatestRunUnread,
   isThreadTriageAction,
+  MIRROR_LINEAR_ACTION_PREFIX,
   threadActionRequiresOperate,
   type ThreadActionMenuId,
   type ThreadActionMenuState,
@@ -45,9 +47,7 @@ import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import { openThreadWorkspaceDialog, readCanMoveThreadWorkspace } from "../state/threadWorkspace";
 import { openThreadHandoffDialog, readCanMoveThreads } from "../state/threadHandoff";
-import { linearAgentEnvironment } from "../state/linearAgent";
 import { threadEnvironment } from "../state/threads";
-import { useAtomCommand } from "../state/use-atom-command";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
 import { readEnvironmentScope } from "../state/session";
 import {
@@ -126,9 +126,7 @@ export function useThreadActionMenu(input: {
     turnThreadIntoProject,
   } = useThreadActions();
   const setThreadGroups = useSetThreadGroups();
-  const mirrorThread = useAtomCommand(linearAgentEnvironment.mirrorThread, {
-    reportFailure: false,
-  });
+  const mirrorThreadToLinear = useMirrorThreadToLinear();
   const regenerateThreadTitle = useOrchestrationCommand(threadEnvironment.regenerateTitle, {
     reportFailure: false,
   });
@@ -199,9 +197,7 @@ export function useThreadActionMenu(input: {
       canContinueElsewhere:
         threadCanStartHandoff(thread.handoff) && readCanMoveThreads(threadRef.environmentId),
       canTurnIntoProject: canTurnThreadIntoProject(threadRef),
-      ...(linearMirrorTargets && linearMirrorTargets.length > 0
-        ? { linearMirrorTargets: linearMirrorTargets.map((target) => target.identifier) }
-        : {}),
+      ...(linearMirrorTargets && linearMirrorTargets.length > 0 ? { linearMirrorTargets } : {}),
       ...(shortcutLabel ? { shortcutLabel } : {}),
     });
     const run = async (action: ThreadActionMenuId) => {
@@ -242,25 +238,12 @@ export function useThreadActionMenu(input: {
         if (group) void setThreadGroups([{ thread, group }]);
         return;
       }
-      if (action === "mirror-linear" || action.startsWith("mirror-linear:")) {
+      if (action === "mirror-linear" || action.startsWith(MIRROR_LINEAR_ACTION_PREFIX)) {
         const identifier =
-          action === "mirror-linear" ? linearMirrorTargets?.[0]?.identifier : action.slice(14);
-        if (identifier === undefined) return;
-        const result = await mirrorThread({
-          environmentId: threadRef.environmentId,
-          input: { threadId: threadRef.threadId, issueIdentifier: identifier },
-        });
-        if (result._tag === "Success") {
-          toastManager.add({
-            type: "success",
-            title: m(msg`Mirrored to ${{ identifier }}`),
-            description: result.value.alreadyMirrored
-              ? m(msg("This thread already has a session on the issue."))
-              : m(msg("The history is on its way to Linear.")),
-          });
-        } else if (!isAtomCommandInterrupted(result)) {
-          failureToast(m(msg("Could not mirror to Linear")), squashAtomCommandFailure(result));
-        }
+          action === "mirror-linear"
+            ? linearMirrorTargets?.[0]?.identifier
+            : action.slice(MIRROR_LINEAR_ACTION_PREFIX.length);
+        if (identifier !== undefined) await mirrorThreadToLinear(threadRef, identifier);
         return;
       }
       const reportFailure = async (

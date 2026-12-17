@@ -335,7 +335,9 @@ function TeamRouteRow({
                 <T>Mirror linked threads</T>
               </label>
               <p className="text-xs text-muted-foreground">
-                <T>Threads you link to an issue here also show up as a session in Linear.</T>
+                <T>
+                  A thread you link to an issue of this team also shows up as a session in Linear.
+                </T>
               </p>
             </div>
             <Switch

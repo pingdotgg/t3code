@@ -20,7 +20,6 @@ import { AsyncResult, Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { environmentPresentations } from "./environments.ts";
-import { useOptionalAtomValue } from "./optionalAtom.ts";
 import { environmentThreadShells } from "./threads.ts";
 
 export const linearAgentEnvironment = createLinearAgentEnvironmentAtoms(connectionAtomRuntime);
@@ -67,36 +66,37 @@ export function useLinearAgentLink(
   return thread ?? run;
 }
 
-export function useLinearAgentStatus(environmentId: EnvironmentId | null) {
-  const result = useOptionalAtomValue(
-    environmentId === null ? null : linearAgentEnvironment.status({ environmentId, input: {} }),
-  );
-  return result === null ? null : AsyncResult.getOrElse(result, () => null);
-}
-
 const NO_TARGETS: ReadonlyArray<LinearMirrorTarget> = [];
+const NO_TARGETS_ATOM = Atom.make(NO_TARGETS);
+
+// Status is pushed again on every Linear webhook; comparing by value keeps the thread screen
+// from re-rendering unless the targets themselves change.
+const mirrorTargetsAtom = Atom.family((key: string) => {
+  const ref = JSON.parse(key) as ScopedThreadRef;
+  const status = linearAgentEnvironment.status({ environmentId: ref.environmentId, input: {} });
+  const sessions = linearAgentEnvironment.sessions({ environmentId: ref.environmentId, input: {} });
+  return Atom.make((get): ReadonlyArray<LinearMirrorTarget> => {
+    const thread = get(environmentThreadShells.quietThreadShellAtom(ref));
+    if (!thread?.issues?.some((issue) => issue.tracker === "linear")) return NO_TARGETS;
+    const targets = linearAgentMirrorTargets({
+      threadId: ref.threadId,
+      issues: thread.issues,
+      sessions: AsyncResult.getOrElse(get(sessions), () => null),
+      status: AsyncResult.getOrElse(get(status), () => null),
+    });
+    return targets.length === 0 ? NO_TARGETS : targets;
+  }).pipe(Atom.withEquality<ReadonlyArray<LinearMirrorTarget>>(Equal.equals));
+});
 
 /** The linked Linear issues this thread can be mirrored to now. Empty keeps the action hidden. */
 export function useLinearMirrorTargets(
   threadRef: ScopedThreadRef | null,
 ): ReadonlyArray<LinearMirrorTarget> {
-  const environmentId = threadRef?.environmentId ?? null;
-  const thread = useOptionalAtomValue(
-    threadRef === null ? null : environmentThreadShells.threadShellAtom(threadRef),
+  return useAtomValue(
+    threadRef === null
+      ? NO_TARGETS_ATOM
+      : mirrorTargetsAtom(
+          JSON.stringify({ environmentId: threadRef.environmentId, threadId: threadRef.threadId }),
+        ),
   );
-  const hasLinearLink = thread?.issues?.some((issue) => issue.tracker === "linear") === true;
-  const lookup = environmentId !== null && hasLinearLink ? environmentId : null;
-  const status = useLinearAgentStatus(lookup);
-  const sessions = useOptionalAtomValue(
-    lookup === null ? null : linearAgentEnvironment.sessions({ environmentId: lookup, input: {} }),
-  );
-  if (threadRef === null || thread === null || !hasLinearLink) {
-    return NO_TARGETS;
-  }
-  return linearAgentMirrorTargets({
-    threadId: threadRef.threadId,
-    issues: thread.issues ?? [],
-    sessions: sessions === null ? null : AsyncResult.getOrElse(sessions, () => null),
-    status,
-  });
 }

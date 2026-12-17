@@ -9,7 +9,11 @@ import {
   threadTitleDeadline,
 } from "@t3tools/client-runtime/state/thread-list";
 import { AuthOrchestrationOperateScope, EnvironmentId } from "@t3tools/contracts";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 
@@ -121,7 +125,7 @@ export function ThreadHeader(props: {
   const mirrorThread = useAtomCommand(linearAgentEnvironment.mirrorThread, {
     reportFailure: false,
   });
-  const mirrorTargets = useLinearMirrorTargets(environmentId, thread);
+  const mirrorTargets = useLinearMirrorTargets(environmentId, thread?.id ?? null);
   if (thread && canOperate && mirrorTargets.length > 0) {
     const mirror = async (identifier: string) => {
       if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return;
@@ -136,13 +140,10 @@ export function ThreadHeader(props: {
             ? gt`This thread already has a session on the issue.`
             : gt`The history is on its way to Linear.`,
         );
-      } else if (result._tag === "Failure") {
-        const error = squashAtomCommandFailure(result);
+      } else if (!isAtomCommandInterrupted(result)) {
         Dialog.alert(
           gt`Could not mirror to Linear`,
-          typeof error === "object" && error !== null && "message" in error
-            ? String((error as { message: unknown }).message)
-            : "",
+          errorDisplayMessage(squashAtomCommandFailure(result), m) ?? gt`An error occurred.`,
         );
       }
     };
@@ -152,13 +153,13 @@ export function ThreadHeader(props: {
         ? {
             id: "mirror-linear",
             title: gt`Mirror to Linear`,
-            icon: "arrow.up.right.square",
+            icon: "link",
             onPress: () => void mirror(only.identifier),
           }
         : {
             id: "mirror-linear",
             title: gt`Mirror to Linear`,
-            icon: "arrow.up.right.square",
+            icon: "link",
             items: mirrorTargets.map((target) => ({
               id: `mirror-linear:${target.identifier}`,
               title: target.identifier,

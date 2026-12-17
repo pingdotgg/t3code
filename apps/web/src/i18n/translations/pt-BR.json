@@ -24284,10 +24284,7 @@
   "3c108ab0412f14e0": ["Issue de ", ["tracker"], ", ", ["identifier"], ": ", ["title"]],
   "41bac1a94e190990": [
     "Captura feita no momento do anexo; edições posteriores em ",
-    {
-      "i": 1,
-      "v": "v"
-    },
+    { "i": 1, "v": "v" },
     " não são incluídas."
   ],
   "5c6d2bdababdf950": ["Variáveis desconhecidas ficam vazias: ", ["variables"]],
@@ -24295,20 +24292,11 @@
   "4841c359c0d32f00": ["Vazio: nome de branch nativo de ", ["tracker"]],
   "ec57cbdf4e7a70fd": ["Vazio: ", ["template"]],
   "f1731333328dc006": "Nomes de branch a partir de issues",
-  "502afcff4f953ecb": [
-    "Por exemplo ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
+  "502afcff4f953ecb": ["Por exemplo ", { "i": 1, "v": "v" }],
   "059ca9b9b1bf48b1": [
     "O branch que Start chat e Run pipeline criam a partir de uma issue. Variáveis:",
     " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    { "i": 1, "v": "v" }
   ],
   "d7a973bd7ad555e8": "issue branch nome modelo start chat run pipeline linear jira github",
   "2177f6ff8c459cc7": "Prompt padrão",
@@ -24536,13 +24524,15 @@
   "8257d584347b0e28": "Não foi possível espelhar no Linear",
   "55604d7f280d90fd": "Não foi possível salvar o padrão do projeto.",
   "201bf889400732aa": "Não foi possível carregar os projetos do Linear.",
+  "d8a3ac80ce2ead4b": ["Pipeline para ", ["project"]],
   "fdfcba23d3d675f8": ["Remover ", ["project"]],
   "c631b84016f09995": "Pesquisar projetos do Linear",
   "59ef708803b96dda": "Escolher um pipeline",
   "014f290a14d669ce": "Padrões de projetos do Linear",
   "7e058a202021a73a": "Uma issue em um projeto do Linear inicia o pipeline dele quando nada mais pede outro. Um rótulo ou um comando na menção tem prioridade.",
+  "143f7c11421f1908": "Crie um pipeline primeiro.",
   "df8a1f86c43a54a2": "Pipeline ausente",
   "2fbaf386b1d597c8": "Nenhum projeto do Linear encontrado.",
   "86eed957246f2147": "Espelhar conversas vinculadas",
-  "cbc8dca9b31dbffb": "As conversas que você vincula a uma issue aqui também aparecem como sessão no Linear."
+  "3b2d876ab0bc8151": "Uma thread que você vincular a uma issue desta equipe também aparece como sessão no Linear."
 }

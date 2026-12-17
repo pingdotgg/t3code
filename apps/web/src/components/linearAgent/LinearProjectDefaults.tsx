@@ -7,7 +7,7 @@ import type {
 } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { PlusIcon, XIcon } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { linearAgentEnvironment } from "../../state/linearAgent";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -43,25 +43,38 @@ export function LinearProjectDefaults({
   const listProjects = useAtomCommand(linearAgentEnvironment.listProjects, {
     reportFailure: false,
   });
-  const { pipelines } = useDraftPipelines(environmentId, true);
+  const { pipelines, loaded: pipelinesLoaded } = useDraftPipelines(environmentId, true);
   const [failure, setFailure] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState(false);
   const [projects, setProjects] = useState<Projects>({ kind: "loading" });
   const [search, setSearch] = useState("");
   const [picked, setPicked] = useState<LinearAgentProjectOption | null>(null);
   const [pipelineId, setPipelineId] = useState<PipelineId | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // Search replies can arrive out of order; only the latest request may set the list.
+  const latestRequest = useRef(0);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a pending search timer must not fire after unmount
+  useEffect(() => () => clearTimeout(timer.current), []);
 
   const entries = status.projectDefaults.filter(
     (entry) => entry.organizationId === install.organizationId,
   );
   const pipelineName = (id: string) => pipelines.find((pipeline) => pipeline.id === id)?.name;
+  const noPipelines = pipelinesLoaded && pipelines.length === 0;
+  const available =
+    projects.kind === "ready"
+      ? projects.projects.filter(
+          (project) => !entries.some((entry) => entry.linearProjectId === project.id),
+        )
+      : [];
 
   const save = async (
     project: { readonly id: string; readonly name: string },
     next: PipelineId | null,
   ) => {
     setFailure(null);
+    setBusy(true);
     const result = await saveDefault({
       environmentId,
       input: {
@@ -71,6 +84,7 @@ export function LinearProjectDefaults({
         defaultPipelineId: next,
       },
     });
+    setBusy(false);
     if (result._tag !== "Success") {
       setFailure(linearAgentFailureText(result, gt`Could not save the project default.`));
       return false;
@@ -79,10 +93,12 @@ export function LinearProjectDefaults({
   };
 
   const load = async (query: string) => {
+    const request = ++latestRequest.current;
     const result = await listProjects({
       environmentId,
       input: { organizationId: install.organizationId, ...(query === "" ? {} : { search: query }) },
     });
+    if (request !== latestRequest.current) return;
     setProjects(
       result._tag === "Success"
         ? { kind: "ready", projects: result.value.projects }
@@ -120,7 +136,12 @@ export function LinearProjectDefaults({
           <T>Linear project defaults</T>
         </h4>
         {adding ? null : (
-          <Button size="compact" variant="outline" onClick={open}>
+          <Button
+            size="compact"
+            variant="outline"
+            disabled={busy || pipelines.length === 0}
+            onClick={open}
+          >
             <PlusIcon />
             <T>Add</T>
           </Button>
@@ -132,6 +153,11 @@ export function LinearProjectDefaults({
           or a command in the mention wins.
         </T>
       </p>
+      {noPipelines ? (
+        <p className="text-xs text-muted-foreground">
+          <T>Create a pipeline first.</T>
+        </p>
+      ) : null}
       {entries.map((entry) => {
         const name = pipelineName(entry.defaultPipelineId);
         return (
@@ -141,14 +167,16 @@ export function LinearProjectDefaults({
           >
             <span className="min-w-0 truncate text-sm">{entry.linearProjectName}</span>
             <div className="flex shrink-0 items-center gap-1.5">
-              {name === undefined ? (
+              {name === undefined && pipelinesLoaded ? (
                 <Badge variant="warning" size="sm">
                   <T>Pipeline missing</T>
                 </Badge>
               ) : null}
               <PipelineSelect
+                label={gt`Pipeline for ${{ project: entry.linearProjectName }}`}
                 value={name === undefined ? null : entry.defaultPipelineId}
                 pipelines={pipelines}
+                disabled={busy}
                 onChange={(next) =>
                   void save({ id: entry.linearProjectId, name: entry.linearProjectName }, next)
                 }
@@ -157,6 +185,7 @@ export function LinearProjectDefaults({
                 size="icon-xs"
                 variant="ghost-destructive"
                 aria-label={gt`Remove ${{ project: entry.linearProjectName }}`}
+                disabled={busy}
                 onClick={() =>
                   void save({ id: entry.linearProjectId, name: entry.linearProjectName }, null)
                 }
@@ -175,25 +204,27 @@ export function LinearProjectDefaults({
             value={search}
             placeholder={gt`Search Linear projects`}
             aria-label={gt`Search Linear projects`}
+            disabled={busy}
             onChange={(event) => onSearch(event.target.value)}
           />
           {projects.kind === "loading" ? <Skeleton className="h-16 w-full" /> : null}
           {projects.kind === "failed" ? (
             <p className="text-xs text-destructive">{projects.message}</p>
           ) : null}
-          {projects.kind === "ready" && projects.projects.length === 0 ? (
+          {projects.kind === "ready" && available.length === 0 ? (
             <p className="text-xs text-muted-foreground">
               <T>No Linear projects found.</T>
             </p>
           ) : null}
-          {projects.kind === "ready" ? (
+          {available.length > 0 ? (
             <ul className="max-h-40 overflow-y-auto rounded-md border border-border/60">
-              {projects.projects.map((project) => (
+              {available.map((project) => (
                 <li key={project.id}>
                   <button
                     type="button"
                     className="flex w-full items-baseline justify-between gap-2 px-2.5 py-1 text-start text-sm hover:bg-accent aria-pressed:bg-accent"
                     aria-pressed={picked?.id === project.id}
+                    disabled={busy}
                     onClick={() => setPicked(project)}
                   >
                     <span className="min-w-0 truncate">{project.name}</span>
@@ -206,14 +237,25 @@ export function LinearProjectDefaults({
             </ul>
           ) : null}
           <div className="flex items-center justify-between gap-2">
-            <PipelineSelect value={pipelineId} pipelines={pipelines} onChange={setPipelineId} />
+            <PipelineSelect
+              label={gt`Pipeline`}
+              value={pipelineId}
+              pipelines={pipelines}
+              disabled={busy}
+              onChange={setPipelineId}
+            />
             <div className="flex gap-1.5">
-              <Button size="compact" variant="ghost" onClick={() => setAdding(false)}>
+              <Button
+                size="compact"
+                variant="ghost"
+                disabled={busy}
+                onClick={() => setAdding(false)}
+              >
                 <T>Cancel</T>
               </Button>
               <Button
                 size="compact"
-                disabled={picked === null || pipelineId === null}
+                disabled={busy || picked === null || pipelineId === null}
                 onClick={() => void add()}
               >
                 <T>Add</T>
@@ -228,18 +270,26 @@ export function LinearProjectDefaults({
 }
 
 function PipelineSelect({
+  label,
   value,
   pipelines,
+  disabled,
   onChange,
 }: {
+  readonly label: string;
   readonly value: PipelineId | null;
   readonly pipelines: ReadonlyArray<{ readonly id: PipelineId; readonly name: string }>;
+  readonly disabled: boolean;
   readonly onChange: (next: PipelineId) => void;
 }) {
   const gt = useGT();
   return (
-    <Select value={value ?? ""} onValueChange={(next) => onChange(next as PipelineId)}>
-      <SelectTrigger size="sm" aria-label={gt`Pipeline`}>
+    <Select
+      value={value ?? ""}
+      disabled={disabled}
+      onValueChange={(next) => onChange(next as PipelineId)}
+    >
+      <SelectTrigger size="sm" aria-label={label}>
         <SelectValue>
           {pipelines.find((pipeline) => pipeline.id === value)?.name ?? gt`Choose a pipeline`}
         </SelectValue>

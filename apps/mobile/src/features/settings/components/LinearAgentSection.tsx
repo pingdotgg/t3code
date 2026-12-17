@@ -201,8 +201,6 @@ function LinearAgentBlock(props: {
           <WorkspaceRoutes
             key={install.organizationId}
             environmentId={environmentId}
-            organizationId={install.organizationId}
-            organizationName={install.organizationName}
             install={install}
             status={status}
             locked={locked}
@@ -219,14 +217,13 @@ type TeamsState =
 
 function WorkspaceRoutes(props: {
   readonly environmentId: EnvironmentId;
-  readonly organizationId: string;
-  readonly organizationName: string;
   readonly install: LinearAgentInstall;
   readonly status: LinearAgentStatus;
   readonly locked: boolean;
 }) {
   const gt = useGT();
-  const { environmentId, organizationId, status, install } = props;
+  const { environmentId, status, install } = props;
+  const { organizationId } = install;
   const listTeams = useAtomCommand(linearAgentEnvironment.listTeams, { reportFailure: false });
   const [teams, setTeams] = useState<TeamsState>({ kind: "loading" });
 
@@ -260,7 +257,10 @@ function WorkspaceRoutes(props: {
         : gt`Choose which Linear teams may start work, and which J4 project it runs in. Without a pipeline, a mention starts a chat.`;
   return (
     <>
-      <SettingsSection title={gt`Teams · ${{ workspace: props.organizationName }}`} footer={footer}>
+      <SettingsSection
+        title={gt`Teams · ${{ workspace: install.organizationName }}`}
+        footer={footer}
+      >
         {null}
       </SettingsSection>
       {[
@@ -385,8 +385,10 @@ function TeamRoute(props: {
 
   const noProject = current.enabled && projects.length === 0;
   const footerLines: string[] = [];
-  if (current.enabled) {
-    footerLines.push(gt`Threads you link to an issue here also show up as a session in Linear.`);
+  if (current.enabled && current.mirrorLinkedThreads) {
+    footerLines.push(
+      gt`A thread you link to an issue of this team also shows up as a session in Linear.`,
+    );
   }
   if (accessRemoved) footerLines.push(gt`Linear removed access`);
   if (noProject) footerLines.push(gt`Add a project to this host first.`);

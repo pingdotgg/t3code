@@ -24387,10 +24387,7 @@
   "3c108ab0412f14e0": ["Ticket ", ["tracker"], ", ", ["identifier"], " : ", ["title"]],
   "41bac1a94e190990": [
     "Instantané pris lors de l’ajout ; les modifications ultérieures dans ",
-    {
-      "i": 1,
-      "v": "v"
-    },
+    { "i": 1, "v": "v" },
     " ne sont pas incluses."
   ],
   "5c6d2bdababdf950": ["Les variables inconnues sont laissées vides : ", ["variables"]],
@@ -24398,20 +24395,11 @@
   "4841c359c0d32f00": ["Vide : nom de branche propre à ", ["tracker"]],
   "ec57cbdf4e7a70fd": ["Vide : ", ["template"]],
   "f1731333328dc006": "Noms de branche issus des tickets",
-  "502afcff4f953ecb": [
-    "Par exemple ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
+  "502afcff4f953ecb": ["Par exemple ", { "i": 1, "v": "v" }],
   "059ca9b9b1bf48b1": [
     "La branche que Start chat et Run pipeline créent à partir d’un ticket. Variables :",
     " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    { "i": 1, "v": "v" }
   ],
   "d7a973bd7ad555e8": "ticket branche nom modèle start chat run pipeline linear jira github",
   "2177f6ff8c459cc7": "Prompt par défaut",
@@ -24639,13 +24627,15 @@
   "8257d584347b0e28": "Impossible de refléter dans Linear",
   "55604d7f280d90fd": "Impossible d’enregistrer la valeur par défaut du projet.",
   "201bf889400732aa": "Impossible de charger les projets depuis Linear.",
+  "d8a3ac80ce2ead4b": ["Pipeline pour ", ["project"]],
   "fdfcba23d3d675f8": ["Retirer ", ["project"]],
   "c631b84016f09995": "Rechercher des projets Linear",
   "59ef708803b96dda": "Choisir un pipeline",
   "014f290a14d669ce": "Valeurs par défaut des projets Linear",
   "7e058a202021a73a": "Un ticket d’un projet Linear lance son pipeline quand rien d’autre n’en demande un. Un label ou une commande dans la mention est prioritaire.",
+  "143f7c11421f1908": "Créez d’abord un pipeline.",
   "df8a1f86c43a54a2": "Pipeline manquant",
   "2fbaf386b1d597c8": "Aucun projet Linear trouvé.",
   "86eed957246f2147": "Refléter les fils liés",
-  "cbc8dca9b31dbffb": "Les fils que vous liez à un ticket ici apparaissent aussi comme session dans Linear."
+  "3b2d876ab0bc8151": "Un fil que vous liez à un ticket de cette équipe apparaît aussi comme session dans Linear."
 }

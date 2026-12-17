@@ -24214,13 +24214,15 @@
   "8257d584347b0e28": "Could not mirror to Linear",
   "55604d7f280d90fd": "Could not save the project default.",
   "201bf889400732aa": "Could not load the projects from Linear.",
+  "d8a3ac80ce2ead4b": ["Pipeline for ", ["project"]],
   "fdfcba23d3d675f8": ["Remove ", ["project"]],
   "c631b84016f09995": "Search Linear projects",
   "59ef708803b96dda": "Choose a pipeline",
   "014f290a14d669ce": "Linear project defaults",
   "7e058a202021a73a": "An issue in a Linear project starts its pipeline when nothing else asks for one. A label or a command in the mention wins.",
+  "143f7c11421f1908": "Create a pipeline first.",
   "df8a1f86c43a54a2": "Pipeline missing",
   "2fbaf386b1d597c8": "No Linear projects found.",
   "86eed957246f2147": "Mirror linked threads",
-  "cbc8dca9b31dbffb": "Threads you link to an issue here also show up as a session in Linear."
+  "3b2d876ab0bc8151": "A thread you link to an issue of this team also shows up as a session in Linear."
 }

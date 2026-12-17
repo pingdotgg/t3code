@@ -205,6 +205,8 @@ import {
 } from "./WorktreeSetupCard.tsx";
 import { resolveWorktreeSetupAnchorIndex } from "./worktreeSetupState.ts";
 
+const MIRROR_TOAST_MS = 2_500;
+
 // UIKit reuses a cell only for items of its type. One type per entry kind hands a scrolled-in
 // message a cell that already holds a message tree, so React updates it instead of rebuilding
 // every native view (markdown text views included) on the main thread.
@@ -761,12 +763,17 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       { reportFailure: false },
     );
     if (result._tag === "Success") {
-      showToast({
-        message: m(msg`Mirrored to ${{ identifier }}`),
+      const detail = result.value.alreadyMirrored
+        ? m(msg("This thread already has a session on the issue."))
+        : m(msg("The history is on its way to Linear."));
+      // The iOS toast only leaves on a swipe, so it is dismissed here.
+      const dismiss = showToast({
+        message: `${m(msg`Mirrored to ${{ identifier }}`)}\n${detail}`,
         actionTitle: "",
         onAction: () => {},
         onDismiss: () => {},
       });
+      setTimeout(dismiss, MIRROR_TOAST_MS);
       return;
     }
     if (isAtomCommandInterrupted(result)) return;
@@ -842,13 +849,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           },
         ]
       : []),
-    ...(mirrorTargets.length > 0
+    ...(canOperate && mirrorTargets.length > 0
       ? [
           {
             id: "thread-mirror-linear",
             title: m(msg("Mirror to Linear")),
-            icon: "arrow.triangle.2.circlepath",
-            disabled: !canOperate,
+            icon: "link",
             onPress: () => void mirrorToLinear(),
           },
         ]
