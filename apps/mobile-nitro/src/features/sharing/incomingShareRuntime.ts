@@ -1,4 +1,4 @@
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 
 import { m } from "../../i18n/messages.ts";
@@ -12,8 +12,8 @@ import { addSharedAttachmentFiles } from "../../state/composerAttachments.ts";
 import { readComposerDraft, waitForComposerDraftsLoaded } from "../../state/composerDrafts.ts";
 import { environmentCatalog } from "../../state/environments.ts";
 import { beginNewChat, newChatDraftAtom, newChatSent, updateNewChat } from "../../state/newChat.ts";
+import { newChatTargetsAtom } from "../../state/newChatTargets.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { environmentProjects } from "../../state/threads.ts";
 import { chooseOption, showAlert } from "../../ui/uikit.ts";
 import { queueComposerDraft } from "../thread/Composer.tsx";
 import { globalVoiceSession } from "../voice/voiceSession.ts";
@@ -30,17 +30,7 @@ let installed = false;
 let running = false;
 let pendingRerun = false;
 let pendingClearFingerprint: string | null = null;
-let waitingForTarget: ParsedIncomingShare | null = null;
-
-function resolveNewChatEnvironmentId(): EnvironmentId | null {
-  const draft = appAtomRegistry.get(newChatDraftAtom);
-  if (draft?.environmentId) return draft.environmentId;
-  const firstProject = appAtomRegistry.get(environmentProjects.projectsAtom)[0];
-  if (firstProject) return firstProject.environmentId;
-  const catalog = appAtomRegistry.get(environmentCatalog.catalogValueAtom);
-  const firstEntry = catalog.entries.values().next().value;
-  return firstEntry?.target.environmentId ?? null;
-}
+let waitingForTarget = false;
 
 async function applyShareToTarget(
   share: ParsedIncomingShare,
@@ -81,7 +71,7 @@ async function presentShare(share: ParsedIncomingShare): Promise<boolean> {
       await applyShareToTarget(share, activeRoute.threadRef);
       return true;
     }
-    if (choice < 0) return false;
+    if (choice < 0) return true;
   }
 
   const sending = activeRoute.name === "NewChat" ? appAtomRegistry.get(newChatDraftAtom) : null;
@@ -96,12 +86,16 @@ async function presentShare(share: ParsedIncomingShare): Promise<boolean> {
     }
     draft = appAtomRegistry.get(newChatDraftAtom);
   }
-  const environmentId = resolveNewChatEnvironmentId();
-  if (draft === null || environmentId === null) {
+  const target = appAtomRegistry.get(newChatTargetsAtom).resolve(draft?.environmentId ?? null);
+  if (draft === null || target === null) {
+    waitingForTarget = true;
     openNewChatWithDraft();
     return false;
   }
 
+  // Drafts are keyed by machine. A reconnect during import must not move New Chat to another key.
+  const { environmentId } = target;
+  if (draft.environmentId !== environmentId) updateNewChat({ environmentId });
   openNewChatWithDraft();
   await applyShareToTarget(share, { environmentId, threadId: draft.threadId });
   return true;
@@ -116,22 +110,20 @@ async function ingestOnce(): Promise<void> {
     return;
   }
   if (payloads.length === 0) {
+    waitingForTarget = false;
     pendingClearFingerprint = null;
     return;
   }
 
   const parsed = parseIncomingSharePayloads(payloads);
   if (parsed !== null && parsed.fingerprint !== pendingClearFingerprint) {
-    const applied = await presentShare(parsed);
-    if (!applied && resolveNewChatEnvironmentId() === null) {
-      waitingForTarget = parsed;
-      return;
-    }
+    const handled = await presentShare(parsed);
+    if (!handled) return;
     pendingClearFingerprint = parsed.fingerprint;
   }
 
   // Retry a failed clear without importing twice. A later share can have identical content.
-  waitingForTarget = null;
+  waitingForTarget = false;
   if (parsed !== null) await cleanupShareFiles(parsed.allFileURIs);
   try {
     // Both platforms keep one batch. A new share can replace it while we wait for the picker or files.
@@ -181,7 +173,11 @@ export function installIncomingShareRuntime(): () => void {
 
   // If a share arrived before any environment loaded, deliver it once the catalog settles.
   const stopCatalog = appAtomRegistry.subscribe(environmentCatalog.catalogValueAtom, (catalog) => {
-    if (catalog.isReady && waitingForTarget !== null && catalog.entries.size > 0) {
+    if (
+      waitingForTarget &&
+      catalog.isReady &&
+      appAtomRegistry.get(newChatTargetsAtom).targets.length > 0
+    ) {
       triggerIngest();
     }
   });
