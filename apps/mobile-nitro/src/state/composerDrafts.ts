@@ -4,7 +4,10 @@ import {
   type ComposerContextRecord,
   OrchestrationMessageContext,
 } from "@t3tools/contracts";
-import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import {
+  collectComposerContextReferences,
+  replaceComposerContextReferences,
+} from "@t3tools/shared/composerContextReferences";
 import { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 
@@ -77,7 +80,15 @@ function load() {
         if (marker === -1 || key in current) continue;
         delete drafts[key];
         const threadKey = key.slice(0, marker);
-        if (isEmptyDraft(drafts[threadKey])) drafts[threadKey] = draft;
+        // Attachment chips with no record are the queued message's own, which stay with it.
+        const recordIds = new Set(draft.records.map((record) => record.contextId));
+        const text = replaceComposerContextReferences(draft.text, (reference) =>
+          (reference.kind === "file" || reference.kind === "image") &&
+          !recordIds.has(reference.contextId)
+            ? ""
+            : reference.source,
+        );
+        if (isEmptyDraft(drafts[threadKey])) drafts[threadKey] = { ...draft, text };
       }
       appAtomRegistry.set(state, { drafts, ready: true });
     });

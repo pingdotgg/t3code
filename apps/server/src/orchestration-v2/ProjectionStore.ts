@@ -13122,7 +13122,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const rows = yield* sql<{ readonly thread_id: string }>`
         SELECT thread_id
         FROM orchestration_v2_projection_threads
-        WHERE json_extract(payload_json, '$.guestShare.id') = ${shareId}
+        WHERE CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.guestShare.id') END = ${shareId}
+          AND CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.guestShare.id') END IS NOT NULL
         LIMIT 1
       `;
       return rows[0] === undefined ? null : ThreadId.make(rows[0].thread_id);

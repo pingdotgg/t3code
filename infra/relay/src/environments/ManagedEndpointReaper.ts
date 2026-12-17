@@ -1,4 +1,4 @@
-import * as Clock from "effect/Clock";
+import type * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -13,12 +13,13 @@ import {
 } from "../deploymentConfig.ts";
 import * as ManagedEndpointAllocations from "./ManagedEndpointAllocations.ts";
 import * as ManagedEndpointProvider from "./ManagedEndpointProvider.ts";
+import * as ManagedEndpointReleaseQueue from "./ManagedEndpointReleaseQueue.ts";
 
 const MANAGED_ENDPOINT_GRACE_PERIOD_MINUTES = 5;
 // Never-connected tunnels may still be pairing; allow an hour.
 const MANAGED_ENDPOINT_INACTIVE_GRACE_PERIOD_MINUTES = 60;
 const MANAGED_ENDPOINT_SWEEP_PAGE_SIZE = 100;
-// Down tunnels arrive at ~66k/day, about what 250 per sweep removed; the delete budget caps a sweep below this.
+// A sweep queues at most this many deletions, about 6k an hour, against ~2k down tunnels an hour.
 export const MANAGED_ENDPOINT_SWEEP_ATTEMPT_LIMIT = 500;
 const MANAGED_ENDPOINT_SWEEP_LIST_REQUEST_LIMIT = 10;
 // A Worker opens at most six connections at once and queues the rest, and queued time counts
@@ -29,21 +30,16 @@ const MANAGED_ENDPOINT_SWEEP_LIST_TIMEOUT = "30 seconds";
 const MANAGED_ENDPOINT_LEGACY_AGE_BUCKET_DAYS = [7, 30, 90] as const;
 // Hosts without recovery cannot replace deleted tunnels; allow a longer absence.
 const MANAGED_ENDPOINT_LEGACY_GRACE_PERIOD_DAYS = 7;
-// Each delete holds a Hyperdrive connection for ~2s; stay well below the 40 request handlers share.
-const MANAGED_ENDPOINT_SWEEP_DELETE_CONCURRENCY = 8;
-// Leave time under the cron's two-minute limit to finish deletions and record counters.
-const MANAGED_ENDPOINT_SWEEP_DELETE_BUDGET_MS = 90_000;
 
 export interface ManagedEndpointSweepResult {
   readonly mode: RelayConfiguration.ManagedEndpointCleanupMode;
   readonly legacyMode: RelayConfiguration.ManagedEndpointCleanupMode;
   readonly listRequests: number;
   readonly scanned: number;
-  readonly attempted: number;
-  readonly deleted: number;
+  /** Deletions handed to the release queue, whose consumer records what it deleted. */
+  readonly enqueued: number;
   readonly wouldDelete: number;
   readonly wouldDeleteLegacy: number;
-  readonly deletedLegacy: number;
   readonly skippedLegacy: number;
   readonly legacyOver7Days: number;
   readonly legacyOver30Days: number;
@@ -53,7 +49,6 @@ export interface ManagedEndpointSweepResult {
   readonly skippedUnrecorded: number;
   readonly totalDown: number | null;
   readonly totalInactive: number | null;
-  readonly failed: number;
   readonly truncated: boolean;
 }
 
@@ -64,6 +59,7 @@ export class ManagedEndpointReaper extends Context.Service<
       ManagedEndpointSweepResult,
       | ManagedEndpointProvider.ManagedEndpointTunnelClientError
       | ManagedEndpointAllocations.ManagedEndpointAllocationPersistenceError
+      | Cloudflare.Queues.SendError
     >;
   }
 >()("t3code-relay/environments/ManagedEndpointReaper") {}
@@ -136,11 +132,9 @@ const emptyResult = (
   legacyMode,
   listRequests: 0,
   scanned: 0,
-  attempted: 0,
-  deleted: 0,
+  enqueued: 0,
   wouldDelete: 0,
   wouldDeleteLegacy: 0,
-  deletedLegacy: 0,
   skippedLegacy: 0,
   legacyOver7Days: 0,
   legacyOver30Days: 0,
@@ -150,7 +144,6 @@ const emptyResult = (
   skippedUnrecorded: 0,
   totalDown: null,
   totalInactive: null,
-  failed: 0,
   truncated: false,
 });
 
@@ -158,7 +151,7 @@ const make = Effect.gen(function* () {
   const config = yield* RelayConfiguration.RelayConfiguration;
   const tunnels = yield* ManagedEndpointProvider.ManagedEndpointTunnelClient;
   const allocations = yield* ManagedEndpointAllocations.ManagedEndpointAllocations;
-  const provider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
+  const releases = yield* ManagedEndpointReleaseQueue.ManagedEndpointReleaseQueueSender;
 
   const sweep = Effect.gen(function* () {
     const mode = config.managedEndpointCleanupMode ?? "off";
@@ -167,7 +160,6 @@ const make = Effect.gen(function* () {
     if ((mode === "off" && legacyMode === "off") || !namespace) {
       return emptyResult(mode, legacyMode);
     }
-    const sweepStartedAtMillis = yield* Clock.currentTimeMillis;
     const legacyGraceMinutes =
       namespace !== MANAGED_ENDPOINT_ZONE_OWNER_STAGE &&
       config.legacyTunnelGraceMinutes !== undefined
@@ -273,21 +265,9 @@ const make = Effect.gen(function* () {
     const recordedByTunnelName = new Map(
       recorded.map((allocation) => [allocation.tunnelName, allocation]),
     );
-    let attempted = 0;
-    let deleted = 0;
     let wouldDelete = 0;
-    const candidates: Array<{
-      readonly owner: ManagedEndpointAllocations.ManagedEndpointTunnelAllocation;
-      readonly tunnel: ManagedEndpointProvider.ManagedEndpointTunnel & {
-        readonly id: string;
-        readonly name: string;
-      };
-      readonly status: "down" | "inactive";
-      readonly legacy: boolean;
-      readonly inactiveBefore: string;
-    }> = [];
+    const jobs: Array<ManagedEndpointReleaseQueue.ReleaseJob> = [];
     let wouldDeleteLegacy = 0;
-    let deletedLegacy = 0;
     let skippedLegacy = 0;
     const legacyOverDays = new Map<number, number>(
       MANAGED_ENDPOINT_LEGACY_AGE_BUCKET_DAYS.map((days) => [days, 0]),
@@ -295,7 +275,6 @@ const make = Effect.gen(function* () {
     let skippedOrphan = 0;
     let skippedReplaced = 0;
     let skippedUnrecorded = 0;
-    let failed = 0;
 
     for (const { tunnel, status, cutoff } of uniqueExpired) {
       const allocation = recordedByTunnelName.get(tunnel.name);
@@ -339,77 +318,32 @@ const make = Effect.gen(function* () {
         wouldDelete += 1;
         if (mode === "dry-run") continue;
       }
-      if (candidates.length >= MANAGED_ENDPOINT_SWEEP_ATTEMPT_LIMIT) {
+      if (jobs.length >= MANAGED_ENDPOINT_SWEEP_ATTEMPT_LIMIT) {
         truncated = true;
         break;
       }
-      candidates.push({
-        owner,
-        tunnel,
+      jobs.push({
+        userId: owner.userId,
+        environmentId: owner.environmentId,
+        tunnelId: tunnel.id,
         status,
-        legacy,
         inactiveBefore: DateTime.formatIso(legacy ? legacyCutoff : cutoff),
+        legacy,
       });
     }
 
-    const deleteDeadline = sweepStartedAtMillis + MANAGED_ENDPOINT_SWEEP_DELETE_BUDGET_MS;
-    let stopDeleting = false;
-    yield* Effect.forEach(
-      candidates,
-      (candidate) =>
-        Effect.gen(function* () {
-          if (stopDeleting || (yield* Clock.currentTimeMillis) >= deleteDeadline) {
-            stopDeleting = true;
-            truncated = true;
-            return;
-          }
-          attempted += 1;
-          const result = yield* provider
-            .release({
-              userId: candidate.owner.userId,
-              environmentId: candidate.owner.environmentId,
-              expectedTunnelId: candidate.tunnel.id,
-              expectedInactiveBefore: candidate.inactiveBefore,
-              expectedStatus: candidate.status,
-              ...(candidate.legacy ? { markReleased: true } : {}),
-            })
-            .pipe(Effect.result);
-          if (result._tag === "Failure") {
-            failed += 1;
-            yield* Effect.logWarning("Failed to delete an inactive managed tunnel", {
-              tunnelId: candidate.tunnel.id,
-              tunnelName: candidate.tunnel.name,
-              legacy: candidate.legacy,
-              cause: result.failure,
-            });
-            if (ManagedEndpointProvider.isCloudflareRateLimited(result.failure)) {
-              stopDeleting = true;
-              truncated = true;
-            }
-          } else if (result.success) {
-            deleted += 1;
-            if (candidate.legacy) deletedLegacy += 1;
-            yield* Effect.logInfo("Deleted an inactive managed tunnel", {
-              tunnelId: candidate.tunnel.id,
-              tunnelName: candidate.tunnel.name,
-              status: candidate.status,
-              legacy: candidate.legacy,
-            });
-          }
-        }),
-      { concurrency: MANAGED_ENDPOINT_SWEEP_DELETE_CONCURRENCY, discard: true },
-    );
+    // Deleting takes ~1.5 s of Cloudflare calls per tunnel, and one invocation holds six connections,
+    // so queue consumers delete in parallel instead of this cron.
+    if (jobs.length > 0) yield* releases.sendBatch(jobs);
 
     return {
       mode,
       legacyMode,
       listRequests,
       scanned: uniqueExpired.length,
-      attempted,
-      deleted,
+      enqueued: jobs.length,
       wouldDelete,
       wouldDeleteLegacy,
-      deletedLegacy,
       skippedLegacy,
       legacyOver7Days: legacyOverDays.get(7) ?? 0,
       legacyOver30Days: legacyOverDays.get(30) ?? 0,
@@ -419,7 +353,6 @@ const make = Effect.gen(function* () {
       skippedUnrecorded,
       totalDown: totals.down,
       totalInactive: totals.inactive,
-      failed,
       truncated,
     };
   }).pipe(
