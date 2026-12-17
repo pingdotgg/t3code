@@ -43,8 +43,6 @@ const limitsAutoRefreshAtom = Atom.family((environmentId: EnvironmentId) =>
   }).pipe(Atom.withLabel(`nitro:limits-auto-refresh:${environmentId}`)),
 );
 
-export { environmentIdsKey } from "@t3tools/client-runtime/state/usage";
-
 function splitEnvironmentIds(key: string): EnvironmentId[] {
   return key === "" ? [] : (JSON.parse(key) as string[]).map((id) => EnvironmentId.make(id));
 }
