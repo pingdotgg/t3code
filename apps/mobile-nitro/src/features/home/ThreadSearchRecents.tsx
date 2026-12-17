@@ -31,7 +31,13 @@ export function ThreadSearchRecents(props: {
                 paddingRight: horizontalPadding,
               }}
             >
-              <Text fontSize={17} color={theme.foreground} numberOfLines={1} layout={{ flex: 1 }}>
+              <Text
+                fontSize={16}
+                fontWeight="medium"
+                color={theme.foreground}
+                numberOfLines={1}
+                layout={{ flex: 1 }}
+              >
                 {query}
               </Text>
               <Icon
