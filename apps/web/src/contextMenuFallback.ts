@@ -463,7 +463,7 @@ export function showContextMenuFallback<T extends string>(
       menu.style.cssText =
         "position:fixed;z-index:10000;min-width:8rem;max-width:min(24rem, calc(100vw - 0.5rem));overflow:hidden;border-radius:var(--radius-lg);background-clip:padding-box;color:var(--contrast-popover-foreground);outline:none;pointer-events:auto;";
       if (level === 0 && minWidth !== undefined) {
-        menu.style.minWidth = `${minWidth}px`;
+        menu.style.minWidth = `min(${minWidth}px, calc(100vw - 0.5rem))`;
       }
       menu.style.left = `${preferredLeft}px`;
       menu.style.top = `${preferredTop}px`;
