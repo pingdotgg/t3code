@@ -43,6 +43,11 @@ import * as ServerSettings from "../serverSettings.ts";
 import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
 import { applySpeechAliases, speechRecognitionWords } from "./customWords.ts";
 import { removeSpeechFillerWords } from "./fillerWords.ts";
+import {
+  OpenRouterTranscriptionCatalog,
+  openRouterHintOptions,
+  openRouterKeytermLimits,
+} from "./openRouterHints.ts";
 import { decodeSpeechPcm, SpeechInvalidAudioError } from "./SpeechService.ts";
 import { alignedWords, mp3Duration, type CharacterAlignment } from "./synthesisTimings.ts";
 
@@ -152,6 +157,8 @@ const authorize = (provider: CloudSpeechProvider, key: string) =>
     : HttpClientRequest.bearerToken(Redacted.make(key));
 const OPENROUTER_CATALOG_URL =
   "https://openrouter.ai/api/v1/models?output_modalities=transcription&zdr=true";
+const OPENROUTER_TRANSCRIPTION_CATALOG_URL =
+  "https://openrouter.ai/api/v1/audio/transcriptions/models";
 const isApiKey = Schema.is(CloudSpeechApiKey);
 const isModelId = Schema.is(CloudSpeechModelId);
 const sameCredential = Schema.toEquivalence(SettingsSecretValue);
@@ -217,6 +224,14 @@ const CLOUD_SYNTHESIS_TEXT_LIMIT = 1000;
 const XAI_SPEECH_RATE = 24_000;
 const SYNTHESIS_STALL_TIMEOUT = "30 seconds";
 
+function elevenLabsKeyterms(options: SpeechTranscriptionOptions) {
+  const valid = (term: string) => term.length <= 50 && term.split(/\s+/).length <= 5;
+  return speechRecognitionWords(
+    options.speechHints?.filter(valid),
+    options.speechCustomWords.map(({ term }) => term).filter(valid),
+  );
+}
+
 function elevenLabsAudioBody(
   audio: ArrayBuffer,
   language: string,
@@ -225,13 +240,7 @@ function elevenLabsAudioBody(
   const form = new FormData();
   form.set("model_id", endpoints.elevenlabs.model);
   if (language !== "auto") form.set("language_code", language);
-  // Scribe accepts key terms of up to 50 characters and five words.
-  for (const term of speechRecognitionWords(
-    options.speechHints,
-    options.speechCustomWords.map(({ term }) => term),
-  )) {
-    if (term.length <= 50 && term.split(/\s+/).length <= 5) form.append("keyterms", term);
-  }
+  for (const term of elevenLabsKeyterms(options)) form.append("keyterms", term);
   form.set("tag_audio_events", "false");
   form.set("file", new Blob([audio], { type: "audio/wav" }), "dictation.wav");
   return HttpClientRequest.bodyFormData(form);
@@ -266,12 +275,27 @@ function audioBody(
   return HttpClientRequest.bodyFormData(form);
 }
 
-function openRouterBody(model: string, audio: ArrayBuffer, language: string) {
+function openRouterBody(
+  model: string,
+  audio: ArrayBuffer,
+  language: string,
+  options: SpeechTranscriptionOptions,
+  keytermLimit: number | undefined,
+) {
+  const words = model.startsWith("elevenlabs/")
+    ? elevenLabsKeyterms(options)
+    : speechRecognitionWords(
+        options.speechHints,
+        options.speechCustomWords.map(({ term }) => term),
+      );
+  const keyterms = keytermLimit === undefined ? [] : words.slice(0, keytermLimit);
+  const hintOptions = keytermLimit === undefined ? openRouterHintOptions(words) : undefined;
   return HttpClientRequest.bodyJsonUnsafe({
     model,
     input_audio: { data: Buffer.from(audio).toString("base64"), format: "wav" },
     ...(language !== "auto" ? { language } : {}),
-    provider: { zdr: true },
+    ...(keyterms.length > 0 ? { keyterms } : {}),
+    provider: { zdr: true, ...(hintOptions ? { options: hintOptions } : {}) },
   });
 }
 
@@ -358,6 +382,16 @@ export const layer = Layer.effect(
         }),
       ),
       (exit) => (Exit.isSuccess(exit) ? "10 minutes" : 0),
+    );
+    // Without this catalog, hints still go out as provider options, so its failure is not fatal.
+    const keytermLimits = yield* Effect.cachedWithTTL(
+      execute(HttpClientRequest.get(OPENROUTER_TRANSCRIPTION_CATALOG_URL)).pipe(
+        Effect.filterOrFail((response) => response.status >= 200 && response.status < 300),
+        Effect.flatMap(HttpClientResponse.schemaBodyJson(OpenRouterTranscriptionCatalog)),
+        Effect.map(openRouterKeytermLimits),
+        Effect.timeout("2 seconds"),
+      ),
+      (exit) => (Exit.isSuccess(exit) ? "10 minutes" : "1 minute"),
     );
     const configured = Effect.fn("CloudSpeech.configured")(function* (warm?: CloudSpeechProvider) {
       const { openai, xai, openrouter, elevenlabs } = yield* credentials;
@@ -820,6 +854,13 @@ export const layer = Layer.effect(
         const language = effectiveSpeechLanguage(cloudSpeechLanguages, options.speechLanguage);
         if (provider === "openrouter" && !(yield* models).some((entry) => entry.id === model))
           return yield* new CloudSpeechError({ provider, reason: "model-unavailable" });
+        const keytermLimit =
+          provider === "openrouter" &&
+          ((options.speechHints?.length ?? 0) > 0 || options.speechCustomWords.length > 0)
+            ? (yield* keytermLimits.pipe(
+                Effect.orElseSucceed(() => new Map<string, number>()),
+              )).get(model!)
+            : undefined;
         const key = yield* resolveKey(
           source,
           (reason, cause) => new CloudSpeechError({ provider, reason, cause }),
@@ -828,7 +869,7 @@ export const layer = Layer.effect(
         const request = HttpClientRequest.post(endpoints[provider].url).pipe(
           authorize(provider, key),
           provider === "openrouter"
-            ? openRouterBody(model!, audio, language)
+            ? openRouterBody(model!, audio, language, options, keytermLimit)
             : provider === "elevenlabs"
               ? elevenLabsAudioBody(audio, language, options)
               : audioBody(provider, audio, language, options),
