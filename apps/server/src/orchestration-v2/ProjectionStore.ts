@@ -1627,6 +1627,8 @@ type ShellThreadRow = {
   readonly latest_user_message_at: string | null;
   readonly latest_user_authored_message_at: string | null;
   readonly has_actionable_proposed_plan: number;
+  readonly latest_todo_progress_json: string | null;
+  readonly latest_token_usage_json: string | null;
 };
 
 type ShellForkRow = {
@@ -2325,6 +2327,33 @@ export function threadShellFromProjection(
     activeProviderThreadId: projection.thread.activeProviderThreadId,
     runs,
   });
+  const runOrdinals = new Map<RunId | null, number>(runs.map((run) => [run.id, run.ordinal]));
+  let latestTodoList: Extract<(typeof projection.plans)[number], { kind: "todo_list" }> | null =
+    null;
+  for (const plan of projection.plans) {
+    if (plan.kind !== "todo_list" || plan.status === "superseded") continue;
+    if (
+      latestTodoList === null ||
+      (runOrdinals.get(plan.runId) ?? -1) >= (runOrdinals.get(latestTodoList.runId) ?? -1)
+    ) {
+      latestTodoList = plan;
+    }
+  }
+  const latestUsageTurn = projection.providerTurns
+    .filter(
+      (turn) =>
+        turn.providerThreadId === projection.thread.activeProviderThreadId &&
+        turn.tokenUsage !== undefined,
+    )
+    .toSorted((left, right) => right.ordinal - left.ordinal)[0];
+  const planProgress = planProgressForShell(
+    latestTodoList?.steps.filter((step) => step.status === "completed").length ?? 0,
+    latestTodoList?.steps.length ?? 0,
+  );
+  const contextPercent = contextPercentForShell(
+    latestUsageTurn?.tokenUsage?.usedTokens,
+    latestUsageTurn?.tokenUsage?.maxTokens,
+  );
   return {
     createdBy: projection.thread.createdBy,
     creationSource: projection.thread.creationSource,
@@ -2410,6 +2439,8 @@ export function threadShellFromProjection(
     ...(runningSubagentCount > 0 || pendingBackgroundTasks.some((task) => task.kind === "subagent")
       ? { runningSubagentCount }
       : {}),
+    ...(planProgress === undefined ? {} : { planProgress }),
+    ...(contextPercent === undefined ? {} : { contextPercent }),
     providerInstanceHistory: providerInstanceHistoryForShell({
       threadId: projection.thread.id,
       providerThreads: projection.providerThreads,
@@ -2466,6 +2497,34 @@ function providerInstanceHistoryForShell(input: {
   }
   return history;
 }
+
+export function planProgressForShell(
+  done: number,
+  total: number,
+): OrchestrationV2ThreadShell["planProgress"] {
+  return total > 0 ? { done: Math.min(done, total), total } : undefined;
+}
+
+export function contextPercentForShell(
+  usedTokens: unknown,
+  maxTokens: unknown,
+): OrchestrationV2ThreadShell["contextPercent"] {
+  if (
+    typeof usedTokens !== "number" ||
+    typeof maxTokens !== "number" ||
+    !(maxTokens > 0) ||
+    !(usedTokens >= 0)
+  ) {
+    return undefined;
+  }
+  return Math.min(100, Math.round((usedTokens / maxTokens) * 100));
+}
+
+const parseShellJsonObject = (json: string | null): Record<string, unknown> | null => {
+  if (json === null) return null;
+  const parsed: unknown = JSON.parse(json);
+  return typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : null;
+};
 
 function activeProviderGoalForShell(
   providerThreads: ReadonlyArray<OrchestrationV2ThreadProjection["providerThreads"][number]>,
@@ -2598,6 +2657,8 @@ type ShellThreadState = {
   readonly hasActionableProposedPlan: boolean;
   readonly pendingBackgroundTasks: OrchestrationV2ThreadShell["pendingBackgroundTasks"];
   readonly runningSubagentCount: number;
+  readonly planProgress: OrchestrationV2ThreadShell["planProgress"];
+  readonly contextPercent: OrchestrationV2ThreadShell["contextPercent"];
   readonly providerInstanceHistory: OrchestrationV2ThreadShell["providerInstanceHistory"];
   readonly goal: OrchestrationV2ThreadShell["goal"];
   readonly itemCount: number;
@@ -2697,6 +2758,10 @@ function shellFromState(input: {
     (input.state.pendingBackgroundTasks?.some((task) => task.kind === "subagent") ?? false)
       ? { runningSubagentCount: input.state.runningSubagentCount }
       : {}),
+    ...(input.state.planProgress === undefined ? {} : { planProgress: input.state.planProgress }),
+    ...(input.state.contextPercent === undefined
+      ? {}
+      : { contextPercent: input.state.contextPercent }),
     providerInstanceHistory: input.state.providerInstanceHistory,
     goal: input.state.goal,
     itemCount: input.state.itemCount,
@@ -11573,7 +11638,44 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 WHERE plan.thread_id = t.thread_id
                   AND plan.kind = 'proposed_plan'
                   AND plan.status = 'active'
-              ) AS has_actionable_proposed_plan
+              ) AS has_actionable_proposed_plan,
+              -- Mirrors findLatestTaskList's pick: newest run ordinal, a later row on a tie.
+              ${
+                awarenessOnly
+                  ? sql`NULL`
+                  : sql`(
+                SELECT json_object(
+                  'done', (
+                    SELECT COUNT(*) FROM json_each(plan.payload_json, '$.steps') step
+                    WHERE json_extract(step.value, '$.status') = 'completed'
+                  ),
+                  'total', (SELECT COUNT(*) FROM json_each(plan.payload_json, '$.steps'))
+                )
+                FROM orchestration_v2_projection_plans plan
+                LEFT JOIN orchestration_v2_projection_runs plan_run ON plan_run.run_id = plan.run_id
+                WHERE plan.thread_id = t.thread_id
+                  AND plan.kind = 'todo_list'
+                  AND plan.status <> 'superseded'
+                ORDER BY COALESCE(plan_run.ordinal, -1) DESC, plan.rowid DESC
+                LIMIT 1
+              )`
+              } AS latest_todo_progress_json,
+              -- Walks the (provider_thread_id, ordinal) index down to the newest reported usage.
+              ${
+                awarenessOnly
+                  ? sql`NULL`
+                  : sql`(
+                SELECT json_object(
+                  'usedTokens', json_extract(turn.payload_json, '$.tokenUsage.usedTokens'),
+                  'maxTokens', json_extract(turn.payload_json, '$.tokenUsage.maxTokens')
+                )
+                FROM orchestration_v2_projection_provider_turns turn
+                WHERE turn.provider_thread_id = json_extract(t.payload_json, '$.activeProviderThreadId')
+                  AND json_extract(turn.payload_json, '$.tokenUsage') IS NOT NULL
+                ORDER BY turn.ordinal DESC
+                LIMIT 1
+              )`
+              } AS latest_token_usage_json
             FROM orchestration_v2_projection_threads t
             LEFT JOIN orchestration_v2_projection_runs active ON active.run_id = (
               SELECT r.run_id
@@ -12330,6 +12432,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             pullRequests: thread.pullRequests,
           }),
         ];
+        const todoProgress = parseShellJsonObject(row.latest_todo_progress_json);
+        const usage = parseShellJsonObject(row.latest_token_usage_json);
         const runningSubagentCount = deriveRunningSubagentCount({
           latestRun: latestRunForBackground,
           providerThreads,
@@ -12368,6 +12472,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           hasActionableProposedPlan: row.has_actionable_proposed_plan === 1,
           pendingBackgroundTasks,
           runningSubagentCount,
+          planProgress: planProgressForShell(
+            Number(todoProgress?.done ?? 0),
+            Number(todoProgress?.total ?? 0),
+          ),
+          contextPercent: contextPercentForShell(usage?.usedTokens, usage?.maxTokens),
           providerInstanceHistory: providerInstanceHistoryForShell({
             threadId: thread.id,
             providerThreads: providerThreadsByThreadId.get(thread.id) ?? [],

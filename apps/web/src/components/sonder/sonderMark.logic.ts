@@ -1,3 +1,5 @@
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+
 export type SonderMarkState = {
   lit: number;
   pulse: boolean;
@@ -59,4 +61,31 @@ export function deriveSonderMarkState(input: SonderMarkInput): SonderMarkState {
         : "off",
     diamondFill: percent === null ? 0 : Math.min(1, Math.max(0, percent / 100)),
   };
+}
+
+export function shellMarkState(
+  shell: Pick<
+    EnvironmentThreadShell,
+    | "planProgress"
+    | "contextPercent"
+    | "runtime"
+    | "hasPendingApprovals"
+    | "hasPendingUserInput"
+    | "pendingSubagentRequest"
+  >,
+): SonderMarkState {
+  const progress = shell.planProgress;
+  return deriveSonderMarkState({
+    planSteps: progress
+      ? Array.from({ length: progress.total }, (_, index) => ({
+          status: index < progress.done ? ("completed" as const) : ("pending" as const),
+        }))
+      : null,
+    working: shell.runtime?.status === "running",
+    needsUser:
+      shell.hasPendingApprovals ||
+      shell.hasPendingUserInput ||
+      (shell.pendingSubagentRequest ?? null) !== null,
+    contextPercent: shell.contextPercent ?? null,
+  });
 }

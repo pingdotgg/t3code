@@ -745,6 +745,113 @@ it.effect("record reads restrict provider histories to delivery identities", () 
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("thread shells carry plan progress and context percent, in SQL and in memory", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("thread:shell-mark-data");
+    const providerThreadId = ProviderThreadId.make("provider-thread:shell-mark-data");
+    const nodeId = NodeId.make("node:shell-mark-data");
+    const markData = Effect.gen(function* () {
+      const sqlShell = (yield* store.getShellSnapshot()).threads.find(
+        (thread) => thread.id === threadId,
+      );
+      const memoryShell = ProjectionStore.threadShellFromProjection(
+        yield* store.getThreadProjection(threadId),
+      );
+      return [sqlShell, memoryShell].map((shell) => ({
+        planProgress: shell?.planProgress,
+        contextPercent: shell?.contextPercent,
+      }));
+    });
+    yield* store.apply({
+      id: EventId.make("event:shell-mark-data:thread"),
+      type: "thread.created",
+      threadId,
+      occurredAt: now,
+      payload: {
+        createdBy: "user",
+        creationSource: "web",
+        id: threadId,
+        projectId: ProjectId.make("project:shell-mark-data"),
+        title: "Shell mark data",
+        providerInstanceId,
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        activeProviderThreadId: providerThreadId,
+        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+        forkedFrom: null,
+        createdAt: now,
+        updatedAt: now,
+        archivedAt: null,
+        settledOverride: null,
+        settledAt: null,
+        lastVisitedAt: null,
+        deletedAt: null,
+      },
+    });
+    const none = { planProgress: undefined, contextPercent: undefined };
+    assert.deepStrictEqual(yield* markData, [none, none]);
+
+    const plan = (name: string, status: "active" | "superseded", done: number, total: number) =>
+      store.apply({
+        id: EventId.make(`event:shell-mark-data:plan-${name}`),
+        type: "plan.updated",
+        threadId,
+        nodeId,
+        driver,
+        occurredAt: now,
+        payload: {
+          id: PlanId.make(`plan:shell-mark-data:${name}`),
+          threadId,
+          runId: null,
+          nodeId,
+          status,
+          kind: "todo_list",
+          steps: Array.from({ length: total }, (_, index) => ({
+            id: `step-${index}`,
+            text: `Step ${index}`,
+            status: index < done ? ("completed" as const) : ("pending" as const),
+          })),
+        },
+      });
+    yield* plan("old", "superseded", 3, 3);
+    yield* plan("empty", "active", 0, 0);
+    assert.deepStrictEqual(yield* markData, [none, none]);
+    yield* plan("latest", "active", 2, 5);
+    for (const [ordinal, usedTokens] of [
+      [1, 100_000],
+      [2, 100_000],
+    ] as const) {
+      yield* store.apply({
+        id: EventId.make(`event:shell-mark-data:turn-${ordinal}`),
+        type: "provider-turn.updated",
+        threadId,
+        nodeId,
+        driver,
+        occurredAt: now,
+        payload: {
+          id: ProviderTurnId.make(`turn:shell-mark-data:${ordinal}`),
+          providerThreadId,
+          nodeId,
+          runAttemptId: null,
+          nativeTurnRef: null,
+          ordinal,
+          status: "completed",
+          startedAt: now,
+          completedAt: now,
+          tokenUsage: { usedTokens, maxTokens: 400_000, updatedAt: DateTime.formatIso(now) },
+        },
+      });
+    }
+    const expected = { planProgress: { done: 2, total: 5 }, contextPercent: 25 };
+    assert.deepStrictEqual(yield* markData, [expected, expected]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("idle compaction filters keep the latest run, live work and the newest usage", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
