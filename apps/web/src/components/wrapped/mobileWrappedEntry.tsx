@@ -67,16 +67,16 @@ function mount() {
   installNativeShareBridge();
 
   const insets = window.__WRAPPED_INSETS__ ?? { top: 0, bottom: 0 };
-  if (insets.top > 0 || insets.bottom > 0) {
-    const style = document.createElement("style");
-    style.textContent = `
-      .hz-head { top: calc(${insets.top}px + 10px) !important; }
-      .hz-copy { top: calc(${insets.top}px + 54px) !important; }
-      .hz-transport { bottom: calc(${insets.bottom}px + 14px) !important; }
-      .hz-fbar { bottom: calc(${insets.bottom}px + 14px) !important; }
-    `;
-    document.head.appendChild(style);
-  }
+  const style = document.createElement("style");
+  style.textContent = `
+    .hz-head { top: calc(${insets.top}px + 10px) !important; }
+    .hz-copy { top: calc(${insets.top}px + 54px) !important; }
+    .hz-transport { bottom: calc(${insets.bottom}px + 14px) !important; gap: 16px !important; }
+    .hz-root .hz-tbtn { width: 52px !important; height: 52px !important; }
+    .hz-ring-svg { width: 52px !important; height: 52px !important; }
+    .hz-fbar { bottom: calc(${insets.bottom}px + 14px) !important; }
+  `;
+  document.head.appendChild(style);
 
   createRoot(rootEl).render(<MobileWrappedApp model={model} />);
 }
