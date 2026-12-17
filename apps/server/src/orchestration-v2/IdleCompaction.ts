@@ -99,10 +99,23 @@ export function idleCompactionWindow(
     .filter((turn) => turn.providerThreadId === providerThread.id && turn.tokenUsage !== undefined)
     .map((turn) => turn.tokenUsage!)
     .toSorted((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt));
-  if ((usages[0]?.usedTokens ?? 0) < MIN_CONTEXT_TOKENS) return null;
+  const usage = usages[0];
+  if (usage === undefined || usage.usedTokens < MIN_CONTEXT_TOKENS) return null;
+  // A compaction that reported no new count leaves the pre-compaction usage as the newest.
+  const usageMs = Date.parse(usage.updatedAt);
+  if (
+    turnItems.some(
+      (item) =>
+        item.type === "compaction" &&
+        item.status === "completed" &&
+        item.providerThreadId === providerThread.id &&
+        DateTime.toEpochMillis(item.completedAt ?? item.updatedAt) > usageMs,
+    )
+  )
+    return null;
   // A request served fully from cache creates no cache entry and reports no
   // TTL, but it still refreshes the cache. Treat it as unknown and skip.
-  const expiresAt = usages[0]?.promptCacheExpiresAt;
+  const expiresAt = usage.promptCacheExpiresAt;
   const endMs = expiresAt === undefined ? Number.NaN : Date.parse(expiresAt);
   if (!Number.isFinite(endMs) || nowMs >= endMs) return null;
   return { runId: latestRun.id, startMs: endMs - LEAD_MS, endMs };
