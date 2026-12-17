@@ -176,6 +176,7 @@ describe("GhosttyTerminalCore snapshots", () => {
     { code: "Backspace", key: "Backspace", expected: "\x7f" },
     { code: "Delete", key: "Backspace", expected: "\x1b[3~" },
     { code: "", key: "a", expected: "a" },
+    { code: "KeyA", key: "𐐀", expected: "𐐀" },
     { code: "", key: "Unidentified", expected: "" },
   ])(
     "encodes key $key with physical code '$code'",
