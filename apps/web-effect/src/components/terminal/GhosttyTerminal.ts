@@ -580,14 +580,17 @@ export const MountGhosttyTerminal = Mount.makeStream(
                   // Output since the last step can add or move matches, so search again from the current one.
                   const current = findMatches[findActive];
                   const matches = surface.findMatches(findQuery);
+                  // The surface hands back the same hits while its scrollback is unchanged.
                   const at =
-                    current === undefined
-                      ? -1
-                      : matches.findIndex(
-                          (match) =>
-                            match.row > current.row ||
-                            (match.row === current.row && match.index >= current.index),
-                        );
+                    matches === findMatches
+                      ? findActive
+                      : current === undefined
+                        ? -1
+                        : matches.findIndex(
+                            (match) =>
+                              match.row > current.row ||
+                              (match.row === current.row && match.index >= current.index),
+                          );
                   const after = at === -1 ? matches.length : at;
                   const found = matches[at];
                   const exact =
@@ -605,6 +608,7 @@ export const MountGhosttyTerminal = Mount.makeStream(
                   return;
                 }
                 case "Close":
+                  surface.clearFindCache();
                   // A selected match would turn the next Ctrl+C into a copy.
                   if (findActive >= 0) surface.clearSelection();
                   findQuery = "";
