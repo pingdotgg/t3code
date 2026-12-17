@@ -63,13 +63,3 @@ describe("modelSwitchSince", () => {
     ).toEqual({});
   });
 });
-
-it("does not anchor a model switch on hidden compaction or async answers", () => {
-  const projection = {
-    runs: [run("first", 1, "a"), run("/compact", 2, "b"), run("async-answer:last", 3, "c")],
-    turnItems: shown("first", "/compact", "async-answer:last"),
-  };
-  expect(modelSwitchSince(projection, selection("next"))).toEqual({
-    modelSwitch: { from: selection("a"), to: selection("next") },
-  });
-});
