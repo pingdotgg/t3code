@@ -273,6 +273,21 @@ function stripClaudeBackendDecoration(wireModel: string): string {
     .replace(/@[^@]*$/, "");
 }
 
+function claudeCodeRouteTarget(
+  reported: Pick<ClaudeModelInfo, "value" | "resolvedModel">,
+): string | undefined {
+  if (reported.value === "default") return undefined;
+  const wireModel = stripClaudeContextWindowSuffix(reported.resolvedModel ?? reported.value);
+  const firstPartyModel = stripClaudeBackendDecoration(wireModel);
+  return firstPartyModel === wireModel ? undefined : firstPartyModel;
+}
+
+export function hasClaudeCodeModelRoutes(
+  reportedModels: ReadonlyArray<Pick<ClaudeModelInfo, "value" | "resolvedModel">>,
+): boolean {
+  return reportedModels.some((reported) => claudeCodeRouteTarget(reported) !== undefined);
+}
+
 /**
  * On Bedrock, Vertex and similar backends Claude Code does not accept the first-party slug: it
  * either sends it verbatim or, when `availableModels` excludes it, silently runs the default
@@ -285,10 +300,8 @@ export function withClaudeCodeModelRoutes(
 ): ClaudeModelCatalog {
   const apiModels = new Map<string, string>();
   for (const reported of reportedModels) {
-    if (reported.value === "default") continue;
-    const wireModel = stripClaudeContextWindowSuffix(reported.resolvedModel ?? reported.value);
-    const firstPartyModel = stripClaudeBackendDecoration(wireModel);
-    if (firstPartyModel === wireModel) continue;
+    const firstPartyModel = claudeCodeRouteTarget(reported);
+    if (firstPartyModel === undefined) continue;
     const entry = resolveClaudeCatalogModel(catalog, firstPartyModel);
     if (!entry || apiModels.has(entry.model.slug)) continue;
     apiModels.set(entry.model.slug, stripClaudeContextWindowSuffix(reported.value));
