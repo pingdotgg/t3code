@@ -14,6 +14,7 @@ export function SplitPaneCloseButton({ always = false }: { always?: boolean }) {
       variant="ghost"
       size="icon-xs"
       className="ml-1 shrink-0 [-webkit-app-region:no-drag]"
+      data-split-chrome
       aria-label={gt`Close pane`}
       onClick={pane.onClose}
     >

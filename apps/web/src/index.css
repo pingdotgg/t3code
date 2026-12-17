@@ -2892,3 +2892,34 @@ code {
 .messages-timeline-scroll:focus-visible {
   outline: none;
 }
+
+/* Split panes keep the header quiet: no fill, muted text, and the pane's own
+   controls show on hover or keyboard focus. Placed after the themed header
+   rules so equal specificity resolves here; hover fills still come from them. */
+html [data-split-pane] [data-chat-header] {
+  background-color: transparent;
+  color: var(--contrast-muted-foreground);
+}
+
+html [data-split-pane] [data-chat-header] [data-slot="button"],
+html [data-split-pane] [data-chat-header] [data-slot="menu-trigger"],
+html [data-split-pane] [data-chat-header] [data-toolbar-control] {
+  background-color: transparent;
+}
+
+@media (hover: hover) {
+  html [data-split-pane] [data-chat-header] [data-split-chrome] {
+    opacity: 0;
+  }
+
+  html [data-split-pane]:hover [data-chat-header] [data-split-chrome],
+  html [data-split-pane] [data-chat-header]:focus-within [data-split-chrome] {
+    opacity: 1;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    html [data-split-pane] [data-chat-header] [data-split-chrome] {
+      transition: opacity 120ms ease-out;
+    }
+  }
+}

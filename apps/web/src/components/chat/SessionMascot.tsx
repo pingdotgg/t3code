@@ -2,8 +2,10 @@ import { useEffect, useRef, useState } from "react";
 
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import type { MascotMood } from "./sessionMascot.logic";
 
-type Frame = { rows: readonly string[]; dy?: number };
+type Frame = { rows: readonly string[]; dy?: number; dx?: number };
+type Mode = "idle" | "blink" | "hop" | "pet" | "work" | "cheer" | "shake" | "sit";
 
 const PALETTE: Record<string, string> = {
   o: "#7d766a",
@@ -27,11 +29,24 @@ const IDLE = frame(EYES);
 const BLINK = frame(CLOSED);
 const HOP = [frame(EYES, 0, SQUASH), frame(EYES, 3), frame(EYES, 5), frame(EYES, 3)];
 const PET = [frame(EYES, 0, SQUASH), frame(EYES, 4), frame(EYES, 6), frame(EYES, 4), BLINK];
+const SHAKE = [-1, 1, -1].map((dx): Frame => ({ ...BLINK, dx }));
 
 const PX = 3;
 const WIDTH = 11 * PX;
 const SPEED_PX_PER_S = 60;
 const FRAME_MS = 130;
+// 9 frames at 130 ms: one hop, then a rest, about every 1.2 s.
+const WORK_CYCLE = 9;
+const ONE_SHOT_FRAMES: Partial<Record<Mode, number>> = {
+  pet: PET.length,
+  cheer: HOP.length,
+  shake: SHAKE.length,
+};
+
+const restingMode = (mood: MascotMood): Mode =>
+  mood === "working" ? "work" : mood === "idle" ? "idle" : "sit";
+const moodMode = (mood: MascotMood): Mode =>
+  mood === "done" ? "cheer" : mood === "error" ? "shake" : restingMode(mood);
 
 function Sprite({ frame, flip }: { frame: Frame; flip: boolean }) {
   // One path per colour keeps the sprite to a handful of DOM nodes.
@@ -48,7 +63,9 @@ function Sprite({ frame, flip }: { frame: Frame; flip: boolean }) {
       viewBox={`0 0 11 ${frame.rows.length}`}
       shapeRendering="crispEdges"
       className="block"
-      style={{ transform: `translateY(${-(frame.dy ?? 0) * PX}px) scaleX(${flip ? -1 : 1})` }}
+      style={{
+        transform: `translate(${(frame.dx ?? 0) * PX}px, ${-(frame.dy ?? 0) * PX}px) scaleX(${flip ? -1 : 1})`,
+      }}
     >
       {paths}
     </svg>
@@ -56,10 +73,12 @@ function Sprite({ frame, flip }: { frame: Frame; flip: boolean }) {
 }
 
 /** Ricey, the rice grain that hops along the top of every session's composer. */
-export function SessionMascot() {
+export function SessionMascot({ mood }: { mood: MascotMood }) {
   const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const rootRef = useRef<HTMLDivElement>(null);
-  const [mode, setMode] = useState<"idle" | "blink" | "hop" | "pet">("idle");
+  const previousMood = useRef(mood);
+  const rest = restingMode(mood);
+  const [mode, setMode] = useState<Mode>(rest);
   const [x, setX] = useState(24);
   const [travelMs, setTravelMs] = useState(0);
   const [flip, setFlip] = useState(false);
@@ -68,6 +87,13 @@ export function SessionMascot() {
     setStep(0);
     setMode(next);
   });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the reaction when the thread's status changes
+  useEffect(() => {
+    if (previousMood.current === mood) return;
+    previousMood.current = mood;
+    go(moodMode(mood));
+  }, [go, mood]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- idle timer that schedules the next wander
   useEffect(() => {
@@ -89,34 +115,44 @@ export function SessionMascot() {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- frame clock; runs only while Ricey moves
   useEffect(() => {
-    if (reducedMotion || mode === "idle") return;
+    if (reducedMotion || mode === "idle" || mode === "sit") return;
     if (mode === "blink") {
-      const timer = setTimeout(() => go("idle"), 160);
+      const timer = setTimeout(() => go(rest), 160);
       return () => clearTimeout(timer);
     }
     const id = setInterval(() => setStep((s) => s + 1), FRAME_MS);
-    const done = mode === "pet" ? setTimeout(() => go("idle"), PET.length * FRAME_MS) : null;
+    const frames = ONE_SHOT_FRAMES[mode];
+    const done = frames ? setTimeout(() => go(rest), frames * FRAME_MS) : null;
     return () => {
       clearInterval(id);
       if (done) clearTimeout(done);
     };
-  }, [go, mode, reducedMotion]);
+  }, [go, mode, reducedMotion, rest]);
 
-  const current =
-    reducedMotion || mode === "idle"
-      ? IDLE
-      : mode === "blink"
-        ? BLINK
-        : mode === "pet"
-          ? PET[Math.min(step, PET.length - 1)]!
-          : HOP[step % HOP.length]!;
+  const current = reducedMotion
+    ? mood === "error"
+      ? BLINK
+      : IDLE
+    : mode === "blink"
+      ? BLINK
+      : mode === "pet"
+        ? PET[Math.min(step, PET.length - 1)]!
+        : mode === "hop"
+          ? HOP[step % HOP.length]!
+          : mode === "cheer"
+            ? HOP[Math.min(step, HOP.length - 1)]!
+            : mode === "shake"
+              ? SHAKE[Math.min(step, SHAKE.length - 1)]!
+              : mode === "work"
+                ? (HOP[step % WORK_CYCLE] ?? IDLE)
+                : IDLE;
 
   return (
     <div
       ref={rootRef}
       aria-hidden
-      onClick={() => mode !== "hop" && go("pet")}
-      onTransitionEnd={() => mode === "hop" && go("idle")}
+      onClick={() => (mode === "idle" || mode === "sit") && go("pet")}
+      onTransitionEnd={() => mode === "hop" && go(rest)}
       className="pointer-events-auto absolute bottom-full left-0 cursor-pointer select-none"
       style={{
         transform: `translateX(${x}px)`,
