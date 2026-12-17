@@ -398,14 +398,16 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   const inputSnapshot = Effect.gen(function* () {
     const flags = ["--no-renames", "--no-ext-diff", "--no-textconv", base, "--"];
     const raw = yield* git(root, ["diff", "--raw", "-z", "--no-abbrev", ...flags]);
+    // `-z` output is "<meta>\0<path>\0" per file, so splitting leaves one trailing "".
     const records = raw.toString().split("\0");
+    const trailing = records.pop();
     const paths = records.filter((_, i) => i % 2);
     const regular =
       /^:(?:100644|100755|000000) (?:100644|100755|000000) [a-f0-9]+ [a-f0-9]+ [AMD]$/;
-    // Links, unmerged records and non-UTF8 paths still need the full patch.
+    // Links, submodules, unmerged records and non-UTF8 paths still need the full patch.
     const needsPatch =
-      records.length % 2 === 0 ||
-      records.pop() !== "" ||
+      trailing !== "" ||
+      records.length % 2 !== 0 ||
       records.some((value, i) => (i % 2 ? value.includes("\uFFFD") : !regular.test(value)));
     const tracked = needsPatch
       ? yield* hashFiles(yield* changedFiles, yield* git(root, ["diff", "--binary", ...flags]))
