@@ -1082,6 +1082,10 @@ it.live.each([
       if (kind === "local mirror branch") {
         yield* command(repo, ["clone", "--mirror", "--no-hardlinks", repo, mirror]);
         const local = (yield* command(repo, [
+          "-c",
+          "user.email=cleanup@example.test",
+          "-c",
+          "user.name=Cleanup test",
           `--git-dir=${mirror}`,
           "commit-tree",
           "HEAD^{tree}",
@@ -1129,6 +1133,10 @@ it.live.each([
         const store = `${checkout}/.git/modules/sub`;
         yield* command(repo, ["clone", "--bare", "--no-hardlinks", repo, store]);
         const local = (yield* command(repo, [
+          "-c",
+          "user.email=cleanup@example.test",
+          "-c",
+          "user.name=Cleanup test",
           `--git-dir=${store}`,
           "commit-tree",
           "HEAD^{tree}",
@@ -1157,6 +1165,10 @@ it.live.each([
         yield* fs.writeFileString(`${checkout}/.git/info/exclude`, ".GIT/\n");
         yield* command(repo, ["clone", "--bare", "--no-hardlinks", repo, second]);
         const local = (yield* command(repo, [
+          "-c",
+          "user.email=cleanup@example.test",
+          "-c",
+          "user.name=Cleanup test",
           `--git-dir=${second}`,
           "commit-tree",
           "HEAD^{tree}",

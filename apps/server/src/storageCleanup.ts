@@ -749,7 +749,7 @@ const make = Effect.gen(function* () {
           if (tracking === undefined) unknown = true;
           else published.push(...tracking);
         }
-        if (unknown) return true;
+        if (unknown || published.length === 0) return true;
         const result = yield* git.execute({
           operation: "StorageCleanup.nestedRepositoryUnpushed",
           cwd: target,
