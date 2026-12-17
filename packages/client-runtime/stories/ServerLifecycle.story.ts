@@ -642,34 +642,52 @@ describe("Spec: Server Config Cache and Provider Catalog Digests", () => {
       enabled: true,
     });
     const retained = [{ instanceId: "claudeAgent", skills: ["land"] }];
-
-    return Story.make({ name: "provider-skill-mentions", hosts: [host] })(
-      Server.connect(host),
-      ...refreshProviderSteps(
+    const scan = (
+      instanceId: string,
+      cwd: string,
+      checkedAt: string,
+      skills: ReadonlyArray<ReturnType<typeof skill>>,
+      fallbackCwd?: string,
+    ) =>
+      refreshProviderSteps(
         host,
-        { instanceId: "claudeAgent", cwd: "/repo" },
-        Server.provider("claudeAgent", "claudeAgent", {
+        { instanceId, cwd },
+        Server.provider(instanceId, instanceId, {
           workspaceSnapshots: [
             {
-              cwd: "/repo",
-              fallbackCwd: "/main",
-              checkedAt: "2026-04-10T00:00:00.000Z",
+              cwd,
+              ...(fallbackCwd === undefined ? {} : { fallbackCwd }),
+              checkedAt,
               slashCommands: [],
-              skills: [
-                skill("land", "user"),
-                skill("deploy", "project"),
-                // A relative config directory: user scope, but the folder's own files.
-                skill("lint", "user", "/repo/.claude/skills"),
-                skill("ship", "user", "/main/.claude/skills"),
-              ],
+              skills,
             },
           ],
         }),
+      );
+
+    return Story.make({ name: "provider-skill-mentions", hosts: [host] })(
+      Server.connect(host),
+      ...scan(
+        "claudeAgent",
+        "/repo",
+        "2026-04-10T00:02:00.000Z",
+        [
+          skill("land", "user"),
+          skill("deploy", "project"),
+          // A relative config directory: user scope, but the folder's own files.
+          skill("lint", "user", "/repo/.claude/skills"),
+          skill("ship", "user", "/main/.claude/skills"),
+        ],
+        "/main",
       ),
       Server.expectSkillMentions(host, retained),
       // No folder has a scan after a restart, and Claude lists no skills outside one.
       Server.restart(host),
       Server.expectSkillMentions(host, retained),
+      // The server answers another folder from a scan it ran before `old` was renamed to `land`.
+      ...scan("claudeAgent", "/other", "2026-04-10T00:01:00.000Z", [skill("old", "user")]),
+      ...scan("codex", "/repo", "2026-04-10T00:03:00.000Z", [skill("review", "user")]),
+      Server.expectSkillMentions(host, [...retained, { instanceId: "codex", skills: ["review"] }]),
     );
   });
 });

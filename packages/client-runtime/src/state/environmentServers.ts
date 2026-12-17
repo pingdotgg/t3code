@@ -588,6 +588,8 @@ export function makeServerConfigValueResolver() {
  */
 const RetainedSkillMentions = Schema.Struct({
   instanceId: ProviderInstanceId,
+  /** When the server ran the scan these names come from. It answers from older scans too. */
+  checkedAt: Schema.String,
   skills: Schema.Array(Schema.Struct({ name: TrimmedNonEmptyString })),
 });
 export type RetainedSkillMentions = typeof RetainedSkillMentions.Type;
@@ -602,6 +604,11 @@ function recordSkillMentions(
   instanceId: ProviderInstanceId,
   scanned: ServerProviderWorkspaceSnapshot,
 ): ReadonlyArray<RetainedSkillMentions> {
+  // The server reuses a folder's scan for a while, so a reply can be older than what is held.
+  const held = current.find((entry) => entry.instanceId === instanceId);
+  if (held !== undefined && !(Date.parse(scanned.checkedAt) > Date.parse(held.checkedAt))) {
+    return current;
+  }
   // A config or plugin directory given relative to the folder reports user scope from inside it.
   const folders = [scanned.cwd, scanned.fallbackCwd].flatMap((folder) =>
     folder === undefined ? [] : [`${comparablePath(folder).replace(/\/+$/, "")}/`],
@@ -617,17 +624,10 @@ function recordSkillMentions(
       names.add(skill.name);
     }
   }
-  const held = current.find((entry) => entry.instanceId === instanceId);
-  if (
-    (held?.skills.length ?? 0) === names.size &&
-    (held?.skills.every((skill) => names.has(skill.name)) ?? true)
-  ) {
-    return current;
-  }
-  const others = current.filter((entry) => entry.instanceId !== instanceId);
-  return names.size === 0
-    ? others
-    : [...others, { instanceId, skills: Array.from(names, (name) => ({ name })) }];
+  return [
+    ...current.filter((entry) => entry.instanceId !== instanceId),
+    { instanceId, checkedAt: scanned.checkedAt, skills: Array.from(names, (name) => ({ name })) },
+  ];
 }
 
 /** What a provider refresh for one cwd brought back, to merge into the environment's config. */

@@ -126,7 +126,13 @@ describe("workspace provider snapshots", () => {
   });
 
   it("links sent messages by retained name until the folder's own scan answers", () => {
-    const retained = [{ instanceId: provider.instanceId, skills: [{ name: "land" }] }];
+    const retained = [
+      {
+        instanceId: provider.instanceId,
+        checkedAt: "2026-01-01T00:02:00.000Z",
+        skills: [{ name: "land" }],
+      },
+    ];
     const perFolder = { ...provider, skills: [] } satisfies ServerProvider;
 
     // The name alone: another folder's file and description may not be this folder's.
