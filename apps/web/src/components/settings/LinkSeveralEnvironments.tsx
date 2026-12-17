@@ -128,9 +128,25 @@ export function LinkSeveralEnvironmentsDialog({
   );
   const canLinkBack = (machine: { readonly environmentId: EnvironmentId }) =>
     linkBack.offerFor(machine.environmentId).kind === "offered";
-  const backSource = selectable.some(canLinkBack) ? linkBack.automaticSource : null;
-  const returnLinkUnavailable = alsoLinkBack && backSource === null;
-  const oneWayOnly = chosen.filter((machine) => !canLinkBack(machine)).length;
+  const backSource = linkBack.automaticSource;
+  const showLinkBack =
+    alsoLinkBack ||
+    (backSource !== null && sourceLabel !== undefined && selectable.some(canLinkBack));
+  const returnTargets = chosen.filter(canLinkBack);
+  const returnLinkUnavailable =
+    alsoLinkBack &&
+    backSource === null &&
+    chosen.some(({ environmentId }) => {
+      const offer = linkBack.offerFor(environmentId);
+      return (
+        offer.kind === "offered" ||
+        (offer.kind === "blocked" && offer.reason === "source_no_address")
+      );
+    });
+  const oneWayOnly = chosen.filter(({ environmentId }) => {
+    const { kind } = linkBack.offerFor(environmentId);
+    return kind !== "offered" && kind !== "linked";
+  }).length;
   const busy = linking.size > 0;
   const showSubmit = outcomes.size === 0 || busy || chosen.length > 0;
   const summary = linkBatchSummary(outcomes);
@@ -172,11 +188,11 @@ export function LinkSeveralEnvironmentsDialog({
           ? Result.succeed(result.value)
           : Result.fail(squashAtomCommandFailure(result));
       },
-      ...(alsoLinkBack && backSource !== null
+      ...(alsoLinkBack && backSource !== null && returnTargets.length > 0
         ? {
             back: {
               source: backSource,
-              targets: new Set(chosen.filter(canLinkBack).map((machine) => machine.environmentId)),
+              targets: new Set(returnTargets.map((machine) => machine.environmentId)),
               link: async (targetId, input) => {
                 const result = await linkOn({ environmentId: targetId, input });
                 return result._tag === "Success"
@@ -393,7 +409,7 @@ export function LinkSeveralEnvironmentsDialog({
               </p>
             ) : null}
             <LinkAccessPicker value={access} onChange={setAccess} disabled={busy} />
-            {showSubmit && (alsoLinkBack || (backSource !== null && sourceLabel !== undefined)) ? (
+            {showSubmit && showLinkBack ? (
               <label className="flex cursor-pointer items-start gap-2.5 text-sm has-data-disabled:cursor-default">
                 <Checkbox
                   checked={alsoLinkBack}

@@ -88,11 +88,12 @@ export type LinkBackBlock =
   | "source_no_address";
 
 /**
- * `hidden`: the user would not expect it, so nothing is shown. `blocked`: both machines are
- * the user's own connected environments, so one line says what is in the way.
+ * `linked`: the reverse link already exists. `hidden`: no option is shown. `blocked`: both
+ * machines are the user's own connected environments, so one line says what is in the way.
  */
 export type LinkBackOffer =
   | { readonly kind: "offered" }
+  | { readonly kind: "linked" }
   | { readonly kind: "blocked"; readonly reason: LinkBackBlock }
   | { readonly kind: "hidden" };
 
@@ -125,17 +126,16 @@ export const linkBackOffer = (input: {
   if (!target.offersLinks) return { kind: "blocked", reason: "target_links_off" };
   if (!target.writable) return { kind: "blocked", reason: "target_no_access" };
   if (!source.writable) return { kind: "blocked", reason: "source_no_access" };
-  if (source.urls.length === 0) return { kind: "blocked", reason: "source_no_address" };
-  // Unknown or already there: offering it could replace a working token.
   if (
-    target.links === null ||
-    target.links.some(
+    target.links?.some(
       (link) => link.environmentId === source.environmentId && link.status !== "expired",
     )
   ) {
-    return { kind: "hidden" };
+    return { kind: "linked" };
   }
-  return { kind: "offered" };
+  if (source.urls.length === 0) return { kind: "blocked", reason: "source_no_address" };
+  // Unknown: offering it could replace a working token.
+  return target.links === null ? { kind: "hidden" } : { kind: "offered" };
 };
 
 export const linkBackBlockLabel = (

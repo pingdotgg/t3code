@@ -155,12 +155,18 @@ describe("linkBackOffer", () => {
       offer({ target: null }),
       offer({ target: { connected: false } }),
       offer({ source: { connected: false } }),
-      // Not known yet, or already linked back: offering could replace a working token.
+      // Not known yet: offering could replace a working token.
       offer({ target: { links: null } }),
-      offer({ target: { links: [{ environmentId: id("source"), status: "reachable" }] } }),
-      offer({ target: { links: [{ environmentId: id("source"), status: "unreachable" }] } }),
     ]) {
       expect(hidden).toEqual({ kind: "hidden" });
+    }
+    for (const status of ["reachable", "unreachable"] as const) {
+      expect(
+        offer({
+          source: { urls: [] },
+          target: { links: [{ environmentId: id("source"), status }] },
+        }),
+      ).toEqual({ kind: "linked" });
     }
   });
 });
