@@ -2042,6 +2042,32 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return { ...lineResult, stdout: lineResult.stdout.replaceAll("\n", "\0") };
   });
 
+  const readTrimmed = (file: string) =>
+    fileSystem.readFileString(file).pipe(
+      Effect.map((content) => content.trim()),
+      Effect.orElseSucceed(() => ""),
+    );
+  // Git keeps a branch in use while a detached worktree rebases or bisects it, as checkout does.
+  const readOperationBranch = Effect.fnUntraced(function* (worktreePath: string) {
+    const dotGit = path.join(worktreePath, ".git");
+    const gitFile = yield* readTrimmed(dotGit);
+    const gitDir = gitFile.startsWith("gitdir: ")
+      ? path.resolve(worktreePath, gitFile.slice("gitdir: ".length))
+      : dotGit;
+    const names = yield* fileSystem
+      .readDirectory(gitDir)
+      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+    for (const state of ["rebase-merge", "rebase-apply"]) {
+      if (!names.includes(state)) continue;
+      const ref = yield* readTrimmed(path.join(gitDir, state, "head-name"));
+      if (ref.startsWith("refs/heads/")) return ref.slice("refs/heads/".length);
+    }
+    const bisectStart = names.includes("BISECT_START")
+      ? yield* readTrimmed(path.join(gitDir, "BISECT_START"))
+      : "";
+    return bisectStart === "" ? null : bisectStart;
+  });
+
   const readWorktreeBranchPaths = Effect.fn("GitVcsDriver.readWorktreeBranchPaths")(function* (
     gitCommonDir: string,
   ) {
@@ -2055,35 +2081,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     if (result.exitCode !== 0) return null;
 
     const { worktreePaths, detachedPaths } = parseWorktreeBranchPaths(result.stdout);
-    // Git keeps a branch in use while a detached worktree rebases or bisects it, as checkout does.
-    const readTrimmed = (file: string) =>
-      fileSystem.readFileString(file).pipe(
-        Effect.map((content) => content.trim()),
-        Effect.orElseSucceed(() => ""),
-      );
     const busyBranches = yield* Effect.forEach(
       detachedPaths,
-      Effect.fnUntraced(function* (worktreePath) {
-        const dotGit = path.join(worktreePath, ".git");
-        const gitFile = yield* readTrimmed(dotGit);
-        const gitDir = gitFile.startsWith("gitdir: ")
-          ? path.resolve(worktreePath, gitFile.slice("gitdir: ".length))
-          : dotGit;
-        const names = yield* fileSystem
-          .readDirectory(gitDir)
-          .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
-        for (const state of ["rebase-merge", "rebase-apply"]) {
-          if (!names.includes(state)) continue;
-          const ref = yield* readTrimmed(path.join(gitDir, state, "head-name"));
-          if (ref.startsWith("refs/heads/")) {
-            return [[ref.slice("refs/heads/".length), worktreePath] as const];
-          }
-        }
-        const bisectStart = names.includes("BISECT_START")
-          ? yield* readTrimmed(path.join(gitDir, "BISECT_START"))
-          : "";
-        return bisectStart === "" ? [] : [[bisectStart, worktreePath] as const];
-      }),
+      (worktreePath) =>
+        readOperationBranch(worktreePath).pipe(
+          Effect.map((branch) => (branch === null ? [] : [[branch, worktreePath] as const])),
+        ),
       { concurrency: 16 },
     );
     const entries = [...worktreePaths, ...busyBranches.flat()].map(
@@ -9404,6 +9407,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               },
             ]
           : [];
+      // A detached checkout still holds the branch it is rebasing or bisecting.
+      const operationBranch =
+        currentBranch === null && worktreeRoot !== null
+          ? yield* readOperationBranch(worktreeRoot)
+          : null;
       const listedBranches = snapshot.localBranches.map((ref) => {
         const current = ref.name === currentBranch;
         return {
@@ -9411,7 +9419,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           worktreePath:
             worktreeRoot === null
               ? ref.worktreePath
-              : current
+              : current || ref.name === operationBranch
                 ? worktreeRoot
                 : ref.worktreePath === worktreeRoot
                   ? null

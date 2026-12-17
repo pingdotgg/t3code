@@ -1708,13 +1708,17 @@ it.effect("lists a branch being rebased or bisected with its detached worktree",
     yield* git(bisecting, ["commit", "--allow-empty", "-m", "two"]);
     yield* git(bisecting, ["bisect", "start", "HEAD", "HEAD~2"]);
 
-    const refs = yield* (yield* GitVcsDriver.GitVcsDriver).listRefs({ cwd, refresh: true });
-    assert.deepStrictEqual(
-      ["rebasing", "bisecting"].map(
-        (name) => refs.refs.find((ref) => ref.name === name)?.worktreePath,
-      ),
-      [rebasing, bisecting],
-    );
+    const driver = yield* GitVcsDriver.GitVcsDriver;
+    // The branch toolbar confirms a claim by reading inside the claimed worktree.
+    for (const readCwd of [cwd, rebasing, bisecting]) {
+      const refs = yield* driver.listRefs({ cwd: readCwd, refresh: true });
+      assert.deepStrictEqual(
+        ["rebasing", "bisecting"].map(
+          (name) => refs.refs.find((ref) => ref.name === name)?.worktreePath,
+        ),
+        [rebasing, bisecting],
+      );
+    }
   }).pipe(Effect.provide(layerTest), Effect.scoped),
 );
 
