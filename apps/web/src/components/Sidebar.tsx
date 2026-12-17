@@ -2076,7 +2076,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const group = row ? groupOutlinesRef.current.get(row.dataset.sidebarRow!)?.group : undefined;
     if (!row || !group) return null;
     const threads = contextDragThreads().flatMap((ref) => {
-      const thread = threadByKeyRef.current.get(scopedThreadKey(ref));
+      // A collapsed shelf keeps its selected threads but renders no rows for them.
+      const thread = readThreadShell(ref);
       return thread && thread.group?.id !== group.id ? [thread] : [];
     });
     if (
