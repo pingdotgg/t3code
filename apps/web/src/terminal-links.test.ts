@@ -168,6 +168,13 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks(line).map((link) => link.text)).toEqual([text]);
   });
 
+  it("opens the file of a JSHint error at its line", () => {
+    const line = "bad.js: line 1, col 10, Missing semicolon.";
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: "bad.js:1", start: 0, end: "bad.js".length },
+    ]);
+  });
+
   it.each([
     ['│   on main.tf line 5, in resource "null_resource" "x":', "main.tf", "main.tf:5"],
     ['  on broken.tf line 1, in resource "null_resource" "y":', "broken.tf", "broken.tf:1"],
@@ -221,6 +228,35 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text, start, end: start + path.length },
     ]);
+  });
+
+  it.each([
+    [
+      'Parse error: syntax error, unexpected end of file, expecting "," or ";" in bad.php on line 3',
+      "bad.php",
+      "bad.php:3",
+    ],
+    [
+      "PHP Parse error:  syntax error, unexpected end of file in index.php on line 12",
+      "index.php",
+      "index.php:12",
+    ],
+    ["Errors parsing bad.php", "bad.php", null],
+  ])("opens the file of the php -l error %j at its line", (line, path, text) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)).toEqual(
+      text ? [{ kind: "path", text, start, end: start + path.length }] : [],
+    );
+  });
+
+  it("leaves a php -l error cut off by the viewport unlinked", () => {
+    expect(
+      extractTerminalLinks(
+        "PHP Parse error:  syntax error in index.php on line 12",
+        undefined,
+        true,
+      ),
+    ).toEqual([]);
   });
 
   it.each([
@@ -308,6 +344,24 @@ describe("extractTerminalLinks", () => {
 
   it("leaves an xmllint location unlinked on a row the viewport cuts off", () => {
     expect(extractTerminalLinks("bad.xml:3: parser error : x", undefined, true)).toEqual([]);
+  });
+
+  it.each([
+    [
+      "Dockerfile:2 DL3014 warning: Use the `-y` switch to avoid manual input `apt-get -y install <package>`",
+      "Dockerfile:2",
+    ],
+    ["Containerfile:3 SC2046 warning: Quote this to prevent word splitting.", "Containerfile:3"],
+  ])("opens the Dockerfile of the hadolint rule %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
+  it("links nothing for hadolint's standard input", () => {
+    expect(extractTerminalLinks("-:2 DL3008 warning: Pin versions in apt get install.")).toEqual(
+      [],
+    );
   });
 
   it("leaves a bare name before other text after a line number unlinked", () => {
@@ -484,6 +538,8 @@ describe("extractTerminalLinks", () => {
     "In my deploy.sh line 3:",
     "  In deploy.sh line 3:",
     "In notes.md line 4, the heading changed",
+    "I fixed a typo in notes.md on line 4",
+    "Parse error: syntax error in my file.php on line 3",
     "  on main.tf for details",
     "  depends on main.tf line 5, in resource",
     "see main.c, line 10.",
