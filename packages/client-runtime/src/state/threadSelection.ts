@@ -145,16 +145,18 @@ export interface BulkThreadActionsPlan {
 
 /**
  * Mark unread rewinds the visit to just before the latest run ended, and a stopped or cancelled
- * run never reads as unread, so only a run that finished on its own can be marked unread.
+ * run or a scheduled check that said nothing never reads as unread, so none of those can be
+ * marked unread.
  */
 export function canMarkThreadUnread(
-  thread: Pick<EnvironmentThreadShell, "latestRun" | "runtime">,
+  thread: Pick<EnvironmentThreadShell, "latestRun" | "runtime" | "source">,
 ): boolean {
   const run = thread.latestRun;
   return (
     run?.completedAt != null &&
     run.status !== "interrupted" &&
     run.status !== "cancelled" &&
+    thread.source.latestRunQuiet !== true &&
     threadRuntimeCanArchive(thread.runtime)
   );
 }
