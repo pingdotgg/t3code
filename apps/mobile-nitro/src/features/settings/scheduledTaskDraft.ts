@@ -333,7 +333,12 @@ function rebaseSchedule(
     return rebaseFields(SCHEDULE_FIELD_GROUPS, base, local, remote);
   }
   // Fields of different schedule types do not combine, so a type change moves the schedule whole.
-  return sameValue(base, local) ? { base: remote, local: remote } : { base, local };
+  if (sameValue(base, local)) return { base: remote, local: remote };
+  const { savedReplayKey, savedCoalesceKey, savedCoalesceWindowSeconds, savedFilters } = remote;
+  return {
+    base,
+    local: { ...local, savedReplayKey, savedCoalesceKey, savedCoalesceWindowSeconds, savedFilters },
+  };
 }
 
 /** Takes a live update of the task being edited: what the user changed stays, the rest follows. */

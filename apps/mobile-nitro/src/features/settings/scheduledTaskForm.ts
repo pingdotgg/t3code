@@ -43,9 +43,7 @@ export const DEFAULT_SCHEDULE: ScheduleDraft = {
   intervalMinutes: "15",
   signature: null,
   maxDeliveryAgeMinutes: "",
-  replayKey: "",
-  coalesceKey: "",
-  coalesceWindowSeconds: "",
+  ...webhookDedupeDraft(undefined),
   filters: [],
   savedFilters: [],
 };

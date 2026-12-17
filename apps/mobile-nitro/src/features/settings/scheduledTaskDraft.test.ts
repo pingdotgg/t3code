@@ -281,4 +281,77 @@ describe("scheduledTaskDraft", () => {
       filters: [{ path: "body.action", op: "equals", value: "opened" }],
     });
   });
+
+  it("keeps webhook filters and dedupe in sync with save after schedule mode changes", () => {
+    const opened = editorSession(task);
+    const localWebhook = {
+      ...opened,
+      draft: { ...opened.draft, schedule: { ...opened.draft.schedule, mode: "webhook" as const } },
+    };
+    const remoteWebhook = {
+      ...task,
+      schedule: {
+        type: "webhook",
+        signature: null,
+        filters: [{ path: "body.action", op: "equals", value: "remote" }],
+        dedupe: {
+          replayKey: "{{headers.remote-id}}",
+          coalesceKey: "{{body.id}}",
+          coalesceWindowSeconds: 60,
+        },
+      },
+    } satisfies ScheduledTask;
+    const rebased = rebaseScheduledTaskEditorSession(localWebhook, remoteWebhook);
+    expect(scheduleFromDraft(rebased.draft.schedule)).toMatchObject({
+      type: "webhook",
+      filters: [],
+      dedupe: {},
+    });
+
+    // If the server leaves webhook mode while the user keeps editing it, save still sends kept fields.
+    const openedWebhook = editorSession(remoteWebhook);
+    const editedWebhook = {
+      ...openedWebhook,
+      draft: {
+        ...openedWebhook.draft,
+        schedule: { ...openedWebhook.draft.schedule, maxDeliveryAgeMinutes: "5" },
+      },
+    };
+    const rebasedAfterInterval = rebaseScheduledTaskEditorSession(editedWebhook, task);
+    expect(scheduleFromDraft(rebasedAfterInterval.draft.schedule)).toMatchObject({
+      type: "webhook",
+      maxDeliveryAgeMinutes: 5,
+      filters: remoteWebhook.schedule.filters,
+      dedupe: remoteWebhook.schedule.dedupe,
+    });
+
+    // A blank webhook draft round-tripping through another mode still adopts new remote filters and dedupe.
+    const emptyWebhook = {
+      ...task,
+      schedule: { type: "webhook", signature: null },
+    } satisfies ScheduledTask;
+    const openedEmpty = editorSession(emptyWebhook);
+    const editedEmpty = {
+      ...openedEmpty,
+      draft: {
+        ...openedEmpty.draft,
+        schedule: { ...openedEmpty.draft.schedule, maxDeliveryAgeMinutes: "5" },
+      },
+    };
+    const roundTripped = rebaseScheduledTaskEditorSession(
+      rebaseScheduledTaskEditorSession(editedEmpty, task),
+      remoteWebhook,
+    );
+    expect(roundTripped.draft.schedule).toMatchObject({
+      replayKey: remoteWebhook.schedule.dedupe.replayKey,
+      coalesceKey: remoteWebhook.schedule.dedupe.coalesceKey,
+      coalesceWindowSeconds: "60",
+      filters: [{ path: "body.action", op: "equals", value: "remote" }],
+    });
+    expect(scheduleFromDraft(roundTripped.draft.schedule)).toStrictEqual({
+      type: "webhook",
+      signature: null,
+      maxDeliveryAgeMinutes: 5,
+    });
+  });
 });
