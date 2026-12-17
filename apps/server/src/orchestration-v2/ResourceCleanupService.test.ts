@@ -1,4 +1,5 @@
 import { it, expect } from "@effect/vitest";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   ThreadId,
@@ -17,9 +18,11 @@ import * as Layer from "effect/Layer";
 import * as Tracer from "effect/Tracer";
 import * as ServerConfig from "../config.ts";
 import * as Devices from "../device/DeviceService.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as Ports from "../preview/PortScanner.ts";
 import * as Previews from "../preview/Manager.ts";
 import * as Tasks from "../scheduledTasks/ScheduledTaskService.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as Terminals from "../terminal/Manager.ts";
 import * as Projections from "./ProjectionStore.ts";
 import * as Cleanup from "./ResourceCleanupService.ts";
@@ -306,4 +309,248 @@ it.effect("marks only idle-device runtime cleanups as routine spans", () =>
       undefined,
     ]);
   }).pipe(Effect.scoped),
+);
+
+const makeCleanupThread = (
+  threadId: ThreadId,
+  overrides: Partial<
+    Pick<OrchestrationV2AppThread, "archivedAt" | "deletedAt" | "settledOverride">
+  >,
+): OrchestrationV2AppThread => ({
+  id: threadId,
+  projectId: ProjectId.make("project"),
+  title: "Thread",
+  providerInstanceId: ProviderInstanceId.make("codex"),
+  modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "test" },
+  runtimeMode: "full-access",
+  interactionMode: "default",
+  branch: null,
+  worktreePath: null,
+  activeProviderThreadId: null,
+  lineage: {
+    parentThreadId: null,
+    relationshipToParent: null,
+    rootThreadId: threadId,
+  },
+  forkedFrom: null,
+  createdBy: "user",
+  creationSource: "web",
+  createdAt: DateTime.makeUnsafe(0),
+  updatedAt: DateTime.makeUnsafe(0),
+  archivedAt: null,
+  deletedAt: null,
+  settledAt: null,
+  settledOverride: null,
+  lastVisitedAt: null,
+  ...overrides,
+});
+
+it.effect.each([
+  {
+    name: "active terminal only",
+    registrations: [{ threadId: ThreadId.make("active"), keepOnSettle: false, hasProcesses: true }],
+    threads: new Map<ThreadId, OrchestrationV2AppThread | null>([
+      [ThreadId.make("active"), makeCleanupThread(ThreadId.make("active"), {})],
+    ]),
+    expectScanTerminals: false,
+    expectedIds: [ThreadId.make("device-thread"), ThreadId.make("agent-thread")],
+  },
+  {
+    name: "settled thread with keepOnSettle terminal and idle non-kept terminal without processes",
+    registrations: [
+      { threadId: ThreadId.make("settled-kept"), keepOnSettle: true, hasProcesses: true },
+      { threadId: ThreadId.make("settled-kept"), keepOnSettle: false, hasProcesses: false },
+    ],
+    threads: new Map<ThreadId, OrchestrationV2AppThread | null>([
+      [
+        ThreadId.make("settled-kept"),
+        makeCleanupThread(ThreadId.make("settled-kept"), { settledOverride: "settled" }),
+      ],
+    ]),
+    expectScanTerminals: false,
+    expectedIds: [ThreadId.make("device-thread"), ThreadId.make("agent-thread")],
+  },
+  {
+    name: "settled thread with non-kept terminal",
+    registrations: [
+      { threadId: ThreadId.make("settled-drop"), keepOnSettle: false, hasProcesses: true },
+    ],
+    threads: new Map<ThreadId, OrchestrationV2AppThread | null>([
+      [
+        ThreadId.make("settled-drop"),
+        makeCleanupThread(ThreadId.make("settled-drop"), { settledOverride: "settled" }),
+      ],
+    ]),
+    expectScanTerminals: true,
+    expectedIds: [
+      ThreadId.make("device-thread"),
+      ThreadId.make("settled-drop"),
+      ThreadId.make("agent-thread"),
+    ],
+  },
+  {
+    name: "archived thread with keepOnSettle terminal",
+    registrations: [
+      { threadId: ThreadId.make("archived-kept"), keepOnSettle: true, hasProcesses: true },
+    ],
+    threads: new Map<ThreadId, OrchestrationV2AppThread | null>([
+      [
+        ThreadId.make("archived-kept"),
+        makeCleanupThread(ThreadId.make("archived-kept"), {
+          archivedAt: DateTime.makeUnsafe("2026-11-14T00:00:00Z"),
+        }),
+      ],
+    ]),
+    expectScanTerminals: true,
+    expectedIds: [
+      ThreadId.make("device-thread"),
+      ThreadId.make("archived-kept"),
+      ThreadId.make("agent-thread"),
+    ],
+  },
+  {
+    name: "deleted thread missing from projections with keepOnSettle terminal",
+    registrations: [
+      { threadId: ThreadId.make("deleted-kept"), keepOnSettle: true, hasProcesses: true },
+    ],
+    threads: new Map<ThreadId, OrchestrationV2AppThread | null>([
+      [ThreadId.make("deleted-kept"), null],
+    ]),
+    expectScanTerminals: true,
+    expectedIds: [
+      ThreadId.make("device-thread"),
+      ThreadId.make("deleted-kept"),
+      ThreadId.make("agent-thread"),
+    ],
+  },
+])(
+  "runtimeThreadIds gates terminal scanning by thread retirement and keepOnSettle ($name)",
+  ({ registrations, threads, expectScanTerminals, expectedIds }) =>
+    Effect.gen(function* () {
+      const scanCalls: Array<{
+        readonly configuredUrls?: ReadonlyArray<string>;
+        readonly options?: {
+          readonly refreshAgents?: true | "backoff";
+          readonly includeTerminals?: boolean;
+        };
+      }> = [];
+      const terminalThreadId = registrations[0]!.threadId;
+      const cleanup = yield* Cleanup.ResourceCleanupService.pipe(
+        Effect.provide(
+          Cleanup.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                FileSystem.layerNoop({}),
+                ServerConfig.layerTest("/test", { prefix: "t3-runtime-ids-" }).pipe(
+                  Layer.provide(NodeServices.layer),
+                ),
+                Layer.effect(
+                  Devices.DeviceService,
+                  Devices.makeWithHosts(new Map(), undefined, undefined, undefined, undefined, {
+                    initial: [
+                      {
+                        threadId: ThreadId.make("device-thread"),
+                        hostId: "local",
+                        deviceId: "phone",
+                        platform: "android",
+                        openedAt: "2026-11-14T00:00:00Z",
+                      },
+                    ],
+                    save: () => Effect.void,
+                  }),
+                ).pipe(
+                  Layer.provide(
+                    Layer.mergeAll(
+                      NodeServices.layer,
+                      NodeCrypto.layer,
+                      ServerSettings.layerTest(),
+                    ),
+                  ),
+                ),
+                Previews.layer.pipe(Layer.provide(NodeCrypto.layer)),
+                Layer.succeed(Tasks.ScheduledTaskService, {
+                  deleteForThread: () => Effect.void,
+                } as unknown as Tasks.ScheduledTaskService["Service"]),
+                Layer.succeed(Terminals.TerminalManager, {
+                  closeOnSettle: () => Effect.void,
+                } as unknown as Terminals.TerminalManager["Service"]),
+                Layer.effect(
+                  Ports.PortDiscovery,
+                  Effect.map(Ports.PortDiscovery, (scanner) => ({
+                    ...scanner,
+                    terminalRegistrations: Effect.succeed(registrations),
+                    scan: (configuredUrls, options) =>
+                      Effect.sync(() => {
+                        scanCalls.push({
+                          ...(configuredUrls ? { configuredUrls } : {}),
+                          ...(options ? { options } : {}),
+                        });
+                        return [
+                          {
+                            host: "localhost",
+                            port: 43_210,
+                            url: "http://localhost:43210",
+                            processName: "node",
+                            pid: 1001,
+                            terminal: { threadId: terminalThreadId, terminalId: "term-1" },
+                            agent: null,
+                          },
+                          {
+                            host: "localhost",
+                            port: 43_211,
+                            url: "http://localhost:43211",
+                            processName: "node",
+                            pid: 1002,
+                            terminal: null,
+                            agent: { threadId: ThreadId.make("agent-thread") },
+                          },
+                        ];
+                      }),
+                  })),
+                ).pipe(Layer.provide(Ports.layerTest)),
+                Layer.effect(
+                  Projections.ProjectionStoreV2,
+                  Effect.map(Projections.ProjectionStoreV2, (store) => ({
+                    ...store,
+                    getThread: (threadId) => {
+                      const thread = threads.get(threadId) ?? null;
+                      return thread === null
+                        ? Effect.fail(
+                            new Projections.ProjectionStoreThreadNotFoundError({ threadId }),
+                          )
+                        : Effect.succeed(thread);
+                    },
+                  })),
+                ).pipe(
+                  Layer.provide(
+                    Projections.layer.pipe(
+                      Layer.provide(
+                        Layer.mergeAll(SqlitePersistence.layerMemory, NodeCrypto.layer),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(yield* cleanup.runtimeThreadIds).toEqual(expectedIds);
+      expect(yield* cleanup.runtimeThreadIds).toEqual(expectedIds);
+      expect(scanCalls).toEqual([
+        {
+          configuredUrls: [],
+          options: expectScanTerminals
+            ? { refreshAgents: "backoff" }
+            : { refreshAgents: "backoff", includeTerminals: false },
+        },
+        {
+          configuredUrls: [],
+          options: expectScanTerminals
+            ? { refreshAgents: "backoff" }
+            : { refreshAgents: "backoff", includeTerminals: false },
+        },
+      ]);
+    }).pipe(Effect.scoped),
 );

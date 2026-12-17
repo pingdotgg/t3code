@@ -48,8 +48,18 @@ export class PortDiscovery extends Context.Service<
   {
     readonly scan: (
       configuredUrls?: ReadonlyArray<string>,
-      options?: { readonly refreshAgents?: true | "backoff" },
+      options?: {
+        readonly refreshAgents?: true | "backoff";
+        readonly includeTerminals?: boolean;
+      },
     ) => Effect.Effect<ReadonlyArray<DiscoveredLocalServer>>;
+    readonly terminalRegistrations: Effect.Effect<
+      ReadonlyArray<{
+        readonly threadId: ThreadId;
+        readonly keepOnSettle: boolean;
+        readonly hasProcesses: boolean;
+      }>
+    >;
     readonly subscribe: (
       input: {
         readonly configuredUrls: ReadonlyArray<string>;
@@ -1079,12 +1089,19 @@ export const make = Effect.fn("PortDiscovery.make")(function* (stateDir: string)
   });
 
   // Routine polling helpers share operation/probe spans instead of tracing every tick.
-  const scanUnlocked = Effect.fnUntraced(function* (configuredUrls: ReadonlyArray<string>) {
+  const scanUnlocked = Effect.fnUntraced(function* (
+    configuredUrls: ReadonlyArray<string>,
+    includeTerminals = true,
+  ) {
     if (!listenerDiscovery) return yield* probeWebServers([], configuredUrls);
     const state = yield* Ref.get(stateRef);
     const terminalOwners = terminalOwnersOf(state);
     const agentsPossible = yield* hasPossibleAgents;
-    if (terminalOwners.size === 0 && configuredUrls.length === 0 && !agentsPossible) {
+    if (
+      (!includeTerminals || terminalOwners.size === 0) &&
+      configuredUrls.length === 0 &&
+      !agentsPossible
+    ) {
       return { discovered: [], configured: new Map() } satisfies WebProbeSnapshot;
     }
     const request = requestedAgentScan;
@@ -1216,7 +1233,10 @@ export const make = Effect.fn("PortDiscovery.make")(function* (stateDir: string)
   });
   const scanSnapshot = (
     configuredUrls: ReadonlyArray<string>,
-    options?: { readonly refreshAgents?: true | "backoff" },
+    options?: {
+      readonly refreshAgents?: true | "backoff";
+      readonly includeTerminals?: boolean;
+    },
   ) =>
     scanSemaphore.withPermits(1)(
       Effect.gen(function* () {
@@ -1235,7 +1255,7 @@ export const make = Effect.fn("PortDiscovery.make")(function* (stateDir: string)
           forcedRecovery = true;
         }
         const scannedAgents = alreadyPossible || options?.refreshAgents === true || forcedRecovery;
-        const snapshot = yield* scanUnlocked(configuredUrls);
+        const snapshot = yield* scanUnlocked(configuredUrls, options?.includeTerminals !== false);
         const stillPossible = yield* hasPossibleAgents;
         if (stillPossible) {
           resetAgentRecoveryBackoff();
@@ -1701,8 +1721,21 @@ export const make = Effect.fn("PortDiscovery.make")(function* (stateDir: string)
     if (failure) return yield* failure;
   });
 
+  const terminalRegistrations: PortDiscovery["Service"]["terminalRegistrations"] = Ref.get(
+    stateRef,
+  ).pipe(
+    Effect.map((state) =>
+      [...state.terminalProcesses.values()].map((registration) => ({
+        threadId: registration.owner.threadId,
+        keepOnSettle: registration.keepOnSettle,
+        hasProcesses: registration.processIds.size > 0,
+      })),
+    ),
+  );
+
   return PortDiscovery.of({
     scan: scanOnce,
+    terminalRegistrations,
     subscribe,
     retain,
     registerTerminalProcesses,
@@ -1728,6 +1761,7 @@ export const layerTestWith = (
     trackAgent: () => () => undefined,
     stopThreadServers: () => Effect.void,
     watchAgentCommandStops: () => Effect.void,
+    terminalRegistrations: Effect.succeed([]),
     hasAgentServerForThreads: overrides?.hasAgentServerForThreads ?? (() => Effect.succeed(false)),
   });
 

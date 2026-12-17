@@ -1900,3 +1900,100 @@ effectIt.effect(
     }).pipe(Effect.provide(layer));
   },
 );
+
+effectIt.effect(
+  "skips lsof during agent recovery backoff despite active terminals and excludes terminal pids from ps when backoff expires",
+  () => {
+    const terminalThread = ThreadId.make("active-terminal-thread");
+    const delayedAgentThread = ThreadId.make("delayed-agent-thread");
+    const terminalPid = 4100;
+    const terminalPort = 43_204;
+    const agentPid = 5700;
+    const agentPort = 43_206;
+    let lsofStdout = `p${terminalPid}\ncnode\nn127.0.0.1:${terminalPort}\n`;
+    let lsofRuns = 0;
+    const psQueriedPids: Array<ReadonlyArray<number>> = [];
+    const layer = layerScanner().pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          layerNoProc,
+          Layer.succeed(ProcessRunner.ProcessRunner, {
+            run: (input) =>
+              Effect.sync(() => {
+                if (input.command === "lsof") {
+                  lsofRuns += 1;
+                  return processOutput(lsofStdout);
+                }
+                const pids = (input.args.at(-1) ?? "")
+                  .split(",")
+                  .map(Number)
+                  .filter((pid) => Number.isInteger(pid) && pid > 0);
+                psQueriedPids.push(pids);
+                return processOutput(
+                  pids.includes(agentPid)
+                    ? `  ${agentPid} 1 ${agentPid} node dev.js ${PortScanner.AGENT_THREAD_ENV}=${delayedAgentThread} T3CODE_RESOURCE_OWNER=scanner-state\n`
+                    : "",
+                );
+              }),
+          }),
+          Layer.succeed(HostProcess.Platform, "darwin"),
+          Layer.succeed(HostProcess.Environment, {}),
+          FetchHttpClient.layer,
+        ),
+      ),
+    );
+
+    return Effect.gen(function* () {
+      const scanner = yield* PortScanner.PortDiscovery;
+      yield* scanner.registerTerminalProcesses({
+        threadId: terminalThread,
+        terminalId: "term-1",
+        processIds: [terminalPid],
+      });
+      yield* scanner.registerTerminalProcesses({
+        threadId: terminalThread,
+        terminalId: "term-empty",
+        processIds: [],
+        keepOnSettle: true,
+      });
+
+      expect(yield* scanner.terminalRegistrations).toEqual([
+        { threadId: terminalThread, keepOnSettle: false, hasProcesses: true },
+        { threadId: terminalThread, keepOnSettle: true, hasProcesses: false },
+      ]);
+
+      // Startup scan runs once for initial agent discovery without querying ps for the terminal PID.
+      yield* scanner.scan([], { refreshAgents: "backoff", includeTerminals: false });
+      expect(lsofRuns).toBe(1);
+      expect(psQueriedPids).toEqual([]);
+
+      // Inside the 1m backoff window, includeTerminals: false skips lsof despite active terminals.
+      yield* TestClock.adjust(Duration.seconds(59));
+      expect(
+        yield* scanner.scan([], { refreshAgents: "backoff", includeTerminals: false }),
+      ).toEqual([]);
+      expect(lsofRuns).toBe(1);
+
+      // Once backoff expires, delayed agent listeners are discovered without passing terminal PIDs to ps.
+      lsofStdout =
+        `p${terminalPid}\ncnode\nn127.0.0.1:${terminalPort}\n` +
+        `p${agentPid}\ncnode\nn127.0.0.1:${agentPort}\n`;
+      yield* TestClock.adjust(Duration.seconds(1));
+      const discovered = yield* scanner.scan([], {
+        refreshAgents: "backoff",
+        includeTerminals: false,
+      });
+      expect(discovered).toContainEqual(
+        expect.objectContaining({
+          port: agentPort,
+          pid: agentPid,
+          agent: { threadId: delayedAgentThread },
+        }),
+      );
+      expect(lsofRuns).toBe(2);
+      expect(psQueriedPids.length).toBeGreaterThan(0);
+      expect(psQueriedPids.every((pids) => !pids.includes(terminalPid))).toBe(true);
+      expect(psQueriedPids.some((pids) => pids.includes(agentPid))).toBe(true);
+    }).pipe(Effect.provide(layer));
+  },
+);
