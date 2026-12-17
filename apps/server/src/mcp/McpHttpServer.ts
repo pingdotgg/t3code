@@ -396,7 +396,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
   };
   const lookupScope = yield* Effect.scope;
   // Every request reads it, and a remote added mid-thread shows the tools within a minute. Keyed by
-  // the thread's PR links too, so a newly linked host is seen on the next request.
+  // the thread's PR links too, so `pull_request_read` sees a newly linked host on the next request.
   const forgeOfLinks = yield* Cache.make({
     capacity: 1_000,
     timeToLive: Duration.minutes(1),

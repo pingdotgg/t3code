@@ -619,11 +619,7 @@ const hiddenFromSubagents = enabledWhen(McpInvocationContext.hiddenFromSubagents
 // Agent feedback starts off, and T3 lists its tools only while it is on.
 const hiddenWhileFeedbackOff = enabledWhen(McpInvocationContext.hiddenWhileFeedbackOff);
 // T3 lists PR and CI tools only to a thread whose project is on a forge it reads.
-const hiddenWithoutForge = new Set([
-  ...enabledWhen(McpInvocationContext.hiddenWithoutForge),
-  ...enabledWhen(McpInvocationContext.hasCheckLogs),
-  ...enabledWhen(McpInvocationContext.hasCheckRerun),
-]);
+const hiddenWithoutForge = enabledWhen(McpInvocationContext.hiddenWithoutForge);
 /**
  * `tools` is T3 as shipped. `raw` takes away T3's PR, CI and issue tools and their instructions,
  * so the agent works the forge with CLIs alone, to measure what the tools save.

@@ -1469,24 +1469,21 @@ it.effect(
       Effect.gen(function* () {
         const registryContext = yield* Layer.build(layerSessionRegistry);
         const registry = Context.get(registryContext, McpSessionRegistry.McpSessionRegistry);
+        const forgejoLookups: Array<Array<string>> = [];
         const supportContext = yield* Layer.build(
-          makeLayerPullRequestsSupport("t3-mcp-pr-list-", (projectId, links) =>
-            Effect.succeed(
+          makeLayerPullRequestsSupport("t3-mcp-pr-list-", (projectId, links) => {
+            if (projectId === "project-forgejo")
+              forgejoLookups.push(links.map((link) => link.host));
+            return Effect.succeed(
               new Map<string, Array<"ci_logs" | "ci_rerun">>(
                 projectId === "project-noForgeToken"
                   ? []
                   : projectId === "project-forgejo"
-                    ? [
-                        ["codeberg.org", []],
-                        ...links.map(
-                          (link) =>
-                            [link.host, ["ci_logs", "ci_rerun"]] as [string, Array<"ci_logs">],
-                        ),
-                      ]
+                    ? [["codeberg.org", []]]
                     : [["github.com", ["ci_logs", "ci_rerun"]]],
               ),
-            ),
-          ),
+            );
+          }),
         );
         const eventSink = Context.get(supportContext, EventSink.EventSinkV2);
         const issueFor = (name: string, subagent: boolean) =>
@@ -1567,8 +1564,11 @@ it.effect(
         );
         const forgejoToken = yield* issueFor("forgejo", false);
         const forgejo = yield* listedTools(forgejoToken);
-        expect(forgejo).toContain("pull_request_read");
-        expect(forgejo.filter((name) => name.startsWith("ci_"))).toEqual([]);
+        // Some clients register tools once per session, so CI tools stay listed where a forge serves
+        // PRs; `pull_request_read` says which ones each PR's host supports.
+        expect(forgejo).toEqual(
+          expect.arrayContaining(["pull_request_read", "ci_logs", "ci_rerun"]),
+        );
         // A PR linked on another host counts on the next request, not when the cache expires.
         yield* eventSink.write({
           events: [
@@ -1598,9 +1598,8 @@ it.effect(
             },
           ],
         });
-        expect(yield* listedTools(forgejoToken)).toEqual(
-          expect.arrayContaining(["ci_logs", "ci_rerun"]),
-        );
+        yield* listedTools(forgejoToken);
+        expect(forgejoLookups.at(-1)).toEqual(["github.com"]);
         const noForgeTools = yield* listedTools(noForgeToken);
         expect(noForgeTools).toEqual(
           expect.arrayContaining(["link_pull_request", "watch_pull_request"]),

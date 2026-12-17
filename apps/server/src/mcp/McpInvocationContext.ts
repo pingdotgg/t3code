@@ -295,17 +295,6 @@ export const hiddenWithoutForge = (): boolean => {
   return scope?.forge === undefined || scope.forge.size > 0;
 };
 
-const offersCheckTool = (name: "ci_logs" | "ci_rerun") => () => {
-  const fiber = Fiber.getCurrent();
-  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
-  return (
-    scope?.forge === undefined ||
-    Array.from(scope.forge.values()).some((tools) => tools.includes(name))
-  );
-};
-export const hasCheckLogs = offersCheckTool("ci_logs");
-export const hasCheckRerun = offersCheckTool("ci_rerun");
-
 export type McpCapabilityError<C extends McpCapability> = C extends "preview"
   ? PreviewAutomationUnavailableError
   : McpCapabilityUnavailableError;
