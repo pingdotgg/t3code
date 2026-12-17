@@ -8,7 +8,7 @@ import * as Result from "effect/Result";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { Component, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { Component, lazy, Suspense, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { Platform, View } from "react-native";
 import Svg, { parse, Rect, SvgAst, Text, type JsxAST } from "react-native-svg";
 import { inlineStyles } from "react-native-svg/css";
@@ -23,6 +23,7 @@ import {
 } from "../lib/projectIcon";
 
 const TILE_SIZE = 48;
+const LucideProjectIcon = lazy(() => import("../components/LucideProjectIcon"));
 
 type TileSource =
   | ProjectIconGlyph
@@ -120,7 +121,9 @@ export function ProjectChipIconRasterizer() {
   const pending = useSyncExternalStore(subscribe, () => pendingTiles);
   return pending.map((tile) => (
     <TileErrorBoundary key={tile.key} onError={tile.finish}>
-      <GlyphCapture tile={tile} />
+      <Suspense fallback={null}>
+        <GlyphCapture tile={tile} />
+      </Suspense>
     </TileErrorBoundary>
   ));
 }
@@ -184,6 +187,10 @@ function GlyphCapture(props: { readonly tile: PendingTile }) {
 }
 
 function GlyphTile(props: { readonly glyph: ProjectIconGlyph }) {
+  if (props.glyph.kind === "lucide") {
+    const monogram = <MonogramTile text={props.glyph.text} color={props.glyph.color} />;
+    return <LucideProjectIcon icon={props.glyph} size={TILE_SIZE} fallback={monogram} />;
+  }
   return props.glyph.kind === "emoji" ? (
     <Text x={TILE_SIZE / 2} y={TILE_SIZE * 0.8} textAnchor="middle" fontSize={TILE_SIZE * 0.8}>
       {props.glyph.emoji}
