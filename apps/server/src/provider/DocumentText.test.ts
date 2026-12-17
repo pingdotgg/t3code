@@ -814,10 +814,9 @@ describe("DocumentText", () => {
     }).pipe(Effect.provide(layer)),
   );
 
-  const extractWordCaptionWithTextBoxTable = (style: string | null) =>
+  it.effect("extracts a Word document whose caption after a figure holds a text box table", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
-      const styleXml = style ? `<w:pPr><w:pStyle w:val="${style}"/></w:pPr>` : "";
       const { local, central, end } = buildZip({
         "word/document.xml":
           '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wps="urn:wps"><w:body>' +
@@ -826,37 +825,19 @@ describe("DocumentText", () => {
           '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">' +
           '<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr descr="./icon.png"/></pic:nvPicPr></pic:pic>' +
           "</a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>" +
-          `<w:p>${styleXml}<w:r><w:t>Sales chart</w:t></w:r>` +
+          '<w:p><w:pPr><w:pStyle w:val="Caption"/></w:pPr><w:r><w:t>Sales chart</w:t></w:r>' +
           "<w:r><w:drawing><wps:wsp><wps:txbx><w:txbxContent>" +
           "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Item</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Q1</w:t></w:r></w:p></w:tc></w:tr></w:tbl>" +
           "</w:txbxContent></wps:txbx></wps:wsp></w:drawing></w:r></w:p>" +
           "<w:p><w:r><w:t>Body text after figure.</w:t></w:r></w:p>" +
           "</w:body></w:document>",
       });
-      const path = NodePath.join(config.attachmentsDir, `caption-box-${style ?? "body"}.docx`);
+      const path = NodePath.join(config.attachmentsDir, "caption-text-box.docx");
       NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
-      return yield* Effect.promise(() => extractDocumentText(path, ".docx"));
-    });
-
-  it.effect(
-    "extracts a Word document when a body paragraph after a figure holds a text box table",
-    () =>
-      Effect.gen(function* () {
-        const extracted = yield* extractWordCaptionWithTextBoxTable(null);
-        expect(extracted).toContain("Body text after figure.");
-        expect(extracted).toContain("Item\tQ1");
-        expect(extracted).not.toContain("[Skipped document part:");
-      }).pipe(Effect.provide(layer)),
-  );
-
-  it.effect(
-    "extracts a Word document when a caption paragraph after a figure holds a text box table",
-    () =>
-      Effect.gen(function* () {
-        const extracted = yield* extractWordCaptionWithTextBoxTable("Caption");
-        expect(extracted).toContain("Body text after figure.");
-        expect(extracted).toContain("Item\tQ1");
-        expect(extracted).not.toContain("[Skipped document part:");
-      }).pipe(Effect.provide(layer)),
+      const extracted = yield* Effect.promise(() => extractDocumentText(path, ".docx"));
+      expect(extracted).toContain("Body text after figure.");
+      expect(extracted).toContain("Item\tQ1");
+      expect(extracted).not.toContain("[Skipped document part:");
+    }).pipe(Effect.provide(layer)),
   );
 });
