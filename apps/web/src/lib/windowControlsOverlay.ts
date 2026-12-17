@@ -61,6 +61,26 @@ export function syncDocumentWindowControlsOverlayClass(): () => void {
   return onWindowControlsOverlayGeometryChange(update);
 }
 
+// Fullscreen temporarily hides the overlay. Keep each window's last visible placement.
+const controlsOnLeft = new WeakMap<WindowControlsOverlayLike, boolean>();
+
+function readWindowControlsOnLeft(view: Window) {
+  const overlay = getWindowControlsOverlay(view);
+  if (overlay?.visible) {
+    // During a resize Electron updates innerWidth before the title bar rectangle.
+    const rect = overlay.getTitlebarAreaRect();
+    if (rect.width > 0) controlsOnLeft.set(overlay, rect.left > 0);
+  }
+  return (overlay && controlsOnLeft.get(overlay)) ?? isMacPlatform(view.navigator.platform);
+}
+
+export function useWindowControlsOnLeft(view: Window): boolean {
+  return useSyncExternalStore(
+    (listener) => onWindowControlsOverlayGeometryChange(listener, view),
+    () => readWindowControlsOnLeft(view),
+  );
+}
+
 function subscribeTitlebarArea(listener: () => void): () => void {
   const overlay = getWindowControlsOverlay();
   overlay?.addEventListener("geometrychange", listener);

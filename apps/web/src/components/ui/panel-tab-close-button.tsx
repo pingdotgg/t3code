@@ -1,9 +1,10 @@
 import { X } from "lucide-react";
 import type { ReactNode } from "react";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import { cn } from "~/lib/utils";
 
 interface PanelTabCloseButtonProps {
-  children: ReactNode;
+  children?: ReactNode;
   label: string;
   onClick: () => void;
   tooltip?: string;
@@ -22,10 +23,17 @@ export function PanelTabCloseButton({
       aria-label={label}
       onClick={onClick}
     >
-      <span className="relative flex size-3 items-center justify-center group-hover/tab:hidden group-focus-visible/close:hidden">
-        {children}
-      </span>
-      <X className="hidden size-3 group-hover/tab:block group-focus-visible/close:block" />
+      {children != null ? (
+        <span className="relative flex size-3 items-center justify-center group-hover/tab:hidden group-focus-visible/close:hidden">
+          {children}
+        </span>
+      ) : null}
+      <X
+        className={cn(
+          "hidden size-3 group-hover/tab:block group-focus-visible/close:block",
+          children == null && "any-pointer-coarse:block",
+        )}
+      />
     </button>
   );
 
