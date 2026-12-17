@@ -19,9 +19,9 @@ const BINARY_FILE_KINDS: ReadonlySet<FilePreviewKind> = new Set([
 ]);
 
 // Git counts a file as binary only when its first 8 KB hold a NUL byte, so a PDF or image with a
-// text-looking header would get a line count. SVG is the one text image format.
+// text-looking header would get a line count. .svg is XML; .db is shared with plain-text formats.
 export function isBinaryFormat(path: string): boolean {
-  return BINARY_FILE_KINDS.has(filePreviewKind({ name: path })) && !/\.svg$/i.test(path);
+  return BINARY_FILE_KINDS.has(filePreviewKind({ name: path })) && !/\.(?:svg|db)$/i.test(path);
 }
 
 const patchPathToken = (line: string) => (line.endsWith("\t") ? line.slice(0, -1) : line);
