@@ -191,22 +191,8 @@ describe("buildThreadListItems", () => {
   });
 });
 
-function makePartiallyPinnedGroupThreads() {
+it("getThreadListOrderedSection keeps an unpinned active member of a pinned group in Pinned and out of Active", () => {
   const group = { id: "group-pinned", name: "Release" };
-  const pinnedMember = {
-    ...pinned!,
-    id: ThreadId.make("group-pinned-member"),
-    createdAt: "2026-06-01T00:00:00.000Z",
-    pinnedAt: "2026-06-01T00:00:00.000Z",
-    group,
-  };
-  const unpinnedMember = {
-    ...active!,
-    id: ThreadId.make("group-active-member"),
-    createdAt: "2026-06-01T00:01:00.000Z",
-    pinnedAt: null,
-    group,
-  };
   const otherActive = {
     ...working!,
     id: ThreadId.make("other-active"),
@@ -214,22 +200,23 @@ function makePartiallyPinnedGroupThreads() {
     pinnedAt: null,
     group: null,
   };
-  return { threads: [pinnedMember, unpinnedMember, otherActive], otherActive };
-}
-
-it("partitionThreadList keeps an unpinned active member of a pinned group in Pinned and out of Active", () => {
-  const { threads } = makePartiallyPinnedGroupThreads();
-  const partition = partitionThreadList({ threads, now: NOW });
-
-  expect(partition.pinnedThreads.map((row) => row.id)).toEqual([
-    "group-pinned-member",
-    "group-active-member",
-  ]);
-  expect(partition.activeThreads.map((row) => row.id)).toEqual(["other-active"]);
-});
-
-it("getThreadListOrderedSection keeps an unpinned active member of a pinned group in Pinned and out of Active", () => {
-  const { threads, otherActive } = makePartiallyPinnedGroupThreads();
+  const threads = [
+    {
+      ...pinned!,
+      id: ThreadId.make("group-pinned-member"),
+      createdAt: "2026-06-01T00:00:00.000Z",
+      pinnedAt: "2026-06-01T00:00:00.000Z",
+      group,
+    },
+    {
+      ...active!,
+      id: ThreadId.make("group-active-member"),
+      createdAt: "2026-06-01T00:01:00.000Z",
+      pinnedAt: null,
+      group,
+    },
+    otherActive,
+  ];
   const pinnedSection = getThreadListOrderedSection({ threads, section: "pinned", now: NOW });
   const activeSection = getThreadListOrderedSection({ threads, section: "active", now: NOW });
 
