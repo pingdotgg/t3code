@@ -604,6 +604,9 @@ export const OrchestratorMcpThreadTimelineItem = Schema.Struct({
   commandDescription: Schema.optional(Schema.String),
   commandDescriptionTruncated: Schema.optional(Schema.Literal(true)),
   text: Schema.NullOr(Schema.String),
+  /** Redacted command fragments covered by this text page, without the prompt or separator. */
+  commandInput: Schema.optional(Schema.String),
+  commandOutput: Schema.optional(Schema.String),
   textTruncated: Schema.Boolean,
   nextTextOffset: Schema.optional(Schema.NullOr(NonNegativeInt)),
   updatedAt: IsoDateTime,

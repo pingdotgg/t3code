@@ -74,6 +74,25 @@ export const newChatDraftAtom = Atom.make<NewChatDraft | null>(null).pipe(
   Atom.withLabel("nitro:new-chat-draft"),
 );
 
+const sending = new Map<ThreadId, Promise<unknown>>();
+
+/** Marks the draft as sending until `run` (handoff, navigation and reset) settles. */
+export function sendNewChat<T>(threadId: ThreadId, run: () => Promise<T>): Promise<T> {
+  const pending: Promise<T> = run().finally(() => {
+    if (sending.get(threadId) === pending) sending.delete(threadId);
+  });
+  sending.set(threadId, pending);
+  return pending;
+}
+
+/** Settles once the draft's send has handed off and reset, or failed. */
+export function newChatSent(threadId: ThreadId): Promise<void> {
+  return (sending.get(threadId) ?? Promise.resolve()).then(
+    () => undefined,
+    () => undefined,
+  );
+}
+
 /** Opens a draft: reuses the last project when `useLastProjectForNewThreads` is enabled. */
 export function beginNewChat(): void {
   const preferences = readPreferences();

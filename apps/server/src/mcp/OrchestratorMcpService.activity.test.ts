@@ -174,14 +174,14 @@ function makeRun(input: {
   };
 }
 
-function makeReasoningTimelineRow(input: {
+function makeTimelineRow(input: {
   readonly position: number;
   readonly visibility: "local" | "inherited";
   readonly sourceThreadId: ThreadId;
   readonly sourceItemId: TurnItemId;
   readonly runId: RunId;
   readonly title: string | null;
-  readonly text: string;
+  readonly content: string | { readonly input: string; readonly output: string };
 }): OrchestrationV2ThreadProjection["visibleTurnItems"][number] {
   return {
     position: input.position,
@@ -198,11 +198,11 @@ function makeReasoningTimelineRow(input: {
       nativeItemRef: null,
       parentItemId: null,
       ordinal: input.position,
-      type: "reasoning",
+      ...(typeof input.content === "string"
+        ? { type: "reasoning" as const, text: input.content, streaming: false }
+        : { type: "command_execution" as const, ...input.content }),
       status: "completed",
       title: input.title,
-      text: input.text,
-      streaming: false,
       startedAt: now,
       completedAt: now,
       updatedAt: now,
@@ -589,24 +589,24 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
         ],
       });
       const rows: ReadonlyArray<OrchestrationV2ThreadProjection["visibleTurnItems"][number]> = [
-        makeReasoningTimelineRow({
+        makeTimelineRow({
           position: 0,
           visibility: "local",
           sourceThreadId: parentThreadId,
           sourceItemId: itemId,
           runId: activeRunId,
           title: null,
-          text,
+          content: text,
         }),
         ...Array.from({ length: 11 }, (_, index) =>
-          makeReasoningTimelineRow({
+          makeTimelineRow({
             position: index + 1,
             visibility: "local",
             sourceThreadId: parentThreadId,
             sourceItemId: TurnItemId.make(`turn-item-mcp-${index}`),
             runId: activeRunId,
             title: null,
-            text: "x".repeat(600),
+            content: "x".repeat(600),
           }),
         ),
         makeDynamicToolTimelineRow({
@@ -768,14 +768,14 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
       });
       // A long thread's newest 100 activity items, the read agents make most.
       const rows = Array.from({ length: 100 }, (_, position) =>
-        makeReasoningTimelineRow({
+        makeTimelineRow({
           position,
           visibility: "local",
           sourceThreadId: parentThreadId,
           sourceItemId: TurnItemId.make(`turn-item-mcp-long-${position}`),
           runId: activeRunId,
           title: null,
-          text: "x".repeat(1_500),
+          content: "x".repeat(1_500),
         }),
       );
       const pageOptions: Array<unknown> = [];
@@ -865,8 +865,10 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           makeProjection(currentShell(), {
             runs: [makeRun({ id: activeRunId, ordinal: 1, status: "running" })],
           });
+        const input = "echo /api/hooks/task/token\nprintf '😀'";
+        const output = "😀a".repeat(30_000);
         const rows = Array.from({ length: 60 }, (_, position) =>
-          makeReasoningTimelineRow({
+          makeTimelineRow({
             position,
             visibility: "local",
             sourceThreadId: parentThreadId,
@@ -874,7 +876,7 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
             runId: activeRunId,
             // Command titles can carry a whole command.
             title: position === 1 ? "標".repeat(60_000) : null,
-            text: position === 0 ? "😀a".repeat(30_000) : `${position} `.padEnd(3_000, "x"),
+            content: position === 0 ? { input, output } : `${position} `.padEnd(3_000, "x"),
           }),
         );
 
@@ -918,9 +920,10 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           }
           expect(positions).toEqual(rows.map((row) => row.position));
 
-          const firstRowItem = rows[0]!.item;
-          const longText = firstRowItem.type === "reasoning" ? firstRowItem.text : "";
+          const redacted = input.replace("token", "[withheld]");
           const pages: Array<string> = [];
+          const inputs: string[] = [];
+          const outputs: string[] = [];
           let textOffset: number | null = 0;
           while (textOffset !== null) {
             const result: OrchestratorMcpThreadReadResult = yield* service.readThread(makeScope(), {
@@ -934,10 +937,14 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
             const [item] = result.items;
             expect(item?.text?.isWellFormed()).toBe(true);
             pages.push(item!.text!);
+            inputs.push(item!.commandInput!);
+            outputs.push(item!.commandOutput ?? "");
             textOffset = item!.nextTextOffset ?? null;
           }
           expect(pages.length).toBeGreaterThan(1);
-          expect(pages.join("")).toBe(longText);
+          expect(pages.join("")).toBe(`$ ${redacted}\n${output}`);
+          expect(inputs.join("")).toBe(redacted);
+          expect(outputs.join("")).toBe(output);
 
           threadTitle = "標".repeat(30_000);
           const underHugeTitle = yield* service.readThread(makeScope(), {

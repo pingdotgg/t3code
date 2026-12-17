@@ -974,10 +974,13 @@ export const ProviderEvents = {
       }),
     ),
 
-  /** The provider reports the thread's latest steer as queued (`pending`) or read (`completed`). */
+  /** The provider reports the thread's latest steer as queued (`pending`), read (`completed`) or dropped (`cancelled`). */
   steerUpdated: (
     threadId: ThreadId,
-    input: { readonly status: "pending" | "completed"; readonly atPromptStart?: true },
+    input: {
+      readonly status: "pending" | "completed" | "cancelled";
+      readonly atPromptStart?: true;
+    },
   ) =>
     builder(
       threadId,

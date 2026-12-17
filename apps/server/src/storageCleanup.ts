@@ -420,7 +420,12 @@ const make = Effect.gen(function* () {
     ) {
       const root = yield* fs.realPath(worktreePath);
       const skipped = yield* sharedPnpmVirtualStore(root);
-      const incomplete = { bytes: null, reason: "worktree could not be fully inspected" };
+      // Cleanup re-walks a worktree it kept on every sweep, so traces need to say which check kept it.
+      const incomplete = (cause: string) =>
+        Effect.as(Effect.annotateCurrentSpan({ "storage_cleanup.keep_cause": cause }), {
+          bytes: null,
+          reason: "worktree could not be fully inspected",
+        });
       // A plain folder is not a checkout, so a repository at its root counts like one below it.
       const repositories = new Set(inspectRepositories === "plain-folder" ? [] : [pathKey(root)]);
       const ownCheckouts = new Set(
@@ -441,7 +446,8 @@ const make = Effect.gen(function* () {
           maxOutputBytes: 64 * 1024,
           appendTruncationMarker: true,
         });
-        if (submodules.stdoutTruncated || submodules.stderrTruncated) return incomplete;
+        if (submodules.stdoutTruncated || submodules.stderrTruncated)
+          return yield* incomplete("submodule_list_truncated");
         for (const submodule of submodules.stdout.split("\0").filter(Boolean)) {
           repositories.add(pathKey(path.resolve(submodule)));
           repositories.add(pathKey(path.resolve(submodule, ".git")));
@@ -523,15 +529,20 @@ const make = Effect.gen(function* () {
           { concurrency: "unbounded" },
         );
         for (const result of inspected) {
-          if (result === null) return incomplete;
+          if (result === null) return yield* incomplete("symlinked_directory");
           if (inspectRepositories && isNestedRepository(result.target, result.names)) {
             const names = yield* Effect.filter(result.names, (name) =>
               name.toLowerCase() === ".git"
                 ? Effect.map(isDanglingGitfile(result.target, name), (dangling) => !dangling)
                 : Effect.succeed(true),
             );
-            if (isNestedRepository(result.target, names))
+            if (isNestedRepository(result.target, names)) {
+              yield* Effect.annotateCurrentSpan({
+                "storage_cleanup.keep_cause": "nested_repository",
+                "storage_cleanup.nested_repository": path.relative(root, result.target),
+              });
               return { bytes: null, reason: "contains a nested Git repository" };
+            }
           }
           let children = result.children;
           if (!bytesExceeded) {
@@ -547,11 +558,12 @@ const make = Effect.gen(function* () {
               children = (yield* readDirectoriesOnly(result.target)).children;
             }
             directories += children.length;
-            if (directories > WORKTREE_BYTES_ENTRY_LIMIT) return incomplete;
+            if (directories > WORKTREE_BYTES_ENTRY_LIMIT)
+              return yield* incomplete("directory_limit");
           }
           for (const name of children) {
             const child = path.join(result.target, name);
-            if (!inside(root, child)) return incomplete;
+            if (!inside(root, child)) return yield* incomplete("outside_worktree");
             if (ownCheckouts.size === 0 || !ownCheckouts.has(pathKey(child))) pending.push(child);
           }
         }
@@ -560,7 +572,12 @@ const make = Effect.gen(function* () {
     },
     // No time limit: the entry cap bounds the walk, and a removal that timed out would
     // repeat the whole walk on every sweep without ever deleting the worktree.
-    Effect.orElseSucceed(() => ({ bytes: null, reason: "worktree could not be fully inspected" })),
+    Effect.catch(() =>
+      Effect.as(Effect.annotateCurrentSpan({ "storage_cleanup.keep_cause": "error" }), {
+        bytes: null,
+        reason: "worktree could not be fully inspected",
+      }),
+    ),
   );
   // For walks under a workspace lease, which provider startup waits on, or repeated under one.
   const measureWorktreeBounded = (...args: Parameters<typeof measureWorktree>) =>
@@ -891,6 +908,10 @@ const make = Effect.gen(function* () {
       return detachedHead !== "" && detachedHead !== mergedHead && "detached";
     }
     const ref = trimAsciiWhitespace(head.stdout);
+    // A deleted branch ref leaves HEAD unborn: nothing can resolve its commit.
+    const born = yield* read(["rev-parse", "--verify", "--quiet", ref], 1);
+    if (born === null) return true;
+    if (born.exitCode !== 0) return "unborn";
     const name = ref.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : null;
     return branch !== undefined && name !== branch;
   });
@@ -1718,7 +1739,11 @@ const make = Effect.gen(function* () {
     const readActiveSessions = Effect.fn("StorageCleanup.readActiveSessions")(function* () {
       const sessionRows = yield* sql<{ payload_json: string }>`
         SELECT payload_json FROM orchestration_v2_projection_provider_sessions
-        WHERE status != 'stopped'
+        WHERE rowid IN (
+          SELECT rowid FROM orchestration_v2_projection_provider_sessions
+            INDEXED BY orchestration_v2_projection_provider_sessions_instance_status_idx
+          WHERE status <> 'stopped'
+        )
       `.pipe(NodeSqliteClient.readOnly);
       return yield* Effect.forEach(sessionRows, (row) => decodeCleanupSession(row.payload_json));
     });
@@ -1749,6 +1774,8 @@ const make = Effect.gen(function* () {
       ),
       ...deletedThreads.filter((_thread, index) => !groups.has(deletedKeys[index]!)),
     ];
+    // Deleted threads can share a checkout. Reuse only reasons to keep it, never permission to remove it.
+    const dirtyWorktrees = new Map<string, string>();
     for (const thread of candidates) {
       const settings = resolveWorktreeCleanup(serverSettings, thread.projectId);
       if (!worktreeCleanupEnabled(settings) || isWslSharePath(thread.worktreePath!)) continue;
@@ -2131,6 +2158,9 @@ const make = Effect.gen(function* () {
         if (taskFolder !== null && !taskFolder.projectIsWorktree) return keep(notDueReason);
         // Only the task folder's root was checked above; its checkout may already be gone.
         if (taskFolder !== null && !(yield* fs.exists(worktreePath))) return;
+        const checkoutKey = `${thread.projectId}\0${thread.branch}\0${worktreeKey}`;
+        const dirtyReason = dirtyWorktrees.get(checkoutKey);
+        if (dirtyReason !== undefined) return keep(dirtyReason);
         const pathReason = yield* worktreePathReason(worktreePath);
         if (pathReason !== null) return keep(pathReason);
         if (
@@ -2142,6 +2172,7 @@ const make = Effect.gen(function* () {
         )
           return keep("contains a project checkout");
         const changed = yield* branchChanged(worktreePath, thread.branch);
+        if (changed === "unborn") return keep("branch ref is missing");
         // Only the merge rule can show that a detached commit on no branch survives removal.
         const detached = changed === "detached" && !eligible && settings.worktreeOnMerge;
         const keepChanged = Effect.gen(function* () {
@@ -2392,7 +2423,10 @@ const make = Effect.gen(function* () {
           return yield* removeTaskFolder(taskFolder, head.commitSha, mergedHead, trackedHeads);
         // A full status walks the whole checkout, so only a removable worktree pays for it.
         const changes = yield* localChangesReason(worktreePath, settings);
-        if (changes !== null) return keep(changes);
+        if (changes !== null) {
+          dirtyWorktrees.set(checkoutKey, changes);
+          return keep(changes);
+        }
         const blocked = yield* blockedSinceCheck(false);
         if (blocked !== null) return keep(blocked);
         // Inspect before the lease; provider startup must not wait for directory traversal.

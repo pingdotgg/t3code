@@ -72,6 +72,15 @@ describe("embeddedScripts", () => {
     expect(scriptsOf(command).map(([lang]) => lang)).toEqual([language]);
   });
 
+  it("reads CRLF line endings as line breaks while preserving source spans", () => {
+    const command =
+      "cat <<'EOF' > x.ts\r\nconst a = 1;\r\nEOF\r\npython3 -c 'print(1)'\r\necho done";
+    expect(scriptsOf(command)).toEqual([
+      ["typescript", "const a = 1;\n", "const a = 1;\r\n"],
+      ["python", "print(1)", "print(1)"],
+    ]);
+  });
+
   it.each([
     ["a script file", `python3 build.py <<EOF\ndata\nEOF`],
     ["plain commands", `rg -n "foo" src && git status`],

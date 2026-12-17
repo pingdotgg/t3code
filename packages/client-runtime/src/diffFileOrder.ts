@@ -287,6 +287,12 @@ function orderByImportsAndTier<F extends OrderableDiffFile>(
   }
   for (const name of ambiguousModuleNames) byModuleName.delete(name);
 
+  // `./z` also names `z.d.ts` when the diff holds no real `z` module.
+  for (const path of sourcePaths) {
+    const typed = /^(.+)\.d\.[cm]?ts$/.exec(path)?.[1];
+    if (typed !== undefined && !byModulePath.has(typed)) byModulePath.set(typed, path);
+  }
+
   const imports = new Map<string, ReadonlySet<string>>();
   for (const path of sourcePaths) {
     imports.set(

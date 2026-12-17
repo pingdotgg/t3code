@@ -150,4 +150,16 @@ describe("orderDiffFilesForReview", () => {
       "pnpm-lock.yaml",
     ]);
   });
+
+  it("orders an imported declaration file first unless its real module also changed", () => {
+    const importer = file("src/a.ts", ['import type { Z } from "./z";']);
+    for (const declaration of ["src/z.d.ts", "src/z.d.mts", "src/z.d.cts"]) {
+      expect(order([importer, file(declaration)])).toEqual([declaration, "src/a.ts"]);
+    }
+    expect(order([file("src/z.ts"), file("src/z.d.ts"), importer])).toEqual([
+      "src/z.d.ts",
+      "src/z.ts",
+      "src/a.ts",
+    ]);
+  });
 });

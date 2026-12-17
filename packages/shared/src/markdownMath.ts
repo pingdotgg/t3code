@@ -13,7 +13,10 @@ const mathParser = unified()
   .use(remarkMath, { singleDollarTextMath: true })
   .freeze();
 
-export function parseMarkdownWithMath(source: string, parser = mathParser) {
+export function parseMarkdownWithMath(
+  source: string,
+  parser: Pick<typeof mathParser, "parse"> = mathParser,
+) {
   const original = parser.parse(source);
   const escaped = escapeFileLinkDollars(source, (links) =>
     markdownMathRanges(source, original, links),
