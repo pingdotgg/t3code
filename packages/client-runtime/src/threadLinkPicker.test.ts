@@ -1,7 +1,20 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
 
-import { threadLinkCandidates, threadLinkMatcher } from "./ThreadLinkPicker.logic";
+import {
+  threadLinkCandidates,
+  threadLinkMatcher,
+  threadLinkPickerNotice,
+} from "./threadLinkPicker.ts";
+
+it.each([
+  ["cafe", "Café planning", undefined],
+  ["café", "Café planning", undefined],
+  ["ışık", "Işık planı", "tr-TR"],
+  ["ΒΑΣ", "ΒΑΣΗ", undefined],
+])("matches %s against %s", (query, text, locale) => {
+  expect(threadLinkMatcher(query, locale)(text)).toBe(true);
+});
 
 it("tells when the only matching active threads are on other environments", () => {
   const here = EnvironmentId.make("environment-here");
@@ -27,4 +40,20 @@ it("tells when the only matching active threads are on other environments", () =
   expect(search("old plan")).toEqual({ candidates: [], matchesElsewhere: false });
   expect(search("release")).toEqual({ candidates: [threads[0]], matchesElsewhere: false });
   expect(search("  ")).toEqual({ candidates: [threads[0]], matchesElsewhere: false });
+});
+
+it("keeps searching until other environments answer, unless a match there already explains it", () => {
+  const notice = (input: Partial<Parameters<typeof threadLinkPickerNotice>[0]>) =>
+    threadLinkPickerNotice({
+      localPending: false,
+      localFailed: false,
+      otherPending: false,
+      matchesElsewhere: false,
+      ...input,
+    });
+  expect(notice({ localPending: true, matchesElsewhere: true })).toBe("searching");
+  expect(notice({ localFailed: true, otherPending: true })).toBe("failed");
+  expect(notice({ otherPending: true })).toBe("searching");
+  expect(notice({ otherPending: true, matchesElsewhere: true })).toBe("elsewhere");
+  expect(notice({})).toBe("none");
 });
