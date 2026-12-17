@@ -76,6 +76,16 @@ describe("offeredPromptSuggestion", () => {
     expect(offeredPromptSuggestion(suggestion, summary(second), [first, second])).toBe(suggestion);
   });
 
+  it("still offers it when a queued message is removed after Edit from here", () => {
+    const first = run(RunId.make("run-1"), 1, "completed");
+    const second = run(RunId.make("run-2"), 2, "rolled_back");
+    const removed = run(RunId.make("run-3"), 3, "cancelled", false);
+    const suggestion = { runId: first.id, text: "Run the tests" };
+    expect(offeredPromptSuggestion(suggestion, summary(removed), [first, second, removed])).toBe(
+      suggestion,
+    );
+  });
+
   it("keeps hiding the suggestion when its own run was rolled back", () => {
     const first = run(RunId.make("run-1"), 1, "rolled_back");
     const second = run(RunId.make("run-2"), 2, "rolled_back");
