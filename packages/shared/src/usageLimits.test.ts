@@ -1389,6 +1389,66 @@ describe("usage limit failover", () => {
     });
   });
 
+  it("keeps the failed run's model and options on an account that offers it", () => {
+    const astra = {
+      slug: "gpt-astra",
+      name: "Astra",
+      isCustom: false,
+      capabilities: null,
+    };
+    const failedSelection = {
+      instanceId: codex1,
+      model: "gpt-astra",
+      options: [{ id: "reasoningEffort", value: "medium" }],
+    };
+    const decision = resolveUsageLimitFailover({
+      pools,
+      failedInstanceId: codex1,
+      failedSelection,
+      providers: [
+        makeProvider(codex1, "codex", { models: [astra] }),
+        makeProvider(codex2, "codex", { models: [astra] }),
+      ],
+      now,
+    });
+    expect(decision).toEqual({
+      kind: "switch",
+      selection: { ...failedSelection, instanceId: codex2 },
+      poolName: "codex",
+    });
+  });
+
+  it("takes the member's model when the account does not offer the failed run's", () => {
+    const decision = resolveUsageLimitFailover({
+      pools,
+      failedInstanceId: codex1,
+      failedSelection: { instanceId: codex1, model: "gpt-astra" },
+      providers: [makeProvider(codex1, "codex"), makeProvider(codex2, "codex")],
+      now,
+    });
+    expect(decision).toEqual({
+      kind: "switch",
+      selection: sel(codex2, "gpt-5.4"),
+      poolName: "codex",
+    });
+  });
+
+  it("takes the member's model when the switch crosses to another driver", () => {
+    const decision = resolveUsageLimitFailover({
+      pools,
+      failedInstanceId: codex1,
+      failedSelection: { instanceId: codex1, model: "gpt-astra" },
+      providers: [makeProvider(codex1, "codex"), makeProvider(claude1)],
+      spentInstances: new Map<ProviderInstanceId, string | null>([[codex1, null]]),
+      now,
+    });
+    expect(decision).toEqual({
+      kind: "switch",
+      selection: sel(claude1),
+      poolName: "claude",
+    });
+  });
+
   it("keeps listed order when usage is unknown for own-pool members", () => {
     const decision = resolveUsageLimitFailover({
       pools,

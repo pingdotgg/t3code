@@ -107,6 +107,7 @@ Add `usageLimitFailover` to `<t3-home>/userdata/settings.json` (changes reload a
 ```
 
 - **Selection order**: When a run hits a usage limit, the server tries other usable members of the same pool first (picking the one with the most remaining usage when known, otherwise listed order), then walks the remaining pools in circular order.
+- **Model after a switch**: A switch to another account of the same provider keeps the thread's model and its options when that account offers the model. Otherwise the thread continues on the model listed for the member, as it does when the switch crosses to another provider.
 - **Same-home resume and handoff**: Switching between instances that share a provider home resumes natively; switching across drivers hands off context automatically and releases any held queue.
 - **When every account is spent**: With `waitForReset: true` (the default), the server schedules the thread to resume on the account with the earliest reset time a provider reported, and posts a notice on the thread timeline. An account that failed without reporting a reset, such as an API account with no credit left, is skipped for a while (1 hour, or 6 hours for a spent balance or quota) and is never waited on. If no account reports a reset, the thread stays failed and the server tries again when a skipped account's time is up.
 - **What counts as a usage limit**: A spent subscription allowance, a spent credit balance or quota, and an HTTP 429 reported as the error's code. A crash, a timeout, or a per-minute throttle message does not switch accounts.
