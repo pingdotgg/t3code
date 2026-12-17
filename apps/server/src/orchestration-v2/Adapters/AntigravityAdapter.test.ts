@@ -1457,7 +1457,19 @@ it.effect(
       const grant = saved.codexMcpToolApprovals[0]!;
       assert.equal(grant.tool, "delegate_task");
       assert.equal(grant.driver, "antigravity");
-      const second = yield* open("thread-second");
+      let attemptedSaves = 0;
+      const second = yield* open("thread-second").pipe(
+        Effect.provideService(ProviderHost.ProviderHost, {
+          ...host,
+          settings: {
+            ...host.settings,
+            rememberToolApproval: (approval) => {
+              attemptedSaves++;
+              return host.settings.rememberToolApproval(approval);
+            },
+          },
+        }),
+      );
       assert.deepEqual(yield* second.proxy("second", "delegate_task"), allowed);
       assert.deepEqual(yield* second.request("direct", "Run mcp_t3-code_delegate_task?"), allowed);
       assert.deepEqual(
@@ -1481,12 +1493,15 @@ it.effect(
       yield* second.turn.respond({ requestId: other.requestId, decision: "acceptForSession" });
       assert.deepEqual(yield* Fiber.join(different), allowed);
       const external = yield* second
-        .proxy("external", "delegate_task", "other")
+        .proxy("external", "t3_thread_list", "other")
         .pipe(Effect.forkScoped);
       const foreign = yield* second.card("external");
       assert.isFalse(foreign.options?.some((option) => option.scope === "project"));
       yield* second.turn.respond({ requestId: foreign.requestId, decision: "acceptAlways" });
-      assert.deepEqual(yield* Fiber.join(external), allowed);
+      assert.deepEqual(yield* Fiber.join(external), {
+        outcome: { outcome: "selected", optionId: "reject" },
+      });
+      assert.equal(attemptedSaves, 0);
       assert.deepEqual((yield* host.settings.get).codexMcpToolApprovals, [grant]);
 
       const revoked = applyServerSettingsPatch(saved, { revokeCodexMcpToolApprovals: [grant] });
@@ -1530,8 +1545,10 @@ it.effect(
       assert.deepEqual(yield* Fiber.join(unsaved), allowed);
       yield* readOnly.harness.awaitEventOf(
         "turn_item.updated",
-        ({ turnItem }) =>
-          turnItem.type === "system_notice" && turnItem.title === "Tool approval not saved",
+        ({ turnItem, sessionScoped }) =>
+          sessionScoped === true &&
+          turnItem.type === "system_notice" &&
+          turnItem.title === "Tool approval not saved",
       );
     }).pipe(Effect.provide(layerSession)),
 );

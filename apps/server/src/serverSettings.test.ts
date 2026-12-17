@@ -157,6 +157,17 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         yield* fs.readFileString(config.settingsPath),
       );
       assert.deepEqual(revoked.codexMcpToolApprovals, [other]);
+      yield* service.updateProviderInstance({
+        operation: "create",
+        instanceId: antigravity.instanceId,
+        instance: { driver: antigravity.driver, config: {} },
+      });
+      yield* service.updateSettings({ rememberCodexMcpToolApproval: antigravity });
+      const removed = yield* service.updateProviderInstance({
+        operation: "remove",
+        instanceId: antigravity.instanceId,
+      });
+      assert.deepEqual(removed.codexMcpToolApprovals, [other]);
     }).pipe(Effect.provide(layerServerSettings())),
   );
 

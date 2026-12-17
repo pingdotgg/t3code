@@ -280,7 +280,10 @@ export function applyProviderInstanceMutation(
     const { [mutation.instanceId]: _removed, ...others } = entry.providerInstances;
     projectSettingsOverrides[ProjectId.make(projectId)] = { ...entry, providerInstances: others };
   }
-  return { ...settings, providerInstances, projectSettingsOverrides };
+  const codexMcpToolApprovals = settings.codexMcpToolApprovals.filter(
+    (approval) => approval.instanceId !== mutation.instanceId,
+  );
+  return { ...settings, providerInstances, projectSettingsOverrides, codexMcpToolApprovals };
 }
 
 const secretProviderConfigGuards = new Map(
