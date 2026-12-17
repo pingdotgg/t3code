@@ -32,7 +32,7 @@ function isSurrogatePairAt(text: string, index: number, code: number): boolean {
 
 // No JSON message starts with a record separator. It marks every part but the last.
 const PART_PREFIX = "\u001e";
-const SHORT_ASCII_RUN = 8;
+const LONG_ASCII_RUN = 16;
 
 // The RPC client only counts frames that decode to messages as liveness, and
 // ignores pongs, so each held-back part reads to it as one.
@@ -50,42 +50,46 @@ export function splitSocketFrame(
   let index = 0;
   const payload = partBytes - PART_PREFIX.length;
   const nonAscii = Number.isInteger(payload) && payload > 0 ? /[^\0-\x7f]/g : null;
+  // Short ASCII runs stay in the byte loop, so dense non-Latin text never pays for a
+  // regex call. 0 (never reached by the counter) disables the skip; Infinity would
+  // turn the hot comparison into a float one.
+  const longRun = nonAscii === null ? 0 : LONG_ASCII_RUN;
   let bytes = PART_PREFIX.length;
   while (index < frame.length) {
-    const code = frame.charCodeAt(index);
-    if (nonAscii !== null && code < 0x80 && frame.charCodeAt(index + 1) < 0x80) {
-      const runStart = index;
-      // A regex call costs more than a short hand scan, so only long runs pay for one.
-      const scanEnd = Math.min(frame.length, index + SHORT_ASCII_RUN);
-      index += 2;
-      while (index < scanEnd && frame.charCodeAt(index) < 0x80) index++;
-      if (index === scanEnd && index < frame.length) {
-        nonAscii.lastIndex = index;
-        index = nonAscii.test(frame) ? nonAscii.lastIndex - 1 : frame.length;
+    let run = 0;
+    while (index < frame.length) {
+      const code = frame.charCodeAt(index);
+      let size = 1;
+      if (code < 0x80) {
+        if (++run === longRun) break;
+      } else {
+        run = 0;
+        size = isSurrogatePairAt(frame, index, code) ? 4 : code < 0x800 ? 2 : 3;
       }
-      const splitAt = runStart + Math.max(0, partBytes - bytes);
-      if (splitAt >= index) {
-        bytes += index - runStart;
-        continue;
+      if (bytes + size > partBytes) {
+        parts.push(PART_PREFIX + frame.slice(start, index));
+        start = index;
+        bytes = PART_PREFIX.length;
       }
-      parts.push(PART_PREFIX + frame.slice(start, splitAt));
-      start = splitAt;
-      while (start + payload < index) {
-        parts.push(PART_PREFIX + frame.slice(start, start + payload));
-        start += payload;
-      }
-      bytes = PART_PREFIX.length + (index - start);
+      bytes += size;
+      index += size === 4 ? 2 : 1;
+    }
+    if (nonAscii === null || index >= frame.length) break;
+    const runStart = index;
+    nonAscii.lastIndex = index + 1;
+    index = nonAscii.test(frame) ? nonAscii.lastIndex - 1 : frame.length;
+    const splitAt = runStart + Math.max(0, partBytes - bytes);
+    if (splitAt >= index) {
+      bytes += index - runStart;
       continue;
     }
-    const pair = isSurrogatePairAt(frame, index, code);
-    const size = pair ? 4 : code < 0x80 ? 1 : code < 0x800 ? 2 : 3;
-    if (bytes + size > partBytes) {
-      parts.push(PART_PREFIX + frame.slice(start, index));
-      start = index;
-      bytes = PART_PREFIX.length;
+    parts.push(PART_PREFIX + frame.slice(start, splitAt));
+    start = splitAt;
+    while (start + payload < index) {
+      parts.push(PART_PREFIX + frame.slice(start, start + payload));
+      start += payload;
     }
-    bytes += size;
-    index += pair ? 2 : 1;
+    bytes = PART_PREFIX.length + (index - start);
   }
   return Arr.append(parts, frame.slice(start));
 }
