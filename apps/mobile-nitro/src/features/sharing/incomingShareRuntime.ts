@@ -11,10 +11,10 @@ import { t3Platform } from "../../platform/native.ts";
 import { addSharedAttachmentFiles } from "../../state/composerAttachments.ts";
 import { readComposerDraft, waitForComposerDraftsLoaded } from "../../state/composerDrafts.ts";
 import { environmentCatalog } from "../../state/environments.ts";
-import { beginNewChat, newChatDraftAtom, newChatSent } from "../../state/newChat.ts";
+import { beginNewChat, newChatDraftAtom, newChatSent, updateNewChat } from "../../state/newChat.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { environmentProjects } from "../../state/threads.ts";
 import { chooseOption, showAlert } from "../../ui/uikit.ts";
-import { newChatTargetsAtom, selectNewChatTarget } from "../newChat/newChatContext.ts";
 import { queueComposerDraft } from "../thread/Composer.tsx";
 import { globalVoiceSession } from "../voice/voiceSession.ts";
 import {
@@ -32,16 +32,14 @@ let pendingRerun = false;
 let pendingClearFingerprint: string | null = null;
 let waitingForTarget: ParsedIncomingShare | null = null;
 
-// The new-chat screen's own choice, so the share lands under the key its composer reads.
 function resolveNewChatEnvironmentId(): EnvironmentId | null {
+  const draft = appAtomRegistry.get(newChatDraftAtom);
+  if (draft?.environmentId) return draft.environmentId;
+  const firstProject = appAtomRegistry.get(environmentProjects.projectsAtom)[0];
+  if (firstProject) return firstProject.environmentId;
   const catalog = appAtomRegistry.get(environmentCatalog.catalogValueAtom);
-  return (
-    selectNewChatTarget(
-      appAtomRegistry.get(newChatDraftAtom)?.environmentId ?? null,
-      appAtomRegistry.get(newChatTargetsAtom),
-      catalog.entries.keys(),
-    )?.environmentId ?? null
-  );
+  const firstEntry = catalog.entries.values().next().value;
+  return firstEntry?.target.environmentId ?? null;
 }
 
 async function applyShareToTarget(
@@ -86,12 +84,16 @@ async function presentShare(share: ParsedIncomingShare): Promise<boolean> {
     if (choice < 0) return false;
   }
 
-  const sending = appAtomRegistry.get(newChatDraftAtom);
+  const sending = activeRoute.name === "NewChat" ? appAtomRegistry.get(newChatDraftAtom) : null;
   // A share that arrives mid-send goes to the next draft, not the thread being sent.
-  if (activeRoute.name === "NewChat" && sending !== null) await newChatSent(sending.threadId);
+  if (sending !== null) await newChatSent(sending.threadId);
   let draft = appAtomRegistry.get(newChatDraftAtom);
   if (appAtomRegistry.get(activeNavigationRouteAtom).name !== "NewChat" || draft === null) {
     beginNewChat();
+    // Keep the environment the sent draft was on, which the share would have used before.
+    if (sending?.environmentId && appAtomRegistry.get(newChatDraftAtom)?.environmentId === null) {
+      updateNewChat({ environmentId: sending.environmentId });
+    }
     draft = appAtomRegistry.get(newChatDraftAtom);
   }
   const environmentId = resolveNewChatEnvironmentId();
