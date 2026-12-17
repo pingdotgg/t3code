@@ -1180,15 +1180,16 @@ const PendingQuestions = Schema.Struct({
 const PendingRequestAnswered = Schema.Struct({ sequence: NonNegativeInt });
 
 /**
- * The message as the question's answer, or null when it is not one. A question that takes typed
- * text gets the message as sent; a fixed choice gets the one option the message names.
+ * A fixed choice or checkbox named by the message, or the original text when custom answers
+ * are allowed. A checkbox must be sent as a list so ACP forms don't treat it as "Other".
  */
 function messageAnswer(
   question: (typeof PendingQuestions.Type)["questions"][number],
   message: string,
 ) {
   if (question.multiSelect === true && (question.minSelections ?? 1) > 1) return null;
-  if (question.allowCustomAnswer !== false) return message;
+  const allowsCustomAnswer = question.allowCustomAnswer !== false;
+  if (allowsCustomAnswer && question.multiSelect !== true) return message;
   const options = question.options.map(({ label, value }) => ({ label, value: value ?? label }));
   // Provider values are exact: two options can differ only in whitespace.
   const exact = options.some(({ value }) => value === message);
@@ -1203,7 +1204,7 @@ function messageAnswer(
         ),
       ];
   const [value, ...others] = named;
-  if (value === undefined || others.length > 0) return null;
+  if (value === undefined || others.length > 0) return allowsCustomAnswer ? message : null;
   return question.multiSelect === true ? [value] : value;
 }
 
