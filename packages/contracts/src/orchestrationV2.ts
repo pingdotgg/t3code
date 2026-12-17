@@ -904,6 +904,8 @@ const WorktreeLaunchStrategy = Schema.Struct({
         description: "Tracked Git folders to give a worktree. Default: all, or none above 8.",
       }),
   ),
+  /** With no `repositories`: every tracked Git folder, however many; a discovered one that fails is skipped. */
+  uncapped: Schema.optional(Schema.Boolean),
 });
 
 const ExistingWorkspaceLaunchStrategies = [

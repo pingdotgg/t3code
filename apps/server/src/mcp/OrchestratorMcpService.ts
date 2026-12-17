@@ -3393,7 +3393,7 @@ const make = Effect.gen(function* () {
       );
       let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
       const childRepositories = Effect.fn("OrchestratorMcpService.childRepositories")(function* () {
-        const repositories = yield* threadLaunch
+        return yield* threadLaunch
           .childWorktreeRepositories({
             projectId: parent.thread.projectId,
             parentWorktreePath: parent.thread.worktreePath,
@@ -3406,7 +3406,6 @@ const make = Effect.gen(function* () {
               ),
             ),
           );
-        return repositories === undefined ? {} : { repositories };
       });
       if (
         input.isolation === "worktree" &&

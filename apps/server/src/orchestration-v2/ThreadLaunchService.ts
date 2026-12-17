@@ -93,6 +93,7 @@ export type ThreadLaunchWorkspaceStrategy =
       readonly branch?: string | undefined;
       readonly startFromOrigin?: boolean | undefined;
       readonly repositories?: ReadonlyArray<{ readonly path: string }> | undefined;
+      readonly uncapped?: boolean | undefined;
     };
 
 export interface ThreadLaunchInitialMessage {
@@ -309,7 +310,13 @@ export class ThreadLaunchService extends Context.Service<
     readonly childWorktreeRepositories: (input: {
       readonly projectId: ProjectId;
       readonly parentWorktreePath: string | null;
-    }) => Effect.Effect<ReadonlyArray<{ readonly path: string }> | undefined, TaskFolderError>;
+    }) => Effect.Effect<
+      {
+        readonly repositories?: ReadonlyArray<{ readonly path: string }>;
+        readonly uncapped?: true;
+      },
+      TaskFolderError
+    >;
     /**
      * A person's worktree request runs in the folder when the project is a plain folder with no
      * repository to check out; agents keep the not-a-repository error from `checkWorktreeBase`.
@@ -813,7 +820,9 @@ const make = Effect.gen(function* () {
             projectId: project.id,
             repositories: input.workspaceStrategy.repositories,
             // Nobody is there to choose repositories for a scheduled run.
-            uncapped: input.initialMessage?.scheduledTaskId !== undefined,
+            uncapped:
+              input.workspaceStrategy.uncapped === true ||
+              input.initialMessage?.scheduledTaskId !== undefined,
           })
           .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)));
         // A plain project folder has no branch of its own to fetch or start from.
@@ -2040,18 +2049,19 @@ const make = Effect.gen(function* () {
         yield* TaskFolders.requireSomeRepository(
           yield* taskFolders.plan({ projectId: input.projectId, repositories }),
         );
-        return repositories;
+        return { repositories };
       }
       // delegate_task cannot name repositories, so the agent cannot choose them for its child.
       const plan = yield* taskFolders.plan({ projectId: input.projectId, uncapped: true });
       yield* TaskFolders.requireSomeRepository(plan);
-      // Past the cap, the launch's own default selection would take none of them. A layout
-      // command picks its own checkouts from an empty selection, so it keeps that.
+      // Past the cap, the launch's own default selection would take none of them; uncapped, the
+      // ones nobody chose still stay optional. A layout command picks its own checkouts from an
+      // empty selection, so it keeps that.
       return plan !== null &&
         !plan.laysOutFolder &&
         plan.repositories.length > TASK_FOLDER_DEFAULT_REPOSITORIES_MAX
-        ? plan.repositories.map((repository) => ({ path: repository.path }))
-        : undefined;
+        ? { uncapped: true }
+        : {};
     });
 
   return ThreadLaunchService.of({
