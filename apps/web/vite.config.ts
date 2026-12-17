@@ -366,6 +366,34 @@ function bundledDevStableNamesPlugin(): Plugin {
   };
 }
 
+function preloadMainPlugin(): Plugin {
+  let base = "/";
+  return {
+    name: "t3code:preload-main",
+    configResolved(config) {
+      base = config.base;
+    },
+    transformIndexHtml: {
+      order: "post",
+      handler(_html, { path, bundle }) {
+        if (path !== "/index.html") return;
+        const main = Object.values(bundle ?? {}).find(
+          (c) => c.type === "chunk" && /[/\\]src[/\\]main\.tsx$/.test(c.facadeModuleId ?? ""),
+        );
+        if (main?.type !== "chunk") return;
+        return [main.fileName, ...(main.viteMetadata?.importedCss ?? [])].map((file, index) => ({
+          tag: "link",
+          attrs: {
+            crossorigin: true,
+            href: base + file,
+            ...(index === 0 ? { rel: "modulepreload" } : { rel: "preload", as: "style" }),
+          },
+        }));
+      },
+    },
+  };
+}
+
 // Stamps index.html's title with the name branding.ts resolves once the app
 // loads, so a tab opens on the right channel instead of flashing another's.
 // Desktop swaps in its injected branding from an inline script in index.html.
@@ -410,6 +438,7 @@ export default defineConfig(({ command, mode }) => {
     assetsInclude: ["**/*.wasm"],
     plugins: [
       bootstrapTitlePlugin(),
+      preloadMainPlugin(),
       devCompressionPlugin(),
       desktopFrontendPlugin(),
       chunkCycleGuardPlugin(),
