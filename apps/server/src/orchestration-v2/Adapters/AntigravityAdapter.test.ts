@@ -2451,6 +2451,43 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         );
       }).pipe(Effect.provide(layerSession)),
     );
+
+    // regression: #51206 agy left the steer's session/prompt open after its final reply
+    it.effect("completes a steered turn whose steer prompt stays open", () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("t3-ag-open-steer-");
+        yield* profile.appendStep(14, 3, "prompt 1");
+        const agy = yield* openRunningCommand(
+          { WaitMsBeforeAsync: 500 },
+          {
+            profileDirectory: profile.dir,
+            agentVersion: "1.5.11",
+            holdsFirstPrompt: true,
+            skipInitialReply: true,
+            skipInitialUsage: true,
+            hasPendingReply: () => Effect.succeed(false),
+          },
+        );
+        const steerId = MessageId.make("message-antigravity-open-steer");
+        const turn = yield* agy.thread.startTurn("prompt 1");
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.nativeItemRef?.nativeId === agy.command.toolCallId,
+        );
+        yield* turn.steer("Keep it brief", { messageId: steerId });
+        yield* profile.appendStep(14, 3, "Keep it brief");
+        yield* profile.appendStep(15, 3, "Brief answer.");
+        yield* agy.send(u.msg("Brief answer."));
+        yield* agy.send(AGY_USAGE);
+        const terminal = yield* turn.awaitTerminal().pipe(Effect.forkScoped);
+        yield* TestClock.adjust("10 seconds");
+        assert.equal((yield* Fiber.join(terminal)).status, "completed");
+        assert.deepEqual(steerEvents(agy.harness.events()), [
+          [steerId, "pending", false],
+          [steerId, "completed", false],
+        ]);
+      }).pipe(Effect.provide(layerSession)),
+    );
   });
 
   it.effect.each([
@@ -2723,6 +2760,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         yield* TestClock.adjust("3 seconds");
         yield* turn1.awaitTerminal();
         assert.equal(agy.harness.subagents().at(-1)?.status, "idle");
+        const idleStartedAt = agy.harness.subagents().at(-1)?.startedAt;
 
         const afterTurn1 = agy.harness.events().length;
         const turn2 = yield* agy.thread.startTurn("round 2");
@@ -2747,6 +2785,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         );
         const reactivated = agy.harness.eventsOf("subagent.updated").at(-1)?.subagent;
         assert.deepEqual([reactivated?.status, reactivated?.runId], ["running", turn2.runId]);
+        assert.notDeepEqual(reactivated?.startedAt, idleStartedAt);
 
         yield* agy.harness.awaitEventOf(
           "turn_item.updated",

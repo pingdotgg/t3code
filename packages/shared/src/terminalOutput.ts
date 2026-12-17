@@ -1369,6 +1369,8 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
   let plainParts: string[] | undefined = replayEdits ? [] : undefined;
   let plainStart = 0;
   let eraseBudget = 4 * columnLimit;
+  // A short REP sequence can draw a full-width rule. Bound expansion including combining marks.
+  let repeatBudget = Math.max(256, 4 * line.length);
 
   const skipControl = (start: number, end: number) => {
     if (start > plainStart) plainParts?.push(line.slice(plainStart, start));
@@ -1465,6 +1467,20 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
         const distance = first || 1;
         if (command === "K" && (first === 0 || first === 1 || first === 2)) {
           if (!erase(first)) return undefined;
+        } else if (command === "b") {
+          const width = columns[col - 1] === 1 ? 2 : 1;
+          const at = col - width;
+          // As in live output, an erased cell or a cursor splitting a wide glyph repeats a space.
+          const split = columns[col] === 1;
+          if (at < 0 || at >= length) continue;
+          const repeated = split || columns[at] === 0 ? 0x20 : columns[at]! - 2;
+          plainParts = undefined;
+          const marks = split ? undefined : suffixes.get(at);
+          const cost = width + (marks?.length ?? 0);
+          const copies = Math.min(distance, Math.floor(repeatBudget / cost));
+          repeatBudget -= copies * cost;
+          eraseBudget += copies * width;
+          for (let i = 0; i < copies; i++) write(repeated, marks);
         } else if (command === "X" && col < length) {
           plainParts = undefined;
           const end = Math.min(length, col + distance);
@@ -1572,7 +1588,10 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
       }
       continue;
     }
-    if (point === 0x7f) continue;
+    if (point !== 0x7f) write(point);
+  }
+
+  function write(point: number, marks?: string) {
     const character = String.fromCodePoint(point);
     const width = characterWidth(character);
     if (col < clearedPrefix) {
@@ -1585,7 +1604,7 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
         wrotePrefix = true;
         length = Math.max(length, col);
       } else suffixes.set(base, (suffixes.get(base) ?? "") + character);
-      continue;
+      return;
     }
     const end = col + width;
     if (end > columns.length) {
@@ -1596,7 +1615,8 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
     clearBoundary(col);
     if (columns[end] === 1) columns[end] = 0;
     if (!wrotePrefix) prefixes.delete(col);
-    suffixes.delete(col);
+    if (marks) suffixes.set(col, marks);
+    else suffixes.delete(col);
     columns[col] = point + 2;
     if (width === 2) {
       columns[col + 1] = 1;
