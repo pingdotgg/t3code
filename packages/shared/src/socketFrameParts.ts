@@ -32,6 +32,7 @@ function isSurrogatePairAt(text: string, index: number, code: number): boolean {
 
 // No JSON message starts with a record separator. It marks every part but the last.
 const PART_PREFIX = "\u001e";
+const SHORT_ASCII_RUN = 8;
 
 // The RPC client only counts frames that decode to messages as liveness, and
 // ignores pongs, so each held-back part reads to it as one.
@@ -54,8 +55,14 @@ export function splitSocketFrame(
     const code = frame.charCodeAt(index);
     if (nonAscii !== null && code < 0x80 && frame.charCodeAt(index + 1) < 0x80) {
       const runStart = index;
-      nonAscii.lastIndex = index + 2;
-      index = nonAscii.test(frame) ? nonAscii.lastIndex - 1 : frame.length;
+      // A regex call costs more than a short hand scan, so only long runs pay for one.
+      const scanEnd = Math.min(frame.length, index + SHORT_ASCII_RUN);
+      index += 2;
+      while (index < scanEnd && frame.charCodeAt(index) < 0x80) index++;
+      if (index === scanEnd && index < frame.length) {
+        nonAscii.lastIndex = index;
+        index = nonAscii.test(frame) ? nonAscii.lastIndex - 1 : frame.length;
+      }
       const splitAt = runStart + Math.max(0, partBytes - bytes);
       if (splitAt >= index) {
         bytes += index - runStart;
