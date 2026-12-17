@@ -53,7 +53,7 @@ import { environmentProjects } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { ButtonChip, ChipRow, FilterMenuChip } from "../../ui/MenuChips.tsx";
 import { filterGroup, NavigationBar } from "../../ui/NavigationBar.tsx";
-import { useForgeListTitle } from "../forge/forgeList.tsx";
+import { useForgeListTitle } from "../forge/forgeListState.ts";
 import { useTheme } from "../../ui/theme.ts";
 import {
   FORGE_LIST_SKELETON_ROWS,

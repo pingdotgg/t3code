@@ -46,7 +46,6 @@ import {
   selectThreadModel,
 } from "../../state/threads.ts";
 import { alert, showAlert } from "../../ui/uikit.ts";
-import { queueComposerDraft } from "../thread/Composer.tsx";
 import { applyLinkedPromptToThreadDraft, showPromptLinkNotice } from "./prompt-link-actions.ts";
 import {
   latestThreadEnvironmentIds,
@@ -128,7 +127,11 @@ function writeDraft(
   ref: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId },
   request: LinkedDraftRequest,
 ): boolean {
-  if (request.prompt) queueComposerDraft(ref, request.prompt.text);
+  if (request.prompt) {
+    const { queueComposerDraft } =
+      require("../thread/Composer.tsx") as typeof import("../thread/Composer.tsx");
+    queueComposerDraft(ref, request.prompt.text);
+  }
   if (request.provider === null) return false;
   const providers =
     appAtomRegistry.get(serverEnvironment.configValueAtom(ref.environmentId))?.providers ?? [];

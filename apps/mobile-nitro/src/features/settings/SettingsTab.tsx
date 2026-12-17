@@ -6,48 +6,14 @@ import { Platform } from "nitro-ui-core";
 import { useMessages } from "../../i18n/messages.ts";
 import { createSheetSplitNavigator } from "../../navigation/createSheetSplitNavigator.tsx";
 import { detailScreens } from "../../navigation/detailScreens.tsx";
+import { lazyScreen } from "../../navigation/lazyScreen.ts";
 import { routePresentation } from "../../navigation/routePresentations.ts";
 import { SplitEmptyDetail } from "../../navigation/SplitEmptyDetail.tsx";
 import type { DetailRoutes, SettingsRoutes, UsageRoutes } from "../../routes.ts";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { HomeScreen } from "../home/HomeScreen.tsx";
-import { IssuesScreen } from "../issues/IssuesScreen.tsx";
-import { PullRequestsScreen } from "../pull-requests/PullRequestsScreen.tsx";
-import { UsageAccountScreen } from "../usage/UsageAccountScreen.tsx";
-import { UsageScreen } from "../usage/UsageScreen.tsx";
-import {
-  AboutScreen,
-  ClientStorageScreen,
-  DiagnosticsScreen,
-  LegalScreen,
-  LicenseDetailScreen,
-  LicensesScreen,
-} from "./AboutScreens.tsx";
-import { AddEnvironmentScreen } from "./AddEnvironmentScreen.tsx";
-import { AppearanceScreen } from "./AppearanceScreen.tsx";
-import { ArchiveScreen } from "./ArchiveScreen.tsx";
-import { ConnectOnboardingScreen } from "./ConnectOnboardingScreen.tsx";
-import { EnvironmentScreen } from "./EnvironmentScreen.tsx";
-import { EnvironmentsScreen } from "./EnvironmentsScreen.tsx";
-import { LabsScreen } from "./LabsScreen.tsx";
-import { NavigationTabsScreen } from "./NavigationTabsScreen.tsx";
-import { NotificationsScreen } from "./NotificationsScreen.tsx";
-import { ChatScreen, GeneralScreen, KeyboardScreen, LanguageScreen } from "./PreferencePages.tsx";
-import { ProjectScreen, ProjectsScreen } from "./ProjectsScreen.tsx";
-import { ProvidersScreen } from "./ProvidersScreen.tsx";
-import { ScheduledTaskBranchScreen, ScheduledTaskThreadScreen } from "./ScheduledTaskPickers.tsx";
-import { ScheduledTaskScreen, ScheduledTasksScreen } from "./ScheduledTasksScreen.tsx";
-import { HomeWidgetsScreen } from "./HomeWidgetsScreen.tsx";
-import { SERVER_SETTINGS_TITLES, ServerSettingsScreen } from "./ServerSettingsScreen.tsx";
+import { SERVER_SETTINGS_TITLES } from "./serverSettingsTitles.ts";
 import { SettingsScreen } from "./SettingsScreen.tsx";
-import { IssueTrackerScreen, SourceControlProviderScreen } from "./SourceControlScreens.tsx";
-import { ThreadRowsScreen } from "./ThreadRowsScreen.tsx";
-import {
-  CloudVoiceScreen,
-  VoiceAdvancedScreen,
-  VoiceModelsScreen,
-  VoiceScreen,
-} from "./VoiceScreens.tsx";
 
 const SettingsStack = createSheetSplitNavigator<
   SettingsRoutes & DetailRoutes & Pick<UsageRoutes, "UsageAccount">
@@ -65,33 +31,168 @@ function standardSettings<P extends object>(Component: ComponentType<P>): Compon
   };
 }
 
-const StandardEnvironmentScreen = standardSettings(EnvironmentScreen);
-const StandardNotificationsScreen = standardSettings(NotificationsScreen);
-const StandardGeneralScreen = standardSettings(GeneralScreen);
-const StandardLanguageScreen = standardSettings(LanguageScreen);
-const StandardAppearanceScreen = standardSettings(AppearanceScreen);
-const StandardThreadRowsScreen = standardSettings(ThreadRowsScreen);
-const StandardNavigationTabsScreen = standardSettings(NavigationTabsScreen);
-const StandardChatScreen = standardSettings(ChatScreen);
-const StandardKeyboardScreen = standardSettings(KeyboardScreen);
-const StandardVoiceScreen = standardSettings(VoiceScreen);
-const StandardVoiceAdvancedScreen = standardSettings(VoiceAdvancedScreen);
-const StandardVoiceModelsScreen = standardSettings(VoiceModelsScreen);
-const StandardCloudVoiceScreen = standardSettings(CloudVoiceScreen);
-const StandardProvidersScreen = standardSettings(ProvidersScreen);
-const StandardSourceControlProviderScreen = standardSettings(SourceControlProviderScreen);
-const StandardIssueTrackerScreen = standardSettings(IssueTrackerScreen);
-const StandardScheduledTasksScreen = standardSettings(ScheduledTasksScreen);
-const StandardHomeWidgetsScreen = standardSettings(HomeWidgetsScreen);
-const StandardScheduledTaskScreen = standardSettings(ScheduledTaskScreen);
-const StandardProjectsScreen = standardSettings(ProjectsScreen);
-const StandardProjectScreen = standardSettings(ProjectScreen);
-const StandardAboutScreen = standardSettings(AboutScreen);
-const StandardClientStorageScreen = standardSettings(ClientStorageScreen);
-const StandardDiagnosticsScreen = standardSettings(DiagnosticsScreen);
-const StandardLicenseDetailScreen = standardSettings(LicenseDetailScreen);
-const StandardLabsScreen = standardSettings(LabsScreen);
-const StandardUsageAccountScreen = standardSettings(UsageAccountScreen);
+function lazyStandardSettings<P extends object = object>(
+  load: () => ComponentType<P>,
+): () => ComponentType<P> {
+  return lazyScreen(() => standardSettings(load()));
+}
+
+const getEnvironmentsScreen = lazyScreen(
+  () =>
+    (require("./EnvironmentsScreen.tsx") as typeof import("./EnvironmentsScreen.tsx"))
+      .EnvironmentsScreen,
+);
+const getStandardEnvironmentScreen = lazyStandardSettings(
+  () =>
+    (require("./EnvironmentScreen.tsx") as typeof import("./EnvironmentScreen.tsx"))
+      .EnvironmentScreen,
+);
+const getAddEnvironmentScreen = lazyScreen(
+  () =>
+    (require("./AddEnvironmentScreen.tsx") as typeof import("./AddEnvironmentScreen.tsx"))
+      .AddEnvironmentScreen,
+);
+const getStandardNotificationsScreen = lazyStandardSettings(
+  () =>
+    (require("./NotificationsScreen.tsx") as typeof import("./NotificationsScreen.tsx"))
+      .NotificationsScreen,
+);
+const getStandardGeneralScreen = lazyStandardSettings(
+  () => (require("./PreferencePages.tsx") as typeof import("./PreferencePages.tsx")).GeneralScreen,
+);
+const getStandardLanguageScreen = lazyStandardSettings(
+  () => (require("./PreferencePages.tsx") as typeof import("./PreferencePages.tsx")).LanguageScreen,
+);
+const getStandardAppearanceScreen = lazyStandardSettings(
+  () =>
+    (require("./AppearanceScreen.tsx") as typeof import("./AppearanceScreen.tsx")).AppearanceScreen,
+);
+const getStandardThreadRowsScreen = lazyStandardSettings(
+  () =>
+    (require("./ThreadRowsScreen.tsx") as typeof import("./ThreadRowsScreen.tsx")).ThreadRowsScreen,
+);
+const getStandardNavigationTabsScreen = lazyStandardSettings(
+  () =>
+    (require("./NavigationTabsScreen.tsx") as typeof import("./NavigationTabsScreen.tsx"))
+      .NavigationTabsScreen,
+);
+const getStandardChatScreen = lazyStandardSettings(
+  () => (require("./PreferencePages.tsx") as typeof import("./PreferencePages.tsx")).ChatScreen,
+);
+const getStandardKeyboardScreen = lazyStandardSettings(
+  () => (require("./PreferencePages.tsx") as typeof import("./PreferencePages.tsx")).KeyboardScreen,
+);
+const getStandardVoiceScreen = lazyStandardSettings(
+  () => (require("./VoiceScreens.tsx") as typeof import("./VoiceScreens.tsx")).VoiceScreen,
+);
+const getStandardVoiceAdvancedScreen = lazyStandardSettings(
+  () => (require("./VoiceScreens.tsx") as typeof import("./VoiceScreens.tsx")).VoiceAdvancedScreen,
+);
+const getStandardVoiceModelsScreen = lazyStandardSettings(
+  () => (require("./VoiceScreens.tsx") as typeof import("./VoiceScreens.tsx")).VoiceModelsScreen,
+);
+const getStandardCloudVoiceScreen = lazyStandardSettings(
+  () => (require("./VoiceScreens.tsx") as typeof import("./VoiceScreens.tsx")).CloudVoiceScreen,
+);
+const getStandardProvidersScreen = lazyStandardSettings(
+  () =>
+    (require("./ProvidersScreen.tsx") as typeof import("./ProvidersScreen.tsx")).ProvidersScreen,
+);
+const getServerSettingsScreen = lazyScreen(
+  () =>
+    (require("./ServerSettingsScreen.tsx") as typeof import("./ServerSettingsScreen.tsx"))
+      .ServerSettingsScreen,
+);
+const getStandardSourceControlProviderScreen = lazyStandardSettings(
+  () =>
+    (require("./SourceControlScreens.tsx") as typeof import("./SourceControlScreens.tsx"))
+      .SourceControlProviderScreen,
+);
+const getStandardIssueTrackerScreen = lazyStandardSettings(
+  () =>
+    (require("./SourceControlScreens.tsx") as typeof import("./SourceControlScreens.tsx"))
+      .IssueTrackerScreen,
+);
+const getStandardScheduledTasksScreen = lazyStandardSettings(
+  () =>
+    (require("./ScheduledTasksScreen.tsx") as typeof import("./ScheduledTasksScreen.tsx"))
+      .ScheduledTasksScreen,
+);
+const getStandardHomeWidgetsScreen = lazyStandardSettings(
+  () =>
+    (require("./HomeWidgetsScreen.tsx") as typeof import("./HomeWidgetsScreen.tsx"))
+      .HomeWidgetsScreen,
+);
+const getStandardScheduledTaskScreen = lazyStandardSettings(
+  () =>
+    (require("./ScheduledTasksScreen.tsx") as typeof import("./ScheduledTasksScreen.tsx"))
+      .ScheduledTaskScreen,
+);
+const getScheduledTaskBranchScreen = lazyScreen(
+  () =>
+    (require("./ScheduledTaskPickers.tsx") as typeof import("./ScheduledTaskPickers.tsx"))
+      .ScheduledTaskBranchScreen,
+);
+const getScheduledTaskThreadScreen = lazyScreen(
+  () =>
+    (require("./ScheduledTaskPickers.tsx") as typeof import("./ScheduledTaskPickers.tsx"))
+      .ScheduledTaskThreadScreen,
+);
+const getStandardProjectsScreen = lazyStandardSettings(
+  () => (require("./ProjectsScreen.tsx") as typeof import("./ProjectsScreen.tsx")).ProjectsScreen,
+);
+const getStandardProjectScreen = lazyStandardSettings(
+  () => (require("./ProjectsScreen.tsx") as typeof import("./ProjectsScreen.tsx")).ProjectScreen,
+);
+const getStandardAboutScreen = lazyStandardSettings(
+  () => (require("./AboutScreens.tsx") as typeof import("./AboutScreens.tsx")).AboutScreen,
+);
+const getStandardClientStorageScreen = lazyStandardSettings(
+  () => (require("./AboutScreens.tsx") as typeof import("./AboutScreens.tsx")).ClientStorageScreen,
+);
+const getStandardDiagnosticsScreen = lazyStandardSettings(
+  () => (require("./AboutScreens.tsx") as typeof import("./AboutScreens.tsx")).DiagnosticsScreen,
+);
+const getLicensesScreen = lazyScreen(
+  () => (require("./AboutScreens.tsx") as typeof import("./AboutScreens.tsx")).LicensesScreen,
+);
+const getStandardLicenseDetailScreen = lazyStandardSettings(
+  () => (require("./AboutScreens.tsx") as typeof import("./AboutScreens.tsx")).LicenseDetailScreen,
+);
+const getLegalScreen = lazyScreen(
+  () => (require("./AboutScreens.tsx") as typeof import("./AboutScreens.tsx")).LegalScreen,
+);
+const getConnectOnboardingScreen = lazyScreen(
+  () =>
+    (require("./ConnectOnboardingScreen.tsx") as typeof import("./ConnectOnboardingScreen.tsx"))
+      .ConnectOnboardingScreen,
+);
+const getStandardLabsScreen = lazyStandardSettings(
+  () => (require("./LabsScreen.tsx") as typeof import("./LabsScreen.tsx")).LabsScreen,
+);
+const getArchiveScreen = lazyScreen(
+  () => (require("./ArchiveScreen.tsx") as typeof import("./ArchiveScreen.tsx")).ArchiveScreen,
+);
+const getPullRequestsScreen = lazyScreen(
+  () =>
+    (
+      require("../pull-requests/PullRequestsScreen.tsx") as typeof import("../pull-requests/PullRequestsScreen.tsx")
+    ).PullRequestsScreen,
+);
+const getIssuesScreen = lazyScreen(
+  () =>
+    (require("../issues/IssuesScreen.tsx") as typeof import("../issues/IssuesScreen.tsx"))
+      .IssuesScreen,
+);
+const getUsageScreen = lazyScreen(
+  () =>
+    (require("../usage/UsageScreen.tsx") as typeof import("../usage/UsageScreen.tsx")).UsageScreen,
+);
+const getStandardUsageAccountScreen = lazyStandardSettings(
+  () =>
+    (require("../usage/UsageAccountScreen.tsx") as typeof import("../usage/UsageAccountScreen.tsx"))
+      .UsageAccountScreen,
+);
 
 export function SettingsTab() {
   const m = useMessages();
@@ -109,105 +210,105 @@ export function SettingsTab() {
       />
       <SettingsStack.Screen
         name="Environments"
-        component={EnvironmentsScreen}
+        getComponent={getEnvironmentsScreen}
         getId={() => "Environments"}
         options={{ title: m(msg("Environments")) }}
       />
       <SettingsStack.Screen
         name="Environment"
-        component={StandardEnvironmentScreen}
+        getComponent={getStandardEnvironmentScreen}
         options={{ title: m(msg("Environment")) }}
       />
       <SettingsStack.Screen
         name="AddEnvironment"
-        component={AddEnvironmentScreen}
+        getComponent={getAddEnvironmentScreen}
         getId={() => "AddEnvironment"}
         options={{ title: m(msg("Add Environment")) }}
       />
       <SettingsStack.Screen
         name="Notifications"
-        component={StandardNotificationsScreen}
+        getComponent={getStandardNotificationsScreen}
         getId={() => "Notifications"}
         options={{ title: m(msg("Notifications")) }}
       />
       <SettingsStack.Screen
         name="General"
-        component={StandardGeneralScreen}
+        getComponent={getStandardGeneralScreen}
         getId={() => "General"}
         options={{ title: m(msg("General")) }}
       />
       <SettingsStack.Screen
         name="Language"
-        component={StandardLanguageScreen}
+        getComponent={getStandardLanguageScreen}
         options={{ title: m(msg("Language")) }}
       />
       <SettingsStack.Screen
         name="Appearance"
-        component={StandardAppearanceScreen}
+        getComponent={getStandardAppearanceScreen}
         getId={() => "Appearance"}
         options={{ title: m(msg("Appearance")) }}
       />
       <SettingsStack.Screen
         name="ThreadRows"
-        component={StandardThreadRowsScreen}
+        getComponent={getStandardThreadRowsScreen}
         getId={() => "ThreadRows"}
         options={{ title: m(msg("Thread rows")) }}
       />
       <SettingsStack.Screen
         name="NavigationTabs"
-        component={StandardNavigationTabsScreen}
+        getComponent={getStandardNavigationTabsScreen}
         getId={() => "NavigationTabs"}
         options={{ title: m(msg("Navigation tabs")) }}
       />
       <SettingsStack.Screen
         name="Chat"
-        component={StandardChatScreen}
+        getComponent={getStandardChatScreen}
         getId={() => "Chat"}
         options={{ title: m(msg("Chat")) }}
       />
       <SettingsStack.Screen
         name="Keyboard"
-        component={StandardKeyboardScreen}
+        getComponent={getStandardKeyboardScreen}
         getId={() => "Keyboard"}
         options={{ title: m(msg("Keyboard")) }}
       />
       <SettingsStack.Screen
         name="Voice"
-        component={StandardVoiceScreen}
+        getComponent={getStandardVoiceScreen}
         getId={() => "Voice"}
         options={{ title: m(msg("Voice")) }}
       />
       <SettingsStack.Screen
         name="VoiceAdvanced"
-        component={StandardVoiceAdvancedScreen}
+        getComponent={getStandardVoiceAdvancedScreen}
         getId={() => "VoiceAdvanced"}
         options={{ title: m(msg("Advanced")) }}
       />
       <SettingsStack.Screen
         name="VoiceModels"
-        component={StandardVoiceModelsScreen}
+        getComponent={getStandardVoiceModelsScreen}
         options={{ title: m(msg("Transcription models")) }}
       />
       <SettingsStack.Screen
         name="CloudVoice"
-        component={StandardCloudVoiceScreen}
+        getComponent={getStandardCloudVoiceScreen}
         options={{ title: m(msg("Cloud providers")) }}
       />
       <SettingsStack.Screen
         name="Providers"
-        component={StandardProvidersScreen}
+        getComponent={getStandardProvidersScreen}
         getId={() => "Providers"}
         options={{ title: m(msg("Providers")) }}
       />
       <SettingsStack.Screen
         name="ServerSettings"
-        component={ServerSettingsScreen}
+        getComponent={getServerSettingsScreen}
         getId={({ params }) => params.page}
         options={({ route }) => ({ title: m(SERVER_SETTINGS_TITLES[route.params.page]) })}
       />
       <SettingsStack.Screen
         name="SourceControlProvider"
-        component={StandardSourceControlProviderScreen}
+        getComponent={getStandardSourceControlProviderScreen}
         options={({ route }) => ({
           title:
             sourceControlClients.find(route.params.kind)?.label ??
@@ -216,24 +317,24 @@ export function SettingsTab() {
       />
       <SettingsStack.Screen
         name="IssueTracker"
-        component={StandardIssueTrackerScreen}
+        getComponent={getStandardIssueTrackerScreen}
         options={{ title: m(msg("Issue tracker")) }}
       />
       <SettingsStack.Screen
         name="ScheduledTasks"
-        component={StandardScheduledTasksScreen}
+        getComponent={getStandardScheduledTasksScreen}
         getId={() => "ScheduledTasks"}
         options={{ title: m(msg("Scheduled tasks")) }}
       />
       <SettingsStack.Screen
         name="HomeWidgets"
-        component={StandardHomeWidgetsScreen}
+        getComponent={getStandardHomeWidgetsScreen}
         getId={() => "HomeWidgets"}
         options={{ title: m(msg("Home Screen widgets")) }}
       />
       <SettingsStack.Screen
         name="ScheduledTask"
-        component={StandardScheduledTaskScreen}
+        getComponent={getStandardScheduledTaskScreen}
         options={({ route }) => ({
           title:
             route.params.taskId === null ? m(msg("New scheduled task")) : m(msg("Scheduled task")),
@@ -241,70 +342,70 @@ export function SettingsTab() {
       />
       <SettingsStack.Screen
         name="ScheduledTaskBranch"
-        component={ScheduledTaskBranchScreen}
+        getComponent={getScheduledTaskBranchScreen}
         options={{ title: m(msg("Base branch")) }}
       />
       <SettingsStack.Screen
         name="ScheduledTaskThread"
-        component={ScheduledTaskThreadScreen}
+        getComponent={getScheduledTaskThreadScreen}
         options={{ title: m(msg("Destination")) }}
       />
       <SettingsStack.Screen
         name="Projects"
-        component={StandardProjectsScreen}
+        getComponent={getStandardProjectsScreen}
         getId={() => "Projects"}
         options={{ title: m(msg("Projects")) }}
       />
       <SettingsStack.Screen
         name="Project"
-        component={StandardProjectScreen}
+        getComponent={getStandardProjectScreen}
         options={{ title: m(msg("Project")) }}
       />
       <SettingsStack.Screen
         name="About"
-        component={StandardAboutScreen}
+        getComponent={getStandardAboutScreen}
         getId={() => "About"}
         options={{ title: m(msg("About")) }}
       />
       <SettingsStack.Screen
         name="ClientStorage"
-        component={StandardClientStorageScreen}
+        getComponent={getStandardClientStorageScreen}
         options={{ title: m(msg("Client Storage")) }}
       />
       <SettingsStack.Screen
         name="Diagnostics"
-        component={StandardDiagnosticsScreen}
+        getComponent={getStandardDiagnosticsScreen}
         options={{ title: m(msg("Diagnostics")) }}
       />
       <SettingsStack.Screen
         name="Licenses"
-        component={LicensesScreen}
+        getComponent={getLicensesScreen}
         options={{ title: m(msg("Open source licenses")) }}
       />
       <SettingsStack.Screen
         name="LicenseDetail"
-        component={StandardLicenseDetailScreen}
+        getComponent={getStandardLicenseDetailScreen}
         options={{ title: m(msg("License notice")) }}
       />
       <SettingsStack.Screen
         name="Legal"
-        component={LegalScreen}
+        getComponent={getLegalScreen}
         options={{ title: m(msg({ context: "legal documents page title" })`Legal`) }}
       />
       <SettingsStack.Screen
         name="ConnectOnboarding"
-        component={ConnectOnboardingScreen}
+        getComponent={getConnectOnboardingScreen}
         options={{ title: m(msg`Set up ${{ product: "T3 Connect" }}`) }}
       />
       <SettingsStack.Screen
         name="Labs"
-        component={StandardLabsScreen}
+        getComponent={getStandardLabsScreen}
         getId={() => "Labs"}
         options={{ title: m(msg("Labs")) }}
       />
       <SettingsStack.Screen
         name="Archive"
-        component={ArchiveScreen}
+        getComponent={getArchiveScreen}
         getId={() => "Archive"}
         options={{ title: m(msg("Archived threads")) }}
       />
@@ -316,25 +417,25 @@ export function SettingsTab() {
       />
       <SettingsStack.Screen
         name="OverflowPullRequests"
-        component={PullRequestsScreen}
+        getComponent={getPullRequestsScreen}
         getId={() => "OverflowPullRequests"}
         options={{ title: m(msg("Pull requests")) }}
       />
       <SettingsStack.Screen
         name="OverflowIssues"
-        component={IssuesScreen}
+        getComponent={getIssuesScreen}
         getId={() => "OverflowIssues"}
         options={{ title: m(msg({ context: "screen title, list of issues" })`Issues`) }}
       />
       <SettingsStack.Screen
         name="OverflowUsage"
-        component={UsageScreen}
+        getComponent={getUsageScreen}
         getId={() => "OverflowUsage"}
         options={{ title: m(msg({ context: "navigation tab, provider usage limits" })`Usage`) }}
       />
       <SettingsStack.Screen
         name="UsageAccount"
-        component={StandardUsageAccountScreen}
+        getComponent={getStandardUsageAccountScreen}
         options={{ title: m(msg({ context: "screen title" })`Account`) }}
       />
       {detailScreens(m)}

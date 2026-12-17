@@ -15,7 +15,6 @@ import { beginNewChat, newChatDraftAtom, newChatSent, updateNewChat } from "../.
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { chooseOption, showAlert } from "../../ui/uikit.ts";
-import { queueComposerDraft } from "../thread/Composer.tsx";
 import { globalVoiceSession } from "../voice/voiceSession.ts";
 import {
   incomingShareFingerprint,
@@ -52,6 +51,8 @@ async function applyShareToTarget(
   globalVoiceSession.cancelPendingSend(key);
   if (share.text) {
     const merged = mergeSharedText(readComposerDraft(key).text, share.text);
+    const { queueComposerDraft } =
+      require("../thread/Composer.tsx") as typeof import("../thread/Composer.tsx");
     queueComposerDraft(target, merged, "append");
   }
   const { warnings } = await addSharedAttachmentFiles({

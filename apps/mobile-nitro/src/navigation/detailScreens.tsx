@@ -1,68 +1,333 @@
 import { msg } from "gt-i18n";
 import { createStackNavigator } from "nitro-ui-navigation";
 
-import { BrowserPreviewScreen } from "../features/browser/BrowserPreviewScreen.tsx";
-import { LocalPreviewScreen } from "../features/browser/LocalPreviewScreen.tsx";
-import { DevicePreviewScreen } from "../features/devices/DevicePreviewScreen.tsx";
-import { ThreadArrangementSheet } from "../features/home/ThreadArrangementSheet.tsx";
-import { ThreadAttachmentScreen } from "../features/files/AttachmentScreen.tsx";
-import { ImagePreviewScreen } from "../features/files/FilePreviews.tsx";
-import { ThreadFileScreen } from "../features/files/FileScreen.tsx";
-import { ThreadFilesScreen } from "../features/files/FilesScreen.tsx";
-import { VideoPreviewScreen } from "../features/files/VideoFilePreview.tsx";
-import { IssueEditScreen } from "../features/issues/IssueEditScreen.tsx";
-import { IssueFilterSearchScreen } from "../features/issues/IssueFilterSearchScreen.tsx";
-import { IssueAssigneesScreen, IssueLabelsScreen } from "../features/issues/IssuePickerScreens.tsx";
-import { IssueScreen } from "../features/issues/IssueScreen.tsx";
-import { NewChatBranchScreen } from "../features/newChat/NewChatBranchScreen.tsx";
-import { NewChatEnvironmentScreen } from "../features/newChat/NewChatEnvironmentScreen.tsx";
-import { NewChatProjectScreen } from "../features/newChat/NewChatProjectScreen.tsx";
-import { NewChatRepositoriesScreen } from "../features/newChat/NewChatRepositoriesScreen.tsx";
-import { NewChatScreen } from "../features/newChat/NewChatScreen.tsx";
-import { ThreadWorkspaceFolderScreen } from "../features/projects/AddProjectScreens.tsx";
 import { addProjectScreens } from "../features/projects/addProjectStack.tsx";
-import { PullRequestDiffScreen } from "../features/pull-requests/PullRequestDiffScreen.tsx";
-import { PullRequestDiscussionScreen } from "../features/pull-requests/PullRequestDiscussionScreen.tsx";
-import { PullRequestEditScreen } from "../features/pull-requests/PullRequestEditScreen.tsx";
-import { PullRequestFilesScreen } from "../features/pull-requests/PullRequestFilesScreen.tsx";
-import { PullRequestFilterSearchScreen } from "../features/pull-requests/PullRequestFilterSearchScreen.tsx";
-import { PullRequestGuideStopScreen } from "../features/pull-requests/guide/PullRequestGuideStopScreen.tsx";
-import { PullRequestInlineCommentScreen } from "../features/pull-requests/PullRequestInlineCommentScreen.tsx";
-import { PullRequestLabelsScreen } from "../features/pull-requests/PullRequestLabelsScreen.tsx";
-import { PullRequestReviewersScreen } from "../features/pull-requests/PullRequestReviewersScreen.tsx";
-import { PullRequestReviewScreen } from "../features/pull-requests/PullRequestReviewScreen.tsx";
-import { PullRequestScreen } from "../features/pull-requests/PullRequestScreen.tsx";
-import { ReviewCommentScreen } from "../features/review/ReviewCommentScreen.tsx";
-import { ThreadReviewScreen } from "../features/review/ThreadReviewScreen.tsx";
-import { TerminalOutputScreen } from "../features/terminal/TerminalOutputScreen.tsx";
-import { ThreadTerminalScreen } from "../features/terminal/ThreadTerminalScreen.tsx";
-import { GitBranchesScreen } from "../features/thread/git/GitBranchesScreen.tsx";
-import { GitCommitScreen } from "../features/thread/git/GitCommitScreen.tsx";
-import { GitConfirmScreen } from "../features/thread/git/GitConfirmScreen.tsx";
-import { GitOverviewScreen } from "../features/thread/git/GitOverviewScreen.tsx";
-import { HtmlRenderScreen } from "../features/thread/HtmlRender.tsx";
-import { LinkedThreadScreen } from "../features/thread/LinkedThreadScreen.tsx";
-import { McpAppScreen } from "../features/thread/McpApp.tsx";
-import { ThreadAgentsScreen } from "../features/thread/ThreadAgentsScreen.tsx";
-import { ThreadBackgroundWorkScreen } from "../features/thread/ThreadBackgroundWorkScreen.tsx";
-import { NativeChildWorkSheet } from "../features/thread/NativeChildWorkSheet.tsx";
-import { ThreadGuestShareScreen } from "../features/thread/ThreadGuestShareScreen.tsx";
-import { ThreadHandoffSheet } from "../features/thread/ThreadHandoffSheet.tsx";
-import { ThreadPullRequestsScreen } from "../features/thread/ThreadPullRequestsScreen.tsx";
-import { ThreadScreen } from "../features/thread/ThreadScreen.tsx";
-import { ThreadWorkspaceSheet } from "../features/thread/ThreadWorkspaceSheet.tsx";
-import { WorkflowsScreen } from "../features/workflows/WorkflowsScreen.tsx";
-import { WorkflowRunScreen } from "../features/workflows/WorkflowRunScreen.tsx";
-import { WorkflowStepScreen } from "../features/workflows/WorkflowStepScreen.tsx";
 import type { MessageResolver } from "../i18n/messages.ts";
 import type { DetailRoutes } from "../routes.ts";
 import { sideSafe } from "../ui/sideSafe.tsx";
+import { lazyScreen } from "./lazyScreen.ts";
 
-const SideSafePullRequestDiff = sideSafe(PullRequestDiffScreen);
-const SideSafeThreadReview = sideSafe(ThreadReviewScreen);
-function StandaloneWorkflowsScreen() {
-  return <WorkflowsScreen standalone />;
-}
+const getBrowserPreviewScreen = lazyScreen(
+  () =>
+    (
+      require("../features/browser/BrowserPreviewScreen.tsx") as typeof import("../features/browser/BrowserPreviewScreen.tsx")
+    ).BrowserPreviewScreen,
+);
+const getLocalPreviewScreen = lazyScreen(
+  () =>
+    (
+      require("../features/browser/LocalPreviewScreen.tsx") as typeof import("../features/browser/LocalPreviewScreen.tsx")
+    ).LocalPreviewScreen,
+);
+const getDevicePreviewScreen = lazyScreen(
+  () =>
+    (
+      require("../features/devices/DevicePreviewScreen.tsx") as typeof import("../features/devices/DevicePreviewScreen.tsx")
+    ).DevicePreviewScreen,
+);
+const getThreadArrangementSheet = lazyScreen(
+  () =>
+    (
+      require("../features/home/ThreadArrangementSheet.tsx") as typeof import("../features/home/ThreadArrangementSheet.tsx")
+    ).ThreadArrangementSheet,
+);
+const getThreadAttachmentScreen = lazyScreen(
+  () =>
+    (
+      require("../features/files/AttachmentScreen.tsx") as typeof import("../features/files/AttachmentScreen.tsx")
+    ).ThreadAttachmentScreen,
+);
+const getImagePreviewScreen = lazyScreen(
+  () =>
+    (
+      require("../features/files/FilePreviews.tsx") as typeof import("../features/files/FilePreviews.tsx")
+    ).ImagePreviewScreen,
+);
+const getThreadFileScreen = lazyScreen(
+  () =>
+    (
+      require("../features/files/FileScreen.tsx") as typeof import("../features/files/FileScreen.tsx")
+    ).ThreadFileScreen,
+);
+const getThreadFilesScreen = lazyScreen(
+  () =>
+    (
+      require("../features/files/FilesScreen.tsx") as typeof import("../features/files/FilesScreen.tsx")
+    ).ThreadFilesScreen,
+);
+const getVideoPreviewScreen = lazyScreen(
+  () =>
+    (
+      require("../features/files/VideoFilePreview.tsx") as typeof import("../features/files/VideoFilePreview.tsx")
+    ).VideoPreviewScreen,
+);
+const getIssueEditScreen = lazyScreen(
+  () =>
+    (
+      require("../features/issues/IssueEditScreen.tsx") as typeof import("../features/issues/IssueEditScreen.tsx")
+    ).IssueEditScreen,
+);
+const getIssueFilterSearchScreen = lazyScreen(
+  () =>
+    (
+      require("../features/issues/IssueFilterSearchScreen.tsx") as typeof import("../features/issues/IssueFilterSearchScreen.tsx")
+    ).IssueFilterSearchScreen,
+);
+const getIssueLabelsScreen = lazyScreen(
+  () =>
+    (
+      require("../features/issues/IssuePickerScreens.tsx") as typeof import("../features/issues/IssuePickerScreens.tsx")
+    ).IssueLabelsScreen,
+);
+const getIssueAssigneesScreen = lazyScreen(
+  () =>
+    (
+      require("../features/issues/IssuePickerScreens.tsx") as typeof import("../features/issues/IssuePickerScreens.tsx")
+    ).IssueAssigneesScreen,
+);
+const getIssueScreen = lazyScreen(
+  () =>
+    (
+      require("../features/issues/IssueScreen.tsx") as typeof import("../features/issues/IssueScreen.tsx")
+    ).IssueScreen,
+);
+const getNewChatBranchScreen = lazyScreen(
+  () =>
+    (
+      require("../features/newChat/NewChatBranchScreen.tsx") as typeof import("../features/newChat/NewChatBranchScreen.tsx")
+    ).NewChatBranchScreen,
+);
+const getNewChatEnvironmentScreen = lazyScreen(
+  () =>
+    (
+      require("../features/newChat/NewChatEnvironmentScreen.tsx") as typeof import("../features/newChat/NewChatEnvironmentScreen.tsx")
+    ).NewChatEnvironmentScreen,
+);
+const getNewChatProjectScreen = lazyScreen(
+  () =>
+    (
+      require("../features/newChat/NewChatProjectScreen.tsx") as typeof import("../features/newChat/NewChatProjectScreen.tsx")
+    ).NewChatProjectScreen,
+);
+const getNewChatRepositoriesScreen = lazyScreen(
+  () =>
+    (
+      require("../features/newChat/NewChatRepositoriesScreen.tsx") as typeof import("../features/newChat/NewChatRepositoriesScreen.tsx")
+    ).NewChatRepositoriesScreen,
+);
+const getNewChatScreen = lazyScreen(
+  () =>
+    (
+      require("../features/newChat/NewChatScreen.tsx") as typeof import("../features/newChat/NewChatScreen.tsx")
+    ).NewChatScreen,
+);
+const getThreadWorkspaceFolderScreen = lazyScreen(
+  () =>
+    (
+      require("../features/projects/AddProjectScreens.tsx") as typeof import("../features/projects/AddProjectScreens.tsx")
+    ).ThreadWorkspaceFolderScreen,
+);
+const getSideSafePullRequestDiff = lazyScreen(() =>
+  sideSafe(
+    (
+      require("../features/pull-requests/PullRequestDiffScreen.tsx") as typeof import("../features/pull-requests/PullRequestDiffScreen.tsx")
+    ).PullRequestDiffScreen,
+  ),
+);
+const getPullRequestDiscussionScreen = lazyScreen(
+  () =>
+    (
+      require("../features/pull-requests/PullRequestDiscussionScreen.tsx") as typeof import("../features/pull-requests/PullRequestDiscussionScreen.tsx")
+    ).PullRequestDiscussionScreen,
+);
+const getPullRequestEditScreen = lazyScreen(
+  () =>
+    (
+      require("../features/pull-requests/PullRequestEditScreen.tsx") as typeof import("../features/pull-requests/PullRequestEditScreen.tsx")
+    ).PullRequestEditScreen,
+);
+const getPullRequestFilesScreen = lazyScreen(
+  () =>
+    (
+      require("../features/pull-requests/PullRequestFilesScreen.tsx") as typeof import("../features/pull-requests/PullRequestFilesScreen.tsx")
+    ).PullRequestFilesScreen,
+);
+const getPullRequestFilterSearchScreen = lazyScreen(
+  () =>
+    (
+      require("../features/pull-requests/PullRequestFilterSearchScreen.tsx") as typeof import("../features/pull-requests/PullRequestFilterSearchScreen.tsx")
+    ).PullRequestFilterSearchScreen,
+);
+const getPullRequestGuideStopScreen = lazyScreen(
+  () =>
+    (
+      require("../features/pull-requests/guide/PullRequestGuideStopScreen.tsx") as typeof import("../features/pull-requests/guide/PullRequestGuideStopScreen.tsx")
+    ).PullRequestGuideStopScreen,
+);
+const getPullRequestInlineCommentScreen = lazyScreen(
+  () =>
+    (
+      require("../features/pull-requests/PullRequestInlineCommentScreen.tsx") as typeof import("../features/pull-requests/PullRequestInlineCommentScreen.tsx")
+    ).PullRequestInlineCommentScreen,
+);
+const getPullRequestLabelsScreen = lazyScreen(
+  () =>
+    (
+      require("../features/pull-requests/PullRequestLabelsScreen.tsx") as typeof import("../features/pull-requests/PullRequestLabelsScreen.tsx")
+    ).PullRequestLabelsScreen,
+);
+const getPullRequestReviewersScreen = lazyScreen(
+  () =>
+    (
+      require("../features/pull-requests/PullRequestReviewersScreen.tsx") as typeof import("../features/pull-requests/PullRequestReviewersScreen.tsx")
+    ).PullRequestReviewersScreen,
+);
+const getPullRequestReviewScreen = lazyScreen(
+  () =>
+    (
+      require("../features/pull-requests/PullRequestReviewScreen.tsx") as typeof import("../features/pull-requests/PullRequestReviewScreen.tsx")
+    ).PullRequestReviewScreen,
+);
+const getPullRequestScreen = lazyScreen(
+  () =>
+    (
+      require("../features/pull-requests/PullRequestScreen.tsx") as typeof import("../features/pull-requests/PullRequestScreen.tsx")
+    ).PullRequestScreen,
+);
+const getReviewCommentScreen = lazyScreen(
+  () =>
+    (
+      require("../features/review/ReviewCommentScreen.tsx") as typeof import("../features/review/ReviewCommentScreen.tsx")
+    ).ReviewCommentScreen,
+);
+const getSideSafeThreadReview = lazyScreen(() =>
+  sideSafe(
+    (
+      require("../features/review/ThreadReviewScreen.tsx") as typeof import("../features/review/ThreadReviewScreen.tsx")
+    ).ThreadReviewScreen,
+  ),
+);
+const getTerminalOutputScreen = lazyScreen(
+  () =>
+    (
+      require("../features/terminal/TerminalOutputScreen.tsx") as typeof import("../features/terminal/TerminalOutputScreen.tsx")
+    ).TerminalOutputScreen,
+);
+const getThreadTerminalScreen = lazyScreen(
+  () =>
+    (
+      require("../features/terminal/ThreadTerminalScreen.tsx") as typeof import("../features/terminal/ThreadTerminalScreen.tsx")
+    ).ThreadTerminalScreen,
+);
+const getGitBranchesScreen = lazyScreen(
+  () =>
+    (
+      require("../features/thread/git/GitBranchesScreen.tsx") as typeof import("../features/thread/git/GitBranchesScreen.tsx")
+    ).GitBranchesScreen,
+);
+const getGitCommitScreen = lazyScreen(
+  () =>
+    (
+      require("../features/thread/git/GitCommitScreen.tsx") as typeof import("../features/thread/git/GitCommitScreen.tsx")
+    ).GitCommitScreen,
+);
+const getGitConfirmScreen = lazyScreen(
+  () =>
+    (
+      require("../features/thread/git/GitConfirmScreen.tsx") as typeof import("../features/thread/git/GitConfirmScreen.tsx")
+    ).GitConfirmScreen,
+);
+const getGitOverviewScreen = lazyScreen(
+  () =>
+    (
+      require("../features/thread/git/GitOverviewScreen.tsx") as typeof import("../features/thread/git/GitOverviewScreen.tsx")
+    ).GitOverviewScreen,
+);
+const getHtmlRenderScreen = lazyScreen(
+  () =>
+    (
+      require("../features/thread/HtmlRender.tsx") as typeof import("../features/thread/HtmlRender.tsx")
+    ).HtmlRenderScreen,
+);
+const getLinkedThreadScreen = lazyScreen(
+  () =>
+    (
+      require("../features/thread/LinkedThreadScreen.tsx") as typeof import("../features/thread/LinkedThreadScreen.tsx")
+    ).LinkedThreadScreen,
+);
+const getMcpAppScreen = lazyScreen(
+  () =>
+    (require("../features/thread/McpApp.tsx") as typeof import("../features/thread/McpApp.tsx"))
+      .McpAppScreen,
+);
+const getThreadAgentsScreen = lazyScreen(
+  () =>
+    (
+      require("../features/thread/ThreadAgentsScreen.tsx") as typeof import("../features/thread/ThreadAgentsScreen.tsx")
+    ).ThreadAgentsScreen,
+);
+const getThreadBackgroundWorkScreen = lazyScreen(
+  () =>
+    (
+      require("../features/thread/ThreadBackgroundWorkScreen.tsx") as typeof import("../features/thread/ThreadBackgroundWorkScreen.tsx")
+    ).ThreadBackgroundWorkScreen,
+);
+const getNativeChildWorkSheet = lazyScreen(
+  () =>
+    (
+      require("../features/thread/NativeChildWorkSheet.tsx") as typeof import("../features/thread/NativeChildWorkSheet.tsx")
+    ).NativeChildWorkSheet,
+);
+const getThreadGuestShareScreen = lazyScreen(
+  () =>
+    (
+      require("../features/thread/ThreadGuestShareScreen.tsx") as typeof import("../features/thread/ThreadGuestShareScreen.tsx")
+    ).ThreadGuestShareScreen,
+);
+const getThreadHandoffSheet = lazyScreen(
+  () =>
+    (
+      require("../features/thread/ThreadHandoffSheet.tsx") as typeof import("../features/thread/ThreadHandoffSheet.tsx")
+    ).ThreadHandoffSheet,
+);
+const getThreadPullRequestsScreen = lazyScreen(
+  () =>
+    (
+      require("../features/thread/ThreadPullRequestsScreen.tsx") as typeof import("../features/thread/ThreadPullRequestsScreen.tsx")
+    ).ThreadPullRequestsScreen,
+);
+const getThreadScreen = lazyScreen(
+  () =>
+    (
+      require("../features/thread/ThreadScreen.tsx") as typeof import("../features/thread/ThreadScreen.tsx")
+    ).ThreadScreen,
+);
+const getThreadWorkspaceSheet = lazyScreen(
+  () =>
+    (
+      require("../features/thread/ThreadWorkspaceSheet.tsx") as typeof import("../features/thread/ThreadWorkspaceSheet.tsx")
+    ).ThreadWorkspaceSheet,
+);
+const getStandaloneWorkflowsScreen = lazyScreen(() => {
+  const { WorkflowsScreen } =
+    require("../features/workflows/WorkflowsScreen.tsx") as typeof import("../features/workflows/WorkflowsScreen.tsx");
+  return function StandaloneWorkflowsScreen() {
+    return <WorkflowsScreen standalone />;
+  };
+});
+const getWorkflowRunScreen = lazyScreen(
+  () =>
+    (
+      require("../features/workflows/WorkflowRunScreen.tsx") as typeof import("../features/workflows/WorkflowRunScreen.tsx")
+    ).WorkflowRunScreen,
+);
+const getWorkflowStepScreen = lazyScreen(
+  () =>
+    (
+      require("../features/workflows/WorkflowStepScreen.tsx") as typeof import("../features/workflows/WorkflowStepScreen.tsx")
+    ).WorkflowStepScreen,
+);
+
 const DetailStack = createStackNavigator<DetailRoutes>();
 
 /** Shared detail screens pushed onto any tab stack (Chats, PRs, Issues, and Settings overflow). */
@@ -71,40 +336,40 @@ export function detailScreens(m: MessageResolver) {
     <>
       <DetailStack.Screen
         name="NewChat"
-        component={NewChatScreen}
+        getComponent={getNewChatScreen}
         getId={() => "new-chat"}
         options={{ title: m(msg("New thread")) }}
       />
       <DetailStack.Screen
         name="NewChatBranch"
-        component={NewChatBranchScreen}
+        getComponent={getNewChatBranchScreen}
         options={{ title: m(msg("Branch")) }}
       />
       <DetailStack.Screen
         name="NewChatRepositories"
-        component={NewChatRepositoriesScreen}
+        getComponent={getNewChatRepositoriesScreen}
         options={{ title: m(msg("Repositories")) }}
       />
       <DetailStack.Screen
         name="NewChatProject"
-        component={NewChatProjectScreen}
+        getComponent={getNewChatProjectScreen}
         options={{ title: m(msg("Choose project")) }}
       />
       <DetailStack.Screen
         name="NewChatEnvironment"
-        component={NewChatEnvironmentScreen}
+        getComponent={getNewChatEnvironmentScreen}
         options={{ title: m(msg("Environment")) }}
       />
       {addProjectScreens(m)}
       <DetailStack.Screen
         name="Thread"
-        component={ThreadScreen}
+        getComponent={getThreadScreen}
         getId={({ params }) => `${params.environmentId}:${params.threadId}`}
         options={({ route }) => ({ title: route.params.title })}
       />
       <DetailStack.Screen
         name="PullRequest"
-        component={PullRequestScreen}
+        getComponent={getPullRequestScreen}
         getId={({ params }) =>
           params.fromLinkedList
             ? undefined
@@ -114,43 +379,43 @@ export function detailScreens(m: MessageResolver) {
       />
       <DetailStack.Screen
         name="PullRequestFiles"
-        component={PullRequestFilesScreen}
+        getComponent={getPullRequestFilesScreen}
         options={{ title: m(msg("Files changed")) }}
       />
       <DetailStack.Screen
         name="PullRequestDiff"
-        component={SideSafePullRequestDiff}
+        getComponent={getSideSafePullRequestDiff}
         options={({ route }) => ({
           title: m(msg`#${{ number: route.params.number }} changes`),
         })}
       />
       <DetailStack.Screen
         name="PullRequestGuideStop"
-        component={PullRequestGuideStopScreen}
+        getComponent={getPullRequestGuideStopScreen}
         options={({ route }) => ({
           title: m(msg`Stop ${{ position: route.params.position + 1 }}`),
         })}
       />
       <DetailStack.Screen
         name="PullRequestInlineComment"
-        component={PullRequestInlineCommentScreen}
+        getComponent={getPullRequestInlineCommentScreen}
         options={{ title: m(msg("Review comment")) }}
       />
       <DetailStack.Screen
         name="PullRequestReview"
-        component={PullRequestReviewScreen}
+        getComponent={getPullRequestReviewScreen}
         options={({ route }) => ({
           title: route.params.mode === "review" ? m(msg("Submit review")) : m(msg("Add comment")),
         })}
       />
       <DetailStack.Screen
         name="PullRequestDiscussion"
-        component={PullRequestDiscussionScreen}
+        getComponent={getPullRequestDiscussionScreen}
         options={{ title: m(msg("Discussion")) }}
       />
       <DetailStack.Screen
         name="PullRequestEdit"
-        component={PullRequestEditScreen}
+        getComponent={getPullRequestEditScreen}
         options={({ route }) => ({
           title:
             route.params.field === "title"
@@ -162,154 +427,154 @@ export function detailScreens(m: MessageResolver) {
       />
       <DetailStack.Screen
         name="PullRequestLabels"
-        component={PullRequestLabelsScreen}
+        getComponent={getPullRequestLabelsScreen}
         options={{
           title: m(msg({ context: "pull request labels sheet title" })`Labels`),
         }}
       />
       <DetailStack.Screen
         name="PullRequestReviewers"
-        component={PullRequestReviewersScreen}
+        getComponent={getPullRequestReviewersScreen}
         options={{ title: m(msg("Request review")) }}
       />
       <DetailStack.Screen
         name="ThreadTerminal"
-        component={ThreadTerminalScreen}
+        getComponent={getThreadTerminalScreen}
         options={{ title: m(msg("Terminal")) }}
       />
       <DetailStack.Screen
         name="ThreadTerminalOutput"
-        component={TerminalOutputScreen}
+        getComponent={getTerminalOutputScreen}
         options={{ title: m(msg("Terminal output")) }}
       />
       <DetailStack.Screen
         name="ThreadReview"
-        component={SideSafeThreadReview}
+        getComponent={getSideSafeThreadReview}
         options={{ title: m(msg({ context: "screen title, thread code review" })`Review`) }}
       />
       <DetailStack.Screen
         name="HtmlRender"
-        component={HtmlRenderScreen}
+        getComponent={getHtmlRenderScreen}
         options={({ route }) => ({ title: route.params.title })}
       />
       <DetailStack.Screen
         name="McpApp"
-        component={McpAppScreen}
+        getComponent={getMcpAppScreen}
         options={({ route }) => ({ title: route.params.title })}
       />
       <DetailStack.Screen
         name="ThreadBrowserPreview"
-        component={BrowserPreviewScreen}
+        getComponent={getBrowserPreviewScreen}
         options={{ title: m(msg({ context: "screen title" })`Browser`), headerShown: false }}
       />
       <DetailStack.Screen
         name="ThreadDevicePreview"
-        component={DevicePreviewScreen}
+        getComponent={getDevicePreviewScreen}
         options={{ title: m(msg({ context: "screen title" })`Devices`), headerShown: false }}
       />
       <DetailStack.Screen
         name="ThreadLocalPreview"
-        component={LocalPreviewScreen}
+        getComponent={getLocalPreviewScreen}
         options={{ title: m(msg({ context: "screen title" })`Browser`), headerShown: false }}
       />
       <DetailStack.Screen
         name="ThreadReviewComment"
-        component={ReviewCommentScreen}
+        getComponent={getReviewCommentScreen}
         options={{ title: m(msg("Add comment")) }}
       />
       <DetailStack.Screen
         name="ThreadFiles"
-        component={ThreadFilesScreen}
+        getComponent={getThreadFilesScreen}
         options={{ title: m(msg("Files")) }}
       />
       <DetailStack.Screen
         name="ThreadFile"
-        component={ThreadFileScreen}
+        getComponent={getThreadFileScreen}
         options={({ route }) => ({
           title: route.params.path.split("/").at(-1) ?? m(msg({ context: "noun" })`File`),
         })}
       />
       <DetailStack.Screen
         name="ThreadAttachment"
-        component={ThreadAttachmentScreen}
+        getComponent={getThreadAttachmentScreen}
         options={({ route }) => ({ title: route.params.attachment.name })}
       />
       <DetailStack.Screen
         name="VideoPreview"
-        component={VideoPreviewScreen}
+        getComponent={getVideoPreviewScreen}
         options={({ route }) => ({ title: route.params.name })}
       />
       <DetailStack.Screen
         name="ImagePreview"
-        component={ImagePreviewScreen}
+        getComponent={getImagePreviewScreen}
         options={({ route }) => ({ title: route.params.title })}
       />
       <DetailStack.Screen
         name="GitOverview"
-        component={GitOverviewScreen}
+        getComponent={getGitOverviewScreen}
         options={{ title: m(msg({ context: "screen title" })`Git`) }}
       />
       <DetailStack.Screen
         name="GitCommit"
-        component={GitCommitScreen}
+        getComponent={getGitCommitScreen}
         options={{ title: m(msg("Commit changes")) }}
       />
       <DetailStack.Screen
         name="GitBranches"
-        component={GitBranchesScreen}
+        getComponent={getGitBranchesScreen}
         options={{ title: m(msg("Branches & worktrees")) }}
       />
       <DetailStack.Screen
         name="GitConfirm"
-        component={GitConfirmScreen}
+        getComponent={getGitConfirmScreen}
         options={{ title: m(msg("Confirm action")) }}
       />
       <DetailStack.Screen
         name="ThreadAgents"
-        component={ThreadAgentsScreen}
+        getComponent={getThreadAgentsScreen}
         options={{ title: m(msg("Agents")) }}
       />
       <DetailStack.Screen
         name="ThreadBackgroundWork"
-        component={ThreadBackgroundWorkScreen}
+        getComponent={getThreadBackgroundWorkScreen}
         options={{ title: m(msg("Background work")) }}
       />
       <DetailStack.Screen
         name="Workflows"
-        component={StandaloneWorkflowsScreen}
+        getComponent={getStandaloneWorkflowsScreen}
         options={{
           title: m(msg({ context: "navigation tab, durable workflow runs" })`Workflows`),
         }}
       />
       <DetailStack.Screen
         name="WorkflowRun"
-        component={WorkflowRunScreen}
+        getComponent={getWorkflowRunScreen}
         getId={({ params }) => `${params.environmentId}:${params.runId}`}
         options={({ route }) => ({ title: route.params.title })}
       />
       <DetailStack.Screen
         name="WorkflowStep"
-        component={WorkflowStepScreen}
+        getComponent={getWorkflowStepScreen}
         options={({ route }) => ({ title: route.params.title })}
       />
       <DetailStack.Screen
         name="ThreadPullRequests"
-        component={ThreadPullRequestsScreen}
+        getComponent={getThreadPullRequestsScreen}
         options={{ title: m(msg("Linked pull requests")) }}
       />
       <DetailStack.Screen
         name="ThreadGuestShare"
-        component={ThreadGuestShareScreen}
+        getComponent={getThreadGuestShareScreen}
         options={{ title: m(msg("Share with guest")) }}
       />
       <DetailStack.Screen
         name="ThreadHandoff"
-        component={ThreadHandoffSheet}
+        getComponent={getThreadHandoffSheet}
         options={{ title: m(msg("Continue on another machine")) }}
       />
       <DetailStack.Screen
         name="ThreadWorkspace"
-        component={ThreadWorkspaceSheet}
+        getComponent={getThreadWorkspaceSheet}
         options={({ route }) => ({
           title:
             route.params.mode === "scratch"
@@ -319,7 +584,7 @@ export function detailScreens(m: MessageResolver) {
       />
       <DetailStack.Screen
         name="ThreadWorkspaceFolder"
-        component={ThreadWorkspaceFolderScreen}
+        getComponent={getThreadWorkspaceFolderScreen}
         options={({ route }) => ({
           title:
             route.params.mode === "project-directory"
@@ -329,24 +594,24 @@ export function detailScreens(m: MessageResolver) {
       />
       <DetailStack.Screen
         name="NativeChildWork"
-        component={NativeChildWorkSheet}
+        getComponent={getNativeChildWorkSheet}
         options={{ title: m(msg("Subagent work")) }}
       />
       <DetailStack.Screen
         name="ThreadArrangement"
-        component={ThreadArrangementSheet}
+        getComponent={getThreadArrangementSheet}
         options={{ title: m(msg("Arrange threads")) }}
       />
       <DetailStack.Screen
         name="LinkedThread"
-        component={LinkedThreadScreen}
+        getComponent={getLinkedThreadScreen}
         options={({ route }) => ({
           title: route.params.title ?? m(msg`Thread on ${{ label: route.params.label }}`),
         })}
       />
       <DetailStack.Screen
         name="Issue"
-        component={IssueScreen}
+        getComponent={getIssueScreen}
         getId={({ params }) =>
           `${params.environmentId}:${params.projectId}:${params.tracker}:${params.host ?? ""}:${params.scope}:${params.issueKey}`
         }
@@ -354,24 +619,24 @@ export function detailScreens(m: MessageResolver) {
       />
       <DetailStack.Screen
         name="IssueEdit"
-        component={IssueEditScreen}
+        getComponent={getIssueEditScreen}
         options={({ route }) => ({
           title: route.params.field === "title" ? m(msg("Edit title")) : m(msg("Edit description")),
         })}
       />
       <DetailStack.Screen
         name="IssueLabels"
-        component={IssueLabelsScreen}
+        getComponent={getIssueLabelsScreen}
         options={{ title: m(msg("Labels")) }}
       />
       <DetailStack.Screen
         name="IssueAssignees"
-        component={IssueAssigneesScreen}
+        getComponent={getIssueAssigneesScreen}
         options={{ title: m(msg("Assignees")) }}
       />
       <DetailStack.Screen
         name="IssueFilterSearch"
-        component={IssueFilterSearchScreen}
+        getComponent={getIssueFilterSearchScreen}
         options={({ route }) => ({
           title:
             route.params.kind === "labels"
@@ -381,7 +646,7 @@ export function detailScreens(m: MessageResolver) {
       />
       <DetailStack.Screen
         name="PullRequestFilterSearch"
-        component={PullRequestFilterSearchScreen}
+        getComponent={getPullRequestFilterSearchScreen}
         options={({ route }) => ({
           title:
             route.params.kind === "labels" ? m(msg("Filter by label")) : m(msg("Filter by author")),

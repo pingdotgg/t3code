@@ -24,6 +24,7 @@ import { copyText } from "../../platform/native.ts";
 import { relativeTime } from "../home/threadRowStatus.ts";
 import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
 import {
+  accountSheetOpenAtom,
   decideManagedRelayHostRequestCommand,
   deregisterRelayEnvironment,
   useManagedRelayHostRequests,
@@ -75,11 +76,6 @@ function useManagedRelayEnvironments() {
     },
   };
 }
-
-export const accountSheetOpenAtom = Atom.make(false).pipe(
-  Atom.keepAlive,
-  Atom.withLabel("nitro:t3-connect:account-sheet-open"),
-);
 
 /** apps/mobile's HostRequestsSection. Mounted only while the sheet is open, since it polls. */
 function HostRequestRows() {

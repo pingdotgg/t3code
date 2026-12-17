@@ -6,14 +6,21 @@ import { msg } from "gt-i18n";
 import { createStackNavigator } from "nitro-ui-navigation";
 
 import type { MessageResolver } from "../../i18n/messages.ts";
+import { lazyScreen } from "../../navigation/lazyScreen.ts";
 import type { AddProjectRoutes } from "../../routes.ts";
-import {
-  AddProjectDestinationScreen,
-  AddProjectLocalScreen,
-  AddProjectNewScreen,
-  AddProjectRepositoryScreen,
-  AddProjectScreen,
-} from "./AddProjectScreens.tsx";
+
+type AddProjectScreensModule = typeof import("./AddProjectScreens.tsx");
+const loadAddProjectScreens = () => require("./AddProjectScreens.tsx") as AddProjectScreensModule;
+
+const getAddProjectScreen = lazyScreen(() => loadAddProjectScreens().AddProjectScreen);
+const getAddProjectRepositoryScreen = lazyScreen(
+  () => loadAddProjectScreens().AddProjectRepositoryScreen,
+);
+const getAddProjectDestinationScreen = lazyScreen(
+  () => loadAddProjectScreens().AddProjectDestinationScreen,
+);
+const getAddProjectLocalScreen = lazyScreen(() => loadAddProjectScreens().AddProjectLocalScreen);
+const getAddProjectNewScreen = lazyScreen(() => loadAddProjectScreens().AddProjectNewScreen);
 
 // Only its Screen is used: React Navigation reads any navigator's Screen elements, so the Chats
 // and Settings stacks both hold this flow.
@@ -28,12 +35,12 @@ export function addProjectScreens(m: MessageResolver) {
     <>
       <AddProjectStack.Screen
         name="AddProject"
-        component={AddProjectScreen}
+        getComponent={getAddProjectScreen}
         options={{ title: m(msg("Add project")) }}
       />
       <AddProjectStack.Screen
         name="AddProjectRepository"
-        component={AddProjectRepositoryScreen}
+        getComponent={getAddProjectRepositoryScreen}
         options={({ route }) => {
           const source = parseAddProjectRemoteSource(route.params.source);
           return { title: addProjectRemoteSourceLabel(source, m) };
@@ -41,17 +48,17 @@ export function addProjectScreens(m: MessageResolver) {
       />
       <AddProjectStack.Screen
         name="AddProjectDestination"
-        component={AddProjectDestinationScreen}
+        getComponent={getAddProjectDestinationScreen}
         options={{ title: m(msg("Clone destination")) }}
       />
       <AddProjectStack.Screen
         name="AddProjectLocal"
-        component={AddProjectLocalScreen}
+        getComponent={getAddProjectLocalScreen}
         options={{ title: m(msg("Local folder")) }}
       />
       <AddProjectStack.Screen
         name="AddProjectNew"
-        component={AddProjectNewScreen}
+        getComponent={getAddProjectNewScreen}
         options={{ title: m(msg("New project")) }}
       />
     </>
