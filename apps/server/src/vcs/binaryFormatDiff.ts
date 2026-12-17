@@ -33,7 +33,7 @@ export function collapseBinaryFormatPatches(output: string): string {
   const truncated = output.endsWith(CHECKPOINT_DIFF_TRUNCATED_MARKER);
   const patch = truncated ? output.slice(0, -CHECKPOINT_DIFF_TRUNCATED_MARKER.length) : output;
   const lines = patch.split("\n");
-  const kept: string[] = [];
+  let kept: string[] | undefined;
   let inHeader = false;
   let skipping = false;
   for (let index = 0; index < lines.length; index += 1) {
@@ -53,13 +53,15 @@ export function collapseBinaryFormatPatches(output: string): string {
       const newPath = patchPathToken(lines[index + 1]!.slice(4));
       const path = newPath === "/dev/null" ? oldPath : newPath;
       if (isBinaryFormat(path.replace(/^"|"$/g, ""))) {
+        kept ??= lines.slice(0, index);
         kept.push(`Binary files ${oldPath} and ${newPath} differ`);
         skipping = true;
         continue;
       }
     }
-    kept.push(line);
+    kept?.push(line);
   }
+  if (!kept) return output;
   // A skipped last section also skipped the patch's final newline.
   return (
     kept.join("\n") +
