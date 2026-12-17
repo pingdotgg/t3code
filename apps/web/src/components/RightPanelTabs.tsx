@@ -1861,7 +1861,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                         return (
                           <MenuSub key={action.label}>
                             <MenuSubTrigger
-                              className="[&>svg:last-child]:ms-0"
+                              // The chevron sits before the shortcut so B stays in the shortcut column.
+                              className="[&>kbd]:order-last [&>kbd]:ms-0"
                               aria-keyshortcuts={action.shortcut}
                               onClick={(event) => {
                                 const pointerType =
