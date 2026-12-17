@@ -419,6 +419,7 @@ async function copyDatabaseFile(
   source: string,
   destination: string,
   signal?: AbortSignal,
+  fallback: (source: string, destination: string) => Promise<void> = NodeFSP.copyFile,
 ): Promise<void> {
   // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone launcher has no Effect runtime.
   const platform = process.platform;
@@ -434,7 +435,7 @@ async function copyDatabaseFile(
         : undefined;
   if (args !== undefined && (await runCp(args, signal))) return;
   signal?.throwIfAborted();
-  await NodeFSP.copyFile(source, destination);
+  await fallback(source, destination);
 }
 
 const GIB = 1024 ** 3;
@@ -704,7 +705,12 @@ async function backupDatabaseOnce(
         const source = `${dbPath}${suffix}`;
         if (suffix !== "" && !(await pathExists(source))) continue;
         const destination = databaseBackupFile(stagingDir, suffix);
-        await copyDatabaseFile(source, destination, signal);
+        await copyDatabaseFile(
+          source,
+          destination,
+          signal,
+          snapshot === undefined ? undefined : copyWithoutOpening,
+        );
         await syncFile(destination);
       }
     } finally {

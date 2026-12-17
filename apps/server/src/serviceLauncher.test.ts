@@ -1694,9 +1694,9 @@ process.send({ type: "request-update", targetVersion: "1.1.0", dbPath: paths.dat
     }),
   );
 
-  it.effect(
-    "keeps WAL commits in the backup when another process closes the database mid-copy",
-    () =>
+  it.effect.each(["copies", "rejects clone flags"] as const)(
+    "keeps WAL commits in the backup when another process closes the database mid-copy and cp %s",
+    (cp) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
@@ -1727,13 +1727,16 @@ process.send({ type: "request-update", targetVersion: "1.1.0", dbPath: paths.dat
           path.join(bin, "cp"),
           `#!${process.execPath}
 const { copyFileSync } = require("node:fs");
-const [source, destination] = process.argv.slice(-2);
-copyFileSync(source, destination);
-if (destination.endsWith("/database")) {
-  const bystander = new (require("node:sqlite").DatabaseSync)(source);
+const args = process.argv.slice(2);
+const [source, destination] = args.slice(-2);
+const rejected = ${cp === "rejects clone flags"} && args.length > 2;
+if (!rejected) copyFileSync(source, destination);
+if (destination.endsWith("/database") || destination.endsWith("/database-wal")) {
+  const bystander = new (require("node:sqlite").DatabaseSync)(source.replace(/-wal$/, ""));
   bystander.prepare("SELECT count(*) FROM sqlite_schema").get();
   bystander.close();
 }
+process.exit(rejected ? 1 : 0);
 `,
         );
         yield* fs.chmod(path.join(bin, "cp"), 0o755);
