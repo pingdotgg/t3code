@@ -1,6 +1,6 @@
-import { msg } from "gt-react";
+import { useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
+
 import { RegistryContext } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
@@ -16,6 +16,7 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 
 /** Sets an existing thread's composer pick on the thread, so any next turn runs on it. */
 export function useApplyThreadModelPick() {
+  const m = useMessages();
   const registry = useContext(RegistryContext);
   const setModelSelection = useOrchestrationCommand(threadEnvironment.setModelSelection, {
     label: "change model",
@@ -44,9 +45,7 @@ export function useApplyThreadModelPick() {
           type: "error",
           title: m(msg("Could not apply model selection")),
           description: m(
-            msg("This model pick was not saved. {detail}", {
-              detail: thrownErrorMessage(error, m) ?? m(msg("Try again.")),
-            }),
+            msg`This model pick was not saved. ${{ detail: thrownErrorMessage(error, m) ?? m(msg("Try again.")) }}`,
           ),
         }),
       );

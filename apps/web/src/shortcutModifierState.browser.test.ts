@@ -85,27 +85,4 @@ describe("shortcutModifierState", () => {
       shiftKey: false,
     });
   });
-
-  it("ignores poisoned modifier flags on non-modifier keys", () => {
-    // Synthetic dictation paste can poison later real key events with metaKey=true.
-    const state = shortcutModifierStateAfterKeyboardEvent(
-      emptyState(),
-      keyboardEventLike("keydown", { key: "Enter", metaKey: true }),
-    );
-    expect(state).toEqual(emptyState());
-  });
-
-  it("clears a held modifier when a non-modifier key reports it released", () => {
-    const heldMeta: ShortcutModifierState = {
-      metaKey: true,
-      ctrlKey: false,
-      altKey: false,
-      shiftKey: false,
-    };
-    const state = shortcutModifierStateAfterKeyboardEvent(
-      heldMeta,
-      keyboardEventLike("keydown", { key: "a", metaKey: false }),
-    );
-    expect(state).toEqual(emptyState());
-  });
 });

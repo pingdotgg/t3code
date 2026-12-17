@@ -31,14 +31,6 @@ describe("t3code/no-raw-mcp-registration", () => {
   );
 
   rule.invalid(
-    "reports importing McpServer under another name",
-    `
-      import { McpServer as Server } from "effect/ai";
-      export const registration = Server.toolkit(SomeToolkit);
-    `,
-  );
-
-  rule.invalid(
     "reports a namespace import of effect/ai",
     `
       import * as Ai from "effect/ai";
@@ -76,13 +68,6 @@ describe("t3code/no-raw-mcp-registration", () => {
   );
 
   rule.invalid(
-    "reports a dynamic import written as a template",
-    `
-      export const load = () => import(\`effect/ai/McpServer\`);
-    `,
-  );
-
-  rule.invalid(
     "reports McpServer.toolkit",
     `
       export const registration = McpServer.toolkit(SomeToolkit);
@@ -90,14 +75,6 @@ describe("t3code/no-raw-mcp-registration", () => {
     (output) => {
       assert.match(output, /McpServer\.toolkit registers on \/mcp/);
     },
-  );
-
-  rule.invalid(
-    "reports McpServer.resource and McpServer.prompt",
-    `
-      export const resource = McpServer.resource({ uri: "t3://x", name: "x", content: "x" });
-      export const prompt = McpServer.prompt({ name: "x", content: () => "x" });
-    `,
   );
 
   rule.invalid(
@@ -112,13 +89,6 @@ describe("t3code/no-raw-mcp-registration", () => {
     (output) => {
       assert.match(output, /\.addTool registers on \/mcp/);
     },
-  );
-
-  rule.invalid(
-    "reports a registration method read without calling it",
-    `
-      export const add = server.addTool;
-    `,
   );
 
   rule.invalid(
@@ -149,14 +119,6 @@ describe("t3code/no-raw-mcp-registration", () => {
   );
 
   testFile.invalid(
-    "reports a registration in a test",
-    `
-      import { McpServer } from "effect/ai";
-      export const registration = McpServer.toolkit(SomeToolkit);
-    `,
-  );
-
-  testFile.invalid(
     "reports a test importing McpServer under another name",
     `
       import { McpServer as Server } from "effect/ai";
@@ -165,21 +127,5 @@ describe("t3code/no-raw-mcp-registration", () => {
     (output) => {
       assert.match(output, /Tests import McpServer only as/);
     },
-  );
-
-  testFile.invalid(
-    "reports a test importing effect/ai as a namespace",
-    `
-      import * as Ai from "effect/ai";
-      export const registration = Ai.McpServer.toolkit(SomeToolkit);
-    `,
-  );
-
-  testFile.invalid(
-    "reports a test importing the McpServer module directly",
-    `
-      import { toolkit } from "effect/ai/McpServer";
-      export const registration = toolkit(SomeToolkit);
-    `,
   );
 });

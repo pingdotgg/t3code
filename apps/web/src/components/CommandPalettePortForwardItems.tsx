@@ -5,7 +5,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { useGT } from "gt-react";
+import { useMessages, useGT } from "gt-react";
 import { CableIcon, ClipboardCopyIcon, ExternalLinkIcon, SquareIcon } from "lucide-react";
 
 import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
@@ -50,6 +50,7 @@ export function useCommandPalettePortForwardItem(input: {
   } | null;
   readonly query: string;
 }): CommandPaletteSubmenuItem | null {
+  const m = useMessages();
   const gt = useGT();
   const forwards = usePortForwards();
   const { environments } = useEnvironments();
@@ -79,13 +80,11 @@ export function useCommandPalettePortForwardItem(input: {
     environmentId;
 
   const start = async (environmentId: EnvironmentId, remotePort: number) => {
-    const forward = await forwardPort(environmentId, remotePort);
+    const forward = await forwardPort(environmentId, remotePort, m);
     toastManager.add({
       type: "success",
-      title: gt("Forwarded port {port}", { port: remotePort }),
-      description: gt("Apps on this machine reach it at localhost:{port}.", {
-        port: forward.localPort,
-      }),
+      title: gt`Forwarded port ${{ port: remotePort }}`,
+      description: gt`Apps on this machine reach it at localhost:${{ port: forward.localPort }}.`,
     });
   };
 
@@ -96,7 +95,7 @@ export function useCommandPalettePortForwardItem(input: {
       kind: "submenu",
       value: `port-forward:${forward.environmentId}:${forward.remotePort}`,
       title: address,
-      description: gt("Port {port} on {environment}", { port: forward.remotePort, environment }),
+      description: gt`Port ${{ port: forward.remotePort }} on ${{ environment }}`,
       searchTerms: [address, String(forward.remotePort), environment, "forwarded port"],
       icon: <CableIcon className={ITEM_ICON_CLASS} />,
       addonIcon: <CableIcon className={ADDON_ICON_CLASS} />,
@@ -108,7 +107,7 @@ export function useCommandPalettePortForwardItem(input: {
             {
               kind: "action",
               value: "port-forward:open",
-              title: gt("Open in browser"),
+              title: gt`Open in browser`,
               searchTerms: ["open", "browser"],
               icon: <ExternalLinkIcon className={ITEM_ICON_CLASS} />,
               run: async () => {
@@ -118,7 +117,7 @@ export function useCommandPalettePortForwardItem(input: {
             {
               kind: "action",
               value: "port-forward:copy",
-              title: gt("Copy address"),
+              title: gt`Copy address`,
               searchTerms: ["copy", "address", "url"],
               icon: <ClipboardCopyIcon className={ITEM_ICON_CLASS} />,
               run: async () => {
@@ -128,7 +127,7 @@ export function useCommandPalettePortForwardItem(input: {
             {
               kind: "action",
               value: "port-forward:stop",
-              title: gt("Stop forwarding"),
+              title: gt`Stop forwarding`,
               searchTerms: ["stop", "remove", "close"],
               icon: <SquareIcon className={ITEM_ICON_CLASS} />,
               run: () => stopPortForward(forward.environmentId, forward.remotePort),
@@ -147,7 +146,7 @@ export function useCommandPalettePortForwardItem(input: {
     startItems.push({
       kind: "action",
       value: `port-forward:start:${environmentId}:${server.port}`,
-      title: gt("Forward localhost:{port}", { port: server.port }),
+      title: gt`Forward localhost:${{ port: server.port }}`,
       description: [labelOf(environmentId), server.processName].filter(Boolean).join(" · "),
       searchTerms: [String(server.port), server.processName ?? "", "forward"],
       icon: <CableIcon className={ITEM_ICON_CLASS} />,
@@ -165,10 +164,7 @@ export function useCommandPalettePortForwardItem(input: {
       startItems.push({
         kind: "action",
         value: `port-forward:start:${environment.environmentId}:${typedPort}`,
-        title: gt("Forward port {port} from {environment}", {
-          port: typedPort,
-          environment: environment.label,
-        }),
+        title: gt`Forward port ${{ port: typedPort }} from ${{ environment: environment.label }}`,
         searchTerms: [String(typedPort), "forward"],
         icon: <CableIcon className={ITEM_ICON_CLASS} />,
         run: () => start(environment.environmentId, typedPort),
@@ -180,7 +176,7 @@ export function useCommandPalettePortForwardItem(input: {
   if (forwards.length > 0) {
     groups.push({
       value: `${PORT_FORWARD_GROUP_PREFIX}forwarded`,
-      label: gt("Forwarded"),
+      label: gt`Forwarded`,
       items: forwards.map(forwardedItem),
     });
   }
@@ -188,7 +184,7 @@ export function useCommandPalettePortForwardItem(input: {
     startItems.push({
       kind: "action",
       value: "port-forward:hint",
-      title: gt("Type a port number to forward it"),
+      title: gt`Type a port number to forward it`,
       searchTerms: [],
       icon: <CableIcon className={ITEM_ICON_CLASS} />,
       disabled: true,
@@ -198,14 +194,14 @@ export function useCommandPalettePortForwardItem(input: {
   // Always present, so the open submenu keeps a group to be recognized by.
   groups.push({
     value: `${PORT_FORWARD_GROUP_PREFIX}start`,
-    label: startItems.length > 0 ? gt("Forward a port") : "",
+    label: startItems.length > 0 ? gt`Forward a port` : "",
     items: startItems,
   });
 
   return {
     kind: "submenu",
     value: "action:port-forwards",
-    title: gt("Forwarded ports"),
+    title: gt`Forwarded ports`,
     searchTerms: ["forward port", "port forwarding", "forwarded ports", "ports", "tunnel"],
     icon: <CableIcon className={ITEM_ICON_CLASS} />,
     addonIcon: <CableIcon className={ADDON_ICON_CLASS} />,

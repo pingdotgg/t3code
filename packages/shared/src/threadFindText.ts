@@ -1,17 +1,20 @@
+import { shouldPreserveAssistantLineBreaks } from "./assistantInsights.ts";
+import { THREAD_FIND_BLOCK_TAGS } from "./threadFindBlockTags.ts";
 import {
   matchInlineSkills,
   formatProviderSkillDisplayName,
   type InlineSkill,
 } from "./inlineSkills.ts";
+import { renderCodexInlineDirectivesAsMarkdown } from "./codexMarkdownDirectives.ts";
 import {
   artifactTemplateFromHastProperties,
-  renderCodexInlineDirectivesAsMarkdown,
-} from "./codexMarkdownDirectives.ts";
-import { codexArtifactTemplatePresentationLabel } from "./codexArtifactTemplates.ts";
+  codexArtifactTemplatePresentationLabel,
+} from "./codexArtifactTemplates.ts";
 import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "./fileLinks.ts";
 import {
   classifyMarkdownImageSource,
   isMarkdownFileLinkLabel,
+  encodeMarkdownLinkBoundaryWhitespace,
   extractMarkdownLinkHrefs,
   extractInlineCodeSpans,
   inlineCodeFilePathCandidate,
@@ -19,6 +22,7 @@ import {
   shouldRenderMarkdownImageAsFileLink,
 } from "./markdownLinks.ts";
 import { mediaKindFromPath } from "./mediaPreview.ts";
+import { fileBasename, isWindowsDrivePath } from "./path.ts";
 import { upgradeLegacyContextMessage } from "./composerContextLegacy.ts";
 import {
   isAttachmentOnlyBootstrapPrompt,
@@ -27,11 +31,13 @@ import {
 import { parseAssistantCitationHref } from "./assistantCitations.ts";
 import type { OrchestrationV2ConversationMessage } from "@t3tools/contracts";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "./proposedPlanText.ts";
+import type { Nodes } from "mdast";
+import { defaultHandlers } from "mdast-util-to-hast";
+import { recoveredListItemBlocks } from "./markdownListIndentation.ts";
 import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkRehype from "remark-rehype";
 import {
-  shouldPreserveAssistantLineBreaks,
   remarkAssistantInsights,
   CHAT_MARKDOWN_REHYPE_PLUGINS,
   CHAT_MARKDOWN_REMARK_PLUGINS,
@@ -43,44 +49,6 @@ import {
 } from "./markdownPipeline.ts";
 
 // Inline wrappers (including Shiki token spans) must not split a search phrase.
-export const THREAD_FIND_BLOCK_TAGS = new Set([
-  "address",
-  "article",
-  "aside",
-  "blockquote",
-  "br",
-  "dd",
-  "details",
-  "div",
-  "dl",
-  "dt",
-  "figcaption",
-  "figure",
-  "footer",
-  "h1",
-  "h2",
-  "h3",
-  "h4",
-  "h5",
-  "h6",
-  "header",
-  "hr",
-  "li",
-  "main",
-  "nav",
-  "ol",
-  "p",
-  "pre",
-  "section",
-  "summary",
-  "table",
-  "tbody",
-  "td",
-  "th",
-  "thead",
-  "tr",
-  "ul",
-]);
 
 function assistantTextProcessor(lineBreaks = false, renderInsights = false) {
   return unified()
@@ -90,25 +58,92 @@ function assistantTextProcessor(lineBreaks = false, renderInsights = false) {
     .use(remarkRehype, { allowDangerousHtml: true })
     .use(CHAT_MARKDOWN_REHYPE_PLUGINS);
 }
-const assistantProcessor = assistantTextProcessor();
-const assistantBreaksProcessor = assistantTextProcessor(true);
-const insightProcessor = assistantTextProcessor(false, true);
-const insightBreaksProcessor = assistantTextProcessor(true, true);
-const userProcessor = unified()
-  .use(remarkParse)
-  .use(CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS)
-  .use(CHAT_USER_MARKDOWN_REMARK_PLUGINS)
-  .use(remarkRehype, { allowDangerousHtml: true });
+// Tight <li> unwraps child paragraphs; over-indented <li> skips breakLines in wordsHast.ts.
+const listItemHtml = new WeakSet<object>();
+const recoveredListItems = new WeakSet<object>();
+const recoveredMdastHtml = new WeakSet<object>();
+const recoveredParagraphHtml = new WeakSet<object>();
+const markRecoveredHtml = (node: Nodes): void => {
+  if (node.type === "html") recoveredMdastHtml.add(node);
+  else if ("children" in node) node.children.forEach(markRecoveredHtml);
+};
+function createUserProcessor() {
+  return unified()
+    .use(remarkParse)
+    .use(CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS)
+    .use(CHAT_USER_MARKDOWN_REMARK_PLUGINS)
+    .use(remarkRehype, {
+      allowDangerousHtml: true,
+      handlers: {
+        listItem(state, node, parent) {
+          const blocks = recoveredListItemBlocks.get(node);
+          if (blocks) {
+            for (const child of node.children)
+              if (blocks.has(child) && child.type === "paragraph") markRecoveredHtml(child);
+          }
+          const out = defaultHandlers.listItem(state, node, parent);
+          if (blocks && out) recoveredListItems.add(out);
+          return out;
+        },
+        html(state, node, parent) {
+          const out = defaultHandlers.html(state, node);
+          if (out && parent?.type === "listItem") listItemHtml.add(out);
+          if (out && recoveredMdastHtml.has(node)) recoveredParagraphHtml.add(out);
+          return out;
+        },
+      },
+    });
+}
+let assistantProcessor: ReturnType<typeof assistantTextProcessor> | undefined;
+let assistantBreaksProcessor: ReturnType<typeof assistantTextProcessor> | undefined;
+let insightProcessor: ReturnType<typeof assistantTextProcessor> | undefined;
+let insightBreaksProcessor: ReturnType<typeof assistantTextProcessor> | undefined;
+let userProcessor: ReturnType<typeof createUserProcessor> | undefined;
 
 interface TextTree {
   readonly type: string;
   readonly tagName?: string;
   readonly value?: string;
   readonly properties?: ChatMarkdownImageProperties & {
+    readonly id?: unknown;
+    readonly className?: unknown;
     readonly href?: unknown;
+    readonly alt?: unknown;
     readonly dataInlineCode?: unknown;
+    readonly dataBareDrivePath?: unknown;
   };
   readonly children?: ReadonlyArray<TextTree>;
+}
+
+// Any character or line-boundary pattern that could trigger CommonMark, GFM autolinks/tables,
+// file-path autolinking, HTML/entities, Codex directives, insights, skill mentions (`\p{Sc}`),
+// or line-whitespace trimming.
+const PLAIN_TEXT_DISQUALIFIER =
+  /[\u0000-\u0009\u000B-\u001F\u007F\uFEFF*_`~[\]{}<>&\\/|@★\p{Sc}]|(?:^|\n)(?: |[#>=+:-]|\d{1,9}[.)](?:[ \n]|$))| (?=\n|$)|:[A-Za-z:]|\bwww\.|\b(?:mailto|xmpp):/iu;
+
+function plainTextThreadFindSegments(markdown: string, preserveBreaks: boolean): string[] | null {
+  if (PLAIN_TEXT_DISQUALIFIER.test(markdown)) return null;
+  let start = 0;
+  let end = markdown.length;
+  while (start < end && markdown[start] === "\n") start++;
+  while (end > start && markdown[end - 1] === "\n") end--;
+  if (start === end) return [];
+  const trimmed = markdown.slice(start, end);
+  const segments: string[] = [];
+  for (const paragraph of trimmed.split(/\n{2,}/)) {
+    if (!preserveBreaks) {
+      const normalized = paragraph.replace(/\n/g, " ");
+      if (normalized.trim()) segments.push(normalized);
+      continue;
+    }
+    const lines = paragraph.split("\n");
+    for (let index = 0; index < lines.length; index++) {
+      const line = lines[index]!;
+      if (!line.trim()) continue;
+      segments.push(index === 0 ? line : ` ${line}`);
+    }
+  }
+  return segments;
 }
 
 function markdownThreadFindText(
@@ -120,6 +155,8 @@ function markdownThreadFindText(
     lineBreaks = false,
     renderInsights = false,
     theme,
+    windowsDrivePaths,
+    homeDirectory,
   }: {
     userMessage?: boolean;
     cwd: string | undefined;
@@ -127,36 +164,65 @@ function markdownThreadFindText(
     lineBreaks?: boolean;
     renderInsights?: boolean;
     theme: "dark" | "light" | undefined;
+    windowsDrivePaths: boolean | undefined;
+    homeDirectory: string | undefined;
   },
 ): string[] {
-  const processor = userMessage
-    ? userProcessor
-    : lineBreaks
-      ? assistantBreaksProcessor
-      : assistantProcessor;
+  const fast = plainTextThreadFindSegments(markdown, userMessage || lineBreaks);
+  if (fast !== null) return fast;
   const renderer = renderInsights
     ? lineBreaks
-      ? insightBreaksProcessor
-      : insightProcessor
-    : processor;
+      ? (insightBreaksProcessor ??= assistantTextProcessor(true, true))
+      : (insightProcessor ??= assistantTextProcessor(false, true))
+    : userMessage
+      ? (userProcessor ??= createUserProcessor())
+      : lineBreaks
+        ? (assistantBreaksProcessor ??= assistantTextProcessor(true))
+        : (assistantProcessor ??= assistantTextProcessor());
   const tree = renderer.runSync(renderer.parse(markdown), markdown);
+  const resolvedPaths = (hrefs: string[]) =>
+    hrefs.flatMap((href) => {
+      const resolved = resolveMarkdownFileLink(href, cwd, cwd, homeDirectory);
+      return resolved ? [resolved.position.path] : [];
+    });
   const paths = [
-    ...extractMarkdownLinkHrefs(renderCodexInlineDirectivesAsMarkdown(markdown)).map(
-      decodeMarkdownLinkEscapes,
+    ...resolvedPaths(
+      extractMarkdownLinkHrefs(renderCodexInlineDirectivesAsMarkdown(markdown, { gfm: true })).map(
+        (href) => encodeMarkdownLinkBoundaryWhitespace(decodeMarkdownLinkEscapes(href), true),
+      ),
     ),
-    ...extractInlineCodeSpans(markdown).flatMap((span) => inlineCodeFilePathCandidate(span) ?? []),
-  ].flatMap((href) => {
-    const resolved = resolveMarkdownFileLink(href, cwd);
-    return resolved ? [resolved.position.path] : [];
-  });
+    // Inline `C:\x` that chat keeps as code is not a chip, so it takes no part in naming.
+    ...resolvedPaths(
+      extractInlineCodeSpans(markdown).flatMap((span) => inlineCodeFilePathCandidate(span) ?? []),
+    ).filter((path) => windowsDrivePaths !== false || !isWindowsDrivePath(path)),
+  ];
   const parentSuffixes = buildFileLinkParentSuffixByPath(paths);
   const segments: string[] = [];
   let text = "";
+  let trimFloor = 0;
   const flush = () => {
     if (text.trim()) segments.push(text);
     text = "";
+    trimFloor = 0;
   };
-  const visit = (node: TextTree, inPre = false, inlineSkills = false) => {
+  const breakLine = (next = "") => {
+    let end = text.length;
+    while (end > trimFloor && (text[end - 1] === " " || text[end - 1] === "\t")) end--;
+    text = text.slice(0, end);
+    flush();
+    text = ` ${next}`;
+  };
+  const isInline = (n?: TextTree): n is TextTree =>
+    Boolean(n && !THREAD_FIND_BLOCK_TAGS.has(n.tagName ?? ""));
+  const labelText = (node: TextTree): string =>
+    node.value ?? (node.children ?? []).map(labelText).join("");
+  const visit = (
+    node: TextTree,
+    inPre = false,
+    inlineSkills = false,
+    inAnchor = false,
+    rawBreak: "p" | "li" | false = false,
+  ) => {
     const href = node.properties?.href ?? node.properties?.src;
     if (userMessage && typeof href === "string" && parseComposerContextHref(href)) {
       flush();
@@ -190,22 +256,35 @@ function markdownThreadFindText(
       } else if (
         node.tagName === "code" &&
         !inPre &&
-        node.properties?.dataInlineCode !== undefined
+        !inAnchor &&
+        (!userMessage || node.properties?.dataInlineCode !== undefined)
       ) {
-        candidate = inlineCodeFilePathCandidate(
-          (node.children ?? []).map((child) => child.value ?? "").join(""),
-        );
+        candidate = inlineCodeFilePathCandidate(labelText(node));
       }
-      const resolved = candidate ? resolveMarkdownFileLink(candidate, cwd) : null;
+      let resolved = candidate ? resolveMarkdownFileLink(candidate, cwd, cwd, homeDirectory) : null;
+      // Chat shows inline and prose `C:\x` as written on a host that cannot open drive paths.
+      if (
+        (node.tagName === "code" || node.properties?.dataBareDrivePath !== undefined) &&
+        windowsDrivePaths === false &&
+        resolved &&
+        isWindowsDrivePath(resolved.position.path)
+      ) {
+        resolved = null;
+      }
       if (candidate && resolved) {
-        const labelText = (node: TextTree): string =>
-          node.value ?? (node.children ?? []).map(labelText).join("");
-        const label = labelText(node);
-        if (node.tagName === "a" && !isMarkdownFileLinkLabel(label, candidate)) text += `${label} `;
-        text += fileLinkLabel(resolved.position, parentSuffixes);
+        // A descriptive link label is the link itself; path, empty, and image-only labels are chips.
+        if (node.tagName === "a" && !isMarkdownFileLinkLabel(labelText(node), candidate)) {
+          node.children?.forEach((child) => visit(child, inPre, false, true, rawBreak));
+        } else if (node.tagName === "img" && inAnchor) {
+          // A chip inside a link would nest links, so ChatMarkdown shows the alt text instead.
+          text += String(node.properties?.alt ?? "") || fileBasename(resolved.position.path);
+        } else text += fileLinkLabel(resolved.position, parentSuffixes);
         return;
       }
     }
+    // Text only screen readers get, such as the footnotes heading, is not shown, so find skips it.
+    const { className } = node.properties ?? {};
+    if (Array.isArray(className) && className.includes("sr-only")) return;
     const template = artifactTemplateFromHastProperties(node.properties);
     if (template) {
       flush();
@@ -228,14 +307,45 @@ function markdownThreadFindText(
         }
         value = rendered + value.slice(cursor);
       }
-      text += inPre ? value : value.replace(/\r?\n/g, " ");
+      const mode = rawBreak || (recoveredParagraphHtml.has(node) ? "p" : false);
+      if (mode && node.type === "raw") {
+        const [first, ...rest] = value.split(/\r\n|\r|\n/);
+        text += first!;
+        for (const line of rest) breakLine(mode === "p" ? line.replace(/^[ \t]+/, "") : line);
+      } else text += inPre ? value : value.replace(/\r\n|\r|\n/g, " ");
     }
     const renderSkills =
       node.tagName === "code" || node.tagName === "a"
         ? false
-        : inlineSkills || node.tagName === "p" || node.tagName === "li";
-    for (const child of node.children ?? [])
-      visit(child, inPre || node.tagName === "pre", renderSkills);
+        : inlineSkills ||
+          node.tagName === "p" ||
+          node.tagName === "li" ||
+          node.tagName === "th" ||
+          node.tagName === "td";
+    // Footnote and recovered over-indented <li> nodes skip direct-child breakLines in wordsHast.ts.
+    const isLi =
+      userMessage &&
+      node.tagName === "li" &&
+      !recoveredListItems.has(node) &&
+      !String(node.properties?.id ?? "").startsWith("user-content-fn-");
+    const childBreak =
+      (userMessage && (node.tagName === "p" || node.tagName === "h1" || node.tagName === "h2")) ||
+      (rawBreak && !block)
+        ? "p"
+        : false;
+    node.children?.forEach((child, i, children) => {
+      const [prev, next] = [children[i - 1], children[i + 1]];
+      if (isLi && child.type === "text" && child.value === "\n" && isInline(prev) && isInline(next))
+        if (listItemHtml.has(prev) || listItemHtml.has(next)) return breakLine();
+      visit(
+        child,
+        inPre || node.tagName === "pre",
+        renderSkills,
+        inAnchor || node.tagName === "a",
+        isLi ? (listItemHtml.has(child) ? "li" : "p") : childBreak,
+      );
+      if (child.type === "element") trimFloor = text.length;
+    });
     if (block) flush();
   };
   visit(tree);
@@ -248,10 +358,17 @@ export function searchablePlanSegments(
   markdown: string,
   cwd?: string,
   theme?: "dark" | "light",
+  windowsDrivePaths?: boolean,
+  homeDirectory?: string,
 ): readonly string[] {
   return [
     proposedPlanTitle(markdown) ?? "Proposed plan",
-    ...markdownThreadFindText(stripDisplayedPlanMarkdown(markdown), { cwd, theme }),
+    ...markdownThreadFindText(stripDisplayedPlanMarkdown(markdown), {
+      cwd,
+      theme,
+      windowsDrivePaths,
+      homeDirectory,
+    }),
   ];
 }
 
@@ -260,19 +377,32 @@ export function searchableMessageSegments(
   cwd?: string,
   skills: readonly InlineSkill[] = [],
   theme?: "dark" | "light",
+  windowsDrivePaths?: boolean,
+  homeDirectory?: string,
 ): readonly string[] | null {
   if (message.role === "user") {
     // Clients hide this prompt, so find must not match text nobody can see.
     if (isAttachmentOnlyBootstrapPrompt(message.text)) return [];
     const text = message.context ? message.text : upgradeLegacyContextMessage(message.text).text;
-    return markdownThreadFindText(text, { userMessage: true, cwd, skills, theme });
+    return markdownThreadFindText(text, {
+      userMessage: true,
+      cwd,
+      skills,
+      theme,
+      windowsDrivePaths,
+      homeDirectory,
+    });
   }
   if (message.role !== "assistant") return null;
-  return markdownThreadFindText(message.text || (message.streaming ? "" : "(empty response)"), {
+  const text =
+    !message.streaming && message.text.trim().length === 0 ? "(empty response)" : message.text;
+  return markdownThreadFindText(text, {
     cwd,
     skills,
     lineBreaks: shouldPreserveAssistantLineBreaks(message.text),
     renderInsights: true,
     theme,
+    windowsDrivePaths,
+    homeDirectory,
   });
 }

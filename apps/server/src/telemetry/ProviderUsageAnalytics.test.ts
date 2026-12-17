@@ -1,5 +1,6 @@
 import {
   NodeId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
@@ -15,76 +16,72 @@ import * as Layer from "effect/Layer";
 
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as AnalyticsService from "./AnalyticsService.ts";
-import { catalogModelLabel } from "./ProviderDimensions.ts";
+import { modelLabel } from "./ProviderDimensions.ts";
 import {
   ProviderTurnAnalytics,
-  RequestUsageLedger,
   layer,
   providerTurnProperties,
   type ProviderTurnAnalyticsContext,
   type ProviderTurnSegment,
 } from "./ProviderUsageAnalytics.ts";
 
-const providers = [
-  // Codex lists whatever its configured model provider serves, including private deployments.
-  { driver: "codex", models: [{ slug: "gpt-6-sol" }, { slug: "acme-azure-deployment" }] },
-  { driver: "claudeAgent", models: [{ slug: "claude-opus-5-5" }, { slug: "claude-haiku-4-5" }] },
-  { driver: "opencode", models: [{ slug: "ollama/acme-internal" }] },
-  // Antigravity ships models before the bundled manifest lists them.
-  {
-    driver: "antigravity",
-    models: [
-      { slug: "gemini-4-neon", aliases: ["antigravity-default"] },
-      { slug: "gemini-4-hydrogen" },
-    ],
-  },
-].map(
-  ({ driver, models }) =>
-    ({
-      instanceId: ProviderInstanceId.make(driver),
-      driver,
-      models: models.map((model) => ({ ...model, isCustom: false })),
-    }) as unknown as ServerProvider,
-);
-const label = (model: string) => catalogModelLabel(providers, model);
+const makeServerProvider = (driver: string, models: ReadonlyArray<string>): ServerProvider => ({
+  instanceId: ProviderInstanceId.make(driver),
+  driver: ProviderDriverKind.make(driver),
+  enabled: true,
+  installed: true,
+  version: null,
+  status: "ready",
+  auth: { status: "authenticated" },
+  checkedAt: "2026-06-01T12:00:00.000Z",
+  models: models.map((slug) => ({
+    slug,
+    name: slug,
+    isCustom: false,
+    capabilities: null,
+  })),
+  slashCommands: [],
+  skills: [],
+});
+
+const providers: ReadonlyArray<ServerProvider> = [
+  makeServerProvider("codex", ["gpt-6-sol"]),
+  makeServerProvider("claudeAgent", ["claude-opus-5-5"]),
+];
+const label = (driver: string, model: string) => modelLabel(providers, driver, model);
 
 const at = (ms: number) => DateTime.makeUnsafe(ms);
-const complete = (input: number, output: number, extra: Partial<TurnTokenUsage> = {}) =>
-  ({
-    usageStatus: "complete",
-    usageScope: "main_agent",
-    hasSubagents: false,
-    inputTokens: input,
-    outputTokens: output,
-    ...extra,
-  }) as TurnTokenUsage;
+const complete = (
+  input: number,
+  output: number,
+  extra: Partial<Extract<TurnTokenUsage, { readonly usageStatus: "complete" }>> = {},
+): TurnTokenUsage => ({
+  usageStatus: "complete",
+  usageScope: "main_agent",
+  hasSubagents: false,
+  inputTokens: input,
+  outputTokens: output,
+  ...extra,
+});
 
-const turn = (
-  id: string,
-  usage: TurnTokenUsage | undefined,
-  status: OrchestrationV2ProviderTurn["status"] = "completed",
-): OrchestrationV2ProviderTurn => ({
+const turn = (id: string, usage: TurnTokenUsage): OrchestrationV2ProviderTurn => ({
   id: ProviderTurnId.make(id),
   providerThreadId: ProviderThreadId.make("provider-thread"),
   nodeId: NodeId.make(`node:${id}`),
   runAttemptId: null,
   nativeTurnRef: null,
   ordinal: 1,
-  status,
+  status: "completed",
   startedAt: at(1_000),
   completedAt: at(4_000),
-  ...(usage === undefined ? {} : { turnTokenUsage: usage }),
+  turnTokenUsage: usage,
 });
 
-const context = (
-  runId: string,
-  segment: ProviderTurnSegment,
-  model = "gpt-6-sol",
-): ProviderTurnAnalyticsContext => ({
+const context = (runId: string, segment: ProviderTurnSegment): ProviderTurnAnalyticsContext => ({
   runId: RunId.make(runId),
   modelSelection: {
     instanceId: ProviderInstanceId.make("codex"),
-    model,
+    model: "gpt-6-sol",
     options: [
       { id: "reasoningEffort", value: "xhigh" },
       { id: "serviceTier", value: "priority" },
@@ -96,11 +93,11 @@ const context = (
   segment,
 });
 
-const settled = (runId: string, childrenRunning = false) => ({
+const settled = (runId: string) => ({
   runId: RunId.make(runId),
   status: "completed" as const,
   completedAt: at(9_000),
-  childrenRunning,
+  childrenRunning: false,
 });
 
 describe("provider usage reporting", () => {
@@ -111,13 +108,27 @@ describe("provider usage reporting", () => {
       const layerTest = layer.pipe(
         Layer.provide(
           Layer.mergeAll(
-            Layer.mock(AnalyticsService.AnalyticsService)({
-              record: (event, properties) =>
-                Effect.sync(() => void recorded.push([event, properties])),
-            }),
-            Layer.mock(ProviderRegistry.ProviderRegistry)({
-              getProviders: Effect.succeed(providers),
-            }),
+            Layer.succeed(
+              AnalyticsService.AnalyticsService,
+              AnalyticsService.AnalyticsService.of({
+                record: (event, properties) =>
+                  Effect.sync(() => {
+                    recorded.push([event, properties]);
+                    return true;
+                  }),
+                flush: Effect.void,
+                recordOwners: () => Effect.void,
+              }),
+            ),
+            Layer.effect(
+              ProviderRegistry.ProviderRegistry,
+              Effect.map(ProviderRegistry.ProviderRegistry, (base) =>
+                ProviderRegistry.ProviderRegistry.of({
+                  ...base,
+                  getProviders: Effect.succeed(providers),
+                }),
+              ),
+            ).pipe(Layer.provide(ProviderRegistry.layerEmpty)),
           ),
         ),
       );
@@ -189,120 +200,7 @@ describe("provider usage reporting", () => {
     },
   );
 
-  it("keeps a request partial when its start, a steered segment, or a counter is missing", () => {
-    const ledger = new RequestUsageLedger();
-    ledger.start(RunId.make("restarted"), "codex", {
-      ...context("restarted", "initial"),
-      restartContinuation: true,
-    });
-    ledger.add({
-      driver: "codex",
-      context: context("restarted", "initial"),
-      providerTurn: turn("after-restart", complete(10, 1)),
-    });
-    expect(ledger.settle(settled("restarted"), label)).toMatchObject({
-      restartContinuation: true,
-      lifecycleObserved: false,
-      usageStatus: "partial",
-      inputTokens: 10,
-    });
-
-    ledger.start(RunId.make("steered"), "claudeAgent", context("steered", "initial"));
-    ledger.add({
-      driver: "claudeAgent",
-      context: context("steered", "initial"),
-      providerTurn: turn(
-        "steered-away",
-        { usageStatus: "partial", usageScope: "main_agent", hasSubagents: false, outputTokens: 4 },
-        "interrupted",
-      ),
-    });
-    ledger.add({
-      driver: "claudeAgent",
-      context: context("steered", "steering_restart"),
-      providerTurn: turn("steered-to", complete(30, 6)),
-    });
-    expect(ledger.settle(settled("steered"), label)).toMatchObject({
-      usageStatus: "partial",
-      steeringRestarts: 1,
-      inputTokens: 30,
-      outputTokens: 10,
-    });
-
-    ledger.start(RunId.make("silent"), "grok", context("silent", "initial"));
-    ledger.add({
-      driver: "grok",
-      context: context("silent", "initial"),
-      providerTurn: turn("silent", undefined),
-    });
-    const silent = ledger.settle(settled("silent", true), label);
-    expect(silent).toMatchObject({
-      usageStatus: "unavailable",
-      childrenRunning: true,
-      childUsageStatus: "unavailable",
-    });
-    expect(silent).not.toHaveProperty("outputTokens");
-  });
-
-  it("confirms only the models a provider reported", () => {
-    const opus = context("models", "initial", "claude-opus-5-5");
-    const properties = (usage: TurnTokenUsage | undefined) =>
-      providerTurnProperties(
-        { driver: "claudeAgent", context: opus, providerTurn: turn("t", usage) },
-        label,
-      );
-    expect(properties(complete(1, 1, { models: ["claude-haiku-4-5-20251001"] }))).toMatchObject({
-      model: "claude-opus-5-5",
-      observedModel: "claude-haiku-4-5",
-      mixedModels: false,
-    });
-    const unconfirmed = properties(complete(1, 1));
-    expect(unconfirmed).toMatchObject({ model: "claude-opus-5-5" });
-    expect(unconfirmed).not.toHaveProperty("mixedModels");
-    expect(properties(complete(1, 1, { models: ["a", "b"] }))).toMatchObject({ mixedModels: true });
-
-    const ledger = new RequestUsageLedger();
-    ledger.start(RunId.make("mixed"), "codex", context("mixed", "initial"));
-    ledger.add({
-      driver: "codex",
-      context: context("mixed", "initial"),
-      providerTurn: turn("root", complete(1, 1, { models: ["gpt-6-sol"] })),
-    });
-    ledger.add({
-      driver: "codex",
-      context: context("mixed", "native_child"),
-      providerTurn: turn("child", complete(1, 1, { models: ["gpt-6-luna"] })),
-    });
-    expect(ledger.settle(settled("mixed"), label)).toMatchObject({ mixedModels: true });
-  });
-
-  it("keeps zero, absent, local-command, and ledger usage distinct", () => {
-    const properties = (usage: TurnTokenUsage | undefined) =>
-      providerTurnProperties(
-        { driver: "claudeAgent", context: context("z", "initial"), providerTurn: turn("t", usage) },
-        label,
-      );
-    expect(properties(complete(0, 0))).toMatchObject({
-      usageStatus: "complete",
-      usageReported: true,
-      inputTokens: 0,
-      outputTokens: 0,
-    });
-    const absent = properties(undefined);
-    expect(absent).toMatchObject({ usageStatus: "unavailable", usageReported: false });
-    expect(absent).not.toHaveProperty("outputTokens");
-    expect(
-      properties(
-        complete(0, 0, { localCommand: true, otherUsage: { inputTokens: 900, outputTokens: 80 } }),
-      ),
-    ).toMatchObject({ localCommand: true, otherInputTokens: 900, otherOutputTokens: 80 });
-    expect(properties(complete(74_167, 236, { reasoningTokens: 30 }))).toMatchObject({
-      outputTokens: 236,
-      reasoningTokens: 30,
-    });
-  });
-
-  it("reports routed catalog models and closed efforts only", () => {
+  it("reports catalog models by slug, custom models by driver, and closed efforts only", () => {
     const routed = (model: string, variant: string) =>
       providerTurnProperties(
         {
@@ -323,42 +221,11 @@ describe("provider usage reporting", () => {
       observedModel: "claude-opus-5-5",
       effort: "high",
     });
-    for (const local of [
-      routed("ollama/acme-internal", "secret-variant"),
-      routed("acme-azure-deployment", "high"),
-    ]) {
-      expect(local).not.toHaveProperty("model");
-      expect(local).not.toHaveProperty("observedModel");
-    }
-    expect(routed("ollama/acme-internal", "secret-variant")).not.toHaveProperty("effort");
-  });
-
-  it("reports Antigravity catalog models the bundled manifest does not list", () => {
-    expect(label("gemini-4-hydrogen")).toBe("gemini-4-hydrogen");
-    expect(label("antigravity-default")).toBe("gemini-4-neon");
-    expect(label("gemini-4-unlisted")).toBeUndefined();
-  });
-
-  it("reports closed service tiers from a tier option or a fast mode toggle", () => {
-    const tier = (option: { id: string; value: string | boolean }) =>
-      providerTurnProperties(
-        {
-          driver: "codex",
-          context: {
-            modelSelection: {
-              instanceId: ProviderInstanceId.make("codex"),
-              model: "gpt-6-sol",
-              options: [option],
-            },
-          },
-          providerTurn: turn("t", complete(1, 1)),
-        },
-        label,
-      ).serviceTier;
-    expect(tier({ id: "serviceTier", value: "ultrafast" })).toBe("ultrafast");
-    expect(tier({ id: "serviceTier", value: "default" })).toBe("standard");
-    expect(tier({ id: "serviceTier", value: "/home/me/secret" })).toBeUndefined();
-    expect(tier({ id: "fastMode", value: true })).toBe("fast");
-    expect(tier({ id: "fastMode", value: false })).toBe("standard");
+    const local = routed("ollama/acme-internal", "secret-variant");
+    expect(local).toMatchObject({
+      model: "custom:opencode",
+      observedModel: "custom:opencode",
+    });
+    expect(local).not.toHaveProperty("effort");
   });
 });

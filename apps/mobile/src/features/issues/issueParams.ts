@@ -17,6 +17,8 @@ export type IssueParams = {
   readonly issueKey: string;
   /** The list row the issue was opened from, shown until its detail arrives. */
   readonly initialSummary?: IssueListEntry;
+  /** The link the issue was opened from, kept with any comment fragment for a failed load. */
+  readonly url?: string;
 };
 
 export function issueTarget(params: IssueParams) {
@@ -46,6 +48,16 @@ export function issueParamsKey(
     params.scope.toLowerCase(),
     params.issueKey,
   ].join("\u0000");
+}
+
+/** Whether a list row is the selected issue. A key without a host names the issue on its public host. */
+export function isSelectedIssueRow(
+  selectedKey: string | null | undefined,
+  row: Readonly<Record<"environmentId" | "projectId" | "host" | "scope" | "key", string>>,
+) {
+  return [row.host, ""].some(
+    (host) => selectedKey === issueParamsKey({ ...row, issueKey: row.key, host }),
+  );
 }
 
 /** The selected issue's key from a route's params, when they name one. */

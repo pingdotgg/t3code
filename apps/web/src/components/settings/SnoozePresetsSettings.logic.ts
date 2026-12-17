@@ -38,3 +38,28 @@ export function sortSnoozeRows<K>(
     keys: order.map(({ index }) => keys[index]!),
   };
 }
+
+/**
+ * Keys rows for a list that changed elsewhere: each option equal to one already shown keeps
+ * that row's key, so its in-progress field state survives. The rest get fresh keys.
+ */
+export function carrySnoozeRowKeys<K>(
+  current: {
+    readonly presets: ReadonlyArray<SnoozePresetSetting>;
+    readonly keys: ReadonlyArray<K>;
+  },
+  next: ReadonlyArray<SnoozePresetSetting>,
+  freshKeys: (count: number) => ReadonlyArray<K>,
+): ReadonlyArray<K> {
+  const claimed = new Set<number>();
+  const matches = next.map((preset) => {
+    const index = current.presets.findIndex(
+      (candidate, at) => !claimed.has(at) && Equal.equals(candidate, preset),
+    );
+    if (index !== -1) claimed.add(index);
+    return index;
+  });
+  const fresh = freshKeys(matches.filter((index) => index === -1).length);
+  let used = 0;
+  return matches.map((index) => (index === -1 ? fresh[used++]! : current.keys[index]!));
+}

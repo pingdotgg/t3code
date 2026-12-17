@@ -4,7 +4,8 @@ import { browserImportFailureMessage } from "@t3tools/client-runtime/contract-la
 import type { BROWSER_IMPORT_FAILURE_COPY, BrowserImportSource } from "@t3tools/contracts";
 import { ArrowDownIcon, ArrowRightIcon, CheckIcon, HardDriveIcon } from "lucide-react";
 import { useRef, useState } from "react";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import type { MessageResolver } from "~/i18n/messages";
 
 import { cn, randomUUID } from "~/lib/utils";
@@ -87,7 +88,7 @@ export function BrowserImportWizard({
     const chosen = resolveWizardTarget(target, newProfileId.current, targetProfiles);
     if (chosen === undefined) {
       setTargetError(
-        gt("That profile is no longer available. Choose where to import these cookies."),
+        gt`That profile is no longer available. Choose where to import these cookies.`,
       );
       setStep({ step: "configure" });
       return;
@@ -222,14 +223,21 @@ function QuitStep({
   );
 }
 
-function cookieCountLabel(count: number | undefined, resolve: MessageResolver): string | undefined {
+function cookieCountLabel(
+  count: number | undefined,
+  resolve: MessageResolver,
+  formatCount: (value: number) => string,
+): string | undefined {
   if (count === undefined) return undefined;
   if (count === 0) return resolve(msg("no cookies"));
   return resolve(
-    msg("{count, plural, one {{formatted} cookie} other {{formatted} cookies}}", {
-      count,
-      formatted: count.toLocaleString(),
-    }),
+    msg`${plural(
+      { count },
+      {
+        one: part`${{ formatted: formatCount(count) }} cookie`,
+        other: part`${{ formatted: formatCount(count) }} cookies`,
+      },
+    )}`,
   );
 }
 
@@ -274,7 +282,7 @@ function FullDiskAccessStep({
     setOpeningError(null);
     void Promise.resolve()
       .then(onOpenSettings)
-      .catch(() => setOpeningError(gt("Could not open System Settings. Try Allow again.")))
+      .catch(() => setOpeningError(gt`Could not open System Settings. Try Allow again.`))
       .finally(() => setOpening(false));
   };
   return (
@@ -305,10 +313,8 @@ function FullDiskAccessStep({
                   aria-hidden="true"
                 />
               ),
-              title: gt("Full Disk Access"),
-              description: gt("Read {browser}''s cookies for this import.", {
-                browser: source.name,
-              }),
+              title: gt`Full Disk Access`,
+              description: gt`Read ${{ browser: source.name }}'s cookies for this import.`,
               granted: permission.status.fullDiskAccess,
               onAllow: () => void allow(),
             },
@@ -322,12 +328,8 @@ function FullDiskAccessStep({
         {!permission.isReady(["fullDiskAccess"]) ? (
           <p className="mt-3 text-xs text-muted-foreground">
             {stillRequired
-              ? gt(
-                  "Access is still required. Quit and reopen T3 Code if you just allowed it, then retry the import.",
-                )
-              : gt(
-                  "If access doesn't update after you allow it, quit and reopen T3 Code, then retry the import.",
-                )}
+              ? gt`Access is still required. Quit and reopen T3 Code if you just allowed it, then retry the import.`
+              : gt`If access doesn't update after you allow it, quit and reopen T3 Code, then retry the import.`}
           </p>
         ) : null}
       </DialogPanel>
@@ -361,6 +363,7 @@ function ConfigureStep({
 }: ConfigureStepProps) {
   const gt = useGT();
   const m = useMessages();
+  const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const targetMissing =
     target.kind === "existing" &&
     !targetProfiles.some((profile) => profile.id === target.profileId);
@@ -368,9 +371,9 @@ function ConfigureStep({
   const targetFeedback =
     targetError ??
     (targetMissing
-      ? gt("That profile is no longer available. Choose where to import these cookies.")
+      ? gt`That profile is no longer available. Choose where to import these cookies.`
       : targetUncreatable
-        ? gt("You've reached the profile limit. Choose an existing profile to import into.")
+        ? gt`You've reached the profile limit. Choose an existing profile to import into.`
         : undefined);
   return (
     <>
@@ -390,14 +393,14 @@ function ConfigureStep({
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-4">
           <section className="flex-1 space-y-2">
             <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-              {gt("From", { $context: "source browser profile" })}
+              {gt({ context: "source browser profile" })`From`}
             </p>
             {source.profiles.map((profile) => (
               <SelectableTile
                 key={profile.directory}
                 selected={sourceProfileDirectory === profile.directory}
                 title={profile.name}
-                subtitle={cookieCountLabel(profile.cookieCount, m)}
+                subtitle={cookieCountLabel(profile.cookieCount, m, formatCount)}
                 onSelect={() => onSourceProfileChange(profile.directory)}
               />
             ))}
@@ -408,13 +411,13 @@ function ConfigureStep({
           </div>
           <section className="flex-1 space-y-2">
             <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-              {gt("Into", { $context: "destination profile" })}
+              {gt({ context: "destination profile" })`Into`}
             </p>
             {canCreateProfile ? (
               <SelectableTile
                 selected={target.kind === "new"}
-                title={gt("New profile")}
-                subtitle={gt("Created for these cookies")}
+                title={gt`New profile`}
+                subtitle={gt`Created for these cookies`}
                 onSelect={() => onTargetChange({ kind: "new" })}
               />
             ) : null}
@@ -423,7 +426,7 @@ function ConfigureStep({
                 key={profile.id}
                 selected={target.kind === "existing" && target.profileId === profile.id}
                 title={profile.name}
-                subtitle={gt("Existing profile")}
+                subtitle={gt`Existing profile`}
                 onSelect={() => onTargetChange({ kind: "existing", profileId: profile.id })}
               />
             ))}
@@ -443,7 +446,7 @@ function ConfigureStep({
           disabled={sourceProfileDirectory === "" || targetMissing || targetUncreatable}
           onClick={onImport}
         >
-          {gt("Import", { $context: "verb" })}
+          {gt({ context: "verb" })`Import`}
         </Button>
       </DialogFooter>
     </>
@@ -534,15 +537,15 @@ function CheckingStep({
         </DialogTitle>
         <DialogDescription>
           {check === "fullDiskAccess"
-            ? gt("Checking Full Disk Access.")
-            : gt("Checking whether the browser has closed.")}
+            ? gt`Checking Full Disk Access.`
+            : gt`Checking whether the browser has closed.`}
         </DialogDescription>
       </DialogHeader>
       <DialogPanel>
         <div className="flex items-center gap-3 py-2">
           <Spinner size="md" tone="muted" />
           <span className="text-sm text-muted-foreground">
-            {check === "fullDiskAccess" ? gt("Checking access…") : gt("Checking…")}
+            {check === "fullDiskAccess" ? gt`Checking access…` : gt`Checking…`}
           </span>
         </div>
       </DialogPanel>
@@ -567,45 +570,50 @@ function DoneStep({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const environment = destinationEnvironmentName;
   return (
     <>
       <DialogHeader>
         <DialogTitle>
           {imported > 0
-            ? gt(
-                "{count, plural, one {Imported {formatted} cookie} other {Imported {formatted} cookies}}",
-                { count: imported, formatted: imported.toLocaleString() },
-              )
+            ? gt`${plural(
+                { count: imported },
+                {
+                  one: part`Imported ${{ formatted: formatCount(imported) }} cookie`,
+                  other: part`Imported ${{ formatted: formatCount(imported) }} cookies`,
+                },
+              )}`
             : skipped > 0
-              ? gt(
-                  "{count, plural, one {Skipped {formatted} cookie} other {Skipped {formatted} cookies}}",
-                  { count: skipped, formatted: skipped.toLocaleString() },
-                )
-              : gt("No cookies found")}
+              ? gt`${plural(
+                  { count: skipped },
+                  {
+                    one: part`Skipped ${{ formatted: formatCount(skipped) }} cookie`,
+                    other: part`Skipped ${{ formatted: formatCount(skipped) }} cookies`,
+                  },
+                )}`
+              : gt`No cookies found`}
         </DialogTitle>
         <DialogDescription>
           {imported > 0
             ? skipped > 0
-              ? gt(
-                  "{count, plural, one {Added to {target} for {environment}. {formatted} cookie skipped.} other {Added to {target} for {environment}. {formatted} cookies skipped.}}",
+              ? gt`${plural(
+                  { count: skipped },
                   {
-                    count: skipped,
-                    formatted: skipped.toLocaleString(),
-                    target: targetName,
-                    environment,
+                    one: part`Added to ${{ target: targetName }} for ${{ environment }}. ${{ formatted: formatCount(skipped) }} cookie skipped.`,
+                    other: part`Added to ${{ target: targetName }} for ${{ environment }}. ${{ formatted: formatCount(skipped) }} cookies skipped.`,
                   },
-                )
-              : gt("Added to {target} for {environment}.", { target: targetName, environment })
+                )}`
+              : gt`Added to ${{ target: targetName }} for ${{ environment }}.`
             : skipped > 0
-              ? gt("No cookies were imported for {environment}.", { environment })
-              : gt("There were no cookies to import for {environment}.", { environment })}
+              ? gt`No cookies were imported for ${{ environment }}.`
+              : gt`There were no cookies to import for ${{ environment }}.`}
         </DialogDescription>
       </DialogHeader>
       {skippedDomains.length > 0 ? (
         <DialogPanel>
           <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-            {gt("Skipped", { $context: "heading, cookie domains that were skipped" })}
+            {gt({ context: "heading, cookie domains that were skipped" })`Skipped`}
           </p>
           <p className="mt-1 text-sm text-foreground">{formatSkippedDomains(skippedDomains, m)}</p>
         </DialogPanel>

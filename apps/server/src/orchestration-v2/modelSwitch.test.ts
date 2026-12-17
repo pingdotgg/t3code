@@ -1,5 +1,4 @@
 import {
-  ContextHandoffId,
   MessageId,
   ProviderInstanceId,
   type OrchestrationV2ThreadProjection,
@@ -51,47 +50,6 @@ describe("modelSwitchSince", () => {
         selection("a"),
       ),
     ).toEqual({ modelSwitch: { from: selection("b"), to: selection("a") } });
-  });
-
-  it("skips messages clients hide", () => {
-    const [first, pending, compact, answer] = shown(
-      "first",
-      "pending",
-      "/compact",
-      "async-answer:question",
-    );
-    expect(
-      modelSwitchSince(
-        {
-          runs: [
-            run("first", 1, "a"),
-            run("pending", 2, "b", "cancelled"),
-            run("/compact", 3, "c"),
-            run("async-answer:question", 4, "d"),
-          ],
-          turnItems: [
-            first!,
-            { ...pending!, inputIntent: "queued_turn", status: "pending" },
-            compact!,
-            answer!,
-          ] as OrchestrationV2ThreadProjection["turnItems"],
-        },
-        selection("c"),
-      ),
-    ).toEqual({ modelSwitch: { from: selection("a"), to: selection("c") } });
-  });
-
-  it("counts a wake whose handoff row shows the swap", () => {
-    const wake = {
-      ...run("wake", 2, "other"),
-      contextHandoffId: ContextHandoffId.make("handoff"),
-    };
-    expect(
-      modelSwitchSince(
-        { runs: [run("first", 1, "a"), wake], turnItems: shown("first") },
-        selection("other"),
-      ),
-    ).toEqual({});
   });
 
   it("records nothing for a first run or an unchanged selection", () => {

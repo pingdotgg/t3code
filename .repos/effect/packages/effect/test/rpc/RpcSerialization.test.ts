@@ -272,6 +272,15 @@ describe("RpcSerialization", () => {
       polluteObjectPrototype("error", { _tag: "Cause", data: [] })
       assert.deepStrictEqual(decodeJsonRpcSuccess(), expectedJsonRpcSuccess)
     })
+
+    it("reports a value whose only method is inherited as an invalid message", () => {
+      polluteObjectPrototype("method", "attacker.evil")
+      const errors: Array<unknown> = []
+      const parser = RpcSerialization.jsonRpc().makeUnsafe({ onDecodeError: (error) => errors.push(error) })
+      assert.deepStrictEqual(parser.decode("{\"id\":5}"), [])
+      assert.strictEqual(errors.length, 1)
+      assert.instanceOf(errors[0], RpcSerialization.JsonRpcDecodeError)
+    })
   })
 
   it("json decode keeps array payloads flat", () => {
@@ -340,6 +349,14 @@ describe("RpcSerialization", () => {
       { id: 1 },
       { id: 2 }
     ])
+  })
+
+  it("ndjson decodes the next frame after a malformed frame that ended inside a multibyte character", () => {
+    const parser = RpcSerialization.ndjson.makeUnsafe()
+
+    // A malformed line, then the first byte of a two-byte character.
+    assert.throws(() => parser.decode(new Uint8Array([123, 10, 195])), RpcSerialization.NdjsonDecodeError)
+    assert.deepStrictEqual(parser.decode(new TextEncoder().encode("{\"ok\":true}\n")), [{ ok: true }])
   })
 
   it.effect("layerNdjsonWith forwards maxBufferSize to its decoder", () =>

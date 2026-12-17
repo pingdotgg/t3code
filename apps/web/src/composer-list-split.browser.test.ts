@@ -12,6 +12,7 @@ import {
   ComposerListExtensions,
   ComposerTaskItemExtension,
   serializeEditorDoc,
+  splitOrLiftListItem,
 } from "./composer-rich-text-doc";
 
 // ProseMirror's DOM observer can flush on a timer after a test ends, which
@@ -59,34 +60,29 @@ function storedDraft(editor: Editor) {
 }
 
 describe("Backspace at the start of a line", () => {
-  it.each([
-    ["- a\n```\nl1\nl2\n```", "- a\n\nl1\nl2"],
-    ["p\n```ts\nl1\n```", "p\nl1"],
-  ])("removes the fence of %j rather than joining its code up", (value, expected) => {
-    using editor = makeEditor(value);
-    placeCaret(editor, "l1");
-    editor.commands.keyboardShortcut("Backspace");
-    expect(storedDraft(editor)).toBe(expected);
-  });
+  it.each([["p\n```ts\nl1\n```", "p\nl1"]])(
+    "removes the fence of %j rather than joining its code up",
+    (value, expected) => {
+      using editor = makeEditor(value);
+      placeCaret(editor, "l1");
+      editor.commands.keyboardShortcut("Backspace");
+      expect(storedDraft(editor)).toBe(expected);
+    },
+  );
 
-  // Neither item has a list of its own kind one level up to lift into.
+  // Markdown only lets a numbered list that starts at 1 interrupt a line of text.
   it.each([
-    ["- a\n  - [ ] x\n  - [ ] y", "- a\n  - [ ] xy"],
-    ["- [ ] a\n  - x\n  - y", "- [ ] a\n  - xy"],
-    ["- a\n  - [ ] y\n  - [ ] q", "- ay\n  - [ ] q"],
-  ])("joins y in %j onto the line above", (value, expected) => {
-    using editor = makeEditor(value);
-    placeCaret(editor, "y");
-    editor.commands.keyboardShortcut("Backspace");
-    expect(storedDraft(editor)).toBe(expected);
-  });
-
-  it("removes an empty checkbox under a bullet", () => {
-    using editor = makeEditor("- a\n  - [ ] x\n  - [ ]");
-    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.atEnd(editor.state.doc)));
-    editor.commands.keyboardShortcut("Backspace");
-    expect(storedDraft(editor)).toBe("- a\n  - [ ] x");
-  });
+    ["1. a\n2. b\n3. c", "b", "1. a\n\nb\n\n3. c"],
+    ["1. a\n2. b\n3. c", "a", "a\n\n2. b\n3. c"],
+  ])(
+    "sends the numbered items left under a line lifted out of %j as a list",
+    (value, line, expected) => {
+      using editor = makeEditor(value);
+      placeCaret(editor, line);
+      editor.commands.keyboardShortcut("Backspace");
+      expect(storedDraft(editor)).toBe(expected);
+    },
+  );
 });
 
 describe("blocks that a list item or quote cannot hold", () => {
@@ -96,5 +92,44 @@ describe("blocks that a list item or quote cannot hold", () => {
     const lines = buildTiptapContent("one\ntwo", (name) => ({ label: name, description: null }));
     editor.commands.insertContent(lines);
     expect(storedDraft(editor)).toBe("- a\n\none\ntwo");
+  });
+});
+
+describe("Enter in a list item", () => {
+  it.each([
+    [
+      "8. Plan\n9. Build\n   - Test\n     - Deep",
+      "8. Plan\n9. \n10. Build\n    - Test\n      - Deep",
+    ],
+    [
+      "- Root\n\t8. Plan\n\t9. Build\n\t    - Test",
+      "- Root\n\t8. Plan\n\t9. \n\t10. Build\n\t     - Test",
+    ],
+    ["1. Plan\n10. Build\n   - Test", "1. Plan\n2. \n3. Build\n   - Test"],
+  ])("keeps nested items under the sibling it renumbers in %j", (value, expected) => {
+    using editor = makeEditor(value);
+    placeCaret(editor, "Plan", 4);
+    expect(splitOrLiftListItem(editor, () => true)).toBe(true);
+    expect(storedDraft(editor)).toBe(expected);
+  });
+
+  it.each([
+    ["9. Build\n   - Test", "9. Bu\n10. ild\n    - Test"],
+    ["99. Build\n    - Test\n      - Deep", "99. Bu\n100. ild\n     - Test\n       - Deep"],
+  ])("keeps nested items under the item it splits off as 10 in %j", (value, expected) => {
+    using editor = makeEditor(value);
+    placeCaret(editor, "Build", 2);
+    expect(splitOrLiftListItem(editor, () => true)).toBe(true);
+    expect(storedDraft(editor)).toBe(expected);
+  });
+
+  it.each([
+    ["* [x] done", "* [x] done\n* [ ] "],
+    ["* [ ] ", ""],
+  ])("continues or leaves the task list from %j", (value, expected) => {
+    using editor = makeEditor(value);
+    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.atEnd(editor.state.doc)));
+    expect(splitOrLiftListItem(editor, () => true)).toBe(true);
+    expect(storedDraft(editor)).toBe(expected);
   });
 });
