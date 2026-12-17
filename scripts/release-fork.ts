@@ -104,6 +104,8 @@ function main() {
   run("gh", ["auth", "status"]);
   // A beta pushes only its tag, so main need not be pushable.
   if (!beta) run("git", ["push", "--dry-run", "origin", "HEAD:main"]);
+  // The ledger lists every file this fork changed; the check prints what is missing on stderr.
+  run(process.execPath, ["scripts/fork-ledger-check.ts"]);
 
   for (const file of VERSIONED_PACKAGES) setPackageVersion(file, version);
 

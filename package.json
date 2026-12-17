@@ -14,6 +14,7 @@
     "migrate-dev-db": "node apps/server/scripts/migrate-dev-db.ts",
     "release:fork": "node scripts/release-fork.ts",
     "sync:upstream": "node scripts/sync-upstream.ts",
+    "fork:check": "node scripts/fork-ledger-check.ts",
     "start": "vp run --filter t3 start",
     "start:desktop": "vp run --filter @t3tools/desktop start",
     "start:marketing": "vp run --filter @t3tools/marketing preview",
