@@ -142,7 +142,10 @@ export const make = Effect.gen(function* () {
       const stored = yield* cache.get(request);
       if (request.matchesRevision(stored.revision)) return stored;
       yield* cache.invalidate(request);
-      return yield* cache.get(request);
+      const reloaded = yield* cache.get(request);
+      if (request.matchesRevision(reloaded.revision)) return reloaded;
+      // An older read of the same key persisted its answer between the removal and the reload.
+      return { ...reloaded, payload: yield* request.lookup };
     }),
     { capacity: CONCURRENT_READS, timeToLive: () => Duration.zero },
   );
@@ -153,8 +156,14 @@ export const make = Effect.gen(function* () {
       if (!enabled) return yield* lookup;
       const read = yield* Effect.cached(lookup);
       return yield* Effect.gen(function* () {
-        const now = clock.currentTimeMillisUnsafe();
-        const current = yield* Cache.get(revisions, undefined);
+        // Snapshot between invalidations, so an entry never outlives a revision published after
+        // its read began.
+        const { now, current } = yield* revisionWrites.withPermits(1)(
+          Effect.map(Cache.get(revisions, undefined), (current) => ({
+            now: clock.currentTimeMillisUnsafe(),
+            current,
+          })),
+        );
         const revision = scopes
           .map((scope) => {
             const value = current[scope];

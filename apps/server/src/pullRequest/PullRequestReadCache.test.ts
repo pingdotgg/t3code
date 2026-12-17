@@ -14,6 +14,17 @@ import * as PullRequestReadCache from "./PullRequestReadCache.ts";
 const cacheLayer = (directory: string) =>
   PullRequestReadCache.make.pipe(Effect.provide(KeyValueStore.layerFileSystem(directory)));
 
+/** An in-memory cache whose store lets a test hold a write or removal at its boundary. */
+const cacheWithStore = (
+  wrap: (inner: KeyValueStore.KeyValueStore) => Partial<KeyValueStore.KeyValueStore>,
+) =>
+  Effect.gen(function* () {
+    const inner = yield* KeyValueStore.KeyValueStore;
+    return yield* PullRequestReadCache.make.pipe(
+      Effect.provideService(KeyValueStore.KeyValueStore, { ...inner, ...wrap(inner) }),
+    );
+  }).pipe(Effect.provide(KeyValueStore.layerMemory));
+
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PR filesystem cache", (it) => {
   it.effect("clears in-flight reads before a new service can reuse them", () =>
     Effect.gen(function* () {
@@ -142,6 +153,91 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PR filesystem ca
       yield* TestClock.adjust("59 seconds");
       assert.strictEqual(yield* cache.get("summary", Effect.succeed("newer"), ["pr"]), "newer");
     }).pipe(Effect.provide(KeyValueStore.layerMemory)),
+  );
+
+  it.effect("does not serve a stale read that lands while a refresh reloads", () =>
+    Effect.gen(function* () {
+      const removed = yield* Deferred.make<void>();
+      const reload = yield* Deferred.make<void>();
+      let holdRemove = false;
+      const cache = yield* cacheWithStore((inner) => ({
+        remove: (key) =>
+          inner
+            .remove(key)
+            .pipe(
+              Effect.andThen(
+                holdRemove
+                  ? Deferred.succeed(removed, undefined).pipe(
+                      Effect.andThen(Deferred.await(reload)),
+                    )
+                  : Effect.void,
+              ),
+            ),
+      }));
+      const started = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const sweep = yield* cache
+        .get(
+          "summary",
+          Deferred.succeed(started, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.as("old"),
+          ),
+          ["pr"],
+        )
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(started);
+      yield* cache.invalidate("pr");
+      assert.strictEqual(
+        yield* cache.get("summary", Effect.succeed("intermediate"), ["pr"]),
+        "intermediate",
+      );
+      yield* cache.invalidate("pr");
+      holdRemove = true;
+      const fresh = yield* cache
+        .get("summary", Effect.succeed("new"), ["pr"])
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(removed);
+      holdRemove = false;
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(sweep);
+      yield* Deferred.succeed(reload, undefined);
+      assert.strictEqual(yield* Fiber.join(fresh), "new");
+    }),
+  );
+
+  it.effect("rejects a read that starts while its invalidation is being written", () =>
+    Effect.gen(function* () {
+      const writing = yield* Deferred.make<void>();
+      const finish = yield* Deferred.make<void>();
+      let published = false;
+      const cache = yield* cacheWithStore((inner) => ({
+        set: (key, value) =>
+          key === "revisions"
+            ? Deferred.succeed(writing, undefined).pipe(
+                Effect.andThen(Deferred.await(finish)),
+                Effect.andThen(inner.set(key, value)),
+                Effect.andThen(
+                  Effect.sync(() => {
+                    published = true;
+                  }),
+                ),
+              )
+            : inner.set(key, value),
+      }));
+      const answer = Effect.sync(() => (published ? "new" : "old"));
+      const invalidating = yield* cache.invalidate("pr").pipe(Effect.forkChild);
+      yield* Deferred.await(writing);
+      yield* TestClock.adjust("20 millis");
+      const read = yield* cache
+        .get("summary", answer, ["pr"])
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.succeed(finish, undefined);
+      yield* Fiber.join(invalidating);
+      yield* Fiber.join(read);
+      yield* TestClock.adjust("59990 millis");
+      assert.strictEqual(yield* cache.get("summary", answer, ["pr"]), "new");
+    }),
   );
 
   it.effect("cancels abandoned reads without blocking invalidation", () =>
