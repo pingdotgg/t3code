@@ -329,7 +329,8 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
       type Inbox =
         | { type: "notification"; method: string; params: unknown; epoch: number }
         | { type: "failure"; cause: unknown; epoch: number }
-        | { type: "flush"; turn: ActiveTurn };
+        | { type: "flush"; turn: ActiveTurn }
+        | { type: "refreshBackgroundTasks" };
       const inbox = yield* Queue.unbounded<Inbox>();
       const commands = yield* Semaphore.make(1);
       const eventPermit = yield* Semaphore.make(1);
@@ -368,6 +369,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
       };
       // Stop invalidates an in-flight `task/list` read so stale rows cannot reappear.
       let taskListGeneration = 0;
+      let taskListRefreshScheduled = false;
       // Muse starts a wake turn to report work ended by Stop; mute those wakes until the next user turn.
       let muteWakes = false;
       // A Stop whose `task/stopAll` failed; the cancelled turn no longer lists the work it left running.
@@ -843,6 +845,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           // An unreadable listing cannot confirm a live row finished. Keep the hold so idle
           // cleanup cannot drop a running monitor. A stored roster with nothing live is stale.
           if (liveTasks.size === 0 && storedPending) yield* syncBackground();
+          yield* scheduleTaskListRefresh;
           return;
         }
         const previousSize = liveTasks.size;
@@ -876,6 +879,19 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             owedWakes.set(taskId, task.description ? { description: task.description } : {});
           }
         if (previousSize > 0 || liveTasks.size > 0 || storedPending) yield* syncBackground();
+      });
+      const scheduleTaskListRefresh = Effect.gen(function* () {
+        if (taskListRefreshScheduled || closed || broken) return;
+        taskListRefreshScheduled = true;
+        yield* Effect.sleep(500).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              taskListRefreshScheduled = false;
+            }),
+          ),
+          Effect.andThen(Queue.offer(inbox, { type: "refreshBackgroundTasks" })),
+          Effect.forkIn(scope),
+        );
       });
       const refreshBackgroundTasks = Effect.fn("MuseAdapter.refreshBackgroundTasks")(function* (
         releasePermit = false,
@@ -1199,11 +1215,11 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         seenTerminals.add(turn.nativeId);
         const completedAt = yield* DateTime.now;
         for (const item of turn.items.values()) {
+          if (stopSettledItems.has(item.itemId)) continue;
           if (
             (item.kind === "subagent" ||
               item.kind === "workflow" ||
-              observedChildren.has(item.itemId) ||
-              stopSettledItems.has(item.itemId)) &&
+              observedChildren.has(item.itemId)) &&
             item.status === "inProgress" &&
             status === "completed" &&
             disposition === "reusable"
@@ -1966,6 +1982,8 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
                 if (item) yield* publishItem(turn, item);
               }
               turn.dirty.clear();
+            } else if (entry.type === "refreshBackgroundTasks") {
+              yield* refreshBackgroundTasks();
             } else if (entry.epoch === hostEpoch) {
               if (entry.type === "failure") yield* failHost(entry.cause);
               else {
@@ -2381,6 +2399,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         let heldWakeSnapshot:
           | { readonly nativeId: string; readonly events: Array<[string, unknown]> }
           | undefined;
+        let heldWakeEventsSnapshot: Array<[string, unknown]> | undefined;
         yield* Effect.gen(function* () {
           thread = turnInput.providerThread;
           active = turn;
@@ -2391,6 +2410,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             owedWakeSnapshot = new Map(owedWakes);
             consumedWakeSnapshot = new Set(consumedWakeTaskIds);
             heldWakeSnapshot = wake;
+            heldWakeEventsSnapshot = wake ? [...wake.events] : undefined;
           }
           if (!continuation) {
             muteWakes = false;
@@ -2499,6 +2519,10 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
                   consumedWakeTaskIds.clear();
                   for (const taskId of consumedWakeSnapshot) consumedWakeTaskIds.add(taskId);
                   wake = heldWakeSnapshot;
+                  if (wake && heldWakeEventsSnapshot) {
+                    wake.events.length = 0;
+                    for (const event of heldWakeEventsSnapshot) wake.events.push(event);
+                  }
                   yield* syncBackground();
                 }
                 yield* finish(turn, "failed", detail);

@@ -2105,13 +2105,14 @@ describe("MuseAdapter", () => {
     Effect.gen(function* () {
       const fake = yield* makeMuse();
       const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
+      const offered = yield* Deferred.make<void>();
       const { harness, thread } = yield* openMuse(fake, {
         adapterOverrides: {
           continuationRequests: {
             offer: (request) =>
               Effect.sync(() => {
                 offers.push(request);
-              }),
+              }).pipe(Effect.andThen(Deferred.succeed(offered, undefined)), Effect.asVoid),
           },
         },
       });
@@ -2146,6 +2147,7 @@ describe("MuseAdapter", () => {
           (task) => task.taskId === "held-wake",
         ),
       );
+      yield* Deferred.await(offered);
       assert.lengthOf(offers, 1);
       ack.resolve({});
       yield* fake.takeCall("task/stopAll");
