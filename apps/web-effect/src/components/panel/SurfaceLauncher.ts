@@ -297,6 +297,7 @@ export const SurfaceLauncher = <M>(
   return h.div
     .attr("tabindex", "0")
     .attr("data-workspace-focus-default", "")
+    .attr("role", "group")
     .attr("aria-label", options.label)
     .attr("data-surface-launcher-keys", available.map((action) => action.shortcut).join(""))
     .class(
