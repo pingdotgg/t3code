@@ -26,7 +26,9 @@ restarts never depend on npm cache eviction or a moving tag.
    HTTP, and hold long-running roots at the activation gate before reporting `prepared`.
 4. Only after the launcher commits the new version durably and replies `committed` may the child
    release activation gates and accept work. A failed or timed-out trial stops and restores the
-   snapshot before booting the old version. Keep that snapshot through service restarts in case
+   snapshot before booting the old version. A CLI command or duplicate server can still hold the
+   old files, so restore into a new file with the WAL folded in and rename it into place; never
+   copy over the live files. Keep that snapshot through service restarts in case
    the old version cannot open the restore. Mark it `.retained` only after recording the outcome.
    The next valid update request reclaims it even if a reinstall cleared the update record.
 
