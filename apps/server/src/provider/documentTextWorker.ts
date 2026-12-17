@@ -400,14 +400,18 @@ function formatOfficeMathScript(node: XmlNode) {
 function formatMathmlTable(node: XmlNode, ancestors: readonly XmlNode[]) {
   const isText = (child: XmlNode | string) => typeof child === "string" && child.trim() !== "";
   if (!node.hasText || node.children.some(isText)) return;
+  // XHTML cells collapse whitespace and reserve tabs for the outer table's columns.
+  const separator = ancestors.some((parent) => parent.name === "td" || parent.name === "th")
+    ? ", "
+    : "\t";
   const parts: XmlNode["children"] = [];
   for (const [i, row] of children(node).entries()) {
     if (row.mathmlTablePart !== "mtr" || row.children.some(isText)) return;
     if (i) parts.push("; ");
     for (const [j, cell] of children(row).entries()) {
       if (cell.mathmlTablePart !== "mtd") return;
-      if (j) parts.push("\t");
-      // XHTML cells collapse whitespace and the document trims trailing tabs.
+      if (j) parts.push(separator);
+      // A trailing tab alone would be trimmed at the end of the document.
       parts.push(cell.hasText ? cell : "[empty]");
     }
   }
