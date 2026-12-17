@@ -94,6 +94,8 @@ const Snapshot = Schema.Struct({
 type Snapshot = typeof Snapshot.Type;
 type CleanupThread = OrchestrationV2AppThreadJson;
 const snapshotJson = Schema.fromJsonString(Snapshot);
+const decodeSnapshot = Schema.decodeEffect(snapshotJson);
+const SNAPSHOT_GROUP_BATCH_SIZE = 500;
 const decodeThread = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2AppThreadJson),
 );
@@ -289,13 +291,67 @@ const make = Effect.gen(function* () {
     const payload = yield* Schema.encodeEffect(snapshotJson)(snapshot);
     yield* sql`INSERT INTO managed_worktree_snapshots (group_id, payload_json) VALUES (${snapshot.id}, ${payload}) ON CONFLICT(group_id) DO UPDATE SET payload_json = excluded.payload_json`;
   });
-  const snapshots = Effect.fn("ManagedWorktrees.snapshots")(function* () {
+  const snapshots = Effect.fn("ManagedWorktrees.snapshots")(function* (
+    groupIds?: ReadonlySet<string>,
+  ) {
+    if (groupIds === undefined) {
+      const rows = yield* sql<{
+        payload_json: string;
+      }>`SELECT payload_json FROM managed_worktree_snapshots`.pipe(NodeSqliteClient.readOnly);
+      return yield* Effect.forEach(rows, (row) => decodeSnapshot(row.payload_json));
+    }
+    if (groupIds.size === 0) return [];
+    const ids = [...groupIds];
+    const results: Snapshot[] = [];
+    for (let start = 0; start < ids.length; start += SNAPSHOT_GROUP_BATCH_SIZE) {
+      const batch = ids.slice(start, start + SNAPSHOT_GROUP_BATCH_SIZE);
+      const rows = yield* sql<{
+        payload_json: string;
+      }>`SELECT payload_json FROM managed_worktree_snapshots WHERE ${sql.in("group_id", batch)}`.pipe(
+        NodeSqliteClient.readOnly,
+      );
+      const decoded = yield* Effect.forEach(rows, (row) => decodeSnapshot(row.payload_json));
+      results.push(...decoded);
+    }
+    return results;
+  });
+  const findSnapshotByGroupId = Effect.fn("ManagedWorktrees.findSnapshotByGroupId")(function* (
+    groupId: string,
+  ) {
     const rows = yield* sql<{
       payload_json: string;
-    }>`SELECT payload_json FROM managed_worktree_snapshots`;
-    return yield* Effect.forEach(rows, (row) =>
-      Schema.decodeEffect(snapshotJson)(row.payload_json),
+    }>`SELECT payload_json FROM managed_worktree_snapshots WHERE group_id = ${groupId} LIMIT 1`.pipe(
+      NodeSqliteClient.readOnly,
     );
+    const row = rows[0];
+    return row === undefined ? undefined : yield* decodeSnapshot(row.payload_json);
+  });
+  const findSnapshotForThread = Effect.fn("ManagedWorktrees.findSnapshotForThread")(function* (
+    threadId: ThreadId,
+  ) {
+    const rows = yield* sql<{
+      payload_json: string;
+    }>`
+      SELECT payload_json
+      FROM managed_worktree_snapshots
+      WHERE instr(payload_json, json_quote(${threadId})) > 0
+        AND CASE
+          WHEN json_valid(payload_json) THEN
+            CASE
+              WHEN json_type(payload_json, '$.threads') = 'array' THEN
+                EXISTS (
+                  SELECT 1
+                  FROM json_each(payload_json, '$.threads')
+                  WHERE type = 'object' AND json_extract(value, '$.id') = ${threadId}
+                )
+              ELSE 0
+            END
+          ELSE 0
+        END
+      LIMIT 1
+    `.pipe(NodeSqliteClient.readOnly);
+    const row = rows[0];
+    return row === undefined ? undefined : yield* decodeSnapshot(row.payload_json);
   });
   const readThreads = Effect.fn("ManagedWorktrees.readThreads")(function* (
     includeProjectThreads = false,
@@ -728,24 +784,27 @@ const make = Effect.gen(function* () {
     readonly targetGroupIds?: ReadonlySet<string>;
     readonly targetThreadIds?: ReadonlySet<string>;
     readonly targetPaths?: ReadonlyArray<string>;
+    readonly registrationTargets?: {
+      readonly threads: ReadonlyArray<CleanupThread>;
+      readonly paths: ReadonlyArray<string>;
+    };
   }) {
     const resolveCanonical = makeCanonicalCache();
     const projectRows = yield* projects.list({ includeDeleted: true });
+    const projectRawSources = (project: (typeof projectRows)[number]) => [
+      project.workspaceRoot,
+      ...(project.workspaceConfig?.roots.map((root) => root.sourcePath) ?? []),
+    ];
     const projectPaths = yield* Effect.forEach(
-      projectRows.flatMap((entry) =>
-        entry.deletedAt === null
-          ? [
-              entry.workspaceRoot,
-              ...(entry.workspaceConfig?.roots.map((root) => root.sourcePath) ?? []),
-            ]
-          : [],
-      ),
+      projectRows.flatMap((entry) => (entry.deletedAt === null ? projectRawSources(entry) : [])),
       resolveCanonical,
     );
     const history = yield* sql<{
       thread_id: string;
       payload_json: string;
-    }>`SELECT s.thread_id, s.payload_json FROM orchestration_v2_projection_checkpoint_scopes s JOIN orchestration_v2_projection_threads t ON t.thread_id = s.thread_id WHERE t.deleted_at IS NULL`;
+    }>`SELECT s.thread_id, s.payload_json FROM orchestration_v2_projection_checkpoint_scopes s JOIN orchestration_v2_projection_threads t ON t.thread_id = s.thread_id WHERE t.deleted_at IS NULL`.pipe(
+      NodeSqliteClient.readOnly,
+    );
     const historyPaths = Schema.fromJsonString(
       Schema.Struct({
         cwd: Schema.optional(Schema.String),
@@ -762,21 +821,30 @@ const make = Effect.gen(function* () {
       }),
     );
     const threads = options?.threads ?? (yield* readThreads());
-    const rawSources = [
-      ...new Set([
-        ...projectRows.flatMap((project) => [
-          project.workspaceRoot,
-          ...(project.workspaceConfig?.roots.map((root) => root.sourcePath) ?? []),
-        ]),
-        ...threads.flatMap(
-          (thread) => thread.workspace?.bindings.map((binding) => binding.sourcePathAtBind) ?? [],
-        ),
-      ]),
+    const existsCache = new Map<string, boolean>();
+    const existsCached = (targetPath: string) =>
+      Effect.suspend(() => {
+        const cached = existsCache.get(targetPath);
+        if (cached !== undefined) return Effect.succeed(cached);
+        return fs.exists(targetPath).pipe(
+          Effect.tap((present) =>
+            Effect.sync(() => {
+              existsCache.set(targetPath, present);
+            }),
+          ),
+        );
+      });
+    const threadRawSources = (thread: CleanupThread) => [
+      ...(thread.workspace?.bindings.map((binding) => binding.sourcePathAtBind) ?? []),
+      ...(thread.workspace?.resources.map((resource) =>
+        path.basename(resource.identity.commonDir) === ".git"
+          ? path.dirname(resource.identity.commonDir)
+          : resource.identity.commonDir,
+      ) ?? []),
     ];
-    const sources = [
-      ...new Set(yield* Effect.forEach(rawSources, resolveCanonical, { concurrency: 16 })),
+    const collectAllRawSources = () => [
+      ...new Set([...projectRows.flatMap(projectRawSources), ...threads.flatMap(threadRawSources)]),
     ];
-    const gitSources = yield* Effect.filter(sources, hasGitDirectory, { concurrency: 8 });
     const registeredPaths = new Set<string>();
     let registrationsComplete = true;
     const matchPath =
@@ -795,34 +863,76 @@ const make = Effect.gen(function* () {
               targetPathSet.has(physical) ||
               targetContainers.some((container) => contains(container, physical));
           })();
-    yield* Effect.forEach(
-      gitSources,
-      (source) =>
-        Effect.gen(function* () {
-          // `git worktree list` returns every worktree of the repository, so skip sources
-          // already covered by an earlier repository scan in this same inspection pass.
-          if (registeredPaths.has(source)) return;
-          const entry = yield* git
-            .listWorktreePaths(source, matchPath ? { matchPath } : undefined)
-            .pipe(Effect.option);
-          if (Option.isNone(entry)) {
-            registrationsComplete = false;
-            return;
-          }
-          for (const worktreePath of entry.value) {
-            registeredPaths.add(worktreePath);
-          }
-        }),
-      { concurrency: 4 },
-    );
-    const saved = yield* snapshots();
-    const relevantSaved =
-      options?.targetGroupIds === undefined
-        ? saved
-        : saved.filter((snapshot) => options.targetGroupIds!.has(snapshot.id));
+    // Shares the enclosing ManagedWorktrees.inspectionContext span while scanning repository batches.
+    const scanSources = Effect.fnUntraced(function* (
+      rawSources: ReadonlyArray<string>,
+      scanned: Set<string>,
+    ) {
+      const candidates = [
+        ...new Set(
+          yield* Effect.forEach([...new Set(rawSources)], resolveCanonical, { concurrency: 16 }),
+        ),
+      ].filter((source) => !scanned.has(source));
+      if (candidates.length === 0) return;
+      for (const source of candidates) {
+        scanned.add(source);
+      }
+      const gitSources = yield* Effect.filter(candidates, hasGitDirectory, { concurrency: 8 });
+      yield* Effect.forEach(
+        gitSources,
+        (source) =>
+          Effect.gen(function* () {
+            // `git worktree list` returns every worktree of the repository, so skip sources
+            // already covered by an earlier repository scan in this same inspection pass.
+            if (registeredPaths.has(source)) return;
+            const entry = yield* git
+              .listWorktreePaths(source, matchPath ? { matchPath } : undefined)
+              .pipe(Effect.option);
+            if (Option.isNone(entry)) {
+              registrationsComplete = false;
+              return;
+            }
+            for (const worktreePath of entry.value) {
+              registeredPaths.add(worktreePath);
+            }
+          }),
+        { concurrency: 4 },
+      );
+    });
+    const scanned = new Set<string>();
+    if (options?.registrationTargets !== undefined) {
+      const targetProjectIds = new Set(
+        options.registrationTargets.threads.map((thread) => thread.projectId),
+      );
+      const preferredRawSources = [
+        ...new Set([
+          ...projectRows
+            .filter((project) => targetProjectIds.has(project.projectId))
+            .flatMap(projectRawSources),
+          ...options.registrationTargets.threads.flatMap(threadRawSources),
+        ]),
+      ];
+      yield* scanSources(preferredRawSources, scanned);
+      let hasUnregisteredExistingTarget = false;
+      for (const checkout of options.registrationTargets.paths) {
+        if (registeredPaths.has(checkout)) continue;
+        if (yield* existsCached(checkout)) {
+          hasUnregisteredExistingTarget = true;
+          break;
+        }
+      }
+      if (hasUnregisteredExistingTarget) {
+        yield* scanSources(collectAllRawSources(), scanned);
+      } else {
+        registrationsComplete = false;
+      }
+    } else {
+      yield* scanSources(collectAllRawSources(), scanned);
+    }
+    const saved = yield* snapshots(options?.targetGroupIds);
     const commonDirs = [
       ...new Set(
-        relevantSaved.flatMap((snapshot) =>
+        saved.flatMap((snapshot) =>
           snapshot.resources.map((resource) => resource.identity.commonDir),
         ),
       ),
@@ -837,19 +947,6 @@ const make = Effect.gen(function* () {
     for (const [commonDir, refs] of prefetchedRefs) {
       if (refs !== undefined) commitRefsByCommonDir.set(commonDir, refs);
     }
-    const existsCache = new Map<string, boolean>();
-    const existsCached = (targetPath: string) =>
-      Effect.suspend(() => {
-        const cached = existsCache.get(targetPath);
-        if (cached !== undefined) return Effect.succeed(cached);
-        return fs.exists(targetPath).pipe(
-          Effect.tap((present) =>
-            Effect.sync(() => {
-              existsCache.set(targetPath, present);
-            }),
-          ),
-        );
-      });
     const verifyRepositoryCache = new Map<
       string,
       Exit.Exit<void, WorkspaceRepositoryResolver.WorkspaceRepositoryError>
@@ -1280,6 +1377,10 @@ const make = Effect.gen(function* () {
       ...(input.projectIds !== undefined || input.threadIds !== undefined
         ? { targetPaths: filteredGroups.flatMap((group) => group.paths) }
         : {}),
+      registrationTargets: {
+        threads: filteredGroups.flatMap((group) => group.threads),
+        paths: filteredGroups.flatMap((group) => group.paths),
+      },
     });
     return yield* Effect.forEach(
       filteredGroups,
@@ -1550,9 +1651,7 @@ const make = Effect.gen(function* () {
   const restore = Effect.fn("ManagedWorktrees.restore")(function* (
     input: ManagedWorktreesRestoreInput,
   ) {
-    const saved = (yield* snapshots()).find((item) =>
-      item.threads.some((thread) => thread.id === input.threadId),
-    );
+    const saved = yield* findSnapshotForThread(input.threadId);
     if (!saved) return;
     const group = (yield* inventory()).find((entry) => entry.id === saved.id);
     if (!group)
@@ -1569,7 +1668,7 @@ const make = Effect.gen(function* () {
         group.paths,
         Effect.gen(function* () {
           yield* assertIdle(group, { allowOwedDelegatedCompletion: true });
-          let snapshot = (yield* snapshots()).find((item) => item.id === saved.id);
+          let snapshot = yield* findSnapshotByGroupId(saved.id);
           if (!snapshot) return;
           for (const resource of snapshot.resources) {
             if (yield* fs.exists(resource.identity.checkoutRoot)) {
