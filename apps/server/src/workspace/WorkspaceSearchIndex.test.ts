@@ -902,129 +902,102 @@ it.live("restricts warmup regex ranges to matched literal paths and skips empty 
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
-it.live(
-  "deduplicates in-flight watchAsync calls and cleans up late subscriptions after close",
-  () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-watch-dedupe-" });
-      const emptyGrep = {
-        ok: true as const,
-        value: {
-          items: [],
-          totalMatched: 0,
-          totalFilesSearched: 0,
-          totalFiles: 0,
-          filteredFileCount: 0,
-          nextCursor: null,
-        } satisfies GrepResult,
-      };
-      const makeSearchInput = (query: string) => ({
-        query,
-        caseSensitive: false,
-        useRegex: false,
-        wholeWord: false,
-        limit: 10,
-      });
+type WatchAttempt = PromiseWithResolvers<
+  { ok: true; value: () => void } | { ok: false; error: string }
+>;
 
-      // 1. Concurrent searches share one watchAsync attempt, retry after failure, and keep the
-      // subscription if the initiating fiber is interrupted before watchAsync settles.
-      const unsub = vi.fn();
-      const pendingAttempts: Array<
-        PromiseWithResolvers<{ ok: true; value: () => void } | { ok: false; error: string }>
-      > = [];
-      const entered: Array<PromiseWithResolvers<void>> = [
-        Promise.withResolvers<void>(),
-        Promise.withResolvers<void>(),
-      ];
-      const watchAsync = vi.fn(() => {
-        const attempt = Promise.withResolvers<
-          { ok: true; value: () => void } | { ok: false; error: string }
-        >();
-        const idx = pendingAttempts.length;
-        pendingAttempts.push(attempt);
-        entered[idx]?.resolve();
-        return attempt.promise;
-      });
-      const finder = {
-        destroy: vi.fn(),
-        waitForIndexReady: async () => ({ ok: true as const, value: true }),
-        getScanProgressAsync: async () => ({
-          ok: true as const,
-          value: { isScanning: false, isWarmupComplete: true },
-        }),
-        watchAsync,
-        grepAsync: async () => emptyGrep,
-      } as unknown as FileFinder;
+const makeIndexWithPendingWatches = Effect.fn(function* (scope: Scope.Scope) {
+  const fs = yield* FileSystem.FileSystem;
+  const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-watch-" });
+  const attempts: Array<WatchAttempt> = [];
+  let attemptStarted = Promise.withResolvers<WatchAttempt>();
+  const watchAsync = vi.fn(() => {
+    const attempt: WatchAttempt = Promise.withResolvers();
+    attempts.push(attempt);
+    attemptStarted.resolve(attempt);
+    attemptStarted = Promise.withResolvers();
+    return attempt.promise;
+  });
+  const finder = {
+    destroy: () => undefined,
+    waitForIndexReady: async () => ({ ok: true, value: true }),
+    getScanProgressAsync: async () => ({
+      ok: true,
+      value: { isScanning: false, isWarmupComplete: true },
+    }),
+    watchAsync,
+    grepAsync: async () => ({
+      ok: true,
+      value: {
+        items: [],
+        totalMatched: 0,
+        totalFilesSearched: 0,
+        totalFiles: 0,
+        filteredFileCount: 0,
+        nextCursor: null,
+      } satisfies GrepResult,
+    }),
+  } as unknown as FileFinder;
+  const index = yield* WorkspaceSearchIndex.make(cwd, "content").pipe(
+    Scope.provide(scope),
+    Effect.provideService(WorkspaceSearchIndex.FileFinderCreate, () => ({
+      ok: true,
+      value: finder,
+    })),
+  );
+  const search = () =>
+    index.searchContents({
+      query: "x",
+      caseSensitive: false,
+      useRegex: false,
+      wholeWord: false,
+      limit: 10,
+    });
+  const nextAttempt = () => Effect.promise(() => attemptStarted.promise);
+  return { watchAsync, search, nextAttempt };
+});
 
-      const scope1 = yield* Scope.make();
-      const index1 = yield* WorkspaceSearchIndex.make(cwd, "content").pipe(
-        Scope.provide(scope1),
-        Effect.provideService(WorkspaceSearchIndex.FileFinderCreate, () => ({
-          ok: true,
-          value: finder,
-        })),
-      );
+it.live("keeps one watcher subscription across concurrent and interrupted reads", () =>
+  Effect.gen(function* () {
+    const scope = yield* Scope.make();
+    const { watchAsync, search, nextAttempt } = yield* makeIndexWithPendingWatches(scope);
 
-      // Two concurrent calls share one failing attempt, allowing a retry afterward.
-      const concurrent = yield* Effect.forkChild(
-        Effect.all(
-          [
-            index1.searchContents(makeSearchInput("a")),
-            index1.searchContents(makeSearchInput("b")),
-          ],
-          { concurrency: "unbounded" },
-        ),
-      );
-      yield* Effect.promise(() => entered[0]!.promise);
-      expect(watchAsync).toHaveBeenCalledTimes(1);
-      pendingAttempts[0]!.resolve({ ok: false, error: "watcher not ready" });
-      yield* Fiber.join(concurrent);
-      expect(watchAsync).toHaveBeenCalledTimes(1);
+    const failing = nextAttempt();
+    const concurrent = yield* Effect.forkChild(
+      Effect.all([search(), search()], { concurrency: "unbounded" }),
+    );
+    (yield* failing).resolve({ ok: false, error: "watcher not ready" });
+    yield* Fiber.join(concurrent);
+    expect(watchAsync).toHaveBeenCalledTimes(1);
 
-      // Interrupting a caller mid-watchAsync still records the subscription for later calls.
-      const interrupted = yield* Effect.forkChild(index1.searchContents(makeSearchInput("c")));
-      yield* Effect.promise(() => entered[1]!.promise);
-      expect(watchAsync).toHaveBeenCalledTimes(2);
-      yield* Fiber.interrupt(interrupted);
-      pendingAttempts[1]!.resolve({ ok: true, value: unsub });
-      yield* Effect.promise(() => pendingAttempts[1]!.promise);
-      yield* index1.searchContents(makeSearchInput("d"));
-      expect(watchAsync).toHaveBeenCalledTimes(2);
-      expect(unsub).toHaveBeenCalledTimes(0);
+    const unwatch = vi.fn();
+    const succeeding = nextAttempt();
+    const interrupted = yield* Effect.forkChild(search());
+    const attempt = yield* succeeding;
+    yield* Fiber.interrupt(interrupted);
+    attempt.resolve({ ok: true, value: unwatch });
+    yield* search();
+    expect(watchAsync).toHaveBeenCalledTimes(2);
+    expect(unwatch).not.toHaveBeenCalled();
 
-      yield* Scope.close(scope1, Exit.void);
-      expect(unsub).toHaveBeenCalledTimes(1);
+    yield* Scope.close(scope, Exit.void);
+    expect(unwatch).toHaveBeenCalledTimes(1);
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
 
-      // 2. Closing the index while watchAsync is in flight unsubscribes the late handle.
-      const lateUnsub = vi.fn();
-      const lateEntered = Promise.withResolvers<void>();
-      const lateAttempt = Promise.withResolvers<
-        { ok: true; value: () => void } | { ok: false; error: string }
-      >();
-      const lateFinder = {
-        ...finder,
-        watchAsync: vi.fn(() => {
-          lateEntered.resolve();
-          return lateAttempt.promise;
-        }),
-      } as unknown as FileFinder;
+it.live("releases a watcher subscription that arrives after the index closes", () =>
+  Effect.gen(function* () {
+    const scope = yield* Scope.make();
+    const { search, nextAttempt } = yield* makeIndexWithPendingWatches(scope);
+    const started = nextAttempt();
+    const pending = yield* Effect.forkChild(search());
+    const attempt = yield* started;
+    yield* Scope.close(scope, Exit.void);
+    yield* Fiber.interrupt(pending);
 
-      const scope2 = yield* Scope.make();
-      const index2 = yield* WorkspaceSearchIndex.make(cwd, "content").pipe(
-        Scope.provide(scope2),
-        Effect.provideService(WorkspaceSearchIndex.FileFinderCreate, () => ({
-          ok: true,
-          value: lateFinder,
-        })),
-      );
-
-      const pendingSearch = yield* Effect.forkChild(index2.searchContents(makeSearchInput("e")));
-      yield* Effect.promise(() => lateEntered.promise);
-      yield* Scope.close(scope2, Exit.void);
-      yield* Fiber.interrupt(pendingSearch);
-      lateAttempt.resolve({ ok: true, value: lateUnsub });
-      yield* Effect.promise(() => lateAttempt.promise);
-      expect(lateUnsub).toHaveBeenCalledTimes(1);
-    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+    const unwatch = vi.fn();
+    attempt.resolve({ ok: true, value: unwatch });
+    yield* Effect.promise(() => attempt.promise.then(() => undefined));
+    expect(unwatch).toHaveBeenCalledTimes(1);
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );

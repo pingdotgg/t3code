@@ -2150,37 +2150,30 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
   yield* Effect.addFinalizer(() =>
     Effect.sync(() => {
       watchClosed = true;
-      const unsubscribe = unwatch;
-      unwatch = undefined;
-      unsubscribe?.();
+      unwatch?.();
     }),
   );
+  // Callers share one attempt that settles outside their fibers, so an interrupted read cannot
+  // drop a subscription and concurrent reads cannot open a second one.
   const ensureWatching = Effect.fn("WorkspaceSearchIndex.ensureWatching")(function* () {
     if (unwatch) return true;
     if (watchClosed) return false;
-    const inFlight = (pendingWatch ??= finder.watchAsync(onWatchBatch).then(
-      (result) => {
-        pendingWatch = undefined;
+    const attempt = (pendingWatch ??= finder
+      .watchAsync(onWatchBatch)
+      .then((result) => {
         if (!result.ok) return false;
-        if (watchClosed || unwatch !== undefined) {
-          try {
-            result.value();
-          } catch {}
-          return unwatch !== undefined;
+        if (watchClosed) {
+          result.value();
+          return false;
         }
         unwatch = result.value;
         return true;
-      },
-      () => {
+      })
+      .catch(() => false)
+      .finally(() => {
         pendingWatch = undefined;
-        return false;
-      },
-    ));
-    return yield* Effect.callback<boolean>((resume) => {
-      void inFlight.then((watched) => {
-        resume(Effect.succeed(watched));
-      });
-    });
+      }));
+    return yield* Effect.promise(() => attempt);
   });
   const indexScope = yield* Effect.scope;
   const startSymlinkScan = Effect.fn("WorkspaceSearchIndex.startSymlinkScan")(function* () {
