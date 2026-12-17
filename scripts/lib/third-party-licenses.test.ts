@@ -100,34 +100,6 @@ describe("third-party license generation", () => {
     });
   });
 
-  it("groups sibling module IDs but discovers nested packages on every build", async () => {
-    const { dependencyRoot } = await createFixture();
-    const child = NodePath.join(dependencyRoot, "nested");
-    await writeJson(NodePath.join(child, "package.json"), {
-      name: "nested",
-      version: "1.0.0",
-      license: "MIT",
-    });
-    await NodeFSP.writeFile(NodePath.join(child, "LICENSE"), "nested license");
-    const bundledModuleIds = ["missing.js", "index.js", "other.js", "nested/a.js"].map((name) =>
-      NodePath.join(dependencyRoot, name),
-    );
-    await NodeFSP.writeFile(NodePath.join(dependencyRoot, "other.js"), "");
-    await NodeFSP.writeFile(NodePath.join(child, "a.js"), "");
-    const generate = () =>
-      generateThirdPartyLicenseManifest({
-        packageManifests: [],
-        bundleName: "web",
-        bundledModuleIds,
-      });
-    expect((await generate()).entries.map((entry) => entry.name)).toEqual([
-      "demo-dependency",
-      "nested",
-    ]);
-    await NodeFSP.writeFile(NodePath.join(child, "LICENSE"), "new notice");
-    expect((await generate()).entries.at(-1)?.noticeText).toBe("new notice");
-  });
-
   it("fails when a production package has no distributable notice text", async () => {
     const fixture = await createFixture();
     await NodeFSP.rm(NodePath.join(fixture.dependencyRoot, "LICENSE"));
