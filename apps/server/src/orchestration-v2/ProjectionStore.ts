@@ -7460,13 +7460,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         const runIds = input.runIds.filter((id) => id !== null);
         if (input.runIds.length === 0 || input.types.length === 0) return [];
         const inRuns = sql`run_id IN (SELECT value FROM json_each(${encodeIdList(runIds)}))`;
-        // The ordinal index is walked backwards and stops at the limit, so a page costs its own
-        // rows however long the thread is. A list of matching rowids (the run index, or a UNION
-        // for imported rows) would be built in full before the limit applies.
+        // Migration 139's window index is walked backwards by ordinal and stops at the limit, so a
+        // page costs its own rows however long the thread is. It holds run_id and type, so skipped
+        // rows are rejected without a table read. A list of matching rowids (the run index, or a
+        // UNION for imported rows) would be built in full before the limit applies.
         const rows = yield* sql<PayloadRow>`
           SELECT payload_json FROM orchestration_v2_projection_turn_items
-            INDEXED BY orchestration_v2_projection_turn_items_thread_ordinal_idx
+            INDEXED BY orchestration_v2_projection_turn_items_window_ordinal_idx
           WHERE thread_id = ${threadId}
+            AND inline_work_output >= 0
             AND type IN (SELECT value FROM json_each(${encodeIdList(input.types)}))
             AND ${runIds.length < input.runIds.length ? sql`(run_id IS NULL OR ${inRuns})` : inRuns}
             ${input.before === undefined ? sql`` : sql`AND (ordinal, turn_item_id) < (${input.before.ordinal}, ${input.before.id})`}

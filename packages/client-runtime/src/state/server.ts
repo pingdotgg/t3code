@@ -1028,7 +1028,14 @@ export function createServerEnvironmentAtoms<R, E>(
 ) {
   const configScheduler = createAtomCommandScheduler();
   const updateScheduler = createAtomCommandScheduler();
-  const forcedFreshUsageEnvironments = new Set<EnvironmentId>();
+  // A manual Refresh holds its own query's reads until new rates land, then forces them past the
+  // server's scan reuse until it settles. Reads of other windows or registries are untouched.
+  const usageRefreshes = new WeakMap<
+    AtomRegistry.AtomRegistry,
+    Map<string, { readonly ready: Deferred.Deferred<boolean>; readonly done: Promise<void> }>
+  >();
+  const usageRefreshKey = (environmentId: EnvironmentId, input: UsageSummaryInput) =>
+    JSON.stringify([environmentId, input]);
   const configConcurrency = {
     mode: "serial" as const,
     key: ({ environmentId }: { readonly environmentId: string }) => environmentId,
@@ -1710,20 +1717,23 @@ export function createServerEnvironmentAtoms<R, E>(
     // A cold transcript scan is measured in seconds, so persist settled daily summaries
     // locally and keep results warm across window switches and revisits. Automatic reads
     // allow the server to reuse a recent superset scan; explicit Refresh forces a fresh scan.
-    usageSummary: createEnvironmentRpcQueryAtomFamily(runtime, {
+    usageSummary: createEnvironmentQueryAtomFamily(runtime, {
       label: "environment-data:server:usage-summary",
-      tag: WS_METHODS.serverGetUsageSummary,
       persistence: usageSummaryPersistence,
       staleTimeMs: USAGE_STALE_TIME_MS,
       idleTtlMs: USAGE_IDLE_TTL_MS,
-      refreshTrigger: ({ environmentId }) => usageScanSettingsAtom(environmentId),
+      refreshTrigger: ({ environmentId }: { readonly environmentId: EnvironmentId }) =>
+        usageScanSettingsAtom(environmentId),
       execute: Effect.fn("serverEnvironment.usageSummary")(function* (
         input: UsageSummaryInput,
         emit: (value: UsageSummary) => Effect.Effect<void>,
         previous: Option.Option<UsageSummary>,
       ) {
         const { target } = yield* EnvironmentSupervisor.EnvironmentSupervisor;
-        const forced = forcedFreshUsageEnvironments.delete(target.environmentId);
+        const hold = usageRefreshes
+          .get(yield* AtomRegistry.AtomRegistry)
+          ?.get(usageRefreshKey(target.environmentId, input));
+        const forced = hold === undefined ? false : yield* Deferred.await(hold.ready);
         const { maxStaleMs: requestedMaxStaleMs, ...baseInput } = input;
         const readBaseInput: UsageSummaryInput = forced
           ? baseInput
@@ -2146,12 +2156,44 @@ export function createServerEnvironmentAtoms<R, E>(
           JSON.stringify([environmentId, input.threadId, input.turnItemId]),
       },
     }),
+    /**
+     * Runs one manual Refresh of a Usage query. Its reads wait until `run` calls `ready`, then
+     * skip provisional and reused scans when `ready(true)` until `run` ends. A Refresh of a held
+     * query joins it.
+     */
+    async holdUsageSummary(
+      registry: AtomRegistry.AtomRegistry,
+      target: { readonly environmentId: EnvironmentId; readonly input: UsageSummaryInput },
+      run: (ready: (forced: boolean) => void) => Promise<void>,
+    ): Promise<void> {
+      let holds = usageRefreshes.get(registry);
+      if (holds === undefined) {
+        holds = new Map();
+        usageRefreshes.set(registry, holds);
+      }
+      const key = usageRefreshKey(target.environmentId, target.input);
+      const existing = holds.get(key);
+      if (existing !== undefined) return existing.done;
+      const ready = Deferred.makeUnsafe<boolean>();
+      let resolveDone = () => {};
+      const done = new Promise<void>((resolve) => {
+        resolveDone = resolve;
+      });
+      const hold = { ready, done };
+      holds.set(key, hold);
+      try {
+        await run((forced) => {
+          Deferred.doneUnsafe(ready, Exit.succeed(forced));
+        });
+      } finally {
+        if (holds.get(key) === hold) holds.delete(key);
+        Deferred.doneUnsafe(ready, Exit.succeed(false));
+        resolveDone();
+      }
+    },
     refreshUsageRates: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:refresh-usage-rates",
       tag: WS_METHODS.serverRefreshUsageRates,
-      onStart: ({ environmentId }) => {
-        forcedFreshUsageEnvironments.add(environmentId);
-      },
       concurrency: {
         mode: "singleFlight",
         key: ({ environmentId }) => environmentId,
