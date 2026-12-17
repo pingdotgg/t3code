@@ -1,12 +1,24 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId, type ExecutionEnvironmentDescriptor } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ProviderThreadId,
+  ProviderTurnId,
+  type ExecutionEnvironmentDescriptor,
+  type OrchestrationV2ProviderCapabilities,
+} from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
 
 import * as PendingUploadOwners from "../src/assets/PendingUploadOwners.ts";
 import * as ServerSecretStore from "../src/auth/ServerSecretStore.ts";
@@ -45,6 +57,8 @@ import * as ProjectSetupScriptRunner from "../src/project/ProjectSetupScriptRunn
 import * as RepositoryIdentityResolver from "../src/project/RepositoryIdentityResolver.ts";
 import * as T3ProjectFileLoader from "../src/project/T3ProjectFileLoader.ts";
 import * as WorktreeSetupTracker from "../src/project/WorktreeSetupTracker.ts";
+import * as ProviderInstallationGate from "../src/provider/ProviderInstallationGate.ts";
+import * as ProviderInstanceRegistry from "../src/provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../src/provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../src/scheduledTasks/ScheduledTaskService.ts";
 import * as Scheduler from "../src/scheduling/Scheduler.ts";
@@ -65,18 +79,6 @@ import * as TaskFolders from "../src/workspace/TaskFolders.ts";
 import * as TaskFolderStore from "../src/workspace/TaskFolderStore.ts";
 import * as WorkspacePaths from "../src/workspace/WorkspacePaths.ts";
 import * as ProviderReplayHarness from "./ProviderReplayHarness.ts";
-
-const layerUnusedTextGeneration = Layer.succeed(
-  TextGeneration.TextGeneration,
-  TextGeneration.TextGeneration.of({
-    generateCommitMessage: () => Effect.die("unused text generation"),
-    generatePrContent: () => Effect.die("unused text generation"),
-    generateBranchName: () => Effect.die("unused text generation"),
-    generateThreadTitle: () => Effect.die("unused text generation"),
-    generateReviewGuide: () => Effect.die("unused text generation"),
-    generateTranscriptionPostProcessing: () => Effect.die("unused text generation"),
-  }),
-);
 
 const layerTerminalManager = Layer.effect(
   TerminalManager.TerminalManager,
@@ -102,9 +104,9 @@ const layerFoundation = Layer.mergeAll(
   WorktreeSetupTracker.layer,
   TaskFolderStore.layer,
   LayoutCommandApprovals.layer,
+  ProviderInstanceRegistry.layerEmpty,
   ProviderRegistry.layerEmpty,
   ProviderAdapterRegistry.layerFromAdapters([]),
-  layerUnusedTextGeneration,
   PendingUploadOwners.layer,
   ThreadSearch.layer,
   ThreadImportService.layer,
@@ -135,12 +137,14 @@ const layerProjectAndGit = Layer.mergeAll(
   CheckpointStore.layer,
   ProjectEnrichmentService.layer,
   SourceControlProviderRegistry.layer,
+  ProviderInstallationGate.layer,
   Layer.fresh(HandoffImport.layer),
 ).pipe(Layer.provideMerge(layerVcsDerived));
 
 const layerWorkspaceServices = Layer.mergeAll(
   ProjectService.layer,
   SourceControlRepositoryService.layer,
+  TextGeneration.layer,
   Layer.fresh(TaskFolders.layer),
 ).pipe(Layer.provideMerge(layerProjectAndGit));
 
@@ -179,23 +183,32 @@ export const makeMcpTestBaseLayer = (options?: {
   readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
   readonly managedPolicy?: Parameters<typeof ManagedPolicy.layerTest>[0];
   readonly runEffectWorker?: boolean;
+  readonly recoverOnStartup?: boolean;
+  readonly databaseLayer?: ProviderReplayHarness.ProviderReplayLayerOptions["databaseLayer"];
+  readonly adapterRegistry?: Layer.Layer<ProviderAdapterRegistry.ProviderAdapterRegistryV2>;
+  readonly providerRegistry?: Layer.Layer<ProviderRegistry.ProviderRegistry>;
 }) => {
   const descriptor = options?.environmentDescriptor ?? defaultEnvironmentDescriptor;
   const layerConfig = ServerConfig.layerTest(options?.baseDir ?? process.cwd(), {
     prefix: options?.prefix ?? "t3-mcp-test-",
   }).pipe(Layer.provide(NodeServices.layer));
-  const layerDatabase = SqlitePersistence.layerMemory.pipe(Layer.provide(NodeServices.layer));
+  const layerDatabase =
+    options?.databaseLayer ?? SqlitePersistence.layerMemory.pipe(Layer.provide(NodeServices.layer));
+  const layerAdapters = options?.adapterRegistry ?? ProviderAdapterRegistry.layerFromAdapters([]);
   const layerStores = Layer.mergeAll(
     EventStore.layer,
     ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layer)),
   ).pipe(Layer.provideMerge(layerDatabase));
   const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
     { name: options?.name ?? "mcp-test" },
-    ProviderAdapterRegistry.layerFromAdapters([]),
+    layerAdapters,
     {
       databaseLayer: layerDatabase,
-      runEffectWorker: options?.runEffectWorker ?? false,
+      ...(options?.recoverOnStartup === true
+        ? { recoverOnStartup: true }
+        : { runEffectWorker: options?.runEffectWorker ?? false }),
       ...(options?.managedPolicy !== undefined ? { managedPolicy: options.managedPolicy } : {}),
+      ...(options?.settings !== undefined ? { settings: options.settings } : {}),
       continuationRequests: Layer.succeed(
         ProviderContinuationRequests.ProviderContinuationRequests,
         { offer: () => Effect.void, take: Effect.never },
@@ -229,11 +242,113 @@ export const makeMcpTestBaseLayer = (options?: {
     Layer.provideMerge(PeerLinks.layer),
     Layer.provide(FetchHttpClient.layer),
   );
-  return layerMcpToolkitSupport.pipe(
+  const layerBase = layerMcpToolkitSupport.pipe(
     Layer.provideMerge(layerPeerLinks),
     Layer.provideMerge(layerEnv),
     Layer.provideMerge(layerThreads),
     Layer.provide(FetchHttpClient.layer),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
+  return Layer.mergeAll(
+    layerBase,
+    layerAdapters,
+    ...(options?.providerRegistry === undefined ? [] : [options.providerRegistry]),
+  );
 };
+
+export interface ScriptedStartedTurn {
+  readonly turn: ProviderAdapter.ProviderAdapterTurnInput;
+  readonly events: Queue.Queue<ProviderAdapter.ProviderAdapterEvent>;
+}
+
+/** Minimal in-memory provider adapter for MCP/recovery tests that drive turn events directly. */
+export const makeScriptedProviderAdapter = (options: {
+  readonly instanceId: ProviderInstanceId;
+  readonly driver: ProviderDriverKind;
+  readonly model: string;
+  readonly cwd: string;
+  readonly capabilities: OrchestrationV2ProviderCapabilities;
+  readonly turns: Array<ScriptedStartedTurn>;
+  readonly onInterrupt?: (
+    input: ProviderAdapter.ProviderAdapterInterruptInput,
+  ) => Effect.Effect<void>;
+}): ProviderAdapter.ProviderAdapter["Service"] => ({
+  instanceId: options.instanceId,
+  driver: options.driver,
+  getCapabilities: () => Effect.succeed(options.capabilities),
+  planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
+  openSession: (input) =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
+      return {
+        instanceId: options.instanceId,
+        driver: options.driver,
+        providerSessionId: input.providerSessionId,
+        providerSession: {
+          id: input.providerSessionId,
+          driver: options.driver,
+          providerInstanceId: options.instanceId,
+          status: "ready",
+          cwd: options.cwd,
+          model: options.model,
+          capabilities: options.capabilities,
+          createdAt: now,
+          updatedAt: now,
+          lastError: null,
+        },
+        events: Stream.fromQueue(events),
+        ensureThread: ({ threadId }) =>
+          Effect.succeed({
+            id: ProviderThreadId.make(`provider-thread:${threadId}`),
+            driver: options.driver,
+            providerInstanceId: options.instanceId,
+            providerSessionId: input.providerSessionId,
+            appThreadId: threadId,
+            ownerNodeId: null,
+            nativeThreadRef: {
+              driver: options.driver,
+              nativeId: `native:${threadId}`,
+              strength: "strong",
+            },
+            nativeConversationHeadRef: null,
+            status: "idle",
+            firstRunOrdinal: null,
+            lastRunOrdinal: null,
+            handoffIds: [],
+            forkedFrom: null,
+            createdAt: now,
+            updatedAt: now,
+          }),
+        resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
+        startTurn: (turn) =>
+          Effect.gen(function* () {
+            options.turns.push({ turn, events });
+            yield* Queue.offer(events, {
+              type: "provider_turn.updated",
+              driver: options.driver,
+              providerTurn: {
+                id: ProviderTurnId.make(`provider-turn:${turn.attemptId}`),
+                providerThreadId: turn.providerThread.id,
+                nodeId: turn.rootNodeId,
+                runAttemptId: turn.attemptId,
+                nativeTurnRef: null,
+                ordinal: turn.providerTurnOrdinal,
+                status: "running",
+                startedAt: now,
+                completedAt: null,
+              },
+            });
+          }),
+        steerTurn: () => Effect.die("steerTurn is not exercised by this scripted adapter"),
+        interruptTurn: (interrupt) => options.onInterrupt?.(interrupt) ?? Effect.void,
+        respondToRuntimeRequest: () =>
+          Effect.die("respondToRuntimeRequest is not exercised by this scripted adapter"),
+        readThreadSnapshot: () =>
+          Effect.die("readThreadSnapshot is not exercised by this scripted adapter"),
+        rollbackThread: () =>
+          Effect.die("rollbackThread is not exercised by this scripted adapter"),
+        forkThread: () => Effect.die("forkThread is not exercised by this scripted adapter"),
+      };
+    }),
+});

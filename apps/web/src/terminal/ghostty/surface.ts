@@ -30,8 +30,7 @@ import {
 import symbolsFontUrl from "./fonts/SymbolsNerdFontMono-Regular.woff2?url";
 import { isMonospaceFamily } from "../../appearanceFonts";
 import { observeResize } from "../../lib/observeResize";
-import { msg, onCurrentMessagesChange } from "gt-react";
-import { m } from "../../i18n/messages";
+import { getLocale, getMessages, msg, onLocaleChange } from "gt-react";
 
 const DEFAULT_TERMINAL_FONT_SIZE = 12;
 const MIN_TERMINAL_FONT_SIZE = 6;
@@ -268,8 +267,10 @@ function isSameTerminalLink(
 }
 
 function terminalColumnAtOffset(row: GhosttySnapshot["rowData"][number], offset: number): number {
+  let nextOffset = 0;
   for (let column = 0; column < row.cells.length; column += 1) {
-    const nextOffset = terminalColumnOffset(row, column + 1);
+    const cell = row.cells[column];
+    nextOffset += cell ? terminalCellText(cell).length : 1;
     if (offset < nextOffset) return column;
   }
   return Math.max(0, row.cells.length - 1);
@@ -339,7 +340,9 @@ export function terminalLinkAtPositionWithRange(
     const fallback = shorter && contains(shorter) ? linkOf({ kind: "path", ...shorter }) : null;
     return { text: match.text, range, ...(fallback ? { fallback } : {}) };
   };
-  const match = extractTerminalLinks(wrappedLine.text, folder).find(contains);
+  const match = extractTerminalLinks(wrappedLine.text, folder, continuesBelowViewport).find(
+    contains,
+  );
   if (!match || (match.end === wrappedLine.text.length && continuesBelowViewport)) return null;
   return linkOf(match);
 }
@@ -618,6 +621,9 @@ export class GhosttyTerminalSurface {
   private readonly stopObservingResize: () => void;
   private readonly scrollbarThumb: HTMLDivElement;
   private snapshot: GhosttySnapshot | null = null;
+  // Scrollback search reads the entire terminal. Selection and scrolling do
+  // not change screen coordinates, but output and reflow do.
+  private findCache: { query: string; matches: readonly TerminalFindMatch[] } | null = null;
   private frame = 0;
   private synchronizedRenderTimer: number | null = null;
   private cursorTimer: number | null = null;
@@ -770,19 +776,24 @@ export class GhosttyTerminalSurface {
     scrollbarThumb.className =
       "absolute inset-x-px top-0 rounded-[3px] bg-[var(--app-scrollbar-thumb)] transition-[background-color] duration-[120ms] ease-[ease-out] group-hover:bg-[var(--app-scrollbar-thumb-hover)] group-focus-visible:bg-[var(--app-scrollbar-thumb-hover)]";
     scrollbar.append(scrollbarThumb);
-    const updateAccessibleNames = () => {
+    const updateAccessibleNames = async () => {
+      const locale = getLocale();
+      const m = await getMessages();
+      if (locale !== getLocale()) return;
       input.setAttribute("aria-label", m(msg("Terminal input")));
       scrollbar.setAttribute("aria-label", m(msg("Terminal scrollback")));
     };
-    updateAccessibleNames();
     mount.replaceChildren(canvas, input, scrollbar);
 
     const context = canvas.getContext("2d", { alpha: false });
     if (!context) throw new Error("Canvas 2D is unavailable");
     context.fillStyle = `rgb(${options.theme.background.r}, ${options.theme.background.g}, ${options.theme.background.b})`;
     context.fillRect(0, 0, canvas.width, canvas.height);
-    const stopObservingI18n = onCurrentMessagesChange(updateAccessibleNames);
+    const stopObservingI18n = onLocaleChange(() => {
+      void updateAccessibleNames();
+    });
     try {
+      await updateAccessibleNames();
       const fontSize = terminalFontSize(options.font?.size);
       try {
         // Load bundled fonts before measuring; fallback metrics would size the wrong grid.
@@ -849,6 +860,7 @@ export class GhosttyTerminalSurface {
 
   write(data: string): void {
     if (this.disposed) return;
+    this.findCache = null;
     this.core.write(
       data,
       this.synchronizedRenderTimer === null
@@ -865,6 +877,7 @@ export class GhosttyTerminalSurface {
     if (this.disposed) return;
     this.cancelSynchronizedRenderTimer();
     this.lastMouseMotionData = null;
+    this.findCache = null;
     this.core.resetAndWrite(data);
     this.synchronizeMouseTrackingState();
     this.cursorOn = true;
@@ -913,6 +926,7 @@ export class GhosttyTerminalSurface {
   private applyFontMetrics(): void {
     this.metrics = measureGhosttyCell(this.context, this.fontSize, this.fontFamily);
     if (this.composing) this.sizeComposition();
+    this.findCache = null;
     this.core.resize(this.cols, this.rows, this.metrics.width, this.metrics.height);
     this.inputLeft = -1;
     this.inputTop = -1;
@@ -1025,6 +1039,7 @@ export class GhosttyTerminalSurface {
     if (cols === this.cols && rows === this.rows) return false;
     this.cols = cols;
     this.rows = rows;
+    this.findCache = null;
     this.core.resize(cols, rows, this.metrics.width, this.metrics.height);
     this.forceFullRender = true;
     this.scrollbarDirty = true;
@@ -1139,8 +1154,14 @@ export class GhosttyTerminalSurface {
     this.requestRender();
   }
 
+  clearFindCache(): void {
+    this.findCache = null;
+  }
+
   /** Matches in the scrollback and screen, top to bottom. A match does not span a soft wrap. */
-  findMatches(query: string): TerminalFindMatch[] {
+  findMatches(query: string): readonly TerminalFindMatch[] {
+    if (this.findCache?.query === query) return this.findCache.matches;
+    this.findCache = null;
     if (query.length === 0) return [];
     const previous = this.core.selectionRange();
     const all = this.core.selectAll();
@@ -1160,6 +1181,7 @@ export class GhosttyTerminalSurface {
         matches.push({ row: all.start.y + offset, index });
       }
     });
+    this.findCache = { query, matches };
     return matches;
   }
 
@@ -1235,6 +1257,7 @@ export class GhosttyTerminalSurface {
       window.clearTimeout(this.compositionSuppressionTimer);
     }
     this.removeEvents();
+    this.findCache = null;
     this.core.dispose();
     if (
       this.canvas.parentElement === this.mount ||
