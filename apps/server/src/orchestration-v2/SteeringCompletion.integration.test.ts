@@ -5838,3 +5838,78 @@ it.effect("a failed run's unanswered steer does not block the next send", () =>
     }).pipe(Effect.provide(layer));
   }),
 );
+
+it.effect("agent auto sends stop overtaking a turn queued for too long", () =>
+  Effect.gen(function* () {
+    const { steered, layer, startFirstTurn } =
+      yield* nextTurnSelectionHarness("queued-turn-fairness");
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const threadId = yield* startFirstTurn;
+      const first = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      const lead = ThreadId.make("thread:lead");
+      const workerSender = ThreadId.make("thread:worker");
+
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("queue-next-task"),
+        threadId,
+        messageId: MessageId.make("message:next-task"),
+        text: "next task",
+        attachments: [],
+        explicitQueue: true,
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "mcp",
+        senderThreadId: lead,
+      });
+
+      const autoSend = (id: string, text: string, senderThreadId: ThreadId) =>
+        orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(id),
+          threadId,
+          messageId: MessageId.make(`message:${id}`),
+          text,
+          attachments: [],
+          deliveryIntent: "auto",
+          dispatchMode: { type: "steer_active", targetRunId: first.id },
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId,
+        });
+
+      yield* autoSend("lead-fix", "lead fix", lead);
+      yield* autoSend("worker-ping", "worker ping", workerSender);
+      yield* worker.drain();
+      assert.deepEqual(steered, ["lead fix", "worker ping"]);
+      assert.deepEqual(
+        (yield* orchestrator.getThreadProjection(threadId)).runs.map((run) => run.status),
+        ["running", "queued"],
+      );
+
+      yield* TestClock.adjust("5 minutes");
+      yield* autoSend("late-ping", "late ping", workerSender);
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("explicit-steer"),
+        threadId,
+        messageId: MessageId.make("message:explicit-steer"),
+        text: "explicit steer",
+        attachments: [],
+        deliveryIntent: "steer",
+        dispatchMode: { type: "steer_active", targetRunId: first.id },
+        createdBy: "agent",
+        creationSource: "mcp",
+        senderThreadId: workerSender,
+      });
+      yield* worker.drain();
+      assert.deepEqual(steered, ["lead fix", "worker ping", "explicit steer"]);
+      assert.deepEqual(
+        (yield* orchestrator.getThreadProjection(threadId)).runs.map((run) => run.status),
+        ["running", "queued", "queued"],
+      );
+    }).pipe(Effect.provide(layer));
+  }),
+);
