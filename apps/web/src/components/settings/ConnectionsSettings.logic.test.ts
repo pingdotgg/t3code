@@ -110,39 +110,19 @@ describe("resolveLocalVersionStatusLabel", () => {
     omittedReleaseCount: 0,
   };
 
-  it("reports a check error instead of Up to date when an update check fails", () => {
+  it.each([
+    { errorContext: "check", availableVersion: null, expected: "Could not check for updates" },
+    { errorContext: "download", availableVersion: null, expected: "Update failed" },
+    { errorContext: "download", availableVersion: "0.1.17", expected: "Update 0.1.17 available" },
+  ] as const)("labels a failed $errorContext with $availableVersion", (row) => {
     expect(
       resolveLocalVersionStatusLabel({
         ...baseState,
         status: "error",
-        errorContext: "check",
-        message: "getaddrinfo ENOTFOUND releases.t3.codes",
-        canRetry: true,
+        errorContext: row.errorContext,
+        availableVersion: row.availableVersion,
+        canRetry: row.availableVersion !== null,
       }),
-    ).toBe("Could not check for updates");
-  });
-
-  it("reports Update failed for non-check errors without a known version", () => {
-    expect(
-      resolveLocalVersionStatusLabel({
-        ...baseState,
-        status: "error",
-        errorContext: "download",
-        message: "Download failed",
-        canRetry: false,
-      }),
-    ).toBe("Update failed");
-  });
-
-  it("preserves available/downloaded labels on retryable failures with a known version", () => {
-    expect(
-      resolveLocalVersionStatusLabel({
-        ...baseState,
-        status: "error",
-        errorContext: "download",
-        availableVersion: "0.1.17",
-        canRetry: true,
-      }),
-    ).toBe("Update 0.1.17 available");
+    ).toBe(row.expected);
   });
 });
