@@ -88,13 +88,14 @@ describe("Antigravity process environment", () => {
         HOME: "/home/developer",
         PATH: "/usr/bin",
         TMPDIR: "/var/folders/xy/T/",
+        BROWSER: "open-real-browser",
+        browser: "another-real-browser",
         CUSTOM_SETTING: "keep-this",
         SSH_CONNECTION: "127.0.0.1 0 127.0.0.1 0",
         GEMINI_HOME: profile.geminiHome,
         AGY_ACP_FORCE_FILE_STORAGE: "1",
         AGY_CLI_DISABLE_AUTO_UPDATE: "true",
         PYTHONUNBUFFERED: "1",
-        BROWSER: profile.browserCommand,
       },
     });
   });
@@ -157,14 +158,17 @@ describe("Antigravity process environment", () => {
         auth: { authMethod, apiKey: "key", gcpProject: "proj", gcpLocation: "us-central1" },
       }).env ?? {};
 
-    for (const env of [envFor("gemini-api-key"), envFor("agent-platform")]) {
+    for (const env of [
+      envFor("gemini-api-key"),
+      envFor("agent-platform"),
+      envFor("oauth-personal"),
+    ]) {
       expect(env.BROWSER).toBe("firefox");
       expect(env.ELECTRON_RUN_AS_NODE).toBeUndefined();
     }
-    for (const env of [envFor("oauth-personal"), envFor("oauth-business")]) {
-      expect(env.BROWSER).toBe(profile.browserCommand);
-      expect(env.ELECTRON_RUN_AS_NODE).toBeUndefined();
-    }
+    const business = envFor("oauth-business");
+    expect(business.BROWSER).toBe(profile.browserCommand);
+    expect(business.ELECTRON_RUN_AS_NODE).toBeUndefined();
   });
 });
 

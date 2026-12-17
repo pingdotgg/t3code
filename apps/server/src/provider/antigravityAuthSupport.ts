@@ -203,8 +203,9 @@ function antigravityEnvironment(
   baseEnv: NodeJS.ProcessEnv,
   auth: AntigravityAuthConfig,
 ) {
-  // `agy acp` passes its environment to the agent's shells, so only browser sign-ins get the helper.
-  const usesBrowser = antigravityAuthUsesBrowser(auth.authMethod);
+  // `agy acp` passes its environment to the agent's shells, so only the sign-in that opens a browser
+  // through it gets the helper. Google account sign-in ignores BROWSER and runs `--login` instead.
+  const usesBrowser = auth.authMethod === "oauth-business";
   const environment: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(baseEnv)) {
     // Windows treats environment keys as case-insensitive. Remove aliases too.
