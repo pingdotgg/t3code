@@ -1515,11 +1515,12 @@ function ThreadRouteContent(
   const delayedConnectionLabel = useDelayedStatus(statusKey, connectionStatusLabel);
   const delayedSyncLabel = useDelayedStatus(statusKey, threadSyncLabel, SYNCING_SHOW_DELAY_MS);
   const threadStatusLabel = delayedConnectionLabel ?? delayedSyncLabel;
-  // A cached run may have ended while the host was unreachable, so it must not read as live. A
-  // retrying connection drops it with the subtitle, so a brief blip does not flash the feed.
+  // A cached run may have ended on the host, so it must not read as live until the detail syncs.
   const cachedRunMayBeOver =
-    delayedConnectionLabel !== null ||
-    (routeConnectionState !== "connected" && connectionStatusLabel === null);
+    routeConnectionState !== "connected" ||
+    environmentUnconfirmed ||
+    (creationState === null &&
+      (props.detailStatus === "cached" || props.detailStatus === "synchronizing"));
   const syncingMessages =
     delayedConnectionLabel === null &&
     delayedSyncLabel !== null &&

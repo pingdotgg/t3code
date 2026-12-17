@@ -410,18 +410,21 @@ export type ThreadInspectorPreviewProps = DetailRoutes["Thread"] & {
  */
 function useSyncingMessages(threadRef: ScopedThreadRef, hasDetail: boolean) {
   const { environmentId, threadId } = threadRef;
-  // A stream error keeps `cached` but shows as an error, so it never reads as syncing.
-  const status = useAtomValue(threadStateAtom(environmentId, threadId), (result) => {
-    const state = AsyncResult.getOrElse(result, () => EMPTY_ENVIRONMENT_THREAD_STATE);
-    return Option.isSome(state.error) ? null : state.status;
-  });
+  const state = useAtomValue(threadStateAtom(environmentId, threadId), (result) =>
+    AsyncResult.getOrElse(result, () => EMPTY_ENVIRONMENT_THREAD_STATE),
+  );
   const unconfirmed = useAtomValue(unconfirmedEnvironmentAtom(environmentId));
   const connected =
     useAtomValue(environmentPresentations.connectionPhaseAtom(environmentId)) === "connected";
+  const stale = state.status === "cached" || state.status === "synchronizing";
+  // A stream error keeps `cached` but shows as an error, so it never reads as syncing.
   const checkingIn =
     hasDetail &&
     connected &&
-    (status === "cached" || status === "synchronizing" || (unconfirmed && status === "live"));
+    Option.isNone(state.error) &&
+    (stale || (unconfirmed && state.status === "live"));
+  // A cached run may have ended on the host, so it must not read as live until the detail syncs.
+  const cachedRunMayBeOver = !connected || unconfirmed || stale;
   const [shown, setShown] = useState(false);
   if (!checkingIn && shown) setShown(false);
   useEffect(() => {
@@ -429,7 +432,7 @@ function useSyncingMessages(threadRef: ScopedThreadRef, hasDetail: boolean) {
     const timer = setTimeout(() => setShown(true), SYNCING_SHOW_DELAY_MS);
     return () => clearTimeout(timer);
   }, [checkingIn]);
-  return checkingIn && shown;
+  return { syncingMessages: checkingIn && shown, cachedRunMayBeOver };
 }
 
 export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspectorPreviewProps }) {
@@ -456,7 +459,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   useAtomMount(threadStreamHaptics(threadRef));
 
   const thread = useAtomValue(environmentThreadDetails.quietThreadAtom(threadRef));
-  const syncingMessages = useSyncingMessages(threadRef, thread !== null);
+  const { syncingMessages, cachedRunMayBeOver } = useSyncingMessages(threadRef, thread !== null);
   const shell = useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef));
   const titleMenu = useThreadTitleMenu(environmentId, inspectorPreview ? null : shell);
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
@@ -1214,7 +1217,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     userInput === null ? (requests?.approvals ?? NO_APPROVALS) : NO_APPROVALS;
   const composerRun = useMemo(
     () => ({
-      controls: runControls,
+      controls: cachedRunMayBeOver ? { ...runControls, interruptibleRunId: null } : runControls,
       userInput: approval === null ? userInput : null,
       approvals: composerApprovals,
       promptSuggestion: approval === null && userInput === null ? promptSuggestion : null,
@@ -1223,6 +1226,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     }),
     [
       approval,
+      cachedRunMayBeOver,
       composerApprovals,
       promptSuggestion,
       runControls,
@@ -1375,8 +1379,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           hasWorktree={shell?.worktreePath != null}
           syncingMessages={syncingMessages}
           latestRun={latestRun}
-          runlessWorkStartedAt={runlessWorkStartedAt}
-          activeWorkStartedAt={activeWorkStartedAt}
+          runlessWorkStartedAt={cachedRunMayBeOver ? null : runlessWorkStartedAt}
+          activeWorkStartedAt={cachedRunMayBeOver ? null : activeWorkStartedAt}
           hasSubagents={hasSubagents}
           cwd={cwd}
           canQuoteBase={hasComposer && canOperate}
