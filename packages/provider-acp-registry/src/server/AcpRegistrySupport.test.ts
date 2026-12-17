@@ -12,11 +12,13 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -487,6 +489,62 @@ describe("AcpRegistrySupport", () => {
       Effect.provide(
         layerResolver((request) =>
           Effect.succeed(HttpClientResponse.fromWeb(request, new Response(makeRegistry(agent)))),
+        ),
+      ),
+    );
+  });
+
+  it.effect("prunes superseded npm installs except versions a session is still running", () => {
+    let current = makeAgent({ npx: { package: "@example/acp@1.0.0" } });
+    const useVersion = (version: string) => {
+      current = {
+        ...makeAgent({ npx: { package: `@example/acp@${version}` } }),
+        version,
+      };
+    };
+    return Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-acp-registry-prune-npm-",
+      });
+      const toolchain = yield* makeFakeNpmToolchain(cacheDir);
+      yield* fileSystem.remove(`${cacheDir}/tools/example-agent`, { recursive: true });
+      const catalog = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
+        cacheDir,
+        toolsDir: `${cacheDir}/tools`,
+        registryUrl,
+      }).pipe(Effect.provideService(HostProcess.Environment, toolchain.environment));
+      const installedVersions = fileSystem
+        .readDirectory(`${cacheDir}/tools/example-agent`)
+        .pipe(Effect.map((entries) => entries.toSorted()));
+      const resolveVersion = Effect.fn("resolveVersion")(function* (version: string) {
+        useVersion(version);
+        yield* catalog.refreshIndex({ maxAgeMs: 0 });
+        yield* catalog.resolve(settings(), "/workspace", {
+          ...toolchain.environment,
+          FAKE_NPM_MANIFEST: encodeUnknownJson({
+            name: "@example/acp",
+            version,
+            bin: { "example-agent": "dist/cli.js" },
+          }),
+        });
+      });
+
+      const firstSession = yield* Scope.make();
+      yield* resolveVersion("1.0.0").pipe(Scope.provide(firstSession));
+      expect(yield* installedVersions).toEqual(["1.0.0"]);
+
+      yield* resolveVersion("2.0.0").pipe(Effect.scoped);
+      expect(yield* installedVersions).toEqual(["1.0.0", "2.0.0"]);
+
+      yield* Scope.close(firstSession, Exit.void);
+      yield* resolveVersion("3.0.0").pipe(Effect.scoped);
+      expect(yield* installedVersions).toEqual(["3.0.0"]);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        layerResolver((request) =>
+          Effect.succeed(HttpClientResponse.fromWeb(request, new Response(makeRegistry(current)))),
         ),
       ),
     );

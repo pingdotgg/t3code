@@ -1533,6 +1533,76 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     },
   );
 
+  // Every registry version installs into its own directory, so upgrades leave the old ones behind.
+  const npmLeases = new Map<string, number>();
+  const leaseNpmInstall = (agent: AcpRegistryAgent) => {
+    const root = packageInstallRoot(agent, "npx");
+    return Effect.acquireRelease(
+      Effect.sync(() => {
+        npmLeases.set(root, (npmLeases.get(root) ?? 0) + 1);
+      }),
+      () =>
+        Effect.sync(() => {
+          const remaining = (npmLeases.get(root) ?? 1) - 1;
+          if (remaining > 0) npmLeases.set(root, remaining);
+          else npmLeases.delete(root);
+        }),
+    );
+  };
+
+  // Best effort, with the agent's install permit held: a leased or unremovable install stays for the next prune.
+  const pruneNpmInstalls = Effect.fn("AcpRegistryCatalog.pruneNpmInstalls")(function* (
+    agentId: string,
+    keptVersions: ReadonlySet<string> | undefined,
+  ) {
+    if (keptVersions === undefined) return;
+    const agentRoot = path.join(installsDirectory, agentId);
+    const versions = yield* fileSystem
+      .readDirectory(agentRoot)
+      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+    for (const version of versions) {
+      const versionRoot = path.join(agentRoot, version);
+      const npmRoot = path.join(versionRoot, "npm");
+      if (keptVersions.has(version) || npmLeases.has(npmRoot)) continue;
+      yield* fileSystem.remove(npmRoot, { recursive: true, force: true }).pipe(
+        Effect.andThen(fileSystem.readDirectory(versionRoot)),
+        Effect.flatMap((remaining) =>
+          remaining.length === 0
+            ? fileSystem.remove(versionRoot, { recursive: true })
+            : Effect.void,
+        ),
+        Effect.ignore,
+      );
+    }
+  });
+
+  const readNpmReceiptVersions = Effect.gen(function* () {
+    const versions = new Map<string, Set<string>>();
+    for (const receiptFile of yield* fileSystem.readDirectory(packageReceiptsDirectory)) {
+      const receipt = yield* fileSystem
+        .readFileString(path.join(packageReceiptsDirectory, receiptFile))
+        .pipe(Effect.map(decodePackageInstallReceipt), Effect.orElseSucceed(Option.none));
+      if (Option.isNone(receipt) || receipt.value.distribution !== "npx") continue;
+      const agentVersions = versions.get(receipt.value.agentId) ?? new Set<string>();
+      versions.set(
+        receipt.value.agentId,
+        agentVersions.add(encodeURIComponent(receipt.value.agentVersion)),
+      );
+    }
+    return versions;
+  });
+
+  // A previous server may have been stopped before it pruned; receipts name the versions in use.
+  yield* Effect.gen(function* () {
+    for (const agentId of (yield* readNpmReceiptVersions).keys()) {
+      yield* withInstallPermit(agentId)(
+        readNpmReceiptVersions.pipe(
+          Effect.flatMap((versions) => pruneNpmInstalls(agentId, versions.get(agentId))),
+        ),
+      );
+    }
+  }).pipe(Effect.ignore, Effect.forkDetach);
+
   const ensureGlobalPackage = Effect.fn("AcpRegistryCatalog.ensureGlobalPackage")(function* (
     agent: AcpRegistryAgent,
     distribution: "npx" | "uvx",
@@ -1631,6 +1701,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         });
       }
       yield* writePackageReceipt(installed.value);
+      yield* pruneNpmInstalls(agent.id, new Set([encodeURIComponent(agent.version)]));
       return installed.value;
     }
 
@@ -2225,12 +2296,15 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       command = resolvedOverride;
       args = distribution.args;
     } else if (distribution.kind === "npx" || distribution.kind === "uvx") {
+      // The lease is taken under the install permit so a concurrent upgrade cannot prune this version first.
       const installed = yield* withInstallPermit(agent.id)(
         ensureGlobalPackage(
           agent,
           distribution.kind,
           distribution.packageName!,
           effectiveEnvironment,
+        ).pipe(
+          Effect.tap(() => (distribution.kind === "npx" ? leaseNpmInstall(agent) : Effect.void)),
         ),
       );
       command = installed.executablePath;
