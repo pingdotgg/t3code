@@ -1717,10 +1717,10 @@ const captureRecordingGitCommands = Effect.fn("test.captureRecordingGitCommands"
       },
     }),
   );
-  if (preparation === "prepared" || preparation === "configured hook") {
+  if (preparation !== "committed" && preparation !== "unborn") {
     yield* driver.checkpoints.prepareCheckpoint!(cwd);
     assert.deepStrictEqual([...operations], ["GitVcsDriver.checkpoints.prepareCheckpoint"]);
-    assert.strictEqual(commands.includes("read-tree"), preparation === "prepared");
+    assert.strictEqual(commands.includes("read-tree"), preparation !== "configured hook");
     commands.length = 0;
   }
   yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
@@ -1765,10 +1765,12 @@ it.effect.each(["committed", "clean", "prepared", "configured hook", "unborn"] a
         ...(head !== "unborn" ? ["log"] : []),
         "config",
         ...(head === "clean"
-          ? ["diff-index", "ls-files", "status"]
-          : head === "committed" || head === "configured hook"
-            ? ["diff-index", "read-tree", "ls-files", "add", "write-tree"]
-            : ["add", "write-tree"]),
+          ? ["status"]
+          : head === "prepared"
+            ? ["status", "add", "write-tree"]
+            : head === "committed" || head === "configured hook"
+              ? ["diff-index", "read-tree", "ls-files", "add", "write-tree"]
+              : ["add", "write-tree"]),
         "commit-tree",
         "update-ref",
       ]);
@@ -1909,6 +1911,8 @@ it.effect.each([
       ])).stdout.trim();
       const timestamp = 1_700_000_000;
       yield* fs.utimes(path.join(cwd, "file.txt"), timestamp, timestamp);
+      // Cache the backdated stat, so only the index's racy timestamp can reveal a same-second edit.
+      yield* git(["update-index", "--refresh"]);
       yield* fs.utimes(indexPath, timestamp, timestamp);
       const originalIndex = yield* fs.readFile(indexPath);
       const originalMtime = (yield* fs.stat(indexPath)).mtime;

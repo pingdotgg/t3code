@@ -1399,9 +1399,16 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     return indexTime;
   }, Effect.scoped);
 
-  // Clean-tree check against a private index snapshot. Status may save the stat data it
-  // refreshes there, so a dirty fallback's add -A rehashes only the files that changed.
-  const readCleanStatusHead = (cwd: string, env: NodeJS.ProcessEnv, operation: string) =>
+  // Read-only clean-tree check against a private index snapshot. GIT_OPTIONAL_LOCKS=0 keeps
+  // status from rewriting the index, which would also run post-index-change hooks.
+  // A capture skips add on a clean status, and add fails on a submodule whose gitdir is missing,
+  // which a dirty ignore never opens. Copying checks each submodule itself.
+  const readCleanStatusHead = (
+    cwd: string,
+    env: NodeJS.ProcessEnv,
+    operation: string,
+    ignoreSubmodules: "none" | "dirty",
+  ) =>
     execute({
       operation,
       cwd,
@@ -1421,9 +1428,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         "-z",
         "--no-renames",
         "--untracked-files=normal",
-        "--ignore-submodules=dirty",
+        `--ignore-submodules=${ignoreSubmodules}`,
       ],
-      env,
+      env: { ...env, GIT_OPTIONAL_LOCKS: "0" },
       maxOutputBytes: 4_096,
       outputMode: "truncate",
       allowNonZeroExit: true,
@@ -1840,10 +1847,11 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 const at = Math.min(preparedIndexTime, ready.indexTime);
                 yield* fileSystem.utimes(tempIndexPath, at, at);
                 yield* Effect.annotateCurrentSpan("checkpoint.prepared", true);
+                // Preparation reset these bytes to HEAD and gave up on flagged entries.
                 return {
                   ok: true,
-                  indexMatchesHead: false,
-                  unflagged: false,
+                  indexMatchesHead: true,
+                  unflagged: true,
                   userIndexPath,
                   indexTime: at,
                 } as const;
@@ -1981,10 +1989,20 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             head !== undefined &&
             topLevel !== undefined &&
             prefix === "" &&
-            exclusionPathspecs.length === 0
+            exclusionPathspecs.length === 0 &&
+            // A dirty probe hashes racy files twice, once more in add -A; skip it where filters
+            // make hashing expensive.
+            !config.stdout
+              .split("\0")
+              .some((entry) => /^filter\..+\.(?:clean|process)\n/.test(entry))
           ) {
             headMovesResult = yield* Fiber.join(moves);
-            const cleanHead = yield* readCleanStatusHead(input.cwd, commitEnv, operation).pipe(
+            const cleanHead = yield* readCleanStatusHead(
+              input.cwd,
+              commitEnv,
+              operation,
+              "none",
+            ).pipe(
               Effect.tapErrorTag("VcsProcessTimeoutError", onStagingTimeout),
               Effect.catchIf(
                 (error) => error._tag !== "VcsProcessTimeoutError",
@@ -2843,7 +2861,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             if (!(yield* indexMatchesCommit(target.cwd, head, env, operation))) return false;
             if (yield* scanIndexFlags(target.cwd, { args: indexConfig, env, operation }))
               return false;
-            return (yield* readCleanStatusHead(target.cwd, env, operation)) === head;
+            return (yield* readCleanStatusHead(target.cwd, env, operation, "dirty")) === head;
           }).pipe(
             Effect.scoped,
             Effect.orElseSucceed(() => false),
