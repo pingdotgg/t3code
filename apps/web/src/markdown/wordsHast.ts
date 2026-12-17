@@ -571,9 +571,10 @@ const windowsPath = (url: string) => {
 
 const driveFileUrl = (path: string) => {
   const slashes = path.replaceAll("\\", "/");
+  const escapedStrayPercents = slashes.replace(/%(?![0-9A-Fa-f]{2})/g, "%25");
   try {
-    decodeURIComponent(slashes);
-    return normalizeUri(`file:///${slashes}`);
+    decodeURIComponent(escapedStrayPercents);
+    return normalizeUri(`file:///${escapedStrayPercents}`);
   } catch {
     return normalizeUri(`file:///${slashes.replaceAll("%", "%25")}`);
   }
