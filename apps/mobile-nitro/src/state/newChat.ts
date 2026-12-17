@@ -118,6 +118,8 @@ const creationStartedAtom = Atom.family(({ environmentId, threadId }: ScopedThre
   ),
 );
 
+export const unsentNewChatsReadyAtom = Atom.make(false).pipe(Atom.keepAlive);
+
 export const pendingTasksAtom = Atom.family((activeDraftId: ThreadId | undefined) => {
   const saved = Atom.map(composerDraftsAtom, (drafts) =>
     Object.values(drafts).filter(
@@ -129,6 +131,7 @@ export const pendingTasksAtom = Atom.family((activeDraftId: ThreadId | undefined
     ),
   );
   return Atom.make((get) => {
+    if (!get(unsentNewChatsReadyAtom)) return get(queuedTasksAtom);
     const drafts = get(saved).flatMap(({ text, newChat }) => {
       if (!newChat || get(creationStartedAtom(newChat))) return [];
       const draftKey = `${newChat.environmentId}:${newChat.threadId}`;
@@ -168,6 +171,7 @@ export async function restoreUnsentNewChats(): Promise<void> {
       restoreDraftAttachments(key, newChat.environmentId, attachments);
     }
   }
+  appAtomRegistry.set(unsentNewChatsReadyAtom, true);
 }
 
 const sending = new Map<ThreadId, Promise<unknown>>();
