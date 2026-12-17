@@ -10058,31 +10058,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : (sourceProjection.runs.find(
             (candidate) => candidate.id === pendingForkTransfer.sourcePoint.runId,
           ) ?? null);
-    const sideChatFork =
-      pendingForkTransfer !== undefined && projection.thread.lineage.sideChat === true;
-    // Opened during the parent's first turn: no completed run to fork from.
-    const sideChatWithoutSource =
-      sideChatFork && pendingForkTransfer.sourcePoint.runId === undefined;
     // A schedule's fresh-session run is a side conversation, not the parent's.
     const sourceFreshPrompts =
-      !sideChatWithoutSource || sourceProjection === null
+      sourceProjection === null || sourceRun !== null
         ? []
-        : (yield* projectionStore
-            .getThreadRecords(sourceProjection.thread.id, ["turnItems"], {
-              turnItemRunIds: sourceProjection.runs
-                .filter((run) => run.freshContext === true)
-                .map((run) => run.id),
-              turnItemTypes: ["user_message"],
-            })
-            .pipe(
-              Effect.mapError(
-                (cause) =>
-                  new OrchestratorProjectionError({
-                    threadId: sourceProjection.thread.id,
-                    cause,
-                  }),
-              ),
-            )).turnItems;
+        : yield* readHandoffItems(
+            sourceProjection.thread.id,
+            sourceProjection.runs.filter((run) => run.freshContext === true).map((run) => run.id),
+          );
     // A side chat opened during the parent's first turn forks the parent's live conversation.
     const sourceHeadRun =
       sourceRun ??
@@ -10104,6 +10087,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           sourceProjection.attempts.find((candidate) => candidate.id === sourceRun.activeAttemptId)
             ?.providerTurnId ??
           undefined);
+    const sideChatFork =
+      pendingForkTransfer !== undefined && projection.thread.lineage.sideChat === true;
+    // Opened during the parent's first turn: no completed run to fork from.
+    const sideChatWithoutSource =
+      sideChatFork && pendingForkTransfer.sourcePoint.runId === undefined;
     if (pendingForkTransfer !== undefined) {
       if (!sideChatWithoutSource && (sourceRun === null || sourceProviderThread === undefined)) {
         return yield* new OrchestratorDispatchError({
