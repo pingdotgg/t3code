@@ -1,10 +1,11 @@
 import type { DesktopPasswordResult } from "@t3tools/contracts";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
 import { LoginChoice } from "./LocalPassword";
 
 it("requires a click for each send and discards a result arriving after the card closes", async () => {
+  using focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
   const answers: string[] = [];
   const pending = Promise.withResolvers<DesktopPasswordResult>();
   let available = false;
@@ -32,7 +33,8 @@ it("requires a click for each send and discards a result arriving after the card
         clicks++;
         if (clicks === 1) revision = "2";
         if (action.revision !== revision) return { type: "cancelled" };
-        return clicks === 2 ? { type: "filled", value: "demo-marker" } : pending.promise;
+        if (clicks === 2) focus.mockReturnValue(false);
+        return clicks <= 3 ? { type: "filled", value: "demo-marker" } : pending.promise;
       }}
       onInterrupted={() => interrupted++}
       onSend={(secret) => answers.push(secret)}
@@ -56,18 +58,23 @@ it("requires a click for each send and discards a result arriving after the card
   expect(clicks).toBe(1);
   expect(answers).toEqual([]);
   await button.click();
+  await expect.element(button).toBeEnabled();
+  expect(interrupted).toBe(1);
+  expect(answers).toEqual([]);
+  focus.mockReturnValue(true);
+  await button.click();
   expect(answers).toEqual(["demo-marker"]);
   expect(screen.container.textContent).not.toContain("demo-marker");
   await button.click();
   await expect.element(button).toBeDisabled();
-  expect(interrupted).toBe(0);
-  await screen.rerender(<div />);
   expect(interrupted).toBe(1);
+  await screen.rerender(<div />);
+  expect(interrupted).toBe(2);
   await act(async () => {
     pending.resolve({ type: "filled", value: "late-marker" });
     await pending.promise;
   });
-  expect(interrupted).toBe(1);
+  expect(interrupted).toBe(2);
   expect(answers).toEqual(["demo-marker"]);
 });
 
@@ -76,8 +83,10 @@ import { StrictMode } from "react";
 
 it("starts once for a live card, then stops the same check on settlement", async () => {
   const calls: Array<{ request: string; pending: boolean }> = [];
+  const started = Promise.withResolvers<void>();
   const notify = async (input: { request: string; pending: boolean }) => {
     calls.push(input);
+    if (input.pending) started.resolve();
   };
   const check = (
     <StrictMode>
@@ -85,7 +94,8 @@ it("starts once for a live card, then stops the same check on settlement", async
     </StrictMode>
   );
   await using screen = await render(check, { router: false });
-  await expect.poll(() => calls.length).toBe(1);
+  await started.promise;
+  expect(calls).toHaveLength(1);
   await screen.rerender(check);
   await screen.rerender(<div />);
   expect(calls).toEqual([

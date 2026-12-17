@@ -105,14 +105,17 @@ it("rechecks eligibility on opt-in and starts only a still-open request", () => 
 
 it("serializes checks and drops queued requests that close before their turn", async () => {
   const first = Promise.withResolvers<void>();
+  const secondStarted = Promise.withResolvers<void>();
   const calls: AbortSignal[] = [];
   const checks = makeRequestChecks(async (signal) => {
     calls.push(signal);
     if (calls.length === 1) await first.promise;
-    else
+    else {
+      secondStarted.resolve();
       await new Promise<void>((resolve) =>
         signal.addEventListener("abort", () => resolve(), { once: true }),
       );
+    }
     return "connected";
   });
   checks.enable(true);
@@ -122,7 +125,8 @@ it("serializes checks and drops queued requests that close before their turn", a
   checks.observe("three", true);
   expect(calls).toHaveLength(1);
   first.resolve();
-  await expect.poll(() => calls.length).toBe(2);
+  await secondStarted.promise;
+  expect(calls).toHaveLength(2);
   checks.observe("three", false);
   expect(calls[1]?.aborted).toBe(true);
   checks.enable(false);

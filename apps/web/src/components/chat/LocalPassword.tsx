@@ -138,14 +138,19 @@ export function LoginChoice({
       () => ({ type: "unavailable" }) as const,
     );
     pending.current = false;
-    interrupted.current = null;
     if (!mounted.current) return;
+    const lostFocus = result.type === "filled" && action.type === "send" && !document.hasFocus();
+    interrupted.current = null;
     if (result.type === "cancelled") {
       refreshStatus();
       return;
     }
     setBusy(false);
-    if (result.type === "filled" && action.type === "send" && document.hasFocus()) {
+    if (lostFocus) {
+      onInterrupted();
+      return;
+    }
+    if (result.type === "filled" && action.type === "send") {
       const problem = localPasswordError(result.value, m);
       if (problem) setError(problem);
       else onSend(result.value);
