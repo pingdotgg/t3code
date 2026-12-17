@@ -1313,8 +1313,9 @@ if (context.update?.status === "pending") {
               : null,
       });
       const childSource = `
-import { spawn } from "node:child_process";
-import { existsSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { readdirSync, statSync, writeFileSync } from "node:fs";
+import { readFile, writeFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 const paths = ${encoded};
 const context = JSON.parse(process.env.T3_SERVICE_LAUNCHER_CONTEXT);
@@ -1331,22 +1332,21 @@ if (context.update?.status === "pending") {
     // A CLI command or sqlite3 session that opened the database before the update. The reader
     // closes after the rollback, which used to checkpoint into and delete the restored files.
     // The idle one first uses its connection after the rollback and must see the restored file.
+    // Named pipes: each side blocks until the other writes, with no polling.
+    execFileSync("mkfifo", [paths.root + "/close-bystander", paths.root + "/bystander-closed"]);
     const bystander = spawn(process.execPath, ["--input-type=module", "-e", \`
       import { DatabaseSync } from "node:sqlite";
-      import { existsSync, writeFileSync } from "node:fs";
+      import { readFile, writeFile } from "node:fs/promises";
       const db = new DatabaseSync(\${JSON.stringify(paths.databasePath)});
       const idle = \${JSON.stringify(paths.bystander === "idle")};
       if (!idle) db.prepare("SELECT count(*) FROM orchestration_events").get();
       process.stdout.write("ready");
       setTimeout(() => process.exit(1), 60_000);
-      const poll = setInterval(() => {
-        if (!existsSync(\${JSON.stringify(paths.root)} + "/close-bystander")) return;
-        clearInterval(poll);
-        if (idle) db.exec("INSERT INTO orchestration_events (payload) VALUES ('from bystander')");
-        db.close();
-        writeFileSync(\${JSON.stringify(paths.root)} + "/bystander-closed", "");
-        process.exit(0);
-      }, 5);
+      await readFile(\${JSON.stringify(paths.root)} + "/close-bystander");
+      if (idle) db.exec("INSERT INTO orchestration_events (payload) VALUES ('from bystander')");
+      db.close();
+      await writeFile(\${JSON.stringify(paths.root)} + "/bystander-closed", "closed");
+      process.exit(0);
     \`], { detached: true, stdio: ["ignore", "pipe", "ignore"] });
     await new Promise((resolve) => bystander.stdout.once("data", resolve));
     bystander.stdout.destroy();
@@ -1388,12 +1388,10 @@ if (context.update?.status === "pending") {
 } else {
   if (paths.bystander) {
     // The bystander closes after the restore and before this server opens the database.
-    writeFileSync(paths.root + "/close-bystander", "");
-    const deadline = Date.now() + 30_000;
-    while (!existsSync(paths.root + "/bystander-closed")) {
-      if (Date.now() > deadline) process.exit(1);
-      await new Promise((r) => setTimeout(r, 5));
-    }
+    // A bystander that is gone never opens its end of the pipes; fail instead of hanging.
+    setTimeout(() => process.exit(1), 30_000);
+    await writeFile(paths.root + "/close-bystander", "close");
+    await readFile(paths.root + "/bystander-closed");
     const db = new DatabaseSync(paths.databasePath);
     db.exec("INSERT INTO orchestration_events (payload) VALUES ('after rollback')");
     db.close();

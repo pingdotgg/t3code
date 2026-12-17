@@ -877,11 +877,18 @@ async function restoreDatabaseBackup(
     }
     await syncFile(staged);
     if (separateWal) await syncFile(`${staged}-wal`);
-    // Rename into the symlink target; renaming over the link would replace it.
-    await replaceFile(staged, mainTarget);
-    // A process that opened the path during the copy created a database there with its own WAL
-    // or journal. The rename replaced that database; those would replay into the restored one.
-    await removeSidecars();
+    // The lock follows the file through the rename: a process that opens the restored database
+    // waits until the leftovers below are gone, so the cleanup cannot remove a WAL it started.
+    const unlockStaged = separateWal ? undefined : await lockDatabase(staged);
+    try {
+      // Rename into the symlink target; renaming over the link would replace it.
+      await replaceFile(staged, mainTarget);
+      // A process that opened the path during the copy created a database there with its own
+      // WAL or journal. The rename replaced that database; those would replay into this one.
+      await removeSidecars();
+    } finally {
+      unlockStaged?.();
+    }
     if (separateWal) await replaceFile(`${staged}-wal`, `${mainTarget}-wal`);
   } catch (error) {
     // A leftover copy would hold the free space the next start waits for. The retry starts over.
