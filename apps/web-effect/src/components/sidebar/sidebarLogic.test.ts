@@ -396,3 +396,47 @@ describe("the tag filter, as apps/web (#29053)", () => {
     );
   });
 });
+
+describe("a branch pull request another thread linked, as apps/web (#57983)", () => {
+  const url = "https://github.com/acme/api/pull/42";
+  const branchPullRequest = { projectId: "proj-1", repository: "acme/api", number: 42, url };
+  const link = {
+    host: "github.com",
+    repository: "acme/api",
+    number: 42,
+    url,
+    source: "agent",
+    linkedAt: "2026-11-26T01:00:00.000Z",
+    snapshot: null,
+    stack: null,
+  };
+  const project = (threads: ReadonlyArray<OrchestrationV2ThreadShell>) =>
+    makeShellProjector(memoryEnvironmentId)({
+      schemaVersion: 1 as const,
+      snapshotSequence: 1,
+      projects: [],
+      threads,
+      archivedThreads: [],
+    }).threads;
+  const pullRequestOf = (rows: ReturnType<typeof project>, id: string) =>
+    rows.find((row) => row.id === id)?.pullRequest ?? null;
+
+  it("leaves it to the thread that linked it on a shared checkout", () => {
+    const rows = project([
+      shell("owner", { branchPullRequest, pullRequests: [link] }),
+      shell("bystander", { branchPullRequest }),
+      shell("worktree", { branchPullRequest, worktreePath: "/worktrees/feature" }),
+    ]);
+    assert.strictEqual(pullRequestOf(rows, "owner")?.number, 42);
+    assert.strictEqual(pullRequestOf(rows, "bystander"), null);
+    assert.strictEqual(pullRequestOf(rows, "worktree")?.number, 42);
+  });
+
+  it("keeps it while no thread links it, or only a stack derived it", () => {
+    const rows = project([
+      shell("stacked", { pullRequests: [{ ...link, source: "stack" }] }),
+      shell("bystander", { branchPullRequest }),
+    ]);
+    assert.strictEqual(pullRequestOf(rows, "bystander")?.number, 42);
+  });
+});
