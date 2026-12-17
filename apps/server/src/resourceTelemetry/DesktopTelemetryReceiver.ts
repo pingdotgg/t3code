@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- writes to a raw file descriptor and edits Node's default TLS CA list; neither has an Effect service
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
 import * as NodeTls from "node:tls";
@@ -156,9 +156,9 @@ export interface DesktopTelemetryReceiverHealth {
   readonly lastError: Option.Option<string>;
 }
 
-/** Moves the desktop app to `channel` and installs only `targetVersion`. */
-export interface DesktopTrackSwitch {
-  readonly channel: DesktopUpdateChannel;
+/** Only an explicit track switch changes the desktop's saved channel. */
+export interface DesktopUpdateTarget {
+  readonly channel?: DesktopUpdateChannel;
   readonly targetVersion: string;
 }
 
@@ -193,7 +193,7 @@ export class DesktopTelemetryReceiver extends Context.Service<
     readonly announceServerReady: Effect.Effect<void, DesktopTelemetryControlError>;
     readonly requestDesktopUpdate: (
       requestId: string,
-      trackSwitch?: DesktopTrackSwitch,
+      target?: DesktopUpdateTarget,
     ) => Effect.Effect<void, DesktopTelemetryControlError>;
     readonly commitDesktopUpdate: (
       requestId: string,
@@ -201,6 +201,10 @@ export class DesktopTelemetryReceiver extends Context.Service<
     readonly cancelDesktopUpdate: (
       requestId: string,
     ) => Effect.Effect<void, DesktopTelemetryControlError>;
+    /** False when no desktop app hosts this server, so nothing was asked to reveal the item. */
+    readonly revealItemInFolder: (
+      path: string,
+    ) => Effect.Effect<boolean, DesktopTelemetryControlError>;
     readonly desktopUpdates: Effect.Effect<
       {
         readonly latest: Option.Option<DesktopUpdateStatusReport>;
@@ -745,12 +749,12 @@ export const make = Effect.fn("resourceTelemetry.desktopTelemetryReceiver.make")
       Effect.withSpan("DesktopTelemetryReceiver.announceServerReady"),
     ),
     requestDesktopUpdate: Effect.fn("DesktopTelemetryReceiver.requestDesktopUpdate")(
-      function (requestId, trackSwitch) {
+      function (requestId, target) {
         return sendControlMessage({
           version: 1,
           type: "requestDesktopUpdate",
           requestId,
-          ...trackSwitch,
+          ...target,
         });
       },
     ),
@@ -764,6 +768,11 @@ export const make = Effect.fn("resourceTelemetry.desktopTelemetryReceiver.make")
         return sendControlMessage({ version: 1, type: "cancelDesktopUpdate", requestId });
       },
     ),
+    revealItemInFolder: Effect.fn("DesktopTelemetryReceiver.revealItemInFolder")(function* (path) {
+      if (config.desktopTelemetryControlFd === undefined) return false;
+      yield* sendControlMessage({ version: 1, type: "revealItemInFolder", path });
+      return true;
+    }),
     desktopUpdates: Effect.gen(function* () {
       const subscription = yield* PubSub.subscribe(updateReportChanges);
       const initial = yield* Ref.get(latestUpdateReport);
@@ -824,6 +833,9 @@ export const layerTest = (
       }),
       cancelDesktopUpdate: Effect.fn("DesktopTelemetryReceiver.cancelDesktopUpdate")(function () {
         return Effect.void;
+      }),
+      revealItemInFolder: Effect.fn("DesktopTelemetryReceiver.revealItemInFolder")(function () {
+        return Effect.succeed(false);
       }),
       desktopUpdates:
         overrides.desktopUpdates ??

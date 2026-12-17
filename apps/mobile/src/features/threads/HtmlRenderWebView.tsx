@@ -16,14 +16,14 @@ import {
   type HtmlRenderReference,
   type HtmlRenderTheme,
 } from "@t3tools/shared/htmlRender";
-import { msg, T, useGT } from "gt-react-native";
+import { msg, T, useGT, useMessages } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import { Platform, Pressable, View, type ColorValue } from "react-native";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import * as Dialog from "../../components/ui/Dialog";
-import { m } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { uuidv4 } from "../../lib/uuid";
 import { enqueueThreadOutboxMessage } from "../../state/thread-outbox";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
@@ -70,7 +70,7 @@ interface HtmlRenderAnswerTarget {
 }
 
 // A WebView cannot prove the tap came from the reader, so each answer is confirmed natively.
-const confirmAnswer = (title: string, summary: string) =>
+const confirmAnswer = (m: MessageResolver, title: string, summary: string) =>
   new Promise<boolean>((resolve) => {
     Dialog.alert(
       m(msg`Send your answer from ${{ title }}?`),
@@ -155,6 +155,7 @@ export function HtmlRenderWebView(props: {
     shownTheme.current = theme;
     postTheme(webView.current, theme);
   }, [theme]);
+  const messages = useMessages();
   const answerAvailable = props.answer?.send !== undefined;
   const answerSent = props.answer?.sent === true;
   const postSubmitState = () =>
@@ -178,7 +179,7 @@ export function HtmlRenderWebView(props: {
     if (send === undefined) return reply(gt`Sending is not available here.`);
     if (sending.current) return reply(gt`Already sending.`);
     sending.current = true;
-    const error = await confirmAnswer(props.title, request.summary)
+    const error = await confirmAnswer(messages, props.title, request.summary)
       .then((confirmed) =>
         confirmed ? send(request.value, request.summary).then(() => undefined) : gt`Not sent.`,
       )

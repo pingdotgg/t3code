@@ -7,7 +7,7 @@ import type {
   ThreadId,
   ThreadPullRequestLink,
 } from "@t3tools/contracts";
-import { isOrchestrationV2WorkActive } from "@t3tools/contracts";
+import { isOrchestrationV2WorkActive, RunId } from "@t3tools/contracts";
 import * as Predicate from "effect/Predicate";
 
 import { resolveT3McpToolId } from "./t3McpToolPresentation.ts";
@@ -105,6 +105,13 @@ export function backgroundWorkHoldsCompletion(
   return tasks.some(
     (task) => task.awaited === true || backgroundWorkKindHoldsCompletion(task.kind),
   );
+}
+
+/** The agent waits on work only a person can finish, such as a sign-in link, so the thread asks for input. */
+export function backgroundWorkNeedsUserAction(
+  tasks: ReadonlyArray<Pick<PendingBackgroundWorkTask, "needsUserAction">>,
+): boolean {
+  return tasks.some((task) => task.needsUserAction === true);
 }
 
 // Commands and monitors are as often a dev server or its watchdog as a wait, so they hold
@@ -217,6 +224,7 @@ function pendingTaskFromTurnItem(
   const description = descriptionFromTurnItem(item);
   const named = {
     taskId,
+    ...(item.runId == null ? {} : { runId: RunId.make(item.runId) }),
     ...(description === undefined ? {} : { description }),
     // Clients find the turn item by this key when the task id is not the item's.
     ...(taskId === (item.nativeItemRef?.nativeId || String(item.id))
@@ -401,6 +409,12 @@ export function deriveRunningSubagentCount(input: {
   return count;
 }
 
+export function pullRequestWatchTaskId(
+  link: Pick<ThreadPullRequestLink, "host" | "repository" | "number">,
+) {
+  return `${PULL_REQUEST_WATCH_TASK_ID}${link.host.toLowerCase()}/${link.repository.toLowerCase()}#${link.number}`;
+}
+
 function pullRequestWatchTasks(
   pullRequests: ReadonlyArray<PendingBackgroundWorkPullRequest> | undefined,
 ): Array<PendingBackgroundWorkTask> {
@@ -411,7 +425,7 @@ function pullRequestWatchTasks(
           {
             // Links store their normalized identity, and this id only has to be unique within the
             // thread, so it reads those fields instead of parsing the URL.
-            taskId: `${PULL_REQUEST_WATCH_TASK_ID}${link.host.toLowerCase()}/${link.repository.toLowerCase()}#${link.number}`,
+            taskId: pullRequestWatchTaskId(link),
             description: `Watching pull request #${link.number}`,
             kind: "monitor" as const,
             // Once every check finished, a person moves the PR next: the watch stays on but holds

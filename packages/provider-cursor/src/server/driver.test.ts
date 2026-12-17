@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off
 import type { AgentOptions, SDKModel } from "@cursor/sdk";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -42,7 +41,7 @@ import { loadCursorSdk } from "./sdk.ts";
 const { Cursor } = loadCursorSdk();
 
 const layerTest = TestProviderHost.layer({ runBackgroundWork: false }).pipe(
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  Layer.provideMerge(NodeServices.layer),
   Layer.provideMerge(IdAllocator.layer),
   Layer.provideMerge(McpProviderSessions.layer),
   Layer.provideMerge(CursorSdk.layer.pipe(Layer.provide(NodeServices.layer))),
@@ -63,6 +62,7 @@ const layerTest = TestProviderHost.layer({ runBackgroundWork: false }).pipe(
       HttpClient.make(() => Effect.die("Disabled Cursor must not make an HTTP request")),
     ),
   ),
+  Layer.provideMerge(NodeCrypto.layer),
 );
 
 it.layer(layerTest)("CursorDriver", (it) => {
@@ -155,7 +155,7 @@ it.layer(layerTest)("CursorDriver", (it) => {
         });
         const threadId = ThreadId.make("cursor-browser-thread");
         const modelSelection = { instanceId: input.instanceId, model: "auto" };
-        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
           runtimeMode: "full-access",
           interactionMode: "default",
           cwd: process.cwd(),
@@ -184,6 +184,49 @@ it.layer(layerTest)("CursorDriver", (it) => {
         expect(openedKeys).toEqual(["instance-browser-key"]);
         expect(closed).toBe(1);
       }),
+  );
+
+  it.effect("keeps the SDK session open after a turn start's own scope ends", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("cursor-turn-start-scope");
+      let closed = 0;
+      const instance = yield* CursorDriver.create({
+        instanceId,
+        displayName: "Grok Build",
+        enabled: true,
+        environment: [{ name: "CURSOR_API_KEY", value: "turn-start-scope-key", sensitive: true }],
+        config: CursorDriver.defaultConfig(),
+      }).pipe(
+        Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
+          assertComplete: Effect.void,
+          open: () =>
+            Effect.succeed({
+              agentId: "turn-start-scope-agent",
+              listMessages: Effect.succeed([]),
+              send: () => Effect.die("This test only opens a session"),
+              close: Effect.sync(() => {
+                closed += 1;
+              }),
+            }),
+        }),
+      );
+      const threadId = ThreadId.make("cursor-turn-start-scope-thread");
+      const modelSelection = { instanceId, model: "auto" };
+      const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const runtime = yield* instance.orchestrationAdapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("cursor-turn-start-scope-session"),
+        modelSelection,
+        runtimePolicy,
+      });
+      // ProviderTurnStartService.start opens the thread inside a scope that ends once the turn starts.
+      yield* runtime.ensureThread({ threadId, modelSelection, runtimePolicy }).pipe(Effect.scoped);
+      expect(closed).toBe(0);
+    }),
   );
 
   it.effect("budgets handoffs for the SDK model across catalog refreshes and option changes", () =>
@@ -259,7 +302,7 @@ it.layer(layerTest)("CursorDriver", (it) => {
           : { options: [{ id: "contextWindow", value: contextWindow }] }),
       });
       const threadId = ThreadId.make("cursor-catalog-window-thread");
-      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+      const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
         runtimeMode: "full-access",
         interactionMode: "default",
         cwd: workspace,

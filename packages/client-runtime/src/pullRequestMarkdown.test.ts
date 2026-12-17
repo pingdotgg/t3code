@@ -142,6 +142,18 @@ describe("pull request body segmentation", () => {
     ]);
   });
 
+  it("skips commented-out sources inside a video tag", () => {
+    const hidden = '<source src="https://example.org/before.mp4">';
+    const url = "https://example.org/after.mp4";
+    expect(split(`<video controls><!-- ${hidden} --><source src="${url}"></video>`)).toEqual([
+      { id: "attachment:0", kind: "attachment", url, media: "video" },
+    ]);
+    const body = `<video><!--\n${hidden}\n--></video>`;
+    expect(split(body)).toEqual([
+      { id: "markdown:0", kind: "markdown", text: body, sourceOffset: 0 },
+    ]);
+  });
+
   it("leaves the img tag GitHub writes for a dropped image as markdown", () => {
     const body =
       '<img width="1414" alt="image" src="https://github.com/user-attachments/assets/7195f963-51a9-4331-be74-3e06be760422" />';
@@ -162,6 +174,28 @@ describe("pull request body segmentation", () => {
     expect(split(body)).toEqual([
       { id: "markdown:0", kind: "markdown", text: body, sourceOffset: 0 },
     ]);
+    // A ``` four columns in is code under a top-level fence, but in a list item it closes a block
+    // when within three columns of the item's content, and further in it is code.
+    for (const code of [
+      "  ```md\n\t```\nhttps://example.com/sample.mp4\n  ```",
+      "- List\n\n  ```md\n  https://example.com/sample.mp4\n\t```",
+      "- List\n\n  ```md\n  https://example.com/sample.mp4\n    ```",
+      "- List\n\n  ```md\n\t\t```\n  https://example.com/sample.mp4\n  ```",
+      "- List\n\n  ```md\n  https://example.com/sample.mp4\n\t\t```",
+      "10. List\n\n    ```md\n\t\t```\n\t```",
+      "- List\n\n\t\t```md\n\t\thttps://example.com/sample.mp4\n\t\t```\n\t\tmore code",
+      "- ```md\n  x\n    ```\n  text\n  ```",
+    ]) {
+      expect(split(`${code}\n\nhttps://example.com/demo.mp4`)).toEqual([
+        { id: "markdown:0", kind: "markdown", text: code, sourceOffset: 0 },
+        {
+          id: "attachment:1",
+          kind: "attachment",
+          url: "https://example.com/demo.mp4",
+          media: "video",
+        },
+      ]);
+    }
   });
 
   it("closes a CRLF fence, so a video after it still lifts out", () => {

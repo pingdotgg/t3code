@@ -28,7 +28,9 @@ export function htmlRenderAnswers(
     readonly messages: ReadonlyArray<
       AnswerMessage & Pick<OrchestrationV2ConversationMessage, "role" | "runId">
     >;
-    readonly visibleTurnItems?: ReadonlyArray<{ readonly item: AnswerTurnItem }>;
+    readonly visibleTurnItems?: ReadonlyArray<
+      Pick<OrchestrationV2ProjectedTurnItem, "htmlRenderAnswer"> & { readonly item: AnswerTurnItem }
+    >;
     readonly runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "status" | "startedAt">>;
   } | null,
   pending: ReadonlyArray<AnswerMessage> = [],
@@ -52,7 +54,10 @@ export function htmlRenderAnswers(
       return withdrawn.has(runId);
     };
     for (const row of projection.visibleTurnItems ?? []) {
-      const { item } = row;
+      const { item, htmlRenderAnswer } = row;
+      if (htmlRenderAnswer && !isWithdrawn(htmlRenderAnswer.runId)) {
+        byPage.set(htmlRenderAnswer.pageId, htmlRenderAnswer.summary);
+      }
       if (item.type !== "user_message" || item.context === undefined) continue;
       if (!isWithdrawn(item.runId)) add(item);
     }

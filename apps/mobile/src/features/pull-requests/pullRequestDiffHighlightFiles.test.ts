@@ -225,3 +225,24 @@ it.each([
   expect(await loaded[0]!.loadContents!()).toBe(authoritative);
   expect(fetch).toHaveBeenCalledOnce();
 });
+
+it.each([
+  [
+    "added",
+    "--- /dev/null\n+++ b/new project/part1.ts\t\n@@ -0,0 +1,2 @@\n+first\n+last\n",
+    { oldContents: "", newContents: "first\nlast\n" },
+  ],
+  [
+    "deleted",
+    "--- a/new project/part1.ts\t\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-first\n-last\n",
+    { oldContents: "first\nlast\n", newContents: "" },
+  ],
+])(
+  "highlights a complete %s file from the patch when git tabs a header path with a space",
+  async (kind, body, expected) => {
+    const patch = `diff --git a/new project/part1.ts b/new project/part1.ts\n${kind === "added" ? "new" : "deleted"} file mode 100644\nindex 0000000..8bad369\n${body}`;
+    const { loaded, fetch } = loadPatch(patch);
+    expect(await loaded[0]!.loadContents!()).toEqual(expected);
+    expect(fetch).not.toHaveBeenCalled();
+  },
+);

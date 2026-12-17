@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Effect has no incremental digest or free-space query.
+// oxlint-disable effecttsgo/node-builtin-import -- Effect has no incremental digest or free-space query.
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ModelManifest from "./ModelManifest.ts";
@@ -18,7 +18,6 @@ import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -48,7 +47,7 @@ import {
   parseAntigravityCliRelease,
   type AntigravityCliReleaseAsset,
 } from "./antigravityCliRelease.ts";
-import { antigravityServesT3Code, makeAntigravityAcpRuntime } from "./acp/AntigravityAcpSupport.ts";
+import { antigravityServesT3Code } from "./acp/AntigravityConfig.ts";
 import {
   buildAntigravityAcpSpawnInput,
   prepareAntigravityProfile,
@@ -196,7 +195,14 @@ function parseAntigravityCliVersion(output: string): string | null {
 
 /** Hashes `env`, or only the keys that differ from `base`; null when nothing differs. */
 function hashProbeEnvironment(env: NodeJS.ProcessEnv, base?: NodeJS.ProcessEnv): string | null {
-  const keys = base === undefined ? Object.keys(env) : Object.keys({ ...base, ...env });
+  if (env === base) return null;
+  // Spreading process.env reads every value; list its keys alone and read values once below.
+  const keys =
+    base === undefined
+      ? Object.keys(env)
+      : [...new Set([...Reflect.ownKeys(base), ...Reflect.ownKeys(env)])].filter(
+          (key): key is string => typeof key === "string",
+        );
   const entries = keys
     .filter((key) => (base === undefined ? env[key] !== undefined : env[key] !== base[key]))
     .toSorted()
@@ -354,6 +360,19 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     return (yield* isSymlink(managedDirectory)) || (yield* isSymlink(versionsDirectory));
   });
 
+  // install creates versions/ before downloading, so a failed install can leave it empty with nothing to remove.
+  // A directory that exists but cannot be listed still counts: remove() restores access before deleting it.
+  const holdsManagedRuntime = Effect.gen(function* () {
+    if (yield* hasSymlinkedManagedRoot) return true;
+    if (!(yield* fs.exists(managedDirectory))) return false;
+    const entries = yield* fs.readDirectory(managedDirectory).pipe(Effect.option);
+    if (Option.isNone(entries)) return true;
+    if (entries.value.some((entry) => entry !== "versions")) return true;
+    if (!(yield* fs.exists(versionsDirectory))) return false;
+    const versions = yield* fs.readDirectory(versionsDirectory).pipe(Effect.option);
+    return Option.isNone(versions) || versions.value.length > 0;
+  });
+
   const ensureRealManagedRoot = Effect.fn("AntigravityInstallation.ensureRealManagedRoot")(
     function* (operation: "install" | "activate" | "resolve") {
       if (yield* hasSymlinkedManagedRoot) {
@@ -419,16 +438,10 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     const info = yield* fs.stat(directory).pipe(Effect.option);
     if (Option.isNone(info) || info.value.type !== "Directory") return;
     yield* fs.chmod(directory, 0o700).pipe(Effect.ignore);
-    const entries = yield* fs
-      .readDirectory(directory)
-      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
-    for (const entry of entries) {
-      const entryPath = path.join(directory, entry);
-      if (yield* isSymlink(entryPath)) continue;
-      const entryInfo = yield* fs.stat(entryPath).pipe(Effect.option);
-      if (Option.isSome(entryInfo) && entryInfo.value.type === "Directory") {
-        yield* unlockDirectoryTree(entryPath);
-      }
+    const entries = yield* fs.readDirectoryEntries(directory).pipe(Effect.orElseSucceed(() => []));
+    for (const { name, type } of entries) {
+      if (type === "Directory" || type === "Unknown")
+        yield* unlockDirectoryTree(path.join(directory, name));
     }
   });
 
@@ -667,6 +680,17 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     Effect.orElseSucceed(() => ({ output: null, retryable: true })),
   );
 
+  // Hashing reads every process.env value, each a scan of the environment. Launcher results
+  // expire after their TTL and rerun with the live env, so an env object's hash can be reused.
+  const launcherEnvironmentHashes = new WeakMap<NodeJS.ProcessEnv, string | null>();
+  const launcherEnvironmentHash = (processEnvironment: NodeJS.ProcessEnv) => {
+    const cached = launcherEnvironmentHashes.get(processEnvironment);
+    if (cached !== undefined) return cached;
+    const hash = hashProbeEnvironment(processEnvironment);
+    launcherEnvironmentHashes.set(processEnvironment, hash);
+    return hash;
+  };
+
   const probeExternalVersion = Effect.fn("AntigravityInstallation.probeExternalVersion")(
     function* (
       executablePath: string,
@@ -678,7 +702,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       // Instances share this cache, so scope results to what can change them: the whole env for
       // launchers, and an instance's env overrides (such as LD_LIBRARY_PATH) for native binaries.
       const envHash = launcher
-        ? hashProbeEnvironment(processEnvironment)
+        ? launcherEnvironmentHash(processEnvironment)
         : hashProbeEnvironment(processEnvironment, environment);
       const fingerprint = localBinaryFingerprint({ realExecutablePath, info, extra: envHash });
       const probed = yield* localProbeCache.probe({
@@ -754,14 +778,23 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       const resolved = yield* commandPath(command, processEnvironment);
       return resolved === null ? [] : [resolved];
     }
-    const pathValue =
-      platform === "win32"
-        ? Object.entries(processEnvironment).findLast(([key]) => key.toUpperCase() === "PATH")?.[1]
-        : processEnvironment.PATH;
+    // Copy only what the PATH search reads: copying process.env scans the environment per key.
+    const searchEnvironment: NodeJS.ProcessEnv = {};
+    let pathValue: string | undefined;
+    if (platform === "win32") {
+      const keys = Object.keys(processEnvironment);
+      const pathKey = keys.findLast((key) => key.toUpperCase() === "PATH");
+      pathValue = pathKey === undefined ? undefined : processEnvironment[pathKey];
+      for (const key of keys) {
+        if (key.toUpperCase() === "PATHEXT") searchEnvironment[key] = processEnvironment[key];
+      }
+    } else {
+      pathValue = processEnvironment.PATH;
+    }
     const candidates: string[] = [];
     for (const entry of (pathValue ?? "").split(platform === "win32" ? ";" : ":")) {
       if (entry.length === 0) continue;
-      const resolved = yield* commandPath(command, { ...processEnvironment, PATH: entry });
+      const resolved = yield* commandPath(command, { ...searchEnvironment, PATH: entry });
       if (resolved !== null) candidates.push(resolved);
     }
     return candidates;
@@ -975,6 +1008,15 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           profileDirectory,
           platform,
           baseEnv: environment,
+        });
+        const { makeAntigravityAcpRuntime } = yield* Effect.tryPromise({
+          try: () => import("./acp/AntigravityAcpSupport.ts"),
+          catch: (cause) =>
+            new AntigravityInstallationError({
+              operation: "verify",
+              detail: "Failed to load the Antigravity ACP runtime.",
+              cause,
+            }),
         });
         const runtime = yield* makeAntigravityAcpRuntime({
           spawn: buildAntigravityAcpSpawnInput({
@@ -1612,39 +1654,35 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           Effect.mapError(
             wrapFailure("verify", "Could not verify the installed Antigravity runtime."),
           ),
-          Effect.onExit((exit) =>
-            Exit.isFailure(exit)
-              ? SubscriptionRef.updateEffect(state, (value) =>
-                  Effect.gen(function* () {
-                    if (value.operationId !== operationId || value.phase === "succeeded")
-                      return value;
-                    const error = Cause.findErrorOption(exit.cause);
-                    const cancelled = Cause.hasInterruptsOnly(exit.cause);
-                    // A release withdrawn mid-install cannot be retried; offer what is still eligible.
-                    const offerWithdrawn =
-                      value.version !== null && (yield* isWithdrawn(value.version));
-                    const keepInstalled =
-                      value.installedVersion !== null &&
-                      !(yield* isWithdrawn(value.installedVersion));
-                    return {
-                      ...value,
-                      ...(offerWithdrawn
-                        ? {
-                            version:
-                              (yield* currentEligibleReleaseVersion) ??
-                              (keepInstalled ? value.installedVersion : null),
-                          }
-                        : {}),
-                      phase: cancelled ? "cancelled" : "failed",
-                      message: cancelled
-                        ? "Installation cancelled. The previous runtime is unchanged."
-                        : Option.isSome(error)
-                          ? error.value.detail
-                          : "Could not finish the Antigravity installation. Check disk space and directory access.",
-                    } satisfies ProviderInstallState;
-                  }),
-                )
-              : Effect.void,
+          Effect.onError((cause) =>
+            SubscriptionRef.updateEffect(state, (value) =>
+              Effect.gen(function* () {
+                if (value.operationId !== operationId || value.phase === "succeeded") return value;
+                const error = Cause.findErrorOption(cause);
+                const cancelled = Cause.hasInterruptsOnly(cause);
+                // A release withdrawn mid-install cannot be retried; offer what is still eligible.
+                const offerWithdrawn =
+                  value.version !== null && (yield* isWithdrawn(value.version));
+                const keepInstalled =
+                  value.installedVersion !== null && !(yield* isWithdrawn(value.installedVersion));
+                return {
+                  ...value,
+                  ...(offerWithdrawn
+                    ? {
+                        version:
+                          (yield* currentEligibleReleaseVersion) ??
+                          (keepInstalled ? value.installedVersion : null),
+                      }
+                    : {}),
+                  phase: cancelled ? "cancelled" : "failed",
+                  message: cancelled
+                    ? "Installation cancelled. The previous runtime is unchanged."
+                    : Option.isSome(error)
+                      ? error.value.detail
+                      : "Could not finish the Antigravity installation. Check disk space and directory access.",
+                } satisfies ProviderInstallState;
+              }),
+            ),
           ),
           Effect.ignoreCause,
           Effect.ensuring(
@@ -1759,7 +1797,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   );
 
   yield* Effect.gen(function* () {
-    const canRemove = (yield* fs.exists(managedDirectory)) || (yield* isSymlink(managedDirectory));
+    const canRemove = yield* holdsManagedRuntime;
     yield* SubscriptionRef.update(state, (current) => ({ ...current, canRemove }));
     if (!(yield* fs.exists(activePath))) return;
     yield* gate.withPermit(
@@ -1767,12 +1805,8 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
         "activate",
         Effect.gen(function* () {
           if (!(yield* fs.exists(activePath))) {
-            const exists =
-              (yield* fs.exists(managedDirectory)) || (yield* isSymlink(managedDirectory));
-            yield* SubscriptionRef.update(state, (current) => ({
-              ...current,
-              canRemove: exists,
-            }));
+            const canRemove = yield* holdsManagedRuntime;
+            yield* SubscriptionRef.update(state, (current) => ({ ...current, canRemove }));
             return;
           }
           yield* ensureRealManagedRoot("activate");
