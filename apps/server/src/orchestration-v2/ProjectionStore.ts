@@ -2340,12 +2340,10 @@ export function threadShellFromProjection(
     }
   }
   const latestUsageTurn = projection.providerTurns
-    .filter(
-      (turn) =>
-        turn.providerThreadId === projection.thread.activeProviderThreadId &&
-        turn.tokenUsage !== undefined,
-    )
-    .toSorted((left, right) => right.ordinal - left.ordinal)[0];
+    .filter((turn) => turn.providerThreadId === projection.thread.activeProviderThreadId)
+    .toSorted((left, right) => right.ordinal - left.ordinal)
+    .slice(0, SHELL_USAGE_TURN_WINDOW)
+    .find((turn) => turn.tokenUsage !== undefined);
   const planProgress = planProgressForShell(
     latestTodoList?.steps.filter((step) => step.status === "completed").length ?? 0,
     latestTodoList?.steps.length ?? 0,
@@ -2497,6 +2495,8 @@ function providerInstanceHistoryForShell(input: {
   }
   return history;
 }
+
+const SHELL_USAGE_TURN_WINDOW = 8;
 
 export function planProgressForShell(
   done: number,
@@ -11652,27 +11652,37 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   'total', (SELECT COUNT(*) FROM json_each(plan.payload_json, '$.steps'))
                 )
                 FROM orchestration_v2_projection_plans plan
-                LEFT JOIN orchestration_v2_projection_runs plan_run ON plan_run.run_id = plan.run_id
-                WHERE plan.thread_id = t.thread_id
-                  AND plan.kind = 'todo_list'
-                  AND plan.status <> 'superseded'
-                ORDER BY COALESCE(plan_run.ordinal, -1) DESC, plan.rowid DESC
-                LIMIT 1
+                WHERE plan.plan_id = (
+                  SELECT candidate.plan_id
+                  FROM orchestration_v2_projection_plans candidate
+                  LEFT JOIN orchestration_v2_projection_runs plan_run
+                    ON plan_run.run_id = candidate.run_id
+                  WHERE candidate.thread_id = t.thread_id
+                    AND candidate.kind = 'todo_list'
+                    AND candidate.status <> 'superseded'
+                  ORDER BY COALESCE(plan_run.ordinal, -1) DESC, candidate.rowid DESC
+                  LIMIT 1
+                )
               )`
               } AS latest_todo_progress_json,
-              -- Walks the (provider_thread_id, ordinal) index down to the newest reported usage.
+              -- Only the newest 8 turns of the active provider thread are checked for usage.
               ${
                 awarenessOnly
                   ? sql`NULL`
                   : sql`(
                 SELECT json_object(
-                  'usedTokens', json_extract(turn.payload_json, '$.tokenUsage.usedTokens'),
-                  'maxTokens', json_extract(turn.payload_json, '$.tokenUsage.maxTokens')
+                  'usedTokens', json_extract(recent.payload_json, '$.tokenUsage.usedTokens'),
+                  'maxTokens', json_extract(recent.payload_json, '$.tokenUsage.maxTokens')
                 )
-                FROM orchestration_v2_projection_provider_turns turn
-                WHERE turn.provider_thread_id = json_extract(t.payload_json, '$.activeProviderThreadId')
-                  AND json_extract(turn.payload_json, '$.tokenUsage') IS NOT NULL
-                ORDER BY turn.ordinal DESC
+                FROM (
+                  SELECT turn.payload_json, turn.ordinal
+                  FROM orchestration_v2_projection_provider_turns turn
+                  WHERE turn.provider_thread_id = json_extract(t.payload_json, '$.activeProviderThreadId')
+                  ORDER BY turn.ordinal DESC
+                  LIMIT ${sql.literal(String(SHELL_USAGE_TURN_WINDOW))}
+                ) recent
+                WHERE json_extract(recent.payload_json, '$.tokenUsage') IS NOT NULL
+                ORDER BY recent.ordinal DESC
                 LIMIT 1
               )`
               } AS latest_token_usage_json

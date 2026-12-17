@@ -796,7 +796,13 @@ it.effect("thread shells carry plan progress and context percent, in SQL and in 
     const none = { planProgress: undefined, contextPercent: undefined };
     assert.deepStrictEqual(yield* markData, [none, none]);
 
-    const plan = (name: string, status: "active" | "superseded", done: number, total: number) =>
+    const plan = (
+      name: string,
+      status: "active" | "superseded",
+      done: number,
+      total: number,
+      runId: RunId | null = null,
+    ) =>
       store.apply({
         id: EventId.make(`event:shell-mark-data:plan-${name}`),
         type: "plan.updated",
@@ -807,7 +813,7 @@ it.effect("thread shells carry plan progress and context percent, in SQL and in 
         payload: {
           id: PlanId.make(`plan:shell-mark-data:${name}`),
           threadId,
-          runId: null,
+          runId,
           nodeId,
           status,
           kind: "todo_list",
@@ -822,20 +828,22 @@ it.effect("thread shells carry plan progress and context percent, in SQL and in 
     yield* plan("empty", "active", 0, 0);
     assert.deepStrictEqual(yield* markData, [none, none]);
     yield* plan("latest", "active", 2, 5);
-    for (const [ordinal, usedTokens] of [
-      [1, 100_000],
-      [2, 100_000],
-    ] as const) {
-      yield* store.apply({
-        id: EventId.make(`event:shell-mark-data:turn-${ordinal}`),
+    const turn = (
+      id: string,
+      turnProviderThreadId: ProviderThreadId,
+      ordinal: number,
+      usedTokens: number | null,
+    ) =>
+      store.apply({
+        id: EventId.make(`event:${id}`),
         type: "provider-turn.updated",
         threadId,
         nodeId,
         driver,
         occurredAt: now,
         payload: {
-          id: ProviderTurnId.make(`turn:shell-mark-data:${ordinal}`),
-          providerThreadId,
+          id: ProviderTurnId.make(id),
+          providerThreadId: turnProviderThreadId,
           nodeId,
           runAttemptId: null,
           nativeTurnRef: null,
@@ -843,12 +851,72 @@ it.effect("thread shells carry plan progress and context percent, in SQL and in 
           status: "completed",
           startedAt: now,
           completedAt: now,
-          tokenUsage: { usedTokens, maxTokens: 400_000, updatedAt: DateTime.formatIso(now) },
+          ...(usedTokens === null
+            ? {}
+            : {
+                tokenUsage: {
+                  usedTokens,
+                  maxTokens: 400_000,
+                  updatedAt: DateTime.formatIso(now),
+                },
+              }),
         },
       });
-    }
+    yield* turn("turn:shell-mark-data:1", providerThreadId, 1, 300_000);
+    yield* turn("turn:shell-mark-data:2", providerThreadId, 2, 100_000);
     const expected = { planProgress: { done: 2, total: 5 }, contextPercent: 25 };
     assert.deepStrictEqual(yield* markData, [expected, expected]);
+
+    yield* turn("turn:shell-mark-data:3", providerThreadId, 3, null);
+    yield* turn(
+      "turn:shell-mark-data:other",
+      ProviderThreadId.make("provider-thread:shell-mark-data-other"),
+      9,
+      400_000,
+    );
+    assert.deepStrictEqual(yield* markData, [expected, expected]);
+
+    const run = (ordinal: number) =>
+      store.apply({
+        id: EventId.make(`event:shell-mark-data:run-${ordinal}`),
+        type: "run.created",
+        threadId,
+        runId: RunId.make(`run:shell-mark-data:${ordinal}`),
+        nodeId,
+        driver,
+        providerInstanceId,
+        occurredAt: now,
+        payload: {
+          id: RunId.make(`run:shell-mark-data:${ordinal}`),
+          threadId,
+          ordinal,
+          providerInstanceId,
+          modelSelection,
+          providerThreadId,
+          userMessageId: MessageId.make(`message:shell-mark-data:${ordinal}`),
+          rootNodeId: nodeId,
+          activeAttemptId: null,
+          status: "completed",
+          requestedAt: now,
+          startedAt: now,
+          completedAt: now,
+          checkpointId: null,
+          contextHandoffId: null,
+        },
+      });
+    yield* run(1);
+    yield* run(2);
+    yield* plan("high-run", "active", 1, 4, RunId.make("run:shell-mark-data:2"));
+    yield* plan("low-run", "active", 3, 3, RunId.make("run:shell-mark-data:1"));
+    const highRun = { planProgress: { done: 1, total: 4 }, contextPercent: 25 };
+    assert.deepStrictEqual(yield* markData, [highRun, highRun]);
+
+    // Usage older than the newest 8 turns of the provider thread is not searched for.
+    for (let ordinal = 4; ordinal <= 10; ordinal += 1) {
+      yield* turn(`turn:shell-mark-data:${ordinal}`, providerThreadId, ordinal, null);
+    }
+    const windowed = { planProgress: { done: 1, total: 4 }, contextPercent: undefined };
+    assert.deepStrictEqual(yield* markData, [windowed, windowed]);
   }).pipe(Effect.provide(layerTest)),
 );
 
