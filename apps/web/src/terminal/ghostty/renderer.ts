@@ -34,6 +34,18 @@ const LOWER_LEFT: CellRect = [0, 0.5, 0.5, 1];
 const LOWER_RIGHT: CellRect = [0.5, 0.5, 1, 1];
 const eighths = [1, 2, 3, 4, 5, 6, 7] as const;
 const DEVICE_PIXEL_EPSILON = 1e-6;
+// Box drawing (U+2500–U+257F): weight (0 none, 1 light, 2 heavy) of the line from the cell's
+// center to its top, right, bottom and left edge. "-" marks dashed, double and diagonal lines,
+// which stay font glyphs.
+const BOX_ARMS =
+  "0101 0202 1010 2020 - - - - - - - - 0110 0210 0120 0220 0011 0012 0021 0022 1100 1200 2100 2200 1001 1002 2001 2002 1110 1210 2110 1120 2120 2210 1220 2220 1011 1012 2011 1021 2021 2012 1022 2022 0111 0112 0211 0212 0121 0122 0221 0222 1101 1102 1201 1202 2101 2102 2201 2202 1111 1112 1211 1212 2111 1121 2121 2112 2211 1122 1221 2212 1222 2122 2221 2222 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 0110 0011 1001 1100 - - - 0001 1000 0100 0010 0002 2000 0200 0020 0201 1020 0102 2010";
+type BoxGlyph = { readonly arms: readonly number[]; readonly rounded: boolean };
+const BOX_GLYPHS = new Map<string, BoxGlyph>();
+for (const [index, arms] of BOX_ARMS.split(" ").entries()) {
+  const rounded = index >= 0x6d && index <= 0x70;
+  if (arms !== "-")
+    BOX_GLYPHS.set(String.fromCharCode(0x2500 + index), { arms: [...arms].map(Number), rounded });
+}
 
 // prettier-ignore
 const POWERLINE_SHAPES: ReadonlyMap<string, PowerlineShape> = new Map<string, PowerlineShape>([
@@ -165,6 +177,74 @@ function drawPowerlineShape(
   context.restore();
 }
 
+// Draws in the current fill style, from the cell's edges like the block elements. A line covers
+// the same whole device pixels around the center in every cell, so it continues across rows and
+// columns. Its weight comes from the unsnapped cell height: snapped rows differ by a device pixel.
+function drawBoxGlyph(
+  context: CanvasRenderingContext2D,
+  glyph: BoxGlyph,
+  left: number,
+  top: number,
+  width: number,
+  height: number,
+  cellHeight: number,
+  { a: scaleX, d: scaleY }: DOMMatrix,
+): void {
+  const light = Math.max(1, Math.round(cellHeight / 16));
+  const band = (center: number, weight: number, scale: number): [number, number] => {
+    const size = Math.max(1, Math.round(light * weight * scale));
+    const start = Math.round(center * scale - size / 2);
+    return [start / scale, (start + size) / scale];
+  };
+  const across = (weight: number) => band(left + width / 2, weight, scaleX);
+  const along = (weight: number) => band(top + height / 2, weight, scaleY);
+  const cellLeft = Math.floor(left * scaleX + DEVICE_PIXEL_EPSILON) / scaleX;
+  const cellRight = Math.ceil((left + width) * scaleX - DEVICE_PIXEL_EPSILON) / scaleX;
+  const [up = 0, right = 0, down = 0, leftArm = 0] = glyph.arms;
+  if (glyph.rounded) {
+    // A quarter ring from the vertical arm's edge to the horizontal arm's edge.
+    const [[x0, x1], [y0, y1]] = [across(1), along(1)];
+    const [outerX, innerX] = right ? [x0, x1] : [x1, x0];
+    const [outerY, innerY] = up ? [y1, y0] : [y0, y1];
+    const [edge, end, radius] = [right ? cellRight : cellLeft, up ? top : top + height, width / 2];
+    context.beginPath();
+    context.moveTo(outerX, end);
+    context.arcTo(outerX, outerY, edge, outerY, radius + (x1 - x0) / 2);
+    context.lineTo(edge, outerY);
+    context.lineTo(edge, innerY);
+    context.arcTo(innerX, innerY, innerX, end, Math.max(0, radius - (x1 - x0) / 2));
+    context.lineTo(innerX, end);
+    context.fill();
+    return;
+  }
+  const fill = ([x0, x1]: [number, number], [y0, y1]: [number, number]) =>
+    context.fillRect(x0, y0, x1 - x0, y1 - y0);
+  // A straight line is one rect. Otherwise each arm reaches across the widest line perpendicular
+  // to it (or, for half lines, through the center), so junctions close without a spur.
+  const reach = Math.max(up, right, down, leftArm);
+  const [vertical, horizontal] = [Math.max(up, down) || reach, Math.max(leftArm, right) || reach];
+  if (up && up === down) fill(across(up), [top, top + height]);
+  else {
+    if (up) fill(across(up), [top, along(horizontal)[1]]);
+    if (down) fill(across(down), [along(horizontal)[0], top + height]);
+  }
+  if (leftArm && leftArm === right) fill([cellLeft, cellRight], along(right));
+  else {
+    if (leftArm) fill([cellLeft, across(vertical)[1]], along(leftArm));
+    if (right) fill([across(vertical)[0], cellRight], along(right));
+  }
+}
+
+function boxGlyph(text: string): BoxGlyph | undefined {
+  const code = text.charCodeAt(0);
+  return code >= 0x2500 && code <= 0x257f ? BOX_GLYPHS.get(text) : undefined;
+}
+
+// Box glyphs are drawn over their text run, so they stay in it as blanks instead of splitting it.
+function runText(cells: readonly GhosttyCell[]): string {
+  return cells.map((cell) => (boxGlyph(cell.text) ? " " : cell.text)).join("");
+}
+
 function ghosttyTextRunEnd(
   cells: readonly GhosttyCell[],
   start: number,
@@ -207,12 +287,7 @@ function fillGhosttyRunText(
     while (segmentEnd < end && !isWideGlyph(cells, segmentEnd)) segmentEnd += 1;
     if (segmentEnd > segment) {
       const segmentText =
-        segment === start && segmentEnd === end
-          ? text
-          : cells
-              .slice(segment, segmentEnd)
-              .map((cell) => cell.text)
-              .join("");
+        segment === start && segmentEnd === end ? text : runText(cells.slice(segment, segmentEnd));
       context.fillText(
         segmentText,
         left + (segment - start) * cellWidth,
@@ -421,10 +496,7 @@ export function renderGhosttySnapshot(options: {
         continue;
       }
       const runEnd = ghosttyTextRunEnd(row.cells, runStart, (cell) => sameTextStyle(cell, first));
-      const text = row.cells
-        .slice(runStart, runEnd)
-        .map((cell) => cell.text)
-        .join("");
+      const text = runText(row.cells.slice(runStart, runEnd));
       if (!first.invisible && text.trim().length > 0) {
         context.save();
         context.beginPath();
@@ -448,6 +520,21 @@ export function renderGhosttySnapshot(options: {
           metrics.width,
         );
         context.restore();
+      }
+      let boxStyled = false;
+      for (let index = runStart; !first.invisible && index < runEnd; index += 1) {
+        const glyph = row.cells[index]?.text ?? "";
+        const box = boxGlyph(glyph);
+        if (!box) continue;
+        const start = index;
+        // Repeated horizontal lines are drawn as one line.
+        if (glyph === "\u2500" || glyph === "\u2501")
+          while (index + 1 < runEnd && row.cells[index + 1]?.text === glyph) index += 1;
+        if (!boxStyled) context.fillStyle = cssColor(first.foreground);
+        boxStyled = true;
+        const left = padding + start * metrics.width;
+        const width = (index + 1 - start) * metrics.width;
+        drawBoxGlyph(context, box, left, top, width, height, metrics.height, transform);
       }
       runStart = runEnd;
     }
@@ -497,7 +584,10 @@ export function renderGhosttySnapshot(options: {
       context.fillStyle = cssColor(snapshot.background);
       if (cell?.text && !cell.invisible) {
         const powerlineShape = POWERLINE_SHAPES.get(cell.text);
-        if (powerlineShape) {
+        const box = BOX_GLYPHS.get(cell.text);
+        if (box) {
+          drawBoxGlyph(context, box, left, top, metrics.width, height, metrics.height, transform);
+        } else if (powerlineShape) {
           drawPowerlineShape(
             context,
             powerlineShape,
