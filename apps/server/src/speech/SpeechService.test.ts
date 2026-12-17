@@ -585,6 +585,63 @@ it.effect("uses vocabulary only for supported transcription and always applies a
   }),
 );
 
+it.effect("a streamed dictation honors dictionary terms the streaming decoder ignored", () =>
+  Effect.gen(function* () {
+    const speech = yield* SpeechService.SpeechService;
+    native.supportsVocabulary = true;
+    // What Parakeet produced for one recording with these terms as vocabulary: streaming
+    // decoding ignored them, a full-recording pass applied them.
+    native.finish.mockResolvedValueOnce(
+      "Use OPIS for planning, DeepSeq for implementation and Fable for review.",
+    );
+    native.transcribe.mockResolvedValueOnce({
+      text: "Use Opus for planning, DeepSeek for implementation and Fable for review.",
+    });
+    const stream = yield* speech.startStream({
+      ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+      speechCustomWords: [
+        { term: "Opus", aliases: [] },
+        { term: "DeepSeek", aliases: [] },
+        { term: "Fable", aliases: [] },
+      ],
+    });
+    yield* stream.feed(pcm());
+    expect(yield* stream.finish).toContain("DeepSeek for implementation");
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("a streamed dictation keeps its text when the dictionary pass fails", () =>
+  Effect.gen(function* () {
+    const speech = yield* SpeechService.SpeechService;
+    native.supportsVocabulary = true;
+    native.finish.mockResolvedValueOnce("Use DeepSeq for implementation.");
+    native.transcribe.mockRejectedValueOnce(new Error("transcribe_run: failed"));
+    const stream = yield* speech.startStream({
+      ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+      speechCustomWords: [{ term: "DeepSeek", aliases: [] }],
+    });
+    yield* stream.feed(pcm());
+    yield* stream.feed(pcm());
+    expect(yield* stream.finish).toBe("Use DeepSeq for implementation.");
+    expect(native.transcribe.mock.calls[0]?.[0]).toHaveLength(2);
+    expect(native.dispose).toHaveBeenCalledTimes(1);
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("a streamed dictation without dictionary terms is decoded once", () =>
+  Effect.gen(function* () {
+    const speech = yield* SpeechService.SpeechService;
+    native.supportsVocabulary = true;
+    const stream = yield* speech.startStream({
+      ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+      speechHints: ["t3code"],
+    });
+    yield* stream.feed(pcm());
+    expect(yield* stream.finish).toBe("hello");
+    expect(native.transcribe).not.toHaveBeenCalled();
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
 it.effect("matches straight and curly apostrophes in exact dictionary entries", () =>
   Effect.gen(function* () {
     const speech = yield* SpeechService.SpeechService;
