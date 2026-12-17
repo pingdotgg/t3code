@@ -11,6 +11,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import * as Hash from "effect/Hash";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -26,6 +27,8 @@ const DEFAULT_REPOSITORY_IDENTITY_CACHE_CAPACITY = 512;
 // Minute-by-minute sweeps need cached hits; clone, publish and PR discovery force refresh.
 const DEFAULT_POSITIVE_CACHE_TTL = Duration.minutes(15);
 const DEFAULT_NEGATIVE_CACHE_TTL = Duration.minutes(1);
+// One sweep fills every entry, so a shared TTL would re-run Git for all paths in the same minute.
+const POSITIVE_CACHE_TTL_SPREAD_MS = Duration.toMillis(Duration.minutes(5));
 
 // A repository without a usable remote. With a stamp of the config files that said so, the miss
 // keeps the positive TTL until one of them changes, so sweeps stop re-running Git for it.
@@ -469,12 +472,15 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
   const path = yield* Path.Path;
   const cacheCapacity = options.cacheCapacity ?? DEFAULT_REPOSITORY_IDENTITY_CACHE_CAPACITY;
   const refine = options.refine ?? Effect.succeed;
-  const timeToLive = (exit: Exit.Exit<unknown, unknown>) =>
+  const timeToLive = (exit: Exit.Exit<unknown, unknown>, key: unknown) =>
     Exit.match(exit, {
       onSuccess: (value) =>
         value === null || (value instanceof Unresolved && value.stamp === undefined)
           ? DEFAULT_NEGATIVE_CACHE_TTL
-          : DEFAULT_POSITIVE_CACHE_TTL,
+          : Duration.sum(
+              DEFAULT_POSITIVE_CACHE_TTL,
+              Duration.millis(Math.abs(Hash.hash(key)) % POSITIVE_CACHE_TTL_SPREAD_MS),
+            ),
       onFailure: () => Duration.zero,
     });
 
