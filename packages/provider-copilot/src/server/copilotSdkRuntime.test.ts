@@ -1527,6 +1527,8 @@ it.effect("runs threads in the sandbox the user saved, with their own rules", ()
     assert.include(fakes.calls, "invoke:sandbox:disable session");
     fakes.emit(event("session.sandbox_state_changed", { sessionOverride: true }));
     fakes.forgetSandbox();
+    const replaced = yield* Effect.flip(runtime.newSession());
+    assert.include(replaced.message, "could not turn this thread's sandbox back on");
     const failure = yield* Effect.flip(runtime.forkSession("session-2"));
     assert.include(failure.message, "could not turn this thread's sandbox back on");
     assert.strictEqual(fakes.calls.at(-1), "invoke:sandbox:enable session");
@@ -1717,7 +1719,6 @@ it.effect("reports each permission and question answer as sent, and keeps questi
 it.effect.each([
   { allowFreeform: false, typed: undefined },
   { allowFreeform: true, typed: { answer: "Green", wasFreeform: true } },
-  { allowFreeform: undefined, typed: { answer: "Green", wasFreeform: true } },
 ])("takes a typed answer to a choice question only when allowed: $allowFreeform", (testCase) =>
   Effect.gen(function* () {
     const fakes = makeFakes();

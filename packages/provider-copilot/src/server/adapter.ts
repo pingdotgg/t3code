@@ -219,6 +219,7 @@ function makeFlavor(options: GitHubCopilotAdapterV2Options): AcpAdapterV2Flavor 
     proposedPlanMarkdown: copilotSdkProposedPlan,
     stopBackgroundTask: stopCopilotSdkTask,
     approvalFeedback: true,
+    cancelledApprovalStopsTurn: true,
     ownedModelOptionIds: ["permission_mode"],
     sessionConfigForPolicy: ({ runtimeMode }) => [
       { id: "permission_mode", value: runtimeMode === "auto" ? "assisted" : "manual" },

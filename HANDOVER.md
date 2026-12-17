@@ -99,8 +99,7 @@ Left as they are:
 - **No folder trust step.** A project's hooks, skills and agents run where the Copilot CLI would
   first ask, and a `preToolUse` hook that returns `allow` skips the approval prompt. VS Code only
   runs a repository's hooks in a folder Copilot trusts. The owner does not care.
-- **A picked skill sent while a turn runs** (steering) reaches the model as `$name …`. The model
-  still used the skill when tested. A `/command` sent then is queued and runs after the turn.
+- **A picked skill or `/command` sent while a turn runs** is queued and runs after the turn.
 - Use the thread's permission picker. T3 checks Copilot's permission mode again after native
   commands that can change it.
 - The owner's Hindsight hooks run in threads. In a project Hindsight is not enabled for, the

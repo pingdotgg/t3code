@@ -270,6 +270,8 @@ export type CopilotSdkRuntimeOptions = Pick<
   readonly onTermination?: (error: AcpErrors.AcpError) => Effect.Effect<void>;
 };
 
+const CANCELLED_IDLE_GRACE = "250 millis";
+
 /**
  * Each session's last `/sandbox … session` choice. Copilot forgets it when the session is reopened,
  * which T3 Code does for a changed access mode, an idle thread or a rewind.
@@ -480,6 +482,21 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       }
     }
     if (event.agentId !== undefined || !prompt || prompt !== activePrompt) return;
+    if (event.type === "assistant.idle" && event.data.aborted === true && prompt.userCancelled) {
+      // Copilot sends no session.idle when only background agents were left to stop. Where it does,
+      // that follows at once and settles the turn first.
+      yield* Effect.sleep(CANCELLED_IDLE_GRACE).pipe(
+        Effect.andThen(
+          Effect.suspend(() =>
+            prompt === activePrompt
+              ? settlePrompt(Effect.succeed({ stopReason: "cancelled" }))
+              : Effect.void,
+          ),
+        ),
+        Effect.forkIn(scope),
+      );
+      return;
+    }
     if (
       event.type !== "user.message" &&
       event.type !== "assistant.message" &&
@@ -1588,8 +1605,16 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     configOptionChanges: SubscriptionRef.changes(configOptions),
     newSession: (activation) =>
       connect.pipe(
+        // A runtime serves one thread, so a new session in it replaces the thread's last one.
         Effect.andThen(
-          openSession("session/new", activation, (config) => client.createSession(config)),
+          Effect.suspend(() =>
+            openSession(
+              "session/new",
+              activation,
+              (config) => client.createSession(config),
+              session?.sessionId,
+            ),
+          ),
         ),
         Effect.flatMap(adopt),
       ),

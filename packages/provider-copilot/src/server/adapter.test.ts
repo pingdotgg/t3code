@@ -669,12 +669,13 @@ it.layer(makeTestLayer(), { excludeTestServices: true })(
                   })
                   .pipe(Effect.flip);
                 assert.strictEqual(late._tag, "ProviderAdapterSteerDeclinedError");
-                fake.emit(event("session.idle", { aborted: true }));
+                // With only background agents left, this is the last event Copilot sends.
+                fake.emit(event("assistant.idle", { aborted: true }));
               }
             }
             if (next.type === "turn.terminal") outcome = next.status;
           }
-          assert.strictEqual(outcome, "cancelled");
+          assert.strictEqual(outcome, "interrupted");
           assert.strictEqual([...cards.values()][0], "cancelled");
 
           // Copilot exiting between turns costs the next message nothing: a new process takes it.

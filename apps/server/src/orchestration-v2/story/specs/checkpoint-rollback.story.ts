@@ -58,6 +58,7 @@ describe("Spec: Checkpoint Rollback & Conversation Rewind", () => {
 
   it.effect("keeps a session the provider rewound itself, without copying the history", () => {
     const t1 = Thread.ref("rollback-native");
+    const fork = Thread.ref("rollback-native-fork");
     const acpStory = Story.make({
       name: "checkpoint-rollback-native",
       providers: {
@@ -81,6 +82,12 @@ describe("Spec: Checkpoint Rollback & Conversation Rewind", () => {
       Story.when(Thread.rollback(t1, 1, { restoreFiles: false })),
       Story.call(Provider.rollbackThread, { threadId: t1 }),
       Story.succeed(Provider.rollbackThread),
+
+      Story.when(Thread.fork(t1, fork)),
+      Story.when(Thread.send(fork, "branch off")),
+      Story.call(Provider.forkThread, { threadId: fork }),
+      Story.succeed(Provider.forkThread),
+      Story.turnStarts(fork, "branch off"),
 
       Story.when(Thread.send(t1, "turn 3")),
       Story.turnStarts(t1, "turn 3"),

@@ -721,6 +721,8 @@ export interface AcpAdapterV2Flavor {
   ) => ProviderAdapter.ProviderAdapterV2McpApps;
   /** Lets a rejection carry the user's reason, delivered in the response's `_meta.feedback`. */
   readonly approvalFeedback?: boolean;
+  /** Cancel on an approval stops the agent's turn, so the turn ends as one the user stopped. */
+  readonly cancelledApprovalStopsTurn?: boolean;
   /** Rewinds a session to just after a turn, keeping its conversation; a failure starts afresh. */
   readonly rollbackSession?: (
     runtime: AcpSessionRuntime.AcpSessionRuntime["Service"],
@@ -2234,7 +2236,7 @@ interface ActiveAcpTurn {
   interrupted: boolean;
   /** Set when the agent found nothing to compact, so its context is as it was. */
   nothingCompacted: boolean;
-  /** The user answered one of its approvals with Cancel, so it takes no more messages. */
+  /** A Cancel on one of its approvals is stopping it, so it takes no more messages. */
   approvalCancelled: boolean;
   finalized: boolean;
   finalizedStatus: "completed" | "interrupted" | "failed" | "cancelled" | null;
@@ -8473,7 +8475,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   itemId: providerTurnItemId(`${context.nativeThreadId}:tool:${update.toolCallId}`),
                   chunk: text,
                 });
-                yield* rearmDeferredFinalize(context);
                 break;
               }
               if (text !== undefined || namesPaths) {
@@ -9846,7 +9847,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               }
               const response = (() => {
                 if (decision === "cancel") {
-                  context.approvalCancelled = true;
+                  context.approvalCancelled = flavor.cancelledApprovalStopsTurn === true;
                   return { outcome: { outcome: "cancelled" } } as const;
                 }
                 const optionId = selectPermissionOptionId(answerableParams, decision);
@@ -12127,7 +12128,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     failure !== undefined
                       ? "failed"
                       : result.stopReason === "cancelled"
-                        ? context.interrupted
+                        ? context.interrupted || context.approvalCancelled
                           ? "interrupted"
                           : "cancelled"
                         : "completed";
@@ -12192,8 +12193,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     return;
                   }
                   // Nothing is left to answer the cards that are still open.
-                  if (status === "cancelled") yield* cancelPendingRuntimeRequests();
-                  if (status === "cancelled" && !context.approvalCancelled) {
+                  if (context.approvalCancelled) yield* cancelPendingRuntimeRequests();
+                  if (status === "cancelled") {
                     // Nobody stopped this turn; if the agent exits now, its exit fails the turn.
                     context.promptSettled = true;
                     context.promptSettledStatus = status;

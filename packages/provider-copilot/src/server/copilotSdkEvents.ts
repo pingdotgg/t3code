@@ -753,6 +753,7 @@ export function copilotApprovalPresentation(
   const escalation = unknownRecord(request);
   if (escalation?.requestSandboxBypass !== true) return presentation;
   const reason = stringField(escalation, "requestSandboxBypassReason");
+  const command = request.kind === "shell" ? request.fullCommandText : undefined;
   return {
     ...presentation,
     prompt: [
@@ -760,6 +761,7 @@ export function copilotApprovalPresentation(
         ? "Run with the sandbox's file and process limits lifted."
         : "Run outside the sandbox.",
       "",
+      ...(command === undefined || presentation.prompt?.includes(command) ? [] : [command, ""]),
       presentation.prompt ??
         stringField(escalation, "fileName") ??
         stringField(escalation, "path") ??
@@ -807,9 +809,11 @@ function approvalAction(
     case "mcp":
       return permission(`${asked.serverName}: ${asked.toolName}${shownArguments(asked.args)}`);
     case "custom-tool":
-      return permission(asked.toolName);
+      return permission(`${asked.toolName}${shownArguments(asked.args)}`);
     case "hook":
-      return permission(`${asked.hookMessage ?? "A hook asks for approval"}\n${asked.toolName}`);
+      return permission(
+        `${asked.hookMessage ?? "A hook asks for approval"}\n${asked.toolName}${shownArguments(asked.toolArgs)}`,
+      );
     case "memory":
       return permission(`Memory: ${asked.fact}`);
     case "workflow":

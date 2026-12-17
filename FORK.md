@@ -61,6 +61,15 @@ the provider adds over upstream, diff that commit. Almost all of it is `packages
   expansion and explicit skill roots overlap with our command checks and config discovery.
 - **A cost note on the Long context option** when Copilot charges more past the default window.
 - **Background requests** (titles, commit messages) start no hooks, skills or MCP servers.
+- **Copilot's sandbox applies in threads**, with the saved setting and a thread's own
+  `/sandbox … session` choice kept through resumes, rewinds and forks.
+- **Approvals show the real action**, Decline lets the turn go on and Cancel stops it. T3 Code
+  answers `/permissions`, `/plan`, `/fleet` and schedule commands itself.
+- **Live command output, file diffs, MCP questions and links, compaction, rewind and limits** are
+  translated for the shared UI.
+- **Shared code we change for this:** `provider-acp` (live output, Cancel, lost runtimes, empty
+  compactions), `ProviderTurnStartService` and `Orchestrator` (a session the provider rewound
+  itself keeps its history), and steering in the web composer.
 - Tests for the above, and additions to `docs/user/providers-copilot.md`.
 
 sensslen's own branch now covers what we used to carry besides: read-only shell commands skipping
