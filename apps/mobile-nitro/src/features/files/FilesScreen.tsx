@@ -9,7 +9,7 @@ import type {
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import { fileBasename } from "@t3tools/shared/path";
 import { AsyncResult } from "effect/reactivity";
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import {
@@ -235,23 +235,77 @@ function ThreadFilesBrowser(props: {
   const readable = access.canReadFiles ? cwd : null;
   const workspaceKey = `${props.environmentId}:${readable ?? ""}`;
 
+  const rootAtom =
+    readable === null
+      ? null
+      : projectEnvironment.listEntries({
+          environmentId: props.environmentId,
+          input: { cwd: readable, directoryPath: "" },
+        });
+  const rootResult = useOptionalAtomValue(rootAtom);
+  const rootListing = rootResult?._tag === "Success" ? rootResult : null;
+
   const [treeState, setTreeState] = useState(() => ({
     workspaceKey,
+    rootTimestamp: rootListing?.timestamp,
     revealedSelectedPath: props.selectedPath ?? null,
     expandedPaths: initialExpandedSet(props.initialDirectory, props.selectedPath),
-    directoryEntries: new Map<string, ProjectListEntriesResult>() as ReadonlyMap<
+    directoryEntries: new Map<string, ReadonlyArray<ProjectEntry>>() as ReadonlyMap<
       string,
-      ProjectListEntriesResult
+      ReadonlyArray<ProjectEntry>
     >,
     loadingDirectories: new Set<string>() as ReadonlySet<string>,
   }));
+
+  // A cached listing may predate a selected search result. Only a fresh listing can rule it out.
+  function pruneMissingDirectories(
+    current: typeof treeState,
+    directory: string,
+    listing: ProjectListEntriesResult,
+  ) {
+    const paths = new Set([
+      ...current.directoryEntries.keys(),
+      ...current.expandedPaths,
+      ...current.loadingDirectories,
+    ]);
+    if (paths.size === 0) return current;
+
+    // buildFileTree infers parents from child paths, so a removed folder must lose its whole branch.
+    const prefix = directory === "" ? "" : `${directory}/`;
+    const children = new Map(listing.entries.map((entry) => [entry.path, entry.kind]));
+    const removed = new Set<string>();
+    for (const path of paths) {
+      if (!path.startsWith(prefix)) continue;
+      const end = path.indexOf("/", prefix.length);
+      const kind = children.get(end === -1 ? path : path.slice(0, end));
+      if (kind === "file" || (kind === undefined && !listing.truncated)) removed.add(path);
+    }
+    if (removed.size === 0) return current;
+    return {
+      ...current,
+      directoryEntries: new Map(
+        [...current.directoryEntries].filter(([path]) => !removed.has(path)),
+      ),
+      expandedPaths: new Set([...current.expandedPaths].filter((path) => !removed.has(path))),
+      loadingDirectories: new Set(
+        [...current.loadingDirectories].filter((path) => !removed.has(path)),
+      ),
+    };
+  }
+
   if (treeState.workspaceKey !== workspaceKey) {
     setTreeState({
       workspaceKey,
+      rootTimestamp: rootListing?.timestamp,
       revealedSelectedPath: props.selectedPath ?? null,
       expandedPaths: initialExpandedSet(props.initialDirectory, props.selectedPath),
       directoryEntries: new Map(),
       loadingDirectories: new Set(),
+    });
+  } else if (rootListing && treeState.rootTimestamp !== rootListing.timestamp) {
+    setTreeState({
+      ...pruneMissingDirectories(treeState, "", rootListing.value),
+      rootTimestamp: rootListing.timestamp,
     });
   } else if (treeState.revealedSelectedPath !== (props.selectedPath ?? null)) {
     const ancestors = ancestorDirectories(props.selectedPath);
@@ -297,9 +351,10 @@ function ThreadFilesBrowser(props: {
       environmentId: props.environmentId,
       input: { cwd: readable, directoryPath },
     });
+    // A recreated folder can still have a query in flight for its old contents.
+    if (force || loadedDirsRef.current.delete(directoryPath)) appAtomRegistry.refresh(atom);
+
     void executeAtomQuery(appAtomRegistry, atom, {
-      // A recreated folder may still have a cached query for its old contents.
-      refresh: force || loadedDirsRef.current.delete(directoryPath),
       signal: controller.signal,
       reportFailure: false,
       reportDefect: false,
@@ -311,13 +366,14 @@ function ThreadFilesBrowser(props: {
       }
       setTreeState((current) => {
         const loading = new Set(current.loadingDirectories);
-        loading.delete(directoryPath);
+        if (!loading.delete(directoryPath)) return current;
         if (res._tag !== "Success") {
           return { ...current, loadingDirectories: loading };
         }
         const entries = new Map(current.directoryEntries);
-        entries.set(directoryPath, res.value);
-        return { ...current, directoryEntries: entries, loadingDirectories: loading };
+        entries.set(directoryPath, res.value.entries);
+        const next = { ...current, directoryEntries: entries, loadingDirectories: loading };
+        return force ? pruneMissingDirectories(next, directoryPath, res.value) : next;
       });
     });
   };
@@ -336,13 +392,6 @@ function ThreadFilesBrowser(props: {
     }
   });
 
-  const rootAtom =
-    readable === null
-      ? null
-      : projectEnvironment.listEntries({
-          environmentId: props.environmentId,
-          input: { cwd: readable, directoryPath: "" },
-        });
   const searchAtom =
     readable === null || search === ""
       ? null
@@ -350,45 +399,7 @@ function ThreadFilesBrowser(props: {
           environmentId: props.environmentId,
           input: { cwd: readable, query: search, limit: SEARCH_LIMIT },
         });
-  const rootResult = useOptionalAtomValue(rootAtom);
   const searchResult = useOptionalAtomValue(searchAtom);
-  const root = rootResult && AsyncResult.getOrElse(rootResult, () => null);
-  const merged = useMemo(() => {
-    const entries = new Map<string, ProjectEntry>();
-    for (const entry of root?.entries ?? []) entries.set(entry.path, entry);
-    for (const listing of directoryEntries.values()) {
-      for (const entry of listing.entries) entries.set(entry.path, entry);
-    }
-    return entries;
-  }, [root, directoryEntries]);
-
-  // buildFileTree infers parents for search hits. A stale child would recreate a deleted folder.
-  if (root && treeState.workspaceKey === workspaceKey) {
-    const isRemoved = (path: string): boolean => {
-      while (path !== "") {
-        const parent = path.slice(0, Math.max(0, path.lastIndexOf("/")));
-        const listing = parent === "" ? root : directoryEntries.get(parent);
-        const entry = merged.get(path);
-        if (entry?.kind === "file" || (!entry && listing?.truncated === false)) return true;
-        path = parent;
-      }
-      return false;
-    };
-    const paths = new Set([...directoryEntries.keys(), ...expandedPaths, ...loadingDirectories]);
-    const removed = new Set([...paths].filter(isRemoved));
-    if (removed.size > 0) {
-      setTreeState((current) => ({
-        ...current,
-        directoryEntries: new Map(
-          [...current.directoryEntries].filter(([path]) => !removed.has(path)),
-        ),
-        expandedPaths: new Set([...current.expandedPaths].filter((path) => !removed.has(path))),
-        loadingDirectories: new Set(
-          [...current.loadingDirectories].filter((path) => !removed.has(path)),
-        ),
-      }));
-    }
-  }
   const [rows] = useState(() => new ListDataSource<Rows>());
 
   const handlers: FileTreeHandlers = {
@@ -442,7 +453,7 @@ function ThreadFilesBrowser(props: {
       return;
     }
 
-    const activeValue = search === "" ? root : AsyncResult.getOrElse(activeResult, () => null);
+    const activeValue = AsyncResult.getOrElse(activeResult, () => null);
     if (activeValue === null) {
       rows.replaceData([
         message(
@@ -454,7 +465,17 @@ function ThreadFilesBrowser(props: {
       return;
     }
 
-    const tree = buildFileTree(search === "" ? [...merged.values()] : activeValue.entries);
+    const merged = new Map<string, ProjectEntry>();
+    if (search !== "") {
+      for (const entry of activeValue.entries) merged.set(entry.path, entry);
+    } else {
+      for (const entry of activeValue.entries) merged.set(entry.path, entry);
+      for (const entries of directoryEntries.values()) {
+        for (const entry of entries) merged.set(entry.path, entry);
+      }
+    }
+
+    const tree = buildFileTree([...merged.values()]);
     const searchResultPaths =
       search !== "" ? new Set(activeValue.entries.map((entry) => entry.path)) : null;
     const visibleNodes = flattenFileTree({
@@ -500,11 +521,10 @@ function ThreadFilesBrowser(props: {
     access.isPending,
     access.error,
     cwd,
-    root,
     rootResult,
     searchResult,
     search,
-    merged,
+    directoryEntries,
     expandedPaths,
     loadingDirectories,
     rows,
