@@ -355,6 +355,9 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
       const pending = new Map<RuntimeRequestId, PendingRequest>();
       const seenTerminals = new Set<string>();
       const observedChildren = new Map<string, ActiveTurn>();
+      // Stop publishes these as interrupted while the native item stays inProgress.
+      // Foreground finish must not synthesize a second terminal for them.
+      const stopSettledItems = new Set<string>();
       const liveTasks = new Map<string, LiveBackgroundTask>();
       const owedWakes = new Map<string, OwedWakeTask>();
       // Monitors whose own wake already ran. A later row still owes a wake when only an earlier one joined.
@@ -829,6 +832,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         Effect.timeoutOption(5_000),
         Effect.option,
       );
+      // Per-row reconciliation shares the MuseAdapter.refreshBackgroundTasks span.
       const applyTaskList = Effect.fnUntraced(function* (
         generation: number,
         listed: Option.Option<Option.Option<typeof MuseTaskList.Type>>,
@@ -873,7 +877,9 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           }
         if (previousSize > 0 || liveTasks.size > 0 || storedPending) yield* syncBackground();
       });
-      const refreshBackgroundTasks = Effect.fnUntraced(function* (releasePermit = false) {
+      const refreshBackgroundTasks = Effect.fn("MuseAdapter.refreshBackgroundTasks")(function* (
+        releasePermit = false,
+      ) {
         const generation = taskListGeneration;
         // Drop the event permit during the read so Stop can clear rows before a stale result lands.
         const listed = yield* Effect.uninterruptibleMask((restore) =>
@@ -1136,7 +1142,9 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         taskListGeneration++;
         for (const [itemId, owner] of observedChildren) {
           const item = owner.items.get(itemId);
-          if (item) yield* publishItem(owner, item, status);
+          if (!item) continue;
+          if (status === "interrupted") stopSettledItems.add(itemId);
+          yield* publishItem(owner, item, status);
         }
         observedChildren.clear();
         liveTasks.clear();
@@ -1194,7 +1202,8 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           if (
             (item.kind === "subagent" ||
               item.kind === "workflow" ||
-              observedChildren.has(item.itemId)) &&
+              observedChildren.has(item.itemId) ||
+              stopSettledItems.has(item.itemId)) &&
             item.status === "inProgress" &&
             status === "completed" &&
             disposition === "reusable"
@@ -2366,9 +2375,23 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           sawBackgroundCandidate: false,
           compact,
         };
+        let restoreRejectedAdmission = false;
+        let owedWakeSnapshot: Map<string, OwedWakeTask> | undefined;
+        let consumedWakeSnapshot: Set<string> | undefined;
+        let heldWakeSnapshot:
+          | { readonly nativeId: string; readonly events: Array<[string, unknown]> }
+          | undefined;
         yield* Effect.gen(function* () {
           thread = turnInput.providerThread;
           active = turn;
+          stopSettledItems.clear();
+          // A rejected user turn must not drop wakes it never admitted.
+          restoreRejectedAdmission = !continuation && !compact;
+          if (restoreRejectedAdmission) {
+            owedWakeSnapshot = new Map(owedWakes);
+            consumedWakeSnapshot = new Set(consumedWakeTaskIds);
+            heldWakeSnapshot = wake;
+          }
           if (!continuation) {
             muteWakes = false;
             consumedWakeTaskIds.clear();
@@ -2394,7 +2417,9 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           }
           if (continuation && !held) return yield* finish(turn, "completed");
           if (held && !continuation) turn.joined.add(held.nativeId);
-          for (const [method, data] of held?.events ?? [])
+          const replay = [...(held?.events ?? [])];
+          if (held && restoreRejectedAdmission) held.events.length = 0;
+          for (const [method, data] of replay)
             yield* handleNotification(method, data).pipe(Effect.catch(failHost));
         }).pipe(eventPermit.withPermits(1));
         if (continuation) return;
@@ -2461,7 +2486,24 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
               : error instanceof Error
                 ? error.message
                 : "Muse could not start the turn.";
-            return eventPermit.withPermits(1)(finish(turn, "failed", detail));
+            return eventPermit.withPermits(1)(
+              Effect.gen(function* () {
+                if (
+                  restoreRejectedAdmission &&
+                  !broken &&
+                  owedWakeSnapshot &&
+                  consumedWakeSnapshot
+                ) {
+                  owedWakes.clear();
+                  for (const [taskId, owed] of owedWakeSnapshot) owedWakes.set(taskId, owed);
+                  consumedWakeTaskIds.clear();
+                  for (const taskId of consumedWakeSnapshot) consumedWakeTaskIds.add(taskId);
+                  wake = heldWakeSnapshot;
+                  yield* syncBackground();
+                }
+                yield* finish(turn, "failed", detail);
+              }),
+            );
           }),
         );
       });
@@ -2710,18 +2752,35 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
               );
               if (stoppedBackground) {
                 backgroundStopOwed = false;
+                const heldWake = wake && wake.nativeId !== turn.nativeId ? wake : undefined;
+                if (heldWake)
+                  yield* request("turn/interrupt", { turnId: heldWake.nativeId }).pipe(
+                    Effect.tapError(() =>
+                      Effect.sync(() => {
+                        muteWakes = false;
+                      }),
+                    ),
+                  );
                 // Clear while an in-flight task/list has dropped eventPermit, and bump the generation
                 // inside settle so that late read cannot restore the roster.
-                yield* eventPermit.withPermits(1)(settleObservedChildren("interrupted"));
+                yield* eventPermit.withPermits(1)(
+                  Effect.gen(function* () {
+                    if (heldWake && wake === heldWake) wake = undefined;
+                    yield* settleObservedChildren("interrupted");
+                  }),
+                );
               }
             }
+            // A rejected foreground interrupt will not produce turn/completed. Return it
+            // before the confirmation wait. A failed task/stopAll still waits so the turn
+            // can settle, then surfaces stopFailure.
+            if (interruptFailure) return yield* interruptFailure;
             yield* Deferred.await(turn.done).pipe(
               Effect.timeout(options.requestTimeoutMs ?? 30_000),
               Effect.mapError((cause) => protocolError("Muse did not confirm interruption", cause)),
               Effect.onError((cause) => eventPermit.withPermits(1)(failHost(cause))),
             );
             if (stopFailure) return yield* stopFailure;
-            if (interruptFailure) return yield* interruptFailure;
           },
           (effect, args) =>
             effect.pipe(
