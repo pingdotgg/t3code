@@ -1,9 +1,11 @@
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId, type ProjectId, type ProviderInstanceId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import { resolveAttachmentRelativePath } from "../attachmentPaths.ts";
 import {
@@ -14,6 +16,8 @@ import {
 import * as ServerConfig from "../config.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as PreviewManager from "../preview/Manager.ts";
+import * as ProjectService from "../project/ProjectService.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 
@@ -36,6 +40,8 @@ export class ResourceCleanupService extends Context.Reference<{
   readonly cleanupAttachments: (
     attachmentIds: ReadonlyArray<string>,
   ) => Effect.Effect<void, ResourceCleanupError>;
+  /** Best effort: a session the provider cannot delete stays, and the thread deletion still completes. */
+  readonly deleteNativeSessions: (input: NativeSessionDeletion) => Effect.Effect<void>;
 }>("t3/orchestration-v2/ResourceCleanupService", {
   defaultValue: () => ({
     cleanupScheduledTasks: () => Effect.void,
@@ -43,8 +49,18 @@ export class ResourceCleanupService extends Context.Reference<{
     cleanupPreviews: () => Effect.void,
     cleanupDevices: () => Effect.void,
     cleanupAttachments: () => Effect.void,
+    deleteNativeSessions: () => Effect.void,
   }),
 }) {}
+
+export interface NativeSessionDeletion {
+  readonly threadId: ThreadId;
+  readonly projectId: ProjectId;
+  readonly sessions: ReadonlyArray<{
+    readonly providerInstanceId: ProviderInstanceId;
+    readonly nativeThreadId: string;
+  }>;
+}
 
 export const layer = Layer.effect(
   ResourceCleanupService,
@@ -55,6 +71,53 @@ export const layer = Layer.effect(
     const fileSystem = yield* FileSystem.FileSystem;
     const config = yield* ServerConfig.ServerConfig;
     const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
+    const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+    const projects = yield* ProjectService.ProjectService;
+    const sql = yield* SqlClient.SqlClient;
+
+    // An imported or other live thread may still point at the same native session.
+    const nativeSessionInUse = (
+      threadId: ThreadId,
+      session: NativeSessionDeletion["sessions"][number],
+    ) =>
+      sql<{ readonly used: number }>`
+        SELECT 1 AS used
+        FROM orchestration_v2_projection_provider_threads AS provider
+        JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = provider.thread_id
+        WHERE provider.provider_instance_id = ${session.providerInstanceId}
+          AND json_extract(provider.payload_json, '$.nativeThreadRef.nativeId') = ${session.nativeThreadId}
+          AND thread.thread_id != ${threadId}
+          AND thread.deleted_at IS NULL
+        LIMIT 1
+      `.pipe(Effect.map((rows) => rows.length > 0));
+
+    const deleteNativeSession = Effect.fn("ResourceCleanupService.deleteNativeSession")(
+      function* (input: NativeSessionDeletion, session: NativeSessionDeletion["sessions"][number]) {
+        const instance = yield* providerInstances.getInstance(session.providerInstanceId);
+        const manager = instance?.acpSessionManagement;
+        if (instance === undefined || manager === undefined) return;
+        const snapshot = yield* instance.snapshot.getSnapshot;
+        if (snapshot.nativeSessions?.canDelete !== true) return;
+        if (yield* nativeSessionInUse(input.threadId, session)) return;
+        const project = yield* projects.getById(input.projectId, { includeDeleted: true });
+        if (Option.isNone(project)) return;
+        yield* manager.deleteSession({
+          cwd: project.value.workspaceRoot,
+          sessionId: session.nativeThreadId,
+        });
+      },
+      (effect, input, session) =>
+        effect.pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Could not delete the deleted thread's native provider session", {
+              threadId: input.threadId,
+              providerInstanceId: session.providerInstanceId,
+              cause,
+            }),
+          ),
+        ),
+    );
+
     return {
       cleanupScheduledTasks: Effect.fn("ResourceCleanupService.cleanupScheduledTasks")(function (
         threadId: ThreadId,
@@ -134,6 +197,13 @@ export const layer = Layer.effect(
           },
           { discard: true, concurrency: 4 },
         );
+      }),
+      deleteNativeSessions: Effect.fn("ResourceCleanupService.deleteNativeSessions")(function (
+        input: NativeSessionDeletion,
+      ) {
+        return Effect.forEach(input.sessions, (session) => deleteNativeSession(input, session), {
+          discard: true,
+        });
       }),
     };
   }),

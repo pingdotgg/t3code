@@ -26,6 +26,7 @@ export const planThreadDeletion = Effect.fn("ThreadDeletion.planThreadDeletion")
     | "runtimeRequests"
     | "subagents"
     | "providerSessions"
+    | "providerThreads"
   >;
   readonly attachmentIds: ReadonlyArray<string>;
   readonly now: DateTime.Utc;
@@ -240,6 +241,29 @@ export const planThreadDeletion = Effect.fn("ThreadDeletion.planThreadDeletion")
         providerSessionId: session.id,
         detail: "Thread deleted.",
         revokeMcpCredential: true,
+      },
+    });
+  }
+  // Delegated work's provider threads (ownerNodeId set) belong to the agent's own subagents.
+  const nativeSessions = new Map(
+    projection.providerThreads.flatMap((providerThread) => {
+      const nativeThreadId = providerThread.nativeThreadRef?.nativeId;
+      if (!nativeThreadId || providerThread.ownerNodeId !== null) return [];
+      const { providerInstanceId } = providerThread;
+      return [
+        [`${providerInstanceId}\u0000${nativeThreadId}`, { providerInstanceId, nativeThreadId }],
+      ];
+    }),
+  );
+  if (nativeSessions.size > 0) {
+    effects.push({
+      id: `effect:${command.commandId}:provider-native-sessions.delete`,
+      commandId: command.commandId,
+      threadId: command.threadId,
+      request: {
+        type: "provider-native-sessions.delete",
+        projectId: projection.thread.projectId,
+        sessions: Array.from(nativeSessions.values()),
       },
     });
   }
