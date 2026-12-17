@@ -402,6 +402,8 @@ function preloadMainPlugin(): Plugin {
           .map(({ file, ...attrs }) => ({
             tag: "link",
             attrs: { ...attrs, crossorigin: true, href: base + file },
+            // After Vite's bootstrap script, so HTTP/1.1's few connections fetch bootstrap first.
+            injectTo: "head" as const,
           }));
       },
     },
