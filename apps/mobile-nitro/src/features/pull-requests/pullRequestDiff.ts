@@ -27,13 +27,11 @@ export type PullRequestParams = DetailRoutes["PullRequest"];
 export function pullRequestTarget(params: PullRequestParams) {
   return {
     environmentId: params.environmentId,
-    // Queries are keyed by the serialized input. This is the order the shared detail query hands
-    // to its answer handler, which refreshes the viewed-files query when the head moves.
     input: {
       projectId: params.projectId,
-      ...(params.host ? { host: params.host } : {}),
       repository: params.repository,
       number: params.number,
+      ...(params.host ? { host: params.host } : {}),
     },
   };
 }
