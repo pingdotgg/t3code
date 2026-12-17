@@ -65,6 +65,10 @@ export function useSnapShotShortcutRecorder({
   };
   const startRecording = async () => {
     if (!bridge || disabled) return;
+    if (recording || requests.isActive()) {
+      stopRecording();
+      return;
+    }
     const request = requests.tryBegin();
     if (!request) return;
     heldModifierCodes.current.clear();
@@ -116,7 +120,10 @@ export function useSnapShotShortcutRecorder({
       return;
     }
     // A global shortcut without a modifier would take that key from every app.
-    if (!event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) return;
+    if (!event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+      onError(gt`Try a shortcut such as Ctrl+Shift+2.`);
+      return;
+    }
     const input = keybindingFromKeyboardEvent(event, navigator.platform);
     if (!input) return;
     const next = parseKeybindingShortcut(input);
