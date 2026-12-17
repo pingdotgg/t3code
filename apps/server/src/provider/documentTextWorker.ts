@@ -407,7 +407,8 @@ function formatMathmlTable(node: XmlNode, ancestors: readonly XmlNode[]) {
     for (const [j, cell] of children(row).entries()) {
       if (cell.mathmlTablePart !== "mtd") return;
       if (j) parts.push("\t");
-      parts.push(cell);
+      // XHTML cells collapse whitespace and the document trims trailing tabs.
+      parts.push(cell.hasText ? cell : "[empty]");
     }
   }
   const nested = ancestors.some((ancestor) => ancestor.mathmlTablePart === "mtd");
