@@ -773,9 +773,9 @@ async function restoreTarget(path: string): Promise<string> {
   throw new Error(`Too many symbolic links resolving ${path}.`);
 }
 
-// SQLite lets a database leave WAL mode only when no other connection has it open, so success
-// proves this process is alone. Exclusive locking mode keeps that lock with no gap: connections
-// that open or first read later wait on their busy timeout and continue on the restored file.
+// SQLite lets a database leave WAL mode only when no other connection holds state for it. One
+// that is open but has not read yet does not count: under exclusive locking mode, which keeps
+// the lock with no gap, it waits on its busy timeout and continues on the restored file.
 // Returns undefined when another process keeps the database open or SQLite cannot open it.
 async function lockDatabase(dbPath: string): Promise<(() => void) | undefined> {
   if (!(await pathExists(dbPath))) return undefined;
