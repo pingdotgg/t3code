@@ -37,6 +37,7 @@ function group(instanceId: string): ProviderGroup {
     models: [
       {
         key: `${instanceId}:model`,
+        slug: "model",
         label: "Model",
         subtitle: "",
         providerKey: instanceId,

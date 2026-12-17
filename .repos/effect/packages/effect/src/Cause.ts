@@ -265,6 +265,9 @@ export declare namespace Cause {
    * - `annotations` — tracing metadata attached by the runtime
    * - `annotate()` — returns a copy with additional annotations
    *
+   * `Cause.annotate` and the runtime merge annotations into reasons directly
+   * and never call this method, so overriding it is not supported.
+   *
    * @category models
    * @since 4.0.0
    */
@@ -1765,7 +1768,7 @@ export const UnknownError: new(cause: unknown, message?: string) => UnknownError
  *
  * Annotations are stored as a `Context` on each reason and can be
  * retrieved later via {@link reasonAnnotations} or {@link annotations}.
- * The runtime uses this to attach stack traces and spans.
+ * The runtime attaches stack traces without overwriting existing annotations.
  *
  * - Returns a new `Cause`.
  * - By default, existing keys are preserved. Pass `{ overwrite: true }` to

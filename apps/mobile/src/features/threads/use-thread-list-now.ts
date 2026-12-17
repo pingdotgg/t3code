@@ -1,5 +1,5 @@
 import { useNowWithWakes } from "../../lib/clock";
-import { nextSnoozeWakeAfter } from "./threadListV2";
+import { nextSnoozeWakeAfter } from "./threadList";
 
 /**
  * The thread list's clock as an ISO timestamp. It advances on each wall-clock

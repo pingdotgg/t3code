@@ -24,11 +24,13 @@ export interface WslProjectSelection<TEnvironmentId extends string = string> ext
 }
 
 const WSL_UNC_PREFIXES = ["\\\\wsl.localhost\\", "\\\\wsl$\\"] as const;
-const WSL_DISTRO_NAME_PATTERN = /^[A-Za-z0-9._-]+$/;
+// Matches the desktop's parser (apps/desktop/src/wsl/wslPathParsing.ts): imported distros may contain spaces.
+const WSL_DISTRO_NAME_PATTERN = /^(?!\.{1,2}$)[\w.-](?:[\w .-]*[\w.-])?$/;
 const WSL_DEFAULT_BACKEND_ID = "wsl:default";
 
+// Trailing whitespace belongs to the picked folder's name; trimming it would name a sibling.
 export function parseWslUncPath(input: string): WslUncPath | null {
-  const normalized = input.trim().replaceAll("/", "\\");
+  const normalized = input.trimStart().replaceAll("/", "\\");
   const prefix = WSL_UNC_PREFIXES.find((candidate) =>
     normalized.toLowerCase().startsWith(candidate.toLowerCase()),
   );

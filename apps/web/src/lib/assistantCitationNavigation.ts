@@ -1,14 +1,23 @@
+import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { pipe } from "effect/Function";
+import { Atom } from "effect/reactivity";
 import type {
   AssistantCitation,
   OrchestrationV2ThreadShell,
   ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
-import { useRouter, type AnyRouter } from "@tanstack/react-router";
+import {
+  useRouter,
+  type AnyRouter,
+  type ParsedLocation,
+  type useNavigate,
+} from "@tanstack/react-router";
 import {
   formatAssistantCitationHref,
+  MAX_CITATION_HREF_LENGTH,
   parseAssistantCitationHref,
 } from "@t3tools/shared/assistantCitations";
 import * as Base64Url from "effect/encoding/Base64Url";
@@ -16,7 +25,12 @@ import * as Result from "effect/Result";
 import { useEffect } from "react";
 
 import { useRightPanelStore } from "../rightPanelStore";
-import { useQuietThreadShell } from "~/state/entities";
+import {
+  isThreadPoppedOut,
+  revealThreadPopout,
+  showThreadPopoutCitation,
+} from "../threadPopoutStore";
+import { environmentThreadShells } from "~/state/threads";
 import { randomUUID } from "./utils";
 
 declare module "@tanstack/react-router" {
@@ -26,6 +40,8 @@ declare module "@tanstack/react-router" {
 }
 
 const CITATION_HASH_PREFIX = "assistant-citation=";
+const MAX_CITATION_HASH_LENGTH =
+  CITATION_HASH_PREFIX.length + Math.ceil(MAX_CITATION_HREF_LENGTH / 3) * 4;
 
 /** Base64url keeps router hash normalization from decoding quote whitespace or source IDs. */
 function assistantCitationHash(citation: AssistantCitation) {
@@ -36,7 +52,7 @@ export function assistantCitationFromLocation(href: string) {
   const hashIndex = href.indexOf("#");
   if (hashIndex === -1) return null;
   const hash = href.slice(hashIndex + 1);
-  if (!hash.startsWith(CITATION_HASH_PREFIX) || hash.length > 140_000) return null;
+  if (!hash.startsWith(CITATION_HASH_PREFIX) || hash.length > MAX_CITATION_HASH_LENGTH) return null;
   try {
     return pipe(
       hash.slice(CITATION_HASH_PREFIX.length),
@@ -49,26 +65,70 @@ export function assistantCitationFromLocation(href: string) {
   }
 }
 
-/** Return paths drop the quote hash so going back does not reveal its source again. */
-export function withoutAssistantCitationHash(href: string) {
+function hasAssistantCitationHash(href: string) {
   const hashIndex = href.indexOf("#");
-  if (hashIndex === -1 || !href.startsWith(CITATION_HASH_PREFIX, hashIndex + 1)) return href;
-  return href.slice(0, hashIndex);
+  return hashIndex !== -1 && href.startsWith(CITATION_HASH_PREFIX, hashIndex + 1);
 }
 
-type SourceThread = Pick<OrchestrationV2ThreadShell, "lineage"> | null;
+/**
+ * Router selectors for a quote link's href and activation key; null for any other location.
+ * Every navigation changes the href and the history key one commit before the route's
+ * params, so a component that selects either unconditionally renders the outgoing route
+ * once more on each navigation.
+ */
+export function selectAssistantCitationHref(location: ParsedLocation) {
+  return hasAssistantCitationHash(location.href) ? location.href : null;
+}
 
-function sideChatParentId(sourceThread: SourceThread) {
+export function selectAssistantCitationKey(location: ParsedLocation) {
+  if (!hasAssistantCitationHash(location.href)) return null;
+  return location.state.assistantCitationActivation ?? location.state.__TSR_key ?? null;
+}
+
+/** Return paths drop the quote hash so going back does not reveal its source again. */
+export function withoutAssistantCitationHash(href: string) {
+  return hasAssistantCitationHash(href) ? href.slice(0, href.indexOf("#")) : href;
+}
+
+/** The thread a side chat quote opens on, or null when the source is not a side chat. */
+export function sideChatParentId(
+  sourceThread: Pick<OrchestrationV2ThreadShell, "lineage"> | null,
+): ThreadId | null {
   return sourceThread?.lineage.sideChat ? sourceThread.lineage.parentThreadId : null;
 }
 
-/** Side chat quotes open on their parent thread, where the side chat is a tab. */
-export function assistantCitationRoute(citation: AssistantCitation, sourceThread: SourceThread) {
+const NO_SIDE_CHAT_PARENT_ATOM = Atom.make<ThreadId | null>(null);
+
+const sideChatParentIdAtomFamily = Atom.family((key: string) => {
+  const ref = parseThreadKey(key);
+  return Atom.make((get) =>
+    sideChatParentId(get(environmentThreadShells.quietThreadShellAtom(ref))),
+  ).pipe(Atom.withLabel(`web-side-chat-parent-id:${key}`));
+});
+
+/** Holds through shell updates that leave the thread's side chat lineage alone. */
+export function useSideChatParentId(ref: ScopedThreadRef | null): ThreadId | null {
+  return useAtomValue(
+    ref === null ? NO_SIDE_CHAT_PARENT_ATOM : sideChatParentIdAtomFamily(threadKey(ref)),
+  );
+}
+
+/**
+ * Side chat quotes open on their parent thread, where the side chat is a tab. A parent in a
+ * thread pop-out shows no such tab, so there the side chat's own page shows the quote.
+ */
+export function assistantCitationRoute(
+  citation: AssistantCitation,
+  parentThreadId: ThreadId | null,
+) {
+  const tabOnParent =
+    parentThreadId !== null &&
+    !isThreadPoppedOut(scopeThreadRef(citation.environmentId, parentThreadId));
   return {
     to: "/$environmentId/$threadId" as const,
     params: {
       environmentId: citation.environmentId,
-      threadId: sideChatParentId(sourceThread) ?? citation.threadId,
+      threadId: tabOnParent ? parentThreadId : citation.threadId,
     },
     hash: assistantCitationHash(citation),
     resetScroll: false,
@@ -78,17 +138,36 @@ export function assistantCitationRoute(citation: AssistantCitation, sourceThread
 /** A fresh activation lets the same link reveal its source again after dismissal. */
 export function assistantCitationNavigation(
   citation: AssistantCitation,
-  sourceThread: SourceThread,
+  parentThreadId: ThreadId | null,
 ) {
   return {
-    ...assistantCitationRoute(citation, sourceThread),
+    ...assistantCitationRoute(citation, parentThreadId),
     state: { assistantCitationActivation: randomUUID() },
   };
 }
 
 /**
+ * Goes to a clicked quote's source. A thread in its own window takes the quote and comes forward,
+ * and the window of the click stays where it is: the route of such a thread is a placeholder in
+ * the main window, and its tab on a parent is one too.
+ */
+export function openAssistantCitation(
+  navigate: ReturnType<typeof useNavigate>,
+  citation: AssistantCitation,
+  parentThreadId: ThreadId | null,
+) {
+  const threadRef = scopeThreadRef(citation.environmentId, citation.threadId);
+  if (revealThreadPopout(threadRef)) {
+    showThreadPopoutCitation(threadRef, { citation, activation: randomUUID() });
+    return;
+  }
+  void navigate(assistantCitationNavigation(citation, parentThreadId));
+}
+
+/**
  * Reveals the location's side chat quote in its tab on `parentThreadId`, moving off the side
- * chat's own route. Links, reloads and late-loading shells all land here, not only clicks.
+ * chat's own route. Links, reloads and late-loading shells all land here, not only clicks. The
+ * quote stays on the side chat's own route while the parent is in a thread pop-out.
  */
 export function revealSideChatCitation(
   router: Pick<AnyRouter, "navigate" | "state">,
@@ -107,9 +186,9 @@ export function revealSideChatCitation(
   ) {
     return;
   }
-  useRightPanelStore
-    .getState()
-    .openSideChat(scopeThreadRef(citation.environmentId, parentThreadId), citation.threadId);
+  const parentRef = scopeThreadRef(citation.environmentId, parentThreadId);
+  if (isThreadPoppedOut(parentRef)) return;
+  useRightPanelStore.getState().openThread(parentRef, citation.threadId);
   if (routeThreadRef.threadId === parentThreadId) return;
   return router.navigate({
     to: "/$environmentId/$threadId",
@@ -131,7 +210,7 @@ export function useSideChatCitationReveal(
     routeThreadRef && citation?.environmentId === routeThreadRef.environmentId
       ? scopeThreadRef(citation.environmentId, citation.threadId)
       : null;
-  const parentThreadId = sideChatParentId(useQuietThreadShell(sourceRef));
+  const parentThreadId = useSideChatParentId(sourceRef);
   const environmentId = routeThreadRef?.environmentId;
   const threadId = routeThreadRef?.threadId;
   const sideChatThreadId = sourceRef?.threadId;
