@@ -4,7 +4,13 @@ import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { create } from "zustand";
 
 import { isElectron } from "./env";
-import { appendColumn, removePane, type SplitLayout } from "./splitView/splitLayout";
+import {
+  appendColumn,
+  type DropSide,
+  insertPane,
+  removePane,
+  type SplitLayout,
+} from "./splitView/splitLayout";
 import { readAppliedThemeCss, subscribeThemeCss } from "./themeCss";
 
 export interface ThreadPopout {
@@ -65,16 +71,22 @@ export function setPopoutWindowLayout(name: string, layout: SplitLayout): void {
 }
 
 /**
- * Adds the thread to an open window as a new pane, or raises the window it already has. False
- * when the window is gone or full.
+ * Adds the thread to an open window as a new pane, beside the given pane or as a new last column,
+ * or raises the window it already has. False when the window is gone or has no room there.
  */
-export function addThreadToPopoutWindow(name: string, threadRef: ScopedThreadRef): boolean {
+export function addThreadToPopoutWindow(
+  name: string,
+  threadRef: ScopedThreadRef,
+  at?: { readonly paneId: string; readonly side: DropSide },
+): boolean {
   if (revealThreadPopout(threadRef)) return true;
   const host = popoutsInWindow(name)[0];
   const layout = useThreadPopoutStore.getState().layouts[name];
   if (!host || !layout || host.window.closed) return false;
   const key = scopedThreadKey(threadRef);
-  const next = appendColumn(layout, paneTarget(threadRef), key);
+  const next = at
+    ? insertPane(layout, at, paneTarget(threadRef), key)
+    : appendColumn(layout, paneTarget(threadRef), key);
   if (!next) return false;
   useThreadPopoutStore.setState((state) => ({
     popouts: [...state.popouts, { ...host, key, threadRef }],

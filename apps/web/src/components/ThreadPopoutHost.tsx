@@ -21,6 +21,7 @@ import {
   registerCommands,
   runMainWindowCommand,
 } from "../shortcuts/dispatcher";
+import { SplitDropOverlay } from "../splitView/SplitDropOverlay";
 import { SplitResizeHandle } from "../splitView/SplitLayoutView";
 import { resizeColumns, resizeRows, type SplitLayout } from "../splitView/splitLayout";
 import { SplitPaneContext } from "../splitView/splitPaneContext";
@@ -361,6 +362,7 @@ function ThreadPopoutWindow({ name }: { readonly name: string }) {
                   </Fragment>
                 ))}
               </div>
+              <SplitDropOverlay windowName={name} />
             </SharedTooltipProvider>
           </PortalContainerContext>
         </OwnerWindowContext>

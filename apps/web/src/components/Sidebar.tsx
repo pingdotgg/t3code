@@ -14,6 +14,7 @@ import {
   dropSplitDrag,
   endSplitDrag,
   moveSplitDrag,
+  type PopoutDropZone,
   screenPointOutsideWindow,
   useSplitNewDrag,
 } from "../splitView/splitDrag";
@@ -220,12 +221,14 @@ import {
   threadActionRequiresOperate,
 } from "./threadActionMenu.logic";
 import {
+  addThreadToPopoutWindow,
   closeThreadPopout,
   isThreadPoppedOut,
+  revealThreadPopout,
   type ScreenPoint,
   threadPopoutsSupported,
 } from "../threadPopoutStore";
-import { popOutThread } from "../threadPopoutActions";
+import { dropThreadOutside, popOutThread } from "../threadPopoutActions";
 import {
   applySidebarThreadDrop,
   groupSidebarThreadsByProject,
@@ -2203,7 +2206,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (outside && dragged.length === 1 && dragged[0]) {
       restoreDragScroll();
       endSplitDrag();
-      popOutThread(dragged[0], messages, outside);
+      dropThreadOutside(dragged[0], messages, outside);
       return true;
     }
     const folderMove = resolveFolderMove(point);
@@ -3844,7 +3847,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     navigate: navigateSplitTarget,
     ...(threadPopoutsSupported
       ? {
-          onNewWindow: (at: ScreenPoint) =>
+          onNewWindow: (at: ScreenPoint, zone: PopoutDropZone | null) =>
             void createSplitNewThread(undefined, true).then((created) => {
               const session = created
                 ? useComposerDraftStore.getState().getDraftSession(created.draftId)
@@ -3856,7 +3859,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 });
                 return;
               }
-              popOutThread(scopeThreadRef(session.environmentId, created.threadId), messages, at);
+              const threadRef = scopeThreadRef(session.environmentId, created.threadId);
+              if (zone && addThreadToPopoutWindow(zone.name, threadRef, zone)) {
+                revealThreadPopout(threadRef);
+              } else {
+                popOutThread(threadRef, messages, at);
+              }
             }),
         }
       : {}),

@@ -4,9 +4,12 @@ import { useSplitDropPreview, useSplitNewDragChip } from "./splitDrag";
 
 const STRIP_FRACTION = 0.5;
 
-export function SplitDropOverlay() {
-  const preview = useSplitDropPreview();
-  const chip = useSplitNewDragChip();
+/** Drawn once in the main window, and once in each pop-out window with its name. */
+export function SplitDropOverlay({ windowName }: { readonly windowName?: string }) {
+  const shown = useSplitDropPreview();
+  const preview = shown?.windowName === windowName ? shown : null;
+  const followed = useSplitNewDragChip();
+  const chip = windowName === undefined ? followed : null;
   if (!preview && !chip) return null;
 
   let zone = null;

@@ -1,17 +1,25 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { type PointerEventHandler, useSyncExternalStore } from "react";
 
 import { useStableCallback } from "../hooks/useStableCallback";
 
 import type { DraftId } from "../composerDraftStore";
-import type { ScreenPoint } from "../threadPopoutStore";
+import {
+  type ScreenPoint,
+  threadPopoutsSupported,
+  useThreadPopoutStore,
+} from "../threadPopoutStore";
 import type { ThreadRouteTarget } from "../threadRoutes";
 import {
   canInsert,
   type DropSide,
   findPane,
   findPaneByTarget,
+  insertPane,
   isSplit,
+  removePane,
+  type SplitLayout,
   targetKey,
 } from "./splitLayout";
 import { useSplitViewStore } from "./splitViewStore";
@@ -20,6 +28,7 @@ const EDGE_FRACTION = 0.25;
 const DRAG_THRESHOLD_PX = 5;
 const PANE_SELECTOR = "[data-split-pane]";
 const COMPOSER_DROP_SELECTOR = "[data-thread-context-drop]";
+const POPOUT_PANE_SELECTOR = "[data-popout-pane]";
 
 export type SplitDragItem = { kind: "thread"; threadRef: ScopedThreadRef } | { kind: "new" };
 
@@ -27,13 +36,26 @@ export interface SplitDropPreview {
   readonly rect: { left: number; top: number; width: number; height: number };
   readonly side: DropSide;
   readonly paneId: string;
+  /** Set when the zone is in that pop-out window rather than the main window. */
+  readonly windowName?: string;
+}
+
+/** A side of a pane in a pop-out window, where a drag from the main window can drop. */
+export interface PopoutDropZone {
+  readonly name: string;
+  readonly paneId: string;
+  readonly side: DropSide;
+  readonly rect: { left: number; top: number; width: number; height: number };
 }
 
 export interface SplitDropDeps {
   onNew: () => Promise<{ draftId: DraftId } | null>;
   navigate: (target: ThreadRouteTarget) => void;
-  /** A "+ New" dropped outside the window: opens the new session in a window of its own there. */
-  onNewWindow?: (at: ScreenPoint) => void;
+  /**
+   * A "+ New" dropped outside the window: opens the new session beside a pane of the pop-out
+   * window under the pointer, or in a window of its own there.
+   */
+  onNewWindow?: (at: ScreenPoint, zone: PopoutDropZone | null) => void;
 }
 
 export function resolveDropSide(
@@ -75,6 +97,7 @@ const previewStore = createExternalStore<SplitDropPreview | null>(
       b !== null &&
       a.paneId === b.paneId &&
       a.side === b.side &&
+      a.windowName === b.windowName &&
       a.rect.left === b.rect.left &&
       a.rect.top === b.rect.top &&
       a.rect.width === b.rect.width &&
@@ -119,26 +142,113 @@ function resolveZone(point: { x: number; y: number }, item: SplitDragItem) {
 
 export function moveSplitDrag(point: { x: number; y: number }, item: SplitDragItem): boolean {
   const zone = resolveZone(point, item);
-  previewStore.set(
-    zone && {
-      paneId: zone.paneId,
-      side: zone.side,
-      rect: {
-        left: zone.rect.left,
-        top: zone.rect.top,
-        width: zone.rect.width,
-        height: zone.rect.height,
-      },
+  if (!zone) return previewPopoutDrop(point, item);
+  previewStore.set({
+    paneId: zone.paneId,
+    side: zone.side,
+    rect: {
+      left: zone.rect.left,
+      top: zone.rect.top,
+      width: zone.rect.width,
+      height: zone.rect.height,
     },
+  });
+  return true;
+}
+
+/**
+ * The pop-out window pane under a point on the screen, and the side of it the point is on. A
+ * thread that already has a window raises that window instead.
+ */
+export function popoutDropZoneAt(at: ScreenPoint, item: SplitDragItem): PopoutDropZone | null {
+  const { popouts, layouts } = useThreadPopoutStore.getState();
+  if (item.kind === "thread") {
+    const key = scopedThreadKey(item.threadRef);
+    if (popouts.some((popout) => popout.key === key)) return null;
+  }
+  const zoom = appZoom();
+  for (const name of new Set(popouts.map((popout) => popout.name))) {
+    const view = popouts.find((popout) => popout.name === name)?.window;
+    const layout = layouts[name];
+    if (!view || view.closed || !layout) continue;
+    const frame = windowFrame(view, zoom);
+    const x = (at.screenX - view.screenX - frame.left) / zoom;
+    const y = (at.screenY - view.screenY - frame.top) / zoom;
+    if (x < 0 || y < 0 || x >= view.innerWidth || y >= view.innerHeight) continue;
+    const zone = popoutPaneZone(view, { x, y });
+    if (!zone) return null;
+    return canInsert(layout, zone.paneId, zone.side) ? { name, ...zone } : null;
+  }
+  return null;
+}
+
+function popoutPaneZone(
+  view: Window,
+  point: { x: number; y: number },
+): Omit<PopoutDropZone, "name"> | null {
+  const pane = view.document
+    .elementFromPoint(point.x, point.y)
+    ?.closest<HTMLElement>(POPOUT_PANE_SELECTOR);
+  const paneId = pane?.getAttribute("data-popout-pane");
+  if (!pane || !paneId) return null;
+  const { left, top, width, height } = pane.getBoundingClientRect();
+  const rect = { left, top, width, height };
+  return { paneId, side: resolveDropSide(rect, point), rect };
+}
+
+/**
+ * For a pane dragged by its grip inside its pop-out window: the window's layout with the pane
+ * moved beside the pane under the pointer, which the preview shows. Null over the pane itself.
+ */
+export function movePopoutPaneDrag(
+  view: Window,
+  point: { x: number; y: number },
+  paneId: string,
+): { readonly name: string; readonly layout: SplitLayout } | null {
+  const { popouts, layouts } = useThreadPopoutStore.getState();
+  const name = popouts.find((popout) => popout.window === view)?.name;
+  const layout = name === undefined ? undefined : layouts[name];
+  const moving = layout ? findPane(layout, paneId) : null;
+  const zone = popoutPaneZone(view, point);
+  const moved =
+    name !== undefined && layout && moving && zone && zone.paneId !== paneId
+      ? insertPane(removePane(layout, paneId), zone, moving.pane.target, paneId)
+      : null;
+  previewStore.set(name !== undefined && zone && moved ? { windowName: name, ...zone } : null);
+  return name !== undefined && moved ? { name, layout: moved } : null;
+}
+
+/** Shows where a drag that left the main window would land in a pop-out window, if anywhere. */
+export function previewPopoutDrop(point: { x: number; y: number }, item: SplitDragItem): boolean {
+  const outside = threadPopoutsSupported ? screenPointOutsideWindow(point) : null;
+  const zone = outside ? popoutDropZoneAt(outside, item) : null;
+  previewStore.set(
+    zone && { windowName: zone.name, paneId: zone.paneId, side: zone.side, rect: zone.rect },
   );
   return zone !== null;
+}
+
+// App zoom scales CSS pixels, but not the window's screen position or outer size. Pop-outs follow
+// the main window's zoom.
+const appZoom = () => window.desktopBridge?.getWindowZoomFactor() ?? 1;
+
+/** Where the page starts inside the window's outer bounds, which on Windows include resize borders. */
+function windowFrame(view: Window, zoom: number): { left: number; top: number } {
+  const left = (view.outerWidth - view.innerWidth * zoom) / 2;
+  return { left, top: view.outerHeight - view.innerHeight * zoom - left };
 }
 
 /** Null while the pointer is inside the window; otherwise where it is on the screen. */
 export function screenPointOutsideWindow(point: { x: number; y: number }): ScreenPoint | null {
   const inside =
     point.x >= 0 && point.x < window.innerWidth && point.y >= 0 && point.y < window.innerHeight;
-  return inside ? null : { screenX: window.screenX + point.x, screenY: window.screenY + point.y };
+  if (inside) return null;
+  const zoom = appZoom();
+  const frame = windowFrame(window, zoom);
+  return {
+    screenX: window.screenX + frame.left + point.x * zoom,
+    screenY: window.screenY + frame.top + point.y * zoom,
+  };
 }
 
 export function endSplitDrag() {
@@ -217,7 +327,7 @@ export function useSplitNewDrag(deps: SplitDropDeps): {
       const outside = deps.onNewWindow
         ? screenPointOutsideWindow({ x: up.clientX, y: up.clientY })
         : null;
-      if (outside) deps.onNewWindow?.(outside);
+      if (outside) deps.onNewWindow?.(outside, popoutDropZoneAt(outside, item));
       else dropSplitDrag({ x: up.clientX, y: up.clientY }, item, deps);
       // A drag must not fire the button's click; drop the guard if no click follows.
       const swallowClick = (click: MouseEvent) => click.stopPropagation();
