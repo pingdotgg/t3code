@@ -37,6 +37,9 @@ export function useComposerRestingTransition(
   const contentAnimationsRef = useRef<Animation[]>([]);
   const stateChangeAnimationsRef = useRef<Animation[]>([]);
   const pinnedOverlayRef = useRef<HTMLElement | null>(null);
+  const styledElementRef = useRef<HTMLElement | null>(null);
+  const styledSurfaceRef = useRef<HTMLElement | null>(null);
+  const styledFooterRef = useRef<HTMLElement | null>(null);
   const transitionCleanupTimeoutRef = useRef<number | null>(null);
   const transitionLayoutRequestRef = useRef(0);
   const hasCompletedInitialLayoutRef = useRef(false);
@@ -54,12 +57,20 @@ export function useComposerRestingTransition(
   };
 
   const clearTransitionStyles = () => {
-    const element = elementRef.current;
-    const footer = element?.querySelector<HTMLElement>('[data-chat-composer-footer="true"]');
+    const element = styledElementRef.current ?? elementRef.current;
+    const surface =
+      styledSurfaceRef.current ??
+      element?.querySelector<HTMLElement>('[data-chat-composer-surface="true"]') ??
+      null;
+    const footer =
+      styledFooterRef.current ??
+      element?.querySelector<HTMLElement>('[data-chat-composer-footer="true"]') ??
+      null;
+    styledElementRef.current = null;
+    styledSurfaceRef.current = null;
+    styledFooterRef.current = null;
     element?.style.removeProperty("overflow");
-    element
-      ?.querySelector<HTMLElement>('[data-chat-composer-surface="true"]')
-      ?.style.removeProperty("height");
+    surface?.style.removeProperty("height");
     footer?.style.removeProperty("position");
     footer?.style.removeProperty("top");
     footer?.style.removeProperty("bottom");
@@ -131,6 +142,11 @@ export function useComposerRestingTransition(
 
     const nextRect = element.getBoundingClientRect();
     const nextHeight = nextRect.height;
+    // Hidden or detached layouts report a 0x0 box; skip animating or recording a bogus height.
+    if (nextRect.width <= 0 || nextHeight <= 0) {
+      animationTargetHeightRef.current = null;
+      return;
+    }
     // The chat view resize-observes the overlay to place the timeline
     // inset, the scroll-to-end pill, and the mini player. Publishing the
     // destination height here turns that feedback into one update instead
@@ -146,7 +162,9 @@ export function useComposerRestingTransition(
     const nextActionTop = action?.getBoundingClientRect().top ?? null;
     const nextControlsRect = controls?.getBoundingClientRect() ?? null;
     const nextControlsTop = nextControlsRect?.top ?? null;
-    const footerBottom = footer ? nextRect.bottom - footer.getBoundingClientRect().bottom : 1;
+    const footerRect = footer?.getBoundingClientRect() ?? null;
+    const canPinFooter = footer !== null && footerRect !== null && footerRect.height > 0;
+    const footerBottom = canPinFooter ? Math.max(0, nextRect.bottom - footerRect.bottom) : 1;
     const previousHeight = interruptedHeight ?? previousHeightRef.current;
     const targetChanged =
       interruptedTargetHeight === null || Math.abs(interruptedTargetHeight - nextHeight) >= 0.5;
@@ -169,7 +187,9 @@ export function useComposerRestingTransition(
       const duration =
         interruptedHeight !== null && !targetChanged ? remainingDuration : animationDurationMs;
       element.style.overflow = "clip";
+      styledElementRef.current = element;
       surface.style.height = "100%";
+      styledSurfaceRef.current = surface;
 
       if (overlay && overlayHeight !== null) {
         overlay.style.height = `${String(overlayHeight)}px`;
@@ -179,7 +199,7 @@ export function useComposerRestingTransition(
         pinnedOverlayRef.current = overlay;
       }
 
-      if (footer) {
+      if (canPinFooter) {
         footer.style.position = "absolute";
         footer.style.top = "auto";
         footer.style.bottom = `${String(footerBottom)}px`;
@@ -191,6 +211,7 @@ export function useComposerRestingTransition(
           footer.style.left = "1px";
           footer.style.right = "1px";
         }
+        styledFooterRef.current = footer;
       }
 
       const animation = element.animate(
@@ -406,6 +427,7 @@ export function useComposerRestingTransition(
         return;
       }
       const elementRect = element.getBoundingClientRect();
+      if (elementRect.width <= 0 || elementRect.height <= 0) return;
       const visibleTransitionElement = (selector: string) =>
         Array.from(element.querySelectorAll<HTMLElement>(selector)).find(
           (candidate) => candidate.getClientRects().length > 0,
