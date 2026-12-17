@@ -1048,8 +1048,6 @@ export function createEnvironmentThreadShellAtoms(input: {
     }).pipe(Atom.withLabel(`environment-child-thread-inputs:${key}`));
   });
 
-  // A parent's side chats. Rows read only ids, titles and coarse status, so
-  // mid-turn streaming updates keep the old array.
   const sideChatsAtomFamily = Atom.family((key: string) => {
     const ref = parseThreadKey(key);
     let previous = EMPTY_THREAD_SHELLS;

@@ -663,21 +663,18 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
     // On iPhone Duo, UIKit's vertical rail never overflows and slides extra tools under the tabs,
     // so >1 collapsible trailing tools collapse into a single "More actions" menu while pinned
     // actions stay visible below it except when the software keyboard crowds the vertical rail.
-    let unprefixedMenuItems = menuItems.filter { !$0.id.hasPrefix("__menu__:") }
-    let hasOverflowMenu = !unprefixedMenuItems.isEmpty
+    let hasOverflowMenu = menuItems.contains { !$0.id.hasPrefix("__menu__:") }
     let isDuoBar = ComposeTab.isDuoDevice && !inInspector && !isPresentedModal
     let foldPinnedIntoMore =
       isDuoBar && keyboardVisible
       && (posture == "duo-folded" || posture == "duo-unfolded-landscape")
-    let pinnedActions =
-      isDuoBar && !foldPinnedIntoMore
-      ? actions.filter { $0.pinOutsideDuoMore == true }
-      : []
-    let collapsibleActions =
-      isDuoBar && !foldPinnedIntoMore
-      ? actions.filter { $0.pinOutsideDuoMore != true }
-      : actions
-    let collapsibleTools = collapsibleActions.count + (hasOverflowMenu ? 1 : 0)
+    var pinnedCount = 0
+    if isDuoBar && !foldPinnedIntoMore {
+      for action in actions where action.pinOutsideDuoMore == true {
+        pinnedCount += 1
+      }
+    }
+    let collapsibleTools = (actions.count - pinnedCount) + (hasOverflowMenu ? 1 : 0)
     let groupTrailing = isDuoBar && collapsibleTools > 1
     let actionKey = actions.map {
       "\($0.id)|\($0.title)|\($0.systemImage)|\($0.tintColor ?? "")|\($0.accessibilityLabel ?? "")|\($0.pinOutsideDuoMore == true)"
@@ -696,6 +693,8 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
         !actionButtons.contains { $0 === button }
       }
       if groupTrailing {
+        let pinnedActions =
+          foldPinnedIntoMore ? [] : actions.filter { $0.pinOutsideDuoMore == true }
         let deferred = UIMenu(children: [
           UIDeferredMenuElement.uncached { [weak self] completion in
             guard let self else {
@@ -1019,8 +1018,6 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
     return actions
   }
 
-  /// Combines collapsible trailing actions, inline menus, and overflow menu items into one
-  /// "More actions" menu on iPhone Duo so tools never overflow behind the vertical rail's tabs.
   private func groupedDuoMenuElements(includePinned: Bool) -> [UIMenuElement] {
     var elements: [UIMenuElement] = []
     let groupedActions = includePinned ? actions : actions.filter { $0.pinOutsideDuoMore != true }

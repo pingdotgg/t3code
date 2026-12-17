@@ -18,7 +18,6 @@ import { useOpenLinkedThread } from "./useOpenLinkedThread";
  */
 export function ThreadSideChatsRow(props: {
   readonly sideChats: ReadonlyArray<EnvironmentThreadShell>;
-  readonly onClose?: () => void;
 }) {
   const { sideChats } = props;
   const canDeleteSideChat = useEnvironmentScope(
@@ -30,22 +29,7 @@ export function ThreadSideChatsRow(props: {
   const gt = useGT();
   if (sideChats.length === 0) return null;
   return (
-    <View
-      className={cn(
-        "flex-row items-center gap-2 bg-thread-canvas",
-        props.onClose ? "pl-1" : "py-2 pl-4",
-      )}
-    >
-      {props.onClose ? (
-        <Pressable
-          accessibilityLabel={gt`Close`}
-          accessibilityRole="button"
-          className="size-10 items-center justify-center active:opacity-70"
-          onPress={props.onClose}
-        >
-          <SymbolView name="xmark" size={12} tintColorClassName="accent-foreground-muted" />
-        </Pressable>
-      ) : null}
+    <View className="flex-row items-center gap-2 bg-thread-canvas py-2 pl-4">
       <SymbolView
         name="bubble.left.and.bubble.right"
         size={12}
@@ -58,36 +42,37 @@ export function ThreadSideChatsRow(props: {
         <View className="flex-row gap-1 pr-4">
           {sideChats.map((sideChat) => {
             const needs = resolveThreadRequest(sideChat);
-            const pill = (
-              <Pressable
-                key={canDeleteSideChat ? undefined : sideChat.id}
-                accessibilityRole="button"
-                accessibilityLabel={
-                  needs === null
-                    ? gt`Open side chat ${{ title: sideChat.title }}`
-                    : needs === "approval"
-                      ? gt`Open side chat ${{ title: sideChat.title }}, needs approval`
-                      : gt`Open side chat ${{ title: sideChat.title }}, needs input`
-                }
-                className="max-w-48 flex-row items-center gap-1.5 rounded-full bg-subtle px-2.5 py-1"
-                {...(canDeleteSideChat
-                  ? {
-                      accessibilityActions: [{ name: "delete", label: gt`Delete side chat` }],
-                      onAccessibilityAction: (event) => {
-                        if (event.nativeEvent.actionName === "delete") {
-                          confirmDeleteThread(sideChat);
-                        }
-                      },
-                    }
-                  : {})}
-                onPress={() => {
-                  props.onClose?.();
-                  openLinkedThread({
-                    environmentId: sideChat.environmentId,
-                    threadId: sideChat.id,
-                  });
-                }}
-              >
+            const pillProps = {
+              accessibilityRole: "button" as const,
+              accessibilityLabel:
+                needs === null
+                  ? gt`Open side chat ${{ title: sideChat.title }}`
+                  : needs === "approval"
+                    ? gt`Open side chat ${{ title: sideChat.title }}, needs approval`
+                    : gt`Open side chat ${{ title: sideChat.title }}, needs input`,
+              className:
+                "max-w-48 flex-row items-center gap-1.5 rounded-full bg-subtle px-2.5 py-1",
+              ...(canDeleteSideChat
+                ? {
+                    accessibilityActions: [{ name: "delete", label: gt`Delete side chat` }],
+                    onAccessibilityAction: (event: {
+                      readonly nativeEvent: { readonly actionName: string };
+                    }) => {
+                      if (event.nativeEvent.actionName === "delete") {
+                        confirmDeleteThread(sideChat);
+                      }
+                    },
+                  }
+                : {}),
+              onPress: () => {
+                openLinkedThread({
+                  environmentId: sideChat.environmentId,
+                  threadId: sideChat.id,
+                });
+              },
+            };
+            const pillContent = (
+              <>
                 {needs === null ? null : (
                   <View
                     className={cn(
@@ -99,9 +84,15 @@ export function ThreadSideChatsRow(props: {
                 <Text className="shrink text-xs text-foreground" numberOfLines={1}>
                   {sideChat.title}
                 </Text>
-              </Pressable>
+              </>
             );
-            if (!canDeleteSideChat) return pill;
+            if (!canDeleteSideChat) {
+              return (
+                <Pressable key={sideChat.id} {...pillProps}>
+                  {pillContent}
+                </Pressable>
+              );
+            }
             return (
               <Menu
                 key={sideChat.id}
@@ -119,7 +110,7 @@ export function ThreadSideChatsRow(props: {
                   if (nativeEvent.event === "delete") confirmDeleteThread(sideChat);
                 }}
               >
-                {pill}
+                <Pressable {...pillProps}>{pillContent}</Pressable>
               </Menu>
             );
           })}

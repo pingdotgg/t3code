@@ -5,7 +5,7 @@ import {
   type NavigationMenuItem,
 } from "app-t3uikit";
 import { msg } from "gt-i18n";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
 
@@ -220,19 +220,23 @@ export function NavigationBar(props: {
     },
     [],
   );
-  const { effectiveActions, effectiveMenuItems, effectiveMenuTitle, allMenuLookup } =
-    encodeNavigationBarItems({
-      platformOs: Platform.OS,
-      ...(actions === undefined ? {} : { actions: actions.items }),
-      ...(menu === undefined ? {} : { menu }),
-      ...(menus === undefined ? {} : { menus }),
-      ...(props.menusFirst === undefined ? {} : { menusFirst: props.menusFirst }),
-      ...(props.androidMenuButtons === undefined
-        ? {}
-        : { androidMenuButtons: props.androidMenuButtons }),
-      inspectorCloseTitle:
-        inspectorPane !== null && !props.hideInspectorClose ? m(msg("Close")) : null,
-    });
+  const inspectorCloseTitle =
+    inspectorPane !== null && !props.hideInspectorClose ? m(msg("Close")) : null;
+  const { effectiveActions, effectiveMenuItems, effectiveMenuTitle, allMenuLookup } = useMemo(
+    () =>
+      encodeNavigationBarItems({
+        platformOs: Platform.OS,
+        ...(actions === undefined ? {} : { actions: actions.items }),
+        ...(menu === undefined ? {} : { menu }),
+        ...(menus === undefined ? {} : { menus }),
+        ...(props.menusFirst === undefined ? {} : { menusFirst: props.menusFirst }),
+        ...(props.androidMenuButtons === undefined
+          ? {}
+          : { androidMenuButtons: props.androidMenuButtons }),
+        inspectorCloseTitle,
+      }),
+    [actions, inspectorCloseTitle, menu, menus, props.androidMenuButtons, props.menusFirst],
+  );
   const onAction = (id: string) => {
     if (id === "inspector-close" && inspectorPane !== null) {
       inspectorPane.close();

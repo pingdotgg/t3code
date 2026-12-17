@@ -322,7 +322,7 @@ describe("buildSideChatsControl", () => {
     ]);
   });
 
-  it("still builds the Side chats control for departed or read-only parent threads whenever side chats exist", () => {
+  it("tints a 1-tap Side chats action with the input accent when a guest message awaits response", () => {
     const guestWaitingChat = makeSideChat({
       id: SIDE_A_ID,
       title: "Guest question",
@@ -422,34 +422,31 @@ describe("buildSideChatTitleMenu", () => {
     },
   };
 
-  it("returns destructive Delete side chat in both full-screen and inspectorPreview when canOperate is true", () => {
+  it("returns destructive Delete side chat when canOperate is true", () => {
     let deleteCalls = 0;
-    for (const inspectorPreview of [false, true]) {
-      const menu = buildSideChatTitleMenu({
-        thread: sideChatThread,
-        canOperate: true,
-        inspectorPreview,
-        deleteTitle: "Delete side chat",
-        onDelete: () => {
-          deleteCalls += 1;
-        },
-      });
-      expect(menu).toBeDefined();
-      expect(menu?.items).toEqual([
-        {
-          id: DELETE_SIDE_CHAT_TITLE_MENU_ID,
-          title: "Delete side chat",
-          group: "danger",
-          on: false,
-          systemImage: "trash",
-          destructive: true,
-        },
-      ]);
-      menu?.onSelect("unrelated-id");
-      expect(deleteCalls).toBe(inspectorPreview ? 1 : 0);
-      menu?.onSelect(DELETE_SIDE_CHAT_TITLE_MENU_ID);
-      expect(deleteCalls).toBe(inspectorPreview ? 2 : 1);
-    }
+    const menu = buildSideChatTitleMenu({
+      thread: sideChatThread,
+      canOperate: true,
+      deleteTitle: "Delete side chat",
+      onDelete: () => {
+        deleteCalls += 1;
+      },
+    });
+    expect(menu).toBeDefined();
+    expect(menu?.items).toEqual([
+      {
+        id: DELETE_SIDE_CHAT_TITLE_MENU_ID,
+        title: "Delete side chat",
+        group: "danger",
+        on: false,
+        systemImage: "trash",
+        destructive: true,
+      },
+    ]);
+    menu?.onSelect("unrelated-id");
+    expect(deleteCalls).toBe(0);
+    menu?.onSelect(DELETE_SIDE_CHAT_TITLE_MENU_ID);
+    expect(deleteCalls).toBe(1);
   });
 
   it("returns undefined when read-only or for non-side-chats", () => {
@@ -457,17 +454,6 @@ describe("buildSideChatTitleMenu", () => {
       buildSideChatTitleMenu({
         thread: sideChatThread,
         canOperate: false,
-        inspectorPreview: false,
-        deleteTitle: "Delete side chat",
-        onDelete: () => {},
-      }),
-    ).toBeUndefined();
-
-    expect(
-      buildSideChatTitleMenu({
-        thread: sideChatThread,
-        canOperate: false,
-        inspectorPreview: true,
         deleteTitle: "Delete side chat",
         onDelete: () => {},
       }),
@@ -477,7 +463,6 @@ describe("buildSideChatTitleMenu", () => {
       buildSideChatTitleMenu({
         thread: listedThread,
         canOperate: true,
-        inspectorPreview: true,
         deleteTitle: "Delete side chat",
         onDelete: () => {},
       }),
@@ -487,7 +472,6 @@ describe("buildSideChatTitleMenu", () => {
       buildSideChatTitleMenu({
         thread: null,
         canOperate: true,
-        inspectorPreview: false,
         deleteTitle: "Delete side chat",
         onDelete: () => {},
       }),

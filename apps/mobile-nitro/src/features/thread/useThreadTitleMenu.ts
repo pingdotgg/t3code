@@ -23,6 +23,8 @@ import {
   shouldShowListedThreadTitleMenu,
 } from "./sideChatsControl.logic.ts";
 
+const EMPTY_THREADS: ReadonlyArray<EnvironmentThreadShell> = [];
+
 export function useThreadTitleMenu(
   environmentId: EnvironmentId,
   thread: EnvironmentThreadShell | null,
@@ -36,14 +38,16 @@ export function useThreadTitleMenu(
   const listedThread = shouldShowListedThreadTitleMenu({ thread, inspectorPreview })
     ? thread
     : null;
-  const listNow = useThreadListNow(listedThread ? [listedThread] : []);
+  const listNow = useThreadListNow(
+    listedThread ? [listedThread] : EMPTY_THREADS,
+    listedThread !== null,
+  );
   const gateNow = useNowAfter(threadTitleDeadline(listedThread));
   const now = new Date(Math.max(Date.parse(listNow), gateNow)).toISOString();
   if (thread?.lineage.sideChat === true) {
     return buildSideChatTitleMenu({
       thread,
       canOperate,
-      inspectorPreview,
       deleteTitle: m(msg("Delete side chat")),
       onDelete: () => void Actions.confirmDeleteThread(thread),
     });

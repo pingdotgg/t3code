@@ -74,12 +74,12 @@ export function threadLinkRef(
   return candidates.find(known.has) ?? guessThreadLinkRef(link, known.refs()) ?? candidates[0]!;
 }
 
-interface StackRoute {
+export interface StackRoute {
   readonly name: string;
   readonly params?: object | undefined;
 }
 
-function isThreadRoute(route: StackRoute | undefined, ref: ScopedThreadRef): boolean {
+export function isThreadRoute(route: StackRoute | undefined, ref: ScopedThreadRef): boolean {
   if (route?.name !== "Thread") return false;
   const params = (route.params ?? {}) as Partial<ScopedThreadRef>;
   return params.environmentId === ref.environmentId && params.threadId === ref.threadId;

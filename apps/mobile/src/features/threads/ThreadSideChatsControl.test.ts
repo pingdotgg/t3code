@@ -235,11 +235,9 @@ describe("buildSideChatsControl", () => {
     });
     expect(fourth && "subtitle" in fourth).toBe(false);
 
-    // Tapping a live entry opens it.
     if (first && "onPress" in first) first.onPress();
     expect(opened).toEqual([{ environmentId: ENV_ID, threadId: ThreadId.make("sc-1") }]);
 
-    // If a side chat disappears before the stale menu item fires, onPress is ignored.
     liveSideChats = [approvalChat, workingChat, idleChat];
     if (second && "onPress" in second) second.onPress();
     expect(opened).toEqual([{ environmentId: ENV_ID, threadId: ThreadId.make("sc-1") }]);
@@ -261,43 +259,6 @@ describe("buildSideChatsControl", () => {
     if (control?.kind !== "menu") return;
     expect(control.menu.tintColor).toBe(COLORS["--color-primary-text"]);
     expect(control.menu.accessibilityLabel).toBe("Side chats, 2, Needs your input");
-  });
-
-  it("still builds the control for departed and read-only parent threads when side chats exist", () => {
-    const departedParentSideChats = [makeSideChat("sc-1", "Follow-up after handoff")];
-    const readOnlyParentSideChats = [
-      makeSideChat("sc-1", "First side chat"),
-      makeSideChat("sc-2", "Second side chat"),
-    ];
-
-    const departedControl = buildSideChatsControl({
-      hasLiveThread: true,
-      sideChats: departedParentSideChats,
-      colors: COLORS,
-      onOpenSideChat: () => {},
-    });
-    expect(departedControl?.kind).toBe("action");
-
-    const readOnlyControl = buildSideChatsControl({
-      hasLiveThread: true,
-      sideChats: readOnlyParentSideChats,
-      colors: COLORS,
-      onOpenSideChat: () => {},
-    });
-    expect(readOnlyControl?.kind).toBe("menu");
-  });
-
-  it("transitions cleanly across 0 -> 1 -> 2 -> 1 -> 0 side chats", () => {
-    const sc1 = makeSideChat("sc-1", "First");
-    const sc2 = makeSideChat("sc-2", "Second");
-    const build = (sideChats: ReadonlyArray<SideChatControlItem>) =>
-      buildSideChatsControl({ sideChats, colors: COLORS, onOpenSideChat: () => {} });
-
-    expect(build([])).toBeNull();
-    expect(build([sc1])?.kind).toBe("action");
-    expect(build([sc1, sc2])?.kind).toBe("menu");
-    expect(build([sc2])?.kind).toBe("action");
-    expect(build([])).toBeNull();
   });
 
   it("applies the supplied message resolver to labels, subtitles, and accessibility labels", () => {

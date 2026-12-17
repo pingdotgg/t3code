@@ -10,8 +10,11 @@ import { useSidebarToggle } from "../../features/layout/useSidebarToggle";
 import { useAdaptiveWorkspaceLayout } from "../../features/layout/adaptive-workspace-context";
 import { InspectorCloseContext } from "../../features/layout/inspector-bar-store";
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
-import { AppActivityIndicator } from "./AppActivityIndicator";
-import { AndroidHeaderIconButton, AndroidScreenHeader } from "./AndroidScreenHeader.android";
+import {
+  AndroidHeaderActionButton,
+  AndroidHeaderIconButton,
+  AndroidScreenHeader,
+} from "./AndroidScreenHeader.android";
 import { AndroidAnchoredMenu } from "./AndroidAnchoredMenu.android";
 import { SymbolView } from "./AppSymbol";
 import { AppText } from "./AppText";
@@ -107,8 +110,12 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
         { ...props.refresh, icon: "arrow.clockwise" as const, overflowOnly: !inBottomSheet },
       ]
     : (props.actions ?? []);
-  const pinnedActions = allActions.filter((action) => action.pinOutsideDuoMore === true);
-  const actions = allActions.filter((action) => action.pinOutsideDuoMore !== true);
+  const pinnedActions: AppBarAction[] = [];
+  const actions: AppBarAction[] = [];
+  for (const action of allActions) {
+    if (action.pinOutsideDuoMore === true) pinnedActions.push(action);
+    else actions.push(action);
+  }
   const openSearch = () => searchState?.open();
   const closeSearch = () => searchState?.close();
 
@@ -196,9 +203,12 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
   ) : (
     props.titleContent
   );
-  const allMenus = props.menus ?? [];
-  const pinnedMenus = allMenus.filter((menu) => menu.pinOutsideDuoMore === true);
-  const trailingMenus = allMenus.filter((menu) => menu.pinOutsideDuoMore !== true);
+  const pinnedMenus: AppBarMenu[] = [];
+  const trailingMenus: AppBarMenu[] = [];
+  for (const menu of props.menus ?? []) {
+    if (menu.pinOutsideDuoMore === true) pinnedMenus.push(menu);
+    else trailingMenus.push(menu);
+  }
   const renderMenu = (menu: AppBarMenu) => (
     <AndroidAnchoredMenu
       key={menu.title}
@@ -216,38 +226,14 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
       )}
     </AndroidAnchoredMenu>
   );
-  const renderPinnedAction = (action: AppBarAction) => {
-    const key = action.id ?? action.accessibilityLabel;
-    return action.loading ? (
-      <View
-        key={key}
-        accessibilityLabel={action.accessibilityLabel}
-        className="size-12 items-center justify-center"
-      >
-        <AppActivityIndicator
-          color={action.tintColor}
-          colorClassName={action.tintColor !== undefined ? undefined : "accent-header-foreground"}
-        />
-      </View>
-    ) : (
-      <AndroidHeaderIconButton
-        key={key}
-        accessibilityLabel={action.accessibilityLabel}
-        disabled={action.disabled}
-        selected={action.selected}
-        tintColor={action.tintColor}
-        icon={action.icon}
-        iconScale={action.iconScale}
-        onPress={action.onPress}
-      />
-    );
-  };
   const pinnedMenuView = pinnedMenus.map(renderMenu);
   const menuView = trailingMenus.map(renderMenu);
   const pinnedControls =
     pinnedActions.length || pinnedMenuView.length ? (
       <>
-        {pinnedActions.map(renderPinnedAction)}
+        {pinnedActions.map((action) => (
+          <AndroidHeaderActionButton key={action.id ?? action.accessibilityLabel} action={action} />
+        ))}
         {pinnedMenuView}
       </>
     ) : undefined;

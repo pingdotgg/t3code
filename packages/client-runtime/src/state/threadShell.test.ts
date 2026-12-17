@@ -565,7 +565,6 @@ describe("v2 thread shell lists", () => {
       expect(initial).toHaveLength(1);
       expect(resolveSideChatStatus(initial[0]!)).toBeNull();
 
-      // Idle -> running emits a new array.
       const runningSideChat: OrchestrationV2ThreadShell = {
         ...idleSideChat,
         status: "running",
@@ -579,7 +578,6 @@ describe("v2 thread shell lists", () => {
       expect(running).not.toBe(initial);
       expect(resolveSideChatStatus(running[0]!)).toBe("running");
 
-      // Mid-turn streaming ticks preserve exact array identity.
       setLocal(
         {
           ...runningSideChat,
@@ -597,7 +595,6 @@ describe("v2 thread shell lists", () => {
       );
       expect(registry.get(sideChatsAtom)).toBe(running);
 
-      // Gaining and clearing an approval emits each time.
       setLocal(
         {
           ...runningSideChat,
@@ -619,13 +616,11 @@ describe("v2 thread shell lists", () => {
       expect(resumed).not.toBe(needsApproval);
       expect(resolveSideChatStatus(resumed[0]!)).toBe("running");
 
-      // Running -> idle emits a new array.
       setLocal({ ...idleSideChat, updatedAt: at(8) }, 6);
       const finished = registry.get(sideChatsAtom);
       expect(finished).not.toBe(resumed);
       expect(resolveSideChatStatus(finished[0]!)).toBeNull();
 
-      // Delegated remote work propagates remoteWorking into sideChatsAtom.
       const delegatedTask: OrchestrationV2ThreadShell = {
         ...v2ThreadShell,
         id: ThreadId.make("side-chat-remote-task"),
@@ -650,7 +645,6 @@ describe("v2 thread shell lists", () => {
       expect(remoteRunning[0]?.remoteWorking).toBe(true);
       expect(resolveSideChatStatus(remoteRunning[0]!)).toBe("running");
 
-      // Completing the delegated task clears remoteWorking and emits.
       registry.set(snapshotAtom(remoteEnvironmentId), {
         ...v2ShellSnapshot,
         snapshotSequence: 2,

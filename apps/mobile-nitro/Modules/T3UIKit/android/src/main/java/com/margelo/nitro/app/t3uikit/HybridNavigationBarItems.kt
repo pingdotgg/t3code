@@ -138,7 +138,7 @@ private constructor(
   private var onActionSelected: Callback<(id: String) -> Unit>? = null
   private var onStatusTitlePressed: Callback<() -> Unit>? = null
   private var configuredToolbar: Toolbar? = null
-  private var lastSignature: String? = null
+  private var lastStructuralSignature: String? = null
   private var buttonMenu: T3Menu? = null
   private var lastTitleSignature: String? = null
   private var wasShown = false
@@ -146,7 +146,7 @@ private constructor(
   private var searchBack: OnBackPressedCallback? = null
 
   private val chromeListener: () -> Unit = {
-    lastSignature = null
+    lastStructuralSignature = null
     lastTitleSignature = null
     applyToToolbar()
   }
@@ -155,7 +155,7 @@ private constructor(
     val shown = isHostFragmentVisible()
     if (shown && !wasShown) {
       wasShown = true
-      lastSignature = null
+      lastStructuralSignature = null
       lastTitleSignature = null
       applyToToolbar()
     } else if (!shown && wasShown) {
@@ -191,7 +191,7 @@ private constructor(
 
   override fun onActivityAttached(activity: FragmentActivity) {
     configuredToolbar = null
-    lastSignature = null
+    lastStructuralSignature = null
     lastTitleSignature = null
     nativeState.view.post {
       applyToToolbar()
@@ -201,7 +201,7 @@ private constructor(
 
   override fun onActivityDetached() {
     configuredToolbar = null
-    lastSignature = null
+    lastStructuralSignature = null
     lastTitleSignature = null
   }
 
@@ -548,7 +548,7 @@ private constructor(
     buttonMenu = null
     val toolbar = configuredToolbar ?: return
     configuredToolbar = null
-    lastSignature = null
+    lastStructuralSignature = null
     lastTitleSignature = null
     wasShown = false
     if (activeOwnerByToolbar[toolbar] === this) {
@@ -645,9 +645,7 @@ private constructor(
     val filterCustomized = isFilterCustomized()
     val hasFilters = filters.isNotEmpty()
     val hasOverflow = menuItems.any { !it.id.startsWith(BUTTON_MENU_PREFIX) }
-    // Only structural toolbar changes rebuild SplitButtonGroup and dismiss an open popup menu;
-    // live subtitle updates inside menuItems keep an open popup in place and are read fresh on open.
-    val signature = buildString {
+    val structuralSignature = buildString {
       append(iconTint).append('|').append(palette.headerBg).append('|')
       append(palette.screenBg).append('|').append(palette.dark).append('|')
       append(searchPlaceholder ?: "").append('|')
@@ -658,8 +656,8 @@ private constructor(
       }
       append('|').append(hasOverflow)
     }
-    if (signature == lastSignature) return
-    lastSignature = signature
+    if (structuralSignature == lastStructuralSignature) return
+    lastStructuralSignature = structuralSignature
     buttonMenu?.dismiss()
     buttonMenu = null
 
@@ -690,11 +688,7 @@ private constructor(
       if (icon != null) {
         group.addIcon(icon, label, onPress)
       } else {
-        val segment = group.addText(action.title, onPress)
-        segment.contentDescription = label
-        if (actionTint != iconTint) {
-          ((segment as? ViewGroup)?.getChildAt(0) as? TextView)?.setTextColor(actionTint)
-        }
+        group.addText(action.title, label = label, textColor = actionTint, onClick = onPress)
       }
     }
     leading.forEach(::addAction)
@@ -763,34 +757,6 @@ private constructor(
     "exclamationmark.triangle" -> "ic_t3_warning"
     "bubble.left.and.bubble.right" -> "ic_t3_comment"
     else -> null
-  }
-
-  private fun parseCssColor(raw: String?): Int? {
-    if (raw.isNullOrBlank()) return null
-    val text = raw.trim()
-    return try {
-      when {
-        text.length == 9 && text.startsWith("#") ->
-          Color.parseColor("#${text.substring(7, 9)}${text.substring(1, 7)}")
-        text.length == 4 && text.startsWith("#") ->
-          Color.parseColor("#${text[1]}${text[1]}${text[2]}${text[2]}${text[3]}${text[3]}")
-        text.startsWith("#") -> Color.parseColor(text)
-        text.startsWith("rgb", ignoreCase = true) -> {
-          val inner = text.substringAfter("(").substringBefore(")").split(",")
-          if (inner.size < 3) null
-          else {
-            val r = inner[0].trim().toDouble().toInt().coerceIn(0, 255)
-            val g = inner[1].trim().toDouble().toInt().coerceIn(0, 255)
-            val b = inner[2].trim().toDouble().toInt().coerceIn(0, 255)
-            val a = if (inner.size >= 4) (inner[3].trim().toDouble() * 255.0).toInt().coerceIn(0, 255) else 255
-            Color.argb(a, r, g, b)
-          }
-        }
-        else -> Color.parseColor(text)
-      }
-    } catch (_: Throwable) {
-      null
-    }
   }
 
   init {

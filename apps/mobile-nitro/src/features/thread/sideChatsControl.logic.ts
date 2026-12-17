@@ -12,6 +12,7 @@ import { mSource, type M } from "gt-i18n";
 
 import type { DetailRoutes } from "../../routes.ts";
 import type { HeaderMenu } from "../../ui/navigationBar.logic.ts";
+import { type StackRoute, isThreadRoute } from "./messageLinks.ts";
 import type { ThreadInspectorPreviewTarget } from "./threadInspectorContext.ts";
 
 export const SIDE_CHATS_CONTROL_ID = "side-chats";
@@ -151,7 +152,6 @@ export function shouldShowListedThreadTitleMenu(input: {
 export function buildSideChatTitleMenu(input: {
   readonly thread: Pick<EnvironmentThreadShell, "lineage"> | null;
   readonly canOperate: boolean;
-  readonly inspectorPreview: boolean;
   readonly deleteTitle: string;
   readonly onDelete: () => void;
 }):
@@ -180,11 +180,6 @@ export function buildSideChatTitleMenu(input: {
   };
 }
 
-export interface StackRouteLike {
-  readonly name: string;
-  readonly params?: object | undefined;
-}
-
 export type DeletedSideChatExit =
   | { readonly kind: "none" }
   | { readonly kind: "pop" }
@@ -193,19 +188,13 @@ export type DeletedSideChatExit =
       readonly parent: ScopedThreadRef;
     };
 
-function isThreadRoute(route: StackRouteLike | undefined, ref: ScopedThreadRef): boolean {
-  if (route?.name !== "Thread") return false;
-  const params = (route.params ?? {}) as Partial<ScopedThreadRef>;
-  return params.environmentId === ref.environmentId && params.threadId === ref.threadId;
-}
-
 export function resolveDeletedSideChatExit(input: {
   readonly isSideChat: boolean;
   readonly inspectorPreview: boolean;
   readonly detailStatus: EnvironmentThreadStatus;
   readonly environmentId: EnvironmentId;
   readonly parentThreadId: ThreadId | null;
-  readonly routes: ReadonlyArray<StackRouteLike>;
+  readonly routes: ReadonlyArray<StackRoute>;
   readonly index: number;
   readonly canGoBack: boolean;
 }): DeletedSideChatExit {

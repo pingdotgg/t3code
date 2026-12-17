@@ -42,6 +42,34 @@ export function AndroidHeaderIconButton(props: {
   return <IconButton {...props} tintColorClassName="accent-header-foreground" />;
 }
 
+export function AndroidHeaderActionButton(props: { readonly action: AndroidHeaderAction }) {
+  const { action } = props;
+  if (action.loading) {
+    return (
+      <View
+        accessibilityLabel={action.accessibilityLabel}
+        className="size-12 items-center justify-center"
+      >
+        <AppActivityIndicator
+          color={action.tintColor}
+          colorClassName={action.tintColor !== undefined ? undefined : "accent-header-foreground"}
+        />
+      </View>
+    );
+  }
+  return (
+    <AndroidHeaderIconButton
+      accessibilityLabel={action.accessibilityLabel}
+      disabled={action.disabled}
+      selected={action.selected}
+      tintColor={action.tintColor}
+      icon={action.icon}
+      iconScale={action.iconScale}
+      onPress={action.onPress}
+    />
+  );
+}
+
 export function AndroidScreenHeader(props: {
   readonly title: string;
   readonly titleContent?: ReactNode;
@@ -148,33 +176,12 @@ export function AndroidScreenHeader(props: {
           props.trailing ? (
             <View collapsable={false} className="flex-row items-center">
               {props.pinnedActions}
-              {visibleActions.map((action) =>
-                action.loading ? (
-                  <View
-                    key={action.id ?? action.accessibilityLabel}
-                    accessibilityLabel={action.accessibilityLabel}
-                    className="size-12 items-center justify-center"
-                  >
-                    <AppActivityIndicator
-                      color={action.tintColor}
-                      colorClassName={
-                        action.tintColor !== undefined ? undefined : "accent-header-foreground"
-                      }
-                    />
-                  </View>
-                ) : (
-                  <AndroidHeaderIconButton
-                    key={action.id ?? action.accessibilityLabel}
-                    accessibilityLabel={action.accessibilityLabel}
-                    disabled={action.disabled}
-                    selected={action.selected}
-                    tintColor={action.tintColor}
-                    icon={action.icon}
-                    iconScale={action.iconScale}
-                    onPress={action.onPress}
-                  />
-                ),
-              )}
+              {visibleActions.map((action) => (
+                <AndroidHeaderActionButton
+                  key={action.id ?? action.accessibilityLabel}
+                  action={action}
+                />
+              ))}
               {overflowActions.length > 0 ? (
                 <AndroidAnchoredMenu
                   actions={overflowActions.map((action, index) => ({

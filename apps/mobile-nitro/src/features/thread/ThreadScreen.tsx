@@ -576,12 +576,19 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const exitedDeletedSideChatRef = useRef(false);
   const pendingDeletedSideChatExitRef = useRef(false);
   const runDeletedSideChatExit = useCallback(() => {
-    if (exitedDeletedSideChatRef.current) return;
+    if (
+      exitedDeletedSideChatRef.current ||
+      inspectorPreview !== undefined ||
+      detailStatus !== "deleted"
+    ) {
+      return;
+    }
     const identity = sideChatIdentityRef.current;
+    if (!identity.isSideChat) return;
     const state = navigation.getState();
     const exit = resolveDeletedSideChatExit({
       isSideChat: identity.isSideChat,
-      inspectorPreview: inspectorPreview !== undefined,
+      inspectorPreview: false,
       detailStatus,
       environmentId,
       parentThreadId: identity.parentThreadId,
@@ -613,19 +620,24 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     runDeletedSideChatExit();
   }, [runDeletedSideChatExit]);
 
-  useEffect(
-    () =>
-      navigation.addListener("focus", () => {
-        if (!pendingDeletedSideChatExitRef.current) return;
-        runDeletedSideChatExit();
-      }),
-    [navigation, runDeletedSideChatExit],
-  );
+  const watchDeletedSideChatFocus =
+    inspectorPreview === undefined &&
+    (shell?.lineage.sideChat === true || detailStatus === "deleted");
+  useEffect(() => {
+    if (!watchDeletedSideChatFocus) return;
+    return navigation.addListener("focus", () => {
+      if (!pendingDeletedSideChatExitRef.current) return;
+      runDeletedSideChatExit();
+    });
+  }, [navigation, runDeletedSideChatExit, watchDeletedSideChatFocus]);
 
   const previewThreadRef = useMemo<ScopedThreadRef | null>(
     () =>
       previewTarget?.type === "thread"
-        ? { environmentId: previewTarget.environmentId, threadId: previewTarget.threadId }
+        ? {
+            environmentId: previewTarget.environmentId,
+            threadId: previewTarget.threadId,
+          }
         : null,
     [previewTarget],
   );
@@ -642,18 +654,14 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const previewTargetKey = previewThreadRef === null ? null : scopedThreadKey(previewThreadRef);
   const [seenSideChatPreviewKey, setSeenSideChatPreviewKey] = useState<string | null>(null);
   const nextSeenSideChatPreviewKey =
-    previewTargetKey === null
-      ? null
-      : previewedShell?.lineage.sideChat === true
-        ? previewTargetKey
-        : seenSideChatPreviewKey === previewTargetKey
-          ? seenSideChatPreviewKey
-          : null;
+    previewTargetKey !== null &&
+    (previewedShell?.lineage.sideChat === true || seenSideChatPreviewKey === previewTargetKey)
+      ? previewTargetKey
+      : null;
   if (nextSeenSideChatPreviewKey !== seenSideChatPreviewKey) {
     setSeenSideChatPreviewKey(nextSeenSideChatPreviewKey);
   }
-  const [hideDeletedPreviewSignal, setHideDeletedPreviewSignal] = useState(0);
-  const handledHideDeletedPreviewRef = useRef(0);
+  const [hideDeletedPreviewKey, setHideDeletedPreviewKey] = useState<string | null>(null);
   if (
     shouldClearPreviewedSideChat({
       previewTarget,
@@ -668,14 +676,13 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     setSeenSideChatPreviewKey(null);
     if (chosenInspectorMode === "preview") {
       setChosenInspectorMode(null);
-      setHideDeletedPreviewSignal((count) => count + 1);
+      setHideDeletedPreviewKey(previewTargetKey);
     }
   }
   useEffect(() => {
-    if (hideDeletedPreviewSignal === handledHideDeletedPreviewRef.current) return;
-    handledHideDeletedPreviewRef.current = hideDeletedPreviewSignal;
+    if (hideDeletedPreviewKey === null) return;
     split?.hideInspector();
-  }, [hideDeletedPreviewSignal, split]);
+  }, [hideDeletedPreviewKey, split]);
   const promptSuggestion = usePromptSuggestion(environmentId, shell, projection?.runs ?? []);
   const isProviderSubagent = shell !== null && isProviderNativeSubagentThread(shell.source);
   const handoffClosesComposer = shell !== null && threadHandoffClosesComposer(shell.handoff);
@@ -837,7 +844,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     shell.handoff?.state !== "departing";
 
   const sideChats = useAtomValue(environmentThreadShells.sideChatsAtom(threadRef));
-  const pendingSideChats = sideChats.filter(resolveThreadRequest);
+  const pendingSideChats = useMemo(() => sideChats.filter(resolveThreadRequest), [sideChats]);
   const readLiveSideChat = useCallback(
     (sideChatId: ThreadId): EnvironmentThreadShell | null =>
       appAtomRegistry
@@ -1412,7 +1419,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           <ThreadGuestShareBar threadRef={threadRef} canOperateThread={canOperate} />
         ) : null}
         {pendingSideChats.length > 0 ? (
-          <ThreadSideChatsRow sideChats={pendingSideChats} canOperate={canOperate} onClose={null} />
+          <ThreadSideChatsRow sideChats={pendingSideChats} canOperate={canOperate} />
         ) : null}
         {backgroundTasks.length > 0 ? (
           <BackgroundWorkLines

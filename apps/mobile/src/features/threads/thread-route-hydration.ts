@@ -3,6 +3,7 @@ import type { EnvironmentShellStatus } from "@t3tools/client-runtime/state/shell
 import type { EnvironmentThreadStatus } from "@t3tools/client-runtime/state/threads";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
+import type { ThreadInspectorTarget } from "./thread-inspector-navigation";
 
 export function threadRouteIsHydrating(input: {
   readonly isLoadingConnections: boolean;
@@ -227,12 +228,8 @@ export function deletedSideChatRouteOutcome(input: {
   return input.canGoBack ? { kind: "pop" } : { kind: "none" };
 }
 
-/**
- * Decides whether a parent thread's active inspector preview targets a deleted side chat whose
- * route pointer should be cleared while closing the inspector pane.
- */
 export function shouldClearPreviewedSideChat(input: {
-  readonly previewTargetType: "thread" | "linkedThread" | "device" | "localPreview" | null;
+  readonly previewTargetType: ThreadInspectorTarget["type"] | null;
   readonly previewedSideChat: boolean;
   readonly hadSideChatShell: boolean;
   readonly previewedShellPresent: boolean;

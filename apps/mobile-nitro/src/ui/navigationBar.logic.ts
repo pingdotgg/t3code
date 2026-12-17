@@ -91,36 +91,58 @@ export function encodeNavigationBarItems(input: {
   readonly effectiveMenuTitle: string | undefined;
   readonly allMenuLookup: ReadonlyArray<MenuItem>;
 } {
-  const visibleMenus = (input.menus ?? []).filter((entry) => entry.items.length > 0);
   const isInlineMenu = (entry: HeaderMenu) =>
     input.platformOs === "ios" || input.androidMenuButtons === true || entry.androidInline === true;
-  const inlineMenus = visibleMenus.filter(isInlineMenu);
-  const overflowMenus = visibleMenus.filter((entry) => !isInlineMenu(entry));
-  const inlineMenuActions: NavigationAction[] = inlineMenus.map((entry) => ({
-    id: `__menu__:${entry.id}`,
-    title: entry.title,
-    systemImage: entry.icon,
-    ...(entry.tintColor === undefined ? {} : { tintColor: entry.tintColor }),
-    ...(entry.accessibilityLabel === undefined
-      ? {}
-      : { accessibilityLabel: entry.accessibilityLabel }),
-    ...(entry.pinOutsideDuoMore === undefined
-      ? {}
-      : { pinOutsideDuoMore: entry.pinOutsideDuoMore }),
-  }));
-  const rawActions = input.actions ?? [];
-  const pinnedActions = rawActions.filter((item) => item.pinOutsideDuoMore === true);
-  const regularActions = rawActions.filter((item) => item.pinOutsideDuoMore !== true);
-  const pinnedInlineMenuActions = inlineMenuActions.filter(
-    (item) => item.pinOutsideDuoMore === true,
-  );
-  const regularInlineMenuActions = inlineMenuActions.filter(
-    (item) => item.pinOutsideDuoMore !== true,
-  );
+  const pinnedActions: NavigationAction[] = [];
+  const regularActions: NavigationAction[] = [];
+  let hasExistingInspectorClose = false;
+  for (const item of input.actions ?? []) {
+    if (item.id === "inspector-close") hasExistingInspectorClose = true;
+    if (item.pinOutsideDuoMore === true) pinnedActions.push(item);
+    else regularActions.push(item);
+  }
+  const pinnedInlineMenuActions: NavigationAction[] = [];
+  const regularInlineMenuActions: NavigationAction[] = [];
+  const allMenuLookup: MenuItem[] = input.menu === undefined ? [] : [...input.menu.items];
+  const effectiveMenuItems: NavigationMenuItem[] =
+    input.menu === undefined ? [] : input.menu.items.map((item) => toNativeMenuItem(item));
+  const overflowMenuItems: NavigationMenuItem[] = [];
+  let firstOverflowTitle: string | undefined;
+  for (const entry of input.menus ?? []) {
+    if (entry.items.length === 0) continue;
+    allMenuLookup.push(...entry.items);
+    if (isInlineMenu(entry)) {
+      const action: NavigationAction = {
+        id: `__menu__:${entry.id}`,
+        title: entry.title,
+        systemImage: entry.icon,
+        ...(entry.tintColor === undefined ? {} : { tintColor: entry.tintColor }),
+        ...(entry.accessibilityLabel === undefined
+          ? {}
+          : { accessibilityLabel: entry.accessibilityLabel }),
+        ...(entry.pinOutsideDuoMore === undefined
+          ? {}
+          : { pinOutsideDuoMore: entry.pinOutsideDuoMore }),
+      };
+      if (action.pinOutsideDuoMore === true) pinnedInlineMenuActions.push(action);
+      else regularInlineMenuActions.push(action);
+      for (const item of entry.items) {
+        effectiveMenuItems.push(toNativeMenuItem(item, `__menu__:${entry.id}:${item.id}`));
+      }
+    } else {
+      firstOverflowTitle ??= entry.title;
+      for (const item of entry.items) {
+        overflowMenuItems.push(toNativeMenuItem(item));
+      }
+    }
+  }
+  if (overflowMenuItems.length > 0) {
+    effectiveMenuItems.push(...overflowMenuItems);
+  }
   const hasInspectorClose =
     input.inspectorCloseTitle !== undefined &&
     input.inspectorCloseTitle !== null &&
-    rawActions.some((item) => item.id === "inspector-close") !== true;
+    !hasExistingInspectorClose;
 
   const effectiveActions: NavigationAction[] = [
     ...pinnedActions,
@@ -132,17 +154,6 @@ export function encodeNavigationBarItems(input: {
       ? [{ id: "inspector-close", title: input.inspectorCloseTitle!, systemImage: "xmark" }]
       : []),
   ];
-  const allMenuLookup: ReadonlyArray<MenuItem> = [
-    ...(input.menu === undefined ? [] : input.menu.items),
-    ...visibleMenus.flatMap((entry) => entry.items),
-  ];
-  const effectiveMenuItems: NavigationMenuItem[] = [
-    ...(input.menu === undefined ? [] : input.menu.items.map((item) => toNativeMenuItem(item))),
-    ...inlineMenus.flatMap((entry) =>
-      entry.items.map((item) => toNativeMenuItem(item, `__menu__:${entry.id}:${item.id}`)),
-    ),
-    ...overflowMenus.flatMap((entry) => entry.items.map((item) => toNativeMenuItem(item))),
-  ];
-  const effectiveMenuTitle = input.menu?.title ?? overflowMenus[0]?.title;
+  const effectiveMenuTitle = input.menu?.title ?? firstOverflowTitle;
   return { effectiveActions, effectiveMenuItems, effectiveMenuTitle, allMenuLookup };
 }

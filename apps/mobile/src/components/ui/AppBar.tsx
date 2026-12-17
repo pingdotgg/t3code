@@ -211,20 +211,19 @@ function TrailingToolbar(props: TrailingToolbarProps) {
   );
 }
 
-// Isolated so non-Duo screens never subscribe to layout metrics or keyboard visibility.
 function DuoFoldableTrailingToolbar(
-  props: Omit<TrailingToolbarProps, "foldPinnedIntoMore"> & {
+  props: Omit<TrailingToolbarProps, "groupTrailing" | "foldPinnedIntoMore"> & {
     readonly deviceType: DeviceType;
   },
 ) {
-  const hasPinned = props.pinnedActions.length > 0 || props.pinnedMenus.length > 0;
   const nativeMetrics = useNativeLayoutMetrics();
   const shortRail =
-    hasPinned &&
-    (props.deviceType === "duo-folded" ||
-      !(nativeMetrics !== null && nativeMetrics.height > nativeMetrics.width));
+    props.deviceType === "duo-folded" ||
+    !(nativeMetrics !== null && nativeMetrics.height > nativeMetrics.width);
   const keyboardVisible = useKeyboardState((state) => (shortRail ? state.isVisible : false));
-  return <TrailingToolbar {...props} foldPinnedIntoMore={shortRail && keyboardVisible} />;
+  return (
+    <TrailingToolbar {...props} groupTrailing foldPinnedIntoMore={shortRail && keyboardVisible} />
+  );
 }
 
 export function AppBar(props: AppBarProps) {
@@ -293,11 +292,18 @@ export function AppBar(props: AppBarProps) {
     (search.compactToolbar ?? !layout.usesSplitView) &&
     usesNativeMailSearchToolbar;
   const trailingMenus = compactSearch ? (menus?.slice(1) ?? []) : (menus ?? []);
-  const allActions = props.actions ?? [];
-  const pinnedActions = allActions.filter((action) => action.pinOutsideDuoMore === true);
-  const collapsibleActions = allActions.filter((action) => action.pinOutsideDuoMore !== true);
-  const pinnedMenus = trailingMenus.filter((menu) => menu.pinOutsideDuoMore === true);
-  const collapsibleMenus = trailingMenus.filter((menu) => menu.pinOutsideDuoMore !== true);
+  const pinnedActions: AppBarAction[] = [];
+  const collapsibleActions: AppBarAction[] = [];
+  for (const action of props.actions ?? []) {
+    if (action.pinOutsideDuoMore === true) pinnedActions.push(action);
+    else collapsibleActions.push(action);
+  }
+  const pinnedMenus: AppBarMenu[] = [];
+  const collapsibleMenus: AppBarMenu[] = [];
+  for (const trailingMenu of trailingMenus) {
+    if (trailingMenu.pinOutsideDuoMore === true) pinnedMenus.push(trailingMenu);
+    else collapsibleMenus.push(trailingMenu);
+  }
   // The Duo's vertical bar never overflows: items that don't fit slide under the workspace tabs,
   // and a Live Activity pushes them down further. More than one collapsible tool shares one menu
   // there, while pinned items sit below More actions (folding in only while the keyboard is open
@@ -327,6 +333,19 @@ export function AppBar(props: AppBarProps) {
           trailingCount,
         )
       : props;
+  const sharedTrailingProps: Omit<TrailingToolbarProps, "groupTrailing" | "foldPinnedIntoMore"> = {
+    pinnedActions,
+    pinnedMenus,
+    collapsibleActions,
+    collapsibleMenus,
+    moreActionsTitle: gt`More actions`,
+    trailing: props.trailing,
+    confirm: props.confirm,
+    confirmTintColor: colors["--color-prominent-action"],
+    closeInspector,
+    closeInspectorLabel: gt`Close inspector`,
+  };
+  const hasPinnedControls = pinnedActions.length > 0 || pinnedMenus.length > 0;
   return (
     <>
       <NativeStackScreenOptions
@@ -429,35 +448,13 @@ export function AppBar(props: AppBarProps) {
           ) : null}
         </Toolbar>
       ) : null}
-      {groupTrailing ? (
-        <DuoFoldableTrailingToolbar
-          deviceType={deviceType}
-          pinnedActions={pinnedActions}
-          pinnedMenus={pinnedMenus}
-          collapsibleActions={collapsibleActions}
-          collapsibleMenus={collapsibleMenus}
-          groupTrailing
-          moreActionsTitle={gt`More actions`}
-          trailing={props.trailing}
-          confirm={props.confirm}
-          confirmTintColor={colors["--color-prominent-action"]}
-          closeInspector={closeInspector}
-          closeInspectorLabel={gt`Close inspector`}
-        />
+      {groupTrailing && hasPinnedControls ? (
+        <DuoFoldableTrailingToolbar deviceType={deviceType} {...sharedTrailingProps} />
       ) : (
         <TrailingToolbar
-          pinnedActions={pinnedActions}
-          pinnedMenus={pinnedMenus}
-          collapsibleActions={collapsibleActions}
-          collapsibleMenus={collapsibleMenus}
-          groupTrailing={false}
+          {...sharedTrailingProps}
+          groupTrailing={groupTrailing}
           foldPinnedIntoMore={false}
-          moreActionsTitle={gt`More actions`}
-          trailing={props.trailing}
-          confirm={props.confirm}
-          confirmTintColor={colors["--color-prominent-action"]}
-          closeInspector={closeInspector}
-          closeInspectorLabel={gt`Close inspector`}
         />
       )}
       {duoBottomSearch ? (
