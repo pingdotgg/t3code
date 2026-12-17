@@ -487,4 +487,57 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
       );
     },
   );
+  describe("a Claude session holding only session-wide work (a session cron)", () => {
+    const busyStory = Story.make({
+      name: "provider-switch-session-work",
+      defaultModel: claudeModel,
+      providers: {
+        claude: {
+          driver: "claudeAgent",
+          capabilities: { sessions: { supportsMultipleProviderThreadsPerSession: false } },
+          pendingBackgroundWork: { session: true, thread: false },
+        },
+        codex: { driver: "codex" },
+      },
+    });
+    const liveSessions = (
+      sessions: ReadonlyArray<{ readonly providerInstanceId: string; readonly status: string }>,
+    ) =>
+      sessions
+        .filter((session) => session.status !== "stopped")
+        .map((session) => session.providerInstanceId);
+
+    it.effect("stays up when the thread hands off to another provider", () => {
+      const t = Thread.ref("session-work-handoff");
+      return busyStory(
+        Story.runningTurn(t, "schedule a follow-up"),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.when(Thread.send(t, "now codex", { modelSelection: codexModel })),
+        Story.turnStarts(t, /now codex/, { provider: busyStory.providers.codex }),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.projection(t, (p) => {
+          assert.sameMembers(liveSessions(p.providerSessions), ["claude", "codex"]);
+        }),
+      );
+    });
+
+    it.effect("stays up when a scheduled run starts a fresh session", () => {
+      const t = Thread.ref("session-work-scheduled-fresh");
+      return busyStory(
+        Story.runningTurn(t, "schedule a follow-up"),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.when(
+          Thread.send(t, "scheduled check", {
+            freshContext: true,
+            scheduledTaskId: ScheduledTaskId.make("task:session-work"),
+          }),
+        ),
+        Story.turnStarts(t, /scheduled check/),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.projection(t, (p) => {
+          assert.deepEqual(liveSessions(p.providerSessions), ["claude", "claude"]);
+        }),
+      );
+    });
+  });
 });

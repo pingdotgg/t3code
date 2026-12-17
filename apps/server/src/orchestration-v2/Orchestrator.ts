@@ -2070,14 +2070,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return withId;
       });
 
-  // Detaching kills background work in the provider process, including native subagents that
-  // never reach pendingBackgroundTasks. The session-wide probe also counts schedules (crons,
-  // wakeups) the user can neither see nor stop: it keeps an automatic release from ending them,
-  // but must not refuse a change the user asked for, which asks only about its threads' work.
+  // Detaching kills background work in the provider process, even native subagents outside
+  // pendingBackgroundTasks. The session-wide probe also counts schedules (crons, wakeups) the user
+  // can neither see nor stop, so a check that refuses or holds a user's change is threadOnly.
   const sessionHasBackgroundWork = Effect.fn("Orchestrator.sessionHasBackgroundWork")(function* (
     detaching: OrchestrationV2ThreadProjection["providerSessions"][number],
     providerThreads: OrchestrationV2ThreadProjection["providerThreads"],
-    options?: { readonly sessionWide?: boolean },
+    options?: { readonly threadOnly?: boolean },
   ) {
     const session = yield* providerSessions
       .get(detaching.id)
@@ -2085,19 +2084,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (Option.isNone(session)) return false;
     const runtime = session.value;
     const forThread = runtime.hasPendingBackgroundWorkForThread;
-    const sessionWide =
-      !detaching.capabilities.sessions.supportsMultipleProviderThreadsPerSession &&
-      runtime.hasPendingBackgroundWork !== undefined;
     const probes =
-      forThread !== undefined && !(options?.sessionWide === true && sessionWide)
+      options?.threadOnly === true && forThread !== undefined
         ? providerThreads.flatMap((providerThread) =>
             providerThread.providerSessionId === detaching.id
               ? [forThread(providerThread, { includeSubagents: true })]
               : [],
           )
-        : sessionWide
+        : !detaching.capabilities.sessions.supportsMultipleProviderThreadsPerSession &&
+            runtime.hasPendingBackgroundWork !== undefined
           ? [runtime.hasPendingBackgroundWork]
-          : [];
+          : providerThreads.flatMap((providerThread) =>
+              providerThread.providerSessionId === detaching.id && forThread !== undefined
+                ? [forThread(providerThread)]
+                : [],
+            );
     for (const probe of probes) {
       // A failed probe cannot confirm that the work ended.
       if (yield* probe.pipe(Effect.catchCause(() => Effect.succeed(true)))) return true;
@@ -3157,20 +3158,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // A busy session left behind by a user's fresh run would wake on its background work and
       // take turns outside the new conversation, so it ends; its release reports that work.
       const endsBusySessions = freshContext && queuedMessage.scheduledTaskId === undefined;
+      const holdsQueue = !freshContext && switchPlan?.transition.type === "restart_and_resume";
       const busySessionIds = new Set<ProviderSessionId>();
       for (const session of endsBusySessions ? [] : releasableSessions) {
-        if (yield* sessionHasBackgroundWork(session, projection.providerThreads)) {
+        if (
+          yield* sessionHasBackgroundWork(session, projection.providerThreads, {
+            threadOnly: holdsQueue,
+          })
+        ) {
           busySessionIds.add(session.id);
         }
       }
       // Nobody waits on a queued start to refuse it. A handoff runs in its own session, so a
       // busy one stays up; a restart resumes the busy session's native thread, so wait instead.
       // A fresh run resumes nothing, so it never waits.
-      if (
-        busySessionIds.size > 0 &&
-        !freshContext &&
-        switchPlan?.transition.type === "restart_and_resume"
-      ) {
+      if (busySessionIds.size > 0 && holdsQueue) {
         yield* Effect.logInfo(
           "Holding the queue: the replaced provider session still runs background work",
           { threadId, runId: queuedRun.id, providerSessionIds: Array.from(busySessionIds) },
@@ -5581,7 +5583,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         })
         .pipe(mapDispatchError(command));
       for (const session of liveSessions) {
-        if (yield* sessionHasBackgroundWork(session, providerThreads)) {
+        if (yield* sessionHasBackgroundWork(session, providerThreads, { threadOnly: true })) {
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
             commandType: command.type,
@@ -9638,15 +9640,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
       ...(freshContext ? sessionsReleasedByFreshContext(projection, activeProviderThread) : []),
     ]);
+    // A schedule has nobody to wait or press Stop; like a queued fresh start, leave it running.
+    // A handoff starts its own session, so the busy one stays up, as for a queued handoff.
+    const leavesBusySessions =
+      (freshContext && command.scheduledTaskId !== undefined) ||
+      (!freshContext && providerSwitchPlan?.transition.type !== "restart_and_resume");
     const sessionsToDetach: Array<OrchestrationV2ProviderSession> = [];
     for (const detaching of releasableSessions) {
-      if (yield* sessionHasBackgroundWork(detaching, projection.providerThreads)) {
-        // A schedule has nobody to wait or press Stop; like a queued fresh start, leave it running.
-        if (freshContext && command.scheduledTaskId !== undefined) continue;
-        // A handoff starts its own session, so the busy one stays up, as for a queued handoff.
-        if (!freshContext && providerSwitchPlan?.transition.type !== "restart_and_resume") {
-          continue;
-        }
+      if (
+        yield* sessionHasBackgroundWork(detaching, projection.providerThreads, {
+          threadOnly: !leavesBusySessions,
+        })
+      ) {
+        if (leavesBusySessions) continue;
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
@@ -17217,11 +17223,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             )
               continue;
             // A native subagent that Claude resumed for its own finished background task is in
-            // no roster, nor is a session cron; closing now ends them. The idle timer releases later.
-            if (
-              yield* sessionHasBackgroundWork(session, child.providerThreads, { sessionWide: true })
-            )
-              continue;
+            // no roster; closing now kills it mid-turn. The idle timer releases the process later.
+            if (yield* sessionHasBackgroundWork(session, child.providerThreads)) continue;
             // A follow-up needs this process for its fork or installed summary. Idle expiry still applies.
             if (
               yield* backgroundCompactions.forFollowUp(
