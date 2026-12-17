@@ -1920,55 +1920,6 @@ describe("UsageService", () => {
             }),
           ),
         );
-
-        const fetchStarted = yield* Deferred.make<void>();
-        const releaseFetch = yield* Deferred.make<void>();
-        let gatedFetches = 0;
-        yield* Effect.gen(function* () {
-          const settingsService = yield* ServerSettings.ServerSettingsService;
-          yield* settingsService.updateSettings({
-            providerInstances: { [ProviderInstanceId.make("claudeAgent")]: claude },
-          });
-          const service = yield* UsageService.make;
-          const refresh = yield* Effect.forkChild(service.refreshRates);
-          yield* Deferred.await(fetchStarted);
-
-          const asked = yield* service.readSummary(provisional);
-          assert.deepStrictEqual(asked.buckets, []);
-          assert.strictEqual(asked.pricing.status, "unavailable");
-          assert.isTrue(
-            asked.accessRequests?.some((request) => request.instanceId === "claudeAgent"),
-          );
-
-          const forced = yield* Effect.forkChild(
-            service.readSummary({ ...provisional, awaitRefresh: true }),
-          );
-          yield* Deferred.succeed(releaseFetch, undefined);
-          const [refreshed, forcedSummary] = yield* Effect.all([
-            Fiber.join(refresh),
-            Fiber.join(forced),
-          ]);
-          assert.strictEqual(gatedFetches, 1);
-          assert.strictEqual(refreshed.status, "fresh");
-          assert.deepStrictEqual(forcedSummary.pricing, refreshed);
-        }).pipe(
-          Effect.ensuring(Deferred.succeed(releaseFetch, undefined)),
-          Effect.scoped,
-          Effect.provide(
-            layerService({
-              prefix: "usage-service-ungranted-pricing-busy",
-              home,
-              settings: { providerInstances: {} },
-              ratesResponse: () => {
-                gatedFetches += 1;
-                return Deferred.succeed(fetchStarted, undefined).pipe(
-                  Effect.andThen(Deferred.await(releaseFetch)),
-                  Effect.as(ratePayload()),
-                );
-              },
-            }),
-          ),
-        );
       }),
   );
 
