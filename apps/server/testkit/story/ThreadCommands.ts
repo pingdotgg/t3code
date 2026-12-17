@@ -594,6 +594,19 @@ export const Thread = {
       }),
   }),
 
+  setRuntimeMode: (threadId: ThreadId, runtimeMode: RuntimeMode): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `setRuntimeMode (${runtimeMode})`,
+    threadId,
+    build: (ctx, tid) =>
+      Effect.succeed({
+        type: "thread.runtime-mode.set",
+        commandId: ctx.nextCommandId("set-runtime-mode"),
+        threadId: tid,
+        runtimeMode,
+      }),
+  }),
+
   switchProvider: (threadId: ThreadId, modelSelection: ModelSelection): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: `provider.switch (${modelSelection.instanceId}/${modelSelection.model})`,
