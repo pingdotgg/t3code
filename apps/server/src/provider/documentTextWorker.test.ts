@@ -320,12 +320,14 @@ it("preserves fractions in Word and PowerPoint attachments", async () => {
           '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="a" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>',
         "ppt/slides/slide1.xml":
           '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:eq="http://purl.oclc.org/ooxml/officeDocument/math"><p:cSld><p:spTree><p:sp><p:txBody>' +
+          '<a:p><a:r><a:t>10</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>6</a:t></a:r><a:r><a:t> vs 106 requests</a:t></a:r></a:p>' +
+          '<a:p><a:r><a:t>10</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>−</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>3</a:t></a:r><a:r><a:t> vs 10−3</a:t></a:r></a:p>' +
           `<a:p><a:r><a:t>Scale by </a:t></a:r><eq:oMath>${compound}</eq:oMath></a:p>` +
           `<a:p><eq:oMath>${fraction(mathRun("1"), mathRun("𝑥"))}${mathRun("𝑦 vs ")}${fraction(mathRun("1"), mathRun("𝑥𝑦"))}</eq:oMath></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`,
       }),
     );
     expect(await extractDocumentText(pptxPath, ".pptx")).toContain(
-      "Scale by (a+b)/(2c)\n1/𝑥 𝑦 vs 1/𝑥𝑦",
+      "10⁶ vs 106 requests\n10⁻³ vs 10−3\nScale by (a+b)/(2c)\n1/𝑥 𝑦 vs 1/𝑥𝑦",
     );
   } finally {
     await NodeFSP.rm(folder, { recursive: true, force: true });
