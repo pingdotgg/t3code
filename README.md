@@ -28,7 +28,13 @@ To work with your own agent, open a thread on your own machine, connect to the r
 
 **Stop sharing** revokes access for future reads. The peer may keep data already received. Hidden entries, dependencies and some common credential filenames are filtered, but ordinary files may contain secrets. Check all subfolders before sharing. Access does not include a remote shell, an agent, a writable mount or automatic project sync.
 
-### Edit and render a shared video
+### Edit a shared video with your session agent
+
+Open the streamed clip from a local project thread and choose **Edit with agent**. Keep the player open while it samples nine frames. T-Infinity attaches a timestamped contact sheet and render instructions to your draft. Add a brief such as “Make a muted vertical cut of the product reveal from 12 to 20 seconds.” Review and send it to your own agent. Your provider receives the sampled images and prompt. The agent sees stills, without audio or continuous motion.
+
+Use a vision-capable agent with workspace write access. The agent has ten minutes to write one edit under `.t-infinity/` in the thread workspace. The connected room sends only the validated cut settings and source identifier to the host. The host reviews the request and chooses the output location. The result appears in Multiplayer and in the matching `.result.json` file for the agent to read. Ask the agent to check it again if its turn ended before approval. You can cancel from Multiplayer. Keep the room connected and exclude these local job files from commits.
+
+### Edit and render a shared video manually
 
 Both computers need the updated fork. Open a shared video in Chrome or Edge, pause at each cut point and choose **Mark in** and **Mark out**, or enter seconds. Select a center crop and optionally mute the clip. **Request render** sends the edit settings to the computer sharing the original. Only the preview needs to stream to the editor.
 

@@ -12,8 +12,18 @@ type Picker = Window & {
 };
 export function RenderBadge({ link }: { link: ProjectLink }) {
   const gt = useGT();
-  const { incoming } = useSyncExternalStore(link.render.subscribe, link.render.snapshot);
-  if (!busyJob(incoming)) return null;
+  const { incoming, outgoing, agent } = useSyncExternalStore(
+    link.render.subscribe,
+    link.render.snapshot,
+  );
+  if (!busyJob(incoming)) {
+    if (agent) return <span>{gt`Agent edit`}</span>;
+    if (outgoing && busyJob(outgoing))
+      return (
+        <span>{outgoing.phase === "rendering" ? `${outgoing.percent}%` : gt`Remote render`}</span>
+      );
+    return null;
+  }
   return <span>{incoming?.phase === "review" ? gt`Render request` : `${incoming?.percent}%`}</span>;
 }
 export function RenderJobs({ link }: { link: ProjectLink }) {
@@ -22,6 +32,18 @@ export function RenderJobs({ link }: { link: ProjectLink }) {
   const state = useSyncExternalStore(render.subscribe, render.snapshot);
   return (
     <>
+      {state.agent && (
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <span>
+            {state.agent === "waiting" ? gt`Waiting for agent edit` : gt`Please try again.`}
+          </span>
+          <Button
+            size="compact"
+            variant="outline"
+            onClick={() => render.stopAgent()}
+          >{gt`Cancel`}</Button>
+        </div>
+      )}
       {(["incoming", "outgoing"] as const).map((side) => {
         const job = state[side];
         if (!job) return null;

@@ -29,6 +29,7 @@ const decode = Schema.decodeUnknownOption(json);
 type Room = FileSystemDirectoryHandle & { values(): AsyncIterable<FileSystemHandle> };
 type Picker = { showDirectoryPicker?: (options: { mode: "readwrite" }) => Promise<Room> };
 type Props = {
+  videoWorkspace?: import("./agentVideo").VideoWorkspace | undefined;
   projectKey?: string;
   importProject?: ImportProject | undefined;
   latestReply: () => string;
@@ -56,7 +57,13 @@ async function readRoom(room: Room, cache: Map<string, Entry>) {
   });
 }
 
-export function MultiplayerRoom({ projectKey, importProject, latestReply, onQuote }: Props) {
+export function MultiplayerRoom({
+  videoWorkspace,
+  projectKey,
+  importProject,
+  latestReply,
+  onQuote,
+}: Props) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
   const [room, setRoom] = useState<Room>();
@@ -235,6 +242,8 @@ export function MultiplayerRoom({ projectKey, importProject, latestReply, onQuot
                   {connected && <SyncControls state={syncState} getSync={() => peer?.sync} />}
                   {connected && files && (
                     <ProjectShare
+                      videoWorkspace={videoWorkspace}
+                      onStaged={() => setOpen(false)}
                       importProject={importProject}
                       link={files}
                       shared={shared}

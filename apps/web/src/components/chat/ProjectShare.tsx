@@ -21,13 +21,19 @@ type Pickers = {
 };
 const pickers = window as Window & Pickers;
 
+type AgentProps = {
+  videoWorkspace: import("./agentVideo").VideoWorkspace | undefined;
+  onStaged: () => void;
+};
 export function ProjectShare({
+  videoWorkspace,
+  onStaged,
   importProject,
   link,
   shared,
   onShare,
   remote,
-}: {
+}: AgentProps & {
   importProject: ImportProject | undefined;
   link: ProjectLink;
   shared: string | undefined;
@@ -92,17 +98,26 @@ export function ProjectShare({
       {error && <p role="alert">{gt`Please try again.`}</p>}
       <RenderJobs link={link} />
       {remote && (
-        <RemoteFiles importProject={importProject} key={remote.id} root={remote} link={link} />
+        <RemoteFiles
+          videoWorkspace={videoWorkspace}
+          onStaged={onStaged}
+          importProject={importProject}
+          key={remote.id}
+          root={remote}
+          link={link}
+        />
       )}
     </div>
   );
 }
 
 function RemoteFiles({
+  videoWorkspace,
+  onStaged,
   importProject,
   root,
   link,
-}: {
+}: AgentProps & {
   importProject: ImportProject | undefined;
   root: SharedProjectItem;
   link: ProjectLink;
@@ -284,7 +299,15 @@ function RemoteFiles({
           className="text-destructive"
         >{gt`File unavailable. Refresh and try again.`}</p>
       )}
-      {video && <SharedVideo key={video.item.id} link={link} video={video} />}
+      {video && (
+        <SharedVideo
+          videoWorkspace={videoWorkspace}
+          onStaged={onStaged}
+          key={video.item.id}
+          link={link}
+          video={video}
+        />
+      )}
       {preview && (
         <div className="rounded-md bg-muted p-2 text-xs">
           <p className="truncate">

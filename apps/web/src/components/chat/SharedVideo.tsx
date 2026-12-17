@@ -1,4 +1,4 @@
-import type { SharedProjectItem } from "@t3tools/contracts";
+import { prepareVideo, type VideoSource, type VideoWorkspace } from "./agentVideo";
 import * as Encoding from "effect/encoding/Base64";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -8,7 +8,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useGT } from "gt-react";
 import type { ProjectLink } from "./projectLink";
 
-type Video = { item: SharedProjectItem; size: number; modified: number };
+type Video = VideoSource;
 async function range(link: ProjectLink, video: Video, offset: number, length: number) {
   const output = new Uint8Array(length);
   const jobs = [];
@@ -33,7 +33,17 @@ async function range(link: ProjectLink, video: Video, offset: number, length: nu
   return output.buffer;
 }
 
-export function SharedVideo({ link, video }: { link: ProjectLink; video: Video }) {
+export function SharedVideo({
+  link,
+  video,
+  videoWorkspace,
+  onStaged,
+}: {
+  link: ProjectLink;
+  video: Video;
+  videoWorkspace: VideoWorkspace | undefined;
+  onStaged: () => void;
+}) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [error, fail] = useState(false);
   const gt = useGT();
@@ -43,11 +53,29 @@ export function SharedVideo({ link, video }: { link: ProjectLink; video: Video }
   const [format, setFormat] = useState<Clip["format"]>("16:9");
   const [mute, setMute] = useState(false);
   const [failed, setFailed] = useState(false);
-  const { outgoing } = useSyncExternalStore(link.render.subscribe, link.render.snapshot);
+  const [sampling, setSampling] = useState(false);
+  const { agent, outgoing } = useSyncExternalStore(link.render.subscribe, link.render.snapshot);
   const from = Number(start),
     to = Number(end);
   const valid =
     start !== "" && from >= 0 && to > from && to <= duration && to <= 86400 && to - from <= 3600;
+  async function stage() {
+    const iframe = frame.current;
+    const player = iframe?.contentDocument?.querySelector("video");
+    if (!videoWorkspace || !player || !iframe) return;
+    setFailed(false);
+    setSampling(true);
+    try {
+      const task = await prepareVideo(player, duration, videoWorkspace);
+      if (!iframe.isConnected) return;
+      link.render.watch(task, video);
+      onStaged();
+    } catch {
+      setFailed(true);
+    } finally {
+      setSampling(false);
+    }
+  }
   function mark(set: (value: string) => void) {
     const player = frame.current?.contentDocument?.querySelector("video");
     if (player) set(player.currentTime.toFixed(3));
@@ -156,6 +184,18 @@ export function SharedVideo({ link, video }: { link: ProjectLink; video: Video }
       )}
       {!error && duration > 0 && (
         <div className="space-y-2 pt-2 text-xs">
+          {videoWorkspace && (
+            <div className="space-y-1">
+              <Button
+                size="compact"
+                disabled={sampling || busyJob(outgoing) || Boolean(agent)}
+                onClick={() => void stage()}
+              >
+                {sampling ? gt`Sampling frames…` : gt`Edit with agent`}
+              </Button>
+              <p>{gt`Adds nine frames to your draft. Your agent can request one render in the next 10 minutes. The host approves it.`}</p>
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-2">
             <div>
               <Button
@@ -215,7 +255,7 @@ export function SharedVideo({ link, video }: { link: ProjectLink; video: Video }
           <p>{gt`Center crop · WebM · 1 hour max`}</p>
           <Button
             size="compact"
-            disabled={!valid || busyJob(outgoing)}
+            disabled={!valid || sampling || Boolean(agent) || busyJob(outgoing)}
             onClick={request}
           >{gt`Request render`}</Button>
           {failed && <p role="alert">{gt`Please try again.`}</p>}

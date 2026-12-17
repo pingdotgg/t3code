@@ -92,6 +92,7 @@ import { ChatBannerLane } from "./chat/ChatBannerLane";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import {
+  AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   AuthPreviewOperateScope,
@@ -310,6 +311,7 @@ import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
 import { useEnvironmentScope } from "~/state/session";
 import { primaryServerKeybindingsAtom, providersIgnoringCheckedAtAtom } from "../state/server";
 import { holdBrowserTraceUploads } from "../state/browserTraceUpload";
+import { videoWorkspaceFiles } from "../lib/videoWorkspaceFiles";
 import { projectEnvironment } from "../state/projects";
 import { waitForProject } from "../state/entities";
 import type { ImportProject } from "./chat/projectLink";
@@ -618,6 +620,7 @@ export default function ChatView(props: ChatViewProps) {
     parentPanel?.hostRef ?? null,
     selectShellWorktreePath,
   );
+  const canReadVideoEdit = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   const canOperateThread = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const draftId = routeKind === "draft" ? props.draftId : null;
@@ -4149,6 +4152,41 @@ export default function ChatView(props: ChatViewProps) {
             {!rightPanelControlsAtRoot && !rightPanelControlsInPanel ? panelLayoutControls : null}
             {inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
             <MultiplayerRoom
+              videoWorkspace={
+                localId === environmentId &&
+                canOperateThread &&
+                canReadVideoEdit &&
+                canWrite &&
+                workspacePath
+                  ? {
+                      ...videoWorkspaceFiles(environmentId, workspacePath),
+                      stage: async (sheet, prompt) => {
+                        const composer = composerRef.current;
+                        if (
+                          !composer ||
+                          !composer.acceptsNewAttachments ||
+                          currentRouteThreadKeyRef.current !== routeThreadKey
+                        )
+                          return false;
+                        const key = composer.getAttachmentTargetKey();
+                        if (
+                          !(await composer.attachFilesToThread(routeThreadRef, [sheet], {
+                            reservedDraftKey: key,
+                            focus: false,
+                          }))
+                        )
+                          return false;
+                        return (
+                          currentRouteThreadKeyRef.current === routeThreadKey &&
+                          composerRef.current?.getAttachmentTargetKey() === key &&
+                          composerRef.current.insertTextAtEnd(prompt, {
+                            ensureLeadingBoundary: true,
+                          })
+                        );
+                      },
+                    }
+                  : undefined
+              }
               projectKey={JSON.stringify([activeThread.environmentId, activeThread.projectId])}
               importProject={
                 localId === environmentId && canCreate && canWrite ? importProject : undefined

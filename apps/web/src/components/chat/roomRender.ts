@@ -1,10 +1,11 @@
+import { readCut, type prepareVideo, type VideoSource } from "./agentVideo";
 import type { ProjectPacket } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
 export type Clip = Extract<ProjectPacket, { kind: "render" }>;
 type Status = Extract<ProjectPacket, { kind: "renderStatus" }>;
 type Job = { clip: Clip; name: string; phase: Status["phase"]; percent: number };
-type State = { incoming?: Job | undefined; outgoing?: Job | undefined };
+type State = { agent?: string | undefined; incoming?: Job | undefined; outgoing?: Job | undefined };
 export function busyJob(job: Job | undefined) {
   return job?.phase === "rendering" || job?.phase === "review";
 }
@@ -16,6 +17,69 @@ export function createRoomRender(
   let controller: AbortController | undefined;
   let validating: string | undefined;
   const listeners = new Set<() => void>();
+  type Task = Awaited<ReturnType<typeof prepareVideo>>;
+  let waiting: Task | undefined;
+  let timer: number | undefined;
+  let submitted: Task | undefined;
+  function finish(task: Task, phase: string) {
+    void task.workspace
+      .finish(task.result, JSON.stringify({ phase }))
+      .catch(() => patch({ agent: "failed" }));
+  }
+  function stopAgent(phase = "canceled") {
+    window.clearTimeout(timer);
+    if (waiting && state.agent === "invalid") finish(waiting, phase);
+    waiting = undefined;
+    patch({ agent: undefined });
+  }
+  function watch(task: Task, video: VideoSource) {
+    stopAgent();
+    waiting = task;
+    patch({ agent: "waiting" });
+    const deadline = Date.now() + 600000;
+    async function poll() {
+      if (waiting !== task) return;
+      if (Date.now() > deadline) {
+        stopAgent("expired");
+        return;
+      }
+      try {
+        const text = await task.workspace.read(task.path);
+        if (waiting !== task) return;
+        if (Date.now() > deadline) {
+          stopAgent("expired");
+          return;
+        }
+        const cut = readCut(text, task.duration);
+        if (cut && !busyJob(state.outgoing)) {
+          request(video.item.name, {
+            ...cut,
+            id: video.item.id,
+            size: video.size,
+            modified: video.modified,
+          });
+          submitted = task;
+          waiting = undefined;
+          patch({ agent: undefined });
+          return;
+        }
+        if (text && !cut) patch({ agent: "invalid" });
+        timer = window.setTimeout(() => void poll(), 2000);
+      } catch {
+        if (waiting === task) {
+          stopAgent("failed");
+          patch({ agent: "failed" });
+        }
+      }
+    }
+    void poll();
+  }
+  function request(name: string, options: Omit<Clip, "kind" | "request">) {
+    if (busyJob(state.outgoing)) return;
+    const clip: Clip = { ...options, kind: "render", request: SecureRandom.uuidV4Unsafe() };
+    send(clip);
+    patch({ outgoing: { clip, name, phase: "review", percent: 0 } });
+  }
   function patch(change: State) {
     state = { ...state, ...change };
     for (const listener of listeners) listener();
@@ -40,8 +104,19 @@ export function createRoomRender(
   }
   function cancel() {
     const job = state.outgoing;
+    stopAgent();
+    if (submitted) {
+      finish(submitted, "canceled");
+      submitted = undefined;
+    }
     patch({ outgoing: undefined });
-    if (job && busyJob(job)) send({ kind: "cancelRender", request: job.clip.request });
+    if (job && busyJob(job)) {
+      try {
+        send({ kind: "cancelRender", request: job.clip.request });
+      } catch {
+        /* The transport may already be closed. */
+      }
+    }
   }
   async function source(clip: Clip) {
     const handle = await resolve(clip.id);
@@ -107,18 +182,20 @@ export function createRoomRender(
     approve,
     decline,
     cancel,
-    request(name: string, options: Omit<Clip, "kind" | "request">) {
-      if (busyJob(state.outgoing)) return;
-      const clip: Clip = { ...options, kind: "render", request: SecureRandom.uuidV4Unsafe() };
-      send(clip);
-      patch({ outgoing: { clip, name, phase: "review", percent: 0 } });
-    },
+    request,
+    watch,
+    stopAgent,
     handle(message: Clip | Status | Extract<ProjectPacket, { kind: "cancelRender" }>) {
       if (message.kind === "render") void receive(message);
       else if (message.kind === "cancelRender") {
         if (state.incoming?.clip.request === message.request || validating === message.request)
           decline();
       } else if (state.outgoing?.clip.request === message.request) {
+        if (!busyJob(state.outgoing)) return;
+        if (submitted && message.phase !== "review" && message.phase !== "rendering") {
+          finish(submitted, message.phase);
+          submitted = undefined;
+        }
         patch({ outgoing: { ...state.outgoing, phase: message.phase, percent: message.percent } });
       }
     },

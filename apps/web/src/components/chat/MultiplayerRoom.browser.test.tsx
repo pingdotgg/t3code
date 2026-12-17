@@ -393,10 +393,25 @@ it("revokes file handles between chunks and rejects peer paths", async ({ onTest
     format: "1:1" as const,
     mute: true,
   };
-  guest.files.render.request(file.name, options);
+  const finish = vi.fn(async () => {});
+  guest.files.render.watch(
+    {
+      workspace: {
+        stage: async () => true,
+        read: async () => JSON.stringify({ ...options, id: "other" }),
+        finish,
+      },
+      duration: 2,
+      path: "job.json",
+      result: "job.result.json",
+    },
+    { item: list.items[0], size: metadata.size, modified: metadata.lastModified },
+  );
   await expect.poll(() => host.files.render.snapshot().incoming?.phase).toBe("review");
+  expect(host.files.render.snapshot().incoming?.clip.id).toBe(handle);
   await host.files.render.approve(async () => file);
   await expect.poll(() => guest.files.render.snapshot().outgoing?.phase).toBe("failed");
+  expect(finish).toHaveBeenCalledWith("job.result.json", JSON.stringify({ phase: "failed" }));
   expect((await file.getFile()).size).toBe(metadata.size);
   guest.files.render.request(file.name, options);
   await expect.poll(() => host.files.render.snapshot().incoming?.phase).toBe("review");

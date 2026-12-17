@@ -204,6 +204,7 @@ export function createProjectLink(
   }
   function close() {
     reset();
+    render.cancel();
     cancel();
     channel.onmessage = null;
     channel.onclose = null;
@@ -232,6 +233,7 @@ export function createProjectLink(
   };
   channel.onclose = () => {
     reset();
+    render.cancel();
     cancel();
     changed(null);
   };
