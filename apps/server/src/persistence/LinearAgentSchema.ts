@@ -151,13 +151,14 @@ export const ensureLinearAgentSchema = Effect.gen(function* () {
       PRIMARY KEY (organization_id, issue_id)
     )
   `;
-  // Which links already got a session, so a link is attached once whatever replays the event.
+  // Which links already got a session, or were declined (no session), so the automatic attach
+  // decides each link once whatever replays the event.
   yield* sql`
     CREATE TABLE IF NOT EXISTS linear_agent_attached_links (
       thread_id TEXT NOT NULL,
       issue_identifier TEXT NOT NULL,
       linked_at TEXT NOT NULL,
-      session_id TEXT NOT NULL,
+      session_id TEXT,
       PRIMARY KEY (thread_id, issue_identifier, linked_at)
     )
   `;

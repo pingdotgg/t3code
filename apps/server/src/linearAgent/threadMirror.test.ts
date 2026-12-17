@@ -190,7 +190,7 @@ describe("what a J4 user message adds", () => {
   });
 });
 
-it("a backfill reads in order: each run's ending follows its own last item, its key last", () => {
+it("a backfill reads in order: each run's ending follows its own last item, its key last; finished runs' reasoning is skipped", () => {
   const { ops } = computeThreadMirror(
     snapshot("chat", {
       runs: [run("r1", 1, "completed"), run("r2", 2, "failed"), run("r3", 3, "completed")],
@@ -210,11 +210,9 @@ it("a backfill reads in order: each run's ending follows its own last item, its 
     ops.map((op) => op.key),
     [
       "item:u1",
-      "item:t1",
       "settle:r1",
       "items:r1",
       "item:u2",
-      "item:t2",
       "runfail:r2",
       "items:r2",
       "item:u3",

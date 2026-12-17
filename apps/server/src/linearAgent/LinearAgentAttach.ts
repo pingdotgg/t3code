@@ -36,6 +36,13 @@ const INTENT_TTL_MS = 5 * 60_000;
 const AUTO_ATTACH_SINCE_CONFIG = "attach_enabled_since";
 const ENABLED_CONFIG = "enabled";
 const AUTO_CONCURRENCY = 4;
+/** Refusals that come from settings or the link itself; anything else may pass on a later event. */
+const DECLINING_CODES = new Set<LinearAgentError["code"]>([
+  "not-configured",
+  "blocked-by-policy",
+  "invalid-input",
+  "not-found",
+]);
 
 export class LinearAgentAttach extends Context.Service<
   LinearAgentAttach,
@@ -105,11 +112,18 @@ const make = Effect.gen(function* () {
       return yield* fail("not-configured", "No Linear workspace is connected.");
     }
     const urlKey = urlKeyOf(link.url);
+    // Identifiers like ENG-12 repeat across workspaces: a link that names its workspace never
+    // lands in another one whose URL key is known.
     const matched =
       urlKey === undefined
         ? []
         : connected.filter((install) => install.urlKey !== null && sameKey(install.urlKey, urlKey));
-    const candidates = matched.length === 1 ? matched : connected;
+    const candidates =
+      matched.length > 0
+        ? matched
+        : urlKey === undefined
+          ? connected
+          : connected.filter((install) => install.urlKey === null);
     let firstError: LinearAgentError | null = null;
     let notEnabled: LinearAgentError | null = null;
     for (const install of candidates) {
@@ -153,28 +167,29 @@ const make = Effect.gen(function* () {
     return yield* issueLocks.withLock(
       `${install.organizationId}:${issue.id}`,
       Effect.gen(function* () {
-        const existing = yield* store.findLiveByThreadIssue(threadId, issue.identifier);
+        const existing = yield* store.findLiveByThreadIssue(threadId, link.key);
         if (existing !== null) return { session: existing, alreadyMirrored: true };
+        // The thread's own key, not Linear's current identifier: the link list, the unlink check
+        // and the client all compare against it, even after the issue moved teams.
         const intent = {
           organizationId: install.organizationId,
           issueId: issue.id,
-          issueIdentifier: issue.identifier,
+          issueIdentifier: link.key,
           threadId,
           linkedAt: link.linkedAt,
         };
         const now = yield* Clock.currentTimeMillis;
         yield* store.putAttachIntent(intent, now + INTENT_TTL_MS);
-        const dropIntent = Effect.flatMap(Clock.currentTimeMillis, (at) =>
-          store.takeAttachIntent(install.organizationId, issue.id, at),
-        );
+        // A failed call may still have made the session: the intent stays until it expires, so
+        // that session's webhook adopts the thread instead of launching work.
         const sessionId = yield* oauth
           .withAccessToken(install.organizationId, (token) =>
             api.createSessionOnIssue(token, issue.id),
           )
-          .pipe(
-            Effect.mapError(apiFailure),
-            Effect.tapError(() => dropIntent),
-          );
+          .pipe(Effect.mapError(apiFailure));
+        // From here the row answers the webhook; a session the issue update below causes must
+        // not find the intent.
+        yield* store.takeAttachIntent(install.organizationId, issue.id, now);
         const session = yield* sessions.adoptThread({
           sessionId,
           intent,
@@ -182,7 +197,6 @@ const make = Effect.gen(function* () {
           issueUrl: issue.url,
           issue,
         });
-        yield* dropIntent;
         if (session === null) {
           return yield* fail("linear-failed", "Linear returned a session that is already in use.");
         }
@@ -195,7 +209,10 @@ const make = Effect.gen(function* () {
     links: ReadonlyArray<LinearAgentHost.HostIssueLink>,
     requested: string | undefined,
   ) {
-    const linear = links.filter((link) => link.tracker === "linear");
+    // A link the agent made belongs to work it already mirrors.
+    const linear = links.filter(
+      (link) => link.tracker === "linear" && link.source !== "linear-agent",
+    );
     if (linear.length === 0) {
       return yield* fail("invalid-input", "This thread has no linked Linear issue.");
     }
@@ -239,15 +256,27 @@ const make = Effect.gen(function* () {
       if (link.tracker !== "linear" || link.source === "linear-agent") continue;
       if (Date.parse(link.linkedAt) < since) continue;
       if (yield* store.isLinkAttached(event.threadId, link.key, link.linkedAt)) continue;
-      yield* attachLink(event.threadId, link, true).pipe(
+      const attached = yield* attachLink(event.threadId, link, true).pipe(
+        Effect.map((result) => result !== null),
         Effect.catch((error) =>
-          Effect.logWarning("Could not mirror the linked thread to Linear", {
-            threadId: event.threadId,
-            issue: link.key,
-            cause: error.message,
-          }),
+          DECLINING_CODES.has(error.code)
+            ? Effect.succeed(false)
+            : Effect.logWarning("Could not mirror the linked thread to Linear", {
+                threadId: event.threadId,
+                issue: link.key,
+                cause: error.message,
+              }).pipe(Effect.as(true)),
         ),
       );
+      // Settings said no when the link was made: switching them on later does not reach back.
+      if (!attached) {
+        yield* store.claimAttachedLink({
+          threadId: event.threadId,
+          issueIdentifier: link.key,
+          linkedAt: link.linkedAt,
+          sessionId: null,
+        });
+      }
     }
   });
 
@@ -267,9 +296,12 @@ const make = Effect.gen(function* () {
         DateTime.formatIso(DateTime.makeUnsafe(now)),
       );
     }
-    yield* host.linkEvents.pipe(
+    yield* host.events.pipe(
       // Links of other trackers and threads without any Linear link cost nothing.
-      Stream.filter((event) => event.links.some((link) => link.tracker === "linear")),
+      Stream.filter(
+        (event): event is Extract<LinearAgentHost.HostEvent, { kind: "issue-synced" }> =>
+          event.kind === "issue-synced" && event.links.some((link) => link.tracker === "linear"),
+      ),
       Stream.mapEffect(onLinks, { concurrency: AUTO_CONCURRENCY }),
       Stream.runDrain,
       Effect.catchCause((cause) => Effect.logWarning("Linear agent link events ended", { cause })),

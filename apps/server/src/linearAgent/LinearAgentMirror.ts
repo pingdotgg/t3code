@@ -200,7 +200,12 @@ const make = Effect.gen(function* () {
     sessionId: string,
     issueLinked: boolean,
   ) {
-    if (issueLinked || !(yield* store.isMirrored(sessionId, "linked"))) return false;
+    if (issueLinked) return false;
+    // Pruned keys took the marker along; such a session was linked when it ran.
+    const wasLinked =
+      (yield* store.isMirrored(sessionId, "linked")) ||
+      !(yield* store.isMirrored(sessionId, LinearAgentSessions.OPENING_KEY));
+    if (!wasLinked) return false;
     yield* outbox.activity(sessionId, response("Unlinked in J4 Code"), "unlinked");
     yield* patch(sessionId, { state: "ended", pending: [] });
     return true;
@@ -498,55 +503,78 @@ const make = Effect.gen(function* () {
     yield* Effect.forEach(sessionIds, reconcileSession, { concurrency: 4, discard: true });
   });
 
+  const isFinished = (session: SessionRow) =>
+    session.state === "done" || session.state === "error" || session.state === "stopped";
+
   /**
    * A run that starts in a thread whose chat session finished (done, failed, stopped) makes the
-   * session active again. Sessions that ended never come back.
+   * session active again. Sessions that ended never come back. Active sessions are listed too:
+   * a reconcile holding the lock may be about to finish one on a snapshot without this run.
    */
   const reopenFor = Effect.fn("LinearAgentMirror.reopenFor")(function* (
     threadId: string,
     ordinal: number,
   ) {
-    for (const candidate of yield* store.listReopenable(threadId)) {
-      yield* sessions.withSessionLock(
-        candidate.sessionId,
-        Effect.gen(function* () {
-          const session = yield* store.getSession(candidate.sessionId);
-          if (session === null || !["done", "error", "stopped"].includes(session.state)) return;
-          // Pruned keys would post every earlier run again: count them as mirrored, by their
-          // own keys, before the new run is read.
-          if (!(yield* store.isMirrored(session.sessionId, "created:thought"))) {
-            const snapshot = yield* host.readThread(threadId, session.issueIdentifier, () => false);
-            if (snapshot === null) return;
-            for (const run of snapshot.runs) {
-              if (run.ordinal >= ordinal) continue;
-              for (const key of finishedRunKeys(run.id)) {
-                yield* store.markMirrored(session.sessionId, key);
+    for (const candidate of yield* store.listChatSessions(threadId)) {
+      yield* sessions
+        .withSessionLock(
+          candidate.sessionId,
+          Effect.gen(function* () {
+            const session = yield* store.getSession(candidate.sessionId);
+            if (session === null || !isFinished(session)) return;
+            if (!(yield* sessions.mayMirror(session))) return;
+            // Pruned keys would post every earlier run again: count them as mirrored, by their
+            // own keys, before the new run is read.
+            if (!(yield* store.isMirrored(session.sessionId, LinearAgentSessions.OPENING_KEY))) {
+              const snapshot = yield* host.readThread(
+                threadId,
+                session.issueIdentifier,
+                () => false,
+              );
+              if (snapshot === null) return;
+              if (yield* endIfUnlinked(session.sessionId, snapshot.issueLinked)) return;
+              for (const run of snapshot.runs) {
+                if (run.ordinal >= ordinal) continue;
+                for (const key of finishedRunKeys(run.id)) {
+                  yield* store.markMirrored(session.sessionId, key);
+                }
               }
+              yield* store.markMirrored(session.sessionId, LinearAgentSessions.OPENING_KEY);
+              yield* store.markMirrored(session.sessionId, "linked");
+              known.delete(session.sessionId);
             }
-            yield* store.markMirrored(session.sessionId, "created:thought");
-            if (snapshot.issueLinked) yield* store.markMirrored(session.sessionId, "linked");
-            known.delete(session.sessionId);
-          }
-          yield* sessions.activate(session.sessionId);
-          dirtySessions.add(session.sessionId);
-        }),
-      );
+            yield* sessions.activate(session.sessionId);
+            dirtySessions.add(session.sessionId);
+          }),
+        )
+        .pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Linear agent could not reopen a session", {
+              sessionId: candidate.sessionId,
+              cause,
+            }),
+          ),
+        );
     }
   });
 
   /** An idle session is not watched, so its unlink is noticed on the link change itself. */
   const endUnlinkedIdle = Effect.fn("LinearAgentMirror.endUnlinkedIdle")(function* (
     threadId: string,
+    links: ReadonlyArray<LinearAgentHost.HostIssueLink>,
   ) {
-    for (const candidate of yield* store.listReopenable(threadId)) {
+    for (const candidate of yield* store.listChatSessions(threadId)) {
+      if (!isFinished(candidate)) continue;
+      const issueLinked = links.some(
+        (link) => link.tracker === "linear" && link.key === candidate.issueIdentifier,
+      );
+      if (issueLinked) continue;
       yield* sessions.withSessionLock(
         candidate.sessionId,
         Effect.gen(function* () {
           const session = yield* store.getSession(candidate.sessionId);
-          if (session === null || !["done", "error", "stopped"].includes(session.state)) return;
-          const snapshot = yield* host.readThread(threadId, session.issueIdentifier, () => false);
-          if (snapshot === null) return;
-          yield* endIfUnlinked(session.sessionId, snapshot.issueLinked);
+          if (session === null || !isFinished(session)) return;
+          yield* endIfUnlinked(session.sessionId, false);
         }),
       );
     }
@@ -556,7 +584,7 @@ const make = Effect.gen(function* () {
     event: LinearAgentHost.HostEvent,
   ) {
     if (event.kind === "run-created") yield* reopenFor(event.threadId, event.ordinal);
-    if (event.kind === "issue-synced") yield* endUnlinkedIdle(event.threadId);
+    if (event.kind === "issue-synced") yield* endUnlinkedIdle(event.threadId, event.links);
     if (watched.has(event.threadId)) dirtyThreads.add(event.threadId);
   });
 

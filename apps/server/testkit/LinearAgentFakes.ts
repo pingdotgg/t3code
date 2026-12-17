@@ -204,7 +204,6 @@ export const makeLayers = (state: FakeState) => {
         : Effect.succeed(run);
     },
     threadLinks: (threadId) => Effect.sync(() => state.links.get(threadId) ?? null),
-    linkEvents: Stream.empty,
     events: Stream.empty,
     runChanges: () => Stream.empty,
   });

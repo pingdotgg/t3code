@@ -269,13 +269,13 @@ export class LinearAgentStore extends Context.Service<
       issueId: string,
       now: number,
     ) => Effect.Effect<AttachIntent | null>;
-    /** True when the link had no session yet, which it now has. */
+    /** The link's session; null records that the automatic attach declined it. */
     readonly claimAttachedLink: (input: {
       readonly threadId: string;
       readonly issueIdentifier: string;
       readonly linkedAt: string;
-      readonly sessionId: string;
-    }) => Effect.Effect<boolean>;
+      readonly sessionId: string | null;
+    }) => Effect.Effect<void>;
     readonly isLinkAttached: (
       threadId: string,
       issueIdentifier: string,
@@ -286,8 +286,8 @@ export class LinearAgentStore extends Context.Service<
       threadId: string,
       issueIdentifier: string,
     ) => Effect.Effect<SessionRow | null>;
-    /** The thread's chat sessions that are done, failed or stopped: a new run reopens them. */
-    readonly listReopenable: (threadId: string) => Effect.Effect<ReadonlyArray<SessionRow>>;
+    /** The thread's chat sessions that have not ended: a new run reopens the finished ones. */
+    readonly listChatSessions: (threadId: string) => Effect.Effect<ReadonlyArray<SessionRow>>;
 
     readonly insertSession: (session: SessionRow) => Effect.Effect<boolean>;
     readonly getSession: (sessionId: string) => Effect.Effect<SessionRow | null>;
@@ -593,12 +593,12 @@ const make = Effect.gen(function* () {
   const claimAttachedLink: LinearAgentStore["Service"]["claimAttachedLink"] = Effect.fn(
     "LinearAgentStore.claimAttachedLink",
   )(function* (input) {
-    const rows = yield* run(sql<{ readonly thread_id: string }>`
+    yield* run(sql`
       INSERT INTO linear_agent_attached_links (thread_id, issue_identifier, linked_at, session_id)
       VALUES (${input.threadId}, ${input.issueIdentifier}, ${input.linkedAt}, ${input.sessionId})
-      ON CONFLICT DO NOTHING RETURNING thread_id
+      ON CONFLICT DO UPDATE SET session_id = excluded.session_id
+        WHERE excluded.session_id IS NOT NULL
     `);
-    return rows.length > 0;
   });
   const isLinkAttached: LinearAgentStore["Service"]["isLinkAttached"] = Effect.fn(
     "LinearAgentStore.isLinkAttached",
@@ -619,12 +619,12 @@ const make = Effect.gen(function* () {
     );
     return rows[0] === undefined ? null : toSession(rows[0]);
   });
-  const listReopenable: LinearAgentStore["Service"]["listReopenable"] = Effect.fn(
-    "LinearAgentStore.listReopenable",
+  const listChatSessions: LinearAgentStore["Service"]["listChatSessions"] = Effect.fn(
+    "LinearAgentStore.listChatSessions",
   )(function* (threadId) {
     const rows = yield* run(
       sql<SessionSqlRow>`SELECT * FROM linear_agent_sessions WHERE thread_id = ${threadId}
-        AND kind = 'thread' AND state IN ('done', 'error', 'stopped')`,
+        AND kind = 'thread' AND state != 'ended'`,
     );
     return rows.map(toSession);
   });
@@ -978,7 +978,7 @@ const make = Effect.gen(function* () {
     claimAttachedLink,
     isLinkAttached,
     findLiveByThreadIssue,
-    listReopenable,
+    listChatSessions,
     insertSession,
     getSession,
     findByThread,

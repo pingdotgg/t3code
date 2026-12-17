@@ -8,7 +8,9 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { LinearAgentToolkit } from "./tools.ts";
 
-const summarize = (row: LinearAgentStore.SessionRow) => ({
+const summarize = (
+  row: Pick<LinearAgentStore.SessionRow, "sessionId" | "issueIdentifier" | "state" | "threadId">,
+) => ({
   sessionId: row.sessionId,
   issue: row.issueIdentifier,
   state: row.state,
@@ -72,15 +74,7 @@ const make = Effect.gen(function* () {
         const { session, alreadyMirrored } = yield* attach
           .mirrorThread({ threadId: ThreadId.make(threadId), issueIdentifier })
           .pipe(Effect.mapError(toFailure));
-        return {
-          session: {
-            sessionId: session.sessionId,
-            issue: session.issueIdentifier,
-            state: session.state,
-            threadId: session.threadId,
-          },
-          alreadyMirrored,
-        };
+        return { session: summarize(session), alreadyMirrored };
       }),
     ),
   } satisfies McpToolAccess.Handlers<typeof LinearAgentToolkit.tools>;

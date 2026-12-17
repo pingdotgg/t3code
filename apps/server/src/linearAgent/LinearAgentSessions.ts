@@ -78,10 +78,21 @@ export class LinearAgentSessions extends Context.Service<
     }) => Effect.Effect<SessionRow | null>;
     /** A finished session whose thread started another run is active again, and watched again. */
     readonly activate: (sessionId: string) => Effect.Effect<void>;
+    /**
+     * Whether the session's work may still reach Linear: no policy denial, the master switch, a
+     * connected install and an open route. The allowed people do not apply: nobody in Linear asked.
+     */
+    readonly mayMirror: (session: SessionRow) => Effect.Effect<boolean>;
   }
 >()("t3/linearAgent/LinearAgentSessions") {}
 
 const isoNow = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
+
+/** The opening thought's mirror key. Missing on a finished session means its keys were pruned. */
+export const OPENING_KEY = "created:thought";
+
+const routeOpen = (route: LinearAgentTeamRoute | null): route is LinearAgentTeamRoute =>
+  route !== null && route.enabled && !route.accessRemoved;
 
 type Override = {
   readonly projectId?: string | undefined;
@@ -176,13 +187,25 @@ const make = Effect.gen(function* () {
     if ((yield* store.getConfig(ENABLED_CONFIG)) !== "1") return "refused" as const;
     const route = teamId === null ? null : yield* store.getRoute(organizationId, teamId);
     const allowed =
-      route !== null &&
-      route.enabled &&
-      !route.accessRemoved &&
+      routeOpen(route) &&
       (route.allowedUserIds === null ||
         (actorId !== null && route.allowedUserIds.includes(actorId)));
     if (!allowed) return "refused" as const;
     return "admitted" as const;
+  });
+
+  const mayMirror: LinearAgentSessions["Service"]["mayMirror"] = Effect.fn(
+    "LinearAgentSessions.mayMirror",
+  )(function* (session) {
+    if ((yield* host.policyDenied) !== undefined) return false;
+    const install = yield* store.getInstall(session.organizationId);
+    if (install === null || install.status !== "connected") return false;
+    if ((yield* store.getConfig(ENABLED_CONFIG)) !== "1") return false;
+    const route =
+      session.teamId === null
+        ? null
+        : yield* store.getRoute(session.organizationId, session.teamId);
+    return routeOpen(route);
   });
 
   const refuse = Effect.fn("LinearAgentSessions.refuse")(function* (
@@ -276,13 +299,11 @@ const make = Effect.gen(function* () {
     return null;
   });
 
-  const markStarted = Effect.fn("LinearAgentSessions.markStarted")(function* (
+  /** Moves the issue to the first started state and delegates it to the app, where nobody did. */
+  const updateIssueStarted = Effect.fn("LinearAgentSessions.updateIssueStarted")(function* (
     session: SessionRow,
     issue: LinearAgentIssue,
-    context: Pick<LaunchContext, "creatorId">,
   ) {
-    // An automation delegated the issue: it owns triage, state and assignment.
-    if (context.creatorId === null) return;
     const install = yield* store.getInstall(session.organizationId);
     const started = [...issue.startedStates].toSorted((a, b) => a.position - b.position)[0];
     const moves =
@@ -302,6 +323,16 @@ const make = Effect.gen(function* () {
           Effect.logWarning("Could not update the Linear issue", { cause: error.message }),
         ),
       );
+  });
+
+  const markStarted = Effect.fn("LinearAgentSessions.markStarted")(function* (
+    session: SessionRow,
+    issue: LinearAgentIssue,
+    context: LaunchContext,
+  ) {
+    // An automation delegated the issue: it owns triage, state and assignment.
+    if (context.creatorId === null) return;
+    yield* updateIssueStarted(session, issue);
   });
 
   const startWork = (
@@ -453,6 +484,10 @@ const make = Effect.gen(function* () {
   )(function* (input) {
     const { intent } = input;
     const stamp = yield* now;
+    // A thread without runs has nothing to post or to end on: it waits, done, for its first run.
+    const thread = yield* host
+      .readThread(intent.threadId, intent.issueIdentifier, () => false)
+      .pipe(Effect.orElseSucceed(() => null));
     yield* store.insertSession({
       sessionId: input.sessionId,
       organizationId: intent.organizationId,
@@ -463,8 +498,8 @@ const make = Effect.gen(function* () {
       kind: "thread",
       threadId: intent.threadId,
       pipelineRunId: null,
-      // The mirror posts the history, then ends the session if the thread is idle.
-      state: "working",
+      // Otherwise the mirror posts the history, then ends the session if the thread is idle.
+      state: thread !== null && thread.runs.length === 0 ? "done" : "working",
       origin: "attached",
       pending: [],
       prUrls: [],
@@ -477,7 +512,7 @@ const make = Effect.gen(function* () {
     yield* outbox.activity(
       session.sessionId,
       thought(`Mirroring the J4 Code thread on ${intent.issueIdentifier}…`),
-      "created:thought",
+      OPENING_KEY,
     );
     yield* store.markMirrored(session.sessionId, "linked");
     yield* store.claimAttachedLink({
@@ -493,7 +528,7 @@ const make = Effect.gen(function* () {
         (yield* oauth
           .withAccessToken(intent.organizationId, (token) => api.issue(token, intent.issueId))
           .pipe(Effect.orElseSucceed(() => null)));
-      if (issue !== null) yield* markStarted(session, issue, { creatorId: "j4-code" });
+      if (issue !== null) yield* updateIssueStarted(session, issue);
     }
     return session;
   });
@@ -511,8 +546,10 @@ const make = Effect.gen(function* () {
     // A session J4 made for an existing thread: the thread is the work, nothing is launched, and
     // whichever of this webhook and the creating call ran first has already made the row.
     if ((yield* store.getSession(linear.id))?.origin === "attached") return;
+    // Only a session without a comment can be the one J4 is creating: a mention made meanwhile
+    // on the same issue is launched as usual.
     const intent =
-      prompter === undefined
+      prompter === undefined && (linear.comment?.body ?? "").trim() === ""
         ? yield* store.takeAttachIntent(organizationId, issue.id, yield* Clock.currentTimeMillis)
         : null;
     if (intent !== null) {
@@ -549,11 +586,7 @@ const make = Effect.gen(function* () {
     });
     const session = yield* store.getSession(linear.id);
     // Linear wants a first activity within ten seconds, so this goes before any slow work.
-    yield* outbox.activity(
-      linear.id,
-      thought(`Looking at ${issue.identifier}…`),
-      "created:thought",
-    );
+    yield* outbox.activity(linear.id, thought(`Looking at ${issue.identifier}…`), OPENING_KEY);
     yield* patchTestProgress(store, linear.id, { webhookReceived: true, signatureOk: true }, true);
     // A redelivery after a crash resumes only sessions that never started.
     if (
@@ -725,7 +758,7 @@ const make = Effect.gen(function* () {
     // A finished session whose mirror keys were pruned would mirror its whole thread again.
     const pruned =
       (session.state === "done" || session.state === "stopped" || session.state === "error") &&
-      !(yield* store.isMirrored(session.sessionId, "created:thought"));
+      !(yield* store.isMirrored(session.sessionId, OPENING_KEY));
     if (session.state === "ended" || pruned) {
       yield* outbox.activity(session.sessionId, response(ENDED_TEXT));
       return;
@@ -840,6 +873,7 @@ const make = Effect.gen(function* () {
       revision: Effect.sync(() => revision),
       adoptThread,
       activate,
+      mayMirror,
     }),
   };
 });

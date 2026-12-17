@@ -103,8 +103,12 @@ export interface HostIssueLink {
 
 export type HostEvent =
   | { readonly kind: "thread"; readonly threadId: string }
-  /** The thread's issue links changed: an idle session whose issue was unlinked ends. */
-  | { readonly kind: "issue-synced"; readonly threadId: string }
+  /** The thread's issue links changed; `links` are all of them after the change. */
+  | {
+      readonly kind: "issue-synced";
+      readonly threadId: string;
+      readonly links: ReadonlyArray<HostIssueLink>;
+    }
   /** A new run: a session whose thread was idle (done, failed, stopped) is active again. */
   | {
       readonly kind: "run-created";
@@ -183,11 +187,6 @@ export class LinearAgentHost extends Context.Service<
     readonly threadLinks: (
       threadId: string,
     ) => Effect.Effect<ReadonlyArray<HostIssueLink> | null, LinearAgentHostError>;
-    /** Every link or unlink, with the thread's links as they are after it. */
-    readonly linkEvents: Stream.Stream<{
-      readonly threadId: string;
-      readonly links: ReadonlyArray<HostIssueLink>;
-    }>;
     readonly events: Stream.Stream<HostEvent>;
     /** Emits once at subscription and after every change to this one pipeline run. */
     readonly runChanges: (runId: string) => Stream.Stream<void>;
@@ -589,16 +588,7 @@ const make = Effect.gen(function* () {
     Effect.mapError(failed("Could not read the thread")),
   );
 
-  const toHostLinks = (
-    issues: ReadonlyArray<{
-      readonly tracker: string;
-      readonly key: string;
-      readonly url: string;
-      readonly title: string;
-      readonly source: HostIssueLink["source"];
-      readonly linkedAt: string;
-    }>,
-  ): ReadonlyArray<HostIssueLink> =>
+  const toHostLinks = (issues: ReadonlyArray<HostIssueLink>): ReadonlyArray<HostIssueLink> =>
     issues.map(({ tracker, key, url, title, source, linkedAt }) => ({
       tracker,
       key,
@@ -616,15 +606,6 @@ const make = Effect.gen(function* () {
       .pipe(Effect.mapError(failed("Could not read the thread")));
     return shell === null ? null : toHostLinks(shell.issues ?? []);
   });
-
-  const linkEvents: LinearAgentHost["Service"]["linkEvents"] = orchestrator.streamDomainEvents.pipe(
-    Stream.flatMap((event) =>
-      event.type === "thread.issue-synced"
-        ? Stream.make({ threadId: event.threadId, links: toHostLinks(event.payload.issues ?? []) })
-        : Stream.empty,
-    ),
-    Stream.catchCause(() => Stream.empty),
-  );
 
   const readRun: LinearAgentHost["Service"]["readRun"] = (runId) =>
     pipelines
@@ -644,7 +625,11 @@ const make = Effect.gen(function* () {
             ordinal: event.payload.ordinal,
           };
         case "thread.issue-synced":
-          return { kind: "issue-synced", threadId: event.threadId };
+          return {
+            kind: "issue-synced",
+            threadId: event.threadId,
+            links: toHostLinks(event.payload.issues ?? []),
+          };
         case "run.updated":
         case "turn-item.updated":
         case "runtime-request.updated":
@@ -682,7 +667,6 @@ const make = Effect.gen(function* () {
     readThread,
     readRun,
     threadLinks,
-    linkEvents,
     events,
     runChanges,
   });

@@ -2,6 +2,7 @@ import { assert, it } from "@effect/vitest";
 import type { ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 
 import {
   activities,
@@ -23,7 +24,7 @@ const LINKED_AT = "2026-06-01T00:00:00.000Z";
 const link = (over: Partial<HostIssueLink> = {}): HostIssueLink => ({
   tracker: "linear",
   key: "ENG-1",
-  url: "https://linear.app/acme/issue/ENG-1",
+  url: "https://linear.app/org-1/issue/ENG-1",
   title: "Fix the login bug",
   source: "manual",
   linkedAt: LINKED_AT,
@@ -216,18 +217,21 @@ it.effect(
         );
         assert.strictEqual(sessionsMade(), 0);
 
-        // The switch is off for the team.
+        // The switch is off for the team: the link stays declined after it is switched on.
         yield* seedOrganization("org-1", { mirrorLinkedThreads: false });
         yield* onLinks(link());
         assert.strictEqual(sessionsMade(), 0);
-
         yield* seedOrganization("org-1", { mirrorLinkedThreads: true });
         yield* onLinks(link());
+        assert.strictEqual(sessionsMade(), 0);
+
+        const fresh = link({ linkedAt: "2026-06-03T00:00:00.000Z" });
+        yield* onLinks(fresh);
         assert.strictEqual(sessionsMade(), 1);
 
         // The same event again, and an unlink that still carries the link, attach nothing more.
-        yield* onLinks(link());
-        yield* onLinks(link(), link({ key: "ENG-3", linkedAt: "2026-04-01T00:00:00.000Z" }));
+        yield* onLinks(fresh);
+        yield* onLinks(fresh, link({ key: "ENG-3", linkedAt: "2026-04-01T00:00:00.000Z" }));
         assert.strictEqual(sessionsMade(), 1);
       }),
     );
@@ -254,14 +258,16 @@ it.effect("a link made again after an unlink is a new link and attaches again", 
   );
 });
 
-it.effect("does nothing automatic before the cut-off exists", () => {
+it.effect("writes the auto-attach cut-off once, on the first start", () => {
   const state = makeState();
   return run(state, ({ attach, store }) =>
     Effect.gen(function* () {
-      yield* seedOrganization("org-1");
-      yield* attach.onLinks({ threadId: THREAD, links: [link()] });
-      assert.strictEqual(calls(state, "api.createSessionOnIssue").length, 0);
-      assert.isNull(yield* store.getConfig("attach_enabled_since"));
+      yield* Effect.scoped(attach.start);
+      const since = yield* store.getConfig("attach_enabled_since");
+      assert.isNotNull(since);
+      yield* TestClock.adjust("1 hour");
+      yield* Effect.scoped(attach.start);
+      assert.strictEqual(yield* store.getConfig("attach_enabled_since"), since);
     }),
   );
 });
