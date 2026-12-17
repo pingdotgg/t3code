@@ -57,6 +57,7 @@ const OFFICE_MATH_ELEMENTS = new Set([
   "begChr",
   "sepChr",
   "endChr",
+  "eqArr",
   "m",
   "mr",
   "f",
@@ -413,6 +414,17 @@ function formatOfficeMathFraction(node: XmlNode) {
       ...groupOfficeMathOperand(denominator),
     ];
   }
+}
+
+// Equation arrays stack aligned equations and cases, like MathML table rows.
+function formatOfficeMathEquationArray(node: XmlNode) {
+  const rows = children(node).filter(
+    (child) => child.name === "e" && child.officeMath === "element" && child.hasText,
+  );
+  if (!rows.length || node.children.some((child) => typeof child === "string")) return;
+  if (children(node).some((child) => child.hasText && !rows.includes(child))) return;
+  node.mathExpression = true;
+  node.children = rows.flatMap((row, index) => (index ? ["; ", row] : [row]));
 }
 
 function formatOfficeMathMatrix(node: XmlNode) {
@@ -1491,6 +1503,7 @@ function xml(
         else if (node.name === "d") formatOfficeMathDelimiter(node);
         else if (node.name === "f") formatOfficeMathFraction(node);
         else if (node.name === "m") formatOfficeMathMatrix(node);
+        else if (node.name === "eqArr") formatOfficeMathEquationArray(node);
         else if (node.name === "rad") formatOfficeMathRadical(node);
         else if (node.name === "sSup" || node.name === "sSub" || node.name === "sSubSup")
           formatOfficeMathScript(node);
