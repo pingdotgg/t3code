@@ -1,7 +1,9 @@
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { assert, describe, it } from "@effect/vitest";
 import {
+  type ChatAttachment,
   ContextHandoffId,
+  MessageId,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
@@ -267,6 +269,29 @@ describe("handoff budget", () => {
       assert.isAbove(selected.omittedItems, 0);
       assert.include(selected.messages, instruction);
       assert.isAtMost(historyCost(selected.messages, selected.context), budget);
+    });
+
+    it("marks a /compact sent with attachments so it still counts as an instruction", () => {
+      const compact = (attachments: ReadonlyArray<ChatAttachment>) =>
+        historicalMessage({
+          ...item("u203", 203),
+          type: "user_message",
+          createdBy: "user",
+          creationSource: "web",
+          messageId: MessageId.make("m203"),
+          inputIntent: "turn_start",
+          text: "/compact",
+          attachments,
+        })!;
+      const image: ChatAttachment = {
+        type: "image",
+        id: "image-1",
+        name: "screen.png",
+        mimeType: "image/png",
+        sizeBytes: 10,
+      };
+      assert.isUndefined(compact([]).hasAttachments);
+      assert.isTrue(compact([image]).hasAttachments);
     });
 
     it("keeps the last file change when a later command and conversation fill the budget", () => {
