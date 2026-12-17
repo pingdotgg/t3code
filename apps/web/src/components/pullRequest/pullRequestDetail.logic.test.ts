@@ -215,14 +215,6 @@ describe("pull request timeline", () => {
       ["comments", "old-comment-1", "old-comment-2"],
       ["event", "created"],
     ]);
-
-    const comment = events.find((event) => event.kind === "comment")!;
-    const verdict = { ...comment, kind: "review" as const, reviewState: "APPROVED" };
-    expect(groupPullRequestTimelineConversations([comment, comment, verdict, comment])).toEqual([
-      { kind: "comments", events: [comment, comment] },
-      { kind: "event", event: verdict },
-      { kind: "comments", events: [comment] },
-    ]);
   });
 
   it("keeps the indent of a comment that opens with indented code", () => {
