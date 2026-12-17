@@ -1182,7 +1182,6 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
   const allFiles =
     reuseProvisionalResolution(provisional, pending) ?? (yield* resolveCandidates(pending));
   if (cache !== undefined) {
-    cache.provisional = undefined;
     cache.resolved = {
       rootsKey,
       signature,
