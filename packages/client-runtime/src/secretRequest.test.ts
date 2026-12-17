@@ -9,6 +9,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   detectPastedSecret,
+  detectPastedSecrets,
   secretRequestAnswerInput,
   secretRequestDisplay,
   secretRequestFailureMessage,
@@ -259,6 +260,22 @@ describe("detectPastedSecret", () => {
     const key = `gsk_${base62(52)}`;
     expect(detectPastedSecret(`MY_GROQ="${key}"`)).toMatchObject({ value: key, name: "MY_GROQ" });
     expect(detectPastedSecret(`GOOGLE_API_KEY=${aiza}`)?.name).toBe("GOOGLE_API_KEY");
+  });
+
+  it("keeps duplicate keys in order and removes only detected lines from a mixed paste", () => {
+    const key = `ghp_${base62(36)}`;
+    const assignment = `export GITHUB_TOKEN = "${key}" # primary`;
+    const second = `ghp_9${base62(35)}`;
+    const publicLine = `VITE_KEY=${aiza}`;
+    expect(
+      detectPastedSecrets(`# config\r\n${assignment}\r\n${publicLine}\r\n${second}\r\nPORT=3000`),
+    ).toEqual({
+      secrets: [
+        { name: "GITHUB_TOKEN", value: key, text: assignment },
+        { name: "GITHUB_TOKEN", value: second, text: second },
+      ],
+      text: `# config\r\n${publicLine}\r\nPORT=3000`,
+    });
   });
 
   it("leaves a NAME=value line alone when a build tool publishes that name", () => {

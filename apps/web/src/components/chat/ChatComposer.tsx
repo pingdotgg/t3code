@@ -76,7 +76,11 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
 import { isPasteAsTextShortcut } from "@t3tools/client-runtime/text-paste";
-import { detectPastedSecret, type PastedSecret } from "@t3tools/client-runtime/secret-request";
+import {
+  detectPastedSecrets,
+  pastedSecretReference,
+  pastedSecretReferenceFiles,
+} from "@t3tools/client-runtime/secret-request";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { isTriggerAtPromptStart, serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import {
@@ -333,11 +337,11 @@ import {
 } from "@t3tools/client-runtime/providerSkills";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { Kbd } from "../ui/kbd";
-import {
-  fillPendingSecretRequest,
-  PastedSecretCard,
-  useCanStorePastedSecrets,
-} from "./SecretRequestCard";
+import { fillPendingSecretRequest } from "./SecretRequestCard";
+import { PastedSecretChips, type PastedKey } from "./PastedSecretChips";
+import { useAtomValue } from "@effect/atom-react";
+import { serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
 import {
   useHasSoftwareKeyboard,
   useSoftwareKeyboardOpen,
@@ -1082,7 +1086,38 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     },
     m,
   );
+  const secretOwner = `${attachmentTargetKey}\u0000${activePendingProgress?.activeQuestion?.id ?? ""}`;
+  const nextKeyId = useRef(0);
+  const [pendingKeys, setPendingKeys] = useState<readonly (PastedKey & { owner: string })[]>([]);
+  const keys = pendingKeys.filter((key) => key.owner === secretOwner);
+  const savedNames = keys.length
+    ? pastedSecretReferenceFiles(activePendingProgress?.customAnswer ?? prompt).map(
+        (ref) => ref.name,
+      )
+    : [];
+  const names = new Set(savedNames);
+  const duplicateNames = keys.some((key) => {
+    if (names.has(key.name)) return true;
+    names.add(key.name);
+    return false;
+  });
+  const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const permitted = useAtomValue(serverEnvironment.storePastedSecret.permissionAtom(environmentId));
+  const canStorePastedSecrets = canOperateThread && permitted && config?.pastedSecretFiles === true;
+  const storeKey = useAtomCommand(serverEnvironment.storePastedSecret, {
+    label: "store pasted secret",
+    // Failure causes can contain the key.
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const [savingKeys, setSavingKeys] = useState(false);
+  const savingRef = useRef(false);
   const attachmentBlockReason =
+    (keys.length
+      ? duplicateNames
+        ? gt`Resolve duplicate key names before sending.`
+        : gt`Secure or remove pending keys before sending.`
+      : null) ??
     (questionAttachmentTarget &&
     !supportsQuestionAttachments &&
     (composerImages.length > 0 || composerFiles.length > 0)
@@ -1361,6 +1396,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // so collapsing would leave the surface empty and squashed beneath it.
   const isComposerCollapsedMobile =
     isMobileViewport &&
+    keys.length === 0 &&
     !forceExpandedOnMobile &&
     !isComposerFocused &&
     !hasMultilinePrompt &&
@@ -1370,21 +1406,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const footerStopRef = useRef<ComposerStopHandle>(null);
   const collapsedStopRef = useRef<ComposerStopHandle>(null);
   const pasteAsTextShortcutUntilRef = useRef(0);
-  const canStorePastedSecrets = useCanStorePastedSecrets(environmentId) && canOperateThread;
-  const [pastedSecret, setPastedSecret] = useState<{
-    readonly id: number;
-    readonly secret: PastedSecret;
-    readonly text: string;
-    readonly environmentId: EnvironmentId;
-    readonly threadId: ThreadId;
-    readonly draftKey: string;
-    /** The draft or question answer the paste was meant for. */
-    readonly owner: string;
-    readonly prompt: string;
-    /** Null for a paste sent to the end of the draft from outside the editor. */
-    readonly selection: { readonly start: number; readonly end: number } | null;
-  } | null>(null);
-  const pastedSecretRef = useRef<typeof pastedSecret>(null);
   const composerFormRef = useRef<HTMLFormElement>(null);
   const composerAttachInputRef = useRef<HTMLInputElement>(null);
   const composerSurfaceRef = useRef<HTMLDivElement>(null);
@@ -3874,64 +3895,97 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
   const pickComposerFolderStable = useStableCallback(pickComposerFolder);
 
-  const pastedSecretOwnerFor = (targetKey: string) =>
-    `${targetKey}\u0000${activePendingProgress?.activeQuestion?.id ?? ""}`;
-  const pastedSecretOwner = () => pastedSecretOwnerFor(attachmentTargetKeyRef.current);
-  // The key is held here until the user chooses, so it never reaches the draft unless they paste it.
-  // A second key pasted meanwhile replaces the first, which then inserts nothing.
   const offerToStorePastedSecret = (
     text: string,
     selection: { readonly start: number; readonly end: number } | null,
   ): boolean => {
-    const secret = detectPastedSecret(text);
-    if (secret === null) return false;
-    const threadId = activeThreadId ?? routeThreadRef.threadId;
-    // The agent is already asking for a secret here: answer it in its card, not a second one.
-    if (canOperateThread && fillPendingSecretRequest(environmentId, threadId, secret.value)) {
+    const paste = detectPastedSecrets(text);
+    if (!paste) return false;
+    const [first] = paste.secrets;
+    if (
+      canOperateThread &&
+      first &&
+      paste.secrets.length === 1 &&
+      !paste.text &&
+      fillPendingSecretRequest(
+        environmentId,
+        activeThreadId ?? routeThreadRef.threadId,
+        first.value,
+      )
+    ) {
       return true;
     }
     if (!canStorePastedSecrets) return false;
-    const next = {
-      id: (pastedSecretRef.current?.id ?? 0) + 1,
-      secret,
-      text,
-      environmentId,
-      threadId,
-      draftKey: attachmentTargetKeyRef.current,
-      owner: pastedSecretOwner(),
-      prompt: promptRef.current,
-      selection,
-    };
-    pastedSecretRef.current = next;
-    setPastedSecret(next);
+    const added = paste.secrets.map((secret) => ({
+      ...secret,
+      owner: secretOwner,
+      id: nextKeyId.current++,
+    }));
+    setPendingKeys((current) => [...current, ...added]);
+    if (paste.text && selection) applyPromptReplacement(selection.start, selection.end, paste.text);
+    else if (paste.text) insertComposerTextAtEnd(paste.text);
+    else focusComposer();
     return true;
   };
   const offerToStorePastedSecretStable = useStableCallback(offerToStorePastedSecret);
-  const finishPastedSecret = (pending: NonNullable<typeof pastedSecret>, text: string | null) => {
-    // A save that resolves after this view unmounted has a stale promptRef.
-    if (!composerMountedRef.current || pastedSecretRef.current !== pending) return;
-    pastedSecretRef.current = null;
-    setPastedSecret(null);
-    // Another thread or a new question took the composer meanwhile; the key is still on the clipboard.
-    if (pending.owner !== pastedSecretOwner()) return;
-    if (text === null) {
-      composerEditorRef.current?.focus();
-      return;
+  const removeKey = useStableCallback((id: number) =>
+    setPendingKeys((current) => current.filter((key) => key.id !== id)),
+  );
+  const pastePlainKey = useStableCallback((id: number) => {
+    const item = keys.find((key) => key.id === id);
+    if (item && insertComposerTextAtEnd(item.text, { ensureLeadingBoundary: true })) removeKey(id);
+  });
+  const renameKey = useStableCallback((id: number, name: string) => {
+    setPendingKeys((current) => current.map((key) => (key.id === id ? { ...key, name } : key)));
+  });
+  const replaceKey = useStableCallback((id: number) => {
+    const item = keys.find((key) => key.id === id);
+    if (!item) return;
+    const saved = pastedSecretReferenceFiles(promptRef.current).find(
+      (ref) => ref.name === item.name,
+    );
+    if (saved) applyPromptReplacement(saved.start, saved.end, "");
+    else {
+      const original = keys.find((key) => key.name === item.name);
+      if (original && original.id !== id) removeKey(original.id);
     }
-    if (pending.selection === null) {
-      // Like a direct paste, a draft ending in a code block takes the text inside the block.
-      const data = new DataTransfer();
-      data.setData("text/plain", text);
-      if (!composerEditorRef.current?.pasteAtCodeBlockEnd(data)) insertComposerTextAtEnd(text);
-      return;
+  });
+  const currentSecretOwner = useStableCallback(() => secretOwner);
+  const secureKeys = async () => {
+    if (!canStorePastedSecrets || duplicateNames || savingRef.current) return;
+    savingRef.current = true;
+    setSavingKeys(true);
+    pendingDraftWork.begin(attachmentTargetKey);
+    try {
+      const saved = [];
+      for (const key of keys) {
+        const result = await storeKey({
+          environmentId,
+          input: { threadId: activeThreadId ?? routeThreadRef.threadId, value: key.value },
+        });
+        if (!composerMountedRef.current || secretOwner !== currentSecretOwner()) return;
+        if (result._tag !== "Success") {
+          toastManager.add({ type: "error", title: gt`Could not secure all keys. Try again.` });
+          break;
+        }
+        saved.push({ id: key.id, reference: pastedSecretReference(key.name, result.value.file) });
+      }
+      if (
+        saved.length &&
+        insertComposerTextAtEndStable(saved.map((key) => key.reference).join(" ") + " ", {
+          ensureLeadingBoundary: true,
+        })
+      ) {
+        const ids = new Set(saved.map((key) => key.id));
+        setPendingKeys((current) => current.filter((key) => !ids.has(key.id)));
+      }
+    } finally {
+      pendingDraftWork.end(attachmentTargetKey);
+      savingRef.current = false;
+      setSavingKeys(false);
     }
-    // Edits made while the dialog was open move the caret; insert there instead.
-    if (promptRef.current !== pending.prompt) {
-      insertComposerText(text, "cursor");
-      return;
-    }
-    applyPromptReplacement(pending.selection.start, pending.selection.end, text);
   };
+  const secureKeysStable = useStableCallback(secureKeys);
 
   /** Attaches what a paste carries as files; `handled` means nothing is left to insert as text. */
   const routeClipboardFiles = (
@@ -5157,6 +5211,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               </div>
             </div>
 
+            {keys.length > 0 ? (
+              <div className="px-3 pb-2">
+                <PastedSecretChips
+                  items={keys}
+                  savedNames={savedNames}
+                  busy={savingKeys}
+                  onRemove={removeKey}
+                  onPlain={pastePlainKey}
+                  onRename={renameKey}
+                  onReplace={replaceKey}
+                />
+              </div>
+            ) : null}
             <ComposerPromptLengthValidation
               message={providerInputSubmissionError?.message ?? composerSubmissionError}
             />
@@ -5172,11 +5239,24 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   "flex min-w-0 flex-nowrap items-center overflow-visible px-2 pb-2",
                   pendingUserInputs.length > 0 && "pt-2",
                   showMobilePendingAnswerActions &&
+                    keys.length === 0 &&
                     speechInput.state.phase === "idle" &&
                     "hidden sm:flex",
                 )}
               >
                 {composerAttachButton ? <div className="me-2">{composerAttachButton}</div> : null}
+                {keys.length > 0 ? (
+                  <Button
+                    type="button"
+                    size="xs"
+                    disabled={duplicateNames || !canStorePastedSecrets || savingKeys}
+                    onClick={secureKeysStable}
+                  >
+                    {keys.length === 1
+                      ? gt`Secure key`
+                      : gt`Secure all (${{ count: keys.length }})`}
+                  </Button>
+                ) : null}
                 <div
                   data-chat-composer-actions="right"
                   data-chat-composer-transition-actions="true"
@@ -5272,29 +5352,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       </div>
     </form>
   );
-  const shownPastedSecret =
-    pastedSecret !== null && pastedSecret.owner === pastedSecretOwnerFor(attachmentTargetKey)
-      ? pastedSecret
-      : null;
-  // Outside the form: React events bubble through portals into the composer's form handlers.
   return (
     <>
-      {shownPastedSecret !== null ? (
-        // Its own form, so it sits before the composer's and attaches to its top edge.
-        <ComposerBanner.Attachment>
-          <ComposerBanner.Root data-chat-composer-top-drawer="true" variant="info">
-            <PastedSecretCard
-              key={shownPastedSecret.id}
-              environmentId={shownPastedSecret.environmentId}
-              threadId={shownPastedSecret.threadId}
-              draftKey={shownPastedSecret.draftKey}
-              secret={shownPastedSecret.secret}
-              pastedText={shownPastedSecret.text}
-              onClose={(text) => finishPastedSecret(shownPastedSecret, text)}
-            />
-          </ComposerBanner.Root>
-        </ComposerBanner.Attachment>
-      ) : null}
       {composerForm}
       {addProviderRequest ? (
         <Suspense fallback={null}>

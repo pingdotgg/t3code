@@ -438,7 +438,8 @@ const PUBLIC_ENV_PREFIXES = [
   "STORYBOOK_",
 ];
 
-const PASTED_ASSIGNMENT = /^([A-Za-z_][A-Za-z0-9_]{0,63})=(["']?)([^\s"']+)\2$/;
+const PASTED_ASSIGNMENT =
+  /^(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]{0,63})[ \t]*=[ \t]*(["']?)([^\s"'#]+)\2(?:[ \t]*#.*)?$/;
 
 export interface PastedSecret {
   /** The key alone, without a `NAME=` the paste carried. */
@@ -480,17 +481,31 @@ export function detectPastedSecret(text: string): PastedSecret | null {
   return { value, name: assignment?.[1] ?? name };
 }
 
+/** Keep detected lines out of draft text, retaining each original for an explicit plain paste. */
+export function detectPastedSecrets(text: string) {
+  const secrets: Array<PastedSecret & { text: string }> = [];
+  const remaining = text.replace(/([^\r\n]+)(?:\r\n?|\n)?/g, (whole, line: string) => {
+    const secret = detectPastedSecret(line);
+    if (!secret) return whole;
+    secrets.push({ ...secret, text: line });
+    return "";
+  });
+  return secrets.length === 0 ? null : { secrets, text: remaining.trim() ? remaining : "" };
+}
+
 /** What the message carries in place of a stored key; the file path is all the agent needs. */
 export const pastedSecretReference = (name: string, file: string) =>
   `${name} (saved in \`${file}\`; read it inside commands and never print it)`;
 
-const PASTED_SECRET_REFERENCE_FILE = /`([^`\n]+)`; read it inside commands and never print it\)/g;
+const PASTED_SECRET_REFERENCE_FILE =
+  /\b([A-Za-z_][A-Za-z0-9_]{0,63}) \(saved in `([^`\r\n]+[\\/]secrets[\\/]files[\\/][0-9a-f]{32})`; read it inside commands and never print it\)/g;
 
-/** Where each `pastedSecretReference` in `text` names its file, backticks included. */
 export function pastedSecretReferenceFiles(text: string) {
   if (!text.includes("never print it)")) return [];
-  return Array.from(text.matchAll(PASTED_SECRET_REFERENCE_FILE), (match) => {
-    const file = match[1] ?? "";
-    return { file, start: match.index, end: match.index + file.length + 2 };
-  });
+  return Array.from(text.matchAll(PASTED_SECRET_REFERENCE_FILE), (match) => ({
+    name: match[1]!,
+    file: match[2]!,
+    start: match.index,
+    end: match.index + match[0].length,
+  }));
 }

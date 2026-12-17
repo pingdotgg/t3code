@@ -21,6 +21,11 @@ export type ComposerPromptSegment =
       source: string;
     }
   | {
+      type: "secret";
+      name: string;
+      source: string;
+    }
+  | {
       type: "skill";
       name: string;
       source: string;
@@ -86,7 +91,10 @@ function forEachMentionMatch(
 }
 
 // Like `$skill`, a typed reference waits for whitespace so `gpt-6` cannot chip while typing `gpt-6.1`.
-function collectModelTokens(text: string, inlineTokens: ReadonlyArray<ComposerInlineToken>) {
+function collectModelTokens(
+  text: string,
+  inlineTokens: ReadonlyArray<{ start: number; end: number }>,
+) {
   const mentions = collectComposerModelMentions(text).filter((mention) =>
     /\s/.test(text[mention.end] ?? ""),
   );
@@ -99,11 +107,7 @@ function collectModelTokens(text: string, inlineTokens: ReadonlyArray<ComposerIn
     .map((mention) => ({ ...mention, type: "model" as const }));
 }
 
-/** A stored key's file shows as a file chip; the text, backticks and all, is sent unchanged. */
-function withPastedSecretFiles(
-  text: string,
-  tokens: ReadonlyArray<ComposerInlineToken>,
-): ReadonlyArray<ComposerInlineToken> {
+function withPastedSecretFiles(text: string, tokens: ReadonlyArray<ComposerInlineToken>) {
   const files = pastedSecretReferenceFiles(text);
   if (files.length === 0) return tokens;
   return [
@@ -111,8 +115,8 @@ function withPastedSecretFiles(
       (token) => !files.some((file) => token.start < file.end && token.end > file.start),
     ),
     ...files.map((file) => ({
-      type: "mention" as const,
-      value: file.file,
+      type: "secret" as const,
+      value: file.name,
       source: text.slice(file.start, file.end),
       start: file.start,
       end: file.end,
@@ -188,7 +192,7 @@ function splitPromptTextIntoComposerSegments(text: string): ComposerPromptSegmen
         source: match.source,
       });
     } else {
-      segments.push({ type: "skill", name: match.value, source: match.source });
+      segments.push({ type: match.type, name: match.value, source: match.source });
     }
 
     cursor = match.end;
