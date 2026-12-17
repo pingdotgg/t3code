@@ -21,8 +21,15 @@ const ledger = (table: string) =>
     return rows.map((row) => [row.migration_id, row.name] as const);
   });
 
-const dropInbox = Effect.gen(function* () {
+const dropAfterSandboxes = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  yield* sql`DROP TRIGGER IF EXISTS trogon_task_deleted`;
+  yield* sql`DROP TRIGGER IF EXISTS trogon_task_changed`;
+  yield* sql`DROP TRIGGER IF EXISTS trogon_attempt_edited`;
+  yield* sql`DROP TRIGGER IF EXISTS trogon_attempt_finished`;
+  yield* sql`DROP TRIGGER IF EXISTS trogon_attempt_deleted`;
+  yield* sql`DROP TABLE trogon_task_attempts`;
+  yield* sql`DROP TABLE trogon_task_schedules`;
   yield* sql`DROP TABLE github_inbox_pages`;
   yield* sql`DROP TABLE github_inbox_outbox`;
   yield* sql`DROP TABLE github_inbox_done`;
@@ -37,6 +44,8 @@ const forkLedger: Array<readonly [number, string]> = [
   [6, "SharedBrokerSandboxConversations"],
   [7, "GitHubInbox"],
   [8, "GitHubInboxIndexes"],
+  [9, "TrogonTaskSchedules"],
+  [10, "TrogonTaskAttempts"],
 ];
 
 describe("fork migrations", () => {
@@ -70,7 +79,7 @@ describe("fork migrations", () => {
         yield* runForkMigrations();
         yield* sql`DROP TABLE broker_sandbox_conversations`;
         yield* sql`DROP TABLE broker_sandboxes`;
-        yield* dropInbox;
+        yield* dropAfterSandboxes;
         yield* sql`DROP TABLE fork_sql_migrations`;
         yield* sql`
         INSERT INTO effect_sql_migrations (migration_id, name) VALUES
@@ -119,7 +128,7 @@ it.effect(
       const sql = yield* SqlClient.SqlClient;
       yield* runForkMigrations();
       yield* sql`DROP TABLE broker_sandbox_conversations`;
-      yield* dropInbox;
+      yield* dropAfterSandboxes;
       yield* sql`DELETE FROM fork_sql_migrations WHERE migration_id > 5`;
       yield* sql`CREATE TABLE broker_sandbox_conversations (
       thread_id TEXT PRIMARY KEY,resource_id TEXT NOT NULL UNIQUE,request_id TEXT NOT NULL UNIQUE,
@@ -142,7 +151,7 @@ it.effect(
 const legacySandboxDatabase = Effect.fnUntraced(function* (level: 3 | 4 | 5) {
   const sql = yield* SqlClient.SqlClient;
   yield* runAllMigrations();
-  yield* dropInbox;
+  yield* dropAfterSandboxes;
   yield* sql`DELETE FROM fork_sql_migrations WHERE migration_id >= 3`;
   yield* sql`INSERT INTO fork_sql_migrations (migration_id,name,created_at) VALUES (3,'BrokerSandboxes','2026-01-01 00:00:03')`;
   if (level < 5) {
@@ -213,7 +222,7 @@ it.effect("upgrades the published main fork ledger without changing its existing
     yield* runAllMigrations();
     yield* sql`DROP TABLE broker_sandbox_conversations`;
     yield* sql`DROP TABLE broker_sandboxes`;
-    yield* dropInbox;
+    yield* dropAfterSandboxes;
     yield* sql`DELETE FROM fork_sql_migrations WHERE migration_id > 3`;
     const published = yield* sql`SELECT * FROM fork_sql_migrations ORDER BY migration_id`;
     assert.isTrue(yield* hasPendingAnyMigrations());

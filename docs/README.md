@@ -70,3 +70,4 @@ anything.
 - [03 · Release](./operations/03_release.md)
 - [04 · Observability](./operations/04_observability.md)
 - [05 · Relay observability](./operations/05_relay-observability.md)
+- [06 · Run scheduled tasks with Trogon](./operations/06_trogon-task-clock.md)

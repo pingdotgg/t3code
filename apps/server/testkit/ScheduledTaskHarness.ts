@@ -98,7 +98,7 @@ export interface ScheduledTaskDepsOptions {
  * `SqlClient`, allowing `ScheduledTaskService.layer` to be started or restarted against the same
  * SQLite database with zero `Layer.mock`.
  */
-function makeScheduledTaskDepsLayer(options: ScheduledTaskDepsOptions = {}) {
+export function makeScheduledTaskDepsLayer(options: ScheduledTaskDepsOptions = {}) {
   const layerNode = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
   const layerConfig = ServerConfig.layerTest("/repo", {
     prefix: "t3-sched-test-",

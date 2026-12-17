@@ -15,11 +15,35 @@ import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as Schedule from "./Schedule.ts";
 
-type Occurrence =
-  | { readonly _tag: "Due"; readonly task: ScheduledTask; readonly slot: DateTime.DateTime }
-  | { readonly _tag: "Missed"; readonly task: ScheduledTask; readonly now: DateTime.Zoned };
+export interface DeliveryReceipt {
+  readonly fireKey: string;
+  readonly slot: DateTime.DateTime;
+  // These writes share the service's transactions with the corresponding run state.
+  readonly isCurrent: Effect.Effect<boolean, ScheduledTaskError>;
+  readonly begin: (startedAt: string) => Effect.Effect<void, ScheduledTaskError>;
+  readonly settle: Effect.Effect<void, ScheduledTaskError>;
+}
 
-type OnOccurrence<E, R> = (occurrence: Occurrence) => Effect.Effect<void, E, R>;
+export interface InterruptedDelivery {
+  readonly fireKey: string;
+  readonly retrySlot: DateTime.DateTime | null;
+  readonly settle: Effect.Effect<void, ScheduledTaskError>;
+}
+
+export interface Tasks {
+  readonly list: Effect.Effect<ReadonlyArray<ScheduledTask>, ScheduledTaskError>;
+  readonly find: (
+    id: ScheduledTask["id"],
+  ) => Effect.Effect<ScheduledTask | null, ScheduledTaskError>;
+  readonly changed: Effect.Effect<void>;
+}
+
+type Occurrence = { readonly receipt?: DeliveryReceipt } & (
+  | { readonly _tag: "Due"; readonly task: ScheduledTask; readonly slot: DateTime.DateTime }
+  | { readonly _tag: "Missed"; readonly task: ScheduledTask; readonly now: DateTime.Zoned }
+);
+
+export type OnOccurrence<E, R> = (occurrence: Occurrence) => Effect.Effect<void, E, R>;
 
 export class TaskClock extends Context.Service<
   TaskClock,
@@ -29,8 +53,12 @@ export class TaskClock extends Context.Service<
     readonly nextRunAfterRun: typeof Schedule.nextRunAfterRun;
     readonly interruptedRunTiming: typeof Schedule.interruptedRunTiming;
     readonly invalidate: Effect.Effect<void>;
+    readonly interruptedDelivery?: (
+      task: ScheduledTask,
+    ) => Effect.Effect<InterruptedDelivery | undefined, ScheduledTaskError>;
     readonly register: <E, R>(
       onOccurrence: OnOccurrence<E, R>,
+      tasks: Tasks,
     ) => Effect.Effect<void, never, Scope.Scope | R>;
   }
 >()("t3/scheduledTasks/TaskClock") {}

@@ -3,6 +3,8 @@ import * as Effect from "effect/Effect";
 import * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import trogonTaskAttempts from "./ForkMigrations/010_TrogonTaskAttempts.ts";
+import trogonTaskSchedules from "./ForkMigrations/009_TrogonTaskSchedules.ts";
 import projectCoordinatorWorkers from "./ForkMigrations/003_ProjectCoordinatorWorkers.ts";
 import {
   BUILD_MIGRATION_HEAD,
@@ -154,6 +156,8 @@ const forkMigrationEntries = [
       yield* sql`CREATE INDEX github_inbox_done_item ON github_inbox_done (account_id, repository, number)`;
     }),
   ],
+  [9, "TrogonTaskSchedules", trogonTaskSchedules],
+  [10, "TrogonTaskAttempts", trogonTaskAttempts],
 ] as const;
 
 interface ForkLedgerRow {
