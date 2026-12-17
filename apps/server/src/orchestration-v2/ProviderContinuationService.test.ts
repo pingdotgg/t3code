@@ -138,6 +138,58 @@ describe("ProviderContinuationService", () => {
     }).pipe(Effect.provide(harnessLayer("continuation-message-text")), Effect.scoped),
   );
 
+  it.effect("retires a former provider's wake after a handoff and sends the notice as text", () =>
+    Effect.gen(function* () {
+      yield* createThread(threadId);
+      const now = yield* DateTime.now;
+      const handoffTarget = ProviderThreadId.make("provider-thread:handoff-target");
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: [
+          {
+            id: EventId.make("evt:handoff-target"),
+            type: "provider-thread.updated",
+            threadId,
+            occurredAt: now,
+            payload: {
+              id: handoffTarget,
+              appThreadId: threadId,
+              ownerNodeId: null,
+              driver,
+              providerInstanceId: instanceId,
+              providerSessionId: null,
+              nativeThreadRef: null,
+              nativeConversationHeadRef: null,
+              status: "idle",
+              firstRunOrdinal: null,
+              lastRunOrdinal: null,
+              handoffIds: [],
+              forkedFrom: null,
+              createdAt: now,
+              updatedAt: now,
+            },
+          },
+        ],
+      });
+      const messageCommitted = yield* awaitEvent(
+        (event) => event.type === "message.updated" && event.threadId === threadId,
+      );
+      const cleared = yield* Deferred.make<void>();
+      yield* (yield* ProviderContinuationRequests.ProviderContinuationRequests).offer({
+        threadId,
+        providerThreadId,
+        driver,
+        detail: null,
+        clearIfCurrent: () => Deferred.succeed(cleared, undefined),
+      });
+      yield* Deferred.await(cleared);
+      yield* Fiber.join(messageCommitted);
+
+      const projection = yield* (yield* Orchestrator.OrchestratorV2).getThreadProjection(threadId);
+      assert.equal(projection.messages[0]?.creationSource, "server");
+      assert.equal(projection.thread.activeProviderThreadId, handoffTarget);
+    }).pipe(Effect.provide(harnessLayer("continuation-after-handoff")), Effect.scoped),
+  );
+
   it.effect(
     "a project-disabled instance refuses a delegated-completion wake exactly once, disposes it, and never retries",
     () =>
