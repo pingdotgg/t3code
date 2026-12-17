@@ -139,16 +139,19 @@ it("pairs over link-local addresses only when no other external address exists",
     family: "IPv6",
     scopeid: 0,
   });
-  const pair = (interfaces: Record<string, NodeOS.NetworkInterfaceInfo[]>) =>
-    resolveHeadlessConnectionString("0.0.0.0", 3773, { interfaces, platform: "win32" });
+  const pair = (host: string, interfaces: Record<string, NodeOS.NetworkInterfaceInfo[]>) =>
+    resolveHeadlessConnectionString(host, 3773, { interfaces, platform: "win32" });
 
-  expect(pair({ "Ethernet 2": [ipv4("169.254.83.10")], "Wi-Fi": [ipv4("192.168.1.5")] })).toBe(
-    "http://192.168.1.5:3773",
-  );
-  expect(pair({ eth0: [ipv6("fe80::1c2:3ff:fe04:506"), ipv6("2001:db8::5")] })).toBe(
+  expect(
+    pair("0.0.0.0", { "Ethernet 2": [ipv4("169.254.83.10")], "Wi-Fi": [ipv4("192.168.1.5")] }),
+  ).toBe("http://192.168.1.5:3773");
+  expect(pair("::", { eth0: [ipv6("fe80::1c2:3ff:fe04:506"), ipv6("2001:db8::5")] })).toBe(
     "http://[2001:db8::5]:3773",
   );
-  expect(pair({ "Ethernet 2": [ipv4("169.254.83.10")] })).toBe("http://169.254.83.10:3773");
+  // An IPv4 listener cannot serve the IPv6 address, so the link-local IPv4 one still wins.
+  expect(pair("0.0.0.0", { eth0: [ipv4("169.254.83.10"), ipv6("2001:db8::5")] })).toBe(
+    "http://169.254.83.10:3773",
+  );
 });
 
 it("names the bound loopback address instead of localhost", () => {
