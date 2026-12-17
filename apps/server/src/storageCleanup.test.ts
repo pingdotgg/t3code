@@ -2935,6 +2935,30 @@ describe("storage cleanup reports and local file policies", () => {
       }),
     ),
   );
+  it.effect("removes a worktree whose creation lock outlived the server that took it", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const fixture = yield* cleanupFixture();
+        fixture.setThreads([
+          shell({ branch: "feature", worktreePath: fixture.worktree, archivedAt: at(-DAY_MS) }),
+        ]);
+        // What createWorktree leaves when the server stops before it releases its own lock.
+        yield* fixture.command(fixture.repo, [
+          "worktree",
+          "lock",
+          "--reason",
+          "t3-create-00000000-0000-4000-8000-000000000000",
+          fixture.worktree,
+        ]);
+        const report = yield* fixture.service.runNow;
+        expect(report.entries).toEqual([
+          expect.objectContaining({ path: fixture.worktree, outcome: "removed" }),
+        ]);
+        expect(yield* fixture.fs.exists(fixture.worktree)).toBe(false);
+      }),
+    ),
+  );
   it.live.each([
     ["before-check", "stored"],
     ["while-measuring", "stored"],
