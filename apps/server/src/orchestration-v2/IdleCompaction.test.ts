@@ -553,9 +553,13 @@ describe("IdleCompactionService", () => {
           ],
         });
         for (let index = 0; index < 50; index++) yield* Effect.yieldNow;
+        // A foreground compaction now would duplicate the copy and discard it when it lands.
+        expect(dispatched).toEqual([]);
+        // The copy failed, so the idle timer falls back to a plain `/compact`, once.
+        yield* compactions.dropWhere(() => true);
+        for (let index = 0; index < 50; index++) yield* Effect.yieldNow;
       }).pipe(Effect.provide(runtimeLayer));
-      // A foreground compaction now would duplicate the copy and discard it when it lands.
-      expect(dispatched).toEqual([]);
+      expect(dispatched).toEqual([`server:idle-compact:${threadId}:${runId}`]);
     }),
   );
 
