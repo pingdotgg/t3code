@@ -11,7 +11,7 @@ import * as LayersFixtures from "../../services/layers.test-fixtures.ts";
 import { ImageLightbox } from "../../ui/ImageLightbox.ts";
 import { Toast } from "../../ui/index.ts";
 import { ChatMarkdown, renderWordsHtml, shiftSpeechOffsets } from "../wordsMarkdown.ts";
-import { splitMarkdownBlocks } from "./streamBlocks.ts";
+import { splitMarkdownBlocks, splitMarkdownStreamBlocks } from "./streamBlocks.ts";
 
 // Whitespace between top-level blocks collapses in the rendered message.
 const html = (source: string, offset = 0) => {
@@ -52,6 +52,28 @@ describe("splitMarkdownBlocks", () => {
       expect(drawn.join("")).toBe(html(source));
     }
   });
+
+  vitestIt(
+    "keeps the finished blocks while a later chunk only grows the tail, as apps/web (#56520)",
+    () => {
+      splitMarkdownBlocks("# One\n\n## Two\n\n");
+      const first = splitMarkdownStreamBlocks("# One\n\n## Two\n\nPara");
+      const second = splitMarkdownStreamBlocks("# One\n\n## Two\n\nParagraph continues");
+      expect(first).toEqual({
+        finished: ["# One\n\n", "## Two\n\n"],
+        finishedLength: "# One\n\n## Two\n\n".length,
+        tail: "Para",
+      });
+      expect(second?.finished).toBe(first?.finished);
+      expect(second?.finishedLength).toBe(first?.finishedLength);
+      expect(second?.tail).toBe("Paragraph continues");
+      expect(splitMarkdownBlocks("# One\n\n## Two\n\nPara")).toEqual([
+        "# One\n\n",
+        "## Two\n\n",
+        "Para",
+      ]);
+    },
+  );
 });
 
 const INTRO = "## Review notes\n\nPreserve this sentence.\n\n";
