@@ -1343,9 +1343,14 @@ it.effect("routes a hosted reference to another repository through a project on 
   Effect.gen(function* () {
     const seen: Array<{ cwd: string; repository: string; host: string }> = [];
     let projectReads = 0;
+    let failNextRead = false;
     const service = yield* makeService({
       onProjectRead: () => {
         projectReads += 1;
+        if (failNextRead) {
+          failNextRead = false;
+          throw new Error("transient project read failure");
+        }
       },
       projects: [
         project({ id: "frontend", title: "web", workspaceRoot: "/web", repository: "acme/web" }),
@@ -1382,6 +1387,14 @@ it.effect("routes a hosted reference to another repository through a project on 
     assert.strictEqual(projectReads, readsPerReference + 2);
     yield* read(11);
     assert.strictEqual(projectReads, readsPerReference * 2 + 2);
+
+    // A failed read is not replayed to later lookups in the same sweep.
+    const recovered = yield* service.withSharedProjectReads(
+      Effect.sync(() => {
+        failNextRead = true;
+      }).pipe(Effect.andThen(Effect.exit(read(12))), Effect.andThen(read(13))),
+    );
+    assert.strictEqual(recovered.number, 7);
   }),
 );
 
@@ -2110,6 +2123,31 @@ it.effect("deduplicates routed PR reports without dropping draft changes", () =>
       events.map((event) => event.number),
       [1, 1, 1, 1],
     );
+  }),
+);
+
+it.effect("shares artifact reads only for the same page and revision", () =>
+  Effect.gen(function* () {
+    let reads = 0;
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequestArtifacts: () =>
+            Effect.sync(() => {
+              reads += 1;
+              return { items: [], hasNextPage: false };
+            }),
+        }),
+      ],
+    });
+    const ref = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1, page: 1 };
+    yield* Effect.all([service.artifacts(ref), service.artifacts(ref)], { concurrency: 2 });
+    yield* service.artifacts(ref);
+    expect(reads).toBe(1);
+    yield* service.artifacts({ ...ref, page: 2 });
+    yield* service.artifacts({ ...ref, headSha: "a".repeat(40) });
+    expect(reads).toBe(3);
   }),
 );
 

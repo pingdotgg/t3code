@@ -1,3 +1,6 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's symlink has no type argument, and Windows needs a junction to link without elevation.
+import * as NodeFSP from "node:fs/promises";
+
 import { ProviderDriverKind, type CodexSettings } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -29,6 +32,7 @@ const KNOWN_SHARED_DIRECTORIES = [
   "mcp-oauth-locks",
   "thread-writer-locks",
 ] as const;
+const KNOWN_SHARED_DIRECTORY_NAMES: ReadonlySet<string> = new Set(KNOWN_SHARED_DIRECTORIES);
 
 // auth.lock guards the shadow home's private auth.json.
 const PRIVATE_ENTRY_NAMES = new Set(["auth.json", "auth.lock", "models_cache.json"]);
@@ -387,6 +391,23 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
           cause,
         }),
     }),
+    // Windows refuses symlinks without Developer Mode, but a junction needs no privilege.
+    // Junctions only link directories on local volumes, so they are only a fallback.
+    Effect.catch((error) =>
+      Effect.gen(function* () {
+        const isDirectory =
+          (yield* HostProcess.isWindows) &&
+          (yield* input.fileSystem.stat(target).pipe(
+            Effect.map((info) => info.type === "Directory"),
+            Effect.orElseSucceed(() => false),
+          ));
+        if (!isDirectory) return yield* error;
+        return yield* Effect.tryPromise({
+          try: () => NodeFSP.symlink(target, link, "junction"),
+          catch: () => error,
+        });
+      }),
+    ),
   );
 
   if (state._tag === "NotSymlink") {
@@ -603,6 +624,7 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
 
   // Links created before a later step fails stay on disk, so their ownership is persisted
   // whether or not the rest of materialization succeeds.
+  const isWindows = yield* HostProcess.isWindows;
   const materializeLinks = Effect.gen(function* () {
     yield* Effect.forEach(
       entries,
@@ -610,7 +632,7 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
         if (isPrivateEntryName(entryName)) {
           return Effect.void;
         }
-        return ensureSymlink({
+        const linked = ensureSymlink({
           fileSystem,
           sharedHomePath: layout.sharedHomePath,
           effectiveHomePath,
@@ -622,10 +644,28 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
               createdNow.push(entryName);
             }
           }),
-          // Creating the link and recording it must not be split by an interruption, or the
-          // finalizer would see a link on disk that it has no record of.
-          Effect.uninterruptible,
         );
+        // Without Developer Mode, Windows refuses to symlink a file, and Codex then creates its own
+        // copy in the shadow home. Either way the entry stays local instead of disabling the provider.
+        const tolerated =
+          isWindows && !KNOWN_SHARED_DIRECTORY_NAMES.has(entryName)
+            ? linked.pipe(
+                Effect.catchIf(
+                  (error) =>
+                    error._tag === "CodexShadowHomeEntryConflictError" ||
+                    (error._tag === "CodexShadowHomeFileSystemError" &&
+                      error.operation === "symlink"),
+                  (error) =>
+                    Effect.logDebug("Codex shadow home entry is not shared.", {
+                      entryName,
+                      detail: error.message,
+                    }),
+                ),
+              )
+            : linked;
+        // Creating the link and recording it must not be split by an interruption, or the
+        // finalizer would see a link on disk that it has no record of.
+        return tolerated.pipe(Effect.uninterruptible);
       },
       { discard: true },
     );

@@ -44,7 +44,8 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
-import android.widget.TextView
+import android.text.StaticLayout
+import android.view.accessibility.AccessibilityNodeInfo
 import com.margelo.nitro.app.t3highlights.T3HighlightsNative
 import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.callAndForget
@@ -154,13 +155,36 @@ private constructor(
 
   override fun prewarm(markdown: String, styleJson: String, linksJson: String, width: Double) {
     if (markdown.isEmpty()) return
-    val density = AndroidHost.context.resources.displayMetrics.density
-    val style = parseStyle(styleJson)
-    val links = parseLinkVariants(linksJson)
-    val document = renderCached(markdown, styleJson, linksJson, style, links, density, false, null)
-    // A code block's and a table's layout do not depend on the width, so they are built here too.
-    for (segment in document.segments) {
-      if (segment is CodeSegment) segment.layout else if (segment is TableSegment) segment.grid
+    val metrics = AndroidHost.context.resources.displayMetrics
+    val density = metrics.density
+    val widthPx = if (width > 0 && width.isFinite()) ceil(width.toFloat() * density).toInt().coerceAtLeast(1) else 0
+    val key = cacheKey(styleJson, linksJson, density, false, markdown)
+    val cached = renderedCache.get(key)
+    if (
+      cached != null &&
+      !cached.missingImages &&
+      (widthPx == 0 || cached.segments.all { it !is TextSegment || it.blockImages.isNotEmpty() || it.hasCachedLayout(widthPx) })
+    ) {
+      return
+    }
+    prewarmExecutor.execute {
+      try {
+        val style = parseStyle(styleJson)
+        val links = parseLinkVariants(linksJson)
+        val document = renderCached(markdown, styleJson, linksJson, style, links, density, false, null)
+        val textSizePx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, style.bodyFontSize, metrics)
+        val quoteIndent = (QUOTE_INDENT_DP * density).roundToInt()
+        for (segment in document.segments) {
+          when (segment) {
+            is TextSegment -> if (widthPx > 0 && segment.blockImages.isEmpty() && segment.text.isNotEmpty()) {
+              val segWidth = (widthPx - segment.quoteDepth * quoteIndent).coerceAtLeast(1)
+              segment.layoutFor(segWidth, textSizePx, style.bodyColor, style.linkColor, density, exact = false)
+            }
+            is CodeSegment -> segment.layout
+            is TableSegment -> segment.grid
+          }
+        }
+      } catch (_: Throwable) {}
     }
   }
 
@@ -279,7 +303,7 @@ private constructor(
     private val mainHandler = Handler(Looper.getMainLooper())
     private const val LOG_TAG = "T3Markdown"
     private val EMPTY_DOCUMENT = RenderedDocument(emptyList(), false)
-    private val styleCache = HashMap<String, MarkdownStyle>(16)
+    private val styleCache = LruCache<String, MarkdownStyle>(16)
     private val linkVariantCache = LruCache<String, DocumentLinks>(64)
     private val renderedCache = LruCache<String, RenderedDocument>(128)
     private val imageBitmapCache = object : LruCache<String, Bitmap>(16 * 1024 * 1024) {
@@ -289,6 +313,12 @@ private constructor(
     private val imageHttpClient = OkHttpClient()
     private val imageExecutor = Executors.newFixedThreadPool(3) { r ->
       Thread(r, "t3-md-image").apply { isDaemon = true }
+    }
+    private val prewarmExecutor = Executors.newSingleThreadExecutor { r ->
+      Thread(r, "t3-md-prewarm").apply {
+        isDaemon = true
+        priority = Thread.MIN_PRIORITY
+      }
     }
 
     override fun constructor(): HybridT3MarkdownView {
@@ -413,7 +443,7 @@ private constructor(
 
     private fun parseStyle(json: String): MarkdownStyle {
       if (json.isEmpty()) return MarkdownStyle.DEFAULT
-      styleCache[json]?.let { return it }
+      styleCache.get(json)?.let { return it }
       val parsed = try {
         val obj = JSONObject(json)
         val bodyColor = parseCssColor(obj.optString("paragraphColor")) ?: Color.DKGRAY
@@ -496,8 +526,7 @@ private constructor(
       } catch (_: Throwable) {
         MarkdownStyle.DEFAULT
       }
-      if (styleCache.size >= 16) styleCache.clear()
-      styleCache[json] = parsed
+      styleCache.put(json, parsed)
       return parsed
     }
 
@@ -1514,15 +1543,18 @@ private constructor(
       sb.append(label)
       val iconStart = label.indexOfFirst { !it.isWhitespace() }
       // A replacement reads as a neutral character, so right-to-left text keeps its words in order without one.
-      if (icon != null && iconStart >= 0 && !hasRightToLeft(label)) {
+      val drawIcon = icon != null && iconStart >= 0 && !hasRightToLeft(label)
+      // Keep underline off only when an icon span provides the non-color cue (pills returned above).
+      val underline = style.linkUnderline && !drawIcon
+      if (drawIcon && icon != null) {
         sb.setSpan(
-          MarkdownLinkIconSpan(icon, variant?.iconTint, color, style.linkUnderline),
+          MarkdownLinkIconSpan(icon, variant?.iconTint, color, underline),
           start + iconStart,
           start + iconRunEnd(label, iconStart, style.bodyFontSize * context.density),
           EXCLUSIVE,
         )
       }
-      sb.setSpan(MarkdownLinkSpan(url, color, style.linkUnderline), start, sb.length, EXCLUSIVE)
+      sb.setSpan(MarkdownLinkSpan(url, color, underline), start, sb.length, EXCLUSIVE)
     }
 
     /** Plain text, where the document's `textLinkPattern` (a `$skill` or a model mention) makes links. */
@@ -2190,7 +2222,7 @@ internal class TaskCheckboxSpan(
  */
 internal class MarkdownImageSpan(
   val url: String,
-  private val alt: String,
+  val alt: String,
   private val bitmap: Bitmap?,
   val block: Boolean,
   private val maxHeightPx: Float,
@@ -2376,10 +2408,11 @@ private class SimpleLineHeightSpan(private val targetHeight: Int) : LineHeightSp
 }
 
 /** One run of a document's text. */
-internal class MarkdownTextView(context: Context) : TextView(context) {
+internal class MarkdownTextView(context: Context) : View(context) {
   private var callbacks: MarkdownCallbacks? = null
+  private var segment: TextSegment? = null
   private var boundStyle: MarkdownStyle? = null
-  private var blockImages: Array<MarkdownImageSpan> = emptyArray()
+  private var renderedLayout: StaticLayout? = null
   private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
   private var downX = 0f
   private var downY = 0f
@@ -2393,44 +2426,49 @@ internal class MarkdownTextView(context: Context) : TextView(context) {
     callbacks?.onLinkLongClick?.invoke(url, this, downX, downY)
   }
 
-  init {
-    textSize = 16f
-    includeFontPadding = false
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-      breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
-    }
-  }
-
   fun bind(segment: TextSegment, style: MarkdownStyle, callbacks: MarkdownCallbacks) {
     this.callbacks = callbacks
-    if (boundStyle !== style) {
-      boundStyle = style
-      setTextColor(style.bodyColor)
-      setTextSize(TypedValue.COMPLEX_UNIT_SP, style.bodyFontSize)
-      setLinkTextColor(style.linkColor)
-    }
-    blockImages = segment.blockImages
-    // A view that already has a width lays the new text out at once, before it is measured again.
-    val known = width - paddingLeft - paddingRight
-    if (known > 0) for (image in blockImages) image.availablePx = known
-    text = segment.text
+    this.segment = segment
+    this.boundStyle = style
+    this.renderedLayout = null
+    requestLayout()
+    invalidate()
   }
 
   /** Lets go of the document before the view waits in the pool. */
   fun unbind() {
     removeCallbacks(linkLongPress)
     callbacks = null
-    blockImages = emptyArray()
-    text = ""
+    segment = null
+    boundStyle = null
+    renderedLayout = null
   }
 
   override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-    if (blockImages.isNotEmpty()) {
-      val offered =
-        if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED) 0 else MeasureSpec.getSize(widthMeasureSpec)
-      for (image in blockImages) image.availablePx = offered
+    val seg = segment
+    val style = boundStyle
+    if (seg == null || style == null || seg.text.isEmpty()) {
+      renderedLayout = null
+      setMeasuredDimension(0, 0)
+      return
     }
-    super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+    val mode = MeasureSpec.getMode(widthMeasureSpec)
+    val available = if (mode == MeasureSpec.UNSPECIFIED) 0 else MeasureSpec.getSize(widthMeasureSpec)
+    val exact = mode == MeasureSpec.EXACTLY
+    val metrics = resources.displayMetrics
+    val textSizePx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, style.bodyFontSize, metrics)
+    val built = seg.layoutFor(available, textSizePx, style.bodyColor, style.linkColor, metrics.density, exact)
+    renderedLayout = built
+    setMeasuredDimension(seg.measuredWidthFor(built, exact, available), built.height)
+  }
+
+  override fun onDraw(canvas: Canvas) {
+    renderedLayout?.draw(canvas)
+  }
+
+  override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+    super.onInitializeAccessibilityNodeInfo(info)
+    segment?.text?.let { info.text = it }
   }
 
   override fun onDetachedFromWindow() {
@@ -2440,9 +2478,7 @@ internal class MarkdownTextView(context: Context) : TextView(context) {
   }
 
   override fun onTouchEvent(event: MotionEvent): Boolean {
-    // `Spanned`, not `Spannable`: a TextView keeps the text it is given as a read-only SpannedString,
-    // so asking for the mutable kind found nothing and no link or image was ever pressed.
-    val spanned = text as? Spanned ?: return false
+    val spanned = segment?.text as? Spanned ?: return false
     when (event.actionMasked) {
       MotionEvent.ACTION_DOWN -> {
         downX = event.x
@@ -2502,9 +2538,9 @@ internal class MarkdownTextView(context: Context) : TextView(context) {
 
   /** Sets the link, image or task checkbox under the point as the touch's target. */
   private fun findTargetAt(spanned: Spanned, x: Float, y: Float) {
-    val layout = layout ?: return
-    val tx = (x - totalPaddingLeft + scrollX).toInt()
-    val ty = (y - totalPaddingTop + scrollY).toInt()
+    val layout = renderedLayout ?: return
+    val tx = x.toInt()
+    val ty = y.toInt()
     if (ty < 0 || ty > layout.height) return
     val line = layout.getLineForVertical(ty)
     if (tx < layout.getLineLeft(line) || tx > layout.getLineRight(line)) return

@@ -1039,10 +1039,10 @@ private object AndroidDeviceSignals {
         }
         override fun onActivityPaused(activity: Activity) {}
         override fun onActivityStopped(activity: Activity) {
-          if (activity.isChangingConfigurations) return
+          // The recreated activity's onActivityStarted re-increments, so always decrement here.
           val wentBackground = synchronized(lock) {
             startedActivities = (startedActivities - 1).coerceAtLeast(0)
-            startedActivities == 0
+            startedActivities == 0 && !activity.isChangingConfigurations
           }
           if (wentBackground) updateState("background")
         }

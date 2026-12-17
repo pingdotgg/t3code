@@ -12,11 +12,12 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 
-import * as CodexAdapter from "../src/orchestration-v2/Adapters/CodexAdapter.ts";
+import * as CodexAdapterSupport from "../src/orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 /** A turn the adapter was asked to run: its thread and the text the provider got. */
@@ -48,11 +49,18 @@ export const makeCapturingCodexAdapter = (
   ({
     instanceId,
     driver,
-    getCapabilities: () => Effect.succeed(CodexAdapter.CodexProviderCapabilities),
+    getCapabilities: () => Effect.succeed(CodexAdapterSupport.CodexProviderCapabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (sessionInput) =>
       Effect.gen(function* () {
         const events = yield* PubSub.unbounded<ProviderAdapter.ProviderAdapterEvent>();
+        const heldTurns = new Map<
+          ProviderTurnId,
+          {
+            readonly fiber: Fiber.Fiber<void>;
+            readonly turnInput: ProviderAdapter.ProviderAdapterTurnInput;
+          }
+        >();
         const now = yield* DateTime.now;
         const providerSession: OrchestrationV2ProviderSession = {
           id: sessionInput.providerSessionId,
@@ -61,7 +69,7 @@ export const makeCapturingCodexAdapter = (
           status: "ready",
           cwd: sessionInput.runtimePolicy.cwd ?? process.cwd(),
           model: options.modelSelection.model,
-          capabilities: CodexAdapter.CodexProviderCapabilities,
+          capabilities: CodexAdapterSupport.CodexProviderCapabilities,
           createdAt: now,
           updatedAt: now,
           lastError: null,
@@ -188,15 +196,38 @@ export const makeCapturingCodexAdapter = (
                   events,
                   providerTurnUpdate(turnInput, "running", yield* DateTime.now, null),
                 );
-                yield* Effect.forkDetach(
-                  options.holdTurn.pipe(Effect.andThen(finishTurn(turnInput))),
+                const providerTurnId = ProviderTurnId.make(
+                  `provider-turn:${turnInput.threadId}:${turnInput.runOrdinal}`,
                 );
+                const fiber = yield* Effect.forkDetach(
+                  options.holdTurn.pipe(
+                    Effect.andThen(finishTurn(turnInput)),
+                    Effect.ensuring(Effect.sync(() => heldTurns.delete(providerTurnId))),
+                  ),
+                );
+                heldTurns.set(providerTurnId, { fiber, turnInput });
                 return;
               }
               yield* finishTurn(turnInput);
             }),
           steerTurn: () => Effect.void,
-          interruptTurn: () => Effect.void,
+          // A held turn ends as interrupted, as a live provider reports after Stop.
+          interruptTurn: ({ providerTurnId }) =>
+            Effect.gen(function* () {
+              const held = heldTurns.get(providerTurnId);
+              if (held === undefined) return;
+              yield* Fiber.interrupt(held.fiber);
+              yield* PubSub.publish(events, {
+                type: "turn.terminal",
+                driver,
+                providerThreadId: held.turnInput.providerThread.id,
+                providerTurnId,
+                runOrdinal: held.turnInput.runOrdinal,
+                status: "interrupted",
+                failure: null,
+                threadDisposition: "reusable",
+              });
+            }),
           respondToRuntimeRequest: () => Effect.void,
           readThreadSnapshot: () => unimplemented("readThreadSnapshot unused in this test"),
           rollbackThread: () => unimplemented("rollbackThread unused in this test"),
