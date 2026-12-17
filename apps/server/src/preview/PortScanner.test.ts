@@ -1099,11 +1099,12 @@ effectIt.effect(
                 );
               }
               const withEnvironment = input.args.includes("-E");
+              // The parent's command line is visible even when ps omits its environment.
               const withParent = input.args.includes("pid=,ppid=,pgid=,command=");
               return Effect.succeed(
                 processOutput(
-                  `  4242${withParent ? " 4300 4242" : ""} ${command(leader, withEnvironment)}\n` +
-                    `  4300${withParent ? " 4200 4300" : ""} ${command(parent, withEnvironment)}\n`,
+                  `  4242${withParent ? " 4300 4242" : " 501"} ${command(leader, withEnvironment)}\n` +
+                    `  4300${withParent ? " 4200 4300" : " 501"} ${command(parent, withParent && withEnvironment)}\n`,
                 ),
               );
             },

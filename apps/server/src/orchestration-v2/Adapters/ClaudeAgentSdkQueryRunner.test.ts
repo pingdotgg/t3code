@@ -655,20 +655,31 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
     return new Promise<void>((resolve) => ready.once("data", () => resolve()));
   };
 
-  // A fresh CLI with no job: its group watcher starts after the turn did, and is no work.
-  it.effect("finds no job on a CLI launched for the turn that started none", () =>
+  // Use a fixed table. On a busy host an unrelated unreadable process also prevents reuse.
+  it.effect("ignores the fresh CLI's group watcher but counts its next child", () =>
     Effect.gen(function* () {
-      const cli = fakeClaudeCli(['echo > "${0%/*}/ready"', "exec cat > /dev/null"].join("\n"));
-      const dir = NodePath.dirname(cli);
-      yield* Effect.addFinalizer(() =>
-        Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
+      const cli = processRow(1000, 10, 1);
+      const watcher = {
+        ...processRow(1001, cli.pid, 1),
+        pgid: cli.pid,
+        startTimeMicros: 1_100_000,
+      };
+      const worker = { ...processRow(1002, cli.pid, 1), pgid: cli.pid, startTimeMicros: 1_200_000 };
+      const tables = [
+        [cli, watcher],
+        [cli, worker, watcher],
+      ];
+      const tracker = makeClaudeDescendantPoll(Effect.sync(() => tables.shift() ?? [])).track(
+        cli.pid,
       );
-      const ready = readyFifo(dir);
-      const turnStart = DateTime.nowUnsafe();
-      const session = yield* openFakeCli(cli).pipe(Effect.provide(realQueryRunner));
-      yield* Effect.promise(() => ready);
-      assert.isFalse(yield* session.jobsRunSince(turnStart));
-      yield* session.close;
+      assert.deepStrictEqual(yield* tracker.startedSinceWhileRunning(1), {
+        work: [],
+        startedSince: [],
+      });
+      assert.deepStrictEqual(yield* tracker.startedSinceWhileRunning(1), {
+        work: [worker],
+        startedSince: [],
+      });
     }),
   );
 
@@ -725,15 +736,39 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
         markedMacOsProcesses({
           rows,
           marker,
-          run: (input) =>
-            input.args[0] === "-E"
-              ? answers.environments
-                ? Effect.succeed(output(`4242 sleep 600 ${marker}`))
-                : Effect.fail(timedOut)
-              : answers.executables
+          run: ({ args }) => {
+            if (args.includes("pid=,comm=")) {
+              return answers.executables
                 ? Effect.succeed(output("4242 /bin/sleep"))
-                : Effect.fail(timedOut),
+                : Effect.fail(timedOut);
+            }
+            if (!answers.environments) return Effect.fail(timedOut);
+            return Effect.succeed(
+              output(args.includes("-E") ? `4242 501 sleep 600 ${marker}` : "4242 501 sleep 600"),
+            );
+          },
         });
+
+      // A restricted process can show only argv, even when ps -E succeeds.
+      const unmarked = (command: string, extended: string) =>
+        markedMacOsProcesses({
+          rows,
+          marker,
+          run: ({ args }) => Effect.succeed(output(args.includes("-E") ? extended : command)),
+        }).pipe(Effect.provideService(HostProcess.UserId, 501));
+      assert.deepEqual(yield* unmarked("4242 501 sleep 600", "4242 501 sleep 600"), {
+        marked: [],
+        complete: false,
+      });
+      assert.deepEqual(yield* unmarked("4242 502 sleep 600", "4242 502 sleep 600"), {
+        marked: [],
+        complete: true,
+      });
+      const argv = `4242 501 echo ${marker}`;
+      assert.deepEqual(yield* unmarked(argv, `${argv} PATH=/usr/bin`), {
+        marked: [],
+        complete: true,
+      });
 
       // The launchd root exits before ps can name it. Its child is still marked.
       const partial = yield* markedMacOsProcesses({
@@ -741,9 +776,9 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
         marker,
         run: ({ args }) =>
           Effect.succeed(
-            args[0] === "-E"
-              ? output(`4243 sleep 600 ${marker}`)
-              : { ...output(""), code: ChildProcessSpawner.ExitCode(1) },
+            args.includes("pid=,comm=")
+              ? { ...output(""), code: ChildProcessSpawner.ExitCode(1) }
+              : output(args.includes("-E") ? `4243 501 sleep 600 ${marker}` : "4243 501 sleep 600"),
           ),
       });
       assert.deepEqual(partial, { marked: [], complete: false });
@@ -980,7 +1015,6 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
 
   it.effect("spares LaunchServices .app bundles but still stops other marked macOS jobs", () =>
     Effect.gen(function* () {
-      const marker = "T3CODE_CLAUDE_CLI=cli-test-id";
       const rows = [
         processRow(4728, 1, 10),
         processRow(4729, 4728, 11),
@@ -988,15 +1022,9 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
         processRow(6001, 6000, 10),
         processRow(7000, 1, 10),
       ];
-      const psEnvOutput = [
-        ` 4728 /Applications/My App.app/Contents/MacOS/My App PATH=/usr/bin ${marker}`,
-        ` 4729 /Applications/My App.app/Contents/Frameworks/Helper.app/Contents/MacOS/Helper ${marker}`,
-        ` 5100 /usr/local/bin/node server.js /Applications/My App.app/Contents/MacOS/My App ${marker}`,
-        ` 6001 /Applications/My App.app/Contents/MacOS/My App ${marker}`,
-        " 7000 /usr/local/bin/node unrelated.js PATH=/usr/bin",
-      ].join("\n");
+      const marked = new Set([4728, 4729, 5100, 6001]);
       const select = (comm: string) =>
-        selectMarkedMacOsDescendants(rows, psEnvOutput, marker, () => Effect.succeed(comm));
+        selectMarkedMacOsDescendants(rows, marked, () => Effect.succeed(comm));
 
       const selected = yield* select(
         [" 4728 /Applications/My App.app/Contents/MacOS/My App", " 5100 /usr/local/bin/node"].join(

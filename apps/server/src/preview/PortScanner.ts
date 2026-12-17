@@ -26,6 +26,7 @@ import * as Semaphore from "effect/Semaphore";
 import { FetchHttpClient, HttpClient } from "effect/http";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import { readMacOsProcessEnvironments } from "../process/macOsProcessEnvironment.ts";
 import * as ProcessLauncher from "../process/ProcessLauncher.ts";
 import * as WindowsProcessEnvironment from "../process/windowsProcessEnvironment.ts";
 import * as WindowsProcessNames from "../process/windowsProcessNames.ts";
@@ -503,15 +504,6 @@ const windowsAgentListeners = (
 
 /** How far above an MCP server this server is looked for: an npm CLI is `cmd`, `node`, binary. */
 const WINDOWS_AGENT_CLI_ANCESTORS = 4;
-
-const parsePsCommandLines = (raw: string): ReadonlyMap<number, string> => {
-  const lines = new Map<number, string>();
-  for (const line of raw.split("\n")) {
-    const match = /^\s*(\d+)\s(.*)$/.exec(line);
-    if (match) lines.set(Number(match[1]), match[2]!);
-  }
-  return lines;
-};
 
 /** Splits `/proc/<pid>/environ` on NUL, or the environment macOS `ps -E` appends on spaces. */
 const parseEnvironmentVariables = (
@@ -1451,36 +1443,13 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       );
       return new Map(read.flatMap(Option.toArray));
     }
-    const readCommandLines = (withEnvironment: boolean) =>
-      processRunner
-        .run({
-          command: "ps",
-          args: [
-            ...(withEnvironment ? ["-E"] : []),
-            "-ww",
-            "-o",
-            "pid=,command=",
-            "-p",
-            pids.join(","),
-          ],
-          timeout: Duration.millis(PS_TIMEOUT_MS),
-          maxOutputBytes: PS_MAX_OUTPUT_BYTES,
-        })
-        .pipe(
-          Effect.map((result) => parsePsCommandLines(result.stdout)),
-          Effect.orElseSucceed(() => new Map<number, string>()),
-        );
-    // `ps -E` prints the environment after the arguments, so the arguments alone are read
-    // separately and only what follows them counts as environment.
-    const [withEnvironment, argumentsOnly] = yield* Effect.all(
-      [readCommandLines(true), readCommandLines(false)],
-      { concurrency: 2 },
+    const rows = yield* readMacOsProcessEnvironments({ run: processRunner.run, pids }).pipe(
+      Effect.orElseSucceed(() => []),
     );
     const variables = new Map<number, ReadonlyMap<string, string>>();
-    for (const [pid, line] of withEnvironment) {
-      const commandLine = argumentsOnly.get(pid);
-      if (commandLine !== undefined && line.startsWith(commandLine)) {
-        variables.set(pid, parseEnvironmentVariables(line.slice(commandLine.length), /\s+/, names));
+    for (const { pid, environment } of rows) {
+      if (environment !== undefined) {
+        variables.set(pid, parseEnvironmentVariables(environment, /\s+/, names));
       }
     }
     return variables;

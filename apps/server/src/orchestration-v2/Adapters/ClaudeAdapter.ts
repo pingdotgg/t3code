@@ -105,6 +105,7 @@ import {
 } from "@t3tools/shared/mcpApp";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as LaunchedChild from "../../process/launchedChild.ts";
+import { readMacOsProcessEnvironments } from "../../process/macOsProcessEnvironment.ts";
 import * as ProviderProcesses from "../../process/providerProcesses.ts";
 import * as SpawnWorker from "../../process/SpawnWorker.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -629,15 +630,6 @@ function killClaudeDescendant(row: ClaudeProcessRow) {
 
 const MACOS_APP_BUNDLE_EXECUTABLE = /^\/(?:.+\/)?[^/]+\.app\/Contents\/MacOS\/.+/i;
 
-function parseMarkedMacOsPsPids(psEnvOutput: string, marker: string): ReadonlySet<number> {
-  return new Set(
-    psEnvOutput.split("\n").flatMap((line) => {
-      const [pid, ...words] = line.trim().split(/\s+/);
-      return words.includes(marker) ? [Number(pid)] : [];
-    }),
-  );
-}
-
 function parsePsExecutablePaths(psCommOutput: string): ReadonlyMap<number, string> {
   const executables = new Map<number, string>();
   for (const line of psCommOutput.split("\n")) {
@@ -663,20 +655,17 @@ function findProcessRootInTable(
 }
 
 /**
- * Selects macOS processes carrying `marker` in `ps -E` output, except LaunchServices-launched
- * `.app` bundles (`ppid === 1` with an executable under `.app/Contents/MacOS/`) and their
- * descendants in `rows`. A missing executable spares the root and makes the sweep incomplete.
+ * Spare LaunchServices apps and their descendants. A missing executable spares
+ * the root and makes the sweep incomplete.
  */
 export function selectMarkedMacOsDescendants(
   rows: ReadonlyArray<ClaudeProcessRow>,
-  psEnvOutput: string,
-  marker: string,
+  marked: ReadonlySet<number>,
   readExecutables: (pids: ReadonlyArray<number>) => Effect.Effect<string>,
 ): Effect.Effect<{
   readonly marked: ReadonlyArray<ClaudeProcessRow>;
   readonly complete: boolean;
 }> {
-  const marked = parseMarkedMacOsPsPids(psEnvOutput, marker);
   const byPid = new Map(rows.map((row) => [row.pid, row] as const));
   const candidates = rows.flatMap((row) =>
     marked.has(row.pid) ? [{ row, root: findProcessRootInTable(row, byPid) }] : [],
@@ -1789,40 +1778,42 @@ export const markedLinuxProcesses = (input: {
     })),
   );
 
-/**
- * Which rows carry `marker` (`NAME=value`) in their macOS launch environment, and whether the
- * sweep finished. `ps -E` appends each process's launch environment to its argv with spaces.
- */
-export const markedMacOsProcesses = (input: {
-  readonly run: ProcessRunner.ProcessRunner["Service"]["run"];
-  readonly rows: ReadonlyArray<ClaudeProcessRow>;
-  readonly marker: string;
-}) =>
-  input
-    .run({
-      command: "ps",
-      args: ["-E", "-ww", "-o", "pid=,command=", "-p", input.rows.map((row) => row.pid).join(",")],
-      timeout: "5 seconds",
-      maxOutputBytes: 8 * 1024 * 1024,
-    })
-    .pipe(
-      Effect.flatMap((result) =>
-        selectMarkedMacOsDescendants(input.rows, result.stdout, input.marker, (pids) =>
-          input
-            .run({
-              command: "ps",
-              args: ["-ww", "-o", "pid=,comm=", "-p", pids.join(",")],
-              timeout: "5 seconds",
-            })
-            // `ps -p` exits 1 when any pid has exited but still lists the rest.
-            .pipe(
-              Effect.map((comm) => comm.stdout),
-              Effect.orElseSucceed(() => ""),
-            ),
-        ),
+export const markedMacOsProcesses = Effect.fnUntraced(
+  function* (input: {
+    readonly run: ProcessRunner.ProcessRunner["Service"]["run"];
+    readonly rows: ReadonlyArray<ClaudeProcessRow>;
+    readonly marker: string;
+  }) {
+    const userId = yield* HostProcess.UserId;
+    const processes = yield* readMacOsProcessEnvironments({
+      run: input.run,
+      pids: input.rows.map((row) => row.pid),
+    });
+    const marked = new Set(
+      processes.flatMap(({ pid, environment }) =>
+        environment?.split(/\s+/).includes(input.marker) ? [pid] : [],
       ),
-      Effect.orElseSucceed(() => ({ marked: [], complete: false })),
     );
+    const selected = yield* selectMarkedMacOsDescendants(input.rows, marked, (pids) =>
+      input
+        .run({
+          command: "ps",
+          args: ["-ww", "-o", "pid=,comm=", "-p", pids.join(",")],
+          timeout: "5 seconds",
+        })
+        .pipe(
+          Effect.map((comm) => comm.stdout),
+          Effect.orElseSucceed(() => ""),
+        ),
+    );
+    // ps omits other users' environments. An unreadable job of our own still rules out reuse.
+    const complete = processes.every(
+      (row) => !!row.environment || (userId !== undefined && row.userId !== userId),
+    );
+    return { marked: selected.marked, complete: complete && selected.complete };
+  },
+  Effect.orElseSucceed(() => ({ marked: [], complete: false })),
+);
 
 export interface ClaudeAgentSdkBindings {
   readonly query?: typeof query;
