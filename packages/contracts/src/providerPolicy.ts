@@ -73,6 +73,7 @@ export const ProviderApprovalOption = Schema.Struct({
   decision: ProviderApprovalDecision,
   label: TrimmedNonEmptyString,
   warning: Schema.optional(TrimmedNonEmptyString),
+  scope: Schema.optionalKey(Schema.Literal("project")),
 });
 export type ProviderApprovalOption = typeof ProviderApprovalOption.Type;
 

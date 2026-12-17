@@ -23,7 +23,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as AdapterHarness from "./adapterHarness.ts";
 
-const isProviderAdapterError = Schema.is(ProviderAdapter.ProviderAdapterV2Error);
+const isProviderAdapterError = Schema.is(ProviderAdapter.ProviderAdapterError);
 const isOpenSessionError = Schema.is(ProviderAdapter.ProviderAdapterOpenSessionError);
 
 export interface ContractContext {
@@ -33,7 +33,7 @@ export interface ContractContext {
 }
 
 export interface ContractFixture {
-  readonly adapter: ProviderAdapter.ProviderAdapterV2["Service"];
+  readonly adapter: ProviderAdapter.ProviderAdapter["Service"];
   readonly openOptions?: AdapterHarness.OpenHarnessOptions;
   /** Optional prompt override (defaults to `"Hello"`). */
   readonly prompt?: string;
@@ -69,7 +69,7 @@ export interface CrashFixture extends ContractFixture {
 }
 
 export interface HungOpenFixture {
-  readonly adapter: ProviderAdapter.ProviderAdapterV2["Service"];
+  readonly adapter: ProviderAdapter.ProviderAdapter["Service"];
   readonly openOptions?: AdapterHarness.OpenHarnessOptions;
   /** Which lifecycle step triggers the handshake (defaults to `"openSession"`). */
   readonly phase?: "openSession" | "ensureThread";
@@ -165,7 +165,7 @@ const withSymlinkedWorkspace = <A, E, R>(
   });
 
 /**
- * Registers the shared `ProviderAdapterV2` contract conformance suite for an adapter driver.
+ * Registers the shared `ProviderAdapter` contract conformance suite for an adapter driver.
  */
 export function suite<R = never, E = never, LE = never>(
   name: string,
@@ -185,7 +185,7 @@ export function suite<R = never, E = never, LE = never>(
     effect: Effect.Effect<A, E2, R | AdapterHarness.TestServices | Scope.Scope>,
   ) => effect.pipe(Effect.scoped, Effect.provide(testLayer));
 
-  describe(`${name} (ProviderAdapterV2 contract)`, () => {
+  describe(`${name} (ProviderAdapter contract)`, () => {
     runCase(
       "advertises consistent capabilities, session metadata, and honest unsupported ops",
       () =>
@@ -225,7 +225,7 @@ export function suite<R = never, E = never, LE = never>(
                 if (Exit.isFailure(exit)) {
                   assert.isTrue(
                     isProviderAdapterError(Cause.squash(exit.cause)),
-                    "rollbackThread rejection must be a typed ProviderAdapterV2Error",
+                    "rollbackThread rejection must be a typed ProviderAdapterError",
                   );
                 }
               }
@@ -239,7 +239,7 @@ export function suite<R = never, E = never, LE = never>(
                 if (Exit.isFailure(exit)) {
                   assert.isTrue(
                     isProviderAdapterError(Cause.squash(exit.cause)),
-                    "forkThread rejection must be a typed ProviderAdapterV2Error",
+                    "forkThread rejection must be a typed ProviderAdapterError",
                   );
                 }
               }
@@ -264,7 +264,7 @@ export function suite<R = never, E = never, LE = never>(
                   const error = Cause.squash(exit.cause);
                   assert.isTrue(
                     isProviderAdapterError(error),
-                    "steerTurn rejection must be a typed ProviderAdapterV2Error",
+                    "steerTurn rejection must be a typed ProviderAdapterError",
                   );
                   if (isProviderAdapterError(error)) {
                     assert.equal(
@@ -452,7 +452,7 @@ export function suite<R = never, E = never, LE = never>(
               if (Exit.isFailure(duplicateExit)) {
                 assert.isTrue(
                   isProviderAdapterError(Cause.squash(duplicateExit.cause)),
-                  "duplicate respondToRuntimeRequest failure must be a typed ProviderAdapterV2Error",
+                  "duplicate respondToRuntimeRequest failure must be a typed ProviderAdapterError",
                 );
               }
               yield* harness.assertCanonicalInvariants();
@@ -635,7 +635,7 @@ export function suite<R = never, E = never, LE = never>(
                   phase === "openSession"
                     ? isOpenSessionError(error)
                     : isProviderAdapterError(error),
-                  `expected typed ProviderAdapterV2Error for hung ${phase}, got ${String(error)}`,
+                  `expected typed ProviderAdapterError for hung ${phase}, got ${String(error)}`,
                 );
               }
             }),

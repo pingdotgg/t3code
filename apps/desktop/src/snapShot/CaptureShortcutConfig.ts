@@ -280,8 +280,9 @@ export class CaptureShortcutConfig {
           NodePath.dirname(root.path),
           NodePath.basename(temporary),
         );
-        if (NodePath.resolve(validationPath) === NodePath.resolve(temporary)) {
-          await this.tools.validateNiri(temporary);
+        // A symlinked parent folder reaches the same file under another name.
+        if ((await NodeFSP.realpath(NodePath.dirname(root.path))) === directory) {
+          await this.tools.validateNiri(validationPath);
         } else {
           await NodeFSP.symlink(temporary, validationPath);
           try {

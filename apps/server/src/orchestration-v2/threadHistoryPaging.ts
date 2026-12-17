@@ -17,6 +17,8 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
+import { estimateJsonBytes, estimateSerializedBytes, jsonStringBytes } from "./LiveStreamBudget.ts";
+
 /**
  * Every window stops at the byte budget. A window that holds a user turn also
  * stops at `maxUserTurns` or `maxTurnItems` rows, which keeps ordinary turns
@@ -32,6 +34,10 @@ export const THREAD_HISTORY_PAGE_POLICY = {
 } as const;
 
 export const THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT = 150;
+
+/** A long turn's prompt joins the opening window only when it fits in this share of its budget. */
+export const THREAD_HISTORY_DETACHED_PROMPT_MAX_BYTES =
+  THREAD_HISTORY_PAGE_POLICY.maxEncodedBytes / 4;
 
 export const OLDER_THREAD_USER_TURN_LIMIT = 40;
 
@@ -140,6 +146,8 @@ type HistoryRow = Pick<
     readonly questionAnswer?: unknown;
     readonly input?: unknown;
     readonly isWorkspacePreparation?: boolean | undefined;
+    /** Fold planning has not read `toolName` or `isWorkspacePreparation` for this work row. */
+    readonly workDetailsUnread?: boolean | undefined;
     readonly isWorkflowSubagent?: boolean | undefined;
   };
 };
@@ -169,6 +177,15 @@ export type BoundedProjectionResult = {
   readonly historyCursor: string | null;
   readonly hasMoreHistory: boolean;
   readonly latestLocalTurnOrdinal: number | null;
+  /** Loads the rows between a detached prompt and the window after it. */
+  readonly historyGapCursor?: string;
+};
+
+/** The newest user turn's prompt, read apart from a window that starts after it. */
+export type DetachedPrompt = {
+  readonly item: OrchestrationV2TurnItem;
+  /** Rows come before the prompt. */
+  readonly hasEarlier: boolean;
 };
 
 export class InvalidThreadHistoryCursorError extends Schema.TaggedError<InvalidThreadHistoryCursorError>()(
@@ -180,12 +197,31 @@ export class InvalidThreadHistoryCursorError extends Schema.TaggedError<InvalidT
   }
 }
 
+// Objects take the cached size, so shared items are measured once across pages.
 function bytesOfJson(value: unknown): number {
-  return Buffer.byteLength(JSON.stringify(value), "utf8");
+  return value !== null && typeof value === "object"
+    ? estimateSerializedBytes(value)
+    : estimateJsonBytes(value);
 }
 
 export function projectedRowEncodedBytes(row: HistoryRow): number {
-  return bytesOfJson(row);
+  // Size nested objects (especially `row.item`) via `estimateSerializedBytes` so shallow row
+  // clones (e.g. renumbered positions) and double-charged local snapshots reuse cached item sizes.
+  if ("toJSON" in row && typeof (row as { toJSON?: unknown }).toJSON === "function") {
+    return estimateSerializedBytes(row);
+  }
+  let total = 2;
+  let first = true;
+  const record = row as Record<string, unknown>;
+  for (const key in record) {
+    if (!Object.hasOwn(record, key)) continue;
+    const entry = record[key];
+    if (entry === undefined || typeof entry === "function" || typeof entry === "symbol") continue;
+    if (!first) total += 1;
+    first = false;
+    total += jsonStringBytes(key) + 1 + bytesOfJson(entry);
+  }
+  return total;
 }
 
 /** Charge local items twice because bounded snapshots also include projection.turnItems; inherited rows appear only once. */
@@ -195,7 +231,7 @@ export function projectedRowBoundedSnapshotEncodedBytes(
 ): number {
   const rowBytes = projectedRowEncodedBytes(row);
   if (row.visibility === "local" || String(row.sourceThreadId) === String(threadId)) {
-    return rowBytes + bytesOfJson(row.item);
+    return rowBytes + estimateSerializedBytes(row.item);
   }
   return rowBytes;
 }
@@ -330,6 +366,12 @@ function isWorkspacePreparationItem(item: HistoryRow["item"]): boolean {
 
 function rowToTurnFoldReplyEntry(row: HistoryRow): TurnFoldReplyEntry | null {
   const { item } = row;
+  if (
+    item.workDetailsUnread === true &&
+    (item.type === "dynamic_tool" || item.type === "command_execution")
+  ) {
+    return { kind: "work", unread: true };
+  }
   if (item.type === "user_message") {
     return item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer"
       ? { kind: "steer" }
@@ -382,6 +424,7 @@ function computeCompletedRunTurnFoldInfo<Row extends HistoryRow>(
   items: ReadonlyArray<Row>,
   blocked: ReadonlySet<string>,
   turnFoldRunKeys?: ReadonlySet<string>,
+  onUnreadRow?: (row: Row) => void,
 ): ReadonlyMap<string, CompletedRunTurnFoldInfo<Row>> {
   const rowsByRunKey = new Map<string, Row[]>();
   for (const row of items) {
@@ -437,12 +480,22 @@ function computeCompletedRunTurnFoldInfo<Row extends HistoryRow>(
         : !hasNonBlankAsyncAssistant && terminalBlankFallbackIndex >= 0
           ? terminalBlankFallbackIndex
           : runRows.length;
-    const retainedAssistantIds = new Set(selectRetainedTurnFoldAssistantIds(replyEntries));
+    const onUnread =
+      onUnreadRow === undefined
+        ? undefined
+        : (entry: TurnFoldReplyEntry) =>
+            onUnreadRow(runRows[replyEntryRowIndex[replyEntries.indexOf(entry)]!]!);
+    const retainedAssistantIds = new Set(
+      selectRetainedTurnFoldAssistantIds(replyEntries, onUnread),
+    );
     if (hasTerminalAssistant) {
       retainedAssistantIds.add(String(runRows[terminalAssistantIndex]!.sourceItemId));
     }
     for (const id of finalAnswerIds) retainedAssistantIds.add(id);
-    for (const id of selectTurnFoldSteerAnswerIds(replyEntries, { includeConfirmingReply: true })) {
+    for (const id of selectTurnFoldSteerAnswerIds(replyEntries, {
+      includeConfirmingReply: true,
+      onUnread,
+    })) {
       retainedAssistantIds.add(id);
     }
     infoByRunKey.set(key, {
@@ -608,6 +661,8 @@ export function planDeferredWorkGroups<Row extends HistoryRow>(
     readonly latestStartedRunId?: string | null | undefined;
     readonly subagentMode?: "normal" | "include" | "exclude" | undefined;
     readonly turnFoldRunKeys?: ReadonlySet<string> | undefined;
+    /** Called for each row with `workDetailsUnread` whose details could change the plan. */
+    readonly onUnreadWorkRow?: ((row: Row) => void) | undefined;
   },
 ): ReadonlyArray<DeferredWorkGroup<Row>> {
   const inlineLimit = options?.inlineLimit ?? THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT;
@@ -617,7 +672,12 @@ export function planDeferredWorkGroups<Row extends HistoryRow>(
   const blocked = blockedTurnFoldRunIds(items);
   const runInfoByKey =
     mode === "turn"
-      ? computeCompletedRunTurnFoldInfo(items, blocked, options?.turnFoldRunKeys)
+      ? computeCompletedRunTurnFoldInfo(
+          items,
+          blocked,
+          options?.turnFoldRunKeys,
+          options?.onUnreadWorkRow,
+        )
       : undefined;
   const segments = new Map<string, number>();
   const groups = new Map<string, Row[]>();
@@ -1342,6 +1402,8 @@ export function buildBoundedThreadProjection(input: {
   readonly snapshotSequence: number;
   readonly policy?: ThreadHistoryPagePolicy | undefined;
   readonly pruneOffWindowMessages?: boolean | undefined;
+  /** Leads the window when the window has no user turn of its own. */
+  readonly detachedPrompt?: DetachedPrompt | undefined;
 }): BoundedProjectionResult {
   const policy = input.policy ?? THREAD_HISTORY_PAGE_POLICY;
   const threadId = input.projection.thread.id;
@@ -1392,14 +1454,42 @@ export function buildBoundedThreadProjection(input: {
     Math.max(policy.maxEncodedBytes / 2 - dependencyReserve, 0),
     policy.maxEncodedBytes - dependencyReserve - controlBytes - 1_024,
   );
-  const windowPolicy: ThreadHistoryPagePolicy = { ...policy, maxEncodedBytes: windowBudget };
+  const promptRow =
+    input.detachedPrompt === undefined
+      ? undefined
+      : detachedPromptRow(input.detachedPrompt, threadId);
+  // The prompt shares the window's byte budget; it is not an allowance on top of it.
+  const promptBytes =
+    promptRow === undefined ? 0 : projectedRowBoundedSnapshotEncodedBytes(promptRow, threadId);
+  const windowPolicy: ThreadHistoryPagePolicy = {
+    ...policy,
+    maxEncodedBytes: Math.max(windowBudget - promptBytes, 0),
+  };
 
-  const window = selectRecentTimelineWindow({
-    items: controlProjection.visibleTurnItems,
-    snapshotSequence: input.snapshotSequence,
-    policy: windowPolicy,
-    rowEncodedBytes: (row) => projectedRowBoundedSnapshotEncodedBytes(row, threadId),
-  });
+  const rowEncodedBytes = (row: OrchestrationV2ProjectedTurnItem) =>
+    projectedRowBoundedSnapshotEncodedBytes(row, threadId);
+  const selectRecent = (maxEncodedBytes: number) =>
+    selectRecentTimelineWindow({
+      items: controlProjection.visibleTurnItems,
+      snapshotSequence: input.snapshotSequence,
+      policy: { ...windowPolicy, maxEncodedBytes },
+      rowEncodedBytes,
+    });
+  const withPrompt = selectRecent(windowPolicy.maxEncodedBytes);
+  // The selector always admits the newest row; when that row alone leaves no room, the prompt
+  // stays behind the top cursor and the window keeps the whole budget.
+  const promptFits =
+    promptRow !== undefined &&
+    withPrompt.items.reduce((total, row) => total + rowEncodedBytes(row), 0) + promptBytes <=
+      windowBudget;
+  const recent = promptFits || promptRow === undefined ? withPrompt : selectRecent(windowBudget);
+  const window = withDetachedPrompt(
+    recent,
+    promptFits ? input.detachedPrompt : undefined,
+    promptRow,
+    threadId,
+    input.snapshotSequence,
+  );
   const visibleTurnItems = renumberPositions(window.items);
   const windowTurnItems = localTurnItemsForVisibleWindow(controlProjection, visibleTurnItems);
   const dependencyTurnItems = retainedInterruptRequestTurnItems(
@@ -1467,5 +1557,60 @@ export function buildBoundedThreadProjection(input: {
     historyCursor: window.nextCursor,
     hasMoreHistory: window.hasMoreHistory,
     latestLocalTurnOrdinal,
+    ...(window.gapCursor === undefined ? {} : { historyGapCursor: window.gapCursor }),
+  };
+}
+
+/**
+ * Puts the prompt before a window of rows from later in its turn. The window's cursor then
+ * loads the rows between them, and the top cursor starts at the prompt.
+ */
+function detachedPromptRow(prompt: DetachedPrompt, threadId: ThreadId) {
+  return {
+    position: 0,
+    visibility: "local" as const,
+    sourceThreadId: threadId,
+    sourceItemId: prompt.item.id,
+    item: prompt.item,
+  };
+}
+
+function withDetachedPrompt(
+  window: SelectTimelinePageResult,
+  prompt: DetachedPrompt | undefined,
+  promptRow: ReturnType<typeof detachedPromptRow> | undefined,
+  threadId: ThreadId,
+  snapshotSequence: number,
+): Pick<SelectTimelinePageResult, "items" | "nextCursor" | "hasMoreHistory"> & {
+  readonly gapCursor?: string;
+} {
+  const oldest = window.items[0];
+  // The store checks turn starts against its wider window; this window can start later, on
+  // another run's opening notification, so the prompt must share the window's first run.
+  const windowRunId = window.items.find((row) => row.item.runId !== null)?.item.runId;
+  if (
+    prompt === undefined ||
+    promptRow === undefined ||
+    oldest === undefined ||
+    oldest.visibility !== "local" ||
+    prompt.item.ordinal >= oldest.item.ordinal ||
+    windowRunId !== prompt.item.runId ||
+    window.items.some((row) => isThreadHistoryUserTurn(row.item))
+  ) {
+    return window;
+  }
+  const cursorAt = (sourceItemId: string, ordinal: number) =>
+    encodeThreadHistoryCursor({
+      snapshotSequence,
+      sourceThreadId: threadId,
+      sourceItemId,
+      position: 0,
+      ordinal,
+    });
+  return {
+    items: [promptRow, ...window.items],
+    nextCursor: prompt.hasEarlier ? cursorAt(prompt.item.id, prompt.item.ordinal) : null,
+    hasMoreHistory: prompt.hasEarlier,
+    gapCursor: window.nextCursor ?? cursorAt(oldest.sourceItemId, oldest.item.ordinal),
   };
 }
