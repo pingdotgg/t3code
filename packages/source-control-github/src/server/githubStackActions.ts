@@ -53,10 +53,9 @@ export class GitHubStackResponseInvalidError extends Schema.TaggedError<GitHubSt
 
 export class GitHubStackMergeRejectedError extends Schema.TaggedError<GitHubStackMergeRejectedError>()(
   "GitHubStackMergeRejectedError",
-  { ...stackErrorIdentity, cause: Schema.Defect(), reason: Schema.optional(Schema.String) },
+  { ...stackErrorIdentity, cause: Schema.Defect() },
 ) {
   override get message(): string {
-    if (this.reason) return `GitHub refused the stack merge. ${this.reason}`;
     return "GitHub refused the stack merge. Check the stack's branch rules and merge requirements.";
   }
 }
@@ -274,9 +273,5 @@ export const runGitHubStackAction = Effect.fn("runGitHubStackAction")(function* 
   }
   if (result.status === "pending") return yield* new GitHubStackMergePendingError({ ...identity });
   if (result.status === "failed")
-    return yield* new GitHubStackMergeRejectedError({
-      ...identity,
-      cause: result,
-      reason: result.details.message?.trim(),
-    });
+    return yield* new GitHubStackMergeRejectedError({ ...identity, cause: result });
 });

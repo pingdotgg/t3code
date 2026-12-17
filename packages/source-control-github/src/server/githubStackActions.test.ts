@@ -204,17 +204,6 @@ it.effect("submits one atomic merge with the reviewed head and selected method",
   }),
 );
 
-it.effect("reports GitHub's rejection without retrying the stack merge", () =>
-  Effect.gen(function* () {
-    const message = "Custom merge params are not supported when merging via a merge queue";
-    const api = fake([stack, { status: "failed", details: { message } }]);
-    const error = yield* Effect.flip(runGitHubStackAction(api.execute, input));
-    expect(error._tag).toBe("GitHubStackMergeRejectedError");
-    expect(error.message).toContain(message);
-    expect(api.calls).toHaveLength(2);
-  }),
-);
-
 it.effect("rejects stale reviewed heads below a selected middle layer", () =>
   Effect.gen(function* () {
     const api = fake([stack]);
