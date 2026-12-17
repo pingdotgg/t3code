@@ -56,8 +56,8 @@ right away; other open threads follow when they are reopened. When Copilot wants
 outside the sandbox, the approval says so, and you are asked even with **Full access**.
 
 Add `session` to change only the current thread, until T3 Code restarts. Going back to before that
-command does not undo it. A fork normally keeps the choice, but can start with your saved setting
-when its source was rewound to before a `/compact`. Send `/sandbox` to see what applies.
+command does not undo it. A fork normally keeps the choice, but can start with your saved setting,
+for example when you fork a stopped turn or a message from before a `/clear`. Send `/sandbox` to see what applies.
 
 ## Plans
 

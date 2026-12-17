@@ -661,6 +661,7 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
   const onPermissionRequest: NonNullable<
     NonNullable<SessionOptionsBase["permissions"]>["onRequest"]
   > = (request, invocation) => {
+    if (activePrompt?.userCancelled === true) return { kind: "reject" };
     const assessment = invocation.assistedApprovalAssessment;
     const assistedApproval =
       permissionMode === "assisted" &&
@@ -728,6 +729,9 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     const handler = elicitationHandler;
     if (handler === undefined) {
       return Promise.reject(new Error("T3 Code cannot answer Copilot's question."));
+    }
+    if (activePrompt?.userCancelled === true) {
+      return Promise.reject(new Error("The question was declined."));
     }
     const choices = request.choices ?? [];
     return runPromise(

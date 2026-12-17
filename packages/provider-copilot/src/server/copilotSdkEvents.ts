@@ -450,7 +450,12 @@ export function makeCopilotSdkEventTranslator() {
             rawInput: { planContent: event.data.planContent, summary: event.data.summary },
           },
         ];
+      // Copilot can go idle just before it reports the abort, and the turn ends there.
+      case "assistant.idle":
       case "abort": {
+        if (event.type === "assistant.idle" && (event.data.aborted !== true || event.agentId)) {
+          return [];
+        }
         // Copilot kills the main agent's running tools here and never reports them again.
         const interrupted = [...openMainTools.keys()];
         openMainTools.clear();

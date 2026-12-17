@@ -1565,6 +1565,17 @@ it.effect("stops the turn when the user cancels an approval, but not when they d
     cancels = true;
     yield* ask;
     assert.include(fakes.calls, "abort");
+    // Copilot can still ask until it has stopped, even for a command that needs no approval.
+    const { permissions, interaction } = fakes.sessionConfig();
+    const late = { kind: "shell", toolCallId: "t2", readOnly: true } as PermissionRequest;
+    assert.deepEqual(permissions!.onRequest!(late, { sessionId: "session-1" }), { kind: "reject" });
+    yield* runtime.handleElicitation(() => Effect.die("a stopping turn asked a question"));
+    const question = yield* Effect.promise(async () =>
+      Promise.resolve(
+        interaction!.onUserInputRequest!({ question: "Which one?" }, { sessionId: "session-1" }),
+      ).then(() => "answered", String),
+    );
+    assert.include(question, "declined");
     fakes.emit(event("session.idle", { aborted: true }));
     assert.strictEqual((yield* Fiber.join(turn)).stopReason, "cancelled");
   }).pipe(Effect.scoped),

@@ -12205,7 +12205,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     return;
                   }
                   // Nothing is left to answer the cards that are still open.
-                  if (context.approvalCancelled) yield* cancelPendingRuntimeRequests();
+                  if (
+                    context.approvalCancelled ||
+                    (context.interrupted && flavor.cancelledApprovalStopsTurn === true)
+                  ) {
+                    yield* cancelPendingRuntimeRequests();
+                  }
                   if (status === "cancelled") {
                     // Nobody stopped this turn; if the agent exits now, its exit fails the turn.
                     context.promptSettled = true;
