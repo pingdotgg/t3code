@@ -132,6 +132,7 @@ export function LinkSeveralEnvironmentsDialog({
   const returnLinkUnavailable = alsoLinkBack && backSource === null;
   const oneWayOnly = chosen.filter((machine) => !canLinkBack(machine)).length;
   const busy = linking.size > 0;
+  const showSubmit = outcomes.size === 0 || busy || chosen.length > 0;
   const summary = linkBatchSummary(outcomes);
   const backFailed = [...outcomes.values()].filter(
     (outcome) => outcome.kind === "linked" && outcome.back?.kind === "failed",
@@ -392,7 +393,7 @@ export function LinkSeveralEnvironmentsDialog({
               </p>
             ) : null}
             <LinkAccessPicker value={access} onChange={setAccess} disabled={busy} />
-            {alsoLinkBack || (backSource !== null && sourceLabel !== undefined) ? (
+            {showSubmit && (alsoLinkBack || (backSource !== null && sourceLabel !== undefined)) ? (
               <label className="flex cursor-pointer items-start gap-2.5 text-sm has-data-disabled:cursor-default">
                 <Checkbox
                   checked={alsoLinkBack}
@@ -422,7 +423,7 @@ export function LinkSeveralEnvironmentsDialog({
                 </span>
               </label>
             ) : null}
-            {returnLinkUnavailable ? (
+            {returnLinkUnavailable && !busy && chosen.length > 0 ? (
               <p role="status" className="text-xs text-muted-foreground">
                 {gt`The return address is unavailable. Wait for it or turn off Link back to continue.`}
               </p>
@@ -433,7 +434,7 @@ export function LinkSeveralEnvironmentsDialog({
           <DialogClose disabled={busy} render={<Button variant="outline" type="button" />}>
             {outcomes.size > 0 ? gt`Done` : gt`Cancel`}
           </DialogClose>
-          {outcomes.size > 0 && !busy && chosen.length === 0 ? null : (
+          {showSubmit ? (
             <Button
               form={formId}
               type="submit"
@@ -449,7 +450,7 @@ export function LinkSeveralEnvironmentsDialog({
                     },
                   )}`}
             </Button>
-          )}
+          ) : null}
         </DialogFooter>
       </DialogPopup>
     </Dialog>

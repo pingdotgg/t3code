@@ -23789,5 +23789,7 @@
   ],
   "1d39176684bf17b3": "Impossible d'insérer les instructions de la compétence. Choisissez un fichier de compétence local complet et lisible.",
   "215ec8bfe5df602c": "Insertion des instructions de la compétence dans ce message en cours.",
-  "3f03e263cdc77407": "Renvoyez quand elles apparaissent dans le brouillon."
+  "3f03e263cdc77407": "Renvoyez quand elles apparaissent dans le brouillon.",
+  "fdf719f5f0861daa": "Associer aussi en retour",
+  "56dcb6fcdff0e5e9": "L’adresse de retour est indisponible. Attendez qu’elle soit de nouveau disponible ou désactivez l’association en retour pour continuer."
 }
