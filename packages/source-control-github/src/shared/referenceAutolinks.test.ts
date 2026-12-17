@@ -24,6 +24,14 @@ describe("gitHubReferenceAutolinks", () => {
     ]);
   });
 
+  it("links GH- references like #", () => {
+    expect(linked("Fixes GH-26, gh-27 (GH-28). HIGH-5 gh-pages GH-0 GH-26x xGH-31 GH-")).toEqual([
+      ["GH-26", "https://github.com/team/repo/issues/26", "reference"],
+      ["gh-27", "https://github.com/team/repo/issues/27", "reference"],
+      ["GH-28", "https://github.com/team/repo/issues/28", "reference"],
+    ]);
+  });
+
   it("leaves URLs, escapes, emails, words, plain numbers and hex-prefixed tokens alone", () => {
     expect(
       linked(
