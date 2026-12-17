@@ -18,6 +18,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import { requireSettingsSecret } from "../../secrets/settingsSecretValue.ts";
+import * as Occurrence from "./Occurrence.ts";
 
 export type Config = { readonly owner: string };
 
@@ -30,7 +31,23 @@ export type Delivery = {
 };
 
 const error = (message: string) => new ScheduledTaskError({ message });
-const validOwner = (id: string) => /^(?:[A-Za-z0-9_-]{1,64}|~[A-Za-z0-9_-]{43})$/.test(id);
+const validOwner = Schema.is(
+  Schema.String.check(Schema.isPattern(/^(?:[A-Za-z0-9_-]{1,64}|~[A-Za-z0-9_-]{43})$/)),
+);
+const decodeEndpoint = Schema.decodeUnknownOption(
+  Schema.URLFromString.check(
+    Schema.makeFilter(
+      (url) =>
+        (url.protocol === "nats:" || url.protocol === "tls:") &&
+        url.hostname !== "" &&
+        !url.username &&
+        !url.password &&
+        !url.search &&
+        !url.hash &&
+        (url.pathname === "" || url.pathname === "/"),
+    ),
+  ),
+);
 
 export const readConfig = Effect.gen(function* () {
   const backend = yield* Env.String("T3CODE_TASK_CLOCK").pipe(Env.withDefault("local"));
@@ -48,20 +65,12 @@ const decodeSecretReference = Schema.decodeUnknownOption(SecretReference);
 
 export const connectionOptions = Effect.gen(function* () {
   const endpoint = yield* Env.String("T3CODE_TROGON_NATS_URL").pipe(Env.withDefault(""));
-  const url = URL.parse(endpoint.trim());
-  if (
-    !url ||
-    !["nats:", "tls:"].includes(url.protocol) ||
-    !url.hostname ||
-    url.username ||
-    url.password ||
-    url.search ||
-    url.hash ||
-    (url.pathname && url.pathname !== "/")
-  ) {
+  const decoded = decodeEndpoint(endpoint.trim());
+  if (Option.isNone(decoded)) {
     return yield* error("Set T3CODE_TROGON_NATS_URL to a NATS endpoint without credentials.");
   }
 
+  const url = decoded.value;
   const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
   const options: NodeConnectionOptions = {
     servers: url.host,
@@ -125,44 +134,38 @@ export function acceptsConsumer({ owner }: Config, config: Partial<ConsumerConfi
 type Message = Pick<JsMsg, "subject" | "headers" | "ack" | "nak" | "term" | "working">;
 type OnDelivery<E, R> = (delivery: Delivery) => Effect.Effect<boolean, E, R>;
 
+const validSubjectToken = Schema.is(Schema.String.check(Schema.isPattern(/^[^\s.*>]+$/)));
+const decodeHeaders = Schema.decodeUnknownOption(
+  Schema.Struct({
+    scheduleId: Schema.Tuple([Occurrence.ScheduleId]),
+    sequence: Schema.Tuple([Occurrence.Sequence]),
+    at: Schema.Tuple([Occurrence.Instant]),
+    expired: Schema.Union([Schema.Tuple([]), Schema.Tuple([Schema.Literal("true")])]),
+  }),
+);
+
 function parse({ owner }: Config, { subject, headers }: Message): Delivery | undefined {
+  const expected = prefix(owner);
   if (
     !headers ||
-    !subject.startsWith(prefix(owner)) ||
-    !/^[^\s.*>]+$/.test(subject.slice(prefix(owner).length))
+    !subject.startsWith(expected) ||
+    !validSubjectToken(subject.slice(expected.length))
   )
     return undefined;
   const header = (name: string) => headers.values(`Trogon-Schedule-${name}`, Match.IgnoreCase);
-  const ids = header("Id");
-  const sequences = header("Occurrence-Sequence");
-  const instants = header("Occurrence-At");
-  const expired = header("Occurrence-Expired");
-  const scheduleId = ids[0];
-  const sequence = sequences[0];
-  const at = instants[0];
-  if (
-    ids.length !== 1 ||
-    !scheduleId ||
-    !/^[0-9a-f]{32}$/.test(scheduleId) ||
-    sequences.length !== 1 ||
-    !sequence ||
-    !/^[1-9]\d{0,19}$/.test(sequence) ||
-    BigInt(sequence) > 0xffff_ffff_ffff_ffffn ||
-    instants.length !== 1 ||
-    !at ||
-    !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?Z$/.test(at) ||
-    (expired.length !== 0 && (expired.length !== 1 || expired[0] !== "true"))
-  )
-    return undefined;
-  const instant = DateTime.make(at);
-  if (Option.isNone(instant)) return undefined;
-  const iso = DateTime.formatIso(instant.value);
-  if (iso.slice(0, 19) !== at.slice(0, 19)) return undefined;
+  const decoded = decodeHeaders({
+    scheduleId: header("Id"),
+    sequence: header("Occurrence-Sequence"),
+    at: header("Occurrence-At"),
+    expired: header("Occurrence-Expired"),
+  });
+  if (Option.isNone(decoded)) return undefined;
+  const { scheduleId, sequence, at, expired } = decoded.value;
   return {
     subject,
-    scheduleId,
-    sequence,
-    at: iso,
+    scheduleId: scheduleId[0],
+    sequence: String(sequence[0]),
+    at: DateTime.formatIso(at[0]),
     expired: expired.length === 1,
   };
 }

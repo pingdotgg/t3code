@@ -3,10 +3,12 @@ import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 
 import { CATCHUP_WINDOW_MS } from "../Schedule.ts";
 import type { DeliveryReceipt, OnOccurrence, Tasks } from "../TaskClock.ts";
+import * as Occurrence from "./Occurrence.ts";
 import { subjectFor, type Binding } from "./Reconcile.ts";
 import type { Delivery } from "./Transport.ts";
 
@@ -59,25 +61,30 @@ function receipt(
   };
 }
 
+const decodeAttempt = Schema.decodeUnknownOption(
+  Schema.Struct({
+    schedule_id: Occurrence.ScheduleId,
+    sequence: Occurrence.Sequence,
+    slot: Occurrence.Instant,
+    superseded: Schema.Literals([0, 1]),
+  }),
+);
+
 export const interruptedDelivery = (sql: SqlClient.SqlClient) =>
   Effect.fn("Trogon.interruptedDelivery")(function* (task: ScheduledTask) {
-    const [attempt] = yield* sql<{
-      schedule_id: string;
-      sequence: string;
-      slot: string;
-      superseded: number;
-    }>`SELECT schedule_id, sequence, slot, superseded FROM trogon_task_attempts
+    const [attempt] =
+      yield* sql`SELECT schedule_id, sequence, slot, superseded FROM trogon_task_attempts
       WHERE task_id = ${task.id} AND started_at = ${task.lastRunAt}`.pipe(
-      Effect.mapError(receiptError),
-    );
+        Effect.mapError(receiptError),
+      );
     if (!attempt) return undefined;
-    const { schedule_id: id, sequence, slot, superseded } = attempt;
-    const instant = DateTime.make(slot);
-    if (Option.isNone(instant) || !/^[1-9]\d{0,19}$/.test(sequence)) return yield* receiptError();
+    const decoded = decodeAttempt(attempt);
+    if (Option.isNone(decoded)) return yield* receiptError();
+    const { schedule_id: id, sequence, slot, superseded } = decoded.value;
     return {
       fireKey: `trogon:${id}:${sequence}`,
-      retrySlot: task.enabled && !superseded ? instant.value : null,
-      settle: settle(sql, id, sequence, slot, String(BigInt(sequence) - 1n)),
+      retrySlot: task.enabled && !superseded ? slot : null,
+      settle: settle(sql, id, String(sequence), DateTime.formatIso(slot), String(sequence - 1n)),
     };
   });
 

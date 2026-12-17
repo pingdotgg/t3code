@@ -30,7 +30,7 @@ function fixture() {
     working: () => outcome.push("working"),
   };
   message.headers.set("Trogon-Schedule-Id", "a".repeat(32));
-  message.headers.set("Trogon-Schedule-Occurrence-Sequence", "9007199254740993");
+  message.headers.set("Trogon-Schedule-Occurrence-Sequence", "18446744073709551615");
   message.headers.set("Trogon-Schedule-Occurrence-At", "2026-12-15T03:00:00Z");
   return { message, outcome };
 }
@@ -40,10 +40,12 @@ it.effect("requires an explicit owner token when opting in to Trogon", () =>
     const configured = (env: Record<string, string>) =>
       readConfig.pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))));
     assert.isUndefined(yield* configured({}));
-    assert.deepEqual(
-      yield* configured({ T3CODE_TASK_CLOCK: "trogon", T3CODE_TROGON_OWNER: config.owner }),
-      config,
-    );
+    for (const owner of [config.owner, `~${"a".repeat(43)}`]) {
+      assert.deepEqual(
+        yield* configured({ T3CODE_TASK_CLOCK: "trogon", T3CODE_TROGON_OWNER: owner }),
+        { owner },
+      );
+    }
     yield* configured({ T3CODE_TASK_CLOCK: "trogon", T3CODE_TROGON_OWNER: "west.*" }).pipe(
       Effect.flip,
     );
@@ -91,7 +93,10 @@ it.effect("rejects unsafe endpoints and never drops a configured credential on l
   Effect.gen(function* () {
     for (const env of [
       {},
+      { T3CODE_TROGON_NATS_URL: "https://localhost:4222" },
       { T3CODE_TROGON_NATS_URL: "nats://user@localhost:4222" },
+      { T3CODE_TROGON_NATS_URL: "tls://localhost:4222/path" },
+      { T3CODE_TROGON_NATS_URL: "nats://localhost:4222#fragment" },
       { T3CODE_TROGON_NATS_URL: "nats://localhost:4222?option=1" },
       { ...local, T3CODE_TROGON_NATS_CREDS_PROVIDER: "work" },
       { ...local, T3CODE_TROGON_NATS_CREDS_REF: credentials.T3CODE_TROGON_NATS_CREDS_REF },
@@ -122,6 +127,7 @@ it("refuses broad or lossy pre-provisioned consumers", () => {
 it.effect("maintains the delivery lease until the occurrence has committed", () =>
   Effect.gen(function* () {
     const { message, outcome } = fixture();
+    message.headers.set("Trogon-Schedule-Occurrence-At", "2026-12-15T03:00:00.123999999Z");
     message.headers.set("Trogon-Schedule-Occurrence-Expired", "true");
     const commit = yield* Deferred.make<boolean>();
     const started = yield* Deferred.make<Delivery>();
@@ -135,8 +141,8 @@ it.effect("maintains the delivery lease until the occurrence has committed", () 
     assert.deepEqual(yield* Deferred.await(started), {
       subject: message.subject,
       scheduleId: "a".repeat(32),
-      sequence: "9007199254740993",
-      at: "2026-12-15T03:00:00.000Z",
+      sequence: "18446744073709551615",
+      at: "2026-12-15T03:00:00.123Z",
       expired: true,
     });
     yield* TestClock.adjust("1 second");
@@ -165,7 +171,7 @@ it.effect("defers retry on a failed write and leaves interrupted work unacknowle
   }),
 );
 
-it.effect("terminates a foreign subject or ambiguous occurrence without dispatch", () =>
+it.effect("terminates foreign, ambiguous or malformed deliveries without dispatch", () =>
   Effect.gen(function* () {
     const { message, outcome } = fixture();
     const unexpected = () => Effect.die("unexpected dispatch");
@@ -173,5 +179,17 @@ it.effect("terminates a foreign subject or ambiguous occurrence without dispatch
     message.headers.append("trogon-schedule-id", "b".repeat(32));
     yield* handleDelivery(config, message, unexpected, 1000);
     assert.deepEqual(outcome, ["term", "term"]);
+    for (const [header, value] of [
+      ["Id", "x".repeat(32)],
+      ["Occurrence-Sequence", "0"],
+      ["Occurrence-Sequence", "18446744073709551616"],
+      ["Occurrence-At", "2026-02-29T03:00:00Z"],
+      ["Occurrence-Expired", "false"],
+    ] as const) {
+      const invalid = fixture();
+      invalid.message.headers.set(`Trogon-Schedule-${header}`, value);
+      yield* handleDelivery(config, invalid.message, unexpected, 1000);
+      assert.deepEqual(invalid.outcome, ["term"], header);
+    }
   }),
 );
