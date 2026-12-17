@@ -2,8 +2,7 @@ public import Foundation
 internal import Security
 internal import os
 
-/// Shared URLSession for cold-start descriptor prefetch and direct-header WebSockets so they
-/// reuse the same TCP/TLS connection pool on local LAN hosts.
+/// Shared URLSession for the cold-start descriptor prefetch.
 enum T3StartupNetwork {
   static let session: URLSession = {
     let config = URLSessionConfiguration.default
@@ -12,6 +11,16 @@ enum T3StartupNetwork {
     config.requestCachePolicy = .reloadIgnoringLocalCacheData
     return URLSession(configuration: config)
   }()
+
+  /// A session per socket, invalid as soon as its one task ends: a socket opened after a network
+  /// change must not inherit connection state from the network before it.
+  static func webSocketTask(with request: URLRequest) -> URLSessionWebSocketTask {
+    let session = URLSession(configuration: .ephemeral)
+    let task = session.webSocketTask(with: request)
+    session.finishTasksAndInvalidate()
+    task.maximumMessageSize = 16 * 1024 * 1024
+    return task
+  }
 }
 
 /// Holds a pre-connected direct bearer WebSocket started immediately after descriptor verification
@@ -30,8 +39,7 @@ final class T3PreconnectedWebSocket: @unchecked Sendable {
 
   init(request: URLRequest, authorization: String, ttl: TimeInterval) {
     self.authorization = authorization
-    self.task = T3StartupNetwork.session.webSocketTask(with: request)
-    self.task.maximumMessageSize = 16 * 1024 * 1024
+    self.task = T3StartupNetwork.webSocketTask(with: request)
     self.delegate = T3PreconnectDelegate()
     self.delegate.owner = self
     self.task.delegate = self.delegate
