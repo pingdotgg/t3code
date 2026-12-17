@@ -2890,6 +2890,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const pathService = yield* Path.Path;
         const cwd = pathService.join(parent, "missing");
         const fileCwd = pathService.join(parent, "not-a-directory");
+        const nestedFileCwd = pathService.join(fileCwd, "child");
         yield* writeTextFile(parent, "not-a-directory", "");
         const driver = yield* GitVcsDriver.GitVcsDriver;
 
@@ -2904,6 +2905,26 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.equal(refs.isRepo, false);
         assert.deepStrictEqual(refs.refs, []);
 
+        const missingExecuteError = yield* driver
+          .execute({
+            operation: "GitVcsDriver.test.missingCwd",
+            cwd,
+            args: ["rev-parse", "--is-inside-work-tree"],
+          })
+          .pipe(Effect.flip);
+        assert.equal(missingExecuteError.detail, "Working directory does not exist.");
+
+        for (const notDir of [fileCwd, nestedFileCwd]) {
+          const notDirExecuteError = yield* driver
+            .execute({
+              operation: "GitVcsDriver.test.notDirectoryCwd",
+              cwd: notDir,
+              args: ["rev-parse", "--is-inside-work-tree"],
+            })
+            .pipe(Effect.flip);
+          assert.equal(notDirExecuteError.detail, "Working directory is not a directory.");
+        }
+
         let spawns = 0;
         const delegateSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
         const countingSpawner = ChildProcessSpawner.make((command) =>
@@ -2917,7 +2938,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, countingSpawner),
         );
 
-        for (const target of [cwd, fileCwd]) {
+        for (const target of [cwd, fileCwd, nestedFileCwd]) {
           const [combined, local, remote] = yield* Effect.all([
             unspawningDriver.statusDetails(target),
             unspawningDriver.statusDetailsLocal(target),
@@ -2944,28 +2965,45 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
                 )
               : delegateFileSystem.stat(target),
         };
-        const deniedSpawner = ChildProcessSpawner.make(() =>
+        let nextSpawnError = PlatformError.systemError({
+          _tag: "PermissionDenied",
+          module: "FileSystem",
+          method: "access",
+          pathOrDescriptor: deniedCwd,
+        });
+        const failingSpawner = ChildProcessSpawner.make(() =>
           Effect.suspend(() => {
             spawns++;
-            return Effect.fail(
-              PlatformError.systemError({
-                _tag: "PermissionDenied",
-                module: "ChildProcess",
-                method: "spawn",
-                pathOrDescriptor: deniedCwd,
-              }),
-            );
+            return Effect.fail(nextSpawnError);
           }),
         );
         const failingDriver = yield* makeGitVcsDriverCore().pipe(
-          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, deniedSpawner),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, failingSpawner),
           Effect.provideService(FileSystem.FileSystem, deniedFileSystem),
         );
         const deniedError = yield* failingDriver
           .statusDetailsRemote(deniedCwd, { refreshUpstream: false })
           .pipe(Effect.flip);
         assert.equal(deniedError._tag, "GitCommandError");
+        assert.equal(deniedError.detail, "Permission denied accessing working directory.");
         assert.equal(spawns, 1);
+
+        for (const tag of ["NotFound", "PermissionDenied"] as const) {
+          nextSpawnError = PlatformError.systemError({
+            _tag: tag,
+            module: "ChildProcess",
+            method: "spawn",
+            pathOrDescriptor: "git status",
+          });
+          const spawnFailure = yield* failingDriver
+            .execute({
+              operation: "GitVcsDriver.test.ambiguousSpawnFailure",
+              cwd: parent,
+              args: ["status"],
+            })
+            .pipe(Effect.flip);
+          assert.equal(spawnFailure.detail, "Failed to spawn Git process.");
+        }
       }),
     );
   });

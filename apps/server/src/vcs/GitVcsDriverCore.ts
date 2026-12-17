@@ -801,24 +801,52 @@ function parseDefaultBranchFromRemoteHeadRef(value: string, remoteName: string):
   return refName.length > 0 && refName !== "HEAD" ? refName : null;
 }
 
+function isEnotdir(cause: unknown): boolean {
+  return typeof cause === "object" && cause !== null && "code" in cause && cause.code === "ENOTDIR";
+}
+
+function isNotDirectoryCwdCause(cause: unknown, cwd: string): boolean {
+  if (cause instanceof PlatformError.PlatformError) {
+    const reason = cause.reason;
+    return (
+      reason._tag === "BadResource" &&
+      isEnotdir(reason.cause) &&
+      (reason.pathOrDescriptor === cwd || reason.module === "ChildProcess")
+    );
+  }
+  return isEnotdir(cause);
+}
+
 function isMissingGitCwdError(error: GitCommandError): boolean {
+  if (isNotDirectoryCwdCause(error.cause, error.cwd)) {
+    return true;
+  }
   if (!(error.cause instanceof PlatformError.PlatformError)) {
     return false;
   }
 
   const reason = error.cause.reason;
-  if (reason._tag === "NotFound") {
-    return reason.pathOrDescriptor === error.cwd;
-  }
+  return reason._tag === "NotFound" && reason.pathOrDescriptor === error.cwd;
+}
 
-  return (
-    reason._tag === "BadResource" &&
-    reason.pathOrDescriptor === error.cwd &&
-    typeof reason.cause === "object" &&
-    reason.cause !== null &&
-    "code" in reason.cause &&
-    reason.cause.code === "ENOTDIR"
-  );
+function gitSpawnFailureDetail(cause: unknown, cwd: string): string {
+  if (isNotDirectoryCwdCause(cause, cwd)) {
+    return "Working directory is not a directory.";
+  }
+  if (cause instanceof PlatformError.PlatformError) {
+    const reason = cause.reason;
+    if (reason._tag === "NotFound" && reason.pathOrDescriptor === cwd) {
+      return "Working directory does not exist.";
+    }
+    if (
+      reason._tag === "PermissionDenied" &&
+      reason.module === "FileSystem" &&
+      reason.pathOrDescriptor === cwd
+    ) {
+      return "Permission denied accessing working directory.";
+    }
+  }
+  return "Failed to spawn Git process.";
 }
 
 // Git 2.56+ reports a `.git` gitfile pointing nowhere as "gitfile does not point to a valid
@@ -1778,7 +1806,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         const spawnError = (cause: unknown) =>
           new GitCommandError({
             ...gitCommandContext(commandInput),
-            detail: "Failed to spawn Git process.",
+            detail: gitSpawnFailureDetail(cause, commandInput.cwd),
             cause,
           });
         const executable = resolved.command;
@@ -3962,7 +3990,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const isMissingDirectoryCwd = Effect.fnUntraced(function* (cwd: string) {
     return yield* fileSystem.stat(cwd).pipe(
       Effect.map((info) => info.type !== "Directory"),
-      Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(true)),
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound" || isNotDirectoryCwdCause(error, cwd),
+        () => Effect.succeed(true),
+      ),
       Effect.orElseSucceed(() => false),
     );
   });
