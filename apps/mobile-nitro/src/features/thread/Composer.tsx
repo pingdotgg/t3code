@@ -1387,9 +1387,10 @@ export const Composer = memo(function Composer(props: {
         const range = liveRange();
         if (!range) return null;
         const updated = serializeAssistantCitation(withAssistantCitationComment(citation, comment));
+        const hasTrailingSpace = range.current[range.end] === " ";
         const next = range.current.slice(0, range.start) + updated + range.current.slice(range.end);
         return assistantCitationDraftWithinLimit(next)
-          ? { next, caret: range.start + updated.length }
+          ? { next, caret: range.start + updated.length + (hasTrailingSpace ? 1 : 0) }
           : null;
       };
       openAssistantCitationSheet({

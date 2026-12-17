@@ -289,6 +289,8 @@ export const comparisonBase = Effect.fn("checkChanged.comparisonBase")(function*
     if (!base) continue;
     const ahead = Number((yield* git(root, ["rev-list", "--count", base + "..HEAD"])).toString());
     if (!closest || ahead < closest.ahead) closest = { ref, base, ahead };
+    // A zero distance is optimal; later ties never replace the first candidate.
+    if (ahead === 0) break;
   }
   if (!closest) {
     const tried = candidates.map(({ ref }) => ref).join(", ") || "a remote main";

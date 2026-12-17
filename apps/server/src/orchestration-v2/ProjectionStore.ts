@@ -7188,19 +7188,25 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
     );
 
-    // Each turn start on a long thread decodes the same run rows again. The last read's rows stay
+    // Each turn start on a long thread decodes the same run rows again. Recent reads' rows stay
     // decoded by their exact JSON, so only new or changed rows decode; bounded to cap memory.
+    // Each read refreshes only its first 1024 rows, so a longer thread cannot evict its own hits.
     const reuseTurnStartRows = <A, E>(decode: (json: string) => Effect.Effect<A, E>) => {
-      let previous = new Map<string, A>();
+      const cached = new Map<string, A>();
       const read = (json: string): Effect.Effect<A, E> => {
-        const decoded = previous.get(json);
+        const decoded = cached.get(json);
         return decoded === undefined ? decode(json) : Effect.succeed(decoded);
       };
       return (threadId: ThreadId) => (rows: ReadonlyArray<PayloadRow>) =>
         Effect.map(decodeRows(read, threadId)(rows), (values) => {
-          previous = new Map();
           for (const [index, row] of rows.slice(0, 1024).entries()) {
-            if (row.payload_json.length <= 2048) previous.set(row.payload_json, values[index]!);
+            if (row.payload_json.length > 2048) continue;
+            cached.delete(row.payload_json);
+            cached.set(row.payload_json, values[index]!);
+          }
+          for (const json of cached.keys()) {
+            if (cached.size <= 1024) break;
+            cached.delete(json);
           }
           return values;
         });
