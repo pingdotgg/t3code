@@ -243,7 +243,7 @@ export function PullRequestDetailGhost({
                 <PullRequestDetailTitleRow>
                   {seed ? (
                     <h1
-                      className="min-w-0 flex-1 truncate text-base font-semibold leading-snug"
+                      className="line-clamp-2 min-w-0 flex-1 wrap-anywhere text-base font-semibold leading-snug"
                       dir={textDirection(seed.title)}
                     >
                       {seed.title}
