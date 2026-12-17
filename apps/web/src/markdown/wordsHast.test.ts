@@ -112,6 +112,10 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
     'Open <a href="docs/safe.md" HREF="/etc/passwd">the guide</a>',
     '<p dir="ltr">Open <a href="docs/safe.md">the guide</a></p>',
   ],
+  [
+    "<dl><dt>Name</dt><dt>الاسم</dt><dt>العمر</dt><dd>ID</dd><dd>السن</dd><dd>المدينة</dd></dl>",
+    '<dl dir="rtl"><dt>Name</dt><dt>الاسم</dt><dt>العمر</dt><dd>ID</dd><dd>السن</dd><dd>المدينة</dd></dl>',
+  ],
 ];
 
 describe("wordsHast", () => {
