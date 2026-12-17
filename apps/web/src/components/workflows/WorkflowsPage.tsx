@@ -483,11 +483,7 @@ export function WorkflowsPage() {
                   ...(thread.environmentId === null ? {} : { env: thread.environmentId }),
                 })
               }
-              onOpenDefinitions={(environmentId) =>
-                environmentId === undefined
-                  ? openDefinitions(null)
-                  : go({ definitions: true, env: environmentId })
-              }
+              onOpenDefinitions={(environmentId) => openDefinitions(null, environmentId)}
             />
           )}
         </div>

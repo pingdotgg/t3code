@@ -361,7 +361,7 @@ export function WorkflowInbox({
     }
     return node?.run.runId ?? runId;
   };
-  const filterWorkflow = workflowNames.includes(workflow) ? workflow : EVERY_WORKFLOW;
+  const section = workflowNames.find((candidate) => candidate.name === workflow) ?? null;
   const answeredRows = [...answered.values()]
     .map((entry) => entry.row)
     .filter((row) => labels.has(row.environmentId));
@@ -369,7 +369,7 @@ export function WorkflowInbox({
     !allRuns &&
     picked !== null &&
     picked.ask !== null &&
-    source?.result._tag === "Success" &&
+    live.find((entry) => entry.environmentId === picked.environmentId)?.result._tag === "Success" &&
     picked.key === picked.ask.key &&
     !openKeys.has(picked.key) &&
     !answered.has(picked.key)
@@ -379,8 +379,7 @@ export function WorkflowInbox({
     ? workflowInboxRunList(
         runs.filter(
           (row) =>
-            (filterWorkflow === EVERY_WORKFLOW ||
-              workflowRunInvolves(nodeFor(row)!, filterWorkflow)) &&
+            (section === null || workflowRunInvolves(nodeFor(row)!, section.name)) &&
             (showSkipped ||
               row.run?.status !== "skipped" ||
               (picked !== null && row.key === workflowRunKey(picked))),
@@ -1214,7 +1213,7 @@ export function WorkflowInbox({
             {allRuns ? (
               workflowNames.length > 1 ? (
                 <Select
-                  value={filterWorkflow}
+                  value={workflow}
                   onOpenChangeComplete={backToListOnceApplied}
                   onValueChange={(value) => {
                     filterApplied.current = true;
@@ -1226,17 +1225,17 @@ export function WorkflowInbox({
                     className="w-auto"
                     aria-label={gt({ context: "picker that filters runs by workflow" })`Workflow`}
                   >
-                    <SelectValue>{filterWorkflow || gt`All workflows`}</SelectValue>
+                    <SelectValue>{section === null ? gt`All workflows` : section.name}</SelectValue>
                   </SelectTrigger>
                   <SelectPopup>
                     <SelectItem value={EVERY_WORKFLOW}>
                       <T>All workflows</T>
                     </SelectItem>
                     {workflowNames.map((candidate) => (
-                      <SelectItem key={candidate} value={candidate}>
+                      <SelectItem key={candidate.name} value={candidate.name}>
                         <span className="flex items-center gap-2">
-                          <WorkflowChip name={candidate} />
-                          {candidate}
+                          <WorkflowChip name={candidate.name} />
+                          {candidate.name}
                         </span>
                       </SelectItem>
                     ))}
@@ -1317,7 +1316,7 @@ export function WorkflowInbox({
           ) : queue.length === 0 ? (
             <p className="flex-1 px-3 py-8 text-center text-xs text-muted-foreground">
               {allRuns
-                ? runs.length === 0
+                ? section?.neverRan
                   ? gt`Has not run yet.`
                   : gt`No run matches the filter.`
                 : open.length === 0
@@ -1579,6 +1578,7 @@ function InboxRowItem({
   readonly onPick: () => void;
 }) {
   const title = row.run?.title ?? row.ask?.view.title ?? row.runId;
+  const statusWidth = environmentLabel === undefined ? "w-28" : "w-16 @min-[30rem]/inbox:w-24";
   return (
     <div
       id={rowId(row.key)}
@@ -1613,13 +1613,19 @@ function InboxRowItem({
         </span>
       )}
       {node === null ? null : (
-        <WorkflowRunTrack node={node} className="hidden @min-[30rem]/inbox:flex" />
+        <WorkflowRunTrack
+          node={node}
+          className={
+            environmentLabel === undefined ? "hidden sm:flex" : "hidden @min-[30rem]/inbox:flex"
+          }
+        />
       )}
       {answered !== null || pending !== null || asks || node === null ? (
         <>
           <span
             className={cn(
-              "w-16 shrink-0 truncate text-xs @min-[30rem]/inbox:w-24",
+              "shrink-0 truncate text-xs",
+              statusWidth,
               failed
                 ? "text-destructive-foreground"
                 : asks && pending === null
@@ -1632,22 +1638,25 @@ function InboxRowItem({
           <RowAge value={row.ask?.question.askedAt ?? row.run?.updatedAt ?? null} nowMs={nowMs} />
         </>
       ) : (
-        <RunPhase node={node} nowMs={nowMs} />
+        <RunPhase node={node} nowMs={nowMs} width={statusWidth} />
       )}
     </div>
   );
 }
 
-function RunPhase({ node, nowMs }: { readonly node: WorkflowRunNode; readonly nowMs: number }) {
+function RunPhase({
+  node,
+  nowMs,
+  width,
+}: {
+  readonly node: WorkflowRunNode;
+  readonly nowMs: number;
+  readonly width: string;
+}) {
   const phase = useWorkflowRunPhase(node, nowMs);
   return (
     <>
-      <span
-        className={cn(
-          "w-16 shrink-0 truncate text-xs @min-[30rem]/inbox:w-24",
-          WORKFLOW_TONE_TEXT[phase.tone],
-        )}
-      >
+      <span className={cn("shrink-0 truncate text-xs", width, WORKFLOW_TONE_TEXT[phase.tone])}>
         {phase.text}
       </span>
       <RowAge value={phase.since} nowMs={nowMs} />

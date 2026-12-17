@@ -139,7 +139,11 @@ export function workflowInboxData(
       workflowInboxRows(environmentId, snapshot),
     ),
     workflows: [
-      ...new Set(workflows.filter((section) => !section.neverRan).map((section) => section.name)),
+      ...new Map(
+        workflows
+          .filter((section) => !section.neverRan)
+          .map((section) => [section.name, section] as const),
+      ).values(),
     ],
     skipped: sources.reduce(
       (sum, { snapshot }) => sum + listedWorkflowRuns(snapshot.runs, true).skipped,
