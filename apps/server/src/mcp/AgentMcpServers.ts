@@ -236,7 +236,8 @@ const configFiles = Effect.gen(function* () {
     {
       agent: "Grok Build",
       driver: ProviderDriverKind.make("cursor"),
-      path: path.join(dir("CURSOR_CONFIG_DIR", ".cursor"), "mcp.json"),
+      // CURSOR_CONFIG_DIR moves only Cursor's cli-config.json; it loads MCP servers from here.
+      path: path.join(home, ".cursor", "mcp.json"),
       parse: parseMcpServersJson,
     },
     {

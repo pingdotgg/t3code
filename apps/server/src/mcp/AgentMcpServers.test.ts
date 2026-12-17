@@ -117,7 +117,7 @@ it.effect("lists a server several agents share once, with each file", () =>
     const agentServers = yield* AgentMcpServers.AgentMcpServers;
     const { servers } = yield* agentServers.list.pipe(
       Effect.provideService(HostProcess.HomeDirectory, home),
-      Effect.provideService(HostProcess.Environment, {}),
+      Effect.provideService(HostProcess.Environment, { CURSOR_CONFIG_DIR: path.join(home, "cli") }),
     );
     assert.deepStrictEqual(
       servers.map(({ name, unsupported, sources }) => ({ name, unsupported, sources })),
