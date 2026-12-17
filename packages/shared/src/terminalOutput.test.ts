@@ -26,6 +26,7 @@ function feed(chunks: ReadonlyArray<string>, maxChars?: number): TerminalOutputS
 describe("terminalOutputCollapseRedraws", () => {
   it.each([
     ["12345\r进度", "进度5"],
+    ["Status: FAIL\r\tPASS", "Status: PASS"],
     ["a\r\nxy\rz\rw\nkeep\nb\rc\r", "a\nwy\nkeep\nc"],
   ])("uses terminal columns for a saved redraw: %j", (input, expected) => {
     expect(terminalOutputCollapseRedraws(input)).toBe(expected);
@@ -71,6 +72,12 @@ describe("appendTerminalOutput", () => {
 
   it("erases only the requested columns without moving the cursor", () => {
     expect(feed(["22 errors | done\rOK\u001b[7", "X!"]).text).toBe("OK!       | done");
+  });
+
+  it("keeps the tabs a row ends with and counts their columns", () => {
+    const table = "name\tsize\u001b[K\n\u001b[31mred\u001b[K\ttab\u001b[0m";
+    expect(feed([table]).text).toBe("name\tsize\n\u001b[0;31mred\ttab\u001b[0m");
+    expect(feed(["ab\tcd\u001b[10GX"]).text).toBe("ab      cX");
   });
 
   it("moves to an absolute row without changing the column", () => {
@@ -193,12 +200,21 @@ describe("appendTerminalOutput under adversarial output", () => {
       "abcdef\rX\u001b[31mred\u001b[0m\nnext line\r\u001b[2Kdone\n" +
       "\u001b[1;31mbold red\u001b[mplain\u001b[38:2::12:34:56mrgb\u001b[0m\n" +
       "\u001b[1;31mbold red again\u001b[mplain again\u001b[38:2::12:34:56mrgb again\u001b[0m";
-    for (const maxChars of [3, 1_024]) {
-      const whole = feed([input], maxChars).text;
-      for (let cut = 1; cut < input.length; cut += 1) {
-        expect(feed([input.slice(0, cut), input.slice(cut)], maxChars).text).toBe(whole);
+    const tabbed = "Status: FAIL\r\tPASS\tok\nname\tsize\r\u001b[31mNAME\u001b[0m\t\tSIZE\tend";
+    for (const text of [input, tabbed]) {
+      for (const maxChars of [3, 1_024]) {
+        const whole = feed([text], maxChars).text;
+        for (let cut = 1; cut < text.length; cut += 1) {
+          expect(feed([text.slice(0, cut), text.slice(cut)], maxChars).text).toBe(whole);
+        }
       }
     }
+    // A tabbed row wider than the furthest cursor jump keeps every separator.
+    const row = "A\t".repeat(16_384) + "left\tright";
+    expect(feed([row]).text).toBe(row);
+    expect(feed([row.slice(0, 16_384), row.slice(16_384, 32_768), row.slice(32_768)]).text).toBe(
+      row,
+    );
     expect(feed(["abcdef", "\rX"], 3).text).toBe(feed(["abcdef\rX"], 3).text);
     expect(feed(["a\r\u0301", "a"]).text).toBe("\u0301a");
   });
