@@ -153,23 +153,29 @@ export function ConnectionDiagnosisDetails(props: {
   const theme = useTheme();
   const m = useMessages();
   const { diagnosis } = props;
-  const mark = { ok: "✓", failed: "✕", unchecked: "–" } as const;
+  const mark = {
+    ok: "checkmark.circle",
+    failed: "xmark.circle",
+    unchecked: "circle.dashed",
+  } as const;
   return (
     <View layout={{ gap: 12 }}>
       <View layout={{ gap: 2 }}>
-        {diagnosis.hops.map((hop) => (
-          <Text
-            key={hop.hop}
-            fontSize={14}
-            color={hop.result === "failed" ? theme.danger : theme.muted}
-          >
-            {hop.result === "failed"
-              ? m(msg`${{ mark: mark[hop.result] }}  ${{ hop: hop.label }} · Failed`)
-              : hop.result === "unchecked"
-                ? m(msg`${{ mark: mark[hop.result] }}  ${{ hop: hop.label }} · Not checked`)
-                : `${mark[hop.result]}  ${hop.label}`}
-          </Text>
-        ))}
+        {diagnosis.hops.map((hop) => {
+          const color = hop.result === "failed" ? theme.danger : theme.muted;
+          return (
+            <View key={hop.hop} layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <Icon name={mark[hop.result]} size={14} color={color} />
+              <Text fontSize={14} color={color} layout={{ flexShrink: 1 }}>
+                {hop.result === "failed"
+                  ? m(msg`${{ hop: hop.label }} · Failed`)
+                  : hop.result === "unchecked"
+                    ? m(msg`${{ hop: hop.label }} · Not checked`)
+                    : hop.label}
+              </Text>
+            </View>
+          );
+        })}
       </View>
       <View layout={{ gap: 2 }}>
         <Text fontSize={14} fontWeight="bold" color={theme.foreground}>

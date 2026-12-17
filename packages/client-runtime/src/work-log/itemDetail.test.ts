@@ -231,6 +231,35 @@ describe("fileReadExcerpt", () => {
     });
   });
 
+  it("keeps an EOF marker that belongs to an unnumbered file read", () => {
+    const item = {
+      ...toolItem("intro\n\n(End of file - total 50 lines)\n\nmore markdown text after example"),
+      toolName: "read",
+      input: { path: "/repo/docs.md" },
+    };
+    expect(fileReadExcerpt(item)).toEqual({
+      path: "/repo/docs.md",
+      startLine: null,
+      lines: [
+        "intro",
+        "",
+        "(End of file - total 50 lines)",
+        "",
+        "more markdown text after example",
+      ],
+    });
+  });
+
+  it("keeps a system reminder after the EOF footer as a note", () => {
+    const note = "<system-reminder>\nProject instructions\n</system-reminder>";
+    const item = {
+      ...toolItem("1:   const rows = [\n2:\n3: \t];\n\n(End of file - total 3 lines)\n\n" + note),
+      toolName: "read",
+      input: { filePath: path },
+    };
+    expect(fileReadExcerpt(item)).toEqual({ ...excerpt, startLine: null, note });
+  });
+
   it("removes line prefixes from OpenCode reads without an EOF footer", () => {
     const item = {
       ...toolItem("1: hello\n2: </content> literal\n3: world"),
