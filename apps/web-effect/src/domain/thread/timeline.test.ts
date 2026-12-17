@@ -841,6 +841,69 @@ it("folds a steered-away attempt's output under one Superseded attempt row", () 
   assert.isFalse(retained.some((row) => row._tag === "AttemptFold"));
 });
 
+it("counts a folded wake's own time, not the wait before it, as apps/web (#58145)", () => {
+  const rows = projectThreadSnapshot({
+    ...projection,
+    runs: [
+      run("run-1", 1, "completed", "msg-user", { completedAt: at(6) }),
+      run("wake-a", 2, "completed", "msg-user", {
+        startedAt: at(20),
+        completedAt: at(25),
+      }),
+    ],
+    visibleTurnItems: [
+      projection.visibleTurnItems[0]!,
+      item(1, { id: "cmd-1", type: "command_execution", input: "ls", exitCode: 0 }),
+      item(4, {
+        id: "child-wake-a",
+        type: "subagent",
+        subagentId: "wake-a",
+        driver: "codex",
+        providerInstanceId: "codex",
+        origin: "provider_native",
+        title: "wake-a",
+        prompt: "wake-a",
+        result: null,
+        childThreadId: null,
+        status: "completed",
+      }),
+      item(6, {
+        id: "launched",
+        type: "assistant_message",
+        messageId: "msg-launched",
+        text: "launched",
+        streaming: false,
+      }),
+      item(20, {
+        id: "wake-a-notice",
+        runId: "wake-a",
+        type: "notification",
+        source: { kind: "delegated_task", taskIds: ["wake-a"] },
+        outcome: "completed",
+        summary: "wake-a-notice",
+      }),
+      item(22, {
+        id: "read-a",
+        runId: "wake-a",
+        type: "command_execution",
+        input: "read",
+        exitCode: 0,
+      }),
+      item(25, {
+        id: "summary",
+        runId: "wake-a",
+        type: "assistant_message",
+        messageId: "msg-summary",
+        text: "summary",
+        streaming: false,
+      }),
+    ],
+  }).rows;
+  const fold = rows.find((row) => row._tag === "TurnFold");
+  // Six seconds of the launching run and five of the wake run, not the 25 seconds between.
+  assert.strictEqual(fold?._tag === "TurnFold" ? fold.durationMs : "missing", 11_000);
+});
+
 it.each([false, true])(
   "folds finished subagent wakes into the turn that launched them, working=%s, as apps/web (#53157)",
   (working) => {
