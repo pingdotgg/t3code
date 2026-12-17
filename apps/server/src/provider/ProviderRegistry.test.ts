@@ -2222,6 +2222,12 @@ it.layer(
           yield* registry.refreshUsageLimits(second.instance.instanceId, { fresh: true });
           assert.deepStrictEqual(yield* first.takeUsageReads, [true]);
           assert.deepStrictEqual(yield* second.takeUsageReads, [false, true, true]);
+          // A stale Antigravity action must not refresh the provider now using the same id.
+          yield* registry.refreshUsageLimits(first.instance.instanceId, {
+            fresh: true,
+            acpRetryId: "stale",
+          });
+          assert.deepStrictEqual(yield* first.takeUsageReads, []);
 
           yield* first.takeMaintenanceReads;
           yield* Ref.set(updateEvents, []);

@@ -11177,6 +11177,9 @@
   "8d4299c18369f2e4": "To konto nie ma limitów subskrypcji.",
   "b44af9ec1c794684": "Nie udało się odczytać limitów.",
   "7f885e0e9626b3d2": "Brak zgłoszonych limitów.",
+  "863942d5b04ce974": ["Odśwież stan dostawcy, aby spróbować ponownie, lub ", ["action"]],
+  "bed9e2640b0d6c21": "sprawdź przez ACP",
+  "bcfa5eb850876574": "Nie udało się odczytać limitów Antigravity.",
   "0c6e1cc420310b66": [
     ["source"],
     ": brak kont Codex, Claude lub Grok. Pominięto ",

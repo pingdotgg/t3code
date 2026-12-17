@@ -1,10 +1,16 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Queue from "effect/Queue";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import { AcpScript } from "@t3tools/provider-acp/testing";
+import { resolveUsageLimitsAfterProbe } from "@t3tools/provider-core/server/usageLimits";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import { makeAntigravityUsageProbe } from "./antigravityUsageLimits.ts";
@@ -53,6 +59,63 @@ const USAGE_OUTPUT = {
     },
   },
 };
+
+// agy acp 1.5.32 format with synthetic values. The response can span multiple chunks.
+const ACP_USAGE = `### Session
+- Context: 0 / 1048576 tokens (0%)
+
+### Quota
+- **Gemini Models**
+  - Weekly Limit Remaining: 75% (resets 2027-02-01 12:00 UTC)
+  - Five Hour Limit Remaining: 0%
+- **Claude and GPT models**
+  - Weekly Limit Remaining: 100%
+  - Five Hour Limit Remaining: 100%
+`;
+
+function usageReplay(
+  command: "available" | "absent" | "withdrawn" | "old version" | "unknown version",
+) {
+  const sessionId = "usage";
+  const commands = [{ name: "usage", description: "Show session token usage and account quota" }];
+  const advertise = (availableCommands: typeof commands) =>
+    AcpScript.update(sessionId, { sessionUpdate: "available_commands_update", availableCommands });
+  const version =
+    command === "old version"
+      ? "agy_acp_server_1.5.30"
+      : command === "unknown version"
+        ? "unknown"
+        : "agy_acp_server_1.5.32";
+  const setup = [
+    AcpScript.outbound("initialize"),
+    AcpScript.answer("initialize", {
+      protocolVersion: 1,
+      agentInfo: { name: "antigravity-acp", version },
+      agentCapabilities: {},
+    }),
+  ];
+  if (command === "old version" || command === "unknown version") return setup;
+  setup.push(AcpScript.outbound("session/new", { cwd: "<workspace>", mcpServers: [] }));
+  const ready = AcpScript.answer("session/new", { sessionId });
+  if (command === "withdrawn") return [...setup, advertise(commands), advertise([]), ready];
+  if (command === "absent") return [...setup, ready, advertise([])];
+
+  const split = ACP_USAGE.indexOf("Remaining");
+  const chunks = [ACP_USAGE.slice(0, split), ACP_USAGE.slice(split)];
+  return [
+    ...setup,
+    ready,
+    advertise(commands),
+    AcpScript.outbound("session/prompt", { sessionId, prompt: [{ type: "text", text: "/usage" }] }),
+    ...chunks.map((text) =>
+      AcpScript.update(sessionId, {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text },
+      }),
+    ),
+    AcpScript.answer("session/prompt", { stopReason: "end_turn" }),
+  ];
+}
 
 const USER_HOME = "/t3-test-user-home";
 
@@ -255,6 +318,200 @@ describe("Antigravity usage limits", () => {
       }).pipe(Effect.scoped),
     );
 
+    it.effect("keeps cached limits and ACP retries with their own email-less sign-in", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const usage = yield* probeWith({
+          version: "1.5.32",
+          script: [
+            'profile="$(dirname "$0")/profile"',
+            'if [ "$1" = acp ]; then',
+            '  cat "$HOME/.gemini/antigravity-cli/antigravity-oauth-token" > "$profile/retried"',
+            "  exit 1",
+            "fi",
+            '[ ! -f "$profile/read" ] || exit 1',
+            'touch "$profile/read"',
+            `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
+          ].join("\n"),
+        });
+        const published = yield* usage.probe;
+        expect(published.windows).toHaveLength(3);
+        const same = yield* usage.probe;
+        expect(resolveUsageLimitsAfterProbe({ published, probed: same })?.windows).toEqual(
+          published.windows,
+        );
+        yield* fs.writeFileString(
+          path.join(usage.profileDirectory, "antigravity-acp", "antigravity-oauth-token"),
+          "replacement",
+        );
+        const switched = yield* usage.probe;
+        const next = resolveUsageLimitsAfterProbe({ published, probed: switched });
+        expect(next?.windows).toEqual([]);
+        expect(next?.acpRetryId).toBeDefined();
+        yield* usage.probeViaAcp(next?.acpRetryId);
+        expect(yield* fs.readFileString(path.join(usage.profileDirectory, "retried"))).toBe(
+          "replacement",
+        );
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("does not start ACP for a different sign-in after the warning was published", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const usage = yield* probeWith({
+          version: "1.5.32",
+          script: 'if [ "$1" = acp ]; then touch "$(dirname "$0")/profile/started"; fi; exit 1',
+        });
+        const { acpRetryId } = yield* usage.probe;
+        expect(acpRetryId).toBeDefined();
+        const published = {
+          checkedAt: "2026-10-09T12:00:00.000Z",
+          windows: [{ id: "5h", kind: "session" as const, label: "Session", usedPercent: 75 }],
+        };
+        const unrelated = yield* usage.probeViaAcp("previous-request");
+        expect(resolveUsageLimitsAfterProbe({ published, probed: unrelated })).toBe(published);
+        yield* fs.writeFileString(
+          path.join(usage.profileDirectory, "antigravity-acp", "antigravity-oauth-token"),
+          "replacement",
+        );
+        const stale = yield* usage.probeViaAcp(acpRetryId);
+        expect(stale.acpRetryId).toBeUndefined();
+        expect(resolveUsageLimitsAfterProbe({ published, probed: stale })?.windows).toEqual([]);
+        expect(yield* fs.exists(path.join(usage.profileDirectory, "started"))).toBe(false);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect(
+      "retains cached quota and an ACP retry after timeouts only for the same sign-in",
+      () =>
+        Effect.gen(function* () {
+          if (yield* HostProcess.isWindows) return;
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+          const started = yield* Queue.unbounded<void>();
+          let hang = false;
+          const hung = ChildProcessSpawner.make((command) =>
+            hang
+              ? Queue.offer(started, undefined).pipe(Effect.andThen(Effect.never))
+              : spawner.spawn(command),
+          );
+          const usage = yield* probeWith({
+            version: "1.5.31",
+            script: `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
+          }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, hung));
+          const published = yield* usage.probe;
+          expect(published.windows).toHaveLength(3);
+          hang = true;
+          const read = yield* Effect.forkChild(usage.probe);
+          yield* Queue.take(started);
+          yield* TestClock.adjust("30 seconds");
+          const timeout = yield* Fiber.join(read);
+          expect(timeout.acpRetryId).toBeDefined();
+          const retained = resolveUsageLimitsAfterProbe({ published, probed: timeout });
+          expect(retained?.windows).toEqual(published.windows);
+          const retry = yield* Effect.forkChild(usage.probeViaAcp(timeout.acpRetryId));
+          yield* Queue.take(started);
+          yield* fs.writeFileString(
+            path.join(usage.profileDirectory, "antigravity-acp", "antigravity-oauth-token"),
+            "replacement",
+          );
+          yield* TestClock.adjust("30 seconds");
+          const stale = yield* Fiber.join(retry);
+          expect(stale.acpRetryId).toBeUndefined();
+          expect(
+            resolveUsageLimitsAfterProbe({ published: retained, probed: stale })?.windows,
+          ).toEqual([]);
+        }).pipe(Effect.scoped),
+    );
+
+    it.effect.each([
+      "available",
+      "absent",
+      "withdrawn",
+      "credential changed",
+      "old version",
+      "unknown version",
+    ] as const)("uses ACP only on request and when /usage remains advertised (%s)", (command) =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const peer = yield* path.fromFileUrl(
+          new URL("../../scripts/acp-replay-agent.ts", import.meta.url),
+        );
+        const entries = usageReplay(command === "credential changed" ? "available" : command);
+        const status = path.join(yield* fs.makeTempDirectoryScoped(), "status.json");
+        const usage = yield* probeWith({
+          version: command === "old version" || command === "unknown version" ? null : "1.5.32",
+          script: [
+            'if [ "$1" != acp ]; then',
+            '  echo "Error: Eligibility check failed: Your current account is not eligible for Antigravity, because it is not currently available in your location." >&2; exit 1',
+            "fi",
+            '[ -f "$HOME/.gemini/antigravity-cli/antigravity-oauth-token" ] || exit 9',
+            ...(command === "credential changed"
+              ? [
+                  'echo replacement > "$(dirname "$0")/profile/antigravity-acp/antigravity-oauth-token"',
+                  `echo acp >> ${shellQuote(status + ".calls")}`,
+                ]
+              : []),
+            'while [ "$#" -gt 0 ] && [ "$1" != "--log-file" ]; do shift; done',
+            'if [ "$1" = "--log-file" ]; then',
+            writeLoginLog,
+            "fi",
+            'export T3_ACP_REPLAY_WORKSPACE="$HOME"',
+            `export T3_ACP_REPLAY_STATUS_PATH=${shellQuote(status)}`,
+            `export T3_ACP_REPLAY_TRANSCRIPT=${Buffer.from(JSON.stringify({ entries })).toString("base64")}`,
+            `exec ${shellQuote(process.execPath)} ${shellQuote(peer)}`,
+          ].join("\n"),
+        });
+        const cli = yield* usage.probe;
+        expect(yield* fs.exists(status)).toBe(false);
+        expect(cli.acpRetryId).toBeDefined();
+        expect(cli.unavailable?.message).toBe(
+          "Could not read Antigravity limits. Refresh provider status to retry.",
+        );
+        const result = yield* usage.probeViaAcp(cli.acpRetryId);
+        expect(JSON.parse(yield* fs.readFileString(status))).toEqual({
+          cursor: entries.length,
+          total: entries.length,
+        });
+        if (command === "old version") {
+          expect(result.acpRetryId).toBeUndefined();
+          expect(result.unavailable).toMatchObject({
+            reason: "unsupported",
+            message: expect.stringContaining("1.5.31"),
+          });
+          return;
+        }
+        if (command === "credential changed") {
+          expect(yield* fs.readFileString(status + ".calls")).toBe("acp\n");
+          expect(result.unavailable?.reason).toBe("unsupported");
+          expect(result.windows).toEqual([]);
+          expect(result.acpRetryId).toBeUndefined();
+          expect((yield* usage.probeViaAcp()).windows).toHaveLength(4);
+          return;
+        }
+        if (command !== "available") {
+          expect(result.acpRetryId).toBeDefined();
+          expect(result.unavailable?.reason).toBe("probeFailed");
+          return;
+        }
+        expect(yield* usage.accountEmail).toBe("person@x.com");
+        expect(result.windows).toMatchObject([
+          { id: "gemini-5h", usedPercent: 100 },
+          { id: "gemini-weekly", usedPercent: 25, resetsAt: "2027-02-01T12:00:00.000Z" },
+          { id: "3p-5h", usedPercent: 0 },
+          { id: "3p-weekly", usedPercent: 0 },
+        ]);
+        expect((yield* usage.probe).acpRetryId).toBeDefined();
+      }).pipe(Effect.scoped),
+    );
+
     it.effect.each([
       {
         name: "a runtime older than 1.5.22",
@@ -275,12 +532,13 @@ describe("Antigravity usage limits", () => {
       },
       {
         name: "a failed read",
+        version: "1.5.32",
         script: "echo 'Error: network unreachable' >&2; exit 1",
         expected: { reason: "probeFailed" },
       },
       {
-        name: "an unexpected payload",
-        script: `echo '{"status":"SUCCESS","command":{"name":"usage","data":{}}}'`,
+        name: "an unexpected payload despite a sign-in warning on a successful exit",
+        script: `echo 'Please sign in' >&2; echo '{"status":"SUCCESS","command":{"name":"usage","data":{}}}'`,
         expected: { reason: "probeFailed" },
       },
     ])("reports $name as unavailable", ({ script, version, expected }) =>

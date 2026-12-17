@@ -10388,6 +10388,9 @@
   "8d4299c18369f2e4": "Esta conta não tem limites de assinatura.",
   "b44af9ec1c794684": "Não foi possível ler os limites.",
   "7f885e0e9626b3d2": "Nenhum limite informado.",
+  "863942d5b04ce974": ["Atualize o status do provedor para tentar de novo ou ", ["action"]],
+  "bed9e2640b0d6c21": "consulte via ACP",
+  "bcfa5eb850876574": "Não foi possível consultar os limites do Antigravity.",
   "0c6e1cc420310b66": [
     ["source"],
     ": nenhuma conta do Codex, Claude ou Grok. Ignorados: ",

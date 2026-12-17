@@ -9,6 +9,7 @@ import { compareSemverVersions } from "@t3tools/shared/semver";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import { sortUsageWindows } from "@t3tools/shared/usageLimits";
 import * as Digest from "effect/crypto/Digest";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
@@ -30,6 +31,7 @@ import {
   antigravityUsageEnvironment,
   resolveAntigravityCaBundle,
 } from "./antigravityAuthSupport.ts";
+import { ANTIGRAVITY_ACP_USAGE_MIN_VERSION, acpUsageSupport } from "./antigravityCliRelease.ts";
 import type { AntigravityInstallationError } from "./AntigravityInstallation.ts";
 
 /** The first release with `agy usage`. */
@@ -38,6 +40,7 @@ const ANTIGRAVITY_USAGE_MIN_VERSION = "1.5.22";
 const PROBE_TIMEOUT_MS = 30_000;
 
 const UPDATE_MESSAGE = `Update Antigravity to ${ANTIGRAVITY_USAGE_MIN_VERSION} or newer to see limits.`;
+const ACP_UPDATE_MESSAGE = `Update Antigravity to ${ANTIGRAVITY_ACP_USAGE_MIN_VERSION} or newer to check limits via ACP.`;
 const SIGN_IN_MESSAGE = "Sign in with Google to see Antigravity limits.";
 const FAILED_MESSAGE = "Could not read Antigravity limits. Refresh provider status to retry.";
 
@@ -49,18 +52,16 @@ const UsageBucket = Schema.Struct({
   reset_time: Schema.optional(Schema.String),
 });
 
+const UsageGroup = Schema.Struct({
+  name: Schema.optional(Schema.String),
+  buckets: Schema.optional(Schema.Array(UsageBucket)),
+});
+
 const UsageOutput = Schema.Struct({
-  status: Schema.String,
+  status: Schema.Literal("SUCCESS"),
   command: Schema.Struct({
     name: Schema.Literal("usage"),
-    data: Schema.Struct({
-      groups: Schema.Array(
-        Schema.Struct({
-          name: Schema.optional(Schema.String),
-          buckets: Schema.optional(Schema.Array(UsageBucket)),
-        }),
-      ),
-    }),
+    data: Schema.Struct({ groups: Schema.Array(UsageGroup) }),
   }),
 });
 const decodeUsageOutput = Schema.decodeUnknownOption(Schema.fromJsonString(UsageOutput));
@@ -76,21 +77,12 @@ const WINDOWS: Record<
   weekly: { kind: "weekly", label: "Weekly", mins: 7 * 24 * 60 },
 };
 
-/** Maps `agy usage --json` output; groups such as Gemini and Claude/GPT are metered apart. */
-function antigravityUsageOutputToLimits(
-  stdout: string,
+function usageLimits(
+  groups: ReadonlyArray<typeof UsageGroup.Type>,
   checkedAt: string,
 ): ServerProviderUsageLimits {
-  const decoded = decodeUsageOutput(stdout.trim());
-  if (Option.isNone(decoded) || decoded.value.status !== "SUCCESS") {
-    return makeUnavailableUsageLimits({
-      checkedAt,
-      reason: "probeFailed",
-      message: FAILED_MESSAGE,
-    });
-  }
   const windows: ServerProviderUsageWindow[] = [];
-  for (const group of decoded.value.command.data.groups) {
+  for (const group of groups) {
     const name = group.name?.trim().replace(/^(gemini|claude and gpt)\s+models$/i, "$1");
     for (const bucket of group.buckets ?? []) {
       const fraction = bucket.remaining_fraction;
@@ -172,6 +164,14 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       Option.getOrUndefined(decodeTokenEmail(text))?.id_token_email?.trim() || undefined;
     return { email, fingerprint };
   });
+  // A session can replace the credential during a read, even when neither sign-in has an email.
+  const sameSignIn = Effect.fn("AntigravityUsage.sameSignIn")(function* (
+    token: string | undefined,
+    fingerprint: string | undefined,
+  ) {
+    if ((yield* activeToken) !== token) return false;
+    return !token || (yield* tokenIdentity(path.join(profile, token))).fingerprint === fingerprint;
+  });
   let lastRead:
     | {
         token: string | undefined;
@@ -187,37 +187,9 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     })
     .pipe(Effect.ignore);
 
-  const read = Effect.gen(function* () {
-    const checkedAt = DateTime.formatIso(yield* DateTime.now);
-    // API-key and Agent Platform sign-ins have no account quota.
-    if (input.authMethod !== "oauth-personal" && input.authMethod !== "oauth-business") {
-      return makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
-    }
-    yield* removeOldCopy;
-    const token = yield* activeToken;
-    // A missing unified credential must not fall through to a different terminal login.
-    if (
-      (!token && input.authMethod !== "oauth-personal") ||
-      (token === unified && !(yield* fs.exists(path.join(profile, token))))
-    ) {
-      lastRead = undefined;
-      return makeUnavailableUsageLimits({
-        checkedAt,
-        reason: "unsupported",
-        message: SIGN_IN_MESSAGE,
-      });
-    }
-    const executable = yield* input.executable;
-    if (
-      executable.version !== null &&
-      compareSemverVersions(executable.version, ANTIGRAVITY_USAGE_MIN_VERSION) < 0
-    ) {
-      return makeUnavailableUsageLimits({
-        checkedAt,
-        reason: "unsupported",
-        message: UPDATE_MESSAGE,
-      });
-    }
+  const prepareHome = Effect.fn("AntigravityUsage.prepareHome")(function* (
+    token: string | undefined,
+  ) {
     const usageHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-usage-" });
     const logFile = path.join(usageHome, "usage.log");
     let copy: string | undefined;
@@ -235,8 +207,57 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       token ? usageHome : undefined,
       caBundlePath,
     );
+    return { usageHome, logFile, env, stored };
+  });
+
+  const recordIdentity = Effect.fn("AntigravityUsage.recordIdentity")(function* (
+    logFile: string,
+    token: string | undefined,
+    stored: Effect.Success<ReturnType<typeof tokenIdentity>> | undefined,
+  ) {
+    // Only a copied credential has a stable fingerprint. A Keychain login can change between commands.
+    const log = yield* collectUint8StreamText({
+      stream: fs.stream(logFile, { bytesToRead: 256 * 1024 }),
+    }).pipe(Effect.orElseSucceed(() => undefined));
+    const email =
+      log?.text.match(
+        /server_oauth\.go:\d+\] applyAuthResult: email=([^,\s@]+@[^,\s@]+), authMethod=/u,
+      )?.[1] ??
+      stored?.email ??
+      (stored && lastRead?.token === token && lastRead?.fingerprint === stored.fingerprint
+        ? lastRead.email
+        : undefined);
+    lastRead = { token, fingerprint: stored?.fingerprint, email };
+    return email;
+  });
+
+  const readAcpGroups = Effect.fn("AntigravityUsage.readAcpGroups")(
+    function* (
+      executable: Effect.Success<typeof input.executable>,
+      cwd: string,
+      env: NodeJS.ProcessEnv,
+      logFile: string,
+    ) {
+      const { readAcpQuota } = yield* Effect.tryPromise({
+        try: () => import("./acp/AntigravityQuota.ts"),
+        catch: () => "acpUnavailable" as const,
+      });
+      return yield* readAcpQuota({ ...executable, cwd, env, logFile }).pipe(
+        Effect.provideService(Path.Path, path),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+    },
+    Effect.orElseSucceed(() => undefined),
+  );
+
+  const readCliGroups = Effect.fn("AntigravityUsage.readCliGroups")(function* (
+    executablePath: string,
+    usageHome: string,
+    env: NodeJS.ProcessEnv,
+    logFile: string,
+  ) {
     const args = ["--log-file", logFile, "usage", "--json"];
-    const resolved = yield* resolveSpawnCommand(executable.executablePath, args, { env });
+    const resolved = yield* resolveSpawnCommand(executablePath, args, { env });
     const child = yield* spawner.spawn(
       ChildProcess.make(resolved.command, resolved.args, {
         cwd: usageHome,
@@ -244,6 +265,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         extendEnv: false,
         shell: resolved.shell,
         stdin: "ignore",
+        forceKillAfter: "5 seconds",
       }),
     );
     const [stdout, stderr, exitCode] = yield* Effect.all(
@@ -255,72 +277,160 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       { concurrency: "unbounded" },
     );
 
-    // The CLI used a private copy. A session may have replaced the original while it ran,
-    // even when neither credential carries an email.
-    if (
-      (yield* activeToken) !== token ||
-      (token &&
-        (yield* tokenIdentity(path.join(profile, token))).fingerprint !== stored?.fingerprint)
-    ) {
-      lastRead = undefined;
-      return yield* Effect.fail("credentialChanged" as const);
-    }
     if (Number(exitCode) === 0) {
-      const limits = antigravityUsageOutputToLimits(stdout.text, checkedAt);
-      if (!limits.windows.length) return limits;
-
-      // The JSON omits identity. Only trust the auth record from this invocation, since
-      // a shared Keychain login can change between separate CLI commands.
-      const log = yield* collectUint8StreamText({
-        stream: fs.stream(logFile, { bytesToRead: 256 * 1024 }),
-      }).pipe(Effect.orElseSucceed(() => undefined));
-      const email =
-        log?.text.match(
-          /server_oauth\.go:\d+\] applyAuthResult: email=([^,\s@]+@[^,\s@]+), authMethod=/u,
-        )?.[1] ?? stored?.email;
-      lastRead = { token, fingerprint: stored?.fingerprint, email };
-      return { ...limits, cliEmail: email };
+      const output = Option.getOrUndefined(decodeUsageOutput(stdout.text.trim()));
+      if (!output) yield* Effect.logWarning("Invalid Antigravity usage response.");
+      return output?.command.data.groups;
     }
-    if (/please sign in/i.test(stderr.text)) {
-      lastRead = undefined;
-      return makeUnavailableUsageLimits({
-        checkedAt,
-        reason: "unsupported",
-        message: SIGN_IN_MESSAGE,
-      });
-    }
-    // An unversioned custom or PATH executable has no known version until it rejects the subcommand.
-    if (/unexpected argument "usage"/.test(stderr.text)) {
-      return makeUnavailableUsageLimits({
-        checkedAt,
-        reason: "unsupported",
-        message: UPDATE_MESSAGE,
-      });
-    }
-    return yield* Effect.logWarning("Antigravity usage read failed.", {
-      exitCode: Number(exitCode),
-    }).pipe(
-      Effect.as(
-        makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed", message: FAILED_MESSAGE }),
-      ),
-    );
+    if (/please sign in/i.test(stderr.text)) return "signedOut" as const;
+    // Unversioned launchers may reject the usage subcommand.
+    if (/unexpected argument "usage"/.test(stderr.text)) return "updateRequired" as const;
+    yield* Effect.logWarning("Antigravity usage command failed.", { exitCode: Number(exitCode) });
+    return undefined;
   });
 
-  return {
-    probe: read.pipe(
+  // Only the opaque id leaves the server. A client can still have the old warning after a sign-in.
+  let retry: { id: string; token: string; fingerprint: string } | undefined;
+  const probe = Effect.fn("AntigravityUsage.probe")(function* (
+    viaAcp: boolean,
+    acpRetryId?: string,
+  ) {
+    let candidate: typeof retry;
+    let discardCached = false;
+    const changedSignIn = (checkedAt: string) => {
+      lastRead = undefined;
+      // A probe failure would retain the previous sign-in's windows on publication.
+      return {
+        ...makeUnavailableUsageLimits({
+          checkedAt,
+          reason: "unsupported",
+          message: FAILED_MESSAGE,
+        }),
+        cliEmail: undefined,
+      };
+    };
+    const failed = (checkedAt: string, message?: string): ServerProviderUsageLimits => ({
+      ...(discardCached
+        ? changedSignIn(checkedAt)
+        : makeUnavailableUsageLimits({
+            checkedAt,
+            reason: "probeFailed",
+            message: message ?? FAILED_MESSAGE,
+          })),
+      ...(candidate && { acpRetryId: candidate.id }),
+    });
+
+    const read = Effect.gen(function* () {
+      candidate = undefined;
+      const checkedAt = DateTime.formatIso(yield* DateTime.now);
+      // API-key and Agent Platform sign-ins have no account quota.
+      if (
+        input.authMethod !== "oauth-personal" &&
+        (viaAcp || input.authMethod !== "oauth-business")
+      ) {
+        return makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
+      }
+      yield* removeOldCopy;
+      const token = yield* activeToken;
+      // A missing unified credential must not fall through to a different terminal login.
+      if (
+        (!token && (viaAcp || input.authMethod !== "oauth-personal")) ||
+        (token === unified && !(yield* fs.exists(path.join(profile, token))))
+      ) {
+        lastRead = undefined;
+        return makeUnavailableUsageLimits({
+          checkedAt,
+          reason: "unsupported",
+          message: SIGN_IN_MESSAGE,
+        });
+      }
+      const executable = yield* input.executable;
+      if (
+        executable.version !== null &&
+        compareSemverVersions(executable.version, ANTIGRAVITY_USAGE_MIN_VERSION) < 0
+      ) {
+        return makeUnavailableUsageLimits({
+          checkedAt,
+          reason: "unsupported",
+          message: UPDATE_MESSAGE,
+        });
+      }
+      const canCheckViaAcp =
+        token !== undefined &&
+        input.authMethod === "oauth-personal" &&
+        (executable.version === null || acpUsageSupport(executable.version) === "supported");
+      if (viaAcp && !canCheckViaAcp) {
+        return makeUnavailableUsageLimits({
+          checkedAt,
+          reason: "unsupported",
+          message: ACP_UPDATE_MESSAGE,
+        });
+      }
+      const { usageHome, logFile, env, stored } = yield* prepareHome(token);
+      if (acpRetryId !== undefined) {
+        if (retry?.id !== acpRetryId) return failed(checkedAt);
+        if (retry.token !== token || retry.fingerprint !== stored?.fingerprint)
+          return changedSignIn(checkedAt);
+      }
+      // Neither sign-in necessarily has an email for the provider's account check.
+      if (lastRead && (lastRead.token !== token || lastRead.fingerprint !== stored?.fingerprint)) {
+        discardCached = true;
+      }
+      if (canCheckViaAcp && stored) {
+        candidate = { id: SecureRandom.uuidV4Unsafe(), token, fingerprint: stored.fingerprint };
+      }
+      const result = viaAcp
+        ? yield* readAcpGroups(executable, usageHome, env, logFile)
+        : yield* readCliGroups(executable.executablePath, usageHome, env, logFile);
+
+      if (!(yield* sameSignIn(token, stored?.fingerprint))) {
+        if (viaAcp) return changedSignIn(checkedAt);
+        discardCached = true;
+        lastRead = undefined;
+        candidate = undefined;
+        return yield* Effect.fail("credentialChanged" as const);
+      }
+      if (result === "signedOut" || result === "updateRequired") {
+        if (result === "signedOut") lastRead = undefined;
+        return makeUnavailableUsageLimits({
+          checkedAt,
+          reason: "unsupported",
+          message:
+            result === "signedOut" ? SIGN_IN_MESSAGE : viaAcp ? ACP_UPDATE_MESSAGE : UPDATE_MESSAGE,
+        });
+      }
+      const limits = result && usageLimits(result, checkedAt);
+      if (limits?.windows.length) {
+        const email = yield* recordIdentity(logFile, token, stored);
+        return { ...limits, cliEmail: email };
+      }
+      if (viaAcp || result) yield* Effect.logWarning("Antigravity usage read failed.", { viaAcp });
+      return failed(checkedAt, limits?.unavailable?.message);
+    });
+
+    const failedRead = Effect.gen(function* () {
+      const checkedAt = DateTime.formatIso(yield* DateTime.now);
+      const identity = candidate ?? lastRead;
+      if (!identity) return failed(checkedAt);
+      const current = yield* sameSignIn(identity.token, identity.fingerprint).pipe(
+        Effect.orElseSucceed(() => false),
+      );
+      return current ? failed(checkedAt) : changedSignIn(checkedAt);
+    });
+    const result = yield* read.pipe(
       Effect.scoped,
       Effect.retry({ times: 1, while: (error) => error === "credentialChanged" }),
       Effect.timeout(PROBE_TIMEOUT_MS),
-      Effect.catch(() =>
-        Effect.map(DateTime.now, (now) =>
-          makeUnavailableUsageLimits({
-            checkedAt: DateTime.formatIso(now),
-            reason: "probeFailed",
-            message: FAILED_MESSAGE,
-          }),
-        ),
-      ),
-    ),
+      Effect.catch(() => failedRead),
+    );
+    if (acpRetryId === undefined || retry?.id === acpRetryId)
+      retry = result.acpRetryId ? candidate : undefined;
+    return result;
+  });
+
+  return {
+    probe: probe(false),
+    probeViaAcp: (acpRetryId?: string) => probe(true, acpRetryId),
     // A health check can detect a profile switch before the next quota read.
     accountEmail: Effect.gen(function* () {
       if (input.authMethod !== "oauth-personal" && input.authMethod !== "oauth-business")
@@ -333,6 +443,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     }).pipe(Effect.orElseSucceed(() => undefined)),
     clear: Effect.gen(function* () {
       lastRead = undefined;
+      retry = undefined;
       yield* removeOldCopy;
     }),
   };

@@ -1,4 +1,5 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { minuteTick } from "@t3tools/client-runtime/clock";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
@@ -16,8 +17,10 @@ import {
   type LimitPoolWindow,
 } from "@t3tools/shared/usageLimits";
 import {
+  acpRetryCopy,
   collectExternalUsageLinks,
   collectLimitNotices,
+  type LimitNotice,
   cursorUsageWindowDetails,
 } from "@t3tools/shared/usageLimitsCopy";
 import { Atom } from "effect/reactivity";
@@ -31,6 +34,7 @@ import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import type { UsageRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
+import { serverEnvironment } from "../../state/server.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -531,8 +535,55 @@ const ExternalUsageLinkCard = memo(function ExternalUsageLinkCard(props: {
   );
 });
 
+function CheckViaAcp({ request }: { readonly request: NonNullable<LimitNotice["checkViaAcp"]> }) {
+  const [status, setStatus] = useState<"idle" | "checking" | "failed">("idle");
+  const pending = status === "checking";
+  const theme = useTheme();
+  const m = useMessages();
+  const retry = acpRetryCopy(pending, m);
+  const check = async () => {
+    setStatus("checking");
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      serverEnvironment.refreshProviders,
+      request,
+      { reportFailure: false },
+    );
+    setStatus(result._tag === "Failure" ? "failed" : "idle");
+  };
+  return (
+    <>
+      {retry.before ? (
+        <Text fontSize={14} fontWeight="medium" color={theme.warningForeground}>
+          {retry.before}
+        </Text>
+      ) : null}
+      <Pressable
+        disabled={pending}
+        onPress={check}
+        layout={{ minHeight: 44, justifyContent: "center", alignSelf: "flex-start" }}
+      >
+        <Text fontSize={14} fontWeight="medium" color={theme.primaryText}>
+          {retry.action}
+        </Text>
+        <View layout={{ height: 1 }} style={{ background: theme.primaryText }} />
+      </Pressable>
+      {retry.after ? (
+        <Text fontSize={14} fontWeight="medium" color={theme.warningForeground}>
+          {retry.after}
+        </Text>
+      ) : null}
+      {status === "failed" ? (
+        <Text fontSize={14} color={theme.warningForeground}>
+          {m(msg("The request failed. Try again."))}
+        </Text>
+      ) : null}
+    </>
+  );
+}
+
 const LimitNoticesCard = memo(function LimitNoticesCard(props: {
-  readonly notices: readonly string[];
+  readonly notices: readonly LimitNotice[];
   readonly failedLabels: readonly string[];
 }) {
   const { notices, failedLabels } = props;
@@ -560,15 +611,17 @@ const LimitNoticesCard = memo(function LimitNoticesCard(props: {
         <Icon name="exclamationmark.triangle" size={16} color={theme.warningForeground} />
         <View layout={{ flex: 1, gap: 2 }}>
           {notices.map((notice) => (
-            <Text
-              key={notice}
-              fontSize={14}
-              fontWeight="medium"
-              color={theme.warningForeground}
-              numberOfLines={0}
-            >
-              {notice}
-            </Text>
+            <View key={notice.key}>
+              <Text
+                fontSize={14}
+                fontWeight="medium"
+                color={theme.warningForeground}
+                numberOfLines={0}
+              >
+                {notice.text}
+              </Text>
+              {notice.checkViaAcp ? <CheckViaAcp request={notice.checkViaAcp} /> : null}
+            </View>
           ))}
           {failedLabels.length > 0 ? (
             <Text

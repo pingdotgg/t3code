@@ -10426,6 +10426,12 @@
   "8d4299c18369f2e4": "Dieses Konto hat keine Abonnementlimits.",
   "b44af9ec1c794684": "Limits konnten nicht gelesen werden.",
   "7f885e0e9626b3d2": "Keine Limits gemeldet.",
+  "863942d5b04ce974": [
+    "Für einen erneuten Versuch den Anbieterstatus aktualisieren oder ",
+    ["action"]
+  ],
+  "bed9e2640b0d6c21": "über ACP prüfen",
+  "bcfa5eb850876574": "Die Antigravity-Limits konnten nicht abgerufen werden.",
   "0c6e1cc420310b66": [
     ["source"],
     ": Keine Codex-, Claude- oder Grok-Konten. Übersprungen: ",

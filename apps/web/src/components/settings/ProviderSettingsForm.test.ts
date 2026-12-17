@@ -71,6 +71,18 @@ describe("ProviderSettingsForm helpers", () => {
     ]);
   });
 
+  it("keeps saved credentials clearable while hiding inactive Antigravity limit preferences", () => {
+    const antigravity = providerClients.get(ProviderDriverKind.make("antigravity"));
+    const saved = { limitsMethod: "acp", apiKey: "redacted" };
+    const fields = (config: typeof saved & { authMethod?: string }) =>
+      deriveProviderSettingsFields(antigravity!, config).map((field) => field.key);
+
+    expect(fields(saved)).toContain("limitsMethod");
+    const enterprise = fields({ ...saved, authMethod: "oauth-business" });
+    expect(enterprise).not.toContain("limitsMethod");
+    expect(enterprise).toContain("apiKey");
+  });
+
   it("preserves unknown config keys while omitting empty configurable fields", () => {
     const opencode = providerClients.get(ProviderDriverKind.make("opencode"));
     expect(opencode).toBeDefined();

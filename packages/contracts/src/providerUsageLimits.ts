@@ -59,6 +59,8 @@ export const ServerProviderUsageLimits = Schema.Struct({
   ),
   /** Limits need T3 to read the provider's sign-in, and the user has not allowed usage access yet. */
   needsUsageAccess: Schema.optional(Schema.Literal(true)),
+  /** The last read failed, but a one-off ACP /usage check can run, even with cached windows. */
+  acpRetryId: Schema.optional(TrimmedNonEmptyString),
   unavailable: Schema.optional(
     Schema.Struct({
       reason: Schema.Literals(["unsupported", "probeFailed"]),

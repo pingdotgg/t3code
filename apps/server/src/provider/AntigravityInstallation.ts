@@ -45,6 +45,7 @@ import {
   ANTIGRAVITY_CLI_MANIFEST_BASE,
   antigravityCliTarget,
   parseAntigravityCliRelease,
+  parseAntigravityCliVersion,
   type AntigravityCliReleaseAsset,
 } from "./antigravityCliRelease.ts";
 import { antigravityServesT3Code } from "./acp/AntigravityConfig.ts";
@@ -186,11 +187,6 @@ function isAntigravityCli(...candidates: ReadonlyArray<string>) {
   return candidates.some((candidate) =>
     /^(?:agy|antigravity)(?:\.(?:exe|cmd|bat))?$/iu.test(candidate.split(/[\\/]/u).at(-1) ?? ""),
   );
-}
-
-function parseAntigravityCliVersion(output: string): string | null {
-  const match = /^(?:v|agy_acp_server_)?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/u.exec(output.trim());
-  return match?.[1] ?? null;
 }
 
 /** Hashes `env`, or only the keys that differ from `base`; null when nothing differs. */

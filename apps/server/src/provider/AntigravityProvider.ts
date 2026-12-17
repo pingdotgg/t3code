@@ -18,6 +18,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
+import * as Fiber from "effect/Fiber";
 import * as FiberHandle from "effect/FiberHandle";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
@@ -46,7 +47,10 @@ import {
   isCommandMissingCause,
   type ServerProviderDraft,
 } from "@t3tools/provider-core/server/snapshotProbe";
-import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
+import type {
+  ManagedServerProvider,
+  UsageRefreshOptions,
+} from "@t3tools/provider-core/server/snapshot";
 import {
   resolveUsageLimitsAfterProbe,
   withUsageAccess,
@@ -243,7 +247,7 @@ export class AntigravityProbeIncompatibility extends Schema.TaggedError<Antigrav
 ) {}
 
 type AntigravityUsageResult = ServerProviderUsageLimits & {
-  /** Present on successful quota reads, even when agy could not identify the account. */
+  /** Present for authoritative reads, including an empty result when the sign-in changed. */
   readonly cliEmail?: string | undefined;
 };
 
@@ -256,6 +260,7 @@ interface AntigravityProviderOptions {
   >;
   readonly supportsTextGeneration: Effect.Effect<boolean>;
   readonly probeUsage?: Effect.Effect<AntigravityUsageResult>;
+  readonly probeUsageViaAcp?: (acpRetryId?: string) => Effect.Effect<AntigravityUsageResult>;
   /** Whether the user lets `probeUsage` read the sign-in. Absent means not allowed. */
   readonly usageAccess?: Effect.Effect<boolean>;
   readonly clearUsage?: Effect.Effect<void>;
@@ -386,11 +391,16 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       allowed && options.readAccountEmail ? options.readAccountEmail : Effect.undefined,
     ),
   );
+  let limitsMethod = settings.limitsMethod;
+  let readingViaAcp = false;
   let lastUsageReadAt: number | undefined;
   // Session starts whose account change has not yet published its cleared limits. A read that
   // fails before then would keep the previous account's windows, so reads wait for it.
   let pendingAccountClears = 0;
-  const refreshUsage = Effect.fn("AntigravityProvider.refreshUsage")(function* (throttled = false) {
+  const refreshUsage = Effect.fn("AntigravityProvider.refreshUsage")(function* ({
+    throttled = false,
+    acpRetryId,
+  }: { throttled?: boolean; acpRetryId?: string | undefined } = {}) {
     if (!options.probeUsage) return;
     if (!(yield* usageAccess)) return yield* denyUsage;
     if (pendingAccountClears > 0) return;
@@ -402,10 +412,25 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     ) {
       return;
     }
+    if (
+      acpRetryId &&
+      (yield* SubscriptionRef.get(metadata)).draft.usageLimits?.acpRetryId !== acpRetryId
+    )
+      return;
+    const useAcp =
+      !!acpRetryId || (limitsMethod === "acp" && settings.authMethod === "oauth-personal");
+    const probe = useAcp ? options.probeUsageViaAcp?.(acpRetryId) : options.probeUsage;
+    if (!probe) return;
+    const running = yield* FiberHandle.get(usageRead);
+    if (Option.isSome(running) && (!acpRetryId || readingViaAcp)) {
+      if (acpRetryId) yield* Fiber.await(running.value);
+      return;
+    }
     lastUsageReadAt = now;
-    yield* FiberHandle.run(
+    readingViaAcp = useAcp;
+    const read = yield* FiberHandle.run(
       usageRead,
-      withUsageAccess(usageAccess, options.probeUsage).pipe(
+      withUsageAccess(usageAccess, probe).pipe(
         Effect.flatMap((result: AntigravityUsageResult) =>
           SubscriptionRef.update(metadata, (state) => {
             const { cliEmail, ...probed } = result;
@@ -439,8 +464,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         ),
       ),
       // Store the fiber before it runs, so a sign-out during the read can interrupt it.
-      { onlyIfMissing: true, startImmediately: false },
+      { startImmediately: false },
     );
+    // A one-off check supersedes a CLI read. Keep its action pending until it finishes.
+    if (acpRetryId) yield* Fiber.await(read);
   });
   const resetUsage = Effect.gen(function* () {
     lastUsageReadAt = undefined;
@@ -563,7 +590,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       before.draft.usageLimits?.windows.length &&
       next.draft.auth.status !== "unauthenticated";
     if (initialized && (discarded || !(yield* PublishingUsage))) {
-      yield* refreshUsage(!accountChanged);
+      yield* refreshUsage({ throttled: !accountChanged });
     }
     return yield* options.stampIdentity(next.draft);
   });
@@ -852,16 +879,24 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       ...managed,
       getSnapshot,
       // A revoked grant clears limits without a health check, which can hang. Each read launches
-      // agy, so only a user's refresh skips the interval, and it joins a read already running.
+      // agy, so only a user's refresh skips the interval. Ordinary refreshes join a running read.
       refreshUsage: Effect.fn("AntigravityProvider.requestUsage")(function* ({
         fresh = false,
-      }: { readonly fresh?: boolean } = {}) {
+        acpRetryId,
+        configuredMethod,
+      }: UsageRefreshOptions = {}) {
+        if (acpRetryId && settings.authMethod !== "oauth-personal") return;
+        if (configuredMethod) {
+          limitsMethod = configuredMethod;
+          yield* FiberHandle.clear(usageRead);
+        }
         if (!settings.enabled || !options.probeUsage || usesCredentials) return;
         if (!(yield* usageAccess)) return yield* denyUsage;
         if (!fresh) return yield* managed.refreshUsage?.() ?? Effect.void;
         // The managed refresh skips unsupported or missing limits, including after CLI logout.
         const { draft } = yield* SubscriptionRef.get(metadata);
-        if (draft.installed && draft.auth.status !== "unauthenticated") yield* refreshUsage();
+        if (draft.installed && draft.auth.status !== "unauthenticated")
+          yield* refreshUsage({ acpRetryId });
       }),
     } satisfies ManagedServerProvider,
     onSessionStarted,

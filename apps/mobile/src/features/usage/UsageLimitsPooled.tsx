@@ -1,3 +1,5 @@
+import { serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { usageLimitsShowUsedAtom } from "../../state/preferences";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
@@ -16,8 +18,10 @@ import {
   type LimitPoolWindow,
 } from "@t3tools/shared/usageLimits";
 import {
+  acpRetryCopy,
   collectExternalUsageLinks,
   collectLimitNotices,
+  type LimitNotice,
   cursorUsageWindowDetails,
 } from "@t3tools/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react-native";
@@ -536,6 +540,45 @@ function PoolWindowRow({
   );
 }
 
+function CheckViaAcp({ request }: { readonly request: NonNullable<LimitNotice["checkViaAcp"]> }) {
+  const refresh = useAtomCommand(serverEnvironment.refreshProviders, { reportFailure: false });
+  const [status, setStatus] = useState<"idle" | "checking" | "failed">("idle");
+  const pending = status === "checking";
+  const retry = acpRetryCopy(pending, useMessages());
+  const gt = useGT();
+  const check = async () => {
+    setStatus("checking");
+    const result = await refresh(request);
+    setStatus(result._tag === "Failure" ? "failed" : "idle");
+  };
+  return (
+    <>
+      {retry.before ? (
+        <Text className="text-sm font-t3-medium text-warning-foreground">{retry.before}</Text>
+      ) : null}
+      <Pressable
+        accessibilityRole="button"
+        disabled={pending}
+        onPress={check}
+        className="min-h-11 justify-center self-start"
+      >
+        <Text className="text-sm font-t3-medium text-warning-foreground underline">
+          {retry.action}
+        </Text>
+      </Pressable>
+      {retry.after ? (
+        <Text className="text-sm font-t3-medium text-warning-foreground">{retry.after}</Text>
+      ) : null}
+      {status === "failed" ? (
+        <Text
+          accessibilityRole="alert"
+          className="text-sm text-warning-foreground"
+        >{gt`The request failed. Try again.`}</Text>
+      ) : null}
+    </>
+  );
+}
+
 export function UsageLimitsSection({
   now,
   failedLabels,
@@ -699,9 +742,12 @@ export function UsageLimitsSection({
           />
           <View className="min-w-0 flex-1 gap-0.5">
             {notices.map((notice) => (
-              <Text key={notice} className="text-sm font-t3-medium text-warning-foreground">
-                {notice}
-              </Text>
+              <View key={notice.key}>
+                <Text className="text-sm font-t3-medium text-warning-foreground">
+                  {notice.text}
+                </Text>
+                {notice.checkViaAcp ? <CheckViaAcp request={notice.checkViaAcp} /> : null}
+              </View>
             ))}
             {failedLabels.length > 0 ? (
               <Text className="text-sm font-t3-medium text-warning-foreground">

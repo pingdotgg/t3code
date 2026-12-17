@@ -1,5 +1,8 @@
 import type {
+  EnvironmentId,
+  ProviderInstanceId,
   ProviderConsumeResetCreditInput,
+  ServerProvider,
   ServerProviderResetCredits,
   ServerProviderUsageLimits,
   ServerProviderUsageWindow,
@@ -75,19 +78,56 @@ export function limitsNotice(
   return limits.windows.length === 0 ? resolve(msg("No limits reported.")) : null;
 }
 
+// Native clients need a separate press target where the translated sentence places the action.
+const ACP_ACTION_SLOT = "\uE000";
+
+/** @public */
+export function acpRetryCopy(pending: boolean, resolve: M = mSource) {
+  if (pending) {
+    return { before: "", action: resolve(msg("Checking…")), after: "" };
+  }
+  const [before = "", after = ""] = resolve(
+    msg`Refresh provider status to retry or ${{ action: ACP_ACTION_SLOT }}`,
+  ).split(ACP_ACTION_SLOT);
+  return { before, action: resolve(msg("check via ACP")), after };
+}
+
+export interface LimitNotice {
+  readonly key: string;
+  readonly text: string;
+  readonly checkViaAcp?: {
+    readonly environmentId: EnvironmentId;
+    readonly input: {
+      readonly instanceId: ProviderInstanceId;
+      readonly limitsOnly: true;
+      readonly fresh: true;
+      readonly acpRetryId: string;
+    };
+  };
+}
+
 /** @public */
 export function collectLimitNotices(
   presentations: LimitPresentations,
   resolve: M = mSource,
-): readonly string[] {
+): readonly LimitNotice[] {
   const label = (environmentLabel: string, subject: string) =>
     presentations.size > 1 ? `${environmentLabel} · ${subject}` : subject;
-  const notices = new Set<string>();
+  const nameOf = (provider: ServerProvider) =>
+    provider.displayName?.trim() || String(provider.driver);
+  const notices = new Map<string, LimitNotice>();
+  const add = (text: string) => notices.set(text, { key: text, text });
   // A failed hub read needs no notice when another report already shows the account's row.
   const failedAccounts = unshownFailedHubAccounts(presentations);
-  for (const presentation of presentations.values()) {
+  for (const [environmentId, presentation] of presentations) {
     const environmentLabel = presentation.entry.target.label;
-    for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
+    const providers = providersWithLimits(presentation.serverConfig?.providers ?? []);
+    const names = new Map<string, number>();
+    for (const provider of providers) {
+      const name = nameOf(provider);
+      names.set(name, (names.get(name) ?? 0) + 1);
+    }
+    for (const provider of providers) {
       const limits = provider.usageLimits;
       // A bare unsupported means the account has no limits; an external usage link shows its message.
       if (
@@ -96,15 +136,40 @@ export function collectLimitNotices(
       ) {
         continue;
       }
-      const notice = limits ? limitsNotice(limits, resolve) : null;
-      const name = provider.displayName?.trim() || String(provider.driver);
-      if (notice) notices.add(`${label(environmentLabel, name)}: ${notice}`);
+      if (!limits) continue;
+      const acpRetryId = provider.driver === "antigravity" && limits.acpRetryId;
+      const notice = acpRetryId
+        ? resolve(msg("Could not read Antigravity limits."))
+        : limitsNotice(limits, resolve);
+      if (!notice) continue;
+      const name = nameOf(provider);
+      const subject =
+        acpRetryId && (names.get(name) ?? 0) > 1 ? `${name} (${provider.instanceId})` : name;
+      const text = `${label(environmentLabel, subject)}: ${notice}`;
+      if (acpRetryId) {
+        const key = JSON.stringify([environmentId, provider.instanceId]);
+        notices.set(key, {
+          key,
+          text,
+          checkViaAcp: {
+            environmentId,
+            input: {
+              instanceId: provider.instanceId,
+              limitsOnly: true,
+              fresh: true,
+              acpRetryId,
+            },
+          },
+        });
+      } else {
+        add(text);
+      }
     }
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
       if (source.error) {
-        notices.add(`${label(environmentLabel, source.label)}: ${source.error}`);
+        add(`${label(environmentLabel, source.label)}: ${source.error}`);
       } else if (source.accounts.length === 0 && source.unreadProviders?.length) {
-        notices.add(
+        add(
           resolve(
             msg`${{ source: label(environmentLabel, source.label) }}: No Codex, Claude, or Grok accounts. Skipped ${{ providers: source.unreadProviders.join(", ") }}.`,
           ),
@@ -113,7 +178,7 @@ export function collectLimitNotices(
         (source.kind === "http" ? (source.quotaAccounts?.length ?? 0) : source.accounts.length) ===
         0
       ) {
-        notices.add(
+        add(
           resolve(msg`${{ source: label(environmentLabel, source.label) }}: No accounts reported.`),
         );
       }
@@ -121,11 +186,11 @@ export function collectLimitNotices(
         const name = failedAccounts.get(account);
         if (name === undefined) continue;
         const notice = limitsNotice(account.usageLimits, resolve);
-        notices.add(`${label(environmentLabel, source.label)} · ${name}: ${notice}`);
+        add(`${label(environmentLabel, source.label)} · ${name}: ${notice}`);
       }
     }
   }
-  return [...notices];
+  return [...notices.values()];
 }
 
 /** @public */

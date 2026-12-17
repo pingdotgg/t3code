@@ -1893,6 +1893,7 @@ export function createServerEnvironmentAtoms<R, E>(
             input.refreshModels ?? false,
             input.modelCatalogOnly ?? false,
             input.limitsOnly ?? false,
+            input.acpRetryId ?? null,
           ]),
       },
     }),

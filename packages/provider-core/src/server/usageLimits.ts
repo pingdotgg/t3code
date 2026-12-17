@@ -180,7 +180,13 @@ export function resolveUsageLimitsAfterProbe(input: {
     (published.unavailable.reason !== "probeFailed" || previous === undefined)
   )
     return probed;
-  if (probed?.unavailable?.reason === "probeFailed") return published;
+  if (probed?.unavailable?.reason === "probeFailed") {
+    // Keep the last good windows, but offer only the retry allowed by the latest probe.
+    if (published.needsUsageAccess && probed.acpRetryId) return probed;
+    if (published.acpRetryId === probed.acpRetryId) return published;
+    const { acpRetryId: _old, ...retained } = published;
+    return probed.acpRetryId ? { ...retained, acpRetryId: probed.acpRetryId } : retained;
+  }
   if (
     probed &&
     !probed.unavailable &&

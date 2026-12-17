@@ -2494,6 +2494,7 @@ export const layerServerConfigWsRpc = (options: {
                   input.instanceId === undefined ? usageLimitSources.refresh : Effect.void,
                   providerRegistry.refreshUsageLimits(input.instanceId, {
                     fresh: input.fresh === true,
+                    acpRetryId: input.acpRetryId,
                   }),
                 ],
                 { concurrency: "unbounded", discard: true },

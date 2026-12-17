@@ -6025,6 +6025,12 @@
   "8d4299c18369f2e4": "Dieses Konto hat keine Abonnementlimits.",
   "b44af9ec1c794684": "Limits konnten nicht gelesen werden.",
   "7f885e0e9626b3d2": "Keine Limits gemeldet.",
+  "863942d5b04ce974": [
+    "Für einen erneuten Versuch den Anbieterstatus aktualisieren oder ",
+    ["action"]
+  ],
+  "bed9e2640b0d6c21": "über ACP prüfen",
+  "bcfa5eb850876574": "Die Antigravity-Limits konnten nicht abgerufen werden.",
   "0c6e1cc420310b66": [
     ["source"],
     ": Keine Codex-, Claude- oder Grok-Konten. Übersprungen: ",
@@ -18339,6 +18345,9 @@
   "1133859d617c8eea": "CLAUDE_CONFIG_DIR-Pfad",
   "edc61db5a86061b3": "Automatisch komprimieren nach",
   "7fd508716da071e1": "Inaktive Threads komprimieren",
+  "e199d372affa79a6": "Methode zur Limitabfrage",
+  "3d0e55a9714b8327": "CLI (Standard)",
+  "07874da9b3c51861": "Wenn die CLI keine Limits abrufen kann, versuche es über ACP. Du kannst jederzeit zurückwechseln.",
   "5c23fb5b38762b09": "GCP-Projekt",
   "fddda8ab066bb6b8": "GCP-Standort",
   "ec1c7c1a84bb3b28": "ACP-Quelle",

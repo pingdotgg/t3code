@@ -930,6 +930,13 @@ export const AntigravityAuthMethod = Schema.Literals(
   ANTIGRAVITY_AUTH_METHODS.map((method) => method.value),
 );
 export type AntigravityAuthMethod = typeof AntigravityAuthMethod.Type;
+const antigravityLimitsMethods = [
+  { value: "cli", label: "CLI (default)" },
+  { value: "acp", label: "ACP (/usage)" },
+] as const satisfies ReadonlyArray<ProviderSettingsFormOption>;
+export const AntigravityLimitsMethod = Schema.Literals(
+  antigravityLimitsMethods.map((method) => method.value),
+);
 const antigravityGcpFieldVisibility = {
   field: "authMethod",
   values: ["oauth-business", "agent-platform"],
@@ -981,6 +988,19 @@ export const AntigravitySettings = makeProviderSettingsSchema(
         },
       }),
     ),
+    limitsMethod: AntigravityLimitsMethod.pipe(
+      Schema.withDecodingDefault(Effect.succeed("cli" as const)),
+      Schema.annotateKey({
+        title: "Limit check method",
+        description: "Try ACP if the CLI can’t read limits. Switch back anytime.",
+        providerSettingsForm: {
+          control: "select",
+          options: antigravityLimitsMethods,
+          clearWhenEmpty: "omit",
+          visibleWhen: { field: "authMethod", values: ["oauth-personal"] },
+        },
+      }),
+    ),
     gcpLocation: TrimmedString.pipe(
       Schema.withDecodingDefault(Effect.succeed("")),
       Schema.annotateKey({
@@ -1006,7 +1026,7 @@ export const AntigravitySettings = makeProviderSettingsSchema(
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
   },
-  { order: ["authMethod", "apiKey", "gcpProject", "gcpLocation", "binaryPath"] },
+  { order: ["authMethod", "apiKey", "gcpProject", "gcpLocation", "limitsMethod", "binaryPath"] },
 );
 export type AntigravitySettings = typeof AntigravitySettings.Type;
 

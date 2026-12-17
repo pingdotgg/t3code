@@ -35,14 +35,18 @@ import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { providerClients } from "../settings/providerDriverMeta";
 import { RedactedSensitiveText } from "../settings/RedactedSensitiveText";
-import { Button } from "../ui/button";
+import { Button, InlineButton } from "../ui/button";
+import { serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { OpenAI } from "../Icons";
 import { Alert, AlertTitle } from "../ui/alert";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
 import {
+  acpRetryCopy,
   collectExternalUsageLinks,
   collectLimitNotices,
+  type LimitNotice,
   cursorUsageWindowDetails,
   formatDuration,
   formatResetsIn,
@@ -908,14 +912,46 @@ export function UsageLimitsPooled({
   );
 }
 
-function LimitNotices({ notices }: { readonly notices: readonly string[] }) {
+function CheckViaAcp({ request }: { readonly request: NonNullable<LimitNotice["checkViaAcp"]> }) {
+  const refresh = useAtomCommand(serverEnvironment.refreshProviders, { reportFailure: false });
+  const [status, setStatus] = useState<"idle" | "checking" | "failed">("idle");
+  const pending = status === "checking";
+  const retry = acpRetryCopy(pending, useMessages());
+  const gt = useGT();
+  const check = async () => {
+    setStatus("checking");
+    const result = await refresh(request);
+    setStatus(result._tag === "Failure" ? "failed" : "idle");
+  };
+  return (
+    <>
+      {" "}
+      {retry.before}
+      <InlineButton touchTarget="padded" disabled={pending} onClick={check}>
+        <span className="underline decoration-foreground/30 underline-offset-2">
+          {retry.action}
+        </span>
+      </InlineButton>
+      {retry.after}
+      {status === "failed" ? (
+        <span
+          className="block"
+          role="status"
+        >{gt`Could not reach this environment. Try again.`}</span>
+      ) : null}
+    </>
+  );
+}
+
+function LimitNotices({ notices }: { readonly notices: readonly LimitNotice[] }) {
   if (notices.length === 0) return null;
   return (
     <Alert variant="warning" controlAlignment="first-line">
       <AlertTriangleIcon />
       {notices.map((notice) => (
-        <AlertTitle key={notice} className="break-words">
-          {notice}
+        <AlertTitle key={notice.key} className="break-words">
+          {notice.text}
+          {notice.checkViaAcp ? <CheckViaAcp request={notice.checkViaAcp} /> : null}
         </AlertTitle>
       ))}
     </Alert>

@@ -1142,6 +1142,7 @@ export const AntigravityDriver: ProviderDriver<
       ),
       probe,
       probeUsage: usage.probe,
+      probeUsageViaAcp: usage.probeViaAcp,
       usageAccess,
       clearUsage: usage.clear,
       readAccountEmail: usage.accountEmail,

@@ -6,6 +6,7 @@ import {
   type ServerProvider,
   UsageLimitSourceId,
 } from "@t3tools/contracts";
+import { acpRetryCopy, collectLimitNotices } from "./usageLimitsCopy.ts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -239,6 +240,54 @@ describe("pace", () => {
 });
 
 describe("pools", () => {
+  it("keeps the retry instructions outside the ACP button", () => {
+    expect(acpRetryCopy(false)).toEqual({
+      before: "Refresh provider status to retry or ",
+      action: "check via ACP",
+      after: "",
+    });
+    expect(acpRetryCopy(true)).toEqual({ before: "", action: "Checking…", after: "" });
+  });
+
+  it("targets one account per ACP action even when notices have the same label", () => {
+    const environmentId = EnvironmentId.make("env-a");
+    const providers = ["agy_1", "agy_2"].map((id) =>
+      provider({
+        instanceId: ProviderInstanceId.make(id),
+        driver: ProviderDriverKind.make("antigravity"),
+        usageLimits: {
+          checkedAt,
+          acpRetryId: `retry-${id}`,
+          ...(id === "agy_1"
+            ? { windows: [window] }
+            : { windows: [], unavailable: { reason: "probeFailed" as const } }),
+        },
+      }),
+    );
+    const notices = collectLimitNotices(
+      new Map([
+        [
+          environmentId,
+          {
+            entry: { target: { label: "Server" } },
+            serverConfig: { providers },
+          },
+        ],
+      ]),
+    );
+    expect(notices.map((notice) => notice.text)).toEqual(
+      providers.map(
+        ({ instanceId }) => `antigravity (${instanceId}): Could not read Antigravity limits.`,
+      ),
+    );
+    expect(notices.map((notice) => notice.checkViaAcp)).toEqual(
+      providers.map(({ instanceId }) => ({
+        environmentId,
+        input: { instanceId, fresh: true, limitsOnly: true, acpRetryId: `retry-${instanceId}` },
+      })),
+    );
+  });
+
   const checkedAt = "2026-09-03T11:00:00.000Z";
   const weekly = {
     id: "seven_day",
