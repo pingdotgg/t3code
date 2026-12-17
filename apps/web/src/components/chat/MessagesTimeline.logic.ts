@@ -1085,13 +1085,19 @@ function responseBoundaryRunId(entry: TimelineEntry): RunId | null {
 
 // Group promptless restarts under the initiating prompt until settled.
 function lastResponseBoundaryIndex(timelineEntries: ReadonlyArray<TimelineEntry>): number {
-  return timelineEntries.findLastIndex((entry, index) => {
-    if (!timelineEntryStartsResponse(entry)) return false;
-    // A report delivered during a turn doesn't start a new response. A wake after the answer does.
-    if (entry.kind !== "work" || !isCommandCompletion(entry.entry.structuredPayload)) return true;
-    const previous = timelineEntries[index - 1];
-    return !previous || responseBoundaryRunId(previous) !== entry.entry.runId;
-  });
+  return timelineEntries.findLastIndex(isResponseBoundary);
+}
+
+function isResponseBoundary(
+  entry: TimelineEntry,
+  index: number,
+  entries: readonly TimelineEntry[],
+) {
+  if (!timelineEntryStartsResponse(entry)) return false;
+  // A report delivered during a turn doesn't start a new response. A wake after the answer does.
+  if (entry.kind !== "work" || !isCommandCompletion(entry.entry.structuredPayload)) return true;
+  const previous = entries[index - 1];
+  return !previous || responseBoundaryRunId(previous) !== entry.entry.runId;
 }
 
 function deriveActiveVisualResponseRunIds(input: {
@@ -1785,9 +1791,9 @@ function deriveInFlightSteerAnswerIds(entries: ReadonlyArray<TimelineEntry>): Re
 }
 
 export function liveAnswerPreview(entries: ReadonlyArray<TimelineEntry>): string | null {
-  const boundary = lastResponseBoundaryIndex(entries);
-  for (let index = entries.length - 1; index > boundary; index -= 1) {
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
     const entry = entries[index]!;
+    if (isResponseBoundary(entry, index, entries)) break;
     const text =
       entry.kind === "message" && entry.message.role === "assistant"
         ? entry.message.text

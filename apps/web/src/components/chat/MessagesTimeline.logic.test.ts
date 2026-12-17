@@ -1598,6 +1598,9 @@ describe("v2 run and attempt history", () => {
         itemType: "notification",
       },
     };
+    expect(liveAnswerPreview([user, final, wake])).toBeNull();
+    expect(liveAnswerPreview([user, step, steer])).toBe("step");
+    expect(liveAnswerPreview([user, final, followUp])).toBeNull();
     expect(rows([user, final, wake], "zen", { ...running, runId: RunId.make("wake") })).toEqual([
       "user",
       "final",
