@@ -229,6 +229,7 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
         val row = list.getChildAt(i)
         if (row === cell || row.top < cell.bottom) continue
         moved += row to row.top
+        android.util.Log.d("T3Swipe", "move row top=${row.top} by -$height")
         row.animate().translationY(-height).setDuration(GAP_CLOSE_MS).setInterpolator(EMPHASIZED_DECELERATE).start()
       }
       list.viewTreeObserver.addOnGlobalLayoutListener(this)
@@ -239,6 +240,7 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
     override fun onGlobalLayout() {
       moved.removeAll { (row, top) ->
         val settled = row.parent !== list || row.top != top
+        android.util.Log.d("T3Swipe", "layout row top=${row.top} was=$top parent=${row.parent === list} settled=$settled")
         if (settled) {
           row.animate().cancel()
           row.translationY = 0f
@@ -268,6 +270,7 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
       cell = list
       list = list.parent as? ViewGroup
     }
+    android.util.Log.d("T3Swipe", "closeGap list=${list?.javaClass?.name} cell=${cell.javaClass.name} h=${cell.height}")
     if (list == null) return
     gapClose?.release(restore = false)
     gapClose = GapClose(list, cell)
