@@ -206,7 +206,11 @@ function keepKnownModels(
     }),
     ...listed
       .filter((entry) => !known.some((model) => model.slug === entry.slug))
-      .map(({ isDefault: _isDefault, aliases: _aliases, ...entry }) => entry),
+      .map(({ isDefault: _isDefault, aliases: _aliases, ...entry }) =>
+        known.some((model) => model.name === entry.name)
+          ? { ...entry, name: `${entry.name} (${entry.slug})` }
+          : entry,
+      ),
   ];
 }
 
