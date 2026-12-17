@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@t3tools/client-runtime/state/threads";
+import {
+  EMPTY_ENVIRONMENT_THREAD_STATE,
+  ThreadSyncError,
+} from "@t3tools/client-runtime/state/threads";
 import { ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
@@ -144,10 +147,10 @@ describe("threadRoutes", () => {
         unlistedThreadDetail: {
           ...EMPTY_ENVIRONMENT_THREAD_STATE,
           status: "synchronizing",
-          error: Option.some("Connection interrupted"),
+          error: Option.some(new ThreadSyncError({ detail: "Connection interrupted" })),
         },
       }),
-    ).toBe("loading");
+    ).toBe("failed");
     expect(
       resolveThreadRouteRenderState({
         ...route,

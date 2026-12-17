@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.content.res.Resources
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
@@ -22,15 +24,21 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.webkit.MimeTypeMap
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
@@ -40,6 +48,8 @@ import androidx.fragment.app.FragmentActivity
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.bottomsheet.BottomSheetDragHandleView
+import com.google.android.material.textfield.TextInputEditText
+import com.google.android.material.textfield.TextInputLayout
 import com.google.android.material.datepicker.CalendarConstraints
 import com.google.android.material.datepicker.DateValidatorPointForward
 import com.google.android.material.datepicker.MaterialDatePicker
@@ -57,6 +67,8 @@ import com.margelo.nitro.renderer.AndroidHost
 import com.margelo.nitro.renderer.HybridViewController
 import com.margelo.nitro.renderer.HybridViewControllerSpec
 import com.margelo.nitro.renderer.ListScrollActivity
+import com.margelo.nitro.renderer.TextInputColors
+import com.margelo.nitro.renderer.TextInputTheme
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -71,6 +83,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
+import org.json.JSONObject
 
 class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
   init {
@@ -87,6 +100,8 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     mainHandler.post {
       styleTabBar(activity)
       AndroidHitchMonitor.attach(activity)
+      // A recreated Activity holds the camera's result under the same key until it is re-registered.
+      pendingCapture?.let { registerCapture(activity, it) }
     }
   }
 
@@ -110,14 +125,17 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     searchPlaceholder: String,
     onSearchTextChanged: Callback<(text: String) -> Unit>,
     onDismiss: Callback<() -> Unit>,
+    onConfirm: Callback<() -> Unit>?,
   ) {
     val controller = content as? HybridViewController ?: return
     mainHandler.post {
       val activity = runCatching { AndroidHost.activity }.getOrNull() ?: return@post
-      activeSheet?.dismiss()
+      dismissActiveSheet()
 
       val density = activity.resources.displayMetrics.density
       val dp = { value: Int -> (value * density).toInt() }
+      // The React content paints the app theme, so the native header around it uses the same palette.
+      val palette = AndroidNavigationChrome.paletteFor(activity)
 
       val dialog = object : BottomSheetDialog(activity) {
         override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -139,23 +157,37 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
         LinearLayout.LayoutParams(
           ViewGroup.LayoutParams.WRAP_CONTENT,
           ViewGroup.LayoutParams.WRAP_CONTENT,
-        ).apply { gravity = Gravity.CENTER_HORIZONTAL },
+        ).apply {
+          gravity = Gravity.CENTER_HORIZONTAL
+          // The handle keeps its 48dp touch target, but the title sits just under its pill.
+          bottomMargin = -dp(AndroidNavigationChrome.SHEET_HANDLE_OVERLAP_DP)
+        },
       )
 
       val header = LinearLayout(activity).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(dp(16), dp(4), dp(12), dp(8))
+        setPadding(dp(16), 0, dp(12), dp(8))
+        visibility = if (title.isEmpty()) View.GONE else View.VISIBLE
       }
       val titleView = TextView(activity).apply {
         text = title
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
-        setTypeface(typeface, Typeface.BOLD)
+        setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_TitleLarge)
+        setTextColor(palette.headerFg)
       }
       header.addView(
         titleView,
         LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
       )
+      if (onConfirm != null) {
+        header.addView(
+          confirmButton(activity) {
+            onConfirm.callAndForget()
+            dialog.dismiss()
+          },
+          LinearLayout.LayoutParams(dp(40), dp(40)),
+        )
+      }
       root.addView(
         header,
         LinearLayout.LayoutParams(
@@ -165,11 +197,28 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       )
 
       if (searchPlaceholder.isNotEmpty()) {
+        // Material 3's search bar: a filled pill with a leading search icon and no underline.
         val search = EditText(activity).apply {
           hint = searchPlaceholder
           isSingleLine = true
-          setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-          setPadding(dp(12), dp(10), dp(12), dp(10))
+          imeOptions = EditorInfo.IME_ACTION_SEARCH
+          setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+          setTextColor(palette.headerFg)
+          setHintTextColor(palette.headerMuted)
+          background = GradientDrawable().apply {
+            cornerRadius = dp(28).toFloat()
+            setColor(palette.subtleBg)
+          }
+          minHeight = dp(48)
+          setPadding(dp(16), 0, dp(16), 0)
+          val iconRes = activity.resources.getIdentifier("ic_t3_search", "drawable", activity.packageName)
+          if (iconRes != 0) {
+            val icon = activity.resources.getDrawable(iconRes, activity.theme)?.mutate()
+            icon?.setTint(palette.headerMuted)
+            icon?.setBounds(0, 0, dp(20), dp(20))
+            setCompoundDrawablesRelative(icon, null, null, null)
+            compoundDrawablePadding = dp(12)
+          }
           addTextChangedListener(
             object : TextWatcher {
               override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -185,13 +234,32 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
           LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT,
-          ).apply { setMargins(dp(16), 0, dp(16), dp(8)) },
+          ).apply { setMargins(dp(16), dp(4), dp(16), dp(12)) },
         )
       }
 
       val contentView = controller.rootState.view
       (contentView.parent as? ViewGroup)?.removeView(contentView)
-      val host = FrameLayout(activity)
+      // BottomSheetBehavior hands drags to its first scrolling child only and takes the rest for
+      // itself, so a second list (the model picker's, beside its provider rail) never scrolled.
+      val host = object : FrameLayout(activity) {
+        override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+          when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+              val lists = ArrayList<View>()
+              collectScrollingChildren(this, lists)
+              val touched = lists.firstOrNull { list ->
+                val bounds = Rect()
+                list.getGlobalVisibleRect(bounds) &&
+                  bounds.contains(event.rawX.toInt(), event.rawY.toInt())
+              }
+              dialog.behavior.isDraggable = touched == null || touched === lists.first()
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> dialog.behavior.isDraggable = true
+          }
+          return super.dispatchTouchEvent(event)
+        }
+      }
       host.addView(
         contentView,
         FrameLayout.LayoutParams(
@@ -214,10 +282,12 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
           dialog.behavior.peekHeight = maxHeight
           dialog.behavior.state = BottomSheetBehavior.STATE_EXPANDED
           dialog.behavior.skipCollapsed = true
+          AndroidNavigationChrome.styleSheetSurface(sheet)
         }
       }
       dialog.setOnDismissListener {
-        (contentView.parent as? ViewGroup)?.removeView(contentView)
+        // A stale sheet can dismiss after a newer one has taken the content.
+        if (contentView.parent === host) host.removeView(contentView)
         if (activeSheet === dialog) activeSheet = null
         onDismiss.callAndForget()
       }
@@ -226,11 +296,62 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     }
   }
 
-  override fun dismissSheet() {
-    mainHandler.post {
-      activeSheet?.dismiss()
-      activeSheet = null
+  // Material 3's outlined text field, which dialogs use for their inputs.
+  private fun outlinedField(activity: Context): TextInputLayout {
+    val style = com.google.android.material.R.attr.textInputOutlinedStyle
+    val layout = TextInputLayout(activity, null, style)
+    layout.addView(TextInputEditText(layout.context))
+    return layout
+  }
+
+  // apps/mobile's sheet confirm: a checkmark on a circle in the theme's prominent action color.
+  private fun confirmButton(context: Context, onPress: () -> Unit): ImageButton {
+    val isDark =
+      (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+        Configuration.UI_MODE_NIGHT_YES
+    val (bg, fg) = confirmColors
+      ?: if (isDark) 0xFFF5F5F5.toInt() to 0xFF18181B.toInt() else 0xFF27272A.toInt() to 0xFFFAFAFA.toInt()
+    return ImageButton(context).apply {
+      background = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(bg)
+      }
+      scaleType = ImageView.ScaleType.CENTER_INSIDE
+      contentDescription = context.getString(android.R.string.ok)
+      val iconRes = context.resources.getIdentifier("ic_t3_check", "drawable", context.packageName)
+      if (iconRes != 0) {
+        setImageDrawable(
+          context.resources.getDrawable(iconRes, context.theme)?.mutate()?.apply {
+            setTint(fg)
+          },
+        )
+      }
+      setOnClickListener { onPress() }
     }
+  }
+
+  // In the order BottomSheetBehavior searches, so the first is the one it lets scroll.
+  private fun collectScrollingChildren(view: View, into: MutableList<View>) {
+    if (view.visibility != View.VISIBLE) return
+    if (view.isNestedScrollingEnabled) {
+      into.add(view)
+      return
+    }
+    if (view is ViewGroup) {
+      for (index in 0 until view.childCount) collectScrollingChildren(view.getChildAt(index), into)
+    }
+  }
+
+  override fun dismissSheet() {
+    mainHandler.post { dismissActiveSheet() }
+  }
+
+  // A sheet left open across an activity recreation (a theme change) has lost its window, and
+  // dismissing it then throws.
+  private fun dismissActiveSheet() {
+    val sheet = activeSheet ?: return
+    activeSheet = null
+    runCatching { sheet.dismiss() }
   }
 
   override fun installComposeTab(
@@ -250,6 +371,10 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
 
   override fun setComposeTabHidden(hidden: Boolean) {
     AndroidNavigationChrome.setTabBarHidden(hidden)
+  }
+
+  override fun setComposeFabShown(shown: Boolean) {
+    AndroidNavigationChrome.setComposeFabShown(shown)
   }
 
   override fun chooseOption(title: String, options: Array<ChoiceOption>): Promise<Double> =
@@ -537,7 +662,13 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       }
     }
 
-  override fun prompt(title: String, initialValue: String, confirmTitle: String): Promise<String?> =
+  override fun prompt(
+    title: String,
+    message: String,
+    placeholder: String,
+    initialValue: String,
+    confirmTitle: String,
+  ): Promise<String?> =
     Promise.async {
       suspendCancellableCoroutine { cont ->
         mainHandler.post {
@@ -547,18 +678,21 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
             return@post
           }
           var resolved = false
-          val pad = (20 * activity.resources.displayMetrics.density).toInt()
-          val input = EditText(activity).apply {
+          val pad = (24 * activity.resources.displayMetrics.density).toInt()
+          val field = outlinedField(activity)
+          if (placeholder.isNotEmpty()) field.hint = placeholder
+          val input = field.editText!!.apply {
             setText(initialValue)
             setSelection(initialValue.length)
             isSingleLine = true
           }
           val wrapper = FrameLayout(activity).apply {
-            setPadding(pad, pad / 2, pad, 0)
-            addView(input)
+            setPadding(pad, pad / 3, pad, 0)
+            addView(field)
           }
           val dialog = MaterialAlertDialogBuilder(activity)
             .setTitle(title)
+            .apply { if (message.isNotEmpty()) setMessage(message) }
             .setView(wrapper)
             .setPositiveButton(confirmTitle) { _, _ ->
               resolved = true
@@ -571,7 +705,11 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
             .setOnDismissListener {
               if (!resolved && cont.isActive) cont.resume(null)
             }
-            .show()
+            .create()
+          // Material's input dialogs open ready to type.
+          dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+          dialog.show()
+          input.requestFocus()
           cont.invokeOnCancellation { mainHandler.post { dialog.dismiss() } }
         }
       }
@@ -593,21 +731,28 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
           }
           var resolved = false
           val density = activity.resources.displayMetrics.density
-          val pad = (20 * density).toInt()
+          val pad = (24 * density).toInt()
           val container = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad / 2, pad, 0)
+            setPadding(pad, pad / 3, pad, 0)
           }
           val inputs = fields.map { field ->
-            EditText(activity).apply {
-              hint = field.placeholder.ifEmpty { field.label }
+            val layout = outlinedField(activity)
+            layout.hint = field.label.ifEmpty { field.placeholder }
+            if (field.label.isNotEmpty() && field.placeholder.isNotEmpty()) layout.placeholderText = field.placeholder
+            if (field.secure) layout.endIconMode = TextInputLayout.END_ICON_PASSWORD_TOGGLE
+            container.addView(
+              layout,
+              LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                .apply { bottomMargin = (8 * density).toInt() },
+            )
+            layout.editText!!.apply {
               isSingleLine = true
               inputType = if (field.secure) {
                 InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
               } else {
                 InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
               }
-              container.addView(this)
             }
           }
           val builder = MaterialAlertDialogBuilder(activity)
@@ -626,7 +771,10 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
               if (!resolved && cont.isActive) cont.resume(null)
             }
           if (message.isNotEmpty()) builder.setMessage(message)
-          val dialog = builder.show()
+          val dialog = builder.create()
+          dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+          dialog.show()
+          inputs.firstOrNull()?.requestFocus()
           cont.invokeOnCancellation { mainHandler.post { dialog.dismiss() } }
         }
       }
@@ -763,6 +911,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
   override fun showToast(
     message: String,
     actionTitle: String,
+    inSidebar: Boolean,
     onAction: Callback<() -> Unit>,
     onDismiss: Callback<() -> Unit>,
   ) {
@@ -837,6 +986,67 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       }
     }
 
+  override fun takePhoto(options: AttachmentPickerOptions): Promise<AttachmentPickResult> =
+    Promise.async {
+      if (!requestCameraPermission().await()) throw Error("Camera access was denied.")
+      val dir = File(AndroidHost.context.cacheDir, "t3code/camera").apply { mkdirs() }
+      val id = System.currentTimeMillis()
+      val photo = File(dir, "photo-$id.jpg")
+      val video = File(dir, "video-$id.mp4")
+      try {
+        val file = suspendCancellableCoroutine<File?> { cont ->
+          mainHandler.post {
+            if (!cont.isActive) return@post
+            val activity = runCatching { AndroidHost.activity }.getOrNull()
+            if (activity == null) {
+              cont.resume(null)
+              return@post
+            }
+            composerCamera?.cancel()
+            pendingCapture?.let { finishCapture(it, Result.success(false)) }
+            if (options.includeVideos && options.maxVideoBytes > 0) {
+              try {
+                val camera = ComposerCamera(activity, options, cancelTitle, photo, video) { result ->
+                  composerCamera = null
+                  if (cont.isActive) cont.resumeWith(result)
+                }
+                composerCamera = camera
+                cont.invokeOnCancellation { mainHandler.post { camera.cancel() } }
+                camera.show()
+              } catch (error: Exception) {
+                if (cont.isActive) cont.resumeWith(Result.failure(error))
+              }
+              return@post
+            }
+            val capture = PendingCapture { result ->
+              if (cont.isActive) cont.resumeWith(result.map { if (it) photo else null })
+            }
+            cont.invokeOnCancellation { mainHandler.post { finishCapture(capture, Result.success(false)) } }
+            try {
+              val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", photo)
+              pendingCapture = capture
+              registerCapture(activity, capture)
+              capture.launcher?.launch(uri)
+            } catch (error: Exception) {
+              finishCapture(capture, Result.failure(error))
+            }
+          }
+        }
+        if (file == null || file.length() == 0L) return@async AttachmentPickResult(emptyArray(), emptyArray())
+        withContext(Dispatchers.IO) {
+          AttachmentImporter.importUris(
+            AndroidHost.context,
+            listOf(Uri.fromFile(file)),
+            options,
+            treatImagesOnlyAsImage = true,
+          )
+        }
+      } finally {
+        photo.delete()
+        video.delete()
+      }
+    }
+
   override fun pickDocuments(options: AttachmentPickerOptions): Promise<AttachmentPickResult> =
     Promise.async {
       val uris = suspendCancellableCoroutine<List<Uri>> { cont ->
@@ -885,6 +1095,18 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     }
   }
 
+  // Android opens images in the ImagePreview screen instead; JS never calls these there.
+  override fun presentImageViewer(
+    items: Array<ImageViewerItem>,
+    selectedIndex: Double,
+    labels: ImageViewerLabels,
+    onDismiss: Callback<() -> Unit>,
+  ) {
+    onDismiss.callAndForget()
+  }
+
+  override fun updateImageViewer(index: Double, url: String) {}
+
   override fun impactHaptic() {
     mainHandler.post {
       val activity = runCatching { AndroidHost.activity }.getOrNull() ?: return@post
@@ -905,12 +1127,57 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     AndroidHitchMonitor.clear()
   }
 
+  override fun preloadSymbols(symbols: Array<SymbolPreload>) {}
+
   override fun rasterizeSvg(svg: String, pixelSize: Double): Promise<ArrayBuffer> =
     Promise.async {
       val png = withContext(Dispatchers.Default) {
         SvgRasterizer.rasterizeToPng(svg, pixelSize.toInt())
       }
       ArrayBuffer.copy(ByteBuffer.wrap(png))
+    }
+
+  override fun videoPoster(url: String, maxEdge: Double): Promise<ArrayBuffer> =
+    Promise.async {
+      val jpeg = withContext(Dispatchers.IO) {
+        val retriever = android.media.MediaMetadataRetriever()
+        try {
+          if (url.startsWith("file://")) retriever.setDataSource(android.net.Uri.parse(url).path)
+          else retriever.setDataSource(url, HashMap())
+          val edge = maxEdge.toInt()
+          // A scaled decode keeps a 4K frame from costing tens of MB per poster.
+          val frame =
+            (if (android.os.Build.VERSION.SDK_INT >= 27) {
+              retriever.getScaledFrameAtTime(
+                0, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, edge, edge)
+            } else {
+              retriever.getFrameAtTime(0)
+            }) ?: error("The video has no frame to show.")
+          val scale = minOf(1.0, maxEdge / maxOf(frame.width, frame.height))
+          val poster =
+            if (scale < 1.0) {
+              android.graphics.Bitmap.createScaledBitmap(
+                frame,
+                maxOf(1, (frame.width * scale).toInt()),
+                maxOf(1, (frame.height * scale).toInt()),
+                true,
+              )
+            } else {
+              frame
+            }
+          try {
+            java.io.ByteArrayOutputStream().also {
+              poster.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, it)
+            }.toByteArray()
+          } finally {
+            if (poster !== frame) poster.recycle()
+            frame.recycle()
+          }
+        } finally {
+          retriever.release()
+        }
+      }
+      ArrayBuffer.copy(ByteBuffer.wrap(jpeg))
     }
 
   override fun setFocusedTextSelection(start: Double, end: Double) {
@@ -923,6 +1190,9 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
   }
 
   override fun isListScrolling(): Boolean = ListScrollActivity.isScrolling
+
+  override fun androidBottomChromeLine(): Double =
+    AndroidNavigationChrome.bottomChromeLinePx / Resources.getSystem().displayMetrics.density.toDouble()
 
   override fun waitForScrollIdle(): Promise<Unit> {
     if (!ListScrollActivity.isScrolling) return Promise.resolved(Unit)
@@ -994,14 +1264,16 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       val isRecording = phase == "recording"
       val isError = phase == "error"
 
-      val cancelBtn = TextView(activity).apply {
-        text = "✕"
-        setTextColor(muted)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-        setPadding(dp(4), dp(4), dp(6), dp(4))
-        setOnClickListener { onCancel.callAndForget() }
+      // The pill's buttons draw Pierre glyphs, like the rest of the native chrome.
+      fun pillButton(icon: String, tint: Int, description: String, onPress: () -> Unit) = ImageView(activity).apply {
+        val id = activity.resources.getIdentifier(icon, "drawable", activity.packageName)
+        if (id != 0) setImageDrawable(activity.resources.getDrawable(id, activity.theme)?.mutate()?.apply { setTint(tint) })
+        contentDescription = description
+        setPadding(dp(5), dp(5), dp(5), dp(5))
+        layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
+        setOnClickListener { onPress() }
       }
-      pill.addView(cancelBtn)
+      pill.addView(pillButton("ic_pierre_x", muted, activity.getString(android.R.string.cancel)) { onCancel.callAndForget() })
 
       val titleView = TextView(activity).apply {
         text = if (isError) statusLabel else if (isRecording) "$label · $elapsedText" else statusLabel
@@ -1013,23 +1285,9 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       pill.addView(titleView)
 
       if (isRecording) {
-        val stopBtn = TextView(activity).apply {
-          text = "✓"
-          setTextColor(fg)
-          setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-          setPadding(dp(8), dp(4), dp(4), dp(4))
-          setOnClickListener { onStop.callAndForget() }
-        }
-        pill.addView(stopBtn)
+        pill.addView(pillButton("ic_pierre_check", fg, activity.getString(android.R.string.ok)) { onStop.callAndForget() })
       } else if (isError && retryable) {
-        val retryBtn = TextView(activity).apply {
-          text = "↻"
-          setTextColor(fg)
-          setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-          setPadding(dp(8), dp(4), dp(4), dp(4))
-          setOnClickListener { onRetry.callAndForget() }
-        }
-        pill.addView(retryBtn)
+        pill.addView(pillButton("ic_pierre_arrows_clockwise", fg, statusLabel) { onRetry.callAndForget() })
       }
     }
   }
@@ -1044,10 +1302,29 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
 
   override fun setAndroidNavigationStyle(style: String) {
     mainHandler.post {
+      applyTextInputColors(style)
       val activity = runCatching { AndroidHost.activity }.getOrNull()
       AndroidNavigationChrome.applyNavigationConfig(style, activity)
     }
   }
+
+  // Nitro UI's TextInput takes no color props, so the theme's colors ride on the chrome config.
+  // A bundle that predates them leaves the inputs on the Activity theme.
+  private fun applyTextInputColors(config: String) {
+    fun color(json: JSONObject, key: String): Int? =
+      json.optString(key).takeIf { it.isNotEmpty() }?.let(HybridComposerEditorView::parseColor)
+    val json = runCatching { JSONObject(config) }.getOrNull() ?: return
+    T3MenuStyle.update(json)
+    val text = color(json, "inputText") ?: return
+    val placeholder = color(json, "inputPlaceholder") ?: return
+    confirmColors = color(json, "prominentAction")?.let { bg ->
+      color(json, "prominentActionFg")?.let { fg -> bg to fg }
+    }
+    val cursor = color(json, "inputCursor") ?: return
+    val selection = (cursor and 0x00FFFFFF) or (0x52 shl 24)
+    TextInputTheme.colors = TextInputColors(text, placeholder, cursor, selection)
+  }
+
 
   override fun chromePosture(): String = "phone"
 
@@ -1055,7 +1332,33 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     // iOS-only Duo/iPad chrome posture; Android uses width-driven layout directly.
   }
 
+  private class PendingCapture(val onDone: (Result<Boolean>) -> Unit) {
+    var launcher: ActivityResultLauncher<Uri>? = null
+  }
+
+  private fun registerCapture(activity: FragmentActivity, capture: PendingCapture) {
+    capture.launcher = activity.activityResultRegistry.register(
+      CAPTURE_KEY,
+      ActivityResultContracts.TakePicture(),
+    ) { saved -> finishCapture(capture, Result.success(saved)) }
+  }
+
+  private fun finishCapture(capture: PendingCapture, result: Result<Boolean>) {
+    if (pendingCapture === capture) pendingCapture = null
+    capture.launcher?.unregister()
+    capture.launcher = null
+    capture.onDone(result)
+  }
+
   companion object : HybridT3UIKitSpec.Companion {
+    /**
+     * The theme's prominent action background and foreground, for a sheet's confirm button.
+     * Shared: the theme reaches one T3UIKit instance and a sheet may open from another.
+     */
+    @Volatile private var confirmColors: Pair<Int, Int>? = null
+    private const val CAPTURE_KEY = "t3_uikit_camera_photo"
+    private var composerCamera: ComposerCamera? = null
+    @Volatile private var pendingCapture: PendingCapture? = null
     private const val PERMS_PREFS = "com.t3tools.nitrotrial.permissions"
     private const val KEY_ASKED_CAMERA = "asked_camera"
     private val requestSeq = AtomicInteger(0)

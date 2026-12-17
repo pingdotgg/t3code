@@ -4,15 +4,22 @@ import {
   ComposerEditorView as NativeComposerEditorView,
 } from "app-t3uikit";
 import { useLayoutEffect, useRef, useState } from "react";
-import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
+import {
+  type FontAsset,
+  registerView,
+  type SharedViewProps,
+  viewPropsSetters,
+} from "nitro-ui-renderer";
 
 export type { ComposerChip, ComposerEditorState };
 
 interface NativeProps extends SharedViewProps {
   placeholder?: string;
+  placeholderHint?: string;
   textColor?: string;
   placeholderColor?: string;
   fontSize?: number;
+  fontAsset?: string;
   lineHeight?: number;
   contentInsetVertical?: number;
   editable?: boolean;
@@ -35,6 +42,9 @@ const NativeHost = registerView("ComposerEditorView", () => new NativeComposerEd
   placeholder: (view, value) => {
     view.placeholder = value ?? "";
   },
+  placeholderHint: (view, value) => {
+    view.placeholderHint = value ?? "";
+  },
   textColor: (view, value) => {
     view.textColor = value ?? "";
   },
@@ -43,6 +53,9 @@ const NativeHost = registerView("ComposerEditorView", () => new NativeComposerEd
   },
   fontSize: (view, value) => {
     view.fontSize = value ?? 17;
+  },
+  fontAsset: (view, value) => {
+    view.fontAsset = value ?? "";
   },
   lineHeight: (view, value) => {
     view.lineHeight = value ?? 22;
@@ -75,8 +88,12 @@ const NativeHost = registerView("ComposerEditorView", () => new NativeComposerEd
 
 /** Programmatic control of a mounted editor; calls on an unmounted one do nothing. */
 export interface ComposerEditorHandle {
+  readonly readDocument: () => ComposerEditorState;
   /** Replaces the draft (and its chips) and selects `selection`, without an `onChange`. */
-  readonly setDocument: (state: ComposerEditorState, chips: ReadonlyArray<ComposerChip>) => void;
+  readonly setDocument: (
+    state: Omit<ComposerEditorState, "documentId">,
+    chips: ReadonlyArray<ComposerChip>,
+  ) => void;
   /** The chips for `text`, which the editor drops if its draft has moved on. */
   readonly setChips: (text: string, chips: ReadonlyArray<ComposerChip>) => void;
   readonly setSelection: (start: number, end: number) => void;
@@ -86,9 +103,13 @@ export interface ComposerEditorHandle {
 
 export interface ComposerEditorProps extends Pick<SharedViewProps, "layout" | "style"> {
   readonly placeholder: string;
+  /** Follows the placeholder, dimmed; the placeholder then wraps to show whole. */
+  readonly placeholderHint?: string | undefined;
   readonly textColor: string;
   readonly placeholderColor: string;
   readonly fontSize: number;
+  /** The app font for the draft and placeholder (Android); the system face when omitted. */
+  readonly font?: FontAsset | undefined;
   readonly lineHeight: number;
   readonly contentInsetVertical: number;
   readonly editable: boolean;
@@ -104,7 +125,11 @@ export interface ComposerEditorProps extends Pick<SharedViewProps, "layout" | "s
   readonly onSelectionChange: (state: ComposerEditorState) => void;
   readonly onFocusChange?: (focused: boolean) => void;
   readonly onSubmit?: (alternate: boolean) => void;
-  readonly onPasteImages?: (urls: ReadonlyArray<string>) => void;
+  readonly onPasteImages?: (
+    urls: ReadonlyArray<string>,
+    loading: boolean,
+    providerFailed: boolean,
+  ) => void;
   readonly onPasteText?: (text: string, state: ComposerEditorState) => void;
   readonly onChipPress?: (source: string, start: number, end: number) => void;
   readonly onContentSizeChange?: (width: number, height: number, viewWidth: number) => void;
@@ -125,24 +150,37 @@ export function ComposerEditor(props: ComposerEditorProps) {
   // Stable, so React attaches each native view once; handlers read the latest props.
   const [attach] = useState(() => (view: NativeComposerEditorView | null) => {
     if (view === null) return;
-    view.setOnChange((state) => handlers.current.onChange(state));
-    view.setOnSelectionChange((state) => handlers.current.onSelectionChange(state));
+    // Native edits queued before a transcript was applied are already in its snapshot.
+    let documentId = 0;
+    view.setOnChange((state) => {
+      if (state.documentId === documentId) handlers.current.onChange(state);
+    });
+    view.setOnSelectionChange((state) => {
+      if (state.documentId === documentId) handlers.current.onSelectionChange(state);
+    });
     view.setOnFocusChange((focused) => handlers.current.onFocusChange?.(focused));
     view.setOnSubmit((alternate) => handlers.current.onSubmit?.(alternate));
-    view.setOnPasteImages((urls) => handlers.current.onPasteImages?.(urls));
+    view.setOnPasteImages((urls, loading, providerFailed) =>
+      handlers.current.onPasteImages?.(urls, loading, providerFailed),
+    );
     view.setOnPasteText((text, state) => handlers.current.onPasteText?.(text, state));
     view.setOnChipPress((source, start, end) => handlers.current.onChipPress?.(source, start, end));
     view.setOnContentSizeChange((width, height, viewWidth) =>
       handlers.current.onContentSizeChange?.(width, height, viewWidth),
     );
     const detach = handlers.current.onAttach?.({
-      setDocument: (state, chips) => view.setDocument(state, [...chips]),
+      readDocument: () => view.readDocument(),
+      setDocument: (state, chips) => {
+        documentId += 1;
+        view.setDocument({ ...state, documentId }, [...chips]);
+      },
       setChips: (text, chips) => view.setChips(text, [...chips]),
       setSelection: (start, end) => view.setSelection(start, end),
       focus: () => view.focusEditor(),
       blur: () => view.blurEditor(),
     });
     return () => {
+      documentId += 1;
       detach?.();
       view.setOnChange(undefined);
       view.setOnSelectionChange(undefined);
@@ -160,9 +198,11 @@ export function ComposerEditor(props: ComposerEditorProps) {
       layout={props.layout}
       style={props.style}
       placeholder={props.placeholder}
+      placeholderHint={props.placeholderHint ?? ""}
       textColor={props.textColor}
       placeholderColor={props.placeholderColor}
       fontSize={props.fontSize}
+      {...(props.font === undefined ? {} : { fontAsset: props.font })}
       lineHeight={props.lineHeight}
       contentInsetVertical={props.contentInsetVertical}
       editable={props.editable}

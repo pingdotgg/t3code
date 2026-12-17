@@ -10,6 +10,7 @@ import {
   normalizeGitRemoteUrl,
   parseGitRemoteRepository,
   parseOriginUrlFromGitConfig,
+  refSearchMatches,
   resolveAutoFeatureBranchName,
   sanitizeFeatureBranchName,
   WORKTREE_BRANCH_PREFIX,
@@ -35,6 +36,9 @@ describe("normalizeGitRemoteUrl", () => {
     expect(normalizeGitRemoteUrl("https://code.example.test/team/%C3%84pp.git")).toBe(
       normalizeGitRemoteUrl("git@code.example.test:team/Äpp.git"),
     );
+    for (const remote of ["git@gitlab.bücher.de:grp/proj.git", "ssh://gitlab.bücher.de/grp/proj"]) {
+      expect(normalizeGitRemoteUrl(remote)).toBe("gitlab.xn--bcher-kva.de/grp/proj");
+    }
     expect(normalizeGitRemoteUrl("ssh://git@code.example.test/owner/repo.git.git")).toBe(
       normalizeGitRemoteUrl("git@code.example.test:owner/repo.git.git"),
     );
@@ -161,6 +165,35 @@ describe("parseOriginUrlFromGitConfig", () => {
     expect(parseOriginUrlFromGitConfig(config)).toBe("git@github.com:pingdotgg/t3code.git");
   });
 
+  it("forgets only the remote whose URL list Git resets", () => {
+    const config = [
+      '[remote "origin"]',
+      "url = https://example.com/acme/old.git",
+      '[remote "upstream"]',
+      "url = https://example.com/acme/upstream.git",
+      '[remote "origin"]',
+      "url =",
+    ].join("\n");
+    expect(parseOriginUrlFromGitConfig(config)).toBe("https://example.com/acme/upstream.git");
+    const moved = [
+      config,
+      "url = https://example.com/acme/new.git",
+      "url = https://example.com/acme/mirror.git",
+    ].join("\n");
+    expect(parseOriginUrlFromGitConfig(moved)).toBe("https://example.com/acme/new.git");
+    expect(parseOriginUrlFromGitConfig(`${moved}\nurl = " " # keep`)).toBe(
+      "https://example.com/acme/new.git",
+    );
+    expect(parseOriginUrlFromGitConfig(`${moved}\nurl = "" # clear`)).toBe(
+      "https://example.com/acme/upstream.git",
+    );
+  });
+
+  it("reads a remote header that follows a UTF-8 BOM", () => {
+    const config = '\uFEFF[remote "origin"]\n\turl = https://github.com/acme/repo.git';
+    expect(parseOriginUrlFromGitConfig(config)).toBe("https://github.com/acme/repo.git");
+  });
+
   it.each(["upstream"])(
     "falls back to the first remote when there is no origin: %s",
     (remoteName) => {
@@ -173,6 +206,14 @@ describe("parseOriginUrlFromGitConfig", () => {
       expect(parseOriginUrlFromGitConfig(config)).toBe("https://github.com/acme/repo.git");
     },
   );
+});
+
+describe("refSearchMatches", () => {
+  it("matches composed and decomposed accents and keeps literal matches", () => {
+    expect(refSearchMatches("fix/cafe\u0301", "CAF\u00c9")).toBe(true);
+    expect(refSearchMatches("fix/caf\u00e9", "cafe\u0301")).toBe(true);
+    expect(refSearchMatches("fix/caf\u00e9\u0327", "caf\u00e9")).toBe(true);
+  });
 });
 
 describe("isTemporaryWorktreeBranch", () => {

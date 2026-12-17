@@ -46,9 +46,14 @@ export const EVENT_CODE_SHORTCUT_KEYS: Readonly<Record<string, string>> = {
   Slash: "/",
 };
 
-// macOS US layout Option+letter glyphs (Option+P types "π"). Dead keys (E, I, N, U) are absent.
+// macOS US layout Option+letter glyphs (Option+P types "π"). Dead keys (E, I, N, U) report
+// "Dead" alone, but their spacing accent when Cmd is also held (Safari's Cmd+Option+E is "´").
 const US_MAC_OPTION_GLYPH_LETTERS: ReadonlyMap<string, string> = new Map([
   ["å", "a"],
+  ["´", "e"],
+  ["ˆ", "i"],
+  ["˜", "n"],
+  ["¨", "u"],
   ["∫", "b"],
   ["ç", "c"],
   ["∂", "d"],
@@ -98,6 +103,11 @@ export function shortcutKeyFromEvent(
   // An unshifted "+" is a dedicated zoom key (German, Spanish, Nordic); Czech types it on Digit1.
   const isZoomPlus = layoutKey === "+" && !event.shiftKey && !event.altKey;
   if (isZoomPlus && !event.code?.startsWith("Digit")) return layoutKey;
+  // XKB's Control transform maps Ctrl+KP_2 to NUL on Wayland, so Electron reports "Unidentified".
+  // NumLock-off numpad keys report End, ArrowDown, etc. and keep those names.
+  const numpadDigit =
+    event.key === "Unidentified" ? event.code?.match(/^Numpad([0-9])$/)?.[1] : undefined;
+  if (numpadDigit) return numpadDigit;
   const physicalKey = event.code ? EVENT_CODE_SHORTCUT_KEYS[event.code] : undefined;
   return physicalKey ?? layoutKey;
 }
@@ -121,15 +131,39 @@ export function duplicateSymbolLetterKey(
   return event.code?.match(/^Key([A-Z])$/)?.[1]?.toLowerCase();
 }
 
+// Shift+"[" types "{" (US, JIS, ABNT2); AltGr and unshifted (Programmer Dvorak) braces stay braces.
+export function shiftedBracketKey(event: Pick<ShortcutEventLike, "key" | "shiftKey" | "altKey">) {
+  if (!event.shiftKey || event.altKey) return undefined;
+  return event.key === "{" ? "[" : event.key === "}" ? "]" : undefined;
+}
+
+// French AZERTY types "." on Shift+Comma. Dvorak puts comma and period on
+// letter keys, where falling back to Ctrl+Shift+E would open the effort picker.
+export function ctrlShiftPunctuationKey(event: ShortcutEventLike) {
+  if (!event.ctrlKey || !event.shiftKey || event.altKey || event.metaKey) return undefined;
+  if (event.code === "Comma" && event.key === ".") return ",";
+  if (!event.code?.startsWith("Key")) return undefined;
+  return event.key === "<" ? "," : event.key === ">" ? "." : undefined;
+}
+
 export function resolveEventKeys(
   event: ShortcutEventLike,
   keyboardLayoutMap?: ShortcutKeyboardLayoutMap,
   allowDottedIFallback = false,
 ): Set<string> {
+  const punctuation = ctrlShiftPunctuationKey(event);
+  if (punctuation) {
+    // Keep saved Dvorak "<" and ">" bindings. On AZERTY, "." would match the opposite direction.
+    return new Set(event.key === "." ? [punctuation] : [punctuation, event.key]);
+  }
   const layoutKey = normalizeEventKey(event.key);
   const keys = new Set([layoutKey]);
   if (allowDottedIFallback && layoutKey === "i\u0307") keys.add("i");
-  const letterCode = event.code?.match(/^Key([A-Z])$/)?.[1];
+  const bracketKey = shiftedBracketKey(event);
+  if (bracketKey) keys.add(bracketKey);
+  // Named keys (a Neo/Bone navigation layer's arrows on letter keys) keep their own name.
+  const typesCharacter = event.key.length === 1 || event.key === "Dead";
+  const letterCode = typesCharacter ? event.code?.match(/^Key([A-Z])$/)?.[1] : undefined;
   const shortcutKey = shortcutKeyFromEvent(event, keyboardLayoutMap);
   if (letterCode && !/^[a-z]$/.test(shortcutKey)) {
     keys.add(letterCode.toLowerCase());
@@ -156,6 +190,44 @@ export function matchesKeybindingShortcutModifiers(
   );
 }
 
+export interface KeybindingShortcutMatcher {
+  /** Every shortcut key this event can match; a shortcut with another key never matches. */
+  readonly keys: ReadonlySet<string>;
+  readonly matches: (shortcut: KeybindingShortcut) => boolean;
+}
+
+/** Reads everything a shortcut match needs from the event once, for testing many shortcuts. */
+export function createKeybindingShortcutMatcher(
+  event: ShortcutEventLike,
+  platform: string,
+  keyboardLayoutMap?: ShortcutKeyboardLayoutMap,
+  allowDottedIFallback = true,
+): KeybindingShortcutMatcher {
+  const isMac = isMacPlatform(platform);
+  const letterKey = duplicateSymbolLetterKey(event, keyboardLayoutMap);
+  const keys =
+    !isMac &&
+    event.getModifierState?.("AltGraph") &&
+    ((!event.ctrlKey && !event.altKey) || !/^[a-z0-9]$/i.test(event.key))
+      ? new Set<string>()
+      : letterKey
+        ? new Set([letterKey])
+        : resolveEventKeys(
+            event,
+            isMac && event.altKey ? keyboardLayoutMap : undefined,
+            allowDottedIFallback,
+          );
+  return {
+    keys,
+    matches: (shortcut) =>
+      keys.has(shortcut.key) &&
+      event.metaKey === (shortcut.metaKey || (shortcut.modKey && isMac)) &&
+      event.ctrlKey === (shortcut.ctrlKey || (shortcut.modKey && !isMac)) &&
+      event.shiftKey === shortcut.shiftKey &&
+      event.altKey === shortcut.altKey,
+  };
+}
+
 export function matchesKeybindingShortcut(
   event: ShortcutEventLike,
   shortcut: KeybindingShortcut,
@@ -163,18 +235,10 @@ export function matchesKeybindingShortcut(
   keyboardLayoutMap?: ShortcutKeyboardLayoutMap,
   allowDottedIFallback = true,
 ): boolean {
-  if (
-    !isMacPlatform(platform) &&
-    event.getModifierState?.("AltGraph") &&
-    !/^[a-z0-9]$/i.test(event.key)
-  )
-    return false;
-  if (!matchesKeybindingShortcutModifiers(event, shortcut, platform)) return false;
-  const letterKey = duplicateSymbolLetterKey(event, keyboardLayoutMap);
-  if (letterKey) return shortcut.key === letterKey;
-  return resolveEventKeys(
+  return createKeybindingShortcutMatcher(
     event,
-    isMacPlatform(platform) && event.altKey ? keyboardLayoutMap : undefined,
+    platform,
+    keyboardLayoutMap,
     allowDottedIFallback,
-  ).has(shortcut.key);
+  ).matches(shortcut);
 }

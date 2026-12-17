@@ -30,7 +30,7 @@ vi.mock(import("../../state/use-orchestration-command"), async (importOriginal) 
 vi.mock(import("../../hooks/useThreadActions"), async (importOriginal) => ({
   ...(await importOriginal()),
   useThreadActions: (() => state.threadActions) as never,
-  useAcknowledgeThreadWoke: (() => () => undefined) as never,
+  useMarkThreadVisited: (() => () => undefined) as never,
 }));
 
 vi.mock(import("../../state/entities"), async (importOriginal) => ({
@@ -116,6 +116,7 @@ function RestoreBranchHarness(props: {
     canOperateThread: true,
     clientSettingsHydrated: true,
     activeThreadShell: props.shell ?? null,
+    threadDriver: null,
     limitRecoveryHoldsSnooze: false,
     activeLatestRun: null as never,
     activeProjectCwd: "/repo",
@@ -128,7 +129,6 @@ function RestoreBranchHarness(props: {
     activePendingApproval: null as never,
     activePendingUserInput: null as never,
     gitStatusQuery: { refresh: props.refreshGitStatus },
-    nowMinute: "",
     composerRef: {
       current: {
         focusAtEnd: props.focusComposer,

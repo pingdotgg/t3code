@@ -1,3 +1,5 @@
+import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
+
 import {
   PROJECT_TRACKED_FOLDERS_MAX,
   type ProjectId,
@@ -17,6 +19,7 @@ import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts";
 import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 import * as Context from "effect/Context";
+import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -82,8 +85,18 @@ const DETECTION_CONCURRENCY = 8;
 // What `ProjectTrackedFolder.name` allows.
 const FOLDER_NAME_MAX = 128;
 const boundedName = (name: string) => {
-  const trimmed = name.trimStart();
-  const end = splitsSurrogatePair(trimmed, FOLDER_NAME_MAX) ? FOLDER_NAME_MAX - 1 : FOLDER_NAME_MAX;
+  const trimmed = name.trim();
+  if (trimmed.length <= FOLDER_NAME_MAX) return trimmed;
+  // Cut between grapheme clusters so a flag, joined emoji, or combining mark is never split.
+  let end = 0;
+  for (const { segment } of graphemeSegmenter().segment(trimmed)) {
+    if (end + segment.length > FOLDER_NAME_MAX) break;
+    end += segment.length;
+  }
+  if (end === 0) {
+    // A single cluster past the limit (possible on NTFS) still needs a non-empty bounded name.
+    end = splitsSurrogatePair(trimmed, FOLDER_NAME_MAX) ? FOLDER_NAME_MAX - 1 : FOLDER_NAME_MAX;
+  }
   return trimmed.slice(0, end).trimEnd();
 };
 const CODE_WORKSPACE_EXTENSION = ".code-workspace";
@@ -165,6 +178,19 @@ const readRegularFile = Effect.fnUntraced(function* (filePath: string) {
   );
 });
 
+// Dot-folders (`.venv`, `.cache`) are never looked inside. `includeHidden` keeps them as candidates
+// so the caller can offer one that owns its own `.git` (`.github`, `.docs`).
+const folderNames = (
+  entries: ReadonlyArray<FileSystem.DirectoryEntry>,
+  includeHidden: boolean = false,
+) =>
+  directoryCandidateNames(entries)
+    .filter(
+      (name) =>
+        name !== ".git" && name !== "node_modules" && (includeHidden || !name.startsWith(".")),
+    )
+    .toSorted();
+
 // Built once per operation: the probes share the caller's file system and path services.
 const folderProbes = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -187,24 +213,33 @@ const folderProbes = Effect.gen(function* () {
   });
 
   // A linked worktree and a submodule keep `.git` as a file; both follow another repository.
-  const ownsHistory = (folder: string) =>
+  const gitEntryType = (folder: string) =>
     fileSystem.stat(path.join(folder, ".git")).pipe(
-      Effect.map((info) => info.type === "Directory"),
-      Effect.orElseSucceed(() => false),
+      Effect.map((info) => info.type),
+      Effect.orElseSucceed(() => undefined),
     );
+  const ownsHistory = (folder: string) =>
+    gitEntryType(folder).pipe(Effect.map((type) => type === "Directory"));
+
+  // Node may lstat an entry of unknown type. If it vanished, retry by name so siblings survive.
+  const readEntries = (folder: string) =>
+    fileSystem
+      .readDirectoryEntries(folder)
+      .pipe(
+        Effect.catchReason("PlatformError", "NotFound", () =>
+          fileSystem
+            .readDirectory(folder)
+            .pipe(Effect.map((names) => names.map((name) => ({ name, type: "Unknown" as const })))),
+        ),
+      );
 
   const childFolders = (folder: string) =>
-    fileSystem.readDirectory(folder).pipe(
-      Effect.orElseSucceed((): ReadonlyArray<string> => []),
-      Effect.map((names) =>
-        names
-          .filter((name) => !name.startsWith(".") && name !== "node_modules")
-          .toSorted()
-          .map((name) => path.join(folder, name)),
-      ),
+    readEntries(folder).pipe(
+      Effect.map((entries) => folderNames(entries).map((name) => path.join(folder, name))),
+      Effect.orElseSucceed(() => []),
     );
 
-  return { exists, realPath, classify, ownsHistory, childFolders };
+  return { exists, realPath, classify, gitEntryType, ownsHistory, readEntries, childFolders };
 });
 
 const readCodeWorkspaceFolders = Effect.fn("WorkspaceFolders.readCodeWorkspaceFolders")(function* (
@@ -243,23 +278,26 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
   WorkspaceFoldersError,
   FileSystem.FileSystem | Path.Path
 > {
-  const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const { exists, realPath, classify, ownsHistory, childFolders } = yield* folderProbes;
+  const { exists, realPath, classify, gitEntryType, ownsHistory, readEntries, childFolders } =
+    yield* folderProbes;
   const root = path.resolve(
     expandHomePath(input.workspaceRoot.trim(), yield* HostProcess.HomeDirectory),
   );
-  const names = (yield* fileSystem
-    .readDirectory(root)
-    .pipe(
-      Effect.mapError(
-        () => new WorkspaceFoldersError({ operation: "scan", detail: `Could not read ${root}.` }),
-      ),
-    )).toSorted();
+  const entries = yield* readEntries(root).pipe(
+    Effect.mapError(
+      // oxlint-disable-next-line t3code/require-error-cause -- RPC wire error with no cause field; clients show only this detail
+      () => new WorkspaceFoldersError({ operation: "scan", detail: `Could not read ${root}.` }),
+    ),
+  );
   // The first workspace file that reads is used: a broken one must not hide a valid one after it.
   let codeWorkspaceFile: string | null = null;
   let listed: ReadonlyArray<{ readonly path: string; readonly name: string }> | null = null;
-  for (const name of names.filter((name) => name.endsWith(CODE_WORKSPACE_EXTENSION))) {
+  const workspaceFiles = entries
+    .map(({ name }) => name)
+    .filter((name) => name.endsWith(CODE_WORKSPACE_EXTENSION))
+    .toSorted();
+  for (const name of workspaceFiles) {
     listed = yield* readCodeWorkspaceFolders(root, name);
     if (listed !== null) {
       codeWorkspaceFile = name;
@@ -268,14 +306,16 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
   }
   // A worktree of another repository is that repository's, so only folders with their own
   // history are offered. A plain child is looked into once: wrappers keep repositories under
-  // folders such as `src` or `packages`.
+  // folders such as `src` or `packages`. Mix clones git dependencies into `deps`.
+  const isMixProject = entries.some(({ name }) => name === "mix.exs");
   const children = yield* Effect.forEach(
-    names.filter((name) => !name.startsWith(".") && name !== "node_modules"),
+    folderNames(entries, true).filter((name) => !isMixProject || name !== "deps"),
     (name) => {
       const folderPath = path.join(root, name);
       return Effect.gen(function* () {
-        if (yield* ownsHistory(folderPath)) return [{ path: folderPath, name: boundedName(name) }];
-        if (yield* exists(path.join(folderPath, ".git"))) return [];
+        const gitType = yield* gitEntryType(folderPath);
+        if (gitType === "Directory") return [{ path: folderPath, name: boundedName(name) }];
+        if (gitType !== undefined || name.startsWith(".")) return [];
         const nested = yield* Effect.filter(yield* childFolders(folderPath), ownsHistory, {
           concurrency: DETECTION_CONCURRENCY,
         });
@@ -430,13 +470,12 @@ const make = Effect.gen(function* () {
   const { exists, realPath, classify } = yield* folderProbes;
 
   const readProject = Effect.fn("WorkspaceFolders.readProject")(function* (projectId: ProjectId) {
-    const row = yield* projects
-      .get(projectId)
-      .pipe(
-        Effect.mapError(
-          () => new WorkspaceFoldersError({ operation: "list", detail: "Failed to read project." }),
-        ),
-      );
+    const row = yield* projects.get(projectId).pipe(
+      Effect.mapError(
+        // oxlint-disable-next-line t3code/require-error-cause -- RPC wire error with no cause field; clients show only this detail
+        () => new WorkspaceFoldersError({ operation: "list", detail: "Failed to read project." }),
+      ),
+    );
     if (Option.isNone(row)) {
       return yield* new WorkspaceFoldersError({
         operation: "list",

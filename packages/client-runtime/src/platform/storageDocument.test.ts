@@ -23,11 +23,14 @@ import {
   ConnectionCatalogDocument,
   EMPTY_CONNECTION_CATALOG_DOCUMENT,
   catalogRoutes,
+  lastConnectedRoutesFromCatalog,
   setRoutesInCatalog,
   putRemoteDpopTokenInCatalog,
   registerConnectionInCatalog,
   removeConnectionFromCatalog,
   setConnectionEnabledInCatalog,
+  setConnectionPinnedInCatalog,
+  setLastConnectedRouteInCatalog,
 } from "./storageDocument.ts";
 
 const decodeConnectionCatalogDocument = Schema.decodeUnknownEffect(ConnectionCatalogDocument);
@@ -199,21 +202,25 @@ describe("ConnectionCatalogDocument", () => {
   });
 
   it("removes every catalog record owned by an explicit disconnect", () => {
+    const registration = new BearerConnectionRegistration({
+      target: BEARER_TARGET,
+      profile: BEARER_PROFILE,
+      credential: BEARER_CREDENTIAL,
+    });
     const registered = registerConnectionInCatalog(
       {
         ...EMPTY_CONNECTION_CATALOG_DOCUMENT,
         remoteDpopTokens: [REMOTE_TOKEN],
       },
-      new BearerConnectionRegistration({
-        target: BEARER_TARGET,
-        profile: BEARER_PROFILE,
-        credential: BEARER_CREDENTIAL,
-      }),
+      registration,
     );
 
-    expect(removeConnectionFromCatalog(registered, ENVIRONMENT_ID)).toEqual(
-      EMPTY_CONNECTION_CATALOG_DOCUMENT,
-    );
+    const removed = removeConnectionFromCatalog(registered, ENVIRONMENT_ID);
+    expect(removed).toEqual({
+      ...EMPTY_CONNECTION_CATALOG_DOCUMENT,
+      removedEnvironmentIds: [ENVIRONMENT_ID],
+    });
+    expect(registerConnectionInCatalog(removed, registration).removedEnvironmentIds).toEqual([]);
   });
 
   it("stores a DPoP token for a registered relay environment", () => {
@@ -261,6 +268,45 @@ describe("ConnectionCatalogDocument", () => {
     });
 
     expect(decoded.disabledEnvironmentIds).toEqual([]);
+    expect(decoded.pinnedEnvironmentIds).toEqual([]);
+  });
+
+  it("pins saved and platform environments without touching records, and clears pin on removal", () => {
+    const platformId = EnvironmentId.make("platform-1");
+    const registered = registerConnectionInCatalog(
+      EMPTY_CONNECTION_CATALOG_DOCUMENT,
+      new BearerConnectionRegistration({
+        target: BEARER_TARGET,
+        profile: BEARER_PROFILE,
+        credential: BEARER_CREDENTIAL,
+      }),
+    );
+
+    const pinned = setConnectionPinnedInCatalog(registered, ENVIRONMENT_ID, true);
+    expect(pinned.pinnedEnvironmentIds).toEqual([ENVIRONMENT_ID]);
+    expect(pinned.targets).toEqual(registered.targets);
+    expect(pinned.credentials).toEqual(registered.credentials);
+    expect(setConnectionPinnedInCatalog(pinned, ENVIRONMENT_ID, true)).toBe(pinned);
+
+    const withPlatform = setConnectionPinnedInCatalog(pinned, platformId, true);
+    expect(withPlatform.pinnedEnvironmentIds).toEqual([ENVIRONMENT_ID, platformId]);
+
+    expect(
+      setConnectionPinnedInCatalog(withPlatform, platformId, false).pinnedEnvironmentIds,
+    ).toEqual([ENVIRONMENT_ID]);
+    expect(
+      registerConnectionInCatalog(
+        pinned,
+        new BearerConnectionRegistration({
+          target: BEARER_TARGET,
+          profile: BEARER_PROFILE,
+          credential: BEARER_CREDENTIAL,
+        }),
+      ).pinnedEnvironmentIds,
+    ).toEqual([ENVIRONMENT_ID]);
+    expect(removeConnectionFromCatalog(withPlatform, ENVIRONMENT_ID).pinnedEnvironmentIds).toEqual([
+      platformId,
+    ]);
   });
 
   it("switches a saved environment off and back on without touching its records", () => {
@@ -325,5 +371,51 @@ describe("ConnectionCatalogDocument", () => {
     const bearerOnly = setRoutesInCatalog(withRelay, ENVIRONMENT_ID, [BEARER_TARGET]);
     expect(bearerOnly.credentials).toHaveLength(1);
     expect(bearerOnly.remoteDpopTokens).toEqual([]);
+  });
+
+  it("remembers the last connected route and prunes it when removed or cleared", () => {
+    const withRoutes = registerConnectionInCatalog(
+      registerConnectionInCatalog(
+        EMPTY_CONNECTION_CATALOG_DOCUMENT,
+        new BearerConnectionRegistration({
+          target: BEARER_TARGET,
+          profile: BEARER_PROFILE,
+          credential: BEARER_CREDENTIAL,
+        }),
+      ),
+      new RelayConnectionRegistration({ target: RELAY_TARGET }),
+      [BEARER_TARGET, RELAY_TARGET],
+    );
+
+    const remembered = setLastConnectedRouteInCatalog(withRoutes, ENVIRONMENT_ID, "relay");
+    expect(lastConnectedRoutesFromCatalog(remembered).get(ENVIRONMENT_ID)).toBe("relay");
+    expect(setLastConnectedRouteInCatalog(remembered, ENVIRONMENT_ID, "relay")).toBe(remembered);
+    expect(setLastConnectedRouteInCatalog(remembered, ENVIRONMENT_ID, "missing-route")).toBe(
+      remembered,
+    );
+
+    // Dropping the remembered route clears its entry; keeping it preserves it.
+    expect(
+      lastConnectedRoutesFromCatalog(
+        setRoutesInCatalog(remembered, ENVIRONMENT_ID, [RELAY_TARGET]),
+      ).get(ENVIRONMENT_ID),
+    ).toBe("relay");
+    expect(
+      lastConnectedRoutesFromCatalog(
+        setRoutesInCatalog(remembered, ENVIRONMENT_ID, [BEARER_TARGET]),
+      ).get(ENVIRONMENT_ID),
+    ).toBeUndefined();
+
+    // Clearing explicitly or removing the environment forgets it.
+    expect(
+      lastConnectedRoutesFromCatalog(
+        setLastConnectedRouteInCatalog(remembered, ENVIRONMENT_ID, null),
+      ).get(ENVIRONMENT_ID),
+    ).toBeUndefined();
+    expect(
+      lastConnectedRoutesFromCatalog(removeConnectionFromCatalog(remembered, ENVIRONMENT_ID)).get(
+        ENVIRONMENT_ID,
+      ),
+    ).toBeUndefined();
   });
 });

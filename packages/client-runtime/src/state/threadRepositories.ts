@@ -1,4 +1,4 @@
-import { mFallback, msg, plural, part } from "gt-i18n";
+import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 import {
   repositoryRewindCheckpoint,
@@ -102,11 +102,13 @@ export function repositoryCheckpointScopeIds(
  */
 export function rewindFileRestore(input: {
   readonly projection: Pick<OrchestrationV2ThreadProjection, "checkpoints" | "checkpointScopes">;
-  readonly checkpoint: Pick<OrchestrationV2Checkpoint, "status" | "appRunOrdinal"> | undefined;
+  readonly checkpoint:
+    | Pick<OrchestrationV2Checkpoint, "status" | "appRunOrdinal" | "conversationOnly">
+    | undefined;
   readonly taskFolder: Pick<TaskFolder, "projectIsWorktree"> | null | undefined;
 }): "files" | "repositories" | null {
   const { checkpoint, projection } = input;
-  if (checkpoint === undefined) return null;
+  if (checkpoint === undefined || checkpoint.conversationOnly) return null;
   if (checkpoint.status === "ready") return "files";
   if (checkpoint.status !== "missing" || input.taskFolder?.projectIsWorktree !== false) return null;
   const targetOrdinal = checkpoint.appRunOrdinal ?? 0;
@@ -683,7 +685,7 @@ export function resolveWorktreeRepositorySelection(
     readonly choices: ReadonlyArray<WorktreeRepositoryChoice> | null;
     readonly chosen: ReadonlyArray<string> | undefined;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): WorktreeRepositorySelection {
   const { choices, chosen } = input;
   if (choices === null) {
@@ -744,7 +746,7 @@ export function repositorySectionSummary(
   return {
     branch: status.refName,
     isRepository: status.isRepo,
-    changedFiles: status.workingTree.files.length,
+    changedFiles: status.workingTree.fileCount ?? status.workingTree.files.length,
     insertions: status.workingTree.insertions,
     deletions: status.workingTree.deletions,
     pullRequest: status.pr,

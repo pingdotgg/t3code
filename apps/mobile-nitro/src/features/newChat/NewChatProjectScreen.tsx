@@ -10,6 +10,7 @@ import {
   isRepositoryRootProject,
   pickableProjectGroups,
 } from "@t3tools/client-runtime/state/project-grouping";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -17,6 +18,8 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts";
+import { foldLatinDiacritics } from "@t3tools/shared/path";
+import { graphemeCutIndex } from "@t3tools/shared/String";
 import { msg, part, plural } from "gt-i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -28,6 +31,7 @@ import { type NewChatDraft, newChatDraftAtom, updateNewChat } from "../../state/
 import { preferencesAtom } from "../../state/preferences.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { environmentServerConfigsAtom } from "../../state/threadList.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
@@ -67,9 +71,12 @@ function selectionTarget(
 // About what a 12 pt line holds in a phone-width row; wider rows rarely need it.
 const SUBTITLE_MAX_CHARS = 40;
 function middleEllipsis(text: string): string {
-  if (text.length <= SUBTITLE_MAX_CHARS) return text;
-  const head = Math.ceil((SUBTITLE_MAX_CHARS - 1) / 2);
-  return `${text.slice(0, head)}…${text.slice(text.length - (SUBTITLE_MAX_CHARS - 1 - head))}`;
+  const characters = Array.from(text);
+  if (characters.length <= SUBTITLE_MAX_CHARS) return text;
+  const head = graphemeCutIndex(characters, Math.ceil((SUBTITLE_MAX_CHARS - 1) / 2));
+  let tail = characters.length - Math.floor((SUBTITLE_MAX_CHARS - 1) / 2);
+  while (graphemeCutIndex(characters, tail) !== tail) tail += 1;
+  return `${characters.slice(0, head).join("")}…${characters.slice(tail).join("")}`;
 }
 
 function PickerRow(props: {
@@ -97,10 +104,22 @@ function PickerRow(props: {
         {props.leading}
       </View>
       <View layout={{ flex: 1, gap: 1 }}>
-        <Text fontSize={16} fontWeight="bold" color={theme.foreground} numberOfLines={1}>
+        <Text
+          fontSize={16}
+          fontWeight="bold"
+          color={theme.foreground}
+          numberOfLines={1}
+          iosRenderer="label"
+        >
           {props.title}
         </Text>
-        <Text fontSize={12} color={theme.muted} numberOfLines={1} ellipsizeMode="tail">
+        <Text
+          fontSize={12}
+          color={theme.muted}
+          numberOfLines={1}
+          iosRenderer="label"
+          ellipsizeMode="tail"
+        >
           {middleEllipsis(props.subtitle)}
         </Text>
       </View>
@@ -117,6 +136,7 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
   const context = useNewChatContext(props.draft);
   const { allProjects, environmentId, targets } = context;
   const threads = useAtomValue(environmentThreadShells.navigationThreadShellsAtom);
+  const serverConfigs = useAtomValue(environmentServerConfigsAtom);
   const projectGroupingMode = useAtomValue(preferencesAtom, (p) => p.projectGroupingMode);
   const [query, setQuery] = useState("");
   const openingScratch = useRef(false);
@@ -146,19 +166,23 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
   );
   // The scratch folder has its own row above the list.
   const listed = scopes.filter(
-    (scope) => !scope.projects.every((project) => project.id === context.scratchProject?.id),
+    (scope) =>
+      !scope.projects.every((project) =>
+        isScratchProject(project, serverConfigs.get(project.environmentId)?.scratchWorkspaceRoot),
+      ),
   );
-  const needle = query.trim().toLowerCase();
+  const fold = (text: string) => foldLatinDiacritics(text).toLowerCase();
+  const needle = fold(query.trim());
   const visible =
     needle === ""
       ? listed
       : listed.filter(
           (scope) =>
-            scope.title.toLowerCase().includes(needle) ||
+            fold(scope.title).includes(needle) ||
             scope.projects.some(
               (project) =>
-                project.title.toLowerCase().includes(needle) ||
-                project.workspaceRoot.toLowerCase().includes(needle),
+                fold(project.title).includes(needle) ||
+                fold(project.workspaceRoot).includes(needle),
             ),
         );
   const connected = new Set(

@@ -8,7 +8,7 @@ never into settings.json. You can also edit the environment's `<t3-home>/userdat
 Agent sessions get the change when they next start.
 
 **Found in your agents** in Settings → Tools lists the servers Claude, Codex, Grok Build, Kiro,
-Antigravity and fx load from their own config files on that environment. **Add to T3 Code** copies one
+Antigravity and fx load from their own config files on that environment. **Add** copies one
 into T3 Code's list, so every agent gets it. `${NAME}` references come along; keys and other values
 written into the agent's config don't, so the form asks for them again. T3 Code never changes those
 files. A server that signs in with OAuth needs signing in again in T3 Code.
@@ -88,8 +88,9 @@ can still use it.
 
 ## Per project
 
-Ask an agent to add a server for one project only, or to switch one off there. In the file,
-`projectSettingsOverrides`, keyed by project id, changes these for one project:
+Ask an agent to add a server for one project only, or to switch one off there. Select the project
+in **Settings → Tools** to see the servers it adds, sign in to or out of one, or remove it. In the
+file, `projectSettingsOverrides`, keyed by project id, changes these for one project:
 
 ```json
 {
