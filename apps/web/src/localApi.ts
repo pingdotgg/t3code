@@ -53,11 +53,12 @@ export function createLocalApi(): LocalApi {
         items: readonly ContextMenuItem<T>[],
         position?: { x: number; y: number },
         source?: ContextMenuSource,
+        options?: { minWidth: number },
       ): Promise<T | null> => {
         if (window.desktopBridge && window.desktopBridge.getClientPlatform() !== "darwin") {
           return window.desktopBridge.showContextMenu(items, position, source) as Promise<T | null>;
         }
-        return showContextMenuFallback(items, position, source);
+        return showContextMenuFallback(items, position, source, options?.minWidth);
       },
       close: async () => {
         dismissContextMenu();
