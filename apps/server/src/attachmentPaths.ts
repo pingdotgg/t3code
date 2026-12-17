@@ -25,8 +25,9 @@ function textSidecars(path: string): [string, ...string[]] {
   const v2 = `${base}-v2.txt`;
   if (extension === ".epub")
     return [`${base}-v5.txt`, `${base}-v4.txt`, `${base}-v3.txt`, v2, legacy];
-  if (extension === ".docx" || extension === ".pptx")
-    return [`${base}-v4.txt`, `${base}-v3.txt`, v2, legacy];
+  if (extension === ".pptx")
+    return [`${base}-v5.txt`, `${base}-v4.txt`, `${base}-v3.txt`, v2, legacy];
+  if (extension === ".docx") return [`${base}-v4.txt`, `${base}-v3.txt`, v2, legacy];
   if (extension === ".ipynb" || extension === ".xlsx") return [`${base}-v3.txt`, v2, legacy];
   return extension === ".rtf"
     ? [
