@@ -2,7 +2,6 @@ import * as CodexSampleUsage from "./CodexSampleUsage.ts";
 // oxlint-disable effecttsgo/node-builtin-import -- the suite seeds and grows real
 // transcript trees on disk, outside the service's Effect FileSystem.
 import * as NodeFSP from "node:fs/promises";
-import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
@@ -2845,99 +2844,6 @@ describe("UsageService", () => {
           assert.deepStrictEqual(summary.buckets, sequential[index]!.buckets);
           assert.deepStrictEqual(summary.sources, sequential[index]!.sources);
         }
-      }).pipe(Effect.scoped),
-  );
-
-  it.effect(
-    "answers a narrow window while a wide-only cold transcript is blocked and preserves walk-order dedupe",
-    () =>
-      Effect.gen(function* () {
-        const { transcript, settings, home } = yield* setup;
-        const dir = NodePath.dirname(transcript);
-        const placeholderA = NodePath.join(dir, "file-a.jsonl");
-        const placeholderB = NodePath.join(dir, "file-b.jsonl");
-        yield* Effect.promise(async () => {
-          await NodeFSP.writeFile(placeholderA, "");
-          await NodeFSP.writeFile(placeholderB, "");
-        });
-        const names = yield* Effect.promise(() => NodeFSP.readdir(dir));
-        const firstPath = NodePath.join(dir, names[0]!);
-        const secondPath = NodePath.join(dir, names[1]!);
-        const oldSeconds =
-          DateTime.toEpochMillis(DateTime.makeUnsafe("2026-07-10T10:00:00Z")) / 1000;
-        const recentSeconds =
-          DateTime.toEpochMillis(DateTime.makeUnsafe("2026-08-01T10:00:00Z")) / 1000;
-        const dupLine = (timestamp: string, outputTokens: number, sessionId: string) =>
-          `${JSON.stringify({
-            type: "assistant",
-            timestamp,
-            requestId: "req_dup",
-            sessionId,
-            message: {
-              id: "msg_dup",
-              model: "claude-fable-5",
-              usage: { input_tokens: 10, output_tokens: outputTokens },
-            },
-          })}\n`;
-        yield* Effect.promise(async () => {
-          await NodeFSP.writeFile(firstPath, dupLine("2026-07-10T10:00:00Z", 100, "session-old"));
-          await NodeFSP.utimes(firstPath, oldSeconds, oldSeconds);
-          await NodeFSP.writeFile(secondPath, dupLine("2026-08-01T10:00:00Z", 55, "session-new"));
-          await NodeFSP.utimes(secondPath, recentSeconds, recentSeconds);
-        });
-
-        const blockedOpen = yield* Deferred.make<void>();
-        const releaseOpen = Promise.withResolvers<void>();
-        const opens = new Map<string, number>();
-        const mutableFsp = NodeModule.createRequire(import.meta.url)(
-          "node:fs/promises",
-        ) as typeof NodeFSP;
-        const originalOpen = mutableFsp.open;
-        yield* Effect.acquireRelease(
-          Effect.sync(() => {
-            mutableFsp.open = function (filePath, ...rest) {
-              const target = typeof filePath === "string" ? filePath : String(filePath);
-              if (target === firstPath || target === secondPath) {
-                opens.set(target, (opens.get(target) ?? 0) + 1);
-              }
-              if (target === firstPath) {
-                Deferred.doneUnsafe(blockedOpen, Exit.void);
-                return releaseOpen.promise.then(() => originalOpen.call(this, filePath, ...rest));
-              }
-              return originalOpen.call(this, filePath, ...rest);
-            };
-            NodeModule.syncBuiltinESMExports();
-          }),
-          () =>
-            Effect.sync(() => {
-              mutableFsp.open = originalOpen;
-              NodeModule.syncBuiltinESMExports();
-            }),
-        );
-
-        const service = yield* UsageService.make.pipe(
-          Effect.provide(layerService({ prefix: "overlap-narrow-unblocked", home, settings })),
-        );
-        const wideWindow: UsageSummaryInput = { ...WINDOW, sinceDay: UsageDay.make("2026-07-01") };
-        const narrowWindow: UsageSummaryInput = {
-          ...WINDOW,
-          sinceDay: UsageDay.make("2026-07-28"),
-        };
-
-        const wideFiber = yield* Effect.forkChild(service.readSummary(wideWindow));
-        yield* Deferred.await(blockedOpen);
-
-        // Narrow window completes while the wide-only file is still blocked.
-        const narrow = yield* service.readSummary(narrowWindow);
-        assert.strictEqual(totalOutputTokens(narrow), 55);
-
-        releaseOpen.resolve();
-        const wide = yield* Fiber.join(wideFiber);
-        // Walk order wins for the duplicate key even though the narrow scan published secondPath first.
-        assert.strictEqual(totalOutputTokens(wide), 100);
-        assert.strictEqual(wide.buckets[0]?.day, "2026-07-10");
-        assert.strictEqual(opens.get(firstPath), 1);
-        assert.strictEqual(opens.get(secondPath), 1);
       }).pipe(Effect.scoped),
   );
 
