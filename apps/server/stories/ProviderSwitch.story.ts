@@ -336,6 +336,57 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
   );
 
   it.effect(
+    "[#58695] a compaction inside a fresh-session schedule run leaves the other provider's session resumable",
+    () => {
+      const t1 = Thread.ref("scheduled-compaction-switch-back");
+      return story(
+        Story.runningTurn(t1, "read the big file"),
+        Story.emit(Provider.assistantMessage(t1, "CODEX_FIRST_ANSWER")),
+        Story.emit(Provider.turnCompleted(t1)),
+
+        Story.when(Thread.switchProvider(t1, claudeModel)),
+        Story.when(Thread.send(t1, "continue on claude")),
+        Story.call(codex.unloadThread, { threadId: t1 }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(t1, /CODEX_FIRST_ANSWER[\s\S]*continue on claude/, { provider: claude }),
+        Story.emit(Provider.assistantMessage(t1, "CLAUDE_ANSWER")),
+        Story.emit(Provider.turnCompleted(t1)),
+
+        // The schedule's side conversation compacts; neither ordinary session did.
+        Story.when(
+          Thread.send(t1, "Check the build", {
+            freshContext: true,
+            scheduledTaskId: ScheduledTaskId.make("task:build"),
+          }),
+        ),
+        Story.turnStarts(t1, /Check the build/, { provider: claude }),
+        Story.emit(
+          Provider.turnItem(t1, {
+            id: "compaction-scheduled",
+            type: "compaction",
+            driver: ProviderDriverKind.make("claudeAgent"),
+            status: "completed",
+          }),
+        ),
+        Story.emit(Provider.turnCompleted(t1)),
+
+        Story.when(Thread.switchProvider(t1, codexModel)),
+        Story.when(Thread.send(t1, "back on codex")),
+        Story.call(claude.unloadThread, { threadId: t1 }),
+        Story.succeed(claude.unloadThread),
+        Story.call(claude.unloadThread, { threadId: t1 }),
+        Story.succeed(claude.unloadThread),
+        Story.turnStarts(t1, /back on codex/, { provider: codex }),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.projection(t1, (p) => {
+          const runs = p.runs.toSorted((left, right) => left.ordinal - right.ordinal);
+          assert.equal(runs[3]?.providerThreadId, runs[0]?.providerThreadId);
+        }),
+      );
+    },
+  );
+
+  it.effect(
     "[#58695] queued turns reserved before and after another provider's compaction share one new session",
     () => {
       const t1 = Thread.ref("queued-across-compaction");

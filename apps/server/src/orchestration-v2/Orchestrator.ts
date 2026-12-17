@@ -2207,7 +2207,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   // Only a thread that ran on several instances can hold a session another one compacted past,
   // and a command read keeps every run of such a thread.
   const readProviderThreadsRetiredByCompaction = (
-    projection: Pick<OrchestrationV2ThreadProjection, "thread" | "providerThreads" | "runs">,
+    projection: Pick<
+      OrchestrationV2ThreadProjection,
+      "thread" | "providerThreads" | "runs" | "turnItems"
+    >,
   ): Effect.Effect<ReadonlySet<ProviderThreadId>, OrchestratorProjectionError> =>
     new Set(
       projection.providerThreads.flatMap((providerThread) =>

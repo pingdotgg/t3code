@@ -86,7 +86,10 @@ export function turnItemsSinceContextBoundary(
  * history that compaction dropped, so a switch back starts a new session from a handoff instead.
  */
 export function providerThreadsRetiredByCompaction(
-  projection: Pick<OrchestrationV2ThreadProjection, "thread" | "providerThreads" | "runs">,
+  projection: Pick<
+    OrchestrationV2ThreadProjection,
+    "thread" | "providerThreads" | "runs" | "turnItems"
+  >,
   completedCompactions: ReadonlyArray<OrchestrationV2TurnItem>,
 ): ReadonlySet<OrchestrationV2ProviderThread["id"]> {
   const roots = projection.providerThreads.filter(
@@ -94,9 +97,12 @@ export function providerThreadsRetiredByCompaction(
       providerThread.appThreadId === projection.thread.id && providerThread.ownerNodeId === null,
   );
   const rootIds = new Set(roots.map((providerThread) => providerThread.id));
+  // A fresh-session schedule run compacts its own side conversation, not the thread's.
   const ordinalOf = new Map(
     projection.runs.flatMap((run) =>
-      run.status === "rolled_back" ? [] : [[run.id, run.ordinal] as const],
+      run.status === "rolled_back" || isScheduledFreshRun(run, projection.turnItems)
+        ? []
+        : [[run.id, run.ordinal] as const],
     ),
   );
   const compactedAt = new Map<OrchestrationV2ProviderThread["id"], number>();
