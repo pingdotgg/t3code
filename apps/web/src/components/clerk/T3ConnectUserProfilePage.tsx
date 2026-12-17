@@ -12,11 +12,13 @@ import { useRef, useState } from "react";
 import {
   deregisterManagedRelayEnvironmentCommand,
   useManagedRelayEnvironments,
+  useManagedRelayHostRequests,
   useManagedTunnelUsage,
 } from "../../cloud/managedRelayState";
 import { relayFailureReason } from "../../cloud/relayFailureReason";
 import { relayEnvironmentDiscovery } from "../../state/relay";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { T3ConnectHostRequests } from "../cloud/HostRequests";
 import { T3CHAT_SUBSCRIPTION_URL, TunnelUsageMeter, tunnelUpgradeCopy } from "../cloud/TunnelUsage";
 import { Button, InlineButton } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
@@ -28,7 +30,7 @@ import {
   ClerkUserProfileRefreshButton,
   ClerkUserProfileRow,
 } from "./ClerkUserProfilePage";
-import { m, type MessageResolver } from "../../i18n/messages";
+import { type MessageResolver } from "../../i18n/messages";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { useT3ChatLink } from "./useT3ChatLink";
 
@@ -183,6 +185,7 @@ function T3ConnectTunnelUsage() {
 }
 
 export function T3ConnectUserProfilePage() {
+  const m = useMessages();
   const environmentsState = useManagedRelayEnvironments();
   const gt = useGT();
   const deregisterEnvironment = useAtomCommand(deregisterManagedRelayEnvironmentCommand, {
@@ -248,7 +251,7 @@ export function T3ConnectUserProfilePage() {
       stackedThreadToast({
         type: "error",
         title: gt`Could not deregister server`,
-        description: relayFailureReason(cause) ?? message,
+        description: relayFailureReason(cause, m) ?? message,
         ...(traceId
           ? {
               actionProps: {
@@ -272,7 +275,11 @@ export function T3ConnectUserProfilePage() {
       removedEnvironmentLinkedAt.get(environment.environmentId) !== environment.linkedAt,
   );
   const usage = useManagedTunnelUsage();
-  const refreshAll = usage.refresh;
+  const hostRequests = useManagedRelayHostRequests();
+  const refreshAll = () => {
+    usage.refresh();
+    hostRequests.refresh();
+  };
   const isInitialLoad =
     !environmentsState.accountId || (environmentsState.data === null && !environmentsState.error);
 
@@ -289,6 +296,7 @@ export function T3ConnectUserProfilePage() {
       }
     >
       <div>
+        <T3ConnectHostRequests />
         <T3ConnectTunnelUsage />
         {environmentsState.error ? (
           <div className="mb-4 border-t border-destructive/35 py-3 text-xs" role="alert">

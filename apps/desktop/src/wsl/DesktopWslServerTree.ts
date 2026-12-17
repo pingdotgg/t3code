@@ -1,4 +1,5 @@
 import * as Context from "effect/Context";
+import { resolveEntryType } from "@t3tools/shared/directoryEntries";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -41,7 +42,7 @@ export class DesktopWslServerTree extends Context.Service<
   }
 >()("@t3tools/desktop/wsl/DesktopWslServerTree") {}
 
-export const forEachBoundedTree = Effect.fn("DesktopWslServerTree.forEachBoundedTree")(function* <
+const forEachBoundedTree = Effect.fn("DesktopWslServerTree.forEachBoundedTree")(function* <
   Node,
   E,
   R,
@@ -62,6 +63,7 @@ export const forEachBoundedTree = Effect.fn("DesktopWslServerTree.forEachBounded
 });
 
 interface CopyTreeEntry {
+  readonly type: FileSystem.File.Type;
   readonly sourcePath: string;
   readonly targetPath: string;
 }
@@ -73,19 +75,20 @@ const copyTree = (
   to: string,
 ): Effect.Effect<void, PlatformError.PlatformError> =>
   forEachBoundedTree<CopyTreeEntry, PlatformError.PlatformError, never>(
-    [{ sourcePath: from, targetPath: to }],
-    ({ sourcePath, targetPath }) =>
+    [{ sourcePath: from, targetPath: to, type: "Unknown" }],
+    ({ sourcePath, targetPath, type }) =>
       Effect.gen(function* () {
-        const info = yield* fs.stat(sourcePath);
-        if (info.type === "Directory") {
+        const sourceType = yield* resolveEntryType(fs, sourcePath, type);
+        if (sourceType === "Directory") {
           yield* fs.makeDirectory(targetPath, { recursive: true });
-          const entries = yield* fs.readDirectory(sourcePath);
+          const entries = yield* fs.readDirectoryEntries(sourcePath);
           return entries.map((entry) => ({
-            sourcePath: join(sourcePath, entry),
-            targetPath: join(targetPath, entry),
+            type: entry.type,
+            sourcePath: join(sourcePath, entry.name),
+            targetPath: join(targetPath, entry.name),
           }));
         }
-        if (info.type === "File") {
+        if (sourceType === "File") {
           const bytes = yield* fs.readFile(sourcePath);
           yield* fs.writeFile(targetPath, bytes);
         }

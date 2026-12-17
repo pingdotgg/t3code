@@ -19,10 +19,16 @@ import {
   ACP_RAW_INPUT_PATH_KEYS,
   acpChangedPathsOfToolCall,
 } from "@t3tools/provider-acp/server/clientPolicy";
-import type { AcpAdapterV2Flavor } from "@t3tools/provider-acp/server/adapter";
+import type {
+  AcpAdapterFlavor,
+  AcpApprovalPresentation,
+  AcpPromptSteerBoundary,
+} from "@t3tools/provider-acp/server/adapter";
 import { parseElicitationForm } from "@t3tools/provider-acp/server/elicitationForm";
 import {
   extractMcpToolCallIdentity,
+  extractPermissionFilePaths,
+  type AcpPermissionRequest,
   type AcpToolCallState,
 } from "@t3tools/provider-acp/server/runtimeModel";
 
@@ -186,15 +192,115 @@ const isAskQuestionField = Schema.is(
 const isOtherField = Schema.is(
   Schema.Struct({ type: Schema.Literal("string"), title: Schema.Literal("Other") }),
 );
+const isAskQuestionChoiceEntry = Schema.is(
+  Schema.Struct({
+    const: Schema.String,
+    title: Schema.optional(Schema.String),
+    description: Schema.optional(Schema.String),
+  }),
+);
 const ASK_QUESTION_ID = /^q\d+$/;
+
+function rawAskQuestionChoiceEntries(property: unknown):
+  | ReadonlyArray<{
+      readonly const: string;
+      readonly title?: string;
+      readonly description?: string;
+    }>
+  | undefined {
+  if (!Predicate.isObject(property)) return undefined;
+  // Selection limits stay with the shared parser, which enforces them.
+  if (property.minItems !== undefined || property.maxItems !== undefined) return undefined;
+  const entries =
+    property.type === "string"
+      ? property.oneOf
+      : property.type === "array" && Predicate.isObject(property.items)
+        ? property.items.anyOf
+        : undefined;
+  if (!Array.isArray(entries) || entries.length === 0) return undefined;
+  return entries.every(isAskQuestionChoiceEntry) ? entries : undefined;
+}
+
+/** Disambiguate colliding ask_question labels while keeping their text readable. */
+function buildAskQuestionOptions(
+  entries: ReadonlyArray<{
+    readonly const: string;
+    readonly title?: string;
+    readonly description?: string;
+  }>,
+): {
+  readonly options: Array<UserInputQuestion["options"][number]>;
+  readonly labelToConst: ReadonlyMap<string, string>;
+} {
+  const baseLabels = entries.map((entry) => {
+    const titled = entry.title?.trim();
+    if (titled) return titled;
+    const raw = entry.const.trim();
+    return raw || JSON.stringify(entry.const);
+  });
+  const counts = new Map<string, number>();
+  for (const label of baseLabels) counts.set(label, (counts.get(label) ?? 0) + 1);
+  const used = new Set<string>();
+  for (const label of baseLabels) {
+    if (counts.get(label) === 1) used.add(label);
+  }
+  const labelToConst = new Map<string, string>();
+  const options = entries.map((entry, index) => {
+    const base = baseLabels[index]!;
+    let label = base;
+    if ((counts.get(base) ?? 0) > 1) {
+      let suffix = index + 1;
+      label = `${base} (${suffix})`;
+      while (used.has(label)) {
+        suffix += 1;
+        label = `${base} (${suffix})`;
+      }
+    }
+    used.add(label);
+    labelToConst.set(label, entry.const);
+    const description = entry.description?.trim() || label;
+    return { label, description };
+  });
+  return { options, labelToConst };
+}
+
+const ATTACHMENT_REFERENCE_LINE =
+  /^Attached (?:file|image) "(?:\\.|[^"\\])*": "(?:\\.|[^"\\])*"(?: \(text extracted to: "(?:\\.|[^"\\])*"\))?$/;
+
+function isAttachmentReferenceBlock(value: string): boolean {
+  return (
+    value.length > 0 && value.split("\n").every((line) => ATTACHMENT_REFERENCE_LINE.test(line))
+  );
+}
+
+function splitSingleSelectAttachmentAnswer(
+  answer: string,
+  labelToConst: ReadonlyMap<string, string>,
+): { readonly constValue: string; readonly attachments: string } | undefined {
+  let best:
+    | { readonly length: number; readonly constValue: string; readonly attachments: string }
+    | undefined;
+  for (const [label, constValue] of labelToConst) {
+    if (best !== undefined && label.length <= best.length) continue;
+    const prefix = `${label}\n\n`;
+    if (!answer.startsWith(prefix)) continue;
+    const attachments = answer.slice(prefix.length);
+    if (isAttachmentReferenceBlock(attachments)) {
+      best = { length: label.length, constValue, attachments };
+    }
+  }
+  return best === undefined
+    ? undefined
+    : { constValue: best.constValue, attachments: best.attachments };
+}
 
 /**
  * agy's ask_question sends each question as choice `qN` with an "Other" text field `qN_other`,
- * the question in the field's title, keys in lexical order (q1, q10, q2), and a count in the
- * message.
+ * 1-based string option indices (`"1"`, `"2"`, ...), the question in the field's title, keys in
+ * lexical order (q1, q10, q2), and a count in the message.
  */
 export const extractAntigravityElicitationForm: NonNullable<
-  AcpAdapterV2Flavor["extractElicitationForm"]
+  AcpAdapterFlavor["extractElicitationForm"]
 > = (request) => {
   if (request.mode !== "form" || !isAskQuestionForm(request.requestedSchema)) return undefined;
   const form = parseElicitationForm(request.requestedSchema, request.message);
@@ -210,19 +316,113 @@ export const extractAntigravityElicitationForm: NonNullable<
   );
   const folded = new Set([...multiSelectValues.keys()].map((id) => `${id}_other`));
   const visible = form.questions.filter((question) => !folded.has(question.id));
+  const isAskQuestion =
+    visible.length > 0 &&
+    visible.every(
+      (question) =>
+        ASK_QUESTION_ID.test(question.id) &&
+        question.options.length > 0 &&
+        isOtherField(properties[`${question.id}_other`]),
+    );
   const ordered = visible.every((question) => ASK_QUESTION_ID.test(question.id))
     ? visible.toSorted((left, right) => Number(left.id.slice(1)) - Number(right.id.slice(1)))
     : visible;
+  // Options are answered by label only when every question's choices can be: a form that mixes
+  // label-keyed and value-keyed options would misroute the value-keyed answers.
+  const builtOptions = isAskQuestion
+    ? ordered.map((question) => {
+        const entries = rawAskQuestionChoiceEntries(properties[question.id]);
+        return entries === undefined ? undefined : buildAskQuestionOptions(entries);
+      })
+    : [];
+  const labelToConstByQuestion = new Map<string, ReadonlyMap<string, string>>();
+  const answerByLabel = isAskQuestion && builtOptions.every((built) => built !== undefined);
   const questions = ordered.map((parsed, index) => {
-    const question = multiSelectValues.has(parsed.id)
+    let question = multiSelectValues.has(parsed.id)
       ? { ...parsed, allowCustomAnswer: true }
       : parsed;
     const field = properties[question.id];
+    const built = answerByLabel ? builtOptions[index] : undefined;
+    if (built !== undefined) {
+      labelToConstByQuestion.set(question.id, built.labelToConst);
+      question = { ...question, options: built.options };
+    }
     if (!isAskQuestionField(field) || field.description?.trim() || !field.title.trim()) {
       return question;
     }
     return { ...question, header: `Question ${index + 1}`, question: field.title.trim() };
   });
+  if (answerByLabel) {
+    const rawRequired = (request.requestedSchema as { readonly required?: unknown }).required;
+    const required = new Set(
+      Array.isArray(rawRequired)
+        ? rawRequired.filter((id): id is string => typeof id === "string")
+        : [],
+    );
+    return {
+      questions,
+      respond: (answers) => {
+        const content: Record<string, EffectAcpSchema.ElicitationContentValue> = {};
+        for (const question of questions) {
+          const answer = Object.hasOwn(answers, question.id) ? answers[question.id] : undefined;
+          const labelToConst = labelToConstByQuestion.get(question.id);
+          const otherId = `${question.id}_other`;
+          if (answer === undefined || labelToConst === undefined) {
+            if (required.has(question.id) || required.has(otherId)) return { action: "cancel" };
+            continue;
+          }
+          if (question.multiSelect) {
+            if (typeof answer === "string") {
+              if (answer.length > 0) content[otherId] = answer;
+            } else if (Array.isArray(answer)) {
+              const selected: string[] = [];
+              const extra: string[] = [];
+              for (const item of answer) {
+                if (typeof item !== "string") continue;
+                const mapped = labelToConst.get(item);
+                if (mapped !== undefined) {
+                  if (!selected.includes(mapped)) selected.push(mapped);
+                } else if (item.length > 0) {
+                  extra.push(item);
+                }
+              }
+              if (selected.length > 0 || answer.length === 0) content[question.id] = selected;
+              if (extra.length > 0) content[otherId] = extra.join("\n");
+            }
+            if (required.has(question.id) && !Object.hasOwn(content, question.id)) {
+              return { action: "cancel" };
+            }
+          } else if (typeof answer === "string") {
+            const mapped = labelToConst.get(answer);
+            if (mapped !== undefined) {
+              content[question.id] = mapped;
+            } else {
+              const split = splitSingleSelectAttachmentAnswer(answer, labelToConst);
+              if (split !== undefined) {
+                content[question.id] = split.constValue;
+                content[otherId] = split.attachments;
+              } else if (answer.length > 0) {
+                content[otherId] = answer;
+              }
+            }
+            if (
+              required.has(question.id) &&
+              !Object.hasOwn(content, question.id) &&
+              !Object.hasOwn(content, otherId)
+            ) {
+              return { action: "cancel" };
+            }
+          } else if (required.has(question.id)) {
+            return { action: "cancel" };
+          }
+          if (required.has(otherId) && !Object.hasOwn(content, otherId)) {
+            return { action: "cancel" };
+          }
+        }
+        return { action: "accept", content };
+      },
+    };
+  }
   return {
     questions,
     respond: (answers) => {
@@ -577,6 +777,30 @@ function withSentRawInputPaths(sent: unknown, bounded: unknown): unknown {
   return { ...bounded, ...paths };
 }
 
+/** Keeps an in-flight command untruncated until `normalizeAntigravityToolCall` saves it for approval cards. */
+function withSentPendingCommand(
+  sent: unknown,
+  bounded: unknown,
+  status: EffectAcpSchema.ToolCallStatus | null | undefined,
+): unknown {
+  if (
+    status === "completed" ||
+    status === "failed" ||
+    !Predicate.isObject(sent) ||
+    !Predicate.isObject(bounded)
+  ) {
+    return bounded;
+  }
+  const command = firstNonBlankString(sent, ANTIGRAVITY_COMMAND_INPUT_KEYS);
+  if (command === undefined) return bounded;
+  for (const key of ANTIGRAVITY_COMMAND_INPUT_KEYS) {
+    if (sent[key] === command) {
+      return bounded[key] === command ? bounded : { ...bounded, [key]: command };
+    }
+  }
+  return bounded;
+}
+
 export function normalizeAntigravitySessionUpdate(
   notification: EffectAcpSchema.SessionNotification,
 ): EffectAcpSchema.SessionNotification {
@@ -589,7 +813,8 @@ export function normalizeAntigravitySessionUpdate(
     const decoded = Option.getOrUndefined(
       decodeToolCallContent(sanitizeToolValue(entry, contentBudget, 0)),
     );
-    const kept = decoded === undefined ? [] : [decoded];
+    // ACP v1 subagent `session` content has no compat shape; drop it as before v1.35.
+    const kept = decoded === undefined || decoded.type === "session" ? [] : [decoded];
     // The size limits may drop an entry or cut its path; what is left is not the whole change.
     return namesSamePaths({ content: [entry] }, { content: kept })
       ? kept
@@ -603,9 +828,13 @@ export function normalizeAntigravitySessionUpdate(
       ...(typeof update.title === "string" ? { title: boundText(update.title) } : {}),
       ...(update.rawInput !== undefined
         ? {
-            rawInput: withSentRawInputPaths(
+            rawInput: withSentPendingCommand(
               update.rawInput,
-              sanitizeAntigravityToolPayload(withoutT3McpToolSummary(update)),
+              withSentRawInputPaths(
+                update.rawInput,
+                sanitizeAntigravityToolPayload(withoutT3McpToolSummary(update)),
+              ),
+              update.status,
             ),
           }
         : {}),
@@ -643,6 +872,46 @@ function antigravityUpdateSteps(
   );
 }
 
+const isAntigravityConversationId = Schema.is(Schema.String.check(Schema.isUUID()));
+
+/**
+ * `agy acp` forwards concurrent child subagent tool calls onto the root session with
+ * `toolCallId = "<childConversationId>:<toolCallId>"`. Returns the child conversation ID when
+ * the prefix is a conversation UUID distinct from `sessionId` and followed by a non-empty call ID.
+ */
+export function antigravityChildToolSessionId(
+  toolCallId: string,
+  sessionId: string,
+): string | undefined {
+  const separator = toolCallId.indexOf(":");
+  if (separator <= 0) return undefined;
+  const suffix = toolCallId.slice(separator + 1);
+  if (suffix.trim().length === 0) return undefined;
+  const prefix = toolCallId.slice(0, separator);
+  if (!isAntigravityConversationId(prefix)) return undefined;
+  if (prefix.toLowerCase() === sessionId.trim().toLowerCase()) return undefined;
+  return prefix;
+}
+
+/**
+ * True when an ACP session update carries a forwarded child-conversation tool call
+ * (`tool_call`, `tool_call_update`, or `tool_call_content_chunk`). The child's own transcript
+ * projects its work into the subagent thread, so parent-stream delivery should ignore these.
+ */
+export function isAntigravityForwardedChildToolUpdate(
+  notification: EffectAcpSchema.SessionNotification,
+): boolean {
+  const update = notification.update;
+  if (
+    update.sessionUpdate !== "tool_call" &&
+    update.sessionUpdate !== "tool_call_update" &&
+    update.sessionUpdate !== "tool_call_content_chunk"
+  ) {
+    return false;
+  }
+  return antigravityChildToolSessionId(update.toolCallId, notification.sessionId) !== undefined;
+}
+
 /**
  * agy reports its update_steps checklist only as tool calls, never as ACP `plan` updates. Each
  * call carrying steps becomes a plan update; its other updates name it by id only and are dropped.
@@ -654,6 +923,9 @@ export function makeAntigravityUpdateStepsPlans() {
   ): EffectAcpSchema.SessionNotification | undefined => {
     const update = notification.update;
     if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") {
+      return notification;
+    }
+    if (isAntigravityForwardedChildToolUpdate(notification)) {
       return notification;
     }
     const key = `${notification.sessionId}\u0000${update.toolCallId}`;
@@ -741,21 +1013,129 @@ function withAntigravityEditPatches(
   });
 }
 
+const ANTIGRAVITY_COMMAND_INPUT_KEYS = [
+  "CommandLine",
+  "command_line",
+  "commandLine",
+  "command",
+] as const;
+const ANTIGRAVITY_COMMAND_OUTPUT_KEYS = ["commandLine", "command_line"] as const;
+const ANTIGRAVITY_EDIT_PATH_KEYS = [
+  "TargetFile",
+  "target_file",
+  "AbsolutePath",
+  "absolute_path",
+  "Path",
+] as const;
+const ANTIGRAVITY_READ_PATH_KEYS = [
+  "AbsolutePath",
+  "absolute_path",
+  "Path",
+  "File",
+  "DirectoryPath",
+] as const;
+
+function firstNonBlankString(record: unknown, keys: ReadonlyArray<string>): string | undefined {
+  if (!Predicate.isObject(record) || Array.isArray(record)) return undefined;
+  for (const key of keys) {
+    const value = (record as Record<string, unknown>)[key];
+    if (typeof value === "string" && value.trim().length > 0) return value;
+  }
+  return undefined;
+}
+
+/** Extracts Antigravity's native command string verbatim, skipping blank aliases. */
+export function extractAntigravityCommand(
+  toolCall: Pick<AcpToolCallState, "command"> & {
+    readonly data: { readonly rawInput?: unknown; readonly rawOutput?: unknown };
+  },
+): string | undefined {
+  return (
+    firstNonBlankString(toolCall.data.rawInput, ANTIGRAVITY_COMMAND_INPUT_KEYS) ??
+    firstNonBlankString(toolCall.data.rawOutput, ANTIGRAVITY_COMMAND_OUTPUT_KEYS) ??
+    (typeof toolCall.command === "string" && toolCall.command.trim().length > 0
+      ? toolCall.command
+      : undefined)
+  );
+}
+
+function isTruncatedPrefixOf(candidate: string, full: string): boolean {
+  if (!candidate.endsWith(COMMAND_LINE_TRUNCATED)) return false;
+  const head = candidate.slice(0, -COMMAND_LINE_TRUNCATED.length);
+  return head.length > 0 && full.startsWith(head);
+}
+
+function isEmptyRecord(value: unknown): boolean {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    Object.keys(value).length === 0
+  );
+}
+
+/** Surfaces Antigravity's native command and file-path fields in approval cards without truncation. */
+export function antigravityApprovalPresentation(
+  request: EffectAcpSchema.RequestPermissionRequest,
+  parsed: AcpPermissionRequest,
+  tracked?: AcpToolCallState,
+): AcpApprovalPresentation | undefined {
+  if (
+    request.subject?.type === "command" &&
+    typeof request.subject.command === "string" &&
+    request.subject.command.trim().length > 0
+  ) {
+    return undefined;
+  }
+  const requestCommand = extractAntigravityCommand({
+    data: { rawInput: request.toolCall.rawInput, rawOutput: request.toolCall.rawOutput },
+  });
+  const requestHasExplicitRawInput =
+    request.toolCall.rawInput !== undefined && !isEmptyRecord(request.toolCall.rawInput);
+  const command =
+    tracked?.approvalCommand !== undefined &&
+    (requestCommand !== undefined
+      ? isTruncatedPrefixOf(requestCommand, tracked.approvalCommand)
+      : !requestHasExplicitRawInput)
+      ? tracked.approvalCommand
+      : requestCommand;
+  if (command !== undefined) {
+    return { prompt: command };
+  }
+  if (
+    (parsed.kind === "edit" || parsed.kind === "delete" || parsed.kind === "move") &&
+    extractPermissionFilePaths(request.toolCall).length === 0
+  ) {
+    const path = firstNonBlankString(request.toolCall.rawInput, ANTIGRAVITY_EDIT_PATH_KEYS);
+    if (path !== undefined) {
+      return { prompt: path };
+    }
+  }
+  if (parsed.kind === "read" && extractPermissionFilePaths(request.toolCall).length === 0) {
+    const path = firstNonBlankString(request.toolCall.rawInput, ANTIGRAVITY_READ_PATH_KEYS);
+    if (path !== undefined) {
+      return { prompt: `Read ${path}` };
+    }
+  }
+  return undefined;
+}
+
 export function normalizeAntigravityToolCall(
   toolCall: AcpToolCallState,
   readPreEditFile = readAntigravityPreEditFile,
 ): AcpToolCallState {
+  const { approvalCommand: previousApprovalCommand, ...baseToolCall } = toolCall;
   const input = Option.getOrUndefined(decodeNativeToolFields(toolCall.data.rawInput));
   const output = Option.getOrUndefined(decodeNativeToolFields(toolCall.data.rawOutput));
+  const rawCommand =
+    firstNonBlankString(toolCall.data.rawInput, ANTIGRAVITY_COMMAND_INPUT_KEYS) ??
+    firstNonBlankString(toolCall.data.rawOutput, ANTIGRAVITY_COMMAND_OUTPUT_KEYS);
   const nativeCommand =
-    input?.CommandLine ??
-    input?.command_line ??
-    input?.commandLine ??
-    input?.command ??
-    output?.commandLine ??
-    output?.command_line ??
-    toolCall.command;
-  const command = nativeCommand?.trim() ? boundCommandLine(nativeCommand.trim()) : undefined;
+    rawCommand ??
+    (typeof toolCall.command === "string" && toolCall.command.trim().length > 0
+      ? toolCall.command
+      : undefined);
+  const command = nativeCommand ? boundCommandLine(nativeCommand.trim()) : undefined;
   const nativeCwd =
     input?.Cwd ??
     input?.WorkingDirectory ??
@@ -809,10 +1189,32 @@ export function normalizeAntigravityToolCall(
       ...(exitCode !== undefined ? { exitCode } : {}),
     };
   }
+  // agy reports run_command as completed even when the shell exits non-zero.
+  const status =
+    kind === "execute" &&
+    toolCall.status === "completed" &&
+    exitCode !== undefined &&
+    exitCode !== 0
+      ? "failed"
+      : toolCall.status;
+  const approvalCommand =
+    status === "completed" || status === "failed"
+      ? undefined
+      : rawCommand !== undefined &&
+          (previousApprovalCommand === undefined ||
+            !isTruncatedPrefixOf(rawCommand, previousApprovalCommand))
+        ? rawCommand
+        : rawCommand === undefined &&
+            toolCall.data.rawInput !== undefined &&
+            !isEmptyRecord(toolCall.data.rawInput)
+          ? undefined
+          : previousApprovalCommand;
   const normalized: AcpToolCallState = {
-    ...toolCall,
+    ...baseToolCall,
+    ...(status !== undefined ? { status } : {}),
     ...(kind !== undefined ? { kind } : {}),
     ...(command !== undefined ? { command } : {}),
+    ...(approvalCommand !== undefined ? { approvalCommand } : {}),
     ...(toolCall.title !== undefined ? { title: boundText(toolCall.title) } : {}),
     ...(command !== undefined
       ? { detail: command }
@@ -1127,4 +1529,96 @@ export function antigravityToolMayChangeOutlivingSubagents(toolCall: AcpToolCall
 export function antigravitySubagentOutput(toolCall: AcpToolCallState): string | undefined {
   const output = toolCall.data.rawOutput;
   return typeof output === "string" && output.trim() ? boundText(output.trim()) : undefined;
+}
+
+/**
+ * Antigravity ends each model reply with `usage_update`. When a prompt-steer arrives while a
+ * reply is in flight, `agy acp` can finish that reply first and then handle the steer in a
+ * follow-up reply within the same turn.
+ */
+export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
+  let replyOpen = false;
+  // The first reply after a steer that ends in text answers it; later tool calls must not fold it.
+  let answeringSteer = false;
+  let replyEndsInText = false;
+  // That answer is final, so the adapter no longer reports it as a reply a new steer follows.
+  let answeredSteer = false;
+  return {
+    onSteerQueued: ({ previousPromptSettled, hasPendingSteers, hasAssistantReply }) => {
+      if (!replyOpen && !hasPendingSteers && (hasAssistantReply || answeredSteer)) {
+        answeringSteer = true;
+        return "finalize_prior_reply";
+      }
+      if (replyOpen || hasPendingSteers || !previousPromptSettled) {
+        return "defer";
+      }
+      answeringSteer = true;
+      return "none";
+    },
+    onSessionUpdate: ({
+      notification,
+      ingestsOutput,
+      hasPendingSteers,
+      hasCompletedPreSteerReply,
+      isKnownToolCall,
+    }) => {
+      const update = notification.update;
+      if (update.sessionUpdate === "usage_update") {
+        replyOpen = false;
+        const answered = replyEndsInText;
+        replyEndsInText = false;
+        if (hasPendingSteers) return "mark_reply_complete";
+        if (!answeringSteer || !answered) return "none";
+        answeringSteer = false;
+        answeredSteer = true;
+        return "finalize_reply";
+      }
+      if (
+        !ingestsOutput ||
+        isAntigravityForwardedChildToolUpdate(notification) ||
+        ((update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") &&
+          isKnownToolCall)
+      ) {
+        return "none";
+      }
+      replyOpen = true;
+      answeredSteer = false;
+      if (update.sessionUpdate === "agent_message_chunk") replyEndsInText = true;
+      if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
+        replyEndsInText = false;
+      }
+      if (!hasCompletedPreSteerReply || !hasPendingSteers) return "none";
+      answeringSteer = true;
+      return "release_deferred";
+    },
+    onPermissionRequest: ({
+      request,
+      hasPendingSteers,
+      hasCompletedPreSteerReply,
+      isKnownToolCall,
+    }) => {
+      if (
+        isKnownToolCall ||
+        antigravityChildToolSessionId(request.toolCall.toolCallId, request.sessionId) !== undefined
+      ) {
+        return "none";
+      }
+      replyOpen = true;
+      answeredSteer = false;
+      if (!hasCompletedPreSteerReply || !hasPendingSteers) return "none";
+      answeringSteer = true;
+      return "release_deferred";
+    },
+    onUserInputRequest: ({ hasPendingSteers, hasCompletedPreSteerReply }) => {
+      replyOpen = true;
+      answeredSteer = false;
+      if (!hasCompletedPreSteerReply || !hasPendingSteers) return "none";
+      answeringSteer = true;
+      return "release_deferred";
+    },
+    onReplyResumed: () => {
+      replyOpen = true;
+      answeredSteer = false;
+    },
+  };
 }

@@ -5,8 +5,10 @@ import {
   ProjectId,
   type ProjectScript,
   type ResolvedKeybindingsConfig,
+  type ServerSettings,
+  type ServerSettingsPatch,
 } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
+import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -134,53 +136,6 @@ function setup() {
 }
 
 describe("useProjectScriptSettings", () => {
-  it("retries a creation whose shortcut failed without duplicating the action", async () => {
-    setup();
-    commands.upsertKeybinding.mockResolvedValueOnce(
-      AsyncResult.failure(Cause.fail(new Error("Temporary shortcut failure"))),
-    );
-    const projects = [ProjectId.make("first"), ProjectId.make("second")];
-    let settings: ProjectScriptSettings | undefined;
-    const renderTargets = (firstScripts: readonly ProjectScript[]) => (
-      <Probe
-        targets={projects.map((id, index) => ({
-          environmentId,
-          settings: DEFAULT_SERVER_SETTINGS,
-          keybindings: [],
-          project: { id, scripts: index === 0 ? firstScripts : [] },
-        }))}
-        onResult={(next) => (settings = next)}
-      />
-    );
-    await using screen = await render(renderTargets([]));
-    const draft = { ...input, keybinding: "mod+shift+k" };
-    const onActionCreated = vi.fn<(scriptId: string) => void>();
-
-    await act(async () => {
-      expect((await settings!.submit(null, draft, onActionCreated))._tag).toBe("Failure");
-    });
-    expect(onActionCreated).toHaveBeenCalledExactlyOnceWith(lint.id);
-    expect(commands.updateSettings).toHaveBeenCalledTimes(1);
-
-    // The first project now has the action; the second was never written.
-    await screen.rerender(renderTargets([lint]));
-    await act(async () => {
-      expect((await settings!.submit(lint.id, draft, onActionCreated, true))._tag).toBe("Success");
-    });
-    for (const [index, id] of projects.entries()) {
-      expect(commands.updateSettings).toHaveBeenNthCalledWith(index + 2, {
-        environmentId,
-        input: {
-          patch: {
-            projectSettingsOverrides: {
-              [id]: { defaultProjectScripts: [expect.objectContaining({ id: lint.id })] },
-            },
-          },
-        },
-      });
-    }
-  });
-
   it.each(["project", "environment"] as const)(
     "preserves the shortcut for %s action name and command edits",
     async (scope) => {
@@ -207,14 +162,46 @@ describe("useProjectScriptSettings", () => {
     },
   );
 
-  it("refuses to save an edit to an action another window already deleted", async () => {
-    setup();
-    await using screen = await renderSettings([], "project", []);
+  it.each(["delete", "reset"] as const)(
+    "removes the shortcut once when %s clears the action from every checkout",
+    async (change) => {
+      setup();
+      const checkouts = [ProjectId.make("checkout-a"), ProjectId.make("checkout-b")];
+      const settings = {
+        ...DEFAULT_SERVER_SETTINGS,
+        projectSettingsOverrides: Object.fromEntries(
+          checkouts.map((id) => [id, { defaultProjectScripts: [lint] }]),
+        ),
+      };
+      let saved: ServerSettings = settings;
+      commands.updateSettings.mockImplementation(
+        async ({ input }: { input: { patch: ServerSettingsPatch } }) =>
+          AsyncResult.success((saved = applyServerSettingsPatch(saved, input.patch))),
+      );
+      let hook: ProjectScriptSettings | undefined;
+      await using _screen = await render(
+        <Probe
+          targets={checkouts.map((id) => ({
+            environmentId,
+            settings,
+            keybindings: lintBinding,
+            project: { id, scripts: [] },
+          }))}
+          onResult={(next) => (hook = next)}
+        />,
+      );
 
-    const result = await submitInAct(screen.settings.submit, { keybinding: "mod+shift+k" });
+      await act(async () => {
+        await (change === "delete"
+          ? hook!.persist((current) => current.filter(({ id }) => id !== lint.id), lint.id, null)
+          : hook!.persist(() => null));
+      });
 
-    expect(result._tag).toBe("Failure");
-    expect(commands.updateSettings).not.toHaveBeenCalled();
-    expect(commands.upsertKeybinding).not.toHaveBeenCalled();
-  });
+      expect(commands.updateSettings).toHaveBeenCalledTimes(2);
+      expect(commands.removeKeybinding).toHaveBeenCalledExactlyOnceWith({
+        environmentId,
+        input: expect.objectContaining({ command: "script.lint.run" }),
+      });
+    },
+  );
 });

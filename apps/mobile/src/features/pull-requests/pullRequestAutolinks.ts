@@ -1,5 +1,5 @@
 import { githubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
-import type { ReferenceAutolink } from "@t3tools/client-runtime/source-control-clients";
+import type { ReferenceAutolinker } from "@t3tools/client-runtime/pull-request-references";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
@@ -18,6 +18,7 @@ type MarkdownNode = {
 };
 
 const parser = unified().use(remarkParse).use(remarkGfm);
+const HTML_BLOCK_PARENTS = new Set(["root", "blockquote", "listItem", "footnoteDefinition"]);
 const UNLINKED_TYPES = new Set([
   "link",
   "linkReference",
@@ -37,12 +38,13 @@ const UNLINKED_TYPES = new Set([
  */
 export function nativePullRequestMarkdown(
   markdown: string,
-  autolinks: ((text: string) => ReadonlyArray<ReferenceAutolink>) | null,
+  autolinks: ReferenceAutolinker | null,
   githubEmoji: boolean,
 ): { readonly markdown: string; readonly sourceOffset: (offset: number) => number } {
   const [bom, source] = splitLeadingBom(markdown);
   const unchanged = { markdown: source, sourceOffset: (offset: number) => bom.length + offset };
-  if (autolinks === null && !githubEmoji) return unchanged;
+  const mayLink = autolinks !== null && (autolinks.candidate?.test(source) ?? true);
+  if (!mayLink && !(githubEmoji && /:[^:\s]+:/u.test(source))) return unchanged;
   const edits: { start: number; end: number; value: string }[] = [];
   const visit = (node: MarkdownNode, inLink: boolean) => {
     // Only a bracketed label is prose; an autolink's text is its destination.
@@ -81,11 +83,12 @@ export function nativePullRequestMarkdown(
     } else if (node.children !== undefined) {
       let protectedHtmlDepth = 0;
       for (const child of node.children) {
-        if (child.type === "html") {
+        if (child.type === "html" && !HTML_BLOCK_PARENTS.has(node.type)) {
           const start = child.position?.start.offset;
           const end = child.position?.end.offset;
           const tag = start === undefined || end === undefined ? "" : source.slice(start, end);
-          for (const match of tag.matchAll(/<(\/)?(?:a|code|pre|script|style)(?=[\s>])[^>]*>/giu)) {
+          const match = /^<(\/)?(?:a|code|pre|script|style)(?=[\s>])/iu.exec(tag);
+          if (match) {
             protectedHtmlDepth = Math.max(0, protectedHtmlDepth + (match[1] ? -1 : 1));
           }
         } else if (protectedHtmlDepth === 0) visit(child, inLink);

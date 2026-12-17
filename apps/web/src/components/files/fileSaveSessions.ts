@@ -1,6 +1,15 @@
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { AuthFilesystemWriteScope, type EnvironmentId } from "@t3tools/contracts";
-import { type AtomCommandResult, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import {
+  type AtomCommandResult,
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import { getMessages, msg } from "gt-react";
 import { useEffect } from "react";
+
+import { toastManager } from "~/components/ui/toast";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { projectEnvironment } from "~/state/projects";
@@ -30,6 +39,15 @@ export interface FileSaveSessionDeps {
     contents: string,
   ) => Promise<AtomCommandResult<unknown, unknown>>;
   readonly confirm: (target: FileSaveTarget, contents: string) => boolean;
+  /**
+   * Shows a failed write until the user or a timeout dismisses it, then calls `onDismissed`.
+   * Returns a function that dismisses it early.
+   */
+  readonly reportFailure: (
+    target: FileSaveTarget,
+    result: AtomCommandResult<unknown, unknown>,
+    onDismissed: () => void,
+  ) => () => void;
   readonly readUnsaved: (target: FileSaveTarget) => string | null;
 }
 
@@ -51,6 +69,8 @@ interface FileSaveSession {
  */
 export function createFileSaveSessions(deps: FileSaveSessionDeps) {
   const sessions = new Map<string, FileSaveSession>();
+  /** Dismisses each file's visible failure; it outlives the session that reported it. */
+  const visibleFailures = new Map<string, () => void>();
 
   const recover = (target: FileSaveTarget, coordinator: FileSaveCoordinator) => {
     if (!deps.canPersist(target)) return;
@@ -69,7 +89,21 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
         for (const listener of listeners.keys()) listener(target.relativePath, pending);
       },
       persist: (contents) => deps.persist(target, contents),
-      onConfirmed: (contents) => deps.confirm(target, contents),
+      // A successful write means the file saves again, so an earlier failure is outdated.
+      onConfirmed: (contents) => {
+        const dismissFailure = visibleFailures.get(key);
+        visibleFailures.delete(key);
+        dismissFailure?.();
+        return deps.confirm(target, contents);
+      },
+      // One visible error per file: a draft that keeps failing while the user types does not stack errors.
+      onFailed: (result) => {
+        if (visibleFailures.has(key)) return;
+        const dismiss = deps.reportFailure(target, result, () => {
+          if (visibleFailures.get(key) === dismiss) visibleFailures.delete(key);
+        });
+        visibleFailures.set(key, dismiss);
+      },
       onSettled: () => {
         if (!session.flushingOnRelease) return;
         session.flushingOnRelease = false;
@@ -140,15 +174,17 @@ const fileSaveSessions = createFileSaveSessions({
   debounceMs: 500,
   canPersist: ({ environmentId }) => readEnvironmentScope(environmentId, AuthFilesystemWriteScope),
   subscribeWritable: ({ environmentId }, onWritable) => {
-    let writable = readEnvironmentScope(environmentId, AuthFilesystemWriteScope);
-    return appAtomRegistry.subscribe(
-      environmentSession.sessionStateAtom(environmentId),
-      (state) => {
-        const next = sessionHasScope(state, AuthFilesystemWriteScope);
-        if (next && !writable) onWritable();
-        writable = next;
-      },
-    );
+    const sessionStateAtom = environmentSession.sessionStateAtom(environmentId);
+    // A dropped connection keeps the stale grant while waiting, and reconnecting
+    // resolves the same grant, so only a settled grant counts as regained access.
+    const settledWritable = (state: Parameters<typeof sessionHasScope>[0]) =>
+      !state.waiting && sessionHasScope(state, AuthFilesystemWriteScope);
+    let writable = settledWritable(appAtomRegistry.get(sessionStateAtom));
+    return appAtomRegistry.subscribe(sessionStateAtom, (state) => {
+      const next = settledWritable(state);
+      if (next && !writable) onWritable();
+      writable = next;
+    });
   },
   persist: ({ environmentId, cwd, relativePath }, contents) =>
     runAtomCommand(appAtomRegistry, projectEnvironment.writeFile, {
@@ -157,6 +193,28 @@ const fileSaveSessions = createFileSaveSessions({
     }),
   confirm: ({ environmentId, cwd, relativePath }, contents) =>
     confirmProjectFileQueryData(environmentId, cwd, relativePath, contents),
+  reportFailure: (_target, result, onDismissed) => {
+    let closed = false;
+    let dismiss: (() => void) | undefined;
+    void getMessages().then((m) => {
+      if (closed) return;
+      const reason =
+        result._tag === "Failure" && !isAtomCommandInterrupted(result)
+          ? thrownErrorMessage(squashAtomCommandFailure(result), m)
+          : null;
+      const toastId = toastManager.add({
+        type: "error",
+        title: m(msg("Could not save file")),
+        description: reason ?? m(msg("Please try again.")),
+        onRemove: onDismissed,
+      });
+      dismiss = () => toastManager.close(toastId);
+    });
+    return () => {
+      closed = true;
+      dismiss?.();
+    };
+  },
   readUnsaved: ({ environmentId, cwd, relativePath }) =>
     getUnsavedProjectFileQueryData(environmentId, cwd, relativePath)?.contents ?? null,
 });

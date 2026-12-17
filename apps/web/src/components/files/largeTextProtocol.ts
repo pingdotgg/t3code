@@ -16,6 +16,7 @@ export type TextPreviewRequest =
       text?: string;
       truncated?: boolean;
       sizeBytes?: number;
+      allowLargeFile?: boolean;
       delimiter: "," | "\t" | null;
     }
   | { type: "page"; index: number }

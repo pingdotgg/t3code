@@ -3,7 +3,7 @@ import {
   pullRequestAnchorMatchesUrl,
   resolvePullRequestReviewAnchor,
 } from "@t3tools/shared/pullRequestAnchor";
-import { holdLinkedNodeInView } from "./holdLinkedNodeInView";
+import { holdLinkedNodeInView, holdScrollTop } from "./holdLinkedNodeInView";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { useAtomCommand } from "~/state/use-atom-command";
 import type {
@@ -25,11 +25,19 @@ import {
 } from "lucide-react";
 import { msg, T, useGT, useMessages, Var, plural, part, select } from "gt-react";
 
-import { m } from "~/i18n/messages";
-import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import { useOpenLink } from "~/browser/useOpenLink";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { RelativeTime } from "~/components/RelativeTime";
 
@@ -259,6 +267,7 @@ function ConversationCard({
   reply?: boolean;
   resolveButton?: ReactNode;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const canReact = reactions.canReact(event);
   const [editing, setEditing] = useState(false);
@@ -392,7 +401,13 @@ function uniqueConversationActors(events: ReadonlyArray<PullRequestTimelineEvent
   return [...actors.values()];
 }
 
+interface Disclosure {
+  readonly saved: boolean | undefined;
+  readonly onChange: (open: boolean) => void;
+}
+
 function ConversationGroup({
+  disclosure,
   revealAnchor,
   events,
   editable,
@@ -400,6 +415,7 @@ function ConversationGroup({
   onOpen,
   reactions,
 }: {
+  disclosure: Disclosure;
   revealAnchor?: string | null;
   events: ReadonlyArray<PullRequestTimelineEvent>;
   editable: ReadonlyMap<string, PullRequestComment>;
@@ -407,12 +423,18 @@ function ConversationGroup({
   onOpen: OpenOnHost;
   reactions: ReactionSurface;
 }) {
-  const [open, setOpen] = useState(
+  const [open, setOpenState] = useState(
     () =>
-      revealAnchor != null &&
-      events.some((event) => pullRequestAnchorMatchesUrl(revealAnchor, event.url)),
+      disclosure.saved ??
+      (revealAnchor != null &&
+        events.some((event) => pullRequestAnchorMatchesUrl(revealAnchor, event.url))),
   );
+  const setOpen = (next: boolean) => {
+    setOpenState(next);
+    disclosure.onChange(next);
+  };
   const gt = useGT();
+  const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const actors = uniqueConversationActors(events);
   const first = events[0];
   if (first === undefined) return null;
@@ -438,8 +460,8 @@ function ConversationGroup({
                 {gt`${plural(
                   { count: events.length },
                   {
-                    one: part`${{ formatted: events.length.toLocaleString() }} comment`,
-                    other: part`${{ formatted: events.length.toLocaleString() }} comments`,
+                    one: part`${{ formatted: formatCount(events.length) }} comment`,
+                    other: part`${{ formatted: formatCount(events.length) }} comments`,
                   },
                 )}`}
               </span>
@@ -447,8 +469,8 @@ function ConversationGroup({
                 {gt`${plural(
                   { count: actors.length },
                   {
-                    one: part`${{ formatted: actors.length.toLocaleString() }} author`,
-                    other: part`${{ formatted: actors.length.toLocaleString() }} authors`,
+                    one: part`${{ formatted: formatCount(actors.length) }} author`,
+                    other: part`${{ formatted: formatCount(actors.length) }} authors`,
                   },
                 )}`}{" "}
                 · <RelativeTime timestamp={first.at} />
@@ -486,6 +508,7 @@ function ConversationGroup({
 }
 
 function ReviewThreadEvent({
+  disclosure,
   revealAnchor,
   event,
   thread,
@@ -495,6 +518,7 @@ function ReviewThreadEvent({
   reactions,
   detail,
 }: {
+  disclosure: Disclosure;
   revealAnchor?: string | null;
   event: PullRequestTimelineEvent;
   thread: PullRequestTimelineThread;
@@ -505,14 +529,16 @@ function ReviewThreadEvent({
   reactions: ReactionSurface;
 }) {
   const gt = useGT();
+  const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const dismissed = pullRequestReviewOutcome(event.reviewState) === "dismissed";
   const [expanded, setExpanded] = useState(
     () =>
-      (revealAnchor != null &&
+      disclosure.saved ??
+      ((revealAnchor != null &&
         [event, ...thread.replies].some((item) =>
           pullRequestAnchorMatchesUrl(revealAnchor, item.url),
         )) ||
-      (!thread.isResolved && !dismissed),
+        (!thread.isResolved && !dismissed)),
   );
   const replyCount = thread.replies.length + thread.moreReplies;
 
@@ -528,7 +554,10 @@ function ReviewThreadEvent({
         type="button"
         className="flex w-full min-w-0 items-center gap-2 px-2 py-2 text-left text-2xs text-muted-foreground hover:text-foreground"
         aria-expanded={expanded}
-        onClick={() => setExpanded((current) => !current)}
+        onClick={() => {
+          setExpanded(!expanded);
+          disclosure.onChange(!expanded);
+        }}
       >
         {thread.path === null ? (
           <span className="min-w-0 truncate">
@@ -568,8 +597,8 @@ function ReviewThreadEvent({
                 {gt`${plural(
                   { count: replyCount },
                   {
-                    one: part`${{ formatted: replyCount.toLocaleString() }} reply`,
-                    other: part`${{ formatted: replyCount.toLocaleString() }} replies`,
+                    one: part`${{ formatted: formatCount(replyCount) }} reply`,
+                    other: part`${{ formatted: formatCount(replyCount) }} replies`,
                   },
                 )}`}
               </>
@@ -648,7 +677,10 @@ function CommitEvent({
       />
       <div className="flex min-w-0 items-center gap-2.5 py-1.5">
         <div className="min-w-0 flex-1">
-          <div className="truncate text-xs font-semibold text-foreground transition-colors group-hover:text-primary">
+          <div
+            className="truncate text-xs font-semibold text-foreground transition-colors group-hover:text-primary"
+            dir={event.body ? textDirection(event.body) : undefined}
+          >
             {event.body ?? gt`Untitled commit`}
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-3xs text-muted-foreground">
@@ -854,6 +886,11 @@ function ReviewVerdictEvent({
   );
 }
 
+// Session-only: switching threads unmounts the panel, and the Timeline comes back where it was left.
+const timelineScrollTopByScopeKey = new Map<string, number>();
+// Opened and closed conversations, by row key: their height decides where a scroll position lands.
+const timelineDisclosureByScopeKey = new Map<string, Map<string, boolean>>();
+
 export function PullRequestTimelineTab({
   revealUrl,
   onRevealSettled,
@@ -921,6 +958,8 @@ export function PullRequestTimelineTab({
       .filter((comment) => canEditPullRequestComment(detail, comment))
       .map((comment) => [comment.id, comment] as const),
   );
+  // Each order has its own position: the same offset would land on other events.
+  const viewKey = `${environmentId}:${detail.url}:${order}`;
   const orderedEvents = order === "newest" ? events : events.toReversed();
   const rows = groupPullRequestTimelineConversations(orderedEvents);
   const targetIndex = rows.findIndex((row) =>
@@ -944,6 +983,18 @@ export function PullRequestTimelineTab({
     reveal();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- runs for each clicked link and again when activity resolves its row
   }, [revealUrl, targetIndex]);
+  const restoringScroll = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- puts a remounted Timeline back at the scroll position it left, before paint
+  useLayoutEffect(() => {
+    const scroller = listRef.current?.getScrollableNode();
+    const scrollTop = timelineScrollTopByScopeKey.get(viewKey) ?? 0;
+    if (!scroller || scrollTop === 0 || revealUrl !== undefined) return;
+    restoringScroll.current = true;
+    stopHolding.current = holdScrollTop(scroller, scrollTop, () => {
+      restoringScroll.current = false;
+    });
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- restores once per mount
+  }, []);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the hold observes DOM outside React and must end with the tab
   useEffect(() => () => stopHolding.current?.(), []);
   const openLink = useOpenLink(threadRef);
@@ -952,18 +1003,33 @@ export function PullRequestTimelineTab({
   };
 
   const rowKey = (row: PullRequestTimelineRow) => {
-    if (row.kind === "comments")
-      return `comments:${row.events[0]?.id ?? "empty"}:${row.events.some(matches) ? (linked?.count ?? "") : ""}`;
+    if (row.kind === "comments") {
+      // A new comment joins a group at its newest end; the oldest keeps an open group mounted.
+      const oldest = order === "newest" ? row.events.at(-1) : row.events[0];
+      return `comments:${oldest?.id ?? "empty"}:${row.events.some(matches) ? (linked?.count ?? "") : ""}`;
+    }
     const event = row.event;
     // A thread's resolution or dismissal remounts it, so its disclosure starts in the new state.
     return event.thread === undefined
       ? `${event.id}:${matches(event) ? (linked?.count ?? "") : ""}`
       : `thread:${event.id}:${matches(event) ? (linked?.count ?? "") : ""}:${event.thread.isResolved}:${pullRequestReviewOutcome(event.reviewState) === "dismissed"}`;
   };
+  const disclosureKey = `${environmentId}:${detail.url}`;
+  const disclosureFor = (row: PullRequestTimelineRow): Disclosure => {
+    const key = rowKey(row);
+    return {
+      saved: timelineDisclosureByScopeKey.get(disclosureKey)?.get(key),
+      onChange: (open) => {
+        const saved = timelineDisclosureByScopeKey.get(disclosureKey) ?? new Map<string, boolean>();
+        timelineDisclosureByScopeKey.set(disclosureKey, saved.set(key, open));
+      },
+    };
+  };
   const renderRow = ({ item: row }: { item: PullRequestTimelineRow }) => {
     if (row.kind === "comments") {
       return (
         <ConversationGroup
+          disclosure={disclosureFor(row)}
           events={row.events}
           revealAnchor={anchor}
           editable={editable}
@@ -977,6 +1043,7 @@ export function PullRequestTimelineTab({
     if (event.thread !== undefined) {
       return (
         <ReviewThreadEvent
+          disclosure={disclosureFor(row)}
           event={event}
           thread={event.thread}
           detail={detail}
@@ -1036,6 +1103,11 @@ export function PullRequestTimelineTab({
       keyExtractor={rowKey}
       renderItem={renderRow}
       estimatedItemSize={140}
+      onScroll={(event) => {
+        if (!restoringScroll.current) {
+          timelineScrollTopByScopeKey.set(viewKey, event.nativeEvent.contentOffset.y);
+        }
+      }}
       tabIndex={-1}
       data-workspace-focus-default
       className="scrollbar-gutter-both h-full px-4 outline-none"

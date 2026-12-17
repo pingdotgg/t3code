@@ -10,11 +10,10 @@ import {
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts";
 import type { AtomRegistry } from "effect/reactivity";
-import { msg } from "gt-react";
+import { getMessages, msg } from "gt-react";
 import { useContext } from "react";
 
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
 import {
   type EnvironmentPresentation,
   useEnvironments,
@@ -24,11 +23,12 @@ import { projectEnvironment } from "~/state/projects";
 import { type NewThreadHandler, useNewThreadHandler } from "./useHandleNewThread";
 import { useClientSettings } from "./useSettings";
 
-function reportScratchFailure(title: string, error: unknown) {
+async function reportScratchFailure(error: unknown, title?: string) {
+  const m = await getMessages();
   toastManager.add(
     stackedThreadToast({
       type: "error",
-      title,
+      title: title ?? m(msg("Could not start without a project")),
       description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
     }),
   );
@@ -82,7 +82,7 @@ export function createScratchProjectActions(input: {
 
   const openScratchProject = async (
     environmentId: EnvironmentId,
-    failureTitle = m(msg("Could not start without a project")),
+    failureTitle?: string,
   ): Promise<EnvironmentProject | null> => {
     const command = projectEnvironment.openScratch;
     const result = await runAtomCommand(
@@ -93,7 +93,7 @@ export function createScratchProjectActions(input: {
     );
     if (result._tag === "Success") return result.value;
     if (!isAtomCommandInterrupted(result)) {
-      reportScratchFailure(failureTitle, squashAtomCommandFailure(result));
+      await reportScratchFailure(squashAtomCommandFailure(result), failureTitle);
     }
     return null;
   };
@@ -103,9 +103,7 @@ export function createScratchProjectActions(input: {
     if (project) {
       await input
         .handleNewThread(scopeProjectRef(project.environmentId, project.id))
-        .catch((error: unknown) =>
-          reportScratchFailure(m(msg("Could not start without a project")), error),
-        );
+        .catch((error: unknown) => reportScratchFailure(error));
     }
   };
 

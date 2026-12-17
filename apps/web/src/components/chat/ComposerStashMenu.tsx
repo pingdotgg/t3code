@@ -1,4 +1,4 @@
-import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
+import { mSource, msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { BookmarkIcon, FileIcon, FileTextIcon } from "lucide-react";
 import { memo, useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
@@ -6,8 +6,10 @@ import { replaceComposerContextReferences } from "@t3tools/shared/composerContex
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
 
 import { RelativeTime } from "../RelativeTime";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
+import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { cn } from "~/lib/utils";
+import { markdownProseDirection } from "~/textDirection";
 import { type PromptStashEntry } from "../../promptStashStore";
 import { ComposerBanner } from "./ComposerBanner";
 
@@ -15,8 +17,23 @@ const SNIPPET_MAX_CHARS = 90;
 const COMPOSER_TEXTBOX_SELECTOR = 'textarea, [role="textbox"]';
 const snippetGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
+// The drawer portals out of its composer, so DOM ancestry cannot name the form it serves.
+const drawerForms = new WeakMap<Element, RefObject<HTMLFormElement | null>>();
+
+/** Whether an open stash drawer closes on Escape pressed at this target. */
+export function stashDrawerTakesEscape(drawer: Element, target: Element) {
+  return (
+    target === target.ownerDocument.body ||
+    !!target.closest('[data-prompt-stash-badge="true"]') ||
+    drawer.contains(target) ||
+    !!drawerForms.get(drawer)?.current?.contains(target)
+  );
+}
+
 // A stash action can close the menu before the held key stops repeating.
 function suppressHeldKey(key: "Backspace" | "Enter", composerForm: HTMLFormElement | null) {
+  const view = composerForm?.ownerDocument.defaultView;
+  if (!view || !composerForm) return;
   const heldKey = new AbortController();
   const capture = { capture: true, signal: heldKey.signal };
   const onKey = (event: KeyboardEvent) => {
@@ -26,20 +43,20 @@ function suppressHeldKey(key: "Backspace" | "Enter", composerForm: HTMLFormEleme
       heldKey.abort();
       return;
     }
-    if (!(event.target instanceof Node && composerForm?.contains(event.target))) return;
+    if (!isElementOfAnyWindow(event.target) || !composerForm.contains(event.target)) return;
     event.preventDefault();
     event.stopPropagation();
   };
-  window.addEventListener("keydown", onKey, capture);
-  window.addEventListener("keyup", onKey, capture);
-  window.addEventListener("blur", () => heldKey.abort(), { signal: heldKey.signal });
+  view.addEventListener("keydown", onKey, capture);
+  view.addEventListener("keyup", onKey, capture);
+  view.addEventListener("blur", () => heldKey.abort(), { signal: heldKey.signal });
 }
 
 function missingImageCount(entry: PromptStashEntry): number {
   return entry.droppedImageNames.length + (entry.unreadableImageNames?.length ?? 0);
 }
 
-export function stashEntrySnippet(entry: PromptStashEntry, resolve: MessageResolver = m): string {
+function stashEntrySnippet(entry: PromptStashEntry, resolve: MessageResolver = mSource): string {
   const trimmed = assistantCitationsToPlainText(
     composerFileLinksToPlainText(
       replaceComposerContextReferences(entry.prompt, (reference) => reference.label),
@@ -102,6 +119,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
   onClose: () => void;
 }) {
   const { entries, stashShortcutLabel, composerFormRef, onRestore, onDelete, onClose } = props;
+  const view = useOwnerWindow();
   const gt = useGT();
   const m = useMessages();
   const [highlightedId, setHighlightedId] = useState<string | null>(entries[0]?.id ?? null);
@@ -116,7 +134,8 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
     const drawer = drawerRef.current;
     if (
       (drawer && event.composedPath().includes(drawer)) ||
-      (event.target instanceof Element && event.target.closest('[data-prompt-stash-badge="true"]'))
+      (isElementOfAnyWindow(event.target) &&
+        event.target.closest('[data-prompt-stash-badge="true"]'))
     ) {
       return;
     }
@@ -128,21 +147,24 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
     const drawer = drawerRef.current;
     if (!drawer) return;
     const target = event.target;
-    if (
-      !(target instanceof Node) ||
-      (target !== document.body &&
-        !(target instanceof Element && target.closest('[data-prompt-stash-badge="true"]')) &&
-        !drawer.contains(target) &&
-        !composerFormRef.current?.querySelector(COMPOSER_TEXTBOX_SELECTOR)?.contains(target))
-    ) {
-      return;
-    }
+    if (!isElementOfAnyWindow(target)) return;
+    // Escape from any composer control (such as Stop voice input) closes the drawer, because
+    // dictation leaves Escape to it; other keys stay with the composer's buttons.
     if (event.key === "Escape") {
+      if (!stashDrawerTakesEscape(drawer, target)) return;
       event.preventDefault();
       event.stopPropagation();
       onClose();
       const focusBeforeOpen = focusBeforeOpenRef.current;
       if (focusBeforeOpen?.isConnected) focusBeforeOpen.focus({ preventScroll: true });
+      return;
+    }
+    if (
+      target !== view.document.body &&
+      !target.closest('[data-prompt-stash-badge="true"]') &&
+      !drawer.contains(target) &&
+      !composerFormRef.current?.querySelector(COMPOSER_TEXTBOX_SELECTOR)?.contains(target)
+    ) {
       return;
     }
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -158,7 +180,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
       const nextButton =
         drawer.querySelectorAll<HTMLButtonElement>("[data-stash-restore]")[nextIndex];
       nextButton?.scrollIntoView({ block: "nearest" });
-      if (drawer.contains(document.activeElement)) {
+      if (drawer.contains(view.document.activeElement)) {
         nextButton?.focus({ preventScroll: true });
       }
       return;
@@ -166,11 +188,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
     if (event.key === "Enter") {
       if (event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) {
         // A focused restore button would otherwise fire its native click.
-        if (
-          target instanceof Element &&
-          drawer.contains(target) &&
-          target.closest("[data-stash-restore]")
-        ) {
+        if (drawer.contains(target) && target.closest("[data-stash-restore]")) {
           event.preventDefault();
         }
         return;
@@ -178,7 +196,6 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
       // Enter on a restore button follows the highlight, which can move without focus.
       if (
         drawer.contains(target) &&
-        target instanceof Element &&
         target.closest("button[aria-label]:not([data-stash-restore])")
       ) {
         return;
@@ -191,7 +208,12 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
       onRestore(highlightedEntry);
       return;
     }
-    if (event.key === "Backspace" && (event.metaKey || event.ctrlKey)) {
+    if (
+      event.key === "Backspace" &&
+      (event.metaKey || event.ctrlKey) &&
+      !event.shiftKey &&
+      !event.altKey
+    ) {
       if (!highlightedEntry) return;
       event.preventDefault();
       event.stopPropagation();
@@ -203,10 +225,10 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
 
   const focusOnOpen = useEffectEvent(() => {
     const drawer = drawerRef.current;
-    const active = document.activeElement;
-    if (!drawer || !active || active === document.body || drawer.contains(active)) return;
+    const active = view.document.activeElement as HTMLElement | null;
+    if (!drawer || !active || active === view.document.body || drawer.contains(active)) return;
     // StrictMode replays this effect after focus has moved, so keep the first opener.
-    if (active instanceof HTMLElement && !focusBeforeOpenRef.current) {
+    if (typeof active.focus === "function" && !focusBeforeOpenRef.current) {
       focusBeforeOpenRef.current = active;
     }
     if (active.closest('[data-prompt-stash-badge="true"], [role="dialog"], [role="alertdialog"]')) {
@@ -217,21 +239,23 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
     const disabledSelector =
       ':disabled, [aria-disabled="true"], [aria-readonly="true"], [contenteditable="false"]';
     if (textbox && !textbox.matches(disabledSelector)) textbox.focus({ preventScroll: true });
-    if (!textbox?.contains(document.activeElement)) drawer.focus({ preventScroll: true });
+    if (!textbox?.contains(view.document.activeElement)) drawer.focus({ preventScroll: true });
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves initial focus when opened from outside the composer and subscribes capture-phase listeners
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the drawer's form, moves initial focus when opened from outside the composer and subscribes capture-phase listeners
   useEffect(() => {
+    const drawer = drawerRef.current;
+    if (drawer) drawerForms.set(drawer, composerFormRef);
     focusOnOpen();
     const onPointerDown = (event: PointerEvent) => closeOnOutsidePointer(event);
     const onKeyDown = (event: KeyboardEvent) => handleKeyDown(event);
-    document.addEventListener("pointerdown", onPointerDown, true);
-    window.addEventListener("keydown", onKeyDown, true);
+    view.document.addEventListener("pointerdown", onPointerDown, true);
+    view.addEventListener("keydown", onKeyDown, true);
     return () => {
-      document.removeEventListener("pointerdown", onPointerDown, true);
-      window.removeEventListener("keydown", onKeyDown, true);
+      view.document.removeEventListener("pointerdown", onPointerDown, true);
+      view.removeEventListener("keydown", onKeyDown, true);
     };
-  }, []);
+  }, [view]);
 
   return (
     <ComposerBanner.Root
@@ -277,92 +301,97 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
               </ComposerBanner.Content>
             </ComposerBanner.Row>
           ) : (
-            entries.map((entry) => (
-              <ComposerBanner.Row
-                render={<li />}
-                key={entry.id}
-                data-stash-entry={entry.id}
-                data-highlighted={highlightedEntry?.id === entry.id || undefined}
-                className={cn(
-                  "relative rounded-sm",
-                  highlightedEntry?.id === entry.id && "bg-accent text-accent-foreground",
-                )}
-                onMouseMove={() => {
-                  if (highlightedId !== entry.id) setHighlightedId(entry.id);
-                }}
-                onFocus={() => setHighlightedId(entry.id)}
-              >
-                <ComposerBanner.Icon>
-                  <FileTextIcon />
-                </ComposerBanner.Icon>
-                <ComposerBanner.Content>
-                  <button
-                    type="button"
-                    className="min-w-0 flex-1 cursor-pointer truncate text-left text-foreground/80 outline-none before:absolute before:inset-0 before:rounded-sm focus-visible:before:ring-2 focus-visible:before:ring-inset focus-visible:before:ring-ring"
-                    data-stash-restore={entry.id}
-                    aria-label={gt`Restore stashed prompt: ${{ snippet: stashEntrySnippet(entry, m) }}`}
-                    onPointerDown={(event) => event.preventDefault()}
-                    onClick={() => onRestore(entry)}
-                  >
-                    {stashEntrySnippet(entry, m)}
-                  </button>
-                </ComposerBanner.Content>
-                <ComposerBanner.Actions>
-                  {entry.pendingImageCount ? (
-                    <span className="shrink-0 text-muted-foreground">
-                      {gt`${plural(
-                        { count: entry.pendingImageCount },
-                        {
-                          one: part`saving ${{ count: entry.pendingImageCount }} image…`,
-                          other: part`saving ${{ count: entry.pendingImageCount }} images…`,
-                        },
-                      )}`}
-                    </span>
-                  ) : missingImageCount(entry) > 0 ? (
-                    <span className="shrink-0 text-warning-foreground">
-                      {gt`${plural(
-                        { count: missingImageCount(entry) },
-                        {
-                          one: part`${{ count: missingImageCount(entry) }} image dropped`,
-                          other: part`${{ count: missingImageCount(entry) }} images dropped`,
-                        },
-                      )}`}
-                    </span>
-                  ) : null}
-                  {entry.attachments.length > 0 ? (
-                    <span className="flex shrink-0 items-center -space-x-1.5">
-                      {entry.attachments.slice(0, 3).map((attachment) => (
-                        <img
-                          key={attachment.id}
-                          src={attachment.dataUrl}
-                          alt=""
-                          aria-hidden="true"
-                          className="size-4 rounded border border-border/70 object-cover"
-                        />
-                      ))}
-                    </span>
-                  ) : null}
-                  {(entry.files?.length ?? 0) > 0 ? (
-                    <span className="flex shrink-0 items-center gap-1 text-muted-foreground">
-                      <FileIcon className="size-3" aria-hidden />
-                      {entry.files!.length}
-                    </span>
-                  ) : null}
-                  <time
-                    dateTime={entry.createdAt}
-                    className="shrink-0 text-muted-foreground tabular-nums max-sm:hidden"
-                  >
-                    <RelativeTime timestamp={entry.createdAt} />
-                  </time>
-                  <ComposerBanner.Dismiss
-                    className="z-10"
-                    aria-label={gt`Delete stashed prompt`}
-                    onPointerDown={(event) => event.preventDefault()}
-                    onClick={() => onDelete(entry)}
-                  />
-                </ComposerBanner.Actions>
-              </ComposerBanner.Row>
-            ))
+            entries.map((entry) => {
+              const snippet = stashEntrySnippet(entry, m);
+              return (
+                <ComposerBanner.Row
+                  render={<li />}
+                  key={entry.id}
+                  data-stash-entry={entry.id}
+                  data-highlighted={highlightedEntry?.id === entry.id || undefined}
+                  className={cn(
+                    "relative rounded-sm",
+                    highlightedEntry?.id === entry.id &&
+                      "bg-accent text-accent-foreground forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2",
+                  )}
+                  onMouseMove={() => {
+                    if (highlightedId !== entry.id) setHighlightedId(entry.id);
+                  }}
+                  onFocus={() => setHighlightedId(entry.id)}
+                >
+                  <ComposerBanner.Icon>
+                    <FileTextIcon />
+                  </ComposerBanner.Icon>
+                  <ComposerBanner.Content>
+                    <button
+                      type="button"
+                      className="min-w-0 flex-1 cursor-pointer truncate text-start text-foreground/80 outline-none before:absolute before:inset-0 before:rounded-sm focus-visible:before:ring-2 focus-visible:before:ring-inset focus-visible:before:ring-ring"
+                      data-stash-restore={entry.id}
+                      dir={markdownProseDirection(snippet)}
+                      aria-label={gt`Restore stashed prompt: ${{ snippet }}`}
+                      onPointerDown={(event) => event.preventDefault()}
+                      onClick={() => onRestore(entry)}
+                    >
+                      {snippet}
+                    </button>
+                  </ComposerBanner.Content>
+                  <ComposerBanner.Actions>
+                    {entry.pendingImageCount ? (
+                      <span className="shrink-0 text-muted-foreground">
+                        {gt`${plural(
+                          { count: entry.pendingImageCount },
+                          {
+                            one: part`saving ${{ count: entry.pendingImageCount }} image…`,
+                            other: part`saving ${{ count: entry.pendingImageCount }} images…`,
+                          },
+                        )}`}
+                      </span>
+                    ) : missingImageCount(entry) > 0 ? (
+                      <span className="shrink-0 text-warning-foreground">
+                        {gt`${plural(
+                          { count: missingImageCount(entry) },
+                          {
+                            one: part`${{ count: missingImageCount(entry) }} image dropped`,
+                            other: part`${{ count: missingImageCount(entry) }} images dropped`,
+                          },
+                        )}`}
+                      </span>
+                    ) : null}
+                    {entry.attachments.length > 0 ? (
+                      <span className="flex shrink-0 items-center -space-x-1.5">
+                        {entry.attachments.slice(0, 3).map((attachment) => (
+                          <img
+                            key={attachment.id}
+                            src={attachment.dataUrl}
+                            alt=""
+                            aria-hidden="true"
+                            className="size-4 rounded border border-border/70 object-cover"
+                          />
+                        ))}
+                      </span>
+                    ) : null}
+                    {(entry.files?.length ?? 0) > 0 ? (
+                      <span className="flex shrink-0 items-center gap-1 text-muted-foreground">
+                        <FileIcon className="size-3" aria-hidden />
+                        {entry.files!.length}
+                      </span>
+                    ) : null}
+                    <time
+                      dateTime={entry.createdAt}
+                      className="shrink-0 text-muted-foreground tabular-nums max-sm:hidden"
+                    >
+                      <RelativeTime timestamp={entry.createdAt} />
+                    </time>
+                    <ComposerBanner.Dismiss
+                      className="z-10"
+                      aria-label={gt`Delete stashed prompt`}
+                      onPointerDown={(event) => event.preventDefault()}
+                      onClick={() => onDelete(entry)}
+                    />
+                  </ComposerBanner.Actions>
+                </ComposerBanner.Row>
+              );
+            })
           )}
         </ComposerBanner.Children>
       </ComposerBanner.Scroll>

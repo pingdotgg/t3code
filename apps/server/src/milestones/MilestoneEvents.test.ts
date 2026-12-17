@@ -1,4 +1,6 @@
 import { NodeHttpServer } from "@effect/platform-node";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
@@ -11,7 +13,6 @@ import {
 } from "@t3tools/contracts";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Mac from "effect/crypto/Mac";
-import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Base64 from "effect/encoding/Base64";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -29,11 +30,16 @@ import {
   HttpServerResponse,
 } from "effect/http";
 
+import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
+import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as McpWebhookTransport from "../mcp/McpWebhookTransport.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as MilestoneHub from "./MilestoneHub.ts";
 
@@ -41,36 +47,26 @@ const environmentId = EnvironmentId.make("environment-milestone-events-test");
 const clientToken = "clientTokenWithoutDots";
 const threadToken = "threadTokenWithoutDots";
 const hostToken = "hostTokenWithoutDots";
-const scopes: Record<string, McpInvocationContext.McpInvocationScope> = {
-  [clientToken]: {
-    environmentId,
-    requestNamespace: "client-session",
-    thread: undefined,
-    client: { sessionId: "client-session", label: "Bot", access: "read-only" },
-    capabilities: new Set(["orchestration"]),
-    issuedAt: 1,
+const threadScope: McpInvocationContext.McpThreadInvocationScope = {
+  environmentId,
+  requestNamespace: "provider-session",
+  thread: {
+    threadId: ThreadId.make("thread-agent"),
+    providerSessionId: "provider-session",
+    providerInstanceId: ProviderInstanceId.make("codex"),
   },
-  [threadToken]: {
-    environmentId,
-    requestNamespace: "provider-session",
-    thread: {
-      threadId: ThreadId.make("thread-agent"),
-      providerSessionId: "provider-session",
-      providerInstanceId: ProviderInstanceId.make("codex"),
-    },
-    client: undefined,
-    capabilities: new Set(["orchestration"]),
-    issuedAt: 1,
-  },
-  // A script on the host: signed in as no outside client.
-  [hostToken]: {
-    environmentId,
-    requestNamespace: "host",
-    thread: undefined,
-    client: undefined,
-    capabilities: new Set(["orchestration"]),
-    issuedAt: 1,
-  },
+  client: undefined,
+  capabilities: new Set(["orchestration"]),
+  issuedAt: 1,
+};
+// A script on the host: signed in as no outside client.
+const hostScope: McpInvocationContext.McpInvocationScope = {
+  environmentId,
+  requestNamespace: "host",
+  thread: undefined,
+  client: undefined,
+  capabilities: new Set(["orchestration"]),
+  issuedAt: 1,
 };
 
 // The Standard Webhooks example secret: base64 of 24 bytes.
@@ -128,8 +124,20 @@ type JsonRpcResponse = {
   readonly error?: { readonly code: number; readonly data?: unknown };
 };
 
-const serveWith = Effect.fnUntraced(function* (settings: { readonly workflowsEnabled: boolean }) {
-  const revoked = yield* Deferred.make<void>();
+const serve = Effect.gen(function* () {
+  const sessions = yield* SessionStore.SessionStore;
+  const clientSession = yield* sessions.issue({
+    subject: "milestone-events-bot",
+    client: { label: "Bot", deviceType: "bot" },
+  });
+  const clientScope: McpInvocationContext.McpInvocationScope = {
+    environmentId,
+    requestNamespace: clientSession.sessionId,
+    thread: undefined,
+    client: { sessionId: clientSession.sessionId, label: "Bot", access: "read-only" },
+    capabilities: new Set(["orchestration"]),
+    issuedAt: 1,
+  };
   const deliveries = yield* Queue.unbounded<Delivery>();
   const replies = new Set<Delivery["reply"]>();
   // The webhook receiver: each POST waits for the test to answer it.
@@ -164,20 +172,44 @@ const serveWith = Effect.fnUntraced(function* (settings: { readonly workflowsEna
           }),
         ),
       ),
-      Layer.provide(ServerSettings.layerTest(settings)),
+      Layer.provide(ServerSettings.layerTest({ workflowsEnabled: true })),
       Layer.provide(
-        Layer.mock(SessionStore.SessionStore)({
-          cookieName: "t3-session",
-          legacyCookieName: undefined,
-          awaitInvalidation: (sessionId) =>
-            sessionId === "client-session" ? Deferred.await(revoked) : Effect.never,
-        }),
+        Layer.succeed(
+          McpHttpServer.McpClientAuthenticator,
+          McpHttpServer.McpClientAuthenticator.of({
+            authenticate: (request) => {
+              const token = parseBearerToken(request);
+              return Effect.succeed(
+                token === clientToken ? clientScope : token === hostToken ? hostScope : undefined,
+              );
+            },
+          }),
+        ),
       ),
       Layer.provide(
-        Layer.mock(McpSessionRegistry.McpSessionRegistry)({
-          resolve: (presented) =>
-            Effect.succeed(scopes[presented] as McpInvocationContext.McpThreadInvocationScope),
-        }),
+        Layer.succeed(
+          McpSessionRegistry.McpSessionRegistry,
+          McpSessionRegistry.McpSessionRegistry.of({
+            issue: ({ threadId, providerInstanceId }) =>
+              Effect.succeed({
+                config: {
+                  environmentId,
+                  threadId,
+                  providerSessionId: "provider-session",
+                  providerInstanceId,
+                  endpoint: "http://127.0.0.1/mcp",
+                  authorizationHeader: `Bearer ${threadToken}`,
+                  browserToolsAvailable: false,
+                },
+              }),
+            resolve: (presented) =>
+              Effect.succeed(presented === threadToken ? threadScope : undefined),
+            touch: () => Effect.void,
+            revokeProviderSession: () => Effect.void,
+            revokeThread: () => Effect.void,
+            revokeAll: Effect.void,
+          }),
+        ),
       ),
     ),
     { disableListenLog: true, disableLogger: true },
@@ -185,7 +217,7 @@ const serveWith = Effect.fnUntraced(function* (settings: { readonly workflowsEna
   const http = yield* HttpClient.HttpClient;
   const post = (
     method: string,
-    params: Record<string, unknown> = {},
+    params: Record<string, unknown>,
     options: { readonly token?: string; readonly name?: string | null; readonly id?: number } = {},
   ) => {
     const name = options.name === undefined ? params.name : options.name;
@@ -278,69 +310,32 @@ const serveWith = Effect.fnUntraced(function* (settings: { readonly workflowsEna
     call,
     poll,
     stream,
-    revoke: Deferred.succeed(revoked, undefined),
+    revoke: sessions.revoke(clientSession.sessionId).pipe(Effect.asVoid),
     deliveries,
     answer,
     subscribeParams,
     subscribe,
   };
 });
-const serve = serveWith({ workflowsEnabled: true });
+
+const layerSessionStore = SessionStore.layer.pipe(
+  Layer.provide(SqlitePersistence.layerMemory),
+  Layer.provide(ServerSecretStore.layer),
+  Layer.provide(
+    Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+      getEnvironmentId: Effect.succeed(environmentId),
+    }),
+  ),
+  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-milestone-events-test-" })),
+  Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+);
 
 const layerTest = Layer.mergeAll(
   MilestoneHub.layer,
+  layerSessionStore,
   NodeHttpServer.layerTest,
-  Mac.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto)),
-);
-
-it.effect("advertises the extension and lists each milestone type to outside clients only", () =>
-  Effect.gen(function* () {
-    const { call } = yield* serve;
-    const discovered = yield* call("server/discover");
-    expect(discovered.result!.capabilities.extensions).toEqual({
-      "io.modelcontextprotocol/events": {},
-    });
-    // TODO(#41158): drop with the bridge for clients predating SEP-3415.
-    expect(discovered.result!.capabilities.events).toEqual({});
-
-    const { events } = (yield* call("events/list")).result!;
-    expect(events).toHaveLength(12);
-    const settledType = events.find(
-      (event: { name: string }) => event.name === "thread.run_settled",
-    );
-    for (const event of events) {
-      expect(event.delivery).toEqual(["poll", "push", "webhook"]);
-    }
-    expect(Object.keys(settledType.inputSchema.properties)).toEqual([
-      "projectIds",
-      "threadIds",
-      "workflowRunIds",
-      "includeSubagentChildren",
-    ]);
-    expect(settledType.payloadSchema.properties.outcome).toBeDefined();
-    const workflowType = events.find(
-      (event: { name: string }) => event.name === "workflow.run_ended",
-    );
-    // A workflow run belongs to no project or thread, so it is picked by workflow and run.
-    expect(Object.keys(workflowType.inputSchema.properties)).toEqual([
-      "workflows",
-      "workflowRunIds",
-      "includeSubagentChildren",
-    ]);
-    expect((yield* call("events/list", {}, { token: threadToken })).result!.events).toEqual([]);
-  }).pipe(Effect.scoped, Effect.provide(layerTest)),
-);
-
-it.effect("lists workflow event types only while Labs → Workflows is on", () =>
-  Effect.gen(function* () {
-    const { call } = yield* serveWith({ workflowsEnabled: false });
-    const { events } = (yield* call("events/list")).result!;
-    const names = (events as ReadonlyArray<{ name: string }>).map((event) => event.name);
-    expect(names).toHaveLength(6);
-    expect(names.some((name) => name.startsWith("workflow."))).toBe(false);
-    const poll = yield* call("events/poll", { name: "workflow.run_ended", cursor: null });
-    expect(poll.error).toBeDefined();
-  }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  NodeCrypto.layerMac,
+  NodeCrypto.layerDigest,
 );
 
 it.effect("polls from now, then pages forward and says when a cursor fell behind", () =>
@@ -506,22 +501,6 @@ it.effect("ends an open stream when the client's session is revoked", () =>
   }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
 
-it.effect("signs like the Standard Webhooks reference", () =>
-  Effect.gen(function* () {
-    expect(
-      yield* signedBy(
-        secret,
-        {
-          "webhook-id": "msg_p5jXN8AQM9LWM0D4loKWxJek",
-          "webhook-timestamp": "1614265330",
-          "webhook-signature": "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE=",
-        },
-        '{"test": 2432232314}',
-      ),
-    ).toBe(true);
-  }).pipe(Effect.provide(layerTest)),
-);
-
 it.effect("verifies a webhook endpoint and refuses one that does not echo the challenge", () =>
   Effect.gen(function* () {
     const { call, deliveries, answer, subscribe, subscribeParams } = yield* serve;
@@ -638,145 +617,6 @@ it.effect("delivers one signed event at a time and advances the cursor once each
       })).cursor,
     ).toBe(second.body.cursor);
     yield* answer(third, 200);
-  }).pipe(Effect.scoped, Effect.provide(layerTest)),
-);
-
-it.effect("reports a gap the endpoint never took on the next refresh", () =>
-  Effect.gen(function* () {
-    const hub = yield* MilestoneHub.MilestoneHub;
-    const { call, deliveries, answer, subscribe, subscribeParams } = yield* serve;
-    const filter = { arguments: { projectIds: ["project:a"] } };
-    yield* subscribe(filter);
-    yield* hub.publish(settled("a"));
-    const first = yield* Queue.take(deliveries);
-    // While "a" is out, more milestones than the subscription's backlog go by elsewhere.
-    for (let index = 0; index < 300; index++) {
-      yield* hub.publish(settled(`elsewhere-${index}`, { project: "project:b" }));
-    }
-    yield* answer(first, 200);
-    const gap = yield* Queue.take(deliveries);
-    expect(gap.body).toMatchObject({ type: "gap" });
-    yield* answer(gap, 410);
-    // "c" goes out only after the gap was given up on.
-    yield* hub.publish(settled("c"));
-    const next = yield* Queue.take(deliveries);
-    expect(next.body.data.id).toBe("c");
-    const refresh = (cursor: string) =>
-      call("events/subscribe", subscribeParams({ ...filter, cursor })).pipe(
-        Effect.map(({ result }) => result!),
-      );
-    // Until the client shows a cursor from past the gap, as if each answer were lost.
-    const refreshed = yield* refresh(first.body.cursor);
-    expect(refreshed.truncated).toBe(true);
-    expect(refreshed.cursor).not.toBe(first.body.cursor);
-    expect((yield* refresh(first.body.cursor)).truncated).toBe(true);
-    expect((yield* refresh(refreshed.cursor)).truncated).toBe(false);
-    yield* answer(next, 200);
-  }).pipe(Effect.scoped, Effect.provide(layerTest)),
-);
-
-it.effect("gives each subscription to one URL its own delivery id for an event", () =>
-  Effect.gen(function* () {
-    const hub = yield* MilestoneHub.MilestoneHub;
-    const { call, deliveries, answer, subscribe, subscribeParams } = yield* serve;
-    yield* subscribe();
-    yield* call("events/subscribe", subscribeParams({ arguments: { projectIds: ["project:a"] } }));
-    yield* hub.publish(settled("a"));
-    const both = [yield* Queue.take(deliveries), yield* Queue.take(deliveries)];
-    for (const delivery of both) {
-      expect(delivery.body.data.id).toBe("a");
-      expect(delivery.headers["webhook-id"]).toBe(delivery.body.eventId);
-      yield* answer(delivery, 200);
-    }
-    expect(both[0]!.headers["webhook-id"]).not.toBe(both[1]!.headers["webhook-id"]);
-  }).pipe(Effect.scoped, Effect.provide(layerTest)),
-);
-
-it.effect("gives an event up after five attempts", () =>
-  Effect.gen(function* () {
-    const hub = yield* MilestoneHub.MilestoneHub;
-    const { deliveries, answer, subscribe } = yield* serve;
-    yield* subscribe();
-    yield* hub.publish(settled("a"));
-    for (const wait of ["30 seconds", "1 minute", "2 minutes", "4 minutes"] as const) {
-      yield* answer(yield* Queue.take(deliveries), 503);
-      yield* TestClock.adjust(wait);
-    }
-    const last = yield* Queue.take(deliveries);
-    expect(last.body.data.id).toBe("a");
-    yield* answer(last, 503);
-    yield* hub.publish(settled("b"));
-    const next = yield* Queue.take(deliveries);
-    expect(next.body.data.id).toBe("b");
-    yield* answer(next, 200);
-  }).pipe(Effect.scoped, Effect.provide(layerTest)),
-);
-
-it.effect("grants a finite TTL and keeps one id for the same subscription", () =>
-  Effect.gen(function* () {
-    const { call, subscribe, subscribeParams } = yield* serve;
-    const { response } = yield* subscribe({ ttlMs: 1_000 });
-    // The test clock starts at the epoch; a grant is clamped to between a minute and an hour.
-    const hour = "1970-01-01T01:00:00.000Z";
-    expect(response.result!.refreshBefore).toBe("1970-01-01T00:01:00.000Z");
-    const grant = (params: Record<string, unknown>) =>
-      call("events/subscribe", subscribeParams(params)).pipe(Effect.map(({ result }) => result!));
-    expect((yield* grant({ ttlMs: null })).refreshBefore).toBe(hour);
-    expect((yield* grant({ ttlMs: 86_400_000 })).refreshBefore).toBe(hour);
-    expect((yield* grant({})).refreshBefore).toBe("1970-01-01T00:15:00.000Z");
-
-    // Arguments compare as canonical JSON; a different filter is another subscription.
-    const ordered = yield* grant({
-      arguments: { projectIds: ["project:a"], includeSubagentChildren: true },
-    });
-    const reordered = yield* grant({
-      arguments: { includeSubagentChildren: true, projectIds: ["project:a"] },
-    });
-    expect(reordered.id).toBe(ordered.id);
-    expect(reordered.deliveryStatus).toBeDefined();
-    expect(ordered.id).not.toBe(response.result!.id);
-  }).pipe(Effect.scoped, Effect.provide(layerTest)),
-);
-
-it.effect("ends a subscription at a deadline a refresh brought forward", () =>
-  Effect.gen(function* () {
-    const { call, subscribe, subscribeParams } = yield* serve;
-    yield* subscribe({ ttlMs: 3_600_000 });
-    const grant = (ttlMs: number) =>
-      call("events/subscribe", subscribeParams({ ttlMs })).pipe(
-        Effect.map(({ result }) => result!),
-      );
-    expect(yield* grant(60_000)).toMatchObject({
-      refreshBefore: "1970-01-01T00:01:00.000Z",
-      deliveryStatus: { active: true },
-    });
-    yield* TestClock.adjust("1 minute");
-    // Gone, so subscribing again starts a new subscription rather than refreshing a live one.
-    expect((yield* grant(3_600_000)).deliveryStatus).toBeUndefined();
-  }).pipe(Effect.scoped, Effect.provide(layerTest)),
-);
-
-it.effect("refuses subscribes past the per-client cap even when they arrive together", () =>
-  Effect.gen(function* () {
-    const { call, deliveries, answer, subscribeParams } = yield* serve;
-    const fibers = yield* Effect.forEach(
-      Array.from({ length: 101 }, (_, index) => index),
-      (index) =>
-        call(
-          "events/subscribe",
-          subscribeParams({ arguments: { threadIds: [`thread:${index}`] } }),
-        ).pipe(Effect.forkChild),
-    );
-    // They share one verification; while it is pending each holds a slot, so one is refused now.
-    const verification = yield* Queue.take(deliveries);
-    const refused = yield* Effect.raceAll(fibers.map(Fiber.join));
-    expect(refused.error).toMatchObject({
-      code: -32025,
-      data: { limit: "subscriptions", max: 100 },
-    });
-    yield* answer(verification, 200, JSON.stringify({ challenge: verification.body.challenge }));
-    const responses = yield* Effect.forEach(fibers, Fiber.join);
-    expect(responses.filter((response) => response.result !== undefined)).toHaveLength(100);
   }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
 

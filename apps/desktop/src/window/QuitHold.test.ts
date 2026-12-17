@@ -8,13 +8,11 @@ import {
 import type { QuitHoldKeyInput } from "./QuitHold.ts";
 import type { QuitConfirmationMode, QuitShortcutHintEvent } from "@t3tools/contracts";
 
-const DOUBLE_CLICK_DOWN = { state: "down", mode: "double-click" } as const;
-const UP = { state: "up" } as const;
-
 function makeInput(overrides: Partial<QuitHoldKeyInput>): QuitHoldKeyInput {
   return {
     type: "keyDown",
     key: "q",
+    code: "KeyQ",
     meta: true,
     control: false,
     alt: false,
@@ -104,7 +102,7 @@ describe("makeQuitShortcutHandler", () => {
     expect(harness.notifications).toEqual([]);
   });
 
-  it.each(["direct", "hold", "double-click"] as const)(
+  it.each(["direct"] as const)(
     "quits on a quick second press without waiting for a pending %s mode read",
     async (mode) => {
       const resolvers: Array<(mode: QuitConfirmationMode) => void> = [];
@@ -152,12 +150,31 @@ describe("makeQuitShortcutHandler", () => {
     expect(harness.quit).toHaveBeenCalledTimes(1);
   });
 
-  it("does not count an interrupted press toward a double press", async () => {
-    const harness = makeHarness({ mode: "double-click" });
-    await harness.send(makeInput({}));
-    await harness.send(makeInput({ shift: true }));
-    await harness.send(makeInput({}));
-    expect(harness.quit).not.toHaveBeenCalled();
-    expect(harness.notifications).toEqual([DOUBLE_CLICK_DOWN, UP, DOUBLE_CLICK_DOWN]);
-  });
+  it.each([
+    ["й", "KeyQ", true],
+    ["q", "KeyA", true],
+    ["a", "KeyQ", false],
+    ["'", "KeyQ", false],
+  ] as const)(
+    "holds Ctrl+%s (%s) by its layout letter, then its physical key",
+    async (key, code, holds) => {
+      const harness = makeHarness({ platform: "linux" });
+      await harness.send(makeInput({ key, code, meta: false, control: true }));
+
+      expect(harness.preventDefault).toHaveBeenCalledTimes(holds ? 1 : 0);
+      expect(harness.notifications).toEqual(holds ? [{ state: "down", mode: "hold" }] : []);
+    },
+  );
+
+  it.each(["darwin", "linux"] as const)(
+    "ignores %s quit chords when the other primary modifier is held",
+    async (platform) => {
+      const harness = makeHarness({ platform, mode: "direct" });
+      await harness.send(makeInput({ meta: true, control: true }));
+
+      expect(harness.preventDefault).not.toHaveBeenCalled();
+      expect(harness.quit).not.toHaveBeenCalled();
+      expect(harness.notifications).toEqual([]);
+    },
+  );
 });

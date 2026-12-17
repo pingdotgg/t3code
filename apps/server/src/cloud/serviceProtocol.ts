@@ -243,7 +243,7 @@ export function compareExactServiceVersions(left: string, right: string): number
   return 0;
 }
 
-export function decodeServiceState(value: unknown): ServiceState | undefined {
+function decodeServiceState(value: unknown): ServiceState | undefined {
   if (!isRecord(value)) return undefined;
   const update = value.update === undefined ? undefined : decodeServiceUpdate(value.update);
   if (
@@ -294,10 +294,18 @@ export function parseLegacyServiceState(value: string) {
   }
 }
 
-export function serviceStateHasPendingUpdate(value: string): boolean {
+export function serviceStateHasPendingUpdate(
+  value: string,
+  protocol?: SupportedLauncherProtocol,
+): boolean {
   try {
     const parsed: unknown = JSON.parse(value);
-    return isRecord(parsed) && isRecord(parsed.update) && parsed.update.status === "pending";
+    return (
+      isRecord(parsed) &&
+      (protocol === undefined || parsed.protocol === protocol) &&
+      isRecord(parsed.update) &&
+      parsed.update.status === "pending"
+    );
   } catch {
     return false;
   }
