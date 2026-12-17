@@ -51,15 +51,17 @@ const readCapped = <E>(body: Stream.Stream<Uint8Array, E>, limit: number) =>
  * The server's own address, port included, then its registrable domain on the default port
  * (for `example.com:8443` too): `mcp.axiom.co` falls back to `axiom.co`, never a suffix such as
  * `co.uk` or `vercel.app`, and a name under no listed suffix, like `app.localhost`, has none.
+ * Every `/favicon.ico` comes before any PNG, so the PNGs are asked for only when no ICO is usable.
  */
 export function faviconCandidates(url: URL): ReadonlyArray<string> {
-  const own = `${url.protocol}//${url.host}/favicon.ico`;
+  const own = `${url.protocol}//${url.host}`;
   const { domain, isIcann, isPrivate } = parse(url.hostname, { allowPrivateDomains: true });
   const fallback =
-    domain === null || !(isIcann || isPrivate)
-      ? undefined
-      : `${url.protocol}//${domain}/favicon.ico`;
-  return fallback === undefined || fallback === own ? [own] : [own, fallback];
+    domain === null || !(isIcann || isPrivate) ? undefined : `${url.protocol}//${domain}`;
+  const origins = fallback === undefined || fallback === own ? [own] : [own, fallback];
+  return ["/favicon.ico", "/favicon.png", "/apple-touch-icon.png"].flatMap((path) =>
+    origins.map((origin) => origin + path),
+  );
 }
 
 /**
