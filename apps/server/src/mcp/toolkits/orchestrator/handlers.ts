@@ -196,6 +196,19 @@ const handlers = {
         hidden ? { ...listed, threads: listed.threads.map(withoutGroup) } : listed,
       ),
   ),
+  t3_thread_list_without_subagents: McpToolAccess.afterForwarding(
+    McpToolAccess.readsHistory((input) =>
+      Effect.gen(function* () {
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        return yield* service.listThreads(scope, input, { excludeSubagents: true });
+      }),
+    ),
+    (_input, _environmentId, listed) =>
+      Effect.map(groupsHidden, (hidden) =>
+        hidden ? { ...listed, threads: listed.threads.map(withoutGroup) } : listed,
+      ),
+  ),
   t3_thread_read: McpToolAccess.afterForwarding(
     McpToolAccess.readsHistory((input) =>
       Effect.gen(function* () {

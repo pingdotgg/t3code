@@ -423,9 +423,6 @@ export const OrchestratorMcpThreadListInput = Schema.Struct({
   settled: Schema.optional(Schema.Boolean),
   snoozed: Schema.optional(Schema.Boolean),
   includeSubagents: Schema.optional(Schema.Boolean),
-  excludeSubagents: Schema.optional(Schema.Boolean).annotate({
-    description: "Hide sub-agent threads but keep threads delegated from another environment.",
-  }),
   cursor: Schema.optional(NonNegativeInt),
   limit: Schema.optional(clampedPositiveInt(100)),
 });

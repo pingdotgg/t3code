@@ -100,17 +100,14 @@ it.effect("list includes delegated threads across pages and still leaves out sub
               nextCursor: null,
             },
           });
-        if (tool === "t3_thread_list") {
-          listCalls.push(args);
-          // Servers that predate `excludeSubagents` refuse it as an unknown argument.
-          if (args.excludeSubagents !== undefined) {
+        if (tool === "t3_thread_list_without_subagents" || tool === "t3_thread_list") {
+          listCalls.push({ tool, ...args });
+          // A server older than the tool answers the way Effect's MCP server words an unknown tool.
+          if (tool === "t3_thread_list_without_subagents") {
             return Effect.fail(
               new AcpMcpBridgeError({
                 message: "invalid params",
-                rpcError: {
-                  code: -32602,
-                  message: `Invalid parameters for tool 't3_thread_list': Unknown argument "excludeSubagents". Accepted arguments: projectId, includeSubagents, cursor, limit.`,
-                },
+                rpcError: { code: -32602, message: `Tool '${tool}' not found` },
               }),
             );
           }
@@ -137,15 +134,11 @@ it.effect("list includes delegated threads across pages and still leaves out sub
       ["root", "delegated"],
     );
     assert.deepStrictEqual(
-      listCalls.map(({ cursor, excludeSubagents, includeSubagents }) => ({
-        cursor,
-        excludeSubagents,
-        includeSubagents,
-      })),
+      listCalls.map(({ tool, cursor }) => ({ tool, cursor })),
       [
-        { cursor: 0, excludeSubagents: true, includeSubagents: undefined },
-        { cursor: 0, excludeSubagents: undefined, includeSubagents: true },
-        { cursor: 2, excludeSubagents: undefined, includeSubagents: true },
+        { tool: "t3_thread_list_without_subagents", cursor: 0 },
+        { tool: "t3_thread_list", cursor: 0 },
+        { tool: "t3_thread_list", cursor: 2 },
       ],
     );
   }).pipe(
@@ -228,7 +221,7 @@ it.effect("list --json lists every pull request linked to a thread, not the 5-en
               nextCursor: null,
             },
           });
-        if (tool === "t3_thread_list")
+        if (tool === "t3_thread_list_without_subagents")
           return Effect.succeed({
             structuredContent: {
               projectId,
@@ -322,7 +315,7 @@ it.effect("list shows that a thread is waiting for an answer, not only that it i
               nextCursor: null,
             },
           });
-        if (tool === "t3_thread_list")
+        if (tool === "t3_thread_list_without_subagents")
           return Effect.succeed({
             structuredContent: {
               projectId,

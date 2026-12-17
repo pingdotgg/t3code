@@ -256,9 +256,11 @@ export interface OrchestratorMcpServiceShape {
     scope: McpInvocationScope,
     input: OrchestratorMcpRequestSecretInput,
   ) => Effect.Effect<OrchestratorMcpRequestSecretResult, OrchestratorMcpFailure>;
+  /** `excludeSubagents` drops sub-agents but keeps delegated threads, unlike `includeSubagents: false`. */
   readonly listThreads: (
     scope: McpInvocationScope,
     input: OrchestratorMcpThreadListInput,
+    options?: { readonly excludeSubagents?: boolean },
   ) => Effect.Effect<OrchestratorMcpThreadListResult, OrchestratorMcpFailure>;
   readonly readThread: (
     scope: McpInvocationScope,
@@ -3988,7 +3990,7 @@ const make = Effect.gen(function* () {
         return { threads: created };
       },
     ),
-    listThreads: Effect.fn("OrchestratorMcpService.listThreads")(function* (scope, input) {
+    listThreads: Effect.fn("OrchestratorMcpService.listThreads")(function* (scope, input, options) {
       const { parent } = yield* loadCaller(scope, []);
       const projectId = input.allProjects
         ? null
@@ -4011,7 +4013,7 @@ const make = Effect.gen(function* () {
         .listProjectThreads({
           projectId: projectId ?? undefined,
           includeSubagents: input.includeSubagents !== false,
-          excludeSubagents: input.excludeSubagents === true,
+          excludeSubagents: options?.excludeSubagents === true,
           // The index can rule out inactive threads. Shells still determine the exact status.
           liveCandidatesOnly:
             statuses !== null &&
