@@ -16,11 +16,12 @@ jobs:
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.path == '.github/workflows/fork-release.yml' &&
       github.event.workflow_run.conclusion == 'failure' &&
-      github.event.workflow_run.run_attempt < 3
+      github.event.workflow_run.run_attempt < 12
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       actions: write
+      checks: read
       contents: read
     concurrency:
       group: fork-release-retry-${{ github.event.workflow_run.id }}
@@ -48,11 +49,43 @@ jobs:
               return;
             }
 
+            // GitHub can cancel an unassigned Mac job after 15 minutes and fail the run.
+            // Beyond the usual three attempts, retry only these allocation failures.
+            if (latest.run_attempt >= 3) {
+              const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt, {
+                ...context.repo,
+                run_id: latest.id,
+                attempt_number: latest.run_attempt,
+                per_page: 100,
+              });
+              const unsuccessful = jobs.filter(job => !["success", "skipped"].includes(job.conclusion));
+              if (!unsuccessful.length) return;
+              for (const job of unsuccessful) {
+                if (
+                  job.conclusion !== "cancelled" ||
+                  job.runner_id ||
+                  job.steps?.length ||
+                  !job.labels.some(label => label.startsWith("macos-"))
+                ) {
+                  core.info("A job failed for a reason other than macOS capacity.");
+                  return;
+                }
+                const { data: annotations } = await github.rest.checks.listAnnotations({
+                  ...context.repo,
+                  check_run_id: job.id,
+                });
+                if (!annotations.some(({ message }) => /job was not acquired by runner of type hosted/i.test(message))) {
+                  core.info("GitHub did not confirm a hosted runner allocation failure.");
+                  return;
+                }
+              }
+            }
+
             const { data: main } = await github.rest.git.getRef({ ...context.repo, ref: "heads/main" });
             if (main.object.sha !== completed.head_sha) {
               core.info("A newer commit is on main; skipping the retry.");
               return;
             }
 
-            core.info(`Retrying unsuccessful jobs in run ${latest.id} (attempt ${latest.run_attempt + 1} of 3).`);
+            core.info(`Retrying unsuccessful jobs in run ${latest.id} (attempt ${latest.run_attempt + 1}).`);
             await github.rest.actions.reRunWorkflowFailedJobs({ ...context.repo, run_id: latest.id });
