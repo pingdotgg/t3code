@@ -5712,7 +5712,25 @@ describe("orphan worktree reports", () => {
     () =>
       runCleanupTest(
         Effect.gen(function* () {
-          const fixture = yield* cleanupFixture();
+          const git = yield* GitVcsDriver.GitVcsDriver;
+          let cutOffRegistrations = true;
+          const sawTruncationMarker: Array<boolean | undefined> = [];
+          const fixture = yield* cleanupFixture().pipe(
+            Effect.provideService(GitVcsDriver.GitVcsDriver, {
+              ...git,
+              execute: (input) =>
+                git.execute(input).pipe(
+                  Effect.map((result) => {
+                    if (input.operation !== "StorageCleanup.listWorktreeRegistrations")
+                      return result;
+                    sawTruncationMarker.push(input.appendTruncationMarker);
+                    if (!cutOffRegistrations) return result;
+                    cutOffRegistrations = false;
+                    return { ...result, stdout: "", stdoutTruncated: true };
+                  }),
+                ),
+            }),
+          );
           fixture.setThreads([]);
           const staleEmpty = `${fixture.config.worktreesDir}/workspace-00000000-0000-4000-8000-000000000001`;
           const recentEmpty = `${fixture.config.worktreesDir}/workspace-00000000-0000-4000-8000-000000000002`;
@@ -5738,7 +5756,12 @@ describe("orphan worktree reports", () => {
           yield* fixture.fs.utimes(nonEmpty, 1, 1);
 
           yield* fixture.service.runNow;
+          expect(yield* fixture.fs.exists(staleEmpty)).toBe(true);
+          expect(sawTruncationMarker).toEqual([true]);
 
+          yield* fixture.service.runNow;
+
+          expect(fixture.worktreeListCalls()).toEqual([]);
           expect(yield* fixture.fs.exists(staleEmpty)).toBe(false);
           expect(yield* fixture.fs.exists(recentEmpty)).toBe(true);
           expect(yield* fixture.fs.exists(configuredRoot)).toBe(true);
@@ -6107,11 +6130,22 @@ describe("orphan worktree reports", () => {
 
         const replay = path.join(fixture.config.worktreesDir, "repository", "replay");
         const repoWorktree = path.join(replay, "repo-wt");
+        const activeReplay = path.join(fixture.config.worktreesDir, "repository", "active-replay");
+        const activeWorktree = path.join(activeReplay, "active-wt");
         yield* fixture.command(fixture.repo, ["worktree", "add", "-b", "nested", repoWorktree]);
-        for (const folder of [repoWorktree, replay]) {
+        yield* fixture.command(fixture.repo, [
+          "worktree",
+          "add",
+          "-b",
+          "active-nested",
+          activeWorktree,
+        ]);
+        for (const folder of [repoWorktree, replay, activeWorktree, activeReplay]) {
           yield* fixture.fs.utimes(folder, 1, 1);
         }
 
+        fixture.setThreads([]);
+        fixture.setStoredWorktreePaths([fixture.worktree, activeWorktree]);
         fixture.setProjectRoots([nonGitRoot, repoSubdir, repoSymlink]);
 
         const report = yield* fixture.service.runNow;
@@ -6120,6 +6154,9 @@ describe("orphan worktree reports", () => {
         ]);
         const [matchPath] = fixture.worktreeListMatchPaths();
         expect(matchPath?.(yield* fixture.fs.realPath(fixture.repo))).toBe(false);
+        expect(matchPath?.(yield* fixture.fs.realPath(fixture.worktree))).toBe(false);
+        expect(matchPath?.(yield* fixture.fs.realPath(activeWorktree))).toBe(false);
+        expect(matchPath?.(yield* fixture.fs.realPath(activeReplay))).toBe(false);
         expect(matchPath?.(yield* fixture.fs.realPath(repoWorktree))).toBe(true);
         expect(
           report.entries.map((entry) => ({

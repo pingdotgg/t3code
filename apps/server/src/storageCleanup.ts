@@ -1094,17 +1094,25 @@ const make = Effect.gen(function* () {
     );
     const readRegistrations = yield* Effect.cached(
       Effect.gen(function* () {
-        const matchPath = (physical: string) =>
-          roots.some((managedRoot) => inside(managedRoot, physical));
+        const matchPath = (physical: string) => {
+          const key = pathKey(physical);
+          if (
+            referenced.has(key) ||
+            referencedAncestors.has(key) ||
+            projectRoots.some((root) => pathKey(root) === key || inside(physical, root))
+          ) {
+            return false;
+          }
+          return roots.some(
+            (managedRoot) => inside(managedRoot, physical) && !inProject(physical, managedRoot),
+          );
+        };
         const results = yield* Effect.forEach(
           yield* readGitRoots,
           (root) => git.listWorktreePaths(root, { matchPath }).pipe(Effect.option),
           { concurrency: MERGED_BRANCH_PROJECT_CONCURRENCY },
         );
-        return {
-          complete: results.every(Option.isSome),
-          paths: results.flatMap((result) => Option.getOrElse(result, () => [])),
-        };
+        return results.flatMap((result) => Option.getOrElse(result, () => []));
       }),
     );
     // `listWorktreePaths` drops registrations whose checkout no longer resolves, but Git keeps a
@@ -1137,12 +1145,15 @@ const make = Effect.gen(function* () {
                 operation: "StorageCleanup.listWorktreeRegistrations",
                 cwd: root,
                 args: ["worktree", "list", "--porcelain"],
+                appendTruncationMarker: true,
               })
               .pipe(Effect.option),
           { concurrency: MERGED_BRANCH_PROJECT_CONCURRENCY },
         );
         return {
-          complete: results.every(Option.isSome),
+          complete: results.every(
+            (result) => Option.isSome(result) && !result.value.stdoutTruncated,
+          ),
           paths: results.flatMap((result) =>
             Option.isSome(result) ? parseWorktreeRegistrations(result.value.stdout) : [],
           ),
@@ -1151,7 +1162,7 @@ const make = Effect.gen(function* () {
     );
     const nestedWorktrees = Effect.fnUntraced(function* (folder: string, managedRoot: string) {
       if (yield* fs.exists(path.join(folder, ".git"))) return [];
-      const registered = (yield* readRegistrations).paths;
+      const registered = yield* readRegistrations;
       // Locked registrations outlive their directory, whose path may since hold something else.
       return yield* Effect.filter(
         registered.filter(
@@ -1196,10 +1207,8 @@ const make = Effect.gen(function* () {
                 modified.getTime() <= now - ORPHAN_WORKTREE_GRACE_MS &&
                 !(yield* hasTerminal(projectDirectory))
               ) {
-                const registered = yield* readRegistrations;
                 const raw = yield* readRawRegistrations;
                 if (
-                  !registered.complete ||
                   !raw.complete ||
                   raw.paths.some(
                     (checkout) =>
