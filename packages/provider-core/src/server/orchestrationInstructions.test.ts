@@ -84,6 +84,8 @@ describe("T3 device instructions", () => {
       hasT3Mcp: true,
       hasDeviceTools: false,
       hasBrowserTools: false,
+      hasBackgroundWait: false,
+      toolExposure: undefined,
     } as const;
     const withDevices = t3AcpPromptWithInstructions({
       prompt: "Check the login screen.",

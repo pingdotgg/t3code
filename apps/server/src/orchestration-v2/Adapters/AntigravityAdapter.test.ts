@@ -1327,6 +1327,37 @@ describe("AntigravityAdapter workspace changes", () => {
   );
 });
 
+it.effect("tells Antigravity how to wait for an awaited background command", () =>
+  Effect.gen(function* () {
+    const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+    const instanceId = ProviderInstanceId.make("antigravity-background-wait-test");
+    const threadId = ThreadId.make("thread-antigravity-background-wait");
+    const session = {
+      environmentId: EnvironmentId.make("env-antigravity-background-wait"),
+      threadId,
+      providerSessionId: ProviderSessionId.make("provider-session-antigravity-background-wait"),
+      providerInstanceId: instanceId,
+      endpoint: "http://127.0.0.1:3773/mcp",
+      authorizationHeader: "Bearer antigravity-background-wait-token",
+      browserToolsAvailable: false,
+    };
+    yield* mcpSessions.set(session);
+    const agy = yield* openAgyHarness({ instanceId, threadId });
+    const sentPrompt = () => encodeJson(agy.controller().prompts().at(-1)?.prompt);
+
+    yield* agy.thread.turn("Read the README.");
+    assert.notInclude(sentPrompt(), "t3_background_wait");
+
+    yield* mcpSessions.set({ ...session, capabilities: new Set(["background-wait"]) });
+    yield* agy.thread.turn("Run the tests and tell me what failed.");
+    assert.include(sentPrompt(), "t3_background_wait");
+    assert.include(sentPrompt(), "taskIds");
+
+    yield* agy.thread.turn("Check the formatting too.");
+    assert.notInclude(sentPrompt(), "t3_background_wait");
+  }).pipe(Effect.provide(layerSession)),
+);
+
 describe("AntigravityAdapter silent prompts", () => {
   // regression: #44286 agy finished the reply but never answered session/prompt
   it.effect("completes a silent prompt whose session log already records the finished reply", () =>

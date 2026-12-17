@@ -1097,6 +1097,8 @@ describe("AcpRegistryAdapter", () => {
                       hasT3Mcp: false,
                       hasDeviceTools: false,
                       hasBrowserTools: false,
+                      hasBackgroundWait: false,
+                      toolExposure: undefined,
                     },
                   })
                 : "test prompt",
