@@ -2955,6 +2955,11 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
         "s1",
       ),
     );
+    // A notification copied from the source does not account for a new enqueue in the copy.
+    const inherited = { ...system, uuid: "n0", forkedFrom: { messageUuid: "s0" } };
+    assert.isFalse(
+      isUnusedClaudeCompaction(copy(inherited, enqueue(notification), enqueue("/compact")), "s1"),
+    );
   });
 
   it("cuts compaction only where every tool call has its result and copies a self-contained tail", () => {

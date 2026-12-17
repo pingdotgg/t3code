@@ -26,6 +26,9 @@ const isTaskNotificationEntry = (entry: Entry) =>
   field(entry, "queueTranscriptOnly") === true &&
   startsWithTaskNotification(field(field(entry, "message"), "content"));
 
+const copiedOrSidechain = (entry: Entry) =>
+  field(entry, "forkedFrom") != null || field(entry, "isSidechain") === true;
+
 const uuidOf = (entry: Entry) => {
   const uuid = field(entry, "uuid");
   return typeof uuid === "string" ? uuid : undefined;
@@ -92,16 +95,17 @@ export function isUnusedClaudeCompaction(text: string, interruptedCut?: string) 
   if (!entries || field(title, "customTitle") !== CLAUDE_COMPACTION_TITLE) return false;
   // Only cleanup may accept Claude's queued task notification: a failed copy is still
   // nobody else's work, but applying one would fold the copy's view of the task in.
-  // Each notification enqueue must be Claude's own, written back as a system entry.
+  // Each notification enqueue must be Claude's own, written back as a system entry in this copy.
   const notifications = new Map<unknown, number>();
   if (interruptedCut !== undefined) {
-    for (const entry of entries.filter(isTaskNotificationEntry)) {
+    for (const entry of entries) {
+      if (copiedOrSidechain(entry) || !isTaskNotificationEntry(entry)) continue;
       const content = field(field(entry, "message"), "content");
       notifications.set(content, (notifications.get(content) ?? 0) + 1);
     }
   }
   return entries.every((entry, index) => {
-    if (field(entry, "forkedFrom") != null || field(entry, "isSidechain") === true) return true;
+    if (copiedOrSidechain(entry)) return true;
     if (queuedCommand(entry)) return false;
     if (field(entry, "type") === "assistant") {
       // Resuming a fork at a tool result can insert a synthetic assistant stop immediately
