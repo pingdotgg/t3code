@@ -112,6 +112,8 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   ToggledFind: {},
   ReceivedRequest: { seq: Schema.Number, ask: ThreadAsk },
   UpdatedFindQuery: { value: Schema.String },
+  /** Cmd+E on text in this thread's timeline: Find's query, without opening or focusing Find. */
+  SelectedFindText: { value: Schema.String },
   PressedFindNext: {},
   PressedFindPrevious: {},
   ScrolledTimeline: { firstRowId: Schema.NullOr(Schema.String), atEnd: Schema.Boolean },

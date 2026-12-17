@@ -78,6 +78,18 @@ export const isCommentSendKey = (press: {
   readonly alt: boolean;
 }) => press.key === "Enter" && (press.meta || press.ctrl) && !press.shift && !press.alt;
 
+/** apps/web's isUseSelectionForFindShortcut: macOS's Cmd+E puts the selection in Find. */
+export const isUseSelectionForFindShortcut = (
+  press: Pick<KeyPressLike, "key" | "meta" | "ctrl" | "alt" | "shift"> & { readonly code?: string },
+  platform = currentPlatform(),
+) =>
+  press.meta &&
+  !press.ctrl &&
+  !press.alt &&
+  !press.shift &&
+  isMacPlatform(platform) &&
+  (press.key.toLowerCase() === "e" || press.code === "KeyE");
+
 /** apps/web's findStepFromShortcut: Mod+G steps an open find bar forward, Mod+Shift+G back. */
 export const findStepFromShortcut = (
   press: {
