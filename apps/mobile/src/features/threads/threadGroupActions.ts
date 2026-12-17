@@ -1,3 +1,4 @@
+import { groupDraft } from "@t3tools/client-runtime/thread-group-editor";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -6,7 +7,11 @@ import {
   threadGroupEditTargets,
   threadGroupName,
 } from "@t3tools/client-runtime/state/thread-groups";
-import { AuthOrchestrationOperateScope, type ThreadGroup } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  sameThreadGroup,
+  type ThreadGroup,
+} from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { getMessages, type M, msg, part, plural } from "gt-react-native";
 
@@ -120,28 +125,16 @@ export function addThreadToNewGroup(input: Thread, m: M) {
   });
 }
 
-/** Renames the group on every thread in it, also threads a filter hides. */
-export function renameThreadGroup(group: ThreadGroup, m: M) {
-  if (!canChange(threadGroupEditTargets(liveThreads(), group.id), m)) return;
-  Dialog.prompt({
-    title: m(msg("Rename group")),
-    initialValue: group.name,
-    confirmText: m(msg({ context: "verb, confirms renaming a thread" })`Rename`),
-    onConfirm: (value) => {
-      const name = threadGroupName(value);
-      if (name === null) return;
-      const members = threadGroupEditTargets(liveThreads(), group.id);
-      const icon = members.find((thread) => thread.group?.icon)?.group?.icon;
-      const targets = members.filter((thread) => thread.group?.name !== name);
-      if (targets.length === 0) return;
-      void setThreadGroups(
-        targets.map((thread) => ({
-          thread,
-          group: { id: group.id, name, ...(icon ? { icon } : {}) },
-        })),
-      );
-    },
-  });
+export function threadGroupDraft(group: ThreadGroup) {
+  return groupDraft(group, liveThreads());
+}
+
+export function editThreadGroup(group: ThreadGroup, m: M) {
+  const targets = threadGroupEditTargets(liveThreads(), group.id).filter(
+    (thread) => !sameThreadGroup(thread.group, group),
+  );
+  if (targets.length === 0 || !canChange(targets, m)) return;
+  void setThreadGroups(targets.map((thread) => ({ thread, group })));
 }
 
 export function ungroupThreadGroup(group: ThreadGroup, m: M) {

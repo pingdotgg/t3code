@@ -71,6 +71,7 @@ describe("countProjectMonogramGraphemes", () => {
   const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
   it("counts each conjunct as one grapheme where ICU splits it", () => {
+    expect(countProjectMonogramGraphemes("क्षेत्र")).toBe(2);
     expect(countProjectMonogramGraphemes("\u0C95\u0CCD\u0CB7\u0C95\u0CCD\u0CB7", segmenter)).toBe(
       2,
     );

@@ -1,7 +1,9 @@
 import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
+import { editedThreadGroup, groupDraft } from "../threadGroupEditor.ts";
 import { previewThreads } from "../threadRowPreviewThreads.ts";
+import { threadGroupEditTargets } from "./threadGroups.ts";
 // Import through the same entry as the apps so threadList.ts initializes before threadListLayout.ts.
 import {
   buildThreadListItems,
@@ -10,6 +12,7 @@ import {
   DEFAULT_THREAD_SWIPES,
   partitionThreadList,
   resolveThreadSwipeButtons,
+  threadGroupHeadingsEqual,
   threadTitleActions,
 } from "./threadList.ts";
 
@@ -128,9 +131,16 @@ describe("buildThreadListItems", () => {
 
   it("lays out collapsible group headings and shares snooze wake labels", () => {
     const groupA = { id: "group-a", name: "Alpha" };
+    const icon = { kind: "lucide", name: "bug", color: "red" } as const;
     const groupB = { id: "group-b", name: "Beta" };
     const wakeAt = "2026-06-03T09:00:00.000Z";
     const threads = [
+      {
+        ...settledOther!,
+        id: ThreadId.make("hidden"),
+        archivedAt: NOW,
+        group: { ...groupA, icon },
+      },
       { ...active!, group: groupA, pullRequests: working!.pullRequests },
       {
         ...working!,
@@ -168,6 +178,14 @@ describe("buildThreadListItems", () => {
       snoozeLabelNow: NOW,
     });
 
+    const heading = layout.groupHeadings![0]!.heading;
+
+    expect(heading.group.icon).toEqual(icon);
+    const members = threadGroupEditTargets(threads, groupA.id);
+    const draft = groupDraft(groupA, members);
+    expect(editedThreadGroup({ ...draft, name: "Renamed" })?.icon).toEqual(icon);
+    expect(editedThreadGroup({ ...draft, iconName: undefined })).toEqual(groupA);
+    expect(threadGroupHeadingsEqual(heading, { ...heading, group: groupA })).toBe(false);
     expect(rows[0]).toMatchObject({ heading: { pullRequestCount: 2 } });
     // Active groupA is toggled collapsed (no selected thread -> 0 rows under its heading).
     // Snoozed groupB starts collapsed, keeping only the selected thread with groupEnd/groupActive.
