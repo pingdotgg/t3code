@@ -510,6 +510,17 @@ describe("GhosttyTerminalSurface visibility", () => {
     },
   );
 
+  it("does not send a pending paste into the next prompt after Ctrl+C", async () => {
+    vi.stubGlobal("navigator", { platform: "Linux x86_64" });
+    const harness = createHarness();
+    const surface = await harness.create({ beforeKey: () => true });
+    const pending = surface.pasteFromClipboard(() => Promise.resolve("stale"));
+    key(surface, "c", "KeyC", { ctrlKey: true });
+    await pending;
+    await surface.pasteFromClipboard(() => Promise.resolve("fresh"));
+    expect(harness.onData.mock.calls).toEqual([["\x03"], ["fresh"]]);
+  });
+
   it.each(["hidden", "blurred"])(
     "drops an unfinished paste shortcut when the terminal is %s",
     async (leave) => {
