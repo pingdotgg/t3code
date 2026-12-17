@@ -116,9 +116,7 @@ import { configuredHostedAppUrl } from "../hostedPairing";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { SidebarFolderDrop } from "./sidebar/SidebarFolderDrop";
 import {
-  buildProjectGroups,
   isSubfolderOfRepositoryGroup,
-  memberIconFallbacks,
   pickableProjectGroups,
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
@@ -166,7 +164,7 @@ import {
 } from "../state/entities";
 import { environmentPresentations } from "../state/presentation";
 import { primaryServerKeybindingsAtom } from "../state/server";
-import { environmentProjects } from "../state/projects";
+import { environmentProjects, projectIconFallbacksByKeyAtom } from "../state/projects";
 import { threadEnvironment } from "../state/threads";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
 import { useThreadSearch } from "../state/queries";
@@ -922,7 +920,7 @@ function useSidebarLookups() {
   const providerEntriesByEnvironment = useAtomValue(sidebarProviderEntriesAtom);
   const projectGroups = useSidebarProjectGroups();
   const groupingSettings = useClientSettings(selectProjectGroupingSettings);
-  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const projectIconFallbacksByKey = useAtomValue(projectIconFallbacksByKeyAtom(groupingSettings));
   const environmentLabelById = new Map(
     environments.map((environment) => [environment.environmentId, environment.label] as const),
   );
@@ -942,24 +940,6 @@ function useSidebarLookups() {
         ] as const;
       }),
     ),
-  );
-  // Built from projects alone, not the sidebar's groups, which are rebuilt on every thread update
-  // and would hand every row new arrays.
-  const projectIconFallbacksByKey = new Map(
-    buildProjectGroups({
-      projects,
-      settings: groupingSettings,
-      preferredEnvironmentId: primaryEnvironmentId,
-      groupScratchProjects: true,
-    }).flatMap((group) => {
-      const members = group.members.map((member) => member.project);
-      return members.flatMap((member) => {
-        const fallbacks = memberIconFallbacks(members, group.representative, member);
-        return fallbacks.length > 0
-          ? [[`${member.environmentId}:${member.id}`, fallbacks] as const]
-          : [];
-      });
-    }),
   );
   return {
     projects,
@@ -2998,7 +2978,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       // Same rule as the single-thread menu: only a settled, completed run can be marked unread.
       const markUnreadThreads = selectedThreads.filter(
         (thread) =>
-          canMarkLatestRunUnread(thread.latestRun) && threadRuntimeCanArchive(thread.runtime),
+          canMarkLatestRunUnread(thread.latestRun, thread.source) &&
+          threadRuntimeCanArchive(thread.runtime),
       );
       // Presets sync across environments, so the first selected thread's stand for all.
       const menuOpenedAt = new Date();
@@ -3353,7 +3334,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 canSnoozeNow: canSnooze(thread, { now: new Date().toISOString() }),
                 isRegeneratingTitle,
                 isRunning: !threadRuntimeCanArchive(thread.runtime),
-                hasCompletedRun: canMarkLatestRunUnread(thread.latestRun),
+                hasCompletedRun: canMarkLatestRunUnread(thread.latestRun, thread.source),
                 canShareWithGuest: appAtomRegistry.get(
                   canShareWithGuestAtom(threadRef.environmentId),
                 ),

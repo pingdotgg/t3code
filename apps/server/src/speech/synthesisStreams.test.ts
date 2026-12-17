@@ -53,12 +53,13 @@ const withSource = (
         CloudSpeech.CloudSpeech.of({
           synthesisModels: () => Effect.succeed(EMPTY_SPEECH_SYNTHESIS_CATALOG),
           stream: () => source,
-          configured: Effect.succeed({
-            openai: false,
-            xai: false,
-            openrouter: false,
-            elevenlabs: false,
-          }),
+          configured: () =>
+            Effect.succeed({
+              openai: false,
+              xai: false,
+              openrouter: false,
+              elevenlabs: false,
+            }),
           models: Effect.succeed([]),
           setKey: () => Effect.void,
           transcribe: () => Effect.succeed(""),
