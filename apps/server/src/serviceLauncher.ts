@@ -754,9 +754,9 @@ async function applyStagedWal(staged: string): Promise<boolean> {
   return true;
 }
 
-// Restore into new files and rename them over the live ones. A process that opened the database
-// before the restore then keeps the old inodes: its writes go to files no one reads, and SQLite
-// skips its close-time checkpoint and WAL delete once the file it opened has moved.
+// Restore into new files and rename them into place. A process that opened the database before
+// the restore then keeps the old inodes: its writes go to files no one reads, and SQLite skips
+// its close-time checkpoint and WAL delete once the file it opened has moved.
 async function restoreDatabaseBackup(
   baseDir: string,
   pending: PendingServiceUpdate,
@@ -779,6 +779,16 @@ async function restoreDatabaseBackup(
   const live = await NodeFSP.stat(mainTarget).catch(() => undefined);
   await NodeFSP.writeFile(staged, "", { flag: "wx", mode: (live?.mode ?? 0o644) & 0o777 });
   if (live !== undefined) await setNoCopyOnWrite(staged, await isNoCopyOnWrite(mainTarget));
+  // Free the trial's files before copying, so the restore needs no more space than a copy over
+  // them did. The marker and the kept backup let a crash here restore again.
+  const directories = new Set([NodePath.dirname(pending.dbPath), NodePath.dirname(mainTarget)]);
+  await NodeFSP.rm(mainTarget, { force: true }).catch((error: unknown) => {
+    if (!heldOpenOnWindows(error)) throw error;
+  });
+  for (const suffix of ["-wal", "-shm"] as const) {
+    await NodeFSP.rm(`${mainTarget}${suffix}`, { force: true });
+    await NodeFSP.rm(`${pending.dbPath}${suffix}`, { force: true });
+  }
   await copyDatabaseFile(mainBackup, staged);
   const walBackup = databaseBackupFile(backupDir, "-wal");
   let separateWal = false;
@@ -788,27 +798,26 @@ async function restoreDatabaseBackup(
   }
   await syncFile(staged);
   if (separateWal) await syncFile(`${staged}-wal`);
-
-  const directories = new Set([NodePath.dirname(pending.dbPath), NodePath.dirname(mainTarget)]);
-  for (const suffix of ["-wal", "-shm"] as const) {
-    await NodeFSP.rm(`${mainTarget}${suffix}`, { force: true });
-    await NodeFSP.rm(`${pending.dbPath}${suffix}`, { force: true });
-  }
   // Rename into the symlink target; renaming over the link would replace it.
   await replaceFile(staged, mainTarget);
   if (separateWal) await replaceFile(`${staged}-wal`, `${mainTarget}-wal`);
   for (const directory of directories) await syncDirectory(directory);
 }
 
-// Windows refuses to rename over a file another process holds open; copy into it there instead.
+// Windows refuses to remove or rename over a file another process holds open.
+function heldOpenOnWindows(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException).code;
+  // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone launcher has no Effect runtime.
+  const windows = process.platform === "win32";
+  return windows && (code === "EPERM" || code === "EACCES" || code === "EBUSY");
+}
+
+// Where Windows refuses the rename, copy into the open file instead.
 async function replaceFile(source: string, target: string): Promise<void> {
   try {
     await NodeFSP.rename(source, target);
   } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone launcher has no Effect runtime.
-    if (process.platform !== "win32" || (code !== "EPERM" && code !== "EACCES" && code !== "EBUSY"))
-      throw error;
+    if (!heldOpenOnWindows(error)) throw error;
     await NodeFSP.copyFile(source, target);
     await syncFile(target);
     await NodeFSP.rm(source, { force: true });
