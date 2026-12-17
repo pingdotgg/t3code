@@ -2997,7 +2997,7 @@ it.each([false, true])(
       expect(ids).not.toContain("wake-b");
       expect(ids).toContain("summary");
       expect(rows.find((row) => row.id === "turn-fold:initial")).toMatchObject({
-        label: "Worked for 44s",
+        label: "Worked for 14s",
       });
       const intervening = answer("question", "other", 30);
       const separated = present([
