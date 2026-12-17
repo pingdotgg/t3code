@@ -1,6 +1,7 @@
 package expo.modules.t3voicetranscription
 
 import android.content.Context
+import android.icu.util.ULocale
 import com.google.mlkit.genai.common.DownloadStatus
 import com.google.mlkit.genai.common.FeatureStatus
 import com.google.mlkit.genai.common.GenAiException
@@ -37,25 +38,37 @@ private val recognitionModes = listOf(
   SpeechRecognizerOptions.Mode.MODE_BASIC
 )
 
+// ML Kit may reject a region (es-MX) and the bare language (es) but offer es-ES.
+private fun fallbackSpeechLocale(locale: Locale): Locale? {
+  if (locale.language.isEmpty()) return null
+  val script = ULocale.addLikelySubtags(ULocale.forLocale(locale)).script
+  if (script.isEmpty()) return null
+  // Keep non-default scripts explicit (zh-Hant-HK → zh-Hant-TW, never zh-CN).
+  val language = if (script == ULocale.addLikelySubtags(ULocale(locale.language)).script) {
+    locale.language
+  } else {
+    "${locale.language}-$script"
+  }
+  val region = ULocale.addLikelySubtags(ULocale.forLanguageTag(language)).country
+  if (region.isEmpty()) return null
+  val fallback = speechLocale(Locale.forLanguageTag("$language-$region"))
+  return fallback.takeUnless { it == locale }
+}
+
 private suspend fun findSpeechModel(
   locale: Locale,
   createClient: (Locale, Int) -> GoogleSpeechClient,
   accept: suspend (GoogleSpeechClient) -> Boolean
 ): Pair<Locale, Int>? {
-  // ML Kit can offer English models while rejecting the system region (e.g. en-GE).
-  val locales = if (locale.language == "en" && locale != Locale.US) {
-    listOf(locale, Locale.US)
-  } else {
-    listOf(locale)
-  }
-  for (candidate in locales) {
+  suspend fun tryLocale(candidate: Locale): Pair<Locale, Int>? {
     for (mode in recognitionModes) {
       createClient(candidate, mode).use { client ->
         if (accept(client)) return candidate to mode
       }
     }
+    return null
   }
-  return null
+  return tryLocale(locale) ?: fallbackSpeechLocale(locale)?.let { tryLocale(it) }
 }
 
 internal suspend fun isGoogleVoiceTranscriptionSupported(
