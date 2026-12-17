@@ -1051,11 +1051,8 @@ export interface AcpMcpToolCallIdentity {
   readonly input?: Record<string, unknown>;
 }
 
-const ACP_MCP_FALLBACK_CALL = /(?:^|[\s"'=])acp-mcp-call[\s"']+([A-Za-z0-9_.-]+)(?:\s+(.+?))?\s*$/u;
-// A call on the first line may carry multi-line arguments (heredocs, multi-line JSON, truncation
-// suffixes). Requiring the first line keeps heredoc bodies that only mention acp-mcp-call commands.
-const ACP_MCP_FALLBACK_MULTILINE_CALL =
-  /^[^\n]*?(?:^|[\t "'=])acp-mcp-call[\s"']+([A-Za-z0-9_.-]+)(?:\s+(.+?))?\s*$/su;
+const ACP_MCP_FALLBACK_CALL = /(?:^|[\s"'=])acp-mcp-call[\s"']+([A-Za-z0-9_.-]+)/gu;
+const SHELL_HEREDOC_START = /(?<!<)<<-?\s*['"]?(\w+)/u;
 
 function acpMcpFallbackInput(value: string | undefined): Record<string, unknown> | undefined {
   if (value === undefined) return undefined;
@@ -1266,18 +1263,41 @@ export function extractMcpToolCallIdentity(
     ...(options?.embeddedTerminalCommands ?? []),
   ];
   for (const command of commands) {
-    const match =
-      ACP_MCP_FALLBACK_CALL.exec(command) ?? ACP_MCP_FALLBACK_MULTILINE_CALL.exec(command);
-    // Commands that only mention acp-mcp-call (`grep "acp-mcp-call" notes.txt`) are not T3 calls.
-    if (
-      match?.[1] !== undefined &&
-      (T3_MCP_TOOL_NAMES.has(match[1]) || match[1] === T3_MCP_TOOL_CALL_PROXY)
-    ) {
-      const input = acpMcpFallbackInput(match[2]);
-      return unwrapT3ToolCallProxy(
-        { server: "t3-code", tool: match[1], ...(input === undefined ? {} : { input }) },
-        input,
-      );
+    const identity = acpMcpFallbackCall(command);
+    if (identity !== undefined) return unwrapT3ToolCallProxy(identity, identity.input);
+  }
+  return undefined;
+}
+
+// The first `acp-mcp-call <T3 tool>` in a command. Heredoc bodies and comment lines are text the shell
+// does not run, and other names (`grep "acp-mcp-call" notes.txt`) are mentions, not T3 calls.
+function acpMcpFallbackCall(command: string): AcpMcpToolCallIdentity | undefined {
+  let heredocEnd: string | undefined;
+  let lineStart = 0;
+  for (const line of command.split("\n")) {
+    const offset = lineStart;
+    lineStart += line.length + 1;
+    if (heredocEnd !== undefined) {
+      if (line.trim() === heredocEnd) heredocEnd = undefined;
+      continue;
+    }
+    if (line.trimStart().startsWith("#")) continue;
+    heredocEnd = SHELL_HEREDOC_START.exec(line)?.[1];
+    for (const match of line.matchAll(ACP_MCP_FALLBACK_CALL)) {
+      const tool = match[1];
+      if (tool === undefined || !(T3_MCP_TOOL_NAMES.has(tool) || tool === T3_MCP_TOOL_CALL_PROXY)) {
+        continue;
+      }
+      // Arguments may span lines (multi-line JSON), end at the line (a following command), or come
+      // from a heredoc on stdin (`acp-mcp-call <tool> - <<'EOF'`).
+      const args = command.slice(offset + match.index + match[0].length);
+      const stdin = heredocEnd === undefined ? [] : command.slice(lineStart).split("\n");
+      const stdinEnd = stdin.findIndex((stdinLine) => stdinLine.trim() === heredocEnd);
+      const input =
+        acpMcpFallbackInput(args) ??
+        acpMcpFallbackInput(args.split("\n", 1)[0]) ??
+        acpMcpFallbackInput(stdin.slice(0, stdinEnd === -1 ? undefined : stdinEnd).join("\n"));
+      return { server: "t3-code", tool, ...(input === undefined ? {} : { input }) };
     }
   }
   return undefined;

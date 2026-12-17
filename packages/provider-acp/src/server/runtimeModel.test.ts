@@ -1396,35 +1396,43 @@ describe("extractMcpToolCallIdentity", () => {
       status: "in_progress",
     });
 
-    expect(
-      extractMcpToolCallIdentity(toolCall, {
-        embeddedTerminalCommands: [
-          '/usr/bin/node /srv/t3/bin.ts acp-mcp-call delegate_task {"task":"x"}',
-        ],
-      }),
-    ).toEqual({ server: "t3-code", tool: "delegate_task", input: { task: "x" } });
-
-    const identity = (command: string) =>
-      extractMcpToolCallIdentity(toolCall, { embeddedTerminalCommands: [command] });
-    expect(
-      identity(
-        'ELECTRON_RUN_AS_NODE=1 "$T3_ACP_MCP_NODE" acp-mcp-call html_render - <<\'EOF\'\n{"path":"/tmp/p.html"}\nEOF',
-      ),
-    ).toEqual({ server: "t3-code", tool: "html_render" });
-    expect(identity('acp-mcp-call html_render \'{\n  "path": "/tmp/p.html"\n}\'')).toEqual({
-      server: "t3-code",
-      tool: "html_render",
-      input: { path: "/tmp/p.html" },
-    });
-    expect(identity('set -e\nacp-mcp-call html_render \'{"path":"/tmp/p.html"}\'')).toEqual({
-      server: "t3-code",
-      tool: "html_render",
-      input: { path: "/tmp/p.html" },
-    });
-    expect(identity('grep -c "acp-mcp-call" notes.txt')).toBeUndefined();
-    expect(
-      identity("cat <<'EOF' > run.sh\nacp-mcp-call html_render -\necho done\nEOF"),
-    ).toBeUndefined();
+    const call = '"$T3_ACP_MCP_NODE" acp-mcp-call';
+    const page = { path: "/tmp/p.html" };
+    const render = { server: "t3-code", tool: "html_render" };
+    const rows: ReadonlyArray<readonly [string, unknown]> = [
+      [
+        '/usr/bin/node /srv/t3/bin.ts acp-mcp-call delegate_task {"task":"x"}',
+        { server: "t3-code", tool: "delegate_task", input: { task: "x" } },
+      ],
+      [`${call} html_render - <<'EOF'\n{"path":"/tmp/p.html"}\nEOF`, { ...render, input: page }],
+      [
+        `cd /tmp\n${call} html_render - <<'EOF'\n{"path":"/tmp/p.html"}\nEOF`,
+        { ...render, input: page },
+      ],
+      [`set -e\n${call} html_render '{\n  "path": "/tmp/p.html"\n}'`, { ...render, input: page }],
+      [
+        `${call} html_render '{"path":"/tmp/p.html"}'\n\n[Command truncated]`,
+        { ...render, input: page },
+      ],
+      [
+        `${call} html_render '{\n"path":"/tmp/p.html","title":"acp-mcp-call orchestrator_capabilities"}'`,
+        { ...render, input: { ...page, title: "acp-mcp-call orchestrator_capabilities" } },
+      ],
+      [
+        `${call} orchestrator_capabilities '{}'\n${call} html_render '{}'`,
+        { server: "t3-code", tool: "orchestrator_capabilities", input: {} },
+      ],
+      ['grep -c "acp-mcp-call" notes.txt', undefined],
+      ["cat <<'EOF' > run.sh\nacp-mcp-call html_render\nEOF", undefined],
+      ["# acp-mcp-call html_render later\nls", undefined],
+      [`${call} memory_retain '{}'`, undefined],
+    ];
+    for (const [command, expected] of rows) {
+      expect(
+        extractMcpToolCallIdentity(toolCall, { embeddedTerminalCommands: [command] }),
+        command,
+      ).toEqual(expected);
+    }
   });
 
   it("recovers T3 identity from pi-acp title-only fallback execs", () => {
