@@ -5,7 +5,7 @@ import type { RunId, ScreenReaderAnnouncements } from "@t2code/contracts";
 import * as DateTime from "effect/DateTime";
 import { workEntryFileAction } from "@t2code/client-runtime/work-log/presentation";
 import { searchToolLabelParts } from "@t2code/shared/toolActivity";
-import { msg } from "gt-react";
+import { type M, mSource, msg } from "gt-react";
 
 import type { TimelineEntry, WorkLogEntry } from "../../session-logic";
 import { liveWorkEntryLabel, timelineEntryRunId, timelineEntryStartsResponse } from "./MessagesTimeline.logic";

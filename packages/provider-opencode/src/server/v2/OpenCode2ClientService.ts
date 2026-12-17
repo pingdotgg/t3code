@@ -130,7 +130,7 @@ export class OpenCode2Client extends Context.Service<
       readonly password: string | Redacted.Redacted;
     }) => Effect.Effect<OpenCode2Api, OpenCodeRuntime.OpenCodeRuntimeError>;
   }
->()("@t3tools/provider-opencode/server/v2/OpenCode2ClientService/OpenCode2Client") {}
+>()("@t2code/provider-opencode/server/v2/OpenCode2ClientService/OpenCode2Client") {}
 
 let loadedModule: typeof import("./OpenCode2Client.ts") | undefined;
 let pendingModule: Promise<typeof import("./OpenCode2Client.ts")> | undefined;

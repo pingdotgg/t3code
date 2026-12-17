@@ -7,8 +7,44 @@ import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as HostProcess from "@t2code/shared/HostProcess";
 
+import { vi } from "vite-plus/test";
+
 import { readBootstrapEnvelope } from "./bootstrap.ts";
 import { assertSome, assertNone } from "@effect/vitest/utils";
+
+const openSyncInterceptor = vi.hoisted(() => ({
+  failPath: null as string | null,
+  errorCode: "ENXIO",
+}));
+const fstatSyncInterceptor = vi.hoisted(() => ({ failFd: null as number | null }));
+
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return {
+    ...actual,
+    openSync: (...args: Parameters<typeof actual.openSync>) => {
+      const [filePath, flags] = args;
+      if (
+        typeof filePath === "string" &&
+        filePath === openSyncInterceptor.failPath &&
+        flags === "r"
+      ) {
+        const error = new Error(`open failed with ${openSyncInterceptor.errorCode}`);
+        Object.assign(error, { code: openSyncInterceptor.errorCode });
+        throw error;
+      }
+      return (actual.openSync as (...a: typeof args) => number)(...args);
+    },
+    fstatSync: (...args: Parameters<typeof actual.fstatSync>) => {
+      if (args[0] === fstatSyncInterceptor.failFd) {
+        const error = new Error("permission denied");
+        Object.assign(error, { code: "EACCES" });
+        throw error;
+      }
+      return (actual.fstatSync as (...a: typeof args) => NodeFS.Stats)(...args);
+    },
+  };
+});
 
 const windowsHost = HostProcess.Platform.defaultValue() === "win32";
 const nullDevice = windowsHost ? "\\\\.\\NUL" : "/dev/null";

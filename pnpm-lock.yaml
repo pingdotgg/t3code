@@ -195,7 +195,7 @@ catalogs:
     '@alchemy.run/drizzle':
       specifier: 2.0.0-beta.88
       version: 2.0.0-beta.88
-    '@alchemy.run/neon':
+    '@alchemy.run/planetscale':
       specifier: 2.0.0-beta.88
       version: 2.0.0-beta.88
     '@alchemy.run/test':
@@ -764,7 +764,7 @@ importers:
         version: 58.0.21(a401faf132b2fb4e7c6444596cf5bc03)
       expo-audio:
         specifier: 58.0.12
-        version: 58.0.12(patch_hash=295355e8b5fc3d8610adfc6856d4860765d0037951c6245b4dc027e9e122e945)(85934d06beaf795e9810813f21edc0b8)
+        version: 58.0.12(patch_hash=ba2ac6874680097b41e03051641696887cc84e875ca157075aa7aeb33e200cb2)(85934d06beaf795e9810813f21edc0b8)
       expo-auth-session:
         specifier: ~58.0.19
         version: 58.0.19(a401faf132b2fb4e7c6444596cf5bc03)
@@ -3320,23 +3320,15 @@ packages:
   '@alchemy.run/node-utils@2.0.0-beta.88':
     resolution: {integrity: sha512-0E47MUF4WMUVf7QFlTyGRXLnKcc6+dwQCmi11pyWnTX6nGwp+utWsoFJtzlrHWoiaqpsQZ9DaBsI3YyA1fvqwg==}
     peerDependencies:
-      '@effect/platform-node': 4.2.0
-      '@vercel/nft': ^1.10.2
       alchemy: 2.0.0-beta.88
       effect: 4.2.0
+      mysql2: ^3.24.2
       pg: ^8.22.0
     peerDependenciesMeta:
-      '@effect/platform-node':
-        optional: true
-      '@vercel/nft':
+      mysql2:
         optional: true
       pg:
         optional: true
-
-  '@alchemy.run/node-utils@2.0.0-beta.88':
-    resolution: {integrity: sha512-0E47MUF4WMUVf7QFlTyGRXLnKcc6+dwQCmi11pyWnTX6nGwp+utWsoFJtzlrHWoiaqpsQZ9DaBsI3YyA1fvqwg==}
-    peerDependencies:
-      effect: 4.2.0
 
   '@alchemy.run/sigil@0.1.0-alpha.5':
     resolution: {integrity: sha512-cd8fLeGVMfSK+8aptKcfRJ8Wop30FotAMU5EYi2wED5j5r3Paqni1DiJxivenSDRbhw+O4XIn5QAlA0Eyi1roQ==}
@@ -4564,8 +4556,8 @@ packages:
     peerDependencies:
       effect: 4.2.0
 
-  '@distilled.cloud/neon@1.0.0-rc.23':
-    resolution: {integrity: sha512-rEwzRI2qMh5K3SG8ifqroYi00t5Bz5j0sqfnDw2yT5h+opw6CLvXvsaDftMYO20dlwE2n3rRwizNAxLRvOj33A==}
+  '@distilled.cloud/planetscale@1.0.0-rc.23':
+    resolution: {integrity: sha512-s2f1UDArwNilNy4XaBkZIUPvRWOujDAawPXk3z4kDqTW3XHP4lUfUZy7poIU6rOgwEsaqKh5JRcElGnTf8EjkA==}
     peerDependencies:
       effect: 4.2.0
 
@@ -6231,15 +6223,6 @@ packages:
     peerDependencies:
       '@emnapi/core': ^1.7.1 || 2.0.0-beta.2 || 2.0.0-beta.3
       '@emnapi/runtime': ^1.7.1 || 2.0.0-beta.2 || 2.0.0-beta.3
-
-  '@neon/functions@0.11.0':
-    resolution: {integrity: sha512-xyIEk9aULR2nBTzyTgxljkM8aS+Ppe9oVw/t5mdqYOlY/mLFppHSZHq8hiWVDWy6Ca8oLd3loTtfVz+cZQQjsA==}
-    engines: {node: '>=20.19.0'}
-    peerDependencies:
-      hono: ^4.7.8
-    peerDependenciesMeta:
-      hono:
-        optional: true
 
   '@noble/ciphers@2.4.0':
     resolution: {integrity: sha512-AnjFn0Jv92laAkvMrghlFZq4qQCIN/4DxFV/eooqtC2YTjB7kBeLMS2T9KJX4Dn+ZVXLOwK0lSgqDtx9gvxtiw==}
@@ -16142,22 +16125,12 @@ snapshots:
       alchemy: 2.0.0-beta.88(@effect/platform-bun@4.2.0(effect@4.2.0(patch_hash=d4ec8893d28ee89bb884a206b9585a610945b518118e7d2bf764007994cbf0ea)))(@effect/platform-node@4.2.0(effect@4.2.0(patch_hash=d4ec8893d28ee89bb884a206b9585a610945b518118e7d2bf764007994cbf0ea))(redis@6.2.1))(@types/react@19.3.0)(@voidzero-dev/vite-plus-core@8.4.0(@types/node@24.12.4)(@volar/typescript@2.4.28(typescript@6.0.3))(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsrs@7.1.0-beta.tsrs7)(typescript@6.0.3)(yaml@2.9.0))(effect@4.2.0(patch_hash=d4ec8893d28ee89bb884a206b9585a610945b518118e7d2bf764007994cbf0ea))(react-devtools-core@6.1.5)(ws@8.22.0)
       effect: 4.2.0(patch_hash=d4ec8893d28ee89bb884a206b9585a610945b518118e7d2bf764007994cbf0ea)
     optionalDependencies:
-      '@effect/platform-node': 4.2.0(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)
-      '@vercel/nft': 1.11.18(supports-color@8.1.1)
       pg: 8.23.1
     transitivePeerDependencies:
       - '@effect/sql-libsql'
       - '@effect/sql-mysql2'
       - '@effect/sql-pg'
       - '@types/pg'
-      - hono
-      - mysql2
-
-  '@alchemy.run/node-utils@2.0.0-beta.88(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))':
-    dependencies:
-      chokidar: 5.0.0
-      effect: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
-      rolldown: 1.2.16
 
   '@alchemy.run/sigil@0.1.0-alpha.5(@types/react@19.3.0)(react-devtools-core@6.1.5)':
     optionalDependencies:
@@ -19425,10 +19398,6 @@ snapshots:
       '@emnapi/runtime': 2.0.0-beta.3
       '@tybys/wasm-util': 0.10.4
     optional: true
-
-  '@neon/functions@0.11.0(hono@4.13.17)':
-    optionalDependencies:
-      hono: 4.13.17
 
   '@noble/ciphers@2.4.0': {}
 
@@ -23940,7 +23909,7 @@ snapshots:
       - supports-color
       - typescript
 
-  expo-audio@58.0.12(patch_hash=295355e8b5fc3d8610adfc6856d4860765d0037951c6245b4dc027e9e122e945)(85934d06beaf795e9810813f21edc0b8):
+  expo-audio@58.0.12(patch_hash=ba2ac6874680097b41e03051641696887cc84e875ca157075aa7aeb33e200cb2)(85934d06beaf795e9810813f21edc0b8):
     dependencies:
       expo: 58.0.26(21442c6c0c06fd7f99a2e39b76bd3d1b)
       expo-asset: 58.0.21(a401faf132b2fb4e7c6444596cf5bc03)

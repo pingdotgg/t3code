@@ -1,6 +1,5 @@
-import { msg, plural, part } from "gt-react";
+import { mSource as m, msg, plural, part } from "gt-react";
 
-import { m } from "~/i18n/messages";
 import {
   CommandId,
   type AgentSessionImportResult,

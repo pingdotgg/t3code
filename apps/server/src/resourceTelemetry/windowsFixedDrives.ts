@@ -1,7 +1,7 @@
 import * as NodeModule from "node:module";
 import * as NodeWorkerThreads from "node:worker_threads";
 
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@t2code/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -30,7 +30,7 @@ const decodeWorkerResult = Schema.decodeUnknownOption(
 
 /** Lazily resolves the `koffi` module path on first use; returns null if unavailable. */
 export const NativeModulePath = Context.Reference<string | null>(
-  "t3/resourceTelemetry/windowsFixedDrives/NativeModulePath",
+  "@t2code/cli/resourceTelemetry/windowsFixedDrives/NativeModulePath",
   {
     defaultValue: () => {
       try {
@@ -50,7 +50,7 @@ const defaultWorkerGate: NativeWorkerGateState = { inFlight: false };
 
 /** Tracks whether a native fixed-drive worker is still active until its `exit` event. */
 export const NativeWorkerGate = Context.Reference<NativeWorkerGateState>(
-  "t3/resourceTelemetry/windowsFixedDrives/NativeWorkerGate",
+  "@t2code/cli/resourceTelemetry/windowsFixedDrives/NativeWorkerGate",
   {
     defaultValue: () => defaultWorkerGate,
   },

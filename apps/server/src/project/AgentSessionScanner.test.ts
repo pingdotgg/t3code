@@ -1449,15 +1449,15 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const requests: number[] = [];
         const observedFileSystem = FileSystem.FileSystem.of({
           ...fileSystem,
-          readDirectory: (directory, options) => {
+          readDirectoryEntries: (directory) => {
             const index = directories.indexOf(directory);
             return index === -1
-              ? fileSystem.readDirectory(directory, options)
+              ? fileSystem.readDirectoryEntries(directory)
               : Effect.succeed(
-                  Array.from(
-                    { length: index === 0 ? 32 : count - 32 },
-                    (_, item) => `session-${item}.jsonl`,
-                  ),
+                  Array.from({ length: index === 0 ? 32 : count - 32 }, (_, item) => ({
+                    name: `session-${item}.jsonl`,
+                    type: "File" as const,
+                  })),
                 );
           },
           stat: (filePath) => fileSystem.stat(resolveFile(filePath)),
@@ -1521,12 +1521,15 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         let operations = 0;
         const observedFileSystem = FileSystem.FileSystem.of({
           ...fileSystem,
-          readDirectory: (target, options) =>
+          readDirectoryEntries: (target) =>
             target === directory
               ? Effect.succeed(
-                  Array.from({ length: count }, (_, index) => `session-${index}.jsonl`),
+                  Array.from({ length: count }, (_, index) => ({
+                    name: `session-${index}.jsonl`,
+                    type: "File" as const,
+                  })),
                 )
-              : fileSystem.readDirectory(target, options),
+              : fileSystem.readDirectoryEntries(target),
           stat: (filePath) =>
             fileSystem.stat(path.dirname(filePath) === directory ? template : filePath),
           open: (filePath, options) => {
@@ -1580,10 +1583,15 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         let malformedOpens = 0;
         const observedFileSystem = FileSystem.FileSystem.of({
           ...fileSystem,
-          readDirectory: (target, options) =>
+          readDirectoryEntries: (target) =>
             target === directory
-              ? Effect.succeed(Array.from({ length: 102 }, (_, index) => `session-${index}.jsonl`))
-              : fileSystem.readDirectory(target, options),
+              ? Effect.succeed(
+                  Array.from({ length: 102 }, (_, index) => ({
+                    name: `session-${index}.jsonl`,
+                    type: "File" as const,
+                  })),
+                )
+              : fileSystem.readDirectoryEntries(target),
           stat: (filePath) =>
             fileSystem.stat(path.dirname(filePath) === directory ? template : filePath),
           open: (filePath, options) => {
@@ -1626,18 +1634,21 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
               path.dirname(target) === projectsDir
                 ? Effect.succeed(projectStats)
                 : fileSystem.stat(target),
-            readDirectory: (directory, options) => {
+            readDirectoryEntries: (directory) => {
               if (directory === projectsDir) {
                 reads += 1;
                 return Effect.succeed(
-                  Array.from({ length: count }, (_, index) => `project-${index}`),
+                  Array.from({ length: count }, (_, index) => ({
+                    name: `project-${index}`,
+                    type: "Directory" as const,
+                  })),
                 );
               }
               if (path.dirname(directory) === projectsDir) {
                 reads += 1;
                 return Effect.succeed([]);
               }
-              return fileSystem.readDirectory(directory, options);
+              return fileSystem.readDirectoryEntries(directory);
             },
           });
           const result = yield* runScan({ claudeHomePath, codexHomePath }).pipe(
@@ -3492,10 +3503,12 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             : filePath;
         const simulatedFileSystem = FileSystem.FileSystem.of({
           ...fileSystem,
-          readDirectory: (directory, options) =>
+          readDirectoryEntries: (directory) =>
             directory === oldDirectory
-              ? Effect.succeed(simulatedOldTranscripts)
-              : fileSystem.readDirectory(directory, options),
+              ? Effect.succeed(
+                  simulatedOldTranscripts.map((name) => ({ name, type: "File" as const })),
+                )
+              : fileSystem.readDirectoryEntries(directory),
           stat: (filePath) => fileSystem.stat(resolveTranscript(filePath)),
           open: (filePath, options) => fileSystem.open(resolveTranscript(filePath), options),
         });

@@ -1,5 +1,5 @@
 import type { TerminalSummary } from "@t2code/contracts/terminal";
-import { msg, mFallback } from "gt-i18n";
+import { msg, mSource } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { getTerminalLabel as getServerTerminalLabel, terminalNumber } from "./terminalLabels.ts";

@@ -5,6 +5,7 @@ import * as NodeHttp from "node:http";
 import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
 import { defaultProviderContinuationIdentity, type ProviderInstance } from "@t2code/provider-core/server/driver";
 import { makeManualOnlyProviderMaintenanceCapabilities } from "@t2code/provider-core/server/maintenanceResolver";
+import * as SecretResolverCore from "@t2code/secret-provider-core/server/SecretResolver";
 import { fromRunner } from "@t2code/provider-core/server/textGenerationOperations";
 import * as FeatureFlags from "@t2code/shared/FeatureFlags";
 import { assert, it } from "@effect/vitest";
@@ -22,8 +23,7 @@ import { WS_METHODS, WsRpcGroup, WsServerRefreshProvidersRpc, WsSubscribeServerC
 import { ServerConfigStreamEvent, applyServerProviderDeltas, expandCompactServerConfig, expandProviderModelCapabilities, serverConfigSnapshotDigest, type ServerProvider } from "@t2code/contracts/server";
 import { SERVER_SETTINGS_DEFAULTS_DIGEST, ServerSettingsUpdateResult, applyServerSettingsWirePatch } from "@t2code/contracts/settings";
 import { UsageLimitSourceId } from "@t2code/contracts/usageLimitSourceId";
-import { AuthAccessReadScope, AuthEnvironmentScope, AuthOrchestrationReadScope, AuthSettingsWriteScope, AuthSessionId, CALM_HOST_PRESSURE, CheckpointId, CheckpointRef, CheckpointScopeId, NodeId, ORCHESTRATION_PROTOCOL_VERSION, ORCHESTRATION_PROTOCOL_QUERY_PARAM, ORCHESTRATION_V2_WS_METHODS, OrchestrationV2ThreadFamily, EnvironmentId, EventId, GitManagerError, MessageId, ProjectId, ThreadId, TurnItemId, ProviderDriverKind, ProviderInstanceId, ProviderSessionId, RunId, WS_METHODS, WsRpcGroup, WsServerRefreshProvidersRpc, WsSubscribeServerConfigRpc, isListedThreadLineage, OrchestrationV2ThreadStreamItem, SERVER_SETTINGS_DEFAULTS_DIGEST, ServerConfigStreamEvent, ServerSettingsUpdateResult, applyServerProviderDeltas, applyServerSettingsWirePatch, expandCompactServerConfig, expandProviderModelCapabilities, serverConfigSnapshotDigest, type AuthAccessStreamEvent, type OrchestrationV2AppThread, type OrchestrationV2Checkpoint, type OrchestrationV2CheckpointScope, type OrchestrationV2DomainEvent, type OrchestrationV2ProviderSession, type OrchestrationV2ShellSnapshot, type OrchestrationV2StoredEvent, type OrchestrationV2Subagent, type OrchestrationV2ThreadProjection, type OrchestrationV2ThreadShell, type OrchestrationProjectShell, type ProviderOptionDescriptor, type ServerProvider, UsageLimitSourceId, type UsageLimitSourceSnapshot, AuthOrchestrationOperateScope, AuthProvidersManageScope, type ManagedPolicySummary, type WorkflowRun, type WorkflowStep, AuthSourceControlWriteScope, VcsProcessSpawnError, SourceControlRepositoryError, type ServerConfig } from "@t2code/contracts";
-import { DEFAULT_RESOLVED_KEYBINDINGS, KEYBINDINGS_DEFAULTS_DIGEST, mergeWithDefaultKeybindings } from "@t2code/shared/keybindings";
+import { AuthAccessReadScope, AuthEnvironmentScope, AuthOrchestrationReadScope, AuthSessionId, CALM_HOST_PRESSURE, ORCHESTRATION_PROTOCOL_VERSION, ORCHESTRATION_PROTOCOL_QUERY_PARAM, EnvironmentId, EventId, GitManagerError, MessageId, ProjectId, ThreadId, TurnItemId, ProviderDriverKind, ProviderInstanceId, RunId, WS_METHODS, WsRpcGroup, WsServerRefreshProvidersRpc, WsSubscribeServerConfigRpc, isListedThreadLineage, OrchestrationV2ThreadStreamItem, SERVER_SETTINGS_DEFAULTS_DIGEST, ServerConfigStreamEvent, ServerSettingsUpdateResult, applyServerProviderDeltas, applyServerSettingsWirePatch, expandCompactServerConfig, expandProviderModelCapabilities, serverConfigSnapshotDigest, type AuthAccessStreamEvent, type OrchestrationV2AppThread, type OrchestrationV2Checkpoint, type OrchestrationV2CheckpointScope, type OrchestrationV2DomainEvent, type OrchestrationV2StoredEvent, type OrchestrationV2Subagent, type OrchestrationV2ThreadProjection, type OrchestrationV2ThreadShell, type OrchestrationProjectShell, type ProviderOptionDescriptor, type ServerProvider, UsageLimitSourceId, type UsageLimitSourceSnapshot, AuthOrchestrationOperateScope, AuthProvidersManageScope, type ManagedPolicySummary, type WorkflowRun, type WorkflowStep, AuthSourceControlWriteScope, VcsProcessSpawnError, SourceControlRepositoryError, type ServerConfig, AcpRegistryOperationError, ProviderThreadId } from "@t2code/contracts";
 import { SOCKET_FRAME_PARTS_QUERY_PARAM } from "@t2code/shared/socketFrameParts";
 import * as Deferred from "effect/Deferred";
 import * as DateTime from "effect/DateTime";
@@ -52,11 +52,27 @@ import * as RpcServer from "effect/rpc/RpcServer";
 import * as RpcTest from "effect/rpc/RpcTest";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
-
 import { layerTestAnalytics, makeTestAnalytics } from "../testkit/AnalyticsFixtures.ts";
 import { AnalyticsService } from "./telemetry/AnalyticsService.ts";
+import * as AssetSigner from "./assets/AssetSigner.ts";
+import * as WorkspacePreviewRevisions from "./assets/WorkspacePreviewRevisions.ts";
+import * as HomeWidgets from "./homeWidgets.ts";
+import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
+import * as ServerBrowser from "./preview/ServerBrowser.ts";
+import * as AcpRegistryRuntimeCoordinator from "@t2code/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
+import * as AcpRegistrySupport from "@t2code/provider-acp-registry/server/AcpRegistrySupport";
+import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
+import * as AgentSessionScanner from "./project/AgentSessionScanner.ts";
 import { applyShellStreamEvents, mergeShellSnapshotProjects } from "../../../packages/client-runtime/src/state/shellReducer.ts";
-import { applyThreadStreamItem, initialThreadStreamState } from "../../../packages/client-runtime/src/state/threadStream.ts";
+import * as AntigravityInstallation from "./provider/AntigravityInstallation.ts";
+import * as ProviderInstallation from "./provider/providerInstallation.ts";
+import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
+import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
+import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
+import * as BuiltInDrivers from "./sourceControl/builtInDrivers.ts";
+import * as CodexInstallation from "./provider/CodexInstallation.ts";
+import * as DeviceService from "./device/DeviceService.ts";
+import * as DocumentText from "./provider/DocumentText.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as AntigravityInstallation from "./provider/AntigravityInstallation.ts";
 import * as ProviderInstallation from "./provider/providerInstallation.ts";
@@ -83,6 +99,19 @@ import * as RpcAuthorization from "./auth/RpcAuthorization.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
+import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolver.ts";
+import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
+import * as ReviewService from "./review/ReviewService.ts";
+import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
+import * as Workflows from "./workflows/Workflows.ts";
+import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
+import * as SecretRequests from "./secrets/SecretRequests.ts";
+import * as FeedbackStore from "./feedback/FeedbackStore.ts";
+import * as GuestShareService from "./guest/GuestShareService.ts";
+import * as PageSharingMock from "./spaces/PageSharing.testkit.ts";
+import * as CommentDispatchService from "./spaces/CommentDispatchService.ts";
+import * as SpaceAgentService from "./spaces/agent/SpaceAgentService.ts";
+import * as SpaceBookmarkService from "./spaces/bookmarks/SpaceBookmarkService.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as SessionStore from "./auth/SessionStore.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
@@ -97,6 +126,7 @@ import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import * as SpacesService from "./spaces/SpacesService.ts";
 import { limits as spacesLimits } from "./spaces/CorePolicy.ts";
 import type { SpaceCapability } from "@t2code/contracts/spaces";
+import * as EventStore from "./orchestration-v2/EventStore.ts";
 
 import { CodexProviderCapabilities } from "./orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts";
@@ -403,6 +433,7 @@ const makeLayerConfigSources = () => {
         consumeResetCredit: () => Effect.succeed({ outcome: "noCredit" as const }),
       }),
     ),
+    Layer.mock(SpacesService.SpacesService)({ getCapability: () => Effect.succeed(null) }),
     Layer.succeed(
       RemoteOpenTargets.RemoteOpenTargets,
       RemoteOpenTargets.RemoteOpenTargets.of({
@@ -451,6 +482,7 @@ const layerServerConfigRpcServices = (id: string, analytics = makeTestAnalytics(
           serverVersion: "1.0.0",
           capabilities: { repositoryIdentity: false },
         }),
+        setEnvironmentLabel: () => Effect.void,
       }),
     ),
     overrideService(EnvironmentAuth.EnvironmentAuth, {
@@ -1981,6 +2013,226 @@ it.live.each([
   }).pipe(Effect.scoped),
 );
 
+const layerUnusedConfigRpcServices = Layer.mergeAll(
+  Layer.mock(BuiltInDrivers.SourceControlDrivers)({ kinds: [], loaded: () => [] }),
+  Layer.mock(SpacesService.SpacesService)({ getCapability: () => Effect.succeed(null) }),
+  Layer.mock(DocumentText.DocumentText)({}),
+  Layer.mock(ServerSecretStore.ServerSecretStore)({}),
+  Layer.mock(SecretCheck.SecretCheck)({}),
+  Layer.mock(WorkspacePaths.WorkspacePaths)({}),
+  Layer.mock(TraceDiagnostics.TraceDiagnostics)({}),
+  Layer.mock(TriageService.TriageService)({}),
+  Layer.mock(TextGenerators.TextGenerators)({}),
+  Layer.mock(ProjectFaviconResolver.ProjectFaviconResolver)({}),
+  Layer.mock(ProjectEnrichment.ProjectEnrichmentService)({}),
+  Layer.mock(AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator)({}),
+  Layer.mock(AcpRegistrySupport.AcpRegistryCatalog)({}),
+  Layer.mock(AcpRegistrySessions.AcpRegistrySessions)({}),
+  Layer.mock(AgentSessionImporter.AgentSessionImporter)({}),
+  Layer.mock(AgentSessionScanner.AgentSessionScanner)({}),
+  Layer.mock(AnalyticsService.AnalyticsService)({}),
+  Layer.mock(AntigravityInstallation.AntigravityInstallation)({
+    managedDirectory: "/unused",
+    supported: true,
+  }),
+  Layer.mock(BackgroundPolicy.BackgroundPolicy)({}),
+  Layer.mock(CheckpointDiffQuery.CheckpointDiffQuery)({}),
+  Layer.mock(NativeChildWorkQuery.NativeChildWorkQuery)({}),
+  Layer.mock(CommandOutputHub.CommandOutputHub)({}),
+  ThreadViewers.layer,
+  Layer.mock(CodexInstallation.CodexInstallation)({ managedDirectory: "/unused" }),
+  Layer.mock(DeviceService.DeviceService)({}),
+  Layer.mock(EnvironmentTheme.EnvironmentThemeService)({}),
+  Layer.mock(GitWorkflowService.GitWorkflowService)({}),
+  Layer.mock(HostResources.HostResources)({}),
+  Layer.mock(McpAppRequests.McpAppRequests)({}),
+  Layer.mock(McpSignIn.McpSignIn)({}),
+  McpProviderSessions.layer,
+  Layer.mock(AgentMcpServers.AgentMcpServers)({}),
+  Layer.mock(ModelManifest.ModelManifest)({}),
+  Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({}),
+  Layer.mock(Orchestrator.OrchestratorV2)({}),
+  Layer.mock(OtlpEndpointCheck.OtlpEndpointCheck)({}),
+  Layer.mock(PairingGrantStore.PairingGrantStore)({}),
+  Layer.mock(PeerLinks.PeerLinks)({}),
+  Layer.mock(PeerLinkRequests.PeerLinkRequests)({}),
+  Layer.mock(PeerThreadRelay.PeerThreadRelay)({}),
+  Layer.mock(PeerClientPairing.PeerClientPairing)({}),
+  Layer.mock(ThreadHandoff.ThreadHandoff)({}),
+  Layer.mock(PortScanner.PortDiscovery)({ trackAgent: () => () => undefined }),
+  Layer.mock(PreviewManager.PreviewManager)({}),
+  Layer.mock(ProcessDiagnostics.ProcessDiagnostics)({}),
+  Layer.mock(ProcessResourceMonitor.ProcessResourceMonitor)({}),
+  Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({}),
+  Layer.mock(ProjectService.ProjectService)({}),
+  Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({}),
+  Layer.mock(ProjectStore.ProjectStoreV2)({}),
+  Layer.mock(ProviderAuthService.ProviderAuthService)({}),
+  Layer.mock(ProviderInstallation.ProviderInstallation)({}),
+  Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({}),
+  Layer.mock(ProviderLatestVersions.ProviderLatestVersions)({}),
+  Layer.mock(ProviderMaintenanceRunner.ProviderMaintenanceRunner)({}),
+  Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({}),
+  Layer.mock(PullRequestReviewGuideService.PullRequestReviewGuideService)({}),
+  Layer.mock(PullRequestService.PullRequestService)({}),
+  Layer.mock(IssueService.IssueService)({}),
+  Layer.mock(ThreadIssueService.ThreadIssueService)({}),
+  Layer.mock(IssueTrackerConnections.IssueTrackerConnections)({}),
+  Layer.mock(PullRequestSyncReactor.PullRequestSyncReactor)({}),
+  Layer.mock(RelayClient.RelayClient)({}),
+  Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
+  Layer.mock(ResourceTelemetry.ResourceTelemetry)({}),
+  Layer.mock(ReviewService.ReviewService)({}),
+  Layer.mock(ScheduledTasks.ScheduledTaskService)({}),
+  Workflows.layerDisabled,
+  Layer.mock(WorkflowRuntime.WorkflowDefinitions)({}),
+  Layer.mock(SecretRequests.SecretRequests)({}),
+  Layer.mock(FeedbackStore.FeedbackStore)({}),
+  Layer.mock(SecretResolverCore.SecretResolver)({}),
+  Layer.mock(GuestShareService.GuestShareService)({}),
+  PageSharingMock.layer,
+  Layer.mock(CommentDispatchService.CommentDispatchService)({}),
+  Layer.mock(SpaceAgentService.SpaceAgentService)({}),
+  Layer.mock(SpaceBookmarkService.SpaceBookmarkService)({}),
+  Layer.mock(ServerLifecycleEvents.ServerLifecycleEvents)({}),
+  Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({}),
+  Layer.mock(ServerSelfUpdate.ServerSelfUpdate)({}),
+  Layer.mock(NpmRelease.NpmRelease)({}),
+  Layer.mock(SessionStore.SessionStore)({ cookieName: "config-test", legacyCookieName: undefined }),
+  Layer.mock(SourceControlDiscovery.SourceControlDiscovery)({}),
+  Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({}),
+  Layer.mock(SourceControlSignIn.SourceControlSignIn)({}),
+  Layer.mock(StorageCleanup.StorageCleanup)({}),
+  Layer.mock(DatabaseStorage.DatabaseStorage)({}),
+  Layer.mock(TerminalManager.TerminalManager)({}),
+  Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+  Layer.mock(ThreadManagement.ThreadManagementService)({}),
+  Layer.mock(ThreadSearch.ThreadSearch)({}),
+  Layer.mock(UsageService.UsageService)({}),
+  Layer.mock(VcsProvisioningService.VcsProvisioningService)({}),
+  Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({}),
+  Layer.mock(WorkspaceEntries.WorkspaceEntries)({}),
+  Layer.mock(WorkspaceFolders.WorkspaceFolders)({}),
+  Layer.mock(TaskFolders.TaskFolders)({}),
+  Layer.mock(ThreadWorktreeRestore)({}),
+  Layer.mock(LayoutCommandApprovalWrites.LayoutCommandApprovalWrites)({}),
+  Layer.mock(WorkspaceFileSystem.WorkspaceFileSystem)({}),
+  Layer.mock(WorktreeSetupTracker.WorktreeSetupTracker)({}),
+  Layer.mock(AssetSigner.AssetSigner)({}),
+  Layer.mock(HomeWidgets.HomeWidgetService)({}),
+  Layer.mock(WorkspacePreviewRevisions.WorkspacePreviewRevisions)({}),
+  FetchHttpClient.layer,
+  FeatureFlags.layerTest(),
+);
+
+const layerForkConfigSources = Layer.mergeAll(
+  Keybindings.layer,
+  AssetSigner.layer.pipe(Layer.provide(ServerSecretStore.layer)),
+  WorkspacePreviewRevisions.layer,
+  ServerSettings.layer.pipe(
+    Layer.provide(Layer.merge(ServerSecretStore.layer, ManagedPolicy.layerTest())),
+  ),
+).pipe(
+  Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
+  Layer.provideMerge(
+    Layer.fresh(
+      ServerConfigModule.layerTest(process.cwd(), { prefix: "t2-config-subscription-test-" }),
+    ),
+  ),
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer)),
+);
+
+it.live.each([
+  { subject: "desktop-bootstrap", extensions: "", framed: false },
+  { subject: "one-time-token", extensions: "permessage-deflate", framed: false },
+])(
+  "negotiates compression for $subject sessions (framed=$framed)",
+  ({ subject, extensions, framed }) =>
+    Effect.gen(function* () {
+      const services = Layer.mergeAll(
+        layerUnusedConfigRpcServices,
+        Layer.mock(ServerBrowser.ServerBrowser)({
+          profileReporter: Effect.succeed(() => Effect.void),
+        }),
+        Layer.mock(EnvironmentAuth.EnvironmentAuth)({
+          authenticateWebSocketUpgrade: () =>
+            Effect.succeed({
+              sessionId: AuthSessionId.make("compression-test"),
+              subject,
+              method: "bearer-access-token",
+              scopes: [],
+            }),
+        }),
+        Layer.mock(SessionStore.SessionStore)({
+          cookieName: "compression-test",
+          legacyCookieName: undefined,
+          markConnected: () => Effect.void,
+          markDisconnected: () => Effect.void,
+          awaitInvalidation: () => Effect.never,
+        }),
+        Layer.mock(AnalyticsService.AnalyticsService)({ recordOwners: () => Effect.void }),
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          namedProjectsRoot: process.cwd(),
+        }),
+        Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+        Layer.mock(UsageLimitSources.UsageLimitSources)({}),
+        Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+        Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+        Layer.mock(DirectEndpoints.DirectEndpoints)({}),
+        Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+        Layer.mock(VcsProcess.VcsProcess)({
+          run: (input) =>
+            Effect.fail(
+              new VcsProcessSpawnError({
+                operation: input.operation,
+                command: input.command,
+                cwd: input.cwd,
+                cause: "No VCS commands in the compression fixture",
+              }),
+            ),
+        }),
+        ProviderInstallationGate.layer,
+        FetchHttpClient.layer,
+      );
+      const context = yield* Layer.build(
+        HttpRouter.serve(Ws.layer, { disableListenLog: true }).pipe(
+          Layer.provideMerge(
+            NodeHttpServer.layer(NodeHttp.createServer, {
+              host: "127.0.0.1",
+              port: 0,
+              websocket: { perMessageDeflate: true },
+            }),
+          ),
+          Layer.provide(services),
+          Layer.provide(layerForkConfigSources),
+        ),
+      );
+      const server = Context.get(context, HttpServer.HttpServer);
+      const origin = HttpServer.formatAddress(server.address).replace(/^http/, "ws");
+      const socket = yield* Effect.acquireRelease(
+        Effect.sync(
+          () =>
+            new WebSocket(
+              `${origin}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}${framed ? `&${SOCKET_FRAME_PARTS_QUERY_PARAM}=1` : ""}`,
+              {
+                origin: "t2code://app",
+              },
+            ),
+        ),
+        (socket) => Effect.sync(() => socket.terminate()),
+      );
+      yield* Effect.promise(
+        () =>
+          new Promise<void>((resolve, reject) => {
+            socket.once("open", resolve);
+            socket.once("error", reject);
+          }),
+      );
+      assert.equal(socket.extensions, extensions);
+    }).pipe(Effect.scoped),
+);
+
 it.effect.each([
   "pending",
   "cached",
@@ -3406,7 +3658,20 @@ it.effect("a publish whose push fails still refreshes the new remote", () =>
       Layer.mock(DirectEndpoints.DirectEndpoints)({}),
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
       Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
-      Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+      Layer.succeed(
+        ServerEnvironment.ServerEnvironment,
+        ServerEnvironment.ServerEnvironment.of({
+          getEnvironmentId: Effect.succeed(EnvironmentId.make("publish-test")),
+          getDescriptor: Effect.succeed({
+            environmentId: EnvironmentId.make("publish-test"),
+            label: "publish-test",
+            platform: { os: "linux", arch: "x64" },
+            serverVersion: "1.0.0",
+            capabilities: { repositoryIdentity: false },
+          }),
+          setEnvironmentLabel: () => Effect.void,
+        }),
+      ),
       Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
     );
     const server = yield* RpcServer.makeNoSerialization(WsRpcGroup, {
@@ -4183,11 +4448,11 @@ it.effect.each([
       `;
       const identity = isRepository
         ? ({
-            canonicalKey: "github.com/t3/idle",
+            canonicalKey: "github.com/t2/idle",
             locator: {
               source: "git-remote",
               remoteName: "origin",
-              remoteUrl: "git@github.com:t3/idle",
+              remoteUrl: "git@github.com:t2/idle",
             },
           } as const)
         : null;
@@ -5585,7 +5850,7 @@ it.effect(
         parentCheckpointId: null,
         ordinalWithinScope: 1,
         appRunOrdinal: 1,
-        ref: CheckpointRef.make("refs/t3/1"),
+        ref: CheckpointRef.make("refs/t2/1"),
         status: "ready",
         files: [{ path: "src/index.ts", kind: "modified", additions: 10, deletions: 2 }],
         capturedAt: now,

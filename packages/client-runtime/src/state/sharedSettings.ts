@@ -59,7 +59,7 @@ export function isSettingsScopeConfigPending(
   return isSettingsConfigPending(inScope);
 }
 
-export const T3_TOOLS_TITLE = msg("T3 Code tools");
+export const T2_TOOLS_TITLE = msg("T2 Code tools");
 export const alwaysAllowedCount = (count: number) => msg`${{ count }} always allowed`;
 
 export function projectToolApprovals(

@@ -72,8 +72,8 @@ export function t2ToolResultIndicatesFailure(output: unknown): boolean {
 
 // A row's static past-tense verb ("Opened a pull request") is wrong when the call reports another outcome.
 export function t2ToolOutcomeLabel(
-  action: T3McpToolSummaryAction,
-  call: T3ToolSummaryCall,
+  action: T2McpToolSummaryAction,
+  call: T2ToolSummaryCall,
   resolve: M = mSource,
 ): string | undefined {
   if (
@@ -127,9 +127,9 @@ function pullRequestCount(
   return count;
 }
 
-export function summarizeT3ToolCalls(
-  action: T3McpToolSummaryAction,
-  calls: ReadonlyArray<T3ToolSummaryCall>,
+export function summarizeT2ToolCalls(
+  action: T2McpToolSummaryAction,
+  calls: ReadonlyArray<T2ToolSummaryCall>,
   resolve: M = mSource,
 ): { label: string; failedCount: number } {
   const results = calls.map((call) => {

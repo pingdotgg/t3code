@@ -1,6 +1,6 @@
-import { msg } from "gt-react";
+import { mSource as m, msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { getComposerPromptLengthValidationMessage } from "./composerSubmission";
 
 export const SEND_LATER_TITLE_MAX_LENGTH = 80;

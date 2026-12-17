@@ -1,13 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { PullRequestListEntry } from "@t3tools/contracts/pullRequest";
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { ProjectId } from "@t2code/contracts/baseSchemas";
+import type { PullRequestListEntry } from "@t2code/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 
-import {
-  DEFAULT_PR_LIST_CONTROLS,
-  filterPullRequestList,
-  type PullRequestListControls,
-} from "./pullRequestList.ts";
+import { DEFAULT_PR_LIST_CONTROLS, filterPullRequestList, type PullRequestListControls } from "./pullRequestList.ts";
 
 function entry(
   number: number,

@@ -77,6 +77,7 @@ import { eventStreamResponse } from "../src/eventStreamResponse.ts";
 import * as FeedbackStore from "../src/feedback/FeedbackStore.ts";
 import * as GitWorkflowService from "../src/git/GitWorkflowService.ts";
 import * as GuestShareService from "../src/guest/GuestShareService.ts";
+import * as HomeWidgets from "../src/homeWidgets.ts";
 import * as ServerHttp from "../src/http.ts";
 import * as IssueService from "../src/issue/IssueService.ts";
 import * as IssueTrackerConnections from "../src/issue/IssueTrackerConnections.ts";
@@ -198,6 +199,7 @@ const CLIENT_BOUNDED_OPT_INS = {
   deferWork: "1",
   deferTurns: "1",
   pruneOffWindowMessages: "1",
+  historyGap: "1",
 } satisfies Required<typeof EnvironmentOrchestrationThreadBoundedSnapshotQuery.Type>;
 const CLIENT_HISTORY_OPT_INS = {
   dedupeBodies: "1",
@@ -208,7 +210,7 @@ const CLIENT_HISTORY_OPT_INS = {
 } satisfies Required<
   Omit<
     typeof EnvironmentOrchestrationThreadHistoryQuery.Type,
-    "cursor" | "throughEntryId" | "view" | "detach"
+    "cursor" | "throughEntryId" | "throughStart" | "view" | "detach"
   >
 >;
 const CLIENT_SHELL_OPT_INS = {
@@ -1285,6 +1287,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Layer.mock(CodexInstallation.CodexInstallation)({ managedDirectory: "/unused" }),
         Layer.mock(DeviceService.DeviceService)({}),
         Layer.mock(EnvironmentTheme.EnvironmentThemeService)({ streamChanges: Stream.never }),
+        Layer.mock(HomeWidgets.HomeWidgetService)({}),
         Layer.mock(HostResources.HostResources)({ pressure: Stream.never }),
         Layer.mock(McpAppRequests.McpAppRequests)({}),
         Layer.mock(McpSignIn.McpSignIn)({}),
@@ -1401,6 +1404,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Layer.mock(ProviderRegistry.ProviderRegistry)({
           getProviders: Effect.succeed(initialProviders),
           streamChanges: Stream.fromQueue(providerChanges),
+          preloadAdapter: () => Effect.void,
         }),
         Layer.mock(UsageLimitSources.UsageLimitSources)({
           current: Effect.succeed([]),

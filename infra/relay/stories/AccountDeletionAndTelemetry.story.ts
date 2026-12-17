@@ -11,7 +11,7 @@ import * as Story from "../testkit/story/Story.ts";
 const START_TIME_ISO = "2026-11-24T12:00:00.000Z";
 const START_TIME = Date.parse(START_TIME_ISO);
 
-const PROJECT_ID = "d763fcb8-d37c-41ea-a773-b54a0ab4a454";
+const PROJECT_ID = "00000000-0000-4000-8000-0000000000a2";
 const UPDATE_ID = "0198e8a4-1111-7000-8000-000000000001";
 const BUILD_ID = "0198e8a4-2222-7000-8000-000000000002";
 const SOURCE_MAP = JSON.stringify({ version: 3, sources: ["src/App.tsx"], mappings: "AAAA,UAAE" });
@@ -56,7 +56,7 @@ describe("Spec: Account Deletion and Mobile Telemetry", () => {
       });
 
       return story(
-        Story.External.setT3ChatLink(doomed, { email: "doomed@t3.chat", plan: "pro" }),
+        Story.External.setT2ChatLink(doomed, { email: "doomed@t3.chat", plan: "pro" }),
         Story.User.link(doomed, doomedBox),
         Story.User.listHostRequests(doomed),
         Story.ok(),
@@ -140,7 +140,7 @@ describe("Spec: Account Deletion and Mobile Telemetry", () => {
               const tunnelId = state.getLinkedHost(doomedBox).tunnelId!;
               expect(state.ctx.cloudflare.tunnels.get(tunnelId)?.deletedAt).not.toBeNull();
               expect(state.ctx.hookInbox.clearedEndpoints.length).toBeGreaterThanOrEqual(1);
-              expect(state.ctx.http.t3ChatUnlinks).toContain(doomed.userId);
+              expect(state.ctx.http.t2ChatUnlinks).toContain(doomed.userId);
 
               const emptyChecks = yield* Effect.promise(() =>
                 Promise.all([

@@ -3,7 +3,7 @@ import { type PullRequestCheck, PullRequestComment } from "@t3tools/contracts/pu
 import { ThreadPullRequestWatch } from "@t3tools/contracts/threadPullRequest";
 import { MessageId, type PullRequestCheck, PullRequestComment, ThreadId, ThreadPullRequestWatch } from "@t2code/contracts";
 import { assert, describe, it } from "@effect/vitest";
-import { offerablePromptSuggestion } from "@t3tools/provider-core/server/promptSuggestion";
+import { offerablePromptSuggestion } from "@t2code/provider-core/server/promptSuggestion";
 
 import { PULL_REQUEST_WATCH_WAKE_LIMIT, evaluatePullRequestWatch as evaluate, pullRequestWatchMessage } from "./pullRequestWatch.ts";
 

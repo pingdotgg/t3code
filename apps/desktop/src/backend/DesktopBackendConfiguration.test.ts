@@ -325,6 +325,7 @@ describe("DesktopBackendConfiguration", () => {
       });
       const resourcesPath = path.join(baseDir, "resources");
 
+      const wslTreeCalls: Array<string> = [];
       const config = yield* Effect.gen(function* () {
         const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
         return yield* configuration.resolvePrimary;
@@ -338,8 +339,14 @@ describe("DesktopBackendConfiguration", () => {
               Layer.succeed(
                 DesktopWslServerTree.DesktopWslServerTree,
                 DesktopWslServerTree.DesktopWslServerTree.of({
-                  ensure: Effect.die("Windows primary must not extract the WSL server tree"),
-                  cleanupLegacy: Effect.die("Windows primary must not clean the WSL server tree"),
+                  ensure: Effect.sync(() => {
+                    wslTreeCalls.push("ensure");
+                    throw new Error("Windows primary must not extract the WSL server tree");
+                  }),
+                  cleanupLegacy: Effect.sync(() => {
+                    wslTreeCalls.push("cleanupLegacy");
+                    throw new Error("Windows primary must not clean the WSL server tree");
+                  }),
                 }),
               ),
             ),
@@ -354,6 +361,7 @@ describe("DesktopBackendConfiguration", () => {
         ),
       );
 
+      assert.deepEqual(wslTreeCalls, []);
       assert.equal(
         config.entryPath,
         path.join(resourcesPath, "server.asar/apps/server/dist/bin.mjs"),

@@ -1,6 +1,6 @@
 import * as NodeModule from "node:module";
 
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@t2code/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 
@@ -23,7 +23,7 @@ export interface WindowsProcessTableEntry {
 
 /** Lazily loads `ffi-rs` and opens kernel32 on first use; returns null if unavailable. */
 export const NativeBinding = Context.Reference<typeof import("ffi-rs") | null>(
-  "t3/process/windowsProcessTable/NativeBinding",
+  "@t2code/cli/process/windowsProcessTable/NativeBinding",
   {
     defaultValue: () => {
       try {

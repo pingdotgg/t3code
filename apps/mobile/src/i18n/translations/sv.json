@@ -166,6 +166,7 @@
   "f5d52ecc6e4e824d": ["Logga in på ", ["product"], " för att se agenter"],
   "48e19f09d546191b": ["Kunde inte nå ", ["product"]],
   "46031a631d8ffd36": "Läser in agenter…",
+  "8f595a843931aba2": "Ask an agent in T2 Code to make a widget",
   "715f10c75e69c6df": "Konto",
   "018f9e5edf0f7b0a": ["Öppna ", ["app"], " för att uppdatera"],
   "b41df0905d0e909e": "Ingen sessionsgräns rapporterades",
@@ -1056,6 +1057,7 @@
     ]
   ],
   "c9d86f68f5e2e61f": "Ångra",
+  "49b13b91e8d44465": "That took too long, so T2 Code didn't do it. Try again.",
   "dd633616606eb095": "Sök etiketter",
   "fc859072a76ba3d6": "Sök personer",
   "07c70cd83e3aa30c": "Kunde inte läsa in etiketter",
@@ -3837,23 +3839,9 @@
   "85cec19205032d9a": "Användning",
   "2a9c310dfe03acff": "Delad användning i ChatGPT",
   "3ef8f53ea80006dd": [["accounts"], ". Öppna ChatGPT med kontot du anslöt."],
-  "fb8d1b27c581abb5": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["formatted"], " session"],
-        "other": [["formatted"], " sessioner"]
-      }
-    ]
-  ],
-  "d818fe0e2e529c56": "API-uppskattning",
   "1970dd579f8318a4": "Bearbetade token",
   "4564e9e5b4079c9a": "Ingen aktivitet i det här fönstret.",
   "2f3938b87c64406c": "Utan pris",
-  "b8edb943bfbbf168": [["share"], " av kostnaden"],
-  "c7450e8d6a3fcc4a": [["share"], " av alla token"],
-  "caba8b8c1ca63a47": [["tokens"], " token"],
   "09babaefe414c995": [["tokens"], " per aktiv timme"],
   "e21525aaf4d46f6c": [["tokens"], " per aktiv dag"],
   "3871b65032981a52": "Cachebesparingar",
@@ -4286,12 +4274,12 @@
     ],
     " tillåter inte projekts layoutkommandon för worktrees."
   ],
-  "b13dfb8a465528df": [
-    "Förbered kontexten medan agenten arbetar med ",
+  "8e4f1bddfe0d6d4a": [
+    "Prepare context while the agent works with ",
     ["providers"],
-    ". För ",
+    ". For ",
     ["openCode"],
-    " börjar ändringarna gälla nästa gång T2 Code startar servern. I Codex-tester minskade pauserna från 7–8 sekunder till cirka 20 ms. Codex kräver fjärrkomprimering v2 och tillämpar ändringar nästa tur."
+    ", changes apply the next time T2 Code starts the server. In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn."
   ],
   "5d32a2f2dc3fa825": "Använd standard",
   "9166fb07e13f1ba7": "När du kommer tillbaka",
@@ -9915,13 +9903,37 @@
     " kunde inte uppdatera gränserna. Visar de senast kända värdena."
   ],
   "726ece0c7139ce8a": "Kontot rapporterar inte längre gränser i de valda miljöerna.",
-  "3ef5c308620f2dd2": [{ "i": 1, "v": "v" }, " % kvar"],
-  "1d5449700a1a967e": ["Återställs", " ", { "i": 1, "v": "v" }],
-  "d0c561575b60fb4c": ["Jämn takt: ", { "i": 1, "v": "v" }, " % kvar vid det här laget"],
-  "f0dc6d49a7bbbd01": ["Återställer ", { "i": 1, "v": "v" }, " % av poolen"],
-  "427c46cf712e8cb6": "Återställningskrediter",
-  "79846f578813afa9": "Dölj kontoetikett",
-  "405bf172f0f71621": "Visa kontoetikett",
+  "3ef5c308620f2dd2": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " % kvar"
+  ],
+  "1d5449700a1a967e": [
+    "Återställs",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "d0c561575b60fb4c": [
+    "Jämn takt: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " % kvar vid det här laget"
+  ],
+  "f0dc6d49a7bbbd01": [
+    "Återställer ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " % av poolen"
+  ],
   "fd121a8a212b5242": "Den här anslutningen kan inte hantera leverantörskonton.",
   "808c9b0a602e6e89": "Senaste 24 timmarna",
   "dffc5fdf9ef947ab": "Senaste 7 dagarna",
@@ -10166,7 +10178,16 @@
   "78b96e6088c4cb45": "Ta bort från grupp",
   "e94e473de6830d10": "Grupp",
   "a65290b28738cfdc": "Det gick inte att uppdatera gruppen",
-  "fd27cb192580730f": [["count", "plural", { "one": [["count"], " tråd kunde inte uppdateras"], "other": [["count"], " trådar kunde inte uppdateras"] }]],
+  "fd27cb192580730f": [
+    [
+      "credits",
+      "plural",
+      {
+        "one": [["credits"], " återställningskredit sparad"],
+        "other": [["credits"], " återställningskrediter sparade"]
+      }
+    ]
+  ],
   "c2cb29128044e0d2": "Ny grupp",
   "2cec26b48868bb17": "Skapa",
   "24f4b84c739c460f": ["Dela upp ", ["name"], "?"],
@@ -11178,6 +11199,7 @@
     ],
     " kör en äldre T2 Code"
   ],
+  "4db0f99622091c2c": "Den här widgeten kunde inte läsas in. Kontrollera att dess miljö är ansluten.",
   "1d39176684bf17b3": "Det gick inte att infoga färdighetens instruktioner. Välj en fullständig, läsbar lokal färdighetsfil.",
   "184a922d82984a2b": "Färdighetens instruktioner skulle göra meddelandet för långt att skicka. Korta ner utkastet eller välj en kortare färdighet.",
   "0a0aefcbfebac904": [["hop"], " · Misslyckades"],

@@ -1,5 +1,4 @@
-import { msg } from "gt-react";
-import { m } from "~/i18n/messages";
+import { mSource as m, msg } from "gt-react";
 import { encodeSyncedClipboard } from "@t2code/client-runtime/spaces";
 import { runAtomCommand, executeAtomQuery } from "@t2code/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t2code/contracts";

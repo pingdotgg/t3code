@@ -1,5 +1,4 @@
-import { m } from "../i18n/messages";
-import { msg, useGT } from "gt-react-native";
+import { mSource as m, msg, useGT } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 import Pdf from "react-native-pdf-jsi";

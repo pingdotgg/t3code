@@ -511,6 +511,7 @@ const layerIsolatedMcpEnvironment = (options: {
   );
   const layerEnv = Layer.succeed(ServerEnvironment.ServerEnvironment, {
     getEnvironmentId: Effect.succeed(defaultEnvDescriptor.environmentId),
+    setEnvironmentLabel: () => Effect.void,
     getDescriptor: Effect.succeed(defaultEnvDescriptor),
   });
   const layerPeerLinks = PeerMcpClient.layer.pipe(

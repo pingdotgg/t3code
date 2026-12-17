@@ -15,7 +15,7 @@ import { executeAtomQuery, isAtomCommandInterrupted, squashAtomCommandFailure } 
 import { AuthOrchestrationOperateScope, AuthSourceControlWriteScope, type EnvironmentId, type PullRequestAction, type PullRequestDetail, type PullRequestMergeMethod, type PullRequestListEntry, type PullRequestUpdateMethod, type PullRequestRef, type PullRequestReviewGuideStop, type PullRequestSummary, resolveEnvironmentMachineKind, type ScopedThreadRef } from "@t2code/contracts";
 import { ArrowDownUpIcon, ArrowLeftIcon, CircleDotIcon, FileDiffIcon, GitCommitHorizontalIcon, MessageSquareIcon, PanelRightIcon, TriangleAlertIcon } from "lucide-react";
 import { lazy, Suspense, use, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var, select, plural, part, type Msg } from "gt-react";
 
 import { useFormattingLocale } from "~/i18n/I18nProvider";

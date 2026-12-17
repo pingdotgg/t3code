@@ -3,7 +3,7 @@
 import type { ServerProviderSkill } from "@t3tools/contracts/server";
 import type { ServerProviderSkill } from "@t2code/contracts";
 import * as ByteSize from "effect/ByteSize";
-import { compareEntryNames, resolveEntryType } from "@t3tools/shared/directoryEntries";
+import { compareEntryNames, resolveEntryType } from "@t2code/shared/directoryEntries";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";

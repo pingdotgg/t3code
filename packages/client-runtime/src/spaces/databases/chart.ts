@@ -1,4 +1,4 @@
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import {
@@ -79,7 +79,7 @@ export function chartData(
     readonly propertyName: string;
     readonly optionHint: OptionHint;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): { readonly data: ReadonlyArray<ChartDatum>; readonly omitted: number } {
   const { config, group } = input;
   const ordered = orderBuckets(input.groups, group).shown;
@@ -254,7 +254,7 @@ export function chartTitle(
   config: ChartConfig,
   xName: string,
   yName: string | null,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   return config.y === null
     ? resolve(msg`Count by ${{ xName }}`)

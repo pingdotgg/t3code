@@ -1,4 +1,5 @@
 import { thrownErrorMessage } from "@t2code/client-runtime/errors";
+
 import { managedCapabilityDenial } from "@t2code/client-runtime/contract-labels";
 import { SessionPermissions } from "./SessionPermissions";
 import { CheckIcon, ChevronRightIcon, ChevronsLeftRightEllipsisIcon, EllipsisIcon, PencilIcon, PinIcon, PinOffIcon, RouteIcon, XIcon } from "lucide-react";
@@ -11,8 +12,8 @@ import { resolveEnvironmentMachineKind } from "@t2code/contracts/server";
 import { AuthOrchestrationOperateScope } from "@t2code/contracts";
 import { connectionRoutes, hasSavedBearerRoute, connectionErrorText, connectionStatusText, environmentMcpUrl, localEnvironmentMcpUrl, type ConnectionCatalogEntry } from "@t2code/client-runtime/connection";
 import * as Option from "effect/Option";
-import { Var, msg, T, useGT, useMessages, plural, part } from "gt-react";
-import { m, type MessageResolver } from "../../i18n/messages";
+import { mSource, Var, msg, T, useGT, useMessages, plural, part } from "gt-react";
+import { type MessageResolver } from "../../i18n/messages";
 
 import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 import { Spinner } from "../ui/spinner";

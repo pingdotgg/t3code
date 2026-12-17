@@ -1,5 +1,5 @@
 import { thrownErrorMessage } from "@t2code/client-runtime/errors";
-import { m } from "~/i18n/messages";
+
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import type { DesktopSnapShotShortcutAvailability, DesktopSnapShotSetupAction } from "@t3tools/contracts/ipc";
 import { isModifierPairShortcut, type ClientSettingsPatch, type SnapShotShortcut } from "@t3tools/contracts/settings";

@@ -110,7 +110,7 @@ export class ConnectionDriver extends Context.Service<
   }
 >()("@t2code/client-runtime/connection/driver/ConnectionDriver") {}
 
-const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(function* <R>(
+export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(function* <R>(
   entry: ConnectionCatalogEntry,
   checkRoute: (route: ConnectionRoute) => Effect.Effect<RouteCheck>,
   connectRoute: (
@@ -343,7 +343,7 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
   );
 });
 
-const preflightRoute = (
+export const preflightRoute = (
   check: Effect.Effect<RouteCheck>,
   prepare: Effect.Effect<unknown, ConnectionAttemptError>,
 ): Effect.Effect<RoutePreflight> =>

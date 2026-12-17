@@ -1,8 +1,8 @@
 // oxlint-disable effecttsgo/node-builtin-import -- lays out fake opencode binaries with chmod and symlinks synchronously
+
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -14,7 +14,6 @@ import type { OpenCodeSettings } from "../settings.ts";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -28,7 +27,6 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as UrlParams from "effect/http/UrlParams";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-
 import * as ProviderLatestVersions from "@t2code/provider-core/server/ProviderLatestVersions";
 import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
@@ -36,9 +34,10 @@ import * as ProviderEventLoggers from "@t2code/provider-core/server/ProviderEven
 import * as ProviderMaintenance from "@t2code/provider-core/server/maintenanceResolver";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import * as OpenCode2Client from "./v2/OpenCode2ClientService.ts";
-import { OpenCodeDriver, openCodeUpdateFor } from "./driver.ts";
+import { OpenCodeDriver, openCodeUpdateFor, isLocalOpenCodeServerUrl } from "./driver.ts";
 import { OPENCODE_2_RESPONSES, OPENCODE_2_WORKSPACE_RESPONSES, replayOpenCodeServer } from "./probeResponses.fixture.ts";
 import * as TestProviderHost from "@t2code/provider-testing/TestProviderHost";
+import * as OpenCodeServerLedger from "./OpenCodeServerLedger.ts";
 
 it("only probes a locally configured OpenCode server's installed CLI", () => {
   assert.isTrue(isLocalOpenCodeServerUrl("http://127.0.0.1:35768"));

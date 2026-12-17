@@ -126,6 +126,20 @@ export const layer = Api.make(
     const analyticsAccountId = yield* observability.analyticsToken.accountId;
     const analyticsTokenValue = yield* observability.analyticsToken.value;
     const hyperdriveId = yield* relayHyperdrive.hyperdriveId;
+    const { database: planetscaleDatabase, branch: planetscaleBranch } =
+      yield* RelayDb.PlanetscaleDatabase;
+    const planetscaleOrganization = yield* planetscaleDatabase.organization;
+    const planetscaleDatabaseName = yield* planetscaleDatabase.name;
+    const planetscaleBranchName = planetscaleBranch
+      ? yield* planetscaleBranch.name
+      : yield* planetscaleDatabase.defaultBranch;
+    // A read-only service token; stages without one skip the CPU reading.
+    const planetscaleMetricsTokenId = yield* Config.option(
+      Config.String("PLANETSCALE_METRICS_TOKEN_ID"),
+    );
+    const planetscaleMetricsToken = yield* Config.option(
+      Config.Redacted("PLANETSCALE_METRICS_TOKEN"),
+    );
     // Keep Worker custom-domain reconciliation ordered after API zone provisioning.
     yield* yield* relayApiZone.zoneId;
     const managedEndpointDnsBinding = yield* Cloudflare.DNS.ReadWriteDns(managedEndpointZone);

@@ -1,6 +1,6 @@
 import { msg } from "gt-react-native";
 
-import { translatableError } from "@t3tools/client-runtime/errors";
+import { translatableError } from "@t2code/client-runtime/errors";
 import {
   throwIfVoiceTranscriptionAborted,
   type VoiceRecorder,

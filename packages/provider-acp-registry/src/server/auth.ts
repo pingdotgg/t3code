@@ -132,7 +132,7 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
       Effect.gen(function* () {
         const AcpRuntime = yield* load(
           "start",
-          () => import("@t3tools/provider-acp/server/AcpSessionRuntime"),
+          () => import("@t2code/provider-acp/server/AcpSessionRuntime"),
         );
         const context = yield* Layer.build(
           AcpRuntime.layer({

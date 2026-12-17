@@ -11,10 +11,10 @@ import { getQuestionAnswerHistory, getQuestionTextPreview } from "./userInput.ts
 import { turnItemDetailRevision, turnItemHasDetail, turnItemNeedsDetailFetch } from "./itemDetail.ts";
 import { commandDisplayText, commandProgramName } from "./commandLabel.ts";
 import { commandlessCommandLabel, workEntryCommandDescription, contextCompactionLabel, isCommandCompletion, providerErrorPresentation, liveThoughtLine, toolItemForDisplay, workEntryDisplayIndicatesToolFailure, workEntryIsFoldableTrailingActivity, liveActivityToolStatus, toolGroupAction, workEntryFileAction, workEntryFileLabel, resolveWorkEntryToolPresentation, summarizeToolGroup, toolGroupSummaryKind, latestRunningWork, workEntriesViewedImages, type ToolGroupSummaryKind, type ViewedImage, type WorkLogPresentationEntry, type WorkLogToolLifecycleStatus, workEntryHiddenByToolCallVisibility } from "./presentation.ts";
-import { type EnvironmentId, type MessageId, type RunAttemptId, type ScheduledTaskId, type TurnItemId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
-import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
-import { type OrchestrationV2Actor, type OrchestrationV2CreationSource, type OrchestrationV2ExecutionNode, type OrchestrationV2GetTurnItemInput, type OrchestrationV2ProjectedTurnItem, type OrchestrationV2RunAttempt, type OrchestrationV2RunStatus, type OrchestrationV2TurnItem, type OrchestrationV2UserMessageInputIntent, idleCompactionOf, isCompactionCommandMessage } from "@t3tools/contracts/orchestrationV2";
+import { type EnvironmentId, type MessageId, type RunAttemptId, type ScheduledTaskId, type TurnItemId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ChatAttachment } from "@t2code/contracts/chatAttachment";
+import type { OrchestrationMessageContext } from "@t2code/contracts/composerContext";
+import { type OrchestrationV2Actor, type OrchestrationV2CreationSource, type OrchestrationV2ExecutionNode, type OrchestrationV2GetTurnItemInput, type OrchestrationV2ProjectedTurnItem, type OrchestrationV2RunAttempt, type OrchestrationV2RunStatus, type OrchestrationV2TurnItem, type OrchestrationV2UserMessageInputIntent, idleCompactionOf, isCompactionCommandMessage } from "@t2code/contracts/orchestrationV2";
 import type { ToolCallVisibility } from "@t2code/contracts/settings";
 import { resolveT2McpToolDefinition, type T2McpToolLogo, type T2McpToolPresentation } from "@t2code/shared/t2McpToolPresentation";
 import { resolveT2McpToolPresentation } from "@t2code/shared/t2McpToolPresentationCopy";
@@ -81,14 +81,14 @@ export interface ThreadFeedActivity {
 
 export interface ThreadFeedMessage {
   readonly context?:
-    | import("@t3tools/contracts/composerContext").OrchestrationMessageContext
+    | import("@t2code/contracts/composerContext").OrchestrationMessageContext
     | undefined;
   readonly id: MessageId;
   readonly role: "user" | "assistant";
   readonly text: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly mediaSizes?:
-    | import("@t3tools/contracts/orchestrationV2").OrchestrationV2MessageMediaSizes
+    | import("@t2code/contracts/orchestrationV2").OrchestrationV2MessageMediaSizes
     | undefined;
   readonly runId: RunId | null;
   readonly streaming: boolean;
@@ -97,8 +97,8 @@ export interface ThreadFeedMessage {
   readonly creationSource?: OrchestrationV2CreationSource;
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly senderThreadId?: ThreadId;
-  readonly linkedSender?: import("@t3tools/contracts/orchestrationV2").OrchestrationV2LinkedSender;
-  readonly idleCompaction?: import("@t3tools/contracts/orchestrationV2").OrchestrationV2IdleCompaction;
+  readonly linkedSender?: import("@t2code/contracts/orchestrationV2").OrchestrationV2LinkedSender;
+  readonly idleCompaction?: import("@t2code/contracts/orchestrationV2").OrchestrationV2IdleCompaction;
   readonly visibility: OrchestrationV2ProjectedTurnItem["visibility"];
   readonly sourceThreadId: ThreadId;
   readonly createdAt: string;

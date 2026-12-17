@@ -404,10 +404,10 @@ export default function PdfViewer(props: {
           setIncorrectPassword(reason === PasswordResponses.INCORRECT_PASSWORD);
         };
         const document = await task.promise;
-        if (document.numPages > MAX_PAGES)
-          throw new Error(
-            m(msg("Preview limited to 2,000 pages. Save this PDF to read it in full.")),
-          );
+        if (document.numPages > MAX_PAGES) {
+          const message = msg("Preview limited to 2,000 pages. Save this PDF to read it in full.");
+          throw new Error(readMessages()(message));
+        }
         const first = (await document.getPage(1)).getViewport({ scale: 1 });
         const measuredPages =
           props.rangeBytes === undefined ? Math.min(initialPage + 1, document.numPages) : 0;

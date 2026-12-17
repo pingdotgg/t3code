@@ -12,6 +12,7 @@ import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import { OrchestratorDispatchError } from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
 import * as ThreadImportService from "./ThreadImportService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";

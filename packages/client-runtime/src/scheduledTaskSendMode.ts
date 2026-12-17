@@ -1,4 +1,4 @@
-import { ScheduledTaskSendMode } from "@t3tools/contracts/scheduledTask";
+import { ScheduledTaskSendMode } from "@t2code/contracts/scheduledTask";
 import { msg, type Msg } from "gt-i18n";
 
 export const SCHEDULED_TASK_SEND_MODES = ScheduledTaskSendMode.literals;

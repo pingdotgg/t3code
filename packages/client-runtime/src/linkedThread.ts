@@ -1,6 +1,8 @@
 import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { OrchestrationV2ProjectedTurnItem, OrchestrationV2ThreadHistoryPage, OrchestrationV2ThreadProjection, OrchestrationV2ThreadStreamItem } from "@t2code/contracts/orchestrationV2";
 import type { PeerLinkClientPairingResult } from "@t2code/contracts/peerLink";
+import * as Deferred from "effect/Deferred";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Queue from "effect/Queue";

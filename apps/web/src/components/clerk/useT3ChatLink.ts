@@ -35,8 +35,8 @@ function reportFailure(title: string, cause: unknown, m: M) {
 /** Starts and removes the T3 Chat link that raises the T2 Connect tunnel cap. */
 export function useT3ChatLink() {
   const m = useMessages();
-  const linkState = useManagedRelayT3ChatLink();
-  const createLinkRequest = useAtomCommand(createManagedRelayT3ChatLinkRequestCommand, {
+  const linkState = useManagedRelayT2ChatLink();
+  const createLinkRequest = useAtomCommand(createManagedRelayT2ChatLinkRequestCommand, {
     reportFailure: false,
   });
   const unlinkCommand = useAtomCommand(unlinkManagedRelayT2ChatCommand, { reportFailure: false });

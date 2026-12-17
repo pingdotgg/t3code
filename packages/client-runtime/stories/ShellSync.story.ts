@@ -1,10 +1,6 @@
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
-import {
-  ORCHESTRATION_V2_WS_METHODS,
-  OrchestrationV2ShellStreamItem,
-  type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts/orchestrationV2";
-import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import { ThreadId } from "@t2code/contracts/baseSchemas";
+import { ORCHESTRATION_V2_WS_METHODS, OrchestrationV2ShellStreamItem, type OrchestrationV2ThreadShell } from "@t2code/contracts/orchestrationV2";
+import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
 import { describe, expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -15,11 +11,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as EnvironmentShells from "../src/state/environmentShells.ts";
-import {
-  v2Project,
-  v2ShellSnapshot,
-  v2ThreadShell,
-} from "../src/state/orchestrationV2TestFixtures.ts";
+import { v2Project, v2ShellSnapshot, v2ThreadShell } from "../src/state/orchestrationV2TestFixtures.ts";
 import * as ThreadCommandQueue from "../src/state/threadCommandQueue.ts";
 import { recordRpcStream } from "../testkit/story/Runner.ts";
 import * as Story from "../testkit/story/Story.ts";
@@ -39,7 +31,7 @@ const {
 
 const TEST_PR_LINK: ThreadPullRequestLink = {
   host: "github.com",
-  repository: "t3tools/t3code",
+  repository: "ashutoshpw/t2code",
   number: 42,
   url: "https://github.com/t3tools/t3code/pull/42",
   source: "manual",

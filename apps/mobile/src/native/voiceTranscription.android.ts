@@ -1,7 +1,7 @@
 import { requireOptionalNativeModule } from "expo";
 import type { RecorderState, RecordingStatus } from "expo-audio";
 import { msg, type Msg } from "gt-react-native";
-import { translatableMessage } from "@t3tools/client-runtime/errors";
+import { translatableMessage } from "@t2code/client-runtime/errors";
 import { Platform } from "react-native";
 import type { NativeVoiceRecorder } from "../features/voice-input/lazyVoiceRecorder";
 

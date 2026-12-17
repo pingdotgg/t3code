@@ -1,4 +1,5 @@
-import { m } from "~/i18n/messages";
+import { mSource as m } from "gt-react";
+
 import { type CellTextContext, cellPlainText } from "@t2code/client-runtime/spaces";
 import type { SpaceCellValue, SpaceKnownDatabaseProperty } from "@t2code/contracts/spaces";
 

@@ -2,9 +2,7 @@ import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   encodeComposerContextClipboardHtml,
 } from "@t2code/shared/composerContextClipboard";
-import { msg } from "gt-react";
-
-import { m } from "../../i18n/messages";
+import { getMessages, msg } from "gt-react";
 
 import { readMediaPng } from "../media/mediaContent";
 import { focusedClipboard } from "../../threadPopoutStore";

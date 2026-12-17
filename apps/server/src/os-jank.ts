@@ -1,22 +1,5 @@
 import * as HostProcess from "@t2code/shared/HostProcess";
-import {
-  buildEnvironmentCaptureCommand,
-  extractEnvironmentValues,
-  listExistingPosixCliDirs,
-  listLoginShellCandidates,
-  makeWindowsPathReader,
-  mergePathEntries,
-  mergePathValues,
-  type PosixProbe,
-  readEnvironmentFromLoginShell,
-  readPathFromLaunchctl,
-  readUserLoginShell,
-  resolveWindowsEnvironment,
-  runPosixProbe,
-  setWindowsPath,
-  WindowsPathRegistry,
-  WindowsShellEnvironment,
-} from "@t2code/shared/shell";
+import { buildEnvironmentCaptureCommand, extractEnvironmentValues, listExistingPosixCliDirs, listLoginShellCandidates, makeWindowsPathReader, mergePathEntries, mergePathValues, type PosixProbe, readEnvironmentFromLoginShell, readPathFromLaunchctl, readUserLoginShell, resolveWindowsEnvironment, runPosixProbe, setWindowsPath, WindowsPathRegistry, WindowsShellEnvironment } from "@t2code/shared/shell";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

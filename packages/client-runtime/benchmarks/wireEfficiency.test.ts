@@ -3,51 +3,16 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
-import {
-  CheckpointId,
-  CheckpointRef,
-  CheckpointScopeId,
-  CommandId,
-  EnvironmentId,
-  NodeId,
-  ProjectId,
-  ProviderSessionId,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
-import {
-  IssueSummariesInput,
-  IssueSummary,
-  IssueTrackerKind,
-  type IssueRef,
-} from "@t3tools/contracts/issue";
-import {
-  ORCHESTRATION_V2_WS_METHODS,
-  OrchestrationV2Command,
-  OrchestrationV2GetThreadTitlesInput,
-  OrchestrationV2ThreadProjection,
-  type OrchestrationV2Checkpoint,
-  type OrchestrationV2CheckpointScope,
-  type OrchestrationV2ProjectedTurnItem,
-  type OrchestrationV2ProviderCapabilities,
-  type OrchestrationV2ProviderSession,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import {
-  PullRequestRef,
-  PullRequestRefreshSignal,
-  PullRequestSubscribeRefreshesInput,
-  PullRequestSummary,
-} from "@t3tools/contracts/pullRequest";
-import { ReviewDiffPreviewInput, ReviewDiffPreviewResult } from "@t3tools/contracts/review";
-import { WS_METHODS } from "@t3tools/contracts/rpc";
-import {
-  ServerLifecycleStreamEvent,
-  type ServerConfig as ServerConfigType,
-} from "@t3tools/contracts/server";
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
-import { MAX_SOCKET_ACK_WINDOW } from "@t3tools/shared/socketFrameParts";
+import { CheckpointId, CheckpointRef, CheckpointScopeId, CommandId, EnvironmentId, NodeId, ProjectId, ProviderSessionId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import { IssueSummariesInput, IssueSummary, IssueTrackerKind, type IssueRef } from "@t2code/contracts/issue";
+import { ORCHESTRATION_V2_WS_METHODS, OrchestrationV2Command, OrchestrationV2GetThreadTitlesInput, OrchestrationV2ThreadProjection, type OrchestrationV2Checkpoint, type OrchestrationV2CheckpointScope, type OrchestrationV2ProjectedTurnItem, type OrchestrationV2ProviderCapabilities, type OrchestrationV2ProviderSession, type OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { PullRequestRef, PullRequestRefreshSignal, PullRequestSubscribeRefreshesInput, PullRequestSummary } from "@t2code/contracts/pullRequest";
+import { ReviewDiffPreviewInput, ReviewDiffPreviewResult } from "@t2code/contracts/review";
+import { WS_METHODS } from "@t2code/contracts/rpc";
+import { ServerLifecycleStreamEvent, type ServerConfig as ServerConfigType } from "@t2code/contracts/server";
+import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
+import { MAX_SOCKET_ACK_WINDOW } from "@t2code/shared/socketFrameParts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -65,11 +30,7 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import type { FakeWebSocket } from "../testkit/FakeHost.ts";
 import * as Story from "../testkit/story/Story.ts";
 import * as EnvironmentSupervisor from "../src/connection/supervisor.ts";
-import {
-  revertThreadCheckpoint,
-  stopThreadSession,
-  type VisitThreadInput,
-} from "../src/operations/commands.ts";
+import { revertThreadCheckpoint, stopThreadSession, type VisitThreadInput } from "../src/operations/commands.ts";
 import { v2Now, v2Projection, v2ThreadId } from "../src/state/orchestrationV2TestFixtures.ts";
 import { createIssueEnvironmentAtoms } from "../src/state/issues.ts";
 import { createOrchestrationEnvironmentAtoms } from "../src/state/orchestration.ts";
@@ -105,8 +66,8 @@ const CLIENT_WIRE_CEILINGS = {
   "thread-link-lookups-per-message": 1,
 } as const;
 
-const CLIENT_WIRE_REPORT_PATH_ENV = "T3CODE_CLIENT_WIRE_BENCHMARK_REPORT_PATH";
-const CLIENT_WIRE_RESULT_PATH_ENV = "T3CODE_CLIENT_WIRE_BENCHMARK_RESULT_PATH";
+const CLIENT_WIRE_REPORT_PATH_ENV = "T2CODE_CLIENT_WIRE_BENCHMARK_REPORT_PATH";
+const CLIENT_WIRE_RESULT_PATH_ENV = "T2CODE_CLIENT_WIRE_BENCHMARK_RESULT_PATH";
 
 const ENV_ID = EnvironmentId.make("environment-wire-efficiency");
 const PROJECT_ID = ProjectId.make("project-wire-efficiency");
@@ -839,7 +800,7 @@ const measurePullRequestUnrelatedRefreshRefetches = Effect.fn(
   const makeSummary = (number: number): PullRequestSummary => ({
     provider: SourceControlProviderKind.make("github"),
     projectId: PROJECT_ID,
-    repository: "t3tools/t3code",
+    repository: "ashutoshpw/t2code",
     number,
     title: `PR #${number}`,
     url: `https://github.com/t3tools/t3code/pull/${number}`,
@@ -884,7 +845,7 @@ const measurePullRequestUnrelatedRefreshRefetches = Effect.fn(
           const linkedSummaries = createLinkedPullRequestSummaryAtomFamily(runtime);
           const refs = prNumbers.map((number): PullRequestRef => ({
             projectId: PROJECT_ID,
-            repository: "t3tools/t3code",
+            repository: "ashutoshpw/t2code",
             number,
           }));
           const atoms = refs.map((input) => linkedSummaries({ environmentId: ENV_ID, input }));
@@ -909,7 +870,7 @@ const measurePullRequestUnrelatedRefreshRefetches = Effect.fn(
                   scope: {
                     projectId: PROJECT_ID,
                     projectIds: [PROJECT_ID],
-                    repositories: [{ host: "github.com", repository: "t3tools/t3code" }],
+                    repositories: [{ host: "github.com", repository: "ashutoshpw/t2code" }],
                     reference: refs[0],
                   },
                   reason: "mutation",

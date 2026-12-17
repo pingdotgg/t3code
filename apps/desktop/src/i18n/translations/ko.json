@@ -47,32 +47,32 @@
   "4f12f349194f1c68": "WSL 백엔드를 여전히 사용할 수 없습니다",
   "d632cb7228287039": "T2 Code will use the Windows backend for this launch and retry WSL the next time the app starts.",
   "1d2cdba7f33a334f": "WSL 백엔드를 시작할 수 없습니다",
-  "c3833e8fb4e7d79b": "T2 Code를 열 수 있도록 Windows 백엔드로 전환합니다. WSL 배포판을 고친 후 설정 > 공유 및 액세스에서 WSL 백엔드를 다시 켜세요.",
-  "f2fcf18e12c0e62e": "백그라운드 서비스 같은 다른 T2 Code 서버가 이 데이터 디렉터리를 사용 중이거나, 이 디렉터리에 이전 백그라운드 서비스가 설정되어 있습니다. 해당 서버를 중지하거나 `t3 update`를 실행해 보세요. 이전 실행기를 업데이트할 수 없으면 `t3 service uninstall`을 실행하고, 필요하면 최신 CLI에서 `t3 service install`로 다시 설치하세요. `t3`이 없거나 오래되었으면 `npx t3@latest`를 사용하고, 각 명령에 서비스의 T2 홈과 함께 `--base-dir`을 전달하세요. 그런 다음 T2 Code를 다시 여세요. 별도의 T2CODE_HOME을 설정하고 실행 중인 서버와 페어링할 수도 있습니다.",
-  "f0c0472d40ded9c8": [
-    "백그라운드 서비스 같은 다른 T2 Code 서버가 이 데이터 디렉터리를 사용 중이거나, 이 디렉터리에 이전 백그라운드 서비스가 설정되어 있습니다. 해당 서버를 중지하거나 `t3 update`를 실행해 보세요. 이전 실행기를 업데이트할 수 없으면 `t3 service uninstall`을 실행하고, 필요하면 최신 CLI에서 `t3 service install`로 다시 설치하세요. `t3`이 없거나 오래되었으면 `npx t3@latest`를 사용하고, 각 명령에 `",
+  "4e1b2550877dbda5": "Falling back to the Windows backend so T2 Code can open. Re-enable the WSL backend from Settings > Sharing & access once the WSL distro is fixed.",
+  "110767743d9d5d08": "Another T2 Code server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `t2 update`. If the older launcher cannot update, run `t2 service uninstall` and optionally reinstall with `t2 service install` from a current CLI. Use `npx @t2code/cli@latest` if `t2` is missing or outdated, and pass `--base-dir` with the service's T2 home to each command. Then reopen T2 Code. You can also set a separate T2CODE_HOME and pair with the running server.",
+  "5ff6090ad6265426": [
+    "Another T2 Code server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `t2 update`. If the older launcher cannot update, run `t2 service uninstall` and optionally reinstall with `t2 service install` from a current CLI. Use `npx @t2code/cli@latest` if `t3` is missing or outdated, and pass `",
     ["flag"],
-    "`을 전달하세요. 그런 다음 T2 Code를 다시 여세요. 별도의 T2CODE_HOME을 설정하고 실행 중인 서버와 페어링할 수도 있습니다."
+    "` to each command. Then reopen T2 Code. You can also set a separate T2CODE_HOME and pair with the running server."
   ],
-  "da633553704329ef": [
-    "T2 Code 백그라운드 서비스가 이 T2 홈을 사용 중입니다(PID ",
+  "20fa968bafe0255f": [
+    "The T2 Code background service is using this T2 home (PID ",
     ["pid"],
     ", port ",
     ["port"],
     ", version ",
     ["version"],
-    "). `",
+    "). Stop it with `",
     ["command"],
-    "`로 중지한 후 T2 Code를 다시 여세요. 별도의 T2CODE_HOME을 설정하고 실행 중인 서버와 페어링할 수도 있습니다."
+    "` and reopen T2 Code. You can also set a separate T2CODE_HOME and pair with the running server."
   ],
-  "8d2a42527fff502b": [
-    "T2 Code 백그라운드 서비스가 이 T2 홈을 사용 중입니다(PID ",
+  "86a8aa329264d513": [
+    "The T2 Code background service is using this T2 home (PID ",
     ["pid"],
     ", port ",
     ["port"],
-    "). `",
+    "). Stop it with `",
     ["command"],
-    "`로 중지한 후 T2 Code를 다시 여세요. 별도의 T2CODE_HOME을 설정하고 실행 중인 서버와 페어링할 수도 있습니다."
+    "` and reopen T2 Code. You can also set a separate T2CODE_HOME and pair with the running server."
   ],
   "b19c9514f1ce38f9": [
     "Another T2 Code server (for example `t2 serve`, or one started over SSH) is using this T2 home (PID ",

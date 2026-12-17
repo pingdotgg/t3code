@@ -7,14 +7,14 @@ import {
 import { useEffect, useState } from "react";
 import { View } from "react-native";
 
-import { T3ConnectProfilePage } from "./T3ConnectProfilePage";
+import { T2ConnectProfilePage } from "./T2ConnectProfilePage";
 
 const USER_PROFILE_CUSTOM_PAGES = [
   {
-    path: "t3-connect",
-    label: "T3 Connect",
+    path: "t2-connect",
+    label: "T2 Connect",
     icon: "globe",
-    content: <T3ConnectProfilePage />,
+    content: <T2ConnectProfilePage />,
   },
 ] satisfies UserProfileCustomPage[];
 
@@ -28,7 +28,8 @@ export function AccountView(props: { readonly onClose: () => void }) {
   const { onClose } = props;
 
   // Clerk reports sign-in and sign-out only through its auth store (the native views and the
-  // T3 Connect page can each change it), so this follows that store.
+  // T2 Connect page can each change it), so this follows that store.
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- closes this page when another window signs in or out.
   useEffect(() => {
     if (shownSignedIn !== null && isLoaded && (isSignedIn === true) !== shownSignedIn) onClose();
   }, [isLoaded, isSignedIn, onClose, shownSignedIn]);

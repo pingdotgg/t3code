@@ -163,34 +163,37 @@ export const wireServer = Effect.fn("DatabasesIntegration.wireServer")(function*
 type WireRequest = Effect.Success<ReturnType<typeof wireServer>>;
 
 /** Sends one request and decodes the answer as the generated RPC client would. */
-export const call = (request: WireRequest, tag: string, input: unknown) =>
-  Effect.gen(function* () {
-    const rpc = SpacesRpc.group.requests.get(tag);
-    if (rpc === undefined) return yield* Effect.die(`Unknown spaces method ${tag}`);
-    // oxlint-disable-next-line effecttsgo/global-json-in-effect -- the stand-in carries the payload exactly as a socket would.
-    const response = yield* request(tag, JSON.parse(JSON.stringify(input)));
-    // oxlint-disable-next-line effecttsgo/global-json-in-effect -- failure evidence is the raw envelope.
-    if (response._tag !== "Exit") return yield* Effect.die(JSON.stringify(response));
-    if (response.exit._tag === "Success")
-      return decoderFor(tag, rpc.successSchema as Schema.Decoder<unknown>)(response.exit.value);
-    for (const cause of response.exit.cause) {
-      if (cause._tag !== "Fail") continue;
-      // The generated client decodes failures with the rpc's own error schema, which also
-      // carries EnvironmentAuthorizationError from the scope middleware.
-      const decoded = errorDecoderFor(
-        tag,
-        rpc.errorSchema as Schema.Decoder<SpacesCallError>,
-      )(cause.error);
-      return Option.isSome(decoded)
-        ? yield* decoded.value
-        : yield* new SpacesWireFailure({
-            message: "Unexpected Spaces service failure",
-            cause: cause.error,
-          });
-    }
-    // oxlint-disable-next-line effecttsgo/global-json-in-effect -- failure evidence is the raw envelope.
-    return yield* Effect.die(JSON.stringify(response.exit));
-  });
+export const call = Effect.fn("SpacesStandin.call")(function* (
+  request: WireRequest,
+  tag: string,
+  input: unknown,
+) {
+  const rpc = SpacesRpc.group.requests.get(tag);
+  if (rpc === undefined) return yield* Effect.die(`Unknown spaces method ${tag}`);
+  // oxlint-disable-next-line effecttsgo/global-json-in-effect -- the stand-in carries the payload exactly as a socket would.
+  const response = yield* request(tag, JSON.parse(JSON.stringify(input)));
+  // oxlint-disable-next-line effecttsgo/global-json-in-effect -- failure evidence is the raw envelope.
+  if (response._tag !== "Exit") return yield* Effect.die(JSON.stringify(response));
+  if (response.exit._tag === "Success")
+    return decoderFor(tag, rpc.successSchema as Schema.Decoder<unknown>)(response.exit.value);
+  for (const cause of response.exit.cause) {
+    if (cause._tag !== "Fail") continue;
+    // The generated client decodes failures with the rpc's own error schema, which also
+    // carries EnvironmentAuthorizationError from the scope middleware.
+    const decoded = errorDecoderFor(
+      tag,
+      rpc.errorSchema as Schema.Decoder<SpacesCallError>,
+    )(cause.error);
+    return Option.isSome(decoded)
+      ? yield* decoded.value
+      : yield* new SpacesWireFailure({
+          message: "Unexpected Spaces service failure",
+          cause: cause.error,
+        });
+  }
+  // oxlint-disable-next-line effecttsgo/global-json-in-effect -- failure evidence is the raw envelope.
+  return yield* Effect.die(JSON.stringify(response.exit));
+});
 
 export interface DatabasesWorld {
   readonly service: Service;

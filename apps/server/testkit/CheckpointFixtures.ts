@@ -1,21 +1,7 @@
-import {
-  CheckpointId,
-  CheckpointRef,
-  EventId,
-  NodeId,
-  type CheckpointScopeId,
-  type ProviderThreadId,
-  type RunId,
-  type ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2Checkpoint,
-  OrchestrationV2CheckpointScope,
-  OrchestrationV2DomainEvent,
-  OrchestrationV2ProviderCapabilities,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { CheckpointId, CheckpointRef, EventId, NodeId, type CheckpointScopeId, type ProviderThreadId, type RunId, type ThreadId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2Checkpoint, OrchestrationV2CheckpointScope, OrchestrationV2DomainEvent, OrchestrationV2ProviderCapabilities } from "@t2code/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

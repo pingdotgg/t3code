@@ -1,11 +1,10 @@
-import { T, msg } from "gt-react";
+import { mSource as m, T, msg } from "gt-react";
 import type { Editor } from "@tiptap/core";
 import { CopyIcon, RefreshCwIcon } from "lucide-react";
 import { useContext } from "react";
 import { isSpaceBookmarkBlock } from "@t2code/client-runtime/spaces";
 import type { SpaceBlockId } from "@t2code/contracts/spaces";
 
-import { m } from "~/i18n/messages";
 import { MenuItem, MenuSeparator } from "~/components/ui/menu";
 import { toastManager } from "~/components/ui/toast";
 import type { SpaceEditorAdapter } from "../adapter";

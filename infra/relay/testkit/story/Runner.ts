@@ -1,15 +1,5 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import {
-  RelayAccessTokenType,
-  RelayDpopTokenExchangeGrantType,
-  RelayEnvironmentConnectScope,
-  RelayEnvironmentLinkResponse,
-  RelayEnvironmentStatusScope,
-  RelayJwtSubjectTokenType,
-  RelayMobileClientId,
-  RelayMobileRegistrationScope,
-  type RelayPublicClientId,
-} from "@t3tools/contracts/relay";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { RelayAccessTokenType, RelayDpopTokenExchangeGrantType, RelayEnvironmentConnectScope, RelayEnvironmentLinkResponse, RelayEnvironmentStatusScope, RelayJwtSubjectTokenType, RelayMobileClientId, RelayMobileRegistrationScope, type RelayPublicClientId } from "@t2code/contracts/relay";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -96,7 +86,7 @@ export interface LinkedHostState {
   readonly endpoint: {
     readonly httpBaseUrl: string;
     readonly wsBaseUrl: string;
-    readonly providerKind: "manual" | "cloudflare_tunnel" | "t3_relay";
+    readonly providerKind: "manual" | "cloudflare_tunnel" | "t2_relay";
   };
   readonly hostname: string;
   readonly tunnelId: string | null;

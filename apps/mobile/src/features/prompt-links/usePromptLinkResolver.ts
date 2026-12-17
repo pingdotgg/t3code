@@ -1,4 +1,4 @@
-import { useGT } from "gt-react-native";
+import { mSource as m, msg, useGT } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import {
@@ -108,11 +108,7 @@ export function usePromptLinkResolver(params: Readonly<Record<string, unknown>> 
       }),
     );
     if (prompt) {
-      void applyLinkedPromptToThreadDraft(
-        scopedThreadKey(thread.environmentId, thread.id),
-        prompt,
-        promptLinkNotice({ hiddenCharacters: prompt.hiddenCharacters }),
-      );
+      void applyLinkedPromptToThreadDraft(scopedThreadKey(thread.environmentId, thread.id), prompt);
     }
   };
 
@@ -203,11 +199,15 @@ export function usePromptLinkResolver(params: Readonly<Record<string, unknown>> 
     );
     if (request.prompt || pullRequestUnavailable !== null || modelUnavailable) {
       showPromptLinkNotice(
-        promptLinkNotice({
-          hiddenCharacters: request.prompt?.hiddenCharacters ?? 0,
-          modelUnavailable,
-          pullRequestUnavailable,
-        }),
+        m,
+        promptLinkNotice(
+          {
+            hiddenCharacters: request.prompt?.hiddenCharacters ?? 0,
+            modelUnavailable,
+            pullRequestUnavailable,
+          },
+          m,
+        ),
       );
     }
   };
@@ -272,14 +272,18 @@ export function usePromptLinkResolver(params: Readonly<Record<string, unknown>> 
     );
     if (!request.prompt) return;
     showPromptLinkNotice(
+      m,
       [
-        promptLinkNotice({
-          hiddenCharacters: request.prompt.hiddenCharacters,
-          modelUnavailable: prompt !== null && request.provider !== null,
-        }),
+        promptLinkNotice(
+          {
+            hiddenCharacters: request.prompt.hiddenCharacters,
+            modelUnavailable: prompt !== null && request.provider !== null,
+          },
+          m,
+        ),
         prompt
-          ? "The prompt opens in a new task once the clone starts."
-          : "Open the link again after the clone to get the prompt.",
+          ? m(msg("The prompt opens in a new task once the clone starts."))
+          : m(msg("Open the link again after the clone to get the prompt.")),
       ].join("\n\n"),
     );
   };

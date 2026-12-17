@@ -1,5 +1,4 @@
-import { m } from "~/i18n/messages";
-import { T, Var, useGT } from "gt-react";
+import { mSource as m, T, Var, useGT } from "gt-react";
 import { RegistryContext } from "@effect/atom-react";
 import type { EnvironmentId } from "@t2code/contracts";
 import type {

@@ -6,7 +6,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { type EnvironmentId, type ProjectReadFileResult, isProviderWorkspaceSnapshotCurrent, isProviderWorkspaceSnapshotPending, PROVIDER_WORKSPACE_SNAPSHOT_TTL_MS, type ProviderInstanceId, type ServerProvider, type ServerProviderSkill, type ServerProviderSlashCommand } from "@t2code/contracts";
 
 import { deadlineStore } from "./clock.ts";
-import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
+import { maskMarkdownFrontmatter } from "@t2code/shared/markdownFrontmatter";
 import { getProviderClient } from "./providerClients.ts";
 import type { RetainedSkillMentions } from "./state/environmentServers.ts";
 import { type AtomCommand, runAtomCommand } from "./state/runtime.ts";

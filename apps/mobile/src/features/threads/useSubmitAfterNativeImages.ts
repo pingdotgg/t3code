@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useState, useSyncExternalStore } from "react";
 import type { ActiveTurnComposerAction } from "@t2code/client-runtime/state/composer-dispatch";
 
 type HeldSend = { readonly followUp?: ActiveTurnComposerAction };

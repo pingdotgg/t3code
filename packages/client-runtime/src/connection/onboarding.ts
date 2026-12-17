@@ -117,7 +117,7 @@ function differentMachineError(label: string) {
   });
 }
 
-const preparePairingRegistration = Effect.fn(
+export const preparePairingRegistration = Effect.fn(
   "clientRuntime.connection.onboarding.preparePairingRegistration",
 )(function* (input: PairingConnectionInput) {
   const target = yield* resolvePairingTarget(input);

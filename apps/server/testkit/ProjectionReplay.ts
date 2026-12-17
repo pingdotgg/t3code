@@ -7,8 +7,8 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import * as EventStore from "../EventStore.ts";
-import * as ProjectionStore from "../ProjectionStore.ts";
+import * as EventStore from "../src/orchestration-v2/EventStore.ts";
+import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 
 export interface ProjectionReplayVerification {
   readonly valid: boolean;
@@ -35,7 +35,7 @@ export class ProjectionReplay extends Context.Service<
     readonly verify: Effect.Effect<ProjectionReplayVerification, ProjectionReplayError>;
     readonly rebuild: Effect.Effect<ProjectionReplayVerification, ProjectionReplayError>;
   }
->()("t2/orchestration-v2/testkit/ProjectionReplay") {}
+>()("t2/testkit/ProjectionReplay") {}
 
 type ProjectionMetadataRow = {
   readonly schema_version: number;

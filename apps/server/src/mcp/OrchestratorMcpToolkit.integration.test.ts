@@ -151,6 +151,7 @@ describe("orchestrator MCP toolkit", () => {
         ServerEnvironment.ServerEnvironment,
         ServerEnvironment.ServerEnvironment.of({
           getEnvironmentId: Effect.succeed(environmentId),
+          setEnvironmentLabel: () => Effect.void,
           getDescriptor: Effect.succeed(descriptorOf(environmentId, "MCP Replay")),
         }),
       );

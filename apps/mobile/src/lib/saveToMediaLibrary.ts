@@ -26,5 +26,5 @@ export function mediaLibraryKind(mimeType: string): "image" | "video" | null {
 export function saveToMediaLibrary(uri: string, mimeType: string, name: string): Promise<void> {
   return requireNativeModule<{
     saveToMediaLibrary(uri: string, mimeType: string, name: string): Promise<void>;
-  }>("T3NativeControls").saveToMediaLibrary(uri, baseMimeType(mimeType), name);
+  }>("T2NativeControls").saveToMediaLibrary(uri, baseMimeType(mimeType), name);
 }

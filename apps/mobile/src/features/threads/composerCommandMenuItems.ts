@@ -1,9 +1,9 @@
 import type { ServerProvider } from "@t2code/contracts";
 import { rankComposerModelMentions } from "@t2code/client-runtime/composer-model-mentions";
 import { USAGE_LIMITS_COMMAND } from "@t2code/shared/usageLimits";
-import { msg } from "gt-react-native";
+import { mSource as m, msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import type { ModelOption } from "../../lib/modelOptions";
 import type { ComposerCommandItem } from "./ComposerCommandPopover";
 

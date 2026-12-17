@@ -818,7 +818,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             { sessionID: SESSION },
             sessionInfo({ permissions: planRules }),
           ),
-          ...req("session.update", { sessionID: SESSION, permissions: t3Rules }),
+          ...req("session.update", { sessionID: SESSION, permissions: t2Rules }),
           ...req("session.switchAgent", { sessionID: SESSION, agent: "build" }),
           ...promptSeq(),
           execOk(),
@@ -2565,7 +2565,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     (delivery) =>
       Effect.gen(function* () {
         const nextId = MessageId.make(`message:${threadId}:steer:2`);
-        const nextInbox = `msg_t3_steer_${SESSION}:${nextId}`;
+        const nextInbox = `msg_t2_steer_${SESSION}:${nextId}`;
         const reconnect = reconnected(
           {},
           "succeeded",
@@ -3703,7 +3703,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         yield* Effect.addFinalizer(() => mcp.clear(threadId));
         yield* setMcpSession(mcp);
         const server = "t2-code-thread_opencode2-adapter";
-        const addT3 = out("mcp.add", {
+        const addT2 = out("mcp.add", {
           server,
           "location[directory]": WORK,
           config: {
@@ -3716,11 +3716,11 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         const prompts: Array<unknown> = [];
         const { thread } = yield* openResumed(
           [
-            addT3,
+            addT2,
             reply("mcp.add", null),
             ...promptSeq(),
             execOk(),
-            addT3,
+            addT2,
             reply("mcp.add", { status: 500, body: { message: "MCP unavailable" } }),
             ...req("session.instructions.entry.put", {
               sessionID: SESSION,

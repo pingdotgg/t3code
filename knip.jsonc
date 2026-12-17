@@ -70,6 +70,9 @@
         // graphqlgen reads its config.
         "graphql.config.ts",
       ],
+      // Upstream's wire-transfer benchmark extracted its service layers into this
+      // module; the fork's benchmark keeps them inline, so it stays unimported here.
+      "ignore": ["benchmarks/WireTransferBenchmarkLayers.integration.ts"],
       // The generated operations export every selection's class.
       "ignoreIssues": {
         "**/*.graphql.ts": ["exports", "types", "namespaceMembers"],

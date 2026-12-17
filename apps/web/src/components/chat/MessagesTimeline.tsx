@@ -842,6 +842,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     reportLeftEnd,
     restoreReady,
   ]);
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- holds the opening row's scroll position on the mounted list viewport.
   useLayoutEffect(() => {
     const list = listRef.current;
     const viewport = attachedViewport;

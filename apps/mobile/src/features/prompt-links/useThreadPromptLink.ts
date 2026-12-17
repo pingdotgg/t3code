@@ -1,16 +1,11 @@
-import { m } from "../../i18n/messages";
-import { msg } from "gt-react-native";
+import { mSource as m, msg } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { useNavigation } from "@react-navigation/native";
 import { parseThreadLinkPrompt } from "@t2code/shared/promptLinks";
 import { useEffect, useRef } from "react";
 
 import { applyLinkedPromptToThreadDraft } from "./prompt-link-actions";
-import {
-  clearedPromptLinkParams,
-  promptLinkNotice,
-  promptLinkSearchFromParams,
-} from "./prompt-link-model";
+import { clearedPromptLinkParams, promptLinkSearchFromParams } from "./prompt-link-model";
 
 const THREAD_LINK_KEYS = ["prompt"];
 
@@ -36,10 +31,6 @@ export function useThreadPromptLink(
       return;
     }
     if (parsed.value === null) return;
-    void applyLinkedPromptToThreadDraft(
-      threadDraftKey,
-      parsed.value,
-      promptLinkNotice({ hiddenCharacters: parsed.value.hiddenCharacters }),
-    );
+    void applyLinkedPromptToThreadDraft(threadDraftKey, parsed.value);
   }, [navigation, search, threadDraftKey]);
 }

@@ -1,5 +1,5 @@
 import { sha256 } from "@noble/hashes/sha2";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 import { getMessages, setLocale } from "gt-react";
 import JSZip from "jszip";
 import { describe, expect, it, vi } from "vite-plus/test";

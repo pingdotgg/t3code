@@ -45,6 +45,7 @@ const layerHere = Layer.succeed(
   ServerEnvironment.ServerEnvironment,
   ServerEnvironment.ServerEnvironment.of({
     getEnvironmentId: Effect.succeed(hereDescriptor.environmentId),
+    setEnvironmentLabel: () => Effect.void,
     getDescriptor: Effect.succeed(hereDescriptor),
   }),
 );
@@ -58,6 +59,7 @@ const layerFixedPeerLink = (
     PeerLinks.PeerLinks.of({
       link: () => Effect.die("unused"),
       linkUnlessLinked: () => Effect.die("unused"),
+      describe: () => Effect.succeedNone,
       list: Effect.succeed([]),
       names: Effect.succeed([]),
       get: () => Effect.succeedNone,

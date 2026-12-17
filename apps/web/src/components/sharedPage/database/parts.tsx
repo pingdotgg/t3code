@@ -1,5 +1,4 @@
-import { m } from "~/i18n/messages";
-import { useGT, T, Var } from "gt-react";
+import { mSource as m, useGT, T, Var } from "gt-react";
 import type { SpaceDatabaseColor, SpaceKnownDatabaseProperty } from "@t2code/contracts/spaces";
 import type {
   SpaceSharedDataSource,

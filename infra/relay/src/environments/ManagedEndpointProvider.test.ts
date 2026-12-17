@@ -785,7 +785,7 @@ describe("ManagedEndpointProvider", () => {
     return Effect.gen(function* () {
       const readStarted = yield* Deferred.make<void>();
       const releaseRead = yield* Deferred.make<void>();
-      const layer = ManagedEndpointProvider.layerCloudflareBindings(
+      const layer = ManagedEndpointProvider.layerCloudflareClients(
         tunnelClient,
         {} as Cloudflare.DNS.ReadWriteDnsClient,
         {} as Alchemy.BaseRuntimeContext,
@@ -835,7 +835,7 @@ describe("ManagedEndpointProvider", () => {
           }),
         ),
     } as unknown as ManagedTunnelBinding.ManagedTunnelClient;
-    const layer = ManagedEndpointProvider.layerCloudflareBindings(
+    const layer = ManagedEndpointProvider.layerCloudflareClients(
       tunnelClient,
       {} as Cloudflare.DNS.ReadWriteDnsClient,
       {} as Alchemy.BaseRuntimeContext,

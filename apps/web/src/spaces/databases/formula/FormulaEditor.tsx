@@ -1,5 +1,4 @@
-import { m } from "~/i18n/messages";
-import { T, useGT } from "gt-react";
+import { mSource as m, T, useGT } from "gt-react";
 import { knownProperty } from "@t2code/client-runtime/spaces";
 import type { SpacePropertyId } from "@t2code/contracts/spaces";
 import { compile, completions, typeLabel, type FormulaCompletion } from "@t2code/shared/formula";

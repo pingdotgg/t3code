@@ -1,6 +1,6 @@
 import { delegatableScopes, endpointDefaultPreferenceKey, environmentAccessLists, isTailscaleHttpsEndpoint, selectPairingEndpoint } from "@t2code/client-runtime/environment-access";
 import { errorDisplayMessage, thrownErrorMessage } from "@t2code/client-runtime/errors";
-import { m as resolveMessage } from "~/i18n/messages";
+
 import { managedCapabilityDenial } from "@t2code/client-runtime/contract-labels";
 import { SessionPermissions } from "./SessionPermissions";
 import { Navigate, useLocation, useNavigate } from "@tanstack/react-router";

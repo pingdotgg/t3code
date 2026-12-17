@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { EnvironmentId, makeProviderSettingsSchema, SourceControlProviderKind } from "@t2code/contracts";
 import { UNKNOWN_SOURCE_CONTROL_CLIENT } from "@t2code/client-runtime/source-control-clients";
 import * as Schema from "effect/Schema";
-import { mFallback, type Msg } from "gt-react";
+import { mSource, type Msg } from "gt-react";
 
 import { filterAvailableSettingsSearchItems, getSettingsSearchTargetScope, isSettingsSearchScopeAvailable, searchSettings, SETTINGS_NAV_LABELS, SETTINGS_SECTION_LABELS, type SettingsSearchItem, getThreadAutoSettlementSearchAvailability, movedSettingsPath, SETTINGS_SEARCH_ITEMS, sourceControlHostSearchItems, sourceControlHostSettingsSearchId } from "./settingsSearch";
 import ja from "../../i18n/translations/ja.json";
@@ -334,7 +334,7 @@ describe("searchSettings", () => {
       searchSettings(
         "共有辞書",
         SETTINGS_SEARCH_ITEMS,
-        (message) => japanese[mFallback(message)] ?? mFallback(message),
+        (message) => japanese[mSource(message)] ?? mSource(message),
       ).map((item) => item.id),
     ).toContain("speech-project-dictionary");
   });

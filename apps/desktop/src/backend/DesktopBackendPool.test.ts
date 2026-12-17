@@ -35,7 +35,6 @@ import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 import * as DesktopBackendConfiguration from "./DesktopBackendConfiguration.ts";
 import * as DesktopBackendPool from "./DesktopBackendPool.ts";
 import type { DesktopBackendStartConfig } from "./DesktopBackendManager.ts";
-import * as NetService from "@t2code/shared/Net";
 
 // These backends use synthetic PIDs; never spawn the native recovery worker against them.
 vi.mock("./DesktopBackendRecoveryProcess.ts", () => ({

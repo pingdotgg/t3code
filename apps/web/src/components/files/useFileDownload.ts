@@ -1,6 +1,6 @@
 import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { msg, useGT } from "gt-react";
+import { msg, useGT, useMessages } from "gt-react";
 
 import { readHostEnvironmentId } from "~/state/primaryEnvironment";
 

@@ -2795,7 +2795,7 @@ export const layerServerConfigWsRpc = (options: {
                   },
                 })),
                 // The snapshot already carried this label; only later changes are news.
-                Stream.dropWhile((event) => event.payload.label === config.environment.label),
+                Stream.dropWhile((event) => event.payload.label === environmentDescriptor.label),
               );
 
               const liveUpdates = Stream.merge(
@@ -2872,7 +2872,7 @@ export const layerServerConfigWsRpc = (options: {
     }),
   );
 
-export const layerServerLifecycleAndTelemetryWsRpc = (currentSessionId: AuthSessionId) =>
+const layerServerLifecycleAndTelemetryWsRpc = (currentSessionId: AuthSessionId) =>
   ServerLifecycleAndTelemetryWsRpcGroup.toLayer(
     Effect.gen(function* () {
       const analytics = yield* AnalyticsService.AnalyticsService;
@@ -3191,7 +3191,7 @@ export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
   }),
 );
 
-export const layerOrchestrationDispatchWsRpc = (options: {
+const layerOrchestrationDispatchWsRpc = (options: {
   readonly currentSession: EnvironmentAuth.AuthenticatedSession;
   readonly clientAnalyticsProps: Readonly<Record<string, unknown>>;
 }) =>
@@ -3295,7 +3295,7 @@ export const layerOrchestrationDispatchWsRpc = (options: {
     }),
   );
 
-export const layerVcsStatusAndWorkspaceWsRpc = VcsStatusAndWorkspaceWsRpcGroup.toLayer(
+const layerVcsStatusAndWorkspaceWsRpc = VcsStatusAndWorkspaceWsRpcGroup.toLayer(
   Effect.gen(function* () {
     const vcsStatusBroadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
     const review = yield* ReviewService.ReviewService;
@@ -3318,7 +3318,7 @@ export const layerVcsStatusAndWorkspaceWsRpc = VcsStatusAndWorkspaceWsRpcGroup.t
   }),
 );
 
-export const layerTerminalWsRpc = TerminalWsRpcGroup.toLayer(
+const layerTerminalWsRpc = TerminalWsRpcGroup.toLayer(
   Effect.gen(function* () {
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
     const terminalManager = yield* TerminalManager.TerminalManager;

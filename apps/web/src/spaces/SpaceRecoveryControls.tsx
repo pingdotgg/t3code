@@ -1,5 +1,5 @@
-import { m } from "~/i18n/messages";
-import { msg, useGT, T } from "gt-react";
+import { mSource as m, msg, useGT, T } from "gt-react";
+
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { useContext, useImperativeHandle, useState, useSyncExternalStore, type Ref } from "react";
 import { useRouter } from "@tanstack/react-router";

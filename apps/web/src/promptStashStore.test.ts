@@ -225,6 +225,7 @@ describe("promptStashStore", () => {
       }),
     );
     store.finalizeEntryImages("with-file", {
+      sourceImageIds: [],
       attachments: [],
       droppedImageNames: [],
       unreadableImageNames: [],
@@ -239,6 +240,7 @@ describe("promptStashStore", () => {
     store.takeEntry("racing");
 
     const { attached } = store.finalizeEntryImages("racing", {
+      sourceImageIds: [],
       attachments: [],
       droppedImageNames: [],
       unreadableImageNames: [],

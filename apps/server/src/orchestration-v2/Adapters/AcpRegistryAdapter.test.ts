@@ -5,9 +5,9 @@ import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { ProviderUserInputAnswers, RuntimeMode } from "@t2code/contracts/providerPolicy";
 import * as AcpRegistryRuntimeCoordinator from "@t2code/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import * as AcpRegistrySupport from "@t2code/provider-acp-registry/server/AcpRegistrySupport";
-import { AcpRegistryAdapterDriver, AcpRegistryAdapterV2Driver, AcpRegistryDriver } from "@t2code/provider-acp-registry/server";
+import { AcpRegistryAdapterDriver } from "@t2code/provider-acp-registry/server";
 import { AcpRegistryDriver } from "@t2code/provider-acp-registry/server/driver";
-import { ACP_REGISTRY_PROVIDER, makeAcpRegistryAdapter, type AcpRegistryLiveConfiguration, makeAcpRegistryAdapterV2 } from "@t2code/provider-acp-registry/testing";
+import { ACP_REGISTRY_PROVIDER, makeAcpRegistryAdapter, type AcpRegistryLiveConfiguration } from "@t2code/provider-acp-registry/testing";
 import { ACP_SESSION_MODE_OPTION_ID } from "@t2code/provider-acp/server/sessionConfig";
 import { acpRequestError, acpTransportError, defaultAcpInitializeResult, makeFakeAcpRuntime, type FakeAcpRuntimeAttachment, type FakeAcpRuntimeController, type FakeAcpRuntimeOptions } from "@t2code/provider-acp/testing";
 import { makeProviderFailure } from "@t2code/provider-core/server/failure";
@@ -869,7 +869,7 @@ describe("AcpRegistryAdapter", () => {
             threadId: ThreadId.make("thread-launch-env"),
             providerSessionId: ProviderSessionId.make("session-launch-env"),
             modelSelection: { instanceId, model: "default" },
-            runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy.make({
               runtimeMode: "full-access",
               interactionMode: "default",
               cwd: process.cwd(),

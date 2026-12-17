@@ -454,12 +454,12 @@ function withContextSources(
     if (record.kind === "response" && "citation" in record) {
       const { threadId, environmentId } = record.citation;
       const source = escapeHandoffJson({ threadId, environmentId, itemId: record.itemId });
-      text += `\n[Reply ${record.contextId}: t3_thread_read(${source})]`;
+      text += `\n[Reply ${record.contextId}: t2_thread_read(${source})]`;
       emitted.add(key);
     } else if (record.kind === "thread" && "threadId" in record) {
       const { threadId, environmentId } = record;
       const source = escapeHandoffJson({ threadId, environmentId });
-      text += `\n[Thread ${record.contextId}: t3_thread_read(${source})]`;
+      text += `\n[Thread ${record.contextId}: t2_thread_read(${source})]`;
       emitted.add(key);
     }
   }

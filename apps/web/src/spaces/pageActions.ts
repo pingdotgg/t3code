@@ -1,5 +1,5 @@
-import { m } from "~/i18n/messages";
-import { msg } from "gt-react";
+import { mSource as m, msg } from "gt-react";
+
 import { copyTitle, type SpacePageNavigationTarget } from "@t2code/client-runtime/spaces";
 import { executeAtomQuery, runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t2code/contracts";

@@ -1,4 +1,4 @@
-import { thrownErrorMessage } from "@t2code/client-runtime/errors";
+import { thrownErrorMessage, markedTextEnglish, type MarkedText } from "@t2code/client-runtime/errors";
 import type { AuthBrowserSessionResult, AuthSessionState } from "@t2code/contracts/auth";
 import { EnvironmentHttpCommonError, type EnvironmentHttpCommonError as EnvironmentHttpCommonErrorType } from "@t2code/contracts/environmentHttp";
 import { PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t2code/contracts/ipc";

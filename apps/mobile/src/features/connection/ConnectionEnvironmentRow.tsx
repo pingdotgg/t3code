@@ -124,7 +124,7 @@ export function ConnectionEnvironmentRow(props: {
         ? (errorDisplayMessage(error, m) ?? error.message)
         : gt`The environment could not be updated.`,
     );
-  }, [label, url, props, gt]);
+  }, [label, url, props, gt, m]);
 
   const toggleLabel = props.opensDetails
     ? gt`Manage ${{ environment: props.environment.environmentLabel }}`

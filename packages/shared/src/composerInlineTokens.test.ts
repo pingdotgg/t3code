@@ -82,7 +82,7 @@ describe("collectComposerInlineTokens", () => {
 
   it("ignores `$` in file links and context references wherever they sit", () => {
     const text =
-      "$a$ [cost $a+b$](t3-context://v1/image/ctx_abc) [posts.$id.tsx](posts.$id.tsx) and $x$ ok";
+      "$a$ [cost $a+b$](t2-context://v1/image/ctx_abc) [posts.$id.tsx](posts.$id.tsx) and $x$ ok";
     expect(
       composerMathRanges(text, markdownMathRanges).map(({ source, start }) => [source, start]),
     ).toEqual([
@@ -183,6 +183,18 @@ describe("collectComposerInlineTokens", () => {
       },
     ]);
     expect(collectComposerInlineTokens("Ignore @... and @expo/ui, next")).toEqual([]);
+    for (const [text, value, start] of [
+      ["看 @AGENTS.md。 谢谢", "AGENTS.md", 2],
+      ["（看 @AGENTS.md）。 谢谢", "AGENTS.md", 3],
+      ["See @AGENTS.md… then", "AGENTS.md", 4],
+      ["看 @文档（旧）。 谢谢", "文档（旧）", 2],
+      ["(see @foo（1) next", "foo（1", 5],
+    ] as const) {
+      const end = start + 1 + value.length;
+      expect(collectComposerInlineTokens(text)).toEqual([
+        { type: "mention", value, source: `@${value}`, start, end },
+      ]);
+    }
   });
 
   it("keeps a file link chip when sentence punctuation follows it", () => {

@@ -1458,7 +1458,7 @@ const maskVersionFolders = (commandPath: string) =>
     .join("/");
 
 /**
- * Names an installation alike across T3 servers and the versions it updates through: the real
+ * Names an installation alike across T2 Code servers and the versions it updates through: the real
  * file past links and PATH wrappers, with version folders masked, since an update re-points a
  * link to a new one (`claude/versions/X`, Homebrew's `Cellar/<formula>/X`, Codex `releases/X`).
  * An npm global updates in place, and its prefix can sit in a Node version's folder.

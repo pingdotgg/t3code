@@ -29,7 +29,7 @@ import { providerSkillHasFile, providerSkillInstructions, dedupeProviderSkillsBy
 import { formatComposerModelMention } from "@t2code/client-runtime/composer-model-mentions";
 import { useAtomRefresh } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
-import { mSource, msg, useGT, useMessages } from "gt-react-native";
+import { msg, useGT, useMessages } from "gt-react-native";
 import { useEffect, useState } from "react";
 
 import type { ComposerEditorSelection } from "../../components/ComposerEditor";

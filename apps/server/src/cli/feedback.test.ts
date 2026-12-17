@@ -20,6 +20,7 @@ import { makeCli } from "../binCli.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { FEEDBACK_OFF_MESSAGE, T2_CLI_COMMANDS } from "../feedback/FeedbackReport.ts";
 import * as McpBridge from "../mcp/AcpMcpStdioBridge.ts";
+import * as Thread from "./thread.ts";
 import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
@@ -51,11 +52,12 @@ const listedPaths = (command: Command.Command.Any, path: string): ReadonlyArray<
   ),
 ];
 
-it("feedback subjects name every listed t2 command", () => {
-  expect([...T2_CLI_COMMANDS].sort()).toEqual(
-    [...listedPaths(makeCli({ cloudEnabled: true }), "t2")].sort(),
-  );
-});
+it.effect("feedback subjects name every listed t2 command", () =>
+  Effect.gen(function* () {
+    const cli = yield* makeCli({ cloudEnabled: true });
+    expect([...T2_CLI_COMMANDS].sort()).toEqual([...listedPaths(cli, "t2")].sort());
+  }),
+);
 
 const hidden = (tool: string) =>
   new McpBridge.AcpMcpBridgeError({
@@ -124,8 +126,10 @@ it.effect("points to Labs only when the server hides the feedback tool", () =>
       using _session = vi
         .spyOn(McpBridge, "mcpToolSession")
         .mockReturnValue(Effect.succeed({ call: call ?? (() => Effect.die("no call expected")) }));
-
-      yield* expectOneLine(args, baseDir, stderr);
+      // Context.Reference memoizes its default, so the connector must be handed the live spy.
+      yield* expectOneLine(args, baseDir, stderr).pipe(
+        Effect.provideService(Thread.ThreadToolSessionConnector, McpBridge.mcpToolSession),
+      );
     }
     // Off is read from the settings file alone: listing opened no database, so none exists.
     const dbPath = path.join(baseDir, "userdata", "statev2.sqlite");

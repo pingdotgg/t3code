@@ -58,12 +58,12 @@
     ["organization"],
     " のポリシーでは、プロジェクトのワークツリーレイアウトコマンドは許可されていません。"
   ],
-  "b13dfb8a465528df": [
-    "エージェントが ",
+  "8e4f1bddfe0d6d4a": [
+    "Prepare context while the agent works with ",
     ["providers"],
-    " で作業中にコンテキストを準備します。",
+    ". For ",
     ["openCode"],
-    " では、次に T2 Code がサーバーを起動したときに変更が反映されます。Codex のテストでは待ち時間が 7～8 秒から 約 20 ミリ秒に短縮されました。Codex にはリモート圧縮 v2 が必要で、変更は次のターンで反映されます。"
+    ", changes apply the next time T2 Code starts the server. In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn."
   ],
   "5d32a2f2dc3fa825": "デフォルトを使用",
   "9166fb07e13f1ba7": "戻ってきたとき",
@@ -10372,6 +10372,12 @@
     ],
     "」に制限されています。"
   ],
+  "31341de2046da14c": "Send the first message before scheduling follow-ups.",
+  "923562380ed1a926": "You cannot schedule messages in this environment.",
+  "916e8f2b3e934b62": "Finish editing the queued message first.",
+  "daa85ec925cca4e0": "Text only. Remove attachments and context to schedule.",
+  "f5c3b4e6f1c62fdd": "Write a message first.",
+  "49febc57d9c61e8a": "Scheduled message",
   "d7cb45af5c78b157": "ローカルのチェックアウトまたはワークツリー",
   "4a5b2fa42b4f00e5": "ブランチとプルリクエスト",
   "aa3c0b142e86e0b7": "変更",
@@ -13011,9 +13017,15 @@
   "ec4bf0bce12d6b9c": "リンクしています...",
   "3e42814d5a07cf27": "リンク",
   "d623762e04508b76": [
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " が ",
-    { "i": 2, "v": "v" },
+    {
+      "i": 2,
+      "v": "v"
+    },
     " へのマージを希望しています"
   ],
   "2fa87a620c5db1e0": "プルリクエストをリンク",
@@ -13748,9 +13760,32 @@
   "4b45e056cfaefaf6": "スレッドから除外",
   "5f029a6440de2840": "リンクされた項目を利用できません",
   "f4c3f09d10b451b3": "スレッドの環境を利用できません。",
-  "d2645d42c8609ac7": [["count", "plural", { "other": [["count"], " 件リンク済み"] }]],
-  "5b244ccb8a5d771e": [["count", "plural", { "other": [["count"], " 件オープン"] }]],
-  "a3d03da7c8b9912e": [{ "i": 1, "v": "v" }, " ", "にリンク"],
+  "d2645d42c8609ac7": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 件リンク済み"]
+      }
+    ]
+  ],
+  "5b244ccb8a5d771e": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 件オープン"]
+      }
+    ]
+  ],
+  "a3d03da7c8b9912e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    "にリンク"
+  ],
   "106c1bf3308a8c33": "監視中: チェックの完了、コメントの追加、ブランチの競合が発生するとエージェントが起動します",
   "15a560968264b0ed": "開く",
   "a4e0e1e0bad3dcd8": "リンクされたプルリクエストはありません",
@@ -17882,9 +17917,7 @@
   "2af9803f8d97f2e2": "折りたたみ",
   "0f2f621b14cb9594": "展開",
   "04f0afcb696860e0": "自動で開くパネルをデフォルトにリセット",
-  "1fdf38562bbcf86e": "Claude または Codex のターンの後、空の入力欄に次のメッセージの予測を表示します。Tab で使用します。毎回、プランでキャッシュされたリクエストが 1 つ追加されます。Codex 0.165 以降が必要です。Claude のスレッドは再起動時に更新されます。",
   "c6fcc247fc1ddb08": "次のプロンプトの提案をデフォルトにリセット",
-  "ab8c13ed56c1c28b": "次のプロンプトを提案",
   "d0f59e3bd18a620a": "200,000 トークンを超えるアイドル状態の Claude スレッドを圧縮するタイミングです。戻ってきた後、プロンプトキャッシュの有効期限の直前、またはしない、から選びます。Claude プロバイダーごとに上書きできます。",
   "c4187917b1a58a7f": "「アイドル状態のスレッドを圧縮」をデフォルトにリセット",
   "e4ca6af30278cfd4": "新しいプロジェクト",
@@ -19231,6 +19264,7 @@
   "12036a935185b94f": "この設定を保存するには環境に接続してください。",
   "a13bf104e9658b64": "この上書きをリセットするには、選択したチェックアウトに接続するか、その環境を更新してください。",
   "ccbf9b85953438d9": "これらの上書きをリセットするには環境に接続してください。",
+  "cead12700d0dd3c4": "This setting no longer exists in the T2 Code version this environment runs.",
   "bb07d11abf370eed": "バックグラウンドポリシーの詳細",
   "0a8e9faa011e7f80": [["title"], " をデフォルトにリセット"],
   "c0b6755ebd063022": "上書きをデフォルトにリセット",

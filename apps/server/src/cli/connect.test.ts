@@ -1,6 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- CLI integration exercises the Node HTTP boundary.
-import * as NodeHttp from "node:http";
 
+import * as NodeHttp from "node:http";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t2code/shared/HostProcess";
@@ -15,7 +15,6 @@ import * as Layer from "effect/Layer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Option from "effect/Option";
 import * as TestConsole from "effect/testing/TestConsole";
-
 import { runCliWith } from "../binCli.ts";
 import { CLOUD_CLI_DESIRED_LINK_SECRET } from "../cloud/CliState.ts";
 import {
@@ -245,13 +244,10 @@ it.layer(
         state: { ...state, pid: process.pid },
       });
 
-      yield* Command.runWith(makeCli({ cloudEnabled: true }), { version: "0.0.0" })([
-        "connect",
-        "link",
-        "--headless",
-        "--base-dir",
-        baseDir,
-      ]).pipe(
+      yield* runCliWith(["connect", "link", "--headless", "--base-dir", baseDir], {
+        version: "0.0.0",
+        cloudEnabled: true,
+      }).pipe(
         Effect.provide(
           ConfigProvider.layer(
             ConfigProvider.fromEnv({ env: { T2CODE_CLOUDFLARED_PATH: relayClientPath } }),

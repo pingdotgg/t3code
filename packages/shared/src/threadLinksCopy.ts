@@ -1,6 +1,6 @@
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
-import { msg, mFallback } from "gt-i18n";
+import { msg, mSource } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { formatThreadLink, replaceThreadLinks, threadLinkCandidates, threadLinkLabelText, type ThreadLink } from "./threadLinks.ts";

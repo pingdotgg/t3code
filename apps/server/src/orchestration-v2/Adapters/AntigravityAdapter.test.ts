@@ -1523,7 +1523,7 @@ describe("AntigravityAdapter html_render pages", () => {
             typeof e === "object" &&
             e !== null &&
             "name" in e &&
-            e.name === "t3-tool-exposure" &&
+            e.name === "t2-tool-exposure" &&
             "value" in e &&
             e.value === "deferred-proxy",
         ),
@@ -1992,6 +1992,86 @@ describe("AntigravityAdapter work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  // A background command can finish while the initial prompt's final reply is still in flight,
+  // so the tool is already `completed` when session/prompt returns end_turn while its wake sits
+  // unread in the inbox.
+  it.effect(
+    "keeps the run open when a background command finishes before end_turn with an unread wake",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("t2-agy-pre-settle-");
+        const cmd = {
+          toolCallId: "call_mix",
+          kind: "execute",
+          title: "python3 voice.py mix",
+          rawInput: { CommandLine: "python3 voice.py mix", WaitMsBeforeAsync: 10000 },
+        } as const;
+        yield* profile.writeJson(SESSION_ID, "messages", "msg-1.json", {
+          id: "msg-1",
+          priority: "MESSAGE_PRIORITY_HIGH",
+          sender: `${SESSION_ID}/task-1`,
+        });
+        const agy = yield* openRunningCommand(
+          {},
+          {
+            profileDirectory: profile.dir,
+            initialToolCalls: [
+              { sessionUpdate: "tool_call", ...cmd, status: "in_progress" },
+              {
+                sessionUpdate: "tool_call_update",
+                ...cmd,
+                status: "completed",
+                rawOutput: { output: "mixed.mp4", exit_code: 0 },
+              },
+            ],
+          },
+        );
+        const turn = yield* agy.thread.startTurn("chart");
+        yield* agy.awaitPromptSettled();
+        assert.equal(yield* Queue.take(agy.scheduledFinalizes), "2 minutes");
+
+        yield* TestClock.adjust("9 seconds");
+        yield* agy.send(u.msg("Mix finished."));
+        assert.equal(yield* Queue.take(agy.scheduledFinalizes), "2 minutes");
+        yield* profile.writeJson(SESSION_ID, "messages", "read.json", { "msg-1": true });
+        yield* profile.writeTranscript(SESSION_ID, [tStep(2, "PLANNER_RESPONSE", "Mix finished.")]);
+        yield* agy.send(AGY_USAGE);
+        assert.equal(yield* Queue.take(agy.scheduledFinalizes), "3000 millis");
+        yield* TestClock.adjust("3 seconds");
+
+        const terminal = yield* turn.awaitTerminal();
+        assert.equal(terminal.status, "completed");
+        assert.include(agy.harness.assistantText(turn), "Mix finished.");
+        assert.lengthOf(agy.offers, 0);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  // agy names its background commands `<session>/task-<n>`; the agent passes that to
+  // t2_background_wait, which must not fail since the adapter already holds the run open.
+  it.effect("accepts t2_background_wait for a command it already tracks", () =>
+    Effect.gen(function* () {
+      const agy = yield* openRunningCommand({ WaitMsBeforeAsync: 10000 });
+      assert.isTrue(
+        agy.harness.capabilities.tools.supportsBackgroundWait,
+        "Antigravity must advertise supportsBackgroundWait so t2_background_wait is exposed",
+      );
+      yield* agy.thread.startTurn("chart");
+      yield* agy.awaitPromptSettled();
+      const taskIds = [`${SESSION_ID}/task-2`];
+      assert.isDefined(
+        agy.harness.session.awaitBackgroundTasks,
+        "t2_background_wait must not be unsupported",
+      );
+      const result = yield* agy.harness.session.awaitBackgroundTasks!({
+        providerThread: agy.thread.currentProviderThread(),
+        taskIds,
+        awaited: true,
+      });
+      assert.deepEqual(result.matched, taskIds);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  // `waiting=false` lets the run end while the command keeps running, as with a daemon.
   it.effect("ends the run when t2_background_wait releases a running command", () =>
     Effect.gen(function* () {
       const agy = yield* openRunningCommand({ WaitMsBeforeAsync: 10000 });

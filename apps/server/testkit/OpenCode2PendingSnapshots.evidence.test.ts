@@ -9,8 +9,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
-import { OpenCode2OrchestratorReplayHarness } from "../Adapters/OpenCode2AdapterV2.testkit.ts";
-import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
+import { OpenCode2OrchestratorReplayHarness } from "../src/orchestration-v2/Adapters/OpenCode2Adapter.testkit.ts";
+import * as ProviderAdapterRegistry from "../src/orchestration-v2/ProviderAdapterRegistry.ts";
 import { findReplayFixture, runReplayFixture } from "./ProviderReplayFixtures.ts";
 
 // Evidence driver: replays recorded OpenCode 2 fixtures through
@@ -37,7 +37,7 @@ const ROWS: ReadonlyArray<Row> = [
 const tasksOf = (tasks: ReadonlyArray<{ readonly taskId: string }> | undefined) =>
   `[${(tasks ?? []).map((task) => task.taskId).join(",")}]`;
 
-const describeEvent = (event: ProviderAdapter.ProviderAdapterV2Event): string | undefined => {
+const describeEvent = (event: ProviderAdapter.ProviderAdapterEvent): string | undefined => {
   switch (event.type) {
     case "provider_thread.updated":
       return `provider_thread.updated native=${event.providerThread.nativeThreadRef?.nativeId ?? "?"} pendingBackgroundWork=${String(event.pendingBackgroundWork)} pendingBackgroundTasks=${tasksOf(event.providerThread.pendingBackgroundTasks)}`;
@@ -53,7 +53,7 @@ const describeEvent = (event: ProviderAdapter.ProviderAdapterV2Event): string | 
 };
 
 const tappedHarness = (
-  record: (event: ProviderAdapter.ProviderAdapterV2Event) => void,
+  record: (event: ProviderAdapter.ProviderAdapterEvent) => void,
 ): typeof OpenCode2OrchestratorReplayHarness => ({
   ...OpenCode2OrchestratorReplayHarness,
   makeProviderAdapterRegistryLayer: (
@@ -68,7 +68,7 @@ const tappedHarness = (
           get: (instanceId: ProviderInstanceId) =>
             registry.get(instanceId).pipe(
               Effect.map((adapter) =>
-                ProviderAdapter.ProviderAdapterV2.of({
+                ProviderAdapter.ProviderAdapter.of({
                   ...adapter,
                   openSession: (input) =>
                     adapter.openSession(input).pipe(
@@ -95,7 +95,7 @@ const runRow = (row: Row) =>
     const driver = fixture?.providers.find((provider) => provider.driver === "opencode");
     assert.isDefined(fixture);
     assert.isDefined(driver);
-    const events: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+    const events: Array<ProviderAdapter.ProviderAdapterEvent> = [];
     const lines: Array<string> = [];
     const emit = (line: string) => lines.push(line);
     emit(`== ${row.id} ${row.fixture} (recorded fixture) ==`);

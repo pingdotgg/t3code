@@ -1,5 +1,5 @@
-import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts/environment";
-import type { ServerConfigStreamEvent } from "@t3tools/contracts/server";
+import { ORCHESTRATION_PROTOCOL_VERSION } from "@t2code/contracts/environment";
+import type { ServerConfigStreamEvent } from "@t2code/contracts/server";
 import { expect } from "@effect/vitest";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -11,29 +11,10 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 
-import {
-  BearerConnectionCredential,
-  BearerConnectionProfile,
-  BearerConnectionRegistration,
-} from "../../src/connection/catalog.ts";
-import {
-  BearerConnectionTarget,
-  ConnectionBlockedError,
-  ConnectionTransientError,
-  type ConnectionBlockedReason,
-  type ConnectionFailureCause,
-  type ConnectionTarget,
-  type ConnectionTransientReason,
-  type SupervisorConnectionState,
-} from "../../src/connection/model.ts";
-import {
-  presentConnectionState,
-  type EnvironmentConnectionPhase,
-} from "../../src/connection/presentation.ts";
-import {
-  PullRequestRoutingPermissions,
-  type PullRequestRoutingPermission,
-} from "../../src/connection/pullRequestRoutingPermissions.ts";
+import { BearerConnectionCredential, BearerConnectionProfile, BearerConnectionRegistration } from "../../src/connection/catalog.ts";
+import { BearerConnectionTarget, ConnectionBlockedError, ConnectionTransientError, type ConnectionBlockedReason, type ConnectionFailureCause, type ConnectionTarget, type ConnectionTransientReason, type SupervisorConnectionState } from "../../src/connection/model.ts";
+import { presentConnectionState, type EnvironmentConnectionPhase } from "../../src/connection/presentation.ts";
+import { PullRequestRoutingPermissions, type PullRequestRoutingPermission } from "../../src/connection/pullRequestRoutingPermissions.ts";
 import type { EnvironmentNotRegisteredError } from "../../src/connection/registry.ts";
 import { connectionRouteId, connectionRoutes } from "../../src/connection/routes.ts";
 import * as EnvironmentSupervisor from "../../src/connection/supervisor.ts";

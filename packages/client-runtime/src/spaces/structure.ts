@@ -1,4 +1,4 @@
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 
 import { EnvironmentId } from "@t2code/contracts";
 import * as C from "@t2code/contracts/spaces";
@@ -245,7 +245,7 @@ export class SpaceRootReorder {
       this.#update({ position: null });
       if (location.kind === "root") {
         this.#update({
-          notice: (this.#ports.resolve ?? mFallback)(
+          notice: (this.#ports.resolve ?? mSource)(
             msg("Use First / Next roots in the source space to prove its original successor."),
           ),
         });
@@ -295,7 +295,7 @@ export class SpaceRootReorder {
             roots: [],
           },
         },
-        notice: (this.#ports.resolve ?? mFallback)(msg("Original owner and successor are proven.")),
+        notice: (this.#ports.resolve ?? mSource)(msg("Original owner and successor are proven.")),
       });
     });
   }
@@ -1235,7 +1235,7 @@ export class SpaceRootReorder {
       const receipt = await this.#ports.receipt({ request: copy(p.request) });
       if (receipt.status === "unknown") {
         this.#update({
-          notice: (this.#ports.resolve ?? mFallback)(
+          notice: (this.#ports.resolve ?? mSource)(
             msg(
               "Receipt expired or unknown. The exact operation is retained; it cannot be reissued.",
             ),
@@ -1347,7 +1347,7 @@ export class SpaceRootReorder {
       await this.#ports.store.write(this.environmentId, journal);
       this.#update({
         journal,
-        notice: (this.#ports.resolve ?? mFallback)(
+        notice: (this.#ports.resolve ?? mSource)(
           msg(
             "Metadata conflicted. The exact attempted intent is retained. Inspect explicitly before choosing a new intent.",
           ),
@@ -1492,7 +1492,7 @@ export class SpaceRootReorder {
       await this.#ports.store.write(this.environmentId, journal);
       this.#update({
         journal,
-        notice: (this.#ports.resolve ?? mFallback)(
+        notice: (this.#ports.resolve ?? mSource)(
           msg(
             "Placement conflicted. The attempted placement is retained. Reinspect explicitly to start a new intent.",
           ),
@@ -1762,7 +1762,7 @@ export class SpaceRootReorder {
         window: null,
         position: null,
         recoveryPreview: null,
-        notice: (this.#ports.resolve ?? mFallback)(
+        notice: (this.#ports.resolve ?? mSource)(
           msg("Inspect a new operation and confirm its current guards."),
         ),
       });

@@ -1,5 +1,4 @@
-import { m } from "../../i18n/messages";
-import { msg, useGT, T, Var } from "gt-react-native";
+import { mSource as m, msg, useGT, T, Var } from "gt-react-native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useNavigation, usePreventRemove } from "@react-navigation/native";
 import { canBrowseSpaces } from "@t2code/client-runtime/state/spaces";

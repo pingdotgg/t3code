@@ -1368,7 +1368,7 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
         ),
         [
           {
-            sessionUpdate: "_t3_unknown",
+            sessionUpdate: "_t2_unknown",
             originalSessionUpdate: "prompt_suggestions_update",
             raw: malformed,
           },

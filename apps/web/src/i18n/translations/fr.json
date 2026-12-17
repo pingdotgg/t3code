@@ -41,15 +41,27 @@
   "38a44e5419e8155a": ["La politique de ", ["organization"], " n’autorise pas la connexion depuis d’autres appareils."],
   "9f63780fba436eaf": ["La politique de ", ["organization"], " n’autorise pas T2 Connect."],
   "ce3cd163937e0408": ["La politique de ", ["organization"], " n’autorise pas les tâches webhook."],
-  "dd55ffa14363ed2b": ["La politique de ", ["organization"], " n’autorise pas l’import des cookies du navigateur."],
-  "dd955cc248d3f3c2": ["La stratégie de ", ["organization"], " n’autorise pas l’ouverture des serveurs locaux de cette machine sur d’autres appareils."],
-  "dd51c3de69b95eeb": ["La politique de ", ["organization"], " n’autorise pas les commandes de disposition des worktrees des projets."],
-  "b13dfb8a465528df": [
-    "Prépare le contexte pendant que l’agent travaille avec ",
+  "dd55ffa14363ed2b": [
+    "La politique de ",
+    ["organization"],
+    " n’autorise pas l’import des cookies du navigateur."
+  ],
+  "dd955cc248d3f3c2": [
+    "La stratégie de ",
+    ["organization"],
+    " n’autorise pas l’ouverture des serveurs locaux de cette machine sur d’autres appareils."
+  ],
+  "dd51c3de69b95eeb": [
+    "La politique de ",
+    ["organization"],
+    " n’autorise pas les commandes de disposition des worktrees des projets."
+  ],
+  "8e4f1bddfe0d6d4a": [
+    "Prepare context while the agent works with ",
     ["providers"],
-    ". Pour ",
+    ". For ",
     ["openCode"],
-    ", les changements prennent effet au prochain démarrage du serveur par T2 Code. Lors des tests avec Codex, les pauses sont passées de 7 à 8 secondes à environ 20 ms. Codex nécessite la compaction à distance v2 et applique les changements au tour suivant."
+    ", changes apply the next time T2 Code starts the server. In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn."
   ],
   "5d32a2f2dc3fa825": "Utiliser la valeur par défaut",
   "9166fb07e13f1ba7": "À votre retour",
@@ -996,7 +1008,6 @@
   "7998b80e7bd5c098": [["host"], " a envoyé une mise à jour de la configuration du serveur que ce client n’a pas pu lire."],
   "0c2ec130fcde3ee4": [["host"], " a envoyé une configuration de serveur incompatible."],
   "e64a058cde21bcdc": "Mettez à jour le client et le serveur vers des versions compatibles.",
-  "cb3c6a0b4a26243a": "Texte marqué.",
   "d3c7d3d7c457c952": "vous",
   "86b32a04ccfbad35": "un agent",
   "5fd3e9d8430ef53c": "En attente",
@@ -1257,7 +1268,7 @@
     "."
   ],
   "bea831d808c58a30": "Échec de la mise à jour du serveur :",
-  "806f44c2bf6a1aa6": "Outils T2 Code",
+  "057431a05e47c45a": "T2 Code tools",
   "4794fd5ae2302a97": ["Toujours autorisés : ", ["count"]],
   "7d58eea9b7b3617b": "Impossible de synchroniser les données de l’environnement.",
   "9333b0820a073585": "Ce serveur ne peut pas ajouter de blocs à une page.",
@@ -2951,38 +2962,10 @@
   "39adbae8d6cc5a6e": ["dans ", ["duration"]],
   "ef8e07afd76da1f0": ["↻ ", ["duration"]],
   "cae675e4fe1f0bae": ["réinitialisation dans ", ["duration"]],
-  "b6ce3d3b43671157": "Compte",
-  "b3f11f03195b5d6b": "Par semaine",
   "e55b6868eba798d4": "Session",
-  "9cdef6d684681d39": "Par mois",
-  "bc16681dd895f297": [["ready"], " sur ", ["total"], " disponibles"],
-  "1d3c43da6f19c73b": "Actualisation requise",
-  "e3850871b1b234e2": "Données incomplètes",
-  "fc18083961f52b71": "Certains modèles disponibles",
-  "2b6ecc8373491465": ["Limite de ", ["limit"], " atteinte"],
-  "9977241166f6d901": "Disponible",
-  "8d5e528dbc9f8bd6": [["percent"], " % bloqués"],
   "0f31682a17c49180": [["used"], " % utilisé"],
   "b7d2b3e87fd73e81": [["remaining"], " % restant"],
-  "6fbe3421e2527dd8": "Heure de réinitialisation inconnue",
-  "c869bd16674a6906": [["ready"], " disponibles · ", ["blocked"], " bloqués"],
-  "c56ece1ac6850be6": [["current"], " sur ", ["accounts"], " avec données"],
-  "ee67c737bd70c2ea": [["ready"], "/", ["accounts"], " disponibles"],
-  "c89b3fb569acc63f": [["current"], " sur ", ["accounts"], " à jour"],
-  "d6139ba34dc6f626": [["percent"], " % disponibles"],
-  "ccef55b7b4072319": [["amount"], " sur ", ["capacity"], " équivalents ", ["plan"]],
-  "de16fd676666f667": [["amount"], "× le quota d’un compte"],
-  "306dd5e42c1a131d": "Pondéré par forfait",
-  "3072c40642c7d8b0": [["current"], "/", ["accounts"], " à jour"],
-  "97c571f70aed6998": "Dernier relevé",
-  "0f0acb687c7477c6": ["Déblocage ", ["time"]],
-  "5fa0a44d11531c75": "Heure de déblocage inconnue",
-  "4bf6211e5871f29b": ["Recharge ", ["time"]],
   "6bbf019322d4310a": "Plafond de 0 $",
-  "bb6aa9672acc773d": "Réinitialisation plus tardive que prévu",
-  "864a3c4e018e6a72": "Faible",
-  "ee52e0a89639448b": "Rythme trop élevé",
-  "5cbeab7bc06cd98b": "Déblocage",
   "9119efe941b9fc8c": "Verrouillée",
   "57b9b005b24f55c5": "Texte brut",
   "d09775b3946ffc98": "Assembleur",
@@ -5699,7 +5682,7 @@
       "i": 1,
       "v": "v"
     },
-    " ne peut pas créer de codes d’appairage."
+    " already has a property with this name."
   ],
   "e8235ebb43ad7228": "Créez un lien sur une machine : Paramètres → Partage et accès → Clients autorisés → Créer un lien, puis collez son code ici.",
   "328711cef53afae8": ["Créez un lien sur ", { "i": 1, "v": "v" }, " : Paramètres → Partage et accès → Clients autorisés → Créer un lien, puis collez son code ici."],
@@ -6627,6 +6610,12 @@
   "782f53e41d8cb118": "Accès complet",
   "6420d1b544e25bc0": "Autoriser les commandes et les modifications sans demander.",
   "f3e628efe079a3fc": [["organization"], " limite les fils au mode ", ["mode"], "."],
+  "31341de2046da14c": "Send the first message before scheduling follow-ups.",
+  "923562380ed1a926": "You cannot schedule messages in this environment.",
+  "916e8f2b3e934b62": "Finish editing the queued message first.",
+  "daa85ec925cca4e0": "Text only. Remove attachments and context to schedule.",
+  "f5c3b4e6f1c62fdd": "Write a message first.",
+  "49febc57d9c61e8a": "Scheduled message",
   "d7cb45af5c78b157": "Checkout local ou worktree",
   "4a5b2fa42b4f00e5": "Branche et pull request",
   "aa3c0b142e86e0b7": "Modifications",
@@ -8338,7 +8327,17 @@
   "f0e72f780902f355": "URL de la pull request ou #42",
   "ec4bf0bce12d6b9c": "Association...",
   "3e42814d5a07cf27": "Associer",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " veut fusionner dans ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " veut fusionner dans ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "2fa87a620c5db1e0": "Associer une pull request",
   "0c29d9cc83d6b7a4": "Impossible d’enregistrer l’accès des mainteneurs",
   "df7748381aa2e73b": [
@@ -10523,7 +10522,6 @@
   "ce10c93218c1a0df": "Teinte un groupe de fils et ses fils avec la couleur de l'icône du groupe.",
   "76d55f86413808ad": "Fond à la couleur du groupe",
   "0fe6e693462795bc": "beta groupe fils teinte couleur fond surlignage barre latérale tint colour background",
-  "53d1365efb943e75": "Partagez un fil avec un invité qui le suit en direct dans un navigateur et envoie des messages que vous approuvez. Connectez-vous à T2 Connect pour utiliser les liens invités.",
   "8d64869059ad6f90": "Liens invités",
   "1c1929d5704758d3": "Environnements associés",
   "612cd1682e2c6ea7": "Exécutez des workflows en plusieurs étapes à partir des fichiers du dossier workflows du répertoire T2 de ce serveur. Ouvrez-les depuis la palette de commandes. Tant que c'est désactivé, rien dans ce dossier ne s'exécute ; les exécutions attendent sa réactivation.",
@@ -11813,9 +11811,7 @@
   "2af9803f8d97f2e2": "Réduits",
   "0f2f621b14cb9594": "Développés",
   "04f0afcb696860e0": "Réinitialiser les panneaux proactifs à la valeur par défaut",
-  "1fdf38562bbcf86e": "Affiche un prochain message suggéré dans la zone de saisie vide après un tour Claude ou Codex. Tab l’utilise. Chaque suggestion est une requête en cache supplémentaire sur votre forfait. Nécessite Codex 0.165+. Les fils Claude se mettent à jour au redémarrage.",
   "c6fcc247fc1ddb08": "Réinitialiser la suggestion du prochain prompt à la valeur par défaut",
-  "ab8c13ed56c1c28b": "Suggérer le prochain prompt",
   "d0f59e3bd18a620a": "Quand compacter un fil Claude inactif de plus de 200 000 tokens : à votre retour, juste avant l’expiration de son cache de prompt, ou jamais. Chaque fournisseur Claude peut remplacer ce paramètre.",
   "c4187917b1a58a7f": "Réinitialiser le compactage des fils inactifs à la valeur par défaut",
   "e4ca6af30278cfd4": "Nouveaux projets",
@@ -12869,13 +12865,6 @@
   "9650fe80711554d9": "Ce modèle peut transcrire la parole pendant l’enregistrement.",
   "0e49a875f4e8853c": "Traduire",
   "e8ec4ed1bb30bb41": "Peut écrire du texte anglais à partir d’une parole dans une autre langue. Activez Traduire en anglais pour l’utiliser.",
-  "d7a188a723ac7d5a": [["count", "plural", { "one": [["count"], " langue"], "other": [["count"], " langues"] }]],
-  "382b5d1725db7488": ["Progression du téléchargement de ", ["name"]],
-  "43585b71a2f6edd2": "Vérification du téléchargement…",
-  "f3df412f1662e110": [["percent"], " % téléchargé"],
-  "635dac88b4f0e978": ["Annuler le téléchargement de ", ["name"]],
-  "0387aace40c65bee": ["Cesser d’utiliser votre fichier ", ["name"], " ; le fichier reste sur le disque"],
-  "d810ec7c6078968a": ["Supprimer ", ["name"]],
   "929573e3cfc82ae9": "Un seul modèle peut être téléchargé ou modifié à la fois. Attendez la fin de l’opération en cours, puis réessayez.",
   "07eef13e9bd59a25": "Ajoutez des mots, séparés par des virgules",
   "79bd76f73cb78738": ["Ajouter un mot ou une expression au ", ["label"]],
@@ -13099,6 +13088,7 @@
   "12036a935185b94f": "Connectez un environnement pour enregistrer ce paramètre.",
   "a13bf104e9658b64": "Connectez les checkouts sélectionnés, ou mettez à jour leurs environnements, pour réinitialiser ce remplacement.",
   "ccbf9b85953438d9": "Connectez les environnements pour réinitialiser ces remplacements.",
+  "cead12700d0dd3c4": "This setting no longer exists in the T2 Code version this environment runs.",
   "bb07d11abf370eed": "Détails de la règle d’arrière-plan",
   "0a8e9faa011e7f80": ["Réinitialiser ", ["title"], " à la valeur par défaut"],
   "c0b6755ebd063022": "Réinitialiser le remplacement à la valeur par défaut",
@@ -13440,16 +13430,6 @@
   "a39800db88f2d5c6": ["Paramètres du projet ", ["project"]],
   "e2d530b6975f1016": "Ignorer l’avis de mise à jour du fournisseur",
   "3cef7762c22f5fb1": "Ignorer jusqu’au prochain changement de statut du fournisseur",
-  "079c938b15263152": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["shown"], " fil avec une pull request"],
-        "other": [["shown"], " fils avec une pull request"]
-      }
-    ]
-  ],
   "0d3c18666db35887": ["Actions du groupe ", ["name"]],
   "e63f39d2dec63ede": "Désépingler le groupe",
   "9f574222c0dc9b59": "Épingler le groupe",
@@ -13686,9 +13666,6 @@
   "642b2fc0473884a4": "Lit son historique de conversations, ainsi que sa connexion pour demander à Google vos limites.",
   "c28218a21b0c1bc4": "Demande à Grok Build l’utilisation de votre compte, avec la clé d’API fournie à T2 Code.",
   "dd05e52097323d6a": "Lit son historique de sessions.",
-  "8f9fffc1bb483d73": [["count"], " machines"],
-  "194095a54a185d97": ["Dernier relevé de ", ["machine"]],
-  "70fa821e7d835c51": "Crédits de réinitialisation",
   "7c9ec5cf59c9dbda": "En avance : consommation plus rapide que l’écoulement de la fenêtre",
   "5c8b7faca2aff2b3": "Au rythme de la fenêtre",
   "3ea87db0d6b77043": "En dessous du rythme : de la marge pour le reste de la fenêtre",
@@ -13707,10 +13684,8 @@
   "59e6cdf357f52c19": "La ligne indique où en serait une consommation régulière.",
   "82f94ffdb2c10992": "Utiliser un crédit de réinitialisation ?",
   "2ddc8e12899a5f25": "Utiliser le crédit",
-  "41f3328940bf1211": ["Compte ", ["initials"]],
   "21fbd82ecb2862c7": "Forfait",
   "542b6cc324265cb6": "Via",
-  "b542cf2e60ab1a0a": "Restant",
   "d842db45f35ec58e": "Réinitialisation",
   "e686e0ac1986b577": "Rythme régulier",
   "9915572f1f5d2fac": [["timeLeft"], " % restant à ce stade"],
@@ -13719,12 +13694,30 @@
   "1d276746d73a51bd": "Utilisation du crédit de réinitialisation…",
   "06ec0d8964fa64d8": [["name"], " : ", ["remaining"], " % restant"],
   "a8a79aa2f38c0d46": "Segment",
-  "6bbf019322d4310a": "Plafond de 0 $",
   "809a44f7d19a7a67": "Gérer l’utilisation",
   "a00e74aaa421c524": "restant",
-  "79dc57b3b1a40f91": [{ "t": "span", "i": 1, "c": ["↻ +", { "i": 2, "v": "v" }, "%"] }, " ", "dans ", { "i": 3, "v": "v" }],
+  "79dc57b3b1a40f91": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": [
+        "↻ +",
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
+    " ",
+    "dans ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "a7bd10e32d1f5716": "T2 Code cannot show limits for ChatGPT connections. View your usage in ChatGPT, or use a Codex CLI subscription login to see limits here.",
   "8bd6f07136317c8f": "Aucun fournisseur des environnements sélectionnés ne signale de limites d’abonnement.",
-  "2bebb2c9c65ced7b": "T2 Code ne peut pas afficher les limites des connexions ChatGPT. Consultez votre utilisation dans ChatGPT ou utilisez une connexion par abonnement Codex CLI pour voir les limites ici.",
   "d57eef71f53204b9": "Coût",
   "794c799ae95f95cd": "Sans prix",
   "f22f04439026c7a9": "Tokens",
@@ -14378,15 +14371,7 @@
   "3c6389b97a0c96f7": "Remplir les barres de limites de 0 % à 100 % utilisés au lieu de vider le quota restant.",
   "c63e9a5eafa16acb": "utilisation limites barres sens utilisé restant quota pourcentage",
   "8df7cab528d61531": "utilisés",
-  "e0baa87d79ec7ed5": [["label"], " : ", ["used"], " % utilisé, ", ["resetsIn"]],
-  "ce5c14971ba74aae": [["label"], " : ", ["used"], " % utilisé"],
-  "cdf3d054142d3cdc": [["label"], " : ", ["used"], " % utilisé, ", ["timeLeft"], " % de la fenêtre restant, ", ["resetsIn"]],
-  "10751469b037b920": [["label"], " : ", ["used"], " % utilisé, ", ["timeLeft"], " % de la fenêtre restant"],
-  "1ce8ed8a85af072d": [["used"], " % utilisé · ", ["timeLeft"], " % de la fenêtre restant"],
   "aaece382549a115a": [["name"], " : ", ["used"], " % utilisé"],
-  "ca834f7ebabb9f37": [["label"], " : ", ["used"], " % utilisé sur ", ["accounts"], " comptes"],
-  "39b83a62239554fc": "Réinitialiser le sens des barres de limite d’utilisation à la valeur par défaut",
-  "1d28859f957f9a4b": "Utilisé",
   "4817dcff4ca87b3a": [["elapsed"], " % utilisé à ce stade"],
   "ade31d8f3cd4a6ba": [
     "Copier le lien ",
@@ -14530,12 +14515,25 @@
   "08021c171417a26b": [["count", "plural", { "one": ["Widget de l’écran d’accueil supprimé ", ["count"], " fois"], "other": ["Widgets de l’écran d’accueil supprimés ", ["count"], " fois"] }]],
   "e80093ecda79faa5": [["count", "plural", { "one": ["Tentative de supprimer un widget de l’écran d’accueil ", ["count"], " fois"], "other": ["Tentative de supprimer des widgets de l’écran d’accueil ", ["count"], " fois"] }]],
   "c9dfe145a351c5d0": "Widget de l’écran d’accueil",
-  "f50e3d0a2b067ba7": "Les widgets de l’écran d’accueil ne sont pas pris en charge sur cette plateforme. La prochaine version de l’app T2 Code pour téléphone pourra ajouter ce widget.",
+  "d6b7c371e17cadea": "Home Screen widgets aren't supported on this platform. The next version of the T2 Code phone app can add this widget.",
   "a0a40e4f3b7652dd": ["Entrées du ", ["label"]],
   "6bfbb7478e35f0f6": "dictionnaire",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" via ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " via ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Impossible d'insérer les instructions de la compétence. Choisissez un fichier de compétence local complet et lisible.",
   "c626556267b04869": "La dictée n’a pas été envoyée. Sécurisez ou retirez les clés du brouillon d’origine, puis renvoyez-le.",

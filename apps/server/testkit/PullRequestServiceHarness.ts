@@ -1,18 +1,15 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { CommandId, EventId } from "@t3tools/contracts/baseSchemas";
-import type { RepositoryIdentity } from "@t3tools/contracts/environment";
-import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
-import type { ServerSettings } from "@t3tools/contracts/settings";
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import type { PullRequestProviderApi } from "@t3tools/source-control-core/server/PullRequestProvider";
-import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
-import {
-  fakeDiscovery,
-  fakeSourceControlProvider,
-} from "@t3tools/source-control-testing/fakeSourceControlDriver";
-import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
+import { CommandId, EventId } from "@t2code/contracts/baseSchemas";
+import type { RepositoryIdentity } from "@t2code/contracts/environment";
+import type { OrchestrationProjectShell } from "@t2code/contracts/orchestrationProject";
+import type { ServerSettings } from "@t2code/contracts/settings";
+import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
+import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
+import type { PullRequestProviderApi } from "@t2code/source-control-core/server/PullRequestProvider";
+import * as SourceControlRateLimit from "@t2code/source-control-core/server/SourceControlRateLimit";
+import { fakeDiscovery, fakeSourceControlProvider } from "@t2code/source-control-testing/fakeSourceControlDriver";
+import * as TestSourceControlHost from "@t2code/source-control-testing/TestSourceControlHost";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as KeyValueStore from "effect/persistence/KeyValueStore";
@@ -35,7 +32,7 @@ import * as ProjectEnrichmentService from "../src/project/ProjectEnrichmentServi
 import * as ProjectFaviconResolver from "../src/project/ProjectFaviconResolver.ts";
 import * as ProjectService from "../src/project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../src/project/RepositoryIdentityResolver.ts";
-import * as T3ProjectFileLoader from "../src/project/T3ProjectFileLoader.ts";
+import * as T2ProjectFileLoader from "../src/project/T2ProjectFileLoader.ts";
 import * as PullRequestProviderRegistry from "../src/pullRequest/PullRequestProviderRegistry.ts";
 import * as PullRequestReadCache from "../src/pullRequest/PullRequestReadCache.ts";
 import * as PullRequestService from "../src/pullRequest/PullRequestService.ts";
@@ -134,7 +131,7 @@ export function makePullRequestServiceHarness(
             Layer.provide(
               Layer.mergeAll(
                 layerWorkspacePaths,
-                T3ProjectFileLoader.layer.pipe(Layer.provide(NodeServices.layer)),
+                T2ProjectFileLoader.layer.pipe(Layer.provide(NodeServices.layer)),
                 NodeServices.layer,
               ),
             ),

@@ -1,15 +1,5 @@
-import {
-  DEFAULT_STORED_SIDEBAR_ROW_LAYOUT,
-  SIDEBAR_ROW_ITEM_FORMS,
-  SIDEBAR_ROW_LINES,
-  type DefaultStoredSidebarRowLayout,
-  type SidebarRowCollapsibleLine,
-  type SidebarRowItemForm,
-  type SidebarRowItemId,
-  type SidebarRowLine,
-  type StoredSidebarRowLayout,
-} from "@t3tools/shared/sidebarRowLayout";
-import type { ServerSettings } from "@t3tools/contracts/settings";
+import { DEFAULT_STORED_SIDEBAR_ROW_LAYOUT, SIDEBAR_ROW_ITEM_FORMS, SIDEBAR_ROW_LINES, type DefaultStoredSidebarRowLayout, type SidebarRowCollapsibleLine, type SidebarRowItemForm, type SidebarRowItemId, type SidebarRowLine, type StoredSidebarRowLayout } from "@t2code/shared/sidebarRowLayout";
+import type { ServerSettings } from "@t2code/contracts/settings";
 import { msg } from "gt-i18n";
 
 export type {

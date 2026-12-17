@@ -1,11 +1,12 @@
 // oxlint-disable effecttsgo/node-builtin-import -- FileSystem cannot create a FIFO.
-import * as NodeChildProcess from "node:child_process";
 
+import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { EventId, ProjectId } from "@t2code/contracts/baseSchemas";
 import type { ProjectTrackedFolder } from "@t2code/contracts/project";
+import { EventId } from "@t2code/contracts";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

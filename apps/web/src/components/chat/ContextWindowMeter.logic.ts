@@ -1,6 +1,6 @@
-import { msg } from "gt-react";
+import { mSource as m, getLocale, msg } from "gt-react";
 
-import { getActiveLocale, m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import type { ModelSelection, ProviderInstanceId } from "@t2code/contracts";
 import { type ProviderInstanceEntry } from "../../providerInstances";
 import { getDisplayModelName, type ModelEsque } from "./providerIconUtils";
@@ -30,7 +30,7 @@ export function formatContextWindowCompactionMessage(
   modelDisplayName: string | null | undefined,
   autoCompactThreshold?: number | null,
   resolve: MessageResolver = m,
-  locale = getActiveLocale(),
+  locale = getLocale(),
 ): string {
   if (typeof autoCompactThreshold === "number" && autoCompactThreshold > 0) {
     return resolve(

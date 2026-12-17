@@ -2,7 +2,7 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { beginIssueCommentPost, editIssueCommentDraft, finishIssueCommentPost, issueCommentDraftAtom } from "@t2code/client-runtime/state/issues";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { IssueCommentAudience } from "@t2code/contracts/issue";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { useContext, useRef, useState } from "react";
 import { Platform, View } from "react-native";
 import Animated from "react-native-reanimated";

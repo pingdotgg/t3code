@@ -4,7 +4,7 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ProviderInstanceId, TurnItemId } from "@t2code/contracts";
 import * as Effect from "effect/Effect";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
-import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import { checkpointWorkspace } from "@t2code/provider-testing/replayWorkspace";
 
 describe("Spec: Selection Restart & Account Switches", () => {
   const primaryId = ProviderInstanceId.make("codex_primary");

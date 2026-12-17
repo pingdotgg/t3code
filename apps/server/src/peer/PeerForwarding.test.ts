@@ -439,6 +439,7 @@ const serveBox = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
     );
     const layerBoxEnv = Layer.succeed(ServerEnvironment.ServerEnvironment, {
       getEnvironmentId: Effect.succeed(box.environmentId),
+      setEnvironmentLabel: () => Effect.void,
       getDescriptor: Effect.succeed(box),
     });
     const layerBoxPeerLinks = PeerMcpClient.layer.pipe(

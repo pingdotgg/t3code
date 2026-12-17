@@ -1,8 +1,8 @@
-import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
-import type { OrchestrationV2ProviderCapabilities } from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/capabilities";
+import type { ProviderOptionDescriptor } from "@t2code/contracts/model";
+import type { OrchestrationV2ProviderCapabilities } from "@t2code/contracts/orchestrationV2";
+import { ProviderDriverKind } from "@t2code/contracts/providerInstance";
+import type { RuntimeMode } from "@t2code/contracts/providerPolicy";
+import { AcpProviderCapabilities } from "@t2code/provider-acp/server/capabilities";
 
 export const FX_DRIVER_KIND = ProviderDriverKind.make("fx");
 /** T2's slug for "Default": the model `fx status` reports, never an fx model id. */

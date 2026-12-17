@@ -178,6 +178,7 @@ function OutputResizeHandle({
   const maxHeight = Math.min(MAX_OUTPUT_HEIGHT, Math.floor(viewport.height * 0.6));
   const resize = (next: number) => onResize(Math.max(minHeight, Math.min(maxHeight, next)));
   const label = gt`Resize command output`;
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- measures the mounted log element as it resizes.
   useLayoutEffect(() => {
     const log = output.current;
     if (!log) return;

@@ -1,4 +1,4 @@
-import { m } from "~/i18n/messages";
+import { mSource as m } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
 import type { EnvironmentId } from "@t2code/contracts";

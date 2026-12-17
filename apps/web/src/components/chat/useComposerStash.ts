@@ -30,7 +30,7 @@ import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { isContextMenuOpen } from "../../contextMenuFallback";
 import { pendingDraftWork } from "./pendingDraftWork";
 import { countPreparingComposerImages } from "./preparingComposerImages";
-import { asKnownContextRecord, previewAnnotationContextRecord, reviewCommentContextRecord, terminalContextRecord } from "~/lib/composerContextRecords";
+import { asKnownContextRecord, isResponseContextRecord, previewAnnotationContextRecord, reviewCommentContextRecord, terminalContextRecord } from "~/lib/composerContextRecords";
 import { randomUUID } from "~/lib/utils";
 import { readAttachmentUpload, releaseAttachmentUpload, releasePersistedAttachmentUpload, verifyStashedAttachmentUpload } from "../../lib/attachmentUploadQueue";
 import { forgetVoiceRecording, readVoiceRecording } from "../../lib/voiceRecordingStore";

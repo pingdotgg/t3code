@@ -1,6 +1,6 @@
-import type { OrchestrationV2ProviderCapabilities } from "@t3tools/contracts/orchestrationV2";
-import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/capabilities";
+import type { OrchestrationV2ProviderCapabilities } from "@t2code/contracts/orchestrationV2";
+import type { RuntimeMode } from "@t2code/contracts/providerPolicy";
+import { AcpProviderCapabilities } from "@t2code/provider-acp/server/capabilities";
 
 /**
  * Kiro's agent session option. Kiro V3 offers its agents (the bundled ones,
@@ -10,7 +10,7 @@ import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/capabiliti
 export const KIRO_AGENT_CONFIG_ID = "mode";
 
 /**
- * Kiro offers two permission postures, Supervised and Autopilot, which T3's
+ * Kiro offers two permission postures, Supervised and Autopilot, which T2's
  * Supervised and Full access select. Any other mode runs Supervised.
  */
 export const KIRO_SUPPORTED_RUNTIME_MODES = [

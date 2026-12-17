@@ -843,7 +843,7 @@ const make = Effect.gen(function* () {
     const sent = [...(sentImageReplies.get(share.id)?.replies.values() ?? [])];
     if (sent.length === 0) return yield* unavailable;
     const { chatMarkdownImageSources } = yield* Effect.promise(
-      () => import("@t3tools/shared/markdownPipeline"),
+      () => import("@t2code/shared/markdownPipeline"),
     );
     // Each sent reply is parsed once, on the first request that needs it.
     if (

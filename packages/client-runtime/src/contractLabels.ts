@@ -10,7 +10,7 @@ import { isRuntimeModeAbove, type RuntimeMode } from "@t2code/contracts/provider
 import type { ProviderRuntimeModeLimit } from "@t2code/contracts/server";
 import { type WorktreeSetupStageId, worktreeSetupStageLabel as contractsWorktreeSetupStageLabel } from "@t2code/contracts/worktreeSetup";
 import type { IdleCompactionMode } from "@t2code/contracts/settings";
-import { mFallback, msg, type Msg } from "gt-i18n";
+import { mSource, msg, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 // Contracts decides each stage's English label; this table only makes that text translatable.
@@ -67,7 +67,7 @@ export function projectCloneProgressSummary(
 }
 
 /** @public */
-export function managedUpdatesMessage(organization: string, resolve: M = mFallback): string {
+export function managedUpdatesMessage(organization: string, resolve: M = mSource): string {
   return resolve(msg`${{ organization }} manages T2 Code updates.`);
 }
 

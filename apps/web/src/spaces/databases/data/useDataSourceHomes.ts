@@ -1,4 +1,4 @@
-import { m } from "~/i18n/messages";
+import { mSource as m } from "gt-react";
 import { RegistryContext } from "@effect/atom-react";
 import { findDataSourceHomes, type DataSourceHome } from "@t2code/client-runtime/spaces";
 import type { EnvironmentId } from "@t2code/contracts";

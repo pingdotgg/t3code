@@ -1,4 +1,4 @@
-import { EnvironmentId, type ClientConnectionMethod } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, type ClientConnectionMethod } from "@t2code/contracts/baseSchemas";
 import { expect } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
@@ -10,11 +10,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as TokenStore from "../../src/authorization/tokenStore.ts";
 import { DpopConnectionCredential } from "../../src/connection/catalog.ts";
-import type {
-  ConnectionAttemptError,
-  ConnectionBlockedError,
-  ConnectionTransientError,
-} from "../../src/connection/model.ts";
+import type { ConnectionAttemptError, ConnectionBlockedError, ConnectionTransientError } from "../../src/connection/model.ts";
 import * as ManagedRelay from "../../src/relay/managedRelay.ts";
 import { fetchEnvironmentSessionState } from "../../src/state/session.ts";
 import type { FakeHost } from "../FakeHost.ts";
@@ -80,7 +76,7 @@ const takeCountSnapshot = (state: ClientStoryState, ref: HostRef): CountSnapshot
   const host = state.host(ref);
   const byPath = (path: string) => host.httpRequests.filter((r) => r.pathname === path).length;
   return {
-    descriptorFetches: byPath("/.well-known/t3/environment"),
+    descriptorFetches: byPath("/.well-known/t2/environment"),
     wsTicketFetches: byPath("/api/auth/websocket-ticket/rpc"),
     tokenExchanges: byPath("/oauth/token"),
     hostHttpRequests: host.httpRequests.length,

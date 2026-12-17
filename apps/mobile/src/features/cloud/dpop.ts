@@ -9,7 +9,7 @@ import * as Schema from "effect/Schema";
 import * as ExpoCrypto from "expo-crypto";
 import { msg } from "gt-react-native";
 
-import { MarkedText, translatableError, translatableMessage } from "@t3tools/client-runtime/errors";
+import { MarkedText, translatableError, translatableMessage } from "@t2code/client-runtime/errors";
 import * as SecureStore from "expo-secure-store";
 import { DpopProof } from "@t2code/client-runtime/relay";
 import { DpopPublicJwk } from "@t2code/shared/dpopCommon";
@@ -90,7 +90,7 @@ interface NativeDpopKeys {
 // Platform crypto: in Hermes, @noble/curves blocks JS for about a second on its first P-256 key.
 // Imported lazily: loading `expo` at module scope breaks Node tests that import this file.
 const nativeDpopKeys = async () =>
-  (await import("expo")).requireNativeModule<NativeDpopKeys>("T3NativeControls");
+  (await import("expo")).requireNativeModule<NativeDpopKeys>("T2NativeControls");
 
 function base64UrlToBytes(value: string): Uint8Array {
   return Result.getOrThrow(Base64Url.decode(value));

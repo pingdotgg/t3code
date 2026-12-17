@@ -131,32 +131,32 @@
   "4f12f349194f1c68": "Бэкенд WSL по-прежнему недоступен",
   "d632cb7228287039": "T2 Code will use the Windows backend for this launch and retry WSL the next time the app starts.",
   "1d2cdba7f33a334f": "Не удалось запустить бэкенд WSL",
-  "c3833e8fb4e7d79b": "Переключение на бэкенд Windows, чтобы T2 Code мог открыться. Снова включите бэкенд WSL в Настройки > Общий доступ, когда дистрибутив WSL будет исправлен.",
-  "f2fcf18e12c0e62e": "Этот каталог данных использует другой сервер T2 Code, например фоновая служба, или для него настроена старая фоновая служба. Остановите этот сервер или попробуйте `t3 update`. Если старый лаунчер не может обновиться, выполните `t3 service uninstall` и при необходимости переустановите командой `t3 service install` из актуального CLI. Используйте `npx t3@latest`, если `t3` отсутствует или устарел, и передавайте в каждую команду `--base-dir` с домашним каталогом T2 этой службы. Затем снова откройте T2 Code. Также можно задать отдельный T2CODE_HOME и выполнить сопряжение с запущенным сервером.",
-  "f0c0472d40ded9c8": [
-    "Этот каталог данных использует другой сервер T2 Code, например фоновая служба, или для него настроена старая фоновая служба. Остановите этот сервер или попробуйте `t3 update`. Если старый лаунчер не может обновиться, выполните `t3 service uninstall` и при необходимости переустановите командой `t3 service install` из актуального CLI. Используйте `npx t3@latest`, если `t3` отсутствует или устарел, и передавайте в каждую команду `",
+  "4e1b2550877dbda5": "Falling back to the Windows backend so T2 Code can open. Re-enable the WSL backend from Settings > Sharing & access once the WSL distro is fixed.",
+  "110767743d9d5d08": "Another T2 Code server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `t2 update`. If the older launcher cannot update, run `t2 service uninstall` and optionally reinstall with `t2 service install` from a current CLI. Use `npx @t2code/cli@latest` if `t2` is missing or outdated, and pass `--base-dir` with the service's T2 home to each command. Then reopen T2 Code. You can also set a separate T2CODE_HOME and pair with the running server.",
+  "5ff6090ad6265426": [
+    "Another T2 Code server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `t2 update`. If the older launcher cannot update, run `t2 service uninstall` and optionally reinstall with `t2 service install` from a current CLI. Use `npx @t2code/cli@latest` if `t3` is missing or outdated, and pass `",
     ["flag"],
-    "`. Затем снова откройте T2 Code. Также можно задать отдельный T2CODE_HOME и выполнить сопряжение с запущенным сервером."
+    "` to each command. Then reopen T2 Code. You can also set a separate T2CODE_HOME and pair with the running server."
   ],
-  "da633553704329ef": [
-    "Этот домашний каталог T2 использует фоновая служба T2 Code (PID ",
+  "20fa968bafe0255f": [
+    "The T2 Code background service is using this T2 home (PID ",
     ["pid"],
     ", port ",
     ["port"],
     ", version ",
     ["version"],
-    "). Остановите её командой `",
+    "). Stop it with `",
     ["command"],
-    "` и снова откройте T2 Code. Также можно задать отдельный T2CODE_HOME и выполнить сопряжение с запущенным сервером."
+    "` and reopen T2 Code. You can also set a separate T2CODE_HOME and pair with the running server."
   ],
-  "8d2a42527fff502b": [
-    "Этот домашний каталог T2 использует фоновая служба T2 Code (PID ",
+  "86a8aa329264d513": [
+    "The T2 Code background service is using this T2 home (PID ",
     ["pid"],
     ", port ",
     ["port"],
-    "). Остановите её командой `",
+    "). Stop it with `",
     ["command"],
-    "` и снова откройте T2 Code. Также можно задать отдельный T2CODE_HOME и выполнить сопряжение с запущенным сервером."
+    "` and reopen T2 Code. You can also set a separate T2CODE_HOME and pair with the running server."
   ],
   "b19c9514f1ce38f9": [
     "Another T2 Code server (for example `t2 serve`, or one started over SSH) is using this T2 home (PID ",

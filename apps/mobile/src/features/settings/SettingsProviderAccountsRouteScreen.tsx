@@ -1,5 +1,5 @@
 import { newProviderEnvironments, newProviderOptions } from "@t2code/client-runtime/new-provider";
-import { T, useGT } from "gt-react-native";
+import { T, useGT, useMessages } from "gt-react-native";
 import { type ProviderAccountRow, providerCellKey, providerRowNote, providersReadOnlyNote } from "@t2code/client-runtime/providers-matrix";
 import { useNavigation } from "@react-navigation/native";
 import { useState } from "react";

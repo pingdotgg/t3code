@@ -9,7 +9,7 @@ import { loadLocalAttachmentPreview } from "../../lib/localAttachmentPreview";
 import { downloadAndShareAttachment, isFileResponseMismatch, nativeViewerErrorMessage, shareLocalAttachment } from "../../lib/attachmentDownload";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { usePreviewPresentation } from "../../lib/previewPresentation";
-import { translatableError } from "@t3tools/client-runtime/errors";
+import { translatableError } from "@t2code/client-runtime/errors";
 import { refreshAssetUrl } from "../../state/assets";
 import { filePreviewGallery, filePreviewKey, filePreviewName, filePreviewSourceIdentifier } from "../../lib/filePreviewGallery";
 import { FilePreviewGallery } from "./FilePreviewGallery";

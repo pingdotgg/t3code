@@ -1,12 +1,11 @@
 import type { EnvironmentCloudLinkStateResult, EnvironmentConnectReachability } from "@t2code/contracts/environmentHttp";
 import type { Discovery } from "@t2code/client-runtime/relay";
 import type { RelayManagedEndpoint } from "@t2code/contracts/relay";
-
 import { mSource, msg } from "gt-react";
 
 import { isManagedTunnelActive, t3ConnectMcpUrl } from "@t2code/client-runtime/t3-connect-state";
 import { isManagedTunnelActive, t2ConnectMcpUrl } from "~/cloud/t2ConnectState";
-import { m, type MessageResolver } from "~/i18n/messages";
+import { type MessageResolver } from "~/i18n/messages";
 
 type Unreachable = Extract<EnvironmentConnectReachability, { readonly status: "unreachable" }>;
 

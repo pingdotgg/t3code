@@ -1,22 +1,10 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { WS_METHODS } from "@t3tools/contracts/rpc";
-import {
-  serverConfigSnapshotDigest,
-  serverConfigSnapshotUnchangedEvent,
-  type ServerConfig as ServerConfigType,
-} from "@t3tools/contracts/server";
-import {
-  DEFAULT_SERVER_SETTINGS,
-  SERVER_SETTINGS_DEFAULTS_DIGEST,
-  diffServerSettingsWire,
-} from "@t3tools/contracts/settings";
-import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
-import {
-  DEFAULT_RESOLVED_KEYBINDINGS,
-  KEYBINDINGS_DEFAULTS_DIGEST,
-  compileResolvedKeybindingsConfig,
-} from "@t3tools/shared/keybindings";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { WS_METHODS } from "@t2code/contracts/rpc";
+import { serverConfigSnapshotDigest, serverConfigSnapshotUnchangedEvent, type ServerConfig as ServerConfigType } from "@t2code/contracts/server";
+import { DEFAULT_SERVER_SETTINGS, SERVER_SETTINGS_DEFAULTS_DIGEST, diffServerSettingsWire } from "@t2code/contracts/settings";
+import { UsageLimitSourceId } from "@t2code/contracts/usageLimitSourceId";
+import { DEFAULT_RESOLVED_KEYBINDINGS, KEYBINDINGS_DEFAULTS_DIGEST, compileResolvedKeybindingsConfig } from "@t2code/shared/keybindings";
 import { describe, expect, it } from "@effect/vitest";
 
 import * as Story from "../testkit/story/Story.ts";
@@ -513,7 +501,7 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
               version: 1,
               type: "discoveryUpdated",
               payload: {
-                directEndpoints: [{ httpBaseUrl: "http://192.168.1.99:3773", kind: "lan" }],
+                directEndpoints: [{ httpBaseUrl: "http://192.168.1.99:3772", kind: "lan" }],
               },
             },
           ],
@@ -547,7 +535,7 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
               config: {
                 settings: nextSettings,
                 providers: [{ instanceId: "codex", checkedAt: T1, usageLimits: { checkedAt: T1 } }],
-                directEndpoints: [{ httpBaseUrl: "http://192.168.1.99:3773", kind: "lan" }],
+                directEndpoints: [{ httpBaseUrl: "http://192.168.1.99:3772", kind: "lan" }],
               },
             });
             expect(replayed[1]).toMatchObject({

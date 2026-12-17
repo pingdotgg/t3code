@@ -3,7 +3,7 @@ import { KeybindingRule as KeybindingRuleSchema, type KeybindingCommand, type Ke
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
 
-import { translatableError } from "@t3tools/client-runtime/errors";
+import { translatableError } from "@t2code/client-runtime/errors";
 
 const PROJECT_SCRIPT_KEYBINDING_INVALID_MESSAGE = msg("Invalid keybinding.");
 

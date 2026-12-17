@@ -1,14 +1,11 @@
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { describe, expect, it } from "@effect/vitest";
 import * as Option from "effect/Option";
-import { mSource } from "gt-i18n";
-import type { M } from "gt-i18n";
-
 import { BearerConnectionProfile, type ConnectionCatalogEntry, type ConnectionRoute } from "./catalog.ts";
 import { pullRequestRoutingConnectionKey } from "./pullRequestRoutingPermissions.ts";
 import { BearerConnectionTarget, RelayConnectionTarget } from "./model.ts";
 import { connectionRouteId, connectionRouteKind, credentialConnectionId, insertRoute, entryWithRoutes, mergeLearnedRoutes, isDirectUploadConnection, pendingRouteOrder, removedWithRelay, routeKeepsItsHost, routesAfterRemoving, sendsTokenInClear, upsertRoute, usableRoutes } from "./routes.ts";
-import { mFallback } from "gt-i18n";
+import { mSource } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { connectionRouteLabelText } from "./routes.ts";
 

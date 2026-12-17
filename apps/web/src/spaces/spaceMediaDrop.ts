@@ -1,10 +1,10 @@
 import { Extension } from "@tiptap/core";
+
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { NodeSelection, Plugin, PluginKey, type EditorState } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
-import { msg } from "gt-react";
+import { mSource as m, msg } from "gt-react";
 import type { SpaceBlockId } from "@t2code/contracts/spaces";
-import { m } from "~/i18n/messages";
 import { clipboardType } from "./adapterModel";
 import { BLOCK_DRAG_TYPE } from "./blockDrag";
 import type { SpaceMediaIntake, SpaceMediaPlaceholder } from "./spaceMediaIntake";

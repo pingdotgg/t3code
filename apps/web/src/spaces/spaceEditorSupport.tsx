@@ -1,5 +1,4 @@
-import { msg } from "gt-react";
-import { m } from "~/i18n/messages";
+import { mSource as m, msg } from "gt-react";
 import { toastManager } from "../components/ui/toast";
 import { type Editor } from "@tiptap/core";
 import { createContext } from "react";

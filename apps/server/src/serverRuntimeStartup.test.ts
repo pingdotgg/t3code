@@ -347,6 +347,7 @@ const layerStartupDependencies = (options: {
     ServerEnvironment.ServerEnvironment,
     ServerEnvironment.ServerEnvironment.of({
       getEnvironmentId: Effect.succeed(EnvironmentId.make("startup-test-environment")),
+      setEnvironmentLabel: () => Effect.void,
       getDescriptor: Effect.succeed({
         environmentId: EnvironmentId.make("startup-test-environment"),
         label: "Test environment",

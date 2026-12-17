@@ -6,9 +6,11 @@ import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 import { type RepositoryIdentity } from "@t2code/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { type OrchestrationProjectShell, type OrchestrationV2ServerCommand as OrchestrationCommand } from "@t2code/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Ref from "effect/Ref";
 
 import * as ServerConfig from "../config.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -19,13 +21,55 @@ import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.t
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { createdPullRequestKey, linkCreatedPullRequest } from "./linkCreatedPullRequest.ts";
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
-import { repositoryIdentityResolverTestLayer } from "../../testkit/PullRequestFixtures.ts";
+import { repositoryIdentityResolverTestLayer, type PullRequestTestThread, v2PullRequestThread } from "../../testkit/PullRequestFixtures.ts";
 
 const PROJECT_ID = ProjectId.make("project-1");
 const THREAD_ID = ThreadId.make("thread-1");
+const commandId = Effect.succeed(CommandId.make("server:pr-created-link:test"));
+
+const project: OrchestrationProjectShell = {
+  id: PROJECT_ID,
+  title: "Project",
+  workspaceRoot: "/workspace/project",
+  defaultModelSelection: null,
+  scripts: [],
+  repositoryIdentity: {
+    canonicalKey: "github.acme.test/platform/api",
+    locator: {
+      source: "git-remote",
+      remoteName: "origin",
+      remoteUrl: "git@github.acme.test:Platform/API.git",
+    },
+    provider: SourceControlProviderKind.make("github"),
+    displayName: "Platform/API",
+    owner: "Platform",
+    name: "API",
+  },
+  createdAt: "2026-08-01T00:00:00.000Z",
+  updatedAt: "2026-08-01T00:00:00.000Z",
+};
+
+const thread: PullRequestTestThread = {
+  id: THREAD_ID,
+  projectId: PROJECT_ID,
+  title: "Thread",
+  modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+  runtimeMode: "full-access",
+  interactionMode: "default",
+  branch: null,
+  worktreePath: null,
+  pullRequests: [],
+  createdAt: "2026-08-01T00:00:00.000Z",
+  updatedAt: "2026-08-20T00:00:00.000Z",
+  archivedAt: null,
+  settledOverride: null,
+  settledAt: null,
+  latestUserMessageAt: "2026-08-20T00:00:00.000Z",
+};
 
 const projectIdentity: RepositoryIdentity = {
   canonicalKey: "github.acme.test/platform/api",
@@ -94,6 +138,48 @@ function makeTestLayer() {
   return Layer.mergeAll(layerOrchestrator, layerProjects);
 }
 
+const layerDependenciesFor = (
+  dispatch: Orchestrator.OrchestratorV2Shape["dispatch"],
+  threadShell: PullRequestTestThread | null = thread,
+) =>
+  Layer.mergeAll(
+    // Only the tracked repository answers: anywhere else falls back to the project's identity.
+    Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
+      resolve: (cwd) =>
+        Effect.succeed(
+          cwd === "/work/tracked"
+            ? {
+                ...project.repositoryIdentity!,
+                canonicalKey: "github.acme.test/platform/tracked",
+                locator: {
+                  source: "git-remote" as const,
+                  remoteName: "origin",
+                  remoteUrl: "git@github.acme.test:Platform/Tracked.git",
+                },
+                displayName: "Platform/Tracked",
+                name: "Tracked",
+              }
+            : null,
+        ),
+    }),
+    Layer.mock(ProjectService.ProjectService)({
+      getShell: () => Effect.succeedSome(project),
+    }),
+    Layer.mock(Orchestrator.OrchestratorV2)({
+      getThreadShell: () => Effect.succeed(threadShell ? v2PullRequestThread(threadShell) : null),
+      dispatch,
+    }),
+  );
+
+const recordingDispatch = Effect.fn("recordingDispatch")(function* () {
+  const commands = yield* Ref.make<ReadonlyArray<OrchestrationCommand>>([]);
+  const dispatch: Orchestrator.OrchestratorV2Shape["dispatch"] = (command) =>
+    Ref.update(commands, (recorded) => [...recorded, command]).pipe(
+      Effect.as({ sequence: 1, storedEvents: [] }),
+    );
+  return { commands, dispatch };
+});
+
 describe("linkCreatedPullRequest", () => {
   it.effect("links a created pull request to the thread with source created", () =>
     Effect.gen(function* () {
@@ -142,10 +228,10 @@ describe("linkCreatedPullRequest", () => {
       });
 
       const linked = (yield* orchestrator.getThreadShell(THREAD_ID))?.pullRequests ?? [];
-      expect(linked.map((pr) => pr.repository)).toEqual(["t3tools/t3code", "platform/tracked"]);
+      expect(linked.map((pr) => pr.repository)).toEqual(["ashutoshpw/t2code", "platform/tracked"]);
       expect(linked[0]).toMatchObject({
         host: "github.com",
-        repository: "t3tools/t3code",
+        repository: "ashutoshpw/t2code",
         number: 42,
         url: "https://github.com/ashutoshpw/t2code/pull/42",
         source: "created",

@@ -1,6 +1,5 @@
 import { errorDisplayMessage } from "@t2code/client-runtime/errors";
-import { T, useGT } from "gt-react-native";
-import { m } from "../i18n/messages";
+import { useMessages, T, useGT } from "gt-react-native";
 
 import { Button } from "./ui/Button";
 import * as AsyncResult from "effect/reactivity/AsyncResult";

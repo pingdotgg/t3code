@@ -4,6 +4,7 @@ import { parsePullRequestAnchor, pullRequestAnchorMatchesUrl, pullRequestLinkCom
 import type { Nodes } from "hast";
 import { GITHUB_ALERT_MARKER } from "@t2code/shared/markdownGithubAlerts";
 import { scriptNumber } from "@t2code/shared/scriptNumber";
+import { graphemeCutIndex, trimCutPrefix } from "@t2code/shared/String";
 import { expandGithubEmojiAliases } from "@t2code/client-runtime/pull-request-markdown";
 import { pullRequestReviewerEntries } from "@t2code/client-runtime/pull-request-reviewers";
 import { matchesPullRequestCommentFilter } from "@t2code/client-runtime/pull-request-activity-filter";

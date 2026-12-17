@@ -1,4 +1,4 @@
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import type { EnvironmentId } from "@t2code/contracts";
@@ -199,7 +199,7 @@ export class SpacePageNavigation {
             error:
               failure instanceof Error
                 ? failure.message
-                : (this.#options.resolve ?? mFallback)(msg("Could not load pages.")),
+                : (this.#options.resolve ?? mSource)(msg("Could not load pages.")),
           };
         } else {
           const data = Option.getOrNull(AsyncResult.value(result));
@@ -211,7 +211,7 @@ export class SpacePageNavigation {
                 pending: result.waiting,
                 error: result.waiting
                   ? null
-                  : (this.#options.resolve ?? mFallback)(
+                  : (this.#options.resolve ?? mSource)(
                       msg("The library changed. Refresh to load its current location."),
                     ),
               };
@@ -263,10 +263,10 @@ export class SpacePageNavigation {
                 data: null,
                 pending: false,
                 error: invalidSelector
-                  ? (this.#options.resolve ?? mFallback)(
+                  ? (this.#options.resolve ?? mSource)(
                       msg("Page locations changed. Refresh the library."),
                     )
-                  : (this.#options.resolve ?? mFallback)(
+                  : (this.#options.resolve ?? mSource)(
                       msg("This page window exceeds the navigation limit."),
                     ),
               };

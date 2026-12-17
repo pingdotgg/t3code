@@ -365,7 +365,7 @@ export const waitForReachability = Effect.fn("cloud.cli.wait_for_reachability")(
   while (true) {
     last = (yield* checkLiveReachability()) ?? last;
     if (last?.status === "reachable") {
-      yield* Console.log("✓ T3 Connect is reachable.");
+      yield* Console.log("✓ T2 Connect is reachable.");
       return;
     }
     if ((yield* Clock.currentTimeMillis) >= deadline) break;
@@ -577,7 +577,7 @@ function formatRelayClientReady(version: string): string {
 const linkEnvironmentForConnect = Effect.fn("cloud.cli.link_environment")(function* (options: {
   readonly headless: boolean;
   readonly publishOnly?: boolean;
-  /** For `t3 up`, where the user already chose T3 Connect: install it quietly, without asking. */
+  /** For `t2 up`, where the user already chose T2 Connect: install it quietly, without asking. */
   readonly installRelayClient?: boolean;
 }) {
   const publishOnly = options.publishOnly ?? false;
@@ -589,7 +589,7 @@ const linkEnvironmentForConnect = Effect.fn("cloud.cli.link_environment")(functi
       options.installRelayClient === true
         ? (event) =>
             event.type === "progress" && event.stage === "downloading"
-              ? Console.log("Installing the T3 Connect relay client...")
+              ? Console.log("Installing the T2 Connect relay client...")
               : Effect.void
         : reportRelayClientInstallProgress,
     );
@@ -696,7 +696,7 @@ const mcpUrlCommand = Command.make("url", {
       if (Option.isNone(running)) {
         return yield* new CliError.UserError({
           cause: "server-not-running",
-          userMessage: `No running T3 Code server uses ${config.baseDir}. Start T3 Code, then retry.`,
+          userMessage: `No running T2 Code server uses ${config.baseDir}. Start T2 Code, then retry.`,
         });
       }
       const { origin, connectTunnel } = running.value;
@@ -712,7 +712,7 @@ const mcpUrlCommand = Command.make("url", {
           (cause) =>
             new CliError.UserError({
               cause,
-              userMessage: "Could not reach the running T3 Code server.",
+              userMessage: "Could not reach the running T2 Code server.",
             }),
         ),
       );
@@ -727,15 +727,15 @@ const mcpUrlCommand = Command.make("url", {
       if (!connect && local.protocol !== "https:" && !loopback) {
         return yield* new CliError.UserError({
           cause: "no-mcp-url",
-          userMessage: "MCP sign-in requires HTTPS or localhost. Turn on T3 Connect and retry.",
+          userMessage: "MCP sign-in requires HTTPS or localhost. Turn on T2 Connect and retry.",
         });
       }
       if (!connect && loopback) {
         yield* Console.error(
-          "Only agents on this machine can reach this URL. Turn on T3 Connect for hosted agents.",
+          "Only agents on this machine can reach this URL. Turn on T2 Connect for hosted agents.",
         );
       } else if (connect && connectTunnel.unreachable) {
-        yield* Console.error("T3 Connect is unreachable. This URL will work when it recovers.");
+        yield* Console.error("T2 Connect is unreachable. This URL will work when it recovers.");
       }
       const url = connect ? `https://${connectTunnel.hostname}/mcp` : `${local.origin}/mcp`;
       yield* flags.json ? printJson({ url, connect }) : Console.log(url);

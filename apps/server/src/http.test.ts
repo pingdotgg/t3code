@@ -23,7 +23,7 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Tracer from "effect/Tracer";
-import { HttpServerRequest, HttpBody } from "effect/http";
+import { HttpServerRequest, HttpBody, HttpClientResponse } from "effect/http";
 import { openMediaFile } from "./assets/MediaFile.ts";
 import { injectMcpAppCsp, injectMcpAppCookieBootstrap, injectMcpAppDocumentBootstrap, injectMcpAppThemeBootstrap, MCP_APP_MAX_HTML_BYTES } from "@t2code/shared/mcpApp";
 import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
@@ -33,7 +33,6 @@ import { layerOtlpSerialization } from "@t2code/shared/observability";
 import { DESKTOP_READINESS_PROOF_PATH, isValidDesktopReadinessProof } from "@t2code/shared/desktopReadinessProof";
 import { FILE_PREVIEW_SCROLL_SCRIPT } from "@t2code/shared/htmlRender";
 
-import { openMediaFile } from "./assets/MediaFile.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ServerConfig from "./config.ts";
@@ -42,18 +41,13 @@ import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 
-import { assetResponseHeaders, assetFileResponse, downloadContentDisposition } from "./http.ts";
 import * as ServerHttp from "./http.ts";
+import { assetResponseHeaders, assetFileResponse, downloadContentDisposition } from "./http.ts";
 import * as NodeUtil from "node:util";
 import * as NodeZlib from "node:zlib";
 import * as Digest from "effect/crypto/Digest";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
-import { HttpClientResponse } from "effect/http";
-import { AuthOrchestrationOperateScope, AuthSessionId } from "@t2code/contracts";
-import { layerOtlpSerialization } from "@t2code/shared/observability";
-import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
-import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
 
 describe("MCP app asset responses", () => {
   it.effect(

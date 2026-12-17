@@ -1150,7 +1150,7 @@ elif [ -n "$REMOTE_PORT" ] && managed_server_running "$REMOTE_PID"; then
     REMOTE_PID=""
     REMOTE_PORT=""
     REMOTE_MANAGED=""
-  elif ! wait_ready "@@T2_READY_TIMEOUT_MS@@"; then
+  elif [ "$READY_STATUS" -ne 0 ] && ! wait_ready "@@T2_READY_TIMEOUT_MS@@"; then
     printf 'Remote T2 server is still running but did not become ready. Retry the connection; the server was left running.\\n' >&2
     exit 1
   elif [ "$FOREIGN_LAUNCHER" -eq 1 ]; then

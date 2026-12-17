@@ -1,5 +1,4 @@
-import { msg } from "gt-react";
-import { m } from "~/i18n/messages";
+import { mSource as m, msg } from "gt-react";
 import type { EnvironmentId } from "@t2code/contracts";
 import { DatabaseWriter, type PendingCellEdit } from "@t2code/client-runtime/spaces";
 import { SPACE_TITLE_PROPERTY_ID, type SpaceViewId } from "@t2code/contracts/spaces";

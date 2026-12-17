@@ -126,7 +126,7 @@ const DISPLAY_NAMES: ReadonlyMap<string, string> = new Map([
 export function resolveT2McpToolPresentation(
   toolName: string | null | undefined,
   input?: unknown,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): T2McpToolPresentation | null {
   const definition = resolveT2McpToolDefinition(toolName, input);
   if (definition === null) return null;

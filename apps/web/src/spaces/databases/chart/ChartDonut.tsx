@@ -1,5 +1,4 @@
-import { msg } from "gt-react";
-import { m } from "~/i18n/messages";
+import { mSource as m, msg } from "gt-react";
 import { arcPath, donutAngles, type ChartDatum } from "@t2code/client-runtime/spaces";
 
 import type { SpaceDatabaseColor } from "@t2code/contracts/spaces";

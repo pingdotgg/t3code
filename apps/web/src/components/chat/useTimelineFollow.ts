@@ -362,6 +362,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     boundaryScrollRef.current = null;
   };
   const cancelBoundaryScrollStable = useStableCallback(cancelBoundaryScroll);
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- cancels the held scroll target when this visit unmounts.
   useLayoutEffect(
     () => () => {
       if (boundaryScrollRef.current?.visit === visit) cancelBoundaryScrollStable();

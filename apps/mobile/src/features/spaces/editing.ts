@@ -1,5 +1,4 @@
-import { msg } from "gt-react-native";
-import { m } from "../../i18n/messages";
+import { mSource as m, msg } from "gt-react-native";
 import type { SpaceBlock, SpaceBlockId, SpaceBlockWindow } from "@t2code/contracts/spaces";
 import {
   isKnownSpaceBlock,

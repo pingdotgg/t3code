@@ -95,7 +95,7 @@ describe("stripUnservedToolOutputImageBytes", () => {
     const panelImage = { type: "image", mimeType: "image/png", data: PNG_BASE64 };
     const item = toolItem(
       {
-        t3McpApp: {
+        t2McpApp: {
           attachmentId: "mcp-app-html",
           server: "grafana",
           tool: "get_panel_image",

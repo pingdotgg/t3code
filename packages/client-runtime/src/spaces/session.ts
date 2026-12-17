@@ -1,4 +1,4 @@
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import type {
@@ -353,7 +353,7 @@ export class SpaceDocumentSession {
       this.#persistence ||
       state.persistenceError !== null ||
       state.status !== "saved"
-      ? (this.#options.resolve ?? mFallback)(
+      ? (this.#options.resolve ?? mSource)(
           msg("Resolve or finish loading the document before changing page placement"),
         )
       : null;
@@ -369,13 +369,12 @@ export class SpaceDocumentSession {
       state.status !== "saved" ||
       state.persistenceError !== null
     )
-      return (this.#options.resolve ?? mFallback)(
+      return (this.#options.resolve ?? mSource)(
         msg("Wait for your changes to save, then try again."),
       );
     if (!state.history.base)
       return (
-        state.history.reason ??
-        (this.#options.resolve ?? mFallback)(msg("There's nothing to undo."))
+        state.history.reason ?? (this.#options.resolve ?? mSource)(msg("There's nothing to undo."))
       );
     return savedCompensation(state.history, direction, state.blocks, state.baseRevision).reason;
   }

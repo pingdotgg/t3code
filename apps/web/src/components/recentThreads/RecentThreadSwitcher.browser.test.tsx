@@ -1,19 +1,11 @@
 import { RegistryContext } from "@effect/atom-react";
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { scopeProject, scopeThreadShell } from "@t3tools/client-runtime/state/models";
-import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
-import {
-  createMemoryHistory,
-  createRootRoute,
-  createRoute,
-  createRouter,
-  Outlet,
-  redirect,
-  RouterProvider,
-} from "@tanstack/react-router";
+import { scopedThreadKey, scopeThreadRef } from "@t2code/client-runtime/environment";
+import { scopeProject, scopeThreadShell } from "@t2code/client-runtime/state/models";
+import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { EnvironmentMachineKind } from "@t2code/contracts/environment";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { compileResolvedKeybindingsConfig } from "@t2code/shared/keybindings";
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, redirect, RouterProvider } from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";

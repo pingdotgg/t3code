@@ -1,4 +1,4 @@
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import type { SpaceCursor, SpaceDatabaseListResult } from "@t2code/contracts/spaces";
@@ -28,7 +28,7 @@ export function findDataSourceHomes(
     /** Reads one page of the home space's databases, or of every space when `anySpace`. */
     readonly listPage: (cursor: SpaceCursor | undefined, anySpace: boolean) => Promise<ListPage>;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): Promise<DataSourceHomes> {
   return (async () => {
     const homes = new Map<string, DataSourceHome>();

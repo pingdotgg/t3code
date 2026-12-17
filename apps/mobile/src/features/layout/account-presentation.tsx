@@ -34,6 +34,7 @@ const hostLayersAtom = Atom.make<readonly object[]>([]).pipe(Atom.keepAlive);
  */
 export function AccountSheetHost() {
   const [layer] = useState(() => ({}));
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- host layers live in the app atom registry, outside React.
   useEffect(() => {
     appAtomRegistry.update(hostLayersAtom, (layers) => [...layers, layer]);
     return () =>
@@ -67,6 +68,7 @@ export function AccountSheetHost() {
  */
 export function AccountRouteScreen() {
   const navigation = useNavigation();
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- this route hands off to the sheet; native dismissal timing requires opening it on unmount.
   useEffect(() => {
     navigation.goBack();
     return openAccount;

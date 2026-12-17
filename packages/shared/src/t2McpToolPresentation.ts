@@ -487,7 +487,6 @@ const T2_MCP_TOOL_DEFINITIONS = {
   html_preview: tool(["Preview", "Previewing", "Previewed", "an HTML page"], "html-preview"),
   html_render: tool(["Render", "Rendering", "Rendered", "an HTML page"], "html-render"),
   send_to_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
-  t2_feedback: tool(["Write", "Writing", "Wrote", "T2 feedback"], "feedback"),
   tool_search: tool(["Search", "Searching", "Searched", "T2 tools"], "tool-search"),
 } satisfies Record<string, T2McpToolDefinition>;
 

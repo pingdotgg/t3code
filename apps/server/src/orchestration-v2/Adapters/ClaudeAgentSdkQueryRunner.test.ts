@@ -118,6 +118,97 @@ it.effect("forks a session stored under the instance's own CLAUDE_CONFIG_DIR", (
     }),
   ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
+const forkRunnerLayer = layerQueryRunner.pipe(
+  Layer.provide(PortScanner.layerTest),
+  Layer.provide(Layer.succeed(ProviderEventLoggers, { native: undefined, canonical: undefined })),
+);
+
+it.effect("forked Claude sessions keep their compaction chain", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const configDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t2-claude-fork-compact-",
+      });
+      const uuid = (n: number) => `bbbbbbbb-0000-4000-8000-00000000000${n}`;
+      const turn = (id: number, parent: string | null, role: "user" | "assistant") => ({
+        ...sessionEntry(uuid(id), parent, {
+          role,
+          content: role === "user" ? `question ${id}` : [{ type: "text", text: `answer ${id}` }],
+        }),
+        type: role,
+      });
+      const projectDir = yield* writeClaudeSession(configDir, [
+        turn(1, null, "user"),
+        turn(2, uuid(1), "assistant"),
+        turn(3, uuid(2), "user"),
+        turn(4, uuid(3), "assistant"),
+        {
+          ...sessionEntry(uuid(5), null, undefined),
+          type: "system",
+          subtype: "compact_boundary",
+          content: "Conversation compacted",
+          logicalParentUuid: uuid(4),
+          compactMetadata: {
+            trigger: "manual",
+            preTokens: 19979,
+            preservedSegment: { headUuid: uuid(3), anchorUuid: uuid(6), tailUuid: uuid(4) },
+            preservedMessages: {
+              anchorUuid: uuid(6),
+              uuids: [uuid(3), uuid(4)],
+              allUuids: [uuid(3), uuid(4)],
+            },
+            postTokens: 3589,
+          },
+        },
+        {
+          ...turn(6, uuid(5), "user"),
+          isCompactSummary: true,
+          isVisibleInTranscriptOnly: true,
+        },
+        turn(7, uuid(4), "user"),
+        turn(8, uuid(7), "assistant"),
+      ]);
+
+      const runner = yield* ClaudeAgentSdkQueryRunner;
+      const forked = yield* runner.forkSession({
+        sessionId: FORK_SESSION_ID,
+        options: { dir: "/repo" },
+        environment: { ...process.env, CLAUDE_CONFIG_DIR: configDir },
+        threadId: ThreadId.make("thread-fork-compaction"),
+        providerSessionId: ProviderSessionId.make("session-fork-compaction"),
+      });
+
+      const entries: ReadonlyArray<{
+        readonly uuid?: string;
+        readonly subtype?: string;
+        readonly compactMetadata?: {
+          readonly preservedSegment: Record<"headUuid" | "anchorUuid" | "tailUuid", string>;
+          readonly preservedMessages: {
+            readonly anchorUuid: string;
+            readonly uuids: string[];
+            readonly allUuids: string[];
+          };
+        };
+      }> = (yield* fileSystem.readFileString(path.join(projectDir, `${forked.sessionId}.jsonl`)))
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      const forkedUuids = new Set(entries.map((entry) => entry.uuid));
+      const boundary = entries.find((entry) => entry.subtype === "compact_boundary");
+      assert.isDefined(boundary?.compactMetadata);
+      const { preservedSegment, preservedMessages } = boundary!.compactMetadata!;
+      const danglingRefs = [
+        ...Object.values(preservedSegment),
+        preservedMessages.anchorUuid,
+        ...preservedMessages.uuids,
+        ...preservedMessages.allUuids,
+      ].filter((ref) => !forkedUuids.has(ref));
+      assert.deepEqual(danglingRefs, [], "compaction refs missing from the forked transcript");
+    }).pipe(Effect.provide(forkRunnerLayer)),
+  ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
 it.effect("forked Claude sessions keep their compaction chain", () =>
   Effect.scoped(
     Effect.gen(function* () {

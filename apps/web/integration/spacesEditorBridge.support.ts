@@ -135,20 +135,21 @@ export const queryRuntime = Effect.fn("SpaceEditorServiceTest.queryRuntime")(fun
   const client = {
     [WS_METHODS.spacesPagesGet]: (input: C.SpacePageGetInput) =>
       Effect.promise(() => ports.getPage(input)),
-    [WS_METHODS.spacesBlocksRead]: (input: C.SpaceReadBlocksInput) =>
-      Effect.gen(function* () {
-        const value = yield* Effect.promise(() => readBlocks(input));
-        if (holdNext) {
-          holdNext = false;
-          const reply = yield* Deferred.make<void>();
-          const canceled = yield* Deferred.make<void>();
-          yield* Queue.offer(blocked, { reply, canceled });
-          yield* Deferred.await(reply).pipe(
-            Effect.onInterrupt(() => Deferred.succeed(canceled, undefined)),
-          );
-        }
-        return value;
-      }),
+    [WS_METHODS.spacesBlocksRead]: Effect.fn("SpaceEditorServiceTest.blocksRead")(function* (
+      input: C.SpaceReadBlocksInput,
+    ) {
+      const value = yield* Effect.promise(() => readBlocks(input));
+      if (holdNext) {
+        holdNext = false;
+        const reply = yield* Deferred.make<void>();
+        const canceled = yield* Deferred.make<void>();
+        yield* Queue.offer(blocked, { reply, canceled });
+        yield* Deferred.await(reply).pipe(
+          Effect.onInterrupt(() => Deferred.succeed(canceled, undefined)),
+        );
+      }
+      return value;
+    }),
   } as unknown as WsRpcProtocolClient;
   const makeSession = (): RpcSession => ({
     client,

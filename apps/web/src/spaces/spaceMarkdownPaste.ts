@@ -1,11 +1,11 @@
 import { Extension } from "@tiptap/core";
+
 import { NodeSelection, Plugin, type EditorState } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
-import { msg } from "gt-react";
+import { mSource as m, msg } from "gt-react";
 import type { SpaceBlockId } from "@t2code/contracts/spaces";
 
 import { toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
 import { clipboardType } from "./adapterModel";
 import type { SpaceEditorAdapter } from "./adapter";
 import { loadSpaceMarkdown, loadedSpaceMarkdown } from "./spaceMarkdownLoader";

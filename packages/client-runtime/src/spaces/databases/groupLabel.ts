@@ -1,4 +1,4 @@
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import type { SpaceGroupBucket, SpaceKnownDatabaseProperty } from "@t2code/contracts/spaces";
@@ -29,7 +29,7 @@ export function groupLabel(
   known: SpaceKnownDatabaseProperty | null,
   propertyName: string,
   optionHint: OptionHint,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): GroupLabel {
   const key = bucket.key as { kind: string } & Record<string, unknown>;
   switch (key.kind) {

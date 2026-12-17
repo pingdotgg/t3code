@@ -4,7 +4,7 @@ import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { RuntimeMode } from "@t2code/contracts/providerPolicy";
 import { AcpScript, makeAcpContractDriver } from "@t2code/provider-acp/testing";
 import { FxSettings } from "@t2code/provider-fx/settings";
-import { FX_ACP_CANCEL_BEHAVIOR, FX_DRIVER_KIND, makeFxAdapterV2 } from "@t2code/provider-fx/testing";
+import { FX_ACP_CANCEL_BEHAVIOR, FX_DRIVER_KIND, makeFxAdapter } from "@t2code/provider-fx/testing";
 import * as AdapterContract from "@t2code/provider-testing/adapterContract";
 import * as AdapterHarness from "@t2code/provider-testing/adapterHarness";
 import { resolveSelfInvocation } from "@t2code/shared/nodeRuntime";
@@ -14,7 +14,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { decodeAcpReplayTranscript, makeAcpReplayCompletenessAssertion, makeAcpReplayRuntime } from "./AcpAdapterV2.testkit.ts";
+import { decodeAcpReplayTranscript, makeAcpReplayCompletenessAssertion, makeAcpReplayRuntime } from "./AcpAdapter.testkit.ts";
 
 const testLayer = AdapterHarness.testLayer();
 
@@ -127,7 +127,7 @@ const openFxSession = Effect.fn("openFxSession")(function* (input: {
     FX_DRIVER_KIND,
   );
   const instanceId = ProviderInstanceId.make(`fx-${input.scenario}`);
-  const adapter = yield* makeFxAdapterV2({
+  const adapter = yield* makeFxAdapter({
     instanceId,
     settings: ENABLED_FX_SETTINGS,
     environment: {},
@@ -175,7 +175,7 @@ const openFxSession = Effect.fn("openFxSession")(function* (input: {
 });
 
 AdapterContract.suite(
-  "FxAdapterV2",
+  "FxAdapter",
   makeAcpContractDriver({
     driver: FX_DRIVER_KIND,
     defaultModel: FX_DEFAULT_MODEL,
@@ -189,7 +189,7 @@ AdapterContract.suite(
     makeAdapter: ({ attach }) =>
       Effect.gen(function* () {
         const selfInvocation = yield* resolveSelfInvocation();
-        return yield* makeFxAdapterV2({
+        return yield* makeFxAdapter({
           instanceId: ProviderInstanceId.make("fx-contract"),
           settings: ENABLED_FX_SETTINGS,
           environment: {},
@@ -201,7 +201,7 @@ AdapterContract.suite(
   }),
 );
 
-describe("FxAdapterV2", () => {
+describe("FxAdapter", () => {
   it.effect("runs Auto as `code` on 0.0.13, and Auto and Full access as fx names them later", () =>
     Effect.forEach(
       [

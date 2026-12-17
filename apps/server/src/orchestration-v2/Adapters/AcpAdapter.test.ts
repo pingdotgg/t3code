@@ -998,7 +998,7 @@ describe("AcpAdapter", () => {
         const restored = yield* runTurn("Implement the change.", {
           runtimePolicy: { interactionMode: "default" },
         });
-        assert.include(restored.prompt, "T3 Code interaction mode: Default");
+        assert.include(restored.prompt, "T2 Code interaction mode: Default");
         assert.deepEqual(restored.modeSets, [buildModeId]);
 
         const switched = yield* runTurn("Switch models.", {
@@ -1014,9 +1014,9 @@ describe("AcpAdapter", () => {
     request: string,
   ) => {
     const text = blocks[0]?.text ?? "";
-    assert.include(text, "T3 Code interaction mode: Default");
-    assert.include(text, "## T3 Code browser");
-    assert.include(text, "T3 Code orchestration");
+    assert.include(text, "T2 Code interaction mode: Default");
+    assert.include(text, "## T2 Code browser");
+    assert.include(text, "T2 Code orchestration");
     assert.include(text, `<user_request>\n${request}\n</user_request>`);
     assert.include(blocks[1]?.text ?? "", "<runtime_info>");
   };
@@ -2507,8 +2507,8 @@ describe("AcpAdapter", () => {
         assert.deepEqual(
           (acp.controller().attachedInput().mcpServers ?? []).map((s) => s.name),
           includeUnbridgedHttp
-            ? ["t3-code", "linear", "local", "sentry", "notes"]
-            : ["t3-code", "local", "notes"],
+            ? ["t2-code", "linear", "local", "sentry", "notes"]
+            : ["t2-code", "local", "notes"],
         );
         assert.deepEqual(
           acp
@@ -2724,7 +2724,7 @@ describe("AcpAdapter", () => {
                 rawOutput: {
                   action: {
                     type: "search",
-                    query: "t3 code",
+                    query: "t2 code",
                     sources: [
                       { type: "url", url: "https://t2.codes" },
                       { type: "url", url: "https://t2.codes" },
@@ -2743,7 +2743,7 @@ describe("AcpAdapter", () => {
                   type: "WebFetch",
                   Content: { url: "https://t2.codes", content: "T2 Code page" },
                 },
-                content: [{ type: "content", content: { type: "text", text: "T3 Code page" } }],
+                content: [{ type: "content", content: { type: "text", text: "T2 Code page" } }],
               }),
               u.done("antigravity-shell", {
                 title: "run_command",
@@ -3866,7 +3866,7 @@ describe("AcpAdapter", () => {
         threadId,
         runtime: {
           onPrompt: Effect.fn("sseStop.onPrompt")(function* (_p, _o, ctrl) {
-            const conn = yield* ctrl.mcpConnect({ serverId: "t3-code" });
+            const conn = yield* ctrl.mcpConnect({ serverId: "t2-code" });
             yield* ctrl
               .mcpMessage({
                 connectionId: conn.connectionId,

@@ -1,7 +1,6 @@
 import { parseScopedThreadKey, scopedThreadKey, scopeThreadRef } from "@t2code/client-runtime/environment";
 import { EnvironmentId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
-import { msg } from "gt-react";
 import * as Schema from "effect/Schema";
 import { SpacePageNavigationTarget, spacePageSurfaceId } from "@t2code/client-runtime/spaces";
 import { create } from "zustand";

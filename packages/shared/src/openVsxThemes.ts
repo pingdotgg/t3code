@@ -10,7 +10,7 @@ import { themeIdFromName } from "./themeFile.ts";
 import type { ThemeDefinition } from "./themePalettes.ts";
 import { isVsCodeThemeFile, numberedThemeName, pairVsCodeThemes, parseVsCodeThemeFile, resolveThemeLabelCollisions, truncateThemeName } from "./vscodeThemeImport.ts";
 import { localizedError } from "./themeColors.ts";
-import { m } from "./i18n/messages";
+import { translatableError, type Marked } from "@t2code/client-runtime/errors";
 import { sanitizeThemeObject } from "./openVsxThemeColors";
 
 const OPEN_VSX_SEARCH_URL = "https://open-vsx.org/api/-/search";

@@ -296,6 +296,81 @@ it.layer(makeAuthLayer("t2-device-hub-proxy-"))("device hub proxy", (it) => {
     }),
   );
 
+  it.effect("reads Android fold state but requires operate scope to change it", () =>
+    Effect.gen(function* () {
+      const path = "http://t3.test/api/device-hub/vendor/serve-emu/api/fold?device=emulator-5554";
+      const reader = yield* makeProxyFixture();
+      const readSession = yield* reader.issueBearer([AuthOrchestrationReadScope]);
+      const read = yield* Effect.promise(() =>
+        reader.handler(
+          new Request(path, { headers: { authorization: `Bearer ${readSession.token}` } }),
+        ),
+      );
+      expect(read.status).toBe(200);
+      yield* Effect.promise(() => read.text());
+      expect(reader.requests).toEqual([
+        "http://hub.test/vendor/serve-emu/api/fold?device=emulator-5554",
+      ]);
+      const denied = yield* Effect.promise(() =>
+        reader.handler(
+          new Request(path, {
+            method: "POST",
+            headers: { authorization: `Bearer ${readSession.token}` },
+            body: '{"posture":"closed"}',
+          }),
+        ),
+      );
+      expect(denied.status).toBe(403);
+      expect(reader.requests).toHaveLength(1);
+
+      const operator = yield* makeProxyFixture();
+      const operatorSession = yield* operator.issueBearer([AuthOrchestrationOperateScope]);
+      const changed = yield* Effect.promise(() =>
+        operator.handler(
+          new Request(path, {
+            method: "POST",
+            headers: { authorization: `Bearer ${operatorSession.token}` },
+            body: '{"posture":"closed"}',
+          }),
+        ),
+      );
+      expect(changed.status).toBe(200);
+      yield* Effect.promise(() => changed.text());
+      expect(operator.requests).toEqual([
+        "http://hub.test/vendor/serve-emu/api/fold?device=emulator-5554",
+      ]);
+    }),
+  );
+
+  it.effect("presents fold changes from an HTTPS client as same-origin hub requests", () =>
+    Effect.gen(function* () {
+      const { handler, issueBearer, headers } = yield* makeProxyFixture();
+      const session = yield* issueBearer([AuthOrchestrationOperateScope]);
+      const response = yield* Effect.promise(() =>
+        handler(
+          new Request(
+            "https://relay.test/api/device-hub/vendor/serve-emu/api/fold?device=emulator-5554",
+            {
+              method: "POST",
+              headers: {
+                origin: "https://relay.test",
+                "x-forwarded-proto": "https",
+                authorization: `Bearer ${session.token}`,
+              },
+              body: '{"posture":"opened"}',
+            },
+          ),
+        ),
+      );
+      expect(response.status).toBe(200);
+      yield* Effect.promise(() => response.text());
+      expect(headers).toHaveLength(1);
+      expect(headers[0]?.origin).toBe("http://hub.test");
+      expect(headers[0]?.authorization).toBe("Bearer hub-token");
+      expect(headers[0]).not.toHaveProperty("x-forwarded-proto");
+    }),
+  );
+
   it.effect("lets a viewer negotiate a WebRTC stream with read scope", () =>
     Effect.gen(function* () {
       const { handler, issueBearer, requests, headers } = yield* makeProxyFixture();
@@ -480,4 +555,21 @@ it.effect(
       expect(body).not.toContain("no such table");
       expect(requests).toEqual([]);
     }).pipe(Effect.provide(makeAuthLayer("t2-device-hub-proxy-500-"))),
+);
+
+it.effect("rejects unsupported Duo routes", () =>
+  Effect.gen(function* () {
+    const { handler, issueBearer, requests } = yield* makeProxyFixture();
+    const session = yield* issueBearer([AuthOrchestrationReadScope]);
+    const response = yield* Effect.promise(() =>
+      handler(
+        new Request(
+          "http://t3.test/api/device-hub/vendor/serve-sim/helper/duo/panel/1/webrtc/offer",
+          { headers: { authorization: `Bearer ${session.token}` } },
+        ),
+      ),
+    );
+    expect(response.status).toBe(404);
+    expect(requests).toEqual([]);
+  }).pipe(Effect.provide(makeAuthLayer("t2-device-hub-proxy-duo-"))),
 );

@@ -5,7 +5,7 @@ import { squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 import type { ProjectId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import { foldSearchText } from "@t2code/shared/path";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { FolderXIcon, MessageSquareDashedIcon, SearchIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import { textDirection } from "~/textDirection";

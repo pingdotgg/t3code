@@ -7,7 +7,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
@@ -20,6 +19,7 @@ import * as LayoutCommandApprovals from "./LayoutCommandApprovals.ts";
 import * as LayoutCommandApprovalWrites from "./LayoutCommandApprovalWrites.ts";
 import * as TaskFolders from "./TaskFolders.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 
 export const taskFoldersTestProjectId = ProjectId.make("project:task-folders");
 

@@ -363,8 +363,6 @@ index 0000000000000000000000000000000000000000..4dd0567e2170770e9b0f6a17dc4581bc
 +    assertEquals(recordingInputUid(first, listOf(first)), recordingInputUid(reconnected, listOf(reconnected)))
 +  }
 +}
-<<<<<<<< HEAD:patches/expo-audio@58.0.12.patch
-<<<<<<<< HEAD:patches/expo-audio@58.0.12.patch
 diff --git a/build/Audio.types.d.ts b/build/Audio.types.d.ts
 index 332b0c2f38310616c6bff64cb86fc8d5688d1280..ae3937de9f8c3f6af880c9dadbc27b9510d18215 100644
 --- a/build/Audio.types.d.ts
@@ -378,8 +376,6 @@ index 332b0c2f38310616c6bff64cb86fc8d5688d1280..ae3937de9f8c3f6af880c9dadbc27b95
      /**
       * Whether audio recording should continue when the app moves to the background.
       *
-========
->>>>>>>> f6973ed525 (fix: repair post-rebase test and runtime fallout across surfaces):patches/expo-audio@58.0.11.patch
 diff --git a/build/AudioModule.types.d.ts b/build/AudioModule.types.d.ts
 index 0d63c9b949cfae7a101902fc3bb70fcf46094f68..a312b8fcdaf728220db3d6c04d92fd78a4aa101c 100644
 --- a/build/AudioModule.types.d.ts
@@ -405,11 +401,7 @@ index 0d63c9b949cfae7a101902fc3bb70fcf46094f68..a312b8fcdaf728220db3d6c04d92fd78
       * Replaces the current audio source with a new one.
       */
 diff --git a/ios/AudioModule.swift b/ios/AudioModule.swift
-<<<<<<<< HEAD:patches/expo-audio@58.0.12.patch
 index 6d26c72148005a36361168310dca6ebdeead8d85..040092bd069216bd7e55d923962e2c312111c71f 100644
-========
-index 42ce9e8f213ebc243db25ef836456757b0daeb09..b422c3c10349b14803d5e9d7afeed617e76e09af 100644
->>>>>>>> f6973ed525 (fix: repair post-rebase test and runtime fallout across surfaces):patches/expo-audio@58.0.11.patch
 --- a/ios/AudioModule.swift
 +++ b/ios/AudioModule.swift
 @@ -6,6 +6,7 @@ public class AudioModule: Module {
@@ -449,7 +441,6 @@ index 42ce9e8f213ebc243db25ef836456757b0daeb09..b422c3c10349b14803d5e9d7afeed617
            self.deactivateSession()
          }
        }
-<<<<<<<< HEAD:patches/expo-audio@58.0.12.patch
 @@ -485,12 +496,13 @@ public class AudioModule: Module {
  
        AsyncFunction("prepareToRecordAsync") { (recorder, options: RecordingOptions?) in
@@ -485,9 +476,6 @@ index 42ce9e8f213ebc243db25ef836456757b0daeb09..b422c3c10349b14803d5e9d7afeed617
  #endif
  
 @@ -960,6 +976,7 @@ public class AudioModule: Module {
-========
-@@ -957,6 +968,7 @@ public class AudioModule: Module {
->>>>>>>> f6973ed525 (fix: repair post-rebase test and runtime fallout across surfaces):patches/expo-audio@58.0.11.patch
      sessionQueue.asyncAfter(deadline: .now() + .milliseconds(100)) { [weak self] in
        guard let self,
          self.sessionIsActive,
@@ -496,7 +484,6 @@ index 42ce9e8f213ebc243db25ef836456757b0daeb09..b422c3c10349b14803d5e9d7afeed617
          !self.isSessionInUse else {
          return
 diff --git a/ios/AudioRecorder.swift b/ios/AudioRecorder.swift
-<<<<<<<< HEAD:patches/expo-audio@58.0.12.patch
 index 198fe6dc95b564ff3916657f14ea67fc44d2e424..9e8f37a0256aaef7c0fc080caf6bbb8fbbf02831 100644
 --- a/ios/AudioRecorder.swift
 +++ b/ios/AudioRecorder.swift
@@ -525,12 +512,6 @@ index 198fe6dc95b564ff3916657f14ea67fc44d2e424..9e8f37a0256aaef7c0fc080caf6bbb8f
        currentState = .error
        throw AudioRecordingException("Failed to configure audio session: \(error.localizedDescription)")
 @@ -285,16 +291,16 @@ class AudioRecorder: SharedRef<AVAudioRecorder>, RecordingResultHandler {
-========
-index 198fe6dc95b564ff3916657f14ea67fc44d2e424..5b396114bbeb5e1c99da54f4e6d2376ad978dfa0 100644
---- a/ios/AudioRecorder.swift
-+++ b/ios/AudioRecorder.swift
-@@ -285,16 +285,16 @@ class AudioRecorder: SharedRef<AVAudioRecorder>, RecordingResultHandler {
->>>>>>>> f6973ed525 (fix: repair post-rebase test and runtime fallout across surfaces):patches/expo-audio@58.0.11.patch
    }
  
    func didFinish(_ recorder: AVAudioRecorder, successfully flag: Bool) {
@@ -551,7 +532,6 @@ index 198fe6dc95b564ff3916657f14ea67fc44d2e424..5b396114bbeb5e1c99da54f4e6d2376a
        "url": recorder.url.absoluteString
      ])
    }
-<<<<<<<< HEAD:patches/expo-audio@58.0.12.patch
 diff --git a/ios/AudioRecords.swift b/ios/AudioRecords.swift
 index 7b8b42175d2dceb0be8d178d91b69465c5a84c09..9caf2e2ea969943f4f40f675967e6ec1bff3f70f 100644
 --- a/ios/AudioRecords.swift
@@ -593,8 +573,6 @@ index fe5f5c3a08d2be39b0fdb1da6ae6b158931cac4c..a5538db8d9118cd4fcb0ddb17b14137d
    /**
     * Whether audio recording should continue when the app moves to the background.
     *
-========
->>>>>>>> f6973ed525 (fix: repair post-rebase test and runtime fallout across surfaces):patches/expo-audio@58.0.11.patch
 diff --git a/src/AudioModule.types.ts b/src/AudioModule.types.ts
 index 3194a8ebd1b91793d03a1692c563b5d2e83c2738..d8822a6c2ad8a581275e2ca428f4b5d0ed961be2 100644
 --- a/src/AudioModule.types.ts
@@ -619,8 +597,3 @@ index 3194a8ebd1b91793d03a1692c563b5d2e83c2738..d8822a6c2ad8a581275e2ca428f4b5d0
  
    /**
     * Replaces the current audio source with a new one.
-<<<<<<<< HEAD:patches/expo-audio@58.0.12.patch
-========
->>>>>>>> 09ab14bb79 (fix: repair post-rebase typecheck, lint, and knip damage across surfaces):patches/expo-audio@58.0.9.patch
-========
->>>>>>>> f6973ed525 (fix: repair post-rebase test and runtime fallout across surfaces):patches/expo-audio@58.0.11.patch

@@ -1,3 +1,5 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- observes the children the launcher spawns with Node built-ins.
+import type * as NodeChildProcess from "node:child_process";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- the free-space probe is a plain Promise callback.
 import * as NodeFS from "node:fs";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- models the service manager reading disk through the launcher's Promise callback.
@@ -16,6 +18,40 @@ import { vi } from "vite-plus/test";
 import { renderBootServicePlist, renderBootServiceTask, renderBootServiceUnit } from "./cloud/bootService.ts";
 import { countExtents, Launcher, main, readServiceEnvironment, readServiceState, registerServiceTask, serviceLauncherIsRunning, serviceLauncherIsServing, serviceLauncherLockPath, writeServiceState, stateDirOwned } from "./serviceLauncher.ts";
 import { compareExactServiceVersions, decodeServiceUnit, disabledServiceTask, SERVICE_ENV_FILE, SERVICE_LAUNCHER_PROTOCOL, SERVICE_STOP_MARKER_FILE, decodeServiceState, isExactServiceVersion, SERVICE_RESTART_PENDING_FILE } from "./cloud/serviceProtocol.ts";
+
+const spawnedChildren = vi.hoisted((): Array<NodeChildProcess.ChildProcess> => []);
+const spawnHook = vi.hoisted(() => ({
+  current: undefined as ((child: NodeChildProcess.ChildProcess) => void) | undefined,
+}));
+
+const slowRm = vi.hoisted(() => ({
+  path: undefined as string | undefined,
+  started: undefined as (() => void) | undefined,
+  wait: undefined as Promise<void> | undefined,
+}));
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof NodeFSP>();
+  const rm: typeof actual.rm = async (path, options) => {
+    if (path === slowRm.path) {
+      slowRm.started?.();
+      await slowRm.wait;
+    }
+    return actual.rm(path, options);
+  };
+  return { ...actual, rm };
+});
+
+vi.mock("node:child_process", async (importOriginal) => {
+  const actual = await importOriginal<typeof NodeChildProcess>();
+  const spawn = (...args: Parameters<typeof actual.spawn>) => {
+    const child = actual.spawn(...args);
+    spawnedChildren.push(child);
+    spawnHook.current?.(child);
+    return child;
+  };
+  return { ...actual, spawn: spawn as typeof actual.spawn };
+});
 
 const writeSparseFile = (filePath: string, size: number) =>
   Effect.gen(function* () {
@@ -468,7 +504,9 @@ setInterval(() => {}, 1_000);
         expect(runLauncher(root)).rejects.toThrow("Active child exited unexpectedly (0)."),
       );
 
-      assert.equal(yield* fs.readFileString(unitPath), render("1.1.0"));
+      // A committed launch agent's program moves onto the fixed launcher copy.
+      const expected = render("1.1.0").replace("/versions/1.1.0/t2", "/launcher/t2");
+      assert.equal(yield* fs.readFileString(unitPath), expected);
     }),
   );
 
@@ -666,7 +704,7 @@ process.exit(0);
         renderBootServicePlist(
           {
             ...unitPlan(root, "1.0.0"),
-            program: [`${root}/runtime/launcher/t3`, "__service-launcher"],
+            program: [`${root}/runtime/launcher/t2`, "__service-launcher"],
           },
           { homeDir: root, environmentPath: "/usr/bin" },
         ),
@@ -1297,19 +1335,17 @@ if (context.update?.status === "pending") {
           environmentPath: "/usr/bin:/custom/runtime/versions/1.0.0",
         });
       const { fs, root, unit, recover } = yield* commitUpdate(render);
+      const read = (file: string) => fs.readFileString(file);
       const expected = render({
         ...unitPlan(root, "1.1.0"),
-        program: [`${root}/runtime/launcher/t3`, "__service-launcher"],
+        program: [`${root}/runtime/launcher/t2`, "__service-launcher"],
       });
-      assert.equal(yield* fs.readFileString(unit.path), expected);
+      assert.equal(yield* read(unit.path), expected);
       assert.equal(
-        yield* fs.readFileString(`${root}/runtime/launcher/t3`),
-        yield* fs.readFileString(`${root}/runtime/versions/1.1.0/t3`),
+        yield* read(`${root}/runtime/launcher/t2`),
+        yield* read(`${root}/runtime/versions/1.1.0/t2`),
       );
-      assert.equal(
-        yield* fs.readFileString(`${root}/runtime/launcher/.install-complete`),
-        "1.1.0\n",
-      );
+      assert.equal(yield* read(`${root}/runtime/launcher/.install-complete`), "1.1.0\n");
       yield* recover();
       assert.equal(yield* fs.readFileString(unit.path), expected);
     }),
@@ -1320,19 +1356,17 @@ if (context.update?.status === "pending") {
     Effect.gen(function* () {
       const render = (plan: Parameters<typeof renderBootServicePlist>[0]) =>
         renderBootServicePlist(
-          { ...plan, program: [`${plan.baseDir}/runtime/launcher/t3`, "__service-launcher"] },
+          { ...plan, program: [`${plan.baseDir}/runtime/launcher/t2`, "__service-launcher"] },
           { homeDir: "/Users/test", environmentPath: "/usr/bin" },
         );
       const { fs, root, unit } = yield* commitUpdate(render);
-      assert.equal(yield* fs.readFileString(unit.path), render(unitPlan(root, "1.0.0")));
+      const read = (file: string) => fs.readFileString(file);
+      assert.equal(yield* read(unit.path), render(unitPlan(root, "1.0.0")));
       assert.equal(
-        yield* fs.readFileString(`${root}/runtime/launcher/t3`),
-        yield* fs.readFileString(`${root}/runtime/versions/1.1.0/t3`),
+        yield* read(`${root}/runtime/launcher/t2`),
+        yield* read(`${root}/runtime/versions/1.1.0/t2`),
       );
-      assert.equal(
-        yield* fs.readFileString(`${root}/runtime/launcher/.install-complete`),
-        "1.1.0\n",
-      );
+      assert.equal(yield* read(`${root}/runtime/launcher/.install-complete`), "1.1.0\n");
     }),
   );
 
@@ -2049,37 +2083,25 @@ if (context.update === undefined) {
 }
 setInterval(() => {}, 1_000);
 `;
+      const versionsRoot = path.join(root, "runtime", "versions");
       for (const version of ["1.0.0", "1.1.0"]) {
-        yield* writeFakeRuntime(
-          fs,
-          path,
-          path.join(root, "runtime", "versions", version),
-          childSource,
-        );
+        yield* writeFakeRuntime(fs, path, path.join(versionsRoot, version), childSource);
       }
-      yield* Effect.promise(() =>
-        writeServiceState(statePath, {
-          protocol: SERVICE_LAUNCHER_PROTOCOL,
-          activeVersion: "1.0.0",
-        }),
-      );
+      const initial = { protocol: SERVICE_LAUNCHER_PROTOCOL, activeVersion: "1.0.0" } as const;
+      yield* Effect.promise(() => writeServiceState(statePath, initial));
       const replied = Promise.withResolvers<void>();
-      const launcher = new Launcher(
-        root,
-        yield* Effect.promise(() => readServiceState(statePath)),
-        {
-          onChildSpawn: (child) => {
-            child.on("message", (message) => {
-              if (message === "replied") replied.resolve();
-            });
-          },
+      const initialState = yield* Effect.promise(() => readServiceState(statePath));
+      const launcher = new Launcher(root, initialState, {
+        onChildSpawn: (child) => {
+          child.on("message", (message) => {
+            if (message === "replied") replied.resolve();
+          });
         },
-      );
+      });
       const running = launcher.run();
       yield* Effect.promise(() => replied.promise);
       yield* Effect.promise(() => launcher.stop("SIGTERM"));
       yield* Effect.promise(() => running);
-
       assert.equal(yield* fs.readFileString(replyPath), "accepted");
       assert.isFalse(yield* fs.exists(restartPending));
     }),

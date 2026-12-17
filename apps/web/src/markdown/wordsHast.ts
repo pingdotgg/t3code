@@ -13,7 +13,9 @@ import { expandIndentedCodeTabs } from "@t2code/shared/markdownListIndentation";
 import { ascendingRangeLookup, type MarkdownRange } from "@t2code/shared/markdownRanges";
 import { GITHUB_ALERT_MARKER, GITHUB_ALERT_MARKER_PREFIX } from "@t2code/shared/markdownGithubAlerts";
 import { parseUrl } from "@t2code/shared/url";
-import { absoluteFilePathMatches, literalFileLinkLabel } from "@t2code/shared/markdownLinks";
+import { absoluteFilePathMatches, literalFileLinkLabel, escapeFileLinkDollars } from "@t2code/shared/markdownLinks";
+import { taskListMarkerOffset } from "@t2code/shared/markdownTaskEdits";
+import { isWindowsDrivePath } from "@t2code/shared/path";
 import { rehypeNormalizeLocalFileLinks, rehypePreserveImageSourceMeta, sanitizeChatHast } from "@t2code/shared/markdownHast";
 
 import { rehypeChipPunctuation } from "../components/chat/markdownChipPunctuation";

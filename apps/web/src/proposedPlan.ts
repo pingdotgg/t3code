@@ -6,7 +6,7 @@ import {
   proposedPlanTitleMarkdown,
 } from "@t2code/shared/proposedPlanText";
 
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "./i18n/messages";
 
@@ -108,9 +108,9 @@ export function resolvePlanFollowUpSubmission(input: { draftText: string; planMa
 export function buildPlanImplementationThreadTitle(planMarkdown: string): string {
   const title = proposedPlanTitle(planMarkdown);
   if (!title) {
-    return m(msg("Implement plan"));
+    return mSource(msg("Implement plan"));
   }
-  return m(msg`Implement ${{ title: title }}`);
+  return mSource(msg`Implement ${{ title: title }}`);
 }
 
 export function buildProposedPlanMarkdownFilename(planMarkdown: string): string {

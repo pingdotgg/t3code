@@ -16,6 +16,7 @@ import type { ModelSelection } from "@t2code/contracts/modelSelection";
 import { type OrchestrationV2AppThread, type OrchestrationV2PendingBackgroundTask, OrchestrationV2ProviderThread } from "@t2code/contracts/orchestrationV2";
 import { ProviderDriverKind } from "@t2code/contracts/providerInstance";
 import { ClaudeSettings } from "@t2code/contracts/settings";
+import { ProviderInstanceId } from "@t2code/contracts";
 import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
@@ -871,22 +872,22 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
 
   it("pre-approves only read-only t2-code tools in a read-only sandbox without an allowlist", () => {
     const threadId = ThreadId.make("thread-claude-mcp-read-only-no-allowlist");
-    const mcpSession = mcpSessionFor(threadId);
-    const overrides = ClaudeAdapterV2.claudeMcpQueryOverrides({
+    const mcpSession = makeMcpSession(threadId);
+    const overrides = ClaudeAdapter.claudeMcpQueryOverrides({
       mcpSession,
       readOnlySandbox: true,
     });
 
     assert.deepEqual(overrides.allowedTools, [
-      ...ClaudeAdapterV2.CLAUDE_READ_ONLY_T2_MCP_ALLOWED_TOOLS,
+      ...ClaudeAdapter.CLAUDE_READ_ONLY_T2_MCP_ALLOWED_TOOLS,
     ]);
   });
 
   it("keys live-query reuse on the MCP-derived pre-approvals", () => {
     const threadId = ThreadId.make("thread-claude-mcp-query-key");
-    const mcpSession = mcpSessionFor(threadId);
-    const queryPolicy = ClaudeAdapterV2.claudeRuntimeQueryPolicyForRuntimePolicy(
-      ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+    const mcpSession = makeMcpSession(threadId);
+    const queryPolicy = ClaudeAdapter.claudeRuntimeQueryPolicyForRuntimePolicy(
+      ProviderAdapter.ProviderAdapterRuntimePolicy.make({
         runtimeMode: "full-access",
         interactionMode: "default",
         cwd: "/workspace",
@@ -899,15 +900,15 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       }),
     );
 
-    const readOnlyKey = ClaudeAdapterV2.claudeEffectiveQueryPolicyKey(
+    const readOnlyKey = ClaudeAdapter.claudeEffectiveQueryPolicyKey(
       queryPolicy,
-      ClaudeAdapterV2.claudeMcpQueryOverrides({ mcpSession, readOnlySandbox: true }),
+      ClaudeAdapter.claudeMcpQueryOverrides({ mcpSession, readOnlySandbox: true }),
     );
-    const fullAccessKey = ClaudeAdapterV2.claudeEffectiveQueryPolicyKey(
+    const fullAccessKey = ClaudeAdapter.claudeEffectiveQueryPolicyKey(
       queryPolicy,
-      ClaudeAdapterV2.claudeMcpQueryOverrides({ mcpSession, readOnlySandbox: false }),
+      ClaudeAdapter.claudeMcpQueryOverrides({ mcpSession, readOnlySandbox: false }),
     );
-    const detachedKey = ClaudeAdapterV2.claudeEffectiveQueryPolicyKey(queryPolicy, {});
+    const detachedKey = ClaudeAdapter.claudeEffectiveQueryPolicyKey(queryPolicy, {});
 
     assert.notEqual(readOnlyKey, fullAccessKey);
     assert.notEqual(fullAccessKey, detachedKey);
@@ -1027,6 +1028,88 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     assert.notEqual(clearedKey, initialKey);
   });
 
+  it("leaves an absent allowlist absent when no MCP session exists", () => {
+    const overrides = ClaudeAdapter.claudeMcpQueryOverrides({
+      mcpSession: undefined,
+      readOnlySandbox: false,
+    });
+    assert.deepEqual(overrides, {});
+  });
+
+  it("preserves an explicit allowlist when no MCP session exists", () => {
+    const overrides = ClaudeAdapter.claudeMcpQueryOverrides({
+      mcpSession: undefined,
+      readOnlySandbox: false,
+      allowedTools: ["Read"],
+    });
+    assert.deepEqual(overrides, { allowedTools: ["Read"] });
+  });
+
+  it("pre-approves all t2-code tools when attaching an MCP session without an allowlist", () => {
+    const mcpSession = makeMcpSession(ThreadId.make("thread-claude-mcp-no-allowlist"));
+    const overrides = ClaudeAdapter.claudeMcpQueryOverrides({
+      mcpSession,
+      readOnlySandbox: false,
+    });
+    assert.deepEqual(overrides, {
+      allowedTools: [ClaudeAdapter.CLAUDE_T2_MCP_TOOL_WILDCARD],
+      mcpServers: T2_MCP_SERVERS,
+    });
+  });
+
+  it("extends an explicit allowlist with the t2-code wildcard", () => {
+    const mcpSession = makeMcpSession(ThreadId.make("thread-claude-mcp-with-allowlist"));
+    const overrides = ClaudeAdapter.claudeMcpQueryOverrides({
+      mcpSession,
+      readOnlySandbox: false,
+      allowedTools: ["Read", "mcp__t2-code__*"],
+    });
+    assert.deepEqual(overrides, {
+      allowedTools: ["Read", "mcp__t2-code__*"],
+      mcpServers: T2_MCP_SERVERS,
+    });
+  });
+
+  it("pre-approves only read-only t2-code tools in a read-only sandbox without an allowlist", () => {
+    const mcpSession = makeMcpSession(ThreadId.make("thread-claude-mcp-read-only-no-allowlist"));
+    const overrides = ClaudeAdapter.claudeMcpQueryOverrides({
+      mcpSession,
+      readOnlySandbox: true,
+    });
+    assert.deepEqual(overrides.allowedTools, [
+      ...ClaudeAdapter.CLAUDE_READ_ONLY_T2_MCP_ALLOWED_TOOLS,
+    ]);
+  });
+
+  it("keys live-query reuse on the MCP-derived pre-approvals", () => {
+    const mcpSession = makeMcpSession(ThreadId.make("thread-claude-mcp-query-key"));
+    const queryPolicy = ClaudeAdapter.claudeRuntimeQueryPolicyForRuntimePolicy(
+      ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: "/workspace",
+        approvalPolicy: "on-request",
+        sandboxPolicy: {
+          type: "readOnly",
+          access: { type: "fullAccess" },
+          networkAccess: false,
+        },
+      }),
+    );
+    const readOnlyKey = ClaudeAdapter.claudeEffectiveQueryPolicyKey(
+      queryPolicy,
+      ClaudeAdapter.claudeMcpQueryOverrides({ mcpSession, readOnlySandbox: true }),
+    );
+    const fullAccessKey = ClaudeAdapter.claudeEffectiveQueryPolicyKey(
+      queryPolicy,
+      ClaudeAdapter.claudeMcpQueryOverrides({ mcpSession, readOnlySandbox: false }),
+    );
+    const detachedKey = ClaudeAdapter.claudeEffectiveQueryPolicyKey(queryPolicy, {});
+
+    assert.notEqual(readOnlyKey, fullAccessKey);
+    assert.notEqual(fullAccessKey, detachedKey);
+  });
+
   it("redacts MCP credentials and --settings values in logged query options", () => {
     const overrides = ClaudeAdapter.claudeMcpQueryOverrides({
       mcpSession: makeMcpSession(ThreadId.make("thread-claude-mcp")),
@@ -1062,7 +1145,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
   });
 });
 
-describe("ClaudeAdapterV2 T2 tool instructions", () => {
+describe("ClaudeAdapter T2 tool instructions", () => {
   const NOT_INSTALLED_BROWSER_RULE =
     "A browser tool that project docs name but that is not installed is no reason to switch: use preview, and do not install it.";
   const options = (input: {
@@ -1071,7 +1154,7 @@ describe("ClaudeAdapterV2 T2 tool instructions", () => {
     readonly browserToolsAvailable?: boolean;
     readonly agentFeedback?: "off" | "on-request" | "auto";
   }) =>
-    ClaudeAdapterV2.makeClaudeQueryOptions({
+    ClaudeAdapter.makeClaudeQueryOptions({
       modelSelection: {
         instanceId: ProviderInstanceId.make("claudeAgent"),
         model: "claude-opus-5-5",
@@ -1361,6 +1444,58 @@ describe("ClaudeAdapterV2 T2 tool instructions", () => {
           );
         assert.deepStrictEqual(startup, ["launch", "mcp", "launch", "running"]);
       }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("reports launch only while a process starts", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const trace = () =>
+        h.harness
+          .events()
+          .flatMap((event) =>
+            event.type === "provider_session.updated"
+              ? [`session:${event.providerSession.startupPhase ?? null}`]
+              : event.type === "turn.terminal"
+                ? [`terminal:${event.status}`]
+                : [],
+          );
+      yield* h.startTurn("Turn 1");
+      // Init lands before the request and must not count as its answer.
+      yield* h.claude.emitAndWait(F.init());
+      yield* h.claude.emitAndWait(F.status("requesting"));
+      yield* h.claude.emitAndWait(F.assistantText("Hi."));
+      // A later request in the same turn is the model working, not startup.
+      yield* h.claude.emitAndWait(F.status("requesting"));
+      yield* h.finishTurn("One.");
+      const turnOne = ["session:launch", "session:null", "terminal:completed"];
+      assert.deepEqual(trace(), turnOne);
+      // The next turn reuses the running process, so neither its start nor its request is startup.
+      assert.isUndefined(h.runtime.providerSession.startupPhase);
+      yield* h.startTurn("Turn 2");
+      yield* h.claude.emitAndWait(F.status("requesting"));
+      assert.equal(h.claude.processCount(), 1);
+      // Stop closes the CLI before any answer; only once the turn ends does the next send launch one.
+      yield* h.runtime.interruptTurn({
+        providerThread: h.lastProviderThread(),
+        providerTurnId: h.lastProviderTurn().id,
+      });
+      yield* h.awaitTerminal(2);
+      yield* h.harness.awaitMatchingEvent(() => trace().length >= 5, "launch after the stop");
+      assert.deepEqual(trace(), [...turnOne, "terminal:interrupted", "session:launch"]);
+      yield* h.startTurn("Turn 3");
+      assert.equal(h.claude.processCount(), 2);
+      yield* h.claude.emitAndWait(F.init());
+      yield* h.claude.emitAndWait(F.status("requesting"));
+      yield* h.finishTurn("Three.");
+      assert.deepEqual(trace(), [
+        ...turnOne,
+        "terminal:interrupted",
+        "session:launch",
+        "session:resume",
+        "session:null",
+        "terminal:completed",
+      ]);
+    }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect("sends MCP servers over stdin and title via initialize, not argv or env", () =>

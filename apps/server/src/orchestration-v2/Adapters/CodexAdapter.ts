@@ -70,6 +70,7 @@ import * as PortScanner from "../../preview/PortScanner.ts";
 import * as WindowsProcessEnvironment from "../../process/windowsProcessEnvironment.ts";
 import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
 import { ServerConfig } from "../../config.ts";
+import * as ServerSettings from "../../serverSettings.ts";
 import { expandHomePath } from "@t2code/provider-core/server/pathExpansion";
 import { codexSoundDeliveryFailure, codexSoundResult, codexSoundText, isCodexSoundTool, saveCodexSound, type CodexSoundClip } from "../../provider/CodexSound.ts";
 import { codexDecodedAudioBudget, codexDecodedAudioBytes, codexAudioExtensions, isCodexAudio } from "../../provider/CodexAudio.ts";
@@ -8422,7 +8423,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             );
         });
 
-        const interruptStalledRetry = Effect.fn("CodexAdapterV2.interruptStalledRetry")(function* (
+        const interruptStalledRetry = Effect.fn("CodexAdapter.interruptStalledRetry")(function* (
           nativeThreadId: string,
           nativeTurnId: string,
         ) {

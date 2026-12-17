@@ -1,4 +1,5 @@
-import { m } from "../../i18n/messages";
+import { mSource as m } from "gt-react-native";
+
 import type { EnvironmentId } from "@t2code/contracts";
 import {
   SpaceRootReorder,

@@ -57,25 +57,6 @@ import { PASSKEY_BRIDGE_ARGUMENT, PRIMARY_PASTE_DISABLED_ARGUMENT } from "../pre
 import * as PreviewManager from "../preview/Manager.ts";
 import * as PreviewPasskeys from "../preview/Passkeys.ts";
 
-vi.mock("electron", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("electron")>()),
-  session: {
-    fromPartition: vi.fn(() => ({
-      getUserAgent: vi.fn(() => "Mozilla/5.0 Electron/41.5.0 t2code/1.2.3"),
-      setPermissionRequestHandler: vi.fn(),
-      setUserAgent: vi.fn(),
-    })),
-  },
-  screen: {
-    getAllDisplays: vi.fn(() => [
-      {
-        bounds: { x: 0, y: 0, width: 1920, height: 1080 },
-      },
-    ]),
-    getDisplayMatching: vi.fn(() => ({ workAreaSize: { width: 1024, height: 1040 } })),
-  },
-}));
-
 const environmentInput = {
   dirname: "/repo/apps/desktop/dist-electron",
   homeDirectory: "/Users/alice",
@@ -502,6 +483,9 @@ const makeSplashScenario = (createOutcomes: readonly (Electron.BrowserWindow | n
           layerDesktopClientSettings,
           layerDesktopServerExposure,
           DesktopState.layer,
+          Layer.mock(ElectronPowerMonitor.ElectronPowerMonitor)({
+            onSimpleEvent: () => Effect.void,
+          }),
           layerElectronApp,
           Layer.succeed(ElectronMenu.ElectronMenu, {
             pasteAndMatchStyle: Effect.void,
@@ -1821,7 +1805,7 @@ describe("DesktopWindow", () => {
 
           yield* Ref.set(state.databaseMigrationProgress, { current: 2, total: 7 });
           yield* TestClock.adjust("1 second");
-          assert.include(splashHtml(), "Upgrading database (2 of 7)");
+          assert.include(splashHtml(), "Finishing update · step 2 of 7");
 
           const readyExit = yield* Effect.exit(
             desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3772")),
@@ -1832,11 +1816,11 @@ describe("DesktopWindow", () => {
 
           yield* Ref.set(state.databaseMigrationProgress, { current: 3, total: 7 });
           yield* TestClock.adjust("1 second");
-          assert.include(splashHtml(), "Upgrading database (3 of 7)");
+          assert.include(splashHtml(), "Finishing update · step 3 of 7");
           yield* Ref.set(state.databaseMigrationProgress, null);
           yield* TestClock.adjust("1 second");
           assert.include(splashHtml(), "Connecting to WSL…");
-          assert.notInclude(splashHtml(), "Upgrading database");
+          assert.notInclude(splashHtml(), "Finishing update");
 
           yield* desktopWindow.activate;
           assert.equal(yield* Ref.get(scenario.createCalls), 3);

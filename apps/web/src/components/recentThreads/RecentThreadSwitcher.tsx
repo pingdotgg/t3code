@@ -1,18 +1,14 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import {
-  parseScopedThreadKey,
-  scopedThreadKey,
-  scopeThreadRef,
-} from "@t3tools/client-runtime/environment";
-import { threadKey } from "@t3tools/client-runtime/state/entities";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { threadSearchRecency } from "@t3tools/client-runtime/state/thread-search";
-import { threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
-import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
-import { movedThreadCopyKeys } from "@t3tools/client-runtime/state/threads";
-import type { EnvironmentMachineKind, ScopedThreadRef } from "@t3tools/contracts/environment";
-import { isMacPlatform } from "@t3tools/shared/keybindings";
-import { threadRecentUse } from "@t3tools/shared/paletteSearch";
+import { parseScopedThreadKey, scopedThreadKey, scopeThreadRef } from "@t2code/client-runtime/environment";
+import { threadKey } from "@t2code/client-runtime/state/entities";
+import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
+import { threadSearchRecency } from "@t2code/client-runtime/state/thread-search";
+import { threadWokeAt } from "@t2code/client-runtime/state/thread-settled";
+import { resolveThreadActivityTimestamp } from "@t2code/client-runtime/state/thread-sort";
+import { movedThreadCopyKeys } from "@t2code/client-runtime/state/threads";
+import type { EnvironmentMachineKind, ScopedThreadRef } from "@t2code/contracts/environment";
+import { isMacPlatform } from "@t2code/shared/keybindings";
+import { threadRecentUse } from "@t2code/shared/paletteSearch";
 import { useRouter, type AnyRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -27,42 +23,20 @@ import { registerCommands } from "../../shortcuts/dispatcher";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentIdentities, useEnvironmentMachines } from "../../state/environments";
 import { environmentThreadShells } from "../../state/threads";
-import {
-  buildThreadRouteParams,
-  isThreadRoutePathname,
-  resolveThreadRouteRef,
-} from "../../threadRoutes";
+import { buildThreadRouteParams, isThreadRoutePathname, resolveThreadRouteRef } from "../../threadRoutes";
 import { textDirection } from "~/textDirection";
 import { useUiStateStore } from "../../uiStateStore";
 import { useProjectLookups } from "../CommandPaletteLookups";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { sidebarProviderEntriesAtom } from "../Sidebar";
 import { resolveThreadLastVisitedAt, threadShortcutContext } from "../Sidebar.logic";
-import {
-  RelativeTimeLabel,
-  resolveSidebarThreadStatus,
-  SidebarProviderStack,
-  ThreadTopStatusLabel,
-  type SidebarProviderEntry,
-} from "../sidebar/SidebarThreadRow";
+import { RelativeTimeLabel, resolveSidebarThreadStatus, SidebarProviderStack, ThreadTopStatusLabel, type SidebarProviderEntry } from "../sidebar/SidebarThreadRow";
 import { CommandFooter, CommandListHeading, CommandOverlayPopup } from "../ui/command";
 import { Kbd, KbdGroup } from "../ui/kbd";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
-import {
-  openSwitcher,
-  switcherKeyEvent,
-  tapTarget,
-  updateSwitcher,
-  type SwitcherEvent,
-  type SwitcherOpen,
-  type SwitcherResult,
-} from "./recentThreadSwitcher.logic";
+import { openSwitcher, switcherKeyEvent, tapTarget, updateSwitcher, type SwitcherEvent, type SwitcherOpen, type SwitcherResult } from "./recentThreadSwitcher.logic";
 import { recentThreadList } from "./recentThreadVisits.logic";
-import {
-  readThreadVisits,
-  recordThreadVisit,
-  setRecentThreadSwitcherOpen,
-} from "./recentThreadVisitsStore";
+import { readThreadVisits, recordThreadVisit, setRecentThreadSwitcherOpen } from "./recentThreadVisitsStore";
 
 const SHOW_DELAY_MS = 200;
 const EMPTY_PROVIDER_ENTRIES: ReadonlyMap<string, SidebarProviderEntry> = new Map();

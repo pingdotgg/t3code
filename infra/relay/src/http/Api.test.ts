@@ -67,6 +67,7 @@ import * as EnvironmentPublishSignatures from "../environments/EnvironmentPublis
 import * as HostRequests from "../environments/HostRequests.ts";
 import * as ManagedTunnelLimits from "../environments/ManagedTunnelLimits.ts";
 import * as T3ChatAccounts from "../t3chat/T3ChatAccounts.ts";
+import * as IdentityProvider from "../auth/IdentityProvider.ts";
 
 vi.mock("@clerk/backend", () => ({
   createClerkClient: vi.fn(),
@@ -91,6 +92,16 @@ const relaySettings: RelayConfiguration.RelayConfiguration["Service"] = {
   managedEndpointBaseDomain: undefined,
   managedEndpointNamespace: undefined,
 };
+
+const relayIdentityProvider = Effect.map(
+  Effect.provide(
+    IdentityProvider.IdentityProvider,
+    IdentityProvider.layerClerk.pipe(
+      Layer.provide(Layer.succeed(RelayConfiguration.RelayConfiguration, relaySettings)),
+    ),
+  ),
+  (service) => service,
+);
 
 const encodeLinkRequest = Schema.encodeEffect(Schema.fromJsonString(RelayEnvironmentLinkRequest));
 const decodeLinkUnavailableError = Schema.decodeUnknownEffect(RelayEnvironmentLinkUnavailableError);
@@ -396,7 +407,13 @@ describe("relay client authentication", () => {
         aud: relaySettings.clerkJwtAudience,
       } as never);
 
-      expect(yield* verifyRelayClientBearerToken(relaySettings, "session-token")).toEqual({
+      expect(
+        yield* verifyRelayClientBearerToken(
+          relaySettings,
+          yield* relayIdentityProvider,
+          "session-token",
+        ),
+      ).toEqual({
         sub: "user_session",
         mode: "clerk_session_bearer",
       });
@@ -425,7 +442,13 @@ describe("relay client authentication", () => {
         }),
       } as never);
 
-      expect(yield* verifyRelayClientBearerToken(relaySettings, "oauth-token")).toEqual({
+      expect(
+        yield* verifyRelayClientBearerToken(
+          relaySettings,
+          yield* relayIdentityProvider,
+          "oauth-token",
+        ),
+      ).toEqual({
         sub: "user_oauth",
         mode: "clerk_oauth_bearer",
       });

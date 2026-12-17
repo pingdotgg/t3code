@@ -1,10 +1,37 @@
-import { expect, it } from "@effect/vitest";
+import { type DesktopBrowserCommand, type DesktopBrowserEvent } from "@t2code/contracts";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+
+import { it } from "@effect/vitest";
+import * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import { expect, vi } from "vite-plus/test";
 
+import * as ServerConfig from "../config.ts";
 import * as DesktopBrowserChannel from "./DesktopBrowserChannel.ts";
+
+vi.mock("@effect/platform-node/NodeStream", () => ({ fromReadable: vi.fn() }));
+vi.mock("node:net", () => ({
+  Socket: class {
+    destroy() {}
+  },
+}));
+
+const key = { threadId: "thread", tabId: "tab" };
+
+const layer = Layer.orDie(
+  DesktopBrowserChannel.layer.pipe(
+    Layer.provide(
+      ServerConfig.layerTest(process.cwd(), { prefix: "t2-desktop-channel-" }).pipe(
+        Layer.provideMerge(NodeServices.layer),
+      ),
+    ),
+  ),
+);
 
 it.effect("protects unknown desktop visibility until an explicit hidden report arrives", () =>
   Effect.gen(function* () {

@@ -7,7 +7,6 @@ import { assert, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
-
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -17,13 +16,15 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
-
 import * as BootService from "../cloud/bootService.ts";
 import { doctorCommand, runDoctor } from "./doctor.ts";
 import { DatabaseMaintenance, layer as databaseMaintenanceLayer } from "../persistence/DatabaseMaintenance.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { acquireServerOwnership } from "../serverOwnership.ts";
 import { makePersistedServerRuntimeState } from "../serverRuntimeState.ts";
+import * as SpacesDatabaseTools from "../spaces/SpacesDatabaseTools.ts";
+import * as SpacesSql from "../spaces/SpacesSql.ts";
+import * as SpacesSqlite from "../spaces/Sqlite.ts";
 
 const makeBootServiceLayer = (stateDir: string, calls: Array<string>) =>
   Layer.unwrap(

@@ -181,7 +181,7 @@ export function formatOnceTaskOutcome(
     readonly nextRunAt: string | null;
     readonly lastRunStatus: "never" | "running" | "succeeded" | "failed";
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   if (task.nextRunAt !== null) return null;
   if (task.lastRunStatus === "succeeded") return resolve(msg("Sent"));

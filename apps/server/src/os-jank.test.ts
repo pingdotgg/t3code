@@ -7,6 +7,11 @@ import { CommandAvailability, PosixProbeTimeoutError, WindowsShellEnvironment } 
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The fake login shell is a script the real probe spawns.
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The fake login shell is a script the real probe spawns.
+import * as NodePath from "node:path";
 
 import { fixPath, PosixAccountShell, PosixShellProbe, refreshWindowsPath } from "./os-jank.ts";
 
@@ -176,6 +181,130 @@ it.effect("leaves SHELL unset when the account shell is a disabled login", () =>
     );
 
     assert.equal(env.SHELL, undefined);
+  }),
+);
+
+it.effect("waits longer for only one hung login shell", () =>
+  Effect.gen(function* () {
+    const env: NodeJS.ProcessEnv = { SHELL: "/bin/zsh", PATH: "/usr/bin" };
+    const timeouts: Array<number | undefined> = [];
+
+    yield* fixPath().pipe(
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provideService(HostProcess.Environment, env),
+      Effect.provideService(PosixShellProbeExecFile, (file, _args, options) => {
+        timeouts.push(options.timeout);
+        throw Object.assign(new Error(`spawnSync ${file} ETIMEDOUT`), { code: "ETIMEDOUT" });
+      }),
+      Effect.provide(NodeServices.layer),
+    );
+
+    assert.equal(timeouts.filter((timeout) => (timeout ?? 0) > 5_000).length, 1);
+  }),
+);
+
+it.effect("keeps mise's PATH record with the login shell PATH", () =>
+  Effect.gen(function* () {
+    const env: NodeJS.ProcessEnv = { SHELL: "/bin/bash", PATH: "/usr/bin" };
+
+    yield* fixPath().pipe(
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provideService(HostProcess.Environment, env),
+      Effect.provideService(PosixShellProbeExecFile, () =>
+        [
+          "__T2CODE_ENV_PATH_START__",
+          "/home/me/.local/bin:/mise/installs/claude/latest:/mise/shims",
+          "__T2CODE_ENV_PATH_END__",
+          "__T2CODE_ENV___MISE_DIFF_START__",
+          "mise-diff",
+          "__T2CODE_ENV___MISE_DIFF_END__",
+        ].join("\n"),
+      ),
+      Effect.provide(NodeServices.layer),
+    );
+
+    assert.equal(env.__MISE_DIFF, "mise-diff");
+  }),
+);
+
+it.effect(
+  "hydrates missing JAVA_HOME and feature flags from the login shell and keeps explicit ones",
+  () =>
+    Effect.gen(function* () {
+      const missing: NodeJS.ProcessEnv = { SHELL: "/bin/zsh", PATH: "/usr/bin" };
+      const explicit: NodeJS.ProcessEnv = {
+        SHELL: "/bin/zsh",
+        PATH: "/usr/bin",
+        JAVA_HOME: "/custom/jdk",
+        T2CODE_FEATURE_FLAGS: "",
+      };
+
+      for (const env of [missing, explicit]) {
+        yield* fixPath().pipe(
+          Effect.provideService(HostProcess.Platform, "darwin"),
+          Effect.provideService(HostProcess.Environment, env),
+          Effect.provideService(PosixShellProbeExecFile, () =>
+            [
+              "__T2CODE_ENV_PATH_START__",
+              "/opt/homebrew/bin",
+              "__T2CODE_ENV_PATH_END__",
+              "__T2CODE_ENV_JAVA_HOME_START__",
+              "/opt/homebrew/opt/openjdk@17",
+              "__T2CODE_ENV_JAVA_HOME_END__",
+              "__T2CODE_ENV_T2CODE_FEATURE_FLAGS_START__",
+              "tanstack_source",
+              "__T2CODE_ENV_T2CODE_FEATURE_FLAGS_END__",
+            ].join("\n"),
+          ),
+          Effect.provide(NodeServices.layer),
+        );
+      }
+
+      assert.equal(missing.JAVA_HOME, "/opt/homebrew/opt/openjdk@17");
+      assert.equal(explicit.JAVA_HOME, "/custom/jdk");
+      assert.equal(missing.T2CODE_FEATURE_FLAGS, "tanstack_source");
+      assert.equal(explicit.T2CODE_FEATURE_FLAGS, "");
+    }),
+);
+
+// Like a profile running `eval "$(fnm env)"`: each login shell gets a new multishell folder.
+const fnmLoginShell = (dir: string) => {
+  const shell = NodePath.join(dir, "bash");
+  NodeFS.writeFileSync(
+    shell,
+    [
+      "#!/bin/sh",
+      `n=$(cat "${dir}/count" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "${dir}/count"`,
+      `multishell="/run/user/1000/fnm_multishells/$((1000 + n))_17956/bin"`,
+      // `fnm env` prepends to the server's PATH the shell inherited (handed over in `path`).
+      `path="$multishell:/home/me/.local/share/fnm:$(cat "${dir}/path")"`,
+      'printf "__T2CODE_ENV_PATH_START__\\n%s\\n__T2CODE_ENV_PATH_END__\\n" "$path"',
+      'printf "__T2CODE_ENV_FNM_MULTISHELL_PATH_START__\\n%s\\n__T2CODE_ENV_FNM_MULTISHELL_PATH_END__\\n" "${multishell%/bin}"',
+    ].join("\n"),
+    { mode: 0o755 },
+  );
+  return shell;
+};
+
+it.effect("re-reading an fnm login shell does not pile up its multishell folders", () =>
+  Effect.gen(function* () {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t2-fnm-"));
+    const env: NodeJS.ProcessEnv = { SHELL: fnmLoginShell(dir), PATH: "/usr/bin" };
+
+    for (let read = 0; read < 3; read++) {
+      NodeFS.writeFileSync(NodePath.join(dir, "path"), env.PATH ?? "");
+      yield* refreshPathFromLoginShell().pipe(
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provideService(HostProcess.Environment, env),
+        Effect.provide(NodeServices.layer),
+      );
+    }
+    NodeFS.rmSync(dir, { recursive: true, force: true });
+
+    const multishells = (env.PATH ?? "")
+      .split(":")
+      .filter((entry) => entry.includes("fnm_multishells"));
+    assert.isAtMost(multishells.length, 1, env.PATH);
   }),
 );
 

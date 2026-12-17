@@ -90,6 +90,7 @@ const layerLinkProofRoutes = HttpApiBuilder.layer(LinkProofTestApi).pipe(
       ServerEnvironment.ServerEnvironment,
       ServerEnvironment.ServerEnvironment.of({
         getEnvironmentId: Effect.succeed(EnvironmentId.make("wsl-environment")),
+        setEnvironmentLabel: () => Effect.void,
         getDescriptor: Effect.succeed({
           environmentId: EnvironmentId.make("wsl-environment"),
           label: "WSL",
@@ -116,7 +117,7 @@ const layerLinkProofRoutes = HttpApiBuilder.layer(LinkProofTestApi).pipe(
     Layer.succeed(
       HttpServer.HttpServer,
       HttpServer.HttpServer.of({
-        address: NetAddress.inetAddressFromIpStringUnsafe("0.0.0.0", 3773),
+        address: NetAddress.inetAddressFromIpStringUnsafe("0.0.0.0", 3772),
         serve: () => Effect.void,
       }),
     ),

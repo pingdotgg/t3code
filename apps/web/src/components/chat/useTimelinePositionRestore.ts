@@ -1,5 +1,5 @@
 import type { LegendListRef } from "@legendapp/list/react";
-import { CHAT_LIST_ANCHOR_OFFSET } from "@t3tools/shared/chatList";
+import { CHAT_LIST_ANCHOR_OFFSET } from "@t2code/shared/chatList";
 import { observeResize } from "~/lib/observeResize";
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
 import type { RememberedTimelinePosition } from "./timelineScrollAnchoring";

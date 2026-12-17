@@ -162,6 +162,7 @@
   "f5d52ecc6e4e824d": ["Sign in to ", ["product"], " to see agents"],
   "48e19f09d546191b": ["Couldn't reach ", ["product"]],
   "46031a631d8ffd36": "Loading agents…",
+  "8f595a843931aba2": "Ask an agent in T2 Code to make a widget",
   "715f10c75e69c6df": "Account",
   "018f9e5edf0f7b0a": ["Open ", ["app"], " to refresh"],
   "b41df0905d0e909e": "No session limit reported",
@@ -687,6 +688,7 @@
   "a8fc51f0b2663813": "Snoozed thread",
   "01d4c303ea0528cd": "Unpinned thread",
   "c9d86f68f5e2e61f": "Undo",
+  "49b13b91e8d44465": "That took too long, so T2 Code didn't do it. Try again.",
   "dd633616606eb095": "Search labels",
   "fc859072a76ba3d6": "Search people",
   "07c70cd83e3aa30c": "Couldn't load labels",
@@ -1703,6 +1705,7 @@
   "8a8ff278f0e01f14": "Refresh cloud environments",
   "27c4ea0622dd8d08": "No environments connected yet.",
   "20fb17df3ae85930": "Tap + to add one.",
+  "3b1be76f3a4a06f5": "Ask an agent for a widget, such as “a widget with my open PRs”. Then add the T2 Code widget to your Home Screen and pick it.",
   "30744965b7824336": "Off",
   "a0027242afc82925": "Agents send no feedback to the T2 team.",
   "67b629d0f2dcabdb": "When I ask",
@@ -4240,32 +4243,9 @@
   "85cec19205032d9a": "Usage",
   "2a9c310dfe03acff": "ChatGPT shared usage",
   "3ef8f53ea80006dd": [["accounts"], ". Open ChatGPT with the account you connected."],
-  "fb8d1b27c581abb5": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["formatted"], " session"],
-        "other": [["formatted"], " sessions"]
-      }
-    ]
-  ],
-  "d818fe0e2e529c56": "API estimate",
   "1970dd579f8318a4": "Processed tokens",
   "4564e9e5b4079c9a": "No activity in this window.",
   "2f3938b87c64406c": "Unpriced",
-  "b8edb943bfbbf168": [["share"], " of cost"],
-  "c7450e8d6a3fcc4a": [["share"], " of tokens"],
-  "caba8b8c1ca63a47": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["tokens"], " token"],
-        "other": [["tokens"], " tokens"]
-      }
-    ]
-  ],
   "09babaefe414c995": [["tokens"], " per active hour"],
   "e21525aaf4d46f6c": [["tokens"], " per active day"],
   "3871b65032981a52": "Cache savings",
@@ -4683,7 +4663,7 @@
     ],
     "'s policy does not allow project worktree layout commands."
   ],
-  "b13dfb8a465528df": [
+  "8e4f1bddfe0d6d4a": [
     "Prepare context while the agent works with ",
     ["providers"],
     ". For ",
@@ -9560,7 +9540,16 @@
   "78b96e6088c4cb45": "Remove from group",
   "e94e473de6830d10": "Group",
   "a65290b28738cfdc": "Could not update group",
-  "fd27cb192580730f": [["count", "plural", { "one": [["count"], " thread could not be updated"], "other": [["count"], " threads could not be updated"] }]],
+  "fd27cb192580730f": [
+    [
+      "credits",
+      "plural",
+      {
+        "one": [["credits"], " reset credit banked"],
+        "other": [["credits"], " reset credits banked"]
+      }
+    ]
+  ],
   "c2cb29128044e0d2": "New group",
   "2cec26b48868bb17": "Create",
   "24f4b84c739c460f": ["Ungroup ", ["name"], "?"],
@@ -10598,21 +10587,32 @@
   "25bccb6a4e3571f5": "That thread didn't load. Check that its environment is connected.",
   "159da61a487ae4d0": ["Sent to ", ["title"], "."],
   "200b4b8a0e780bff": "That project didn't load. Check that its environment is connected.",
-  "bde35a67a94a3e42": ["Saved a chat in ", ["project"], ". It starts when the environment connects."],
+  "4ab63da64e9fedd6": "T2 Code couldn't read the project's branches. Try again.",
+  "bde35a67a94a3e42": [
+    "Saved a chat in ",
+    ["project"],
+    ". It starts when the environment connects."
+  ],
   "6310de4b0aa9e385": ["Started a chat in ", ["project"], "."],
   "af14d98ea14638ce": ["Started ", ["title"], "."],
-  "96443cf98fb8d972": "T2 Code couldn't do that.",
-  "d1ff4e050cceab22": "That took too long, so T2 Code didn't do it. Try again.",
-  "62fbb03140bb2a52": "T2 Code couldn't read the project's branches. Try again.",
+  "e6e34af26e1a7c57": "T2 Code couldn't do that.",
   "f4b11cba3f95acdb": "Home Screen widget",
   "3de27c47288a73e8": "Loading widget…",
   "79660b93d914e497": "This widget was deleted.",
   "c9dfe145a351c5d0": "Home Screen widget",
   "2c8c9a369371dbc7": "Home Screen widgets aren't supported in this app.",
   "6759f4c70136add9": "Add to Home Screen",
-  "24efeff49e81ac53": ["Touch and hold an empty spot on your Home Screen, tap Edit, then Add Widget. Search for T2 Code and add Custom Widget. Then touch and hold it, tap Edit Widget, and choose “", ["title"], "”."],
+  "0be7461b2f003365": [
+    "Touch and hold an empty spot on your Home Screen, tap Widgets, and add Custom Widget from T2 Code. Then choose “",
+    ["title"],
+    "”."
+  ],
+  "f138f934ab24da61": [
+    "Touch and hold an empty spot on your Home Screen, tap Edit, then Add Widget. Search for T2 Code and add Custom Widget. Then touch and hold it, tap Edit Widget, and choose “",
+    ["title"],
+    "”."
+  ],
   "4db0f99622091c2c": "This widget couldn't load. Check that its environment is connected.",
-  "443675ffe9650859": ["Touch and hold an empty spot on your Home Screen, tap Widgets, and add Custom Widget from T2 Code. Then choose “", ["title"], "”."],
   "1d39176684bf17b3": "Couldn't insert skill instructions. Choose a complete, readable local skill file.",
   "184a922d82984a2b": "These skill instructions would make the message too long to send. Shorten the draft or choose a shorter skill.",
   "0a0aefcbfebac904": [["hop"], " · Failed"],

@@ -1,5 +1,4 @@
-import { m } from "../../../i18n/messages";
-import { T, useGT } from "gt-react-native";
+import { mSource as m, T, useGT } from "gt-react-native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useNavigation } from "@react-navigation/native";
 import { useAtomValue } from "@effect/atom-react";

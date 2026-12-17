@@ -1,4 +1,4 @@
-import { msg } from "gt-react-native";
+import { mSource as m, msg } from "gt-react-native";
 import { errorDisplayMessage } from "@t2code/client-runtime/errors";
 import { spaceSaveToPageModes } from "@t2code/client-runtime/spaces";
 import type { SpaceSavePageRef } from "@t2code/client-runtime/spaces-markdown";
@@ -11,7 +11,6 @@ import type { EnvironmentId } from "@t2code/contracts";
 import { SpaceId, SpacePageId, type SpaceSummary } from "@t2code/contracts/spaces";
 import * as Schema from "effect/Schema";
 
-import { m } from "../../i18n/messages";
 import { uuidv4 } from "../../lib/uuid";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentPresentations } from "../../state/presentation";

@@ -133,28 +133,28 @@ it("pairs over 198.18.0.0/15 TUN addresses only when no other external IPv4 exis
     Ethernet: [ipv4("192.168.1.3")],
   };
 
-  expect(resolveHeadlessConnectionString("0.0.0.0", 3773, { interfaces, platform: "win32" })).toBe(
-    "http://192.168.1.3:3773",
+  expect(resolveHeadlessConnectionString("0.0.0.0", 3772, { interfaces, platform: "win32" })).toBe(
+    "http://192.168.1.3:3772",
   );
   expect(
-    resolveHeadlessConnectionString("0.0.0.0", 3773, {
+    resolveHeadlessConnectionString("0.0.0.0", 3772, {
       interfaces,
       privateNetworkOnly: true,
       platform: "win32",
     }),
-  ).toBe("http://192.168.1.3:3773");
+  ).toBe("http://192.168.1.3:3772");
   expect(
-    resolveHeadlessConnectionString("0.0.0.0", 3773, {
+    resolveHeadlessConnectionString("0.0.0.0", 3772, {
       interfaces: { Mihomo: [ipv4("198.18.0.1")] },
       platform: "win32",
     }),
-  ).toBe("http://198.18.0.1:3773");
+  ).toBe("http://198.18.0.1:3772");
   expect(
-    resolveHeadlessConnectionString("198.18.0.1", 3773, {
+    resolveHeadlessConnectionString("198.18.0.1", 3772, {
       interfaces,
       platform: "win32",
     }),
-  ).toBe("http://198.18.0.1:3773");
+  ).toBe("http://198.18.0.1:3772");
 });
 
 it("names the bound loopback address instead of localhost", () => {
@@ -284,7 +284,7 @@ describe("headlessServeOutput", () => {
   const layerHttpServer = Layer.succeed(
     HttpServer.HttpServer,
     HttpServer.make({
-      address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
+      address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3772),
       serve: () => Effect.void,
     }),
   );
@@ -390,7 +390,7 @@ describe("headlessServeOutput", () => {
     Effect.gen(function* () {
       const { text, issued, issuedCredentials } = yield* output(false);
       expect(issued).toBe(1);
-      expectIssuedCredentialInOutput(text, "http://127.0.0.1:3773", issuedCredentials);
+      expectIssuedCredentialInOutput(text, "http://127.0.0.1:3772", issuedCredentials);
     }),
   );
 
@@ -462,7 +462,7 @@ describe("headlessServeOutput", () => {
       const { fiber, resolved, issuedCredentials } = yield* serveOutput(Effect.succeed(false));
       const text = yield* Fiber.join(fiber);
       expect(resolved()).toBe(0);
-      expectIssuedCredentialInOutput(text, "http://127.0.0.1:3773", issuedCredentials);
+      expectIssuedCredentialInOutput(text, "http://127.0.0.1:3772", issuedCredentials);
     }),
   );
 

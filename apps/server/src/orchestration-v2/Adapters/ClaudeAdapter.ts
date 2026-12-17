@@ -11,7 +11,7 @@ import { mergeWorkflowAgentMetadata, type WorkflowAgentMetadata } from "../workf
 import { initialWorkflowAgentTranscriptCursor, readWorkflowAgentTranscript, type WorkflowAgentTranscriptCursor } from "../workflowAgentTranscript.ts";
 import { CLAUDE_WORKFLOW_TASK_TYPE, failedClaudeWorkflowAttempts, hasClaudeWorkflowSnapshot, mergeClaudeWorkflowProgress, parseClaudeWorkflowRunHandles } from "./claudeWorkflowProgress.ts";
 import { createClaudeAutoMemoryRestoreCollector, isUnchangedSinceRemovedWrite } from "./claudeAutoMemoryRollback.ts";
-import { CLAUDE_COMPACTION_TITLE, claudeCompactionCutPoint, claudeCopyOf, claudeCursorInTranscript, claudeTranscriptLines, claudeTranscriptReader, type ClaudeTranscriptReadOptions, claudePreparedCompactionTail, detachClaudeCompactionTask, isUnusedClaudeCompaction } from "./claudePreparedCompaction.ts";
+import { CLAUDE_COMPACTION_TITLE, claudeCompactionCutPoint, claudeCopyOf, claudeCursorInTranscript, claudeTranscriptLines, claudeTranscriptReader, type ClaudeTranscriptReadOptions, claudePreparedCompactionTail, detachClaudeCompactionTask, isUnusedClaudeCompaction, detachClaudeCompactionTasks } from "./claudePreparedCompaction.ts";
 
 import { imageMimeTypeFromBytes } from "@t2code/shared/image";
 import { viewedImagePreviewPath } from "@t2code/shared/mediaPreview";
@@ -9405,7 +9405,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               childRootNodeId,
               nextOrdinal: () => ++nextItemOrdinal,
               toolCalls,
-              stopRequestedAt: () => workflowStopRequestedAt.get(taskId),
+              stopRequestedAt: () => workflowStops.get(taskId)?.requestedAt,
             };
             const endOpenToolCalls = Effect.fnUntraced(function* () {
               if (toolCalls.size === 0) return;

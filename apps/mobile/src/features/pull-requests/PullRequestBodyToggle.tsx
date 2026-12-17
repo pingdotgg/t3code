@@ -41,7 +41,7 @@ export function PullRequestBodyToggle(props: {
             size={12}
             tintColorClassName="accent-foreground"
           />
-          <Text className="text-sm font-t3-medium text-foreground">
+          <Text className="text-sm font-t2-medium text-foreground">
             {expanded ? gt`Show less` : gt`Show more`}
           </Text>
         </View>

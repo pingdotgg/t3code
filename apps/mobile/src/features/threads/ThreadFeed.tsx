@@ -1652,7 +1652,7 @@ function OpenSenderThreadButton(props: {
 function ThreadHomeWidgetUnsupported() {
   return (
     <View className="mb-3 gap-1 rounded-[20px] border border-border bg-card-alt p-4">
-      <Text className="font-t3-medium text-sm text-foreground">
+      <Text className="font-t2-medium text-sm text-foreground">
         <T>Home Screen widget</T>
       </Text>
       <Text className="text-xs text-foreground-secondary">

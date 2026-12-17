@@ -616,7 +616,7 @@ const windowsDriveLetter = (path: string) => /^([A-Za-z]):/.exec(path.trim())?.[
 
 function buildWindowsMounts(
   drives: ReadonlyArray<WindowsFixedDrive>,
-  t3Dirs: ReadonlyArray<string>,
+  t2Dirs: ReadonlyArray<string>,
 ): ReadonlyArray<DiscoveredMount> {
   const t2Letters = new Set<string>();
   for (const dir of t2Dirs) {
@@ -642,7 +642,7 @@ function buildWindowsMounts(
 /** Local fixed drives from PowerShell `[System.IO.DriveInfo]::GetDrives()` TSV output. */
 function parseWindowsDrives(
   output: string,
-  t3Dirs: ReadonlyArray<string>,
+  t2Dirs: ReadonlyArray<string>,
 ): ReadonlyArray<DiscoveredMount> {
   const drives: Array<WindowsFixedDrive> = [];
   for (const rawLine of output.split(/\r?\n/)) {
@@ -652,7 +652,7 @@ function parseWindowsDrives(
     const label = tab === -1 ? "" : rawLine.slice(tab + 1).trim();
     drives.push({ mount, label });
   }
-  return buildWindowsMounts(drives, t3Dirs);
+  return buildWindowsMounts(drives, t2Dirs);
 }
 
 function cgroupNumber(text: string, pattern: RegExp): number | null {

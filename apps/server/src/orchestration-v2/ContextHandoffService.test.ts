@@ -139,7 +139,7 @@ it.layer(layerTest)("ContextHandoffService token cap", (it) => {
       const reply = importedItem({
         role: "user",
         id: "reply",
-        text: "[Plan](t3-context://v1/response/plan) Use that.",
+        text: "[Plan](t2-context://v1/response/plan) Use that.",
         ordinal: 3,
       });
       if (reply.type !== "user_message") return assert.fail("Expected a user message");
@@ -197,7 +197,7 @@ it.layer(layerTest)("ContextHandoffService token cap", (it) => {
         "Write a plan",
         replyText,
         reply.text +
-          '\n[Reply plan: t3_thread_read({"threadId":"thread:legacy-context","environmentId":"local","itemId":"turn-item:long-reply"})]',
+          '\n[Reply plan: t2_thread_read({"threadId":"thread:legacy-context","environmentId":"local","itemId":"turn-item:long-reply"})]',
       ];
       assert.deepEqual(
         handoff.history?.messages.map((message) => message.text),

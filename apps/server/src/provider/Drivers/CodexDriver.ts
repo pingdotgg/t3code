@@ -153,7 +153,7 @@ export type CodexDriverEnv =
 
 export const CodexHomeParentWatcher = Context.Reference<
   (path: string, ready: Deferred.Deferred<void>) => Stream.Stream<unknown, unknown>
->("t3/provider/Drivers/CodexDriver/CodexHomeParentWatcher", {
+>("@t2code/cli/provider/Drivers/CodexDriver/CodexHomeParentWatcher", {
   defaultValue: () => watchDirectoryEntry,
 });
 

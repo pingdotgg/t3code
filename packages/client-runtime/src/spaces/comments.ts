@@ -1,4 +1,4 @@
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { isListedThreadLineage, type EnvironmentId } from "@t2code/contracts";
@@ -72,7 +72,7 @@ export function spaceCommentThreadChoices(
     readonly query: string;
     readonly now: number;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ComposerThreadItem[] {
   if (input.query.trim().length > 0)
     return matchComposerThreadItems({

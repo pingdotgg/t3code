@@ -33,7 +33,7 @@
     "relation": ["delegate_permission/common.handle_all_urls"],
     "target": {
       "namespace": "android_app",
-      "package_name": "com.t3tools.nitrotrial",
+      "package_name": "com.t2tools.nitrotrial",
       "sha256_cert_fingerprints": [
         "9D:3A:23:5D:29:CE:45:D0:02:42:CB:53:AF:B0:61:6D:B9:8C:A1:E6:5F:2E:7B:46:21:63:A0:9C:9B:0A:68:AC"
       ]

@@ -1,4 +1,4 @@
-import { m } from "../i18n/messages";
+import { mSource as m } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import {
   createSpacesEnvironmentAtoms,

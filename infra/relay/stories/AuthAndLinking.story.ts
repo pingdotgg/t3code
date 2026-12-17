@@ -85,8 +85,8 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
         Story.User.link(owner, publishOnly, {
           managedTunnelsEnabled: false,
           endpoint: {
-            httpBaseUrl: "http://127.0.0.1:3773",
-            wsBaseUrl: "ws://127.0.0.1:3773",
+            httpBaseUrl: "http://127.0.0.1:3772",
+            wsBaseUrl: "ws://127.0.0.1:3772",
             providerKind: "manual",
           },
         }),

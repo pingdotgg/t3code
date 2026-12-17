@@ -175,6 +175,7 @@ function T2ConnectTunnelUsage() {
 export function T2ConnectUserProfilePage() {
   const environmentsState = useManagedRelayEnvironments();
   const gt = useGT();
+  const m = useMessages();
   const deregisterEnvironment = useAtomCommand(deregisterManagedRelayEnvironmentCommand, {
     reportFailure: false,
   });

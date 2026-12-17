@@ -84,8 +84,8 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
         Story.User.link(alice, manual, {
           managedTunnelsEnabled: false,
           endpoint: {
-            httpBaseUrl: "http://127.0.0.1:3773",
-            wsBaseUrl: "ws://127.0.0.1:3773",
+            httpBaseUrl: "http://127.0.0.1:3772",
+            wsBaseUrl: "ws://127.0.0.1:3772",
             providerKind: "manual",
           },
           registerResponder: false,
@@ -154,7 +154,7 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
         Story.User.startLink(owner),
         Story.ok(),
         Story.User.completeLink(owner, box, {
-          origin: { localHttpHost: "192.168.1.50", localHttpPort: 3773 },
+          origin: { localHttpHost: "192.168.1.50", localHttpPort: 3772 },
         }),
         Story.status(400),
         Story.expect("no Cloudflare calls on non-loopback origin", ({ ctx }) => {
@@ -170,7 +170,7 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
                 provider.provision({
                   userId: owner.userId,
                   environmentId: box.id,
-                  origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
+                  origin: { localHttpHost: "127.0.0.1", localHttpPort: 3772 },
                 }),
               ),
             ),
@@ -188,7 +188,7 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
                 provider.provision({
                   userId: owner.userId,
                   environmentId: box.id,
-                  origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
+                  origin: { localHttpHost: "127.0.0.1", localHttpPort: 3772 },
                 }),
               ),
             )
@@ -203,7 +203,7 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
 
         // Full HTTP link safely replaces leftover unlinked allocation.
         Story.User.link(owner, box, {
-          origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
+          origin: { localHttpHost: "127.0.0.1", localHttpPort: 3772 },
         }),
         Story.do("record initial tunnel and URL", (state) => {
           initialTunnelId = state.getLinkedHost(box).tunnelId!;
@@ -214,7 +214,7 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
         // Recovery registration rejects mismatched origin or wrong owner, and updates ingress on valid port change.
         Story.Host.registerRecovery(box, {
           origin: { localHttpHost: "127.0.0.1", localHttpPort: 5432 },
-          proofOrigin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
+          proofOrigin: { localHttpHost: "127.0.0.1", localHttpPort: 3772 },
         }),
         Story.status(401),
         Story.Host.registerRecovery(box, { cloudUser: other }),
@@ -341,7 +341,7 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
                     provider.provision({
                       userId: alice.userId,
                       environmentId: host.id,
-                      origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
+                      origin: { localHttpHost: "127.0.0.1", localHttpPort: 3772 },
                     }),
                   ),
                 ),
@@ -361,7 +361,7 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
         ),
 
         // T3 Chat link URL signs HMAC-SHA256 verifiable with raw Web Crypto.
-        Story.User.createT3ChatLinkUrl(alice),
+        Story.User.createT2ChatLinkUrl(alice),
         Story.response("HMAC-signed T3 Chat link URL", (res) =>
           Effect.gen(function* () {
             expect(res.status).toBe(200);
@@ -384,8 +384,8 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
         ),
 
         // Linking T3 Chat pro plan raises the cap so a 4th environment provisions cleanly.
-        Story.External.setT3ChatLink(alice, { email: "limits@t3.chat", plan: "pro" }),
-        Story.User.getT3ChatLink(alice),
+        Story.External.setT2ChatLink(alice, { email: "limits@t3.chat", plan: "pro" }),
+        Story.User.getT2ChatLink(alice),
         Story.ok({ available: true, link: { email: "limits@t3.chat", plan: "pro" } }),
         Story.User.link(alice, fourth),
         Story.expect("4th tunnel allocated under pro plan", ({ ctx }) => {
@@ -413,7 +413,7 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
                 provider.provision({
                   userId: alice.userId,
                   environmentId: fifth.id,
-                  origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
+                  origin: { localHttpHost: "127.0.0.1", localHttpPort: 3772 },
                 }),
               ),
             ),
@@ -428,10 +428,10 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
         ),
 
         // Unlinking T3 Chat forwards to T3 Chat with the shared secret.
-        Story.User.unlinkT3Chat(alice),
+        Story.User.unlinkT2Chat(alice),
         Story.ok(),
         Story.expect("T3 Chat unlink forwarded", ({ ctx }) => {
-          expect(ctx.http.t3ChatUnlinks).toEqual([alice.userId]);
+          expect(ctx.http.t2ChatUnlinks).toEqual([alice.userId]);
         }),
       );
     },
@@ -468,7 +468,7 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
           status: "down",
           timestamp: "2026-08-25T10:00:00.000Z",
           recoveryEnabled: true,
-          nameOverride: "t3coderelay-managedendpoint-other-0000000000000004",
+          nameOverride: "t2coderelay-managedendpoint-other-0000000000000004",
         }),
         Story.Cloudflare.seedManagedTunnel({
           id: "tun-legacy-skipped",

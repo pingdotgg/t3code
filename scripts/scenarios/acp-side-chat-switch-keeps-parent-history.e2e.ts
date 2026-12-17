@@ -6,8 +6,8 @@ import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
-import { T3_HOME } from "../e2e.config.ts";
-import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { T2_HOME } from "../e2e.config.ts";
+import { makeState, rpcClient, runPromise, test, WEB } from "./t2.ts";
 
 const PARENT_TOKEN = "PARENT_DECISION_ALPHA";
 const SIDE_TOKEN = "SIDE_ANSWER_BETA";
@@ -124,11 +124,11 @@ for await (const line of createInterface({ input: process.stdin })) {
 test(
   "Switching a natively forked side chat to another provider keeps parent history and side-chat framing",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("demo");
+  async ({ t2, app, browser, screen }) => {
+    const project = await t2.project("demo");
     const forkScript = NodePath.join(project, "fork-acp.mjs");
     const targetScript = NodePath.join(project, "target-acp.mjs");
-    const settingsPath = NodePath.join(T3_HOME, "userdata/settings.json");
+    const settingsPath = NodePath.join(T2_HOME, "userdata/settings.json");
     const originalSettings = await NodeFSP.readFile(settingsPath, "utf8");
     const settings = JSON.parse(originalSettings);
     await NodeFSP.writeFile(forkScript, FORK_ACP);
@@ -149,7 +149,7 @@ test(
       await NodeFSP.writeFile(settingsPath, JSON.stringify(settings));
       await runPromise(
         Effect.gen(function* () {
-          const client = yield* rpcClient(T3_HOME, app.baseUrl ?? "");
+          const client = yield* rpcClient(T2_HOME, app.baseUrl ?? "");
           yield* client.subscribeServerConfig({}).pipe(
             Stream.filter((event) => {
               const providers =
@@ -175,7 +175,7 @@ test(
         }).pipe(Effect.scoped),
       );
 
-      const { cli } = makeState(T3_HOME);
+      const { cli } = makeState(T2_HOME);
       const started = await runPromise(
         cli(
           [
@@ -204,7 +204,7 @@ test(
         throw new Error(`Parent turn did not complete: ${started.stdout} ${started.stderr}`);
       }
 
-      await t3.open({ threadId: parent.threadId });
+      await t2.open({ threadId: parent.threadId });
       await screen.getByText(PARENT_TOKEN, { exact: true }).waitFor({ timeout: 30_000 });
 
       const composer = screen.getByRole("textbox", "Message Main work");

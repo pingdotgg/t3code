@@ -67,7 +67,7 @@ export const Background = Context.Reference<boolean>("t2/vcs/VcsProcess/Backgrou
 });
 
 /** Set by background discovery so its Git commands run in their own small lane, not the user's. */
-export const BackgroundGitWork = Context.Reference<boolean>("t3/vcs/BackgroundGitWork", {
+export const BackgroundGitWork = Context.Reference<boolean>("@t2code/cli/vcs/BackgroundGitWork", {
   defaultValue: () => false,
 });
 
@@ -190,7 +190,7 @@ export const serverGitConfigEnv = (env: NodeJS.ProcessEnv, platform: NodeJS.Plat
   gitConfigEntriesEnv(env, SERVER_GIT_CONFIG, platform);
 
 /**
- * Stops Git's repository discovery at the T3 home, so No project folders under it never resolve
+ * Stops Git's repository discovery at the T2 home, so No project folders under it never resolve
  * to a repository around it (say, after `git init ~`). Inherited ceilings still apply.
  */
 export const ceilingDirectoriesEnv = (

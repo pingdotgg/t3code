@@ -55,6 +55,10 @@ vi.mock("zustand", async () => {
       initializer ? wrap(initializer) : wrap<T>,
   };
 });
+vi.mock("gt-react", async (importOriginal) => {
+  const gt = await importOriginal<typeof import("gt-react")>();
+  return { ...gt, useMessages: () => gt.mSource, getMessages: async () => gt.mSource };
+});
 vi.mock("react", async () => {
   const actual = await vi.importActual<typeof import("react")>("react");
   const hooks = {

@@ -4,9 +4,9 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import * as CommandOutputHub from "../CommandOutputHub.ts";
-import type * as EventSink from "../EventSink.ts";
-import type * as ProjectionStore from "../ProjectionStore.ts";
+import * as CommandOutputHub from "../src/orchestration-v2/CommandOutputHub.ts";
+import type * as EventSink from "../src/orchestration-v2/EventSink.ts";
+import type * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 
 export interface RecordedCommandOutput {
   readonly chunks: number;
@@ -16,7 +16,7 @@ export interface RecordedCommandOutput {
 export class CommandOutputRecorder extends Context.Service<
   CommandOutputRecorder,
   { readonly snapshot: Effect.Effect<ReadonlyMap<TurnItemId, RecordedCommandOutput>> }
->()("t2/orchestration-v2/testkit/CommandOutputRecorder") {}
+>()("t2/testkit/CommandOutputRecorder") {}
 
 export const layer: Layer.Layer<
   CommandOutputHub.CommandOutputHub | CommandOutputRecorder,

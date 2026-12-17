@@ -3,7 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   commandIndicatesFailure,
   compactDynamicToolOutput,
-  compactT3McpToolOutput,
+  compactT2McpToolOutput,
   homeWidgetIdFromToolItem,
   mcpToolResultOutput,
   SEND_TO_USER_MAX_LENGTH,
@@ -55,7 +55,7 @@ describe("compactDynamicToolOutput", () => {
 
   it("keeps a saved widget's id through the server's compaction and the client's", () => {
     const content = JSON.stringify({ widget: { id: "home-widget:1", title: "Game night" } });
-    const toolName = "mcp__t2-code__t3_widget_set";
+    const toolName = "mcp__t2-code__t2_widget_set";
     const wire = compactDynamicToolOutput({ content }, toolName);
     expect(homeWidgetIdFromToolItem({ toolName, output: wire })).toBe("home-widget:1");
   });

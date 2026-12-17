@@ -130,7 +130,7 @@ const makeLayerTest = (getHostname: Effect.Effect<string | null> = Effect.succee
     Layer.provide(layerProviders),
     Layer.provideMerge(ServerSettings.layerTest({ guestSharingEnabled: true })),
     Layer.provide(layerConnect(getHostname)),
-    Layer.provide(layerAnalytics),
+    Layer.provideMerge(layerAnalytics),
     Layer.provide(ServerSecretStore.layer),
     Layer.provide(DocumentText.layer),
     Layer.provideMerge(layerConfig),
@@ -301,7 +301,7 @@ it.effect("refuses guest requests once T2 Connect no longer serves the link's ho
       guestShares.submit(session, { shareId, text: "Hello" }, []),
     );
     assert.isTrue(Exit.isFailure(submitted));
-  }).pipe(Effect.provide(layerTest)),
+  }).pipe(Effect.provide(makeLayerTest(Ref.get(hostname)))),
 );
 
 it.effect("closes an open guest stream when T2 Connect stops serving the link's host", () =>

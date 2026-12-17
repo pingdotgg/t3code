@@ -13,15 +13,15 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
 import { checkpointWorkspace } from "@t2code/provider-testing/replayWorkspace";
-import { AcpRegistryOrchestratorReplayHarness, layerAcpRegistryProviderAdapterRegistryReplay } from "../Adapters/AcpRegistryAdapterV2.testkit.ts";
-import * as EffectWorker from "../EffectWorker.ts";
-import * as Orchestrator from "../Orchestrator.ts";
-import { provideDeterministicTestRuntime } from "./DeterministicRuntime.ts";
-import { materializeFixtureInput, SIMPLE_PROMPT } from "./fixtures/shared.ts";
-import { itRunsReplayFixtures, readReplayFixtureTranscript, runReplayFixture } from "./ProviderReplayFixtures.ts";
+import { AcpRegistryOrchestratorReplayHarness, layerAcpRegistryProviderAdapterRegistryReplay } from "../src/orchestration-v2/Adapters/AcpRegistryAdapter.testkit.ts";
+import * as EffectWorker from "../src/orchestration-v2/EffectWorker.ts";
+import * as Orchestrator from "../src/orchestration-v2/Orchestrator.ts";
+import { provideDeterministicTestRuntime } from "../testkit/DeterministicRuntime.ts";
+import { materializeFixtureInput, SIMPLE_PROMPT } from "../testkit/fixtures/shared.ts";
+import { itRunsReplayFixtures, readReplayFixtureTranscript, runReplayFixture } from "../testkit/ProviderReplayFixtures.ts";
 import { makeProviderReplayGate } from "@t2code/provider-testing/replayGate";
-import { layerProviderReplay, layerWithRegistry } from "./ProviderReplayHarness.ts";
-import { materializeReplayTranscriptRuntimeInstructions } from "./ReplayRuntimeInstructions.ts";
+import { layerProviderReplay, layerWithRegistry } from "../testkit/ProviderReplayHarness.ts";
+import { materializeReplayTranscriptRuntimeInstructions } from "../testkit/ReplayRuntimeInstructions.ts";
 
 describe("ACP registry replay fixtures", () => {
   it.effect("preserves the ACP model-write open failure through orchestration", () =>

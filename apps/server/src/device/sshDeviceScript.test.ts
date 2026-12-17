@@ -215,7 +215,8 @@ it.effect("stop kills a hub that ignores SIGTERM instead of leaving it running",
   Effect.gen(function* () {
     if ((yield* HostProcess.Platform) === "win32") return;
     yield* Effect.promise(async () => {
-      const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-ssh-hub-stop-"));
+      const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t2-ssh-hub-stop-"));
+      await executable(NodePath.join(home, "bin/npm"), "echo 10.0.0");
       const run = (mode: "start" | "stop") =>
         NodeChildProcess.spawnSync(process.execPath, [], {
           input: remoteDeviceScript("owner", mode),
@@ -228,10 +229,10 @@ it.effect("stop kills a hub that ignores SIGTERM instead of leaving it running",
         });
       let pid: number | undefined;
       try {
-        const state = NodePath.join(home, ".t3/device/hosts/owner");
+        const state = NodePath.join(home, ".t2/device/hosts/owner");
         const install = NodePath.join(
           home,
-          ".t3/device/tools",
+          ".t2/device/tools",
           `expo-device-hub@${DEVICE_HUB_VERSION}`,
         );
         const entry = NodePath.join(install, "node_modules/expo-device-hub/dist/server/cli.mjs");

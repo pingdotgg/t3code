@@ -132,7 +132,7 @@ describe("PreviewTunnelSweep Alchemy provider", () => {
   );
 
   const prodGuard = makeFakeCloudflare({
-    tunnels: [{ id: "tunnel-prod", name: `t3coderelay-managedendpoint-prod-${KEY}` }],
+    tunnels: [{ id: "tunnel-prod", name: `t2coderelay-managedendpoint-prod-${KEY}` }],
     zoneExists: true,
   });
   const { test: testProdGuard } = Test.make({

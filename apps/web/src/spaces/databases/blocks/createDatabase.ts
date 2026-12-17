@@ -1,5 +1,4 @@
-import { msg } from "gt-react";
-import { m } from "~/i18n/messages";
+import { mSource as m, msg } from "gt-react";
 import type { SpaceDatabaseBlock } from "@t2code/contracts/spaces";
 import type { AtomRegistry } from "effect/reactivity";
 

@@ -132,7 +132,7 @@ export function ThreadStatusLine(props: {
             hitSlop={8}
             className={`active:opacity-70 ${action.disabled ? "opacity-50" : ""}`}
           >
-            <Text className="font-t3-medium text-xs text-foreground">{action.label}</Text>
+            <Text className="font-t2-medium text-xs text-foreground">{action.label}</Text>
           </Pressable>
         </>
       ) : null}

@@ -1,4 +1,4 @@
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 // oxlint-disable effecttsgo/global-date -- Display formatting: a relative date reads the device clock when it is drawn.
@@ -291,7 +291,7 @@ export function cellPlainText(
     case "number":
       return typeof value === "number" ? formatNumber(value, known.config) : "";
     case "checkbox":
-      return value === true ? (context.resolve ?? mFallback)(msg("Checked")) : "";
+      return value === true ? (context.resolve ?? mSource)(msg("Checked")) : "";
     case "select":
     case "status":
       return typeof value === "string" ? (optionLabel(known, value, context.optionHint) ?? "") : "";
@@ -368,12 +368,12 @@ function computedText(
     case "number":
       return formatNumber(parsed.value, computedNumberConfig(known));
     case "boolean":
-      return parsed.value ? (context.resolve ?? mFallback)(msg("Checked")) : "";
+      return parsed.value ? (context.resolve ?? mSource)(msg("Checked")) : "";
     case "date":
       return formatDate(parsed.value, {}, context.timeZone);
     case "page":
       return (
-        context.relatedPages[parsed.value]?.title || (context.resolve ?? mFallback)(msg("Untitled"))
+        context.relatedPages[parsed.value]?.title || (context.resolve ?? mSource)(msg("Untitled"))
       );
     case "array": {
       const items = parsed.value

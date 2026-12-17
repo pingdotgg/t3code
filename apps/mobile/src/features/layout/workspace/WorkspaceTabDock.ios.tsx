@@ -29,7 +29,7 @@ const NativeSidebarTabBar = requireNativeView<
     onSelectionChange: (event: NativeSyntheticEvent<{ tab: string }>) => void;
     onCompose: () => void;
   }
->("T3NativeControls", "SidebarTabBar");
+>("T2NativeControls", "SidebarTabBar");
 
 /**
  * The workspace tab bar wherever it's drawn. A sidebar column hosts it so it slides with the

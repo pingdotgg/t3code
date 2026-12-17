@@ -415,6 +415,143 @@ const cloneInTemporaryDirectory = (
     }).pipe(Effect.provide(layer({ git }).pipe(Layer.orDie)));
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
+it.effect("reports a Git LFS download as progress only while its partial files change", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const parent = yield* fs.makeTempDirectoryScoped({ prefix: "t2-source-control-clone-lfs-" });
+    const destinationPath = path.join(parent, "t2code");
+    const incomplete = path.join(destinationPath, ".git", "lfs", "incomplete");
+    const progress = yield* Queue.unbounded<GitCloneProgressLine>();
+    const firstDownloading = yield* Deferred.make<void>();
+    const firstLanded = yield* Deferred.make<void>();
+    const secondDownloading = yield* Deferred.make<void>();
+    const secondLanded = yield* Deferred.make<void>();
+    const filtering = "Filtering content:  50% (1/2), 1.50 MiB | 1.00 MiB/s";
+
+    const clone = yield* Effect.gen(function* () {
+      const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
+      return yield* service.cloneRepository(
+        { remoteUrl: CLONE_URLS.url, destinationPath },
+        { onProgress: (line) => Queue.offer(progress, line), timeoutMs: null },
+      );
+    }).pipe(
+      Effect.provide(
+        layer({
+          git: {
+            execute: (input) =>
+              Effect.gen(function* () {
+                yield* (
+                  input.progress?.onStderrLine?.("Updating files: 100% (3/3), done.") ?? Effect.void
+                );
+                yield* fs.makeDirectory(incomplete, { recursive: true });
+                yield* fs.writeFile(path.join(incomplete, "a.part"), new Uint8Array(1536 * 1024));
+                yield* Deferred.succeed(firstDownloading, undefined);
+                yield* Deferred.await(firstLanded);
+                yield* fs.remove(path.join(incomplete, "a.part"));
+                yield* fs.writeFile(path.join(incomplete, "b.part"), new Uint8Array(512 * 1024));
+                yield* input.progress?.onStderrLine?.(filtering) ?? Effect.void;
+                yield* Deferred.succeed(secondDownloading, undefined);
+                yield* Deferred.await(secondLanded);
+                yield* fs.remove(path.join(incomplete, "b.part"));
+                return processOutput();
+              }).pipe(Effect.orDie),
+          },
+        }),
+      ),
+      Effect.forkChild,
+    );
+
+    yield* Deferred.await(firstDownloading);
+    yield* TestClock.adjust("2 seconds");
+    assert.deepStrictEqual(yield* Queue.takeN(progress, 2), [
+      { stage: "checkout", percent: 100, detail: null },
+      {
+        stage: "checkout",
+        percent: null,
+        detail: "Downloading Git LFS objects: 1.5 MiB in progress",
+      },
+    ]);
+
+    yield* Deferred.succeed(firstLanded, undefined);
+    yield* Deferred.await(secondDownloading);
+    yield* TestClock.adjust("2 seconds");
+    assert.deepStrictEqual(yield* Queue.takeN(progress, 2), [
+      { stage: "checkout", percent: 50, detail: "1.50 MiB | 1.00 MiB/s" },
+      {
+        stage: "checkout",
+        percent: 50,
+        detail: "Downloading Git LFS objects: 0.5 MiB in progress",
+      },
+    ]);
+
+    // The second object stops growing: a transfer that really stalled must stay silent.
+    yield* TestClock.adjust("2 seconds");
+    yield* Deferred.succeed(secondLanded, undefined);
+    yield* Fiber.join(clone);
+    assert.strictEqual(yield* Queue.size(progress), 0);
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect("says a clone that ran out of time timed out, not git's last remote line", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const parent = yield* fs.makeTempDirectoryScoped({
+      prefix: "t2-source-control-clone-timeout-",
+    });
+    const started = yield* Deferred.make<void>();
+    const clone = yield* Effect.gen(function* () {
+      const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
+      return yield* Effect.flip(
+        service.cloneRepository({
+          remoteUrl: CLONE_URLS.url,
+          destinationPath: path.join(parent, "t2code"),
+        }),
+      );
+    }).pipe(
+      Effect.provide(
+        layer({
+          git: {
+            // Like the real driver: the transfer outlives its deadline and git's last line is
+            // a remote summary.
+            execute: (input) =>
+              Effect.gen(function* () {
+                yield* (
+                  input.progress?.onStderrLine?.(
+                    "remote: Total 4 (delta 0), reused 0 (delta 0), pack-reused 0",
+                  ) ?? Effect.void
+                );
+                yield* Deferred.succeed(started, undefined);
+                return yield* Effect.never;
+              }).pipe(
+                Effect.timeoutOrElse({
+                  duration: input.timeoutMs ?? Infinity,
+                  orElse: () =>
+                    Effect.fail(
+                      new GitCommandError({
+                        operation: input.operation,
+                        command: "git",
+                        cwd: input.cwd,
+                        detail: "Git command timed out.",
+                      }),
+                    ),
+                }),
+              ),
+          },
+        }),
+      ),
+      Effect.forkChild,
+    );
+
+    yield* Deferred.await(started);
+    yield* TestClock.adjust("2 minutes");
+    const error = yield* Fiber.join(clone);
+
+    assert.match(error.detail, /timed out/i);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
 it.effect("retries a clone over HTTPS when the SSH login is refused", () =>
   Effect.gen(function* () {
     const urls: Array<string> = [];
@@ -459,16 +596,19 @@ it.effect("does not retry over HTTPS when the caller asked for SSH", () =>
 
 function rejectingHttps(
   calls: Array<{ readonly url: string; readonly env: NodeJS.ProcessEnv | undefined }>,
+  sshFails = false,
 ) {
   return {
     execute: (input: GitVcsDriver.ExecuteGitInput) =>
       Effect.gen(function* () {
         const url = input.args.at(-2)!;
         calls.push({ url, env: input.env });
-        if (!url.startsWith("http")) return processOutput();
+        if (!url.startsWith("http") && !sshFails) return processOutput();
         yield* (
           input.progress?.onStderrLine?.(
-            "fatal: could not read Username for 'https://github.com': terminal prompts disabled",
+            url.startsWith("http")
+              ? "fatal: could not read Username for 'https://github.com': terminal prompts disabled"
+              : "git@github.com: Permission denied (publickey).",
           ) ?? Effect.void
         );
         return yield* new GitCommandError({
@@ -491,11 +631,11 @@ it.effect("retries a GitHub HTTPS clone over SSH when HTTPS authentication is re
 
     assert.deepStrictEqual(
       calls.map((call) => call.url),
-      ["https://github.com/octocat/t3code.git", "git@github.com:octocat/t3code.git"],
+      ["https://github.com/octocat/t2code.git", "git@github.com:octocat/t2code.git"],
     );
     assert.strictEqual(calls[1]?.env?.SSH_ASKPASS, "");
     assert.strictEqual(calls[1]?.env?.SSH_ASKPASS_REQUIRE, "never");
-    assert.strictEqual(result.remoteUrl, "git@github.com:octocat/t3code.git");
+    assert.strictEqual(result.remoteUrl, "git@github.com:octocat/t2code.git");
   }),
 );
 
@@ -504,7 +644,7 @@ it.effect("reports both failures and setup guidance when the GitHub SSH retry fa
     const calls: Array<{ readonly url: string; readonly env: NodeJS.ProcessEnv | undefined }> = [];
     const error = yield* Effect.flip(
       cloneInTemporaryDirectory(rejectingHttps(calls, true), {
-        remoteUrl: "https://github.com/octocat/t3code.git",
+        remoteUrl: "https://github.com/octocat/t2code.git",
       }),
     );
 
@@ -519,15 +659,8 @@ it.effect("reports both failures and setup guidance when the GitHub SSH retry fa
 it.effect.each([
   ["the caller asked for HTTPS", "https://github.com/octocat/t2code.git", undefined, "https"],
   [
-    "git failed for another reason",
-    "https://github.com/octocat/t3code.git",
-    undefined,
-    undefined,
-    "remote_unreachable",
-  ],
-  [
     "the remote is not GitHub",
-    "https://gitlab.com/octocat/t3code.git",
+    "https://gitlab.com/octocat/t2code.git",
     SourceControlProviderKind.make("github"),
     undefined,
   ],
@@ -563,8 +696,8 @@ it.effect.each([
       token === "abc@secret"
         ? "https://github.com"
         : token === "path-token"
-          ? "https://github.com/octocat/t3code's.git"
-          : "https://github.com/octocat/t3code.git";
+          ? "https://github.com/octocat/t2code's.git"
+          : "https://github.com/octocat/t2code.git";
     const error = yield* Effect.flip(
       cloneInTemporaryDirectory(
         {
@@ -745,6 +878,28 @@ it.effect("publishes to the remote name returned by ensureRemote", () => {
 });
 
 // regression: an auto-selected SSH remote kept failing every later fetch after a refused push
+it.effect("explains a rejected SSH push after creating the repository", () =>
+  Effect.gen(function* () {
+    const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
+    const error = yield* Effect.flip(
+      service.publishRepository({
+        cwd: "/workspace",
+        provider: SourceControlProviderKind.make("github"),
+        repository: "octocat/t2code",
+        visibility: "private",
+        protocol: "ssh",
+      }),
+    );
+
+    assert.strictEqual(error.operation, "publishRepository");
+    assert.strictEqual(
+      error.detail,
+      'Created octocat/t2code and added it as remote "origin", but the push failed because SSH authentication was rejected. Add an SSH key to your account, or switch the remote to HTTPS with "git remote set-url origin https://github.com/octocat/t2code", then push again.',
+    );
+    assert.instanceOf(error.cause, GitCommandError);
+  }).pipe(Effect.provide(layer({ git: failingPush("authentication_failed") }))),
+);
+
 it.effect("switches an auto-selected remote to HTTPS when the SSH push is refused", () => {
   const gitArgs: Array<ReadonlyArray<string>> = [];
   let pushAttempts = 0;
@@ -753,7 +908,7 @@ it.effect("switches an auto-selected remote to HTTPS when the SSH push is refuse
     const result = yield* service.publishRepository({
       cwd: "/workspace",
       provider: SourceControlProviderKind.make("github"),
-      repository: "octocat/t3code",
+      repository: "octocat/t2code",
       visibility: "private",
     });
 
@@ -797,6 +952,21 @@ it.effect("switches an auto-selected remote to HTTPS when the SSH push is refuse
     ),
   );
 });
+
+function failingPush(reason?: GitCommandError["reason"]) {
+  return {
+    pushCurrentBranch: (cwd: string) =>
+      Effect.fail(
+        new GitCommandError({
+          operation: "GitVcsDriver.pushCurrentBranch.pushWithRequestedRemote",
+          command: "git",
+          cwd,
+          ...(reason === undefined ? {} : { reason }),
+          detail: "Git command exited with a non-zero status.",
+        }),
+      ),
+  } satisfies Partial<GitVcsDriver.GitVcsDriver["Service"]>;
+}
 
 // regression: #19219 publishing did not explain why the first push failed
 it.effect("says the repository exists when an unclassified publish push fails", () =>

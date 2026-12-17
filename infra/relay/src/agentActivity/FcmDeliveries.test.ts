@@ -108,14 +108,17 @@ function harness() {
     }),
     Layer.succeed(FcmClient.FcmClient, {
       send: (input) =>
-        Effect.suspend(() =>
-          current.deliveryFailure
-            ? Effect.fail(current.deliveryFailure)
-            : Effect.sync(() => {
-                sent.push(input);
-                return { unregistered: false };
-              }),
-        ),
+        Effect.suspend(() => {
+          const failure = current.deliveryFailure;
+          if (failure) {
+            current.deliveryFailure = null;
+            return Effect.fail(failure);
+          }
+          return Effect.sync(() => {
+            sent.push(input);
+            return { unregistered: false };
+          });
+        }),
     }),
     Layer.succeed(LiveActivities.LiveActivities, {
       register: () => Effect.void,
@@ -242,7 +245,7 @@ describe("Android delivery routing", () => {
         h.current.state = { ...state, phase: firstPhase };
         h.current.otherStates = [{ ...secondState, phase: secondPhase }];
         yield* delivery.process({ ...h.job, state: h.current.state });
-        yield* delivery.process({ ...h.job, state: h.current.otherStates[0] });
+        yield* delivery.process({ ...h.job, state: h.current.otherStates[0]! });
         yield* delivery.process({ ...h.job, state: h.current.state });
         const alerts = h.sent.filter((message) => message.alert);
         expect(alerts).toHaveLength(1);
@@ -268,7 +271,7 @@ describe("Android delivery routing", () => {
         h.current.otherStates = [];
         h.current.state = { ...state, phase };
         yield* delivery.enqueue({ target, state: null });
-        yield* delivery.process(h.queued[0]);
+        yield* delivery.process(h.queued[0]!);
         expect(h.sent.at(-1)?.alert).toBe(false);
         yield* delivery.process({ ...h.job, state: h.current.state });
         expect(h.sent.filter((message) => message.alert)).toHaveLength(1);
@@ -285,7 +288,7 @@ describe("Android delivery routing", () => {
     return Effect.gen(function* () {
       const delivery = yield* FcmDeliveries.FcmDeliveries;
       yield* delivery.enqueue({ target, state: null, replay: true });
-      yield* delivery.process(h.queued[0]);
+      yield* delivery.process(h.queued[0]!);
       yield* delivery.process({ ...h.job, state: h.current.state });
       expect(h.sent.every((message) => !message.alert)).toBe(true);
       expect(h.marked[0]?.aggregate?.activities).toHaveLength(2);
@@ -338,7 +341,7 @@ describe("Android delivery routing", () => {
         const delivery = yield* FcmDeliveries.FcmDeliveries;
         yield* delivery.enqueue({ target, state });
         h.current.state = { ...state, phase: "completed" };
-        yield* delivery.process(h.queued[0]);
+        yield* delivery.process(h.queued[0]!);
         expect(h.sent).toHaveLength(0);
         yield* delivery.process({ ...h.job, state: h.current.state });
         expect(h.sent[0]?.data).toMatchObject({
@@ -487,6 +490,8 @@ describe("FCM queue message isolation", () => {
     "retries only the %s message and delivers the rest of its batch",
     (failure) => {
       const h = harness();
+      const failedState = { ...state, threadId: ThreadId.make("failed-thread") };
+      h.current.otherStates = [failedState];
       const outcomes = new Map<string, "ack" | "retry">();
       const message = (id: string, body: unknown): Cloudflare.Queues.Message<unknown> => ({
         id,
@@ -501,21 +506,15 @@ describe("FCM queue message isolation", () => {
         },
       });
       const batch = [
-        message("failed", failure === "invalid-job" ? {} : h.job),
+        message("failed", failure === "invalid-job" ? {} : { ...h.job, state: failedState }),
         message("healthy", h.job),
       ];
+      h.current.deliveryFailure =
+        failure === "fcm-rejection"
+          ? new FcmClient.FcmClientError({ operation: "send", status: 400 })
+          : null;
       return Effect.gen(function* () {
-        yield* Stream.fromIterable(batch).pipe(
-          Stream.tap((item) =>
-            Effect.sync(() => {
-              h.current.deliveryFailure =
-                item.id === "failed" && failure === "fcm-rejection"
-                  ? new FcmClient.FcmClientError({ operation: "send", status: 400 })
-                  : null;
-            }),
-          ),
-          Stream.runForEach(FcmDeliveryQueueConsumer.processMessage),
-        );
+        yield* FcmDeliveryQueueConsumer.processBatch(Stream.fromIterable(batch));
         // Cloudflare ignores Alchemy's final batch acknowledgements for already-retried messages.
         for (const item of batch) item.ack();
         expect([...outcomes]).toEqual([

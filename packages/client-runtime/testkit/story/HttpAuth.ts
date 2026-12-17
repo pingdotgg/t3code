@@ -1,17 +1,8 @@
 import { expect } from "@effect/vitest";
-import type { AuthEnvironmentScope, AuthSessionState } from "@t3tools/contracts/auth";
-import { type EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import {
-  ORCHESTRATION_PROTOCOL_HEADER,
-  ORCHESTRATION_PROTOCOL_VERSION_TEXT,
-} from "@t3tools/contracts/environment";
-import {
-  type OrchestrationV2ShellSnapshot,
-  type OrchestrationV2ThreadDetailSnapshot,
-  type OrchestrationV2ThreadHistoryPage,
-  OrchestrationV2ThreadBoundedSnapshot,
-  OrchestrationV2ThreadTranscript,
-} from "@t3tools/contracts/orchestrationV2";
+import type { AuthEnvironmentScope, AuthSessionState } from "@t2code/contracts/auth";
+import { type EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { ORCHESTRATION_PROTOCOL_HEADER, ORCHESTRATION_PROTOCOL_VERSION_TEXT } from "@t2code/contracts/environment";
+import { type OrchestrationV2ShellSnapshot, type OrchestrationV2ThreadDetailSnapshot, type OrchestrationV2ThreadHistoryPage, OrchestrationV2ThreadBoundedSnapshot, OrchestrationV2ThreadTranscript } from "@t2code/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -28,20 +19,13 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 
 import { DpopConnectionCredential } from "../../src/connection/catalog.ts";
-import {
-  RelayConnectionTarget,
-  type PreparedConnection,
-  type PreparedHttpAuthorization,
-} from "../../src/connection/model.ts";
+import { RelayConnectionTarget, type PreparedConnection, type PreparedHttpAuthorization } from "../../src/connection/model.ts";
 import * as Persistence from "../../src/platform/persistence.ts";
 import * as ManagedRelay from "../../src/relay/managedRelay.ts";
 import * as RpcHttp from "../../src/rpc/http.ts";
 import { fetchEnvironmentBoundedThreadSnapshot } from "../../src/state/boundedThreadSnapshotHttp.ts";
 import { resolveDeviceHubAccess } from "../../src/state/deviceHubAccess.ts";
-import {
-  executeAuthenticatedEnvironmentHttpRequest,
-  executeConnectedEnvironmentHttpRequest,
-} from "../../src/state/environmentHttpAuth.ts";
+import { executeAuthenticatedEnvironmentHttpRequest, executeConnectedEnvironmentHttpRequest } from "../../src/state/environmentHttpAuth.ts";
 import { v2Projection } from "../../src/state/orchestrationV2TestFixtures.ts";
 import * as PullRequestDiffLoader from "../../src/state/pullRequestDiffHttp.ts";
 import { fetchEnvironmentSessionState, sessionDeniesScope } from "../../src/state/session.ts";
@@ -65,7 +49,7 @@ const AUTH = {
   policy: "remote-reachable",
   bootstrapMethods: ["one-time-token"],
   sessionMethods: ["dpop-access-token"],
-  sessionCookieName: "t3_session",
+  sessionCookieName: "t2_session",
 } satisfies AuthSessionState["auth"];
 const THREAD = {
   snapshotSequence: 2,
@@ -403,7 +387,7 @@ const assertDpopProofs = (
 };
 
 const descriptorCount = (fakeHost: FakeHost) =>
-  fakeHost.httpRequests.filter((r) => r.pathname === "/.well-known/t3/environment").length;
+  fakeHost.httpRequests.filter((r) => r.pathname === "/.well-known/t2/environment").length;
 
 const buildRuntimeAuthInput = Effect.fn("HttpAuthStory.buildRuntimeAuthInput")(function* (
   state: ClientStoryState,

@@ -14,7 +14,7 @@ import { formatTokens } from "@t2code/shared/usageFormat";
 import { classifyToolActivity, collectToolFilePaths, fileChangeOperation, formatSearchToolLabel } from "@t2code/shared/toolActivity";
 import { toolOutputIndicatesFailure } from "@t2code/shared/toolOutput";
 
-import { summarizeT3ToolCalls, t2ToolOutcomeLabel, t2ToolResultIndicatesFailure, type T3ToolSummaryCall } from "@t2code/client-runtime/t3ToolSummary";
+import { summarizeT2ToolCalls, t2ToolOutcomeLabel, t2ToolResultIndicatesFailure, type T2ToolSummaryCall } from "@t2code/client-runtime/t2ToolSummary";
 import { mSource, msg, plural, part } from "gt-i18n";
 import { t2ToolSentence } from "./t2ToolSentences.ts";
 import type { M } from "gt-i18n";

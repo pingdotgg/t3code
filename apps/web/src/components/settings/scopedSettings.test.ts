@@ -358,6 +358,26 @@ describe("scoped settings writes", () => {
       ).toEqual({ saved: [laptop.label], failed: unsupported });
     });
 
+    it("reports dropped text but accepts the server trimming it", async () => {
+      expect(
+        await outcome(
+          planScopedSettingsPatch(all, environments, { reviewGuideInstructions: " Read tests " }),
+          upgradedLaptop({ reviewGuideInstructions: "Read tests" }),
+        ),
+      ).toEqual({ saved: [laptop.label], failed: unsupported });
+    });
+
+    it("reports a dropped key inside a project override", async () => {
+      expect(
+        await outcome(
+          planScopedSettingsPatch(project, environments, { defaultAutoPull: true }),
+          upgradedLaptop({
+            projectSettingsOverrides: { [laptopProjectId]: { defaultAutoPull: true } },
+          }),
+        ),
+      ).toEqual({ saved: [laptop.label], failed: unsupported });
+    });
+
     it("does not tell the user to update an environment newer than this app", async () => {
       // A newer server drops a key retired after this client shipped.
       const newerServer = {
@@ -1066,7 +1086,7 @@ describe("project overrides at environment scope", () => {
     connection: { phase: "connected" as const },
     serverConfig: {
       settings: { ...DEFAULT_SERVER_SETTINGS, projectSettingsOverrides: overrides },
-      environment: { capabilities: { projectSettingsOverrides: true } },
+      environment: { serverVersion: "1.0.0", capabilities: { projectSettingsOverrides: true } },
     },
   });
 
@@ -1088,6 +1108,7 @@ describe("project overrides at environment scope", () => {
       {
         environmentId: laptop,
         label: laptop,
+        serverVersion: "1.0.0",
         previous: expect.anything(),
         patch: {
           projectSettingsOverrides: { [fleet]: { defaultThreadEnvMode: "local" }, [t2]: null },
@@ -1121,7 +1142,7 @@ describe("null patches at project scope", () => {
               [projectId]: { defaultThreadEnvMode: "worktree" as const, defaultAutoPull: true },
             },
           },
-          environment: { capabilities: { projectSettingsOverrides: true } },
+          environment: { serverVersion: "1.0.0", capabilities: { projectSettingsOverrides: true } },
         },
       },
     ];
@@ -1288,7 +1309,7 @@ describe("Spaces settings compatibility", () => {
       ...laptop,
       serverConfig: {
         ...laptop.serverConfig!,
-        environment: { capabilities: { spacesSettings: true as const } },
+        environment: { serverVersion: "1.0.0", capabilities: { spacesSettings: true as const } },
       },
     };
     const selected = [supported, server];

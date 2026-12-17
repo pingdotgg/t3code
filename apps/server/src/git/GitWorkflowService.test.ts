@@ -18,6 +18,7 @@ import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as GitWorkflowService from "./GitWorkflowService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
+import * as GitManager from "./GitManager.ts";
 
 const layerGitWorkflow = (platformLayer: Layer.Layer<never> = Layer.empty) =>
   GitWorkflowService.layerGitOnly.pipe(

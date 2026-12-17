@@ -1,4 +1,4 @@
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import {
@@ -51,13 +51,13 @@ export function spaceAgentButtonConfig(
 
 export function spaceAgentButtonLabel(
   config: { readonly label: string | null } | null,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   return config?.label ?? resolve(msg("Run agent"));
 }
 
 /** Copy for a failed run. */
-export function spaceRowRunErrorMessage(error: unknown, resolve: M = mFallback): string {
+export function spaceRowRunErrorMessage(error: unknown, resolve: M = mSource): string {
   if (isDatabaseError(error)) {
     if (error.reason === "invalid_property_config")
       return resolve(msg("This button changed or has no prompt. Check its settings."));

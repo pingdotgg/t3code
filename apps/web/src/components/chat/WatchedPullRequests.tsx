@@ -1,11 +1,11 @@
-import { pullRequestAuthorPriority } from "@t3tools/client-runtime/thread-pull-requests";
+import { pullRequestAuthorPriority } from "@t2code/client-runtime/thread-pull-requests";
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { OrchestrationV2PendingBackgroundTask } from "@t3tools/contracts/orchestrationV2";
-import type { PullRequestSummary, PullRequestRef } from "@t3tools/contracts/pullRequest";
-import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
-import { pullRequestWatchTaskId } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import type { OrchestrationV2PendingBackgroundTask } from "@t2code/contracts/orchestrationV2";
+import type { PullRequestSummary, PullRequestRef } from "@t2code/contracts/pullRequest";
+import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
+import { pullRequestWatchTaskId } from "@t2code/shared/orchestrationV2PendingBackgroundWork";
 import * as Atom from "effect/reactivity/Atom";
 import { useGT, useMessages, plural, part } from "gt-react";
 import { useState, type MouseEvent } from "react";
@@ -14,24 +14,14 @@ import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { useOpenPrLink } from "~/lib/openPullRequestLink";
 import { useProjects, useQuietThreadShell } from "~/state/entities";
-import {
-  linkedThreadPullRequestReference,
-  sharedPullRequestSummaryAtom,
-} from "~/state/pullRequests";
+import { linkedThreadPullRequestReference, sharedPullRequestSummaryAtom } from "~/state/pullRequests";
 import { PullRequestChecksPopover } from "../pullRequest/PullRequestChecksPopover";
 import { linkedPullRequestRowDetails } from "../pullRequest/pullRequestList.logic";
-import {
-  PullRequestDiffStat,
-  resolvePullRequestState,
-  reviewDecisionPresentation,
-} from "../pullRequest/pullRequestPresentation";
+import { PullRequestDiffStat, resolvePullRequestState, reviewDecisionPresentation } from "../pullRequest/pullRequestPresentation";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { InlineButton } from "../ui/button";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
-import {
-  BACKGROUND_WORK_TOOLTIP,
-  THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS,
-} from "./threadDetailsPanelStyles";
+import { BACKGROUND_WORK_TOOLTIP, THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS } from "./threadDetailsPanelStyles";
 import { preloadPullRequestDetailPanel } from "./rightPanelSurfacePreload";
 
 const WATCH_PREVIEW_LIMIT = 3;

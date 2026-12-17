@@ -1,5 +1,5 @@
-import { msg } from "gt-react";
-import { m, type MessageResolver } from "~/i18n/messages";
+import { mSource as m, msg } from "gt-react";
+import type { MessageResolver } from "~/i18n/messages";
 import type {
   SpaceCellValue,
   SpaceKnownDatabaseProperty,

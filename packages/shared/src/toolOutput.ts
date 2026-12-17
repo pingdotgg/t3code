@@ -481,7 +481,7 @@ export function homeWidgetIdFromToolItem(item: {
 }): string | undefined {
   if (
     item.toolName !== OPENCODE_CODE_MODE_TOOL_NAME &&
-    resolveT3McpToolId(item.toolName) !== HOME_WIDGET_SET_TOOL_NAME
+    resolveT2McpToolId(item.toolName) !== HOME_WIDGET_SET_TOOL_NAME
   ) {
     return undefined;
   }

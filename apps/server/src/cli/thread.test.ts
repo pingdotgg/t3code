@@ -1,6 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Junction fixtures work without symlink privileges on Windows.
-import * as NodeFSP from "node:fs/promises";
 
+import * as NodeFSP from "node:fs/promises";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -19,11 +19,12 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
 import * as Command from "effect/cli/Command";
+import { CliError } from "effect/cli";
 import { vi } from "vite-plus/test";
 import type { McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
 import { ThreadToolSessionConnector } from "./thread.ts";
 import { vi } from "vite-plus/test";
-
+import * as McpBridge from "../mcp/AcpMcpStdioBridge.ts";
 import type { McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
 import { makePersistedServerRuntimeState, persistServerRuntimeState } from "../serverRuntimeState.ts";
 import { latestRunError, launchModelSelection, readLatestMessages, readOutputSchema, resolveProject, threadCommand, ThreadToolSessionConnector, type ThreadTools, titleFromMessage, waitForRun } from "./thread.ts";
@@ -137,7 +138,7 @@ it.effect("list --json lists every pull request linked to a thread, not the 5-en
       path: path.join(baseDir, "userdata", "server-runtime.json"),
       state: yield* makePersistedServerRuntimeState({
         config: { host: "127.0.0.1", devUrl: undefined },
-        port: 3_773,
+        port: 3_772,
       }),
     });
     const projectId = ProjectId.make("project-1");
@@ -231,7 +232,7 @@ it.effect("list --json lists every pull request linked to a thread, not the 5-en
         NodeServices.layer,
         NodeCrypto.layer,
         NetService.layer,
-        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T2CODE_PORT: "3773" } })),
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T2CODE_PORT: "3772" } })),
       ),
     ),
   ),

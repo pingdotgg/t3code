@@ -1,5 +1,5 @@
 import { addableTaskFolderRepositories, pinnableThreadRepositories, repositorySectionSummary, THREAD_REPOSITORY_SECTIONS_VISIBLE, threadChangedRepositories, threadRepositorySections, type ThreadRepositorySection, type ThreadRepositorySections as RepositorySections } from "@t2code/client-runtime/state/thread-repositories";
-import { formatDiffCount } from "@t2code/client-runtime/diff-count";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";

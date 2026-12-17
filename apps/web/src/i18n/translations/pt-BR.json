@@ -41,15 +41,27 @@
   "38a44e5419e8155a": ["A política de ", ["organization"], " não permite conexões de outros dispositivos."],
   "9f63780fba436eaf": ["A política de ", ["organization"], " não permite o T2 Connect."],
   "ce3cd163937e0408": ["A política de ", ["organization"], " não permite tarefas de webhook."],
-  "dd55ffa14363ed2b": ["A política de ", ["organization"], " não permite importar cookies do navegador."],
-  "dd955cc248d3f3c2": ["A política de ", ["organization"], " não permite abrir os servidores locais desta máquina em outros dispositivos."],
-  "dd51c3de69b95eeb": ["A política de ", ["organization"], " não permite comandos de layout de worktree de projetos."],
-  "b13dfb8a465528df": [
-    "Prepara o contexto enquanto o agente trabalha com ",
+  "dd55ffa14363ed2b": [
+    "A política de ",
+    ["organization"],
+    " não permite importar cookies do navegador."
+  ],
+  "dd955cc248d3f3c2": [
+    "A política de ",
+    ["organization"],
+    " não permite abrir os servidores locais desta máquina em outros dispositivos."
+  ],
+  "dd51c3de69b95eeb": [
+    "A política de ",
+    ["organization"],
+    " não permite comandos de layout de worktree de projetos."
+  ],
+  "8e4f1bddfe0d6d4a": [
+    "Prepare context while the agent works with ",
     ["providers"],
-    ". No ",
+    ". For ",
     ["openCode"],
-    ", as alterações entram em vigor na próxima vez que o T2 Code iniciar o servidor. Nos testes com o Codex, as pausas caíram de 7–8 segundos para cerca de 20 ms. O Codex requer compactação remota v2 e aplica as alterações no próximo turno."
+    ", changes apply the next time T2 Code starts the server. In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn."
   ],
   "5d32a2f2dc3fa825": "Usar padrão",
   "9166fb07e13f1ba7": "Quando você voltar",
@@ -1214,7 +1226,7 @@
     "."
   ],
   "bea831d808c58a30": "Falha ao atualizar o servidor:",
-  "806f44c2bf6a1aa6": "Ferramentas do T2 Code",
+  "057431a05e47c45a": "T2 Code tools",
   "4794fd5ae2302a97": ["Sempre permitidas: ", ["count"]],
   "7d58eea9b7b3617b": "Não foi possível sincronizar os dados do ambiente.",
   "1f18ce565b54190e": [["count", "plural", { "one": [["count"], " subagente iniciado"], "other": [["count"], " subagentes iniciados"] }]],
@@ -5098,7 +5110,7 @@
       "i": 1,
       "v": "v"
     },
-    " não pode criar códigos de pareamento."
+    " already has a property with this name."
   ],
   "e8235ebb43ad7228": "Crie um link em uma máquina: Configurações → Compartilhamento e acesso → Clientes autorizados → Criar link e cole o código aqui.",
   "328711cef53afae8": ["Crie um link em ", { "i": 1, "v": "v" }, ": Configurações → Compartilhamento → Clientes autorizados → Criar link e cole o código aqui."],
@@ -6033,6 +6045,12 @@
   "782f53e41d8cb118": "Acesso total",
   "6420d1b544e25bc0": "Permite comandos e edições sem perguntar.",
   "f3e628efe079a3fc": [["organization"], " limita as threads a ", ["mode"], "."],
+  "31341de2046da14c": "Send the first message before scheduling follow-ups.",
+  "923562380ed1a926": "You cannot schedule messages in this environment.",
+  "916e8f2b3e934b62": "Finish editing the queued message first.",
+  "daa85ec925cca4e0": "Text only. Remove attachments and context to schedule.",
+  "f5c3b4e6f1c62fdd": "Write a message first.",
+  "49febc57d9c61e8a": "Scheduled message",
   "d7cb45af5c78b157": "Checkout local ou worktree",
   "4a5b2fa42b4f00e5": "Branch e pull request",
   "aa3c0b142e86e0b7": "Alterações",
@@ -7815,7 +7833,17 @@
   "f0e72f780902f355": "URL do pull request ou #42",
   "ec4bf0bce12d6b9c": "Vinculando...",
   "3e42814d5a07cf27": "Vincular",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " quer mesclar em ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " quer mesclar em ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "2fa87a620c5db1e0": "Vincular pull request",
   "0c29d9cc83d6b7a4": "Não foi possível salvar o acesso dos mantenedores",
   "df7748381aa2e73b": [
@@ -10091,7 +10119,6 @@
   "ce10c93218c1a0df": "Tinge um grupo de threads e suas threads com a cor do ícone do grupo.",
   "76d55f86413808ad": "Fundo com a cor do grupo",
   "0fe6e693462795bc": "beta grupo threads tom cor fundo destaque barra lateral tint colour background",
-  "53d1365efb943e75": "Compartilhe uma thread com um convidado que a acompanha ao vivo no navegador e envia mensagens que você aprova. Entre no T2 Connect para usar links de convidado.",
   "8d64869059ad6f90": "Links de convidado",
   "1c1929d5704758d3": "Ambientes vinculados",
   "612cd1682e2c6ea7": "Execute workflows de várias etapas a partir de arquivos na pasta workflows da pasta T2 deste servidor. Abra-os pela paleta de comandos. Enquanto estiver desativado, nada dessa pasta é executado; as execuções aguardam até que seja ativado novamente.",
@@ -13094,13 +13121,6 @@
   "9650fe80711554d9": "Este modelo pode transcrever sua fala durante a gravação.",
   "0e49a875f4e8853c": "Traduzir",
   "e8ec4ed1bb30bb41": "Pode escrever texto em inglês a partir de fala em outro idioma. Ative Traduzir para o inglês para usar.",
-  "d7a188a723ac7d5a": [["count", "plural", { "one": [["count"], " idioma"], "other": [["count"], " idiomas"] }]],
-  "382b5d1725db7488": ["Progresso do download de ", ["name"]],
-  "43585b71a2f6edd2": "Verificando download…",
-  "f3df412f1662e110": [["percent"], "% baixado"],
-  "635dac88b4f0e978": ["Cancelar o download de ", ["name"]],
-  "0387aace40c65bee": ["Parar de usar seu arquivo ", ["name"], "; o arquivo continua no disco"],
-  "d810ec7c6078968a": ["Excluir ", ["name"]],
   "929573e3cfc82ae9": "Só é possível baixar ou alterar um modelo por vez. Aguarde a conclusão do atual e tente novamente.",
   "07eef13e9bd59a25": "Adicione palavras separadas por vírgulas",
   "79bd76f73cb78738": ["Adicionar uma palavra ou frase ao ", ["label"]],
@@ -13312,6 +13332,7 @@
   "12036a935185b94f": "Conecte um ambiente para salvar esta configuração.",
   "a13bf104e9658b64": "Conecte os checkouts selecionados ou atualize os ambientes deles para redefinir esta substituição.",
   "ccbf9b85953438d9": "Conecte os ambientes para redefinir estas substituições.",
+  "cead12700d0dd3c4": "This setting no longer exists in the T2 Code version this environment runs.",
   "bb07d11abf370eed": "Detalhes da política de segundo plano",
   "0a8e9faa011e7f80": ["Redefinir ", ["title"], " para o padrão"],
   "c0b6755ebd063022": "Redefinir a substituição para o padrão",
@@ -14040,10 +14061,8 @@
   "59e6cdf357f52c19": "A linha mostra onde estaria um consumo uniforme.",
   "82f94ffdb2c10992": "Usar um crédito de redefinição?",
   "2ddc8e12899a5f25": "Usar crédito",
-  "41f3328940bf1211": ["Conta ", ["initials"]],
   "21fbd82ecb2862c7": "Plano",
   "542b6cc324265cb6": "Via",
-  "b542cf2e60ab1a0a": "Restante",
   "d842db45f35ec58e": "Redefine",
   "e686e0ac1986b577": "Ritmo uniforme",
   "9915572f1f5d2fac": [["timeLeft"], "% restante até agora"],
@@ -14052,7 +14071,6 @@
   "1d276746d73a51bd": "Usando crédito de redefinição…",
   "06ec0d8964fa64d8": [["name"], ": ", ["remaining"], "% restante"],
   "a8a79aa2f38c0d46": "Segmento",
-  "6bbf019322d4310a": "Limite de $0",
   "809a44f7d19a7a67": "Gerenciar uso",
   "a00e74aaa421c524": "restante",
   "79dc57b3b1a40f91": [
@@ -14061,8 +14079,8 @@
       "v": "v"
     }
   ],
+  "a7bd10e32d1f5716": "T2 Code cannot show limits for ChatGPT connections. View your usage in ChatGPT, or use a Codex CLI subscription login to see limits here.",
   "8bd6f07136317c8f": "Nenhum provedor nos ambientes selecionados informa limites de assinatura.",
-  "2bebb2c9c65ced7b": "O T2 Code não consegue mostrar os limites das conexões do ChatGPT. Veja seu uso no ChatGPT ou use um login de assinatura do Codex CLI para ver os limites aqui.",
   "d57eef71f53204b9": "Custo",
   "794c799ae95f95cd": "Sem preço",
   "f22f04439026c7a9": "Tokens",
@@ -15179,15 +15197,7 @@
   "3c6389b97a0c96f7": "Preencher as barras de limite de 0% a 100% usado em vez de esvaziar a cota restante.",
   "c63e9a5eafa16acb": "uso limites barras direção usado restante cota porcentagem",
   "8df7cab528d61531": "usado",
-  "e0baa87d79ec7ed5": [["label"], ": ", ["used"], "% usado, ", ["resetsIn"]],
-  "ce5c14971ba74aae": [["label"], ": ", ["used"], "% usado"],
-  "cdf3d054142d3cdc": [["label"], ": ", ["used"], "% usado, ", ["timeLeft"], "% da janela restante, ", ["resetsIn"]],
-  "10751469b037b920": [["label"], ": ", ["used"], "% usado, ", ["timeLeft"], "% da janela restante"],
-  "1ce8ed8a85af072d": [["used"], "% usado · ", ["timeLeft"], "% da janela restante"],
   "aaece382549a115a": [["name"], ": ", ["used"], "% usado"],
-  "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% usado em ", ["accounts"], " contas"],
-  "39b83a62239554fc": "Redefinir a direção das barras de limite de uso para o padrão",
-  "1d28859f957f9a4b": "Usado",
   "4817dcff4ca87b3a": [["elapsed"], "% usado até agora"],
   "ade31d8f3cd4a6ba": [
     "Copiar link ",
@@ -15333,12 +15343,25 @@
   "08021c171417a26b": [["count", "plural", { "one": ["Excluiu um widget da Tela de Início ", ["count"], " vez"], "other": ["Excluiu widgets da Tela de Início ", ["count"], " vezes"] }]],
   "e80093ecda79faa5": [["count", "plural", { "one": ["Tentou excluir um widget da Tela de Início ", ["count"], " vez"], "other": ["Tentou excluir widgets da Tela de Início ", ["count"], " vezes"] }]],
   "c9dfe145a351c5d0": "Widget da Tela de Início",
-  "f50e3d0a2b067ba7": "Widgets da Tela de Início não são compatíveis com esta plataforma. A próxima versão do app T2 Code para celular poderá adicionar este widget.",
+  "d6b7c371e17cadea": "Home Screen widgets aren't supported on this platform. The next version of the T2 Code phone app can add this widget.",
   "a0a40e4f3b7652dd": ["Entradas do ", ["label"]],
   "6bfbb7478e35f0f6": "dicionário",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" via ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " via ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Não foi possível inserir as instruções da habilidade. Escolha um arquivo de habilidade local completo e legível.",
   "c626556267b04869": "O ditado não foi enviado. Proteja ou remova as chaves do rascunho original e envie novamente.",

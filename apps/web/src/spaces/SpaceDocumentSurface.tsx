@@ -1,5 +1,5 @@
-import { m } from "~/i18n/messages";
-import { msg, T, useGT } from "gt-react";
+import { mSource as m, msg, T, useGT } from "gt-react";
+
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   lazy,

@@ -189,6 +189,7 @@ function layerPairingOnboarding(
       list: Effect.succeed([]),
       listDisabled: Effect.succeed([]),
       listPinned: Effect.succeed([]),
+      listLastConnectedRoutes: Effect.succeed(new Map()),
     }),
     Layer.mock(Persistence.ConnectionRegistrationStore)({
       register: () => Effect.void,

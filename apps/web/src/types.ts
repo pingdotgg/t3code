@@ -1,8 +1,8 @@
-import type { MessageId, PlanId, RunId, ScheduledTaskId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ChatFileAttachment as ContractChatFileAttachment, ChatImageAttachment as ContractChatImageAttachment, ChatUnknownAttachment as ContractChatUnknownAttachment } from "@t3tools/contracts/chatAttachment";
-import type { OrchestrationV2Actor, OrchestrationV2CreationSource, OrchestrationV2PlanArtifact, OrchestrationV2UserMessageInputIntent, OrchestrationV2LinkedSender } from "@t3tools/contracts/orchestrationV2";
-import type { ProjectScript as ContractProjectScript } from "@t3tools/contracts/project";
-import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { MessageId, PlanId, RunId, ScheduledTaskId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ChatFileAttachment as ContractChatFileAttachment, ChatImageAttachment as ContractChatImageAttachment, ChatUnknownAttachment as ContractChatUnknownAttachment } from "@t2code/contracts/chatAttachment";
+import type { OrchestrationV2Actor, OrchestrationV2CreationSource, OrchestrationV2PlanArtifact, OrchestrationV2UserMessageInputIntent, OrchestrationV2LinkedSender } from "@t2code/contracts/orchestrationV2";
+import type { ProjectScript as ContractProjectScript } from "@t2code/contracts/project";
+import type { ProviderInteractionMode, RuntimeMode } from "@t2code/contracts/providerPolicy";
 import { imageMimeType } from "@t2code/shared/image";
 import type { ChatFileAttachment as ContractChatFileAttachment, ChatImageAttachment as ContractChatImageAttachment, ChatUnknownAttachment as ContractChatUnknownAttachment, MessageId, OrchestrationV2Actor, OrchestrationV2CreationSource, OrchestrationV2PlanArtifact, OrchestrationV2UserMessageInputIntent, PlanId, ProjectScript as ContractProjectScript, ProviderInteractionMode, RunId, RuntimeMode, OrchestrationV2LinkedSender, ScheduledTaskId, ThreadId } from "@t2code/contracts";
 import type { EnvironmentProject, EnvironmentThreadShell, ThreadRuntimeSummary } from "@t2code/client-runtime/state/shell";
@@ -58,14 +58,14 @@ export function isVideoAttachment(attachment: ChatFileAttachment): boolean {
 
 export interface ChatMessage {
   readonly context?:
-    | import("@t3tools/contracts/composerContext").OrchestrationMessageContext
+    | import("@t2code/contracts/composerContext").OrchestrationMessageContext
     | undefined;
   readonly id: MessageId;
   readonly role: "user" | "assistant" | "system";
   readonly text: string;
   readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
   readonly mediaSizes?:
-    | import("@t3tools/contracts/orchestrationV2").OrchestrationV2MessageMediaSizes
+    | import("@t2code/contracts/orchestrationV2").OrchestrationV2MessageMediaSizes
     | undefined;
   readonly runId: RunId | null;
   readonly streaming: boolean;
@@ -74,7 +74,7 @@ export interface ChatMessage {
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly senderThreadId?: ThreadId;
   readonly linkedSender?: OrchestrationV2LinkedSender;
-  readonly idleCompaction?: import("@t3tools/contracts/orchestrationV2").OrchestrationV2IdleCompaction;
+  readonly idleCompaction?: import("@t2code/contracts/orchestrationV2").OrchestrationV2IdleCompaction;
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly inputIntent?: OrchestrationV2UserMessageInputIntent | undefined;

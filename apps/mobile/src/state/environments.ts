@@ -1,6 +1,6 @@
-import { msg, useMessages } from "gt-react-native";
+import { mSource as m, msg, useMessages } from "gt-react-native";
 
-import { m, type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
 import { connectionCatalogDisplayUrl, hasRelayRoute, type EnvironmentPresentation as BaseEnvironmentPresentation } from "@t2code/client-runtime/connection";
 import type { ComposerEnvironmentCandidate } from "@t2code/client-runtime/composerThreadItems";

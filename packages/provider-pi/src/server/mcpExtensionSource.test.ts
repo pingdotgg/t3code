@@ -5,7 +5,7 @@ import * as NodeOS from "node:os";
 import * as NodeModule from "node:module";
 import * as NodeVM from "node:vm";
 import { assert, describe, it } from "@effect/vitest";
-import { t3CodeOrchestrationSections } from "@t2code/provider-core/server/orchestrationInstructions";
+import { t2CodeOrchestrationSections } from "@t2code/provider-core/server/orchestrationInstructions";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t2code/provider-core/server/runtimeInstructions";
 
 import { PI_T2_COMPACTION_EXTENSION_SOURCE, PI_T2_COMPACTION_POINT_COMMAND, PI_T2_COMPACTION_POINT_STATUS, PI_T2_PREPARED_COMPACTION_COMMAND, PI_T2_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
@@ -121,12 +121,12 @@ describe("Pi orchestration prompt section", () => {
         { ui: { notify: assert.fail } },
       );
     assert.isUndefined(await start());
-    assert.include(sections.t2_code_orchestration, t3CodeOrchestrationSections(false)[0]!);
+    assert.include(sections.t2_code_orchestration, t2CodeOrchestrationSections(false)[0]!);
     assert.include(sections.t2_code_orchestration, PULL_REQUEST_LINKING_INSTRUCTIONS);
 
     bridge.restoreActiveTools([...bridge.getActiveTools(), "subagent"]);
     await start();
-    assert.include(sections.t2_code_orchestration, t3CodeOrchestrationSections(true)[0]!);
+    assert.include(sections.t2_code_orchestration, t2CodeOrchestrationSections(true)[0]!);
   });
 });
 
@@ -227,7 +227,7 @@ describe("Pi MCP tool exposure", () => {
     ui: { notify: () => undefined },
   };
 
-  it.each(["session_start", "session_tree", "model_select", "before_agent_start"])(
+  it.each(["session_tree", "model_select", "before_agent_start"])(
     "declares optional T2 tools for OpenAI-compatible gateways at %s",
     async (hookName) => {
       const bridge = await loadMcpBridge({ modern: true, toolSearchAvailable: true });
@@ -252,6 +252,28 @@ describe("Pi MCP tool exposure", () => {
       assert.isFalse(bridge.getActiveTools().some((name) => name.startsWith("mcp__t2_code__")));
     },
   );
+
+  // The thread's model is selected over RPC after session_start, so eager
+  // OpenAI-gateway schemas can only start at the next hook.
+  it("keeps optional tools deferred at session_start until the gateway model is selected", async () => {
+    const bridge = await loadMcpBridge({ modern: true, toolSearchAvailable: true });
+    const hook = bridge.handlers.get("session_start");
+    assert.isDefined(hook);
+    await hook!(
+      { systemPrompt: "Pi system prompt" },
+      { model: { api: "openai-completions" }, ui: { notify: assert.fail } },
+    );
+    const direct = new Set([
+      "mcp__t2-code__orchestrator_capabilities",
+      "mcp__t2-code__delegate_task",
+      "mcp__t2-code__task_status",
+    ]);
+    assert.isFalse(
+      bridge.tools
+        .filter((tool) => tool.name.startsWith("mcp__t2-code__") && !direct.has(tool.name))
+        .some((tool) => bridge.getActiveTools().includes(tool.name)),
+    );
+  });
 
   it("keeps orchestration direct and optional bridge tools discoverable on modern Pi", async () => {
     const bridge = await loadMcpBridge({

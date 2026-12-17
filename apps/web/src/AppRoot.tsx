@@ -22,6 +22,7 @@ import type { AppRouter } from "./router";
 
 function AppNotifications({ router }: { readonly router: AppRouter }) {
   const m = useStableCallback(useMessages());
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- global command, palette, and notification subscriptions are mounted once per app.
   useEffect(() => {
     const stop = [
       installChatRouteCommands(router, m),

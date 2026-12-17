@@ -166,6 +166,7 @@
   "f5d52ecc6e4e824d": ["Inicia sesión en ", ["product"], " para ver los agentes"],
   "48e19f09d546191b": ["No se pudo contactar con ", ["product"]],
   "46031a631d8ffd36": "Cargando agentes…",
+  "8f595a843931aba2": "Ask an agent in T2 Code to make a widget",
   "715f10c75e69c6df": "Cuenta",
   "018f9e5edf0f7b0a": ["Abre ", ["app"], " para actualizar"],
   "b41df0905d0e909e": "No se informó límite de sesión",
@@ -695,6 +696,7 @@
   "a8fc51f0b2663813": "Hilo pospuesto",
   "01d4c303ea0528cd": "Hilo desfijado",
   "c9d86f68f5e2e61f": "Deshacer",
+  "49b13b91e8d44465": "That took too long, so T2 Code didn't do it. Try again.",
   "dd633616606eb095": "Buscar etiquetas",
   "fc859072a76ba3d6": "Buscar personas",
   "07c70cd83e3aa30c": "No se pudieron cargar las etiquetas",
@@ -1584,10 +1586,7 @@
   "f7d8ba2f9ab16c15": "Copiar informe",
   "3ec5fb24a1d31358": "Borrar",
   "2175b734b4bd7172": "Informe",
-  "8250168b4848d840": "Se necesita acceso a la cámara",
   "48a6fa34da982072": "Permite el acceso al micrófono en Ajustes para grabar videos con sonido.",
-  "9d66c6d090b00f0d": "Se denegó el acceso a la cámara para esta app. Abre Ajustes para activarlo.",
-  "82d9625338708d43": "Abrir Ajustes",
   "01b45ad6a6f25940": "Código QR no válido",
   "67fd501fd7aa6a46": "No se reconoció el código QR escaneado.",
   "f98291ef4a631feb": ["En el ordenador, abre Compartir y acceso o ejecuta ", ["command"], "."],
@@ -1744,6 +1743,7 @@
   "8a8ff278f0e01f14": "Actualizar entornos en la nube",
   "27c4ea0622dd8d08": "Aún no hay entornos conectados.",
   "20fb17df3ae85930": "Toca + para añadir una.",
+  "3b1be76f3a4a06f5": "Ask an agent for a widget, such as “a widget with my open PRs”. Then add the T2 Code widget to your Home Screen and pick it.",
   "30744965b7824336": "Desactivado",
   "a0027242afc82925": "Los agentes no envían comentarios al equipo de T2.",
   "67b629d0f2dcabdb": "Cuando lo pida",
@@ -3688,32 +3688,9 @@
   "85cec19205032d9a": "Uso",
   "2a9c310dfe03acff": "Uso compartido de ChatGPT",
   "3ef8f53ea80006dd": [["accounts"], ". Abre ChatGPT con la cuenta que conectaste."],
-  "fb8d1b27c581abb5": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["formatted"], " sesión"],
-        "other": [["formatted"], " sesiones"]
-      }
-    ]
-  ],
-  "d818fe0e2e529c56": "Estimación de API",
   "1970dd579f8318a4": "Tokens procesados",
   "4564e9e5b4079c9a": "No hay actividad en esta ventana.",
   "2f3938b87c64406c": "Sin precio",
-  "b8edb943bfbbf168": [["share"], " del coste"],
-  "c7450e8d6a3fcc4a": [["share"], " de los tokens"],
-  "caba8b8c1ca63a47": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["tokens"], " token"],
-        "other": [["tokens"], " tokens"]
-      }
-    ]
-  ],
   "09babaefe414c995": [["tokens"], " por hora activa"],
   "e21525aaf4d46f6c": [["tokens"], " por día activo"],
   "3871b65032981a52": "Ahorro por caché",
@@ -4174,12 +4151,12 @@
     ],
     " no permite comandos de diseño de worktrees de proyectos."
   ],
-  "b13dfb8a465528df": [
-    "Prepara el contexto mientras el agente trabaja con ",
+  "8e4f1bddfe0d6d4a": [
+    "Prepare context while the agent works with ",
     ["providers"],
-    ". En ",
+    ". For ",
     ["openCode"],
-    ", los cambios se aplican la próxima vez que T2 Code inicia el servidor. En pruebas con Codex, las pausas pasaron de 7–8 segundos a unos 20 ms. Codex necesita compactación remota v2 y aplica los cambios en el siguiente turno."
+    ", changes apply the next time T2 Code starts the server. In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn."
   ],
   "5d32a2f2dc3fa825": "Usar valor predeterminado",
   "9166fb07e13f1ba7": "Cuando vuelvas",
@@ -11365,7 +11342,7 @@
   "da53e8b2e6b0f117": "Abre los subagentes de este turno",
   "f7868e6f4f77c279": [
     [
-      "count",
+      "credits",
       "plural",
       {
         "one": [
@@ -12185,21 +12162,32 @@
   "25bccb6a4e3571f5": "Ese hilo no se cargó. Comprueba que su entorno esté conectado.",
   "159da61a487ae4d0": ["Enviado a ", ["title"], "."],
   "200b4b8a0e780bff": "Ese proyecto no se cargó. Comprueba que su entorno esté conectado.",
-  "bde35a67a94a3e42": ["Chat guardado en ", ["project"], ". Empezará cuando el entorno se conecte."],
+  "4ab63da64e9fedd6": "T2 Code couldn't read the project's branches. Try again.",
+  "bde35a67a94a3e42": [
+    "Chat guardado en ",
+    ["project"],
+    ". Empezará cuando el entorno se conecte."
+  ],
   "6310de4b0aa9e385": ["Chat iniciado en ", ["project"], "."],
   "af14d98ea14638ce": ["Se inició ", ["title"], "."],
-  "96443cf98fb8d972": "T2 Code no pudo hacerlo.",
-  "d1ff4e050cceab22": "Tardó demasiado, así que T2 Code no lo hizo. Inténtalo de nuevo.",
-  "62fbb03140bb2a52": "T2 Code no pudo leer las ramas del proyecto. Inténtalo de nuevo.",
+  "e6e34af26e1a7c57": "T2 Code couldn't do that.",
   "f4b11cba3f95acdb": "Widget de la pantalla de inicio",
   "3de27c47288a73e8": "Cargando widget…",
   "79660b93d914e497": "Este widget se eliminó.",
   "c9dfe145a351c5d0": "Widget de la pantalla de inicio",
   "2c8c9a369371dbc7": "Los widgets de la pantalla de inicio no son compatibles con esta app.",
   "6759f4c70136add9": "Añadir a la pantalla de inicio",
-  "24efeff49e81ac53": ["Mantén pulsado un espacio vacío de la pantalla de inicio, toca Editar y luego Añadir widget. Busca T2 Code y añade Custom Widget. Después mantenlo pulsado, toca Editar widget y elige «", ["title"], "»."],
+  "0be7461b2f003365": [
+    "Touch and hold an empty spot on your Home Screen, tap Widgets, and add Custom Widget from T2 Code. Then choose “",
+    ["title"],
+    "”."
+  ],
+  "f138f934ab24da61": [
+    "Touch and hold an empty spot on your Home Screen, tap Edit, then Add Widget. Search for T2 Code and add Custom Widget. Then touch and hold it, tap Edit Widget, and choose “",
+    ["title"],
+    "”."
+  ],
   "4db0f99622091c2c": "No se pudo cargar este widget. Comprueba que su entorno esté conectado.",
-  "443675ffe9650859": ["Mantén pulsado un espacio vacío de la pantalla de inicio, toca Widgets y añade Custom Widget de T2 Code. Después elige «", ["title"], "»."],
   "1d39176684bf17b3": "No se pudieron insertar las instrucciones de la habilidad. Elige un archivo de habilidad local completo y legible.",
   "184a922d82984a2b": "Estas instrucciones de la habilidad harían que el mensaje fuera demasiado largo para enviarlo. Acorta el borrador o elige una habilidad más corta.",
   "0a0aefcbfebac904": [["hop"], " · Falló"],

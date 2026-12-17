@@ -210,6 +210,7 @@ const KEYBINDING_SEARCH_ITEMS = STATIC_KEYBINDING_COMMANDS.toSorted((left, right
     keybindingCommand: command,
     searchTerms: [command, ...defaultKeys],
     secondary: true,
+    ...(defaultKeys.length === 0 ? { targetId: "keybindings" } : {}),
   };
 });
 

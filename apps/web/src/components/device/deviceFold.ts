@@ -3,7 +3,7 @@ import { withDeviceHubQuery } from "@t2code/client-runtime/state/deviceHubAccess
 import * as Schema from "effect/Schema";
 import { getMessages, msg } from "gt-react";
 
-import { translatableError } from "@t3tools/client-runtime/errors";
+import { translatableError } from "@t2code/client-runtime/errors";
 
 export type AndroidFoldPosture = "closed" | "opened";
 

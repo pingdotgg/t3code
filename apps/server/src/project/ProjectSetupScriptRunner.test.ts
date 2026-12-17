@@ -1,6 +1,5 @@
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- a sync probe decides which real-shell suites run.
+// oxlint-disable effecttsgo/node-builtin-import -- probes the real pwsh install before its fallback tests
 import * as NodeChildProcess from "node:child_process";
-
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
@@ -44,7 +43,7 @@ import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
 import * as ProjectService from "./ProjectService.ts";
 import * as ProjectSetupScriptRunner from "./ProjectSetupScriptRunner.ts";
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
-import * as T3ProjectFileLoader from "./T3ProjectFileLoader.ts";
+import * as T2ProjectFileLoader from "./T2ProjectFileLoader.ts";
 
 const threadId = "thread-1";
 const terminalId = "setup-setup";
@@ -259,7 +258,7 @@ const makeHarness = Effect.fn(function* (options: {
                 Layer.provide(
                   Layer.mergeAll(
                     layerWorkspacePaths,
-                    T3ProjectFileLoader.layer.pipe(Layer.provide(NodeServices.layer)),
+                    T2ProjectFileLoader.layer.pipe(Layer.provide(NodeServices.layer)),
                     NodeServices.layer,
                   ),
                 ),
@@ -392,10 +391,10 @@ describe("ProjectSetupScriptRunner", () => {
         'print "quoted"; print \'C:\\tools\'; print "$env.PATH"\nexit 7 # comment\r\n\t';
       const escaped =
         'print \\"quoted\\"; print \'C:\\\\tools\'; print \\"$env.PATH\\"\\u{a}exit 7 # comment\\u{d}\\u{a}\\u{9}';
-      const { writes, emit } = yield* setup({ shell: "/opt/homebrew/bin/nu", command });
+      const { writes, emitOutput } = yield* setup({ shell: "/opt/homebrew/bin/nu", command });
       yield* TestClock.adjust("1 second");
       expect(yield* Queue.size(writes)).toBe(0);
-      yield* emit({ ...event, type: "output", data: "> \x1b[?2004h" });
+      yield* emitOutput("> \x1b[?2004h");
       const written = yield* Queue.take(writes);
       const sentinel = written.match(/__T2_SETUP_DONE___[0-9a-f]{32}:/)?.[0];
       expect(sentinel).toBeDefined();
@@ -500,7 +499,7 @@ describe("ProjectSetupScriptRunner", () => {
       expect(submitted).not.toContain("\x1b[200~");
 
       // A program the script ran left bracketed paste off; this shell's prompt never turns it on.
-      const sentinel = submitted.match(/__T3_SETUP_DONE___[a-f0-9]+:/)?.[0];
+      const sentinel = submitted.match(/__T2_SETUP_DONE___[a-f0-9]+:/)?.[0];
       yield* emitOutput(`\x1b[?2004h\x1b[?2004l\r\n${sentinel}0\r\n$ `);
       const done = yield* completion.pipe(Effect.forkChild({ startImmediately: true }));
       // Short of the 1-second prompt fallback, so only the prompt can end the wait. Closing the

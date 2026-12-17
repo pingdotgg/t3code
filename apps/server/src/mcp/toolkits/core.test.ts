@@ -31,6 +31,7 @@ import * as AssetSigner from "../../assets/AssetSigner.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadViewers from "../../orchestration-v2/ThreadViewers.ts";
+import * as ProjectService from "../../project/ProjectService.ts";
 import * as PreviewBrowser from "../../preview/PreviewBrowser.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import * as ScheduledTaskService from "../../scheduledTasks/ScheduledTaskService.ts";
@@ -100,6 +101,9 @@ interface CoreSupportOptions {
   readonly wrapThreads?: (
     real: ThreadManagement.ThreadManagementService["Service"],
   ) => Partial<ThreadManagement.ThreadManagementService["Service"]>;
+  readonly wrapProjects?: (
+    real: ProjectService.ProjectService["Service"],
+  ) => Partial<ProjectService.ProjectService["Service"]>;
   readonly wrapScheduledTasks?: (
     real: ScheduledTaskService.ScheduledTaskService["Service"],
   ) => Partial<ScheduledTaskService.ScheduledTaskService["Service"]>;
@@ -157,6 +161,15 @@ const layerCoreSupport = (options: CoreSupportOptions = {}) => {
             }),
           ),
         ).pipe(Layer.provide(layerSupport));
+  const layerProjects =
+    options.wrapProjects === undefined
+      ? Layer.empty
+      : Layer.effect(
+          ProjectService.ProjectService,
+          Effect.map(ProjectService.ProjectService, (real) =>
+            ProjectService.ProjectService.of({ ...real, ...options.wrapProjects!(real) }),
+          ),
+        ).pipe(Layer.provide(layerSupport));
   const layerScheduledTasks =
     options.wrapScheduledTasks === undefined
       ? Layer.empty
@@ -173,6 +186,7 @@ const layerCoreSupport = (options: CoreSupportOptions = {}) => {
   return Layer.mergeAll(
     layerSupport,
     layerThreads,
+    layerProjects,
     layerScheduledTasks,
     DocumentText.layer.pipe(Layer.provide(layerSupport)),
     FetchHttpClient.layer,
@@ -616,6 +630,58 @@ it.effect(
   },
 );
 
+it.effect(
+  "t2_thread_list settled:false with an empty statuses list lists the unsettled threads",
+  () => {
+    const unsettled = McpToolAccessTestkit.liveThreadShell(ThreadId.make("unsettled-thread"));
+    const settled = {
+      ...McpToolAccessTestkit.liveThreadShell(ThreadId.make("settled-thread")),
+      settledOverride: "settled",
+    } as const;
+    return Effect.gen(function* () {
+      const server = yield* McpServer.McpServer;
+      const result = yield* server
+        .callTool({
+          name: "t2_thread_list",
+          arguments: { projectId: unsettled.projectId, settled: false, statuses: [] },
+        })
+        .pipe(
+          Effect.provideService(
+            McpInvocationContext.McpInvocationContext,
+            clientScope("full-access"),
+          ),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+      expect(result.isError).toBe(false);
+      expect(result.structuredContent).toMatchObject({
+        threads: [{ threadId: unsettled.id, settled: false }],
+        total: 1,
+      });
+    }).pipe(
+      Effect.provide(
+        layerOrchestratorServer({
+          seedThreads: [unsettled, settled],
+          wrapProjects: (real) => ({
+            getById: (projectId) =>
+              projectId === unsettled.projectId
+                ? Effect.succeedSome({
+                    id: projectId,
+                    title: "Unsettled project",
+                    workspaceRoot: "/projects/unsettled",
+                    defaultModelSelection: null,
+                    scripts: [],
+                    createdAt: "2026-01-01T00:00:00.000Z",
+                    updatedAt: "2026-01-01T00:00:00.000Z",
+                    deletedAt: null,
+                  })
+                : real.getById(projectId),
+          }),
+        }),
+      ),
+    );
+  },
+);
+
 it.effect("a read-only client reads threads and is refused every write before it runs", () => {
   const otherThreadId = ThreadId.make("other-project-thread");
   const dispatched: Array<string> = [];
@@ -718,7 +784,7 @@ it.effect("only a full-access client may change a thread's own agent mode", () =
             modelSelection: {
               instanceId: ProviderInstanceId.make("acp-agent"),
               model: "default",
-              options: [{ id: "_t3/session-mode", value: "ask" }],
+              options: [{ id: "_t2/session-mode", value: "ask" }],
             },
           },
         ],

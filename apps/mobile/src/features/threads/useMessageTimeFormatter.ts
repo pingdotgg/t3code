@@ -6,7 +6,7 @@ import { useFormattingLocale } from "../../i18n/formattingLocale";
 
 function systemUses24HourClock() {
   if (Platform.OS !== "android") return undefined;
-  return requireNativeModule<{ is24HourFormat(): boolean }>("T3NativeControls").is24HourFormat();
+  return requireNativeModule<{ is24HourFormat(): boolean }>("T2NativeControls").is24HourFormat();
 }
 
 export function useMessageTimeFormatter() {

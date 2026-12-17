@@ -7,7 +7,7 @@ interface AndroidLaunchIntentControls {
 
 const native =
   Platform.OS === "android"
-    ? requireOptionalNativeModule<AndroidLaunchIntentControls>("T3NativeControls")
+    ? requireOptionalNativeModule<AndroidLaunchIntentControls>("T2NativeControls")
     : null;
 
 /**

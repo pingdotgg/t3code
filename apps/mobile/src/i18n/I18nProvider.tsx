@@ -30,6 +30,7 @@ export function I18nProvider(props: { readonly children: ReactNode }) {
   const [displayedFormat, setDisplayedFormat] = useState<string>();
   const started = useRef(false);
 
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- the language catalog loads async; activate the formatter when it lands.
   useEffect(() => {
     if (waiting) return;
     let cancelled = false;

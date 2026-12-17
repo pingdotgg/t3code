@@ -1,4 +1,3 @@
-import { envWithLegacyFallback } from "@t2code/shared/legacyEnv";
 import { normalizeSecureRelayUrl } from "@t2code/shared/relayUrl";
 
 declare const __T2CODE_BUILD_RELAY_URL__: string | undefined;
@@ -28,8 +27,6 @@ export const buildTimeClerkCliOAuthClientId = readBuildTimeValue(
 
 export const hasCloudPublicConfig = Boolean(
   (normalizeSecureRelayUrl(process.env.T2CODE_RELAY_URL ?? "") ?? buildTimeRelayUrl) &&
-  (envWithLegacyFallback(process.env, "T2CODE_CLERK_PUBLISHABLE_KEY")?.trim() ||
-    buildTimeClerkPublishableKey) &&
-  (envWithLegacyFallback(process.env, "T2CODE_CLERK_CLI_OAUTH_CLIENT_ID")?.trim() ||
-    buildTimeClerkCliOAuthClientId),
+  (process.env.T2CODE_CLERK_PUBLISHABLE_KEY?.trim() || buildTimeClerkPublishableKey) &&
+  (process.env.T2CODE_CLERK_CLI_OAUTH_CLIENT_ID?.trim() || buildTimeClerkCliOAuthClientId),
 );

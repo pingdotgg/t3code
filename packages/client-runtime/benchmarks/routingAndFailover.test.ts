@@ -85,8 +85,8 @@ const measureTimeUntil = <E>(waiter: Effect.Effect<void, E>, stepMs: number, max
   });
 
 const measureThreeTierFailover = Effect.fn("routingBenchmark.threeTierFailover")(function* () {
-  const lanOrigin = "http://192.168.1.70:3773";
-  const tailnetOrigin = "http://100.101.102.70:3773";
+  const lanOrigin = "http://192.168.1.70:3772";
+  const tailnetOrigin = "http://100.101.102.70:3772";
   const relayOrigin = "https://tunnel-tier3.example.test";
   const box = Story.Host.define("bench-tier3", {
     label: "3-Tier Box",
@@ -161,7 +161,7 @@ const measureThreeTierFailover = Effect.fn("routingBenchmark.threeTierFailover")
 });
 
 const measureFlappingLanOver10m = Effect.fn("routingBenchmark.flappingLan")(function* () {
-  const lanOrigin = "http://192.168.1.71:3773";
+  const lanOrigin = "http://192.168.1.71:3772";
   const relayOrigin = "https://tunnel-flap.example.test";
   const box = Story.Host.define("bench-flap", {
     label: "Flapping LAN Box",
@@ -232,7 +232,7 @@ const measureFlappingLanOver10m = Effect.fn("routingBenchmark.flappingLan")(func
 });
 
 const measureRefusedLanProbesIn30m = Effect.fn("routingBenchmark.refusedLan30m")(function* () {
-  const lanOrigin = "http://192.168.1.72:3773";
+  const lanOrigin = "http://192.168.1.72:3772";
   const relayOrigin = "https://tunnel-refused.example.test";
   const box = Story.Host.define("bench-refused-30m", {
     label: "Refused LAN Box",
@@ -301,8 +301,8 @@ const measureRefusedLanProbesIn30m = Effect.fn("routingBenchmark.refusedLan30m")
 });
 
 const measureSilentDirectProbesIn30m = Effect.fn("routingBenchmark.silentDirect30m")(function* () {
-  const lanOrigin = "http://192.168.1.73:3773";
-  const tailnetOrigin = "http://100.101.102.73:3773";
+  const lanOrigin = "http://192.168.1.73:3772";
+  const tailnetOrigin = "http://100.101.102.73:3772";
   const relayOrigin = "https://tunnel-silent.example.test";
   const box = Story.Host.define("bench-silent-30m", {
     label: "Silent Direct Box",
@@ -361,8 +361,8 @@ const measureSilentDirectProbesIn30m = Effect.fn("routingBenchmark.silentDirect3
 
 const measureRelayRefusedDeadDirectAttempt = Effect.fn("routingBenchmark.relayRefusedDeadDirect")(
   function* () {
-    const lanOrigin = "http://192.168.1.74:3773";
-    const tailnetOrigin = "http://100.101.102.74:3773";
+    const lanOrigin = "http://192.168.1.74:3772";
+    const tailnetOrigin = "http://100.101.102.74:3772";
     const relayOrigin = "https://tunnel-refused-dead.example.test";
     const box = Story.Host.define("bench-relay-refused-dead", {
       label: "Relay Refused Dead Direct",
@@ -419,7 +419,7 @@ const measureRelayRefusedDeadDirectAttempt = Effect.fn("routingBenchmark.relayRe
 
 const measureMobileLongResumeDeadSocket = Effect.fn("routingBenchmark.mobileLongResume")(
   function* () {
-    const lanOrigin = "http://192.168.1.75:3773";
+    const lanOrigin = "http://192.168.1.75:3772";
     const box = Story.Host.define("bench-mobile-resume", {
       label: "Mobile Resume Box",
       httpBaseUrl: lanOrigin,
@@ -458,7 +458,7 @@ const measureMobileLongResumeDeadSocket = Effect.fn("routingBenchmark.mobileLong
 );
 
 const measureDisposalHygiene = Effect.fn("routingBenchmark.disposalHygiene")(function* () {
-  const lanOrigin = "http://192.168.1.76:3773";
+  const lanOrigin = "http://192.168.1.76:3772";
   const relayOrigin = "https://tunnel-dispose.example.test";
   const box = Story.Host.define("bench-dispose", {
     label: "Disposal Hygiene Box",
@@ -514,10 +514,10 @@ const measureDisposalHygiene = Effect.fn("routingBenchmark.disposalHygiene")(fun
 
 const measureColdStartRouteMemory = Effect.fn("routingBenchmark.coldStartRouteMemory")(
   function* () {
-    const officeWorkLan = "http://192.168.10.50:3773";
+    const officeWorkLan = "http://192.168.10.50:3772";
     const officeRelayOrigin = "https://tunnel-coldstart-office.example.test";
-    const dualWorkLan = "http://192.168.10.51:3773";
-    const dualHomeLan = "http://192.168.1.51:3773";
+    const dualWorkLan = "http://192.168.10.51:3772";
+    const dualHomeLan = "http://192.168.1.51:3772";
     const dualRelayOrigin = "https://tunnel-coldstart-dual.example.test";
     const officeBox = Story.Host.define("bench-coldstart-office", {
       label: "Office Box",

@@ -166,6 +166,7 @@
   "f5d52ecc6e4e824d": ["Entre no ", ["product"], " para ver os agentes"],
   "48e19f09d546191b": ["Não foi possível acessar o ", ["product"]],
   "46031a631d8ffd36": "Carregando agentes…",
+  "8f595a843931aba2": "Ask an agent in T2 Code to make a widget",
   "715f10c75e69c6df": "Conta",
   "018f9e5edf0f7b0a": ["Abra o ", ["app"], " para atualizar"],
   "b41df0905d0e909e": "Nenhum limite de sessão informado",
@@ -1061,6 +1062,7 @@
     ]
   ],
   "c9d86f68f5e2e61f": "Desfazer",
+  "49b13b91e8d44465": "That took too long, so T2 Code didn't do it. Try again.",
   "dd633616606eb095": "Pesquisar rótulos",
   "fc859072a76ba3d6": "Pesquisar pessoas",
   "07c70cd83e3aa30c": "Não foi possível carregar os rótulos",
@@ -6293,7 +6295,7 @@
     "."
   ],
   "bea831d808c58a30": "Falha ao atualizar o servidor:",
-  "806f44c2bf6a1aa6": "Ferramentas do T2 Code",
+  "057431a05e47c45a": "T2 Code tools",
   "4794fd5ae2302a97": ["Sempre permitidas: ", ["count"]],
   "7d58eea9b7b3617b": "Não foi possível sincronizar os dados do ambiente.",
   "9333b0820a073585": "Este servidor não pode adicionar blocos a uma página.",
@@ -10757,14 +10759,26 @@
   "78b96e6088c4cb45": "Remover do grupo",
   "e94e473de6830d10": "Grupo",
   "a65290b28738cfdc": "Não foi possível atualizar o grupo",
-  "fd27cb192580730f": [["count", "plural", { "one": [["count"], " thread não pôde ser atualizada"], "other": [["count"], " threads não puderam ser atualizadas"] }]],
-  "c2cb29128044e0d2": "Novo grupo",
-  "2cec26b48868bb17": "Criar",
-  "24f4b84c739c460f": ["Desagrupar ", ["name"], "?"],
-  "3399ff8d8652ca56": "As threads continuam nas listas atuais.",
-  "9f93cd2411723c4a": "Toque e segure uma thread. Escolha “Mais” → “Adicionar ao grupo” ou, se já estiver em um grupo, “Mais” → “Grupo”. Forks e threads iniciadas pelo agente entram automaticamente. Os subagentes ficam separados.",
-  "3842b7c563d94e76": "Toque e segure uma thread. Em “Mais” e depois “Organizar”, se aparecer, escolha “Adicionar ao grupo” ou “Mover para o grupo”. Forks e threads iniciadas pelo agente entram automaticamente. Os subagentes ficam separados.",
-  "47cd1f3aafc890ef": [["count", "plural", { "one": [["shown"], " thread"], "other": [["shown"], " threads"] }]],
+  "fd27cb192580730f": [
+    [
+      "credits",
+      "plural",
+      {
+        "one": [["credits"], " crédito de redefinição guardado"],
+        "other": [["credits"], " créditos de redefinição guardados"]
+      }
+    ]
+  ],
+  "de9f2cc636afcbcc": [
+    "Segmento ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    "% usado, ",
+    ["resetsIn"]
+  ],
   "5ca008b1629ffacb": ["Pull requests: ", ["count"]],
   "3e9a8eef15d24479": "Mostra as threads do grupo.",
   "5de57696f3ecc2e5": "Oculta as threads do grupo.",
@@ -11490,21 +11504,32 @@
   "25bccb6a4e3571f5": "Essa conversa não carregou. Verifique se o ambiente dela está conectado.",
   "159da61a487ae4d0": ["Enviado para ", ["title"], "."],
   "200b4b8a0e780bff": "Esse projeto não carregou. Verifique se o ambiente dele está conectado.",
-  "bde35a67a94a3e42": ["Chat salvo em ", ["project"], ". Ele começa quando o ambiente se conectar."],
+  "4ab63da64e9fedd6": "T2 Code couldn't read the project's branches. Try again.",
+  "bde35a67a94a3e42": [
+    "Chat salvo em ",
+    ["project"],
+    ". Ele começa quando o ambiente se conectar."
+  ],
   "6310de4b0aa9e385": ["Chat iniciado em ", ["project"], "."],
   "af14d98ea14638ce": [["title"], " iniciado."],
-  "96443cf98fb8d972": "O T2 Code não conseguiu fazer isso.",
-  "d1ff4e050cceab22": "Demorou demais, então o T2 Code não fez isso. Tente de novo.",
-  "62fbb03140bb2a52": "O T2 Code não conseguiu ler as branches do projeto. Tente de novo.",
+  "e6e34af26e1a7c57": "T2 Code couldn't do that.",
   "f4b11cba3f95acdb": "Widget da Tela de Início",
   "3de27c47288a73e8": "Carregando widget…",
   "79660b93d914e497": "Este widget foi excluído.",
   "c9dfe145a351c5d0": "Widget da Tela de Início",
   "2c8c9a369371dbc7": "Widgets da Tela de Início não são compatíveis com este app.",
   "6759f4c70136add9": "Adicionar à Tela de Início",
-  "24efeff49e81ac53": ["Toque e segure um espaço vazio da Tela de Início, toque em Editar e depois em Adicionar Widget. Busque T2 Code e adicione Custom Widget. Depois, toque e segure o widget, toque em Editar Widget e escolha “", ["title"], "”."],
+  "0be7461b2f003365": [
+    "Touch and hold an empty spot on your Home Screen, tap Widgets, and add Custom Widget from T2 Code. Then choose “",
+    ["title"],
+    "”."
+  ],
+  "f138f934ab24da61": [
+    "Touch and hold an empty spot on your Home Screen, tap Edit, then Add Widget. Search for T2 Code and add Custom Widget. Then touch and hold it, tap Edit Widget, and choose “",
+    ["title"],
+    "”."
+  ],
   "4db0f99622091c2c": "Não foi possível carregar este widget. Verifique se o ambiente dele está conectado.",
-  "443675ffe9650859": ["Toque e segure um espaço vazio da tela inicial, toque em Widgets e adicione o Custom Widget do T2 Code. Depois, escolha “", ["title"], "”."],
   "1d39176684bf17b3": "Não foi possível inserir as instruções da habilidade. Escolha um arquivo de habilidade local completo e legível.",
   "184a922d82984a2b": "Essas instruções da habilidade deixariam a mensagem longa demais para enviar. Encurte o rascunho ou escolha uma habilidade mais curta.",
   "0a0aefcbfebac904": [["hop"], " · Falhou"],

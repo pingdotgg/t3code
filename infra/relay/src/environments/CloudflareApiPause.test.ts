@@ -45,7 +45,7 @@ describe("CloudflareApiPause and layerCloudflareClients gate", () => {
               }
               return Effect.succeed({
                 id: tunnelId,
-                name: "t3coderelay-managedendpoint-dev-1234",
+                name: "t2coderelay-managedendpoint-dev-1234",
                 status: "healthy",
                 createdAt: "2026-08-01T00:00:00.000Z",
                 connsInactiveAt: null,

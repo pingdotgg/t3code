@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it, vi } from "@effect/vitest";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@t2code/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -8,11 +8,7 @@ import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 import * as NodeWorkerThreads from "node:worker_threads";
 
-import {
-  NativeModulePath,
-  NativeWorkerGate,
-  readWindowsFixedDrivesNative,
-} from "./windowsFixedDrives.ts";
+import { NativeModulePath, NativeWorkerGate, readWindowsFixedDrivesNative } from "./windowsFixedDrives.ts";
 
 const writeFakeKoffiModule = Effect.fn("writeFakeKoffiModule")(function* (body: string) {
   const fs = yield* FileSystem.FileSystem;

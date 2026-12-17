@@ -1,14 +1,6 @@
-import { HomeWidgetId, type ThreadId } from "@t3tools/contracts/baseSchemas";
-import {
-  HomeWidget,
-  HomeWidgetContent,
-  HomeWidgetError,
-  type HomeWidgetApplyEditsInput,
-  type HomeWidgetApplyEditsResult,
-  type HomeWidgetElement,
-  type HomeWidgetListResult,
-} from "@t3tools/contracts/homeWidget";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { HomeWidgetId, type ThreadId } from "@t2code/contracts/baseSchemas";
+import { HomeWidget, HomeWidgetContent, HomeWidgetError, type HomeWidgetApplyEditsInput, type HomeWidgetApplyEditsResult, type HomeWidgetElement, type HomeWidgetListResult } from "@t2code/contracts/homeWidget";
+import * as NodeSqliteClient from "@t2code/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -41,7 +33,7 @@ export class HomeWidgetService extends Context.Service<
       input: HomeWidgetApplyEditsInput,
     ) => Effect.Effect<HomeWidgetApplyEditsResult, HomeWidgetError>;
   }
->()("t3/homeWidgets/HomeWidgetService") {}
+>()("t2/homeWidgets/HomeWidgetService") {}
 
 const Row = Schema.Struct({
   id: HomeWidgetId,
@@ -197,7 +189,7 @@ const make = Effect.gen(function* () {
             RETURNING ${columns}
           `;
         if (updated.length === 0) {
-          return yield* fail(`No Home Screen widget has id ${id}. Call t3_widget_list.`, {
+          return yield* fail(`No Home Screen widget has id ${id}. Call t2_widget_list.`, {
             widgetId: id,
           });
         }

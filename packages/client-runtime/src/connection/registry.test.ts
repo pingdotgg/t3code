@@ -221,11 +221,13 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
   const storedPinned = yield* Ref.make<ReadonlySet<EnvironmentId>>(
     new Set(options?.initialPinned ?? []),
   );
+  const storedLastConnectedRoutes = yield* Ref.make<ReadonlyMap<EnvironmentId, string>>(new Map());
   const targetStore = Persistence.ConnectionTargetStore.of({
     list: Ref.get(storedTargets),
     listDisabled: Ref.get(storedDisabled).pipe(Effect.map((ids) => [...ids])),
     listRemoved: Ref.get(storedRemoved).pipe(Effect.map((ids) => [...ids])),
     listPinned: Ref.get(storedPinned).pipe(Effect.map((ids) => [...ids])),
+    listLastConnectedRoutes: Ref.get(storedLastConnectedRoutes),
   });
   const registrationStore = Persistence.ConnectionRegistrationStore.of({
     register: (registration, routes) =>
@@ -319,6 +321,16 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
           next.add(environmentId);
         } else {
           next.delete(environmentId);
+        }
+        return next;
+      }),
+    setLastConnectedRoute: (environmentId, routeId) =>
+      Ref.update(storedLastConnectedRoutes, (current) => {
+        const next = new Map(current);
+        if (routeId === null) {
+          next.delete(environmentId);
+        } else {
+          next.set(environmentId, routeId);
         }
         return next;
       }),
@@ -543,6 +555,7 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
     storedRemoteTokens,
     storedDisabled,
     storedPinned,
+    storedLastConnectedRoutes,
     disconnectedSshTargets,
     networkStatus,
     connectedRoutes,

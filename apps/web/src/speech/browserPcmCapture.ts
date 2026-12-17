@@ -14,7 +14,7 @@ import {
   messageFromError,
   translatableError,
   translatableMessage,
-} from "@t3tools/client-runtime/errors";
+} from "@t2code/client-runtime/errors";
 
 const isVoiceTranscriptionError = Schema.is(VoiceTranscriptionError);
 

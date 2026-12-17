@@ -43,7 +43,7 @@ export class IdentityProvider extends Context.Service<
       userId: string,
     ) => Effect.Effect<IdentityUserEmails, IdentityProviderError>;
   }
->()("t3code-relay/auth/IdentityProvider") {}
+>()("t2code-relay/auth/IdentityProvider") {}
 
 const KEY_SET_TTL_MS = 5 * 60_000;
 const UNKNOWN_KEY_REFETCH_MS = 30_000;

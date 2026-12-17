@@ -1,4 +1,4 @@
-import { graphemePrefix } from "@t3tools/shared/graphemes";
+import { graphemePrefix } from "@t2code/shared/graphemes";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -12,7 +12,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
+import * as FeatureFlags from "@t2code/shared/FeatureFlags";
 import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
@@ -30,13 +30,13 @@ import * as HttpBody from "effect/http/HttpBody";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
-import { AuthSessionId, ThreadId, type RunId } from "@t3tools/contracts/baseSchemas";
-import { DeviceToolError } from "@t3tools/contracts/device";
-import { managedCapabilityDenial } from "@t3tools/contracts/managedPolicy";
-import { OrchestrationV2LinkedSender } from "@t3tools/contracts/orchestrationV2";
-import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
-import { PreviewAutomationError } from "@t3tools/contracts/previewAutomation";
-import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { AuthSessionId, ThreadId, type RunId } from "@t2code/contracts/baseSchemas";
+import { DeviceToolError } from "@t2code/contracts/device";
+import { managedCapabilityDenial } from "@t2code/contracts/managedPolicy";
+import { OrchestrationV2LinkedSender } from "@t2code/contracts/orchestrationV2";
+import { OrchestratorMcpFailure } from "@t2code/contracts/orchestratorMcp";
+import { PreviewAutomationError } from "@t2code/contracts/previewAutomation";
+import { ProviderInteractionMode, RuntimeMode } from "@t2code/contracts/providerPolicy";
 import { AuthSessionId, DeviceToolError, managedCapabilityDenial, OrchestratorMcpFailure, PreviewAutomationError, ProviderInteractionMode, type RunId, RuntimeMode, OrchestrationV2LinkedSender, ThreadId } from "@t2code/contracts";
 
 import packageJson from "../../package.json" with { type: "json" };
@@ -65,7 +65,7 @@ import * as ToolFailures from "./ToolFailures.ts";
 import * as McpWebhookTransport from "./McpWebhookTransport.ts";
 import { HTML_RENDER_TOOL_NAME } from "@t2code/shared/htmlRender";
 import { compactT2McpToolOutput, MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH, MAX_TOOL_OUTPUT_IMAGES } from "@t2code/shared/toolOutput";
-import { resolveT2McpToolId } from "@t2code/shared/t2McpToolPresentation";
+import { resolveT2McpToolId, type T2McpToolId } from "@t2code/shared/t2McpToolPresentation";
 import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
 import { CODEX_DIRECT_ONLY_T2_TOOL_SET, MCP_DIRECT_TOOLS_HEADER, MCP_TOOL_EXPOSURE_HEADER, parseMcpToolExposureMode } from "@t2code/provider-core/server/mcpSession";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
@@ -1588,12 +1588,12 @@ export const toolkitRegistration = <Tools extends Record<string, Tool.Any>, EX, 
     Layer.provide(McpToolAccess.HandlersLayer.layer(handlers)),
   );
 
-/** A served tool without work-log copy in `T3_MCP_TOOLS` fails to compile here. */
-type RequirePresentation<Tools> = [Exclude<keyof Tools & string, T3McpToolId>] extends [never]
+/** A served tool without work-log copy in `T2_MCP_TOOLS` fails to compile here. */
+type RequirePresentation<Tools> = [Exclude<keyof Tools & string, T2McpToolId>] extends [never]
   ? unknown
-  : { readonly missingT3McpToolPresentation: Exclude<keyof Tools & string, T3McpToolId> };
+  : { readonly missingT2McpToolPresentation: Exclude<keyof Tools & string, T2McpToolId> };
 
-/** Registers one of T3's own toolkits. */
+/** Registers one of T2's own toolkits. */
 const servedToolkitRegistration = <Tools extends Record<string, Tool.Any>, EX, RX>(
   toolkit: Toolkit.Toolkit<Tools>,
   handlers: McpToolAccess.HandlersLayer<Tools, EX, RX> & RequirePresentation<Tools>,
@@ -1802,6 +1802,23 @@ const layerToolExposure = Layer.effect(
 );
 
 const isMcpInternalError = Schema.is(McpSchema.InternalError);
+
+/**
+ * agy requires a display-only `toolSummary` on every MCP call and models copy it into the
+ * proxied arguments, where the target tool's strict argument check would reject the call.
+ */
+const withoutUndeclaredToolSummary = (
+  args: Record<string, unknown>,
+  inputSchema: unknown,
+): Record<string, unknown> => {
+  if (!("toolSummary" in args)) return args;
+  const properties = Predicate.isObject(inputSchema)
+    ? (inputSchema as { readonly properties?: unknown }).properties
+    : undefined;
+  if (Predicate.isObject(properties) && "toolSummary" in properties) return args;
+  const { toolSummary: _toolSummary, ...rest } = args;
+  return rest;
+};
 
 /**
  * Runs a deferred T2 MCP tool by name for ACP harnesses that freeze their tool list

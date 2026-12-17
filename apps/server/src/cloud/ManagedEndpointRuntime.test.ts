@@ -134,13 +134,14 @@ function makeHandle(input: {
   readonly onKill: () => void;
   readonly exitCode?: Effect.Effect<ChildProcessSpawner.ExitCode>;
   readonly output?: Stream.Stream<Uint8Array>;
+  readonly isRunning?: Effect.Effect<boolean> | undefined;
 }) {
   const exitCode = input.exitCode ?? Effect.never;
   return ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(input.pid),
     exitCode,
     exitStatus: Effect.map(exitCode, (code) => ({ _tag: "Exited", code })),
-    isRunning: Effect.succeed(true),
+    isRunning: input.isRunning ?? Effect.succeed(true),
     kill: () =>
       Effect.sync(() => {
         input.onKill();
@@ -352,6 +353,7 @@ describe("CloudManagedEndpointRuntime", () => {
     options: {
       transport?: string;
       failSpawn?: number;
+      isRunning?: Effect.Effect<boolean>;
     } = {},
   ) {
     const spawned: Array<ChildProcess.StandardCommand> = [];
@@ -382,6 +384,7 @@ describe("CloudManagedEndpointRuntime", () => {
           pid: 800 + index,
           exitCode: Deferred.await(exit),
           output: Stream.fromQueue(output),
+          isRunning: options.isRunning,
           onKill: () => {
             killed.push(800 + index);
             Deferred.doneUnsafe(exit, Exit.succeed(ChildProcessSpawner.ExitCode(143)));

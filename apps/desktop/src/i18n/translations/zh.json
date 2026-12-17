@@ -97,32 +97,32 @@
   "4f12f349194f1c68": "WSL 后端仍不可用",
   "d632cb7228287039": "T2 Code will use the Windows backend for this launch and retry WSL the next time the app starts.",
   "1d2cdba7f33a334f": "WSL 后端无法启动",
-  "c3833e8fb4e7d79b": "正在回退到 Windows 后端，以便打开 T2 Code。修复 WSL 发行版后，请在“设置 > 共享与访问”中重新启用 WSL 后端。",
-  "f2fcf18e12c0e62e": "另一个 T2 Code 服务器（例如后台服务）正在使用此数据目录，或此目录已配置旧版后台服务。请停止该服务器，或尝试 `t3 update`。如果旧版启动器无法更新，请运行 `t3 service uninstall`，并可使用当前 CLI 运行 `t3 service install` 重新安装。如果 `t3` 缺失或过旧，请使用 `npx t3@latest`，并在每条命令中通过 `--base-dir` 指定该服务的 T2 主目录。然后重新打开 T2 Code。你也可以设置单独的 T2CODE_HOME，并与正在运行的服务器配对。",
-  "f0c0472d40ded9c8": [
-    "另一个 T2 Code 服务器（例如后台服务）正在使用此数据目录，或此目录已配置旧版后台服务。请停止该服务器，或尝试 `t3 update`。如果旧版启动器无法更新，请运行 `t3 service uninstall`，并可使用当前 CLI 运行 `t3 service install` 重新安装。如果 `t3` 缺失或过旧，请使用 `npx t3@latest`，并在每条命令中传入 `",
+  "4e1b2550877dbda5": "Falling back to the Windows backend so T2 Code can open. Re-enable the WSL backend from Settings > Sharing & access once the WSL distro is fixed.",
+  "110767743d9d5d08": "Another T2 Code server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `t2 update`. If the older launcher cannot update, run `t2 service uninstall` and optionally reinstall with `t2 service install` from a current CLI. Use `npx @t2code/cli@latest` if `t2` is missing or outdated, and pass `--base-dir` with the service's T2 home to each command. Then reopen T2 Code. You can also set a separate T2CODE_HOME and pair with the running server.",
+  "5ff6090ad6265426": [
+    "Another T2 Code server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `t2 update`. If the older launcher cannot update, run `t2 service uninstall` and optionally reinstall with `t2 service install` from a current CLI. Use `npx @t2code/cli@latest` if `t3` is missing or outdated, and pass `",
     ["flag"],
-    "`。然后重新打开 T2 Code。你也可以设置单独的 T2CODE_HOME，并与正在运行的服务器配对。"
+    "` to each command. Then reopen T2 Code. You can also set a separate T2CODE_HOME and pair with the running server."
   ],
-  "da633553704329ef": [
-    "T2 Code 后台服务正在使用此 T2 主目录（PID ",
+  "20fa968bafe0255f": [
+    "The T2 Code background service is using this T2 home (PID ",
     ["pid"],
     ", port ",
     ["port"],
     ", version ",
     ["version"],
-    "）。请使用 `",
+    "). Stop it with `",
     ["command"],
-    "` 停止它，然后重新打开 T2 Code。你也可以设置单独的 T2CODE_HOME 并与正在运行的服务器配对。"
+    "` and reopen T2 Code. You can also set a separate T2CODE_HOME and pair with the running server."
   ],
-  "8d2a42527fff502b": [
-    "T2 Code 后台服务正在使用此 T2 主目录（PID ",
+  "86a8aa329264d513": [
+    "The T2 Code background service is using this T2 home (PID ",
     ["pid"],
     ", port ",
     ["port"],
-    "）。请使用 `",
+    "). Stop it with `",
     ["command"],
-    "` 停止它，然后重新打开 T2 Code。你也可以设置单独的 T2CODE_HOME 并与正在运行的服务器配对。"
+    "` and reopen T2 Code. You can also set a separate T2CODE_HOME and pair with the running server."
   ],
   "b19c9514f1ce38f9": [
     "Another T2 Code server (for example `t2 serve`, or one started over SSH) is using this T2 home (PID ",

@@ -1,4 +1,4 @@
-import { mFallback, type Msg } from "gt-react-native";
+import { mSource, type Msg } from "gt-react-native";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { MessageResolver } from "../i18n/messages";
@@ -25,7 +25,7 @@ describe("composerChipSizeSuffix", () => {
     const french = ((message: string | Msg) => {
       const unit = typeof message === "string" ? undefined : units[JSON.stringify(message.tree)];
       return unit === undefined || typeof message === "string"
-        ? mFallback(message)
+        ? mSource(message)
         : `${String(message.values.size)}${unit}`;
     }) as MessageResolver;
     expect(composerChipSizeSuffix({ kind: "file", sizeBytes: 12 * 1024 }, french)).toBe("12 Ko");

@@ -1,9 +1,9 @@
 import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 import { useComposerMenuState } from "../chat/useComposerMenuState";
 
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { SidebarProjectGroupingMode } from "@t3tools/contracts/settings";
+import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { SidebarProjectGroupingMode } from "@t2code/contracts/settings";
 import { AuthOrchestrationOperateScope } from "@t2code/contracts";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { useProjectGroupUpdate, type ProjectGroupUpdate } from "../../hooks/useProjectGroupUpdate";

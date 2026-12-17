@@ -1,4 +1,4 @@
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { Option, Schema } from "effect";
@@ -24,7 +24,7 @@ export const propertyQueryType = (property: SpaceDatabaseProperty): SpacePropert
 /** Why a formula or rollup cannot be filtered, sorted or grouped; undefined when it can (or is not computed). */
 export function unqueryableReason(
   property: SpaceDatabaseProperty,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | undefined {
   if (!isComputedProperty(property)) return undefined;
   const computed = property.computed;

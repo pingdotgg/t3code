@@ -1,5 +1,4 @@
-import { m } from "../../i18n/messages";
-import { msg, useGT, T } from "gt-react-native";
+import { mSource as m, msg, useGT, T } from "gt-react-native";
 import { requireNativeView, requireOptionalNativeModule } from "expo";
 import { useEffect, useRef, useState, useSyncExternalStore, type Ref } from "react";
 import { Pressable, Text, View, type NativeSyntheticEvent, type ViewProps } from "react-native";

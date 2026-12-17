@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { chatMarkdownClipboardPayload, restorePastedMarkdownLinks, serializeRenderedMarkdownFragment, serializeTableElementForChat, serializeTableElementToCsv, serializeTableElementToHtml, serializeTableElementToMarkdown } from "@t2code/shared/markdownClipboard";
+import { chatMarkdownClipboardPayload, serializeRenderedMarkdownFragment } from "./markdown-clipboard";
 
 it("keeps checkbox states as text in the rich copy", () => {
   const root = document.createElement("div");

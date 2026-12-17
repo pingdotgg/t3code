@@ -1,4 +1,4 @@
-import { msg } from "gt-react";
+import { mSource as m, msg } from "gt-react";
 import type { Editor } from "@tiptap/core";
 import {
   SPACE_BOOKMARK_LIMITS,
@@ -10,7 +10,6 @@ import {
 } from "@t2code/contracts/spaces";
 import { isSpaceBookmarkBlock } from "@t2code/client-runtime/spaces";
 
-import { m } from "~/i18n/messages";
 import { toastManager } from "~/components/ui/toast";
 import type { SpaceEditorAdapter } from "../adapter";
 import { entries } from "../adapterModel";

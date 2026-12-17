@@ -162,6 +162,7 @@
   "f5d52ecc6e4e824d": ["登录 ", ["product"], " 以查看智能体"],
   "48e19f09d546191b": ["无法访问 ", ["product"]],
   "46031a631d8ffd36": "正在加载智能体…",
+  "8f595a843931aba2": "Ask an agent in T2 Code to make a widget",
   "715f10c75e69c6df": "账户",
   "018f9e5edf0f7b0a": ["打开 ", ["app"], " 以刷新"],
   "b41df0905d0e909e": "未报告会话限制",
@@ -671,6 +672,7 @@
   "a8fc51f0b2663813": "设为稍后处理的会话",
   "01d4c303ea0528cd": "已取消置顶的会话",
   "c9d86f68f5e2e61f": "撤销",
+  "49b13b91e8d44465": "That took too long, so T2 Code didn't do it. Try again.",
   "dd633616606eb095": "搜索标签",
   "fc859072a76ba3d6": "搜索人员",
   "07c70cd83e3aa30c": "无法加载标签",
@@ -1444,10 +1446,7 @@
   "f7d8ba2f9ab16c15": "复制报告",
   "3ec5fb24a1d31358": "清除",
   "2175b734b4bd7172": "报告",
-  "8250168b4848d840": "需要相机权限",
   "48a6fa34da982072": "请在设置中允许访问麦克风，以录制有声视频。",
-  "9d66c6d090b00f0d": "此应用的相机权限已被拒绝。请打开“设置”以启用。",
-  "82d9625338708d43": "打开设置",
   "01b45ad6a6f25940": "二维码无效",
   "67fd501fd7aa6a46": "无法识别扫描的二维码。",
   "f98291ef4a631feb": ["在电脑上打开“共享与访问”或运行 ", ["command"], "。"],
@@ -1613,6 +1612,7 @@
   "8a8ff278f0e01f14": "刷新云环境",
   "27c4ea0622dd8d08": "尚未连接任何环境。",
   "20fb17df3ae85930": "轻点 + 添加一个。",
+  "3b1be76f3a4a06f5": "Ask an agent for a widget, such as “a widget with my open PRs”. Then add the T2 Code widget to your Home Screen and pick it.",
   "30744965b7824336": "关闭",
   "1b9aa89c3c386855": "Agents send no feedback to the T2 team.",
   "67b629d0f2dcabdb": "当我要求时",
@@ -3100,22 +3100,9 @@
   "85cec19205032d9a": "用量",
   "2a9c310dfe03acff": "ChatGPT 共享用量",
   "3ef8f53ea80006dd": [["accounts"], "。请使用你连接的账户打开 ChatGPT。"],
-  "fb8d1b27c581abb5": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["formatted"], " 个会话"]
-      }
-    ]
-  ],
-  "d818fe0e2e529c56": "API 估算",
   "1970dd579f8318a4": "处理的 token",
   "4564e9e5b4079c9a": "此时间范围内没有活动。",
   "2f3938b87c64406c": "未定价",
-  "b8edb943bfbbf168": ["占费用的", ["share"]],
-  "c7450e8d6a3fcc4a": ["占令牌的", ["share"]],
-  "caba8b8c1ca63a47": [["tokens"], " token"],
   "09babaefe414c995": ["每活跃小时 ", ["tokens"]],
   "e21525aaf4d46f6c": ["每活跃天 ", ["tokens"]],
   "3871b65032981a52": "缓存节省",
@@ -3382,12 +3369,12 @@
   "dd55ffa14363ed2b": [["organization"], " 的策略不允许导入浏览器 Cookie。"],
   "dd955cc248d3f3c2": [["organization"], " 的策略不允许在其他设备上打开此机器的本地服务器。"],
   "dd51c3de69b95eeb": [["organization"], " 的策略不允许使用项目的工作树布局命令。"],
-  "b13dfb8a465528df": [
-    "当智能体使用 ",
+  "8e4f1bddfe0d6d4a": [
+    "Prepare context while the agent works with ",
     ["providers"],
-    " 工作时准备上下文。对于 ",
+    ". For ",
     ["openCode"],
-    "，更改将在 T2 Code 下次启动服务器时生效。在 Codex 测试中，暂停时间从 7–8 秒缩短至约 20 毫秒。Codex 需要远程压缩 v2，更改从下一轮生效。"
+    ", changes apply the next time T2 Code starts the server. In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn."
   ],
   "5d32a2f2dc3fa825": "使用默认值",
   "9166fb07e13f1ba7": "在你回来后",
@@ -7577,7 +7564,15 @@
   "b93a0fc300745519": "无法同步消息",
   "df4264a13829e7f0": "正在加载消息…",
   "a65290b28738cfdc": "无法更新分组",
-  "fd27cb192580730f": [["count", "plural", { "other": [["count"], " 个会话无法更新"] }]],
+  "fd27cb192580730f": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 个会话无法更新"]
+      }
+    ]
+  ],
   "c2cb29128044e0d2": "新建分组",
   "1055bdbfa8f7525f": "同一分组的会话会列在一起，也可跨项目和机器。",
   "1d712cbfb1c36bc6": "分组名称",
@@ -7718,8 +7713,6 @@
   ],
   "d0fa717d49d42313": "隐藏账户邮箱",
   "9028c87074e02483": "显示账户邮箱",
-  "82a7e6d3551f8e04": "已计入",
-  "56391cb324474b10": "其他读数",
   "ef6f24ec951d5f6b": [
     {
       "i": 1,
@@ -7770,9 +7763,6 @@
     },
     "%"
   ],
-  "427c46cf712e8cb6": "重置额度",
-  "79846f578813afa9": "隐藏账户标签",
-  "405bf172f0f71621": "显示账户标签",
   "fd121a8a212b5242": "此连接无法管理提供方账户。",
   "808c9b0a602e6e89": "过去 24 小时",
   "dffc5fdf9ef947ab": "过去 7 天",
@@ -7889,6 +7879,7 @@
   "a56b26d1111542e7": "Detached: the block was removed",
   "8a1f9bbe21d7c3c8": "Previous",
   "449d7c48b8113f6a": "Today",
+  "5eb8c8980296dbfb": "Next",
   "d46f99ad9d687a19": "Search or create an option",
   "da9a14da3a374b27": ["Create “", ["create"], "”"],
   "a585cad745fbd26f": "YYYY-MM-DD",
@@ -8631,6 +8622,7 @@
     ],
     "。"
   ],
+  "4db0f99622091c2c": "无法加载此小组件。请检查其环境是否已连接。",
   "1d39176684bf17b3": "无法插入技能说明。请选择完整且可读的本地技能文件。",
   "184a922d82984a2b": "插入这些技能说明会使消息过长而无法发送。请缩短草稿或选择更短的技能。",
   "0a0aefcbfebac904": [["hop"], " · 失败"],

@@ -284,7 +284,7 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
       const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-device-endpoint-" });
       const entryPath = path.join(dir, "cli.mjs");
       yield* fs.writeFileString(entryPath, "console.log(JSON.stringify(process.argv.slice(2)));");
-      const configPath = path.join(dir, "host.json");
+      const configPath = path.join(dir, "device", "hosts", "host.json");
       // A port that was just free: nothing listens on it, so a connect is refused.
       const port = yield* Effect.promise(
         () =>
@@ -296,7 +296,7 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
             });
           }),
       );
-      yield* writeAgentDeviceConfig(configPath, {
+      yield* writeAgentDeviceConfig(dir, configPath, {
         baseUrl: `http://127.0.0.1:${port}`,
         token: "secret",
       });

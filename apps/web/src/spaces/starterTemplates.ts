@@ -1,6 +1,6 @@
-import { msg } from "gt-react";
+import { mSource as m, msg } from "gt-react";
 import { SpaceBlockId, type SpaceBlock } from "@t2code/contracts/spaces";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { randomUUID } from "../lib/utils";
 
 type StarterLine =

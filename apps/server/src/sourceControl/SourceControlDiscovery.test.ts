@@ -1,12 +1,14 @@
 import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 import { type VcsError, VcsProcessSpawnError } from "@t2code/contracts/vcs";
+import { VcsProcessExitError, VcsProcessTimeoutError } from "@t2code/contracts";
 import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { providerAuth } from "@t2code/source-control-core/server/discovery";
+import * as PlatformError from "effect/PlatformError";
+import { providerAuth, type SourceControlProviderDiscoverySpec } from "@t2code/source-control-core/server/discovery";
 import type * as SourceControlHost from "@t2code/source-control-core/server/SourceControlHost";
 import { fakeDiscovery, fakeSourceControlProvider } from "@t2code/source-control-testing/fakeSourceControlDriver";
 import * as HostProcess from "@t2code/shared/HostProcess";
@@ -34,6 +36,28 @@ const run = (
     "operation" | "command" | "args" | "cwd"
   >,
 ): Effect.Effect<SourceControlHost.SourceControlProcessOutput, VcsError> => {
+  const context = { operation: input.operation, command: input.command, cwd: input.cwd };
+  if (input.command === "slow-cli") {
+    return Effect.fail(new VcsProcessTimeoutError({ ...context, timeoutMs: 5_000 }));
+  }
+  if (input.command === "broken-cli") {
+    return Effect.fail(
+      new VcsProcessExitError({ ...context, exitCode: 1, detail: "broken-cli: bad install" }),
+    );
+  }
+  if (input.command === "absent-cli") {
+    return Effect.fail(
+      new VcsProcessSpawnError({
+        ...context,
+        cause: PlatformError.systemError({
+          _tag: "NotFound",
+          module: "ChildProcess",
+          method: "spawn",
+          pathOrDescriptor: input.command,
+        }),
+      }),
+    );
+  }
   if (input.args[0] === "--version") {
     return input.command === "missing-cli"
       ? Effect.fail(
@@ -73,25 +97,31 @@ const defaultDiscoveries = [
 
 const onPath = (command: string) => `/usr/local/bin/${command}`;
 
-const layerDiscovery = Layer.effect(
-  SourceControlProviderRegistry.SourceControlProviderRegistry,
-  SourceControlProviderRegistry.makeWithProviders(
-    defaultDiscoveries.map((discovery) => ({
-      kind: discovery.kind,
-      provider: fakeSourceControlProvider(discovery.kind),
-      discovery,
-    })),
-  ),
-).pipe(
-  Layer.provideMerge(TestSourceControlHost.layer({ process: { run } })),
-  Layer.provideMerge(ServerSettings.ServerSettingsService.layerTest()),
-  Layer.provideMerge(VcsDriverRegistry.layer),
-  Layer.provideMerge(Layer.succeed(VcsProcess.VcsProcess, VcsProcess.VcsProcess.of({ run }))),
-  Layer.provideMerge(
-    ServerConfig.layerTest(process.cwd(), { prefix: "t2-source-control-discovery-" }),
-  ),
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-);
+const layerDiscovery = (
+  runProcess = run,
+  discoveries: ReadonlyArray<SourceControlProviderDiscoverySpec> = defaultDiscoveries,
+) =>
+  Layer.effect(
+    SourceControlProviderRegistry.SourceControlProviderRegistry,
+    SourceControlProviderRegistry.makeWithProviders(
+      discoveries.map((discovery) => ({
+        kind: discovery.kind,
+        provider: fakeSourceControlProvider(discovery.kind),
+        discovery,
+      })),
+    ),
+  ).pipe(
+    Layer.provideMerge(TestSourceControlHost.layer({ process: { run: runProcess } })),
+    Layer.provideMerge(ServerSettings.ServerSettingsService.layerTest()),
+    Layer.provideMerge(VcsDriverRegistry.layer),
+    Layer.provideMerge(
+      Layer.succeed(VcsProcess.VcsProcess, VcsProcess.VcsProcess.of({ run: runProcess })),
+    ),
+    Layer.provideMerge(
+      ServerConfig.layerTest(process.cwd(), { prefix: "t2-source-control-discovery-" }),
+    ),
+    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
 
 it.effect("reports every hosting integration in registry order with its sign-in", () =>
   Effect.gen(function* () {
@@ -138,7 +168,7 @@ it.effect("reports every hosting integration in registry order with its sign-in"
       ],
     );
   }).pipe(
-    Effect.provide(SourceControlDiscovery.layer.pipe(Layer.provide(layerDiscovery))),
+    Effect.provide(SourceControlDiscovery.layer.pipe(Layer.provide(layerDiscovery()))),
     Effect.provideService(SpawnExecutableResolution, onPath),
   ),
 );

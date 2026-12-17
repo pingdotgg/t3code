@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
 import { environmentTurnedOff } from "@t2code/client-runtime/state/connections";
 import {
@@ -16,7 +17,7 @@ import { ArrowUpRightIcon, MonitorUpIcon, TriangleAlertIcon } from "lucide-react
 import { useState } from "react";
 
 import { environmentCatalog } from "~/connection/catalog";
-import { m, type MessageResolver } from "~/i18n/messages";
+import { type MessageResolver } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useConnectedEnvironmentIds } from "~/state/environments";
 import {

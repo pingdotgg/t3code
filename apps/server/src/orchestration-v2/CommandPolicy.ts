@@ -12,7 +12,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
 export const CanRememberProjectApproval = Context.Reference<boolean>(
-  "t3/orchestration-v2/CanRememberProjectApproval",
+  "@t2code/cli/orchestration-v2/CanRememberProjectApproval",
   { defaultValue: () => false },
 );
 

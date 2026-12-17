@@ -1,4 +1,5 @@
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import { useAtomValue } from "@effect/atom-react";
 import { classifyMarkdownImageSource } from "@t2code/client-runtime/markdown-images";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import type { Nodes } from "hast";
@@ -19,6 +20,7 @@ import { maskMarkdownFrontmatter } from "@t2code/shared/markdownFrontmatter";
 import { chatMarkdownImageSource } from "@t2code/shared/markdownHast";
 import { isMarkdownFileLinkLabel, shouldRenderMarkdownImageAsFileLink } from "@t2code/shared/markdownLinks";
 import { mediaKindFromPath } from "@t2code/shared/mediaPreview";
+import { isWindowsDrivePath } from "@t2code/shared/path";
 import { THREAD_FIND_BLOCK_TAGS } from "@t2code/shared/threadFindBlockTags";
 import { buildMarkdownFootnotesSection, findFootnoteRefChunkIndex, joinMarkdownChunks, LARGE_MARKDOWN_CHUNK_MAX_CHARS, type MarkdownChunk, type MarkdownFootnotes, type MarkdownFootnotesSection, prepareMarkdownChunk } from "@t2code/shared/markdownChunks";
 

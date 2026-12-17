@@ -4,8 +4,8 @@ import { issueLabelsAfterPicks, issuePicksAfterFailedWrite, issuePicksFor, issue
 import { isSelected, toggleSelection } from "@t2code/client-runtime/pull-request-selection";
 import type { IssueLabelCandidate } from "@t2code/contracts/issue";
 import { withTextDirectionMark } from "@t2code/shared/textDirection";
-import { msg, useGT } from "gt-react-native";
-import { useEffect, useState } from "react";
+import { msg, useGT, useMessages } from "gt-react-native";
+import { useEffect, useState, useEffectEvent } from "react";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { issueEnvironment, refreshIssueLists } from "../../state/issues";

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { eq } from "drizzle-orm";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -24,7 +24,7 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
       const iphone = Story.Device.ios("ios-1", {
         label: "Julius iPhone",
         appVersion: "2.4.0",
-        bundleId: "com.t3tools.t3code",
+        bundleId: "com.ashutoshpw.t2code",
         apsEnvironment: "production",
         pushToken: "apns-push-1",
         pushToStartToken: "apns-pts-1",
@@ -97,14 +97,14 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
       const box = Story.Host.ref("env-apns-1");
       const prodPhone = Story.Device.ios("ios-prod", {
         label: "Prod iPhone",
-        bundleId: "com.t3tools.t3code",
+        bundleId: "com.ashutoshpw.t2code",
         apsEnvironment: "production",
         pushToken: "push-prod-1",
         pushToStartToken: "pts-prod-1",
       });
       const pushOnlyPad = Story.Device.ios("ios-push-only", {
         label: "Push-only iPad",
-        bundleId: "com.t3tools.t3code.dev",
+        bundleId: "com.ashutoshpw.t2code.dev",
         apsEnvironment: "sandbox",
         pushToken: "push-only-1",
         preferences: { liveActivitiesEnabled: false },
@@ -172,7 +172,7 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
               req.url.includes("api.push.apple.com/3/device/la-prod-token-1"),
             );
             expect(prodUpdate?.headers["apns-topic"]).toBe(
-              "com.t3tools.t3code.push-type.liveactivity",
+              "com.ashutoshpw.t2code.push-type.liveactivity",
             );
             expect(
               state.ctx.http.apnsRequests.filter((req) => req.url.includes("push-quiet-1")),
@@ -701,8 +701,8 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
                   environmentId: "env-revoked-old",
                   environmentPublicKey: "pk-1",
                   environmentLabel: "Old",
-                  endpointHttpBaseUrl: "http://127.0.0.1:3773",
-                  endpointWsBaseUrl: "ws://127.0.0.1:3773",
+                  endpointHttpBaseUrl: "http://127.0.0.1:3772",
+                  endpointWsBaseUrl: "ws://127.0.0.1:3772",
                   endpointProviderKind: "manual",
                   notificationsEnabled: true,
                   liveActivitiesEnabled: true,
@@ -717,8 +717,8 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
                   environmentId: "env-revoked-recent",
                   environmentPublicKey: "pk-2",
                   environmentLabel: "Recent",
-                  endpointHttpBaseUrl: "http://127.0.0.1:3773",
-                  endpointWsBaseUrl: "ws://127.0.0.1:3773",
+                  endpointHttpBaseUrl: "http://127.0.0.1:3772",
+                  endpointWsBaseUrl: "ws://127.0.0.1:3772",
                   endpointProviderKind: "manual",
                   notificationsEnabled: true,
                   liveActivitiesEnabled: true,

@@ -768,6 +768,7 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
   };
   const layerBoxEnv = Layer.succeed(ServerEnvironment.ServerEnvironment, {
     getEnvironmentId: Effect.succeed(box.environmentId),
+    setEnvironmentLabel: () => Effect.void,
     getDescriptor: Effect.succeed(box),
   });
   const layerBoxPeerLinks = PeerMcpClient.layer.pipe(
@@ -1461,7 +1462,10 @@ it.effect.each([
       Effect.gen(function* () {
         const effort = { id: "reasoningEffort", value: "high" };
         const mode = { id: "_t2/session-mode", value: "yolo" };
-        yield* seedParent(a, { ...modelSelection, options: [effort, mode] });
+        const { thread, a } = yield* setupDelegation({
+          access,
+          parentModelSelection: { ...modelSelection, options: [effort, mode] },
+        });
 
         const result = yield* a.call("delegate_task", {
           task: "Run the suite on the box.",

@@ -1,4 +1,4 @@
-import { thrownErrorMessage } from "@t2code/client-runtime/errors";
+import { thrownErrorMessage, translatableError } from "@t2code/client-runtime/errors";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { type DeviceHostSummary, type DevicePlatformAvailability, SshDeviceHostConfig } from "@t2code/contracts/device";
 import { type DeviceHostSummary, type DevicePlatformAvailability, type EnvironmentId, SshDeviceHostConfig } from "@t2code/contracts";

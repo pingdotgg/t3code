@@ -197,7 +197,7 @@ jobs:
     needs: [plan_prod, verify_staging]
     if: >-
       always() &&
-      github.repository == 'pingdotgg/t3code' &&
+      github.repository == 'ashutoshpw/t2code' &&
       github.ref == 'refs/heads/main' &&
       needs.plan_prod.result == 'success' &&
       (needs.verify_staging.result == 'success' || needs.verify_staging.result == 'skipped')

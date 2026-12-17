@@ -472,7 +472,7 @@ function normalizeSessionUpdate(
         return {
           ...base,
           update: {
-            sessionUpdate: "_t3_unknown",
+            sessionUpdate: "_t2_unknown",
             originalSessionUpdate: update.sessionUpdate,
             raw: update,
           },

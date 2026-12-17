@@ -57,7 +57,7 @@ const DRIVERS: Readonly<Record<string, DriverImport>> = {
 
 /** @public */
 export const DriverLoaders = Context.Reference<Readonly<Record<string, DriverImport>>>(
-  "t3/sourceControl/builtInDrivers/DriverLoaders",
+  "@t2code/cli/sourceControl/builtInDrivers/DriverLoaders",
   { defaultValue: () => DRIVERS },
 );
 

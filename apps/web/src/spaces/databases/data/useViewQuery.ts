@@ -1,4 +1,4 @@
-import { m } from "~/i18n/messages";
+import { mSource as m } from "gt-react";
 import { RegistryContext } from "@effect/atom-react";
 import {
   deriveViewRows,

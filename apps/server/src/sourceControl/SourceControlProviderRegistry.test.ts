@@ -246,7 +246,7 @@ it.effect("refines the caller-selected remote instead of choosing another config
   Effect.gen(function* () {
     const registry = yield* makeRegistry({
       remotes: [{ name: "origin", url: "git@github.com:fork/project.git" }],
-      run: signedIn("self-hosted.example.test"),
+      run: () => signedIn("self-hosted.example.test"),
     });
 
     const handle = yield* registry.resolveHandle({

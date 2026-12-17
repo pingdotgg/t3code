@@ -1,5 +1,5 @@
-import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import { WorkspacePreviewRevisions } from "../assets/WorkspacePreviewRevisions.ts";
+import * as SpacesService from "../spaces/SpacesService.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -74,7 +74,7 @@ import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
-import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
+import * as T2ProjectFileLoader from "../project/T2ProjectFileLoader.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as PullRequestProviderRegistry from "../pullRequest/PullRequestProviderRegistry.ts";
 import * as PullRequestReadCache from "../pullRequest/PullRequestReadCache.ts";
@@ -313,9 +313,46 @@ const layerAdvertisedTools = McpHttpServer.layerTools.pipe(
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
   Layer.provide(PullRequestSyncReactor.layer),
   Layer.provide(layerPeersAndHandoff),
+  Layer.provideMerge(
+    Layer.mergeAll(
+      Layer.mock(SpacesService.SpacesService)({}),
+      Layer.mock(WorkspacePreviewRevisions)({}),
+    ),
+  ),
 );
 
 const utf8Bytes = (text: string) => Buffer.byteLength(text, "utf8");
+
+const unresolvedRefs = (root: unknown): Array<string> => {
+  const missing: Array<string> = [];
+  const visit = (value: unknown) => {
+    if (Array.isArray(value)) return value.forEach(visit);
+    if (typeof value !== "object" || value === null) return;
+    for (const [key, child] of Object.entries(value)) {
+      if (key === "$ref" && typeof child === "string") {
+        let target: unknown = root;
+        for (const part of child.replace(/^#\/?/, "").split("/").filter(Boolean)) {
+          target =
+            typeof target === "object" && target !== null ? Reflect.get(target, part) : undefined;
+        }
+        if (target === undefined) missing.push(child);
+      } else visit(child);
+    }
+  };
+  visit(root);
+  return missing;
+};
+
+it.effect("every advertised tool schema resolves its references from the root", () =>
+  Effect.gen(function* () {
+    const mcp = yield* McpServer.McpServer;
+    const broken = mcp.tools.flatMap(({ tool }) => {
+      const missing = unresolvedRefs(tool.inputSchema);
+      return missing.length > 0 ? [[tool.name, missing]] : [];
+    });
+    expect(broken).toEqual([]);
+  }).pipe(Effect.provide(layerAdvertisedTools)),
+);
 
 const claudeSystemAppend = () => {
   const { systemPrompt } = makeClaudeQueryOptions({

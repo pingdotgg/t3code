@@ -19,7 +19,7 @@ import * as RelayEnvironmentDiscovery from "../relay/discovery.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import * as RpcSession from "../rpc/session.ts";
 
-const watchDiscoveredCompatibility = Effect.fn("connection.watchDiscoveredCompatibility")(
+export const watchDiscoveredCompatibility = Effect.fn("connection.watchDiscoveredCompatibility")(
   function* () {
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
@@ -76,7 +76,7 @@ const watchDiscoveredCompatibility = Effect.fn("connection.watchDiscoveredCompat
  * Cuts a T2 Connect environment's retry backoff short once a fresh discovery health check
  * confirms the host is online again, such as when the user refocuses the app.
  */
-const wakeBackedOffDiscoveredEnvironments = Effect.fn(
+export const wakeBackedOffDiscoveredEnvironments = Effect.fn(
   "connection.wakeBackedOffDiscoveredEnvironments",
 )(function* () {
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
@@ -124,7 +124,7 @@ const wakeBackedOffDiscoveredEnvironments = Effect.fn(
  * connects to all of them. Each state carries the relay generation captured when its refresh
  * started, so a listing queued across sign-out cannot re-adopt old environments.
  */
-const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnvironments")(
+export const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnvironments")(
   function* () {
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;

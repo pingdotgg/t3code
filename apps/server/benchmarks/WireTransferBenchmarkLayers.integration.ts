@@ -1,36 +1,23 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import {
-  defaultProviderContinuationIdentity,
-  type ProviderInstance,
-} from "@t3tools/provider-core/server/driver";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
-import { fromRunner } from "@t3tools/provider-core/server/textGenerationOperations";
-import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
-import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
-import { AuthEnvironmentScope } from "@t3tools/contracts/auth";
-import {
-  AuthSessionId,
-  EventId,
-  NodeId,
-  RunId,
-  TurnItemId,
-  type EnvironmentId,
-} from "@t3tools/contracts/baseSchemas";
-import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts/environment";
-import type { VcsStatusLocalResult, VcsStatusRemoteResult } from "@t3tools/contracts/git";
-import type { ProjectEntry } from "@t3tools/contracts/project";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { PullRequestDiffResult } from "@t3tools/contracts/pullRequest";
-import {
-  CALM_HOST_PRESSURE,
-  type ResourceMonitorSnapshotEvent,
-} from "@t3tools/contracts/resourceTelemetry";
-import type { ReviewDiffPreviewResult } from "@t3tools/contracts/review";
-import type { ServerProvider } from "@t3tools/contracts/server";
-import { VcsProcessSpawnError } from "@t3tools/contracts/vcs";
+import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
+import { defaultProviderContinuationIdentity, type ProviderInstance } from "@t2code/provider-core/server/driver";
+import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
+import { makeManualOnlyProviderMaintenanceCapabilities } from "@t2code/provider-core/server/maintenanceResolver";
+import { fromRunner } from "@t2code/provider-core/server/textGenerationOperations";
+import * as FeatureFlags from "@t2code/shared/FeatureFlags";
+import * as SourceControlRateLimit from "@t2code/source-control-core/server/SourceControlRateLimit";
+import { AuthEnvironmentScope } from "@t2code/contracts/auth";
+import { AuthSessionId, EventId, NodeId, RunId, TurnItemId, type EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { ORCHESTRATION_PROTOCOL_VERSION } from "@t2code/contracts/environment";
+import type { VcsStatusLocalResult, VcsStatusRemoteResult } from "@t2code/contracts/git";
+import type { ProjectEntry } from "@t2code/contracts/project";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { PullRequestDiffResult } from "@t2code/contracts/pullRequest";
+import { CALM_HOST_PRESSURE, type ResourceMonitorSnapshotEvent } from "@t2code/contracts/resourceTelemetry";
+import type { ReviewDiffPreviewResult } from "@t2code/contracts/review";
+import type { ServerProvider } from "@t2code/contracts/server";
+import { VcsProcessSpawnError } from "@t2code/contracts/vcs";
 import * as Clock from "effect/Clock";
 import type * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -82,7 +69,7 @@ import * as ProjectFaviconResolver from "../src/project/ProjectFaviconResolver.t
 import * as ProjectService from "../src/project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../src/project/ProjectSetupScriptRunner.ts";
 import * as RepositoryIdentityResolver from "../src/project/RepositoryIdentityResolver.ts";
-import * as T3ProjectFileLoader from "../src/project/T3ProjectFileLoader.ts";
+import * as T2ProjectFileLoader from "../src/project/T2ProjectFileLoader.ts";
 import * as WorktreeSetupTracker from "../src/project/WorktreeSetupTracker.ts";
 import * as DocumentText from "../src/provider/DocumentText.ts";
 import * as ProviderInstallationGate from "../src/provider/ProviderInstallationGate.ts";
@@ -211,7 +198,7 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
     FetchHttpClient.layer,
     SqlitePersistence.layerMemory,
     ServerConfigModule.layerTest(input.terminalCwd, {
-      prefix: `t3-wire-bench-cfg-${input.mode}-`,
+      prefix: `t2-wire-bench-cfg-${input.mode}-`,
     }),
     ManagedPolicy.layerTest(),
     FeatureFlags.layer,
@@ -230,7 +217,7 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
     DesktopTelemetryReceiver.layerTest(),
     ProcessRunner.layer,
     WorkspacePaths.layer,
-    T3ProjectFileLoader.layer,
+    T2ProjectFileLoader.layer,
     McpProviderSessions.layer,
     EventLoopMonitor.layer,
     ServerLifecycleEvents.layer,
@@ -318,6 +305,9 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
             environmentThemes: true,
           },
         }),
+        setEnvironmentLabel: Effect.fn("WireTransferBenchmarkLayers.setEnvironmentLabel")(
+          () => Effect.void,
+        ),
       }),
     ),
     Layer.succeed(TerminalManager.TerminalManager, input.terminalManager),
@@ -404,12 +394,12 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
       DirectEndpoints.DirectEndpoints,
       DirectEndpoints.DirectEndpoints.of({
         resolveAvailable: Effect.fn("wireBench.DirectEndpoints.resolveAvailable")(() =>
-          Effect.succeed([{ kind: "lan" as const, httpBaseUrl: "http://127.0.0.1:3773/" }]),
+          Effect.succeed([{ kind: "lan" as const, httpBaseUrl: "http://127.0.0.1:3772/" }]),
         ),
         resolve: Effect.fn("wireBench.DirectEndpoints.resolve")(() =>
           Deferred.await(input.lateDirectEndpointsGate).pipe(
             Effect.as([
-              { kind: "lan" as const, httpBaseUrl: "http://127.0.0.1:3773/" },
+              { kind: "lan" as const, httpBaseUrl: "http://127.0.0.1:3772/" },
               { kind: "tailnet" as const, httpBaseUrl: "https://bench.ts.net/" },
             ]),
           ),

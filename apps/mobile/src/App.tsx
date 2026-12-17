@@ -33,6 +33,7 @@ import { AppearancePreferencesProvider, installAppearanceRuntime, useAppearanceP
 import { installAgentThreadRowLayout } from "./features/threads/agentThreadRowLayout";
 import { RootStack, rootPathnameFromState, workspaceLocationFromState } from "./Stack";
 import { I18nProvider } from "./i18n/I18nProvider";
+import { DEFAULT_LOCALE } from "./i18n/locales";
 import { appAtomRegistry } from "./state/atom-registry";
 import { moveComposerDraftContent, subscribeComposerDraftModelReconciliation, unsentComposerDraftKeysAtom } from "./state/use-composer-drafts";
 import { environmentThreadShells, foregroundReturnsAtom, installIdleThreadPages, threadEnvironment } from "./state/threads";
@@ -347,7 +348,7 @@ function AppContent() {
   useEffect(() => {
     if (Platform.OS !== "android") return;
     void requireNativeModule<{ setNavigationBarStyle(light: boolean): Promise<void> }>(
-      "T3NativeControls",
+      "T2NativeControls",
     ).setNavigationBarStyle(themeAppearance === "light");
   }, [themeAppearance]);
 

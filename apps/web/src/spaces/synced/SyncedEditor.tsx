@@ -1,5 +1,5 @@
-import { m } from "~/i18n/messages";
-import { msg, useGT, T } from "gt-react";
+import { mSource as m, msg, useGT, T } from "gt-react";
+
 import { RegistryContext } from "@effect/atom-react";
 import {
   useContext,

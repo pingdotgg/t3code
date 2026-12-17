@@ -1,5 +1,5 @@
-import { loadProviderModule } from "@t3tools/provider-core/server/lazyAdapter";
-import { isProviderNativeSubagentThread, OrchestrationV2GetNativeChildWorkError, type OrchestrationV2GetNativeChildWorkInput, type OrchestrationV2GetNativeChildWorkResult } from "@t3tools/contracts/orchestrationV2";
+import { loadProviderModule } from "@t2code/provider-core/server/lazyAdapter";
+import { isProviderNativeSubagentThread, OrchestrationV2GetNativeChildWorkError, type OrchestrationV2GetNativeChildWorkInput, type OrchestrationV2GetNativeChildWorkResult } from "@t2code/contracts/orchestrationV2";
 import { isProviderNativeSubagentThread, OrchestrationV2GetNativeChildWorkError, type OrchestrationV2GetNativeChildWorkInput, type OrchestrationV2GetNativeChildWorkResult } from "@t2code/contracts";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";

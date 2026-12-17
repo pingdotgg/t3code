@@ -43,6 +43,7 @@ const layerTestServerEnvironment = Layer.succeed(
   ServerEnvironment.ServerEnvironment,
   ServerEnvironment.ServerEnvironment.of({
     getEnvironmentId: Effect.succeed(EnvironmentId.make("environment-1")),
+    setEnvironmentLabel: () => Effect.void,
     getDescriptor: Effect.succeed({
       environmentId: EnvironmentId.make("environment-1"),
       label: "test-host",

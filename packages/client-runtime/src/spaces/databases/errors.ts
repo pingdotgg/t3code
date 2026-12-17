@@ -1,4 +1,4 @@
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 function field(failure: unknown, key: string): unknown {
@@ -30,7 +30,7 @@ export function databaseErrorDetail(failure: unknown): string | undefined {
 }
 
 /** Plain copy for a failed database request. */
-export function databaseErrorMessage(failure: unknown, resolve: M = mFallback): string {
+export function databaseErrorMessage(failure: unknown, resolve: M = mSource): string {
   const tag = field(failure, "_tag");
   if (tag === "SpaceDatabaseError") {
     const reason = field(failure, "reason");

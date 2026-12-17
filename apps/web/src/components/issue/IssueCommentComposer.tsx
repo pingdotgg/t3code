@@ -3,7 +3,7 @@ import { beginIssueCommentPost, editIssueCommentDraft, finishIssueCommentPost, i
 import { squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { IssueCommentAudience, IssueRef } from "@t2code/contracts/issue";
-import { msg, useGT } from "gt-react";
+import { msg, useGT, useMessages } from "gt-react";
 import { ArrowUpIcon, ChevronDownIcon } from "lucide-react";
 import { useContext, useRef } from "react";
 import { flushSync } from "react-dom";

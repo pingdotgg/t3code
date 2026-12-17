@@ -86,7 +86,7 @@ export const mayAskForUsageAccess = (
   ) ?? false;
 
 /** What usage access lets T2 Code read for an agent, as the short note beside its switch. */
-export function usageAccessReadsLabel(driver: string, resolve: M = mFallback): string {
+export function usageAccessReadsLabel(driver: string, resolve: M = mSource): string {
   switch (driver) {
     case "claudeAgent":
     case "grok":

@@ -370,7 +370,7 @@ export class ManagedRelayDpopSigner extends Context.Service<
   }
 >()("@t2code/client-runtime/relay/managedRelay/ManagedRelayDpopSigner") {}
 
-const MANAGED_RELAY_REQUEST_TIMEOUT_MS = 10_000;
+export const MANAGED_RELAY_REQUEST_TIMEOUT_MS = 10_000;
 
 export interface ManagedRelayAccessTokenCacheEntry {
   readonly accountId: string;

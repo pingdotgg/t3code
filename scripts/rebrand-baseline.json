@@ -35,7 +35,7 @@
     "reason": "Upstream Swift module implementation inside the t3-web-socket module; the class name is referenced by the podspec."
   },
   {
-    "file": "apps/server/src/orchestration-v2/testkit/fixtures/claude_background_task_wake/claude_transcript.ndjson",
+    "file": "apps/server/testkit/fixtures/claude_background_task_wake/claude_transcript.ndjson",
     "line": "{\"type\":\"emit_inbound\",\"label\":\"system\",\"frame\":{\"type\":\"system\",\"subtype\":\"thinking_tokens\",\"estimated_tokens\":40,\"estimated_tokens_delta\":3,\"session_id\":\"7901ee61-9647-498d-b68d-ecdcb93bae84\",\"uuid\":\"8f0b7d72-3773-4e17-b5ee-4112412f570e\"}}",
     "reason": "Recorded provider transcript; 3773 is part of a UUID, not the upstream port."
   },
@@ -58,11 +58,6 @@
     "file": "infra/relay/README.md",
     "line": "- `T3CHAT_LINK_SECRET`, optional, shared with T3 Chat's `T3CODE_LINK_SECRET`. Without it the",
     "reason": "`T3CODE_LINK_SECRET` names the env var inside T3 Chat's own deployment; renaming it would make the shared-secret doc wrong, so the third-party spelling stays."
-  },
-  {
-    "file": "infra/relay/src/t3chat/T3ChatAccounts.test.ts",
-    "line": "",
-    "reason": "Relay tests for the T3 Chat (t3.chat) account link, a separate product; upstream's product-named path is kept."
   },
   {
     "file": "infra/relay/src/t3chat/T3ChatAccounts.ts",

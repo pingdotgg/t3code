@@ -139,7 +139,7 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
             <View className="pb-2">
               <Text
                 accessibilityRole="header"
-                className="py-1.5 font-t3-bold text-sm"
+                className="py-1.5 font-t2-bold text-sm"
               >{gt`Subagents`}</Text>
               {agents.map((row) => {
                 const { agent, request, item } = row;
@@ -169,7 +169,7 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
                     className="min-h-14 justify-center gap-0.5 py-1.5 active:opacity-60"
                   >
                     <View className="flex-row items-center gap-2">
-                      <Text numberOfLines={1} className="min-w-0 flex-1 font-t3-medium text-sm">
+                      <Text numberOfLines={1} className="min-w-0 flex-1 font-t2-medium text-sm">
                         {title}
                       </Text>
                       {status ? (
@@ -216,7 +216,7 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
                             tintColorClassName="accent-foreground"
                           />
                         ) : null}
-                        <Text className="min-w-0 flex-1 font-t3-medium text-sm" numberOfLines={2}>
+                        <Text className="min-w-0 flex-1 font-t2-medium text-sm" numberOfLines={2}>
                           {item.needsUserAction ? (
                             <T>
                               Waiting on you · <Var>{actionLabel}</Var>
@@ -256,7 +256,7 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
           {count > 0 ? (
             <View className={cn(rows.length > 0 && "border-t border-border pt-1")}>
               <View className="min-h-11 flex-row items-center justify-between gap-2">
-                <Text accessibilityRole="header" className="shrink font-t3-bold text-sm">
+                <Text accessibilityRole="header" className="shrink font-t2-bold text-sm">
                   {gt`${plural({ count }, { one: part`Watching ${{ count }} pull request`, other: part`Watching ${{ count }} pull requests` })}`}
                 </Text>
                 {count > 3 ? (
@@ -389,7 +389,7 @@ function WatchRow({
     >
       {state ? <SymbolView name={state.icon} size={16} tintColorClassName={state.tint} /> : null}
       <View className="min-w-0 flex-1 gap-0.5">
-        <Text className="font-t3-medium text-sm" numberOfLines={2}>
+        <Text className="font-t2-medium text-sm" numberOfLines={2}>
           {title}
         </Text>
         <View className="flex-row items-center gap-2">

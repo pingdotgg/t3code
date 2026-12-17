@@ -1,4 +1,4 @@
-import { gitCommandErrorDetail, thrownErrorMessage } from "@t2code/client-runtime/errors";
+import { gitCommandErrorDetail, thrownErrorMessage, markedTextEnglish, type MarkedText } from "@t2code/client-runtime/errors";
 import { AuthOrchestrationOperateScope, AuthSourceControlWriteScope, EnvironmentAuthorizationError, sessionGrantsScope } from "@t2code/contracts/auth";
 import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";

@@ -1,6 +1,5 @@
-import { msg } from "gt-react-native";
+import { mSource as m, msg } from "gt-react-native";
 import { SpaceBlockId, type SpaceBlock } from "@t2code/contracts/spaces";
-import { m } from "../../i18n/messages";
 
 type Copy = string;
 type StarterLine =

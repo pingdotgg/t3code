@@ -171,7 +171,7 @@ const reachabilityLayer = (
             ),
           ),
           Layer.provide(
-            ServerConfig.layerTest(process.cwd(), { prefix: "t3-connect-reachability-" }),
+            ServerConfig.layerTest(process.cwd(), { prefix: "t2-connect-reachability-" }),
           ),
           Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
         ),

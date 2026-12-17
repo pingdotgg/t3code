@@ -17,6 +17,20 @@ it("searches an alert marker that an insight callout shows as text", () => {
   ]);
 });
 
+it("indexes skill labels in prose but leaves links and code literal", () => {
+  expect(
+    searchableMessageSegments(
+      {
+        role: "assistant",
+        streaming: false,
+        text: "Use $test-t2-app now.\n\n`$test-t2-app`\n\n[$test-t2-app](https://example.com)",
+      },
+      undefined,
+      [{ name: "test-t2-app", displayName: "T2 App Testing" }],
+    ),
+  ).toEqual(["Use T2 App Testing now.", "$test-t2-app", "$test-t2-app"]);
+});
+
 it("excludes review attachments rendered as context chips", () => {
   const text = [
     "Before **review**",
@@ -57,6 +71,14 @@ it("excludes structured context chips without joining text across them", () => {
 
 const assistantSegments = (text: string, cwd?: string) =>
   searchableMessageSegments({ role: "assistant", text, streaming: false }, cwd);
+
+it("uses Insight line breaks without splitting ordinary assistant prose", () => {
+  expect(assistantSegments("★ Insight ─────\nfirst line\nsecond line")).toEqual([
+    "first line",
+    " second line",
+  ]);
+  expect(assistantSegments("first line\nsecond line")).toEqual(["first line second line"]);
+});
 
 it("tells apart same-named files cited in a footnote's continuation paragraph", () => {
   const cite = (path: string) => `:codex-file-citation{path="${path}" line_range_start="3"}`;

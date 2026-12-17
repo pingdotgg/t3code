@@ -617,6 +617,7 @@ const makeLinkedProbeServer = () => {
     PeerMcpClient.PeerMcpClient,
     PeerMcpClient.PeerMcpClient.of({
       call: (input) =>
+        // oxlint-disable-next-line t2code/no-inline-schema-compile -- the success schema arrives per call on the peer envelope.
         Schema.decodeEffect(input.success)({
           ran: `${input.tool} in ${input.environmentId}`,
         }).pipe(Effect.orDie),

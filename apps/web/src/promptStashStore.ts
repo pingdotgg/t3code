@@ -211,6 +211,10 @@ function readStoredEntries(): ReadonlyArray<PromptStashEntry> | null {
   }
 }
 
+function readPersistedEntries(): ReadonlyArray<PromptStashEntry> | null {
+  return readStoredEntries()?.map(clearOrphanedPendingImages) ?? null;
+}
+
 /**
  * Starts each write from storage so other tabs' stashes, takes and finalized images survive.
  * Local encoding and failed finalize writes retain ownership while the stored entry exists.
@@ -444,5 +448,5 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
 
 export function writePromptStashStorageForTest(raw: string): void {
   baseStashStorage.setItem(PROMPT_STASH_STORAGE_KEY, raw);
-  usePromptStashStore.setState({ entries: latestEntries([]) });
+  usePromptStashStore.setState({ entries: readPersistedEntries() ?? [] });
 }

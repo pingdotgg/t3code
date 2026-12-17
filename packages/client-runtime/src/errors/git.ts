@@ -1,4 +1,4 @@
-import { GitCommandError } from "@t3tools/contracts/git";
+import { GitCommandError } from "@t2code/contracts/git";
 import * as Schema from "effect/Schema";
 
 const isGitCommandError = Schema.is(GitCommandError);

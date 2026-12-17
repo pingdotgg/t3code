@@ -180,7 +180,7 @@ describe("ServerLoggerLive", () => {
           Layer.provide(Sqlite.layerMemory),
           Layer.provide(ServerSecretStore.layer),
           Layer.provide(ServerEnvironment.layerIdentity),
-          Layer.provideMerge(layerConfig({ host: "localhost", port: 3773 })),
+          Layer.provideMerge(layerConfig({ host: "localhost", port: 3772 })),
           Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
         );
         yield* openStartupBrowser.pipe(
@@ -193,9 +193,9 @@ describe("ServerLoggerLive", () => {
         );
 
         // Another OS account can read a launcher's command line, so the token stays off it.
-        assert.deepStrictEqual(launched, ["http://localhost:3773"]);
+        assert.deepStrictEqual(launched, ["http://localhost:3772"]);
         assert.isDefined(issuedPairingUrl);
-        assert.isTrue(issuedPairingUrl.startsWith("http://localhost:3773/pair#token="));
+        assert.isTrue(issuedPairingUrl.startsWith("http://localhost:3772/pair#token="));
         const printed = yield* printedLines;
         assert.isTrue(printed.some((line) => line.trim() === `pairingUrl: ${issuedPairingUrl}`));
       }).pipe(Effect.provide(TestConsole.layer)),

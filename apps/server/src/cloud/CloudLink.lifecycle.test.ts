@@ -37,6 +37,7 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { consumeCloudReplayGuards } from "./CloudLink.ts";
 import * as ManagedEndpointRuntime from "./ManagedEndpointRuntime.ts";
+import * as PlatformError from "effect/PlatformError";
 
 const idleHttpServer = HttpServer.HttpServer.of({
   address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3772),
@@ -234,7 +235,18 @@ describe("releaseManagedTunnelOnShutdown", () => {
         Layer.provide(EnvironmentKeys.layer),
         Layer.provide(layerManagedPolicy),
         Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
-        Layer.provide(ConnectReachability.layer),
+        Layer.provide(
+          harness.latestReachability === undefined
+            ? ConnectReachability.layer
+            : Layer.succeed(
+                ConnectReachability.ConnectReachability,
+                ConnectReachability.ConnectReachability.of({
+                  check: Effect.die("unused"),
+                  tunnelChanges: Stream.empty,
+                  latest: harness.latestReachability,
+                }),
+              ),
+        ),
         Layer.provide(CliTokenManager.layer),
         Layer.provide(ExternalLauncher.layer),
         Layer.provide(

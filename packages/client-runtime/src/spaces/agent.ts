@@ -1,4 +1,4 @@
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { EnvironmentId, ProjectId, ThreadId, isListedThreadLineage } from "@t2code/contracts";
@@ -60,7 +60,7 @@ export function spaceLatestEdit(
 export function spaceActorLabel(
   actor: SpaceActor,
   names: { readonly providerName?: string | undefined },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   if (actor.kind === "user") return resolve(msg("you"));
   const named = names.providerName?.trim() || actor.label?.trim();
@@ -107,7 +107,7 @@ export function spacePageSessionStatus(
 
 export function spacePageSessionStatusLabel(
   status: SpacePageSessionStatus,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   switch (status) {
     case "queued":
@@ -137,7 +137,7 @@ const REASON_ORDER: readonly SpacePageSessionReason[] = [
 /** Why a session is listed; a mention in chat adds nothing once the session was asked or sent a comment. */
 export function spacePageSessionReasonLabel(
   reasons: readonly SpacePageSessionReason[],
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   const direct = reasons.includes("asked") || reasons.includes("comment");
   return REASON_ORDER.filter(
@@ -158,7 +158,7 @@ export function spacePageSessionReasonLabel(
     .join(", ");
 }
 
-export function spaceAskActionLabel(action: SpaceAgentAskAction, resolve: M = mFallback): string {
+export function spaceAskActionLabel(action: SpaceAgentAskAction, resolve: M = mSource): string {
   switch (action) {
     case "improve":
       return resolve(msg("Improve"));
@@ -255,7 +255,7 @@ const isValidation = Schema.is(SpaceValidationError);
 const isUnavailable = Schema.is(SpacesUnavailableError);
 
 /** Ask copy for a failed send; the comment errors it reuses talk about comments, so their text is not shown. */
-export function spaceAskErrorMessage(error: unknown, resolve: M = mFallback): string {
+export function spaceAskErrorMessage(error: unknown, resolve: M = mSource): string {
   const marked = errorI18nMessage(error);
   if (marked !== undefined) return resolveMarkedText(marked, resolve);
   if (isCommentError(error)) {

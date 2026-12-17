@@ -1,15 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
-import {
-  RELAY_CLOUD_MINT_KEYS_PATH,
-  RelayHookDeliveryProofPayload,
-} from "@t3tools/contracts/relay";
-import {
-  readRelayJwtKeyId,
-  RELAY_HOOK_DELIVERY_HEADER,
-  RELAY_HOOK_DELIVERY_TYP,
-  relayMintKeyFromPem,
-  verifyRelayJwt,
-} from "@t3tools/shared/relayJwt";
+import { RELAY_CLOUD_MINT_KEYS_PATH, RelayHookDeliveryProofPayload } from "@t2code/contracts/relay";
+import { readRelayJwtKeyId, RELAY_HOOK_DELIVERY_HEADER, RELAY_HOOK_DELIVERY_TYP, relayMintKeyFromPem, verifyRelayJwt } from "@t2code/shared/relayJwt";
 import * as Effect from "effect/Effect";
 
 import * as HookForwarder from "../src/hooks/HookForwarder.ts";
@@ -61,8 +52,8 @@ describe("Spec: Webhook Forwarding and Offline Hook Inbox", () => {
             "content-type": "application/octet-stream",
             authorization: "Bearer sender-secret",
             "x-hub-signature-256": "sha256=abc",
-            "x-t3-relay-delivery": "forged-jwt",
-            "x-t3-relay-delivery-id": "forged-id",
+            "x-t2-relay-delivery": "forged-jwt",
+            "x-t2-relay-delivery-id": "forged-id",
             cookie: "session=1",
             "cf-connecting-ip": "1.2.3.4",
             "x-forwarded-for": "1.2.3.4",
@@ -98,19 +89,19 @@ describe("Spec: Webhook Forwarding and Offline Hook Inbox", () => {
             ]) {
               expect(sent.headers[dropped]).toBeUndefined();
             }
-            expect(sent.headers["x-t3-relay-delivery-id"]).not.toBe("forged-id");
+            expect(sent.headers["x-t2-relay-delivery-id"]).not.toBe("forged-id");
             const claims = yield* verifyRelayJwt(RelayHookDeliveryProofPayload, {
               publicKey: state.ctx.config.cloudMintPublicKey,
-              token: sent.headers["x-t3-relay-delivery"]!,
+              token: sent.headers["x-t2-relay-delivery"]!,
               typ: RELAY_HOOK_DELIVERY_TYP,
               issuer: Crypto.TEST_RELAY_ISSUER,
-              audience: `t3-env:${box.id}`,
+              audience: `t2-env:${box.id}`,
             }).pipe(Effect.provide(RelayRuntime.layerWebcrypto));
             expect(claims).toMatchObject({
               environmentId: box.id,
               hookId: "hook-1",
-              deliveryId: sent.headers["x-t3-relay-delivery-id"],
-              receivedAt: sent.headers["x-t3-relay-received-at"],
+              deliveryId: sent.headers["x-t2-relay-delivery-id"],
+              receivedAt: sent.headers["x-t2-relay-received-at"],
             });
             // Environments pick their verification key by this id once the relay rotates.
             const mintKey = yield* relayMintKeyFromPem(state.ctx.config.cloudMintPublicKey).pipe(
@@ -257,7 +248,7 @@ describe("Spec: Webhook Forwarding and Offline Hook Inbox", () => {
             query: `seq=${offlineStatus}`,
             headers: {
               "x-sig": `sig-${offlineStatus}`,
-              "x-t3-relay-delivery-id": "forged-delivery-id",
+              "x-t2-relay-delivery-id": "forged-delivery-id",
             },
             body: new Uint8Array([offlineStatus & 0xff, 42]),
           }),
@@ -291,7 +282,7 @@ describe("Spec: Webhook Forwarding and Offline Hook Inbox", () => {
             "?seq=530",
           ]);
           expect(delivered[0]?.headers["x-sig"]).toBe("sig-502");
-          expect(delivered[0]?.headers["x-t3-relay-delivery-id"]).not.toBe("forged-delivery-id");
+          expect(delivered[0]?.headers["x-t2-relay-delivery-id"]).not.toBe("forged-delivery-id");
           expect(Array.from(delivered[0]!.bodyBytes)).toEqual([502 & 0xff, 42]);
           // The inbox signs the held request again with the current key.
           const sentProof = delivered[0]?.headers[RELAY_HOOK_DELIVERY_HEADER];

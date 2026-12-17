@@ -9,6 +9,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
+import * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { type AcpError, AcpRequestError } from "effect-acp/errors";
@@ -16,6 +17,7 @@ import type * as AcpSchema from "effect-acp/compat";
 import { expect } from "vite-plus/test";
 
 import type * as AcpSessionRuntime from "@t2code/provider-acp/server/AcpSessionRuntime";
+import { symlinksSupported } from "@t2code/shared/testing/symlinks";
 import { removeAntigravitySessionFiles } from "../provider/acp/AntigravitySessionFiles.ts";
 
 import { type AntigravityTextGenerationOptions, isAntigravityTextGenerationAvailable, makeAntigravityTextGeneration } from "./AntigravityTextGeneration.ts";
@@ -77,6 +79,7 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
     thinkingUpdates: [] as Array<string>,
     nativeFilesAtClose: [] as Array<boolean>,
     cancellations: 0,
+    stop: undefined as Effect.Effect<void> | undefined,
   };
   const outputs = [...(options.outputs ?? ['{"title":"Repair login"}'])];
   const incoming: Omit<PromptContext, "cwd" | "emit"> = {
@@ -85,7 +88,21 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
     createTerminal: () => Effect.die("No terminal handler."),
   };
 
-  const withProcess: AntigravityTextGenerationOptions["withProcess"] = (_stop, task) => task;
+  const withProcess: AntigravityTextGenerationOptions["withProcess"] = (stop, task) =>
+    Effect.gen(function* () {
+      const scope = yield* Scope.Scope;
+      const child = yield* Effect.forkIn(task, scope);
+      state.stop = Fiber.interrupt(child).pipe(Effect.andThen(stop));
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          state.stop = undefined;
+        }),
+      );
+      return yield* Fiber.await(child).pipe(
+        Effect.flatten,
+        Effect.ensuring(Fiber.interrupt(child)),
+      );
+    });
 
   const makeRuntime: AntigravityTextGenerationOptions["makeRuntime"] = (cwd) =>
     Effect.gen(function* () {

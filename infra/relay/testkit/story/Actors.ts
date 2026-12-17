@@ -1,18 +1,6 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import {
-  RelayAccessTokenType,
-  type RelayAgentActivityState,
-  RelayDpopTokenExchangeGrantType,
-  RelayEnvironmentConnectScope,
-  RelayEnvironmentStatusScope,
-  RelayJwtSubjectTokenType,
-  type RelayManagedEndpointOrigin,
-  RelayMobileClientId,
-  RelayMobileRegistrationScope,
-  type RelayPublicClientId,
-  type RelayT3ChatLink,
-} from "@t3tools/contracts/relay";
-import { hostKeyThumbprint } from "@t3tools/shared/hostRequest";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { RelayAccessTokenType, type RelayAgentActivityState, RelayDpopTokenExchangeGrantType, RelayEnvironmentConnectScope, RelayEnvironmentStatusScope, RelayJwtSubjectTokenType, type RelayManagedEndpointOrigin, RelayMobileClientId, RelayMobileRegistrationScope, type RelayPublicClientId, type RelayT2ChatLink } from "@t2code/contracts/relay";
+import { hostKeyThumbprint } from "@t2code/shared/hostRequest";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -365,7 +353,7 @@ export const User = {
       readonly endpoint?: {
         readonly httpBaseUrl: string;
         readonly wsBaseUrl: string;
-        readonly providerKind: "manual" | "cloudflare_tunnel" | "t3_relay";
+        readonly providerKind: "manual" | "cloudflare_tunnel" | "t2_relay";
       };
       readonly registerResponder?: boolean;
     },
@@ -433,7 +421,7 @@ export const User = {
       readonly endpoint?: {
         readonly httpBaseUrl: string;
         readonly wsBaseUrl: string;
-        readonly providerKind: "manual" | "cloudflare_tunnel" | "t3_relay";
+        readonly providerKind: "manual" | "cloudflare_tunnel" | "t2_relay";
       };
       readonly registerResponder?: boolean;
     },
@@ -690,31 +678,31 @@ export const User = {
       }),
     ),
 
-  createT3ChatLinkUrl: (user: Runner.UserRef): Runner.StoryStep =>
+  createT2ChatLinkUrl: (user: Runner.UserRef): Runner.StoryStep =>
     step("user", `${user.userId} creates T3 Chat link URL`, (state) =>
       Effect.gen(function* () {
         const identity = state.ensureUser(user);
-        yield* state.http("POST", "/v1/client/t3chat-link-requests", {
+        yield* state.http("POST", "/v1/client/t2chat-link-requests", {
           headers: { authorization: `Bearer ${identity.sessionToken}` },
         });
       }),
     ),
 
-  getT3ChatLink: (user: Runner.UserRef): Runner.StoryStep =>
+  getT2ChatLink: (user: Runner.UserRef): Runner.StoryStep =>
     step("user", `${user.userId} reads T3 Chat link`, (state) =>
       Effect.gen(function* () {
         const identity = state.ensureUser(user);
-        yield* state.http("GET", "/v1/client/t3chat-link", {
+        yield* state.http("GET", "/v1/client/t2chat-link", {
           headers: { authorization: `Bearer ${identity.sessionToken}` },
         });
       }),
     ),
 
-  unlinkT3Chat: (user: Runner.UserRef): Runner.StoryStep =>
+  unlinkT2Chat: (user: Runner.UserRef): Runner.StoryStep =>
     step("user", `${user.userId} unlinks T3 Chat`, (state) =>
       Effect.gen(function* () {
         const identity = state.ensureUser(user);
-        yield* state.http("DELETE", "/v1/client/t3chat-link", {
+        yield* state.http("DELETE", "/v1/client/t2chat-link", {
           headers: { authorization: `Bearer ${identity.sessionToken}` },
         });
       }),
@@ -811,7 +799,7 @@ export const Host = {
         const linked = state.getLinkedHost(host);
         const cloudUserId = (options?.cloudUser ?? linked.owner).userId;
         const tunnelId = options?.tunnelId ?? linked.tunnelId!;
-        const origin = options?.origin ?? { localHttpHost: "127.0.0.1", localHttpPort: 3773 };
+        const origin = options?.origin ?? { localHttpHost: "127.0.0.1", localHttpPort: 3772 };
         const proofOrigin = options?.proofOrigin ?? origin;
         const now = yield* state.nowSeconds;
         const proof = yield* Crypto.signRecoveryProof({
@@ -844,7 +832,7 @@ export const Host = {
         const hostIdentity = state.ensureHost(host);
         const linked = state.getLinkedHost(host);
         const cloudUserId = (options?.cloudUser ?? linked.owner).userId;
-        const origin = options?.origin ?? { localHttpHost: "127.0.0.1", localHttpPort: 3773 };
+        const origin = options?.origin ?? { localHttpHost: "127.0.0.1", localHttpPort: 3772 };
         const now = yield* state.nowSeconds;
         const proof = yield* Crypto.signRecoveryProof({
           host: hostIdentity,
@@ -1304,7 +1292,7 @@ export const Cloudflare = {
   ): Runner.StoryStep =>
     step("cloudflare", label ?? `seed ${specs.length} managed tunnels`, (state) =>
       Effect.gen(function* () {
-        const prefix = `t3coderelay-managedendpoint-${Crypto.TEST_NAMESPACE}-`;
+        const prefix = `t2coderelay-managedendpoint-${Crypto.TEST_NAMESPACE}-`;
         const nowIso = DateTime.formatIso(yield* DateTime.now);
         const linkRows: Array<typeof RelaySchema.relayEnvironmentLinks.$inferInsert> = [];
         const allocationRows: Array<
@@ -1351,7 +1339,7 @@ export const Cloudflare = {
             tunnelName: name,
             dnsRecordId: `dns-${spec.id}`,
             readyAt: nowIso,
-            origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
+            origin: { localHttpHost: "127.0.0.1", localHttpPort: 3772 },
             recoveryEnabledAt: spec.recoveryEnabled ? nowIso : null,
             recoveryEnvironmentPublicKey: spec.recoveryEnabled ? pubKey : null,
             tunnelReleasedAt: null,
@@ -1372,10 +1360,10 @@ export const Cloudflare = {
 };
 
 export const External = {
-  setT3ChatLink: (user: Runner.UserRef, link: RelayT3ChatLink | null): Runner.StoryStep =>
+  setT2ChatLink: (user: Runner.UserRef, link: RelayT2ChatLink | null): Runner.StoryStep =>
     step("external", `set T3 Chat link for ${user.userId}`, (state) =>
       Effect.sync(() => {
-        state.ctx.http.t3ChatLinks.set(user.userId, link);
+        state.ctx.http.t2ChatLinks.set(user.userId, link);
       }),
     ),
 

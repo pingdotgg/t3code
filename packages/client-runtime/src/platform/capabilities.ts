@@ -60,7 +60,7 @@ export class AnalyticsDevice extends Context.Reference<{
  * then opens with that turn's prompt, a gap, and its latest rows.
  */
 export class TimelineHistoryGaps extends Context.Reference<boolean>(
-  "@t3tools/client-runtime/platform/capabilities/TimelineHistoryGaps",
+  "@t2code/client-runtime/platform/capabilities/TimelineHistoryGaps",
   { defaultValue: () => false },
 ) {}
 

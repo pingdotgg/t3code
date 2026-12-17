@@ -5,7 +5,7 @@ import { SpeechSynthesisError, type SpeechSynthesisCatalog } from "@t2code/contr
 import { requiredScopesForServerSettingsPatch } from "@t2code/contracts/settings";
 import type { EnvironmentSpeechModels } from "@t2code/contracts/speech";
 import { hasM4aHeader } from "@t2code/shared/m4a";
-import { decodeSpeechUpload, decodeSpeechPcmRequest } from "@t2code/shared/speech";
+import { decodeSpeechUpload, decodeSpeechPcmRequestRaw } from "@t2code/shared/speech";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

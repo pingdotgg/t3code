@@ -1,12 +1,11 @@
+// Base UI's tooltip timing: open after a rest, reopen at once right after another closed.
+
 import { cloneElement, isValidElement, createContext, use, useEffect, useId, useRef, useState, type ComponentProps, type FocusEvent, type PointerEvent, type ReactElement, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-
 import { cn } from "~/lib/utils";
 import { trackSafePolygon, type SafePolygonLeaveEvent, type SafePolygonSide } from "~/lib/safePolygon";
-
 import { Tooltip, TooltipPopup, TooltipTrigger, type TooltipVariant, useTooltipHoldPositionOnExit, useTooltipScrollTracker } from "./tooltip";
 
-// Base UI's tooltip timing: open after a rest, reopen at once right after another closed.
 const OPEN_DELAY_MS = 600;
 const REOPEN_WINDOW_MS = 400;
 // Time to travel from the trigger into a hoverable popup.
@@ -429,11 +428,23 @@ export function useSharedTooltip(
   const awaitingPointerMove = useRef(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes an open shared tooltip when its trigger's label changes, closes it when the trigger is disabled, and opens it when a hovered trigger is enabled
   useEffect(() => {
-    if (!api || !anchorRef.current) return;
-    if (enabled) api.refresh(anchorRef.current, content);
-    // Only this trigger's own pending open or popup; another trigger's must survive.
-    else api.release(anchorRef.current);
-  }, [api, content, enabled]);
+    const anchor = anchorRef.current;
+    if (!api || !anchor) return;
+    if (!enabled) {
+      // Only this trigger's own pending open or popup; another trigger's must survive.
+      api.release(anchor);
+      return;
+    }
+    if (hoveredWhileDisabled.current && anchor.matches(":hover")) {
+      hoveredWhileDisabled.current = false;
+      api.hover(anchor, content, () =>
+        scrollTracker?.hover(anchor, api, () => api.dismiss(anchor)),
+      );
+      return;
+    }
+    hoveredWhileDisabled.current = false;
+    api.refresh(anchor, content);
+  }, [api, content, enabled, scrollTracker]);
   // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- a removed trigger fires no pointerleave, so it must close the popup anchored to it
   useEffect(
     () => () => {

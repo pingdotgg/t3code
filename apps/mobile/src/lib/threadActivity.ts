@@ -91,9 +91,9 @@ import {
   mcpAppFromToolItem,
 } from "@t2code/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
-import { msg, plural, part, type Msg } from "gt-react-native";
+import { mSource as m, msg, plural, part, type Msg } from "gt-react-native";
 import { runStopReasonLabel } from "@t2code/client-runtime/contract-labels";
-import { m, type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 import {
   IDLE_COMPACTION_TITLES,
   IDLE_COMPACTING_LABELS,

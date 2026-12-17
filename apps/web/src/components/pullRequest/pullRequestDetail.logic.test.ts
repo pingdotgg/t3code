@@ -7,6 +7,7 @@ import { buildMessageContext, reviewCommentContextReference } from "../../lib/co
 import { GitCommandError, ProjectId, type PullRequestCheck, type PullRequestComment, type PullRequestDetail, type PullRequestDetailView, type PullRequestReviewThread, type ThreadPullRequestLink } from "@t2code/contracts";
 import { resolvePlanFollowUpSubmission } from "../../proposedPlan";
 import { serializeLegacyContextMessage } from "@t2code/shared/composerContextLegacySend";
+import { mSource } from "gt-react";
 
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -578,19 +579,24 @@ describe("one finding handed over on its own", () => {
         reason,
       });
     expect(
-      checkoutFailureDescription(diagnostic("git worktree add failed", "path_already_exists")),
+      checkoutFailureDescription(
+        diagnostic("git worktree add failed", "path_already_exists"),
+        mSource,
+      ),
     ).toBe("git worktree add failed (path_already_exists)");
     const reason = "The worktree directory already exists. Choose another directory.";
-    expect(checkoutFailureDescription(diagnostic(reason))).toBe(reason);
-    expect(checkoutFailureDescription(diagnostic("x".repeat(900)))).toBe(`${"x".repeat(319)}…`);
-    expect(checkoutFailureDescription(diagnostic(`${"x".repeat(318)}😀 tail`))).toBe(
+    expect(checkoutFailureDescription(diagnostic(reason), mSource)).toBe(reason);
+    expect(checkoutFailureDescription(diagnostic("x".repeat(900)), mSource)).toBe(
+      `${"x".repeat(319)}…`,
+    );
+    expect(checkoutFailureDescription(diagnostic(`${"x".repeat(318)}😀 tail`), mSource)).toBe(
       `${"x".repeat(318)}…`,
     );
-    expect(checkoutFailureDescription(diagnostic(`${"x".repeat(318)} tail`))).toBe(
+    expect(checkoutFailureDescription(diagnostic(`${"x".repeat(318)} tail`), mSource)).toBe(
       `${"x".repeat(318)}…`,
     );
     for (const failure of [undefined, diagnostic(""), diagnostic("exited with code 1")]) {
-      expect(checkoutFailureDescription(failure)).toBe(
+      expect(checkoutFailureDescription(failure, mSource)).toBe(
         "Check that the branch still exists and is not checked out elsewhere, then try again.",
       );
     }

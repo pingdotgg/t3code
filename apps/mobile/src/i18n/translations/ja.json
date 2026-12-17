@@ -166,6 +166,7 @@
   "f5d52ecc6e4e824d": ["エージェントを表示するには ", ["product"], " にサインインしてください"],
   "48e19f09d546191b": [["product"], " に接続できませんでした"],
   "46031a631d8ffd36": "エージェントを読み込んでいます…",
+  "8f595a843931aba2": "Ask an agent in T2 Code to make a widget",
   "715f10c75e69c6df": "アカウント",
   "018f9e5edf0f7b0a": ["更新するには ", ["app"], " を開いてください"],
   "b41df0905d0e909e": "報告されたセッションの上限はありません",
@@ -679,6 +680,7 @@
   "a8fc51f0b2663813": "スレッドをスヌーズしました",
   "01d4c303ea0528cd": "スレッドのピン留めを解除しました",
   "c9d86f68f5e2e61f": "元に戻す",
+  "49b13b91e8d44465": "That took too long, so T2 Code didn't do it. Try again.",
   "dd633616606eb095": "ラベルを検索",
   "fc859072a76ba3d6": "ユーザーを検索",
   "07c70cd83e3aa30c": "ラベルを読み込めませんでした",
@@ -1476,10 +1478,7 @@
   "f7d8ba2f9ab16c15": "レポートをコピー",
   "3ec5fb24a1d31358": "クリア",
   "2175b734b4bd7172": "レポート",
-  "8250168b4848d840": "カメラへのアクセスが必要です",
   "48a6fa34da982072": "音声付きの動画を撮影するには、設定でマイクへのアクセスを許可してください。",
-  "9d66c6d090b00f0d": "このアプリのカメラへのアクセスが拒否されました。有効にするには設定を開いてください。",
-  "82d9625338708d43": "設定を開く",
   "01b45ad6a6f25940": "無効な QR コード",
   "67fd501fd7aa6a46": "スキャンした QR コードを認識できませんでした。",
   "f98291ef4a631feb": [
@@ -1649,6 +1648,7 @@
   "8a8ff278f0e01f14": "クラウド環境を更新",
   "27c4ea0622dd8d08": "まだ接続されている環境はありません。",
   "20fb17df3ae85930": "+ をタップして追加します。",
+  "3b1be76f3a4a06f5": "Ask an agent for a widget, such as “a widget with my open PRs”. Then add the T2 Code widget to your Home Screen and pick it.",
   "30744965b7824336": "オフ",
   "1b9aa89c3c386855": "Agents send no feedback to the T2 team.",
   "67b629d0f2dcabdb": "依頼したとき",
@@ -3138,22 +3138,9 @@
   "85cec19205032d9a": "使用量",
   "2a9c310dfe03acff": "ChatGPT の共有使用量",
   "3ef8f53ea80006dd": [["accounts"], "。接続したアカウントで ChatGPT を開いてください。"],
-  "fb8d1b27c581abb5": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["formatted"], " セッション"]
-      }
-    ]
-  ],
-  "d818fe0e2e529c56": "API の推定額",
   "1970dd579f8318a4": "処理トークン",
   "4564e9e5b4079c9a": "この期間にアクティビティはありません。",
   "2f3938b87c64406c": "価格不明",
-  "b8edb943bfbbf168": ["コストの", ["share"]],
-  "c7450e8d6a3fcc4a": ["トークンの", ["share"]],
-  "caba8b8c1ca63a47": [["tokens"], " トークン"],
   "09babaefe414c995": ["アクティブな 1 時間あたり ", ["tokens"]],
   "e21525aaf4d46f6c": ["アクティブな 1 日あたり ", ["tokens"]],
   "3871b65032981a52": "キャッシュによる節約",
@@ -3434,12 +3421,12 @@
     ["organization"],
     " のポリシーでは、プロジェクトのワークツリーレイアウトコマンドは許可されていません。"
   ],
-  "b13dfb8a465528df": [
-    "エージェントが ",
+  "8e4f1bddfe0d6d4a": [
+    "Prepare context while the agent works with ",
     ["providers"],
-    " で作業中にコンテキストを準備します。",
+    ". For ",
     ["openCode"],
-    " では、次に T2 Code がサーバーを起動したときに変更が反映されます。Codex のテストでは待ち時間が 7～8 秒から 約 20 ミリ秒に短縮されました。Codex にはリモート圧縮 v2 が必要で、変更は次のターンで反映されます。"
+    ", changes apply the next time T2 Code starts the server. In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn."
   ],
   "5d32a2f2dc3fa825": "デフォルトを使用",
   "9166fb07e13f1ba7": "戻ってきたとき",
@@ -4532,7 +4519,6 @@
     " から互換性のないサーバー設定が送信されました。"
   ],
   "e64a058cde21bcdc": "クライアントとサーバーを互換性のあるバージョンに更新してください。",
-  "cb3c6a0b4a26243a": "マークされたテキスト。",
   "d3c7d3d7c457c952": "あなた",
   "86b32a04ccfbad35": "エージェント",
   "5fd3e9d8430ef53c": "待機中",
@@ -4841,7 +4827,7 @@
     " への切り替えを再試行してください。"
   ],
   "bea831d808c58a30": "サーバーの更新に失敗しました：",
-  "806f44c2bf6a1aa6": "T2 Code ツール",
+  "057431a05e47c45a": "T2 Code tools",
   "4794fd5ae2302a97": ["常に許可：", ["count"], " 件"],
   "7d58eea9b7b3617b": "環境のデータを同期できませんでした。",
   "9333b0820a073585": "このサーバーではページにブロックを追加できません。",
@@ -4937,7 +4923,13 @@
   "82aeb2358dc16045": [["groups"], " を待っています"],
   "1bd9dfcadea4c554": [["groups"], " を実行中"],
   "5caab9cd43475707": ["あなたの操作待ち · ", ["kind"]],
-  "ece450a743ee54dc": ["あなたの操作待ち · ", { "i": 1, "v": "v" }],
+  "ece450a743ee54dc": [
+    "あなたの操作待ち · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3e1325a7c4923f84": "対応待ち",
   "94d9357656f20c22": ["あなたの操作待ち · ", ["tasks"]],
   "d0a56145cb89b208": "サブエージェントを待っています",
@@ -6225,7 +6217,48 @@
       }
     ]
   ],
-  "cee760b7b971a842": [["status", "select", { "completed": "メッセージを送信しました", "declined": "メッセージの送信は拒否されました", "failed": "メッセージを送信できませんでした", "inProgress": "メッセージを送信しています", "other": "メッセージを送信しています", "stopped": "メッセージの送信を中止しました" }]],
+  "cee760b7b971a842": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "メッセージを送信しました",
+        "declined": "メッセージの送信は拒否されました",
+        "failed": "メッセージを送信できませんでした",
+        "inProgress": "メッセージを送信しています",
+        "other": "メッセージを送信しています",
+        "stopped": "メッセージの送信を中止しました"
+      }
+    ]
+  ],
+  "d95178c5c66a41b9": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Wrote T2 feedback",
+        "declined": "Declined to write T2 feedback",
+        "failed": "Failed to write T2 feedback",
+        "inProgress": "Writing T2 feedback",
+        "other": "Writing T2 feedback",
+        "stopped": "Stopped writing T2 feedback"
+      }
+    ]
+  ],
+  "89f6a69b13af94f8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Searched T2 tools",
+        "declined": "Declined to search T2 tools",
+        "failed": "Failed to search T2 tools",
+        "inProgress": "Searching T2 tools",
+        "other": "Searching T2 tools",
+        "stopped": "Stopped searching T2 tools"
+      }
+    ]
+  ],
   "e9425ec49c42b470": "思考",
   "547f96861c267f10": "ファイルを読み取りました",
   "7e2c9d593ebbeb07": [["path"], " 他 ", ["count"], " 件"],
@@ -9131,7 +9164,13 @@
   "df4264a13829e7f0": "メッセージを読み込んでいます…",
   "a65290b28738cfdc": "グループを更新できませんでした",
   "fd27cb192580730f": [
-    ["count", "plural", { "other": [["count"], " 件のスレッドを更新できませんでした"] }]
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 件のスレッドを更新できませんでした"]
+      }
+    ]
   ],
   "c2cb29128044e0d2": "新しいグループ",
   "1055bdbfa8f7525f": "グループのスレッドは、プロジェクトやマシンをまたいでまとめて表示されます。",
@@ -9273,8 +9312,6 @@
   ],
   "d0fa717d49d42313": "アカウントのメールアドレスを非表示",
   "9028c87074e02483": "アカウントのメールアドレスを表示",
-  "82a7e6d3551f8e04": "集計対象",
-  "56391cb324474b10": "別の測定値",
   "ef6f24ec951d5f6b": [
     {
       "i": 1,
@@ -9325,9 +9362,6 @@
     },
     "% を回復"
   ],
-  "427c46cf712e8cb6": "リセットクレジット",
-  "79846f578813afa9": "アカウントのラベルを非表示",
-  "405bf172f0f71621": "アカウントのラベルを表示",
   "fd121a8a212b5242": "この接続ではプロバイダーのアカウントを管理できません。",
   "808c9b0a602e6e89": "過去 24 時間",
   "dffc5fdf9ef947ab": "過去 7 日間",
@@ -9444,6 +9478,7 @@
   "a56b26d1111542e7": "Detached: the block was removed",
   "8a1f9bbe21d7c3c8": "Previous",
   "449d7c48b8113f6a": "Today",
+  "5eb8c8980296dbfb": "Next",
   "d46f99ad9d687a19": "Search or create an option",
   "da9a14da3a374b27": ["Create “", ["create"], "”"],
   "a585cad745fbd26f": "YYYY-MM-DD",

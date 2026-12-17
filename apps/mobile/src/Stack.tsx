@@ -1,4 +1,3 @@
-import { m } from "./i18n/messages";
 import { isDraftThreadRoute } from "./features/threads/thread-route-state";
 import { SpacesLibraryRouteScreen, SpacesPageRouteScreen } from "./features/spaces/SpacesScreens";
 import { SpacesDatabaseRouteScreen } from "./features/spaces/databases/SpacesDatabaseScreen";
@@ -17,7 +16,7 @@ import {
   useNavigation,
 } from "@react-navigation/native";
 import { createNativeStackScreen } from "@react-navigation/native-stack";
-import { msg, T, useGT, useMessages, type Msg } from "gt-react-native";
+import { mSource as m, msg, T, useGT, useMessages, type Msg } from "gt-react-native";
 import type { ReactNode } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions } from "react-native";
 import { initialWindowMetrics } from "react-native-safe-area-context";

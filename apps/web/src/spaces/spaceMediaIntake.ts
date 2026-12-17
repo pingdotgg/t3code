@@ -1,6 +1,5 @@
 import type { EditorView } from "@tiptap/pm/view";
-import { msg } from "gt-react";
-import { m } from "~/i18n/messages";
+import { mSource as m, msg } from "gt-react";
 import { toastManager } from "~/components/ui/toast";
 import { spaceMediaKind, type SpaceImageInsertion } from "@t2code/client-runtime/spaces";
 import type { SpaceBlockId, SpacePageTarget } from "@t2code/contracts/spaces";

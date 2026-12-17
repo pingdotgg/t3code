@@ -177,6 +177,7 @@ function ComposerCamera({ request }: { request: Capture }) {
     phase === "openingVideo" || phase === "cancelOpening" || recording || phase === "stopping";
   const canRecord = request.maxVideoBytes > 0;
 
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- app background transitions arrive outside React and cancel the held camera request.
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (state) => {
       if (requestingMicrophone.current) return;
@@ -188,6 +189,7 @@ function ComposerCamera({ request }: { request: Capture }) {
     };
   }, [request, video]);
 
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- the OS permission prompt resolves outside React and drives the phase machine.
   useEffect(() => {
     if (phase !== "permission") return;
     let current = true;
@@ -222,6 +224,7 @@ function ComposerCamera({ request }: { request: Capture }) {
   }, [gt, phase, request]);
 
   const savingClip = useEffectEvent(() => phase === "stopping");
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- the recorder is owned by the imperative camera ref, not React state.
   useEffect(() => {
     const recorder = camera.current;
     if (!recording || !recorder) return;

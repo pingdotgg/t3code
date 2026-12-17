@@ -5,6 +5,7 @@ import { connectionStatusTitle } from "@t2code/client-runtime/connection";
 import { isServerConfigPending } from "@t2code/client-runtime/state/shared-settings";
 import { scheduledTaskDestinationRows } from "@t2code/client-runtime/scheduled-task-destination";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
 import { AlarmClockIcon, ArrowRightIcon, CalendarClockIcon, ChevronDownIcon, Clock3Icon, CopyIcon, FlaskConicalIcon, InboxIcon, MessageSquareIcon, MoreHorizontalIcon, PackageIcon, PencilIcon, PlayIcon, GitBranchIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
 import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";

@@ -1,10 +1,10 @@
-import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import { type ProviderInstallState, ProviderSetupError } from "@t3tools/contracts/providerSetup";
-import type { ServerProvider } from "@t3tools/contracts/server";
-import { AntigravitySettings } from "@t3tools/contracts/settings";
-import { settingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
+import { ANTIGRAVITY_DEFAULT_MODEL } from "@t2code/contracts/model";
+import { ProviderDriverKind } from "@t2code/contracts/providerInstance";
+import { RuntimeMode } from "@t2code/contracts/providerPolicy";
+import { type ProviderInstallState, ProviderSetupError } from "@t2code/contracts/providerSetup";
+import type { ServerProvider } from "@t2code/contracts/server";
+import { AntigravitySettings } from "@t2code/contracts/settings";
+import { settingsSecretLiteral } from "@t2code/contracts/settingsSecretValue";
 import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
 import { ANTIGRAVITY_DEFAULT_MODEL, AntigravitySettings, ProviderDriverKind, type ProviderInstallState, ProviderSetupError, RuntimeMode, type ServerProvider, settingsSecretLiteral } from "@t2code/contracts";
 import { createProviderVersionAdvisory, homebrewOwnershipFromCommandPath, isNixStoreCommandPath, makeManualOnlyProviderMaintenanceCapabilities, makeProviderMaintenanceCapabilities, normalizeCommandPath, type ProviderMaintenanceCapabilities } from "@t2code/provider-core/server/maintenanceResolver";
@@ -40,7 +40,7 @@ import { isLauncherExecutable } from "../localBinaryProbe.ts";
 import { brokenRuntimeError } from "../providerCompatibility.ts";
 import * as AntigravityUsage from "./AntigravityUsage.ts";
 import { ANTIGRAVITY_HELPER_RESOURCE_MESSAGE, AntigravityHelperResourceError, antigravityAuthConfigIssue, antigravityAuthLabel, antigravityAuthUsesBrowser, buildAntigravityAcpSpawnInput, isAntigravitySignInRequiredError, prepareAntigravityProfile, resolveAntigravityInstanceDirectories, type AntigravityAuthConfig } from "../antigravityAuthSupport.ts";
-import { antigravityModelOptions, antigravityServesT2Code, antigravitySessionMode, legacyAntigravityFamily, makeAntigravityAcpRuntime, OPEN_MODEL_ACCESS_RELEASE, readAntigravityProfileMcpNames, type AntigravityAcpRuntimeInput } from "../acp/AntigravityAcpSupport.ts";
+import type { AntigravityAcpRuntimeInput } from "../acp/AntigravityAcpSupport.ts";
 import type * as AcpSessionRuntime from "@t2code/provider-acp/server/AcpSessionRuntime";
 import type { ServerProviderDraft } from "@t2code/provider-core/server/snapshotProbe";
 import { removeAntigravitySessionFiles, retireAntigravityRuntimeTempDirs } from "../acp/AntigravitySessionFiles.ts";
@@ -1174,7 +1174,7 @@ export const AntigravityDriver: ProviderDriver<
       loadModule: () =>
         Promise.all([
           import("../../orchestration-v2/Adapters/AntigravityAdapter.ts"),
-          import("@t3tools/provider-acp/server/nativeLogging"),
+          import("@t2code/provider-acp/server/nativeLogging"),
         ]),
       create: Effect.fn("AntigravityDriver.createAdapter")(function* ([
         { makeAntigravityAdapter },

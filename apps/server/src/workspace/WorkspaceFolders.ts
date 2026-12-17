@@ -1,9 +1,9 @@
-import { graphemePrefix } from "@t3tools/shared/graphemes";
+import { graphemePrefix } from "@t2code/shared/graphemes";
 
-import type { ProjectId } from "@t3tools/contracts/baseSchemas";
-import { PROJECT_TRACKED_FOLDERS_MAX, type ProjectTrackedFolder } from "@t3tools/contracts/project";
-import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts/t3ProjectFile";
-import { type TaskFolder, type WorkspaceFolder, type WorkspaceListFoldersInput, type WorkspaceListFoldersResult, type WorkspaceScanFoldersInput, type WorkspaceScanFoldersResult, WorkspaceFoldersError } from "@t3tools/contracts/workspaceFolders";
+import type { ProjectId } from "@t2code/contracts/baseSchemas";
+import { PROJECT_TRACKED_FOLDERS_MAX, type ProjectTrackedFolder } from "@t2code/contracts/project";
+import { T3_PROJECT_FILE_NAME } from "@t2code/contracts/t3ProjectFile";
+import { type TaskFolder, type WorkspaceFolder, type WorkspaceListFoldersInput, type WorkspaceListFoldersResult, type WorkspaceScanFoldersInput, type WorkspaceScanFoldersResult, WorkspaceFoldersError } from "@t2code/contracts/workspaceFolders";
 import * as Cache from "effect/Cache";
 import { T2_PROJECT_FILE_NAME } from "@t2code/contracts";
 import { expandHomePath } from "@t2code/provider-core/server/pathExpansion";
@@ -12,7 +12,7 @@ import * as HostProcess from "@t2code/shared/HostProcess";
 import { fromLenientJson } from "@t2code/shared/schemaJson";
 import { parseT2ProjectFile } from "@t2code/shared/t2ProjectFile";
 import * as Context from "effect/Context";
-import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
+import { directoryCandidateNames } from "@t2code/shared/directoryEntries";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

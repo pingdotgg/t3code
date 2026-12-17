@@ -1,5 +1,4 @@
-import { m } from "../../../i18n/messages";
-import { msg, useGT, T } from "gt-react-native";
+import { mSource as m, msg, useGT, T } from "gt-react-native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { LegendList } from "@legendapp/list/react-native";
