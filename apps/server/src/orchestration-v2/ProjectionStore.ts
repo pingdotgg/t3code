@@ -1,5 +1,6 @@
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
 import {
+  isDelegatedAppThread,
   isIntermediateCheckpointBaseline,
   isOrchestrationV2WorkActive,
   findProviderHandoffAtRewindBoundary,
@@ -12143,7 +12144,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 providerThreadRows: yield* selectShellProviderThreadRows(threadIds),
                 pendingTurnItemRows: yield* selectShellPendingTurnItemRows(threadIds),
               });
-            return yield* Effect.forEach(rows, (row) =>
+            const candidates = yield* Effect.forEach(rows, (row) =>
               Effect.gen(function* () {
                 const thread = yield* decodeThreadPayload(row.payload_json);
                 const status = shellStatusFromStoredRunStatus(row.latest_run_status);
@@ -12196,6 +12197,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   }),
                 } satisfies ProjectionSettlementCandidate;
               }),
+            );
+            if (!candidates.some(isDelegatedAppThread)) return candidates;
+            // thread.auto-settle refuses a delegated thread until its armed usage-limit resume runs.
+            const armed = new Set(
+              (yield* getLimitRecoveryCandidates({
+                ...(threadId === undefined ? {} : { threadId }),
+                now: yield* DateTime.now,
+                autoResume: false,
+                snooze: false,
+                includePendingResumes: true,
+              })).map((thread) => thread.id),
+            );
+            return candidates.filter(
+              (thread) => !isDelegatedAppThread(thread) || !armed.has(thread.id),
             );
           }),
         )

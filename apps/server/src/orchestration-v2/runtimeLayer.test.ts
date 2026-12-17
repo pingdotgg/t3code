@@ -5626,12 +5626,15 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         assert.isTrue(
           (yield* orchestrator.getThreadProjection(threadId)).thread.limitRecovery?.autoResume,
         );
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        assert.isEmpty(yield* projections.getSettlementCandidates(threadId));
         yield* orchestrator.dispatch({
           type: "thread.metadata.update",
           commandId: CommandId.make(`recovery:clear:${scenario}`),
           threadId,
           limitRecovery: null,
         });
+        assert.lengthOf(yield* projections.getSettlementCandidates(threadId), 1);
         yield* orchestrator.autoArmLimitRecovery(automaticArm);
         const restored = (yield* orchestrator.getThreadProjection(threadId)).thread.limitRecovery;
         assert.deepInclude(restored, { runId: run.id, autoResume: true });
