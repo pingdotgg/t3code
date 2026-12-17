@@ -13,6 +13,8 @@ export const USAGE_CONTRACT_VERSION = 6 as const;
 
 export const USAGE_MERGE_COMPATIBLE_SINCE = 4 as const;
 
+export const MAX_CUSTOM_USAGE_WINDOW_MS = 92 * 24 * 60 * 60 * 1000;
+
 export const UsageProviderKind = Schema.Literals([
   "claude",
   "codex",
@@ -144,7 +146,8 @@ export const UsageSummaryInput = Schema.Struct({
   untilDay: UsageDay,
   /** IANA bucketing zone; offsets fail across DST boundaries. */
   timeZone: TrimmedNonEmptyString,
-  resolution: Schema.optional(UsageResolution),
+  /** Bounded daily summaries use exact instants while grouping records by local day. */
+  resolution: Schema.optional(Schema.Union([UsageResolution, Schema.Literal("boundedDay")])),
   sinceTime: Schema.optional(TrimmedNonEmptyString),
   untilTime: Schema.optional(TrimmedNonEmptyString),
   awaitRefresh: Schema.optional(Schema.Boolean),

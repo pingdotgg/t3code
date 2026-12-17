@@ -71,6 +71,7 @@ const connectedPresentation = Atom.make({
   connection: { phase: "connected" as const, error: null, traceId: null },
 });
 const connectedPresentations = { presentationAtom: () => connectedPresentation };
+const isUsageReadError = Schema.is(UsageReadError);
 const encodeUsageSummary = Schema.encodeSync(UsageSummary);
 const decodeUsageSummaryInput = Schema.decodeUnknownSync(UsageSummaryInput);
 const sameServerSettings = Schema.toEquivalence(ServerSettings);
@@ -1402,5 +1403,24 @@ export const Server = {
         });
       }),
     );
+  },
+
+  /** Waits for the server's typed refusal, so a dropped socket's own failure does not match. */
+  expectUsageSummaryRejected(
+    host: HostRef,
+    label: string,
+    check: (requests: ReadonlyArray<UsageSummaryInput>) => void,
+  ): StoryStep {
+    return expectStep(`${host.environmentId} usage summary rejected: ${label}`, (state) => {
+      const usage = hostCtx(state, host).usage!;
+      return awaitAtom(
+        booted(state).registry,
+        usage.queryAtom,
+        (result) =>
+          AsyncResult.isFailure(result) &&
+          !result.waiting &&
+          isUsageReadError(Cause.squash(result.cause)),
+      ).pipe(Effect.map(() => check(usage.requests)));
+    });
   },
 };

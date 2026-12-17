@@ -21,6 +21,7 @@ import {
   resolveProviderInstanceEnabled,
   shouldRecommendDatabaseCompaction,
   USAGE_CONTRACT_VERSION,
+  UsageReadError,
   UsageSummary,
   type UsageSummaryInput,
   type WorkflowRunsAboutInput,
@@ -1754,6 +1755,21 @@ export function createServerEnvironmentAtoms<R, E>(
           .get(yield* AtomRegistry.AtomRegistry)
           ?.get(usageRefreshKey(target.environmentId, input));
         const forced = hold === undefined ? false : yield* Deferred.await(hold.ready);
+        // A mounted query can restart as soon as the transport replaces its session.
+        const session = input.resolution === "boundedDay" ? yield* currentSession() : null;
+        if (session !== null) {
+          const config = yield* session.initialConfig.pipe(Effect.option);
+          if (Option.getOrUndefined(config)?.usageBoundedDay !== true) {
+            return yield* new UsageReadError({
+              reason: "invalidWindow",
+              detail: "This server does not support bounded daily usage windows.",
+            });
+          }
+        }
+        const readSummary = (input: EnvironmentRpcInput<typeof WS_METHODS.serverGetUsageSummary>) =>
+          session === null
+            ? request(WS_METHODS.serverGetUsageSummary, input)
+            : requestInSession(session, WS_METHODS.serverGetUsageSummary, input);
         const { maxStaleMs: requestedMaxStaleMs, ...baseInput } = input;
         const readBaseInput: UsageSummaryInput = forced
           ? baseInput
@@ -1769,7 +1785,7 @@ export function createServerEnvironmentAtoms<R, E>(
           !summary.sources.some((source) => source.refreshing === true);
         let base: UsageSummary | null = Option.getOrNull(previous);
         if (base === null && !forced) {
-          const provisional = yield* request(WS_METHODS.serverGetUsageSummary, {
+          const provisional = yield* readSummary({
             ...input,
             provisional: true,
           }).pipe(Effect.option);
@@ -1783,17 +1799,14 @@ export function createServerEnvironmentAtoms<R, E>(
           readBaseInput.ifRevision !== undefined || base?.revision === undefined
             ? readBaseInput
             : { ...readBaseInput, ifRevision: base.revision };
-        const summary = hydrateUsageSummary(
-          yield* request(WS_METHODS.serverGetUsageSummary, readInput),
-          base,
-        );
+        const summary = hydrateUsageSummary(yield* readSummary(readInput), base);
         if (settled(summary)) return summary;
         yield* emit(summary);
         const refreshInput: UsageSummaryInput =
           followUpBaseInput.ifRevision !== undefined || summary.revision === undefined
             ? followUpBaseInput
             : { ...followUpBaseInput, ifRevision: summary.revision };
-        return yield* request(WS_METHODS.serverGetUsageSummary, refreshInput).pipe(
+        return yield* readSummary(refreshInput).pipe(
           Effect.map((reply) => hydrateUsageSummary(reply, summary)),
           Effect.catch((error) =>
             Effect.logWarning("Could not refresh slow usage sources.").pipe(

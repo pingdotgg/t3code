@@ -2,6 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 import {
   defaultInstanceIdForDriver,
+  MAX_CUSTOM_USAGE_WINDOW_MS,
   providerInstanceConfigEnabledFlag,
   type ProviderInstanceConfig,
   ProviderInstanceId,
@@ -97,6 +98,21 @@ const RATES_REFRESH_FLOOR_MS = 60 * 1000;
 // mtime slack includes writes just before local midnight on the window's first day.
 const MTIME_SLACK_MS = 36 * 60 * 60 * 1000;
 const MAX_HOURLY_WINDOW_MS = 24 * 60 * 60 * 1000;
+const ISO_INSTANT_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/i;
+
+/** Native parsing rolls impossible dates such as February 30 into the next month. */
+const BoundedInstant = Schema.String.check(
+  Schema.isPattern(ISO_INSTANT_PATTERN),
+  Schema.makeFilter(
+    (value) => {
+      const wallClock = value.slice(0, 19);
+      const parsed = DateTime.make(`${wallClock}Z`);
+      return Option.isSome(parsed) && DateTime.formatIso(parsed.value).slice(0, 19) === wallClock;
+    },
+    { expected: "an instant on a real calendar date" },
+  ),
+).pipe(Schema.decodeTo(Schema.DateTimeUtcFromString));
+const decodeBoundedInstant = Schema.decodeUnknownOption(BoundedInstant);
 
 const STALE_TEMP_DIRECTORY_MS = 60 * 60 * 1000;
 
@@ -1865,31 +1881,47 @@ export const make = Effect.gen(function* () {
       });
     }
 
-    let hourlyWindow: { readonly sinceTimeMs: number; readonly untilTimeMs: number } | null = null;
-    if (input.resolution === "hour") {
-      const sinceTime =
-        input.sinceTime === undefined ? Option.none() : DateTime.make(input.sinceTime);
-      const untilTime =
-        input.untilTime === undefined ? Option.none() : DateTime.make(input.untilTime);
+    const startedAtMs = yield* Clock.currentTimeMillis;
+
+    const isHourly = input.resolution === "hour";
+    const isBoundedDay = input.resolution === "boundedDay";
+    let exactWindow: { readonly sinceTimeMs: number; readonly untilTimeMs: number } | null = null;
+    if (isHourly || isBoundedDay) {
+      const parseInstant = (value: string | undefined) => {
+        if (isBoundedDay) return decodeBoundedInstant(value);
+        return value === undefined ? Option.none() : DateTime.make(value);
+      };
+      const sinceTime = parseInstant(input.sinceTime);
+      const untilTime = parseInstant(input.untilTime);
       if (Option.isNone(sinceTime) || Option.isNone(untilTime)) {
         return yield* new UsageReadError({
           reason: "invalidWindow",
-          detail: "Hourly usage requires valid sinceTime and untilTime instants",
+          detail: isHourly
+            ? "Hourly usage requires valid sinceTime and untilTime instants"
+            : "Bounded daily usage requires valid sinceTime and untilTime ISO instants",
         });
       }
       const sinceTimeMs = DateTime.toEpochMillis(sinceTime.value);
       const untilTimeMs = DateTime.toEpochMillis(untilTime.value);
       const durationMs = untilTimeMs - sinceTimeMs;
-      if (durationMs <= 0 || durationMs > MAX_HOURLY_WINDOW_MS) {
-        return yield* new UsageReadError({
-          reason: "invalidWindow",
-          detail: "Hourly usage window must be greater than zero and at most 24 hours",
-        });
+      if (isHourly) {
+        if (durationMs <= 0 || durationMs > MAX_HOURLY_WINDOW_MS) {
+          return yield* new UsageReadError({
+            reason: "invalidWindow",
+            detail: "Hourly usage window must be greater than zero and at most 24 hours",
+          });
+        }
+      } else {
+        if (durationMs <= 0 || durationMs > MAX_CUSTOM_USAGE_WINDOW_MS) {
+          return yield* new UsageReadError({
+            reason: "invalidWindow",
+            detail: "Bounded daily usage window must be greater than zero and at most 92 days",
+          });
+        }
       }
-      hourlyWindow = { sinceTimeMs, untilTimeMs };
+      exactWindow = { sinceTimeMs, untilTimeMs };
     }
-
-    const startedAtMs = yield* Clock.currentTimeMillis;
+    const isFullDay = exactWindow === null;
 
     const windowStart = DateTime.make(`${input.sinceDay}T00:00:00Z`);
     if (Option.isNone(windowStart)) {
@@ -1902,7 +1934,7 @@ export const make = Effect.gen(function* () {
     // On a restarted server before the large scan cache is parsed, answer a provisional daily
     // read straight from the persisted summary snapshot (validated against scan/rates cache stat)
     // and warm the raw caches in the background for the follow-up exact scan.
-    if (provisional && input.resolution !== "hour" && !scanCacheLoaded) {
+    if (provisional && isFullDay && !scanCacheLoaded) {
       yield* ensurePersistedSummariesLoaded;
       const saved = persistedSummaries.get(persistedSummaryKey(input, settings))?.summary;
       if (saved !== undefined && persistedFingerprint !== undefined) {
@@ -1959,23 +1991,23 @@ export const make = Effect.gen(function* () {
     }
 
     const windowStartMs =
-      (hourlyWindow?.sinceTimeMs ?? DateTime.toEpochMillis(windowStart.value)) - MTIME_SLACK_MS;
+      (exactWindow?.sinceTimeMs ?? DateTime.toEpochMillis(windowStart.value)) - MTIME_SLACK_MS;
 
     const retentionCutoffMs =
       settings.usageHistoryRetentionDays === "unlimited"
         ? 0
         : Math.max(0, startedAtMs - settings.usageHistoryRetentionDays * 24 * 60 * 60 * 1000);
 
-    const inWindow = usageTimestampFilter({ ...input, ...hourlyWindow });
+    const inWindow = usageTimestampFilter({ ...input, ...exactWindow });
     const windowEndMs =
-      hourlyWindow?.untilTimeMs ??
+      exactWindow?.untilTimeMs ??
       Date.parse(`${input.untilDay}T00:00:00Z`) + 86400000 + MTIME_SLACK_MS;
     const strictTzMarginMs = 15 * 60 * 60 * 1000;
     const strictWindowMinMs =
-      hourlyWindow?.sinceTimeMs ?? Date.parse(`${input.sinceDay}T00:00:00Z`) + strictTzMarginMs;
+      exactWindow?.sinceTimeMs ?? Date.parse(`${input.sinceDay}T00:00:00Z`) + strictTzMarginMs;
     const strictWindowMaxMs =
-      hourlyWindow !== null
-        ? hourlyWindow.untilTimeMs - 1
+      exactWindow !== null
+        ? exactWindow.untilTimeMs - 1
         : Date.parse(`${input.untilDay}T00:00:00Z`) + 86400000 - strictTzMarginMs;
 
     const awaitRefresh = input.awaitRefresh === true;
@@ -2041,7 +2073,6 @@ export const make = Effect.gen(function* () {
     const priceOverrides = createOverrideRateTable(settings.usagePriceOverrides);
     const modelAliases = resolveModelAliases(settings.usageModelAliases);
     const sources: UsageSource[] = [];
-    const isDaily = input.resolution !== "hour";
 
     // Deleted transcripts' saved usage still aggregates and deduplicates normally.
     const retainedSinceMs = Math.max(windowStartMs, retentionCutoffMs);
@@ -2095,7 +2126,7 @@ export const make = Effect.gen(function* () {
         }
         const kept: DirFileEntry[] = [];
         for (const file of retainedFiles) {
-          if (isDaily && file.cached !== undefined) {
+          if (isFullDay && file.cached !== undefined) {
             const meta = getFileMeta(file.cached);
             if (
               !meta.hasDedupeKey &&
@@ -2218,8 +2249,8 @@ export const make = Effect.gen(function* () {
       timeZone: input.timeZone,
       sinceDay: input.sinceDay,
       untilDay: input.untilDay,
-      resolution: input.resolution ?? "day",
-      ...hourlyWindow,
+      resolution: isHourly ? "hour" : "day",
+      ...exactWindow,
       rates: scanRates,
       priceOverrides,
       modelAliases,
@@ -2318,7 +2349,7 @@ export const make = Effect.gen(function* () {
     }
     const crossFileSessions = sharedSessions(allFiles);
 
-    const rollupContextKey = isDaily
+    const rollupContextKey = isFullDay
       ? encodeUsageRecordKey([
           input.timeZone,
           scanRollupRatesVersion,
@@ -2327,7 +2358,7 @@ export const make = Effect.gen(function* () {
           input.modelFilter ?? null,
         ])
       : "";
-    const rollupDayFormatter = isDaily ? makeUsageDayFormatter(input.timeZone) : undefined;
+    const rollupDayFormatter = isFullDay ? makeUsageDayFormatter(input.timeZone) : undefined;
     let rollupsBuilt = 0;
     const getOrBuildRollup = (entry: CachedFile): PreAggregatedFileRollup => {
       let byContext = fileRollupCache.get(entry);
@@ -2382,7 +2413,7 @@ export const make = Effect.gen(function* () {
       for (const file of filesByDir[index] ?? []) {
         const cached = activeCachedFiles.get(file);
         const canUseRollup =
-          isDaily &&
+          isFullDay &&
           cached !== undefined &&
           isIsolatedCachedFile(cached) &&
           !duplicateCachedFiles.has(cached) &&
@@ -2580,7 +2611,7 @@ export const make = Effect.gen(function* () {
         summary,
         effectiveScannedAtMs,
       );
-      if (isDaily) {
+      if (isFullDay) {
         rememberPersistedSummary(
           persistedSummaryKey(input, settings),
           summary,

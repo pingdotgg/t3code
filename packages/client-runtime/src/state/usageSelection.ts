@@ -16,6 +16,8 @@ export interface EnvironmentUsageStatus {
   readonly pinned: boolean;
   readonly isPending: boolean;
   readonly canReadDiagnostics: boolean;
+  /** The environment runs a server too old to report this window. */
+  readonly requiresUsageWindowUpdate?: boolean;
   /** Agents still waiting for a usage access answer that this session may save. */
   readonly accessRequests: readonly UsageAccessRequest[];
   readonly isConnected: boolean;

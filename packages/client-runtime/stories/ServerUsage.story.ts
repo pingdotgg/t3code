@@ -342,4 +342,36 @@ describe("Spec: Server Usage Summary", () => {
       );
     },
   );
+
+  it.effect("never sends a bounded-day window to a server that does not advertise it", () => {
+    const host = Server.host("env-usage-bounded-day", { label: "Usage Bounded Day Host" });
+    const bounded = Server.usageInput({
+      resolution: "boundedDay",
+      sinceTime: "2026-09-01T13:00:00Z",
+      untilTime: "2026-09-04T06:00:00Z",
+    });
+    let supportedRequests = 0;
+
+    return Story.make({ name: "usage-bounded-day-capability", hosts: [host] })(
+      Server.connect(host),
+      Server.mountUsageSummary(host, bounded),
+      Server.expectUsageSummaryRejected(host, "older server", (requests) => {
+        expect(requests).toEqual([]);
+      }),
+
+      Server.pushConfigSnapshot(host, (config) => ({ ...config, usageBoundedDay: true })),
+      Server.reconnect(host),
+      Server.expectUsageSummary(host, "updated server answers", (_summary, { requests }) => {
+        supportedRequests = requests.length;
+        expect(supportedRequests).toBeGreaterThan(0);
+      }),
+
+      // The mounted query restarts by itself on the replaced session.
+      Server.pushConfigSnapshot(host, ({ usageBoundedDay: _, ...config }) => config),
+      Server.reconnect(host),
+      Server.expectUsageSummaryRejected(host, "downgraded server", (requests) => {
+        expect(requests.length).toBe(supportedRequests);
+      }),
+    );
+  });
 });
