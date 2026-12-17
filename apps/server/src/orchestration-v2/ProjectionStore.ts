@@ -1,6 +1,7 @@
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
 import {
   BOT_THREAD_ID_PREFIX,
+  isBotThreadId,
   isIntermediateCheckpointBaseline,
   isOrchestrationV2WorkActive,
   findProviderHandoffAtRewindBoundary,
@@ -37,6 +38,9 @@ import {
 } from "./modelSwitch.ts";
 import type {
   OrchestrationV2AppThread,
+  OrchestrationV2ArchiveOlderAnchorStatus,
+  OrchestrationV2ArchiveOlderThreadsSkipped,
+  OrchestrationV2ArchiveOlderThreadsTarget,
   OrchestrationV2Checkpoint,
   OrchestrationV2CheckpointScope,
   OrchestrationV2ExecutionNode,
@@ -717,6 +721,12 @@ export interface OlderSettledThreadsListing {
   readonly counts: ReadonlyArray<OrchestrationV2OlderSettledCount>;
 }
 
+export interface ArchiveOlderThreadsPlan {
+  readonly eligibleThreadIds: ReadonlyArray<ThreadId>;
+  readonly skipped: OrchestrationV2ArchiveOlderThreadsSkipped;
+  readonly anchorStatus: OrchestrationV2ArchiveOlderAnchorStatus | null;
+}
+
 export interface ProjectionStoreV2Shape {
   readonly searchThreadStream: (
     input: OrchestrationV2SearchThreadInput,
@@ -855,6 +865,10 @@ export interface ProjectionStoreV2Shape {
   readonly listOlderSettledThreads: (
     query: OlderSettledThreadsQuery,
   ) => Effect.Effect<OlderSettledThreadsListing, ProjectionStoreV2Error>;
+  /** Classifies candidate threads older than an anchor for bulk archive dry-run or execution. */
+  readonly planArchiveOlderThreads: (
+    target: OrchestrationV2ArchiveOlderThreadsTarget,
+  ) => Effect.Effect<ArchiveOlderThreadsPlan, ProjectionStoreV2Error>;
   /**
    * Callers that combine the shell with other reads run this inside their own
    * transaction and the returned decode after it commits, so the shared
@@ -13203,6 +13217,245 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       };
     }, Effect.mapError(shellSnapshotReadError));
 
+    interface ArchiveOlderCandidateRow {
+      readonly thread_id: string;
+      readonly deleted_at: string | null;
+      readonly archived_at: string | null;
+      readonly relationship_to_parent: string | null;
+      readonly side_chat: number | null;
+      readonly workflow_step: number | null;
+      readonly delegated_from_environment_id: string | null;
+      readonly delegated_from_thread_id: string | null;
+      readonly settled_override: string | null;
+      readonly pinned_at: string | null;
+      readonly snoozed_until: string | null;
+    }
+
+    const isRowSnoozed = (snoozedUntil: string | null, nowMs: number): boolean => {
+      if (snoozedUntil === null) return false;
+      const parsed = Date.parse(snoozedUntil);
+      return Number.isFinite(parsed) && parsed > nowMs;
+    };
+
+    const classifyArchiveOlderRow = (
+      row: ArchiveOlderCandidateRow | undefined,
+      expectedSection: "settled" | "active",
+      runningIds: ReadonlySet<string>,
+      delegatedTaskIds: ReadonlySet<string>,
+      nowMs: number,
+    ): OrchestrationV2ArchiveOlderAnchorStatus => {
+      if (
+        row === undefined ||
+        row.deleted_at !== null ||
+        row.archived_at !== null ||
+        isBotThreadId(row.thread_id) ||
+        row.relationship_to_parent === "subagent" ||
+        row.side_chat === 1 ||
+        row.workflow_step === 1 ||
+        (row.delegated_from_environment_id !== null && row.delegated_from_thread_id !== null) ||
+        isRowSnoozed(row.snoozed_until, nowMs)
+      ) {
+        return "unavailable";
+      }
+      if (expectedSection === "settled" && row.settled_override !== "settled") {
+        return "unavailable";
+      }
+      if (expectedSection === "active" && row.settled_override === "settled") {
+        return "unavailable";
+      }
+      if (row.pinned_at !== null) return "pinned";
+      if (runningIds.has(row.thread_id)) return "running";
+      if (delegatedTaskIds.has(row.thread_id)) return "delegated_tasks";
+      return "eligible";
+    };
+
+    const planArchiveOlderThreads: ProjectionStoreV2Shape["planArchiveOlderThreads"] = Effect.fn(
+      "ProjectionStore.planArchiveOlderThreads",
+    )(function* (target) {
+      const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+      const expectedSection = target.type === "settled_before" ? "settled" : "active";
+      return yield* sql.withTransaction(
+        Effect.gen(function* () {
+          const [runningRows, delegatedTaskRows] = yield* Effect.all([
+            sql<{ readonly thread_id: string }>`
+              SELECT DISTINCT r.thread_id
+              FROM orchestration_v2_projection_runs r
+              WHERE r.status IN ('preparing', 'starting', 'running', 'waiting')
+            `,
+            sql<{ readonly thread_id: string }>`
+              SELECT DISTINCT s.thread_id
+              FROM orchestration_v2_projection_subagents s
+              WHERE s.origin = 'app_owned'
+                AND s.status IN ('pending', 'running', 'waiting')
+                AND (
+                  s.child_thread_id IS NOT NULL
+                  OR json_type(s.payload_json, '$.remoteChild') = 'object'
+                )
+            `,
+          ]);
+          const runningIds = new Set(runningRows.map((row) => row.thread_id));
+          const delegatedTaskIds = new Set(delegatedTaskRows.map((row) => row.thread_id));
+          const skipped = { running: 0, delegatedTasks: 0, pinned: 0, unavailable: 0 };
+          const eligibleThreadIds: Array<ThreadId> = [];
+
+          const selectCandidateRows = (ids: ReadonlyArray<ThreadId>) =>
+            ids.length === 0
+              ? Effect.succeed<ReadonlyArray<ArchiveOlderCandidateRow>>([])
+              : sql<ArchiveOlderCandidateRow>`
+                  SELECT
+                    t.thread_id,
+                    t.deleted_at,
+                    t.archived_at,
+                    json_extract(t.payload_json, '$.lineage.relationshipToParent') AS relationship_to_parent,
+                    json_extract(t.payload_json, '$.lineage.sideChat') AS side_chat,
+                    json_extract(t.payload_json, '$.lineage.workflowStep') AS workflow_step,
+                    json_extract(t.payload_json, '$.delegatedFrom.environmentId') AS delegated_from_environment_id,
+                    json_extract(t.payload_json, '$.delegatedFrom.threadId') AS delegated_from_thread_id,
+                    json_extract(t.payload_json, '$.settledOverride') AS settled_override,
+                    json_extract(t.payload_json, '$.pinnedAt') AS pinned_at,
+                    json_extract(t.payload_json, '$.snoozedUntil') AS snoozed_until
+                  FROM orchestration_v2_projection_threads t
+                  WHERE t.thread_id IN (SELECT value FROM json_each(${encodeIdList(ids)}))
+                `;
+
+          if (target.type === "settled_before") {
+            const { before, anchorThreadId, projectIds, excludedProjectIds, excludeAgentCreated } =
+              target;
+            if (projectIds === undefined || projectIds.length > 0) {
+              const normalizedBefore = DateTime.formatIso(DateTime.makeUnsafe(before.settledAt));
+              const index =
+                projectIds === undefined
+                  ? sql`INDEXED BY orchestration_v2_projection_threads_active_shell_idx`
+                  : sql``;
+              const field = (path: string) => {
+                const raw = sql.literal(`json_extract(t.payload_json, '${path}')`);
+                if (projectIds !== undefined) return raw;
+                return sql`CASE WHEN ${indexedField("$.lineage.rootThreadId")} IS NULL
+                  THEN ${raw} ELSE ${indexedField(path)} END`;
+              };
+              const older = sql`
+                SELECT
+                  t.thread_id,
+                  COALESCE(${field("$.settledAt")}, t.updated_at) AS settled_at,
+                  ${field("$.pinnedAt")} AS pinned_at,
+                  ${field("$.snoozedUntil")} AS snoozed_until,
+                  ${field("$.delegatedFrom.environmentId")} AS delegated_from_environment_id,
+                  ${field("$.delegatedFrom.threadId")} AS delegated_from_thread_id,
+                  json_extract(t.payload_json, '$.lineage.workflowStep') AS workflow_step
+                FROM orchestration_v2_projection_threads t ${index}
+                WHERE t.deleted_at IS NULL
+                  AND t.archived_at IS NULL
+                  AND substr(t.thread_id, 1, ${BOT_THREAD_ID_PREFIX.length}) IS NOT ${BOT_THREAD_ID_PREFIX}
+                  AND ${field("$.lineage.relationshipToParent")} IS NOT 'subagent'
+                  AND ${field("$.lineage.sideChat")} IS NOT 1
+                  AND ${field("$.settledOverride")} = 'settled'
+                  ${
+                    projectIds === undefined
+                      ? sql``
+                      : sql`AND t.project_id IN (SELECT value FROM json_each(${encodeIdList(projectIds)}))`
+                  }
+                  ${
+                    excludedProjectIds !== undefined && excludedProjectIds.length > 0
+                      ? sql`AND t.project_id NOT IN (SELECT value FROM json_each(${encodeIdList(excludedProjectIds)}))`
+                      : sql``
+                  }
+                  ${
+                    excludeAgentCreated === true
+                      ? sql`AND json_extract(t.payload_json, '$.createdBy') IS NOT 'agent'`
+                      : sql``
+                  }
+              `;
+              const belowCursor =
+                before.threadId === undefined
+                  ? sql`older.settled_at < ${normalizedBefore}`
+                  : sql`(older.settled_at < ${normalizedBefore}
+                      OR (older.settled_at = ${normalizedBefore} AND older.thread_id > ${before.threadId}))`;
+              const rows = yield* sql<{
+                readonly thread_id: string;
+                readonly pinned_at: string | null;
+                readonly snoozed_until: string | null;
+              }>`
+                WITH older AS (${older})
+                SELECT older.thread_id, older.pinned_at, older.snoozed_until
+                FROM older
+                WHERE ${belowCursor}
+                  AND older.workflow_step IS NOT 1
+                  AND (older.delegated_from_environment_id IS NULL OR older.delegated_from_thread_id IS NULL)
+                  ${anchorThreadId === undefined ? sql`` : sql`AND older.thread_id <> ${anchorThreadId}`}
+                ORDER BY older.settled_at DESC, older.thread_id ASC
+              `;
+              for (const row of rows) {
+                if (isRowSnoozed(row.snoozed_until, nowMs)) continue;
+                if (row.pinned_at !== null) {
+                  skipped.pinned += 1;
+                } else if (runningIds.has(row.thread_id)) {
+                  skipped.running += 1;
+                } else if (delegatedTaskIds.has(row.thread_id)) {
+                  skipped.delegatedTasks += 1;
+                } else {
+                  eligibleThreadIds.push(ThreadId.make(row.thread_id));
+                }
+              }
+            }
+          } else {
+            const seen = new Set<ThreadId>();
+            const candidateIds: Array<ThreadId> = [];
+            for (const threadId of target.threadIds) {
+              if (threadId === target.anchorThreadId || seen.has(threadId)) continue;
+              seen.add(threadId);
+              candidateIds.push(threadId);
+            }
+            const rows = yield* selectCandidateRows(candidateIds);
+            const rowById = new Map(rows.map((row) => [row.thread_id, row] as const));
+            for (const threadId of candidateIds) {
+              const status = classifyArchiveOlderRow(
+                rowById.get(threadId),
+                "active",
+                runningIds,
+                delegatedTaskIds,
+                nowMs,
+              );
+              switch (status) {
+                case "eligible":
+                  eligibleThreadIds.push(threadId);
+                  break;
+                case "pinned":
+                  skipped.pinned += 1;
+                  break;
+                case "running":
+                  skipped.running += 1;
+                  break;
+                case "delegated_tasks":
+                  skipped.delegatedTasks += 1;
+                  break;
+                case "unavailable":
+                  skipped.unavailable += 1;
+                  break;
+              }
+            }
+          }
+
+          let anchorStatus: OrchestrationV2ArchiveOlderAnchorStatus | null = null;
+          if (target.anchorThreadId !== undefined) {
+            const [anchorRow] = yield* selectCandidateRows([target.anchorThreadId]);
+            anchorStatus = classifyArchiveOlderRow(
+              anchorRow,
+              expectedSection,
+              runningIds,
+              delegatedTaskIds,
+              nowMs,
+            );
+          }
+
+          return {
+            eligibleThreadIds,
+            skipped,
+            anchorStatus,
+          };
+        }),
+      );
+    }, Effect.mapError(shellSnapshotReadError));
+
     const getThreadShell: ProjectionStoreV2Shape["getThreadShell"] = (threadId) =>
       sql.withTransaction(selectShellThreadRows(threadId).pipe(Effect.flatMap(readShellRows))).pipe(
         Effect.flatMap(decodeShells),
@@ -13247,6 +13500,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       listActiveThreads: readOnReader(listActiveThreads),
       readShellSnapshot: readOnReader(readShellSnapshot),
       listOlderSettledThreads: readOnReader(listOlderSettledThreads),
+      planArchiveOlderThreads: readOnReader(planArchiveOlderThreads),
       getThreadShell: readOnReader(getThreadShell),
       hasProviderThread: readOnReader(hasProviderThread),
       findGuestShareThreadId: readOnReader(findGuestShareThreadId),

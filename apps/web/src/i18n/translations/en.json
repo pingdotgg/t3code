@@ -7754,6 +7754,107 @@
   "9fc9c45ad6a9bd17": "Thread action unavailable",
   "c09ae2eda0c0bdb5": "This connection cannot change one or more selected threads.",
   "b80b9f86f2172c46": "All projects",
+  "1d062f0744be08a8": "No project (excluding agent-started)",
+  "94b91221bc8d296a": [["first"], ", ", ["second"]],
+  "0beba6c001b3dbb0": [
+    ["first"],
+    ", ",
+    ["second"],
+    ", and ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " more"],
+        "other": [["count"], " more"]
+      }
+    ]
+  ],
+  "081d74a85008c0c3": [
+    ["scope"],
+    " · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " environment"],
+        "other": [["count"], " environments"]
+      }
+    ]
+  ],
+  "7714a21192051fbd": [["environment"], " (server update required)"],
+  "1c7d3474d4e21ab1": [["environment"], " (read-only connection)"],
+  "b379988bb2cf82b0": [["environment"], " (offline)"],
+  "874b26983fcc0ecf": "Could not count matching threads.",
+  "f815b5f8233c53cf": "Restore archived threads anytime in Settings → Archive.",
+  "6ba95d52f52d7df4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Skipped ", ["count"], " running thread."],
+        "other": ["Skipped ", ["count"], " running threads."]
+      }
+    ],
+    " Restore archived threads in Settings → Archive."
+  ],
+  "0399e04d579bedb7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Skipped ", ["count"], " thread with running delegated tasks."],
+        "other": ["Skipped ", ["count"], " threads with running delegated tasks."]
+      }
+    ],
+    " Restore archived threads in Settings → Archive."
+  ],
+  "bbf1b4893acf5107": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Skipped ", ["count"], " pinned thread."],
+        "other": ["Skipped ", ["count"], " pinned threads."]
+      }
+    ],
+    " Restore archived threads in Settings → Archive."
+  ],
+  "2a69123d4c0fa36b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Skipped ", ["count"], " thread that changed or was already archived."],
+        "other": ["Skipped ", ["count"], " threads that changed or were already archived."]
+      }
+    ],
+    " Restore archived threads in Settings → Archive."
+  ],
+  "e25fbeed870d5e19": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Skipped ", ["count"], " thread (running, pinned, or unavailable)."],
+        "other": ["Skipped ", ["count"], " threads (running, pinned, or unavailable)."]
+      }
+    ],
+    " Restore archived threads in Settings → Archive."
+  ],
+  "4b6172890cda1538": [
+    "Archived ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread"],
+        "other": [["count"], " threads"]
+      }
+    ],
+    ", but another environment failed"
+  ],
+  "f2326310d961b93b": "Failed to archive older threads",
   "7f1ecb85ce32596b": "Failed to copy branch",
   "373e4ba119612e4e": "Failed to copy thread ID",
   "98fc8937fe327596": "Thread title cannot be empty",
@@ -8261,7 +8362,11 @@
           [
             "term",
             "select",
-            { "cr": "change request", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8270,7 +8375,11 @@
           [
             "term",
             "select",
-            { "cr": "change requests", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "change requests",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -8656,6 +8765,30 @@
       {
         "one": [["count"], " thread"],
         "other": [["count"], " threads"]
+      }
+    ]
+  ],
+  "7ff41f0d1e24bc75": "No threads archived",
+  "ea3da7924edacb5a": "View archive",
+  "850d4214424e4ddc": ["Settled before ", ["timestamp"]],
+  "d95855c349d15cb6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread"],
+        "other": [["count"], " threads"]
+      }
+    ]
+  ],
+  "4d617cd55c21d4ec": "No eligible threads",
+  "af7c3431b07d5ea7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread will be skipped:"],
+        "other": [["count"], " threads will be skipped:"]
       }
     ]
   ],
@@ -9955,6 +10088,26 @@
     }
   ],
   "9bbecec926c3b695": "Retry",
+  "9d675686afab38bc": "Will archive",
+  "d0ff4099e6940fbe": [
+    "Also archive “",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "”"
+  ],
+  "91c0956a49c0126b": "By default, this thread stays in the sidebar.",
+  "2a46a1afb87f21e8": "This thread will be archived along with the older ones.",
+  "2bb6bd6e211b1c48": "This thread will stay in the sidebar.",
+  "fb02c302644542ee": "Skipped because this thread is currently running.",
+  "61265b2c98fe3dec": "Skipped because this thread has running delegated tasks.",
+  "83b1ef2ee4780912": "Skipped because pinned threads are kept.",
+  "0bd329de7750c1c2": "This thread cannot be archived right now.",
+  "22842290546b5d97": "Not included from this scope:",
+  "f63471cbac6ac302": "Archived threads can be restored anytime in Settings → Archive.",
+  "2d7cdf1c5ee9f0aa": "Archiving…",
+  "c6e1d4f94545dc5a": "Archive",
   "de5331276861cb54": "Copy message",
   "4e61e6a74e395adc": [
     [
@@ -13403,7 +13556,17 @@
   "ec4bf0bce12d6b9c": "Linking...",
   "3e42814d5a07cf27": "Link",
   "2fa87a620c5db1e0": "Link pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " wants to merge into ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " wants to merge into ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Could not save maintainer access",
   "0132728080519974": [
     "Failed to copy ",
@@ -15076,7 +15239,14 @@
   "90084d8fffa782d8": "Linked by you",
   "d7ed527e069220cf": "Created from this thread",
   "8f6d43742110dd63": "Linked by the agent",
-  "a3d03da7c8b9912e": ["linked", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "linked",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Found in the stack",
   "edd5611a96a67013": "Dismissed",
   "3d6039f3e56f6448": "Waiting for host state",
@@ -15108,10 +15278,24 @@
   "5f029a6440de2840": "Linked items unavailable",
   "f4c3f09d10b451b3": "The thread's environment is not available.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " linked"], "other": [["count"], " linked"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " linked"],
+        "other": [["count"], " linked"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " open"], "other": [["count"], " open"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " open"],
+        "other": [["count"], " open"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Watching: the agent wakes when checks finish, someone comments, or the branch conflicts",
   "15a560968264b0ed": "Open",
@@ -15799,7 +15983,16 @@
   "e05df18a60c4310e": "Shared policy",
   "1a242d5421628927": "Controls whether background work may run after a subscribed interval fires.",
   "77fdf9a4e5c0285d": "Refresh remote branch status in the background.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "second", "other": "seconds" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "second",
+        "other": "seconds"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Provider health interval",
   "bae66b38e31db722": "Refresh provider availability, versions, and auth state. Model catalog updates follow Provider update checks.",
   "4105164e21ea3baf": "Host power monitor",
@@ -22359,6 +22552,43 @@
   "7ac83c5d3de4625e": [["names"], " and ", ["count"], " more"],
   "2b2b26d531b9208f": [["count"], " in parallel"],
   "fcec2af28d2309e2": [["count"], " running"],
+  "c05f4c394a075241": [["count"], " with running delegated tasks"],
+  "99e618b6e7f2dc4e": [["count"], " pinned"],
+  "9f1c5b750393ec21": [["count"], " unavailable"],
+  "9dbc798413e2d0e7": [
+    "Archive ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread"],
+        "other": [["count"], " threads"]
+      }
+    ]
+  ],
+  "e3f148e604b53134": "Archive older threads",
+  "2a359fe818884c7d": [
+    "Archive settled threads older than “",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "”."
+  ],
+  "9b3b852c3b96b39d": [
+    "Archive active threads below “",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "”."
+  ],
+  "1748e5dc6599add1": "Section",
+  "946196e49bad6204": "Settled",
+  "2543655df54b5176": "Active",
+  "5932e39f562fbbdf": "Scope",
+  "f2453cd1274b2f1e": "Cutoff",
+  "3c7f549008daad50": "Counting matching threads…",
   "d705a8ecb8581a52": "Asks you",
   "59242bf7656eda70": "Paused",
   "8abb35a2b7c99f0a": "Steps so far",
@@ -23168,6 +23398,7 @@
   "afa99739f00a3690": "Share with guest…",
   "7e902de2e09b5afc": "Wake",
   "232e5d23fb153493": "Archive",
+  "a97cdd720e670946": "Archive older than this…",
   "f9849d33b5718e2e": "Unpin",
   "3929694003d683ca": "Delete…",
   "fcdec2506ba52c87": "Organize",
@@ -23372,8 +23603,23 @@
   "a0a40e4f3b7652dd": [["label"], " entries"],
   "6bfbb7478e35f0f6": "dictionary",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" ", "via", " ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " ",
+        "via",
+        " ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Couldn't insert skill instructions. Choose a complete, readable local skill file.",
   "215ec8bfe5df602c": "Still inserting skill instructions into this message.",

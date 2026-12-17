@@ -35,6 +35,7 @@ export type ThreadActionMenuId =
   | "copy-thread"
   | "copy-thread-id"
   | "archive"
+  | "archive-older"
   | "delete";
 
 /** `group` opens the dialog. `group:<id>` joins that group. `groups` is the submenu itself. */
@@ -157,6 +158,8 @@ export type SidebarThreadMenuState = Omit<
   readonly supports: Omit<ThreadActionMenuState["supports"], "autoSettleOptOut">;
   /** Delete asks first only while the confirm setting is on, so only then does it read Delete…. */
   readonly confirmsDelete: boolean;
+  /** Shown on chronological Settled and Active rows when older threads can be archived in bulk. */
+  readonly canArchiveOlder?: boolean;
 };
 
 /**
@@ -522,6 +525,14 @@ export function buildSidebarThreadMenuItems(
         label: resolve(msg({ context: "verb, archive the thread" })`Archive`),
         disabled: state.isRunning,
       },
+      ...(state.canArchiveOlder
+        ? [
+            {
+              id: "archive-older" as const,
+              label: resolve(msg("Archive older than this…")),
+            },
+          ]
+        : []),
       {
         id: "delete",
         label: state.confirmsDelete

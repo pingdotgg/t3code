@@ -19,6 +19,9 @@ import {
   isListedThreadLineage,
   isOrchestrationV2WorkActive,
   MessageId,
+  OrchestrationV2ArchiveOlderThreadsError,
+  type OrchestrationV2ArchiveOlderThreadsInput,
+  type OrchestrationV2ArchiveOlderThreadsResult,
   type OrchestrationV2ProjectedTurnItem,
   OrchestrationV2StopWorkflowError,
   type OrchestrationV2StopWorkflowInput,
@@ -618,6 +621,12 @@ export interface ThreadManagementServiceShape {
   readonly forceStopThread: (
     input: OrchestrationV2ForceStopThreadInput,
   ) => Effect.Effect<OrchestrationV2ForceStopThreadResult, OrchestrationV2ForceStopThreadError>;
+  readonly archiveOlderThreads: (
+    input: OrchestrationV2ArchiveOlderThreadsInput,
+  ) => Effect.Effect<
+    OrchestrationV2ArchiveOlderThreadsResult,
+    OrchestrationV2ArchiveOlderThreadsError
+  >;
   readonly awaitBackgroundTasks: (input: {
     readonly threadId: ThreadId;
     readonly taskIds: ReadonlyArray<string>;
@@ -2001,6 +2010,94 @@ const make = Effect.gen(function* () {
       ),
   );
 
+  let bulkArchiveSeq = 0;
+
+  const archiveOlderThreads: ThreadManagementServiceShape["archiveOlderThreads"] = Effect.fn(
+    "ThreadManagementService.archiveOlderThreads",
+  )(
+    function* (input) {
+      const plan = yield* orchestrator.planArchiveOlderThreads(input.target);
+      const skipped = { ...plan.skipped };
+      const anchorStatus = plan.anchorStatus;
+      if (input.dryRun) {
+        return {
+          dryRun: true,
+          eligibleCount: plan.eligibleThreadIds.length,
+          archivedCount: 0,
+          skipped,
+          ...(anchorStatus === null ? {} : { anchorStatus }),
+          anchorArchived: false,
+        };
+      }
+
+      const recordSkip = (reason: "running" | "delegated_tasks" | "pinned" | "unavailable") => {
+        switch (reason) {
+          case "running":
+            skipped.running += 1;
+            break;
+          case "delegated_tasks":
+            skipped.delegatedTasks += 1;
+            break;
+          case "pinned":
+            skipped.pinned += 1;
+            break;
+          case "unavailable":
+            skipped.unavailable += 1;
+            break;
+        }
+      };
+
+      const targets: Array<{ readonly threadId: ThreadId; readonly isAnchor: boolean }> = [];
+      if (input.target.includeAnchor === true && input.target.anchorThreadId !== undefined) {
+        if (anchorStatus === "eligible") {
+          targets.push({ threadId: input.target.anchorThreadId, isAnchor: true });
+        } else if (anchorStatus !== null) {
+          recordSkip(anchorStatus);
+        }
+      }
+      for (const threadId of plan.eligibleThreadIds) {
+        targets.push({ threadId, isAnchor: false });
+      }
+
+      const expectedSection = input.target.type === "settled_before" ? "settled" : "active";
+      const batchId = `${yield* Clock.currentTimeMillis}:${++bulkArchiveSeq}`;
+      let archivedCount = 0;
+      let anchorArchived = false;
+
+      for (let index = 0; index < targets.length; index += 1) {
+        const entry = targets[index]!;
+        const outcome = yield* orchestrator.archiveThreadIfEligible({
+          commandId: CommandId.make(`server:archive-older:${batchId}:${entry.threadId}`),
+          threadId: entry.threadId,
+          expectedSection,
+        });
+        if (outcome.outcome === "archived") {
+          archivedCount += 1;
+          if (entry.isAnchor) anchorArchived = true;
+        } else {
+          recordSkip(outcome.reason);
+        }
+        // Yield periodically so archiving thousands of threads never stalls the event loop.
+        if (index % 16 === 15) yield* Effect.yieldNow;
+      }
+
+      return {
+        dryRun: false,
+        eligibleCount: targets.length,
+        archivedCount,
+        skipped,
+        ...(anchorStatus === null ? {} : { anchorStatus }),
+        anchorArchived,
+      };
+    },
+    (effect, input) =>
+      effect.pipe(
+        Effect.mapError(
+          (cause) => new OrchestrationV2ArchiveOlderThreadsError({ dryRun: input.dryRun, cause }),
+        ),
+      ),
+  );
+
   const stopWorkflow: ThreadManagementServiceShape["stopWorkflow"] = Effect.fn(
     "ThreadManagementService.stopWorkflow",
   )(
@@ -2431,6 +2528,7 @@ const make = Effect.gen(function* () {
     stopDelegatedTasks,
     stopWorkflow,
     forceStopThread,
+    archiveOlderThreads,
     awaitBackgroundTasks,
     getThreadEventSequence: orchestrator.getThreadEventSequence,
     recoverDelegatedTask: orchestrator.recoverDelegatedTask,

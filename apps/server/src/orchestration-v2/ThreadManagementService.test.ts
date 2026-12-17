@@ -1,11 +1,14 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
 import {
+  botThreadId,
   CommandId,
   EnvironmentId,
   EventId,
   MessageId,
+  NodeId,
   type OrchestrationV2Command,
+  type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
   ProjectId,
   ProviderDriverKind,
@@ -623,3 +626,454 @@ it.effect("item, timeline and transcript reads carry a running command's live ou
     }),
   );
 });
+
+it.effect(
+  "archiveOlderThreads counts and archives older settled threads beyond the shell cut while skipping protected threads",
+  () => {
+    const projectA = ProjectId.make("project:bulk-archive:a");
+    const projectB = ProjectId.make("project:bulk-archive:b");
+    const scratchProject = ProjectId.make("project:bulk-archive:scratch");
+    const layer = makeLayer();
+
+    return Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const baseMs = Date.parse("2026-06-01T12:00:00.000Z");
+      const atOffsetMinutes = (minutes: number) => DateTime.makeUnsafe(baseMs + minutes * 60_000);
+
+      const createAndSettle = (input: {
+        readonly id: string;
+        readonly projectId: ProjectId;
+        readonly settledAt: DateTime.Utc;
+        readonly createdBy?: "user" | "agent";
+      }) =>
+        Effect.gen(function* () {
+          const threadId = ThreadId.make(input.id);
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make(`create:${input.id}`),
+            threadId,
+            projectId: input.projectId,
+            title: input.id,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: input.createdBy ?? "user",
+            creationSource: input.createdBy === "agent" ? "mcp" : "web",
+          });
+          yield* orchestrator.dispatch({
+            type: "thread.settle",
+            commandId: CommandId.make(`settle:${input.id}`),
+            threadId,
+            settledAt: input.settledAt,
+          });
+          return threadId;
+        });
+
+      const newerId = yield* createAndSettle({
+        id: "settled-newer",
+        projectId: projectA,
+        settledAt: atOffsetMinutes(100),
+      });
+      const anchorTime = atOffsetMinutes(80);
+      const tieBeforeAnchorId = yield* createAndSettle({
+        id: "settled-anchor-a",
+        projectId: projectA,
+        settledAt: anchorTime,
+      });
+      const anchorId = yield* createAndSettle({
+        id: "settled-anchor-m",
+        projectId: projectA,
+        settledAt: anchorTime,
+      });
+      const tieAfterAnchorId = yield* createAndSettle({
+        id: "settled-anchor-z",
+        projectId: projectB,
+        settledAt: anchorTime,
+      });
+
+      const bulkOlderIds: ThreadId[] = [];
+      for (let i = 0; i < 30; i += 1) {
+        const id = yield* createAndSettle({
+          id: `settled-old-${String(i).padStart(2, "0")}`,
+          projectId: i % 2 === 0 ? projectA : projectB,
+          settledAt: atOffsetMinutes(60 - i),
+        });
+        bulkOlderIds.push(id);
+      }
+
+      const scratchUserId = yield* createAndSettle({
+        id: "settled-scratch-user",
+        projectId: scratchProject,
+        settledAt: atOffsetMinutes(20),
+        createdBy: "user",
+      });
+      const scratchAgentId = yield* createAndSettle({
+        id: "settled-scratch-agent",
+        projectId: scratchProject,
+        settledAt: atOffsetMinutes(19),
+        createdBy: "agent",
+      });
+      const botId = yield* createAndSettle({
+        id: botThreadId(EnvironmentId.make("env-test")),
+        projectId: projectA,
+        settledAt: atOffsetMinutes(18),
+      });
+
+      // Older settled thread that started a live run.
+      const runningOlderId = yield* createAndSettle({
+        id: "settled-old-running",
+        projectId: projectA,
+        settledAt: atOffsetMinutes(15),
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("run:settled-old-running"),
+        threadId: runningOlderId,
+        messageId: MessageId.make("msg:settled-old-running"),
+        text: "Still working",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("evt:resettled-running"),
+            type: "thread.settled",
+            threadId: runningOlderId,
+            occurredAt: atOffsetMinutes(15),
+            payload: {
+              ...(yield* orchestrator.getThreadProjection(runningOlderId)).thread,
+              settledOverride: "settled",
+              settledAt: atOffsetMinutes(15),
+            },
+          },
+        ],
+      });
+
+      // Older settled thread with a running app-owned delegated task.
+      const delegatedOlderId = yield* createAndSettle({
+        id: "settled-old-delegated",
+        projectId: projectB,
+        settledAt: atOffsetMinutes(14),
+      });
+      const delegatedSubagent: OrchestrationV2Subagent = {
+        id: NodeId.make("subagent:bulk-archive"),
+        threadId: delegatedOlderId,
+        runId: null,
+        parentNodeId: NodeId.make("node:bulk-archive"),
+        origin: "app_owned",
+        createdBy: "agent",
+        driver,
+        providerInstanceId: codexInstanceId,
+        providerThreadId: null,
+        childThreadId: ThreadId.make("child:bulk-archive"),
+        nativeTaskRef: null,
+        prompt: "Delegated task",
+        title: "Delegated task",
+        model: "gpt-5.4",
+        status: "running",
+        startedAt: atOffsetMinutes(14),
+        completedAt: null,
+        updatedAt: atOffsetMinutes(14),
+        result: null,
+      };
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("evt:delegated-older"),
+            type: "subagent.updated",
+            threadId: delegatedOlderId,
+            occurredAt: atOffsetMinutes(14),
+            payload: delegatedSubagent,
+          },
+        ],
+      });
+
+      // Older settled thread that is currently snoozed (belongs in Snoozed, not Settled).
+      const snoozedOlderId = yield* createAndSettle({
+        id: "settled-old-snoozed",
+        projectId: projectA,
+        settledAt: atOffsetMinutes(13),
+      });
+      const now = yield* DateTime.now;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("evt:snoozed-older"),
+            type: "thread.snoozed",
+            threadId: snoozedOlderId,
+            occurredAt: now,
+            payload: {
+              ...(yield* orchestrator.getThreadProjection(snoozedOlderId)).thread,
+              snoozedUntil: DateTime.add(now, { hours: 4 }),
+            },
+          },
+        ],
+      });
+
+      const targetAllProjects = {
+        type: "settled_before" as const,
+        before: { settledAt: DateTime.formatIso(anchorTime), threadId: anchorId },
+        anchorThreadId: anchorId,
+        excludedProjectIds: [scratchProject],
+      };
+      const dryRunProjects = yield* threads.archiveOlderThreads({
+        dryRun: true,
+        target: targetAllProjects,
+      });
+      expect(dryRunProjects).toEqual({
+        dryRun: true,
+        eligibleCount: 31,
+        archivedCount: 0,
+        skipped: { running: 1, delegatedTasks: 1, pinned: 0, unavailable: 0 },
+        anchorStatus: "eligible",
+        anchorArchived: false,
+      });
+
+      const dryRunScratchHidden = yield* threads.archiveOlderThreads({
+        dryRun: true,
+        target: {
+          type: "settled_before",
+          before: { settledAt: DateTime.formatIso(anchorTime), threadId: anchorId },
+          projectIds: [scratchProject],
+          excludeAgentCreated: true,
+        },
+      });
+      expect(dryRunScratchHidden.eligibleCount).toBe(1);
+
+      const dryRunScratchAll = yield* threads.archiveOlderThreads({
+        dryRun: true,
+        target: {
+          type: "settled_before",
+          before: { settledAt: DateTime.formatIso(anchorTime), threadId: anchorId },
+          projectIds: [scratchProject],
+          excludeAgentCreated: false,
+        },
+      });
+      expect(dryRunScratchAll.eligibleCount).toBe(2);
+
+      const executed = yield* threads.archiveOlderThreads({
+        dryRun: false,
+        target: { ...targetAllProjects, includeAnchor: false },
+      });
+      expect(executed).toEqual({
+        dryRun: false,
+        eligibleCount: 31,
+        archivedCount: 31,
+        skipped: { running: 1, delegatedTasks: 1, pinned: 0, unavailable: 0 },
+        anchorStatus: "eligible",
+        anchorArchived: false,
+      });
+
+      expect(
+        (yield* orchestrator.getThreadProjection(tieAfterAnchorId)).thread.archivedAt,
+      ).not.toBeNull();
+      expect(
+        (yield* orchestrator.getThreadProjection(bulkOlderIds[0]!)).thread.archivedAt,
+      ).not.toBeNull();
+      expect(
+        (yield* orchestrator.getThreadProjection(bulkOlderIds[29]!)).thread.archivedAt,
+      ).not.toBeNull();
+
+      for (const keptId of [
+        newerId,
+        tieBeforeAnchorId,
+        anchorId,
+        scratchUserId,
+        scratchAgentId,
+        botId,
+        runningOlderId,
+        delegatedOlderId,
+        snoozedOlderId,
+      ]) {
+        expect((yield* orchestrator.getThreadProjection(keptId)).thread.archivedAt).toBeNull();
+      }
+
+      const executedWithAnchor = yield* threads.archiveOlderThreads({
+        dryRun: false,
+        target: { ...targetAllProjects, includeAnchor: true },
+      });
+      expect(executedWithAnchor).toEqual({
+        dryRun: false,
+        eligibleCount: 1,
+        archivedCount: 1,
+        skipped: { running: 1, delegatedTasks: 1, pinned: 0, unavailable: 0 },
+        anchorStatus: "eligible",
+        anchorArchived: true,
+      });
+      expect((yield* orchestrator.getThreadProjection(anchorId)).thread.archivedAt).not.toBeNull();
+
+      // Reverse state: bulk-archived threads remain recoverable via thread.unarchive.
+      yield* orchestrator.dispatch({
+        type: "thread.unarchive",
+        commandId: CommandId.make("unarchive:bulk-older-0"),
+        threadId: bulkOlderIds[0]!,
+      });
+      expect(
+        (yield* orchestrator.getThreadProjection(bulkOlderIds[0]!)).thread.archivedAt,
+      ).toBeNull();
+    }).pipe(Effect.provide(layer));
+  },
+);
+
+it.effect(
+  "archiveOlderThreads active_threads skips running, delegated, pinned, settled, and bot threads",
+  () => {
+    const projectId = ProjectId.make("project:bulk-archive:active");
+    const layer = makeLayer();
+
+    return Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const now = yield* DateTime.now;
+
+      const createActive = (id: string) =>
+        orchestrator
+          .dispatch({
+            type: "thread.create",
+            commandId: CommandId.make(`active:create:${id}`),
+            threadId: ThreadId.make(id),
+            projectId,
+            title: id,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          })
+          .pipe(Effect.as(ThreadId.make(id)));
+
+      const anchorId = yield* createActive("active-anchor");
+      const eligibleA = yield* createActive("active-eligible-a");
+      const eligibleB = yield* createActive("active-eligible-b");
+      const pinnedId = yield* createActive("active-pinned");
+      const runningId = yield* createActive("active-running");
+      const remoteDelegatedId = yield* createActive("active-remote-delegated");
+      const settledId = yield* createActive("active-settled");
+      const botId = yield* createActive(botThreadId(EnvironmentId.make("env-active")));
+
+      yield* orchestrator.dispatch({
+        type: "thread.pin",
+        commandId: CommandId.make("active:pin"),
+        threadId: pinnedId,
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("active:run"),
+        threadId: runningId,
+        messageId: MessageId.make("active:msg"),
+        text: "Running",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("evt:remote-delegated"),
+            type: "subagent.updated",
+            threadId: remoteDelegatedId,
+            occurredAt: now,
+            payload: {
+              id: NodeId.make("subagent:remote"),
+              threadId: remoteDelegatedId,
+              runId: null,
+              parentNodeId: NodeId.make("node:remote"),
+              origin: "app_owned",
+              createdBy: "agent",
+              driver,
+              providerInstanceId: codexInstanceId,
+              providerThreadId: null,
+              childThreadId: null,
+              remoteChild: {
+                environmentId: EnvironmentId.make("env-remote"),
+                threadId: ThreadId.make("remote-child"),
+                label: "Remote",
+                stopCount: 0,
+              },
+              nativeTaskRef: null,
+              prompt: "Remote work",
+              title: "Remote work",
+              model: "gpt-5.4",
+              status: "running",
+              startedAt: now,
+              completedAt: null,
+              updatedAt: now,
+              result: null,
+            },
+          },
+        ],
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.settle",
+        commandId: CommandId.make("active:settle"),
+        threadId: settledId,
+      });
+
+      const candidateIds = [
+        eligibleA,
+        eligibleB,
+        pinnedId,
+        runningId,
+        remoteDelegatedId,
+        settledId,
+        botId,
+        ThreadId.make("active-missing"),
+      ];
+
+      const dryRun = yield* threads.archiveOlderThreads({
+        dryRun: true,
+        target: {
+          type: "active_threads",
+          threadIds: candidateIds,
+          anchorThreadId: anchorId,
+        },
+      });
+      expect(dryRun).toEqual({
+        dryRun: true,
+        eligibleCount: 2,
+        archivedCount: 0,
+        skipped: { running: 1, delegatedTasks: 1, pinned: 1, unavailable: 3 },
+        anchorStatus: "eligible",
+        anchorArchived: false,
+      });
+
+      const executed = yield* threads.archiveOlderThreads({
+        dryRun: false,
+        target: {
+          type: "active_threads",
+          threadIds: candidateIds,
+          anchorThreadId: anchorId,
+          includeAnchor: true,
+        },
+      });
+      expect(executed).toEqual({
+        dryRun: false,
+        eligibleCount: 3,
+        archivedCount: 3,
+        skipped: { running: 1, delegatedTasks: 1, pinned: 1, unavailable: 3 },
+        anchorStatus: "eligible",
+        anchorArchived: true,
+      });
+
+      for (const archivedId of [anchorId, eligibleA, eligibleB]) {
+        expect(
+          (yield* orchestrator.getThreadProjection(archivedId)).thread.archivedAt,
+        ).not.toBeNull();
+      }
+      for (const keptId of [pinnedId, runningId, remoteDelegatedId, settledId, botId]) {
+        expect((yield* orchestrator.getThreadProjection(keptId)).thread.archivedAt).toBeNull();
+      }
+    }).pipe(Effect.provide(layer));
+  },
+);
