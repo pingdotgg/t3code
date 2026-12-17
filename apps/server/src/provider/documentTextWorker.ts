@@ -1289,6 +1289,11 @@ function decodeXstring(value: string): string {
   );
 }
 
+// A sheet name is a heading, not another row of tab-separated cell data.
+function singleLineSheetName(name: string): string {
+  return name.replaceAll(/[\t\r\n]+/g, " ");
+}
+
 function normalizeNumberFormatId(value: string | undefined): string | undefined {
   if (value === undefined || !/^[\t\n\r ]*[+-]?[0-9]+[\t\n\r ]*$/u.test(value)) return value;
   const id = Number(value);
@@ -2417,13 +2422,13 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       else {
         let index = 0;
         for (const part of all(content, extension === ".ods" ? "table" : "page")) {
-          yield extension === ".ods"
-            ? `\n\n## Sheet: ${part.attrs.name?.trim() ? part.attrs.name : "Untitled"}\n`
-            : `\n\n## Slide ${++index}\n`;
           if (extension === ".ods") {
+            const name = part.attrs.name?.trim() ? part.attrs.name : "Untitled";
+            yield `\n\n## Sheet: ${singleLineSheetName(name)}\n`;
             yield* table(part);
             continue;
           }
+          yield `\n\n## Slide ${++index}\n`;
           // Impress saves slide fields as placeholders and names an untitled slide "pageN".
           const name = part.odfSlideName;
           for (const field of all(part, ["page-number", "page-name"])) {
@@ -2480,7 +2485,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       const strings = sharedStrings ? [...all(sharedStrings, "si")] : [];
       const populatedStrings = strings.map(hasXstringText);
       for (const sheet of all(workbook, "sheet")) {
-        const sheetName = sheet.attrs.name && decodeXstring(sheet.attrs.name);
+        const sheetName = sheet.attrs.name && singleLineSheetName(decodeXstring(sheet.attrs.name));
         yield `\n## Sheet: ${sheetName}\n`;
         const target = rels.get(sheet.attrs["r:id"] ?? sheet.attrs.id)?.Target;
         if (!target) {
