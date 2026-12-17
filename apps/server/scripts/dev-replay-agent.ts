@@ -455,10 +455,15 @@ function runAgent(): void {
           sendUpdate(sessionId, { sessionUpdate: "state_update", state: "idle", stopReason });
         }
         if (stopReason !== "cancelled" && turn !== undefined && turn.after.length > 0) {
-          // Work that outlives the turn reports on its own clock, so it may take a while.
+          // Work that outlives the turn reports on its own clock, so it may take a while. Its
+          // recorded idle state would end whichever prompt is running by then, so it is dropped.
           void playTurn(
             sessionId,
-            turn.after,
+            turn.after.filter(
+              (recorded) =>
+                (recorded.frame.params as { update?: { sessionUpdate?: unknown } } | undefined)
+                  ?.update?.sessionUpdate !== "state_update",
+            ),
             session.background.signal,
             live,
             MAX_BACKGROUND_DELAY_MS,

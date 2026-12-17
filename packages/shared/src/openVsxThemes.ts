@@ -3,7 +3,7 @@ import { sha256 } from "@noble/hashes/sha2";
 import JSZip from "jszip";
 import { parse, type ParseError } from "jsonc-parser";
 import { mSource, msg } from "gt-i18n";
-import type { M } from "gt-i18n";
+import type { M, Msg } from "gt-i18n";
 
 import type { ThemeDefinition } from "./themePalettes.ts";
 import {
@@ -13,7 +13,7 @@ import {
   resolveThemeLabelCollisions,
   truncateThemeName,
 } from "./vscodeThemeImport.ts";
-import { localizedError } from "./themeFile.ts";
+import { localizedError } from "./themeColors.ts";
 
 const OPEN_VSX_SEARCH_URL = "https://open-vsx.org/api/-/search";
 const MAX_VSIX_BYTES = 20 * 1024 * 1024;
@@ -267,7 +267,8 @@ export async function searchOpenVsxThemes(
       const searchBytes = await readCappedResponse(
         response,
         MAX_SEARCH_BYTES,
-        resolve(msg("Open VSX returned an unexpectedly large response.")),
+        resolve,
+        msg("Open VSX returned an unexpectedly large response."),
       );
       try {
         return JSON.parse(new TextDecoder().decode(searchBytes)) as unknown;
@@ -298,7 +299,8 @@ export async function searchOpenVsxThemes(
           const detailBytes = await readCappedResponse(
             detailResponse,
             MAX_DETAIL_BYTES,
-            resolve(msg("Open VSX returned an unexpectedly large detail response.")),
+            resolve,
+            msg("Open VSX returned an unexpectedly large detail response."),
           );
           try {
             const extension = extensionFromDetail(
@@ -319,7 +321,8 @@ export async function searchOpenVsxThemes(
             const manifestBytes = await readCappedResponse(
               manifestResponse,
               MAX_MANIFEST_BYTES,
-              resolve(msg("Open VSX returned an unexpectedly large manifest.")),
+              resolve,
+              msg("Open VSX returned an unexpectedly large manifest."),
             );
             const manifest = parseJsoncObject(
               new TextDecoder().decode(manifestBytes),
@@ -463,8 +466,8 @@ type InspectableZipObject = JSZip.JSZipObject & {
 
 const extensionPackageErrors = new WeakSet<Error>();
 
-function extensionPackageError(message: string): Error {
-  const error = new Error(message);
+function extensionPackageError(resolve: M, message: string | Msg): Error {
+  const error = localizedError(resolve, message);
   extensionPackageErrors.add(error);
   return error;
 }
@@ -481,14 +484,15 @@ function inspectZipDirectory(bytes: Uint8Array, resolve: M): Uint8Array {
     endOffset -= 1;
   }
   if (endOffset < minimumOffset)
-    throw extensionPackageError(resolve(msg("That extension package has no ZIP directory.")));
+    throw extensionPackageError(resolve, msg("That extension package has no ZIP directory."));
 
   const directorySize = view.getUint32(endOffset + 12, true);
   const directoryOffset = view.getUint32(endOffset + 16, true);
   const directoryEnd = directoryOffset + directorySize;
   if (directoryEnd !== endOffset || directoryEnd > bytes.byteLength) {
     throw extensionPackageError(
-      resolve(msg("That extension package has an invalid ZIP directory.")),
+      resolve,
+      msg("That extension package has an invalid ZIP directory."),
     );
   }
 
@@ -498,24 +502,27 @@ function inspectZipDirectory(bytes: Uint8Array, resolve: M): Uint8Array {
   while (offset < directoryEnd) {
     if (offset + 46 > directoryEnd || view.getUint32(offset, true) !== 0x02014b50) {
       throw extensionPackageError(
-        resolve(msg("That extension package has an invalid ZIP directory.")),
+        resolve,
+        msg("That extension package has an invalid ZIP directory."),
       );
     }
     entryCount += 1;
     if (entryCount > MAX_ZIP_ENTRIES) {
-      throw extensionPackageError(resolve(msg("That extension package has too many files.")));
+      throw extensionPackageError(resolve, msg("That extension package has too many files."));
     }
     const compressed = view.getUint32(offset + 20, true);
     const uncompressed = view.getUint32(offset + 24, true);
     if (compressed === 0xffffffff || uncompressed === 0xffffffff) {
       throw extensionPackageError(
-        resolve(msg("That extension package has unsupported ZIP64 metadata.")),
+        resolve,
+        msg("That extension package has unsupported ZIP64 metadata."),
       );
     }
     totalUncompressed += uncompressed;
     if (totalUncompressed > MAX_UNCOMPRESSED_BYTES) {
       throw extensionPackageError(
-        resolve(msg("That extension package expands beyond the safe import limit.")),
+        resolve,
+        msg("That extension package expands beyond the safe import limit."),
       );
     }
     if (
@@ -523,7 +530,8 @@ function inspectZipDirectory(bytes: Uint8Array, resolve: M): Uint8Array {
       (compressed === 0 || uncompressed / compressed > MAX_COMPRESSION_RATIO)
     ) {
       throw extensionPackageError(
-        resolve(msg("That extension package has an unsafe compression ratio.")),
+        resolve,
+        msg("That extension package has an unsafe compression ratio."),
       );
     }
     const nameLength = view.getUint16(offset + 28, true);
@@ -533,7 +541,8 @@ function inspectZipDirectory(bytes: Uint8Array, resolve: M): Uint8Array {
   }
   if (offset !== directoryEnd)
     throw extensionPackageError(
-      resolve(msg("That extension package has an invalid ZIP directory.")),
+      resolve,
+      msg("That extension package has an invalid ZIP directory."),
     );
 
   const commentLength = view.getUint16(endOffset + 20, true);
@@ -549,7 +558,7 @@ function inspectZipDirectory(bytes: Uint8Array, resolve: M): Uint8Array {
 function inspectZip(zip: JSZip, resolve: M): void {
   const entries = Object.values(zip.files) as InspectableZipObject[];
   if (entries.length > MAX_ZIP_ENTRIES)
-    throw extensionPackageError(resolve(msg("That extension package has too many files.")));
+    throw extensionPackageError(resolve, msg("That extension package has too many files."));
 
   for (const entry of entries) {
     if (entry.unsafeOriginalName) normalizePackagePath(entry.unsafeOriginalName, resolve);
@@ -713,13 +722,15 @@ async function loadThemeObject(
 async function readCappedResponse(
   response: Response,
   limit: number,
-  tooLargeMessage: string,
+  resolve: M,
+  tooLargeMessage: string | Msg,
 ): Promise<Uint8Array> {
   const contentLength = response.headers.get("content-length");
-  if (contentLength && Number(contentLength) > limit) throw new Error(tooLargeMessage);
+  if (contentLength && Number(contentLength) > limit)
+    throw localizedError(resolve, tooLargeMessage);
   if (!response.body) {
     const bytes = new Uint8Array(await response.arrayBuffer());
-    if (bytes.byteLength > limit) throw new Error(tooLargeMessage);
+    if (bytes.byteLength > limit) throw localizedError(resolve, tooLargeMessage);
     return bytes;
   }
 
@@ -733,7 +744,7 @@ async function readCappedResponse(
       byteLength += value.byteLength;
       if (byteLength > limit) {
         await reader.cancel();
-        throw new Error(tooLargeMessage);
+        throw localizedError(resolve, tooLargeMessage);
       }
       chunks.push(value);
     }
@@ -757,7 +768,8 @@ async function fetchPackage(url: string, resolve: M, signal?: AbortSignal): Prom
   return readCappedResponse(
     response,
     MAX_VSIX_BYTES,
-    resolve(msg("That theme extension is too large to import safely.")),
+    resolve,
+    msg("That theme extension is too large to import safely."),
   );
 }
 
@@ -772,7 +784,8 @@ export async function importOpenVsxThemeExtension(
   const manifestBytes = await readCappedResponse(
     manifestResponse,
     MAX_MANIFEST_BYTES,
-    resolve(msg("That Open VSX extension manifest is too large.")),
+    resolve,
+    msg("That Open VSX extension manifest is too large."),
   );
   const manifest = parseJsoncObject(
     new TextDecoder().decode(manifestBytes),
@@ -800,7 +813,8 @@ export async function importOpenVsxThemeExtension(
       await readCappedResponse(
         checksumResponse,
         256,
-        resolve(msg("That Open VSX checksum response is invalid.")),
+        resolve,
+        msg("That Open VSX checksum response is invalid."),
       ),
     )
     .trim()

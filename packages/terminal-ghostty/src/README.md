@@ -9,7 +9,7 @@ It is intentionally not an xterm compatibility layer.
 - `renderer.ts` batches backgrounds and style runs into a Canvas 2D frame.
 - `surface.ts` owns browser input, IME, selection, scrolling, sizing, links, and cursor blinking.
 - `host.ts` is what the surface takes from its app: labels, resize batching, the font probe.
-  apps/web sets it in `apps/web/src/terminal/ghostty/surface.ts`; other apps get plain defaults.
+  apps/web sets it in `apps/web/src/terminal/ghostty/host.ts`; other apps get plain defaults.
 - `links.ts` finds URLs and file paths in terminal text.
 - `fonts/` vendors the symbols-only Nerd Font (MIT) the surface registers lazily, so
   prompt glyphs render without a locally installed Nerd Font.
