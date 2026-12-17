@@ -3081,50 +3081,76 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
   // regression: #58105 Codex resumes a thread on its stored model_provider, whatever the config says
   it.effect("forks a thread onto the configured model provider instead of resuming it", () =>
     Effect.gen(function* () {
-      let configuredProvider = "zero";
-      let storedThreadId = "";
+      // undefined: config/read fails; null: config names no model_provider.
+      let configuredProvider: string | null | undefined = "zero";
+      const storedProviders = new Map<string, string>();
       const { thread, controller, nativeThreadId } = yield* openCodexHarness({
         scenario: "codex-model-provider-switch",
         client: {
           onRequest: (method, params, _ctrl, fallback) => {
             if (method === "config/read") {
-              return Effect.succeed({
-                config: { model_provider: configuredProvider },
-                origins: {},
-              });
+              return configuredProvider === undefined
+                ? Effect.fail(codexTransportError("config/read unavailable"))
+                : Effect.succeed({ config: { model_provider: configuredProvider }, origins: {} });
+            }
+            const { threadId, modelProvider } = params as {
+              readonly threadId: string;
+              readonly modelProvider?: string;
+            };
+            if (method === "thread/fork") {
+              return fallback().pipe(
+                Effect.tap((response) =>
+                  Effect.sync(() =>
+                    storedProviders.set(
+                      (response as { readonly thread: { readonly id: string } }).thread.id,
+                      modelProvider ?? "",
+                    ),
+                  ),
+                ),
+              );
             }
             if (method !== "thread/read") return fallback();
-            const threadId = (params as { readonly threadId: string }).threadId;
             return fallback().pipe(
               Effect.map((response) => ({
                 thread: {
                   ...(response as { readonly thread: object }).thread,
-                  modelProvider: threadId === storedThreadId ? "zero" : "good",
+                  modelProvider: storedProviders.get(threadId) ?? "zero",
                 },
               })),
             );
           },
         },
       });
-      storedThreadId = nativeThreadId();
+      const storedThreadId = nativeThreadId();
+      const forkRequests = () =>
+        controller
+          .requests()
+          .filter((r) => r.method === "thread/fork")
+          .map((r) => r.params as { readonly threadId: string; readonly modelProvider: string });
       const sameProvider = yield* thread.resume();
       assert.equal(sameProvider.nativeThreadRef?.nativeId, storedThreadId);
-      assert.isFalse(controller.requests().some((r) => r.method === "thread/fork"));
+      assert.deepEqual(forkRequests(), []);
 
       configuredProvider = "good";
       const moved = yield* thread.resume();
-      const forks = controller.requests().filter((r) => r.method === "thread/fork");
-      assert.equal(forks.length, 1);
-      const fork = forks[0]?.params as {
-        readonly threadId: string;
-        readonly modelProvider: string;
-      };
-      assert.equal(fork.threadId, storedThreadId);
-      assert.equal(fork.modelProvider, "good");
+      assert.deepInclude(forkRequests()[0], { threadId: storedThreadId, modelProvider: "good" });
       const forkedThreadId = moved.nativeThreadRef?.nativeId;
       assert.notEqual(forkedThreadId, storedThreadId);
       const lastResume = controller.requests().findLast((r) => r.method === "thread/resume");
       assert.deepInclude(lastResume?.params, { threadId: forkedThreadId });
+
+      // An unset model_provider is Codex's built-in OpenAI source.
+      configuredProvider = null;
+      const onDefault = yield* thread.resume();
+      assert.equal(forkRequests()[1]?.threadId, forkedThreadId);
+      assert.equal(forkRequests()[1]?.modelProvider, "openai");
+      const defaultThreadId = onDefault.nativeThreadRef?.nativeId;
+      assert.notEqual(defaultThreadId, forkedThreadId);
+
+      configuredProvider = undefined;
+      const unread = yield* thread.resume();
+      assert.equal(forkRequests().length, 2);
+      assert.equal(unread.nativeThreadRef?.nativeId, defaultThreadId);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

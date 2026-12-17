@@ -9796,8 +9796,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   : { runtimePolicy: threadInput.runtimePolicy }),
               });
               // Codex keeps a thread's stored model_provider on resume; only a fork moves the
-              // conversation to the provider the config now names.
-              const configuredModelProvider = config?.model_provider ?? undefined;
+              // conversation to the provider the config now names. Unset means Codex's built-in
+              // "openai"; a failed config read leaves the thread where it is.
+              const configuredModelProvider =
+                config === undefined ? undefined : (config.model_provider ?? "openai");
               const stored =
                 configuredModelProvider === undefined
                   ? undefined
