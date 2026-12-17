@@ -29,7 +29,12 @@ const FOOTNOTE_PREFIX_MAX_ADDED_LENGTH = 256 * 1024;
  */
 export function splitPullRequestBody(body: string): ReadonlyArray<PullRequestBodySegment> {
   const segments = splitBody(body, markdownReferenceDefinitions);
-  if (segments.length < 2 || !body.includes("[^")) return segments;
+  if (
+    segments.length === 0 ||
+    (segments.length === 1 && segments[0]?.kind === "markdown") ||
+    !body.includes("[^")
+  )
+    return segments;
   const labels = markdownFootnoteLabels(body);
   if (labels.length === 0) return segments;
   const stubs = labels.map((label) => `[^${label}]: .`).join("\n");

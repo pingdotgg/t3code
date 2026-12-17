@@ -126,6 +126,32 @@ describe("pull request body segmentation", () => {
     expect(split(body).map((segment) => segment.kind)).toEqual(["markdown", "details"]);
   });
 
+  it.each([
+    ["HTML comment", ["<!--", "</details>", "https://example.com/example.mp4", "-->"]],
+    ["list fence", ["- ```html", "  </details>", "  https://example.com/example.mp4", "  ```"]],
+  ] as const)("ignores closing tags inside %s while finding the end of details", (_, example) => {
+    const body = [
+      "<details>",
+      "<summary>Videos</summary>",
+      "",
+      ...example,
+      "",
+      "https://example.com/real.mp4",
+      "",
+      "</details>",
+    ].join("\n");
+    const segments = split(body);
+    expect(segments.map((segment) => segment.kind)).toEqual(["details"]);
+    const details = segments[0];
+    if (details?.kind !== "details") throw new Error("Missing details");
+    expect(details.segments.map((segment) => segment.kind)).toEqual(["markdown", "attachment"]);
+    expect(details.segments[0]).toMatchObject({ kind: "markdown" });
+    expect(details.segments[1]).toMatchObject({
+      kind: "attachment",
+      url: "https://example.com/real.mp4",
+    });
+  });
+
   it("handles deeply nested details without overflowing the stack", () => {
     const body = [
       ...Array<string>(100).fill("<details>"),

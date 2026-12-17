@@ -255,22 +255,53 @@ function detailsAt(lines: ReadonlyArray<string>, start: number) {
   const opening = lines[start]!;
   if (!DETAILS_START_PATTERN.test(opening)) return null;
   let depth = 1;
-  let fence: string | undefined;
+  let fence: { readonly marker: string; readonly itemIndent: number } | undefined;
+  let comment = false;
+  let pre = false;
   for (let end = start + 1; end < lines.length; end += 1) {
     const line = lines[end]!;
-    const marker = FENCE_PATTERN.exec(line);
     if (fence !== undefined) {
-      if (
-        marker !== null &&
-        marker[1]?.[0] === fence[0] &&
-        marker[1]!.length >= fence.length &&
-        !marker[2]!.trim()
-      )
+      if (fence.itemIndent > 0 && line.trim() && indentColumns(line) < fence.itemIndent) {
         fence = undefined;
+      } else {
+        const marker =
+          FENCE_PATTERN.exec(line) ??
+          (fence.itemIndent > 0 && indentColumns(line) <= fence.itemIndent + 3
+            ? FENCE_PATTERN.exec(line.trimStart())
+            : null);
+        if (
+          marker !== null &&
+          !LIST_ITEM_PATTERN.test(line) &&
+          marker[1]?.[0] === fence.marker[0] &&
+          marker[1]!.length >= fence.marker.length &&
+          !marker[2]!.trim()
+        )
+          fence = undefined;
+        continue;
+      }
+    }
+    if (comment) {
+      comment = !line.includes("-->");
       continue;
     }
-    if (marker !== null && !LIST_ITEM_PATTERN.test(line)) {
-      fence = marker[1];
+    if (pre) {
+      pre = !HTML_PRE_END_PATTERN.test(line);
+      continue;
+    }
+    if (HTML_COMMENT_START_PATTERN.test(line)) {
+      comment = !line.includes("-->");
+      continue;
+    }
+    if (HTML_PRE_START_PATTERN.test(line)) {
+      pre = !HTML_PRE_END_PATTERN.test(line);
+      continue;
+    }
+    const marker = FENCE_PATTERN.exec(line);
+    if (marker !== null && !(marker[1]![0] === "`" && marker[2]!.includes("`"))) {
+      fence = {
+        marker: marker[1]!,
+        itemIndent: LIST_ITEM_PATTERN.test(line) ? line.indexOf(marker[1]!) : 0,
+      };
       continue;
     }
     if (DETAILS_START_PATTERN.test(line)) {
