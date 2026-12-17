@@ -594,6 +594,23 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(surface.findMatches("error")).toHaveLength(0);
   });
 
+  it("does not treat a click at the start of a previous drag as a double-click", async () => {
+    const harness = createHarness();
+    const surface = await harness.create();
+    surface.write("hello world");
+    harness.flushFrame();
+    harness.pointer("pointerdown", 5, 1);
+    harness.pointer("pointermove", 37, 1);
+    harness.pointer("pointerup", 37, 0);
+    expect(surface.getSelection()).toBe("hello");
+    harness.pointer("pointerdown", 5, 1);
+    harness.pointer("pointerup", 5, 0);
+    expect(surface.hasSelection()).toBe(false);
+    harness.pointer("pointerdown", 5, 1);
+    harness.pointer("pointerup", 5, 0);
+    expect(surface.getSelection()).toBe("hello");
+  });
+
   it("keeps a drag anchored to its text when output scrolls it mid-drag", async () => {
     const harness = createHarness();
     const surface = await harness.create();

@@ -1790,6 +1790,7 @@ export class GhosttyTerminalSurface {
       };
     }
     const cell = this.cellAt(clientX, clientY);
+    this.selectionClickSequence = null;
     this.selectionMoved = true;
     this.selectionEnd = cell;
     const range =
