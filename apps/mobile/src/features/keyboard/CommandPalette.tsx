@@ -21,6 +21,8 @@ import {
   threadRecentUse,
 } from "@t3tools/shared/paletteSearch";
 import { searchMatchHintLabel } from "@t3tools/shared/paletteSearchCopy";
+import { POP_DIRECTIONAL_ISOLATE, textDirectionIsolate } from "@t3tools/shared/textDirection";
+import { AsyncResult } from "effect/reactivity";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -47,11 +49,13 @@ import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
 import { useNativeLayoutMetrics } from "../../native/native-layout-metrics";
 import { T3KeyboardCommands } from "../../native/T3KeyboardCommands";
 import {
+  readThreadShell,
+  usePaletteThreadShells,
   useProjects,
-  useServerConfigs,
-  useThreadShell,
-  useVisibleThreadShells,
+  useQuietThreadShell,
 } from "../../state/entities";
+import { environmentPresentations } from "../../state/presentation";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useThreadSearch } from "../../state/queries";
 import { requestThreadMessageJump } from "../threads/threadMessageJump";
 import { useCanShareWithGuest } from "../threads/useCanShareWithGuest";
@@ -68,8 +72,7 @@ import { useAppearancePreferences } from "../settings/appearance/AppearancePrefe
 import { ThreadSearchMatchExcerpt } from "../threads/thread-search-match";
 import { pickTriageEnvironment } from "../triage/triageTarget";
 import { useStartTriage } from "../triage/useStartTriage";
-import { useNewTaskFlow } from "../threads/new-task-flow-provider";
-import { useActiveNewTask } from "../../state/active-new-task";
+import { useActiveNewTaskEnvironmentId } from "../../state/active-new-task";
 import {
   filterCommandPaletteItems,
   nextPaletteIndex,
@@ -99,6 +102,7 @@ const ACTION_ICONS: Record<string, AppSymbolName> = {
   addProject: "folder.badge.plus",
   settings: "gearshape",
   appearance: "paintbrush",
+  toggleBoringSidebar: "folder",
   environments: "desktopcomputer",
   usage: "chart.bar.xaxis",
   archive: "archivebox",
@@ -139,11 +143,13 @@ function PaletteRow(props: {
   ) : props.item.matchHint ? (
     <Text numberOfLines={1} className={cn("text-sm", mutedForegroundClassName)}>
       {searchMatchHintLabel(props.item.matchHint.field, m)}:{" "}
+      {textDirectionIsolate(props.item.matchHint.text)}
       {splitSearchText(props.item.matchHint.text, props.item.matchHint.ranges).map((part) => (
         <Text key={part.start} className={cn("text-sm", part.highlighted && "font-t3-bold")}>
           {part.text}
         </Text>
       ))}
+      {POP_DIRECTIONAL_ISOLATE}
     </Text>
   ) : props.item.detail ? (
     <Text numberOfLines={1} className={cn("text-sm", mutedForegroundClassName)}>
@@ -245,10 +251,16 @@ export function CommandPalette(props: {
   const runCommand = props.onCommand;
   const projects = useProjects();
   const sidebarOrderedProjects = useProjectsInSidebarOrder(projects);
-  const threads = useVisibleThreadShells();
+  const threads = usePaletteThreadShells();
   const activeThreadRef = parseActiveThreadPath(props.pathname);
-  const activeThread = useThreadShell(activeThreadRef);
+  const activeThread = useQuietThreadShell(activeThreadRef);
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
+  const savePreferences = useAtomCommand(saveMobilePreferences);
+  const boringSidebarEnabled = useAtomValue(mobilePreferencesAtom, (prefs) =>
+    AsyncResult.isSuccess(prefs) && prefs.value.labsWarningAccepted
+      ? prefs.value.boringSidebarEnabled === true
+      : null,
+  );
   const environments = useWorkspaceEnvironments();
   const { savedConnectionsById } = useSavedRemoteConnections();
   const [query, setQuery] = useState("");
@@ -290,11 +302,10 @@ export function CommandPalette(props: {
     query.startsWith(">") ? "" : query,
     environmentLabels === undefined ? {} : { environmentLabels },
   );
-  const serverConfigs = useServerConfigs();
+  // Without providers, so a provider status push leaves the palette alone.
+  const serverConfigs = useAtomValue(environmentPresentations.serverConfigsAtom);
   const startTriage = useStartTriage();
-  const newTaskFlow = useNewTaskFlow();
-  const draftEnvironmentId =
-    useActiveNewTask() === null ? null : (newTaskFlow.selectedProject?.environmentId ?? null);
+  const draftEnvironmentId = useActiveNewTaskEnvironmentId();
   const triageEnvironmentId = pickTriageEnvironment({
     // The route names the machine even before the thread shell loads.
     onScreen: activeThreadRef?.environmentId ?? draftEnvironmentId,
@@ -394,6 +405,20 @@ export function CommandPalette(props: {
         run: () => openSettings(navigation, "SettingsArchive"),
       },
     ];
+    if (boringSidebarEnabled !== null) {
+      actions.push({
+        key: "toggleBoringSidebar",
+        kind: "action",
+        title: boringSidebarEnabled ? gt`Turn off boring sidebar` : gt`Turn on boring sidebar`,
+        searchTerms: [
+          "toggle boring sidebar",
+          "group by project",
+          "project folders",
+          gt`Boring sidebar (group by project)`,
+        ],
+        run: () => void savePreferences({ boringSidebarEnabled: !boringSidebarEnabled }),
+      });
+    }
     if (canTriage) {
       const triageEnvironmentLabel = savedConnectionsById[triageEnvironmentId]?.environmentLabel;
       actions.push({
@@ -525,7 +550,11 @@ export function CommandPalette(props: {
         key: scopedThreadKey(thread.environmentId, thread.id),
         kind: "thread",
         title: thread.title || gt`Untitled thread`,
-        detail: [project?.title, environment].filter(Boolean).join(" · "),
+        // First-strong isolates keep right-to-left names from reordering across the dot.
+        detail: [project?.title, environment]
+          .filter(Boolean)
+          .map((label) => `\u2068${label}\u2069`)
+          .join(" · "),
         searchTerms: [],
         threadSearch: threadSearchSubject(
           thread,
@@ -554,6 +583,8 @@ export function CommandPalette(props: {
     selectTab,
     activeThread,
     activeThreadRef,
+    boringSidebarEnabled,
+    savePreferences,
     environments.length,
     canTriage,
     canShareWithGuest,
@@ -630,7 +661,10 @@ export function CommandPalette(props: {
         environmentId: thread.environmentId,
         input: {
           threadId: thread.id,
-          visitedAt: thread.updatedAt,
+          // The palette's rows hold `updatedAt` through streaming ticks.
+          visitedAt:
+            readThreadShell({ environmentId: thread.environmentId, threadId: thread.id })
+              ?.updatedAt ?? thread.updatedAt,
           opened: true,
           searchQuery: pickedQuery(query),
         },

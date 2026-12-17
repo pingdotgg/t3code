@@ -14,16 +14,12 @@ import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
-import android.widget.EditText
 import android.widget.ImageView
-import android.widget.BaseAdapter
 import android.widget.LinearLayout
-import android.widget.ListPopupWindow
-import android.widget.PopupMenu
 import android.widget.ProgressBar
-import android.widget.SearchView
 import android.widget.TextView
 import android.widget.Toolbar
+import androidx.activity.OnBackPressedCallback
 import androidx.fragment.app.FragmentActivity
 import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.callAndForget
@@ -137,14 +133,17 @@ private constructor(
 
   private var onTitleMenuSelected: Callback<(id: String) -> Unit>? = null
   private var onSearchTextChanged: Callback<(text: String) -> Unit>? = null
+  private var onSearchActiveChanged: Callback<(active: Boolean) -> Unit>? = null
   private var onFilterSelected: Callback<(id: String) -> Unit>? = null
   private var onActionSelected: Callback<(id: String) -> Unit>? = null
   private var onStatusTitlePressed: Callback<() -> Unit>? = null
   private var configuredToolbar: Toolbar? = null
   private var lastSignature: String? = null
-  private var buttonMenu: ListPopupWindow? = null
+  private var buttonMenu: T3Menu? = null
   private var lastTitleSignature: String? = null
   private var wasShown = false
+  // A plain Toolbar has no action bar to collapse an open search on back, so this does.
+  private var searchBack: OnBackPressedCallback? = null
 
   private val chromeListener: () -> Unit = {
     lastSignature = null
@@ -214,6 +213,15 @@ private constructor(
     onSearchTextChanged = listener
   }
 
+  override fun setOnSearchActiveChanged(listener: Callback<(active: Boolean) -> Unit>?) {
+    onSearchActiveChanged = listener
+  }
+
+  override fun setSearchText(text: String) {
+    val toolbar = configuredToolbar ?: return
+    searchByToolbar[toolbar]?.setText(text)
+  }
+
   override fun setOnFilterSelected(listener: Callback<(id: String) -> Unit>?) {
     onFilterSelected = listener
   }
@@ -256,76 +264,22 @@ private constructor(
 
   // apps/mobile's AndroidAnchoredMenu: the menu's name, then rows that keep their second line.
   private fun showButtonMenu(anchor: View, action: NavigationAction) {
-    val context = anchor.context
     val rows = menuItems.filter { it.id.startsWith(action.id + ":") }
     if (rows.isEmpty()) return
-    val primary = themeColor(context, android.R.attr.textColorPrimary)
-    val secondary = themeColor(context, android.R.attr.textColorSecondary)
-    val horizontal = dp(context, 16f)
-    val popup = ListPopupWindow(context)
-    val adapter =
-      object : BaseAdapter() {
-        override fun getCount() = rows.size + 1
-
-        override fun getItem(position: Int) = rows.getOrNull(position - 1)
-
-        override fun getItemId(position: Int) = position.toLong()
-
-        override fun isEnabled(position: Int) = getItem(position)?.disabled == false
-
-        override fun areAllItemsEnabled() = false
-
-        override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
-          val row = getItem(position)
-          return LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(horizontal, dp(context, 10f), horizontal, dp(context, if (row == null) 4f else 10f))
-            alpha = if (row?.disabled == true) 0.5f else 1f
-            addView(
-              TextView(context).apply {
-                text = when {
-                  row == null -> action.title
-                  row.on -> "\u2713  ${row.title}"
-                  else -> row.title
-                }
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (row == null) 13f else 16f)
-                setTextColor(if (row == null) secondary else primary)
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.MIDDLE
-              },
-            )
-            row?.subtitle?.takeIf { it.isNotEmpty() }?.let { subtitle ->
-              addView(
-                TextView(context).apply {
-                  text = subtitle
-                  setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                  setTextColor(secondary)
-                  maxLines = 2
-                },
-              )
-            }
-          }
-        }
-      }
-    popup.anchorView = anchor
-    popup.isModal = true
-    popup.setAdapter(adapter)
-    popup.setDropDownGravity(Gravity.END)
-    popup.width = dp(context, 280f)
-    popup.setOnItemClickListener { _, _, position, _ ->
-      val row = adapter.getItem(position) ?: return@setOnItemClickListener
-      popup.dismiss()
-      onActionSelected?.callAndForget(row.id.removePrefix(action.id + ":"))
+    val items = rows.map { row ->
+      T3MenuItem(
+        id = row.id.removePrefix(action.id + ":"),
+        title = row.title,
+        subtitle = row.subtitle,
+        systemImage = row.systemImage,
+        destructive = row.destructive,
+        disabled = row.disabled,
+        checked = row.on,
+      )
     }
-    popup.setOnDismissListener { if (buttonMenu === popup) buttonMenu = null }
-    buttonMenu = popup
-    popup.show()
-  }
-
-  private fun themeColor(context: Context, attribute: Int): Int {
-    val value = TypedValue()
-    context.theme.resolveAttribute(attribute, value, true)
-    return if (value.resourceId != 0) context.getColor(value.resourceId) else value.data
+    buttonMenu = T3Menu.show(anchor, listOf(T3MenuSection(items = items)), title = action.title, gravity = Gravity.END) { id ->
+      onActionSelected?.callAndForget(id)
+    }
   }
 
   private fun removeCustomTitleView(toolbar: Toolbar) {
@@ -439,25 +393,21 @@ private constructor(
     palette: AndroidNavigationChrome.Palette,
     label: String,
   ): View {
+    val subtitle = leadingSubtitle
     val row = LinearLayout(context).apply {
       tag = CUSTOM_TITLE_TAG
       orientation = LinearLayout.HORIZONTAL
       gravity = Gravity.CENTER_VERTICAL
-      contentDescription = "$label, switch list"
+      contentDescription = when (subtitle) {
+        null -> "$label, switch list"
+        "" -> label
+        else -> "$label, $subtitle"
+      }
       setPadding(0, dp(context, 6f), dp(context, 8f), dp(context, 6f))
       setOnClickListener { anchor ->
-        val popup = PopupMenu(anchor.context, anchor, Gravity.START)
-        titleMenu.forEachIndexed { idx, entry ->
-          val item = popup.menu.add(Menu.NONE, idx, idx, entry.title)
-          item.isCheckable = true
-          item.isChecked = entry.on
+        T3Menu.show(anchor, filterMenuSections(titleMenu.toList())) { id ->
+          onTitleMenuSelected?.callAndForget(id)
         }
-        popup.setOnMenuItemClickListener { item ->
-          val chosen = titleMenu.getOrNull(item.itemId) ?: return@setOnMenuItemClickListener false
-          onTitleMenuSelected?.callAndForget(chosen.id)
-          true
-        }
-        popup.show()
       }
     }
     val text = TextView(context).apply {
@@ -469,7 +419,29 @@ private constructor(
       maxLines = 1
       ellipsize = TextUtils.TruncateAt.END
     }
-    row.addView(text)
+    if (subtitle == null) {
+      row.addView(text)
+    } else {
+      text.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+      text.letterSpacing = 0f
+      val titles = if (subtitle.isEmpty()) text else LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        addView(text)
+        addView(
+          TextView(context).apply {
+            this.text = subtitle
+            setTextColor(palette.headerMuted)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+          },
+        )
+      }
+      row.addView(
+        titles,
+        LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+      )
+    }
     val chevronId = context.resources.getIdentifier("ic_t3_chevron_down", "drawable", context.packageName)
     if (chevronId != 0) {
       val chevron = ImageView(context).apply {
@@ -487,12 +459,13 @@ private constructor(
   }
 
   private fun styleToolbar(toolbar: Toolbar, palette: AndroidNavigationChrome.Palette) {
-    toolbar.setBackgroundColor(palette.headerBg)
+    val headerBg = AndroidNavigationChrome.headerBackground(toolbar, palette)
+    toolbar.setBackgroundColor(headerBg)
     toolbar.setTitleTextColor(palette.headerFg)
     toolbar.setSubtitleTextColor(palette.headerMuted)
     toolbar.navigationIcon?.mutate()?.setTint(palette.headerFg)
-    toolbar.overflowIcon?.mutate()?.setTint(palette.headerFg)
-    (toolbar.parent as? View)?.setBackgroundColor(palette.headerBg)
+    toolbar.overflowIcon = tintedIcon(toolbar.context, "ic_t3_more", palette.headerFg) ?: toolbar.overflowIcon
+    (toolbar.parent as? View)?.setBackgroundColor(headerBg)
     for (i in 0 until toolbar.childCount) {
       val child = toolbar.getChildAt(i)
       if (child is TextView && child.tag != CUSTOM_TITLE_TAG) {
@@ -509,28 +482,46 @@ private constructor(
     }
   }
 
-  private fun styleSearchView(searchView: SearchView, palette: AndroidNavigationChrome.Palette) {
-    fun walk(view: View) {
-      when (view) {
-        is EditText -> {
-          view.setTextColor(palette.headerFg)
-          view.setHintTextColor(palette.headerMuted)
-          view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-          view.background = null
-        }
-        is ImageView -> {
-          view.setColorFilter(palette.headerFg)
-        }
-        is ViewGroup -> {
-          val idName = runCatching { view.resources.getResourceEntryName(view.id) }.getOrNull()
-          if (idName == "search_plate" || idName == "submit_area") {
-            view.setBackgroundColor(Color.TRANSPARENT)
-          }
-          for (i in 0 until view.childCount) walk(view.getChildAt(i))
-        }
+  private fun openSearch(toolbar: Toolbar, segment: View, palette: AndroidNavigationChrome.Palette) {
+    if (searchByToolbar[toolbar]?.isOpen == true) return
+    val activity = runCatching { AndroidHost.activity }.getOrNull() ?: return
+    lateinit var opened: ToolbarSearch
+    opened = ToolbarSearch(
+      toolbar,
+      palette,
+      searchPlaceholder ?: "",
+      onText = { onSearchTextChanged?.callAndForget(it) },
+      onClosed = { onSearchClosed(toolbar, opened) },
+    )
+    searchByToolbar[toolbar] = opened
+    searchBack?.remove()
+    searchBack = object : OnBackPressedCallback(true) {
+      override fun handleOnBackPressed() {
+        opened.close()
       }
-    }
-    walk(searchView)
+    }.also { activity.onBackPressedDispatcher.addCallback(it) }
+    opened.open(segment)
+    onSearchActiveChanged?.callAndForget(true)
+    toolbar.post { if (opened.isOpen) AndroidNavigationChrome.setSearchActive(true) }
+  }
+
+  private fun onSearchClosed(toolbar: Toolbar, closed: ToolbarSearch) {
+    if (searchByToolbar[toolbar] !== closed) return
+    searchByToolbar.remove(toolbar)
+    searchBack?.remove()
+    searchBack = null
+    onSearchActiveChanged?.callAndForget(false)
+    // The header rebuilds itself from the chrome listener once it is no longer searching.
+    AndroidNavigationChrome.setSearchActive(false)
+  }
+
+  private fun dismissSearch(toolbar: Toolbar) {
+    val open = searchByToolbar.remove(toolbar) ?: return
+    open.dismissNow()
+    searchBack?.remove()
+    searchBack = null
+    onSearchActiveChanged?.callAndForget(false)
+    AndroidNavigationChrome.setSearchActive(false)
   }
 
   private fun isFilterCustomized(): Boolean {
@@ -554,6 +545,7 @@ private constructor(
       activeOwnerByToolbar.remove(toolbar)
       removeCustomTitleView(toolbar)
       toolbar.subtitle = null
+      dismissSearch(toolbar)
       toolbar.menu.clear()
       toolbar.setOnMenuItemClickListener(null)
       toolbar.setOnClickListener(null)
@@ -563,6 +555,9 @@ private constructor(
   private fun applyToToolbar() {
     if (!isHostFragmentVisible()) return
     val toolbar = findHostingToolbar() ?: return
+    // Rebuilding the header under an open search would tear it out, whichever screen's items ask;
+    // the search's close notifies the chrome listeners, so they catch up then.
+    if (searchByToolbar[toolbar]?.isOpen == true) return
     if (configuredToolbar != null && configuredToolbar !== toolbar) {
       clearToolbar()
     }
@@ -654,127 +649,91 @@ private constructor(
     val menu = toolbar.menu
     menu.clear()
 
+    // Claude's header: every action in one split button, search first and the overflow last.
+    val context = toolbar.context
+    val group = SplitButtonGroup(context, palette)
     val searchText = searchPlaceholder
     if (searchText != null) {
-      val searchItem = menu.add(Menu.NONE, ID_SEARCH, 0, searchText)
-      searchItem.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS or MenuItem.SHOW_AS_ACTION_COLLAPSE_ACTION_VIEW)
-      tintedIcon(toolbar.context, "ic_t3_search", iconTint)?.let { searchItem.icon = it }
-      val searchView = SearchView(toolbar.context).apply {
-        queryHint = searchText
-        maxWidth = Integer.MAX_VALUE
-        setOnQueryTextListener(
-          object : SearchView.OnQueryTextListener {
-            override fun onQueryTextSubmit(query: String?): Boolean {
-              onSearchTextChanged?.callAndForget(query ?: "")
-              return true
-            }
-
-            override fun onQueryTextChange(newText: String?): Boolean {
-              onSearchTextChanged?.callAndForget(newText ?: "")
-              return true
-            }
-          },
-        )
-        setOnCloseListener {
-          onSearchTextChanged?.callAndForget("")
-          false
+      tintedIcon(context, "ic_t3_search", iconTint)?.let { icon ->
+        group.addIcon(icon, searchText) { segment -> openSearch(toolbar, segment, palette) }
+      }
+    }
+    val (closing, leading) = actions.partition { it.id == "inspector-close" || it.id == "__inspector_close__" }
+    fun addAction(action: NavigationAction) {
+      val onPress: (View) -> Unit = { segment ->
+        if (action.id.startsWith(BUTTON_MENU_PREFIX)) {
+          showButtonMenu(segment, action)
+        } else {
+          onActionSelected?.callAndForget(action.id)
         }
       }
-      styleSearchView(searchView, palette)
-      searchItem.actionView = searchView
+      val icon = actionIconName(action.systemImage)?.let { tintedIcon(context, it, iconTint) }
+      if (icon != null) group.addIcon(icon, action.title, onPress) else group.addText(action.title, onPress)
     }
-
-    actions.forEachIndexed { index, action ->
-      val order = if (action.id == "inspector-close" || action.id == "__inspector_close__") 60 else 10 + index
-      val item = menu.add(Menu.NONE, ID_ACTION_BASE + index, order, action.title)
-      val iconName = when (action.systemImage) {
-        "plus" -> "ic_t3_plus"
-        "checkmark" -> "ic_t3_check"
-        "arrow.clockwise" -> "ic_t3_refresh"
-        "folder" -> "ic_t3_folder"
-        "person.2" -> "ic_t3_users"
-        "globe" -> "ic_t3_globe"
-        "xmark" -> "ic_t3_close"
-        "sidebar.right" -> "ic_t3_sidebar_right"
-        "sidebar.left" -> "ic_t3_sidebar_left"
-        "list.bullet" -> "ic_t3_list"
-        "arrow.up.left.and.arrow.down.right" -> "ic_t3_expand"
-        "iphone" -> "ic_t3_iphone"
-        "terminal" -> "ic_t3_terminal"
-        "keyboard" -> "ic_t3_keyboard"
-        "info.circle" -> "ic_t3_info"
-        "chevron.left" -> "ic_t3_chevron_left"
-        "doc.text" -> "ic_t3_doc_text"
-        "arrow.triangle.branch" -> "ic_t3_git_branch"
-        "point.topleft.down.curvedto.point.bottomright.up" -> "ic_t3_git_merge"
-        "exclamationmark.triangle" -> "ic_t3_warning"
-        else -> null
-      }
-      val icon = iconName?.let { tintedIcon(toolbar.context, it, iconTint) }
-      if (icon != null) {
-        item.icon = icon
-        item.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
-      } else {
-        item.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS or MenuItem.SHOW_AS_ACTION_WITH_TEXT)
-      }
-    }
-
+    leading.forEach(::addAction)
     if (filters.isNotEmpty()) {
-      val filterItem = menu.add(Menu.NONE, ID_FILTER, 50, "Filter")
       val filterIconName = if (filterCustomized) "ic_t3_filter_filled" else "ic_t3_filter"
-      tintedIcon(toolbar.context, filterIconName, iconTint)?.let { filterItem.icon = it }
-      filterItem.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
-    }
-
-    menuItems.forEachIndexed { index, entry ->
-      // A button menu's rows open from its own button, not the overflow.
-      if (entry.id.startsWith(BUTTON_MENU_PREFIX)) return@forEachIndexed
-      val item = menu.add(Menu.NONE, ID_MENU_BASE + index, 100 + index, entry.title)
-      item.isEnabled = !entry.disabled
-      if (entry.on) {
-        item.isCheckable = true
-        item.isChecked = true
-      }
-      item.setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
-    }
-
-    toolbar.setOnMenuItemClickListener { item ->
-      val id = item.itemId
-      when {
-        id == ID_FILTER -> {
-          val anchor = toolbar.findViewById<View>(ID_FILTER) ?: toolbar
-          val popup = PopupMenu(toolbar.context, anchor, Gravity.END)
-          filters.forEachIndexed { idx, filter ->
-            val menuItem = popup.menu.add(Menu.NONE, idx, idx, filter.title)
-            menuItem.isCheckable = true
-            menuItem.isChecked = filter.on
-            menuItem.isEnabled = filter.disabled != true
+      tintedIcon(context, filterIconName, iconTint)?.let { icon ->
+        group.addIcon(icon, "Filter") { segment ->
+          T3Menu.show(segment, filterMenuSections(filters.toList()), gravity = Gravity.END) { id ->
+            onFilterSelected?.callAndForget(id)
           }
-          popup.setOnMenuItemClickListener { chosen ->
-            val filter = filters.getOrNull(chosen.itemId) ?: return@setOnMenuItemClickListener false
-            onFilterSelected?.callAndForget(filter.id)
-            true
-          }
-          popup.show()
-          true
         }
-        id in ID_ACTION_BASE until ID_MENU_BASE -> {
-          val action = actions.getOrNull(id - ID_ACTION_BASE) ?: return@setOnMenuItemClickListener false
-          if (action.id.startsWith(BUTTON_MENU_PREFIX)) {
-            showButtonMenu(toolbar.findViewById<View>(id) ?: toolbar, action)
-          } else {
-            onActionSelected?.callAndForget(action.id)
-          }
-          true
-        }
-        id >= ID_MENU_BASE -> {
-          val entry = menuItems.getOrNull(id - ID_MENU_BASE) ?: return@setOnMenuItemClickListener false
-          onActionSelected?.callAndForget(entry.id)
-          true
-        }
-        else -> false
       }
     }
+    closing.forEach(::addAction)
+    // A button menu's rows open from its own button, not the overflow.
+    val overflow = menuItems.filter { !it.id.startsWith(BUTTON_MENU_PREFIX) }
+    if (overflow.isNotEmpty()) {
+      tintedIcon(context, "ic_t3_more", iconTint)?.let { icon ->
+        group.addIcon(icon, "More options") { segment ->
+          val items = overflow.map { entry ->
+            T3MenuItem(
+              id = entry.id,
+              title = entry.title,
+              subtitle = entry.subtitle,
+              systemImage = entry.systemImage,
+              destructive = entry.destructive,
+              disabled = entry.disabled,
+              checked = entry.on,
+            )
+          }
+          T3Menu.show(segment, listOf(T3MenuSection(title = menuTitle, items = items)), gravity = Gravity.END) { id ->
+            onActionSelected?.callAndForget(id)
+          }
+        }
+      }
+    }
+    if (group.childCount > 0) {
+      val item = menu.add(Menu.NONE, ID_GROUP, 0, "")
+      item.actionView = group
+      item.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+    }
+    toolbar.setOnMenuItemClickListener(null)
+  }
+
+  private fun actionIconName(systemImage: String?): String? = when (systemImage) {
+    "plus" -> "ic_t3_plus"
+    "checkmark" -> "ic_t3_check"
+    "arrow.clockwise" -> "ic_t3_refresh"
+    "folder" -> "ic_t3_folder"
+    "person.2" -> "ic_t3_users"
+    "globe" -> "ic_t3_globe"
+    "xmark" -> "ic_t3_close"
+    "sidebar.right" -> "ic_t3_sidebar_right"
+    "sidebar.left" -> "ic_t3_sidebar_left"
+    "list.bullet" -> "ic_t3_list"
+    "arrow.up.left.and.arrow.down.right" -> "ic_t3_expand"
+    "iphone" -> "ic_t3_iphone"
+    "terminal" -> "ic_t3_terminal"
+    "keyboard" -> "ic_t3_keyboard"
+    "info.circle" -> "ic_t3_info"
+    "chevron.left" -> "ic_t3_chevron_left"
+    "doc.text" -> "ic_t3_doc_text"
+    "arrow.triangle.branch" -> "ic_t3_git_branch"
+    "point.topleft.down.curvedto.point.bottomright.up" -> "ic_t3_git_merge"
+    "exclamationmark.triangle" -> "ic_t3_warning"
+    else -> null
   }
 
   init {
@@ -802,10 +761,9 @@ private constructor(
   companion object : HybridNavigationBarItemsSpec.Companion {
     private val activeOwnerByToolbar = WeakHashMap<Toolbar, HybridNavigationBarItems>()
     private const val CUSTOM_TITLE_TAG = "t3_custom_title"
-    private const val ID_SEARCH = 1001
-    private const val ID_FILTER = 1003
-    private const val ID_ACTION_BASE = 2000
-    private const val ID_MENU_BASE = 3000
+    private const val ID_GROUP = 1001
+    // One open search per toolbar, which several screens' items can share.
+    private val searchByToolbar = WeakHashMap<Toolbar, ToolbarSearch>()
     // NavigationBar.tsx's id for a menu's own header button; its rows are `<that id>:<row id>`.
     private const val BUTTON_MENU_PREFIX = "__menu__:"
 

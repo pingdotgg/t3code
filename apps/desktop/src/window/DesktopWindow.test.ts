@@ -27,6 +27,7 @@ vi.mock("electron", async (importOriginal) => ({
         bounds: { x: 0, y: 0, width: 1920, height: 1080 },
       },
     ]),
+    getDisplayMatching: vi.fn(() => ({ workAreaSize: { width: 1024, height: 1040 } })),
   },
 }));
 
@@ -40,12 +41,14 @@ import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import * as ElectronMenu from "../electron/ElectronMenu.ts";
+import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
-import { SNAP_SHOT_EVENT_CHANNEL } from "../ipc/channels.ts";
+import { QUIT_SHORTCUT_CHANNEL, SNAP_SHOT_EVENT_CHANNEL } from "../ipc/channels.ts";
 import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
+import { QUIT_HOLD_DURATION_MS } from "./QuitHold.ts";
 import {
   PASSKEY_BRIDGE_ARGUMENT,
   PRIMARY_PASTE_DISABLED_ARGUMENT,
@@ -344,6 +347,7 @@ function layerTest(input: {
         layerDesktopServerExposure,
         DesktopState.layer,
         layerElectronApp,
+        Layer.mock(ElectronPowerMonitor.ElectronPowerMonitor)({ onSimpleEvent: () => Effect.void }),
         Layer.succeed(ElectronMenu.ElectronMenu, {
           pasteAndMatchStyle: Effect.void,
           setApplicationMenu: () => Effect.void,
@@ -942,7 +946,15 @@ describe("DesktopWindow", () => {
         assert.deepEqual(openHandler(popout), { action: "deny" });
         yield* desktopWindow.allowThreadPopout("t3-thread-popout:1");
         assert.deepEqual(openHandler({ ...popout, frameName: "other" }), { action: "deny" });
-        assert.strictEqual(openHandler(popout).action, "allow");
+        const admitted = openHandler(popout);
+        assert.strictEqual(admitted.action, "allow");
+        // It has the main window's title bar, and fits a display narrower than its default size.
+        const options =
+          admitted.action === "allow" ? admitted.overrideBrowserWindowOptions : undefined;
+        assert.deepEqual(
+          [options?.width, options?.height, options?.titleBarStyle],
+          [1024, 800, "hiddenInset"],
+        );
         assert.deepEqual(openHandler(popout), { action: "deny" });
 
         const answerPermission = vi.mocked(
@@ -1037,5 +1049,58 @@ describe("DesktopWindow", () => {
           assert.equal(overlay.height, expectedHeight);
         }
       }),
+  );
+
+  it.effect("conceals pop-out windows with the main window during hold-to-quit", () =>
+    Effect.gen(function* () {
+      vi.useFakeTimers();
+      const fakeWindow = makeFakeBrowserWindow();
+      const popout = makeFakeBrowserWindow();
+      const layer = layerTest({
+        window: fakeWindow.window,
+        createCount: yield* Ref.make(0),
+        mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+      });
+
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+
+        const didCreateWindow = fakeWindow.webContentsListeners.get("did-create-window");
+        if (!didCreateWindow) {
+          return yield* Effect.die("did-create-window listener was not registered");
+        }
+        didCreateWindow(popout.window, { frameName: "t3-thread-popout:1" });
+
+        const popoutBeforeInput = popout.webContentsListeners.get("before-input-event");
+        if (!popoutBeforeInput) {
+          return yield* Effect.die("popout before-input-event listener was not registered");
+        }
+
+        const keyDown = {
+          type: "keyDown",
+          key: "q",
+          code: "KeyQ",
+          meta: true,
+          control: false,
+          alt: false,
+          shift: false,
+          isAutoRepeat: false,
+        };
+        popoutBeforeInput({ preventDefault: vi.fn() }, keyDown);
+        yield* Effect.promise(() => Promise.resolve());
+        yield* Effect.promise(() => Promise.resolve());
+
+        assert.deepEqual(fakeWindow.send.mock.calls, [
+          [QUIT_SHORTCUT_CHANNEL, { state: "down", mode: "hold" }],
+        ]);
+
+        vi.advanceTimersByTime(QUIT_HOLD_DURATION_MS);
+        popoutBeforeInput({ preventDefault: vi.fn() }, { ...keyDown, isAutoRepeat: true });
+
+        assert.deepEqual(fakeWindow.setOpacity.mock.calls, [[0]]);
+        assert.deepEqual(popout.setOpacity.mock.calls, [[0]]);
+      }).pipe(Effect.provide(layer), Effect.ensuring(Effect.sync(() => vi.useRealTimers())));
+    }),
   );
 });

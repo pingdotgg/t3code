@@ -110,12 +110,7 @@ function EnvironmentRow(props: {
           onPress={() => setEnvironmentPinned(props.environmentId, !props.pinned)}
           layout={{ width: 40, minHeight: 44, alignItems: "center", justifyContent: "center" }}
         >
-          <Icon
-            name="pin"
-            size={14}
-            color={props.pinned ? theme.foreground : theme.iconMuted}
-            opacity={props.pinned ? 1 : 0.45}
-          />
+          <Icon name="pin" size={14} color={props.pinned ? theme.foreground : theme.iconMuted} />
         </Pressable>
         <Pressable
           onPress={() => setExpanded(!expanded)}
