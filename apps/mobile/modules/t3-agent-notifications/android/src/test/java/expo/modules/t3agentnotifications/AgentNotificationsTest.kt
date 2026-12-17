@@ -323,11 +323,13 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
     assertTrue(manager.activeNotifications.isEmpty())
     lifecycle.currentState = Lifecycle.State.CREATED
 
-    // Reconciles and cancels group summary when all aggregate children are retracted.
+    // Reconciles summary across 3 children, preserves last child + summary, and cancels when empty.
     val sumA = """["env","sum-a"]"""
     val sumB = """["env","sum-b"]"""
     val sumC = """["env","sum-c"]"""
     val sumD = """["env","sum-d"]"""
+    val sumE = """["env","sum-e"]"""
+    val sumF = """["env","sum-f"]"""
     AgentNotifications.receive(
       context,
       update("sum-ab", false) - "alert_group" + mapOf(
@@ -352,14 +354,72 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
         "retract_handled" to "true",
       ),
     )
+    AgentNotifications.receive(
+      context,
+      update("sum-ef", false) - "alert_group" + mapOf(
+        "updated_at" to (now + 870).toString(),
+        "alert_thread_groups" to "$sumE\n$sumF",
+        "alert_paths" to "/threads/env/sum-e\n/threads/env/sum-f",
+        "alert_title" to "2 agents finished",
+        "alert_body" to "E, F",
+        "alert_path" to "/",
+        "retract_handled" to "true",
+      ),
+    )
     assertTrue(manager.activeNotifications.any { it.tag == "t3-agent-alert-summary:t3-agent-alert" })
-    for ((offset, group) in listOf(sumA, sumB, sumC, sumD).withIndex()) {
+
+    // Dismissing A and B removes sum-ab and refreshes summary with only C, D and E, F.
+    for ((offset, group) in listOf(sumA, sumB).withIndex()) {
       AgentNotifications.receive(
         context,
         mapOf(
           "device_id" to "device",
           "user_hash" to userHash,
           "updated_at" to (now + 900 + offset).toString(),
+          "dismiss_thread_group" to group,
+        ),
+      )
+    }
+    val summaryAfterFirst = manager.activeNotifications.single {
+      it.tag == "t3-agent-alert-summary:t3-agent-alert"
+    }
+    val linesAfterFirst =
+      summaryAfterFirst.notification.extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+        ?.map { it.toString() }
+        .orEmpty()
+    assertEquals(listOf("C, D", "E, F"), linesAfterFirst)
+    assertEquals(2, manager.activeNotifications.count { it.tag == "t3-agent-alert" })
+
+    // Dismissing C and D preserves sum-ef and refreshes summary so Android 14 keeps sum-ef alive.
+    for ((offset, group) in listOf(sumC, sumD).withIndex()) {
+      AgentNotifications.receive(
+        context,
+        mapOf(
+          "device_id" to "device",
+          "user_hash" to userHash,
+          "updated_at" to (now + 920 + offset).toString(),
+          "dismiss_thread_group" to group,
+        ),
+      )
+    }
+    val summaryAfterSecond = manager.activeNotifications.single {
+      it.tag == "t3-agent-alert-summary:t3-agent-alert"
+    }
+    val linesAfterSecond =
+      summaryAfterSecond.notification.extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+        ?.map { it.toString() }
+        .orEmpty()
+    assertEquals(listOf("E, F"), linesAfterSecond)
+    assertEquals(1, manager.activeNotifications.count { it.tag == "t3-agent-alert" })
+
+    // Dismissing E and F clears both the final child and the group summary.
+    for ((offset, group) in listOf(sumE, sumF).withIndex()) {
+      AgentNotifications.receive(
+        context,
+        mapOf(
+          "device_id" to "device",
+          "user_hash" to userHash,
+          "updated_at" to (now + 940 + offset).toString(),
           "dismiss_thread_group" to group,
         ),
       )
