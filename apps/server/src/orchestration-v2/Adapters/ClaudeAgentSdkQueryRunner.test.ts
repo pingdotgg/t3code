@@ -38,6 +38,7 @@ import {
   markedLinuxProcesses,
   markedMacOsProcesses,
   readCgroupTreeMembers,
+  scopeJobsSince,
   selectMarkedMacOsDescendants,
   spawnClaudeProcessGroup,
 } from "./ClaudeAdapter.ts";
@@ -734,6 +735,19 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
                 : Effect.fail(timedOut),
         });
 
+      // The launchd root exits before ps can name it. Its child is still marked.
+      const partial = yield* markedMacOsProcesses({
+        rows: [...rows, processRow(4243, 4242, 1)],
+        marker,
+        run: ({ args }) =>
+          Effect.succeed(
+            args[0] === "-E"
+              ? output(`4243 sleep 600 ${marker}`)
+              : { ...output(""), code: ChildProcessSpawner.ExitCode(1) },
+          ),
+      });
+      assert.deepEqual(partial, { marked: [], complete: false });
+
       assert.deepEqual(yield* sweep({ environments: true, executables: true }), {
         marked: rows,
         complete: true,
@@ -808,6 +822,33 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
         [100, 200, 201, 300],
       );
     }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("treats a child that joins the scope after the process snapshot as work", () =>
+    Effect.gen(function* () {
+      const cli = processRow(100, 1, 0);
+      const parent = processRow(200, 100, 0);
+      let forked = false;
+      const fileSystem = FileSystem.makeNoop({
+        readDirectory: () => Effect.succeed([]),
+        readFileString: (path) =>
+          Effect.succeed(
+            path.endsWith("/cgroup") ? "0::/test" : forked ? "100\n200\n300\n" : "100\n200\n",
+          ),
+      });
+      const check = (fork: boolean) =>
+        scopeJobsSince({
+          fileSystem,
+          cliPid: cli.pid,
+          sinceSeconds: 1,
+          readProcessTable: Effect.sync(() => {
+            forked = fork;
+            return [cli, parent];
+          }),
+        });
+      assert.isFalse(yield* check(false));
+      assert.isTrue(yield* check(true));
+    }),
   );
 
   // In a scope the CLI's cgroup answers. The test's CLI shares the runner's cgroup, so only a
@@ -963,13 +1004,13 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
         ),
       );
       assert.deepStrictEqual(
-        selected.map((row) => row.pid),
+        selected.marked.map((row) => row.pid),
         [5100, 6001],
       );
       // An unknown executable spares the launchd root, never a job under a live parent.
       const unknown = yield* select("");
       assert.deepStrictEqual(
-        unknown.map((row) => row.pid),
+        unknown.marked.map((row) => row.pid),
         [6001],
       );
     }),

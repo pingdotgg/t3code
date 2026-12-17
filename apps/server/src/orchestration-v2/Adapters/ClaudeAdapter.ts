@@ -665,34 +665,42 @@ function findProcessRootInTable(
 /**
  * Selects macOS processes carrying `marker` in `ps -E` output, except LaunchServices-launched
  * `.app` bundles (`ppid === 1` with an executable under `.app/Contents/MacOS/`) and their
- * descendants in `rows`. A launchd root whose executable is unknown is spared too.
+ * descendants in `rows`. A missing executable spares the root and makes the sweep incomplete.
  */
 export function selectMarkedMacOsDescendants(
   rows: ReadonlyArray<ClaudeProcessRow>,
   psEnvOutput: string,
   marker: string,
   readExecutables: (pids: ReadonlyArray<number>) => Effect.Effect<string>,
-): Effect.Effect<ReadonlyArray<ClaudeProcessRow>> {
+): Effect.Effect<{
+  readonly marked: ReadonlyArray<ClaudeProcessRow>;
+  readonly complete: boolean;
+}> {
   const marked = parseMarkedMacOsPsPids(psEnvOutput, marker);
   const byPid = new Map(rows.map((row) => [row.pid, row] as const));
   const candidates = rows.flatMap((row) =>
     marked.has(row.pid) ? [{ row, root: findProcessRootInTable(row, byPid) }] : [],
   );
-  const launchdRoots = new Set(
-    candidates.flatMap(({ root }) => (root.ppid === 1 ? [root.pid] : [])),
-  );
-  if (launchdRoots.size === 0) return Effect.succeed(candidates.map(({ row }) => row));
+  const launchdRoots = [
+    ...new Set(candidates.flatMap(({ root }) => (root.ppid === 1 ? [root.pid] : []))),
+  ];
+  if (launchdRoots.length === 0) {
+    return Effect.succeed({ marked: candidates.map(({ row }) => row), complete: true });
+  }
   // `comm` is the executable path, never argv, so a CLI job passing a `.app` path is still stopped.
-  return readExecutables([...launchdRoots]).pipe(
+  return readExecutables(launchdRoots).pipe(
     Effect.map((psCommOutput) => {
       const executables = parsePsExecutablePaths(psCommOutput);
-      return candidates.flatMap(({ row, root }) => {
-        if (root.ppid !== 1) return [row];
-        const executable = executables.get(root.pid);
-        return executable === undefined || MACOS_APP_BUNDLE_EXECUTABLE.test(executable)
-          ? []
-          : [row];
-      });
+      return {
+        complete: launchdRoots.every((pid) => executables.has(pid)),
+        marked: candidates.flatMap(({ row, root }) => {
+          if (root.ppid !== 1) return [row];
+          const executable = executables.get(root.pid);
+          return executable === undefined || MACOS_APP_BUNDLE_EXECUTABLE.test(executable)
+            ? []
+            : [row];
+        }),
+      };
     }),
   );
 }
@@ -1693,6 +1701,42 @@ export const readCgroupTreeMembers = Effect.fnUntraced(function* (input: {
   );
 });
 
+// A scope holds every process its CLI started, whatever group or session it moved to.
+export const scopeJobsSince = Effect.fn("ClaudeAgentSdkQueryRunner.scopeJobsSince")(
+  function* ({
+    fileSystem,
+    readProcessTable,
+    cliPid,
+    sinceSeconds,
+  }: {
+    readonly fileSystem: FileSystem.FileSystem;
+    readonly readProcessTable: Effect.Effect<ReadonlyArray<ClaudeProcessRow>>;
+    readonly cliPid: number;
+    readonly sinceSeconds: number;
+  }) {
+    const membership = yield* fileSystem.readFileString(`/proc/${cliPid}/cgroup`);
+    const scopePath = /^0::(\/.*)$/m.exec(membership)?.[1];
+    if (scopePath === undefined) return true;
+    // Read membership last so a job forked during the process scan cannot go unnoticed.
+    const rows = yield* readProcessTable;
+    const byPid = new Map(rows.map((row) => [row.pid, row]));
+    const cli = byPid.get(cliPid);
+    if (cli === undefined || claudeGroupWorkSince(rows, cli, sinceSeconds).length > 0) return true;
+    const members = yield* readCgroupTreeMembers({
+      fileSystem,
+      root: `/sys/fs/cgroup${scopePath}`,
+    });
+    for (const pid of members) {
+      const row = byPid.get(pid);
+      if (row === undefined || (row.pgid !== cli.pgid && row.startTimeSeconds >= sinceSeconds)) {
+        return true;
+      }
+    }
+    return false;
+  },
+  Effect.orElseSucceed(() => true),
+);
+
 // Whether a process may run as the server's user: false once it has exited, also as a zombie,
 // or when it runs as another user; true when that cannot be read.
 const mayRunAsServerUser = (input: {
@@ -1754,48 +1798,31 @@ export const markedMacOsProcesses = (input: {
   readonly rows: ReadonlyArray<ClaudeProcessRow>;
   readonly marker: string;
 }) =>
-  Effect.suspend(() => {
-    // Without executables a marked job that launchd adopted is spared, as an app would be.
-    let executablesRead = true;
-    return input
-      .run({
-        command: "ps",
-        args: [
-          "-E",
-          "-ww",
-          "-o",
-          "pid=,command=",
-          "-p",
-          input.rows.map((row) => row.pid).join(","),
-        ],
-        timeout: "5 seconds",
-        maxOutputBytes: 8 * 1024 * 1024,
-      })
-      .pipe(
-        Effect.flatMap((result) =>
-          selectMarkedMacOsDescendants(input.rows, result.stdout, input.marker, (pids) =>
-            input
-              .run({
-                command: "ps",
-                args: ["-ww", "-o", "pid=,comm=", "-p", pids.join(",")],
-                timeout: "5 seconds",
-              })
-              // `ps -p` exits 1 when any pid has exited but still lists the rest.
-              .pipe(
-                Effect.map((comm) => comm.stdout),
-                Effect.tapError(() =>
-                  Effect.sync(() => {
-                    executablesRead = false;
-                  }),
-                ),
-                Effect.orElseSucceed(() => ""),
-              ),
-          ),
+  input
+    .run({
+      command: "ps",
+      args: ["-E", "-ww", "-o", "pid=,command=", "-p", input.rows.map((row) => row.pid).join(",")],
+      timeout: "5 seconds",
+      maxOutputBytes: 8 * 1024 * 1024,
+    })
+    .pipe(
+      Effect.flatMap((result) =>
+        selectMarkedMacOsDescendants(input.rows, result.stdout, input.marker, (pids) =>
+          input
+            .run({
+              command: "ps",
+              args: ["-ww", "-o", "pid=,comm=", "-p", pids.join(",")],
+              timeout: "5 seconds",
+            })
+            // `ps -p` exits 1 when any pid has exited but still lists the rest.
+            .pipe(
+              Effect.map((comm) => comm.stdout),
+              Effect.orElseSucceed(() => ""),
+            ),
         ),
-        Effect.map((marked) => ({ marked, complete: executablesRead })),
-        Effect.orElseSucceed(() => ({ marked: [], complete: false })),
-      );
-  });
+      ),
+      Effect.orElseSucceed(() => ({ marked: [], complete: false })),
+    );
 
 export interface ClaudeAgentSdkBindings {
   readonly query?: typeof query;
@@ -1926,30 +1953,6 @@ export const makeClaudeQueryRunner = (
         );
       return { refresh: tracker.refresh, work, settle: tracker.settle, stop, jobsSince };
     };
-    // A scope holds every process its CLI started, whatever group or session it moved to.
-    const scopeJobsSince = Effect.fn("ClaudeAgentSdkQueryRunner.scopeJobsSince")(
-      function* (cliPid: number, sinceSeconds: number) {
-        const membership = yield* fileSystem.readFileString(`/proc/${cliPid}/cgroup`);
-        const scopePath = /^0::(\/.*)$/m.exec(membership)?.[1];
-        if (scopePath === undefined) return true;
-        const members = yield* readCgroupTreeMembers({
-          fileSystem,
-          root: `/sys/fs/cgroup${scopePath}`,
-        });
-        const rows = yield* readProcessTable;
-        const cli = rows.find((row) => row.pid === cliPid);
-        if (cli === undefined) return true;
-        return (
-          claudeGroupWorkSince(rows, cli, sinceSeconds).length > 0 ||
-          rows.some(
-            (row) =>
-              members.has(row.pid) && row.pgid !== cli.pgid && row.startTimeSeconds >= sinceSeconds,
-          )
-        );
-      },
-      Effect.orElseSucceed(() => true),
-    );
-
     // The open span below is the tracing boundary for both attempts.
     const openQuery = Effect.fnUntraced(function* (input: ClaudeAgentSdkQueryOpenInput) {
       const protocolLogger = makeClaudeAgentSdkProtocolLogger({
@@ -2529,7 +2532,12 @@ export const makeClaudeQueryRunner = (
             if (descendants !== undefined) return descendants.jobsSince(sinceSeconds);
             return scopedCliPid === undefined
               ? Effect.succeed(true)
-              : scopeJobsSince(scopedCliPid, sinceSeconds);
+              : scopeJobsSince({
+                  fileSystem,
+                  readProcessTable,
+                  cliPid: scopedCliPid,
+                  sinceSeconds,
+                });
           }),
         // A job started since the last poll is recorded before the CLI is told to exit.
         close: Effect.suspend(() =>
