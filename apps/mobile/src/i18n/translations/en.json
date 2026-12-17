@@ -7930,7 +7930,13 @@
   "82aeb2358dc16045": ["Waiting on ", ["groups"]],
   "1bd9dfcadea4c554": ["Running ", ["groups"]],
   "5caab9cd43475707": ["Waiting on you · ", ["kind"]],
-  "ece450a743ee54dc": ["Waiting on you · ", { "i": 1, "v": "v" }],
+  "ece450a743ee54dc": [
+    "Waiting on you · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3e1325a7c4923f84": "Needs you",
   "94d9357656f20c22": ["Waiting on you · ", ["tasks"]],
   "d0a56145cb89b208": "Waiting on a subagent",
@@ -13425,7 +13431,14 @@
   "9f93cd2411723c4a": "Long-press a thread. Choose More → Add to group, or More → Group if already grouped. Forks and agent-started threads join automatically. Subagents stay separate.",
   "3842b7c563d94e76": "Long-press a thread. Under More (then Organize if shown), choose Add to group or Move to group. Forks and agent-started threads join automatically. Subagents stay separate.",
   "47cd1f3aafc890ef": [
-    ["count", "plural", { "one": [["shown"], " thread"], "other": [["shown"], " threads"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " thread"],
+        "other": [["shown"], " threads"]
+      }
+    ]
   ],
   "5ca008b1629ffacb": ["Pull requests: ", ["count"]],
   "3e9a8eef15d24479": "Shows the group's threads.",
@@ -13966,6 +13979,10 @@
   "8b02d3cdb4d6ac64": "Start T3 Code there, then reconnect to link without a pairing code.",
   "652e3e4292197762": "Only when a thread needs you",
   "c484a6192b725afd": "Approvals, questions and failures. Finished turns stay quiet.",
+  "fdebad4966373c35": "One notification per workspace",
+  "71af150a19b2f81b": "Replace earlier alerts from the same workspace with the latest one.",
+  "54b116695c4a5b36": "Dismiss handled notifications",
+  "79e36ac92b1fe353": "Automatically clear alerts when you reply to, settle, or open a thread.",
   "733b1f24386eec96": "Couldn't update notifications",
   "4c4d9a8e710982ea": [
     "Your choice is saved, but this device could not reach ",

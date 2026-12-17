@@ -53,6 +53,8 @@ export function makeRelayDeviceRegistrationRequest(
       notifyOnInput: true,
       notifyOnCompletion: input.preferences.notificationsOnlyWhenNeeded !== true,
       notifyOnFailure: true,
+      collapseNotificationsByWorkspace: input.preferences.collapseNotificationsByWorkspace === true,
+      retractHandledNotifications: input.preferences.retractHandledNotifications === true,
     },
   };
 }

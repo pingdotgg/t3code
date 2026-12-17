@@ -173,52 +173,86 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
 
   @Test
   fun workspaceAlertsCollapseToLatestAndRetractOnDismissOrOpen() {
+    val userHash = "60a4ea94a99303630c40fff23f4de5c06a8f978289a3889f31edfac3b89f85d7"
+    val now = System.currentTimeMillis()
     val workspace = """["env","proj-1"]"""
     val first = update("ws-1", false) + mapOf(
+      "updated_at" to (now - 2000).toString(),
       "alert_group" to """["env","thread-1"]""",
       "alert_workspace_group" to workspace,
       "alert_title" to "Thread 1",
       "alert_path" to "/threads/env/thread-1",
+      "retract_handled" to "true",
     )
     val second = update("ws-2", false) + mapOf(
+      "updated_at" to (now - 1000).toString(),
       "alert_group" to """["env","thread-2"]""",
       "alert_workspace_group" to workspace,
       "alert_title" to "Thread 2",
       "alert_path" to "/threads/env/thread-2",
+      "retract_handled" to "true",
     )
 
     AgentNotifications.receive(context, first)
     AgentNotifications.receive(context, second)
 
+    // Delayed alert from thread-3 in the same workspace must not replace thread-2.
+    AgentNotifications.receive(
+      context,
+      update("ws-late", false) + mapOf(
+        "updated_at" to (now - 1500).toString(),
+        "alert_group" to """["env","thread-3"]""",
+        "alert_workspace_group" to workspace,
+        "alert_title" to "Late Thread 3",
+        "alert_path" to "/threads/env/thread-3",
+        "retract_handled" to "true",
+      ),
+    )
+
     val active = manager.activeNotifications.single()
     assertEquals("Thread 2", active.notification.extras.getString(Notification.EXTRA_TITLE))
+
+    // Stale dismissal for thread-2 must not retract the newer alert.
+    AgentNotifications.receive(
+      context,
+      mapOf(
+        "device_id" to "device",
+        "user_hash" to userHash,
+        "updated_at" to (now - 1500).toString(),
+        "dismiss_thread_group" to """["env","thread-2"]""",
+      ),
+    )
+    assertEquals(1, manager.activeNotifications.size)
 
     // Dismissing thread-1 must not retract thread-2's newer workspace alert.
     AgentNotifications.receive(
       context,
       mapOf(
         "device_id" to "device",
-        "user_hash" to sha256("user:device"),
-        "updated_at" to System.currentTimeMillis().toString(),
+        "user_hash" to userHash,
+        "updated_at" to now.toString(),
         "dismiss_thread_group" to """["env","thread-1"]""",
       ),
     )
     assertEquals(1, manager.activeNotifications.size)
 
-    // Dismissing thread-2 retracts it.
+    // Fresh dismissal for thread-2 retracts it.
     AgentNotifications.receive(
       context,
       mapOf(
         "device_id" to "device",
-        "user_hash" to sha256("user:device"),
-        "updated_at" to System.currentTimeMillis().toString(),
+        "user_hash" to userHash,
+        "updated_at" to (now + 100).toString(),
         "dismiss_thread_group" to """["env","thread-2"]""",
       ),
     )
     assertTrue(manager.activeNotifications.isEmpty())
 
-    // Opening the thread on mobile also retracts its alert.
-    AgentNotifications.receive(context, first + ("alert_id" to "ws-1-again"))
+    // Opening the thread on mobile retracts its alert when retract_handled is enabled.
+    AgentNotifications.receive(
+      context,
+      first + mapOf("alert_id" to "ws-1-again", "updated_at" to (now + 200).toString()),
+    )
     assertEquals(1, manager.activeNotifications.size)
     AgentNotifications.setThreadOnScreen("/threads/env/thread-1", context)
     assertTrue(manager.activeNotifications.isEmpty())

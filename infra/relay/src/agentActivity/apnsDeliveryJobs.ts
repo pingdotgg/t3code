@@ -38,6 +38,8 @@ export const ApnsNotificationPayload = Schema.Struct({
   deepLink: Schema.String,
   phase: Schema.optional(RelayAgentAwarenessPhase),
   updatedAt: Schema.optional(Schema.String),
+  collapseByWorkspace: Schema.optional(Schema.Boolean),
+  retractHandled: Schema.optional(Schema.Boolean),
 });
 export type ApnsNotificationPayload = typeof ApnsNotificationPayload.Type;
 

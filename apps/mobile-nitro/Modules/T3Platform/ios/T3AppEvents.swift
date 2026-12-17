@@ -26,10 +26,25 @@ public final class T3AppEvents: NSObject, UNUserNotificationCenterDelegate, @unc
 
   public static let intentCatalogDidChange = Notification.Name("T3IntentCatalogDidChange")
 
+  private var activeObserver: NSObjectProtocol?
+
   /// Call from `application(_:didFinishLaunchingWithOptions:)`: a tap that launched the app is
   /// only delivered to a delegate set before launch finishes.
   public func install() {
     UNUserNotificationCenter.current().delegate = self
+    lock.withLock {
+      guard activeObserver == nil else { return }
+      activeObserver = NotificationCenter.default.addObserver(
+        forName: UIApplication.didBecomeActiveNotification,
+        object: nil,
+        queue: nil
+      ) { [weak self] _ in
+        guard let self else { return }
+        if let deepLink = self.lock.withLock({ self.suppressedDeepLink }) {
+          self.removeDeliveredNotifications(forDeepLink: deepLink)
+        }
+      }
+    }
   }
 
   public func open(_ url: URL) {
@@ -111,8 +126,11 @@ public final class T3AppEvents: NSObject, UNUserNotificationCenterDelegate, @unc
     let center = UNUserNotificationCenter.current()
     center.getDeliveredNotifications { notifications in
       let identifiers = notifications.compactMap { notification -> String? in
-        let link = (notification.request.content.userInfo["body"] as? [String: Any])?["deepLink"] as? String
-        return link == deepLink ? notification.request.identifier : nil
+        guard let body = notification.request.content.userInfo["body"] as? [String: Any],
+              body["retractHandled"] as? Bool == true,
+              body["deepLink"] as? String == deepLink
+        else { return nil }
+        return notification.request.identifier
       }
       if !identifiers.isEmpty {
         center.removeDeliveredNotifications(withIdentifiers: identifiers)

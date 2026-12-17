@@ -65,10 +65,10 @@ function threadGroupForIds(environmentId: string, threadId: string): string {
 
 function workspaceGroupForActivity(activity: {
   readonly environmentId: string;
+  readonly threadId: string;
   readonly projectId?: string | undefined;
-  readonly projectTitle: string;
 }): string {
-  return JSON.stringify([activity.environmentId, activity.projectId ?? activity.projectTitle]);
+  return JSON.stringify([activity.environmentId, activity.projectId ?? activity.threadId]);
 }
 
 export function androidAlertForState(
@@ -81,7 +81,9 @@ export function androidAlertForState(
   return {
     alert_id: JSON.stringify([state.environmentId, state.threadId, state.phase, state.updatedAt]),
     alert_group: threadGroupForIds(state.environmentId, state.threadId),
-    alert_workspace_group: workspaceGroupForActivity(state),
+    ...(preferences.collapseNotificationsByWorkspace === true && state.projectId
+      ? { alert_workspace_group: workspaceGroupForActivity(state) }
+      : {}),
     alert_title: notification.title,
     alert_body: notification.body,
     alert_path: notification.deepLink,
@@ -107,15 +109,22 @@ export function androidAlertForAggregate(input: {
     const notification = notificationForActivity(first);
     return {
       alert_id: JSON.stringify([first.environmentId, first.threadId, first.phase, first.updatedAt]),
-      alert_group: JSON.stringify([first.environmentId, first.threadId]),
-      alert_workspace_group: workspaceGroupForActivity(first),
+      alert_group: threadGroupForIds(first.environmentId, first.threadId),
+      ...(input.preferences.collapseNotificationsByWorkspace === true && first.projectId
+        ? { alert_workspace_group: workspaceGroupForActivity(first) }
+        : {}),
       alert_title: notification.title,
       alert_body: notification.body,
       alert_path: notification.deepLink,
     };
   }
+  const collapseByWorkspace = input.preferences.collapseNotificationsByWorkspace === true;
+  const allHaveProjectId = activities.every((row) => row.projectId !== undefined);
   const workspaceGroups = new Set(activities.map(workspaceGroupForActivity));
-  const sharedWorkspaceGroup = workspaceGroups.size === 1 ? [...workspaceGroups][0] : undefined;
+  const sharedWorkspaceGroup =
+    collapseByWorkspace && allHaveProjectId && workspaceGroups.size === 1
+      ? [...workspaceGroups][0]
+      : undefined;
   return {
     // Stable group IDs let the native handler deduplicate across jobs, retries, and row orders.
     alert_id: JSON.stringify(
@@ -123,7 +132,15 @@ export function androidAlertForAggregate(input: {
         .map((row) => [row.environmentId, row.threadId, row.phase, row.updatedAt])
         .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
     ),
-    ...(sharedWorkspaceGroup ? { alert_workspace_group: sharedWorkspaceGroup } : {}),
+    ...(sharedWorkspaceGroup
+      ? {
+          alert_workspace_group: sharedWorkspaceGroup,
+          alert_thread_groups: activities
+            .map((row) => threadGroupForIds(row.environmentId, row.threadId))
+            .join("\n"),
+          alert_paths: activities.map((row) => row.deepLink).join("\n"),
+        }
+      : {}),
     alert_title: alert.title,
     alert_body: alert.body,
     // Target the overview so one visible thread cannot suppress other threads' alerts.
@@ -256,6 +273,7 @@ const make = Effect.gen(function* () {
           ? { activities: [] }
           : null;
       let alert: ReturnType<typeof androidAlertForState | typeof androidAlertForAggregate> = null;
+      let currentThreadState: RelayAgentActivityState | null | undefined;
       // Deletions update the card but must not consume another thread's pending completion alert.
       let acknowledgeAggregate = job.state !== null || job.replay === true || aggregate === null;
       if (job.state && preferences.value.notificationsEnabled) {
@@ -264,6 +282,7 @@ const make = Effect.gen(function* () {
           environmentId: job.state.environmentId,
           threadId: job.state.threadId,
         });
+        currentThreadState = state;
         if (
           !previousAggregate &&
           (!state || state.phase !== job.state.phase || state.updatedAt !== job.state.updatedAt)
@@ -327,23 +346,59 @@ const make = Effect.gen(function* () {
       }
       const displayedAggregate = preferences.value.liveActivitiesEnabled ? aggregate : null;
       const active = (displayedAggregate?.activeCount ?? 0) > 0;
-      if (!displayedAggregate && !alert && !previousAggregate && job.state !== null) return;
+      const retractHandled = preferences.value.retractHandledNotifications === true;
       const dismissEnvironmentId = job.state?.environmentId ?? job.environmentId;
       const dismissThreadId = job.state?.threadId ?? job.threadId;
-      const dismissThreadGroup =
-        alert === null &&
+      let dismissThreadGroup: string | undefined;
+      if (
+        retractHandled &&
+        preferences.value.notificationsEnabled &&
         job.replay !== true &&
         dismissEnvironmentId &&
         dismissThreadId &&
         (job.state === null || job.state.phase === "running" || job.state.phase === "starting")
-          ? threadGroupForIds(dismissEnvironmentId, dismissThreadId)
-          : undefined;
+      ) {
+        const candidateGroup = threadGroupForIds(dismissEnvironmentId, dismissThreadId);
+        const alertedGroups = new Set<string>([
+          ...(alert && "alert_group" in alert && alert.alert_group ? [alert.alert_group] : []),
+          ...(alert && "alert_thread_groups" in alert && alert.alert_thread_groups
+            ? alert.alert_thread_groups.split("\n")
+            : []),
+        ]);
+        if (!alertedGroups.has(candidateGroup)) {
+          // Revalidate current state so a delayed running/clear job cannot cancel a newer alert.
+          const latestState =
+            currentThreadState !== undefined
+              ? currentThreadState
+              : yield* rows.getForUserThread({
+                  userId: job.userId,
+                  environmentId: dismissEnvironmentId,
+                  threadId: dismissThreadId,
+                });
+          if (
+            latestState === null ||
+            latestState.phase === "running" ||
+            latestState.phase === "starting"
+          ) {
+            dismissThreadGroup = candidateGroup;
+          }
+        }
+      }
+      if (
+        !displayedAggregate &&
+        !alert &&
+        !dismissThreadGroup &&
+        !previousAggregate &&
+        job.state !== null
+      )
+        return;
       const data: Record<string, string> = {
         t3_kind: "agent_activity",
         ...androidRecipientData(job.userId, job.deviceId, target.app_version),
         updated_at: String(now.epochMilliseconds),
         ...androidActivityData(displayedAggregate),
         ...alert,
+        ...(retractHandled ? { retract_handled: "true" } : {}),
         ...(dismissThreadGroup ? { dismiss_thread_group: dismissThreadGroup } : {}),
       };
       if (alert) {
@@ -358,6 +413,7 @@ const make = Effect.gen(function* () {
         token: job.token,
         packageName: target.bundle_id,
         alert: alert !== null,
+        collapse: alert === null && dismissThreadGroup === undefined,
         data: fitFcmData(data),
       });
       if (result.unregistered) {

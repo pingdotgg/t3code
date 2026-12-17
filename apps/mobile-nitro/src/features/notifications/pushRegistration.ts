@@ -163,7 +163,10 @@ async function registerOnce(overrideLiveActivities?: boolean): Promise<boolean> 
   // Android FCM data delivery is independent of notification permission; iOS requires permission.
   const pushToken = permission === "granted" || isAndroid ? await readPushToken() : null;
   // Read after the waits above so a switch flipped meanwhile is what gets sent.
-  const notifyOnCompletion = readPreferences().notificationsOnlyWhenNeeded !== true;
+  const currentPrefs = readPreferences();
+  const notifyOnCompletion = currentPrefs.notificationsOnlyWhenNeeded !== true;
+  const collapseNotificationsByWorkspace = currentPrefs.collapseNotificationsByWorkspace === true;
+  const retractHandledNotifications = currentPrefs.retractHandledNotifications === true;
   const parsedMajor = Number.parseInt(build.systemVersion.split(".")[0] ?? "", 10);
   const payload: RelayDeviceRegistrationRequest = isAndroid
     ? {
@@ -182,6 +185,8 @@ async function registerOnce(overrideLiveActivities?: boolean): Promise<boolean> 
           notifyOnInput: true,
           notifyOnCompletion,
           notifyOnFailure: true,
+          collapseNotificationsByWorkspace,
+          retractHandledNotifications,
         },
       }
     : {
@@ -201,6 +206,8 @@ async function registerOnce(overrideLiveActivities?: boolean): Promise<boolean> 
           notifyOnInput: true,
           notifyOnCompletion,
           notifyOnFailure: true,
+          collapseNotificationsByWorkspace,
+          retractHandledNotifications,
         },
       };
   const signature = JSON.stringify(payload);

@@ -43,7 +43,7 @@ interface ApnsLiveActivityRequest {
 interface ApnsPushNotificationRequest {
   readonly token: string;
   readonly priority: "10";
-  readonly collapseId: string;
+  readonly collapseId?: string;
   readonly payload: unknown;
 }
 
@@ -229,17 +229,17 @@ function fnv1a64Hex(value: string): string {
   return hash.toString(16).padStart(16, "0");
 }
 
-function notificationCollapseId(notification: ApnsNotificationPayload): string {
-  // APNs caps apns-collapse-id at 64 bytes. Hash the workspace (or thread fallback)
-  // so every workspace keeps at most one latest alert in Notification Center.
-  if (notification.projectId) {
+function notificationCollapseId(notification: ApnsNotificationPayload): string | undefined {
+  // APNs caps apns-collapse-id at 64 bytes. Hash the workspace so opting into
+  // workspace collapse keeps at most one latest alert per workspace.
+  if (notification.collapseByWorkspace === true && notification.projectId) {
     return `t3-ws-${fnv1a64Hex(JSON.stringify([notification.environmentId, notification.projectId]))}`;
   }
-  return `t3-th-${fnv1a64Hex(JSON.stringify([notification.environmentId, notification.threadId]))}`;
+  return undefined;
 }
 
 function notificationThreadId(notification: ApnsNotificationPayload): string {
-  if (notification.projectId) {
+  if (notification.collapseByWorkspace === true && notification.projectId) {
     return `${notification.environmentId}/${notification.projectId}`;
   }
   return notification.threadId.length > 0
@@ -251,10 +251,11 @@ function makePushNotificationRequest(input: {
   readonly token: string;
   readonly notification: ApnsNotificationPayload;
 }): ApnsPushNotificationRequest {
+  const collapseId = notificationCollapseId(input.notification);
   return {
     token: input.token,
     priority: "10",
-    collapseId: notificationCollapseId(input.notification),
+    ...(collapseId === undefined ? {} : { collapseId }),
     payload: {
       aps: {
         alert: {
@@ -270,6 +271,7 @@ function makePushNotificationRequest(input: {
         ...(input.notification.projectId ? { projectId: input.notification.projectId } : {}),
         threadId: input.notification.threadId,
         deepLink: input.notification.deepLink,
+        ...(input.notification.retractHandled ? { retractHandled: true } : {}),
       },
     },
   };
@@ -398,7 +400,7 @@ const make = Effect.gen(function* () {
           "apns-priority": input.request.priority,
           "apns-push-type": "alert",
           "apns-topic": input.credentials.bundleId,
-          "apns-collapse-id": input.request.collapseId,
+          ...(input.request.collapseId ? { "apns-collapse-id": input.request.collapseId } : {}),
         }),
         HttpClientRequest.bodyJson(input.request.payload),
         Effect.flatMap(httpClient.execute),

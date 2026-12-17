@@ -202,7 +202,13 @@ function notificationForState(input: {
   }
   const preferences = parsePreferences(input.target.preferences_json);
   if (!shouldAlertForActivity({ ...state, preferences, nowMs: input.nowMs })) return null;
-  return notificationForActivity({ ...state, status: statusForPhase(state.phase) });
+  return {
+    ...notificationForActivity({ ...state, status: statusForPhase(state.phase) }),
+    ...(preferences?.collapseNotificationsByWorkspace === true
+      ? { collapseByWorkspace: true }
+      : {}),
+    ...(preferences?.retractHandledNotifications === true ? { retractHandled: true } : {}),
+  };
 }
 
 // Suppressed Live Activity updates must not fall back to alert pushes or unchanged replays would ring.

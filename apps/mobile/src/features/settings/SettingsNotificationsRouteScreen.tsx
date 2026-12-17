@@ -253,6 +253,12 @@ function ConfiguredSettingsNotificationsRouteScreen() {
   const notificationsOnlyWhenNeeded =
     AsyncResult.isSuccess(preferencesResult) &&
     preferencesResult.value.notificationsOnlyWhenNeeded === true;
+  const collapseNotificationsByWorkspace =
+    AsyncResult.isSuccess(preferencesResult) &&
+    preferencesResult.value.collapseNotificationsByWorkspace === true;
+  const retractHandledNotifications =
+    AsyncResult.isSuccess(preferencesResult) &&
+    preferencesResult.value.retractHandledNotifications === true;
   const canClearLiveActivitiesPreference =
     AsyncResult.isSuccess(preferencesResult) &&
     preferencesResult.value.liveActivitiesEnabled !== false;
@@ -315,12 +321,16 @@ function ConfiguredSettingsNotificationsRouteScreen() {
     );
   };
 
-  const handleOnlyWhenNeededChange = async (value: boolean) => {
+  const handleNotificationPreferenceChange = async (patch: {
+    readonly notificationsOnlyWhenNeeded?: boolean;
+    readonly collapseNotificationsByWorkspace?: boolean;
+    readonly retractHandledNotifications?: boolean;
+  }) => {
     setSavingOnlyWhenNeeded(true);
-    const saved = await savePreferences({ notificationsOnlyWhenNeeded: value });
+    const saved = await savePreferences(patch);
     if (saved._tag === "Success") {
       const registered = await runtime.runPromiseExit(
-        updateAgentAwarenessRegistrationPreferences({ notificationsOnlyWhenNeeded: value }),
+        updateAgentAwarenessRegistrationPreferences(patch),
       );
       if (Exit.isFailure(registered) && !Cause.hasInterruptsOnly(registered.cause)) {
         Dialog.alert(
@@ -605,7 +615,39 @@ function ConfiguredSettingsNotificationsRouteScreen() {
               savingOnlyWhenNeeded
             }
             value={notificationsOnlyWhenNeeded}
-            onValueChange={(value) => void handleOnlyWhenNeededChange(value)}
+            onValueChange={(value) =>
+              void handleNotificationPreferenceChange({ notificationsOnlyWhenNeeded: value })
+            }
+          />
+          <SettingsSwitchRow
+            icon="folder"
+            label={gt`One notification per workspace`}
+            subtitle={gt`Replace earlier alerts from the same workspace with the latest one.`}
+            disabled={
+              !agentAwarenessPlatform.supported ||
+              !agentAwarenessPushAvailable ||
+              !preferencesReady ||
+              savingOnlyWhenNeeded
+            }
+            value={collapseNotificationsByWorkspace}
+            onValueChange={(value) =>
+              void handleNotificationPreferenceChange({ collapseNotificationsByWorkspace: value })
+            }
+          />
+          <SettingsSwitchRow
+            icon="checkmark.circle"
+            label={gt`Dismiss handled notifications`}
+            subtitle={gt`Automatically clear alerts when you reply to, settle, or open a thread.`}
+            disabled={
+              !agentAwarenessPlatform.supported ||
+              !agentAwarenessPushAvailable ||
+              !preferencesReady ||
+              savingOnlyWhenNeeded
+            }
+            value={retractHandledNotifications}
+            onValueChange={(value) =>
+              void handleNotificationPreferenceChange({ retractHandledNotifications: value })
+            }
           />
           <SettingsSwitchRow
             disabled={

@@ -157,11 +157,15 @@ export function NotificationsScreen() {
     );
   };
 
-  const onOnlyWhenNeededChange = async (notificationsOnlyWhenNeeded: boolean) => {
+  const saveNotificationPreference = async (patch: {
+    readonly notificationsOnlyWhenNeeded?: boolean;
+    readonly collapseNotificationsByWorkspace?: boolean;
+    readonly retractHandledNotifications?: boolean;
+  }) => {
     setSavingOnlyWhenNeeded(true);
     try {
       // The switch reads memory, so the relay follows it even if the file write fails.
-      await savePreferences({ notificationsOnlyWhenNeeded }).catch(() => undefined);
+      await savePreferences(patch).catch(() => undefined);
       if (!(await refreshPushRegistration())) {
         void showAlert(
           mNow(msg("Couldn't update notifications")),
@@ -306,7 +310,31 @@ export function NotificationsScreen() {
           description={m(msg("Approvals, questions and failures. Finished turns stay quiet."))}
           value={preferencesLoaded ? preferences.notificationsOnlyWhenNeeded : null}
           disabled={savingOnlyWhenNeeded}
-          onChange={(value) => void onOnlyWhenNeededChange(value)}
+          onChange={(value) =>
+            void saveNotificationPreference({ notificationsOnlyWhenNeeded: value })
+          }
+        />
+        <ToggleRow
+          title={m(msg("One notification per workspace"))}
+          description={m(
+            msg("Replace earlier alerts from the same workspace with the latest one."),
+          )}
+          value={preferencesLoaded ? preferences.collapseNotificationsByWorkspace : null}
+          disabled={savingOnlyWhenNeeded}
+          onChange={(value) =>
+            void saveNotificationPreference({ collapseNotificationsByWorkspace: value })
+          }
+        />
+        <ToggleRow
+          title={m(msg("Dismiss handled notifications"))}
+          description={m(
+            msg("Automatically clear alerts when you reply to, settle, or open a thread."),
+          )}
+          value={preferencesLoaded ? preferences.retractHandledNotifications : null}
+          disabled={savingOnlyWhenNeeded}
+          onChange={(value) =>
+            void saveNotificationPreference({ retractHandledNotifications: value })
+          }
         />
         <ToggleRow
           title={liveActivityTitle}

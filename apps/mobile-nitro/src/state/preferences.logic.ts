@@ -302,6 +302,10 @@ const Preferences = Schema.Struct({
   liveActivitiesEnabled: Schema.Boolean,
   /** Push only approvals, questions and failures; finished turns stay quiet. */
   notificationsOnlyWhenNeeded: Schema.Boolean,
+  /** Replace earlier notifications from the same workspace with the latest one. */
+  collapseNotificationsByWorkspace: Schema.Boolean,
+  /** Automatically retract alerts when a thread is replied to, settled, or opened. */
+  retractHandledNotifications: Schema.Boolean,
   /** Whether haptic ticks play while assistant replies stream in. */
   streamingHapticsEnabled: Schema.Boolean,
   /** Scale attached images down to 2000px on the longest edge. */
@@ -361,6 +365,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
   rawAudioEnabled: null,
   liveActivitiesEnabled: true,
   notificationsOnlyWhenNeeded: false,
+  collapseNotificationsByWorkspace: false,
+  retractHandledNotifications: false,
   streamingHapticsEnabled: false,
   resizeImageAttachments: true,
   openThreadsAtLastUserMessage: false,
@@ -594,6 +600,14 @@ export function decodePreferences(raw: string | undefined): Preferences {
     notificationsOnlyWhenNeeded: boolOr(
       record.notificationsOnlyWhenNeeded,
       DEFAULT_PREFERENCES.notificationsOnlyWhenNeeded,
+    ),
+    collapseNotificationsByWorkspace: boolOr(
+      record.collapseNotificationsByWorkspace,
+      DEFAULT_PREFERENCES.collapseNotificationsByWorkspace,
+    ),
+    retractHandledNotifications: boolOr(
+      record.retractHandledNotifications,
+      DEFAULT_PREFERENCES.retractHandledNotifications,
     ),
     streamingHapticsEnabled: boolOr(
       record.streamingHapticsEnabled,

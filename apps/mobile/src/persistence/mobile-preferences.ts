@@ -146,6 +146,10 @@ export interface Preferences {
   readonly liveActivitiesEnabled?: boolean;
   /** Push only approvals, questions and failures; finished turns stay quiet. */
   readonly notificationsOnlyWhenNeeded?: boolean;
+  /** Replace earlier notifications from the same workspace with the latest one. */
+  readonly collapseNotificationsByWorkspace?: boolean;
+  /** Automatically retract alerts when a thread is replied to, settled, or opened. */
+  readonly retractHandledNotifications?: boolean;
   readonly themeId?: MobileThemeId;
   readonly lightThemeId?: MobileThemeId;
   readonly darkThemeId?: MobileThemeId;
@@ -274,6 +278,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     pullRequestMergeMethod?: PullRequestMergeMethod;
     liveActivitiesEnabled?: boolean;
     notificationsOnlyWhenNeeded?: boolean;
+    collapseNotificationsByWorkspace?: boolean;
+    retractHandledNotifications?: boolean;
     themeId?: MobileThemeId;
     lightThemeId?: MobileThemeId;
     darkThemeId?: MobileThemeId;
@@ -370,6 +376,12 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.notificationsOnlyWhenNeeded === "boolean") {
     preferences.notificationsOnlyWhenNeeded = parsed.notificationsOnlyWhenNeeded;
+  }
+  if (typeof parsed.collapseNotificationsByWorkspace === "boolean") {
+    preferences.collapseNotificationsByWorkspace = parsed.collapseNotificationsByWorkspace;
+  }
+  if (typeof parsed.retractHandledNotifications === "boolean") {
+    preferences.retractHandledNotifications = parsed.retractHandledNotifications;
   }
   if (
     typeof parsed.themeId === "string" &&

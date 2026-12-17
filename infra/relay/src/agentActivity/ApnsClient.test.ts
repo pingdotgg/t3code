@@ -136,13 +136,24 @@ describe("ApnsClient", () => {
           deepLink: "/threads/env/thread",
         },
       });
-      expect(request.collapseId.length).toBeLessThanOrEqual(64);
+      expect(request.collapseId).toBeUndefined();
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("collapses push notifications per workspace when projectId is present", () =>
+  it.effect("collapses push notifications per workspace only when opted in", () =>
     Effect.gen(function* () {
       const apns = yield* ApnsClient.ApnsClient;
+      const defaultRequest = apns.makePushNotificationRequest({
+        token: "push-token",
+        notification: {
+          title: "First thread",
+          body: "Done: Project",
+          environmentId: "env",
+          projectId: "proj-1",
+          threadId: "thread-1",
+          deepLink: "/threads/env/thread-1",
+        },
+      });
       const first = apns.makePushNotificationRequest({
         token: "push-token",
         notification: {
@@ -152,6 +163,8 @@ describe("ApnsClient", () => {
           projectId: "proj-1",
           threadId: "thread-1",
           deepLink: "/threads/env/thread-1",
+          collapseByWorkspace: true,
+          retractHandled: true,
         },
       });
       const second = apns.makePushNotificationRequest({
@@ -163,6 +176,7 @@ describe("ApnsClient", () => {
           projectId: "proj-1",
           threadId: "thread-2",
           deepLink: "/threads/env/thread-2",
+          collapseByWorkspace: true,
         },
       });
       const otherProject = apns.makePushNotificationRequest({
@@ -174,15 +188,21 @@ describe("ApnsClient", () => {
           projectId: "proj-2",
           threadId: "thread-3",
           deepLink: "/threads/env/thread-3",
+          collapseByWorkspace: true,
         },
       });
 
+      expect(defaultRequest.collapseId).toBeUndefined();
+      expect(defaultRequest.payload).toMatchObject({
+        aps: { "thread-id": "env/thread-1" },
+      });
+      expect(first.collapseId).toBeDefined();
       expect(first.collapseId).toBe(second.collapseId);
       expect(first.collapseId).not.toBe(otherProject.collapseId);
-      expect(first.collapseId.length).toBeLessThanOrEqual(64);
+      expect(first.collapseId!.length).toBeLessThanOrEqual(64);
       expect(first.payload).toMatchObject({
         aps: { "thread-id": "env/proj-1" },
-        body: { projectId: "proj-1", threadId: "thread-1" },
+        body: { projectId: "proj-1", threadId: "thread-1", retractHandled: true },
       });
     }).pipe(Effect.provide(layerTest)),
   );
