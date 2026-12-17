@@ -49,7 +49,7 @@ export function MemorySettingsPanel() {
       <SettingsSection
         id="memory-project"
         title={gt`Project`}
-        description={gt`Memory belongs to one project. Claude reads these files at the start of every session in it.`}
+        description={gt`Memory belongs to one project. Claude loads MEMORY.md at the start of every session in it and opens the other files when it needs them.`}
       >
         <SettingsRow
           title={gt`Project`}
@@ -123,19 +123,25 @@ function MemorySections({
     const name = withExtension(draft.name.trim());
     const result = await write({
       environmentId,
-      input: { projectId, name, content: draft.content },
+      input: { projectId, name, content: draft.content, createOnly: draft.isNew },
     });
     setBusy(false);
     if (result._tag === "Success") setDraft(null);
   };
   const drop = async (name: string) => {
     setConfirming(null);
-    await remove({ environmentId, input: { projectId, name } });
+    const result = await remove({ environmentId, input: { projectId, name } });
+    if (result._tag === "Success" && draft !== null && withExtension(draft.name.trim()) === name) {
+      setDraft(null);
+    }
   };
 
   const fileList = files.data?.files ?? [];
   const noteList = notes.data?.observations ?? [];
   const draftName = draft === null ? "" : withExtension(draft.name.trim());
+  const nameTaken =
+    draft?.isNew === true &&
+    fileList.some((file) => file.name.toLowerCase() === draftName.toLowerCase());
   const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 
   return (
@@ -182,7 +188,12 @@ function MemorySections({
                   </>
                 ) : (
                   <>
-                    <Button size="compact" variant="outline" onClick={() => void edit(file.name)}>
+                    <Button
+                      size="compact"
+                      variant="outline"
+                      disabled={draft !== null}
+                      onClick={() => void edit(file.name)}
+                    >
                       {canWrite ? gt`Edit` : gt`View`}
                     </Button>
                     {canWrite ? (
@@ -216,6 +227,11 @@ function MemorySections({
               value={draft.content}
               onChange={(event) => setDraft({ ...draft, content: event.target.value })}
             />
+            {nameTaken ? (
+              <p className="text-destructive-foreground text-xs">
+                {gt`A memory file with this name already exists.`}
+              </p>
+            ) : null}
             <div className="flex justify-end gap-1.5">
               <Button size="compact" variant="outline" onClick={() => setDraft(null)}>
                 {canWrite ? gt`Cancel` : gt`Close`}
@@ -223,7 +239,7 @@ function MemorySections({
               {canWrite ? (
                 <Button
                   size="compact"
-                  disabled={busy || !MEMORY_NAME.test(draftName)}
+                  disabled={busy || nameTaken || !MEMORY_NAME.test(draftName)}
                   onClick={() => void save()}
                 >
                   {gt`Save`}

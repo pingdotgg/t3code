@@ -20,6 +20,7 @@ import * as ProjectService from "./ProjectService.ts";
 const MEMORY_NAME = /^[A-Za-z0-9._-]+\.md$/;
 const MEMORY_INDEX = "MEMORY.md";
 const CLAUDE_MEM_LIMIT = 50;
+const MEMORY_READ_LIMIT_BYTES = 1024 * 1024;
 
 export const encodeClaudeProjectDir = (cwd: string): string => cwd.replace(/[^a-zA-Z0-9]/g, "-");
 
@@ -33,6 +34,15 @@ export class MemoryFilesError extends Schema.TaggedError<MemoryFilesError>()("Me
 
 export type MemoryFileEntry = ProjectMemoryListResult["files"][number];
 export type ClaudeMemNote = ProjectClaudeMemResult["observations"][number];
+
+export const resolveClaudeConfigDir = (
+  path: Path.Path,
+  configured: string | undefined,
+  home: string,
+): string => {
+  const trimmed = configured?.trim() ?? "";
+  return trimmed === "" ? path.join(home, ".claude") : path.resolve(trimmed);
+};
 
 const toFilesError = (cause: unknown) =>
   new MemoryFilesError({ message: cause instanceof Error ? cause.message : String(cause) });
@@ -66,12 +76,15 @@ export const listMemoryFiles = Effect.fn("MemoryFiles.list")(function* (memoryDi
   );
   const files: MemoryFileEntry[] = [];
   for (const name of names.filter((entry) => MEMORY_NAME.test(entry)).toSorted()) {
-    const info = yield* fs.stat(path.join(memoryDir, name)).pipe(Effect.mapError(toFilesError));
-    if (info.type !== "File") continue;
+    const info = yield* fs.stat(path.join(memoryDir, name)).pipe(Effect.option);
+    if (Option.isNone(info) || info.value.type !== "File") continue;
     files.push({
       name,
-      size: Number(info.size),
-      modifiedAtMs: Option.match(info.mtime, { onNone: () => 0, onSome: (date) => date.getTime() }),
+      size: Number(info.value.size),
+      modifiedAtMs: Option.match(info.value.mtime, {
+        onNone: () => 0,
+        onSome: (date) => date.getTime(),
+      }),
     });
   }
   return files;
@@ -83,6 +96,12 @@ export const readMemoryFile = Effect.fn("MemoryFiles.read")(function* (
 ) {
   const fs = yield* FileSystem.FileSystem;
   const file = yield* resolveMemoryFile(memoryDir, name);
+  const info = yield* fs.stat(file).pipe(Effect.mapError(toFilesError));
+  if (Number(info.size) > MEMORY_READ_LIMIT_BYTES) {
+    return yield* new MemoryFilesError({
+      message: "That memory file is too large to open (over 1 MiB).",
+    });
+  }
   return yield* fs.readFileString(file).pipe(Effect.mapError(toFilesError));
 });
 
@@ -90,11 +109,20 @@ export const writeMemoryFile = Effect.fn("MemoryFiles.write")(function* (
   memoryDir: string,
   name: string,
   content: string,
+  options?: { readonly createOnly?: boolean | undefined },
 ) {
   const fs = yield* FileSystem.FileSystem;
   const file = yield* resolveMemoryFile(memoryDir, name);
   yield* fs.makeDirectory(memoryDir, { recursive: true }).pipe(Effect.mapError(toFilesError));
-  yield* fs.writeFileString(file, content).pipe(Effect.mapError(toFilesError));
+  yield* fs
+    .writeFileString(file, content, options?.createOnly === true ? { flag: "wx" } : undefined)
+    .pipe(
+      Effect.mapError((error) =>
+        error.reason._tag === "AlreadyExists"
+          ? new MemoryFilesError({ message: `A memory file named ${name} already exists.` })
+          : toFilesError(error),
+      ),
+    );
 });
 
 export const removeMemoryFile = Effect.fn("MemoryFiles.remove")(function* (
@@ -109,7 +137,8 @@ export const removeMemoryFile = Effect.fn("MemoryFiles.remove")(function* (
   if (name === MEMORY_INDEX) return;
   const text = yield* fs.readFileString(index).pipe(Effect.option);
   if (Option.isNone(text)) return;
-  const kept = text.value.split("\n").filter((line) => !line.includes(`(${name})`));
+  const pointer = new RegExp(`^\\s*[-*]\\s+\\[.*\\]\\(${name.replace(/\./g, "\\.")}\\)`);
+  const kept = text.value.split("\n").filter((line) => !pointer.test(line));
   yield* fs.writeFileString(index, kept.join("\n")).pipe(Effect.mapError(toFilesError));
 });
 
@@ -164,6 +193,7 @@ export class MemoryFiles extends Context.Service<
       readonly projectId: ProjectId;
       readonly name: string;
       readonly content: string;
+      readonly createOnly?: boolean | undefined;
     }) => Effect.Effect<{}, MemoryFilesError | MemoryPathError>;
     readonly remove: (input: {
       readonly projectId: ProjectId;
@@ -181,7 +211,7 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const home = yield* HostProcess.HomeDirectory;
   const configured = yield* Config.String("CLAUDE_CONFIG_DIR").pipe(Config.option);
-  const configDir = Option.getOrElse(configured, () => path.join(home, ".claude"));
+  const configDir = resolveClaudeConfigDir(path, Option.getOrUndefined(configured), home);
 
   const project = Effect.fn("MemoryFiles.project")(function* (projectId: ProjectId) {
     const found = yield* projects.getById(projectId).pipe(Effect.mapError(toFilesError));
@@ -205,9 +235,14 @@ const make = Effect.gen(function* () {
       const root = yield* project(projectId);
       return { content: yield* provide(readMemoryFile(memoryDirOf(root), name)) };
     }),
-    write: Effect.fn("MemoryFiles.service.write")(function* ({ projectId, name, content }) {
+    write: Effect.fn("MemoryFiles.service.write")(function* ({
+      projectId,
+      name,
+      content,
+      createOnly,
+    }) {
       const root = yield* project(projectId);
-      yield* provide(writeMemoryFile(memoryDirOf(root), name, content));
+      yield* provide(writeMemoryFile(memoryDirOf(root), name, content, { createOnly }));
       return {};
     }),
     remove: Effect.fn("MemoryFiles.service.remove")(function* ({ projectId, name }) {

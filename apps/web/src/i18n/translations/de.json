@@ -9628,7 +9628,10 @@
     [
       "count",
       "plural",
-      { "one": [["count"], " Subagent läuft"], "other": [["count"], " Subagenten laufen"] }
+      {
+        "one": [["count"], " Subagent läuft"],
+        "other": [["count"], " Subagenten laufen"]
+      }
     ]
   ],
   "6776c8c65bce6d94": [
@@ -17981,7 +17984,7 @@
   "25a4a012dd886310": "Dieser Name wird oben bereits verwendet.",
   "00d8e3b4b0df9b81": "Gib einen Wert ein oder entferne ihn.",
   "5528dc2da8d80128": "Geheim",
-  "9611d20e2b1e5acc": "Das Gedächtnis gehört zu einem Projekt. Claude liest diese Dateien zu Beginn jeder Sitzung darin.",
+  "c60448cd671e977f": "Das Gedächtnis gehört zu einem Projekt. Claude lädt MEMORY.md zu Beginn jeder Sitzung darin und öffnet die anderen Dateien bei Bedarf.",
   "be186309bc160b94": "Keine Projekte",
   "f84849f1a56ac954": "Claude-Gedächtnisdateien",
   "8e999a3e77c6d9cc": "Neue Datei",
@@ -22652,6 +22655,7 @@
   "975bae8637348e11": "Diese Dateien passen nicht zusammen. Was bisher lief, läuft weiter.",
   "f1b07f6969cbae2f": "Dateiname",
   "a08f0788d0bc6d52": "notizen.md",
+  "ecfafb99aae4fe5b": "Eine Gedächtnisdatei mit diesem Namen existiert bereits.",
   "83401caeac18f38d": "claude-mem-Notizen",
   "83605ad9a4cd26ee": "Nur lesbar. Diese Notizen stammen von claude-mem; bearbeite sie dort.",
   "73b228538e824a41": "Keine claude-mem-Notizen für dieses Projekt",

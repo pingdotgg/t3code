@@ -446,7 +446,7 @@ export const layerProduction = Layer.mergeAll(
   layerCore,
   layerManagedProjectFoldersProvided,
   GraphifyContext.layer,
-  MemoryFiles.layer.pipe(Layer.provide(layerProjectService)),
+  MemoryFiles.layer,
   layerThreadLaunchProvided,
   layerThreadImportProvided,
   layerScheduledTaskProvided,

@@ -631,6 +631,8 @@ export type ProjectMemoryReadResult = typeof ProjectMemoryReadResult.Type;
 export const ProjectMemoryWriteInput = Schema.Struct({
   ...ProjectMemoryTarget.fields,
   content: Schema.String.check(Schema.isMaxLength(PROJECT_MEMORY_MAX_CONTENT_LENGTH)),
+  /** Fail instead of replacing a file that already exists. */
+  createOnly: Schema.optionalKey(Schema.Boolean),
 });
 export type ProjectMemoryWriteInput = typeof ProjectMemoryWriteInput.Type;
 

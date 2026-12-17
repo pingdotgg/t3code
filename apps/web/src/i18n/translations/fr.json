@@ -9604,7 +9604,10 @@
     [
       "count",
       "plural",
-      { "one": [["count"], " sous-agent en cours"], "other": [["count"], " sous-agents en cours"] }
+      {
+        "one": [["count"], " sous-agent en cours"],
+        "other": [["count"], " sous-agents en cours"]
+      }
     ]
   ],
   "6776c8c65bce6d94": [
@@ -17992,7 +17995,7 @@
   "25a4a012dd886310": "Ce nom est déjà utilisé plus haut.",
   "00d8e3b4b0df9b81": "Saisissez une valeur ou retirez-la.",
   "5528dc2da8d80128": "Secret",
-  "9611d20e2b1e5acc": "La mémoire appartient à un projet. Claude lit ces fichiers au début de chaque session dans ce projet.",
+  "c60448cd671e977f": "La mémoire appartient à un projet. Claude charge MEMORY.md au début de chaque session dans ce projet et ouvre les autres fichiers quand il en a besoin.",
   "be186309bc160b94": "Aucun projet",
   "f84849f1a56ac954": "Fichiers de mémoire de Claude",
   "8e999a3e77c6d9cc": "Nouveau fichier",
@@ -22688,6 +22691,7 @@
   "975bae8637348e11": "Ces fichiers ne sont pas cohérents entre eux. Ce qui s’exécutait avant continue de s’exécuter.",
   "f1b07f6969cbae2f": "Nom du fichier",
   "a08f0788d0bc6d52": "notes.md",
+  "ecfafb99aae4fe5b": "Un fichier de mémoire portant ce nom existe déjà.",
   "83401caeac18f38d": "Notes claude-mem",
   "83605ad9a4cd26ee": "Lecture seule. Ces notes viennent de claude-mem ; modifiez-les là-bas.",
   "73b228538e824a41": "Aucune note claude-mem pour ce projet",
