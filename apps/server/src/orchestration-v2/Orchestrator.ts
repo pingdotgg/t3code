@@ -5562,10 +5562,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               command.continuation === undefined
             ? "switch worktrees"
             : undefined;
+      // A thread can keep another provider's idle session bound; only the active run's own matters.
       if (
         activeTurnBlocks !== undefined &&
         (yield* loadProjectionForCommand(command, ["runs"], { turnItemTypes: [] })).runs.some(
-          (run) => run.status === "starting" || run.status === "running",
+          (run) =>
+            (run.status === "starting" || run.status === "running") &&
+            liveSessions.some((session) => session.providerInstanceId === run.providerInstanceId),
         )
       ) {
         return yield* new OrchestratorDispatchError({

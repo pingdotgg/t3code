@@ -25,7 +25,6 @@ import type * as PlatformError from "effect/PlatformError";
 
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -33,6 +32,7 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import type { McpInvocationScope, McpThreadInvocationScope } from "./McpInvocationContext.ts";
+import { dispatchFailure, unavailable } from "./threadAccess.ts";
 
 export class WorktreeMcpService extends Context.Service<
   WorktreeMcpService,
@@ -407,11 +407,14 @@ const make = Effect.gen(function* () {
                 if (Cause.hasInterruptsOnly(cause)) {
                   return Effect.failCause(cause as Cause.Cause<never>);
                 }
-                const squashed = Cause.squash(cause);
+                const error = Cause.findErrorOption(cause);
+                const reason = Option.isSome(error)
+                  ? dispatchFailure(error.value).message
+                  : unavailable().message;
                 return Effect.fail(
                   failure(
                     "operation_failed",
-                    `Unable to re-point the thread at the worktree: ${userFacingDispatchErrorMessage(squashed) ?? errorMessage(squashed)}`,
+                    `Unable to re-point the thread at the worktree: ${reason}`,
                   ),
                 );
               }),
