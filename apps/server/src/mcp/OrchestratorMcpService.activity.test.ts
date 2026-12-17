@@ -19,6 +19,7 @@ import {
   type ThreadPullRequestLink,
   TurnItemId,
 } from "@t3tools/contracts";
+import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -758,6 +759,80 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
         expect(webhookTool.earlierPosition).toBeUndefined();
       }).pipe(Effect.provide(layer));
     }),
+  );
+
+  it.effect(
+    "readThread shows a short reply's words after inline assistant quotes on its first page",
+    () =>
+      Effect.gen(function* () {
+        const itemId = TurnItemId.make("turn-item-mcp-quoted-reply");
+        const messageId = MessageId.make("message-mcp-quoted-reply");
+        const shell = makeShell({ threadId: parentThreadId, title: "Parent" });
+        const projection = makeProjection(shell, {
+          runs: [makeRun({ id: activeRunId, ordinal: 1, status: "completed" })],
+        });
+        const quote = (index: number) =>
+          serializeAssistantCitation({
+            version: 1,
+            environmentId,
+            threadId: parentThreadId,
+            messageId: MessageId.make(`message-mcp-quoted-${index}`),
+            text: "引".repeat(200),
+            start: 0,
+            end: 200,
+            prefix: "",
+            suffix: "",
+          });
+        const instruction = "Now apply all three.";
+        const text = `See ${quote(1)} and ${quote(2)} and ${quote(3)}. ${instruction}`;
+        const row: OrchestrationV2ThreadProjection["visibleTurnItems"][number] = {
+          position: 0,
+          visibility: "local",
+          sourceThreadId: parentThreadId,
+          sourceItemId: itemId,
+          item: {
+            id: itemId,
+            threadId: parentThreadId,
+            runId: activeRunId,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 0,
+            type: "user_message",
+            messageId,
+            createdBy: "user",
+            creationSource: "web",
+            inputIntent: "turn_start",
+            attachments: [],
+            status: "completed",
+            title: null,
+            text,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+          },
+        };
+        const layer = layerService({
+          getTimelinePage: () =>
+            Effect.succeed({ items: [row], totalItems: 1, hasMore: false, hasEarlier: false }),
+          getThreadRecords: () => Effect.succeed(projection),
+          getProjectThreadRecords: () => Effect.succeed(projection),
+          getRunCount: () => Effect.succeed(projection.runs.length),
+          getThreadShell: () => Effect.succeed(shell),
+        });
+
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const result = yield* service.readThread(makeScope(), {
+            threadId: parentThreadId,
+            view: "messages",
+            maxCharsPerItem: 1_500,
+          });
+          expect(result.items[0]?.text).toContain(instruction);
+        }).pipe(Effect.provide(layer));
+      }),
   );
 
   it.effect("readThread returns the newest items that fit the response budget", () =>
